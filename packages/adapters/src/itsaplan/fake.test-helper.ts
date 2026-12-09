@@ -1,0 +1,116 @@
+import type { PlanClient } from "./client.ts"
+import type { RawIssue } from "./plan.ts"
+
+// An in-memory itsaplan with the column and label ids deliberately unlike FL0's, so nothing hard-coded passes.
+export function fakePlan() {
+  const project = {
+    project: { id: 9, key: "TST" },
+    columns: [
+      { id: 100, name: "Ideas", stateType: "backlog", position: 0 },
+      { id: 101, name: "Ready", stateType: "unstarted", position: 1 },
+      { id: 102, name: "Doing", stateType: "started", position: 2 },
+      { id: 103, name: "Shipped", stateType: "completed", position: 3 },
+      { id: 104, name: "Dropped", stateType: "canceled", position: 4 },
+    ],
+    labels: [
+      { id: 200, name: "engine" },
+      { id: 201, name: "Parked" },
+      { id: 202, name: "adapters" },
+    ],
+    issueTypes: [{ id: 300, name: "Feature", isDefault: true }],
+  }
+  const issues: RawIssue[] = []
+  const blocks: [blocker: number, blocked: number][] = []
+  const comments: { id: number; issueId: number; kind: string; body: string; actorName: string; createdAt: string; replyToId: number | null }[] = []
+  const calls: { tool: string; args: Record<string, unknown> }[] = []
+  let nextId = 1
+  let clock = Date.parse("2026-12-01T00:00:00Z")
+  const tick = () => new Date((clock += 1000)).toISOString()
+
+  const add = (fields: Partial<RawIssue> & { title: string }): RawIssue => {
+    const now = tick()
+    const issue: RawIssue = {
+      id: nextId,
+      sequenceNumber: nextId,
+      identifier: `TST-${nextId}`,
+      priority: null,
+      columnId: 101,
+      labelIds: [],
+      createdAt: now,
+      updatedAt: now,
+      ...fields,
+    }
+    nextId++
+    issues.push(issue)
+    return issue
+  }
+  const find = (id: unknown) => {
+    const issue = issues.find(i => i.id === Number(id))
+    if (!issue) throw new Error(`itsaplan get_issue failed (404): not found`)
+    return issue
+  }
+  const isOpen = (i: RawIssue) => ![103, 104].includes(i.columnId)
+
+  const client: PlanClient = {
+    async call(tool, args) {
+      calls.push({ tool, args })
+      switch (tool) {
+        case "get_project":
+          if (args.projectKey !== "TST") throw new Error("itsaplan get_project failed (404): no project")
+          return project
+        case "get_issue_by_number": {
+          const issue = issues.find(i => i.sequenceNumber === Number(args.sequenceNumber))
+          if (!issue) throw new Error("itsaplan get_issue_by_number failed (404): not found")
+          return { ...issue }
+        }
+        case "list_issues":
+          return issues
+            .filter(i => args.columnId === undefined || i.columnId === args.columnId)
+            .filter(i => args.blocked !== "true" || blocks.some(([b, x]) => x === i.id && isOpen(find(b))))
+            .filter(i => args.labelIds === undefined || String(args.labelIds).split(",").every(l => i.labelIds.includes(Number(l))))
+            .filter(i => args.updatedFrom === undefined || i.updatedAt >= String(args.updatedFrom))
+            .map(i => ({ ...i }))
+        case "update_issue": {
+          const issue = find(args.issueId)
+          if (args.columnId !== undefined) issue.columnId = Number(args.columnId)
+          if (args.labelIds !== undefined) issue.labelIds = (args.labelIds as number[]).map(Number)
+          issue.updatedAt = tick()
+          return { ...issue }
+        }
+        case "add_comment": {
+          const issue = find(args.issueId)
+          const comment = {
+            id: 5000 + comments.length, issueId: issue.id, kind: "comment", body: String(args.body),
+            actorName: "alex", createdAt: tick(), replyToId: (args.replyToId as number | undefined) ?? null,
+          }
+          comments.push(comment)
+          issue.updatedAt = comment.createdAt
+          return comment
+        }
+        case "create_issue":
+          return { ...add({
+            title: String(args.title),
+            columnId: Number(args.columnId),
+            labelIds: (args.labelIds as number[] | undefined) ?? [],
+            priority: (args.priority as string | undefined) ?? null,
+            description: args.description as string | undefined,
+          }) }
+        case "list_issue_activity":
+          return { items: comments.filter(c => c.issueId === Number(args.issueId)).reverse(), nextCursor: null }
+        default:
+          throw new Error(`fake itsaplan has no tool ${tool}`)
+      }
+    },
+  }
+  return {
+    client,
+    calls,
+    issues,
+    add,
+    block: (blocker: RawIssue, blocked: RawIssue) => blocks.push([blocker.id, blocked.id]),
+    // Adds a comment as someone else would, outside the adapter.
+    comment: (issue: RawIssue, body: string) => client.call("add_comment", { issueId: issue.id, body }),
+    // Moves the fake clock to the real one so the commented trigger's time window lines up.
+    syncClock: () => (clock = Date.now()),
+  }
+}

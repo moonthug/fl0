@@ -1,0 +1,161 @@
+import { z } from "zod"
+import type { PlanClient } from "./client.ts"
+
+export const StateType = z.enum(["backlog", "unstarted", "started", "completed", "canceled"])
+export type StateType = z.infer<typeof StateType>
+
+export const Priority = z.enum(["urgent", "high", "medium", "low"])
+
+export const Issue = z.object({
+  id: z.number(),
+  key: z.string(),
+  project: z.string(),
+  number: z.number(),
+  title: z.string(),
+  description: z.string().optional(),
+  priority: Priority.nullable(),
+  state: StateType,
+  column: z.string(),
+  labels: z.array(z.string()),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+})
+export type Issue = z.infer<typeof Issue>
+
+// The fields fl0 reads from list_issues, get_issue and get_issue_by_number.
+export interface RawIssue {
+  id: number
+  sequenceNumber: number
+  identifier: string
+  title: string
+  description?: string | null
+  priority: string | null
+  columnId: number
+  labelIds: number[]
+  archived?: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+interface RawProject {
+  project: { id: number; key: string }
+  columns: { id: number; name: string; stateType: StateType; position: number }[]
+  labels: { id: number; name: string }[]
+  issueTypes: { id: number; name: string; isDefault: boolean }[]
+}
+
+// Labels that keep an issue out of the queue even when its column is ready.
+export const HOLD_LABELS = ["blocked", "parked"]
+
+const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 }
+
+export function parseKey(key: string): { project: string; number: number } {
+  const match = /^(.+)-(\d+)$/.exec(key.trim())
+  if (!match) throw new Error(`itsaplan: "${key}" is not an issue key like FL0-22`)
+  return { project: match[1]!, number: Number(match[2]) }
+}
+
+// Highest priority first, then oldest; unprioritised issues go last.
+export function byQueueOrder(a: Issue, b: Issue): number {
+  const rank = (i: Issue) => (i.priority ? PRIORITY_RANK[i.priority]! : 4)
+  return rank(a) - rank(b) || a.createdAt.localeCompare(b.createdAt) || a.number - b.number
+}
+
+export class Project {
+  constructor(readonly key: string, private raw: RawProject) {}
+
+  // Several columns can share a stateType; the leftmost one is the canonical column for it.
+  column(state: StateType) {
+    const column = this.raw.columns.filter(c => c.stateType === state).sort((a, b) => a.position - b.position)[0]
+    if (!column) throw new Error(`itsaplan: project ${this.key} has no column with stateType "${state}"`)
+    return column
+  }
+
+  columnsOf(state: StateType): number[] {
+    return this.raw.columns.filter(c => c.stateType === state).map(c => c.id)
+  }
+
+  labelId(name: string): number {
+    const label = this.raw.labels.find(l => l.name.toLowerCase() === name.trim().toLowerCase())
+    if (!label) throw new Error(`itsaplan: project ${this.key} has no label "${name}"`)
+    return label.id
+  }
+
+  holdLabelIds(): Set<number> {
+    return new Set(this.raw.labels.filter(l => HOLD_LABELS.includes(l.name.toLowerCase())).map(l => l.id))
+  }
+
+  typeId(name: string): number {
+    const type = this.raw.issueTypes.find(t => t.name.toLowerCase() === name.trim().toLowerCase())
+    if (!type) throw new Error(`itsaplan: project ${this.key} has no issue type "${name}"`)
+    return type.id
+  }
+
+  toIssue(raw: RawIssue): Issue {
+    const column = this.raw.columns.find(c => c.id === raw.columnId)
+    if (!column) throw new Error(`itsaplan: ${raw.identifier} is in unknown column ${raw.columnId}`)
+    const labels = this.raw.labels.filter(l => raw.labelIds.includes(l.id)).map(l => l.name)
+    const priority = Priority.safeParse(raw.priority)
+    return {
+      id: raw.id,
+      key: raw.identifier,
+      project: this.key,
+      number: raw.sequenceNumber,
+      title: raw.title,
+      ...(raw.description ? { description: raw.description } : {}),
+      priority: priority.success ? priority.data : null,
+      state: column.stateType,
+      column: column.name,
+      labels,
+      createdAt: raw.createdAt,
+      updatedAt: raw.updatedAt,
+    }
+  }
+}
+
+// Ids are per project, so every lookup goes through get_project once per project key.
+export class Plan {
+  private projects = new Map<string, Promise<Project>>()
+
+  constructor(readonly client: PlanClient) {}
+
+  project(key: string): Promise<Project> {
+    let project = this.projects.get(key)
+    if (!project) {
+      project = this.client.call("get_project", { projectKey: key }).then(raw => new Project(key, raw as RawProject))
+      // A failed lookup is retried next time rather than cached.
+      project.catch(() => this.projects.delete(key))
+      this.projects.set(key, project)
+    }
+    return project
+  }
+
+  async issue(key: string): Promise<{ project: Project; raw: RawIssue }> {
+    const { project, number } = parseKey(key)
+    const [p, raw] = await Promise.all([
+      this.project(project),
+      this.client.call("get_issue_by_number", { projectKey: project, sequenceNumber: number }),
+    ])
+    return { project: p, raw: raw as RawIssue }
+  }
+
+  async list(projectKey: string, filter: Record<string, unknown>): Promise<RawIssue[]> {
+    return (await this.client.call("list_issues", { projectKey, limit: 500, ...filter })) as RawIssue[]
+  }
+
+  // Issues in a column of this stateType that nothing open blocks and no hold label parks.
+  async ready(projectKey: string, state: StateType): Promise<Issue[]> {
+    const project = await this.project(projectKey)
+    const [columns, blocked] = await Promise.all([
+      Promise.all(project.columnsOf(state).map(columnId => this.list(projectKey, { columnId }))),
+      this.list(projectKey, { blocked: "true" }),
+    ])
+    const blockedIds = new Set(blocked.map(i => i.id))
+    const hold = project.holdLabelIds()
+    return columns
+      .flat()
+      .filter(i => !i.archived && !blockedIds.has(i.id) && !i.labelIds.some(l => hold.has(l)))
+      .map(i => project.toIssue(i))
+      .sort(byQueueOrder)
+  }
+}

@@ -257,6 +257,9 @@ importers:
       '@fl0/graph':
         specifier: workspace:*
         version: link:../graph
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.2
+        version: 1.32.2(zod@4.6.7)
       zod:
         specifier: ^4.6.7
         version: 4.6.7
