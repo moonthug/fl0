@@ -93,6 +93,7 @@ describe("AgentExecutor", () => {
       plugins: [],
       outputFormat: { type: "json_schema", schema },
     })
+    expect(calls[0]!.options?.hooks?.PreToolUse).toHaveLength(1)
     expect(log.read(runId).find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).toMatchObject({
       output: { summary: "fixed" },
       costUsd: 0.25,
