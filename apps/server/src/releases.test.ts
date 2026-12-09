@@ -93,7 +93,7 @@ describe("Releases", () => {
     // Stands in for pnpm: reports its arguments and the environment the launcher set.
     const bin = join(dir, "bin")
     mkdirSync(bin)
-    writeFileSync(join(bin, "pnpm"), '#!/bin/sh\necho "$@"\necho "$FL0_REPO|$FL0_DB|$INIT_CWD"\n')
+    writeFileSync(join(bin, "pnpm"), '#!/bin/sh\necho "$@"\necho "$FL0_REPO|$FL0_DB|$FL0_CWD"\n')
     chmodSync(join(bin, "pnpm"), 0o755)
     const elsewhere = join(dir, "elsewhere")
     mkdirSync(elsewhere)
