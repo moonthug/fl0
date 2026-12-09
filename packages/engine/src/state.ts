@@ -21,7 +21,9 @@ export class RunState {
   }
 
   get spentUsd(): number {
-    return this.ofKind("node.finished").reduce((sum, e) => sum + e.costUsd, 0)
+    const finished = this.ofKind("node.finished").reduce((sum, e) => sum + e.costUsd, 0)
+
+    return finished + this.ofKind("node.failed").reduce((sum, e) => sum + (e.costUsd ?? 0), 0)
   }
 
   data(): TemplateData {
@@ -29,6 +31,10 @@ export class RunState {
     for (const e of this.ofKind("node.finished")) nodes[e.nodeId] = { output: e.output }
 
     return { run: { id: this.runId }, trigger: this.trigger, nodes }
+  }
+
+  sessionOf(nodeId: string): string | undefined {
+    return this.ofKind("node.finished").filter(e => e.nodeId === nodeId).at(-1)?.sessionId
   }
 
   traversals(edgeId: string): number {

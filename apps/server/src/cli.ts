@@ -1,5 +1,5 @@
 import { resolve } from "node:path"
-import { Engine, basicExecutors } from "@fl0/engine"
+import { AgentExecutor, Engine, basicExecutors } from "@fl0/engine"
 import { SqliteEventLog, openDb } from "@fl0/db"
 import { FlowFolder } from "./flows.ts"
 import { dbPath, flowsDir, repoRoot } from "./paths.ts"
@@ -37,7 +37,7 @@ async function run([target, ...pairs]: string[]) {
   if (!entry.ok) return validate([entry.file])
 
   const log = new SqliteEventLog(openDb(dbPath))
-  const engine = new Engine({ log, executors: basicExecutors, workspace: repoRoot })
+  const engine = new Engine({ log, executors: { ...basicExecutors, agent: new AgentExecutor() }, workspace: repoRoot })
   const runId = engine.start(entry.flow, triggerFrom(pairs))
 
   for (const e of log.read(runId)) printEvent(e)
