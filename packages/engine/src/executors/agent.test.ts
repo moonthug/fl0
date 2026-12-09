@@ -1,10 +1,15 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it } from "vitest"
 import { Engine } from "../engine.ts"
 import { MemoryEventLog } from "../events.ts"
 import { AgentExecutor, type QueryFn } from "./agent.ts"
+import { SkillLibrary } from "../skills.ts"
 import { basicExecutors } from "./basic.ts"
+import { SharedFolder } from "../workspaces.ts"
 
 const at = { x: 0, y: 0 }
 const schema = { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] }
@@ -12,14 +17,35 @@ const schema = { type: "object", properties: { summary: { type: "string" } }, re
 type Call = { prompt: string; options?: Options }
 
 // Plays back one result message per call and records what each call was given.
-function stubQuery(results: Record<string, unknown>[]): { query: QueryFn; calls: Call[] } {
+// The init message reports the skills asked for, unless `loads` says otherwise.
+function stubQuery(results: Record<string, unknown>[], loads?: string[]): { query: QueryFn; calls: Call[] } {
   const calls: Call[] = []
   const query: QueryFn = async function* (params) {
     calls.push(params)
+    yield { type: "system", subtype: "init", skills: loads ?? params.options?.skills ?? [] } as SDKMessage
     yield { type: "result", session_id: `s${calls.length}`, total_cost_usd: 0.25, ...results[calls.length - 1] } as SDKMessage
   }
 
   return { query, calls }
+}
+
+function writeSkill(dir: string, name: string, body = "Do it.") {
+  mkdirSync(join(dir, name), { recursive: true })
+  writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\n---\n${body}\n`)
+}
+
+// A worked repo with skills `shared` and `repo-only`, and a library with `shared` and `lib-only`.
+function skillsFixture() {
+  const root = mkdtempSync(join(tmpdir(), "fl0-skills-"))
+  const workspace = join(root, "repo")
+  const libraryDir = join(root, "library")
+
+  mkdirSync(join(libraryDir, ".claude-plugin"), { recursive: true })
+  writeFileSync(join(libraryDir, ".claude-plugin/plugin.json"), JSON.stringify({ name: "fl0" }))
+  for (const name of ["shared", "repo-only"]) writeSkill(join(workspace, ".claude/skills"), name)
+  for (const name of ["shared", "lib-only"]) writeSkill(join(libraryDir, "skills"), name, "Library version.")
+
+  return { workspace, library: new SkillLibrary(libraryDir) }
 }
 
 const success = (output: unknown) => ({ subtype: "success", structured_output: output })
@@ -36,30 +62,35 @@ function agentFlow(...agents: Record<string, unknown>[]) {
 
 describe("AgentExecutor", () => {
   let log: MemoryEventLog
+  let fixture: ReturnType<typeof skillsFixture>
 
   beforeEach(() => {
     log = new MemoryEventLog()
+    fixture = skillsFixture()
   })
 
   function engine(query: QueryFn) {
-    return new Engine({ log, executors: { ...basicExecutors, agent: new AgentExecutor(query) }, workspace: "/work" })
+    const agent = new AgentExecutor({ library: fixture.library, query })
+
+    return new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(fixture.workspace) })
   }
 
   it("renders the prompt, passes the node's limits and records output and cost", async () => {
     const { query, calls } = stubQuery([success({ summary: "fixed" })])
-    const flow = agentFlow({ prompt: "Fix {{trigger.key}}", skills: ["tdd"], model: "sonnet", maxTurns: 9, budgetUsd: 1.5 })
+    const flow = agentFlow({ prompt: "Fix {{trigger.key}}", skills: ["repo-only"], model: "sonnet", maxTurns: 9, budgetUsd: 1.5 })
     const e = engine(query)
     const runId = e.start(flow, { key: "FL0-1" })
 
     expect(await e.run(runId)).toEqual({ status: "succeeded", reason: undefined })
     expect(calls[0]!.prompt).toBe("Fix FL0-1")
     expect(calls[0]!.options).toMatchObject({
-      cwd: "/work",
+      cwd: fixture.workspace,
       model: "sonnet",
       maxTurns: 9,
       maxBudgetUsd: 1.5,
       permissionMode: "dontAsk",
-      skills: ["tdd"],
+      skills: ["repo-only"],
+      plugins: [],
       outputFormat: { type: "json_schema", schema },
     })
     expect(log.read(runId).find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).toMatchObject({
@@ -109,5 +140,57 @@ describe("AgentExecutor", () => {
     const e = engine(query)
 
     expect(await e.run(e.start(agentFlow({ prompt: "go" }), {}))).toMatchObject({ status: "failed" })
+  })
+
+  describe("skills", () => {
+    it("prefers the repo's skill and loads library skills through the library plugin", async () => {
+      const { query, calls } = stubQuery([success({ summary: "ok" })])
+      const e = engine(query)
+      const runId = e.start(agentFlow({ prompt: "go", skills: ["shared", "lib-only"] }), {})
+
+      expect(await e.run(runId)).toMatchObject({ status: "succeeded" })
+      expect(calls[0]!.options?.skills).toEqual(["shared", "fl0:lib-only"])
+      expect(calls[0]!.options?.plugins).toEqual([{ type: "local", path: fixture.library.dir }])
+
+      const finished = log.read(runId).find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")
+      expect(finished).toMatchObject({
+        skills: [
+          { name: "shared", source: "repo", hash: expect.stringMatching(/^[0-9a-f]{12}$/) },
+          { name: "lib-only", source: "library", hash: expect.stringMatching(/^[0-9a-f]{12}$/) },
+        ],
+      })
+    })
+
+    it("fails the node without starting an agent when a skill is unknown", async () => {
+      const { query, calls } = stubQuery([success({ summary: "ok" })])
+      const e = engine(query)
+
+      expect(await e.run(e.start(agentFlow({ prompt: "go", skills: ["nope"] }), {}))).toEqual({
+        status: "failed",
+        reason: "a1: unknown skills: nope",
+      })
+      expect(calls).toHaveLength(0)
+    })
+
+    it("fails when the agent's session didn't load a pinned skill", async () => {
+      const { query } = stubQuery([success({ summary: "ok" })], ["repo-only"])
+      const e = engine(query)
+
+      expect(await e.run(e.start(agentFlow({ prompt: "go", skills: ["repo-only", "lib-only"] }), {}))).toEqual({
+        status: "failed",
+        reason: "a1: skills did not load: lib-only",
+      })
+    })
+
+    it("lists every skill the repo and library offer", () => {
+      expect(fixture.library.names(fixture.workspace)).toEqual(["lib-only", "repo-only", "shared"])
+    })
+
+    it("changes a skill's hash when its files change", () => {
+      const before = fixture.library.resolve(["shared"], fixture.workspace).skills[0]!.hash
+      writeSkill(join(fixture.workspace, ".claude/skills"), "shared", "Edited.")
+
+      expect(fixture.library.resolve(["shared"], fixture.workspace).skills[0]!.hash).not.toBe(before)
+    })
   })
 })

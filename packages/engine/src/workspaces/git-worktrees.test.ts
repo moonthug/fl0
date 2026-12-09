@@ -1,0 +1,193 @@
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Flow } from "@fl0/graph"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { Engine } from "../engine.ts"
+import { MemoryEventLog, type Stamped } from "../events.ts"
+import { basicExecutors } from "../executors/basic.ts"
+import { FlowWorkspaces, SharedFolder } from "../workspaces.ts"
+import { GitWorktrees, type GitWorktreesOptions, slugBranch } from "./git-worktrees.ts"
+
+const at = { x: 0, y: 0 }
+const sh = (script: string) => ["sh", "-c", script]
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim()
+
+const commit = `echo '{{trigger.issue.key}}' > ticket.txt && git add ticket.txt && git commit -qm work`
+const push = "git push -q origin HEAD"
+const report = "pwd && git branch --show-current && echo 'branch={{run.branch}}'"
+
+function flow(script: string, workspace: unknown = { type: "worktree", branch: "fl0/{{trigger.issue.key}}" }) {
+  return Flow.parse({
+    id: "test", name: "Test", version: 1, policy: { budgetUsd: 1 }, workspace,
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+      { id: "work", type: "script", label: "Work", cmd: sh(script), ...at },
+    ],
+    edges: [{ id: "s-w", from: "start", to: "work" }],
+  })
+}
+
+const ticket = (key: string) => ({ issue: { key } })
+
+// A main checkout on `main` with a bare remote, both in a fresh temp folder; never a real checkout.
+function tempRepo() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "fl0-worktrees-")))
+  const [repo, remote, root] = ["repo", "remote.git", "worktrees"].map(name => join(dir, name)) as [string, string, string]
+
+  execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote])
+  execFileSync("git", ["init", "-q", "-b", "main", repo])
+  for (const [key, value] of [["user.name", "fl0 test"], ["user.email", "test@example.invalid"], ["commit.gpgsign", "false"]]) {
+    git(repo, "config", key!, value!)
+  }
+  writeFileSync(join(repo, "README.md"), "temp repo\n")
+  writeFileSync(join(repo, ".gitignore"), "installed\n")
+  git(repo, "add", ".")
+  git(repo, "commit", "-qm", "init")
+  git(repo, "remote", "add", "origin", remote)
+  git(repo, "push", "-q", "origin", "main")
+
+  return { dir, repo, remote, root }
+}
+
+describe("GitWorktrees", () => {
+  let dir: string, repo: string, remote: string, root: string
+  let log: MemoryEventLog
+
+  beforeEach(() => {
+    ({ dir, repo, remote, root } = tempRepo())
+    log = new MemoryEventLog()
+  })
+
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  const engine = (options: Partial<GitWorktreesOptions> = {}) =>
+    new Engine({ log, executors: basicExecutors, workspaces: new GitWorktrees({ repo, root, install: false, ...options }) })
+
+  const ofKind = <K extends Stamped["kind"]>(runId: string, kind: K) =>
+    log.read(runId).filter((e): e is Extract<Stamped, { kind: K }> => e.kind === kind)
+  const opened = (runId: string) => ofKind(runId, "workspace.opened")[0]!.workspace
+  const stdout = (runId: string) => (ofKind(runId, "node.finished").find(e => e.nodeId === "work")?.output as { stdout: string }).stdout
+  const worktrees = () => git(repo, "worktree", "list", "--porcelain").split("\n").filter(l => l.startsWith("worktree "))
+
+  function expectMainCheckoutUntouched() {
+    expect(git(repo, "status", "--porcelain")).toBe("")
+    expect(git(repo, "branch", "--show-current")).toBe("main")
+    expect(existsSync(join(repo, "ticket.txt"))).toBe(false)
+  }
+
+  it("gives two runs on the same repo their own worktree and branch, and removes both once pushed", async () => {
+    const e = engine()
+    const f = flow(`${commit} && ${push} && ${report}`)
+    const [a, b] = [e.start(f, ticket("FL0-14")), e.start(f, ticket("FL0-15"))]
+
+    const outcomes = await Promise.all([e.run(a), e.run(b)])
+
+    expect(outcomes.map(o => o.status)).toEqual(["succeeded", "succeeded"])
+    const [wa, wb] = [opened(a), opened(b)]
+    expect(wa).toMatchObject({ type: "worktree", branch: "fl0/fl0-14" })
+    expect(wb).toMatchObject({ type: "worktree", branch: "fl0/fl0-15" })
+    expect(wa.path).not.toBe(wb.path)
+    expect(stdout(a)).toBe(`${wa.path}\nfl0/fl0-14\nbranch=fl0/fl0-14`)
+    expect(stdout(b)).toBe(`${wb.path}\nfl0/fl0-15\nbranch=fl0/fl0-15`)
+
+    expect(git(remote, "show", "fl0/fl0-14:ticket.txt")).toBe("FL0-14")
+    expect(git(remote, "show", "fl0/fl0-15:ticket.txt")).toBe("FL0-15")
+    expectMainCheckoutUntouched()
+
+    expect(ofKind(a, "workspace.removed")).toHaveLength(1)
+    expect(ofKind(b, "workspace.removed")).toHaveLength(1)
+    expect([existsSync(wa.path), existsSync(wb.path)]).toEqual([false, false])
+    expect(worktrees()).toEqual([`worktree ${repo}`])
+  })
+
+  it("removes the worktree of a run that made no commits", async () => {
+    const e = engine()
+    const runId = e.start(flow("true"), ticket("FL0-1"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    expect(ofKind(runId, "workspace.removed")).toHaveLength(1)
+    expect(worktrees()).toEqual([`worktree ${repo}`])
+  })
+
+  it("keeps the worktree of a run whose commits were never pushed, and reports it on the run", async () => {
+    const e = engine()
+    const runId = e.start(flow(commit), ticket("FL0-2"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    const { path } = opened(runId)
+    expect(ofKind(runId, "workspace.kept")).toMatchObject([{ path, reason: expect.stringContaining("1 commit(s) on fl0/fl0-2 not pushed") }])
+    expect(existsSync(join(path, "ticket.txt"))).toBe(true)
+    expectMainCheckoutUntouched()
+  })
+
+  it("keeps the worktree of a run that left uncommitted changes, even when it failed", async () => {
+    const e = engine()
+    const runId = e.start(flow("echo draft > notes.txt && exit 1"), ticket("FL0-3"))
+
+    expect((await e.run(runId)).status).toBe("failed")
+    expect(ofKind(runId, "workspace.kept")).toMatchObject([{ reason: expect.stringContaining("uncommitted changes") }])
+    expect(existsSync(join(opened(runId).path, "notes.txt"))).toBe(true)
+  })
+
+  it("installs dependencies before the first node runs", async () => {
+    const e = engine({ install: sh("touch installed") })
+    const runId = e.start(flow("test -f installed"), ticket("FL0-4"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    expect(ofKind(runId, "workspace.removed")).toHaveLength(1)
+  })
+
+  it("fails the run and leaves nothing behind when the install fails", async () => {
+    const e = engine({ install: sh("echo no network >&2; exit 1") })
+    const runId = e.start(flow("true"), ticket("FL0-5"))
+
+    expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.stringContaining("no network") })
+    expect(worktrees()).toEqual([`worktree ${repo}`])
+    expect(git(repo, "branch", "--list", "fl0/fl0-5")).toBe("")
+  })
+
+  it("fails a second run on a branch another run is working", async () => {
+    const e = engine()
+    const f = flow("sleep 0.3")
+    const runs = [e.start(f, ticket("FL0-6")), e.start(f, ticket("FL0-6"))]
+
+    const outcomes = await Promise.all(runs.map(r => e.run(r)))
+
+    expect(outcomes.map(o => o.status).sort()).toEqual(["failed", "succeeded"])
+    expect(outcomes.find(o => o.status === "failed")?.reason).toMatch(/no workspace/)
+    expect(worktrees()).toEqual([`worktree ${repo}`])
+  })
+
+  it("fails the run when the trigger lacks what the branch is named from", async () => {
+    const e = engine()
+    const runId = e.start(flow("true"), {})
+
+    expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.stringContaining("no value for {{trigger.issue.key}}") })
+    expect(worktrees()).toEqual([`worktree ${repo}`])
+  })
+
+  it("runs a flow without a worktree in the shared folder", async () => {
+    const shared = dir
+    const workspaces = new FlowWorkspaces({ shared: new SharedFolder(shared), worktree: new GitWorktrees({ repo, root, install: false }) })
+    const e = new Engine({ log, executors: basicExecutors, workspaces })
+    const runId = e.start(flow("pwd", { type: "shared" }), {})
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    expect(stdout(runId)).toBe(shared)
+    expect([...ofKind(runId, "workspace.removed"), ...ofKind(runId, "workspace.kept")]).toEqual([])
+  })
+})
+
+describe("slugBranch", () => {
+  it.each([
+    ["fl0/FL0-14", "fl0/fl0-14"],
+    ["fl0/Fix the login bug!", "fl0/fix-the-login-bug"],
+    ["fl0//..weird..name.lock", "fl0/weird.name"],
+    ["fl0/", "fl0"],
+    ["", ""],
+  ])("turns %j into %j", (raw, branch) => {
+    expect(slugBranch(raw)).toBe(branch)
+  })
+})

@@ -1,13 +1,15 @@
 import type { FlowNode, NodeType } from "@fl0/graph"
 
-export type NodeResult =
-  | { kind: "finished"; output: unknown; costUsd?: number; sessionId?: string }
-  | { kind: "waiting"; until: Date }
-  | { kind: "failed"; reason: string; costUsd?: number }
+export type NodeSkill = { name: string; source: "repo" | "library"; hash: string }
 
-// What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}.
+export type NodeResult =
+  | { kind: "finished"; output: unknown; costUsd?: number; sessionId?: string; skills?: NodeSkill[] }
+  | { kind: "waiting"; until: Date }
+  | { kind: "failed"; reason: string; costUsd?: number; skills?: NodeSkill[] }
+
+// What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}, {{run.branch}}.
 export type TemplateData = {
-  run: { id: string }
+  run: { id: string; branch?: string }
   trigger: unknown
   nodes: Record<string, { output: unknown }>
 }

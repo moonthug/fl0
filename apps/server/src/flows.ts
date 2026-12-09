@@ -7,7 +7,11 @@ export type FlowEntry =
   | { id: string; file: string; ok: false; issues: Issue[] }
 
 export class FlowFolder {
-  constructor(private readonly dir: string) {}
+  // `skills` lists the skill names a flow may pin, read fresh on every load.
+  constructor(
+    private readonly dir: string,
+    private readonly skills?: () => string[],
+  ) {}
 
   async list(): Promise<FlowEntry[]> {
     const files = (await readdir(this.dir)).filter(f => f.endsWith(".json")).sort()
@@ -29,7 +33,7 @@ export class FlowFolder {
       return { id, file, ok: false, issues: [{ path: "", message: `not valid JSON: ${(err as Error).message}` }] }
     }
 
-    const result = validateFlow(json)
+    const result = validateFlow(json, { skills: this.skills?.() })
 
     return result.ok ? { id, file, ok: true, flow: result.flow } : { id, file, ok: false, issues: result.issues }
   }
