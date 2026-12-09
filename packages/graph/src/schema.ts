@@ -88,11 +88,18 @@ export const Policy = z.object({
   guard: z.array(z.string()).default([]),
 })
 
+// Where a run's nodes work: the folder fl0 runs in, or a git worktree of its own on a branch named from the trigger.
+export const Workspace = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("shared") }),
+  z.object({ type: z.literal("worktree"), branch: z.string().min(1) }),
+])
+
 export const Flow = z.object({
   id: z.string().regex(/^[a-z][a-z0-9-]*$/),
   name: z.string(),
   version: z.number().int().nonnegative(),
   policy: Policy,
+  workspace: Workspace.default({ type: "shared" }),
   nodes: z.array(Node).min(1),
   edges: z.array(Edge),
 })
@@ -100,5 +107,6 @@ export const Flow = z.object({
 export type Flow = z.infer<typeof Flow>
 export type FlowNode = z.infer<typeof Node>
 export type FlowEdge = z.infer<typeof Edge>
+export type FlowWorkspace = z.infer<typeof Workspace>
 export type NodeType = FlowNode["type"]
 export const NODE_TYPES = Node.options.map(o => o.shape.type.value) as NodeType[]

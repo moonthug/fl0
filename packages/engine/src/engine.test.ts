@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { Engine } from "./engine.ts"
 import { MemoryEventLog } from "./events.ts"
 import { basicExecutors } from "./executors/basic.ts"
+import { SharedFolder } from "./workspaces.ts"
 
 const node = (cmd: string) => ["node", "-e", cmd]
 const at = { x: 0, y: 0 }
@@ -43,7 +44,7 @@ describe("Engine", () => {
   beforeEach(() => {
     workspace = mkdtempSync(join(tmpdir(), "fl0-engine-"))
     log = new MemoryEventLog()
-    engine = new Engine({ log, executors: basicExecutors, workspace })
+    engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(workspace) })
   })
 
   const path = (runId: string) =>
@@ -136,7 +137,7 @@ describe("Engine", () => {
 
   it("stops before a node once the run budget is spent", async () => {
     const costly = { run: async () => ({ kind: "finished" as const, output: null, costUsd: 3 }) }
-    engine = new Engine({ log, executors: { ...basicExecutors, script: costly }, workspace })
+    engine = new Engine({ log, executors: { ...basicExecutors, script: costly }, workspaces: new SharedFolder(workspace) })
     const f = flow(
       [
         { id: "start", type: "trigger", label: "Start", source: "manual", ...at },

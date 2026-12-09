@@ -9,6 +9,7 @@ import { MemoryEventLog } from "../events.ts"
 import { AgentExecutor, type QueryFn } from "./agent.ts"
 import { SkillLibrary } from "../skills.ts"
 import { basicExecutors } from "./basic.ts"
+import { SharedFolder } from "../workspaces.ts"
 
 const at = { x: 0, y: 0 }
 const schema = { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] }
@@ -71,7 +72,7 @@ describe("AgentExecutor", () => {
   function engine(query: QueryFn) {
     const agent = new AgentExecutor({ library: fixture.library, query })
 
-    return new Engine({ log, executors: { ...basicExecutors, agent }, workspace: fixture.workspace })
+    return new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(fixture.workspace) })
   }
 
   it("renders the prompt, passes the node's limits and records output and cost", async () => {

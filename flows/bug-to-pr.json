@@ -11,6 +11,10 @@
       "gh release"
     ]
   },
+  "workspace": {
+    "type": "worktree",
+    "branch": "fl0/{{trigger.issue.key}}"
+  },
   "nodes": [
     {
       "id": "bug",

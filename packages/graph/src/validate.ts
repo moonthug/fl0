@@ -24,6 +24,7 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkTriggers(flow),
     ...checkLoops(flow),
     ...checkTemplates(flow),
+    ...checkBranch(flow),
     ...checkSkills(flow, context.skills),
   ]
 
@@ -121,6 +122,15 @@ function checkTemplates({ nodes }: Flow): Issue[] {
   }
 
   return issues
+}
+
+// The branch is named before any node runs, so it can read only the trigger and the run id.
+function checkBranch({ workspace }: Flow): Issue[] {
+  if (workspace.type !== "worktree") return []
+
+  return templateRefs(workspace.branch)
+    .filter(ref => !ref.startsWith("trigger.") && ref !== "run.id")
+    .map(ref => ({ path: "workspace.branch", message: `a branch can only use {{trigger.…}} and {{run.id}}, not {{${ref}}}` }))
 }
 
 function templatedFields(node: FlowNode): [string, string][] {

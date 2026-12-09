@@ -24,6 +24,13 @@ export function printEvent(e: Stamped) {
       return console.log(`  … ${e.nodeId} waiting until ${e.until}`)
     case "edge.taken":
       return console.log(`  → ${e.edgeId}${e.traversal > 1 ? ` (${e.traversal})` : ""}`)
+    case "workspace.opened":
+      if (e.workspace.type === "worktree") console.log(`  ⎇ ${e.workspace.branch} in ${e.workspace.path}`)
+      return
+    case "workspace.removed":
+      return console.log(`  ⎇ removed ${e.path}`)
+    case "workspace.kept":
+      return console.log(`  ⎇ kept: ${e.reason}`)
     case "run.finished":
       return console.log(`${e.status}${e.reason ? `: ${e.reason}` : ""}`)
   }

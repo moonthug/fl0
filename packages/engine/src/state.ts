@@ -1,6 +1,7 @@
 import type { Flow, FlowNode } from "@fl0/graph"
 import type { Stamped, RunEvent } from "./events.ts"
 import type { TemplateData } from "./executor.ts"
+import type { Workspace } from "./workspaces.ts"
 
 type Of<K extends RunEvent["kind"]> = Stamped<Extract<RunEvent, { kind: K }>>
 
@@ -14,6 +15,10 @@ export class RunState {
 
   get trigger(): unknown {
     return this.ofKind("run.started")[0]?.trigger
+  }
+
+  get workspace(): Workspace | undefined {
+    return this.ofKind("workspace.opened").at(-1)?.workspace
   }
 
   get finished(): boolean {
@@ -30,7 +35,9 @@ export class RunState {
     const nodes: TemplateData["nodes"] = {}
     for (const e of this.ofKind("node.finished")) nodes[e.nodeId] = { output: e.output }
 
-    return { run: { id: this.runId }, trigger: this.trigger, nodes }
+    const branch = this.workspace?.type === "worktree" ? this.workspace.branch : undefined
+
+    return { run: { id: this.runId, branch }, trigger: this.trigger, nodes }
   }
 
   sessionOf(nodeId: string): string | undefined {
