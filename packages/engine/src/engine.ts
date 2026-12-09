@@ -53,7 +53,7 @@ export class Engine {
     const result = await this.execute(node, state, signal)
 
     if (result.kind === "failed") {
-      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, costUsd: result.costUsd })
+      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, costUsd: result.costUsd, skills: result.skills })
 
       return this.finish(runId, "failed", `${node.id}: ${result.reason}`)
     }
@@ -64,7 +64,7 @@ export class Engine {
       return { status: "waiting", reason: `${node.id} is waiting until ${result.until.toISOString()}` }
     }
 
-    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId })
+    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId, skills: result.skills })
 
     return this.follow(flow, runId, node, result.output)
   }

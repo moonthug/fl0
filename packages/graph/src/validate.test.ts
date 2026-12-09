@@ -26,6 +26,17 @@ describe("validateFlow", () => {
     expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ message: expect.stringContaining("unbounded loop") }] })
   })
 
+  it("rejects a skill that isn't in the given list, and skips the check without one", () => {
+    const f = clone()
+    f.nodes.find((n: { id: string }) => n.id === "fix").skills = ["tdd", "ghost"]
+
+    expect(validateFlow(f, { skills: ["tdd"] })).toMatchObject({
+      ok: false,
+      issues: [{ path: "nodes.fix.skills", message: 'unknown skill "ghost"' }],
+    })
+    expect(validateFlow(f).ok).toBe(true)
+  })
+
   it("rejects a template that reads a node that does not exist", () => {
     const f = clone()
     f.nodes.find((n: { id: string }) => n.id === "fix").prompt = "Use {{nodes.ghost.output}}"
