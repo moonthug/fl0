@@ -1,4 +1,5 @@
 import type { NodeSkill } from "./executor.ts"
+import type { Workspace } from "./workspaces.ts"
 
 export type RunStatus = "succeeded" | "failed" | "stuck" | "stopped"
 
@@ -10,6 +11,9 @@ export type RunEvent =
   | { kind: "node.failed"; runId: string; nodeId: string; reason: string; costUsd?: number; skills?: NodeSkill[] }
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
   | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string }
+  | { kind: "workspace.opened"; runId: string; workspace: Workspace }
+  | { kind: "workspace.removed"; runId: string; path: string }
+  | { kind: "workspace.kept"; runId: string; path: string; reason: string }
 
 export type Stamped<E extends RunEvent = RunEvent> = E & { seq: number; at: string }
 

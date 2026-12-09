@@ -1,8 +1,8 @@
 import { resolve } from "node:path"
-import { AgentExecutor, Engine, SkillLibrary, basicExecutors } from "@fl0/engine"
+import { AgentExecutor, Engine, FlowWorkspaces, GitWorktrees, SharedFolder, SkillLibrary, basicExecutors } from "@fl0/engine"
 import { SqliteEventLog, openDb } from "@fl0/db"
 import { FlowFolder } from "./flows.ts"
-import { dbPath, flowsDir, libraryDir, repoRoot } from "./paths.ts"
+import { dbPath, flowsDir, libraryDir, repoRoot, worktreesDir } from "./paths.ts"
 import { printEvent } from "./run-printer.ts"
 
 const cwd = process.env.INIT_CWD ?? process.cwd()
@@ -38,7 +38,11 @@ async function run([target, ...pairs]: string[]) {
   if (!entry.ok) return validate([entry.file])
 
   const log = new SqliteEventLog(openDb(dbPath))
-  const engine = new Engine({ log, executors: { ...basicExecutors, agent: new AgentExecutor({ library }) }, workspace: repoRoot })
+  const workspaces = new FlowWorkspaces({
+    shared: new SharedFolder(repoRoot),
+    worktree: new GitWorktrees({ repo: repoRoot, root: worktreesDir }),
+  })
+  const engine = new Engine({ log, executors: { ...basicExecutors, agent: new AgentExecutor({ library }) }, workspaces })
   const runId = engine.start(entry.flow, triggerFrom(pairs))
 
   for (const e of log.read(runId)) printEvent(e)

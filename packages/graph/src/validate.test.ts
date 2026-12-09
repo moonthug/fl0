@@ -44,6 +44,21 @@ describe("validateFlow", () => {
     expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "nodes.fix.prompt" }] })
   })
 
+  it("rejects a branch name that reads a node's output", () => {
+    const f = clone()
+    f.workspace = { type: "worktree", branch: "fl0/{{nodes.triage.output.summary}}" }
+
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "workspace.branch" }] })
+  })
+
+  it("gives a flow without a workspace the shared folder", () => {
+    const f = clone()
+    delete f.workspace
+    const result = validateFlow(f)
+
+    expect(result.ok && result.flow.workspace).toEqual({ type: "shared" })
+  })
+
   it("rejects invalid JSONata in an edge condition", () => {
     const f = clone()
     f.edges[0].when = "output = ("

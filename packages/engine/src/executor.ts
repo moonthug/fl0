@@ -7,9 +7,9 @@ export type NodeResult =
   | { kind: "waiting"; until: Date }
   | { kind: "failed"; reason: string; costUsd?: number; skills?: NodeSkill[] }
 
-// What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}.
+// What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}, {{run.branch}}.
 export type TemplateData = {
-  run: { id: string }
+  run: { id: string; branch?: string }
   trigger: unknown
   nodes: Record<string, { output: unknown }>
 }
