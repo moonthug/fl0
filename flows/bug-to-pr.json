@@ -1,0 +1,222 @@
+{
+  "id": "bug-to-pr",
+  "name": "Bug to PR",
+  "version": 1,
+  "policy": {
+    "budgetUsd": 5,
+    "guard": [
+      "git push\\b.*\\bmain\\b",
+      "--force",
+      "gh pr merge",
+      "gh release"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "bug",
+      "type": "trigger",
+      "label": "Bug filed",
+      "source": "adapter",
+      "adapter": "itsaplan",
+      "event": "issue.ready",
+      "x": 0,
+      "y": 180
+    },
+    {
+      "id": "board-start",
+      "type": "store",
+      "label": "Ticket to In Progress",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "state": "started"
+      },
+      "x": 300,
+      "y": -20
+    },
+    {
+      "id": "triage",
+      "type": "agent",
+      "label": "Triage",
+      "skills": [
+        "triage",
+        "repo-map"
+      ],
+      "prompt": "Reproduce {{trigger.issue.key}}: {{trigger.issue.title}}. Say whether it is clear enough to fix, and if not, the one question to ask.",
+      "output": {
+        "type": "object",
+        "required": [
+          "clear",
+          "summary",
+          "question"
+        ],
+        "properties": {
+          "clear": {
+            "type": "boolean"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        }
+      },
+      "x": 300,
+      "y": 180
+    },
+    {
+      "id": "clear",
+      "type": "decision",
+      "label": "Clear enough?",
+      "mode": "expr",
+      "expr": "nodes.triage.output.clear",
+      "x": 600,
+      "y": 180
+    },
+    {
+      "id": "ask",
+      "type": "human",
+      "label": "Ask reporter",
+      "channel": "telegram",
+      "timeoutMin": 30,
+      "question": "{{nodes.triage.output.question}}",
+      "x": 600,
+      "y": 360
+    },
+    {
+      "id": "fix",
+      "type": "agent",
+      "label": "Fix test-first",
+      "skills": [
+        "tdd",
+        "conventions"
+      ],
+      "session": "resume",
+      "prompt": "Fix the bug described here, test first.\n\n{{nodes.triage.output.summary}}\n\nReporter's answer, if any: {{nodes.ask.output.answer}}\nLast gate output, if any: {{nodes.gates.output.stdout}}",
+      "output": {
+        "type": "object",
+        "required": [
+          "summary",
+          "files"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "x": 900,
+      "y": 180
+    },
+    {
+      "id": "gates",
+      "type": "gate",
+      "label": "Gates pass?",
+      "cmd": [
+        "pnpm",
+        "turbo",
+        "run",
+        "typecheck",
+        "test"
+      ],
+      "x": 1200,
+      "y": 180
+    },
+    {
+      "id": "pr",
+      "type": "store",
+      "label": "Open PR",
+      "adapter": "github",
+      "op": "openPullRequest",
+      "args": {
+        "title": "{{trigger.issue.key}}: {{nodes.fix.output.summary}}"
+      },
+      "x": 1500,
+      "y": 180
+    },
+    {
+      "id": "board-review",
+      "type": "store",
+      "label": "Ticket to In Review",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "column": "In Review"
+      },
+      "x": 1500,
+      "y": -20
+    }
+  ],
+  "edges": [
+    {
+      "id": "bug-board",
+      "from": "bug",
+      "to": "board-start"
+    },
+    {
+      "id": "bug-triage",
+      "from": "bug",
+      "to": "triage",
+      "label": "ticket"
+    },
+    {
+      "id": "triage-clear",
+      "from": "triage",
+      "to": "clear"
+    },
+    {
+      "id": "clear-yes",
+      "from": "clear",
+      "to": "fix",
+      "when": "output = true",
+      "label": "yes"
+    },
+    {
+      "id": "clear-no",
+      "from": "clear",
+      "to": "ask",
+      "when": "output = false",
+      "label": "no"
+    },
+    {
+      "id": "ask-fix",
+      "from": "ask",
+      "to": "fix",
+      "label": "answer"
+    },
+    {
+      "id": "fix-gates",
+      "from": "fix",
+      "to": "gates"
+    },
+    {
+      "id": "gates-fail",
+      "from": "gates",
+      "to": "fix",
+      "when": "output.exitCode != 0",
+      "maxTraversals": 3,
+      "label": "fail"
+    },
+    {
+      "id": "gates-pass",
+      "from": "gates",
+      "to": "pr",
+      "when": "output.exitCode = 0",
+      "label": "pass"
+    },
+    {
+      "id": "pr-board",
+      "from": "pr",
+      "to": "board-review"
+    }
+  ]
+}

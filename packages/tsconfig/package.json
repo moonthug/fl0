@@ -1,0 +1,1 @@
+{ "name": "@fl0/tsconfig", "private": true, "files": ["*.json"] }

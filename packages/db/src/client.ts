@@ -1,0 +1,12 @@
+import Database from "better-sqlite3"
+import { drizzle } from "drizzle-orm/better-sqlite3"
+import * as schema from "./schema.ts"
+
+export function openDb(path: string) {
+  const sqlite = new Database(path)
+  sqlite.pragma("journal_mode = WAL")
+
+  return drizzle(sqlite, { schema })
+}
+
+export type Db = ReturnType<typeof openDb>

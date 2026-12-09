@@ -1,0 +1,18 @@
+# AGENTS.md
+
+fl0 runs **Flows**: graphs drawn on a canvas and executed by an engine. Use the words in [GLOSSARY.md](GLOSSARY.md) in code, docs and tickets: a Flow is never a factory, pipeline or workflow.
+
+## Working here
+
+- **Done** means `pnpm typecheck && pnpm test` is green, and `pnpm fl0 validate` passes after any change to `packages/graph` or `flows/`.
+- **fl0 is built by fl0** ([ADR 0001](docs/adr/0001-dogfood-fl0.md)). Build what the dogfood flow needs next; a feature is done when that flow uses it.
+- **Decisions** that are hard to reverse get an ADR in `docs/adr/`, numbered in sequence.
+
+## Conventions
+
+- `@fl0/graph` is the contract the canvas, engine and plugin share, and it runs in the browser: keep it free of `node:` imports and I/O.
+- Internal packages export TypeScript source (`"exports": "./src/index.ts"`) and import with `.ts` extensions. Only apps build.
+- Tailwind only sees complete class names, so map node types to full class strings (see `apps/web/src/nodes/NodeCard.tsx`), never `border-node-${type}`.
+- The custom daisyUI theme in `apps/web/src/app.css` defines every size, radius and border variable; components render without padding if one is missing.
+- A new dependency with an install script fails `pnpm install` until approved: `pnpm approve-builds <package>`.
+- Comments are one line and say why.

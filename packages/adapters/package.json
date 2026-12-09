@@ -1,0 +1,19 @@
+{
+  "name": "@fl0/adapters",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "vitest run --passWithNoTests"
+  },
+  "dependencies": {
+    "@fl0/graph": "workspace:*",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@fl0/tsconfig": "workspace:*"
+  }
+}
