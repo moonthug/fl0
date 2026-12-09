@@ -1,0 +1,19 @@
+{
+  "id": "self-check",
+  "name": "Self check",
+  "version": 1,
+  "policy": { "budgetUsd": 1, "guard": [] },
+  "nodes": [
+    { "id": "start", "type": "trigger", "label": "Run it", "source": "manual", "x": 0, "y": 100 },
+    { "id": "checks", "type": "gate", "label": "Typecheck and test", "cmd": ["pnpm", "turbo", "run", "typecheck", "test", "--output-logs=errors-only"], "x": 300, "y": 100 },
+    { "id": "green", "type": "decision", "label": "Green?", "mode": "expr", "expr": "nodes.checks.output.exitCode = 0", "x": 600, "y": 100 },
+    { "id": "ok", "type": "script", "label": "Say so", "cmd": ["node", "-e", "console.log('fl0 is green')"], "x": 900, "y": 0 },
+    { "id": "not-ok", "type": "script", "label": "Fail with the log", "cmd": ["node", "-e", "console.error(process.argv[1]); process.exit(1)", "{{nodes.checks.output.stdout}}"], "x": 900, "y": 200 }
+  ],
+  "edges": [
+    { "id": "start-checks", "from": "start", "to": "checks" },
+    { "id": "checks-green", "from": "checks", "to": "green" },
+    { "id": "green-yes", "from": "green", "to": "ok", "when": "output = true", "label": "yes" },
+    { "id": "green-no", "from": "green", "to": "not-ok", "when": "output = false", "label": "no" }
+  ]
+}

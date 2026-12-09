@@ -1,3 +1,5 @@
+export type RunStatus = "succeeded" | "failed" | "stuck" | "stopped"
+
 export type RunEvent =
   | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; trigger: unknown }
   | { kind: "node.started"; runId: string; nodeId: string }
@@ -5,24 +7,43 @@ export type RunEvent =
   | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number }
   | { kind: "node.failed"; runId: string; nodeId: string; reason: string }
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
-  | { kind: "run.finished"; runId: string; status: "succeeded" | "failed" | "stopped" }
+  | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string }
 
 export type Stamped<E extends RunEvent = RunEvent> = E & { seq: number; at: string }
+
+export type Listener = (event: Stamped) => void
 
 export interface EventLog {
   append(event: RunEvent): Stamped
   read(runId: string): Stamped[]
-  subscribe(runId: string, listener: (event: Stamped) => void): () => void
+  subscribe(runId: string, listener: Listener): () => void
+}
+
+// Fans appended events out to subscribers of their run; shared by every EventLog.
+export class Listeners {
+  private byRun = new Map<string, Set<Listener>>()
+
+  notify(event: Stamped) {
+    this.byRun.get(event.runId)?.forEach(listener => listener(event))
+  }
+
+  add(runId: string, listener: Listener): () => void {
+    const set = this.byRun.get(runId) ?? new Set()
+    set.add(listener)
+    this.byRun.set(runId, set)
+
+    return () => set.delete(listener)
+  }
 }
 
 export class MemoryEventLog implements EventLog {
   private events: Stamped[] = []
-  private listeners = new Map<string, Set<(event: Stamped) => void>>()
+  private listeners = new Listeners()
 
   append(event: RunEvent): Stamped {
     const stamped = { ...event, seq: this.events.length + 1, at: new Date().toISOString() }
     this.events.push(stamped)
-    this.listeners.get(event.runId)?.forEach(listener => listener(stamped))
+    this.listeners.notify(stamped)
 
     return stamped
   }
@@ -31,11 +52,7 @@ export class MemoryEventLog implements EventLog {
     return this.events.filter(e => e.runId === runId)
   }
 
-  subscribe(runId: string, listener: (event: Stamped) => void): () => void {
-    const set = this.listeners.get(runId) ?? new Set()
-    set.add(listener)
-    this.listeners.set(runId, set)
-
-    return () => set.delete(listener)
+  subscribe(runId: string, listener: Listener): () => void {
+    return this.listeners.add(runId, listener)
   }
 }
