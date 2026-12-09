@@ -27,4 +27,16 @@ pnpm fl0 run self-check  # run a flow: here, fl0 typechecks and tests itself
 pnpm typecheck && pnpm test
 ```
 
+### Run fl0 on fl0 from a pinned release
+
+A flow that edits fl0 itself, such as `bug-to-pr`, runs from a tagged release in its own checkout, never from the checkout it works on ([ADR 0001](docs/adr/0001-dogfood-fl0.md)). Its runs work in worktrees of this repo.
+
+```bash
+pnpm fl0 release v0.1                     # tag HEAD locally, install it in ~/.fl0/releases/v0.1, check it and pin it
+~/.fl0/bin/fl0 run bug-to-pr issue.key=FL0-14
+pnpm fl0 release                          # show the pinned release
+```
+
+The tag stays local until you push it. `FL0_HOME` moves `~/.fl0`; `FL0_UNPINNED=1` runs such a flow from a development checkout anyway.
+
 Requires Node 24+ and pnpm.
