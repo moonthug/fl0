@@ -4,8 +4,8 @@ export type RunEvent =
   | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; trigger: unknown }
   | { kind: "node.started"; runId: string; nodeId: string }
   | { kind: "node.waiting"; runId: string; nodeId: string; until: string }
-  | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number }
-  | { kind: "node.failed"; runId: string; nodeId: string; reason: string }
+  | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string }
+  | { kind: "node.failed"; runId: string; nodeId: string; reason: string; costUsd?: number }
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
   | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string }
 

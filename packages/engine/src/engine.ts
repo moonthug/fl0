@@ -53,7 +53,7 @@ export class Engine {
     const result = await this.execute(node, state, signal)
 
     if (result.kind === "failed") {
-      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason })
+      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, costUsd: result.costUsd })
 
       return this.finish(runId, "failed", `${node.id}: ${result.reason}`)
     }
@@ -64,7 +64,7 @@ export class Engine {
       return { status: "waiting", reason: `${node.id} is waiting until ${result.until.toISOString()}` }
     }
 
-    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0 })
+    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId })
 
     return this.follow(flow, runId, node, result.output)
   }
@@ -74,7 +74,9 @@ export class Engine {
     if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet` }
 
     try {
-      return await executor.run(node, { runId: state.runId, data: state.data(), workspace: this.options.workspace }, signal)
+      const ctx = { runId: state.runId, data: state.data(), workspace: this.options.workspace, session: state.sessionOf(node.id) }
+
+      return await executor.run(node, ctx, signal)
     } catch (err) {
       return { kind: "failed", reason: (err as Error).message }
     }

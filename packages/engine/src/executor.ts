@@ -1,9 +1,9 @@
 import type { FlowNode, NodeType } from "@fl0/graph"
 
 export type NodeResult =
-  | { kind: "finished"; output: unknown; costUsd?: number }
+  | { kind: "finished"; output: unknown; costUsd?: number; sessionId?: string }
   | { kind: "waiting"; until: Date }
-  | { kind: "failed"; reason: string }
+  | { kind: "failed"; reason: string; costUsd?: number }
 
 // What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}.
 export type TemplateData = {
@@ -16,6 +16,8 @@ export interface RunContext {
   runId: string
   data: TemplateData
   workspace: string
+  // The agent session this node last finished with, for `session: "resume"`.
+  session?: string
 }
 
 export interface Executor<T extends NodeType = NodeType> {
