@@ -1,33 +1,58 @@
 import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { renderTemplate } from "@fl0/graph"
-import type { Executor, NodeResult, RunContext } from "../executor.ts"
+import type { Executor, NodeResult, NodeSkill, RunContext } from "../executor.ts"
+import type { ResolvedSkill, SkillLibrary } from "../skills.ts"
 
 type AgentNode = Parameters<Executor<"agent">["run"]>[0]
+type ResultMessage = Extract<SDKMessage, { type: "result" }>
 
 export type QueryFn = (params: { prompt: string; options?: Options }) => AsyncIterable<SDKMessage>
 
+export interface AgentExecutorOptions {
+  library: SkillLibrary
+  query?: QueryFn
+}
+
 // One Claude Agent SDK query per agent node, on the user's Claude Code login.
 export class AgentExecutor implements Executor<"agent"> {
-  constructor(private readonly query: QueryFn = sdkQuery) {}
+  private readonly query: QueryFn
+
+  constructor(private readonly options: AgentExecutorOptions) {
+    this.query = options.query ?? sdkQuery
+  }
 
   async run(node: AgentNode, ctx: RunContext, signal: AbortSignal): Promise<NodeResult> {
+    const { skills, missing } = this.options.library.resolve(node.skills, ctx.workspace)
+    if (missing.length) return { kind: "failed", reason: `unknown skills: ${missing.join(", ")}` }
+
+    const recorded: NodeSkill[] = skills.map(({ name, source, hash }) => ({ name, source, hash }))
     const abortController = new AbortController()
     signal.addEventListener("abort", () => abortController.abort(), { once: true })
 
     const messages = this.query({
       prompt: renderTemplate(node.prompt, ctx.data),
-      options: this.options(node, ctx, abortController),
+      options: this.sdkOptions(node, ctx, skills, abortController),
     })
 
     for await (const message of messages) {
-      if (message.type === "result") return this.result(message)
+      if (message.type === "system" && message.subtype === "init") {
+        const unloaded = skills.filter(s => !message.skills.includes(s.sdkName)).map(s => s.name)
+        if (unloaded.length) {
+          abortController.abort()
+
+          return { kind: "failed", reason: `skills did not load: ${unloaded.join(", ")}`, skills: recorded }
+        }
+      }
+
+      if (message.type === "result") return { ...this.result(message), skills: recorded }
     }
 
-    return { kind: "failed", reason: "the agent ended without a result" }
+    return { kind: "failed", reason: "the agent ended without a result", skills: recorded }
   }
 
-  private options(node: AgentNode, ctx: RunContext, abortController: AbortController): Options {
+  private sdkOptions(node: AgentNode, ctx: RunContext, skills: ResolvedSkill[], abortController: AbortController): Options {
     const resume = node.session === "resume" ? ctx.session : undefined
+    const usesLibrary = skills.some(s => s.source === "library")
 
     return {
       cwd: ctx.workspace,
@@ -37,15 +62,17 @@ export class AgentExecutor implements Executor<"agent"> {
       // Headless: anything outside the node's tools is denied rather than asked about.
       permissionMode: "dontAsk",
       allowedTools: node.tools,
+      // Project settings only, so the user's own skills and plugins stay out of the run.
       settingSources: ["project"],
-      skills: node.skills,
+      skills: skills.map(s => s.sdkName),
+      plugins: usesLibrary ? [{ type: "local", path: this.options.library.dir }] : [],
       outputFormat: { type: "json_schema", schema: node.output },
       abortController,
       ...(resume ? { resume } : {}),
     }
   }
 
-  private result(message: Extract<SDKMessage, { type: "result" }>): NodeResult {
+  private result(message: ResultMessage): Exclude<NodeResult, { kind: "waiting" }> {
     const costUsd = message.total_cost_usd
 
     if (message.subtype !== "success") return { kind: "failed", reason: `agent stopped: ${message.subtype}`, costUsd }

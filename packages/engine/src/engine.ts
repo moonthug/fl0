@@ -4,13 +4,14 @@ import type { Flow, FlowNode } from "@fl0/graph"
 import type { EventLog, RunStatus } from "./events.ts"
 import type { Executors, NodeResult } from "./executor.ts"
 import { RunState } from "./state.ts"
+import type { Workspace, Workspaces } from "./workspaces.ts"
 
 export type RunOutcome = { status: RunStatus | "waiting"; reason?: string }
 
 export interface EngineOptions {
   log: EventLog
   executors: Executors
-  workspace: string
+  workspaces: Workspaces
 }
 
 export class Engine {
@@ -30,6 +31,20 @@ export class Engine {
     const flow = this.flows.get(runId)
     if (!flow) throw new Error(`unknown run ${runId}`)
 
+    let workspace: Workspace
+    try {
+      workspace = await this.open(flow, runId)
+    } catch (err) {
+      return this.finish(runId, "failed", `no workspace: ${(err as Error).message}`)
+    }
+
+    const outcome = await this.loop(flow, runId, signal)
+    if (outcome.status !== "waiting") await this.close(runId, workspace)
+
+    return outcome
+  }
+
+  private async loop(flow: Flow, runId: string, signal: AbortSignal): Promise<RunOutcome> {
     for (;;) {
       const state = this.state(flow, runId)
       const node = state.ready()[0]
@@ -53,7 +68,7 @@ export class Engine {
     const result = await this.execute(node, state, signal)
 
     if (result.kind === "failed") {
-      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, costUsd: result.costUsd })
+      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, costUsd: result.costUsd, skills: result.skills })
 
       return this.finish(runId, "failed", `${node.id}: ${result.reason}`)
     }
@@ -64,7 +79,7 @@ export class Engine {
       return { status: "waiting", reason: `${node.id} is waiting until ${result.until.toISOString()}` }
     }
 
-    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId })
+    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId, skills: result.skills })
 
     return this.follow(flow, runId, node, result.output)
   }
@@ -74,7 +89,7 @@ export class Engine {
     if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet` }
 
     try {
-      const ctx = { runId: state.runId, data: state.data(), workspace: this.options.workspace, session: state.sessionOf(node.id) }
+      const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, session: state.sessionOf(node.id) }
 
       return await executor.run(node, ctx, signal)
     } catch (err) {
@@ -108,6 +123,26 @@ export class Engine {
     const reason = exhausted.length ? exhausted.join("; ") : `no edge out of ${node.id} matched`
 
     return this.finish(runId, "stuck", reason)
+  }
+
+  // A run resumed after waiting keeps the workspace it opened first.
+  private async open(flow: Flow, runId: string): Promise<Workspace> {
+    const state = this.state(flow, runId)
+    if (state.workspace) return state.workspace
+
+    const workspace = await this.options.workspaces.open({ runId, flow, trigger: state.trigger })
+    this.options.log.append({ kind: "workspace.opened", runId, workspace })
+
+    return workspace
+  }
+
+  // A workspace that can't be removed without losing work is kept and reported on the run.
+  private async close(runId: string, workspace: Workspace) {
+    const { log, workspaces } = this.options
+    const closed = await workspaces.close(workspace).catch((err: Error) => ({ removed: false as const, reason: err.message }))
+
+    if (closed.removed) log.append({ kind: "workspace.removed", runId, path: workspace.path })
+    else if (closed.reason) log.append({ kind: "workspace.kept", runId, path: workspace.path, reason: closed.reason })
   }
 
   private state(flow: Flow, runId: string): RunState {

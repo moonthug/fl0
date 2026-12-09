@@ -11,6 +11,10 @@
       "gh release"
     ]
   },
+  "workspace": {
+    "type": "worktree",
+    "branch": "fl0/{{trigger.issue.key}}"
+  },
   "nodes": [
     {
       "id": "bug",
@@ -39,10 +43,7 @@
       "id": "triage",
       "type": "agent",
       "label": "Triage",
-      "skills": [
-        "triage",
-        "repo-map"
-      ],
+      "skills": [],
       "prompt": "Reproduce {{trigger.issue.key}}: {{trigger.issue.title}}. Say whether it is clear enough to fix, and if not, the one question to ask.",
       "output": {
         "type": "object",
@@ -91,7 +92,7 @@
       "label": "Fix test-first",
       "skills": [
         "tdd",
-        "conventions"
+        "fl0-done"
       ],
       "session": "resume",
       "prompt": "Fix the bug described here, test first.\n\n{{nodes.triage.output.summary}}\n\nReporter's answer, if any: {{nodes.ask.output.answer}}\nLast gate output, if any: {{nodes.gates.output.stdout}}",
