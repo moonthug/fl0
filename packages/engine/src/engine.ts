@@ -89,7 +89,7 @@ export class Engine {
     if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet` }
 
     try {
-      const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, session: state.sessionOf(node.id) }
+      const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, policy: state.flow.policy, session: state.sessionOf(node.id) }
 
       return await executor.run(node, ctx, signal)
     } catch (err) {
