@@ -95,8 +95,8 @@ export function launcherScript(home: string, repo: string): string {
 [ -n "$FL0_HOME" ] || FL0_HOME=${quote(home)}
 [ -n "$FL0_REPO" ] || FL0_REPO=${quote(repo)}
 [ -n "$FL0_DB" ] || FL0_DB=${quote(join(home, "fl0.db"))}
-[ -n "$INIT_CWD" ] || INIT_CWD="$PWD"
-export FL0_HOME FL0_REPO FL0_DB INIT_CWD
+FL0_CWD="$PWD"
+export FL0_HOME FL0_REPO FL0_DB FL0_CWD
 exec pnpm --silent --dir ${quote(join(home, "current"))} fl0 "$@"
 `
 }
