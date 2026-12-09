@@ -10,7 +10,9 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
-    "@fl0/graph": "workspace:*"
+    "@fl0/graph": "workspace:*",
+    "execa": "^10.2.1",
+    "jsonata": "^2.3.2"
   },
   "devDependencies": {
     "@fl0/tsconfig": "workspace:*"

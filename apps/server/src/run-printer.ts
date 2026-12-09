@@ -1,0 +1,30 @@
+import type { Stamped } from "@fl0/engine"
+
+const started = new Map<string, number>()
+
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`
+
+// One line per event, for following a run in the terminal.
+export function printEvent(e: Stamped) {
+  switch (e.kind) {
+    case "run.started":
+      return console.log(`run ${e.runId} · ${e.flowId} v${e.flowVersion}`)
+    case "node.started":
+      started.set(e.nodeId, Date.parse(e.at))
+      return console.log(`  ▶ ${e.nodeId}`)
+    case "node.finished": {
+      const took = seconds(Date.parse(e.at) - (started.get(e.nodeId) ?? Date.parse(e.at)))
+      const exit = typeof e.output === "object" && e.output && "exitCode" in e.output ? ` exit ${e.output.exitCode}` : ""
+      const cost = e.costUsd ? ` $${e.costUsd.toFixed(2)}` : ""
+      return console.log(`  ✓ ${e.nodeId}${exit}${cost} ${took}`)
+    }
+    case "node.failed":
+      return console.log(`  ✗ ${e.nodeId}: ${e.reason}`)
+    case "node.waiting":
+      return console.log(`  … ${e.nodeId} waiting until ${e.until}`)
+    case "edge.taken":
+      return console.log(`  → ${e.edgeId}${e.traversal > 1 ? ` (${e.traversal})` : ""}`)
+    case "run.finished":
+      return console.log(`${e.status}${e.reason ? `: ${e.reason}` : ""}`)
+  }
+}

@@ -1,14 +1,15 @@
 import { resolve } from "node:path"
+import { Engine, basicExecutors } from "@fl0/engine"
+import { SqliteEventLog, openDb } from "@fl0/db"
 import { FlowFolder } from "./flows.ts"
-import { flowsDir } from "./paths.ts"
+import { dbPath, flowsDir, repoRoot } from "./paths.ts"
+import { printEvent } from "./run-printer.ts"
 
-const [command, ...args] = process.argv.slice(2)
+const cwd = process.env.INIT_CWD ?? process.cwd()
+const folder = new FlowFolder(flowsDir)
 
 async function validate(files: string[]) {
-  const folder = new FlowFolder(flowsDir)
-  const entries = files.length
-    ? await Promise.all(files.map(f => folder.load(resolve(process.env.INIT_CWD ?? process.cwd(), f))))
-    : await folder.list()
+  const entries = files.length ? await Promise.all(files.map(f => folder.load(resolve(cwd, f)))) : await folder.list()
 
   for (const entry of entries) {
     if (entry.ok) {
@@ -23,12 +24,55 @@ async function validate(files: string[]) {
   return entries.every(e => e.ok) ? 0 : 1
 }
 
-const commands: Record<string, (args: string[]) => Promise<number>> = { validate }
+// fl0 run <flow id or file> [key=value ...]; dotted keys nest, so issue.key=FL0-1 gives { issue: { key } }.
+async function run([target, ...pairs]: string[]) {
+  if (!target) return usage(1)
 
-const run = command ? commands[command] : undefined
-if (!run) {
-  console.log("usage: pnpm fl0 validate [flows/*.json]")
-  process.exit(command ? 1 : 0)
+  const entry = target.endsWith(".json") ? await folder.load(resolve(cwd, target)) : await folder.get(target)
+  if (!entry) {
+    console.log(`no flow "${target}" in flows/`)
+
+    return 1
+  }
+  if (!entry.ok) return validate([entry.file])
+
+  const log = new SqliteEventLog(openDb(dbPath))
+  const engine = new Engine({ log, executors: basicExecutors, workspace: repoRoot })
+  const runId = engine.start(entry.flow, triggerFrom(pairs))
+
+  for (const e of log.read(runId)) printEvent(e)
+  log.subscribe(runId, printEvent)
+
+  const controller = new AbortController()
+  process.once("SIGINT", () => controller.abort())
+
+  const outcome = await engine.run(runId, controller.signal)
+
+  return outcome.status === "succeeded" ? 0 : 1
 }
 
-process.exit(await run(args))
+function triggerFrom(pairs: string[]) {
+  const trigger: Record<string, unknown> = {}
+
+  for (const pair of pairs) {
+    const [path, ...rest] = pair.split("=")
+    const keys = path!.split(".")
+    let at = trigger
+    for (const key of keys.slice(0, -1)) at = (at[key] ??= {}) as Record<string, unknown>
+    at[keys.at(-1)!] = rest.join("=")
+  }
+
+  return trigger
+}
+
+function usage(code: number) {
+  console.log("usage: pnpm fl0 validate [flows/*.json]\n       pnpm fl0 run <flow> [key=value ...]")
+
+  return code
+}
+
+const commands: Record<string, (args: string[]) => Promise<number>> = { validate, run }
+const [command, ...args] = process.argv.slice(2)
+const handler = command ? commands[command] : undefined
+
+process.exit(handler ? await handler(args) : usage(command ? 1 : 0))

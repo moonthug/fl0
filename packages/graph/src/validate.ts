@@ -114,6 +114,8 @@ function templatedFields(node: FlowNode): [string, string][] {
     case "agent": return [["prompt", node.prompt]]
     case "human": return [["question", node.question]]
     case "store": return Object.entries(node.args).map(([k, v]) => [`args.${k}`, v])
+    case "script":
+    case "gate": return node.cmd.map((part, i) => [`cmd.${i}`, part])
     default: return []
   }
 }
