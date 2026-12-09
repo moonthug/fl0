@@ -1,11 +1,13 @@
+import type { NodeSkill } from "./executor.ts"
+
 export type RunStatus = "succeeded" | "failed" | "stuck" | "stopped"
 
 export type RunEvent =
   | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; trigger: unknown }
   | { kind: "node.started"; runId: string; nodeId: string }
   | { kind: "node.waiting"; runId: string; nodeId: string; until: string }
-  | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string }
-  | { kind: "node.failed"; runId: string; nodeId: string; reason: string; costUsd?: number }
+  | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string; skills?: NodeSkill[] }
+  | { kind: "node.failed"; runId: string; nodeId: string; reason: string; costUsd?: number; skills?: NodeSkill[] }
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
   | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string }
 

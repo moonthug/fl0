@@ -14,7 +14,7 @@ Draw a flow, and run it. Agent nodes run the Claude Agent SDK with the skills yo
 | `packages/adapters` | GitHub and itsaplan adapters |
 | `packages/db` | Drizzle schema for SQLite |
 | `flows/` | Flow graphs as JSON |
-| `skills/` | The skill library |
+| `library/` | The skill library: skills any flow can pin, loaded as the `fl0` plugin |
 | `docs/adr/` | Decisions, and [GLOSSARY.md](GLOSSARY.md) for the words we use |
 
 ## Use

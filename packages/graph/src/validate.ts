@@ -8,7 +8,10 @@ export type Validation =
   | { ok: true; flow: Flow }
   | { ok: false; issues: Issue[] }
 
-export function validateFlow(input: unknown): Validation {
+// `skills` lists the skill names that exist; leave it out where they can't be looked up, as in the browser.
+export type ValidationContext = { skills?: readonly string[] }
+
+export function validateFlow(input: unknown, context: ValidationContext = {}): Validation {
   const parsed = Flow.safeParse(input)
   if (!parsed.success) {
     return { ok: false, issues: parsed.error.issues.map(i => ({ path: i.path.join("."), message: i.message })) }
@@ -21,9 +24,20 @@ export function validateFlow(input: unknown): Validation {
     ...checkTriggers(flow),
     ...checkLoops(flow),
     ...checkTemplates(flow),
+    ...checkSkills(flow, context.skills),
   ]
 
   return issues.length ? { ok: false, issues } : { ok: true, flow }
+}
+
+function checkSkills({ nodes }: Flow, known?: readonly string[]): Issue[] {
+  if (!known) return []
+
+  return nodes.flatMap(node =>
+    node.type === "agent"
+      ? node.skills.filter(s => !known.includes(s)).map(s => ({ path: `nodes.${node.id}.skills`, message: `unknown skill "${s}"` }))
+      : [],
+  )
 }
 
 function checkIds({ nodes, edges }: Flow): Issue[] {
