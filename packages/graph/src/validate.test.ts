@@ -1,0 +1,42 @@
+import { readFileSync } from "node:fs"
+import { describe, expect, it } from "vitest"
+import { validateFlow } from "./validate.ts"
+
+const bugToPr = JSON.parse(readFileSync(new URL("../../../flows/bug-to-pr.json", import.meta.url), "utf8"))
+const clone = () => structuredClone(bugToPr)
+
+describe("validateFlow", () => {
+  it("accepts the bug-to-pr flow", () => {
+    const result = validateFlow(bugToPr)
+
+    expect(result.ok ? [] : result.issues).toEqual([])
+  })
+
+  it("rejects an edge to an unknown node", () => {
+    const f = clone()
+    f.edges.push({ id: "bad", from: "fix", to: "nowhere" })
+
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "edges.bad.to" }] })
+  })
+
+  it("rejects a loop with no traversal limit", () => {
+    const f = clone()
+    delete f.edges.find((e: { id: string }) => e.id === "gates-fail").maxTraversals
+
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ message: expect.stringContaining("unbounded loop") }] })
+  })
+
+  it("rejects a template that reads a node that does not exist", () => {
+    const f = clone()
+    f.nodes.find((n: { id: string }) => n.id === "fix").prompt = "Use {{nodes.ghost.output}}"
+
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "nodes.fix.prompt" }] })
+  })
+
+  it("rejects invalid JSONata in an edge condition", () => {
+    const f = clone()
+    f.edges[0].when = "output = ("
+
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ message: expect.stringContaining("invalid JSONata") }] })
+  })
+})

@@ -1,0 +1,123 @@
+import jsonata from "jsonata"
+import { Flow, type FlowEdge, type FlowNode } from "./schema.ts"
+import { templateRefs } from "./templates.ts"
+
+export type Issue = { path: string; message: string }
+
+export type Validation =
+  | { ok: true; flow: Flow }
+  | { ok: false; issues: Issue[] }
+
+export function validateFlow(input: unknown): Validation {
+  const parsed = Flow.safeParse(input)
+  if (!parsed.success) {
+    return { ok: false, issues: parsed.error.issues.map(i => ({ path: i.path.join("."), message: i.message })) }
+  }
+
+  const flow = parsed.data
+  const issues = [
+    ...checkIds(flow),
+    ...checkEdges(flow),
+    ...checkTriggers(flow),
+    ...checkLoops(flow),
+    ...checkTemplates(flow),
+  ]
+
+  return issues.length ? { ok: false, issues } : { ok: true, flow }
+}
+
+function checkIds({ nodes, edges }: Flow): Issue[] {
+  const dupes = (ids: string[]) => ids.filter((id, i) => ids.indexOf(id) !== i)
+
+  return [
+    ...dupes(nodes.map(n => n.id)).map(id => ({ path: `nodes.${id}`, message: "duplicate node id" })),
+    ...dupes(edges.map(e => e.id)).map(id => ({ path: `edges.${id}`, message: "duplicate edge id" })),
+  ]
+}
+
+function checkEdges({ nodes, edges }: Flow): Issue[] {
+  const ids = new Set(nodes.map(n => n.id))
+  const issues: Issue[] = []
+
+  for (const edge of edges) {
+    if (!ids.has(edge.from)) issues.push({ path: `edges.${edge.id}.from`, message: `unknown node "${edge.from}"` })
+    if (!ids.has(edge.to)) issues.push({ path: `edges.${edge.id}.to`, message: `unknown node "${edge.to}"` })
+    if (edge.when) {
+      try {
+        jsonata(edge.when)
+      } catch (err) {
+        issues.push({ path: `edges.${edge.id}.when`, message: `invalid JSONata: ${(err as Error).message}` })
+      }
+    }
+  }
+
+  return issues
+}
+
+function checkTriggers({ nodes, edges }: Flow): Issue[] {
+  const triggers = nodes.filter(n => n.type === "trigger")
+  const issues: Issue[] = triggers.length ? [] : [{ path: "nodes", message: "a flow needs at least one trigger" }]
+
+  for (const trigger of triggers) {
+    if (edges.some(e => e.to === trigger.id)) {
+      issues.push({ path: `nodes.${trigger.id}`, message: "a trigger cannot have incoming edges" })
+    }
+  }
+
+  return issues
+}
+
+// Every cycle must be bounded: with the limited edges removed, the graph must be acyclic.
+function checkLoops({ nodes, edges }: Flow): Issue[] {
+  const indegree = new Map(nodes.map(n => [n.id, 0]))
+  const open = edges.filter(e => e.maxTraversals === undefined && indegree.has(e.from) && indegree.has(e.to))
+  for (const e of open) indegree.set(e.to, (indegree.get(e.to) ?? 0) + 1)
+
+  const queue = [...indegree].filter(([, d]) => d === 0).map(([id]) => id)
+  let seen = 0
+  while (queue.length) {
+    const id = queue.shift()!
+    seen++
+    for (const e of open.filter(e => e.from === id)) {
+      const d = indegree.get(e.to)! - 1
+      indegree.set(e.to, d)
+      if (d === 0) queue.push(e.to)
+    }
+  }
+
+  if (seen === nodes.length) return []
+
+  const stuck = [...indegree].filter(([, d]) => d > 0).map(([id]) => id)
+
+  return [{ path: "edges", message: `unbounded loop through ${stuck.join(", ")}: give one edge maxTraversals` }]
+}
+
+function checkTemplates({ nodes }: Flow): Issue[] {
+  const ids = new Set(nodes.map(n => n.id))
+  const issues: Issue[] = []
+
+  for (const node of nodes) {
+    for (const [field, text] of templatedFields(node)) {
+      for (const ref of templateRefs(text)) {
+        const [root, id] = ref.split(".")
+        const valid = root === "trigger" || root === "run" || (root === "nodes" && id !== undefined && ids.has(id))
+        if (!valid) issues.push({ path: `nodes.${node.id}.${field}`, message: `unknown reference {{${ref}}}` })
+      }
+    }
+  }
+
+  return issues
+}
+
+function templatedFields(node: FlowNode): [string, string][] {
+  switch (node.type) {
+    case "agent": return [["prompt", node.prompt]]
+    case "human": return [["question", node.question]]
+    case "store": return Object.entries(node.args).map(([k, v]) => [`args.${k}`, v])
+    default: return []
+  }
+}
+
+export function outgoing(flow: Flow, nodeId: string): FlowEdge[] {
+  return flow.edges.filter(e => e.from === nodeId)
+}

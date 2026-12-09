@@ -1,0 +1,5 @@
+{
+  "name": "fl0",
+  "version": "0.0.1",
+  "description": "Remote control for fl0: start flow runs, answer their questions, and draw new flows from Claude Code."
+}

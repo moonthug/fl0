@@ -1,0 +1,54 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/style.css";
+
+@plugin "daisyui" {
+  themes: fl0 --default, light;
+}
+
+@plugin "daisyui/theme" {
+  name: "fl0";
+  color-scheme: dark;
+  --color-base-100: #0b1433;
+  --color-base-200: #111c45;
+  --color-base-300: #26346f;
+  --color-base-content: #eef0fa;
+  --color-primary: #8592ff;
+  --color-primary-content: #0b1433;
+  --color-secondary: #4fc1c6;
+  --color-secondary-content: #0b1433;
+  --color-neutral: #16224f;
+  --color-neutral-content: #eef0fa;
+  --color-info: #8592ff;
+  --color-success: #7be0a6;
+  --color-warning: #f7e463;
+  --color-error: #ff6b4e;
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.875rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@theme {
+  --color-node-trigger: #dfe4ff;
+  --color-node-agent: #8592ff;
+  --color-node-script: #4fc1c6;
+  --color-node-gate: #f5a24b;
+  --color-node-decision: #f7e463;
+  --color-node-store: #ff6b4e;
+  --color-node-human: #e58fd0;
+  --color-node-subflow: #aab3d8;
+}
+
+.react-flow {
+  --xy-background-color: var(--color-base-100);
+  --xy-edge-stroke: #7d88b8;
+  --xy-edge-label-background-color: var(--color-base-100);
+  --xy-edge-label-color: var(--color-base-content);
+  --xy-controls-button-background-color: var(--color-base-200);
+  --xy-controls-button-color: var(--color-base-content);
+  --xy-minimap-background-color: var(--color-base-200);
+}

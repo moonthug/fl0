@@ -1,0 +1,25 @@
+{
+  "name": "@fl0/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "typecheck": "tsc",
+    "test": "vitest run --passWithNoTests",
+    "fl0": "tsx src/cli.ts"
+  },
+  "dependencies": {
+    "@fl0/adapters": "workspace:*",
+    "@fl0/db": "workspace:*",
+    "@fl0/engine": "workspace:*",
+    "@fl0/graph": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "@hono/node-ws": "^1.3.2",
+    "hono": "^4.13.24"
+  },
+  "devDependencies": {
+    "@fl0/tsconfig": "workspace:*",
+    "tsx": "^4.23.15"
+  }
+}

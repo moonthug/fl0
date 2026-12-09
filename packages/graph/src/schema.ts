@@ -1,0 +1,104 @@
+import { z } from "zod"
+
+const Base = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  label: z.string(),
+  x: z.number(),
+  y: z.number(),
+  join: z.enum(["any", "all"]).default("any"),
+})
+
+const JsonSchema = z.record(z.string(), z.unknown())
+
+export const TriggerNode = Base.extend({
+  type: z.literal("trigger"),
+  source: z.enum(["manual", "cron", "adapter"]),
+  cron: z.string().optional(),
+  adapter: z.string().optional(),
+  event: z.string().optional(),
+})
+
+export const AgentNode = Base.extend({
+  type: z.literal("agent"),
+  prompt: z.string(),
+  skills: z.array(z.string()).default([]),
+  tools: z.array(z.string()).default(["Read", "Edit", "Bash", "Skill"]),
+  model: z.string().optional(),
+  output: JsonSchema,
+  maxTurns: z.number().int().positive().default(60),
+  budgetUsd: z.number().positive().default(2),
+  session: z.enum(["fresh", "resume"]).default("fresh"),
+})
+
+export const ScriptNode = Base.extend({
+  type: z.literal("script"),
+  cmd: z.array(z.string()).min(1),
+  timeoutSec: z.number().int().positive().default(600),
+})
+
+export const GateNode = Base.extend({
+  type: z.literal("gate"),
+  cmd: z.array(z.string()).min(1),
+  timeoutSec: z.number().int().positive().default(1800),
+})
+
+export const DecisionNode = Base.extend({
+  type: z.literal("decision"),
+  mode: z.enum(["expr", "judge"]),
+  expr: z.string().optional(),
+  rubric: z.string().optional(),
+})
+
+export const StoreNode = Base.extend({
+  type: z.literal("store"),
+  adapter: z.string(),
+  op: z.string(),
+  args: z.record(z.string(), z.string()).default({}),
+})
+
+export const HumanNode = Base.extend({
+  type: z.literal("human"),
+  channel: z.enum(["ui", "telegram"]),
+  question: z.string(),
+  timeoutMin: z.number().positive(),
+})
+
+export const SubflowNode = Base.extend({
+  type: z.literal("subflow"),
+  flow: z.string(),
+  each: z.string().optional(),
+})
+
+export const Node = z.discriminatedUnion("type", [
+  TriggerNode, AgentNode, ScriptNode, GateNode, DecisionNode, StoreNode, HumanNode, SubflowNode,
+])
+
+// `when` is JSONata, evaluated against the run context plus `output`: the source node's output.
+export const Edge = z.object({
+  id: z.string(),
+  from: z.string(),
+  to: z.string(),
+  when: z.string().optional(),
+  maxTraversals: z.number().int().positive().optional(),
+  label: z.string().optional(),
+})
+
+export const Policy = z.object({
+  budgetUsd: z.number().positive(),
+  guard: z.array(z.string()).default([]),
+})
+
+export const Flow = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  name: z.string(),
+  version: z.number().int().nonnegative(),
+  policy: Policy,
+  nodes: z.array(Node).min(1),
+  edges: z.array(Edge),
+})
+
+export type Flow = z.infer<typeof Flow>
+export type FlowNode = z.infer<typeof Node>
+export type FlowEdge = z.infer<typeof Edge>
+export type NodeType = FlowNode["type"]
+export const NODE_TYPES = Node.options.map(o => o.shape.type.value) as NodeType[]
