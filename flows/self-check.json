@@ -2,18 +2,106 @@
   "id": "self-check",
   "name": "Self check",
   "version": 1,
-  "policy": { "budgetUsd": 1, "guard": [] },
+  "policy": {
+    "budgetUsd": 1,
+    "guard": [],
+    "protect": []
+  },
+  "workspace": {
+    "type": "shared"
+  },
   "nodes": [
-    { "id": "start", "type": "trigger", "label": "Run it", "source": "manual", "x": 0, "y": 100 },
-    { "id": "checks", "type": "gate", "label": "Typecheck and test", "cmd": ["pnpm", "turbo", "run", "typecheck", "test", "--output-logs=errors-only"], "x": 300, "y": 100 },
-    { "id": "green", "type": "decision", "label": "Green?", "mode": "expr", "expr": "nodes.checks.output.exitCode = 0", "x": 600, "y": 100 },
-    { "id": "ok", "type": "script", "label": "Say so", "cmd": ["node", "-e", "console.log('fl0 is green')"], "x": 900, "y": 0 },
-    { "id": "not-ok", "type": "script", "label": "Fail with the log", "cmd": ["node", "-e", "console.error(process.argv[1]); process.exit(1)", "{{nodes.checks.output.stdout}}"], "x": 900, "y": 200 }
+    {
+      "id": "start",
+      "label": "Run it",
+      "x": 0,
+      "y": 100,
+      "join": "any",
+      "type": "trigger",
+      "source": "manual",
+      "config": {}
+    },
+    {
+      "id": "checks",
+      "label": "Typecheck and test",
+      "x": 300,
+      "y": 100,
+      "join": "any",
+      "type": "gate",
+      "cmd": [
+        "pnpm",
+        "turbo",
+        "run",
+        "typecheck",
+        "test",
+        "--output-logs=errors-only"
+      ],
+      "timeoutSec": 1800
+    },
+    {
+      "id": "green",
+      "label": "Green?",
+      "x": 600,
+      "y": 100,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.checks.output.exitCode = 0"
+    },
+    {
+      "id": "ok",
+      "label": "Say so",
+      "x": 900,
+      "y": 0,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "node",
+        "-e",
+        "console.log('fl0 is green')"
+      ],
+      "timeoutSec": 600
+    },
+    {
+      "id": "not-ok",
+      "label": "Fail with the log",
+      "x": 900,
+      "y": 200,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "node",
+        "-e",
+        "console.error(process.argv[1]); process.exit(1)",
+        "{{nodes.checks.output.stdout}}"
+      ],
+      "timeoutSec": 600
+    }
   ],
   "edges": [
-    { "id": "start-checks", "from": "start", "to": "checks" },
-    { "id": "checks-green", "from": "checks", "to": "green" },
-    { "id": "green-yes", "from": "green", "to": "ok", "when": "output = true", "label": "yes" },
-    { "id": "green-no", "from": "green", "to": "not-ok", "when": "output = false", "label": "no" }
+    {
+      "id": "start-checks",
+      "from": "start",
+      "to": "checks"
+    },
+    {
+      "id": "checks-green",
+      "from": "checks",
+      "to": "green"
+    },
+    {
+      "id": "green-yes",
+      "from": "green",
+      "to": "ok",
+      "when": "output = true",
+      "label": "yes"
+    },
+    {
+      "id": "green-no",
+      "from": "green",
+      "to": "not-ok",
+      "when": "output = false",
+      "label": "no"
+    }
   ]
 }
