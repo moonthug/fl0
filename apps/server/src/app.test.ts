@@ -247,6 +247,15 @@ describe("runs", () => {
     expect(run.events[0]?.trigger).toEqual({})
   })
 
+  it("serves a script node's output lines with the run's events", async () => {
+    writeFileSync(join(dir, "echo.json"), JSON.stringify({ ...handWritten, id: "echo", nodes: [handWritten.nodes[0], { ...handWritten.nodes[1], cmd: ["node", "-e", "console.log('hello')"] }] }))
+    const { runId } = (await (await start("echo")).json()) as { runId: string }
+    await finished(runId)
+
+    const run = (await (await app.request(`/api/runs/${runId}`)).json()) as { events: { kind: string }[] }
+    expect(run.events).toContainEqual(expect.objectContaining({ kind: "node.log", nodeId: "say", entry: { kind: "output", stream: "stdout", text: "hello" } }))
+  })
+
   it("answers 404 for an unknown run", async () => {
     expect((await app.request("/api/runs/nope")).status).toBe(404)
   })

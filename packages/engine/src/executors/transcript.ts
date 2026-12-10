@@ -43,6 +43,6 @@ function resultText(content: unknown): string {
   return content.map(c => (c && typeof c === "object" && "text" in c ? String(c.text) : "")).filter(Boolean).join("\n")
 }
 
-function cut(text: string): string {
+export function cut(text: string): string {
   return text.length > MAX_ENTRY_CHARS ? `${text.slice(0, MAX_ENTRY_CHARS)}… (${text.length - MAX_ENTRY_CHARS} more)` : text
 }

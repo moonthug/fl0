@@ -1,4 +1,5 @@
 import type { Flow, Issue, OutputCatalog } from "@fl0/graph"
+import type { RunDetail, RunSummary } from "./runLog.ts"
 import type { SkillInfo } from "./skills.ts"
 
 export type FlowSummary = { id: string; name: string; ok: boolean }
@@ -38,4 +39,6 @@ export const api = {
   save: putFlow,
   skills: () => getJson<SkillInfo[]>("/api/skills"),
   catalog: () => getJson<OutputCatalog>("/api/catalog"),
+  runs: () => getJson<RunSummary[]>("/api/runs"),
+  run: (id: string) => getJson<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
 }

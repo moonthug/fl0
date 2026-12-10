@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
 import { isFailure, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type NodeType } from "@fl0/graph"
 import type { EventLog, RunStatus } from "./events.ts"
-import type { Executors, NodeResult } from "./executor.ts"
+import type { Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { RunState } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
@@ -95,7 +95,7 @@ export class Engine {
     if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet`, cause: Engine.kindOf(node.type) }
 
     try {
-      const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, policy: state.flow.policy, remainingUsd: Math.max(0, state.flow.policy.budgetUsd - state.spentUsd), session: state.sessionOf(node.id) }
+      const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, policy: state.flow.policy, remainingUsd: Math.max(0, state.flow.policy.budgetUsd - state.spentUsd), session: state.sessionOf(node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }) }
 
       return await executor.run(node, ctx, signal)
     } catch (err) {
