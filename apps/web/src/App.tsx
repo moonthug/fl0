@@ -13,12 +13,14 @@ import { issueTargets, resolveTarget } from "./lib/issues.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "./lib/grid.ts"
 import { estimatedSize, layoutFlow } from "./lib/layout.ts"
 import { toFlow, type CanvasNode } from "./lib/toFlow.ts"
+import { BendEdge, EdgeEditingContext, SmoothBendableEdge, type EdgeEditing } from "./edges/BendEdge.tsx"
 import { LoopEdge } from "./edges/LoopEdge.tsx"
 import { NodeCard } from "./nodes/NodeCard.tsx"
 import { RunMarker } from "./nodes/RunMarker.tsx"
 
 const nodeTypes = { step: NodeCard, run: RunMarker }
-const edgeTypes = { loop: LoopEdge }
+// smoothstep replaces React Flow's own, drawn the same, so a selected edge offers a ◦ to add its first bend.
+const edgeTypes = { loop: LoopEdge, bend: BendEdge, smoothstep: SmoothBendableEdge }
 
 // The theme's --color-primary: a marker's colour goes into its element id, so it can't be a CSS variable.
 const SELECTED_MARKER = { type: MarkerType.ArrowClosed, color: "#8592ff" }
@@ -119,6 +121,11 @@ function Editor() {
     // fitView has nothing to fit on an empty Flow, so the last Flow's zoom would carry over.
     void setViewport({ x: 0, y: 0, zoom: 1 })
   }
+
+  const editing = useMemo<EdgeEditing>(
+    () => ({ snapOn, setPoints: draft.setEdgePoints, endGroup: draft.endGroup }),
+    [snapOn, draft.setEdgePoints, draft.endGroup],
+  )
 
   const view = useMemo(() => {
     const { nodes, edges } = toFlow(draft.flow, issueTargets(draft.flow, issues), n => measured.get(n.id) ?? estimatedSize(n))
@@ -283,6 +290,7 @@ function Editor() {
         <div className="drawer-content flex min-h-0">
           {base && (
             <div ref={canvas} className="relative flex-1" onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = "move" }} onDrop={onDrop}>
+              <EdgeEditingContext.Provider value={editing}>
               <ReactFlow
                 key={base.id + base.version}
                 nodes={view.nodes}
@@ -313,6 +321,7 @@ function Editor() {
                 <Controls />
                 <MiniMap pannable zoomable />
               </ReactFlow>
+              </EdgeEditingContext.Provider>
               {draft.flow.nodes.length === 0 && (
                 <p className="pointer-events-none absolute inset-0 grid place-items-center text-base-content/50">
                   Drag a trigger from the palette to start.

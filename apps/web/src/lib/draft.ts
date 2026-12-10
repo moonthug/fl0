@@ -108,6 +108,18 @@ export function updateEdge(flow: Flow, id: string, patch: Partial<Edge>): Flow {
   return { ...flow, edges: flow.edges.map(e => (e.id === id ? apply(e) : e)) }
 }
 
+// An empty list drops the key, so a straightened edge saves as if it had never bent.
+export function setEdgePoints(flow: Flow, id: string, points: readonly { x: number; y: number }[]): Flow {
+  const edge = flow.edges.find(e => e.id === id)
+  if (!edge || (!points.length && !edge.points)) return flow
+  if (!points.length) {
+    const { points: _, ...rest } = edge
+    return { ...flow, edges: flow.edges.map(e => (e.id === id ? rest : e)) }
+  }
+
+  return updateEdge(flow, id, { points: [...points] })
+}
+
 // The Flow's own fields; its nodes, edges and version change only through their own ops and a save.
 export type FlowPatch = Partial<Pick<Flow, "id" | "name" | "policy" | "workspace">>
 
@@ -124,15 +136,20 @@ export function moveNode(flow: Flow, id: string, x: number, y: number): Flow {
   return { ...flow, nodes: flow.nodes.map(n => (n.id === id ? { ...n, x, y } : n)) }
 }
 
-// Writes Tidy's positions into the draft, so a save keeps the layout.
+// Writes Tidy's positions into the draft, so a save keeps the layout; Tidy re-routes every edge, so bend points go too.
 export function placeNodes(flow: Flow, positions: ReadonlyMap<string, { x: number; y: number }>): Flow {
   const moved = flow.nodes.some(n => {
     const p = positions.get(n.id)
     return p && (p.x !== n.x || p.y !== n.y)
   })
-  if (!moved) return flow
+  const bent = flow.edges.some(e => e.points)
+  if (!moved && !bent) return flow
 
-  return { ...flow, nodes: flow.nodes.map(n => ({ ...n, ...positions.get(n.id) })) }
+  return {
+    ...flow,
+    nodes: moved ? flow.nodes.map(n => ({ ...n, ...positions.get(n.id) })) : flow.nodes,
+    edges: bent ? flow.edges.map(({ points: _, ...e }) => e) : flow.edges,
+  }
 }
 
 // `past` and `future` are the Flows undo and redo step to; `group` names the step the last edit belongs to.
@@ -199,6 +216,8 @@ export type FlowDraft = {
   // `dragging` joins the move to the drag's undo step; call endGroup when the drag stops.
   moveNode(id: string, x: number, y: number, dragging?: boolean): void
   placeNodes(positions: ReadonlyMap<string, { x: number; y: number }>): void
+  // `dragging` joins the change to the drag's undo step, as moveNode does.
+  setEdgePoints(id: string, points: readonly { x: number; y: number }[], dragging?: boolean): void
   updateFlow(patch: FlowPatch): void
   endGroup(): void
   undo(): void
@@ -226,6 +245,8 @@ export function useFlowDraft(initial: Flow): FlowDraft {
       updateEdge: (id: string, patch: Partial<Edge>) => change(f => updateEdge(f, id, patch), field("edge", patch)),
       moveNode: (id: string, x: number, y: number, dragging?: boolean) => change(f => moveNode(f, id, x, y), dragging ? "drag" : undefined),
       placeNodes: (positions: ReadonlyMap<string, { x: number; y: number }>) => change(f => placeNodes(f, positions)),
+      setEdgePoints: (id: string, points: readonly { x: number; y: number }[], dragging?: boolean) =>
+        change(f => setEdgePoints(f, id, points), dragging ? `points:${id}` : undefined),
       updateFlow: (patch: FlowPatch) => change(f => updateFlow(f, patch), field("flow", patch)),
       endGroup: () => setState(endGroup),
       undo: () => setState(undo),
