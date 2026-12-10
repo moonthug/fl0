@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest"
+import { z } from "zod"
+import { defineAdapter, type Adapter } from "@fl0/adapters"
+import { Flow } from "@fl0/graph"
+import { Watcher, subjectOf, type StartRun } from "./watch.ts"
+
+const at = { x: 0, y: 0 }
+
+function flow(id: string, event = "issue.ready", config: Record<string, string> = { project: "TST" }) {
+  return Flow.parse({
+    id, name: id, version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "adapter", adapter: "stub", event, config, ...at },
+      { id: "manual", type: "trigger", label: "By hand", source: "manual", ...at },
+    ],
+    edges: [],
+  })
+}
+
+// An adapter whose triggers fire only when the test says so.
+function stubAdapter() {
+  const watchers: { event: string; config: unknown; fire: (p: unknown) => void; stopped: boolean }[] = []
+  let connects = 0
+  const trigger = (event: string) => ({
+    config: z.object({ project: z.string(), intervalSec: z.coerce.number().optional() }),
+    payload: z.unknown(),
+    watch(config: unknown, fire: (p: unknown) => void) {
+      const w = { event, config, fire, stopped: false }
+      watchers.push(w)
+      return () => void (w.stopped = true)
+    },
+  })
+  const adapter: Adapter = defineAdapter({
+    id: "stub",
+    connect: async () => void connects++,
+    triggers: { "issue.ready": trigger("issue.ready"), "issue.labelled": trigger("issue.labelled") },
+    ops: {},
+  })
+  return {
+    adapter,
+    watchers,
+    connects: () => connects,
+    fire: (event: string, payload: unknown) => watchers.filter(w => w.event === event && !w.stopped).forEach(w => w.fire(payload)),
+  }
+}
+
+// Runs that end only when the test finishes them, or when they are asked to stop.
+function stubRuns() {
+  const runs: { runId: string; flowId: string; trigger: unknown; finish: () => void; signal: AbortSignal }[] = []
+  const start: StartRun = (flow, trigger, signal) => {
+    const runId = `run-${runs.length + 1}`
+    let finish!: () => void
+    const done = new Promise<void>(resolve => {
+      finish = resolve
+      signal.addEventListener("abort", () => resolve())
+    })
+    runs.push({ runId, flowId: flow.id, trigger, finish, signal })
+    return { runId, done }
+  }
+  return { runs, start }
+}
+
+const settle = () => new Promise(r => setTimeout(r, 0))
+const ready = (key: string) => ({ issue: { key, title: key } })
+
+describe("fl0 watch", () => {
+  it("watches each adapter trigger with its parsed config, connecting each adapter once", async () => {
+    const stub = stubAdapter()
+    const lines: string[] = []
+    const watcher = new Watcher({
+      flows: [flow("a"), flow("b", "issue.labelled", { project: "TST", intervalSec: "5" })],
+      adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => lines.push(l),
+    })
+    expect(await watcher.start()).toBe(2)
+    expect(stub.connects()).toBe(1)
+    expect(stub.watchers.map(w => w.config)).toEqual([{ project: "TST" }, { project: "TST", intervalSec: 5 }])
+    expect(lines).toEqual(["watching a/start (stub issue.ready)", "watching b/start (stub issue.labelled)"])
+  })
+
+  it("starts a run with the trigger's payload as its trigger", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [flow("a")], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    stub.fire("issue.ready", ready("TST-1"))
+    expect(runs).toMatchObject([{ flowId: "a", trigger: ready("TST-1") }])
+  })
+
+  it("runs one run per ticket at a time, across flows, and frees the ticket when the run ends", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    const watcher = new Watcher({ flows: [flow("a"), flow("b")], adapters: { stub: stub.adapter }, start, print: l => lines.push(l) })
+    await watcher.start()
+
+    stub.fire("issue.ready", ready("TST-1"))
+    stub.fire("issue.ready", ready("TST-2"))
+    expect(runs.map(r => [r.flowId, subjectOf(r.trigger)])).toEqual([["a", "TST-1"], ["a", "TST-2"]])
+    expect(lines).toContain("TST-1: run run-1 (a) is still going, so b does not start")
+    expect(watcher.running().map(r => r.subject)).toEqual(["TST-1", "TST-2"])
+
+    runs[0]!.finish()
+    await settle()
+    stub.fire("issue.ready", ready("TST-1"))
+    // Flow a takes TST-1 again, and b is turned away once more.
+    expect(runs.map(r => [r.flowId, subjectOf(r.trigger)])).toEqual([["a", "TST-1"], ["a", "TST-2"], ["a", "TST-1"]])
+  })
+
+  it("does not limit payloads without a ticket", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [flow("a")], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    stub.fire("issue.ready", { other: 1 })
+    stub.fire("issue.ready", { other: 1 })
+    expect(runs).toHaveLength(2)
+  })
+
+  it("frees the ticket when a run fails or cannot start", async () => {
+    const stub = stubAdapter()
+    const lines: string[] = []
+    let calls = 0
+    const start: StartRun = () => {
+      calls++
+      if (calls === 1) throw new Error("no workspace")
+      return { runId: `run-${calls}`, done: Promise.reject(new Error("boom")) }
+    }
+    const watcher = new Watcher({ flows: [flow("a")], adapters: { stub: stub.adapter }, start, print: l => lines.push(l) })
+    await watcher.start()
+    stub.fire("issue.ready", ready("TST-1"))
+    stub.fire("issue.ready", ready("TST-1"))
+    await settle()
+    stub.fire("issue.ready", ready("TST-1"))
+    expect(calls).toBe(3)
+    expect(lines).toContain("a: could not start a run: no workspace")
+    expect(lines).toContain("a: run run-2 failed: boom")
+  })
+
+  it("stops watching, asks runs to stop and waits for them", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [flow("a")], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    stub.fire("issue.ready", ready("TST-1"))
+    await watcher.stop()
+    expect(stub.watchers.every(w => w.stopped)).toBe(true)
+    expect(runs[0]!.signal.aborted).toBe(true)
+    expect(watcher.running()).toEqual([])
+    stub.watchers[0]!.fire(ready("TST-2"))
+    expect(runs).toHaveLength(1)
+  })
+
+  it("refuses to start on an unknown adapter, an unknown trigger or a bad config", async () => {
+    const stub = stubAdapter()
+    const make = (f: Flow) => new Watcher({ flows: [f], adapters: { stub: stub.adapter }, start: stubRuns().start, print: () => {} })
+    const other = Flow.parse({ ...flow("x"), nodes: [{ ...flow("x").nodes[0]!, adapter: "nope" }] })
+    await expect(make(other).start()).rejects.toThrow('x/start: no adapter "nope"')
+    await expect(make(flow("y", "pr.opened")).start()).rejects.toThrow('y/start: adapter stub has no trigger "pr.opened"')
+    await expect(make(flow("z", "issue.ready", {})).start()).rejects.toThrow(/z\/start: bad config/)
+    expect(stub.watchers).toEqual([])
+  })
+})
