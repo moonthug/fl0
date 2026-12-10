@@ -13,6 +13,8 @@ export interface GithubOptions {
   fetch?: typeof fetch
   gh?: Gh
   git?: Git
+  // Where push sends git, https://github.com unless a test points it at a local server.
+  gitBase?: string
   // Where the origin remote is read from when no repo is given.
   cwd?: string
   pollMs?: number
@@ -41,6 +43,10 @@ export class GithubClient {
   constructor(private readonly options: GithubOptions) {
     this.gh = options.gh ?? execaGh
     this.git = options.git ?? execaGit
+  }
+
+  get gitBase(): string {
+    return this.options.gitBase ?? "https://github.com"
   }
 
   connect(): Promise<void> {
@@ -121,10 +127,11 @@ export class GithubClient {
   }
 }
 
-// The repo a gh call names, through --repo or an api path such as repos/owner/name/pulls.
+// The repo a gh call names, through --repo, `repo view owner/name` or an api path such as repos/owner/name/pulls.
 export function repoOf(args: string[]): string | undefined {
   const flag = args.indexOf("--repo")
   if (flag >= 0 && args[flag + 1]) return args[flag + 1]
+  if (args[0] === "repo" && args[1] === "view" && args[2] && !args[2].startsWith("-")) return args[2]
 
   return args.map(a => /^\/?repos\/([\w.-]+\/[\w.-]+)(?:[/?]|$)/.exec(a)?.[1]).find(Boolean)
 }

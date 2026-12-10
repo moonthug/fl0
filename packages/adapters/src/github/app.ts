@@ -50,7 +50,13 @@ export class GithubApp {
       throw new Error(`github: FL0_GITHUB_APP_KEY points at ${keyPath}, which isn't a valid private key .pem`)
     }
 
-    return new GithubApp(id, key, env.FL0_GITHUB_APP_INSTALLATION || undefined, deps)
+    const installation = env.FL0_GITHUB_APP_INSTALLATION || undefined
+    // It goes into an API path, so anything but an id would point the App's JWT at another endpoint.
+    if (installation && !/^\d+$/.test(installation)) {
+      throw new Error(`github: FL0_GITHUB_APP_INSTALLATION is ${installation}, which isn't an installation id; use the number from the App's installation URL, or unset it to look it up from the repo`)
+    }
+
+    return new GithubApp(id, key, installation, deps)
   }
 
   jwt(): string {

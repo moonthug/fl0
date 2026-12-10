@@ -14,6 +14,36 @@ const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
 // Branches push never writes to, whatever the repo's default branch is.
 const PROTECTED = new Set(["main", "master"])
 
+// git's env for a push as the App: the token rides in a header set here, so it never reaches argv, .git/config or a remote.
+// Every key names the exact URL, the most specific match, so nothing in the person's git config can outrank it.
+export function pushEnv(url: string, basic: string): Record<string, string> {
+  const config: [string, string][] = [
+    // An empty extraheader drops every one inherited from system, global or local config, so only the App's goes out.
+    [`http.${url}.extraheader`, ""],
+    [`http.${url}.extraheader`, `AUTHORIZATION: basic ${basic}`],
+    // Empty helpers reset the list, so a stored login such as gh's credential helper can't answer for the App.
+    ["credential.helper", ""],
+    [`credential.${url}.helper`, ""],
+    // Rules mapping the URL to itself are the longest match, so a person's insteadOf can't send the push over their own login.
+    [`url.${url}.insteadOf`, url],
+    [`url.${url}.pushInsteadOf`, url],
+  ]
+  const env: Record<string, string> = {
+    GIT_TERMINAL_PROMPT: "0",
+    // Empty, not unset: git then skips core.askPass and SSH_ASKPASS too, so no prompt program can supply a password.
+    GIT_ASKPASS: "",
+    // git reads an inherited `git -c` after GIT_CONFIG_COUNT, so one could add a header after the App's.
+    GIT_CONFIG_PARAMETERS: "",
+    GIT_CONFIG_COUNT: String(config.length),
+  }
+  config.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = key
+    env[`GIT_CONFIG_VALUE_${i}`] = value
+  })
+
+  return env
+}
+
 const PullRequestRef = z.object({ number: z.number().int(), url: z.string() })
 
 export const PullRequest = z.object({
@@ -165,7 +195,8 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         repo: Repo,
         // The workspace whose HEAD is pushed.
         path: z.string().min(1),
-        branch: z.string().min(1),
+        // No refspec syntax, so a branch can't name a second destination or a forced update.
+        branch: z.string().regex(/^(?![-+])[^\s:^~?*[\\]+$/),
         force: Flag.default(false),
       }),
       output: z.object({
@@ -179,25 +210,17 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         // The App may get past branch protection a person's login would hit, so this op never writes to the main line.
         if (PROTECTED.has(branch)) throw new Error(`github: push won't write to ${branch}`)
         const view = await client.json<{ defaultBranchRef?: { name?: string } }>(["repo", "view", repo, "--json", "defaultBranchRef"])
-        if (branch === view.defaultBranchRef?.name) throw new Error(`github: push won't write to ${branch}, the default branch of ${repo}`)
+        const base = view.defaultBranchRef?.name
+        // Without a default branch to compare against, the push can't be shown safe, so it doesn't happen.
+        if (!base) throw new Error(`github: push can't tell the default branch of ${repo}, so it won't push`)
+        if (branch === base) throw new Error(`github: push won't write to ${branch}, the default branch of ${repo}`)
         const { token, identity } = await client.gitAuth(repo)
         const basic = Buffer.from(`x-access-token:${token}`).toString("base64")
-        const url = `https://github.com/${repo}.git`
+        const url = `${client.gitBase}/${repo}.git`
         const ref = `refs/heads/${branch}`
-        // The token rides in a one-off header in git's env only, so it never reaches argv, .git/config or a remote.
-        // Rules mapping the URL to itself are the longest match, so a person's insteadOf can't send the push over their own login.
-        const env = {
-          GIT_TERMINAL_PROMPT: "0",
-          GIT_CONFIG_COUNT: "3",
-          GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
-          GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
-          GIT_CONFIG_KEY_1: `url.${url}.insteadOf`,
-          GIT_CONFIG_VALUE_1: url,
-          GIT_CONFIG_KEY_2: `url.${url}.pushInsteadOf`,
-          GIT_CONFIG_VALUE_2: url,
-        }
+        const env = pushEnv(url, basic)
         const git = async (what: string, args: string[]) => {
-          const result = await client.git(["-C", input.path, "-c", "credential.helper=", ...args], env)
+          const result = await client.git(["-C", input.path, ...args], env)
           if (result.exitCode !== 0) {
             const said = (result.stderr || result.stdout).replaceAll(token, "***").replaceAll(basic, "***").trim().slice(-500)
             throw new Error(`github: git ${what} ${repo} ${branch} exited ${result.exitCode}: ${said}`)
@@ -206,11 +229,13 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           return result.stdout
         }
 
-        // The URL carries no credentials, and an empty credential.helper stops a stored login being used instead.
-        const args = ["push", url, `HEAD:${ref}`]
+        // --no-verify, because a pre-push hook in the workspace would run with the token in its env.
+        const args = ["push", "--no-verify", url, `HEAD:${ref}`]
         if (input.force) {
           // A URL has no remote-tracking ref for a bare lease to check, so the lease names the sha the remote has now.
-          const sha = (await git("ls-remote", ["ls-remote", url, ref])).split(/\s/)[0] ?? ""
+          // ls-remote matches patterns by tail, so only the line for exactly this ref counts; none means it must not exist yet.
+          const listed = await git("ls-remote", ["ls-remote", url, ref])
+          const sha = listed.split("\n").map(line => line.split("\t")).find(([, name]) => name === ref)?.[0] ?? ""
           args.push(`--force-with-lease=${ref}:${sha}`)
         }
         await git("push to", args)
