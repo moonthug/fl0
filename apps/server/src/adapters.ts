@@ -1,4 +1,8 @@
-import { type Adapter, github, itsaplan } from "@fl0/adapters"
+import { type Adapter, createGithub, itsaplan } from "@fl0/adapters"
+import { workRepo } from "./paths.ts"
+
+// The repo comes from the work repo's origin, not the cwd's: a pinned release's own origin is the local checkout.
+const github = createGithub({ cwd: workRepo })
 
 // Every adapter fl0 knows, by id: store nodes, adapter triggers and validation all look them up here.
 export const adapters: Record<string, Adapter> = { [github.id]: github, [itsaplan.id]: itsaplan }
