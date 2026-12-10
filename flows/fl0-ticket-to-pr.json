@@ -72,7 +72,7 @@
       "y": 180,
       "join": "any",
       "type": "agent",
-      "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. If it does not, write the one question whose answer would unblock it.",
+      "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first: {{trigger.issue.comments}}\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. An answer in the comments settles the question it answers, so never ask that question again. If the ticket still does not say enough, write the one question whose answer would unblock it.",
       "skills": [],
       "tools": [
         "Read",
@@ -162,7 +162,7 @@
       "y": 180,
       "join": "any",
       "type": "agent",
-      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review sent it back, its findings.\nAgainst the ticket: {{nodes.review.output.findings}}\nCode and tests: {{nodes.code-review.output.findings}}\nIn the browser: {{nodes.browser-review.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}",
+      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review sent it back, its findings.\nAgainst the ticket: {{nodes.review.output.findings}}\nCode and tests: {{nodes.code-review.output.findings}}\nIn the browser: {{nodes.browser-review.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}",
       "skills": [
         "tdd",
         "fl0-done"
