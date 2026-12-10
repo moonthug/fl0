@@ -24,7 +24,7 @@ export function toFlow(
   sizeOf: (node: FlowNode) => Size = estimatedSize,
 ): { nodes: CanvasNode[]; edges: Edge[] } {
   const byId = new Map(flow.nodes.map(n => [n.id, n]))
-  // The run marker sits under the Flow, so its edge never counts as running back.
+  // The run marker sits under the leftmost node, so its edge never runs back.
   const runsBack = (from: string, to: string) => from !== RUN_SOURCE && (byId.get(to)?.x ?? 0) < (byId.get(from)?.x ?? 0)
   const centreY = (n: FlowNode) => n.y + sizeOf(n).height / 2
 
