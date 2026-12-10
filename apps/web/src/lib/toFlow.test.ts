@@ -22,6 +22,21 @@ describe("toFlow", () => {
     expect(types).toEqual({ "a-b": "smoothstep", "b-b": "loop" })
   })
 
+  it("draws an edge with points as a bend edge carrying them", () => {
+    const points = [{ x: 150, y: 100 }]
+    const bent = { ...flow, edges: [{ ...flow.edges[0]!, points }, { ...flow.edges[1]!, points }] }
+    const edges = toFlow(bent).edges
+
+    expect(edges.map(e => [e.type, e.data])).toEqual([["bend", { points }], ["bend", { points }]])
+  })
+
+  it("draws an edge with no points, or an empty list, as before", () => {
+    const empty = { ...flow, edges: flow.edges.map(e => ({ ...e, points: [] })) }
+
+    expect(toFlow(empty).edges).toEqual(toFlow(flow).edges)
+    expect(toFlow(flow).edges.map(e => e.data)).toEqual([undefined, undefined])
+  })
+
   it("labels a self-loop with its label and limit", () => {
     expect(toFlow(flow).edges.find(e => e.id === "b-b")?.label).toBe("again · max 1")
   })

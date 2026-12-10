@@ -88,6 +88,8 @@ export const Edge = z.object({
   when: z.string().optional(),
   maxTraversals: z.number().int().positive().optional(),
   label: z.string().optional(),
+  // Canvas-only bend points; the engine ignores them.
+  points: z.array(z.object({ x: z.number(), y: z.number() })).optional(),
 })
 
 // `guard`: regexes a Bash command may not match. `protect`: globs, relative to the workspace, that agents may not change.

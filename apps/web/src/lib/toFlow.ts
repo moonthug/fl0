@@ -59,8 +59,9 @@ export function toFlow(
     target: edge.to,
     // Backward edges (retry loops) leave and enter underneath, so they don't sit on top of the forward edge.
     ...handles(edge),
-    // A self-loop routes under its node (see LoopEdge), so its label clears the node's title.
-    type: edge.from === edge.to ? "loop" : "smoothstep",
+    // Bend points win over both; a self-loop routes under its node (see LoopEdge), so its label clears the node's title.
+    type: edge.points?.length ? "bend" : edge.from === edge.to ? "loop" : "smoothstep",
+    ...(edge.points?.length && { data: { points: edge.points } }),
     label: [edge.label, edge.maxTraversals && `max ${edge.maxTraversals}`].filter(Boolean).join(" · ") || undefined,
     markerEnd: { type: MarkerType.ArrowClosed },
     ...(isFailure(edge) && { className: "edge-failure", markerEnd: FAILURE_MARKER }),
