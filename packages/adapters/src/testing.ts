@@ -1,0 +1,2 @@
+// Stand-ins for the outside systems, so other packages can run real adapters in their tests.
+export { fakePlan } from "./itsaplan/fake.test-helper.ts"

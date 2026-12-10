@@ -1,0 +1,67 @@
+import type { Adapter } from "@fl0/adapters"
+import { renderTemplate, templateRefs } from "@fl0/graph"
+import type { z } from "zod"
+import type { Executor, NodeResult } from "../executor.ts"
+
+const describe = (error: z.ZodError) => error.issues.map(i => `${i.path.join(".") || "(input)"}: ${i.message}`).join("; ")
+
+// Runs a store node as one adapter op: rendered args in through op.input, result out through op.output.
+export class StoreExecutor implements Executor<"store"> {
+  private readonly connected = new Map<string, Promise<void>>()
+
+  constructor(private readonly adapters: Record<string, Adapter>) {}
+
+  async run(node: Parameters<Executor<"store">["run"]>[0], ctx: Parameters<Executor<"store">["run"]>[1], signal: AbortSignal): Promise<NodeResult> {
+    const adapter = this.adapters[node.adapter]
+    if (!adapter) return { kind: "failed", reason: `no adapter "${node.adapter}"` }
+    const op = adapter.ops[node.op]
+    if (!op) return { kind: "failed", reason: `adapter "${node.adapter}" has no op "${node.op}"` }
+
+    // A template that renders empty is left out, so the op's default applies rather than "".
+    const args = Object.fromEntries(Object.entries(node.args).flatMap(([key, text]) => {
+      const value = renderTemplate(text, ctx.data)
+
+      return value === "" && templateRefs(text).length ? [] : [[key, value]]
+    }))
+
+    const input = op.input.safeParse(args)
+    if (!input.success) return { kind: "failed", reason: `${node.adapter}.${node.op} args: ${describe(input.error)}` }
+
+    await this.connect(node.adapter, adapter)
+    const result = await abortable(op.run(input.data), signal)
+    if (result.aborted) return { kind: "failed", reason: "aborted" }
+
+    const output = op.output.safeParse(result.value)
+    if (!output.success) return { kind: "failed", reason: `${node.adapter}.${node.op} returned: ${describe(output.error)}` }
+
+    return { kind: "finished", output: output.data }
+  }
+
+  // Connects each adapter once, on its first store node; a failed connect is tried again next time.
+  private connect(id: string, adapter: Adapter): Promise<void> {
+    let connecting = this.connected.get(id)
+    if (!connecting) {
+      connecting = adapter.connect()
+      connecting.catch(() => this.connected.delete(id))
+      this.connected.set(id, connecting)
+    }
+
+    return connecting
+  }
+}
+
+// Ops such as readChecks can wait for many minutes, and OpDef.run takes no signal, so the wait is cut short here.
+async function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<{ aborted: false; value: T } | { aborted: true }> {
+  if (signal.aborted) return { aborted: true }
+  let onAbort = () => {}
+  const aborted = new Promise<{ aborted: true }>(resolve => {
+    onAbort = () => resolve({ aborted: true })
+    signal.addEventListener("abort", onAbort, { once: true })
+  })
+
+  try {
+    return await Promise.race([work.then(value => ({ aborted: false as const, value })), aborted])
+  } finally {
+    signal.removeEventListener("abort", onAbort)
+  }
+}

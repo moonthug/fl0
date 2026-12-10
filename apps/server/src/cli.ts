@@ -1,8 +1,8 @@
 import { resolve } from "node:path"
-import { AgentExecutor, Engine, FlowWorkspaces, GitWorktrees, SharedFolder, SkillLibrary, basicExecutors } from "@fl0/engine"
-import { SqliteEventLog, openDb } from "@fl0/db"
+import { SkillLibrary } from "@fl0/engine"
+import { makeEngine } from "./engine.ts"
 import { FlowFolder } from "./flows.ts"
-import { dbPath, fl0Home, flowsDir, libraryDir, release, repoRoot, runsOwnRepo, workRepo, worktreesDir } from "./paths.ts"
+import { fl0Home, flowsDir, libraryDir, release, repoRoot, runsOwnRepo, workRepo } from "./paths.ts"
 import { Releases } from "./releases.ts"
 import { printEvent } from "./run-printer.ts"
 
@@ -49,12 +49,7 @@ async function run([target, ...pairs]: string[]) {
   }
 
   console.log(release ? `fl0 ${release} (pinned) working on ${workRepo}` : `fl0 from ${repoRoot} working on ${workRepo}`)
-  const log = new SqliteEventLog(openDb(dbPath))
-  const workspaces = new FlowWorkspaces({
-    shared: new SharedFolder(workRepo),
-    worktree: new GitWorktrees({ repo: workRepo, root: worktreesDir }),
-  })
-  const engine = new Engine({ log, executors: { ...basicExecutors, agent: new AgentExecutor({ library }) }, workspaces })
+  const { engine, log } = makeEngine(library)
   const runId = engine.start(entry.flow, triggerFrom(pairs))
 
   for (const e of log.read(runId)) printEvent(e)
