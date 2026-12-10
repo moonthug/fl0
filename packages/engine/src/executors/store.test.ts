@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { type Adapter, type GhResult, createGithub, createItsaplan, defineAdapter } from "@fl0/adapters"
 import { fakePlan } from "@fl0/adapters/testing"
 import { Flow, validateFlow } from "@fl0/graph"
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { Engine } from "../engine.ts"
 import { MemoryEventLog } from "../events.ts"
@@ -54,6 +54,10 @@ const chain = (nodes: Record<string, unknown>[]) => ({
 })
 
 describe("StoreExecutor", () => {
+  // A Flow run sets FL0_GITHUB_ACCOUNT for its gates, which would send the stub gh an auth call it doesn't answer.
+  beforeEach(() => vi.stubEnv("FL0_GITHUB_ACCOUNT", ""))
+  afterEach(() => vi.unstubAllEnvs())
+
   it("runs a flow of GitHub and itsaplan store nodes, each reading the ones before it", async () => {
     const plan = fakePlan()
     plan.add({ title: "Fix the thing" })

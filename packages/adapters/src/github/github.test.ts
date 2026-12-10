@@ -29,6 +29,10 @@ function stubGh(routes: [string, Reply | Reply[]][]): { gh: Gh; calls: Call[] } 
   return { gh, calls }
 }
 
+// A Flow run sets FL0_GITHUB_ACCOUNT for its gates, which would send the stub gh an auth call it doesn't answer.
+beforeEach(() => vi.stubEnv("FL0_GITHUB_ACCOUNT", ""))
+afterEach(() => vi.unstubAllEnvs())
+
 const connected: [string, Reply][] = [["repo view", ok({ nameWithOwner: REPO })]]
 
 function adapter(routes: [string, Reply | Reply[]][], extra: Parameters<typeof createGithub>[0] = {}) {
