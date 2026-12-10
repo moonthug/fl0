@@ -146,7 +146,7 @@ describe("Engine", () => {
       ],
       [
         { id: "s-1", from: "start", to: "one" },
-        { id: "1-2", from: "one", to: "two" },
+        { id: "one-two", from: "one", to: "two" },
       ],
       2,
     )

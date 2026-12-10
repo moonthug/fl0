@@ -1,7 +1,10 @@
 import { z } from "zod"
 
+// One rule for every id, so an issue path such as edges.<id>.when splits on dots cleanly and a number in it is always an array index.
+export const Id = z.string().regex(/^[a-z][a-z0-9-]*$/, "must be lowercase letters, digits and dashes, starting with a letter")
+
 const Base = z.object({
-  id: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  id: Id,
   label: z.string(),
   x: z.number(),
   y: z.number(),
@@ -77,7 +80,7 @@ export const Node = z.discriminatedUnion("type", [
 
 // `when` is JSONata, evaluated against the run context plus `output`: the source node's output.
 export const Edge = z.object({
-  id: z.string(),
+  id: Id,
   from: z.string(),
   to: z.string(),
   when: z.string().optional(),
@@ -99,7 +102,7 @@ export const Workspace = z.discriminatedUnion("type", [
 ])
 
 export const Flow = z.object({
-  id: z.string().regex(/^[a-z][a-z0-9-]*$/),
+  id: Id,
   name: z.string(),
   version: z.number().int().nonnegative(),
   policy: Policy,

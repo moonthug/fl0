@@ -48,7 +48,7 @@ group("readField", () => {
   it("flags invalid values with the schema's own message", () => {
     expect(readField(field(agent, "maxTurns"), "1.5")).toEqual({ ok: false, error: "Invalid input: expected int, received number" })
     expect(readField(field(agent, "budgetUsd"), "-1")).toEqual({ ok: false, error: "Too small: expected number to be >0" })
-    expect(readField(field(agent, "id"), "Bad Id")).toMatchObject({ ok: false, error: expect.stringContaining("must match pattern") })
+    expect(readField(field(agent, "id"), "Bad Id")).toMatchObject({ ok: false, error: expect.stringContaining("starting with a letter") })
     expect(readField(field(nodeFields("script"), "cmd"), [])).toMatchObject({ ok: false, error: expect.stringContaining(">=1 items") })
   })
 

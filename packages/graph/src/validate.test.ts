@@ -13,6 +13,24 @@ describe("validateFlow", () => {
     expect(result.ok ? [] : result.issues).toEqual([])
   })
 
+  it.each(["retry.back", "Retry", "1", "-retry", "retry back"])("rejects the edge id %j, naming the id rule", id => {
+    const f = clone()
+    f.edges.push({ id, from: "fix", to: "gates" })
+    const at = f.edges.length - 1
+
+    expect(validateFlow(f)).toMatchObject({
+      ok: false,
+      issues: [{ path: `edges.${at}.id`, message: expect.stringContaining("starting with a letter") }],
+    })
+  })
+
+  it("accepts an edge id that follows the node id rule", () => {
+    const f = clone()
+    f.edges.push({ id: "retry-2", from: "fix", to: "gates" })
+
+    expect(validateFlow(f).ok).toBe(true)
+  })
+
   it("rejects an edge to an unknown node", () => {
     const f = clone()
     f.edges.push({ id: "bad", from: "fix", to: "nowhere" })
