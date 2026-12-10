@@ -5,7 +5,8 @@ import { dirname, resolve } from "node:path"
 
 export const repoRoot = resolve(import.meta.dirname, "../../..")
 export const libraryDir = resolve(repoRoot, "library")
-export const flowsDir = resolve(repoRoot, "flows")
+// FL0_FLOWS points the server at another folder, so a trial save never touches the repo's own flows/.
+export const flowsDir = process.env.FL0_FLOWS ?? resolve(repoRoot, "flows")
 // fl0's own folder: releases, the pinned link, the launcher and run worktrees.
 export const fl0Home = process.env.FL0_HOME ?? resolve(homedir(), ".fl0")
 export const releasesDir = resolve(fl0Home, "releases")

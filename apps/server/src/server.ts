@@ -1,32 +1,22 @@
 import { serve } from "@hono/node-server"
 import { createNodeWebSocket } from "@hono/node-ws"
-import { Hono } from "hono"
+import { FlowVersions, openDb } from "@fl0/db"
 import { MemoryEventLog, SkillLibrary } from "@fl0/engine"
+import { adapters } from "./adapters.ts"
+import { createApp } from "./app.ts"
 import { FlowFolder } from "./flows.ts"
-import { flowsDir, libraryDir, workRepo } from "./paths.ts"
+import { dbPath, flowsDir, libraryDir, workRepo } from "./paths.ts"
 
 const PORT = Number(process.env.FL0_PORT ?? 4317)
 
 const library = new SkillLibrary(libraryDir)
-const flows = new FlowFolder(flowsDir, () => library.names(workRepo))
+// The same skills and adapters as `pnpm fl0 validate`, so the server accepts exactly what the CLI does.
+const flows = new FlowFolder(flowsDir, () => library.names(workRepo), adapters)
+const versions = new FlowVersions(openDb(dbPath))
 const eventLog = new MemoryEventLog()
 
-const app = new Hono()
+const app = createApp({ flows, versions })
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app })
-
-app.get("/api/health", c => c.json({ ok: true }))
-
-app.get("/api/flows", async c => {
-  const entries = await flows.list()
-
-  return c.json(entries.map(e => ({ id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id })))
-})
-
-app.get("/api/flows/:id", async c => {
-  const entry = await flows.get(c.req.param("id"))
-
-  return entry ? c.json(entry) : c.json({ error: "not found" }, 404)
-})
 
 app.get("/ws/runs/:id", upgradeWebSocket(c => {
   const runId = c.req.param("id")!

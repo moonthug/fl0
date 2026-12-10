@@ -1,0 +1,171 @@
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { FlowVersions, openDb } from "@fl0/db"
+import { Engine, MemoryEventLog, SharedFolder, basicExecutors } from "@fl0/engine"
+import type { Flow } from "@fl0/graph"
+import { beforeEach, describe, expect, it } from "vitest"
+import { z } from "zod"
+import { createApp } from "./app.ts"
+import { FlowFolder, formatFlow } from "./flows.ts"
+
+// Keys out of schema order and defaults left out, as a hand-written file has them.
+const handWritten = {
+  name: "Demo",
+  id: "demo",
+  version: 1,
+  policy: { budgetUsd: 1 },
+  nodes: [
+    { type: "trigger", id: "start", label: "Go", source: "manual", x: 0, y: 0 },
+    { type: "script", id: "say", label: "Say", cmd: ["node", "-e", "0"], x: 200, y: 0 },
+  ],
+  edges: [{ to: "say", from: "start", id: "start-say" }],
+}
+
+const catalog = { github: { ops: { "pr.open": { input: z.object({ title: z.string() }) } }, triggers: {} } }
+
+type Answer = { ok: boolean; flow: Flow; issues: { path: string; message: string }[]; version?: number }
+const answer = async (res: Response) => (await res.json()) as Answer
+
+const git = (dir: string, ...args: string[]) =>
+  execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, encoding: "utf8" })
+
+describe("PUT /api/flows/:id", () => {
+  let dir: string
+  let folder: FlowFolder
+  let versions: FlowVersions
+  let app: ReturnType<typeof createApp>
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "fl0-flows-"))
+    writeFileSync(join(dir, "demo.json"), JSON.stringify(handWritten))
+    folder = new FlowFolder(dir, () => ["known-skill"], catalog)
+    versions = new FlowVersions(openDb(":memory:"))
+    app = createApp({ flows: folder, versions })
+  })
+
+  const load = async () => {
+    const entry = await folder.get("demo")
+    if (!entry?.ok) throw new Error("demo did not load")
+
+    return entry.flow
+  }
+  const put = async (body: unknown, id = "demo") =>
+    app.request(`/api/flows/${id}`, { method: "PUT", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
+
+  it("bumps the version, writes the file in schema order and records the version", async () => {
+    const flow = await load()
+    const res = await put({ ...flow, name: "Renamed" })
+
+    expect(res.status).toBe(200)
+    expect((await answer(res)).flow).toMatchObject({ name: "Renamed", version: 2 })
+
+    const text = readFileSync(join(dir, "demo.json"), "utf8")
+    expect(text).toBe(formatFlow({ ...flow, name: "Renamed", version: 2 }))
+    expect(text.endsWith("}\n")).toBe(true)
+    expect(Object.keys(JSON.parse(text))).toEqual(["id", "name", "version", "policy", "workspace", "nodes", "edges"])
+    expect(Object.keys(JSON.parse(text).edges[0])).toEqual(["id", "from", "to"])
+    expect(versions.list("demo").map(v => [v.version, v.flow.name])).toEqual([[2, "Renamed"]])
+  })
+
+  it("refuses a stale save with 409 and leaves the file alone", async () => {
+    const flow = await load()
+    expect((await put(flow)).status).toBe(200)
+    const before = readFileSync(join(dir, "demo.json"), "utf8")
+
+    const res = await put({ ...flow, name: "Lost update" })
+
+    expect(res.status).toBe(409)
+    expect(await answer(res)).toMatchObject({ ok: false, version: 2 })
+    expect(readFileSync(join(dir, "demo.json"), "utf8")).toBe(before)
+    expect(versions.list("demo")).toHaveLength(1)
+  })
+
+  it("lets only one of two saves of the same version through", async () => {
+    const flow = await load()
+    const statuses = await Promise.all([put({ ...flow, name: "A" }), put({ ...flow, name: "B" })].map(p => p.then(r => r.status)))
+
+    expect(statuses.sort()).toEqual([200, 409])
+  })
+
+  it("refuses an invalid flow with its issues, skills and adapters included", async () => {
+    const flow = await load()
+    const nodes = [
+      ...flow.nodes,
+      { id: "think", type: "agent", label: "Think", prompt: "hi", skills: ["no-such-skill"], output: {}, x: 0, y: 0 },
+      { id: "open", type: "store", label: "Open", adapter: "github", op: "pr.close", x: 0, y: 0 },
+    ]
+
+    const res = await put({ ...flow, nodes })
+
+    expect(res.status).toBe(422)
+    expect((await answer(res)).issues).toEqual([
+      { path: "nodes.think.skills", message: 'unknown skill "no-such-skill"' },
+      { path: "nodes.open.op", message: 'github has no op "pr.close"; it has: pr.open' },
+    ])
+    expect(JSON.parse(readFileSync(join(dir, "demo.json"), "utf8"))).toEqual(handWritten)
+  })
+
+  it("refuses a body whose id is not the flow in the URL", async () => {
+    writeFileSync(join(dir, "other.json"), JSON.stringify({ ...handWritten, id: "other" }))
+
+    const res = await put(await load(), "other")
+
+    expect(res.status).toBe(422)
+    expect((await answer(res)).issues[0]?.path).toBe("id")
+  })
+
+  it("creates a flow that has no file yet from a version-0 draft, as version 1", async () => {
+    const res = await put({ ...(await load()), id: "fresh", version: 0 }, "fresh")
+
+    expect(res.status).toBe(200)
+    expect(JSON.parse(readFileSync(join(dir, "fresh.json"), "utf8"))).toMatchObject({ id: "fresh", version: 1 })
+    expect(versions.list("fresh").map(v => v.version)).toEqual([1])
+    expect((await put({ ...(await load()), id: "fresh", version: 0 }, "fresh")).status).toBe(409)
+  })
+
+  it("answers 404 for a flow that has no file, and for an id that is not a flow id", async () => {
+    expect((await put({ ...(await load()), id: "nope" }, "nope")).status).toBe(404)
+    expect((await put(await load(), "..%2Fdemo")).status).toBe(404)
+  })
+
+  it("answers 400 for a body that is not JSON", async () => {
+    const res = await app.request("/api/flows/demo", { method: "PUT", body: "{", headers: { "content-type": "application/json" } })
+
+    expect(res.status).toBe(400)
+  })
+
+  it("makes a save a readable git diff, and the next run runs the new version", async () => {
+    git(dir, "init", "-q")
+    writeFileSync(join(dir, "demo.json"), formatFlow(await load()))
+    git(dir, "add", ".")
+    git(dir, "commit", "-qm", "v1")
+
+    const flow = await load()
+    await put({ ...flow, nodes: flow.nodes.map(n => (n.id === "say" ? { ...n, label: "Say it" } : n)) })
+
+    const diff = git(dir, "diff", "-U0", "--", "demo.json").split("\n").filter(l => /^[+-] /.test(l))
+    expect(diff).toEqual([
+      '-  "version": 1,',
+      '+  "version": 2,',
+      '-      "label": "Say",',
+      '+      "label": "Say it",',
+    ])
+
+    const log = new MemoryEventLog()
+    const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    const runId = engine.start(await load(), {})
+
+    expect(await engine.run(runId)).toMatchObject({ status: "succeeded" })
+    expect(log.read(runId)[0]).toMatchObject({ kind: "run.started", flowId: "demo", flowVersion: 2 })
+  })
+})
+
+describe("formatFlow", () => {
+  it("is 2-space JSON with a trailing newline", () => {
+    const flow = { id: "x", name: "X" } as unknown as Flow
+
+    expect(formatFlow(flow)).toBe('{\n  "id": "x",\n  "name": "X"\n}\n')
+  })
+})

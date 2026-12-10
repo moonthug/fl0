@@ -1,0 +1,50 @@
+import { useState } from "react"
+import type { Flow } from "@fl0/graph"
+import { api, type SaveResult } from "../lib/api.ts"
+
+type Refusal = Extract<SaveResult, { ok: false }>
+
+// Saves the draft as the server's next version; a refused draft stays disabled until it changes again.
+export function SaveButton({ flow, dirty, onSaved }: { flow: Flow; dirty: boolean; onSaved: (flow: Flow) => void }) {
+  const [saving, setSaving] = useState(false)
+  const [refused, setRefused] = useState<{ flow: Flow; refusal: Refusal }>()
+  const refusal = refused?.flow === flow ? refused.refusal : undefined
+
+  async function save() {
+    setSaving(true)
+    try {
+      const result = await api.save(flow)
+      if (result.ok) {
+        setRefused(undefined)
+        onSaved(result.flow)
+      } else {
+        setRefused({ flow, refusal: result })
+      }
+    } catch (err) {
+      setRefused({ flow, refusal: { ok: false, status: 0, error: String(err), issues: [] } })
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="relative">
+      <button
+        type="button"
+        className="btn btn-sm btn-primary"
+        disabled={!dirty || saving || refusal !== undefined}
+        onClick={save}
+        title={refusal?.error}
+      >
+        {saving ? <span className="loading loading-spinner loading-xs" /> : null}
+        Save{dirty ? "" : `d · v${flow.version}`}
+      </button>
+      {refusal && (
+        <div role="alert" className="alert alert-error absolute left-0 top-full z-50 mt-2 w-96 flex-col items-start text-sm">
+          <span className="font-semibold">{refusal.error}</span>
+          {refusal.issues.map(i => <span key={i.path + i.message}><code>{i.path || "(root)"}</code> {i.message}</span>)}
+        </div>
+      )}
+    </div>
+  )
+}

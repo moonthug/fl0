@@ -282,6 +282,9 @@ importers:
       '@fl0/engine':
         specifier: workspace:*
         version: link:../engine
+      '@fl0/graph':
+        specifier: workspace:*
+        version: link:../graph
       better-sqlite3:
         specifier: ^13.2.0
         version: 13.2.0

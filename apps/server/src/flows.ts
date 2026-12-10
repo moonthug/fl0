@@ -1,10 +1,21 @@
-import { readdir, readFile } from "node:fs/promises"
+import { readdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { validateFlow, type AdapterCatalog, type Issue, type Flow } from "@fl0/graph"
 
 export type FlowEntry =
   | { id: string; file: string; ok: true; flow: Flow }
   | { id: string; file: string; ok: false; issues: Issue[] }
+
+export type SaveResult =
+  | { ok: true; flow: Flow }
+  | { ok: false; reason: "not found" }
+  | { ok: false; reason: "invalid"; issues: Issue[] }
+  | { ok: false; reason: "stale"; version: number | undefined }
+
+// Parsed flows keep the schema's key order, so 2-space JSON of one makes each save a readable git diff.
+export function formatFlow(flow: Flow): string {
+  return `${JSON.stringify(flow, null, 2)}\n`
+}
 
 type TriggerNode = Extract<Flow["nodes"][number], { type: "trigger" }>
 
@@ -28,6 +39,9 @@ export function describeFlows(entries: FlowEntry[]): string[] {
 }
 
 export class FlowFolder {
+  // Saves run one at a time, so two saves of the same version can't both pass the stale check.
+  private saving: Promise<unknown> = Promise.resolve()
+
   // `skills` lists the skill names a flow may pin, read fresh on every load; `adapters` are what store and trigger nodes may name.
   constructor(
     private readonly dir: string,
@@ -58,5 +72,52 @@ export class FlowFolder {
     const result = validateFlow(json, { skills: this.skills?.(), adapters: this.adapters })
 
     return result.ok ? { id, file, ok: true, flow: result.flow } : { id, file, ok: false, issues: result.issues }
+  }
+
+  // Writes the next version of a flow; `input.version` must be the version on disk, or 0 for a flow with no file yet.
+  save(id: string, input: unknown): Promise<SaveResult> {
+    const next = this.saving.then(() => this.write(id, input))
+    this.saving = next.catch(() => {})
+
+    return next
+  }
+
+  private async write(id: string, input: unknown): Promise<SaveResult> {
+    // The id comes from a URL: anything but a flow id could name a file outside the folder.
+    if (!/^[a-z][a-z0-9-]*$/.test(id)) return { ok: false, reason: "not found" }
+    const file = join(this.dir, `${id}.json`)
+    // A flow with no file yet is at version 0, as a new draft is; any other version means it was expected to exist.
+    const onDisk = await this.versionOn(file)
+    if (onDisk === null && (input as { version?: unknown } | null)?.version !== 0) return { ok: false, reason: "not found" }
+    const current = onDisk === null ? 0 : onDisk
+
+    const result = validateFlow(input, { skills: this.skills?.(), adapters: this.adapters })
+    if (!result.ok) return { ok: false, reason: "invalid", issues: result.issues }
+    if (result.flow.id !== id) return { ok: false, reason: "invalid", issues: [{ path: "id", message: `must be "${id}", the flow being saved` }] }
+    if (result.flow.version !== current) return { ok: false, reason: "stale", version: current }
+
+    const flow = { ...result.flow, version: result.flow.version + 1 }
+    // A rename never leaves a half-written file for a run or a watcher to read.
+    await writeFile(`${file}.saving`, formatFlow(flow))
+    await rename(`${file}.saving`, file)
+
+    return { ok: true, flow }
+  }
+
+  // The version in the file as it stands, even an invalid one; null when there's no file, undefined when it has no version.
+  private async versionOn(file: string): Promise<number | undefined | null> {
+    let text: string
+    try {
+      text = await readFile(file, "utf8")
+    } catch {
+      return null
+    }
+    try {
+      const version = (JSON.parse(text) as { version?: unknown }).version
+
+      return typeof version === "number" ? version : undefined
+    } catch {
+      return undefined
+    }
   }
 }
