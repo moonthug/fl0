@@ -1,4 +1,4 @@
-import type { FlowNode, NodeType } from "@fl0/graph"
+import type { Flow, FlowNode, NodeType } from "@fl0/graph"
 
 export type NodeSkill = { name: string; source: "repo" | "library"; hash: string }
 
@@ -18,6 +18,7 @@ export interface RunContext {
   runId: string
   data: TemplateData
   workspace: string
+  policy: Flow["policy"]
   // The agent session this node last finished with, for `session: "resume"`.
   session?: string
 }

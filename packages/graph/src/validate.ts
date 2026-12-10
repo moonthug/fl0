@@ -26,6 +26,7 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkTemplates(flow),
     ...checkBranch(flow),
     ...checkSkills(flow, context.skills),
+    ...checkGuard(flow),
   ]
 
   return issues.length ? { ok: false, issues } : { ok: true, flow }
@@ -39,6 +40,18 @@ function checkSkills({ nodes }: Flow, known?: readonly string[]): Issue[] {
       ? node.skills.filter(s => !known.includes(s)).map(s => ({ path: `nodes.${node.id}.skills`, message: `unknown skill "${s}"` }))
       : [],
   )
+}
+
+function checkGuard({ policy }: Flow): Issue[] {
+  return policy.guard.flatMap((pattern, i) => {
+    try {
+      new RegExp(pattern)
+
+      return []
+    } catch (err) {
+      return [{ path: `policy.guard.${i}`, message: `not a valid regex: ${(err as Error).message}` }]
+    }
+  })
 }
 
 function checkIds({ nodes, edges }: Flow): Issue[] {

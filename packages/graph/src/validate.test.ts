@@ -37,6 +37,13 @@ describe("validateFlow", () => {
     expect(validateFlow(f).ok).toBe(true)
   })
 
+  it("rejects a guard pattern that isn't a valid regex", () => {
+    const f = clone()
+    f.policy.guard.push("git push (")
+
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: `policy.guard.${f.policy.guard.length - 1}` }] })
+  })
+
   it("rejects a template that reads a node that does not exist", () => {
     const f = clone()
     f.nodes.find((n: { id: string }) => n.id === "fix").prompt = "Use {{nodes.ghost.output}}"
