@@ -2,21 +2,97 @@
   "id": "agent-smoke",
   "name": "Agent smoke test",
   "version": 1,
-  "policy": { "budgetUsd": 0.5, "guard": ["gh pr merge"], "protect": ["flows/**", "library/**", "packages/engine/src/guard*.ts", "packages/engine/src/executors/agent.ts"] },
+  "policy": {
+    "budgetUsd": 0.5,
+    "guard": [
+      "gh pr merge"
+    ],
+    "protect": [
+      "flows/**",
+      "library/**",
+      "packages/engine/src/guard*.ts",
+      "packages/engine/src/executors/agent.ts"
+    ]
+  },
+  "workspace": {
+    "type": "shared"
+  },
   "nodes": [
-    { "id": "start", "type": "trigger", "label": "Run it", "source": "manual", "x": 0, "y": 100 },
     {
-      "id": "remember", "type": "agent", "label": "Pick or recall a word",
-      "prompt": "If earlier in this conversation you already picked a word, return that same word with seen=true. Otherwise pick one random bird name and return it with seen=false. Use no tools.",
-      "tools": [], "model": "haiku", "maxTurns": 3, "budgetUsd": 0.2, "session": "resume",
-      "output": { "type": "object", "properties": { "word": { "type": "string" }, "seen": { "type": "boolean" } }, "required": ["word", "seen"] },
-      "x": 300, "y": 100
+      "id": "start",
+      "label": "Run it",
+      "x": 0,
+      "y": 100,
+      "join": "any",
+      "type": "trigger",
+      "source": "manual",
+      "config": {}
     },
-    { "id": "done", "type": "script", "label": "Show the word", "cmd": ["node", "-e", "console.log('recalled', process.argv[1])", "{{nodes.remember.output.word}}"], "x": 600, "y": 100 }
+    {
+      "id": "remember",
+      "label": "Pick or recall a word",
+      "x": 300,
+      "y": 100,
+      "join": "any",
+      "type": "agent",
+      "prompt": "If earlier in this conversation you already picked a word, return that same word with seen=true. Otherwise pick one random bird name and return it with seen=false. Use no tools.",
+      "skills": [],
+      "tools": [],
+      "model": "haiku",
+      "output": {
+        "type": "object",
+        "properties": {
+          "word": {
+            "type": "string"
+          },
+          "seen": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "word",
+          "seen"
+        ]
+      },
+      "maxTurns": 3,
+      "budgetUsd": 0.2,
+      "session": "resume"
+    },
+    {
+      "id": "done",
+      "label": "Show the word",
+      "x": 600,
+      "y": 100,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "node",
+        "-e",
+        "console.log('recalled', process.argv[1])",
+        "{{nodes.remember.output.word}}"
+      ],
+      "timeoutSec": 600
+    }
   ],
   "edges": [
-    { "id": "s-r", "from": "start", "to": "remember" },
-    { "id": "again", "from": "remember", "to": "remember", "when": "output.seen = false", "maxTraversals": 1, "label": "ask again" },
-    { "id": "r-d", "from": "remember", "to": "done", "when": "output.seen = true" }
+    {
+      "id": "s-r",
+      "from": "start",
+      "to": "remember"
+    },
+    {
+      "id": "again",
+      "from": "remember",
+      "to": "remember",
+      "when": "output.seen = false",
+      "maxTraversals": 1,
+      "label": "ask again"
+    },
+    {
+      "id": "r-d",
+      "from": "remember",
+      "to": "done",
+      "when": "output.seen = true"
+    }
   ]
 }

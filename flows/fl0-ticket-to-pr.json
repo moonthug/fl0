@@ -24,54 +24,60 @@
   "nodes": [
     {
       "id": "ready",
-      "type": "trigger",
       "label": "Ticket in Todo",
+      "x": 0,
+      "y": 180,
+      "join": "any",
+      "type": "trigger",
       "source": "adapter",
       "adapter": "itsaplan",
       "event": "issue.ready",
       "config": {
         "project": "FL0"
-      },
-      "x": 0,
-      "y": 180
+      }
     },
     {
       "id": "board-start",
-      "type": "store",
       "label": "Ticket to In Progress",
+      "x": 300,
+      "y": -20,
+      "join": "any",
+      "type": "store",
       "adapter": "itsaplan",
       "op": "moveIssue",
       "args": {
         "key": "{{trigger.issue.key}}",
         "state": "started"
-      },
-      "x": 300,
-      "y": -20
+      }
     },
     {
       "id": "install",
-      "type": "script",
       "label": "Install",
+      "x": 300,
+      "y": 180,
+      "join": "any",
+      "type": "script",
       "cmd": [
         "pnpm",
         "install",
         "--frozen-lockfile"
       ],
-      "x": 300,
-      "y": 180
+      "timeoutSec": 600
     },
     {
       "id": "triage",
-      "type": "agent",
       "label": "Triage",
+      "x": 600,
+      "y": 180,
+      "join": "any",
+      "type": "agent",
+      "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. If it does not, write the one question whose answer would unblock it.",
       "skills": [],
       "tools": [
         "Read",
         "Glob",
         "Grep"
       ],
-      "budgetUsd": 1,
-      "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. If it does not, write the one question whose answer would unblock it.",
       "output": {
         "type": "object",
         "required": [
@@ -91,48 +97,56 @@
           }
         }
       },
-      "x": 600,
-      "y": 180
+      "maxTurns": 60,
+      "budgetUsd": 1,
+      "session": "fresh"
     },
     {
       "id": "clear",
-      "type": "decision",
       "label": "Clear enough?",
-      "mode": "expr",
-      "expr": "nodes.triage.output.clear",
       "x": 900,
-      "y": 180
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.triage.output.clear"
     },
     {
       "id": "ask",
-      "type": "store",
       "label": "Ask on the ticket",
+      "x": 900,
+      "y": 400,
+      "join": "any",
+      "type": "store",
       "adapter": "itsaplan",
       "op": "comment",
       "args": {
         "key": "{{trigger.issue.key}}",
         "body": "fl0 needs an answer before it can build this: {{nodes.triage.output.question}} Answer here, then move the ticket back to Todo."
-      },
-      "x": 900,
-      "y": 400
+      }
     },
     {
       "id": "board-backlog",
-      "type": "store",
       "label": "Ticket to Backlog",
+      "x": 1200,
+      "y": 400,
+      "join": "any",
+      "type": "store",
       "adapter": "itsaplan",
       "op": "moveIssue",
       "args": {
         "key": "{{trigger.issue.key}}",
         "state": "backlog"
-      },
-      "x": 1200,
-      "y": 400
+      }
     },
     {
       "id": "build",
-      "type": "agent",
       "label": "Build test-first",
+      "x": 1200,
+      "y": 180,
+      "join": "any",
+      "type": "agent",
+      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf the review sent it back, its findings: {{nodes.review.output.findings}}",
       "skills": [
         "tdd",
         "fl0-done"
@@ -146,10 +160,6 @@
         "Bash",
         "Skill"
       ],
-      "session": "resume",
-      "budgetUsd": 5,
-      "maxTurns": 120,
-      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf the review sent it back, its findings: {{nodes.review.output.findings}}",
       "output": {
         "type": "object",
         "required": [
@@ -168,25 +178,32 @@
           }
         }
       },
-      "x": 1200,
-      "y": 180
+      "maxTurns": 120,
+      "budgetUsd": 5,
+      "session": "resume"
     },
     {
       "id": "gates",
-      "type": "gate",
       "label": "Typecheck, test, validate",
+      "x": 1500,
+      "y": 180,
+      "join": "any",
+      "type": "gate",
       "cmd": [
         "sh",
         "-c",
         "pnpm typecheck && pnpm test && pnpm fl0 validate"
       ],
-      "x": 1500,
-      "y": 180
+      "timeoutSec": 1800
     },
     {
       "id": "review",
-      "type": "agent",
       "label": "Review against the ticket",
+      "x": 1800,
+      "y": 180,
+      "join": "any",
+      "type": "agent",
+      "prompt": "You are reviewing a change to fl0, the repo in your working directory, before it goes out as a pull request for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached HEAD`; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nCheck the change against the ticket line by line: every behaviour the description asks for, the exact output or format it names, and each point of its \"Done when\". Also check that the tests cover what the ticket asks for. Approve only if all of it is met. Otherwise list each gap as a finding the builder can act on.",
       "skills": [],
       "tools": [
         "Read",
@@ -194,8 +211,6 @@
         "Grep",
         "Bash"
       ],
-      "budgetUsd": 1,
-      "prompt": "You are reviewing a change to fl0, the repo in your working directory, before it goes out as a pull request for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached HEAD`; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nCheck the change against the ticket line by line: every behaviour the description asks for, the exact output or format it names, and each point of its \"Done when\". Also check that the tests cover what the ticket asks for. Approve only if all of it is met. Otherwise list each gap as a finding the builder can act on.",
       "output": {
         "type": "object",
         "required": [
@@ -218,13 +233,17 @@
           }
         }
       },
-      "x": 1800,
-      "y": 180
+      "maxTurns": 60,
+      "budgetUsd": 1,
+      "session": "fresh"
     },
     {
       "id": "publish",
-      "type": "script",
       "label": "Commit and push",
+      "x": 2100,
+      "y": 180,
+      "join": "any",
+      "type": "script",
       "cmd": [
         "sh",
         "-c",
@@ -233,35 +252,36 @@
         "{{trigger.issue.key}} {{trigger.issue.title}}",
         "{{nodes.build.output.summary}}"
       ],
-      "x": 2100,
-      "y": 180
+      "timeoutSec": 600
     },
     {
       "id": "pr",
-      "type": "store",
       "label": "Open PR",
+      "x": 2400,
+      "y": 180,
+      "join": "any",
+      "type": "store",
       "adapter": "github",
       "op": "openPullRequest",
       "args": {
         "head": "{{run.branch}}",
         "title": "{{trigger.issue.key}} {{trigger.issue.title}}",
         "body": "{{nodes.build.output.summary}}\n\nReview: {{nodes.review.output.summary}}\n\nOpened by the fl0-ticket-to-pr Flow for {{trigger.issue.key}}."
-      },
-      "x": 2400,
-      "y": 180
+      }
     },
     {
       "id": "board-pr",
-      "type": "store",
       "label": "Link PR on ticket",
+      "x": 2700,
+      "y": 180,
+      "join": "any",
+      "type": "store",
       "adapter": "itsaplan",
       "op": "comment",
       "args": {
         "key": "{{trigger.issue.key}}",
         "body": "Pull request: {{nodes.pr.output.url}}"
-      },
-      "x": 2700,
-      "y": 180
+      }
     }
   ],
   "edges": [

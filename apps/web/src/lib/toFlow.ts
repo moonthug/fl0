@@ -20,7 +20,8 @@ export function toFlow(flow: Flow): { nodes: CanvasNode[]; edges: Edge[] } {
     target: edge.to,
     // Backward edges (retry loops) leave and enter underneath, so they don't sit on top of the forward edge.
     ...(runsBack(edge.from, edge.to) && { sourceHandle: "loop-out", targetHandle: "loop-in" }),
-    type: "smoothstep",
+    // A self-loop routes under its node (see LoopEdge), so its label clears the node's title.
+    type: edge.from === edge.to ? "loop" : "smoothstep",
     label: [edge.label, edge.maxTraversals && `max ${edge.maxTraversals}`].filter(Boolean).join(" · ") || undefined,
     markerEnd: { type: MarkerType.ArrowClosed },
     animated: edge.maxTraversals !== undefined,
