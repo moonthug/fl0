@@ -59,28 +59,31 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
 
     moveIssue: op({
       // column names one column, for when several share a stateType, such as In Progress and In Review; assignee hands the issue to a member as it moves.
+      // from moves it only while it sits in that column, so a late answer can't pull back a ticket that is already being built.
       input: IssueRef.extend({
         state: StateType.optional(),
         column: z.string().min(1).optional(),
         assignee: z.string().min(1).optional(),
+        from: z.string().min(1).optional(),
       }),
-      output: z.object({ issue: Issue }),
-      run: async ({ key, state, column, assignee }) => {
+      output: z.object({ issue: Issue, moved: z.boolean() }),
+      run: async ({ key, state, column, assignee, from }) => {
         if (!state && !column) throw new Error("itsaplan: moveIssue needs a state or a column")
         const p = await plan()
         const { project, raw } = await p.issue(key)
         const target = column ? project.columnNamed(column) : project.column(state!)
+        if (from && project.columnNamed(from).id !== raw.columnId) return { issue: project.toIssue(raw), moved: false }
+
         const already = column ? [target.id] : project.columnsOf(state!)
         const assigneeUserId = assignee ? project.memberId(assignee) : undefined
-
         const change = {
           ...(already.includes(raw.columnId) ? {} : { columnId: target.id }),
           ...(assigneeUserId && raw.assigneeUserId !== assigneeUserId ? { assigneeUserId } : {}),
         }
-        if (Object.keys(change).length === 0) return { issue: project.toIssue(raw) }
+        if (Object.keys(change).length === 0) return { issue: project.toIssue(raw), moved: false }
         const moved = (await p.client.call("update_issue", { issueId: raw.id, ...change })) as RawIssue
 
-        return { issue: project.toIssue(moved) }
+        return { issue: project.toIssue(moved), moved: "columnId" in change }
       },
     }),
 
