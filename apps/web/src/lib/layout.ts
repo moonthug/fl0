@@ -2,6 +2,7 @@ import ELK, { type ElkNode } from "elkjs/lib/elk.bundled.js"
 import type { Flow, FlowNode } from "@fl0/graph"
 import { LOOP_DROP } from "../edges/loopPath.ts"
 import { CONTENT_WIDTH, SHAPES, frame } from "../nodes/shapes.ts"
+import { snap } from "./grid.ts"
 
 export type Size = { width: number; height: number }
 export type Positions = Map<string, { x: number; y: number }>
@@ -77,5 +78,6 @@ export async function layoutFlow(flow: Flow, sizeOf: (node: FlowNode) => Size = 
 
   const laid = await new ELK().layout(graph)
 
-  return new Map((laid.children ?? []).map(c => [c.id, { x: Math.round(c.x ?? 0), y: Math.round(c.y ?? 0) }]))
+  // On the canvas grid, so a node dragged after Tidy stays in line; ELK's spacing is far wider than the 8px this can move a node.
+  return new Map((laid.children ?? []).map(c => [c.id, { x: snap(c.x ?? 0), y: snap(c.y ?? 0) }]))
 }
