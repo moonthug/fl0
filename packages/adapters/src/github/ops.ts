@@ -79,6 +79,31 @@ const toPullRequest = (pr: GhPullRequest): z.infer<typeof PullRequest> => ({
   state: pr.state, draft: pr.isDraft, author: pr.author?.login ?? "",
 })
 
+// mergeable is null while GitHub is still working it out, and stays null for a closed PR.
+type GhPullRequestRest = {
+  number: number; title: string; html_url: string; state: string; merged: boolean; mergeable: boolean | null
+  user: { login: string } | null; head: { ref: string; sha: string }; base: { ref: string }
+}
+
+export const PullRequestState = z.object({
+  number: z.number().int(),
+  title: z.string(),
+  url: z.string(),
+  author: z.string(),
+  open: z.boolean(),
+  merged: z.boolean(),
+  head: z.string(),
+  headSha: z.string(),
+  base: z.string(),
+  mergeable: z.enum(["mergeable", "conflicting", "unknown"]),
+})
+
+const toPullRequestState = (pr: GhPullRequestRest): z.infer<typeof PullRequestState> => ({
+  number: pr.number, title: pr.title, url: pr.html_url, author: pr.user?.login ?? "",
+  open: pr.state === "open", merged: pr.merged, head: pr.head.ref, headSha: pr.head.sha, base: pr.base.ref,
+  mergeable: pr.mergeable === null ? "unknown" : pr.mergeable ? "mergeable" : "conflicting",
+})
+
 // The overall verdict: any failure fails, else anything unfinished is pending.
 export function summarise(checks: z.infer<typeof Check>[]): "pass" | "fail" | "pending" | "none" {
   if (checks.length === 0) return "none"
@@ -189,6 +214,64 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           if (!waiting || elapsed() >= input.timeoutSec) return { state, checks }
           await sleep(input.intervalSec * 1000)
         }
+      },
+    }),
+
+    // GitHub works out whether a PR merges in the background, so this waits while it says null.
+    readPullRequest: op({
+      input: z.object({
+        repo: Repo,
+        number: Num,
+        timeoutSec: z.coerce.number().nonnegative().default(60),
+        intervalSec: z.coerce.number().positive().default(3),
+      }),
+      output: PullRequestState,
+      run: async input => {
+        const repo = await client.repo(input.repo)
+        const started = now()
+
+        for (;;) {
+          const pr = await client.json<GhPullRequestRest>(["api", `repos/${repo}/pulls/${input.number}`])
+          const known = pr.mergeable !== null || pr.state !== "open"
+          if (known || (now() - started) / 1000 >= input.timeoutSec) return toPullRequestState(pr)
+          await sleep(input.intervalSec * 1000)
+        }
+      },
+    }),
+
+    // sha pins the merge to the commit that was approved or tested; GitHub refuses it if the head has moved since.
+    mergePullRequest: op({
+      input: z.object({
+        repo: Repo,
+        number: Num,
+        method: z.enum(["squash", "merge", "rebase"]).default("squash"),
+        sha: z.string().regex(/^[0-9a-f]{4,40}$/).optional(),
+        title: z.string().min(1).optional(),
+      }),
+      output: z.object({ sha: z.string(), merged: z.boolean() }),
+      run: async input => {
+        const repo = await client.repo(input.repo)
+        const args = ["api", "--method", "PUT", `repos/${repo}/pulls/${input.number}/merge`, "-f", `merge_method=${input.method}`]
+        if (input.sha) args.push("-f", `sha=${input.sha}`)
+        if (input.title) args.push("-f", `commit_title=${input.title}`)
+        const merged = await client.json<{ sha: string; merged: boolean }>(args)
+
+        return { sha: merged.sha, merged: merged.merged }
+      },
+    }),
+
+    // A user's permission on the repo: admin, write, read or none; GitHub answers 404 for someone it doesn't know.
+    permission: op({
+      input: z.object({ repo: Repo, user: z.string().regex(/^[A-Za-z0-9-]+(\[bot\])?$/) }),
+      output: z.object({ user: z.string(), permission: z.string() }),
+      run: async input => {
+        const repo = await client.repo(input.repo)
+        const args = ["api", `repos/${repo}/collaborators/${input.user}/permission`]
+        const result = await client.raw(args)
+        if (result.exitCode !== 0 && /HTTP 404/.test(result.stderr)) return { user: input.user, permission: "none" }
+        if (result.exitCode !== 0) throw new GhError(args, result)
+
+        return { user: input.user, permission: (JSON.parse(result.stdout) as { permission: string }).permission }
       },
     }),
 
