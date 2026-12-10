@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process"
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { createServer, type IncomingHttpHeaders } from "node:http"
+import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -40,7 +42,7 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllEnvs())
 
-const connected: [string, Reply][] = [["repo view", ok({ nameWithOwner: REPO })]]
+const connected: [string, Reply][] = [["repo view", ok({ nameWithOwner: REPO, defaultBranchRef: { name: "main" } })]]
 
 function adapter(routes: [string, Reply | Reply[]][], extra: Parameters<typeof createGithub>[0] = {}) {
   const stub = stubGh([...connected, ...routes])
@@ -433,6 +435,22 @@ describe("as the GitHub App", () => {
     expect(neither.calls.at(-1)!.env).toEqual({})
   })
 
+  it("fails to connect, naming FL0_GITHUB_APP_INSTALLATION, when it is set to another installation", async () => {
+    useApp({ FL0_GITHUB_APP_INSTALLATION: "99" })
+    const { github } = adapter([], { fetch: stubApi(appRoutes({ repo: REPO })).fetch })
+
+    await expect(github.connect()).rejects.toThrow("github: FL0_GITHUB_APP_INSTALLATION is 99, which isn't an installation of the GitHub App 42")
+  })
+
+  it("fails to connect, naming FL0_GITHUB_APP_INSTALLATION, when it isn't an id", async () => {
+    useApp({ FL0_GITHUB_APP_INSTALLATION: "7/../../app" })
+    const api = stubApi(appRoutes({ repo: REPO }))
+    const { github } = adapter([], { fetch: api.fetch })
+
+    await expect(github.connect()).rejects.toThrow("github: FL0_GITHUB_APP_INSTALLATION is 7/../../app, which isn't an installation id")
+    expect(api.calls).toEqual([])
+  })
+
   it("fails to connect, naming the setting, when the App isn't installed on the repo", async () => {
     useApp()
     const { github } = adapter([], { fetch: stubApi({}).fetch })
@@ -573,8 +591,90 @@ describe("push", { timeout: 20_000 }, () => {
     const stub = stubGh([["repo view", ok({ nameWithOwner: REPO, defaultBranchRef: { name: "trunk" } })]])
     const github = createGithub({ repo: REPO, gh: stub.gh, fetch: stubApi(appRoutes()).fetch, git })
 
-    await expect(runOp(github, "push", { path: work, branch: "trunk" })).rejects.toThrow("github: push won't write to trunk, the default branch of acme/widgets")
+    for (const force of ["false", "true"]) {
+      await expect(runOp(github, "push", { path: work, branch: "trunk", force })).rejects.toThrow("github: push won't write to trunk, the default branch of acme/widgets")
+    }
     expect(calls).toEqual([])
+  })
+
+  it("won't push when it can't tell the repo's default branch", async () => {
+    const { git, calls } = recordingGit()
+    const stub = stubGh([["repo view", ok({ nameWithOwner: REPO, defaultBranchRef: null })]])
+    const github = createGithub({ repo: REPO, gh: stub.gh, fetch: stubApi(appRoutes()).fetch, git })
+
+    await expect(runOp(github, "push", { path: work, branch: "a" })).rejects.toThrow("github: push can't tell the default branch of acme/widgets, so it won't push")
+    expect(calls).toEqual([])
+  })
+
+  it("refuses a branch written as a refspec", async () => {
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git: recordingGit().git })
+
+    for (const branch of ["a:refs/heads/main", "+main", "-f", "a b", ""]) {
+      await expect(runOp(github, "push", { path: work, branch })).rejects.toThrow()
+    }
+  })
+
+  it("with force, leases the sha the remote has for exactly that branch", async () => {
+    // ls-remote also lists refs/heads/a/refs/heads/b for the pattern refs/heads/b, and sorts it first.
+    sh(work, "push", "-q", bare, "HEAD:refs/heads/a/refs/heads/b")
+    sh(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "second")
+    sh(work, "push", "-q", bare, "HEAD:refs/heads/b")
+    const remote = sh(bare, "rev-parse", "refs/heads/b").trim()
+    sh(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--amend", "--allow-empty", "-m", "amended")
+    const { git, calls } = recordingGit()
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git })
+
+    await runOp(github, "push", { path: work, branch: "b", force: true })
+
+    expect(calls.at(-1)!.args).toContain(`--force-with-lease=refs/heads/b:${remote}`)
+    expect(sh(bare, "rev-parse", "refs/heads/b").trim()).toBe(sh(work, "rev-parse", "HEAD").trim())
+  })
+
+  it("with force, leases that a branch the remote lacks still doesn't exist", async () => {
+    const { git, calls } = recordingGit()
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git })
+
+    await runOp(github, "push", { path: work, branch: "new", force: true })
+
+    expect(calls.at(-1)!.args).toContain("--force-with-lease=refs/heads/new:")
+  })
+
+  it("without force, never leases or forces", async () => {
+    const { git, calls } = recordingGit()
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git })
+
+    await runOp(github, "push", { path: work, branch: "a" })
+
+    expect(calls.map(c => c.args[2])).toEqual(["push"])
+    expect(calls[0]!.args.some(a => a.startsWith("--force") || a.startsWith("+"))).toBe(false)
+  })
+
+  it("skips the workspace's pre-push hook, which would run with the token in its env", async () => {
+    const marker = join(dir, "hook-ran")
+    writeFileSync(join(work, ".git", "hooks", "pre-push"), `#!/bin/sh\nenv > ${marker}\n`)
+    chmodSync(join(work, ".git", "hooks", "pre-push"), 0o755)
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git: recordingGit().git })
+
+    await runOp(github, "push", { path: work, branch: "a" })
+
+    expect(existsSync(marker)).toBe(false)
+  })
+
+  it("pushes another repo with that repo's token, not the default repo's", async () => {
+    const api = stubApi({
+      ...appRoutes({ repo: REPO }),
+      "GET /repos/other/repo/installation": () => ({ status: 200, body: { id: 8 } }),
+      "POST /app/installations/8/access_tokens": () => ({ status: 201, body: { token: "ghs_other", expires_at: "2999-01-01T00:00:00Z" } }),
+    })
+    vi.stubEnv("FL0_GITHUB_APP_INSTALLATION", "")
+    const { git, calls: gitCalls } = recordingGit()
+    const { github, calls } = adapter([], { fetch: api.fetch, git })
+
+    await runOp(github, "push", { repo: "other/repo", path: work, branch: "a" })
+
+    expect(calls.find(c => c.args.join(" ").startsWith("repo view other/repo"))!.env).toEqual({ GH_TOKEN: "ghs_other" })
+    expect(Object.values(gitCalls[0]!.env)).toContain(`AUTHORIZATION: basic ${Buffer.from("x-access-token:ghs_other").toString("base64")}`)
+    expect(gitCalls[0]!.args).toContain("https://github.com/other/repo.git")
   })
 
   it("needs the App", async () => {
@@ -584,5 +684,66 @@ describe("push", { timeout: 20_000 }, () => {
 
     await expect(runOp(github, "push", { path: work, branch: "a" }))
       .rejects.toThrow("github: push needs the GitHub App; set FL0_GITHUB_APP_ID and FL0_GITHUB_APP_KEY")
+  })
+
+  describe("over http, with real git and the person's own git config", () => {
+    const requests: IncomingHttpHeaders[] = []
+    const rawAuth: number[] = []
+    // Answers like GitHub to a request it won't accept, so git asks its helpers for credentials.
+    const server = createServer((req, res) => {
+      requests.push(req.headers)
+      rawAuth.push(req.rawHeaders.filter((_, i) => i % 2 === 0 && req.rawHeaders[i]!.toLowerCase() === "authorization").length)
+      res.writeHead(401, { "WWW-Authenticate": 'Basic realm="GitHub"' }).end()
+    })
+    let base: string
+
+    beforeEach(async () => {
+      requests.length = 0
+      rawAuth.length = 0
+      await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
+      base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    })
+    afterEach(() => new Promise<void>(resolve => server.close(() => resolve())))
+
+    it("sends only the App's AUTHORIZATION, whatever extraheaders and credential helpers the person has set", async () => {
+      const home = join(dir, "home")
+      const helperRan = join(dir, "helper-ran")
+      const askpassRan = join(dir, "askpass-ran")
+      mkdirSync(home)
+      const helper = (name: string) => `"!f() { touch ${helperRan}; echo username=${name}; echo password=their-password; }; f"`
+      writeFileSync(join(home, ".gitconfig"), [
+        "[http]", "\textraheader = X-Theirs: global", "\textraheader = AUTHORIZATION: basic their-global-token",
+        `[http "${base}/"]`, "\textraheader = AUTHORIZATION: basic their-host-token",
+        `[http "${base}/${REPO}.git"]`, "\textraheader = X-Theirs: exact-url",
+        "[credential]", `\thelper = ${helper("generic")}`,
+        `[credential "${base}"]`, `\thelper = ${helper("for-host")}`,
+        "[core]", `\taskPass = ${join(dir, "askpass")}`, "",
+      ].join("\n"))
+      writeFileSync(join(dir, "askpass"), `#!/bin/sh\ntouch ${askpassRan}\necho their-password\n`)
+      chmodSync(join(dir, "askpass"), 0o755)
+      sh(work, "config", "http.extraheader", "X-Theirs: local")
+      vi.stubEnv("HOME", home)
+      vi.stubEnv("XDG_CONFIG_HOME", home)
+      vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1")
+      vi.stubEnv("SSH_ASKPASS", join(dir, "askpass"))
+      // As if fl0 itself ran under `git -c`, whose settings git reads after GIT_CONFIG_COUNT.
+      vi.stubEnv("GIT_CONFIG_PARAMETERS", `'http.${base}/${REPO}.git.extraheader'='X-Theirs: parameters'`)
+      const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, gitBase: base })
+
+      const err = await runOp(github, "push", { path: work, branch: "fl0/x" }).catch((e: Error) => e)
+
+      expect(err).toBeInstanceOf(Error)
+      expect(requests.length).toBeGreaterThan(0)
+      for (const headers of requests) {
+        expect(headers.authorization).toBe(`basic ${BASIC}`)
+        expect(headers["x-theirs"]).toBeUndefined()
+      }
+      expect(rawAuth.every(n => n === 1)).toBe(true)
+      expect(existsSync(helperRan)).toBe(false)
+      expect(existsSync(askpassRan)).toBe(false)
+      expect(String(err)).not.toContain(TOKEN)
+      expect(String(err)).not.toContain(BASIC)
+      expect(readFileSync(join(work, ".git", "config"), "utf8")).not.toContain(BASIC)
+    })
   })
 })

@@ -1,4 +1,4 @@
-import { rmSync, writeFileSync } from "node:fs"
+import { readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import { GithubApp } from "./app.ts"
@@ -23,6 +23,13 @@ describe("GithubApp.fromEnv", () => {
     const missing = join(dir, "nope.pem")
     expect(() => GithubApp.fromEnv(env({ FL0_GITHUB_APP_KEY: missing })))
       .toThrow(`github: FL0_GITHUB_APP_KEY points at ${missing}, which can't be read`)
+  })
+
+  it("names FL0_GITHUB_APP_INSTALLATION when it isn't a number", () => {
+    for (const bad of ["acme", "7/../../app", "7 "]) {
+      expect(() => GithubApp.fromEnv(env({ FL0_GITHUB_APP_INSTALLATION: bad })))
+        .toThrow(`github: FL0_GITHUB_APP_INSTALLATION is ${bad}, which isn't an installation id`)
+    }
   })
 
   it("fails on a key file of junk without printing its contents", () => {
@@ -106,6 +113,19 @@ describe("GithubApp tokens", () => {
 
     await expect(app.token("o/r")).rejects.toThrow(
       "github: the GitHub App 42's installation 7 (FL0_GITHUB_APP_INSTALLATION) doesn't cover o/r; add the repo to it or fix FL0_GITHUB_APP_INSTALLATION")
+  })
+
+  it("keeps the JWT and the key out of an unexpected API error", async () => {
+    const api = stubApi({ "GET /repos/o/r/installation": () => ({ status: 500, body: { message: "boom" } }) })
+    const app = GithubApp.fromEnv(env(), { fetch: api.fetch, now: () => T0 })!
+
+    const message = await app.token("o/r").catch((err: Error) => err.message)
+
+    expect(message).toContain("returned 500")
+    const jwt = api.calls[0]!.headers.get("authorization")!.replace("Bearer ", "")
+    expect(message).not.toContain(jwt)
+    expect(message).not.toContain(jwt.split(".")[2])
+    expect(message).not.toContain(readFileSync(keyPath, "utf8").split("\n")[1])
   })
 
   it("names the repo and FL0_GITHUB_APP_INSTALLATION when the App isn't installed", async () => {
