@@ -21,9 +21,17 @@ describe("outputCatalog", () => {
   })
 
   it("describes the matrix ops and message.received payload", () => {
-    expect(Object.keys(catalog.matrix!.ops).sort()).toEqual(["react", "reply", "sendMessage"])
+    expect(Object.keys(catalog.matrix!.ops).sort()).toEqual(["react", "readMessage", "reply", "sendMessage"])
     expect(properties(catalog.matrix!.ops.sendMessage)).toEqual(["eventId"])
-    expect(properties(catalog.matrix!.triggers["message.received"])).toEqual(["room", "sender", "body", "eventId"])
+    expect(properties(catalog.matrix!.ops.readMessage)).toEqual(["sender", "body", "threadRoot"])
+    expect(properties(catalog.matrix!.triggers["message.received"])).toEqual([
+      "room",
+      "sender",
+      "body",
+      "eventId",
+      "threadRoot",
+      "replyTo",
+    ])
   })
 
   it("carries each adapter's icon, and none for an adapter without one", () => {
