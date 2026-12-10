@@ -114,6 +114,17 @@ describe("fl0-ticket-to-pr", () => {
     expect(prComment(ghCalls)!.join(" ")).toContain("**Code and tests:** Matches the ticket.")
   })
 
+  it("describes the PR with the last build's summary, which build is told to write in full for the whole change", async () => {
+    const build = (n: number) => ({ summary: n === 1 ? "First draft" : "Adds --quiet to fl0 run, tested in cli.test.ts", files: ["apps/server/src/cli.ts"] })
+    const { prompts, ghCalls, done } = setup({ triage: clear, build, ...reviewers, review: (n: number) => (n === 1 ? reject() : approve()) })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    const create = ghCalls.find(c => c[1] === "create")!
+    expect(create[create.indexOf("--body") + 1]).toMatch(/^Adds --quiet to fl0 run, tested in cli\.test\.ts/)
+    expect(create.join(" ")).not.toContain("First draft")
+    for (const prompt of prompts.build!) expect(prompt).toMatch(/in full for the whole change every time/)
+  })
+
   it("hands the browser review's marked screenshots to the builder", async () => {
     const { prompts, done } = setup(
       { triage: clear, build: built, ...reviewers, "browser-review": (n: number) => (n === 1 ? browserReject() : { ...approve(), screenshots: [] }) },
