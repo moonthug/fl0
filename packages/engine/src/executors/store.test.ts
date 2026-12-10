@@ -66,7 +66,7 @@ describe("StoreExecutor", () => {
     const { github, calls } = stubGithub()
     const adapters = { github, itsaplan: createItsaplan({ client: async () => plan.client }) }
     const flow = chain([
-      { id: "board-start", adapter: "itsaplan", op: "moveIssue", args: { key: "{{trigger.issue.key}}", state: "started" } },
+      { id: "board-start", adapter: "itsaplan", op: "moveIssue", args: { key: "{{trigger.issue.key}}", column: "In Progress" } },
       { id: "pr", adapter: "github", op: "openPullRequest", args: { head: "{{trigger.branch}}", title: "{{trigger.issue.key}}: fix" } },
       { id: "checks", adapter: "github", op: "readChecks", args: { number: "{{nodes.pr.output.number}}" } },
       { id: "note", adapter: "itsaplan", op: "comment", args: { key: "{{trigger.issue.key}}", body: "{{nodes.pr.output.url}} is {{nodes.checks.output.state}}" } },
