@@ -47,7 +47,7 @@ export class RunState {
     const over = this.failedOver
     const failure = over && { reason: over.reason, kind: over.cause }
 
-    return { run: { id: this.runId, branch, ...(failure && { failure }) }, trigger: this.trigger, nodes }
+    return { run: { id: this.runId, branch, workspace: this.workspace?.path, ...(failure && { failure }) }, trigger: this.trigger, nodes }
   }
 
   sessionOf(nodeId: string): string | undefined {

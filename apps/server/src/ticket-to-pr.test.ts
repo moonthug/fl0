@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type GhResult, MatrixClient, createGithub, createItsaplan, createMatrix } from "@fl0/adapters"
+import { type GhResult, type GithubOptions, MatrixClient, createGithub, createItsaplan, createMatrix } from "@fl0/adapters"
 import { fakeHomeserver, fakePlan } from "@fl0/adapters/testing"
 import { Engine, type Executor, MemoryEventLog, type NodeResult, StoreExecutor, type Workspaces, basicExecutors } from "@fl0/engine"
 import { Flow, renderTemplate, validateFlow } from "@fl0/graph"
@@ -15,12 +15,21 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const plan = fakePlan()
   const issue = plan.add({ title: "Add a --quiet flag", description: "fl0 run prints every event; --quiet prints only the outcome." })
   const ghCalls: string[][] = []
+  // fl0's GitHub App, without a key or the network: it commits and pushes, and push hands git its token.
+  const app = { token: async () => "ghs_test", identity: async () => ({ name: "fl0-app[bot]", email: "1+fl0-app[bot]@users.noreply.github.com" }) }
+  const gitCalls: string[][] = []
   const github = createGithub({
     repo: "moonthug/fl0",
+    app: app as unknown as NonNullable<GithubOptions["app"]>,
+    git: async args => {
+      gitCalls.push(args)
+
+      return { exitCode: 0, stdout: "", stderr: "" }
+    },
     gh: async args => {
       ghCalls.push(args)
       const line = args.join(" ")
-      if (line.startsWith("repo view")) return ok({ nameWithOwner: "moonthug/fl0" })
+      if (line.startsWith("repo view")) return ok({ nameWithOwner: "moonthug/fl0", defaultBranchRef: { name: "main" } })
       if (line.startsWith("pr list")) return ok([])
       if (line.startsWith("pr create")) return ok("https://github.com/moonthug/fl0/pull/7\n")
       if (line.startsWith("api --method POST repos/moonthug/fl0/issues/7/comments")) return ok({ id: 1, html_url: "https://github.com/moonthug/fl0/pull/7#issuecomment-1" })
@@ -67,7 +76,7 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description, comments } }
   const runId = engine.start(flow, trigger)
 
-  return { plan, hs, issue, ghCalls, visits, commands, scripts, prompts, adapters, done: engine.run(runId) }
+  return { plan, hs, issue, gitCalls, ghCalls, visits, commands, scripts, prompts, adapters, done: engine.run(runId) }
 }
 
 describe("fl0-ticket-to-pr", () => {
@@ -103,6 +112,19 @@ describe("fl0-ticket-to-pr", () => {
     expect(commands.at(-1)).toContain(`${issue.identifier} Add a --quiet flag`)
     expect(ghCalls.find(c => c[1] === "create")).toEqual(expect.arrayContaining(["--head", `fl0/${issue.identifier}`, "--repo", "moonthug/fl0"]))
     expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toBe("Pull request: https://github.com/moonthug/fl0/pull/7")
+  })
+
+  it("commits as fl0's GitHub App and pushes the run's branch through the github adapter", async () => {
+    const { issue, gitCalls, commands, done } = setup({ triage: clear, build: built, ...reviewers })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    const commit = commands.find(c => c.includes("publish"))!
+    expect(commit.slice(-2)).toEqual(["fl0-app[bot]", "1+fl0-app[bot]@users.noreply.github.com"])
+    expect(commit[2]).toContain('user.name="$3"')
+    expect(commit[2]).not.toContain("git push")
+    expect(gitCalls).toEqual([
+      ["-C", expect.stringContaining(`fl0-`), "push", "--no-verify", "https://github.com/moonthug/fl0.git", `HEAD:refs/heads/fl0/${issue.identifier}`],
+    ])
   })
 
   it("reviews a change outside apps/web against the ticket and the code, skips the browser, and posts the reviews on the PR", async () => {
