@@ -44,6 +44,8 @@ export function pushEnv(url: string, basic: string): Record<string, string> {
   return env
 }
 
+// name and email suit `git -c user.name/user.email`; author is the same as one `name <email>` string.
+const Identity = z.object({ name: z.string(), email: z.string(), author: z.string() })
 const PullRequestRef = z.object({ number: z.number().int(), url: z.string() })
 
 export const PullRequest = z.object({
@@ -190,6 +192,17 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
       },
     }),
 
+    // Who commits and pushes, so a commit can carry the App's name before the push op sends it.
+    identity: op({
+      input: z.object({ repo: Repo }),
+      output: Identity,
+      run: async input => {
+        await client.repo(input.repo)
+
+        return client.identity()
+      },
+    }),
+
     push: op({
       input: z.object({
         repo: Repo,
@@ -201,8 +214,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
       }),
       output: z.object({
         branch: z.string(),
-        // name and email suit `git -c user.name/user.email`; author is the same as one `name <email>` string.
-        identity: z.object({ name: z.string(), email: z.string(), author: z.string() }),
+        identity: Identity,
       }),
       run: async input => {
         const repo = await client.repo(input.repo)
@@ -240,7 +252,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         }
         await git("push to", args)
 
-        return { branch, identity: { ...identity, author: `${identity.name} <${identity.email}>` } }
+        return { branch, identity }
       },
     }),
 
