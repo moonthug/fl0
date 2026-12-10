@@ -262,6 +262,29 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
     expect(opened(runId)).toMatchObject({ baseCommit: fetched, fetchError: expect.stringContaining("the App couldn't get a token") })
   })
 
+  it("starts from the last fetched origin/main and says so when the fetch hangs", async () => {
+    const fetched = remoteMain()
+    const other = join(dir, "other")
+    execFileSync("git", ["clone", "-q", remote, other])
+    commitOn(other, "newer.txt")
+    git(other, "push", "-q", "origin", "main")
+    // The local transport runs upload-pack through the shell, so both ls-remote and fetch stall here.
+    const fetchEnv = async () => ({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "remote.origin.uploadpack", GIT_CONFIG_VALUE_0: "sleep 30; git-upload-pack" })
+    const e = engine({ fetchEnv, fetchTimeoutMs: 500 })
+    const f = flow("git rev-parse HEAD")
+    const started = performance.now()
+    const runs = [e.start(f, ticket("FL0-27")), e.start(f, ticket("FL0-28"))]
+
+    const outcomes = await Promise.all(runs.map(r => e.run(r)))
+
+    expect(outcomes.map(o => o.status)).toEqual(["succeeded", "succeeded"])
+    expect(performance.now() - started).toBeLessThan(15_000)
+    for (const runId of runs) {
+      expect(stdout(runId)).toBe(fetched)
+      expect(opened(runId)).toMatchObject({ baseRef: "origin/main", baseCommit: fetched, fetchError: expect.stringContaining("timed out") })
+    }
+  })
+
   it("fetches with the env fetchEnv gives for the remote's URL", async () => {
     // The URL only resolves through the insteadOf rule in fetchEnv's env, so the fetch works only if that env reached it.
     const url = "fl0-test-remote:"
