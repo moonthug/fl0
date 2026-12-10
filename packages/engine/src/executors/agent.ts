@@ -45,7 +45,7 @@ export class AgentExecutor implements Executor<"agent"> {
         }
       }
 
-      if (message.type === "result") return { ...this.result(message), skills: recorded }
+      if (message.type === "result") return { ...this.result(message, node, ctx), skills: recorded }
     }
 
     return { kind: "failed", reason: "the agent ended without a result", skills: recorded }
@@ -59,7 +59,8 @@ export class AgentExecutor implements Executor<"agent"> {
       cwd: ctx.workspace,
       model: node.model,
       maxTurns: node.maxTurns,
-      maxBudgetUsd: node.budgetUsd,
+      // The SDK caps one call; the run's total is fl0's to enforce, so a node never gets more than the run has left.
+      maxBudgetUsd: Math.min(node.budgetUsd, ctx.remainingUsd),
       // Headless: anything outside the node's tools is denied rather than asked about.
       permissionMode: "dontAsk",
       allowedTools: node.tools,
@@ -74,9 +75,14 @@ export class AgentExecutor implements Executor<"agent"> {
     }
   }
 
-  private result(message: ResultMessage): Exclude<NodeResult, { kind: "waiting" }> {
+  private result(message: ResultMessage, node: AgentNode, ctx: RunContext): Exclude<NodeResult, { kind: "waiting" }> {
     const costUsd = message.total_cost_usd
 
+    if (message.subtype === "error_max_budget_usd" && ctx.remainingUsd < node.budgetUsd) {
+      const left = `$${ctx.remainingUsd.toFixed(2)}`
+
+      return { kind: "failed", reason: `agent stopped: the run budget of $${ctx.policy.budgetUsd} ran out (${left} was left when it started)`, costUsd }
+    }
     if (message.subtype !== "success") return { kind: "failed", reason: `agent stopped: ${message.subtype}`, costUsd }
     if (message.structured_output === undefined) {
       // Claude Code reports a refusal such as a missing login as a "success" whose text is the only clue.

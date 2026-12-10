@@ -142,7 +142,7 @@ describe("StoreExecutor", () => {
     const executor = new StoreExecutor({ echo: echo() })
     const controller = new AbortController()
     const node = { id: "s", type: "store" as const, label: "S", adapter: "echo", op: "hang", args: {}, join: "any" as const, ...at }
-    const result = executor.run(node, { runId: "r", data: { run: { id: "r" }, trigger: {}, nodes: {} }, workspace: "/", policy: { budgetUsd: 1, guard: [], protect: [] } }, controller.signal)
+    const result = executor.run(node, { runId: "r", data: { run: { id: "r" }, trigger: {}, nodes: {} }, workspace: "/", policy: { budgetUsd: 1, guard: [], protect: [] }, remainingUsd: 1 }, controller.signal)
     controller.abort()
 
     expect(await result).toEqual({ kind: "failed", reason: "aborted" })

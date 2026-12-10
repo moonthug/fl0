@@ -154,6 +154,47 @@ describe("AgentExecutor", () => {
     })
   })
 
+  describe("run budget", () => {
+    const withBudget = (budgetUsd: number, ...agents: Record<string, unknown>[]) => {
+      const f = agentFlow(...agents)
+      f.policy.budgetUsd = budgetUsd
+
+      return f
+    }
+
+    it("caps a call at the node's budget while the run has more left", async () => {
+      const { query, calls } = stubQuery([success({ summary: "ok" })])
+      const e = engine(query)
+      await e.run(e.start(withBudget(5, { prompt: "go", budgetUsd: 2 }), {}))
+
+      expect(calls[0]!.options?.maxBudgetUsd).toBe(2)
+    })
+
+    it("caps a call at what is left of the run budget when that is less", async () => {
+      const { query, calls } = stubQuery([success({ summary: "ok" }), success({ summary: "ok" })])
+      const e = engine(query)
+      await e.run(e.start(withBudget(2.1, { prompt: "one", budgetUsd: 2 }, { prompt: "two", budgetUsd: 2 }), {}))
+
+      expect(calls[0]!.options?.maxBudgetUsd).toBe(2)
+      expect(calls[1]!.options?.maxBudgetUsd).toBeCloseTo(1.85)
+    })
+
+    it("fails naming the run budget when the run's cap stops the agent", async () => {
+      const { query } = stubQuery([success({ summary: "ok" }), { subtype: "error_max_budget_usd", total_cost_usd: 1.85 }])
+      const e = engine(query)
+      const outcome = await e.run(e.start(withBudget(2.1, { prompt: "one", budgetUsd: 2 }, { prompt: "two", budgetUsd: 2 }), {}))
+
+      expect(outcome).toEqual({ status: "failed", reason: "a2: agent stopped: the run budget of $2.1 ran out ($1.85 was left when it started)" })
+    })
+
+    it("keeps the node's own message when the node's cap stops the agent", async () => {
+      const { query } = stubQuery([{ subtype: "error_max_budget_usd" }])
+      const e = engine(query)
+
+      expect(await e.run(e.start(withBudget(5, { prompt: "go", budgetUsd: 2 }), {}))).toEqual({ status: "failed", reason: "a1: agent stopped: error_max_budget_usd" })
+    })
+  })
+
   describe("skills", () => {
     it("prefers the repo's skill and loads library skills through the library plugin", async () => {
       const { query, calls } = stubQuery([success({ summary: "ok" })])
