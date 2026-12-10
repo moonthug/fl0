@@ -1,9 +1,38 @@
 import type { Adapter } from "@fl0/adapters"
+import type { Engine } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { Cron } from "croner"
+import type { HumanWaits } from "./waiting.ts"
 
 // Starts one Run and settles when it ends; the signal asks it to stop.
 export type StartRun = (flow: Flow, trigger: unknown, signal: AbortSignal) => { runId: string; done: Promise<unknown> }
+
+// Runs started on the engine and looked after by waits: done settles when the run ends or waits on a person,
+// so a waiting run frees its ticket and outlives the watcher in fl0.db.
+// follow is called before the run goes, to watch its events.
+export function engineRuns(engine: Engine, waits: HumanWaits, follow: (runId: string) => void = () => {}): StartRun {
+  return (flow, trigger, signal) => {
+    const runId = engine.start(flow, trigger)
+    follow(runId)
+
+    return { runId, done: waits.track(runId, engine.run(runId, signal)) }
+  }
+}
+
+// fl0 watch's boot: triggers first, then the runs it left waiting, then polling for answers and lapsed leases.
+export async function startWatching(watcher: Watcher, waits: HumanWaits): Promise<number> {
+  const count = await watcher.start()
+  await waits.resume()
+  waits.start()
+
+  return count
+}
+
+// Stops new runs and the ones going; runs waiting on a person stay waiting in fl0.db, their leases free for the next process.
+export async function stopWatching(watcher: Watcher, waits: HumanWaits): Promise<void> {
+  await watcher.stop()
+  await waits.close()
+}
 
 // Calls tick on each match of a cron expression in local time, until stopped.
 export type Schedule = (cron: string, tick: () => void) => { stop: () => void; next: () => Date | null }

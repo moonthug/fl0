@@ -98,9 +98,11 @@ export function createApp({ flows, versions, skills, catalog = {}, runs }: AppDe
       const body = (await c.req.json().catch(() => undefined)) as { nodeId?: unknown; answer?: unknown } | undefined
       if (typeof body?.nodeId !== "string" || typeof body.answer !== "string") return c.json({ error: "the body needs a nodeId and an answer" }, 400)
       if (!log.runs().some(r => r.id === runId)) return c.json({ error: "not found" }, 404)
-      if (!(await waits.isWaiting(runId, body.nodeId))) return c.json({ error: `${body.nodeId} is not waiting for an answer` }, 409)
-
-      void waits.answer(runId, body.nodeId, body.answer)
+      const offered = await waits.offer(runId, body.nodeId, body.answer)
+      if (!offered.ok && offered.reason === "not waiting") return c.json({ error: `${body.nodeId} is not waiting for an answer` }, 409)
+      if (!offered.ok) return c.json({ error: `the answer to run ${runId} can't be delivered to the fl0 process looking after it; try again in a minute` }, 409)
+      // Another process holds the run: it takes the answer from fl0.db and resumes the run there.
+      if (offered.queued) return c.json({ runId, queued: true, owner: offered.owner }, 202)
 
       return c.json({ runId }, 202)
     })

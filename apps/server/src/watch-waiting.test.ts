@@ -1,0 +1,235 @@
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { z } from "zod"
+import { defineAdapter } from "@fl0/adapters"
+import { FlowVersions, RunAnswers, RunLeases, SqliteEventLog, openDb } from "@fl0/db"
+import { Engine, SharedFolder, basicExecutors } from "@fl0/engine"
+import { Flow } from "@fl0/graph"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createApp } from "./app.ts"
+import { FlowFolder } from "./flows.ts"
+import { HumanWaits, processWaits } from "./waiting.ts"
+import { Watcher, engineRuns, startWatching, stopWatching } from "./watch.ts"
+
+const ask = Flow.parse({
+  id: "ask-watch",
+  name: "Ask",
+  version: 1,
+  policy: { budgetUsd: 1 },
+  nodes: [
+    { type: "trigger", id: "start", label: "Ready", source: "adapter", adapter: "stub", event: "issue.ready", config: {}, x: 0, y: 0 },
+    { type: "human", id: "ask", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, x: 200, y: 0 },
+    { type: "script", id: "next", label: "Next", cmd: ["node", "-e", "0"], x: 400, y: 0 },
+    { type: "script", id: "late", label: "Late", cmd: ["node", "-e", "0"], x: 400, y: 100 },
+  ],
+  edges: [
+    { id: "start-ask", from: "start", to: "ask" },
+    { id: "ask-next", from: "ask", to: "next" },
+    { id: "ask-late", from: "ask", to: "late", on: "timeout" },
+  ],
+})
+
+// The same, with a next node that takes a few seconds, so a test can stop the watcher while it runs.
+const slow = Flow.parse({
+  ...ask,
+  id: "ask-slow",
+  nodes: ask.nodes.map(n => (n.id === "next" ? { ...n, cmd: ["node", "-e", "setTimeout(() => {}, 3000)"] } : n)),
+})
+const load = async (flowId: string) => [ask, slow].find(f => f.id === flowId)
+
+const TTL = 60_000
+
+describe("fl0 watch with runs waiting on a person", () => {
+  let dir: string
+  let dbPath: string
+  const closers: (() => Promise<void> | void)[] = []
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "fl0-watch-wait-"))
+    dbPath = join(dir, "db/fl0.db")
+  })
+  afterEach(async () => {
+    for (const close of closers.splice(0).reverse()) await close()
+  })
+
+  type Options = { flow?: Flow; follow?: (runId: string) => void; now?: () => number; leaseClock?: () => number; mailbox?: boolean; real?: boolean }
+
+  // One fl0 process on the shared db; leaseClock stands in for time passing between processes.
+  // real builds its waits as fl0 watch does, polling every 20 ms on its own; mailbox: false leaves serve without one.
+  const proc = (owner: string, { now = Date.now, leaseClock = Date.now, mailbox = true, real = false, follow }: Options = {}) => {
+    const log = new SqliteEventLog(openDb(dbPath))
+    const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    const db = openDb(dbPath)
+    const leases = new RunLeases(db, owner, TTL, leaseClock)
+    const waits = real
+      ? processWaits("watch", db, { engine, log, load, now, pollMs: 20, follow })
+      : new HumanWaits({ engine, log, load, now, leases, answers: mailbox ? new RunAnswers(db) : undefined, follow })
+    closers.push(() => waits.close())
+
+    return { log, engine, waits, leases }
+  }
+
+  // fl0 watch: a stub adapter whose trigger fires when the test says so.
+  const watch = async (owner: string, options?: Options) => {
+    const p = proc(owner, options)
+    const fires: ((payload: unknown) => unknown)[] = []
+    const stub = defineAdapter({
+      id: "stub",
+      connect: async () => {},
+      triggers: { "issue.ready": { config: z.object({}), payload: z.unknown(), watch: (_c: unknown, fire: (p: unknown) => unknown) => (fires.push(fire), () => {}) } },
+      ops: {},
+    })
+    const watcher = new Watcher({ flows: [options?.flow ?? ask], adapters: { stub }, start: engineRuns(p.engine, p.waits), print: () => {} })
+    await startWatching(watcher, p.waits)
+    closers.push(() => stopWatching(watcher, p.waits))
+    const fire = (key: string) => fires.forEach(f => f({ issue: { key } }))
+
+    return { ...p, watcher, fire }
+  }
+
+  // fl0 serve's answer endpoint on the same db.
+  const serve = (options?: Options) => {
+    const p = proc("serve:s", options)
+    const flows = new FlowFolder(dir, () => [], {})
+    const app = createApp({ flows, versions: new FlowVersions(openDb(":memory:")), skills: () => [], runs: { engine: p.engine, log: p.log, waits: p.waits } })
+    const answer = (runId: string) =>
+      app.request(`/api/runs/${runId}/answer`, { method: "POST", body: JSON.stringify({ nodeId: "ask", answer: "yes" }), headers: { "content-type": "application/json" } })
+
+    return { ...p, answer }
+  }
+
+  const status = (log: SqliteEventLog, runId: string) => log.runs().find(r => r.id === runId)?.status
+  const nodesRun = (log: SqliteEventLog, runId: string) => log.read(runId).flatMap(e => (e.kind === "node.started" ? [e.nodeId] : []))
+  const waitingRun = async (log: SqliteEventLog) => {
+    await vi.waitFor(() => expect(log.runs().some(r => r.status === "waiting")).toBe(true))
+
+    return log.runs().find(r => r.status === "waiting")!.id
+  }
+
+  it("keeps a waiting run across a restart, and the new watcher resumes it when answered from the canvas", async () => {
+    const a = await watch("watch:a")
+    a.fire("FL0-1")
+    const runId = await waitingRun(a.log)
+    expect(a.watcher.running()).toEqual([])
+    await stopWatching(a.watcher, a.waits)
+    expect(status(a.log, runId)).toBe("waiting")
+
+    const followed: string[] = []
+    const b = await watch("unused", { real: true, follow: id => followed.push(id) })
+    // Its events are printed, though this watcher didn't start it.
+    expect(followed).toEqual([runId])
+    const res = await serve().answer(runId)
+
+    expect(res.status).toBe(202)
+    expect(await res.json()).toMatchObject({ queued: true, owner: expect.stringMatching(/^watch:\d+:/) })
+    await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"))
+    expect(nodesRun(b.log, runId)).toEqual(["start", "ask", "next"])
+  })
+
+  it("times out at once a run whose deadline passed while no watcher was up", async () => {
+    const a = await watch("watch:a")
+    a.fire("FL0-1")
+    const runId = await waitingRun(a.log)
+    await stopWatching(a.watcher, a.waits)
+
+    const b = await watch("watch:b", { now: () => Date.now() + 31 * 60_000 })
+
+    await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"))
+    expect(nodesRun(b.log, runId)).toEqual(["start", "ask", "late"])
+  })
+
+  it("stops a run it resumed after an answer when it stops, rather than leaving it running", async () => {
+    const w = await watch("watch:a", { flow: slow })
+    w.fire("FL0-1")
+    const runId = await waitingRun(w.log)
+    void w.waits.answer(runId, "ask", "yes")
+    await vi.waitFor(() => expect(nodesRun(w.log, runId)).toContain("next"))
+
+    await stopWatching(w.watcher, w.waits)
+
+    // Its node is killed, as for a run the watcher started; either way the run has ended in fl0.db.
+    expect(["stopped", "failed"]).toContain(status(w.log, runId))
+    expect(w.leases.holder(runId)).toBeUndefined()
+  }, 10_000)
+
+  it("reads the run list once per tick, however many runs it holds", async () => {
+    const w = await watch("watch:a")
+    w.fire("FL0-1")
+    w.fire("FL0-2")
+    await vi.waitFor(() => expect(w.log.runs().filter(r => r.status === "waiting")).toHaveLength(2))
+    const runs = vi.spyOn(w.log, "runs")
+
+    await w.waits.tick()
+
+    expect(runs).toHaveBeenCalledTimes(1)
+  })
+
+  it("starts a new run for a ticket whose last run is waiting", async () => {
+    const w = await watch("watch:a")
+    w.fire("FL0-1")
+    await waitingRun(w.log)
+    w.fire("FL0-1")
+
+    await vi.waitFor(() => expect(w.log.runs().filter(r => r.status === "waiting")).toHaveLength(2))
+  })
+
+  describe("with fl0 serve on the same fl0.db", () => {
+    it("leaves the watcher's run to it, and hands it the canvas's answer through the mailbox", async () => {
+      const w = await watch("watch:a")
+      w.fire("FL0-1")
+      const runId = await waitingRun(w.log)
+      const s = serve({ now: () => Date.now() + 31 * 60_000 })
+
+      // Past its deadline for serve, but the watcher holds the lease, so serve doesn't time it out.
+      await s.waits.resume()
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(nodesRun(s.log, runId)).toEqual(["start", "ask"])
+
+      const res = await s.answer(runId)
+      expect(res.status).toBe(202)
+      expect(await res.json()).toMatchObject({ queued: true, owner: "watch:a" })
+      await new Promise(resolve => setTimeout(resolve, 50))
+      expect(status(s.log, runId)).toBe("waiting")
+
+      await w.waits.tick()
+      await vi.waitFor(() => expect(status(w.log, runId)).toBe("succeeded"))
+      expect(nodesRun(w.log, runId)).toEqual(["start", "ask", "next"])
+    })
+
+    it("refuses with a clear 409 an answer it can't deliver to the run's owner", async () => {
+      const w = await watch("watch:a")
+      w.fire("FL0-1")
+      const runId = await waitingRun(w.log)
+
+      const res = await serve({ mailbox: false }).answer(runId)
+
+      expect(res.status).toBe(409)
+      expect(((await res.json()) as { error: string }).error).toMatch(/can't be delivered to the fl0 process looking after it/)
+      expect(status(w.log, runId)).toBe("waiting")
+    })
+
+    it("takes over a run whose watcher died once its lease lapses, and the watcher then leaves it alone", async () => {
+      // The watcher's deadline comes due 1.5 s after it arms, by when serve has answered and finished the run.
+      const w = await watch("watch:a", { now: () => Date.now() + 30 * 60_000 - 1_500 })
+      w.fire("FL0-1")
+      const runId = await waitingRun(w.log)
+
+      const s = serve({ leaseClock: () => Date.now() + TTL + 1 })
+      await s.waits.resume()
+      expect(s.leases.holder(runId)).toBe("serve:s")
+      const res = await s.answer(runId)
+      expect(res.status).toBe(202)
+      expect(await res.json()).not.toMatchObject({ queued: true })
+      await vi.waitFor(() => expect(status(s.log, runId)).toBe("succeeded"))
+
+      // The watcher ticks, then its old deadline passes: it neither leases the finished run again nor times it out.
+      await w.waits.tick()
+      expect(w.leases.holder(runId)).toBeUndefined()
+      await new Promise(resolve => setTimeout(resolve, 2_000))
+      expect(w.log.read(runId).map(e => e.kind)).not.toContain("node.timed-out")
+      expect(nodesRun(w.log, runId)).toEqual(["start", "ask", "next"])
+      expect(w.leases.holder(runId)).toBeUndefined()
+    }, 10_000)
+  })
+})
