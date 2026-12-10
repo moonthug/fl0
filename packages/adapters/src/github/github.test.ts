@@ -623,7 +623,8 @@ describe("identity", () => {
 describe("push", { timeout: 20_000 }, () => {
   const TOKEN = "ghs_one"
   const BASIC = Buffer.from(`x-access-token:${TOKEN}`).toString("base64")
-  const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" })
+  // Unsigned, so a signing key in the person's git config never prompts mid-test.
+  const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" })
 
   let dir: string
   let work: string
