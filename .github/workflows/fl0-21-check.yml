@@ -1,0 +1,7 @@
+name: fl0-21-check
+on: pull_request
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "throwaway check for FL0-21's readChecks" && sleep 20
