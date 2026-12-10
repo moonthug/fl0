@@ -69,6 +69,9 @@ export class AgentExecutor implements Executor<"agent"> {
       allowedTools: node.tools,
       // Project settings only, so the user's own skills and plugins stay out of the run.
       settingSources: ["project"],
+      // A background task outlives the agent's turn, and its finish notice would answer the next resume of this session in its place.
+      // Through settings, not env, so a wrapped query's own env (telemetry) stays as it is.
+      settings: { env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" } },
       skills: skills.map(s => s.sdkName),
       plugins: usesLibrary ? [{ type: "local", path: this.options.library.dir }] : [],
       outputFormat: { type: "json_schema", schema: node.output },
