@@ -120,7 +120,7 @@ function Editor() {
   }
 
   const view = useMemo(() => {
-    const { nodes, edges } = toFlow(draft.flow, issueTargets(draft.flow, issues))
+    const { nodes, edges } = toFlow(draft.flow, issueTargets(draft.flow, issues), n => measured.get(n.id) ?? estimatedSize(n))
 
     return {
       nodes: nodes.map((n): CanvasNode => ({ ...n, selected: picked.nodes.has(n.id), measured: measured.get(n.id) })),
@@ -181,8 +181,8 @@ function Editor() {
     }
   }
 
-  function onConnect({ source, target }: Connection) {
-    draft.connect(newEdge(draft.flow, source, target))
+  function onConnect({ source, target, sourceHandle }: Connection) {
+    draft.connect(newEdge(draft.flow, source, target, sourceHandle))
   }
 
   function addAt(type: NodeType, screen: { x: number; y: number }) {

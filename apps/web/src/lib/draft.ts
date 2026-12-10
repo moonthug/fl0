@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react"
 import { Node, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
+import { edgeForHandle } from "./decisionPorts.ts"
 
 // The fields each type needs beyond id, label and position; the schema fills in its own defaults.
 const REQUIRED: Record<NodeType, Record<string, unknown>> = {
@@ -44,8 +45,11 @@ export function newNode(flow: Flow, type: NodeType, x: number, y: number): FlowN
   return Node.parse({ id, label, x: Math.round(x), y: Math.round(y), type, ...REQUIRED[type] })
 }
 
-export function newEdge(flow: Flow, from: string, to: string): Edge {
-  return { id: uniqueId(`${from}-${to}`, flow.edges.map(e => e.id)), from, to }
+// `handle` is the source port it was dragged from; a decision's ports make it a yes or no Edge.
+export function newEdge(flow: Flow, from: string, to: string, handle?: string | null): Edge {
+  const decision = flow.nodes.find(n => n.id === from)?.type === "decision"
+
+  return { id: uniqueId(`${from}-${to}`, flow.edges.map(e => e.id)), from, to, ...(decision && edgeForHandle(handle)) }
 }
 
 export function addNode(flow: Flow, node: FlowNode): Flow {

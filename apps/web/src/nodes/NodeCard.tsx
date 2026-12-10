@@ -1,11 +1,15 @@
 import { useLayoutEffect, useState } from "react"
 import { Handle, Position, type NodeProps } from "@xyflow/react"
+import { NO_BOTTOM, NO_TOP, YES } from "../lib/decisionPorts.ts"
 import type { CanvasNode } from "../lib/toFlow.ts"
 import { NodeShape } from "./NodeShape.tsx"
 import { CONTENT_WIDTH, SHAPES, frame, sideInset } from "./shapes.ts"
 import { subtitle } from "./subtitle.ts"
 
 const STROKE = 2
+// A quarter of the way in from a corner, the diamond's lower edge is three quarters of the way down.
+const LOOP_OUT_ON_DIAMOND = { left: "25%", top: "75%", bottom: "auto", transform: "translate(-50%, -50%)" }
+const LOOP_IN_ON_DIAMOND = { ...LOOP_OUT_ON_DIAMOND, left: "75%" }
 
 export function NodeCard({ data: { node, invalid }, selected }: NodeProps<CanvasNode>) {
   const skills = node.type === "agent" ? node.skills : []
@@ -38,9 +42,22 @@ export function NodeCard({ data: { node, invalid }, selected }: NodeProps<Canvas
         )}
       </div>
 
-      <Handle type="source" position={Position.Right} style={{ right: inset }} />
-      <Handle id="loop-out" type="source" position={Position.Bottom} />
-      <Handle id="loop-in" type="target" position={Position.Bottom} />
+      {node.type === "decision" ? (
+        <>
+          <Handle id={YES} type="source" position={Position.Right} style={{ right: inset }} />
+          <Handle id={NO_BOTTOM} type="source" position={Position.Bottom} />
+          <Handle id={NO_TOP} type="source" position={Position.Top} />
+          {/* The loop handles sit on the diamond's lower edges, so they stay clear of the no port at its bottom point. */}
+          <Handle id="loop-out" type="source" position={Position.Bottom} style={LOOP_OUT_ON_DIAMOND} />
+          <Handle id="loop-in" type="target" position={Position.Bottom} style={LOOP_IN_ON_DIAMOND} />
+        </>
+      ) : (
+        <>
+          <Handle type="source" position={Position.Right} style={{ right: inset }} />
+          <Handle id="loop-out" type="source" position={Position.Bottom} />
+          <Handle id="loop-in" type="target" position={Position.Bottom} />
+        </>
+      )}
     </div>
   )
 }

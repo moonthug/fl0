@@ -47,3 +47,60 @@ describe("toFlow with issues", () => {
     expect(good.markerEnd).not.toHaveProperty("color")
   })
 })
+
+describe("toFlow on a decision", () => {
+  const decision = (ask: { x: number; y: number }): Flow => ({
+    ...emptyFlow(),
+    nodes: [
+      { id: "fix", type: "script", label: "Fix", cmd: ["true"], x: -300, y: 0 },
+      { id: "clear", type: "decision", label: "Clear?", mode: "expr", expr: "true", x: 0, y: 0 },
+      { id: "build", type: "script", label: "Build", cmd: ["true"], x: 300, y: 0 },
+      { id: "ask", type: "script", label: "Ask", cmd: ["true"], ...ask },
+    ] as Flow["nodes"],
+    edges: [
+      { id: "fix-clear", from: "fix", to: "clear" },
+      { id: "clear-yes", from: "clear", to: "build", when: "output = true", label: "yes" },
+      { id: "clear-no", from: "clear", to: "ask", when: "output = false", label: "no" },
+    ],
+  })
+  const edge = (f: Flow, id: string) => toFlow(f).edges.find(e => e.id === id)!
+
+  it("sends yes out of the yes port", () => {
+    expect(edge(decision({ x: 300, y: 300 }), "clear-yes").sourceHandle).toBe("yes")
+  })
+
+  it("sends no out of the bottom when its target is below", () => {
+    expect(edge(decision({ x: 300, y: 300 }), "clear-no").sourceHandle).toBe("no-bottom")
+  })
+
+  it("sends no out of the top once its target moves above", () => {
+    expect(edge(decision({ x: 300, y: -300 }), "clear-no").sourceHandle).toBe("no-top")
+  })
+
+  it("compares centres using the sizes it is given", () => {
+    // Ask's top is below Clear's, but a short Ask's centre is above a tall Clear's.
+    const f = decision({ x: 300, y: 60 })
+    const sizeOf = (n: Flow["nodes"][number]) => (n.id === "clear" ? { width: 200, height: 200 } : { width: 100, height: 20 })
+    expect(toFlow(f, undefined, sizeOf).edges.find(e => e.id === "clear-no")!.sourceHandle).toBe("no-top")
+  })
+
+  it("keeps a no edge that runs back on the loop routing, leaving from the no port", () => {
+    const e = edge(decision({ x: -600, y: 0 }), "clear-no")
+
+    expect(e).toMatchObject({ sourceHandle: "no-bottom", targetHandle: "loop-in", type: "smoothstep" })
+  })
+
+  it("treats a no target in the decision's column as above or below, not a loop, though snapping nudged it left", () => {
+    const above = edge(decision({ x: -4, y: -300 }), "clear-no")
+    const below = edge(decision({ x: -4, y: 300 }), "clear-no")
+
+    expect(above).toMatchObject({ sourceHandle: "no-top" })
+    expect(above.targetHandle).toBeUndefined()
+    expect(below).toMatchObject({ sourceHandle: "no-bottom" })
+    expect(below.targetHandle).toBeUndefined()
+  })
+
+  it("leaves other nodes' edges as they were", () => {
+    expect(edge(decision({ x: 300, y: 300 }), "fix-clear").sourceHandle).toBeUndefined()
+  })
+})
