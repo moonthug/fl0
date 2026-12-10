@@ -22,6 +22,21 @@ describe("toFlow", () => {
     expect(types).toEqual({ "a-b": "smoothstep", "b-b": "loop" })
   })
 
+  it("draws an edge with points as a bend edge carrying them", () => {
+    const points = [{ x: 150, y: 100 }]
+    const bent = { ...flow, edges: [{ ...flow.edges[0]!, points }, { ...flow.edges[1]!, points }] }
+    const edges = toFlow(bent).edges
+
+    expect(edges.map(e => [e.type, e.data])).toEqual([["bend", { points }], ["bend", { points }]])
+  })
+
+  it("draws an edge with no points, or an empty list, as before", () => {
+    const empty = { ...flow, edges: flow.edges.map(e => ({ ...e, points: [] })) }
+
+    expect(toFlow(empty).edges).toEqual(toFlow(flow).edges)
+    expect(toFlow(flow).edges.map(e => e.data)).toEqual([undefined, undefined])
+  })
+
   it("labels a self-loop with its label and limit", () => {
     expect(toFlow(flow).edges.find(e => e.id === "b-b")?.label).toBe("again · max 1")
   })
@@ -100,6 +115,13 @@ describe("toFlow on a decision", () => {
     expect(below.targetHandle).toBeUndefined()
   })
 
+  it("keeps a bent no edge on the no port its target faces", () => {
+    const f = decision({ x: 300, y: -300 })
+    const bent = { ...f, edges: f.edges.map(e => (e.id === "clear-no" ? { ...e, points: [{ x: 100, y: -200 }] } : e)) }
+
+    expect(edge(bent, "clear-no")).toMatchObject({ type: "bend", sourceHandle: "no-top" })
+  })
+
   it("leaves other nodes' edges as they were", () => {
     expect(edge(decision({ x: 300, y: 300 }), "fix-clear").sourceHandle).toBeUndefined()
   })
@@ -132,6 +154,15 @@ describe("toFlow with failure edges", () => {
   it("offers the run marker on any Flow with nodes, so a run failure edge can be drawn from it", () => {
     expect(toFlow(flow).nodes.map(n => n.id)).toContain("run")
     expect(toFlow({ ...flow, nodes: [], edges: [] }).nodes).toEqual([])
+  })
+
+  it("keeps a bent failure edge, and the run's, dashed and on their ports", () => {
+    const points = [{ x: 150, y: 250 }]
+    const bent = { ...failing, edges: failing.edges.map(e => (e.on === "failure" ? { ...e, points } : e)) }
+    const edges = toFlow(bent).edges
+
+    expect(edges.find(e => e.id === "a-b-failed")).toMatchObject({ type: "bend", className: "edge-failure", data: { points } })
+    expect(edges.find(e => e.id === "run-b")).toMatchObject({ type: "bend", source: "run", targetHandle: "loop-in", className: "edge-failure" })
   })
 
   it("keeps an invalid failure edge dashed as well as flagged", () => {

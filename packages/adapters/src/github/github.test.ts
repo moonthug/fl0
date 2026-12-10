@@ -696,14 +696,16 @@ describe("push", { timeout: 20_000 }, () => {
       res.writeHead(401, { "WWW-Authenticate": 'Basic realm="GitHub"' }).end()
     })
     let base: string
+    // The server waits on git's connections, which outlast the 10s hook default when the whole repo tests at once.
+    const HOOK_TIMEOUT = 30_000
 
     beforeEach(async () => {
       requests.length = 0
       rawAuth.length = 0
       await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve))
       base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-    })
-    afterEach(() => new Promise<void>(resolve => server.close(() => resolve())))
+    }, HOOK_TIMEOUT)
+    afterEach(() => new Promise<void>(resolve => server.close(() => resolve())), HOOK_TIMEOUT)
 
     it("sends only the App's AUTHORIZATION, whatever extraheaders and credential helpers the person has set", async () => {
       const home = join(dir, "home")

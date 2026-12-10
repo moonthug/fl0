@@ -8,7 +8,8 @@ export function fakePlan() {
     columns: [
       { id: 100, name: "Ideas", stateType: "backlog", position: 0 },
       { id: 101, name: "Ready", stateType: "unstarted", position: 1 },
-      { id: 102, name: "Doing", stateType: "started", position: 2 },
+      { id: 106, name: "Blocked", stateType: "started", position: 1.5 },
+      { id: 102, name: "In Progress", stateType: "started", position: 2 },
       { id: 103, name: "Shipped", stateType: "completed", position: 3 },
       { id: 104, name: "Dropped", stateType: "canceled", position: 4 },
       { id: 105, name: "In Review", stateType: "started", position: 5 },
@@ -21,6 +22,10 @@ export function fakePlan() {
       { id: 204, name: "canvas" },
     ],
     issueTypes: [{ id: 300, name: "Feature", isDefault: true }],
+    assignees: [
+      { userId: "u-person", name: "alex", username: "alex" },
+      { userId: "u-bot", name: "fl0 Bot", username: "fl0-bot" },
+    ],
   }
   const issues: RawIssue[] = []
   const blocks: [blocker: number, blocked: number][] = []
@@ -69,6 +74,7 @@ export function fakePlan() {
         case "list_issues":
           return issues
             .filter(i => args.columnId === undefined || i.columnId === args.columnId)
+            .filter(i => args.delegateUserId === undefined || i.delegateUserId === args.delegateUserId)
             .filter(i => args.blocked !== "true" || blocks.some(([b, x]) => x === i.id && isOpen(find(b))))
             .filter(i => args.labelIds === undefined || String(args.labelIds).split(",").every(l => i.labelIds.includes(Number(l))))
             .filter(i => args.updatedFrom === undefined || i.updatedAt >= String(args.updatedFrom))
@@ -78,6 +84,8 @@ export function fakePlan() {
           const issue = find(args.issueId)
           if (args.columnId !== undefined) issue.columnId = Number(args.columnId)
           if (args.labelIds !== undefined) issue.labelIds = (args.labelIds as number[]).map(Number)
+          if (args.assigneeUserId !== undefined) issue.assigneeUserId = args.assigneeUserId as string | null
+          if (args.delegateUserId !== undefined) issue.delegateUserId = args.delegateUserId as string | null
           issue.updatedAt = tick()
           return { ...issue }
         }
@@ -85,7 +93,7 @@ export function fakePlan() {
           const issue = find(args.issueId)
           const comment = {
             id: 5000 + comments.length, issueId: issue.id, kind: "comment", body: String(args.body),
-            actorName: "alex", createdAt: tick(), replyToId: (args.replyToId as number | undefined) ?? null,
+            actorName: (args.author as string | undefined) ?? "alex", createdAt: tick(), replyToId: (args.replyToId as number | undefined) ?? null,
           }
           comments.push(comment)
           issue.updatedAt = comment.createdAt
@@ -99,8 +107,11 @@ export function fakePlan() {
             priority: (args.priority as string | undefined) ?? null,
             description: args.description as string | undefined,
           }) }
-        case "list_issue_activity":
-          return { items: comments.filter(c => c.issueId === Number(args.issueId)).reverse(), nextCursor: null }
+        case "list_issue_activity": {
+          const mine = comments.filter(c => c.issueId === Number(args.issueId))
+          const ordered = args.order === "asc" ? mine : mine.reverse()
+          return { items: ordered.slice(0, args.limit === undefined ? undefined : Number(args.limit)), nextCursor: null }
+        }
         default:
           throw new Error(`fake itsaplan has no tool ${tool}`)
       }
@@ -113,7 +124,8 @@ export function fakePlan() {
     add,
     block: (blocker: RawIssue, blocked: RawIssue) => blocks.push([blocker.id, blocked.id]),
     // Adds a comment as someone else would, outside the adapter.
-    comment: (issue: RawIssue, body: string) => client.call("add_comment", { issueId: issue.id, body }),
+    comment: (issue: RawIssue, body: string, by: { author?: string; replyToId?: number } = {}) =>
+      client.call("add_comment", { issueId: issue.id, body, ...by }),
     // Moves the fake clock to the real one so the commented trigger's time window lines up.
     syncClock: () => (clock = Date.now()),
   }

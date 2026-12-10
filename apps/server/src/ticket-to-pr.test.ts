@@ -1,8 +1,8 @@
 import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type GhResult, createGithub, createItsaplan } from "@fl0/adapters"
-import { fakePlan } from "@fl0/adapters/testing"
+import { type GhResult, MatrixClient, createGithub, createItsaplan, createMatrix } from "@fl0/adapters"
+import { fakeHomeserver, fakePlan } from "@fl0/adapters/testing"
 import { Engine, type Executor, MemoryEventLog, type NodeResult, StoreExecutor, type Workspaces, basicExecutors } from "@fl0/engine"
 import { Flow, renderTemplate, validateFlow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -28,7 +28,9 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
       return { exitCode: 1, stdout: "", stderr: `unstubbed ${line}` }
     },
   })
-  const adapters = { github, itsaplan: createItsaplan({ client: async () => plan.client }) }
+  const hs = fakeHomeserver()
+  const matrix = createMatrix({ client: async () => new MatrixClient({ homeserver: hs.homeserver, token: hs.token }, hs.fetch), pollIntervalSec: 3600 })
+  const adapters = { github, itsaplan: createItsaplan({ client: async () => plan.client }), matrix }
 
   const visits: Record<string, number> = {}
   const commands: string[][] = []
@@ -61,10 +63,11 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const log = new MemoryEventLog()
   const engine = new Engine({ log, workspaces, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters) } })
   const flow = Flow.parse(flowJson)
-  const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description } }
+  const comments = [{ id: 1, body: "Errors still print under --quiet.", author: "alex", createdAt: "2026-12-10T12:00:00Z", replyTo: null }]
+  const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description, comments } }
   const runId = engine.start(flow, trigger)
 
-  return { plan, issue, ghCalls, visits, commands, scripts, prompts, adapters, done: engine.run(runId) }
+  return { plan, hs, issue, ghCalls, visits, commands, scripts, prompts, adapters, done: engine.run(runId) }
 }
 
 describe("fl0-ticket-to-pr", () => {
@@ -167,13 +170,33 @@ describe("fl0-ticket-to-pr", () => {
     },
   )
 
-  it("asks on the ticket and parks it in Backlog when triage finds it unclear", async () => {
-    const { plan, ghCalls, visits, done } = setup({ triage: () => ({ clear: false, plan: "", question: "Quiet for errors too?" }), build: built })
+  it("asks on the ticket, then blocks it and assigns it to Alex, when triage finds it unclear", async () => {
+    const { plan, hs, ghCalls, visits, done } = setup({ triage: () => ({ clear: false, plan: "", question: "Quiet for errors too?" }), build: built })
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(visits.build).toBeUndefined()
-    expect(plan.issues[0]!.columnId).toBe(100)
+    expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
     expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toContain("Quiet for errors too?")
     expect(ghCalls).toEqual([])
+
+    const asked = hs.timeline.filter(e => e.type === "m.room.message")
+    expect(asked).toHaveLength(1)
+    expect(asked[0]).toMatchObject({ room: flowJson.nodes.find((n: { id: string }) => n.id === "matrix-ask").args.room, sender: hs.bot })
+    expect(asked[0]!.content.body).toMatch(/TST-1.*needs an answer[\s\S]*Quiet for errors too\?/)
+  })
+
+  it("shows the ticket's comments to triage and build, and tells triage an answer there settles its question", async () => {
+    const { prompts, done } = setup({ triage: clear, build: built, ...reviewers })
+
+    await done
+    for (const id of ["triage", "build"]) expect(prompts[id]![0]).toContain("Errors still print under --quiet.")
+    expect(prompts.triage![0]).toMatch(/answer in the comments settles/)
+  })
+
+  it("asks in #fl0 only when triage has a question", async () => {
+    const { hs, done } = setup({ triage: clear, build: built, ...reviewers })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(hs.timeline).toEqual([])
   })
 })

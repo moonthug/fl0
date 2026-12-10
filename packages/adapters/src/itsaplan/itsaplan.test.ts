@@ -6,7 +6,7 @@ import { resolvePlanConfig, unwrap } from "./client.ts"
 import { fakePlan } from "./fake.test-helper.ts"
 import { createItsaplan } from "./index.ts"
 import { Plan } from "./plan.ts"
-import { tickers } from "./triggers.ts"
+import { detailed, tickers } from "./triggers.ts"
 
 function setup() {
   const fake = fakePlan()
@@ -54,15 +54,45 @@ describe("nextIssue", () => {
     const { run } = setup()
     expect(await run("nextIssue", { project: "TST" })).toEqual({ issue: null })
   })
+
+  it("with a delegate, offers only the issues handed to that member", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "nobody's", priority: "urgent" })
+    fake.add({ title: "the person's", priority: "urgent", delegateUserId: "u-person" })
+    fake.add({ title: "the bot's", delegateUserId: "u-bot" })
+    expect((await run("nextIssue", { project: "TST", delegate: "fl0-bot" })).issue?.title).toBe("the bot's")
+    expect((await run("nextIssue", { project: "TST", delegate: "@FL0-BOT" })).issue?.title).toBe("the bot's")
+    expect((await run("nextIssue", { project: "TST" })).issue?.title).toBe("nobody's")
+  })
+
+  it("fails on a delegate who isn't a member", async () => {
+    const { run } = setup()
+    await expect(run("nextIssue", { project: "TST", delegate: "ghost" })).rejects.toThrow('no member "ghost"')
+  })
 })
 
 describe("moveIssue", () => {
-  it("moves to the column with the stateType, resolved from get_project", async () => {
+  it("moves to the leftmost column with the stateType, resolved from get_project", async () => {
     const { fake, run } = setup()
     fake.add({ title: "work me" })
     const { issue } = await run("moveIssue", { key: "TST-1", state: "started" })
-    expect(issue).toMatchObject({ state: "started", column: "Doing" })
-    expect(fake.calls.find(c => c.tool === "update_issue")?.args).toEqual({ issueId: 1, columnId: 102 })
+    expect(issue).toMatchObject({ state: "started", column: "Blocked" })
+    expect(fake.calls.find(c => c.tool === "update_issue")?.args).toEqual({ issueId: 1, columnId: 106 })
+  })
+
+  it("hands the issue to a member as it moves, by username", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "needs an answer", columnId: 102 })
+    await run("moveIssue", { key: "TST-1", column: "Blocked", assignee: "alex" })
+    expect(fake.calls.find(c => c.tool === "update_issue")?.args).toEqual({ issueId: 1, columnId: 106, assigneeUserId: "u-person" })
+  })
+
+  it("still assigns an issue already in the column, and does nothing once both match", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "parked", columnId: 106 })
+    await run("moveIssue", { key: "TST-1", column: "Blocked", assignee: "alex" })
+    await run("moveIssue", { key: "TST-1", column: "Blocked", assignee: "alex" })
+    expect(fake.calls.filter(c => c.tool === "update_issue").map(c => c.args)).toEqual([{ issueId: 1, assigneeUserId: "u-person" }])
   })
 
   it("leaves an issue already in that state alone", async () => {
@@ -74,7 +104,7 @@ describe("moveIssue", () => {
 
   it("rejects a column name in place of a stateType", async () => {
     const { run } = setup()
-    await expect(run("moveIssue", { key: "TST-1", state: "Doing" })).rejects.toThrow()
+    await expect(run("moveIssue", { key: "TST-1", state: "In Progress" })).rejects.toThrow()
   })
 
   it("moves to a column by name, past others that share its stateType", async () => {
@@ -223,6 +253,17 @@ describe("triggers", () => {
     expect(await tick()).toEqual([])
   })
 
+  it("issue.ready with a delegate fires when an issue is handed to that member", async () => {
+    const { fake, plan } = setup()
+    const tick = tickers["issue.ready"](plan, { project: "TST", state: "unstarted", delegate: "fl0-bot" })
+    expect(await tick()).toEqual([])
+    const later = fake.add({ title: "not handed over yet" })
+    fake.add({ title: "handed over", delegateUserId: "u-bot" })
+    expect((await tick()).map(p => p.issue.title)).toEqual(["handed over"])
+    await plan.client.call("update_issue", { issueId: later.id, delegateUserId: "u-bot" })
+    expect((await tick()).map(p => p.issue.title)).toEqual(["not handed over yet"])
+  })
+
   it("queue.poll offers the head of the queue every poll", async () => {
     const { fake, plan } = setup()
     const tick = tickers["queue.poll"](plan, { project: "TST", state: "unstarted" })
@@ -250,6 +291,40 @@ describe("triggers", () => {
       expect(fired).toHaveLength(1)
     })
 
+    it("fires a ticket's comments with it, oldest first, so an answer follows its question", async () => {
+      vi.useFakeTimers()
+      const { fake, adapter } = setup()
+      const issue = fake.add({ title: "asks", columnId: 100 })
+      const question = await fake.comment(issue, "Which column?", { author: "fl0" }) as any
+      const answer = await fake.comment(issue, "The Ready one.", { author: "sam", replyToId: question.id }) as any
+      const fired: any[] = []
+      const stop = adapter.triggers["issue.ready"]!.watch({ project: "TST", intervalSec: "5" }, p => void fired.push(p))
+      await vi.advanceTimersByTimeAsync(0)
+      await fake.client.call("update_issue", { issueId: issue.id, columnId: 101 })
+      await vi.advanceTimersByTimeAsync(5000)
+      stop()
+      expect(fired[0].issue.comments).toEqual([
+        { author: "fl0", body: "Which column?", replyTo: null, createdAt: question.createdAt },
+        { author: "sam", body: "The Ready one.", replyTo: question.id, createdAt: answer.createdAt },
+      ])
+    })
+
+    it("fires only the newest 30 comments, oldest first", async () => {
+      vi.useFakeTimers()
+      const { fake, adapter } = setup()
+      const issue = fake.add({ title: "long thread", columnId: 100 })
+      for (let n = 1; n <= 35; n++) await fake.comment(issue, `comment ${n}`)
+      const fired: any[] = []
+      const stop = adapter.triggers["issue.ready"]!.watch({ project: "TST", intervalSec: "5" }, p => void fired.push(p))
+      await vi.advanceTimersByTimeAsync(0)
+      await fake.client.call("update_issue", { issueId: issue.id, columnId: 101 })
+      await vi.advanceTimersByTimeAsync(5000)
+      stop()
+      const bodies = fired[0].issue.comments.map((c: any) => c.body)
+      expect(bodies).toHaveLength(30)
+      expect(bodies[0]).toBe("comment 6")
+      expect(bodies[29]).toBe("comment 35")
+    })
     it("reports poll errors without stopping", async () => {
       vi.useFakeTimers()
       const fake = fakePlan()
@@ -261,6 +336,42 @@ describe("triggers", () => {
       expect(errors.length).toBe(2)
       expect(errors[0]).toMatch(/^queue.poll: .*404/)
     })
+  })
+})
+
+describe("detailed", () => {
+  it("cuts a long comment to 2,000 characters and says how much was left out", async () => {
+    const { fake, plan } = setup()
+    const issue = fake.add({ title: "a" })
+    const long = "x".repeat(1999) + "y" + "z".repeat(500)
+    await fake.comment(issue, long)
+    const { issue: whole } = await detailed(plan, { issue: (await plan.ready("TST", "unstarted"))[0]! })
+    const body = whole.comments![0]!.body
+    expect(body.startsWith(long.slice(0, 2000))).toBe(true)
+    expect(body.slice(2000)).not.toContain("z")
+    expect(body).toMatch(/500 more characters cut/)
+    expect(body).not.toHaveLength(2500)
+  })
+
+  it("gives an issue with no comments an empty list", async () => {
+    const { fake, plan } = setup()
+    fake.add({ title: "quiet" })
+    const { issue } = await detailed(plan, { issue: (await plan.ready("TST", "unstarted"))[0]! })
+    expect(issue.comments).toEqual([])
+  })
+
+  it("leaves list ops without comments, and without the calls to fetch them", async () => {
+    const { fake, run, plan } = setup()
+    const issue = fake.add({ title: "a" })
+    await fake.comment(issue, "hello")
+    fake.calls.length = 0
+    const next = await run("nextIssue", { project: "TST" })
+    const listed = await run("listIssues", { project: "TST" })
+    const ready = await plan.ready("TST", "unstarted")
+    expect(next.issue.comments).toBeUndefined()
+    expect(listed.issues[0].comments).toBeUndefined()
+    expect(ready[0]!.comments).toBeUndefined()
+    expect(fake.calls.map(c => c.tool)).not.toContain("list_issue_activity")
   })
 })
 
@@ -299,6 +410,7 @@ describe("issue.queue", () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(q.keys()).toEqual(["TST-2", "TST-1", "TST-3"])
     expect(q.fired[0].issue.description).toBe("The whole ticket.")
+    expect(q.fired[0].issue.comments).toEqual([])
   })
 
   it("with concurrency 1, the next ticket waits until the run ends, then goes straight away", async () => {

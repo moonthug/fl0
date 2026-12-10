@@ -52,23 +52,34 @@ async function create(p: Plan, projectKey: string, state: z.infer<typeof StateTy
 export function itsaplanOps(plan: () => Promise<Plan>) {
   return {
     nextIssue: op({
-      input: z.object({ project: z.string().min(1), state: StateType.default("unstarted") }),
+      input: z.object({ project: z.string().min(1), state: StateType.default("unstarted"), delegate: z.string().min(1).optional() }),
       output: z.object({ issue: Issue.nullable() }),
-      run: async ({ project, state }) => ({ issue: (await (await plan()).ready(project, state))[0] ?? null }),
+      run: async ({ project, state, delegate }) => ({ issue: (await (await plan()).ready(project, state, delegate))[0] ?? null }),
     }),
 
     moveIssue: op({
-      // column names one column, for when several share a stateType, such as In Progress and In Review.
-      input: IssueRef.extend({ state: StateType.optional(), column: z.string().min(1).optional() }),
+      // column names one column, for when several share a stateType, such as In Progress and In Review; assignee hands the issue to a member as it moves.
+      input: IssueRef.extend({
+        state: StateType.optional(),
+        column: z.string().min(1).optional(),
+        assignee: z.string().min(1).optional(),
+      }),
       output: z.object({ issue: Issue }),
-      run: async ({ key, state, column }) => {
+      run: async ({ key, state, column, assignee }) => {
         if (!state && !column) throw new Error("itsaplan: moveIssue needs a state or a column")
         const p = await plan()
         const { project, raw } = await p.issue(key)
         const target = column ? project.columnNamed(column) : project.column(state!)
         const already = column ? [target.id] : project.columnsOf(state!)
-        if (already.includes(raw.columnId)) return { issue: project.toIssue(raw) }
-        const moved = (await p.client.call("update_issue", { issueId: raw.id, columnId: target.id })) as RawIssue
+        const assigneeUserId = assignee ? project.memberId(assignee) : undefined
+
+        const change = {
+          ...(already.includes(raw.columnId) ? {} : { columnId: target.id }),
+          ...(assigneeUserId && raw.assigneeUserId !== assigneeUserId ? { assigneeUserId } : {}),
+        }
+        if (Object.keys(change).length === 0) return { issue: project.toIssue(raw) }
+        const moved = (await p.client.call("update_issue", { issueId: raw.id, ...change })) as RawIssue
+
         return { issue: project.toIssue(moved) }
       },
     }),

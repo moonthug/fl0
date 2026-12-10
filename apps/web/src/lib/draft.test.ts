@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { Node, NODE_TYPES, validateFlow, type Flow } from "@fl0/graph"
 import {
   addNode, connect, edit, emptyFlow, endGroup, HISTORY_LIMIT, isDirty, markSaved, moveNode, newEdge, newNode, placeNodes, redo,
-  removeEdges, removeNodes, startDraft, undo, uniqueId, updateEdge, updateFlow, updateNode,
+  removeEdges, removeNodes, setEdgePoints, startDraft, undo, uniqueId, updateEdge, updateFlow, updateNode,
 } from "./draft.ts"
 
 function twoNodes(): Flow {
@@ -288,5 +288,41 @@ describe("newEdge from a decision port", () => {
 
   it("adds nothing from another node", () => {
     expect(newEdge(flow, "s", "clear", null)).toEqual({ id: "s-clear", from: "s", to: "clear" })
+  })
+})
+
+describe("bend points", () => {
+  const id = "trigger-agent"
+  const points = [{ x: 100, y: 50 }, { x: 100, y: 150 }]
+  const bent = () => setEdgePoints(twoNodes(), id, points)
+
+  it("sets, replaces and clears an edge's points, leaving no key when cleared", () => {
+    expect(bent().edges[0]!.points).toEqual(points)
+    expect(setEdgePoints(bent(), id, [{ x: 1, y: 2 }]).edges[0]!.points).toEqual([{ x: 1, y: 2 }])
+    expect("points" in setEdgePoints(bent(), id, []).edges[0]!).toBe(false)
+    const plain = twoNodes()
+    expect(setEdgePoints(plain, id, [])).toBe(plain)
+  })
+
+  it("stay where they are when a node moves", () => {
+    expect(moveNode(bent(), "agent", 400, 300).edges[0]!.points).toEqual(points)
+  })
+
+  it("are cleared by Tidy, and one undo brings them and the positions back", () => {
+    const flow = bent()
+    const tidied = edit(startDraft(flow), f => placeNodes(f, new Map([["agent", { x: 500, y: 0 }]])))
+    expect("points" in tidied.flow.edges[0]!).toBe(false)
+    expect(undo(tidied).flow).toBe(flow)
+  })
+
+  it("are cleared by Tidy even when no node moves", () => {
+    const flow = bent()
+    const same = new Map(flow.nodes.map(n => [n.id, { x: n.x, y: n.y }]))
+    expect(placeNodes(flow, same).edges[0]!.points).toBeUndefined()
+  })
+
+  it("survive a save as JSON and pass the schema", () => {
+    const saved = JSON.parse(JSON.stringify(bent()))
+    expect(validateFlow(saved)).toMatchObject({ ok: true, flow: { edges: [{ points }] } })
   })
 })

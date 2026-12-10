@@ -24,6 +24,15 @@ describe("validateFlow", () => {
     })
   })
 
+  it("accepts an edge with bend points, and rejects a point whose x is not a number", () => {
+    const f = clone()
+    f.edges.push({ id: "bent", from: "fix", to: "gates", points: [{ x: 10, y: 20 }] })
+    expect(validateFlow(f)).toMatchObject({ ok: true })
+
+    f.edges.at(-1).points = [{ x: "10", y: 20 }]
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: `edges.${f.edges.length - 1}.points.0.x` }] })
+  })
+
   it("accepts an edge id that follows the node id rule", () => {
     const f = clone()
     f.edges.push({ id: "retry-2", from: "fix", to: "gates" })
