@@ -600,6 +600,30 @@ describe("push", { timeout: 20_000 }, () => {
     expect(sh(work, "remote", "-v")).toBe(remotes)
   })
 
+  it("records the branch as pushed on every remote for the same repo, as git push <remote> would", async () => {
+    sh(work, "remote", "add", "origin", `git@github.com:${REPO}.git`)
+    sh(work, "remote", "add", "my.fork", `https://github.com/${REPO}`)
+    sh(work, "remote", "add", "other", "https://github.com/acme/other.git")
+    const { git } = recordingGit()
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git })
+
+    await runOp(github, "push", { path: work, branch: "fl0/FL0-98" })
+
+    const head = sh(work, "rev-parse", "HEAD").trim()
+    expect(sh(work, "rev-parse", "refs/remotes/origin/fl0/FL0-98").trim()).toBe(head)
+    expect(sh(work, "rev-parse", "refs/remotes/my.fork/fl0/FL0-98").trim()).toBe(head)
+    expect(sh(work, "for-each-ref", "refs/remotes/other")).toBe("")
+    expect(sh(work, "config", "--list")).not.toContain(TOKEN)
+  })
+
+  it("records nothing when the push fails", async () => {
+    sh(work, "remote", "add", "origin", `git@github.com:${REPO}.git`)
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git: recordingGit(true).git })
+
+    await expect(runOp(github, "push", { path: work, branch: "a" })).rejects.toThrow()
+    expect(sh(work, "for-each-ref", "refs/remotes")).toBe("")
+  })
+
   it("looks the identity up only once", async () => {
     const api = stubApi(appRoutes())
     const { github } = adapter([], { fetch: api.fetch, git: recordingGit().git })
@@ -700,7 +724,7 @@ describe("push", { timeout: 20_000 }, () => {
 
     await runOp(github, "push", { path: work, branch: "b", force: true })
 
-    expect(calls.at(-1)!.args).toContain(`--force-with-lease=refs/heads/b:${remote}`)
+    expect(calls.find(c => c.args[2] === "push")!.args).toContain(`--force-with-lease=refs/heads/b:${remote}`)
     expect(sh(bare, "rev-parse", "refs/heads/b").trim()).toBe(sh(work, "rev-parse", "HEAD").trim())
   })
 
@@ -710,7 +734,7 @@ describe("push", { timeout: 20_000 }, () => {
 
     await runOp(github, "push", { path: work, branch: "new", force: true })
 
-    expect(calls.at(-1)!.args).toContain("--force-with-lease=refs/heads/new:")
+    expect(calls.find(c => c.args[2] === "push")!.args).toContain("--force-with-lease=refs/heads/new:")
   })
 
   it("without force, never leases or forces", async () => {
@@ -719,7 +743,7 @@ describe("push", { timeout: 20_000 }, () => {
 
     await runOp(github, "push", { path: work, branch: "a" })
 
-    expect(calls.map(c => c.args[2])).toEqual(["push"])
+    expect(calls.map(c => c.args[2])).toEqual(["push", "config"])
     expect(calls[0]!.args.some(a => a.startsWith("--force") || a.startsWith("+"))).toBe(false)
   })
 
