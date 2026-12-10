@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type Adapter, type GhResult, createGithub, createItsaplan, defineAdapter } from "@fl0/adapters"
 import { fakePlan } from "@fl0/adapters/testing"
-import { Flow } from "@fl0/graph"
+import { Flow, validateFlow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import { Engine } from "../engine.ts"
@@ -66,7 +66,7 @@ describe("StoreExecutor", () => {
       { id: "note", adapter: "itsaplan", op: "comment", args: { key: "{{trigger.issue.key}}", body: "{{nodes.pr.output.url}} is {{nodes.checks.output.state}}" } },
     ])
 
-    // expect(validateFlow(flow, { adapters })).toEqual({ ok: true, flow: expect.anything() })
+    expect(validateFlow(flow, { adapters })).toEqual({ ok: true, flow: expect.anything() })
     const { log, runId, done } = run(flow, adapters, { issue: { key: "TST-1" }, branch: "fl0/TST-1" })
 
     expect(await done).toEqual({ status: "succeeded", reason: undefined })

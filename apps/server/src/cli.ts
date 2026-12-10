@@ -1,5 +1,6 @@
 import { resolve } from "node:path"
 import { SkillLibrary } from "@fl0/engine"
+import { adapters } from "./adapters.ts"
 import { makeEngine } from "./engine.ts"
 import { FlowFolder } from "./flows.ts"
 import { fl0Home, flowsDir, libraryDir, release, repoRoot, runsOwnRepo, workRepo } from "./paths.ts"
@@ -9,7 +10,7 @@ import { printEvent } from "./run-printer.ts"
 // Where the user ran fl0: pnpm rewrites INIT_CWD under --dir, so the release launcher passes FL0_CWD.
 const cwd = process.env.FL0_CWD ?? process.env.INIT_CWD ?? process.cwd()
 const library = new SkillLibrary(libraryDir)
-const folder = new FlowFolder(flowsDir, () => library.names(workRepo))
+const folder = new FlowFolder(flowsDir, () => library.names(workRepo), adapters)
 
 async function validate(files: string[]) {
   const entries = files.length ? await Promise.all(files.map(f => folder.load(resolve(cwd, f)))) : await folder.list()

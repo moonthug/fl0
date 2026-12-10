@@ -151,12 +151,12 @@
     {
       "id": "board-review",
       "type": "store",
-      "label": "Ticket to In Review",
+      "label": "Link PR on ticket",
       "adapter": "itsaplan",
-      "op": "moveIssue",
+      "op": "comment",
       "args": {
         "key": "{{trigger.issue.key}}",
-        "column": "In Review"
+        "body": "Pull request: {{nodes.pr.output.url}}"
       },
       "x": 1500,
       "y": -20

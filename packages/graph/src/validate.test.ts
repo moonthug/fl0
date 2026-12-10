@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
+import { z } from "zod"
 import { validateFlow } from "./validate.ts"
 
 const bugToPr = JSON.parse(readFileSync(new URL("../../../flows/bug-to-pr.json", import.meta.url), "utf8"))
@@ -71,5 +72,78 @@ describe("validateFlow", () => {
     f.edges[0].when = "output = ("
 
     expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ message: expect.stringContaining("invalid JSONata") }] })
+  })
+})
+
+describe("validateFlow with adapters", () => {
+  // A stand-in catalogue shaped like real adapters: graph can't import @fl0/adapters.
+  const adapters = {
+    github: {
+      ops: { openPullRequest: { input: z.object({ head: z.string().min(1), title: z.string().min(1), draft: z.stringbool().default(false) }) } },
+      triggers: {},
+    },
+    itsaplan: {
+      ops: { moveIssue: { input: z.object({ key: z.string(), state: z.enum(["backlog", "unstarted", "started", "completed", "canceled"]) }) } },
+      triggers: { "issue.ready": { config: z.object({ project: z.string().min(1), intervalSec: z.coerce.number().positive().default(30) }) } },
+    },
+  }
+  const flow = () => ({
+    id: "t", name: "T", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "bug", type: "trigger", label: "Bug", source: "adapter", adapter: "itsaplan", event: "issue.ready", config: { project: "FL0" }, x: 0, y: 0 },
+      { id: "move", type: "store", label: "Move", adapter: "itsaplan", op: "moveIssue", args: { key: "{{trigger.issue.key}}", state: "started" }, x: 0, y: 0 },
+      { id: "pr", type: "store", label: "PR", adapter: "github", op: "openPullRequest", args: { head: "{{run.branch}}", title: "x" }, x: 0, y: 0 },
+    ],
+    edges: [{ id: "a", from: "bug", to: "move" }, { id: "b", from: "move", to: "pr" }],
+  })
+  const issues = (f: unknown) => {
+    const result = validateFlow(f, { adapters })
+
+    return result.ok ? [] : result.issues
+  }
+  const node = (f: ReturnType<typeof flow>, id: string) => f.nodes.find(n => n.id === id) as Record<string, any>
+
+  it("accepts store and trigger nodes that match their adapters", () => {
+    expect(issues(flow())).toEqual([])
+  })
+
+  it("catches a bad op name, and a bad adapter name", () => {
+    const f = flow()
+    node(f, "pr").op = "openPR"
+    node(f, "move").adapter = "jira"
+
+    expect(issues(f)).toEqual([
+      { path: "nodes.move.adapter", message: 'unknown adapter "jira"; known: github, itsaplan' },
+      { path: "nodes.pr.op", message: 'github has no op "openPR"; it has: openPullRequest' },
+    ])
+  })
+
+  it("parses literal args against the op's input, and leaves templated ones to the run", () => {
+    const f = flow()
+    node(f, "move").args = { key: "{{trigger.issue.key}}", column: "In Review" }
+    node(f, "pr").args = { head: "{{run.branch}}", title: "x", draft: "maybe" }
+
+    expect(issues(f)).toEqual([
+      { path: "nodes.move.args.column", message: 'unknown arg "column"; takes: key, state' },
+      { path: "nodes.move.args.state", message: 'missing arg "state"' },
+      { path: "nodes.pr.args.draft", message: expect.any(String) },
+    ])
+  })
+
+  it("checks an adapter trigger's event and config", () => {
+    const badEvent = flow()
+    node(badEvent, "bug").event = "issue.readied"
+    const badConfig = flow()
+    node(badConfig, "bug").config = { intervalSec: "-5" }
+
+    expect(issues(badEvent)).toEqual([{ path: "nodes.bug.event", message: 'itsaplan has no trigger "issue.readied"; it has: issue.ready' }])
+    expect(issues(badConfig).map(i => i.path)).toEqual(["nodes.bug.config.project", "nodes.bug.config.intervalSec"])
+  })
+
+  it("skips adapter checks when no catalogue is given, as in the browser", () => {
+    const f = flow()
+    node(f, "pr").op = "openPR"
+
+    expect(validateFlow(f).ok).toBe(true)
   })
 })

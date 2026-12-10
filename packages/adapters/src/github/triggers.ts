@@ -4,6 +4,10 @@ import type { GithubClient } from "./client.ts"
 import { poll, type PollOptions, type Sighting } from "./poll.ts"
 
 const Repo = z.string().regex(/^[\w.-]+\/[\w.-]+$/).optional()
+// A trigger node's config is strings, so flags and lists accept their string forms too.
+const Flag = z.union([z.boolean(), z.stringbool()])
+const ReviewStates = z.enum(["APPROVED", "CHANGES_REQUESTED", "COMMENTED"])
+const csv = (s: string) => s.split(",").map(x => x.trim()).filter(Boolean)
 
 const trigger = <C extends z.ZodType, P extends z.ZodType>(def: TriggerDef<C, P>) => def
 
@@ -64,7 +68,7 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
       config: z.object({
         repo: Repo,
         // Fire only for comments that carry a change:, ticket: or no: command.
-        commandsOnly: z.boolean().default(true),
+        commandsOnly: Flag.default(true),
       }),
       payload: z.object({
         number: z.number().int(),
@@ -108,7 +112,7 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
     }),
 
     "pr.review": trigger({
-      config: z.object({ repo: Repo, states: z.array(z.enum(["APPROVED", "CHANGES_REQUESTED", "COMMENTED"])).optional() }),
+      config: z.object({ repo: Repo, states: z.union([z.array(ReviewStates), z.string().transform(csv).pipe(z.array(ReviewStates))]).optional() }),
       payload: z.object({
         number: z.number().int(), url: z.string(), head: z.string(),
         reviewId: z.string(), state: z.string(), author: z.string(), body: z.string(),

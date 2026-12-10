@@ -1,4 +1,5 @@
 import jsonata from "jsonata"
+import { z } from "zod"
 import { Flow, type FlowEdge, type FlowNode } from "./schema.ts"
 import { templateRefs } from "./templates.ts"
 
@@ -8,8 +9,14 @@ export type Validation =
   | { ok: true; flow: Flow }
   | { ok: false; issues: Issue[] }
 
-// `skills` lists the skill names that exist; leave it out where they can't be looked up, as in the browser.
-export type ValidationContext = { skills?: readonly string[] }
+// The parts of each adapter that validation reads: an Adapter from @fl0/adapters fits it.
+export type AdapterCatalog = Record<string, {
+  ops: Record<string, { input: z.ZodType }>
+  triggers: Record<string, { config: z.ZodType }>
+}>
+
+// `skills` and `adapters` list what exists; leave them out where they can't be looked up, as in the browser.
+export type ValidationContext = { skills?: readonly string[]; adapters?: AdapterCatalog }
 
 export function validateFlow(input: unknown, context: ValidationContext = {}): Validation {
   const parsed = Flow.safeParse(input)
@@ -26,6 +33,7 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkTemplates(flow),
     ...checkBranch(flow),
     ...checkSkills(flow, context.skills),
+    ...checkAdapters(flow, context.adapters),
     ...checkGuard(flow),
   ]
 
@@ -40,6 +48,62 @@ function checkSkills({ nodes }: Flow, known?: readonly string[]): Issue[] {
       ? node.skills.filter(s => !known.includes(s)).map(s => ({ path: `nodes.${node.id}.skills`, message: `unknown skill "${s}"` }))
       : [],
   )
+}
+
+function checkAdapters({ nodes }: Flow, catalog?: AdapterCatalog): Issue[] {
+  if (!catalog) return []
+  const known = Object.keys(catalog).join(", ")
+
+  return nodes.flatMap((node): Issue[] => {
+    const at = `nodes.${node.id}`
+
+    if (node.type === "store") {
+      const adapter = catalog[node.adapter]
+      if (!adapter) return [{ path: `${at}.adapter`, message: `unknown adapter "${node.adapter}"; known: ${known}` }]
+      const op = adapter.ops[node.op]
+      if (!op) return [{ path: `${at}.op`, message: `${node.adapter} has no op "${node.op}"; it has: ${Object.keys(adapter.ops).join(", ")}` }]
+
+      return checkFields(op.input, node.args, `${at}.args`, "arg")
+    }
+
+    if (node.type === "trigger" && node.source === "adapter") {
+      if (!node.adapter || !node.event) return [{ path: at, message: "an adapter trigger needs an adapter and an event" }]
+      const adapter = catalog[node.adapter]
+      if (!adapter) return [{ path: `${at}.adapter`, message: `unknown adapter "${node.adapter}"; known: ${known}` }]
+      const trigger = adapter.triggers[node.event]
+      if (!trigger) return [{ path: `${at}.event`, message: `${node.adapter} has no trigger "${node.event}"; it has: ${Object.keys(adapter.triggers).join(", ")}` }]
+
+      return checkFields(trigger.config, node.config, `${at}.config`, "config")
+    }
+
+    return []
+  })
+}
+
+// Checks the fields that are known now: templated ones can only be checked when the run renders them.
+function checkFields(schema: z.ZodType, fields: Record<string, string>, path: string, noun: string): Issue[] {
+  const templated = new Set(Object.keys(fields).filter(k => templateRefs(fields[k]!).length > 0))
+  const literal = Object.fromEntries(Object.entries(fields).filter(([k]) => !templated.has(k)))
+  const issues: Issue[] = []
+
+  if (schema instanceof z.ZodObject) {
+    const takes = Object.keys(schema.shape)
+    for (const key of Object.keys(fields).filter(k => !takes.includes(k))) {
+      issues.push({ path: `${path}.${key}`, message: `unknown ${noun} "${key}"; takes: ${takes.join(", ")}` })
+    }
+  }
+
+  const parsed = schema.safeParse(literal)
+  if (parsed.success) return issues
+
+  for (const issue of parsed.error.issues) {
+    const key = issue.path[0] === undefined ? undefined : String(issue.path[0])
+    if (key !== undefined && templated.has(key)) continue
+    const missing = key !== undefined && !(key in fields)
+    issues.push({ path: key === undefined ? path : `${path}.${issue.path.join(".")}`, message: missing ? `missing ${noun} "${key}"` : issue.message })
+  }
+
+  return issues
 }
 
 function checkGuard({ policy }: Flow): Issue[] {

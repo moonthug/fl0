@@ -204,6 +204,16 @@ describe("parseCommand", () => {
   })
 })
 
+describe("trigger config", () => {
+  it("accepts the string forms a trigger node's config holds", () => {
+    const { github } = adapter([])
+
+    expect(github.triggers["pr.comment"]!.config.parse({ commandsOnly: "false" })).toEqual({ commandsOnly: false })
+    expect(github.triggers["pr.review"]!.config.parse({ states: "APPROVED, CHANGES_REQUESTED" })).toEqual({ states: ["APPROVED", "CHANGES_REQUESTED"] })
+    expect(() => github.triggers["pr.review"]!.config.parse({ states: "LGTM" })).toThrow()
+  })
+})
+
 describe("triggers", () => {
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
