@@ -160,6 +160,73 @@ describe("GitWorktrees", () => {
     expect(worktrees()).toEqual([`worktree ${repo}`])
   })
 
+  function commitOnMain(name: string) {
+    writeFileSync(join(repo, name), `${name}\n`)
+    git(repo, "add", name)
+    git(repo, "commit", "-qm", name)
+  }
+
+  it.each([
+    ["local", false],
+    ["pushed", true],
+  ])("starts a run reusing an empty %s branch from the current base", async (_, pushed) => {
+    git(repo, "branch", "fl0/fl0-7")
+    if (pushed) git(repo, "push", "-q", "origin", "fl0/fl0-7")
+    commitOnMain("later.txt")
+    const e = engine()
+    const runId = e.start(flow("git rev-parse HEAD"), ticket("FL0-7"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    const main = git(repo, "rev-parse", "main")
+    expect(stdout(runId)).toBe(main)
+    expect(opened(runId)).toMatchObject({ base: main })
+    expectMainCheckoutUntouched()
+  })
+
+  it("keeps a reused branch that has pushed commits of its own", async () => {
+    const e = engine()
+    const first = e.start(flow(`${commit} && ${push}`), ticket("FL0-8"))
+    expect((await e.run(first)).status).toBe("succeeded")
+    const tip = git(remote, "rev-parse", "fl0/fl0-8")
+    commitOnMain("later.txt")
+
+    const second = e.start(flow("cat ticket.txt && git rev-parse HEAD"), ticket("FL0-8"))
+
+    expect((await e.run(second)).status).toBe("succeeded")
+    expect(stdout(second)).toBe(`FL0-8\n${tip}`)
+    expect(opened(second)).toMatchObject({ base: tip })
+  })
+
+  it("keeps a reused branch whose own commits are only on the remote", async () => {
+    const left = git(repo, "rev-parse", "main")
+    git(repo, "branch", "fl0/fl0-10")
+    const pushed = git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "pushed elsewhere")
+    git(repo, "push", "-q", "origin", `${pushed}:refs/heads/fl0/fl0-10`)
+    git(repo, "fetch", "-q", "origin")
+    commitOnMain("later.txt")
+    const e = engine()
+    const runId = e.start(flow("git rev-parse HEAD"), ticket("FL0-10"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    expect(stdout(runId)).toBe(left)
+    expect(opened(runId)).toMatchObject({ base: left })
+    expect(git(repo, "rev-parse", "fl0/fl0-10")).toBe(left)
+  })
+
+  it("keeps a reused branch that has unpushed commits of its own", async () => {
+    const e = engine()
+    const first = e.start(flow(commit), ticket("FL0-9"))
+    expect((await e.run(first)).status).toBe("succeeded")
+    git(repo, "worktree", "remove", "--force", opened(first).path)
+    const tip = git(repo, "rev-parse", "fl0/fl0-9")
+    commitOnMain("later.txt")
+
+    const second = e.start(flow("cat ticket.txt && git rev-parse HEAD"), ticket("FL0-9"))
+
+    expect((await e.run(second)).status).toBe("succeeded")
+    expect(stdout(second)).toBe(`FL0-9\n${tip}`)
+  })
+
   it("fails the run when the trigger lacks what the branch is named from", async () => {
     const e = engine()
     const runId = e.start(flow("true"), {})
