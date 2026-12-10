@@ -10,6 +10,7 @@ import { SaveButton } from "./components/SaveButton.tsx"
 import { api, type FlowEntry, type FlowSummary } from "./lib/api.ts"
 import { emptyFlow, newEdge, newNode, placeNodes, useFlowDraft } from "./lib/draft.ts"
 import { issueTargets, resolveTarget } from "./lib/issues.ts"
+import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "./lib/grid.ts"
 import { estimatedSize, layoutFlow } from "./lib/layout.ts"
 import { toFlow, type CanvasNode } from "./lib/toFlow.ts"
 import { LoopEdge } from "./edges/LoopEdge.tsx"
@@ -38,6 +39,9 @@ function Editor() {
   const [list, setList] = useState<FlowSummary[]>([])
   const [currentId, setCurrentId] = useState<string>()
   const [entry, setEntry] = useState<FlowEntry>()
+  const [snapOn, setSnapOn] = useState(() => loadSnap())
+  const altHeld = useAltHeld()
+  const snapNow = snapping(snapOn, altHeld)
   // The Flow the draft starts from: a loaded file, or an empty one from "New Flow".
   const [base, setBase] = useState<Flow>()
   const [selection, setSelection] = useState<Selection>()
@@ -129,7 +133,10 @@ function Editor() {
     const sized: [string, Dimensions][] = []
 
     for (const c of changes.toArray()) {
-      if (c.type === "position" && c.position) draft.moveNode(c.id, Math.round(c.position.x), Math.round(c.position.y), c.dragging)
+      if (c.type === "position" && c.position) {
+        const { x, y } = dropPosition(c.position, snapNow)
+        draft.moveNode(c.id, x, y, c.dragging)
+      }
       else if (c.type === "select") select.push([c.id, c.selected])
       else if (c.type === "dimensions" && c.dimensions) sized.push([c.id, c.dimensions])
     }
@@ -180,7 +187,8 @@ function Editor() {
 
   function addAt(type: NodeType, screen: { x: number; y: number }) {
     const at = screenToFlowPosition(screen)
-    const node = newNode(draft.flow, type, at.x - DROP_OFFSET.x, at.y - DROP_OFFSET.y)
+    const { x, y } = dropPosition({ x: at.x - DROP_OFFSET.x, y: at.y - DROP_OFFSET.y }, snapNow)
+    const node = newNode(draft.flow, type, x, y)
     draft.addNode(node)
     setSelection({ kind: "node", id: node.id })
   }
@@ -213,6 +221,20 @@ function Editor() {
           <button type="button" className="btn btn-sm btn-ghost join-item" onClick={draft.undo} disabled={!draft.canUndo} title="Undo (⌘Z)" aria-label="Undo">↶</button>
           <button type="button" className="btn btn-sm btn-ghost join-item" onClick={draft.redo} disabled={!draft.canRedo} title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
         </div>
+        <button
+          type="button"
+          // A primary tint when on and dimmed text when off, so the state reads at a glance; btn-active barely shows on the header.
+          className={snapOn ? "btn btn-sm btn-soft btn-primary" : "btn btn-sm btn-ghost text-base-content/60"}
+          onClick={() => {
+            const next = !snapOn
+            setSnapOn(next)
+            saveSnap(next)
+          }}
+          aria-pressed={snapOn}
+          title="Snap nodes to a 16px grid (hold Alt to place freely)"
+        >
+          Snap
+        </button>
         <button type="button" className="btn btn-sm btn-ghost" onClick={tidy} disabled={!base || tidying || draft.flow.nodes.length === 0} title="Lay the Flow out left to right">
           {tidying && <span className="loading loading-spinner loading-xs" />}
           Tidy
@@ -270,6 +292,9 @@ function Editor() {
                 onConnect={onConnect}
                 onDelete={onDelete}
                 onNodeDragStop={draft.endGroup}
+                // React Flow has no key to place freely, so holding Alt turns snapping off for the drag.
+                snapToGrid={snapNow}
+                snapGrid={[GRID, GRID]}
                 isValidConnection={isValidConnection}
                 deleteKeyCode={["Delete", "Backspace"]}
                 forceColorMode="dark"
@@ -281,7 +306,8 @@ function Editor() {
                 onEdgeClick={(_, e) => setSelection({ kind: "edge", id: e.id })}
                 onPaneClick={() => setSelection(undefined)}
               >
-                <Background variant={BackgroundVariant.Dots} gap={18} />
+                {/* No dots with snapping off, so the canvas doesn't suggest a grid nodes won't land on. */}
+                {snapOn && <Background variant={BackgroundVariant.Dots} gap={GRID} className="opacity-40" />}
                 <Controls />
                 <MiniMap pannable zoomable />
               </ReactFlow>
@@ -316,6 +342,20 @@ function Editor() {
 
 // A stable empty Flow for before anything loads, so the draft isn't restarted every render.
 const EMPTY = emptyFlow()
+
+// Alt held anywhere in the window; reset on blur, since an Alt-Tab away never sends its keyup here.
+function useAltHeld() {
+  const [held, setHeld] = useState(false)
+
+  useEffect(() => {
+    const events = ["keydown", "keyup", "blur"] as const
+    const on = (e: Event) => setHeld(h => altHeldAfter(h, { type: e.type, key: (e as KeyboardEvent).key }))
+    for (const name of events) window.addEventListener(name, on)
+    return () => { for (const name of events) window.removeEventListener(name, on) }
+  }, [])
+
+  return held
+}
 
 function toggled(ids: Set<string>, changes: [string, boolean][]): Set<string> {
   const next = new Set(ids)

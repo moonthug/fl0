@@ -34,6 +34,10 @@ describe("layoutFlow on bug-to-pr", () => {
     for (const p of positions.values()) expect(Number.isInteger(p.x) && Number.isInteger(p.y)).toBe(true)
   })
 
+  it("places every node on the 16px grid, so a node dragged after Tidy stays in line", async () => {
+    for (const [id, p] of await layoutFlow(flow)) expect([Math.abs(p.x % 16), Math.abs(p.y % 16)], id).toEqual([0, 0])
+  })
+
   it("runs every forward edge left to right, and the retry loop right to left so it routes underneath", async () => {
     const positions = await layoutFlow(flow)
     const x = (id: string) => positions.get(id)!.x
