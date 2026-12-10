@@ -11,6 +11,9 @@ const List = z.union([z.array(z.string()), z.string().transform(s => s.split(","
 
 const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
 
+// Branches push never writes to, whatever the repo's default branch is.
+const PROTECTED = new Set(["main", "master"])
+
 const PullRequestRef = z.object({ number: z.number().int(), url: z.string() })
 
 export const PullRequest = z.object({
@@ -154,6 +157,65 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           if (!waiting || elapsed() >= input.timeoutSec) return { state, checks }
           await sleep(input.intervalSec * 1000)
         }
+      },
+    }),
+
+    push: op({
+      input: z.object({
+        repo: Repo,
+        // The workspace whose HEAD is pushed.
+        path: z.string().min(1),
+        branch: z.string().min(1),
+        force: Flag.default(false),
+      }),
+      output: z.object({
+        branch: z.string(),
+        // name and email suit `git -c user.name/user.email`; author is the same as one `name <email>` string.
+        identity: z.object({ name: z.string(), email: z.string(), author: z.string() }),
+      }),
+      run: async input => {
+        const repo = await client.repo(input.repo)
+        const branch = input.branch.replace(/^refs\/heads\//, "")
+        // The App may get past branch protection a person's login would hit, so this op never writes to the main line.
+        if (PROTECTED.has(branch)) throw new Error(`github: push won't write to ${branch}`)
+        const view = await client.json<{ defaultBranchRef?: { name?: string } }>(["repo", "view", repo, "--json", "defaultBranchRef"])
+        if (branch === view.defaultBranchRef?.name) throw new Error(`github: push won't write to ${branch}, the default branch of ${repo}`)
+        const { token, identity } = await client.gitAuth(repo)
+        const basic = Buffer.from(`x-access-token:${token}`).toString("base64")
+        const url = `https://github.com/${repo}.git`
+        const ref = `refs/heads/${branch}`
+        // The token rides in a one-off header in git's env only, so it never reaches argv, .git/config or a remote.
+        // Rules mapping the URL to itself are the longest match, so a person's insteadOf can't send the push over their own login.
+        const env = {
+          GIT_TERMINAL_PROMPT: "0",
+          GIT_CONFIG_COUNT: "3",
+          GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+          GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+          GIT_CONFIG_KEY_1: `url.${url}.insteadOf`,
+          GIT_CONFIG_VALUE_1: url,
+          GIT_CONFIG_KEY_2: `url.${url}.pushInsteadOf`,
+          GIT_CONFIG_VALUE_2: url,
+        }
+        const git = async (what: string, args: string[]) => {
+          const result = await client.git(["-C", input.path, "-c", "credential.helper=", ...args], env)
+          if (result.exitCode !== 0) {
+            const said = (result.stderr || result.stdout).replaceAll(token, "***").replaceAll(basic, "***").trim().slice(-500)
+            throw new Error(`github: git ${what} ${repo} ${branch} exited ${result.exitCode}: ${said}`)
+          }
+
+          return result.stdout
+        }
+
+        // The URL carries no credentials, and an empty credential.helper stops a stored login being used instead.
+        const args = ["push", url, `HEAD:${ref}`]
+        if (input.force) {
+          // A URL has no remote-tracking ref for a bare lease to check, so the lease names the sha the remote has now.
+          const sha = (await git("ls-remote", ["ls-remote", url, ref])).split(/\s/)[0] ?? ""
+          args.push(`--force-with-lease=${ref}:${sha}`)
+        }
+        await git("push to", args)
+
+        return { branch, identity: { ...identity, author: `${identity.name} <${identity.email}>` } }
       },
     }),
 

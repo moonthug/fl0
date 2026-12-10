@@ -1,4 +1,5 @@
 import { execa } from "execa"
+import { GithubApp, type Identity } from "./app.ts"
 import { execaGh, type Gh, GH_MISSING, GhError, ghMissing, repoFromRemote } from "./gh.ts"
 
 export interface GithubOptions {
@@ -6,7 +7,12 @@ export interface GithubOptions {
   repo?: string
   // A gh account to act as when it isn't gh's active one; else FL0_GITHUB_ACCOUNT.
   account?: string
+  // fl0's GitHub App, which wins over an account; else built from FL0_GITHUB_APP_*, and null turns it off.
+  app?: GithubApp | null
+  // Reaches the GitHub API for the App; tests stub it.
+  fetch?: typeof fetch
   gh?: Gh
+  git?: Git
   // Where the origin remote is read from when no repo is given.
   cwd?: string
   pollMs?: number
@@ -15,14 +21,26 @@ export interface GithubOptions {
   onError?: (err: Error) => void
 }
 
+// One call of git. Tests pass a recorder in its place.
+export type Git = (args: string[], env: Record<string, string>) => Promise<{ exitCode: number; stdout: string; stderr: string }>
+
+export const execaGit: Git = async (args, env) => {
+  const result = await execa("git", args, { reject: false, env })
+
+  return { exitCode: result.exitCode ?? 1, stdout: result.stdout, stderr: result.stderr }
+}
+
 export class GithubClient {
   private readonly gh: Gh
+  readonly git: Git
+  private app?: GithubApp
   private env: Record<string, string> = {}
   private defaultRepo?: string
   private connecting?: Promise<void>
 
   constructor(private readonly options: GithubOptions) {
     this.gh = options.gh ?? execaGh
+    this.git = options.git ?? execaGit
   }
 
   connect(): Promise<void> {
@@ -45,7 +63,7 @@ export class GithubClient {
 
   async run(args: string[]): Promise<string> {
     await this.connect()
-    const result = await this.gh(args, this.env)
+    const result = await this.gh(args, await this.ghEnv(args))
     if (result.exitCode !== 0) throw new GhError(args, result)
 
     return result.stdout
@@ -59,21 +77,38 @@ export class GithubClient {
   async raw(args: string[]) {
     await this.connect()
 
-    return this.gh(args, this.env)
+    return this.gh(args, await this.ghEnv(args))
+  }
+
+  // The token and identity a push acts with; only the App has a token fl0 may hand to git.
+  async gitAuth(repo: string): Promise<{ token: string; identity: Identity }> {
+    await this.connect()
+    if (!this.app) throw new Error("github: push needs the GitHub App; set FL0_GITHUB_APP_ID and FL0_GITHUB_APP_KEY")
+    const [token, identity] = await Promise.all([this.app.token(repo), this.app.identity()])
+
+    return { token, identity }
+  }
+
+  // App tokens expire within the hour and belong to one installation, so each gh call asks for one for its own repo; the App's cache keeps that cheap.
+  private async ghEnv(args: string[]): Promise<Record<string, string>> {
+    return this.app ? { GH_TOKEN: await this.app.token(repoOf(args) ?? this.defaultRepo!) } : this.env
   }
 
   private async resolve() {
+    this.defaultRepo = this.options.repo ?? process.env.FL0_GITHUB_REPO ?? (await this.originRepo())
+    if (!this.defaultRepo) throw new Error("github: no repo; set FL0_GITHUB_REPO or pass repo")
+
+    this.app = this.options.app === undefined ? GithubApp.fromEnv(process.env, { fetch: this.options.fetch }) : (this.options.app ?? undefined)
     const account = this.options.account ?? process.env.FL0_GITHUB_ACCOUNT
-    if (account) {
+    if (this.app) {
+      this.env = { GH_TOKEN: await this.app.token(this.defaultRepo) }
+    } else if (account) {
       // The token goes only into the env of gh's own child processes, so the active gh account is left alone.
       const token = await this.gh(["auth", "token", "--hostname", "github.com", "--user", account])
       if (ghMissing(token)) throw new Error(GH_MISSING)
       if (token.exitCode !== 0) throw new Error(`github: gh has no login for account ${account}`)
       this.env = { GH_TOKEN: token.stdout.trim() }
     }
-
-    this.defaultRepo = this.options.repo ?? process.env.FL0_GITHUB_REPO ?? (await this.originRepo())
-    if (!this.defaultRepo) throw new Error("github: no repo; set FL0_GITHUB_REPO or pass repo")
 
     const check = await this.gh(["repo", "view", this.defaultRepo ?? "", "--json", "nameWithOwner"], this.env)
     if (check.exitCode !== 0) throw new GhError(["repo", "view"], check)
@@ -84,4 +119,12 @@ export class GithubClient {
 
     return remote.exitCode === 0 ? repoFromRemote(remote.stdout) : undefined
   }
+}
+
+// The repo a gh call names, through --repo or an api path such as repos/owner/name/pulls.
+export function repoOf(args: string[]): string | undefined {
+  const flag = args.indexOf("--repo")
+  if (flag >= 0 && args[flag + 1]) return args[flag + 1]
+
+  return args.map(a => /^\/?repos\/([\w.-]+\/[\w.-]+)(?:[/?]|$)/.exec(a)?.[1]).find(Boolean)
 }

@@ -153,6 +153,17 @@ describe("Releases", { timeout: 60_000 }, () => {
     expect(given.trim()).toBe("someone|other")
   })
 
+  it("passes the GitHub account and App settings through to fl0", () => {
+    const r = releases()
+    r.release("v0.1")
+    fakePnpm(pnpm(), '#!/bin/sh\necho "$FL0_GITHUB_ACCOUNT|$FL0_GITHUB_APP_ID|$FL0_GITHUB_APP_KEY|$FL0_GITHUB_APP_INSTALLATION"\n')
+    const env = { HOME: dir, FL0_GITHUB_ACCOUNT: "someone", FL0_GITHUB_APP_ID: "42", FL0_GITHUB_APP_KEY: "/keys/app.pem", FL0_GITHUB_APP_INSTALLATION: "7" }
+
+    const out = execFileSync(r.launcher, [], { cwd: dir, env, encoding: "utf8" })
+
+    expect(out.trim()).toBe("someone|42|/keys/app.pem|7")
+  })
+
   it("quotes recorded paths that hold a space or a quote", () => {
     const odd = join(dir, "tools it's got", "pnpm")
     const oddGh = join(dir, "gh it's got", "gh")

@@ -126,6 +126,7 @@ export PATH
 [ -n "$USER" ] || USER=$(/usr/bin/id -un)
 [ -n "$LOGNAME" ] || LOGNAME="$USER"
 export USER LOGNAME
+# FL0_GITHUB_ACCOUNT and the GitHub App's FL0_GITHUB_APP_* reach fl0 through the inherited env, so nothing here may unset them.
 exec ${quote(pnpm)} --silent --dir ${quote(join(home, "current"))} fl0 "$@"
 `
 }
