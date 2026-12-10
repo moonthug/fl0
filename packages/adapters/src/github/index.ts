@@ -1,3 +1,4 @@
+import { siGithub } from "simple-icons"
 import { defineAdapter } from "../adapter.ts"
 import { GithubClient, type GithubOptions } from "./client.ts"
 import { githubOps } from "./ops.ts"
@@ -18,6 +19,7 @@ export function createGithub(options: GithubOptions = {}) {
 
   return defineAdapter({
     id: "github",
+    icon: { viewBox: "0 0 24 24", body: `<path d="${siGithub.path}"/>` },
     connect: () => client.connect(),
     triggers: githubTriggers(client, { intervalMs: options.pollMs ?? 60_000, onError }),
     ops: githubOps(client, sleep, now),

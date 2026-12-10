@@ -1,12 +1,13 @@
-import { useEffect, useState } from "react"
-import { isFailure, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type Issue, type OutputCatalog } from "@fl0/graph"
-import { api } from "../lib/api.ts"
+import { useState } from "react"
+import { isFailure, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { useCatalog } from "../lib/catalog.ts"
 import type { FlowPatch } from "../lib/draft.ts"
 import {
   checkFlowId, checkId, DEFAULT_BRANCH, edgeFields, flowFields, flowIssues, issuesFor, nodeFields, type Field, type FlowField,
 } from "../lib/schemaForm.ts"
 import { FieldEditor } from "./FieldEditor.tsx"
 import { SkillPicker } from "./SkillPicker.tsx"
+import { NodeIcon } from "../nodes/icons.tsx"
 
 export type Selection = { kind: "node" | "edge"; id: string }
 
@@ -29,6 +30,7 @@ type Tab = "config" | "output" | "run"
 
 export function Inspector({ flow, issues, selection, flowIds, updateFlow, updateNode, updateEdge, onSelect, onClose }: Props) {
   const [tab, setTab] = useState<Tab>("config")
+  const catalog = useCatalog()
 
   if (!selection) return <FlowSettings flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} />
 
@@ -44,7 +46,10 @@ export function Inspector({ flow, issues, selection, flowIds, updateFlow, update
       <div className="flex items-center justify-between p-4 pb-2">
         <div className="min-w-0">
           <span className="badge badge-outline badge-sm">{selection.kind === "node" ? (list[index] as FlowNode).type : "edge"}</span>
-          <h2 className="mt-1 truncate text-lg font-bold">{list[index]!.label || selection.id}</h2>
+          <h2 className="mt-1 flex min-w-0 items-center gap-2 text-lg font-bold">
+            {selection.kind === "node" && <NodeIcon node={list[index] as FlowNode} catalog={catalog} className="shrink-0" />}
+            <span className="min-w-0 truncate">{list[index]!.label || selection.id}</span>
+          </h2>
         </div>
         <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Close">✕</button>
       </div>
@@ -122,23 +127,6 @@ type FormProps<T> = {
   issues: Map<string, string[]>
   update(id: string, patch: Partial<T>): void
   onSelect(selection: Selection): void
-}
-
-// Fetched once: the adapters' outputs only change when the server restarts.
-let catalogOnce: Promise<OutputCatalog> | undefined
-
-// Until it loads, or if it can't, suggestions still cover agents, scripts and gates.
-function useCatalog(): OutputCatalog | undefined {
-  const [catalog, setCatalog] = useState<OutputCatalog>()
-  useEffect(() => {
-    let live = true
-    catalogOnce ??= api.catalog().catch(() => ({}))
-    void catalogOnce.then(c => live && setCatalog(c))
-
-    return () => { live = false }
-  }, [])
-
-  return catalog
 }
 
 function NodeForm({ tab, flow, node, issues, update, onSelect }: FormProps<FlowNode> & { node: FlowNode }) {

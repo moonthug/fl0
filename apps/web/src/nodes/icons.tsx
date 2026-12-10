@@ -1,0 +1,64 @@
+import { Clock, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow } from "lucide-react"
+import { siClaude, siTelegram } from "simple-icons"
+import type { FlowNode, OutputCatalog } from "@fl0/graph"
+
+export type AdapterIcon = NonNullable<OutputCatalog[string]["icon"]>
+
+const LUCIDE = { Clock, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow }
+const BRANDS = { claude: siClaude, telegram: siTelegram }
+
+export type IconDescriptor =
+  | { kind: "lucide"; name: keyof typeof LUCIDE }
+  | { kind: "brand"; name: keyof typeof BRANDS }
+  | { kind: "adapter"; icon: AdapterIcon }
+
+const lucide = (name: keyof typeof LUCIDE): IconDescriptor => ({ kind: "lucide", name })
+
+// An adapter's own icon from the catalog; an unknown, unset or icon-less adapter, or a catalog not yet loaded, gets the plug.
+function adapterIcon(adapter: string | undefined, catalog: OutputCatalog | undefined): IconDescriptor {
+  const icon = adapter ? catalog?.[adapter]?.icon : undefined
+
+  return icon ? { kind: "adapter", icon } : lucide("Plug")
+}
+
+export function iconFor(node: FlowNode, catalog?: OutputCatalog): IconDescriptor {
+  switch (node.type) {
+    case "agent": return { kind: "brand", name: "claude" }
+    case "trigger":
+      if (node.source === "cron") return lucide("Clock")
+      if (node.source === "manual") return lucide("Play")
+      return adapterIcon(node.adapter, catalog)
+    case "store": return adapterIcon(node.adapter, catalog)
+    case "script": return lucide("SquareTerminal")
+    case "gate": return lucide("ShieldCheck")
+    case "decision": return lucide(node.mode === "judge" ? "Scale" : "Split")
+    case "human": return node.channel === "telegram" ? { kind: "brand", name: "telegram" } : lucide("User")
+    case "subflow": return lucide("Workflow")
+  }
+}
+
+const SIZE = 16
+
+// Decoration beside the node's label, which stays the accessible name; drawn in currentColor at a fixed square size.
+export function NodeIcon({ node, catalog, className }: { node: FlowNode; catalog?: OutputCatalog; className?: string }) {
+  const icon = iconFor(node, catalog)
+  if (icon.kind === "lucide") {
+    const Icon = LUCIDE[icon.name]
+    return <Icon size={SIZE} aria-hidden="true" className={className} />
+  }
+  const { viewBox, body } = icon.kind === "brand" ? { viewBox: "0 0 24 24", body: `<path d="${BRANDS[icon.name].path}"/>` } : icon.icon
+
+  return (
+    <svg
+      width={SIZE}
+      height={SIZE}
+      viewBox={viewBox}
+      fill="currentColor"
+      preserveAspectRatio="xMidYMid meet"
+      aria-hidden="true"
+      className={className}
+      // The markup is fl0's own: Simple Icons paths, or an adapter's icon from fl0's server code.
+      dangerouslySetInnerHTML={{ __html: body }}
+    />
+  )
+}

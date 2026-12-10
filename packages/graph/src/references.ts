@@ -3,7 +3,8 @@ import type { Flow, FlowNode } from "./schema.ts"
 export type JsonSchema = Record<string, unknown>
 
 // Each adapter's op outputs and trigger payloads as JSON Schema, so the browser can read them without the adapters or zod.
-export type OutputCatalog = Record<string, { ops: Record<string, JsonSchema>; triggers: Record<string, JsonSchema> }>
+// `icon` is the adapter's own SVG markup, so the canvas draws a new adapter without a change of its own.
+export type OutputCatalog = Record<string, { ops: Record<string, JsonSchema>; triggers: Record<string, JsonSchema>; icon?: { viewBox: string; body: string } }>
 
 // What a script or gate node finishes with: the engine's runCommand returns exactly these fields.
 export const COMMAND_OUTPUT: JsonSchema = {

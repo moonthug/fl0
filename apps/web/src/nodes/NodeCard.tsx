@@ -2,6 +2,8 @@ import { useLayoutEffect, useState } from "react"
 import { Handle, Position, type NodeProps } from "@xyflow/react"
 import { NO_BOTTOM, NO_TOP, YES } from "../lib/decisionPorts.ts"
 import type { StepNode } from "../lib/toFlow.ts"
+import { useCatalog } from "../lib/catalog.ts"
+import { NodeIcon } from "./icons.tsx"
 import { NodeShape } from "./NodeShape.tsx"
 import { CONTENT_WIDTH, SHAPES, frame, sideInset } from "./shapes.ts"
 import { subtitle } from "./subtitle.ts"
@@ -14,6 +16,7 @@ const LOOP_IN_ON_DIAMOND = { ...LOOP_OUT_ON_DIAMOND, left: "75%" }
 export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNode>) {
   const skills = node.type === "agent" ? node.skills : []
   const sub = subtitle(node)
+  const catalog = useCatalog()
   const { kind } = SHAPES[node.type]
   const [content, setContent] = useState<HTMLDivElement | null>(null)
   const contentHeight = useHeight(content)
@@ -32,7 +35,10 @@ export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNo
         className="absolute flex flex-col items-center gap-1 text-center"
         style={{ top: box.contentY, left: (box.width - contentWidth) / 2, width: contentWidth }}
       >
-        <span className="text-xs opacity-60">{node.type}</span>
+        <span className="inline-flex items-center gap-1 text-xs">
+          <NodeIcon node={node} catalog={catalog} />
+          <span className="opacity-60">{node.type}</span>
+        </span>
         <h3 className="text-sm leading-tight font-semibold text-balance break-words">{node.label}</h3>
         {sub && <span className="font-mono text-xs opacity-70 break-all">{sub}</span>}
         {skills.length > 0 && (

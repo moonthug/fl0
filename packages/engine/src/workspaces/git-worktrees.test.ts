@@ -51,7 +51,8 @@ function tempRepo() {
   return { dir, repo, remote, root }
 }
 
-describe("GitWorktrees", () => {
+// Each test clones and pushes with real git, which on a busy machine outlasts the 5s default.
+describe("GitWorktrees", { timeout: 30_000 }, () => {
   let dir: string, repo: string, remote: string, root: string
   let log: MemoryEventLog
 
