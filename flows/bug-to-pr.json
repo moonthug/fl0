@@ -9,7 +9,8 @@
       "--force",
       "gh pr merge",
       "gh release"
-    ]
+    ],
+    "protect": ["flows/**", "library/**", "packages/engine/src/guard*.ts", "packages/engine/src/executors/agent.ts"]
   },
   "workspace": {
     "type": "worktree",

@@ -2,7 +2,7 @@
   "id": "agent-smoke",
   "name": "Agent smoke test",
   "version": 1,
-  "policy": { "budgetUsd": 0.5, "guard": [] },
+  "policy": { "budgetUsd": 0.5, "guard": ["gh pr merge"], "protect": ["flows/**", "library/**", "packages/engine/src/guard*.ts", "packages/engine/src/executors/agent.ts"] },
   "nodes": [
     { "id": "start", "type": "trigger", "label": "Run it", "source": "manual", "x": 0, "y": 100 },
     {

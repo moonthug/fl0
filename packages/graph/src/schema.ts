@@ -83,9 +83,11 @@ export const Edge = z.object({
   label: z.string().optional(),
 })
 
+// `guard`: regexes a Bash command may not match. `protect`: globs, relative to the workspace, that agents may not change.
 export const Policy = z.object({
   budgetUsd: z.number().positive(),
   guard: z.array(z.string()).default([]),
+  protect: z.array(z.string()).default([]),
 })
 
 // Where a run's nodes work: the folder fl0 runs in, or a git worktree of its own on a branch named from the trigger.

@@ -3,12 +3,12 @@ import { createNodeWebSocket } from "@hono/node-ws"
 import { Hono } from "hono"
 import { MemoryEventLog, SkillLibrary } from "@fl0/engine"
 import { FlowFolder } from "./flows.ts"
-import { flowsDir, libraryDir, repoRoot } from "./paths.ts"
+import { flowsDir, libraryDir, workRepo } from "./paths.ts"
 
 const PORT = Number(process.env.FL0_PORT ?? 4317)
 
 const library = new SkillLibrary(libraryDir)
-const flows = new FlowFolder(flowsDir, () => library.names(repoRoot))
+const flows = new FlowFolder(flowsDir, () => library.names(workRepo))
 const eventLog = new MemoryEventLog()
 
 const app = new Hono()

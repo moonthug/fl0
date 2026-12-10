@@ -1,6 +1,7 @@
 import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { renderTemplate } from "@fl0/graph"
 import type { Executor, NodeResult, NodeSkill, RunContext } from "../executor.ts"
+import { Guard } from "../guard.ts"
 import type { ResolvedSkill, SkillLibrary } from "../skills.ts"
 
 type AgentNode = Parameters<Executor<"agent">["run"]>[0]
@@ -67,6 +68,7 @@ export class AgentExecutor implements Executor<"agent"> {
       skills: skills.map(s => s.sdkName),
       plugins: usesLibrary ? [{ type: "local", path: this.options.library.dir }] : [],
       outputFormat: { type: "json_schema", schema: node.output },
+      hooks: { PreToolUse: [new Guard(ctx.policy, ctx.workspace).hook()] },
       abortController,
       ...(resume ? { resume } : {}),
     }

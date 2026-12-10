@@ -2,12 +2,14 @@ import { resolve } from "node:path"
 import { AgentExecutor, Engine, FlowWorkspaces, GitWorktrees, SharedFolder, SkillLibrary, basicExecutors } from "@fl0/engine"
 import { SqliteEventLog, openDb } from "@fl0/db"
 import { FlowFolder } from "./flows.ts"
-import { dbPath, flowsDir, libraryDir, repoRoot, worktreesDir } from "./paths.ts"
+import { dbPath, fl0Home, flowsDir, libraryDir, release, repoRoot, runsOwnRepo, workRepo, worktreesDir } from "./paths.ts"
+import { Releases } from "./releases.ts"
 import { printEvent } from "./run-printer.ts"
 
-const cwd = process.env.INIT_CWD ?? process.cwd()
+// Where the user ran fl0: pnpm rewrites INIT_CWD under --dir, so the release launcher passes FL0_CWD.
+const cwd = process.env.FL0_CWD ?? process.env.INIT_CWD ?? process.cwd()
 const library = new SkillLibrary(libraryDir)
-const folder = new FlowFolder(flowsDir, () => library.names(repoRoot))
+const folder = new FlowFolder(flowsDir, () => library.names(workRepo))
 
 async function validate(files: string[]) {
   const entries = files.length ? await Promise.all(files.map(f => folder.load(resolve(cwd, f)))) : await folder.list()
@@ -37,10 +39,20 @@ async function run([target, ...pairs]: string[]) {
   }
   if (!entry.ok) return validate([entry.file])
 
+  // ADR 0001: a flow that edits fl0 runs from a pinned release, never from the checkout it branches from.
+  if (entry.flow.workspace.type === "worktree" && runsOwnRepo() && !process.env.FL0_UNPINNED) {
+    console.log(`${entry.id} works on this checkout's own repo, so run it from a pinned release:`)
+    console.log(`  ${new Releases({ home: fl0Home, repo: workRepo }).launcher} run ${[target, ...pairs].join(" ")}`)
+    console.log("Install one with `pnpm fl0 release <tag>`, or set FL0_UNPINNED=1 to run it from here anyway.")
+
+    return 1
+  }
+
+  console.log(release ? `fl0 ${release} (pinned) working on ${workRepo}` : `fl0 from ${repoRoot} working on ${workRepo}`)
   const log = new SqliteEventLog(openDb(dbPath))
   const workspaces = new FlowWorkspaces({
-    shared: new SharedFolder(repoRoot),
-    worktree: new GitWorktrees({ repo: repoRoot, root: worktreesDir }),
+    shared: new SharedFolder(workRepo),
+    worktree: new GitWorktrees({ repo: workRepo, root: worktreesDir }),
   })
   const engine = new Engine({ log, executors: { ...basicExecutors, agent: new AgentExecutor({ library }) }, workspaces })
   const runId = engine.start(entry.flow, triggerFrom(pairs))
@@ -54,6 +66,32 @@ async function run([target, ...pairs]: string[]) {
   const outcome = await engine.run(runId, controller.signal)
 
   return outcome.status === "succeeded" ? 0 : 1
+}
+
+// fl0 release <tag>: tags HEAD of the fl0 repo if needed, installs that tag in its own checkout, and pins it.
+async function releaseCommand([tag]: string[]) {
+  const releases = new Releases({ home: fl0Home, repo: workRepo })
+  if (!tag) {
+    console.log(releases.pinned() ? `pinned: ${releases.pinned()}` : "no release pinned yet")
+
+    return 0
+  }
+
+  console.log(`installing fl0 ${tag} from ${workRepo}; this runs pnpm install, typecheck and test in the release`)
+  let result: { tagged: boolean; dir: string }
+  try {
+    result = releases.release(tag)
+  } catch (err) {
+    console.log((err as Error).message)
+
+    return 1
+  }
+  const { tagged, dir } = result
+  console.log(`${tagged ? "tagged" : "found tag"} ${tag} (local only, not pushed)`)
+  console.log(`pinned ${tag} in ${dir}`)
+  console.log(`run flows with: ${releases.launcher} run <flow> [key=value ...]`)
+
+  return 0
 }
 
 function triggerFrom(pairs: string[]) {
@@ -71,12 +109,16 @@ function triggerFrom(pairs: string[]) {
 }
 
 function usage(code: number) {
-  console.log("usage: pnpm fl0 validate [flows/*.json]\n       pnpm fl0 run <flow> [key=value ...]")
+  console.log([
+    "usage: pnpm fl0 validate [flows/*.json]",
+    "       pnpm fl0 run <flow> [key=value ...]",
+    "       pnpm fl0 release [<tag>]   tag, install and pin a release; no tag shows the pinned one",
+  ].join("\n"))
 
   return code
 }
 
-const commands: Record<string, (args: string[]) => Promise<number>> = { validate, run }
+const commands: Record<string, (args: string[]) => Promise<number>> = { validate, run, release: releaseCommand }
 const [command, ...args] = process.argv.slice(2)
 const handler = command ? commands[command] : undefined
 
