@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Flow, type FlowNode } from "@fl0/graph"
 import bugToPr from "../../../../flows/bug-to-pr.json"
+import prMerge from "../../../../flows/fl0-pr-merge.json"
 import ticketToPr from "../../../../flows/fl0-ticket-to-pr.json"
 import { LOOP_DROP } from "../edges/loopPath.ts"
 import { placeNodes } from "./draft.ts"
@@ -125,5 +126,13 @@ describe("layoutFlow on a decision", () => {
 
     expect(centre("ask")).toBeGreaterThan(centre("clear"))
     expect(centre("publish")).toBeGreaterThan(centre("web"))
+  })
+
+  it("lays out a Flow with a run failure edge, leaving that edge to the canvas's run handle", async () => {
+    for (const f of [ticket, Flow.parse(prMerge)]) {
+      expect(f.edges.some(e => e.from === "run")).toBe(true)
+      expect(elkGraph(f).edges!.flatMap(e => e.sources)).not.toContain("run")
+      expect((await layoutFlow(f)).size).toBe(f.nodes.length)
+    }
   })
 })
