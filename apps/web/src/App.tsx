@@ -9,6 +9,7 @@ import { NODE_DRAG_TYPE, Palette } from "./components/Palette.tsx"
 import { SaveButton } from "./components/SaveButton.tsx"
 import { api, type FlowEntry, type FlowSummary } from "./lib/api.ts"
 import { emptyFlow, newEdge, newNode, useFlowDraft } from "./lib/draft.ts"
+import { issueTargets, resolveTarget } from "./lib/issues.ts"
 import { toFlow, type CanvasNode } from "./lib/toFlow.ts"
 import { LoopEdge } from "./edges/LoopEdge.tsx"
 import { NodeCard } from "./nodes/NodeCard.tsx"
@@ -48,6 +49,7 @@ function Editor() {
 
   const draft = useFlowDraft(base ?? EMPTY)
   const validation = useMemo(() => validateFlow(draft.flow), [draft.flow])
+  const issues = validation.ok ? [] : validation.issues
 
   useEffect(() => {
     api.flows()
@@ -90,13 +92,13 @@ function Editor() {
   }
 
   const view = useMemo(() => {
-    const { nodes, edges } = toFlow(draft.flow)
+    const { nodes, edges } = toFlow(draft.flow, issueTargets(draft.flow, issues))
 
     return {
       nodes: nodes.map((n): CanvasNode => ({ ...n, selected: picked.nodes.has(n.id), measured: measured.get(n.id) })),
       edges: edges.map(e => (picked.edges.has(e.id) ? { ...e, selected: true, markerEnd: SELECTED_MARKER } : e)),
     }
-  }, [draft.flow, picked, measured])
+  }, [draft.flow, issues, picked, measured])
 
   function onNodesChange(changes: NodeChangeset<CanvasNode>) {
     const removed: string[] = []
@@ -169,10 +171,10 @@ function Editor() {
           {list.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
         <button type="button" className="btn btn-sm btn-primary" onClick={newFlow}>New Flow</button>
-        <SaveButton flow={draft.flow} dirty={draft.dirty} onSaved={onSaved} />
+        <SaveButton flow={draft.flow} dirty={draft.dirty} issues={issues.length} onSaved={onSaved} />
         {validation.ok
           ? <span className="badge badge-success">valid</span>
-          : <span className="badge badge-error" title={validation.issues.map(i => `${i.path}: ${i.message}`).join("\n")}>{validation.issues.length} {validation.issues.length === 1 ? "issue" : "issues"}</span>}
+          : <span className="badge badge-error">{issues.length} {issues.length === 1 ? "issue" : "issues"}</span>}
         {draft.dirty && <span className="badge badge-warning">unsaved</span>}
         <span className="flex-1" />
         <button type="button" className={`btn btn-sm ${showJson ? "btn-active" : "btn-ghost"}`} onClick={() => setShowJson(s => !s)} aria-pressed={showJson}>
@@ -181,6 +183,19 @@ function Editor() {
       </header>
 
       {error && <div role="alert" className="alert alert-error m-4">{error}. Is the server running?</div>}
+
+      {issues.length > 0 && (
+        <div role="alert" className="alert alert-error mx-4 mt-2 flex-col items-start gap-1 text-sm">
+          {issues.map(i => {
+            const target = resolveTarget(draft.flow, i)
+            const text = <><code>{i.path || "(root)"}</code> {i.message}</>
+
+            return target
+              ? <button key={i.path + i.message} type="button" className="link text-left" onClick={() => setSelection(target)}>{text}</button>
+              : <span key={i.path + i.message}>{text}</span>
+          })}
+        </div>
+      )}
 
       {entry && !entry.ok && (
         <div role="alert" className="alert alert-warning m-4 flex-col items-start">
@@ -224,7 +239,7 @@ function Editor() {
               )}
             </div>
           )}
-          {base && <Inspector flow={draft.flow} selection={selection} flowIds={list.map(f => f.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} />}
+          {base && <Inspector flow={draft.flow} issues={issues} selection={selection} flowIds={list.map(f => f.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} />}
           {showJson && (
             <aside className="w-96 shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
               {!validation.ok && (

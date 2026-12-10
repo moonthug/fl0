@@ -160,28 +160,70 @@ function checkTriggers({ nodes, edges }: Flow): Issue[] {
 }
 
 // Every cycle must be bounded: with the limited edges removed, the graph must be acyclic.
+// Each loop's open edges are named, since a limit on any one of them fixes it.
 function checkLoops({ nodes, edges }: Flow): Issue[] {
-  const indegree = new Map(nodes.map(n => [n.id, 0]))
-  const open = edges.filter(e => e.maxTraversals === undefined && indegree.has(e.from) && indegree.has(e.to))
-  for (const e of open) indegree.set(e.to, (indegree.get(e.to) ?? 0) + 1)
+  const ids = new Set(nodes.map(n => n.id))
+  const open = edges.filter(e => e.maxTraversals === undefined && ids.has(e.from) && ids.has(e.to))
+  const component = stronglyConnected(nodes.map(n => n.id), open)
 
-  const queue = [...indegree].filter(([, d]) => d === 0).map(([id]) => id)
-  let seen = 0
-  while (queue.length) {
-    const id = queue.shift()!
-    seen++
-    for (const e of open.filter(e => e.from === id)) {
-      const d = indegree.get(e.to)! - 1
-      indegree.set(e.to, d)
-      if (d === 0) queue.push(e.to)
-    }
+  const loops = new Map<number, FlowEdge[]>()
+  for (const e of open) {
+    const c = component.get(e.from)!
+    if (c !== component.get(e.to)) continue
+    loops.set(c, [...(loops.get(c) ?? []), e])
   }
 
-  if (seen === nodes.length) return []
+  return [...loops.values()].flatMap(loop => {
+    const through = nodes.map(n => n.id).filter(id => loop.some(e => e.from === id || e.to === id))
+    const message = `unbounded loop through ${through.join(", ")}: give one edge maxTraversals`
 
-  const stuck = [...indegree].filter(([, d]) => d > 0).map(([id]) => id)
+    return loop.map(e => ({ path: `edges.${e.id}`, message }))
+  })
+}
 
-  return [{ path: "edges", message: `unbounded loop through ${stuck.join(", ")}: give one edge maxTraversals` }]
+// Tarjan's algorithm: maps each node to the index of its strongly connected component.
+function stronglyConnected(ids: string[], edges: FlowEdge[]): Map<string, number> {
+  const index = new Map<string, number>()
+  const low = new Map<string, number>()
+  const component = new Map<string, number>()
+  const stack: string[] = []
+  let counter = 0
+  let components = 0
+
+  const visit = (id: string) => {
+    index.set(id, counter)
+    low.set(id, counter++)
+    stack.push(id)
+    for (const e of edges.filter(e => e.from === id)) {
+      if (!index.has(e.to)) {
+        visit(e.to)
+        low.set(id, Math.min(low.get(id)!, low.get(e.to)!))
+      } else if (!component.has(e.to)) {
+        low.set(id, Math.min(low.get(id)!, index.get(e.to)!))
+      }
+    }
+    if (low.get(id) !== index.get(id)) return
+    let member: string
+    do {
+      member = stack.pop()!
+      component.set(member, components)
+    } while (member !== id)
+    components++
+  }
+
+  for (const id of ids) if (!index.has(id)) visit(id)
+
+  return component
+}
+
+// The node or edge an issue's path points at; an array index from a parse error is left for the caller to resolve.
+export function issueTarget(path: string): { kind: "node" | "edge"; id: string } | undefined {
+  const [root, id] = path.split(".")
+  if (!id) return undefined
+  if (root === "nodes") return { kind: "node", id }
+  if (root === "edges") return { kind: "edge", id }
+
+  return undefined
 }
 
 function checkTemplates({ nodes }: Flow): Issue[] {

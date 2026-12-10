@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react"
-import { validateFlow, type Flow, type FlowEdge, type FlowNode } from "@fl0/graph"
+import { useState } from "react"
+import type { Flow, FlowEdge, FlowNode, Issue } from "@fl0/graph"
 import type { FlowPatch } from "../lib/draft.ts"
 import {
   checkFlowId, checkId, DEFAULT_BRANCH, edgeFields, flowFields, flowIssues, issuesFor, nodeFields, type Field, type FlowField,
@@ -11,6 +11,8 @@ export type Selection = { kind: "node" | "edge"; id: string }
 
 type Props = {
   flow: Flow
+  // From the one validateFlow run in App.
+  issues: Issue[]
   // Nothing selected shows the Flow's own settings.
   selection?: Selection
   // The ids of the Flows the server lists, which a new Flow's id must not take.
@@ -24,12 +26,8 @@ type Props = {
 
 type Tab = "config" | "output" | "run"
 
-export function Inspector({ flow, selection, flowIds, updateFlow, updateNode, updateEdge, onSelect, onClose }: Props) {
+export function Inspector({ flow, issues, selection, flowIds, updateFlow, updateNode, updateEdge, onSelect, onClose }: Props) {
   const [tab, setTab] = useState<Tab>("config")
-  const issues = useMemo(() => {
-    const result = validateFlow(flow)
-    return result.ok ? [] : result.issues
-  }, [flow])
 
   if (!selection) return <FlowSettings flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} />
 

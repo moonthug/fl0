@@ -6,7 +6,7 @@ import { CONTENT_WIDTH, SHAPES, frame, sideInset } from "./shapes.ts"
 
 const STROKE = 2
 
-export function NodeCard({ data: { node }, selected }: NodeProps<CanvasNode>) {
+export function NodeCard({ data: { node, invalid }, selected }: NodeProps<CanvasNode>) {
   const skills = node.type === "agent" ? node.skills : []
   const { kind } = SHAPES[node.type]
   const [content, setContent] = useState<HTMLDivElement | null>(null)
@@ -17,7 +17,7 @@ export function NodeCard({ data: { node }, selected }: NodeProps<CanvasNode>) {
 
   return (
     <div className="relative" style={{ width: box.width, height: box.height }}>
-      <NodeShape type={node.type} width={box.width} height={box.height} stroke={STROKE} selected={selected} className="absolute inset-0" />
+      <NodeShape type={node.type} width={box.width} height={box.height} stroke={STROKE} selected={selected} invalid={invalid} className="absolute inset-0" />
 
       <Handle type="target" position={Position.Left} style={{ left: inset }} />
 
