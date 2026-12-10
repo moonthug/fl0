@@ -298,6 +298,93 @@ describe("readChecks", () => {
   })
 })
 
+describe("publishImages", () => {
+  const SHOTS = "api repos/acme/widgets/git/ref/heads/fl0-review-shots"
+  const imagesDir = () => {
+    const d = mkdtempSync(join(tmpdir(), "fl0-shots-"))
+    writeFileSync(join(d, "02-after.png"), "png-two")
+    writeFileSync(join(d, "01 before.jpg"), "jpg-one")
+    writeFileSync(join(d, "steps.mjs"), "not an image")
+
+    return d
+  }
+  // Each git-data call sends its JSON body in a file; the stub reads it while the call is in flight.
+  const bodyOf = (args: string[]) => JSON.parse(readFileSync(args[args.indexOf("--input") + 1]!, "utf8"))
+
+  function git(parent: string | undefined) {
+    const bodies: { blobs: any[]; trees: any[]; commits: any[]; refs: any[] } = { blobs: [], trees: [], commits: [], refs: [] }
+    const record = (kind: keyof typeof bodies, reply: unknown) => (args: string[]) => {
+      bodies[kind].push(bodyOf(args))
+
+      return ok(reply)
+    }
+    const routes: [string, Reply | Reply[]][] = [
+      [SHOTS, parent ? ok({ object: { sha: parent } }) : fail("gh: Not Found (HTTP 404)")],
+      ["api repos/acme/widgets/git/commits/p1", ok({ tree: { sha: "t0" } })],
+      ["api --method POST repos/acme/widgets/git/blobs", [record("blobs", { sha: "b1" }), record("blobs", { sha: "b2" })]],
+      ["api --method POST repos/acme/widgets/git/trees", record("trees", { sha: "t1" })],
+      ["api --method POST repos/acme/widgets/git/commits", record("commits", { sha: "c1" })],
+      ["api --method PATCH repos/acme/widgets/git/refs/heads/fl0-review-shots", record("refs", {})],
+      ["api --method POST repos/acme/widgets/git/refs", record("refs", {})],
+    ]
+
+    return { routes, bodies }
+  }
+
+  it("commits a folder's images to the screenshots branch and returns links pinned to that commit", async () => {
+    const { routes, bodies } = git("p1")
+    const { github, calls } = adapter(routes)
+
+    const out = await runOp(github, "publishImages", { dir: imagesDir(), folder: "pr/fl0/tst-1/r1", heading: "Screenshots" })
+
+    expect(bodies.blobs).toEqual([
+      { content: Buffer.from("jpg-one").toString("base64"), encoding: "base64" },
+      { content: Buffer.from("png-two").toString("base64"), encoding: "base64" },
+    ])
+    expect(bodies.trees).toEqual([{ base_tree: "t0", tree: [
+      { path: "pr/fl0/tst-1/r1/01 before.jpg", mode: "100644", type: "blob", sha: "b1" },
+      { path: "pr/fl0/tst-1/r1/02-after.png", mode: "100644", type: "blob", sha: "b2" },
+    ] }])
+    expect(bodies.commits).toEqual([{ message: "Screenshots for pr/fl0/tst-1/r1", tree: "t1", parents: ["p1"] }])
+    expect(bodies.refs).toEqual([{ sha: "c1", force: false }])
+    const raw = "https://raw.githubusercontent.com/acme/widgets/c1/pr/fl0/tst-1/r1"
+    expect(out.commit).toBe("c1")
+    expect(out.images).toEqual([{ name: "01 before.jpg", url: `${raw}/01%20before.jpg` }, { name: "02-after.png", url: `${raw}/02-after.png` }])
+    expect(out.markdown).toBe(`## Screenshots\n\n**01 before.jpg**\n\n![01 before.jpg](${raw}/01%20before.jpg)\n\n**02-after.png**\n\n![02-after.png](${raw}/02-after.png)`)
+    expect(calls.every(c => c.args.every(a => !a.includes(Buffer.from("png-two").toString("base64"))))).toBe(true)
+  })
+
+  it("starts the screenshots branch when it doesn't exist yet", async () => {
+    const { routes, bodies } = git(undefined)
+    const { github } = adapter(routes)
+
+    await runOp(github, "publishImages", { dir: imagesDir(), folder: "pr/x" })
+
+    expect(bodies.trees[0].base_tree).toBeUndefined()
+    expect(bodies.commits[0].parents).toEqual([])
+    expect(bodies.refs).toEqual([{ ref: "refs/heads/fl0-review-shots", sha: "c1" }])
+  })
+
+  it("publishes nothing, and says so with empty Markdown, when there are no images", async () => {
+    const { github, calls } = adapter([])
+    const empty = mkdtempSync(join(tmpdir(), "fl0-shots-"))
+
+    for (const dir of [empty, join(empty, "missing")]) {
+      expect(await runOp(github, "publishImages", { dir, folder: "pr/x", heading: "Screenshots" })).toEqual({ commit: "", images: [], markdown: "" })
+    }
+    expect(calls.filter(c => c.args[0] === "api")).toEqual([])
+  })
+
+  it("won't write to the main line or outside its folder", async () => {
+    const { github } = adapter([])
+
+    await expect(runOp(github, "publishImages", { dir: imagesDir(), folder: "pr/x", branch: "main" })).rejects.toThrow(/won't write to main/)
+    for (const folder of ["../up", "/abs", "pr/../x", "pr/./x"]) {
+      expect(() => github.ops.publishImages!.input.parse({ dir: "d", folder })).toThrow()
+    }
+  })
+})
+
 describe("parseCommand", () => {
   it("recognises the change:, ticket: and no: prefixes", () => {
     expect(parseCommand("change: rename the flag")).toEqual({ command: "change", text: "rename the flag" })

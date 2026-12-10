@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type GhResult, type GithubOptions, MatrixClient, createGithub, createItsaplan, createMatrix } from "@fl0/adapters"
@@ -33,6 +33,12 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
       if (line.startsWith("pr list")) return ok([])
       if (line.startsWith("pr create")) return ok("https://github.com/moonthug/fl0/pull/7\n")
       if (line.startsWith("api --method POST repos/moonthug/fl0/issues/7/comments")) return ok({ id: 1, html_url: "https://github.com/moonthug/fl0/pull/7#issuecomment-1" })
+      // The screenshots branch, through GitHub's git API: new on the first publish.
+      if (line === "api repos/moonthug/fl0/git/ref/heads/fl0-review-shots") return { exitCode: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }
+      if (line.startsWith("api --method POST repos/moonthug/fl0/git/blobs")) return ok({ sha: "b1" })
+      if (line.startsWith("api --method POST repos/moonthug/fl0/git/trees")) return ok({ sha: "t1" })
+      if (line.startsWith("api --method POST repos/moonthug/fl0/git/commits")) return ok({ sha: "c9" })
+      if (line.startsWith("api --method POST repos/moonthug/fl0/git/refs")) return ok({})
 
       return { exitCode: 1, stdout: "", stderr: `unstubbed ${line}` }
     },
@@ -49,6 +55,11 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const agent: Executor<"agent"> = {
     run: async (node, ctx): Promise<NodeResult> => {
       ;(prompts[node.id] ??= []).push(renderTemplate(node.prompt, ctx.data))
+      // The browser review saves a screenshot per round, as the real one does in .fl0/review/.
+      if (node.id === "browser-review") {
+        mkdirSync(join(ctx.workspace, ".fl0/review"), { recursive: true })
+        writeFileSync(join(ctx.workspace, `.fl0/review/r${(visits[node.id] ?? 0) + 1}-palette.png`), "png")
+      }
 
       return { kind: "finished", output: agents[node.id]!(visit(node.id)), sessionId: ctx.runId }
     },
@@ -178,6 +189,33 @@ describe("fl0-ticket-to-pr", () => {
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(visits).toMatchObject({ review: 1, "code-review": 1, "browser-review": 1 })
     expect(prComment(ghCalls)!.join(" ")).toContain("**In the browser:** Save works.")
+  })
+
+  it("shows every round's browser screenshots in the PR description, published to the screenshots branch", async () => {
+    const { ghCalls, prompts, done } = setup(
+      { triage: clear, build: built, ...reviewers, "browser-review": (n: number) => (n === 1 ? browserReject() : { ...approve(), screenshots: [] }) },
+      [0],
+      "apps/web/src/App.tsx\n",
+    )
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    const create = ghCalls.find(c => c[1] === "create")!
+    const body = create[create.indexOf("--body") + 1]!
+    const raw = "https://raw.githubusercontent.com/moonthug/fl0/c9/pr/fl0/TST-1/"
+    expect(body).toMatch(/## Screenshots\n\n\*\*r1-palette\.png\*\*/)
+    expect(body).toContain(`![r1-palette.png](${raw}`)
+    expect(body).toContain("r2-palette.png")
+    expect(ghCalls.filter(c => c.join(" ").includes("git/blobs"))).toHaveLength(2)
+    expect(prompts["browser-review"]![0]).toMatch(/Leave earlier rounds' screenshots in place/)
+  })
+
+  it("has no Screenshots section for a change outside apps/web", async () => {
+    const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    const create = ghCalls.find(c => c[1] === "create")!
+    expect(create[create.indexOf("--body") + 1]).not.toContain("Screenshots")
+    expect(ghCalls.some(c => c.join(" ").includes("git/"))).toBe(false)
   })
 
   it.each(["review", "code-review", "browser-review"])("sends a build the %s rejects back to the builder with its findings", async reviewer => {
