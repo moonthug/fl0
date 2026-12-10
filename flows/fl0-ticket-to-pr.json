@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 1,
+  "version": 2,
   "policy": {
     "budgetUsd": 13,
     "guard": [
@@ -72,7 +72,7 @@
       "y": 180,
       "join": "any",
       "type": "agent",
-      "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first: {{trigger.issue.comments}}\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. An answer in the comments settles the question it answers, so never ask that question again. If the ticket still does not say enough, write the one question whose answer would unblock it.",
+      "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first: {{trigger.issue.comments}}\n\nIf you asked a question about this ticket earlier in this session, the answer: {{nodes.ask.output.answer}} (from {{nodes.ask.output.by}}, on {{nodes.ask.output.channel}})\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. An answer, in the comments or above, settles the question it answers, so never ask that question again. If the ticket still does not say enough, write the one question whose answer would unblock it.",
       "skills": [],
       "tools": [
         "Read",
@@ -100,7 +100,7 @@
       },
       "maxTurns": 60,
       "budgetUsd": 1,
-      "session": "fresh"
+      "session": "resume"
     },
     {
       "id": "clear",
@@ -113,23 +113,9 @@
       "expr": "nodes.triage.output.clear"
     },
     {
-      "id": "ask",
-      "label": "Ask on the ticket",
-      "x": 900,
-      "y": 400,
-      "join": "any",
-      "type": "store",
-      "adapter": "itsaplan",
-      "op": "comment",
-      "args": {
-        "key": "{{trigger.issue.key}}",
-        "body": "fl0 needs an answer before it can build this: {{nodes.triage.output.question}} Answer here, then move the ticket back to Todo."
-      }
-    },
-    {
       "id": "board-blocked",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 1200,
+      "x": 900,
       "y": 400,
       "join": "any",
       "type": "store",
@@ -142,17 +128,80 @@
       }
     },
     {
-      "id": "matrix-ask",
-      "label": "Ask in #fl0 on Matrix",
+      "id": "ask",
+      "label": "Ask on Matrix and the ticket",
+      "x": 1200,
+      "y": 400,
+      "join": "any",
+      "type": "human",
+      "channels": [
+        {
+          "type": "matrix",
+          "room": "!LQOpCR8HnL2mcw3BVo51a9hqD0sQc0viOxFpdDNSkUE"
+        },
+        {
+          "type": "itsaplan",
+          "key": "{{trigger.issue.key}}"
+        }
+      ],
+      "question": "fl0 needs an answer before it can build {{trigger.issue.key}} ({{trigger.issue.title}}): {{nodes.triage.output.question}}",
+      "timeoutMin": 4320
+    },
+    {
+      "id": "board-answered",
+      "label": "Ticket back to In Progress",
+      "x": 900,
+      "y": 600,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "column": "In Progress"
+      }
+    },
+    {
+      "id": "no-answer",
+      "label": "Say no one answered",
       "x": 1500,
       "y": 400,
       "join": "any",
       "type": "store",
-      "adapter": "matrix",
-      "op": "sendMessage",
+      "adapter": "itsaplan",
+      "op": "comment",
       "args": {
-        "room": "!LQOpCR8HnL2mcw3BVo51a9hqD0sQc0viOxFpdDNSkUE",
-        "markdown": "**{{trigger.issue.key}}** needs an answer before fl0 can build it: {{trigger.issue.title}}\n\n{{nodes.triage.output.question}}\n\nReply in this thread to answer."
+        "key": "{{trigger.issue.key}}",
+        "body": "No answer in 3 days; still Blocked. Move it to Todo once it's clearer."
+      }
+    },
+    {
+      "id": "give-up-note",
+      "label": "Say three questions weren't enough",
+      "x": 1200,
+      "y": 800,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "body": "fl0 has asked 3 questions and still can't build this, so it has stopped. Clarify the ticket, then move it to Todo."
+      }
+    },
+    {
+      "id": "give-up-board",
+      "label": "Ticket to Blocked, assigned to Alex",
+      "x": 1500,
+      "y": 800,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "column": "Blocked",
+        "assignee": "alex"
       }
     },
     {
@@ -162,7 +211,7 @@
       "y": 180,
       "join": "any",
       "type": "agent",
-      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review sent it back, its findings.\nAgainst the ticket: {{nodes.review.output.findings}}\nCode and tests: {{nodes.code-review.output.findings}}\nIn the browser: {{nodes.browser-review.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
+      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nIf triage asked a question, the last answer: {{nodes.ask.output.answer}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review sent it back, its findings.\nAgainst the ticket: {{nodes.review.output.findings}}\nCode and tests: {{nodes.code-review.output.findings}}\nIn the browser: {{nodes.browser-review.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
       "skills": [
         "tdd",
         "fl0-done"
@@ -547,19 +596,43 @@
     {
       "id": "clear-no",
       "from": "clear",
-      "to": "ask",
+      "to": "board-blocked",
       "when": "output = false",
-      "label": "no"
+      "maxTraversals": 3
     },
     {
-      "id": "ask-blocked",
-      "from": "ask",
-      "to": "board-blocked"
-    },
-    {
-      "id": "blocked-matrix",
+      "id": "blocked-ask",
       "from": "board-blocked",
-      "to": "matrix-ask"
+      "to": "ask"
+    },
+    {
+      "id": "ask-answered",
+      "from": "ask",
+      "to": "board-answered"
+    },
+    {
+      "id": "answered-triage",
+      "from": "board-answered",
+      "to": "triage"
+    },
+    {
+      "id": "ask-timeout",
+      "from": "ask",
+      "to": "no-answer",
+      "on": "timeout"
+    },
+    {
+      "id": "run-give-up",
+      "from": "run",
+      "to": "give-up-note",
+      "on": "failure",
+      "when": "output.kind = \"run:max_traversals\" and $contains(output.reason, \"clear-no\")",
+      "label": "A 4th question"
+    },
+    {
+      "id": "note-board",
+      "from": "give-up-note",
+      "to": "give-up-board"
     },
     {
       "id": "build-gates",

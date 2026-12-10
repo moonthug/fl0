@@ -3,11 +3,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type GhResult, type GithubOptions, MatrixClient, createGithub, createItsaplan, createMatrix } from "@fl0/adapters"
 import { fakeHomeserver, fakePlan } from "@fl0/adapters/testing"
-import { Engine, type Executor, MemoryEventLog, type NodeResult, StoreExecutor, type Workspaces, basicExecutors } from "@fl0/engine"
+import { Engine, type Executor, HumanExecutor, MemoryEventLog, type NodeResult, type RunOutcome, StoreExecutor, type Workspaces, basicExecutors, channelRegistry } from "@fl0/engine"
 import { Flow, renderTemplate, validateFlow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/fl0-ticket-to-pr.json", import.meta.url), "utf8"))
+const POLL_SEC = 5
 const ok = (value: unknown): GhResult => ({ exitCode: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" })
 
 // The real Flow and store nodes; agents, scripts and gates are stand-ins that answer by node id.
@@ -45,8 +46,9 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
     },
   })
   const hs = fakeHomeserver()
-  const matrix = createMatrix({ client: async () => new MatrixClient({ homeserver: hs.homeserver, token: hs.token }, hs.fetch), pollIntervalSec: 3600 })
-  const adapters = { github, itsaplan: createItsaplan({ client: async () => plan.client }), matrix }
+  const matrix = createMatrix({ client: async () => new MatrixClient({ homeserver: hs.homeserver, token: hs.token }, hs.fetch), pollIntervalSec: 3600, channelIntervalSec: POLL_SEC })
+  const adapters = { github, itsaplan: createItsaplan({ client: async () => plan.client, pollIntervalSec: POLL_SEC }), matrix }
+  const channels = channelRegistry(adapters)
 
   const visits: Record<string, number> = {}
   const commands: string[][] = []
@@ -82,13 +84,13 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   }
 
   const log = new MemoryEventLog()
-  const engine = new Engine({ log, workspaces, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters) } })
+  const engine = new Engine({ log, workspaces, channels, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters), human: new HumanExecutor(channels) } })
   const flow = Flow.parse(flowJson)
   const comments = [{ id: 1, body: "Errors still print under --quiet.", author: "alex", createdAt: "2026-12-10T12:00:00Z", replyTo: null }]
   const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description, comments } }
   const runId = engine.start(flow, trigger)
 
-  return { plan, hs, issue, gitCalls, ghCalls, visits, commands, scripts, prompts, adapters, done: engine.run(runId) }
+  return { plan, hs, issue, gitCalls, ghCalls, visits, commands, scripts, prompts, adapters, engine, runId, done: engine.run(runId) }
 }
 
 describe("fl0-ticket-to-pr", () => {
@@ -251,19 +253,97 @@ describe("fl0-ticket-to-pr", () => {
     },
   )
 
-  it("asks on the ticket, then blocks it and assigns it to Alex, when triage finds it unclear", async () => {
-    const { plan, hs, ghCalls, visits, done } = setup({ triage: () => ({ clear: false, plan: "", question: "Quiet for errors too?" }), build: built })
+  const unclear = (question = "Quiet for errors too?") => () => ({ clear: false, plan: "", question })
+  const ROOM = flowJson.nodes.find((n: { id: string }) => n.id === "ask").channels[0].room
+  const fl0Comments = (plan: ReturnType<typeof fakePlan>) => plan.calls.filter(c => c.tool === "add_comment").map(c => c.args.body as string)
 
-    expect(await done).toMatchObject({ status: "succeeded" })
+  // Listens on the waiting run's channels, as fl0 watch does, and hands back the outcome of the first answer.
+  async function listening(engine: Engine, runId: string) {
+    vi.useFakeTimers()
+    let answered: Promise<RunOutcome> | undefined
+    const stop = engine.listen(runId, "ask", result => (answered ??= result))
+    // Lets the first Matrix sync prime before anyone replies.
+    await vi.advanceTimersByTimeAsync(0)
+    const outcome = async () => {
+      await vi.advanceTimersByTimeAsync(POLL_SEC * 1000)
+      stop()
+      vi.useRealTimers()
+
+      return answered
+    }
+
+    return { outcome }
+  }
+
+  it("blocks the ticket, assigns it to Alex, and asks on Matrix and the ticket when triage finds it unclear, then waits", async () => {
+    const { plan, hs, ghCalls, visits, done } = setup({ triage: unclear(), build: built })
+
+    expect(await done).toMatchObject({ status: "waiting" })
     expect(visits.build).toBeUndefined()
     expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
-    expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toContain("Quiet for errors too?")
+    expect(fl0Comments(plan).at(-1)).toMatch(/TST-1 \(Add a --quiet flag\): Quiet for errors too\?/)
     expect(ghCalls).toEqual([])
 
     const asked = hs.timeline.filter(e => e.type === "m.room.message")
     expect(asked).toHaveLength(1)
-    expect(asked[0]).toMatchObject({ room: flowJson.nodes.find((n: { id: string }) => n.id === "matrix-ask").args.room, sender: hs.bot })
-    expect(asked[0]!.content.body).toMatch(/TST-1.*needs an answer[\s\S]*Quiet for errors too\?/)
+    expect(asked[0]).toMatchObject({ room: ROOM, sender: hs.bot })
+    expect(asked[0]!.content.body).toMatch(/TST-1[\s\S]*Quiet for errors too\?[\s\S]*Reply in this thread/)
+  })
+
+  it("resumes the same run on a reply in the Matrix thread: back to In Progress, triage again with the answer, then build and open the PR", async () => {
+    const { plan, hs, visits, prompts, engine, runId, done } = setup({ triage: n => (n === 1 ? unclear()() : clear()), build: built, ...reviewers })
+    expect(await done).toMatchObject({ status: "waiting" })
+
+    const { outcome } = await listening(engine, runId)
+    const question = hs.timeline.find(e => e.type === "m.room.message")!
+    hs.replyInThread("@alex:fake.server", question.event_id, "Yes, errors too.", ROOM)
+
+    expect(await (await outcome())).toMatchObject({ status: "succeeded" })
+    expect(visits.triage).toBe(2)
+    expect(prompts.triage![1]).toMatch(/the answer: Yes, errors too\. \(from .*alex.*, on matrix\)/)
+    expect(prompts.build![0]).toContain("Yes, errors too.")
+    expect(plan.calls.filter(c => c.tool === "update_issue").map(c => c.args.columnId)).toEqual([102, 106, 102, 105])
+    expect(fl0Comments(plan)).toContain("Pull request: https://github.com/moonthug/fl0/pull/7")
+  })
+
+  it("resumes the same run on a comment on the ticket, and notes the answer in the Matrix thread", async () => {
+    const { plan, hs, visits, prompts, engine, runId, done } = setup({ triage: n => (n === 1 ? unclear()() : clear()), build: built, ...reviewers })
+    expect(await done).toMatchObject({ status: "waiting" })
+
+    const { outcome } = await listening(engine, runId)
+    await plan.comment(plan.issues[0]!, "Errors still print.")
+
+    expect(await (await outcome())).toMatchObject({ status: "succeeded" })
+    expect(visits.build).toBe(1)
+    expect(prompts.triage![1]).toMatch(/the answer: Errors still print\. \(from alex, on itsaplan\)/)
+    expect(plan.issues[0]!.columnId).toBe(105)
+    await vi.waitFor(() => expect(hs.timeline.at(-1)!.content.body).toMatch(/Answered on itsaplan by alex: Errors still print\./))
+  })
+
+  it("leaves the ticket Blocked with a note when no one answers in 3 days", async () => {
+    const { plan, visits, engine, runId, done } = setup({ triage: unclear(), build: built })
+    expect(await done).toMatchObject({ status: "waiting" })
+    expect(flowJson.nodes.find((n: { id: string }) => n.id === "ask").timeoutMin).toBe(3 * 24 * 60)
+
+    expect(await engine.timeout(runId, "ask")).toMatchObject({ status: "succeeded" })
+    expect(visits.triage).toBe(1)
+    expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
+    expect(fl0Comments(plan).at(-1)).toBe("No answer in 3 days; still Blocked. Move it to Todo once it's clearer.")
+  })
+
+  it("stops after 3 rounds of questions, with a note, and leaves the ticket Blocked", async () => {
+    const { plan, visits, engine, runId, done } = setup({ triage: n => unclear(`Question ${n}?`)(), build: built })
+    expect(await done).toMatchObject({ status: "waiting" })
+
+    for (const n of [1, 2]) expect(await engine.answer(runId, "ask", `Answer ${n}`)).toMatchObject({ status: "waiting" })
+    const last = await engine.answer(runId, "ask", "Answer 3")
+
+    expect(last).toMatchObject({ status: "stuck", reason: expect.stringContaining("clear-no reached its limit of 3") })
+    expect(visits.triage).toBe(4)
+    expect(visits.build).toBeUndefined()
+    expect(fl0Comments(plan).filter(b => b.startsWith("fl0 needs an answer"))).toHaveLength(3)
+    expect(fl0Comments(plan).at(-1)).toMatch(/asked 3 questions and still can't build this/)
+    expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
   })
 
   it("shows the ticket's comments to triage and build, and tells triage an answer there settles its question", async () => {
@@ -271,7 +351,7 @@ describe("fl0-ticket-to-pr", () => {
 
     await done
     for (const id of ["triage", "build"]) expect(prompts[id]![0]).toContain("Errors still print under --quiet.")
-    expect(prompts.triage![0]).toMatch(/answer in the comments settles/)
+    expect(prompts.triage![0]).toMatch(/answer, in the comments or above, settles/)
   })
 
   it("asks in #fl0 only when triage has a question", async () => {
