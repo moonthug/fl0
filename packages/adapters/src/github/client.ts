@@ -45,16 +45,18 @@ export class GithubClient {
   private env: Record<string, string> = {}
   private defaultRepo?: string
   private connecting?: Promise<void>
-  private sign: SignCommits = "off"
 
   constructor(private readonly options: GithubOptions) {
     this.gh = options.gh ?? execaGh
     this.git = options.git ?? execaGit
   }
 
-  // Read after connect(); never needs a signing key on this machine, only the App's token.
+  // Read when asked, so it is right before connect() too; never needs a signing key on this machine, only the App's token.
   get signCommits(): SignCommits {
-    return this.sign
+    const sign = this.options.signCommits ?? (process.env.FL0_GITHUB_SIGN_COMMITS || "off")
+    if (!SIGN_MODES.includes(sign)) throw new Error(`github: FL0_GITHUB_SIGN_COMMITS is ${sign}; use off or github`)
+
+    return sign as SignCommits
   }
 
   get gitBase(): string {
@@ -144,9 +146,8 @@ export class GithubClient {
   }
 
   private async resolve() {
-    const sign = this.options.signCommits ?? (process.env.FL0_GITHUB_SIGN_COMMITS || "off")
-    if (!SIGN_MODES.includes(sign)) throw new Error(`github: FL0_GITHUB_SIGN_COMMITS is ${sign}; use off or github`)
-    this.sign = sign as SignCommits
+    // An unknown mode fails connect, not only the first push.
+    void this.signCommits
     this.defaultRepo = this.options.repo ?? process.env.FL0_GITHUB_REPO ?? (await this.originRepo())
     if (!this.defaultRepo) throw new Error("github: no repo; set FL0_GITHUB_REPO or pass repo")
 

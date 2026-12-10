@@ -6,7 +6,7 @@ import { context, propagation, trace } from "@opentelemetry/api"
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks"
 import { W3CTraceContextPropagator } from "@opentelemetry/core"
 import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace"
-import { AgentExecutor, MemoryEventLog, SharedFolder, SkillLibrary, basicExecutors, type Executor } from "@fl0/engine"
+import { AgentExecutor, MemoryEventLog, SharedFolder, SkillLibrary, basicExecutors, draftCommitQuery, type Executor } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { RunTracer, startTelemetry, tracedEngine, tracedQuery } from "./index.ts"
@@ -64,6 +64,40 @@ describe("tracedQuery", () => {
     const { traceId, spanId } = span.spanContext()
     expect(seen[0]?.env?.TRACEPARENT).toBe(`00-${traceId}-${spanId}-01`)
     expect(seen[1]?.env).not.toHaveProperty("TRACEPARENT")
+  })
+
+  it("keeps the node's TRACEPARENT under draftCommitQuery, even when fl0 inherited another", async () => {
+    const contextManager = new AsyncLocalStorageContextManager().enable()
+    context.setGlobalContextManager(contextManager)
+    propagation.setGlobalPropagator(new W3CTraceContextPropagator())
+    const inherited = "00-11111111111111111111111111111111-2222222222222222-01"
+    const saved = process.env.TRACEPARENT
+    process.env.TRACEPARENT = inherited
+    const seen: (Options | undefined)[] = []
+    const inner = async function* (params: { prompt: unknown; options?: Options }) {
+      seen.push(params.options)
+      yield { type: "result" } as SDKMessage
+    }
+    const span = new TracerProvider().getTracer("test").startSpan("node")
+
+    try {
+      const query = context.with(trace.setSpan(context.active(), span), () => draftCommitQuery(tracedQuery(inner))({ prompt: "Go" }))
+      for await (const _ of query) void _
+    } finally {
+      span.end()
+      contextManager.disable()
+      context.disable()
+      propagation.disable()
+      if (saved === undefined) delete process.env.TRACEPARENT
+      else process.env.TRACEPARENT = saved
+    }
+
+    const { traceId, spanId } = span.spanContext()
+    const env = seen[0]?.env as Record<string, string | undefined>
+    expect(env.TRACEPARENT).toBe(`00-${traceId}-${spanId}-01`)
+    expect(env.TRACEPARENT).not.toBe(inherited)
+    const pairs = Object.fromEntries(Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [env[`GIT_CONFIG_KEY_${i}`], env[`GIT_CONFIG_VALUE_${i}`]]))
+    expect(pairs).toMatchObject({ "commit.gpgsign": "false", "tag.gpgsign": "false" })
   })
 
   it("leaves an exporter or protocol the user chose", async () => {

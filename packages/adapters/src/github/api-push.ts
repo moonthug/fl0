@@ -78,6 +78,11 @@ export async function pushThroughApi(client: GithubClient, push: ApiPush): Promi
 
   const newHead = mapped.get(head) ?? head
   try {
+    // A lease, as git push's is: a forced move fails if someone else moved the branch since it was read; the gap to the update stays.
+    if (remote && push.force) {
+      const now = await client.json<{ object: { sha: string } }>(refArgs)
+      if (now.object.sha !== remote) throw new Error(`the branch moved to ${now.object.sha} while push ran`)
+    }
     // Unforced, GitHub refuses a move that isn't a fast-forward, as git push does.
     if (remote) await post("PATCH", `git/refs/heads/${branch}`, { sha: newHead, force: push.force })
     else await post("POST", "git/refs", { ref: `refs/heads/${branch}`, sha: newHead })

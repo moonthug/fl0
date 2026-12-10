@@ -328,6 +328,8 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         signCommits: z.enum(["off", "github"]),
       }),
       run: async input => {
+        // Read first, so an unknown mode stops push before anything reaches GitHub.
+        const signCommits = client.signCommits
         const repo = await client.repo(input.repo)
         const branch = input.branch.replace(/^refs\/heads\//, "")
         // The App may get past branch protection a person's login would hit, so this op never writes to the main line.
@@ -364,14 +366,14 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           for (const name of names) await git("record the push of", ["update-ref", `refs/remotes/${name}/${branch}`, "HEAD"])
         }
 
-        if (client.signCommits === "github") {
+        if (signCommits === "github") {
           const remotes = await sameRepo()
           const post = <T>(method: string, path: string, body: unknown) =>
             withBody(body, file => client.json<T>(["api", "--method", method, `repos/${repo}/${path}`, "--input", file]))
           await pushThroughApi(client, { repo, branch, force: input.force, identity, remotes, path: input.path, git, post })
           await recordPush(remotes)
 
-          return { branch, identity, signCommits: client.signCommits }
+          return { branch, identity, signCommits }
         }
 
         // --no-verify, because a pre-push hook in the workspace would run with the token in its env.
@@ -386,7 +388,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         await git("push to", args)
         await recordPush(await sameRepo())
 
-        return { branch, identity, signCommits: client.signCommits }
+        return { branch, identity, signCommits }
       },
     }),
 

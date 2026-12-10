@@ -47,19 +47,56 @@ describe("a run's commands", () => {
 })
 
 describe("draftCommitQuery", () => {
-  it("hands an agent's query the env with signing off, keeping the rest of its options", async () => {
+  const capture = () => {
     const seen: Parameters<QueryFn>[0][] = []
     const stub: QueryFn = params => { seen.push(params); return (async function* () {})() }
+
+    return { seen, stub }
+  }
+  const signingOff = (env: Record<string, string | undefined>) => {
+    const n = Number(env.GIT_CONFIG_COUNT)
+    expect(env[`GIT_CONFIG_KEY_${n - 2}`]).toBe("commit.gpgsign")
+    expect(env[`GIT_CONFIG_VALUE_${n - 2}`]).toBe("false")
+    expect(env[`GIT_CONFIG_KEY_${n - 1}`]).toBe("tag.gpgsign")
+    expect(env[`GIT_CONFIG_VALUE_${n - 1}`]).toBe("false")
+  }
+
+  it("adds only the GIT_CONFIG_* pairs to the params env, so the query it wraps still sets the rest", async () => {
+    const { seen, stub } = capture()
 
     for await (const _ of draftCommitQuery(stub)({ prompt: "hi", options: { cwd: "/w", env: { A: "1" } } })) void _
 
     const options = seen[0]!.options!
     expect(options.cwd).toBe("/w")
-    expect(options.env).toMatchObject({ A: "1", PATH: process.env.PATH })
-    expect(options.env!.GIT_CONFIG_KEY_0 ?? "").not.toBe("")
-    const env = options.env as Record<string, string>
-    const n = Number(env.GIT_CONFIG_COUNT)
-    expect(env[`GIT_CONFIG_KEY_${n - 2}`]).toBe("commit.gpgsign")
-    expect(env[`GIT_CONFIG_VALUE_${n - 2}`]).toBe("false")
+    const env = options.env as Record<string, string | undefined>
+    expect(Object.keys(env).filter(k => k !== "A" && !k.startsWith("GIT_CONFIG_"))).toEqual([])
+    expect(env.A).toBe("1")
+    signingOff(env)
+  })
+
+  it("counts from the GIT_CONFIG_* pairs process.env already has", async () => {
+    const { seen, stub } = capture()
+    const saved = { ...process.env }
+    Object.assign(process.env, { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "x.y", GIT_CONFIG_VALUE_0: "z" })
+    try {
+      for await (const _ of draftCommitQuery(stub)({ prompt: "hi" })) void _
+    } finally {
+      for (const k of ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]
+    }
+
+    const env = seen[0]!.options!.env as Record<string, string | undefined>
+    expect(env).toMatchObject({ GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_0: "x.y", GIT_CONFIG_VALUE_0: "z" })
+    signingOff(env)
+  })
+
+  it("with inheritEnv, puts process.env underneath, since the raw SDK's env replaces it", async () => {
+    const { seen, stub } = capture()
+
+    for await (const _ of draftCommitQuery(stub, { inheritEnv: true })({ prompt: "hi", options: { env: { A: "1", PATH: "/mine" } } })) void _
+
+    const env = seen[0]!.options!.env as Record<string, string | undefined>
+    expect(env.HOME).toBe(process.env.HOME)
+    expect(env).toMatchObject({ A: "1", PATH: "/mine" })
+    signingOff(env)
   })
 })

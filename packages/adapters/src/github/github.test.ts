@@ -996,6 +996,17 @@ describe("push", { timeout: 20_000 }, () => {
       expect(api.bodies.refs).toEqual([{ sha: api.made[1], force: true }])
     })
 
+    it("with force, fails without moving the branch when someone else moved it during the push, as a lease does", async () => {
+      const api = gitApi(base)
+      const moved = "f".repeat(40)
+      const ref: [string, Reply[]] = [`api ${API}/git/ref/heads/b`, [ok({ object: { sha: base } }), ok({ object: { sha: moved } })]]
+      const { github } = adapter([ref, ...api.routes], { fetch: stubApi(appRoutes()).fetch, git: recordingGit().git, signCommits: "github" })
+
+      await expect(runOp(github, "push", { path: work, branch: "b", force: true })).rejects.toThrow(`github: push to ${REPO} b failed: the branch moved to ${moved} while push ran`)
+      expect(api.bodies.refs).toEqual([])
+      expect(sh(work, "rev-parse", "HEAD").trim()).toBe(local[1])
+    })
+
     it("reads the mode from FL0_GITHUB_SIGN_COMMITS", async () => {
       vi.stubEnv("FL0_GITHUB_SIGN_COMMITS", "github")
       const api = gitApi(undefined)
@@ -1003,6 +1014,26 @@ describe("push", { timeout: 20_000 }, () => {
 
       expect((await runOp(github, "push", { path: work, branch: "b" })).signCommits).toBe("github")
       expect(api.bodies.commits).toHaveLength(2)
+    })
+
+    it("uses the mode when push names the repo, before anything has connected", async () => {
+      vi.stubEnv("FL0_GITHUB_SIGN_COMMITS", "github")
+      const api = gitApi(undefined)
+      const { git, calls } = recordingGit()
+      const { github } = adapter(api.routes, { fetch: stubApi(appRoutes()).fetch, git })
+
+      expect((await runOp(github, "push", { repo: REPO, path: work, branch: "b" })).signCommits).toBe("github")
+      expect(api.bodies.commits).toHaveLength(2)
+      expect(calls.some(c => c.args.includes("push"))).toBe(false)
+    })
+
+    it("refuses an unknown mode at push, even when push names the repo", async () => {
+      vi.stubEnv("FL0_GITHUB_SIGN_COMMITS", "gpg")
+      const { git, calls } = recordingGit()
+      const { github } = adapter(gitApi(undefined).routes, { fetch: stubApi(appRoutes()).fetch, git })
+
+      await expect(runOp(github, "push", { repo: REPO, path: work, branch: "b" })).rejects.toThrow("github: FL0_GITHUB_SIGN_COMMITS is gpg; use off or github")
+      expect(calls.some(c => c.args.includes("push"))).toBe(false)
     })
   })
 

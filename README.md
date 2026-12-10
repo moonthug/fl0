@@ -42,7 +42,7 @@ The tag stays local until you push it. `FL0_HOME` moves `~/.fl0`; `FL0_UNPINNED=
 
 The GitHub Adapter acts as fl0's GitHub App when `FL0_GITHUB_APP_ID` and `FL0_GITHUB_APP_KEY` (the path to its private key) are set, and `FL0_GITHUB_APP_INSTALLATION` can name the installation. Its `identity` and `push` ops work only as the App, so a Flow that commits and pushes through them needs these. Start `~/.fl0/bin/fl0` with them in its env, and leave `FL0_GITHUB_ACCOUNT` unset: the App wins over it anyway, but the account is what it falls back to if the App settings go missing.
 
-A run's local commits are never signed: they are drafts, and `FL0_GITHUB_SIGN_COMMITS` decides how `push` gets them to GitHub. `off`, the default, runs `git push`. `github` has GitHub make each commit through its API as the App, so it comes out Verified with committer `GitHub`, and moves the run's branch onto those commits; no signing key is needed on the machine. `push` reports the mode it used ([ADR 0007](docs/adr/0007-run-commits-are-unsigned-drafts.md)).
+A run's local commits are never signed: they are drafts, and `FL0_GITHUB_SIGN_COMMITS` decides how `push` gets them to GitHub. `off`, the default, runs `git push`. `github` has GitHub make each commit through its API as the App, so it comes out Verified with committer `GitHub`, and moves the run's branch onto those commits; no signing key is needed on the machine. `push` reports the mode it used ([ADR 0008](docs/adr/0008-run-commits-are-unsigned-drafts.md)).
 
 ### Export Runs as OpenTelemetry traces
 

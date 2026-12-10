@@ -1,6 +1,6 @@
 # Run commits are unsigned drafts; GitHub signs them through the App
 
-fl0's commits are authored as `fl0-app[bot]` ([ADR 0004](0004-fl0-acts-on-github-as-its-app.md)), so a person's signing key can't make them Verified, and a signing prompt on the machine stalls a run. Flow steps worked around one person's git config with `git -c commit.gpgsign=false`, which left orgs that require signed commits unable to use fl0.
+fl0's commits are authored as `fl0-app[bot]` ([ADR 0004](0004-fl0-acts-on-github-as-its-app.md)), so a person's signing key can't make them Verified, and a signing prompt on the machine stalls a run. Flow nodes worked around one person's git config with `git -c commit.gpgsign=false`, which left orgs that require signed commits unable to use fl0.
 
 ## Decision
 
@@ -13,10 +13,10 @@ fl0's commits are authored as `fl0-app[bot]` ([ADR 0004](0004-fl0-acts-on-github
 ## Consequences
 
 - An org that requires signed commits sets `FL0_GITHUB_SIGN_COMMITS=github`.
-- In `github` mode the commits on GitHub have new shas, and the run's branch is moved onto them. The API has no compare-and-swap for refs, so a forced update rebuilds on top of what the remote has when push read it, but can't refuse a writer who moves the branch between that read and the update.
+- In `github` mode the commits on GitHub have new shas, and the run's branch is moved onto them. The API has no compare-and-swap for refs, so a forced update re-reads the branch just before it and fails if the branch moved since push first read it, as `--force-with-lease` does; only a move in the moment between that check and the update gets past it.
 - A root commit can't be sent through the API; runs always build on a branch GitHub has.
 
 ## Considered Options
 
 - **Sign locally with a key for the App.** Rejected: a key on every machine that runs fl0, and GitHub verifies only keys a user has uploaded, which a bot account can't do.
-- **Keep `-c commit.gpgsign=false` in each Flow step.** Rejected: every new step has to remember it, and it still leaves the commits unverified.
+- **Keep `-c commit.gpgsign=false` in each node.** Rejected: every new node has to remember it, and it still leaves the commits unverified.

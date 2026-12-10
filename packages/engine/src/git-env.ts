@@ -1,4 +1,5 @@
-import type { QueryFn } from "./executors/agent.ts"
+import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
+import { AgentExecutor as SdkAgentExecutor, type AgentExecutorOptions, type QueryFn } from "./executors/agent.ts"
 
 // Run commits are drafts and the github adapter decides how they reach GitHub, so nothing in a run waits on a signing prompt.
 export function draftCommitEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
@@ -17,9 +18,16 @@ export function draftCommitEnv(base: NodeJS.ProcessEnv = process.env): Record<st
   return env
 }
 
-// The SDK's env replaces process.env rather than extending it, so the process's env is spread in first.
-export const draftCommitQuery = (query: QueryFn): QueryFn => params => {
-  const env = { ...process.env, ...params.options?.env } as Record<string, string | undefined>
+// Adds only the GIT_CONFIG_* pairs, so a wrapped query's own env (tracedQuery's TRACEPARENT) wins; inheritEnv is for the raw SDK, whose env replaces process.env.
+export const draftCommitQuery = (query: QueryFn, { inheritEnv = false } = {}): QueryFn => params => {
+  const env = { ...(inheritEnv && process.env), ...params.options?.env }
 
-  return query({ ...params, options: { ...params.options, env: { ...env, ...draftCommitEnv(env) } } })
+  return query({ ...params, options: { ...params.options, env: { ...env, ...draftCommitEnv({ ...process.env, ...params.options?.env }) } } })
+}
+
+// The engine's AgentExecutor: every agent in a run gets signing off, whatever query it is given.
+export class AgentExecutor extends SdkAgentExecutor {
+  constructor(options: AgentExecutorOptions) {
+    super({ ...options, query: options.query ? draftCommitQuery(options.query) : draftCommitQuery(sdkQuery, { inheritEnv: true }) })
+  }
 }
