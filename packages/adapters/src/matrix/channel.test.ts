@@ -1,0 +1,222 @@
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { MatrixClient } from "./client.ts"
+import { FAKE_TOKEN, fakeHomeserver } from "./fake.test-helper.ts"
+import { createMatrix } from "./index.ts"
+
+const ENCRYPTED = "room !secret:fake.server is end-to-end encrypted; the matrix adapter only supports unencrypted rooms"
+const TICK = 10_000
+
+function setup(hs = fakeHomeserver()) {
+  vi.useFakeTimers()
+  const errors: unknown[] = []
+  const adapter = createMatrix({
+    client: async () => new MatrixClient({ homeserver: hs.homeserver, token: hs.token }, hs.fetch),
+    pollIntervalSec: TICK / 1000,
+    onError: (_, e) => void errors.push(e),
+  })
+  const channel = adapter.channels!.matrix!
+  const ask = (question = "Ship it?", room: string = hs.rooms.plain) =>
+    channel.ask({ runId: "r1", nodeId: "ask", question, config: channel.config.parse({ room }) }) as Promise<{ room: string; eventId: string }>
+  const answers: { ref: unknown; answer: string; by: string }[] = []
+  const listen = async (refs: unknown[]) => {
+    const stop = channel.listen(refs, (ref, answer, by) => void answers.push({ ref, answer, by }))
+    // Lets the first sync prime before anyone replies.
+    await vi.advanceTimersByTimeAsync(0)
+    return stop
+  }
+  const tick = () => vi.advanceTimersByTimeAsync(TICK)
+  const syncs = () => hs.calls.filter(c => c.path === "/sync").length
+  return { hs, adapter, channel, ask, listen, answers, tick, syncs, errors }
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe("matrix channel", () => {
+  it("asks in the room, ending with how to answer, and returns the room and event id", async () => {
+    const s = setup()
+    const ref = await s.ask("Ship v2?", "#fl0:fake.server")
+
+    expect(ref).toEqual({ room: s.hs.rooms.plain, eventId: expect.stringMatching(/^\$/) })
+    const posted = s.hs.timeline.find(e => e.event_id === ref.eventId)!
+    expect(posted).toMatchObject({ room: s.hs.rooms.plain, type: "m.room.message", sender: s.hs.bot })
+    expect(posted.content).toMatchObject({ msgtype: "m.text", body: "Ship v2?\n\nReply in this thread to answer." })
+    expect(JSON.parse(JSON.stringify(ref))).toEqual(ref)
+  })
+
+  it("refuses to ask in an encrypted room", async () => {
+    const s = setup()
+    await expect(s.ask("Ship?", s.hs.rooms.encrypted)).rejects.toThrow(ENCRYPTED)
+  })
+
+  it("takes a thread reply as the answer, by the sender's display name", async () => {
+    const s = setup()
+    s.hs.setDisplayName("@alex:fake.server", "Alex")
+    const ref = await s.ask()
+    const stop = await s.listen([ref])
+
+    s.hs.replyInThread("@alex:fake.server", ref.eventId, "yes")
+    await s.tick()
+    expect(s.answers).toEqual([{ ref, answer: "yes", by: "Alex" }])
+    stop()
+  })
+
+  it("names a sender without a display name by their Matrix id", async () => {
+    const s = setup()
+    const ref = await s.ask()
+    const stop = await s.listen([ref])
+
+    s.hs.replyInThread("@sam:fake.server", ref.eventId, "no")
+    await s.tick()
+    expect(s.answers).toEqual([{ ref, answer: "no", by: "@sam:fake.server" }])
+    stop()
+  })
+
+  it("ignores messages outside the thread, fl0's own replies and edits", async () => {
+    const s = setup()
+    const ref = await s.ask()
+    const other = await s.ask("Other?")
+    const stop = await s.listen([ref])
+
+    s.hs.postAs("@alex:fake.server", { body: "yes, outside" })
+    s.hs.replyInThread("@alex:fake.server", other.eventId, "yes, other thread")
+    s.hs.replyInThread(s.hs.bot, ref.eventId, "fl0 talking")
+    s.hs.postAs("@alex:fake.server", { body: "* edit", "m.relates_to": { rel_type: "m.replace", event_id: ref.eventId } })
+    s.hs.replyInThread("@alex:fake.server", ref.eventId, "yes", s.hs.rooms.other)
+    await s.tick()
+    expect(s.answers).toEqual([])
+    stop()
+  })
+
+  it("counts only the first reply in a thread", async () => {
+    const s = setup()
+    const ref = await s.ask()
+    const stop = await s.listen([ref])
+
+    s.hs.replyInThread("@alex:fake.server", ref.eventId, "first")
+    s.hs.replyInThread("@sam:fake.server", ref.eventId, "second")
+    await s.tick()
+    s.hs.replyInThread("@sam:fake.server", ref.eventId, "third")
+    await s.tick()
+    expect(s.answers.map(a => a.answer)).toEqual(["first"])
+    stop()
+  })
+
+  it("answers each open question from its own thread, with one sync per tick for all of them", async () => {
+    const s = setup()
+    const one = await s.ask("One?")
+    const two = await s.ask("Two?")
+    const stopOne = await s.listen([one])
+    const stopTwo = await s.listen([two])
+    const before = s.syncs()
+
+    s.hs.replyInThread("@sam:fake.server", two.eventId, "for two")
+    s.hs.replyInThread("@alex:fake.server", one.eventId, "for one")
+    await s.tick()
+    await s.tick()
+    expect(s.syncs() - before).toBe(2)
+    expect(s.answers).toHaveLength(2)
+    expect(s.answers).toEqual(expect.arrayContaining([
+      { ref: two, answer: "for two", by: "@sam:fake.server" },
+      { ref: one, answer: "for one", by: "@alex:fake.server" },
+    ]))
+
+    stopOne()
+    stopTwo()
+    const stopped = s.syncs()
+    await s.tick()
+    expect(s.syncs()).toBe(stopped)
+  })
+
+  it("takes a reply sent before listening started, as after a restart, and only once", async () => {
+    const before = setup()
+    const ref = await before.ask()
+    before.hs.replyInThread("@alex:fake.server", ref.eventId, "while fl0 was down")
+    before.hs.replyInThread("@sam:fake.server", ref.eventId, "later")
+
+    const after = setup(before.hs)
+    const stop = await after.listen([ref])
+    await after.tick()
+    await after.tick()
+    expect(after.answers).toEqual([{ ref, answer: "while fl0 was down", by: "@alex:fake.server" }])
+    expect(after.hs.calls.some(c => c.path === `/rooms/${ref.room}/relations/${ref.eventId}/m.thread`)).toBe(true)
+    stop()
+  })
+
+  it("rereads the thread when a busy room's sync skips older messages, so a reply among them still answers", async () => {
+    const s = setup()
+    const ref = await s.ask()
+    const stop = await s.listen([ref])
+    await s.tick()
+    s.hs.timelineLimit = 2
+
+    s.hs.replyInThread("@alex:fake.server", ref.eventId, "lost in the rush")
+    for (let i = 0; i < 5; i++) s.hs.postAs("@sam:fake.server", { body: `chatter ${i}` })
+    await s.tick()
+    expect(s.answers).toEqual([{ ref, answer: "lost in the rush", by: "@alex:fake.server" }])
+    stop()
+  })
+
+  it("skips fl0's own replies when catching up on a thread", async () => {
+    const s = setup()
+    const ref = await s.ask()
+    s.hs.replyInThread(s.hs.bot, ref.eventId, "fl0 talking")
+    s.hs.replyInThread("@sam:fake.server", ref.eventId, "the answer")
+
+    const stop = await s.listen([ref])
+    await s.tick()
+    expect(s.answers).toEqual([{ ref, answer: "the answer", by: "@sam:fake.server" }])
+    stop()
+  })
+
+  it("shares one sync loop with message.received triggers at the same interval", async () => {
+    const s = setup()
+    const ref = await s.ask()
+    const fired: unknown[] = []
+    const unwatch = s.adapter.triggers["message.received"]!.watch({ room: s.hs.rooms.plain }, p => void fired.push(p))
+    const stop = await s.listen([ref])
+    const before = s.syncs()
+
+    s.hs.replyInThread("@alex:fake.server", ref.eventId, "yes")
+    await s.tick()
+    expect(s.syncs() - before).toBe(1)
+    expect(s.answers).toHaveLength(1)
+    expect(fired).toHaveLength(1)
+    unwatch()
+    stop()
+  })
+
+  it("closes by replying in the question's thread with the note", async () => {
+    const s = setup()
+    const ref = await s.ask()
+
+    await s.channel.close(ref, "No answer in time")
+    const note = s.hs.timeline.at(-1)!
+    expect(note).toMatchObject({ room: ref.room, sender: s.hs.bot })
+    expect(note.content).toEqual({
+      msgtype: "m.text",
+      body: "No answer in time",
+      "m.relates_to": { rel_type: "m.thread", event_id: ref.eventId, is_falling_back: true, "m.in_reply_to": { event_id: ref.eventId } },
+    })
+  })
+
+  it("keeps the token out of errors and sends it only in the authorization header", async () => {
+    const s = setup()
+    const ref = await s.ask()
+    const stop = await s.listen([ref])
+
+    s.hs.fail(500)
+    await s.tick()
+    await expect(s.ask()).rejects.toThrow(/returned 500/)
+    await expect(s.channel.close(ref, "x")).rejects.toThrow(/returned 500/)
+    stop()
+
+    expect(s.errors.length).toBeGreaterThan(0)
+    for (const e of s.errors) expect(`${(e as Error).message} ${(e as Error).stack} ${JSON.stringify(e)}`).not.toContain(FAKE_TOKEN)
+    for (const c of s.hs.calls) {
+      expect(JSON.stringify({ ...c, authorization: undefined })).not.toContain(FAKE_TOKEN)
+      expect(c.authorization).toBe(`Bearer ${FAKE_TOKEN}`)
+    }
+  })
+})

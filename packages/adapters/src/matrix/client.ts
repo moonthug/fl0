@@ -54,12 +54,13 @@ const SYNC_FILTER = JSON.stringify({
 export class MatrixClient {
   private readonly rooms = new Map<string, Promise<string>>()
   private readonly checked = new Map<string, Promise<void>>()
+  private readonly names = new Map<string, Promise<string>>()
   private me: Promise<string> | undefined
 
   constructor(private readonly config: MatrixConfig, private readonly fetcher: typeof fetch = globalThis.fetch) {}
 
-  private async request<T>(method: string, path: string, options: { query?: Record<string, string>; body?: unknown } = {}): Promise<T> {
-    const url = new URL(`${this.config.homeserver}/_matrix/client/v3${path}`)
+  private async request<T>(method: string, path: string, options: { query?: Record<string, string>; body?: unknown; version?: string } = {}): Promise<T> {
+    const url = new URL(`${this.config.homeserver}/_matrix/client/${options.version ?? "v3"}${path}`)
     for (const [k, v] of Object.entries(options.query ?? {})) url.searchParams.set(k, v)
     let res: Response
     try {
@@ -92,6 +93,23 @@ export class MatrixClient {
     this.me ??= this.request<{ user_id: string }>("GET", "/account/whoami").then(r => r.user_id)
     this.me.catch(() => (this.me = undefined))
     return this.me
+  }
+
+  // A profile without a display name, or one the server won't give, names the user by their id.
+  displayName(userId: string): Promise<string> {
+    let name = this.names.get(userId)
+    if (!name) {
+      name = this.request<{ displayname?: unknown }>("GET", `/profile/${encodeURIComponent(userId)}/displayname`).then(
+        r => (typeof r.displayname === "string" && r.displayname.trim() ? r.displayname : userId),
+        error => {
+          // Only a missing profile is remembered; a server error is asked again next time.
+          if (!(error instanceof MatrixError && error.status === 404)) this.names.delete(userId)
+          return userId
+        },
+      )
+      this.names.set(userId, name)
+    }
+    return name
   }
 
   resolveRoom(room: string): Promise<string> {
@@ -143,6 +161,20 @@ export class MatrixClient {
   async send(roomId: string, type: string, content: Record<string, unknown>): Promise<string> {
     const path = `/rooms/${encodeURIComponent(roomId)}/send/${encodeURIComponent(type)}/${randomUUID()}`
     return (await this.request<{ event_id: string }>("PUT", path, { body: content })).event_id
+  }
+
+  // Every reply in the thread under `rootId`, oldest first; relations live under v1.
+  async *threadReplies(roomId: string, rootId: string): AsyncGenerator<SyncEvent> {
+    let from: string | undefined
+    do {
+      const page = await this.request<{ chunk?: SyncEvent[]; next_batch?: string }>(
+        "GET",
+        `/rooms/${encodeURIComponent(roomId)}/relations/${encodeURIComponent(rootId)}/m.thread`,
+        { version: "v1", query: { dir: "f", limit: "50", ...(from ? { from } : {}) } },
+      )
+      yield* page.chunk ?? []
+      from = page.next_batch
+    } while (from)
   }
 
   sync(since: string | undefined, timeoutMs: number): Promise<SyncResponse> {

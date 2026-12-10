@@ -23,6 +23,7 @@ export function fakeHomeserver() {
   const rooms = { plain: "!plain:fake.server", other: "!other:fake.server", encrypted: "!secret:fake.server" }
   const aliases: Record<string, string> = { "#fl0:fake.server": rooms.plain }
   const encrypted = new Set([rooms.encrypted])
+  const displayNames = new Map<string, string>()
   const timeline: TimelineEvent[] = []
   const calls: FakeCall[] = []
   let batch = 0
@@ -42,7 +43,7 @@ export function fakeHomeserver() {
 
   const handler = async (input: string | URL | Request, init: RequestInit = {}): Promise<Response> => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url)
-    const path = decodeURIComponent(url.pathname.replace(/^\/_matrix\/client\/v3/, ""))
+    const path = decodeURIComponent(url.pathname.replace(/^\/_matrix\/client\/v[13]/, ""))
     const method = (init.method ?? "GET").toUpperCase()
     const authorization = new Headers(init.headers).get("authorization")
     const body = init.body ? JSON.parse(String(init.body)) : undefined
@@ -52,6 +53,12 @@ export function fakeHomeserver() {
     if (authorization !== `Bearer ${FAKE_TOKEN}`) return json(401, { errcode: "M_UNKNOWN_TOKEN", error: "Unrecognised access token" })
 
     if (path === "/account/whoami") return json(200, { user_id: bot })
+
+    const p = path.match(/^\/profile\/([^/]+)\/displayname$/)
+    if (p && method === "GET") {
+      const name = displayNames.get(p[1]!)
+      return name ? json(200, { displayname: name }) : json(404, { errcode: "M_NOT_FOUND", error: "Profile not found" })
+    }
 
     let m = path.match(/^\/directory\/room\/(.+)$/)
     if (m) {
@@ -72,6 +79,16 @@ export function fakeHomeserver() {
       if (!found) return json(404, { errcode: "M_NOT_FOUND", error: "Event not found" })
       const { batch: _, ...event } = found
       return json(200, { ...event, room_id: event.room, origin_server_ts: 0 })
+    }
+
+    // Oldest first, as dir=f asks; one page, since tests keep threads short.
+    m = path.match(/^\/rooms\/([^/]+)\/relations\/([^/]+)\/m\.thread$/)
+    if (m && method === "GET") {
+      const chunk = timeline
+        .filter(e => e.room === m![1] && (e.content["m.relates_to"] as { rel_type?: string; event_id?: string } | undefined)?.event_id === m![2])
+        .filter(e => (e.content["m.relates_to"] as { rel_type?: string }).rel_type === "m.thread")
+        .map(({ batch: _, room, ...event }) => ({ ...event, room_id: room, origin_server_ts: 0 }))
+      return json(200, { chunk: url.searchParams.get("dir") === "f" ? chunk : chunk.reverse() })
     }
 
     m = path.match(/^\/rooms\/([^/]+)\/send\/([^/]+)\/([^/]+)$/)
@@ -115,6 +132,14 @@ export function fakeHomeserver() {
     // A message from someone in a room, as a Matrix client would send it.
     postAs: (sender: string, content: Record<string, unknown>, room = rooms.plain) =>
       append(room, sender, "m.room.message", { msgtype: "m.text", ...content }),
+    // A reply in the thread under `rootId`, as Element sends it.
+    replyInThread: (sender: string, rootId: string, body: string, room = rooms.plain) =>
+      append(room, sender, "m.room.message", {
+        msgtype: "m.text",
+        body,
+        "m.relates_to": { rel_type: "m.thread", event_id: rootId, is_falling_back: true, "m.in_reply_to": { event_id: rootId } },
+      }),
+    setDisplayName: (userId: string, name: string) => void displayNames.set(userId, name),
     fail: (status: number | undefined) => void (failWith = status),
   }
 }
