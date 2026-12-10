@@ -451,6 +451,29 @@
       }
     },
     {
+      "id": "ask-review",
+      "label": "Ask moonthug to review",
+      "x": 4500,
+      "y": -40,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "requestReviewer",
+      "args": {
+        "number": "{{nodes.pr.output.number}}",
+        "reviewers": "moonthug"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
       "id": "board-pr",
       "label": "Link PR on ticket",
       "x": 4500,
@@ -646,6 +669,11 @@
       "id": "pr-board",
       "from": "pr",
       "to": "board-pr"
+    },
+    {
+      "id": "pr-ask-review",
+      "from": "pr",
+      "to": "ask-review"
     },
     {
       "id": "board-review",

@@ -32,6 +32,7 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
       if (line.startsWith("repo view")) return ok({ nameWithOwner: "moonthug/fl0", defaultBranchRef: { name: "main" } })
       if (line.startsWith("pr list")) return ok([])
       if (line.startsWith("pr create")) return ok("https://github.com/moonthug/fl0/pull/7\n")
+      if (line.startsWith("pr edit 7")) return ok("https://github.com/moonthug/fl0/pull/7\n")
       if (line.startsWith("api --method POST repos/moonthug/fl0/issues/7/comments")) return ok({ id: 1, html_url: "https://github.com/moonthug/fl0/pull/7#issuecomment-1" })
       // The screenshots branch, through GitHub's git API: new on the first publish.
       if (line === "api repos/moonthug/fl0/git/ref/heads/fl0-review-shots") return { exitCode: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }
@@ -123,6 +124,13 @@ describe("fl0-ticket-to-pr", () => {
     expect(commands.at(-1)).toContain(`${issue.identifier} Add a --quiet flag`)
     expect(ghCalls.find(c => c[1] === "create")).toEqual(expect.arrayContaining(["--head", `fl0/${issue.identifier}`, "--repo", "moonthug/fl0"]))
     expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toBe("Pull request: https://github.com/moonthug/fl0/pull/7")
+  })
+
+  it("asks moonthug to review the PR it opens", async () => {
+    const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(ghCalls).toContainEqual(["pr", "edit", "7", "--repo", "moonthug/fl0", "--add-reviewer", "moonthug"])
   })
 
   it("commits as fl0's GitHub App and pushes the run's branch through the github adapter", async () => {
