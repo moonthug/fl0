@@ -253,3 +253,26 @@ describe("undo across a save", () => {
     return (f: Flow) => moveNode(f, "agent", x, 0)
   }
 })
+
+describe("newEdge from a decision port", () => {
+  const flow: Flow = {
+    ...emptyFlow(),
+    nodes: [
+      { id: "clear", type: "decision", label: "Clear?", mode: "expr", expr: "true", x: 0, y: 0 },
+      { id: "s", type: "script", label: "S", cmd: ["true"], x: 300, y: 0 },
+    ] as Flow["nodes"],
+  }
+
+  it("makes a no edge from the bottom or top port", () => {
+    expect(newEdge(flow, "clear", "s", "no-bottom")).toMatchObject({ when: "output = false", label: "no" })
+    expect(newEdge(flow, "clear", "s", "no-top")).toMatchObject({ when: "output = false", label: "no" })
+  })
+
+  it("makes a yes edge from the right", () => {
+    expect(newEdge(flow, "clear", "s", "yes")).toMatchObject({ when: "output = true", label: "yes" })
+  })
+
+  it("adds nothing from another node", () => {
+    expect(newEdge(flow, "s", "clear", null)).toEqual({ id: "s-clear", from: "s", to: "clear" })
+  })
+})

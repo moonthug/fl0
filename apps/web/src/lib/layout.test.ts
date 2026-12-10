@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest"
 import { Flow, type FlowNode } from "@fl0/graph"
 import bugToPr from "../../../../flows/bug-to-pr.json"
+import ticketToPr from "../../../../flows/fl0-ticket-to-pr.json"
 import { LOOP_DROP } from "../edges/loopPath.ts"
 import { placeNodes } from "./draft.ts"
-import { backEdges, estimatedSize, layoutFlow, type Positions } from "./layout.ts"
+import { backEdges, elkGraph, estimatedSize, layoutFlow, type Positions } from "./layout.ts"
 
 const flow = Flow.parse(bugToPr)
 
@@ -94,5 +95,35 @@ describe("layoutFlow on bug-to-pr", () => {
   it("writes positions the schema accepts", async () => {
     const tidied = placeNodes(flow, await layoutFlow(flow))
     expect(Flow.safeParse(tidied).success).toBe(true)
+  })
+})
+
+describe("layoutFlow on a decision", () => {
+  const ticket = Flow.parse(ticketToPr)
+
+  it("tells ELK the yes port is east and the no port south", () => {
+    const clear = elkGraph(ticket).children!.find(c => c.id === "clear")!
+
+    expect(clear.layoutOptions).toMatchObject({ "org.eclipse.elk.portConstraints": "FIXED_SIDE" })
+    expect(clear.ports).toEqual([
+      { id: "clear:yes", layoutOptions: { "org.eclipse.elk.port.side": "EAST" } },
+      { id: "clear:no", layoutOptions: { "org.eclipse.elk.port.side": "SOUTH" } },
+    ])
+  })
+
+  it("starts each decision edge at its port", () => {
+    const edges = new Map(elkGraph(ticket).edges!.map(e => [e.id, e]))
+
+    expect(edges.get("clear-yes")!.sources).toEqual(["clear:yes"])
+    expect(edges.get("clear-no")!.sources).toEqual(["clear:no"])
+    expect(edges.get("triage-clear")!.sources).toEqual(["triage"])
+  })
+
+  it("places both of fl0-ticket-to-pr's no branches below their decisions", async () => {
+    const at = await layoutFlow(ticket)
+    const centre = (id: string) => at.get(id)!.y + estimatedSize(ticket.nodes.find(n => n.id === id)!).height / 2
+
+    expect(centre("ask")).toBeGreaterThan(centre("clear"))
+    expect(centre("publish")).toBeGreaterThan(centre("web"))
   })
 })
