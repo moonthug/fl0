@@ -22,6 +22,7 @@ group("nodeFields", () => {
   it("picks a widget from the schema", () => {
     expect(field(agent, "prompt").kind).toBe("template")
     expect(field(nodeFields("human"), "question").kind).toBe("template")
+    expect(field(nodeFields("human"), "channels").kind).toBe("channels")
     expect(field(agent, "label").kind).toBe("text")
     expect(field(agent, "skills").kind).toBe("list")
     expect(field(agent, "output").kind).toBe("json")

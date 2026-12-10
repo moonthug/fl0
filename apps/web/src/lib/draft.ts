@@ -11,7 +11,7 @@ const REQUIRED: Record<NodeType, Record<string, unknown>> = {
   gate: { cmd: ["true"] },
   decision: { mode: "expr", expr: "true" },
   store: { adapter: "", op: "" },
-  human: { channel: "ui", question: "", timeoutMin: 60 },
+  human: { channels: [{ type: "ui" }], question: "", timeoutMin: 60 },
   subflow: { flow: "" },
 }
 

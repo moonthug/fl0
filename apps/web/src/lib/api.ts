@@ -52,6 +52,7 @@ export const api = {
   save: putFlow,
   skills: () => getJson<SkillInfo[]>("/api/skills"),
   catalog: () => getJson<OutputCatalog>("/api/catalog"),
+  channels: () => getJson<Record<string, Record<string, unknown>>>("/api/channels"),
   runs: () => getJson<RunSummary[]>("/api/runs"),
   run: (id: string) => getJson<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
   answer: postAnswer,

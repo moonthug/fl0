@@ -1,5 +1,5 @@
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
-import { AgentExecutor, Engine, FlowWorkspaces, GitWorktrees, SharedFolder, SkillLibrary, StoreExecutor, basicExecutors } from "@fl0/engine"
+import { AgentExecutor, Engine, FlowWorkspaces, GitWorktrees, HumanExecutor, SharedFolder, SkillLibrary, StoreExecutor, basicExecutors, channelRegistry } from "@fl0/engine"
 import { SqliteEventLog, openDb } from "@fl0/db"
 import { adapters } from "./adapters.ts"
 import { dbPath, libraryDir, workRepo, worktreesDir } from "./paths.ts"
@@ -14,7 +14,8 @@ export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = s
     worktree: new GitWorktrees({ repo: workRepo, root: worktreesDir }),
   })
   const agent = new AgentExecutor({ library, ...(telemetry && { query: tracedQuery(sdkQuery) }) })
-  const options = { log, executors: { ...basicExecutors, agent, store: new StoreExecutor(adapters) }, workspaces }
+  const channels = channelRegistry(adapters)
+  const options = { log, executors: { ...basicExecutors, agent, store: new StoreExecutor(adapters), human: new HumanExecutor(channels) }, workspaces, channels }
 
   if (!telemetry) return { engine: new Engine(options), log }
 

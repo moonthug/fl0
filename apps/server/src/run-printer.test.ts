@@ -29,4 +29,12 @@ describe("printEvent", () => {
       "  ✓ build $0.60 20.0s",
     ])
   })
+
+  it("says where an answer came from, and which channel couldn't ask", () => {
+    printEvent(at({ kind: "node.answered", runId: "r", nodeId: "ask", answer: "yes", channel: "matrix", by: "alex" }, 0))
+    printEvent(at({ kind: "node.answered", runId: "r", nodeId: "ask", answer: "yes" }, 0))
+    printEvent(at({ kind: "channel.failed", runId: "r", nodeId: "ask", channel: "matrix", reason: "offline" }, 0))
+
+    expect(lines).toEqual(["  ✎ ask answered on matrix by alex: yes", "  ✎ ask answered: yes", "  ⚠ ask can't use matrix: offline"])
+  })
 })

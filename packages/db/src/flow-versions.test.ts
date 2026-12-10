@@ -17,4 +17,13 @@ describe("FlowVersions", () => {
     expect(versions.get("demo", 2)?.flow.name).toBe("Renamed")
     expect(versions.get("demo", 3)).toBeUndefined()
   })
+
+  it("reads a version saved before human nodes took several channels in today's shape", () => {
+    const versions = new FlowVersions(openDb(":memory:"))
+    const old = { ...flow(1), nodes: [...flow(1).nodes, { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ok?", timeoutMin: 5, x: 0, y: 0 }] }
+    versions.record(old as unknown as Flow)
+
+    expect(versions.get("demo", 1)?.flow.nodes[1]).toMatchObject({ channels: [{ type: "ui" }] })
+    expect(versions.list("demo")[0]?.flow.nodes[1]).not.toHaveProperty("channel")
+  })
 })

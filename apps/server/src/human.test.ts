@@ -2,7 +2,10 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
-import { Engine, SharedFolder, basicExecutors } from "@fl0/engine"
+import type { Flow } from "@fl0/graph"
+import { fakeChannel } from "@fl0/adapters/testing"
+import type { Adapter, ChannelDef } from "@fl0/adapters"
+import { Engine, HumanExecutor, SharedFolder, basicExecutors, channelRegistry } from "@fl0/engine"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createApp } from "./app.ts"
 import { FlowFolder } from "./flows.ts"
@@ -48,17 +51,19 @@ describe("human nodes on the server", () => {
   afterEach(() => Promise.all(waits.splice(0).map(w => w.close())))
 
   // One server process: its own engine and log on the shared db, as after each restart.
-  const boot = (now = () => Date.now()) => {
+  const boot = (now = () => Date.now(), adapters: Record<string, Adapter> = {}, versions = new FlowVersions(openDb(":memory:"))) => {
+    const channels = channelRegistry(adapters)
     const log = new SqliteEventLog(openDb(dbPath))
-    const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
-    const flows = new FlowFolder(dir, () => [], {})
-    const versions = new FlowVersions(openDb(":memory:"))
+    const engine = new Engine({ log, executors: { ...basicExecutors, human: new HumanExecutor(channels) }, workspaces: new SharedFolder(dir), channels })
+    const flows = new FlowFolder(dir, () => [], adapters)
     const human = new HumanWaits({ engine, log, load: flowLoader(versions, flows), now })
     waits.push(human)
-    const app = createApp({ flows, versions, skills: () => [], runs: { engine, log, waits: human, pinning: () => ({ ownRepo: false, unpinned: false }) } })
+    const app = createApp({ flows, versions, skills: () => [], channels, runs: { engine, log, waits: human, pinning: () => ({ ownRepo: false, unpinned: false }) } })
 
     return { app, log, human }
   }
+
+  const withChannel = (channel: ChannelDef): Record<string, Adapter> => ({ chat: { id: "chat", connect: async () => {}, ops: {}, triggers: {}, channels: { chat: channel } } })
 
   const post = (app: ReturnType<typeof createApp>, path: string, body: unknown) =>
     app.request(path, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
@@ -82,7 +87,42 @@ describe("human nodes on the server", () => {
     expect(res.status).toBe(202)
     await vi.waitFor(() => expect(log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
     expect(nodesRun(log, runId)).toEqual(["start", "ask", "next"])
-    expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "yes" } })
+    expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "yes", channel: "ui", by: "canvas" } })
+  })
+
+  it("records who answered on the canvas, when the body says", async () => {
+    const { app, log } = boot()
+    const runId = await startWaiting(app, log)
+
+    await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "yes", by: "alex" })
+    await vi.waitFor(() => expect(log.read(runId).find(e => e.kind === "node.answered")).toMatchObject({ channel: "ui", by: "alex" }))
+  })
+
+  it("lists the channel types it knows, with their config schemas", async () => {
+    const { app } = boot(undefined, withChannel(fakeChannel("chat")))
+    const channels = (await (await app.request("/api/channels")).json()) as Record<string, unknown>
+
+    expect(Object.keys(channels)).toEqual(["ui", "chat"])
+    expect(channels.ui).toMatchObject({ type: "object" })
+  })
+
+  it("resumes a run answered on another channel, after a restart too, and closes the canvas's question", async () => {
+    const chat = fakeChannel("chat")
+    const adapters = withChannel(chat)
+    writeFileSync(join(dir, "ask-flow.json"), JSON.stringify({ ...ask, nodes: ask.nodes.map(n => (n.id === "ask" ? { ...n, channel: undefined, channels: [{ type: "ui" }, { type: "chat" }] } : n)) }))
+    const first = boot(undefined, adapters)
+    const runId = await startWaiting(first.app, first.log)
+    first.human.close()
+    chat.answer({ channel: "chat", n: 1 }, "too early", "nobody")
+    expect(first.log.read(runId).some(e => e.kind === "node.answered")).toBe(false)
+
+    const second = boot(undefined, adapters)
+    await second.human.resume()
+    chat.answer({ channel: "chat", n: 1 }, "yes", "sam")
+
+    await vi.waitFor(() => expect(second.log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
+    expect(second.log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "yes", channel: "chat", by: "sam" } })
+    expect((await post(second.app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "no" })).status).toBe(409)
   })
 
   it("answers 409 when the node isn't waiting, 404 for an unknown run and 400 for a bad body", async () => {
@@ -168,5 +208,27 @@ describe("human nodes on the server", () => {
     expect((await post(second.app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "yes" })).status).toBe(202)
     await vi.waitFor(() => expect(second.log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
     expect(nodesRun(second.log, runId)).toEqual(["start", "ask", "next"])
+  })
+
+  it("asks again after a restart on a stored version saved with the old one-channel shape", async () => {
+    // Version 1 is recorded as it was saved before channels; the file has moved on, so the loader uses the stored one.
+    const versions = new FlowVersions(openDb(join(dir, "versions.db")))
+    const old = { ...ask, edges: [...ask.edges.filter(e => e.id !== "ask-late"), { id: "ask-again", from: "ask", to: "ask", on: "timeout", maxTraversals: 1 }] }
+    versions.record(old as unknown as Flow)
+    writeFileSync(join(dir, "ask-flow.json"), JSON.stringify({ ...ask, version: 2 }))
+    const { log, human } = boot(() => Date.now() + 31 * 60_000, {}, versions)
+    const runId = "old-run"
+    log.append({ kind: "run.started", runId, flowId: ask.id, flowVersion: 1, trigger: {} })
+    log.append({ kind: "workspace.opened", runId, workspace: { type: "shared", path: dir } })
+    log.append({ kind: "node.started", runId, nodeId: "ask" })
+    log.append({ kind: "node.waiting", runId, nodeId: "ask", until: new Date().toISOString() })
+    log.append({ kind: "run.waiting", runId, nodeIds: ["ask"] })
+
+    await human.resume()
+
+    // It timed out, looped back to ask, and asked again rather than crashing on the old shape.
+    await vi.waitFor(() => expect(log.read(runId).filter(e => e.kind === "node.waiting")).toHaveLength(2))
+    expect(log.read(runId).filter(e => e.kind === "node.waiting").at(-1)).toMatchObject({ asks: [{ channel: "ui" }] })
+    expect(log.read(runId).some(e => e.kind === "node.failed")).toBe(false)
   })
 })

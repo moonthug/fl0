@@ -9,6 +9,7 @@ import {
   checkFlowId, checkId, DEFAULT_BRANCH, edgeFields, flowFields, flowIssues, issuesFor, nodeFields, type Field, type FlowField,
 } from "../lib/schemaForm.ts"
 import { FieldEditor } from "./FieldEditor.tsx"
+import { ChannelPicker } from "./ChannelPicker.tsx"
 import { SkillPicker } from "./SkillPicker.tsx"
 import { NodeIcon } from "../nodes/icons.tsx"
 
@@ -163,7 +164,12 @@ function NodeForm({ tab, flow, node, issues, update, onSelect }: FormProps<FlowN
   return (
     <>
       <ItemIssues messages={issues.get("")} />
-      {fields.filter(f => f.key !== "output").map(f => (f.key === "skills" ? <SkillPicker key={f.key} pinned={node.type === "agent" ? node.skills : []} onChange={commit("skills")} issues={issues.get("skills")} /> : editor(f)))}
+      {fields.filter(f => f.key !== "output").map(f => {
+        if (f.key === "skills") return <SkillPicker key={f.key} pinned={node.type === "agent" ? node.skills : []} onChange={commit("skills")} issues={issues.get("skills")} />
+        if (f.kind === "channels" && node.type === "human") return <ChannelPicker key={f.key} flow={flow} nodeId={node.id} channels={node.channels} onChange={commit("channels")} issues={issues.get("channels")} />
+
+        return editor(f)
+      })}
     </>
   )
 }

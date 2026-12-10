@@ -4,7 +4,8 @@ import { join } from "node:path"
 import { z } from "zod"
 import { defineAdapter } from "@fl0/adapters"
 import { FlowVersions, RunAnswers, RunLeases, SqliteEventLog, openDb } from "@fl0/db"
-import { Engine, SharedFolder, basicExecutors } from "@fl0/engine"
+import { fakeChannel, type FakeChannel } from "@fl0/adapters/testing"
+import { Engine, HumanExecutor, SharedFolder, basicExecutors, uiChannel } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createApp } from "./app.ts"
@@ -36,7 +37,13 @@ const slow = Flow.parse({
   id: "ask-slow",
   nodes: ask.nodes.map(n => (n.id === "next" ? { ...n, cmd: ["node", "-e", "setTimeout(() => {}, 3000)"] } : n)),
 })
-const load = async (flowId: string) => [ask, slow].find(f => f.id === flowId)
+// The same, asking on a chat channel too.
+const chatAsk = Flow.parse({
+  ...ask,
+  id: "ask-chat",
+  nodes: ask.nodes.map(n => (n.id === "ask" ? { ...n, channel: undefined, channels: [{ type: "chat" }, { type: "ui" }] } : n)),
+})
+const load = async (flowId: string) => [ask, slow, chatAsk].find(f => f.id === flowId)
 
 const TTL = 60_000
 
@@ -53,13 +60,15 @@ describe("fl0 watch with runs waiting on a person", () => {
     for (const close of closers.splice(0).reverse()) await close()
   })
 
-  type Options = { flow?: Flow; follow?: (runId: string) => void; now?: () => number; leaseClock?: () => number; mailbox?: boolean; real?: boolean }
+  type Options = { flow?: Flow; follow?: (runId: string) => void; now?: () => number; leaseClock?: () => number; mailbox?: boolean; real?: boolean; chat?: FakeChannel }
 
   // One fl0 process on the shared db; leaseClock stands in for time passing between processes.
   // real builds its waits as fl0 watch does, polling every 20 ms on its own; mailbox: false leaves serve without one.
-  const proc = (owner: string, { now = Date.now, leaseClock = Date.now, mailbox = true, real = false, follow }: Options = {}) => {
+  // chat is the outside system both processes would reach, so one fake is shared between them.
+  const proc = (owner: string, { now = Date.now, leaseClock = Date.now, mailbox = true, real = false, follow, chat }: Options = {}) => {
     const log = new SqliteEventLog(openDb(dbPath))
-    const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    const channels = { ui: uiChannel, ...(chat && { chat }) }
+    const engine = new Engine({ log, executors: { ...basicExecutors, human: new HumanExecutor(channels) }, workspaces: new SharedFolder(dir), channels })
     const db = openDb(dbPath)
     const leases = new RunLeases(db, owner, TTL, leaseClock)
     const waits = real
@@ -125,6 +134,40 @@ describe("fl0 watch with runs waiting on a person", () => {
     expect(await res.json()).toMatchObject({ queued: true, owner: expect.stringMatching(/^watch:\d+:/) })
     await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"))
     expect(nodesRun(b.log, runId)).toEqual(["start", "ask", "next"])
+  })
+
+  it("hears an answer on a channel only in the process holding the run, so the run goes on once", async () => {
+    const chat = fakeChannel("chat")
+    const a = await watch("watch:a", { flow: chatAsk, chat })
+    a.fire("FL0-1")
+    const runId = await waitingRun(a.log)
+    // Another process up on the same db leaves the run, and its channel, to the holder.
+    const b = proc("watch:b", { chat })
+    await b.waits.resume()
+
+    chat.answer({ channel: "chat", n: 1 }, "yes", "@ann")
+
+    await vi.waitFor(() => expect(status(a.log, runId)).toBe("succeeded"))
+    expect(nodesRun(a.log, runId)).toEqual(["start", "ask", "next"])
+    expect(a.log.read(runId).filter(e => e.kind === "node.answered")).toEqual([expect.objectContaining({ answer: "yes", channel: "chat", by: "@ann" })])
+  })
+
+  it("listens on the run's channels in the process that takes it over", async () => {
+    const chat = fakeChannel("chat")
+    const a = await watch("watch:a", { flow: chatAsk, chat })
+    a.fire("FL0-1")
+    const runId = await waitingRun(a.log)
+    await stopWatching(a.watcher, a.waits)
+    // Stopped, it no longer hears the channel.
+    chat.answer({ channel: "chat", n: 1 }, "too soon", "@ann")
+    expect(status(a.log, runId)).toBe("waiting")
+
+    const b = proc("watch:b", { chat })
+    await b.waits.resume()
+    chat.answer({ channel: "chat", n: 1 }, "yes", "@bob")
+
+    await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"))
+    expect(b.log.read(runId).filter(e => e.kind === "node.answered")).toEqual([expect.objectContaining({ answer: "yes", by: "@bob" })])
   })
 
   it("times out at once a run whose deadline passed while no watcher was up", async () => {

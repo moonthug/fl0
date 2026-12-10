@@ -33,7 +33,7 @@ export function iconFor(node: FlowNode, catalog?: OutputCatalog): IconDescriptor
     case "script": return lucide("SquareTerminal")
     case "gate": return lucide("ShieldCheck")
     case "decision": return lucide(node.mode === "judge" ? "Scale" : "Split")
-    case "human": return node.channel === "telegram" ? { kind: "brand", name: "telegram" } : lucide("User")
+    case "human": return node.channels.some(c => c.type === "telegram") ? { kind: "brand", name: "telegram" } : lucide("User")
     case "subflow": return lucide("Workflow")
   }
 }

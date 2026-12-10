@@ -7,7 +7,7 @@ type Schema = {
 type Def = { type: string; innerType?: Schema; element?: Schema; valueType?: Schema; entries?: Record<string, string> }
 const def = (s: Schema) => (s as unknown as { def: Def }).def
 
-export type FieldKind = "text" | "textarea" | "template" | "number" | "enum" | "toggle" | "list" | "map" | "json"
+export type FieldKind = "text" | "textarea" | "template" | "number" | "enum" | "toggle" | "list" | "map" | "json" | "channels"
 
 export type Field = {
   key: string
@@ -52,7 +52,8 @@ export function describe(key: string, schema: Schema): Field | undefined {
     // Nested settings such as `retry` are edited as JSON and checked against their schema.
     case "object": return { ...base, kind: "json" }
     case "enum": return { ...base, kind: "enum", options: Object.values(d.entries!).map(String) }
-    case "array": return def(d.element!).type === "string" ? { ...base, kind: "list" } : undefined
+    // A human node's channels get tick boxes of their own, fed by the server's channel list.
+    case "array": return def(d.element!).type === "string" ? { ...base, kind: "list" } : key === "channels" ? { ...base, kind: "channels" } : undefined
     case "record": return def(d.valueType!).type === "string" ? { ...base, kind: "map" } : { ...base, kind: "json" }
     // The node type is the discriminator, not a field: changing it makes a different node.
     default: return undefined
@@ -162,6 +163,7 @@ export function toRaw(field: Field, value: unknown): Raw {
     case "toggle": return value === true
     case "list": return [...(value as string[] | undefined ?? [])]
     case "map": return Object.entries(value as Record<string, string> | undefined ?? {})
+    case "channels":
     case "json": return value === undefined ? "" : JSON.stringify(value, null, 2)
     default: return value === undefined ? "" : String(value)
   }
@@ -199,6 +201,7 @@ function parseRaw(field: Field, raw: Raw): Read {
 
       return { ok: true, value: Object.fromEntries(rows.map(([k, v]) => [k.trim(), v])) }
     }
+    case "channels":
     case "json": {
       if ((raw as string).trim() === "") return { ok: true, value: undefined }
       try {
@@ -261,4 +264,9 @@ export function labelOf(key: string): string {
   const words = key.replace(/([A-Z])/g, " $1").toLowerCase()
 
   return words[0]!.toUpperCase() + words.slice(1)
+}
+
+// A text field for one key of a channel's config: a template, checked by the server since the browser has only its JSON Schema.
+export function channelConfigField(key: string, optional: boolean): Field {
+  return { key, kind: "template", optional, integer: false, options: [], schema: { safeParse: () => ({ success: true }) } }
 }

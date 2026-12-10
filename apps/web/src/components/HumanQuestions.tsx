@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { api } from "../lib/api.ts"
-import { pendingQuestions, type Question, type RunEventLite } from "../lib/questions.ts"
+import { alsoAskedOn, pendingQuestions, type Question, type RunEventLite } from "../lib/questions.ts"
 
 // How often to look for runs started since, from the canvas, the CLI or a watch.
 const POLL_MS = 5000
@@ -81,6 +81,7 @@ export function HumanQuestions() {
               <span>
                 <span className="block text-xs opacity-70">{q.nodeId} asks</span>
                 <span className="block font-semibold">{q.question}</span>
+                {alsoAskedOn(q).length > 0 && <span className="block text-xs opacity-70">Also asked on: {alsoAskedOn(q).join(", ")}</span>}
               </span>
             </button>
           ))}

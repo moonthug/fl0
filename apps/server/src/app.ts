@@ -1,8 +1,9 @@
 import { Hono } from "hono"
 import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
 import type { FlowVersions, SqliteEventLog } from "@fl0/db"
-import type { Engine, SkillInfo, Stamped } from "@fl0/engine"
+import { channelRegistry, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
 import type { OutputCatalog } from "@fl0/graph"
+import { channelCatalog } from "./catalog.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
 import { HumanWaits, flowLoader } from "./waiting.ts"
@@ -13,6 +14,8 @@ export type AppDeps = {
   versions: FlowVersions
   skills: () => SkillInfo[]
   catalog?: OutputCatalog
+  // Where human nodes can ask; "ui" alone when left out.
+  channels?: ChannelRegistry
   // The engine and the log it writes to; without them the server only edits flows.
   // pinning says where fl0 runs from, for the ADR 0001 check; tests pass their own.
   // waits times out and resumes human nodes; the server passes its own so it can resume them at startup.
@@ -20,7 +23,7 @@ export type AppDeps = {
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
-export function createApp({ flows, versions, skills, catalog = {}, runs }: AppDeps): Hono {
+export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), runs }: AppDeps): Hono {
   const app = new Hono()
 
   app.get("/api/health", c => c.json({ ok: true }))
@@ -28,6 +31,8 @@ export function createApp({ flows, versions, skills, catalog = {}, runs }: AppDe
   app.get("/api/skills", c => c.json(skills()))
 
   app.get("/api/catalog", c => c.json(catalog))
+
+  app.get("/api/channels", c => c.json(channelCatalog(channels)))
 
   app.get("/api/flows", async c => {
     const entries = await flows.list()
@@ -95,10 +100,10 @@ export function createApp({ flows, versions, skills, catalog = {}, runs }: AppDe
     // Answers a waiting human node; like a start, the run goes on after the response.
     app.post("/api/runs/:id/answer", async c => {
       const runId = c.req.param("id")
-      const body = (await c.req.json().catch(() => undefined)) as { nodeId?: unknown; answer?: unknown } | undefined
+      const body = (await c.req.json().catch(() => undefined)) as { nodeId?: unknown; answer?: unknown; by?: unknown } | undefined
       if (typeof body?.nodeId !== "string" || typeof body.answer !== "string") return c.json({ error: "the body needs a nodeId and an answer" }, 400)
       if (!log.runs().some(r => r.id === runId)) return c.json({ error: "not found" }, 404)
-      const offered = await waits.offer(runId, body.nodeId, body.answer)
+      const offered = await waits.offer(runId, body.nodeId, body.answer, { channel: "ui", by: typeof body.by === "string" && body.by ? body.by : "canvas" })
       if (!offered.ok && offered.reason === "not waiting") return c.json({ error: `${body.nodeId} is not waiting for an answer` }, 409)
       if (!offered.ok) return c.json({ error: `the answer to run ${runId} can't be delivered to the fl0 process looking after it; try again in a minute` }, 409)
       // Another process holds the run: it takes the answer from fl0.db and resumes the run there.
