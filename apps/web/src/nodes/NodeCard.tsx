@@ -1,29 +1,33 @@
+import { useLayoutEffect, useState } from "react"
 import { Handle, Position, type NodeProps } from "@xyflow/react"
-import type { NodeType } from "@fl0/graph"
 import type { CanvasNode } from "../lib/toFlow.ts"
+import { NodeShape } from "./NodeShape.tsx"
+import { CONTENT_WIDTH, SHAPES, frame, sideInset } from "./shapes.ts"
 
-// Full class names, so Tailwind can see them.
-const tone: Record<NodeType, string> = {
-  trigger: "border-node-trigger bg-node-trigger/10 rounded-full",
-  agent: "border-node-agent bg-node-agent/15",
-  script: "border-node-script bg-node-script/15 rounded-sm",
-  gate: "border-node-gate bg-node-gate/15",
-  decision: "border-node-decision bg-node-decision/15",
-  store: "border-node-store bg-node-store/15",
-  human: "border-node-human bg-node-human/15 border-dashed rounded-full",
-  subflow: "border-node-subflow bg-node-subflow/10 border-dashed",
-}
+const STROKE = 2
 
 export function NodeCard({ data: { node }, selected }: NodeProps<CanvasNode>) {
   const skills = node.type === "agent" ? node.skills : []
+  const { kind } = SHAPES[node.type]
+  const [content, setContent] = useState<HTMLDivElement | null>(null)
+  const contentHeight = useHeight(content)
+  const contentWidth = CONTENT_WIDTH[kind]
+  const box = frame(kind, { width: contentWidth, height: contentHeight })
+  const inset = sideInset(kind, box)
 
   return (
-    <div className={`card card-sm w-48 border-2 ${tone[node.type]} ${selected ? "ring-2 ring-primary" : ""}`}>
-      <Handle type="target" position={Position.Left} />
+    <div className="relative" style={{ width: box.width, height: box.height }}>
+      <NodeShape type={node.type} width={box.width} height={box.height} stroke={STROKE} selected={selected} className="absolute inset-0" />
 
-      <div className="card-body items-center gap-1 text-center">
+      <Handle type="target" position={Position.Left} style={{ left: inset }} />
+
+      <div
+        ref={setContent}
+        className="absolute flex flex-col items-center gap-1 text-center"
+        style={{ top: box.contentY, left: (box.width - contentWidth) / 2, width: contentWidth }}
+      >
         <span className="text-xs opacity-60">{node.type}</span>
-        <h3 className="card-title text-sm">{node.label}</h3>
+        <h3 className="text-sm leading-tight font-semibold text-balance break-words">{node.label}</h3>
         {skills.length > 0 && (
           <div className="flex flex-wrap justify-center gap-1">
             {skills.map(s => <span key={s} className="badge badge-xs badge-outline badge-primary">{s}</span>)}
@@ -31,9 +35,24 @@ export function NodeCard({ data: { node }, selected }: NodeProps<CanvasNode>) {
         )}
       </div>
 
-      <Handle type="source" position={Position.Right} />
+      <Handle type="source" position={Position.Right} style={{ right: inset }} />
       <Handle id="loop-out" type="source" position={Position.Bottom} />
       <Handle id="loop-in" type="target" position={Position.Bottom} />
     </div>
   )
+}
+
+// The shape is sized from its content, which wraps to a height only the browser knows.
+function useHeight(el: HTMLElement | null): number {
+  const [height, setHeight] = useState(0)
+
+  useLayoutEffect(() => {
+    if (!el) return
+    setHeight(el.offsetHeight)
+    const observer = new ResizeObserver(() => setHeight(el.offsetHeight))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [el])
+
+  return height
 }
