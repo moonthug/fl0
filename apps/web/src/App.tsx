@@ -38,7 +38,7 @@ function Editor() {
   const [showJson, setShowJson] = useState(false)
   const [error, setError] = useState<string>()
   const canvas = useRef<HTMLDivElement>(null)
-  const { screenToFlowPosition } = useReactFlow()
+  const { screenToFlowPosition, setViewport } = useReactFlow()
 
   const draft = useFlowDraft(base ?? EMPTY)
   const validation = useMemo(() => validateFlow(draft.flow), [draft.flow])
@@ -72,6 +72,8 @@ function Editor() {
     setCurrentId(undefined)
     setEntry(undefined)
     start(emptyFlow())
+    // fitView has nothing to fit on an empty Flow, so the last Flow's zoom would carry over.
+    void setViewport({ x: 0, y: 0, zoom: 1 })
   }
 
   const view = useMemo(() => {
@@ -156,7 +158,7 @@ function Editor() {
         <button type="button" className="btn btn-sm btn-primary" onClick={newFlow}>New Flow</button>
         {validation.ok
           ? <span className="badge badge-success">valid</span>
-          : <span className="badge badge-error" title={validation.issues.map(i => `${i.path}: ${i.message}`).join("\n")}>{validation.issues.length} issues</span>}
+          : <span className="badge badge-error" title={validation.issues.map(i => `${i.path}: ${i.message}`).join("\n")}>{validation.issues.length} {validation.issues.length === 1 ? "issue" : "issues"}</span>}
         {draft.dirty && <span className="badge badge-warning">unsaved</span>}
         <span className="flex-1" />
         <button type="button" className={`btn btn-sm ${showJson ? "btn-active" : "btn-ghost"}`} onClick={() => setShowJson(s => !s)} aria-pressed={showJson}>
@@ -188,7 +190,8 @@ function Editor() {
                 isValidConnection={isValidConnection}
                 deleteKeyCode={["Delete", "Backspace"]}
                 forceColorMode="dark"
-                fitView
+                // On an empty Flow, fitView would zoom onto the first node dropped.
+                fitView={base.nodes.length > 0}
                 onNodeClick={(_, n) => setSelection({ kind: "node", id: n.id })}
                 onEdgeClick={(_, e) => setSelection({ kind: "edge", id: e.id })}
                 onPaneClick={() => setSelection(undefined)}

@@ -28,7 +28,7 @@ const blurb: Record<NodeType, string> = {
 // Drag a type onto the canvas, or click it to drop it in the middle of the view.
 export function Palette({ onAdd }: { onAdd: (type: NodeType) => void }) {
   return (
-    <ul className="menu w-60 gap-1 bg-base-200 p-3">
+    <ul className="menu min-h-full w-60 gap-1 bg-base-200 p-3">
       <li className="menu-title">Nodes</li>
       {NODE_TYPES.map(type => (
         <li key={type}>
