@@ -198,6 +198,55 @@ describe("comment, react, requestReviewer, listPullRequests", () => {
   })
 })
 
+describe("readChecks", () => {
+  const check = (bucket: string, name = "test") => ({ name, workflow: "ci", state: bucket.toUpperCase(), bucket, link: "l" })
+
+  it("waits while checks are pending, then returns them", async () => {
+    const { github, sleeps } = adapter([["pr checks", [
+      fail("", 8, JSON.stringify([check("pending")])),
+      fail("", 8, JSON.stringify([check("pass", "lint"), check("pending")])),
+      ok([check("pass", "lint"), check("pass")]),
+    ]]])
+
+    const out = await runOp(github, "readChecks", { number: "4", intervalSec: "10" })
+
+    expect(out.state).toBe("pass")
+    expect(out.checks).toHaveLength(2)
+    expect(sleeps).toEqual([10_000, 10_000])
+  })
+
+  it("returns failures, which gh reports with exit code 1", async () => {
+    const { github } = adapter([["pr checks", fail("", 1, JSON.stringify([check("pass"), check("fail", "lint")]))]])
+
+    expect((await runOp(github, "readChecks", { number: 4 })).state).toBe("fail")
+  })
+
+  it("waits a grace period for CI to report its first check", async () => {
+    const { github, sleeps } = adapter([["pr checks", [
+      fail("no checks reported on the 'b' branch"),
+      ok([check("pass")]),
+    ]]])
+
+    expect((await runOp(github, "readChecks", { number: 4 })).state).toBe("pass")
+    expect(sleeps).toHaveLength(1)
+  })
+
+  it("gives up after the timeout and says the checks are still pending", async () => {
+    const { github, sleeps } = adapter([["pr checks", fail("", 8, JSON.stringify([check("pending")]))]])
+
+    const out = await runOp(github, "readChecks", { number: 4, timeoutSec: 60, intervalSec: 15 })
+
+    expect(out.state).toBe("pending")
+    expect(sleeps).toHaveLength(4)
+  })
+
+  it("says none when a repo has no CI", async () => {
+    const { github } = adapter([["pr checks", fail("no checks reported on the 'b' branch")]])
+
+    expect(await runOp(github, "readChecks", { number: 4, graceSec: 0 })).toEqual({ state: "none", checks: [] })
+  })
+})
+
 describe("publishImages", () => {
   const SHOTS = "api repos/acme/widgets/git/ref/heads/fl0-review-shots"
   const imagesDir = () => {
@@ -282,55 +331,6 @@ describe("publishImages", () => {
     for (const folder of ["../up", "/abs", "pr/../x", "pr/./x"]) {
       expect(() => github.ops.publishImages!.input.parse({ dir: "d", folder })).toThrow()
     }
-  })
-})
-
-describe("readChecks", () => {
-  const check = (bucket: string, name = "test") => ({ name, workflow: "ci", state: bucket.toUpperCase(), bucket, link: "l" })
-
-  it("waits while checks are pending, then returns them", async () => {
-    const { github, sleeps } = adapter([["pr checks", [
-      fail("", 8, JSON.stringify([check("pending")])),
-      fail("", 8, JSON.stringify([check("pass", "lint"), check("pending")])),
-      ok([check("pass", "lint"), check("pass")]),
-    ]]])
-
-    const out = await runOp(github, "readChecks", { number: "4", intervalSec: "10" })
-
-    expect(out.state).toBe("pass")
-    expect(out.checks).toHaveLength(2)
-    expect(sleeps).toEqual([10_000, 10_000])
-  })
-
-  it("returns failures, which gh reports with exit code 1", async () => {
-    const { github } = adapter([["pr checks", fail("", 1, JSON.stringify([check("pass"), check("fail", "lint")]))]])
-
-    expect((await runOp(github, "readChecks", { number: 4 })).state).toBe("fail")
-  })
-
-  it("waits a grace period for CI to report its first check", async () => {
-    const { github, sleeps } = adapter([["pr checks", [
-      fail("no checks reported on the 'b' branch"),
-      ok([check("pass")]),
-    ]]])
-
-    expect((await runOp(github, "readChecks", { number: 4 })).state).toBe("pass")
-    expect(sleeps).toHaveLength(1)
-  })
-
-  it("gives up after the timeout and says the checks are still pending", async () => {
-    const { github, sleeps } = adapter([["pr checks", fail("", 8, JSON.stringify([check("pending")]))]])
-
-    const out = await runOp(github, "readChecks", { number: 4, timeoutSec: 60, intervalSec: 15 })
-
-    expect(out.state).toBe("pending")
-    expect(sleeps).toHaveLength(4)
-  })
-
-  it("says none when a repo has no CI", async () => {
-    const { github } = adapter([["pr checks", fail("no checks reported on the 'b' branch")]])
-
-    expect(await runOp(github, "readChecks", { number: 4, graceSec: 0 })).toEqual({ state: "none", checks: [] })
   })
 })
 
