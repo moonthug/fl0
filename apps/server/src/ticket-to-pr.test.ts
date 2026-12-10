@@ -122,6 +122,14 @@ describe("fl0-ticket-to-pr", () => {
     expect(prompts.build![1]).toContain("/tmp/review/1-quiet.png")
   })
 
+  it("has the browser review keep its steps and screenshots where the agent may write and git ignores", () => {
+    const prompt = flowJson.nodes.find((n: { id: string }) => n.id === "browser-review").prompt as string
+
+    expect(prompt).toContain("`.fl0/review/`")
+    expect(prompt).not.toContain("mktemp")
+    expect(readFileSync(new URL("../../../.gitignore", import.meta.url), "utf8").split("\n")).toContain(".fl0")
+  })
+
   it("reviews a change to apps/web in the browser too", async () => {
     const { visits, ghCalls, done } = setup(
       { triage: clear, build: built, ...reviewers, "browser-review": () => ({ approved: true, findings: [], summary: "Save works.", screenshots: [] }) },
