@@ -1,5 +1,6 @@
 import { Clock, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow } from "lucide-react"
 import { siClaude, siTelegram } from "simple-icons"
+import type { CSSProperties } from "react"
 import type { FlowNode, OutputCatalog } from "@fl0/graph"
 
 export type AdapterIcon = NonNullable<OutputCatalog[string]["icon"]>
@@ -37,26 +38,29 @@ export function iconFor(node: FlowNode, catalog?: OutputCatalog): IconDescriptor
   }
 }
 
-const SIZE = 16
+const ICON_SIZE = 16
 
-// Decoration beside the node's label, which stays the accessible name; drawn in currentColor at a fixed square size.
-export function NodeIcon({ node, catalog, className }: { node: FlowNode; catalog?: OutputCatalog; className?: string }) {
+type Props = { node: FlowNode; catalog?: OutputCatalog; className?: string; size?: number; style?: CSSProperties }
+
+// Hidden from assistive tech because the node's label or type name nearby is the accessible name; drawn in currentColor.
+export function NodeIcon({ node, catalog, className, size = ICON_SIZE, style }: Props) {
   const icon = iconFor(node, catalog)
   if (icon.kind === "lucide") {
     const Icon = LUCIDE[icon.name]
-    return <Icon size={SIZE} aria-hidden="true" className={className} />
+    return <Icon size={size} aria-hidden="true" className={className} style={style} />
   }
   const { viewBox, body } = icon.kind === "brand" ? { viewBox: "0 0 24 24", body: `<path d="${BRANDS[icon.name].path}"/>` } : icon.icon
 
   return (
     <svg
-      width={SIZE}
-      height={SIZE}
+      width={size}
+      height={size}
       viewBox={viewBox}
       fill="currentColor"
       preserveAspectRatio="xMidYMid meet"
       aria-hidden="true"
       className={className}
+      style={style}
       // The markup is fl0's own: Simple Icons paths, or an adapter's icon from fl0's server code.
       dangerouslySetInnerHTML={{ __html: body }}
     />
