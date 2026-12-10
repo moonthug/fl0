@@ -23,7 +23,7 @@ export function parseCommand(body: string): { command: (typeof COMMANDS)[number]
 type GhComment = { id: number; html_url: string; body: string; user: { login: string } | null; created_at: string; issue_url?: string; pull_request_url?: string }
 type GhOpenPr = {
   number: number; url: string; headRefName: string; headRefOid: string
-  reviews: { id: string; author: { login: string } | null; state: string; body: string; submittedAt: string }[]
+  reviews: { id: string; author: { login: string } | null; state: string; body: string; submittedAt: string; commit?: { oid: string } | null }[]
   statusCheckRollup: { __typename: string; name?: string; context?: string; conclusion?: string; state?: string; detailsUrl?: string; targetUrl?: string }[]
 }
 
@@ -116,12 +116,17 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
       payload: z.object({
         number: z.number().int(), url: z.string(), head: z.string(),
         reviewId: z.string(), state: z.string(), author: z.string(), body: z.string(),
+        // The commit the review was given on, so a Flow can tell an approval of an older push.
+        commit: z.string(),
       }),
       watch: (config, fire) => watch(async () => (await openPrs(await client.repo(config.repo))).flatMap(pr => pr.reviews
         .filter(r => !config.states || (config.states as string[]).includes(r.state))
         .map(r => ({
           key: r.id,
-          payload: { number: pr.number, url: pr.url, head: pr.headRefName, reviewId: r.id, state: r.state, author: r.author?.login ?? "", body: r.body },
+          payload: {
+            number: pr.number, url: pr.url, head: pr.headRefName, reviewId: r.id, state: r.state, author: r.author?.login ?? "", body: r.body,
+            commit: r.commit?.oid ?? "",
+          },
         }))), fire),
     }),
 

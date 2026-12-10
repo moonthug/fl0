@@ -198,6 +198,57 @@ describe("comment, react, requestReviewer, listPullRequests", () => {
   })
 })
 
+describe("readPullRequest, mergePullRequest, permission", () => {
+  const pr = (mergeable: boolean | null, extra: Record<string, unknown> = {}) => ({
+    number: 7, title: "FL0-9 Do it", html_url: "https://x/pull/7", state: "open", merged: false, mergeable,
+    user: { login: "fl0-app[bot]" }, head: { ref: "fl0/fl0-9", sha: "abc" }, base: { ref: "main" }, ...extra,
+  })
+
+  it("reads a PR, waiting while GitHub works out whether it merges", async () => {
+    const { github, calls, sleeps } = adapter([["api repos/acme/widgets/pulls/7", [ok(pr(null)), ok(pr(null)), ok(pr(false))]]])
+
+    expect(await runOp(github, "readPullRequest", { number: "7" })).toEqual({
+      number: 7, title: "FL0-9 Do it", url: "https://x/pull/7", author: "fl0-app[bot]", open: true, merged: false,
+      head: "fl0/fl0-9", headSha: "abc", base: "main", mergeable: "conflicting",
+    })
+    expect(calls.at(-1)!.args).toEqual(["api", `repos/${REPO}/pulls/7`])
+    expect(sleeps).toEqual([3000, 3000])
+  })
+
+  it("says unknown when GitHub hasn't decided by the timeout", async () => {
+    const { github } = adapter([["api repos/acme/widgets/pulls/7", ok(pr(null))]])
+
+    expect((await runOp(github, "readPullRequest", { number: 7, timeoutSec: 9 })).mergeable).toBe("unknown")
+  })
+
+  it("squash-merges by default, pinned to the sha it was given", async () => {
+    const { github, calls } = adapter([["api --method PUT", ok({ sha: "m1", merged: true, message: "Pull Request successfully merged" })]])
+
+    expect(await runOp(github, "mergePullRequest", { number: "7", sha: "abc1234", title: "FL0-9 Do it (#7)" })).toEqual({ sha: "m1", merged: true })
+    expect(calls.at(-1)!.args).toEqual([
+      "api", "--method", "PUT", `repos/${REPO}/pulls/7/merge`, "-f", "merge_method=squash", "-f", "sha=abc1234", "-f", "commit_title=FL0-9 Do it (#7)",
+    ])
+  })
+
+  it("fails with GitHub's reason when the merge is refused", async () => {
+    const { github } = adapter([["api --method PUT", fail("gh: Head branch was modified. Review and try the merge again. (HTTP 409)")]])
+
+    await expect(runOp(github, "mergePullRequest", { number: 7, sha: "0ff1ce0" })).rejects.toThrow(/Head branch was modified/)
+  })
+
+  it("reads a user's permission on the repo, and none for a stranger", async () => {
+    const { github, calls } = adapter([
+      ["api repos/acme/widgets/collaborators/ann/permission", ok({ permission: "write" })],
+      ["api repos/acme/widgets/collaborators/eve/permission", fail("gh: Not Found (HTTP 404)")],
+    ])
+
+    expect(await runOp(github, "permission", { user: "ann" })).toEqual({ user: "ann", permission: "write" })
+    expect(await runOp(github, "permission", { user: "eve" })).toEqual({ user: "eve", permission: "none" })
+    expect(calls.at(-2)!.args).toEqual(["api", `repos/${REPO}/collaborators/ann/permission`])
+    expect(() => github.ops.permission!.input.parse({ user: "../../x" })).toThrow()
+  })
+})
+
 describe("readChecks", () => {
   const check = (bucket: string, name = "test") => ({ name, workflow: "ci", state: bucket.toUpperCase(), bucket, link: "l" })
 
@@ -319,7 +370,7 @@ describe("triggers", () => {
   it("pr.review fires for new reviews in the chosen states", async () => {
     const pr = (reviews: { id: string; state: string }[]) => ({
       number: 8, url: "u", headRefName: "h", headRefOid: "s", statusCheckRollup: [],
-      reviews: reviews.map(r => ({ ...r, author: { login: "bob" }, body: "", submittedAt: "" })),
+      reviews: reviews.map(r => ({ ...r, author: { login: "bob" }, body: "", submittedAt: "", commit: { oid: `c-${r.id}` } })),
     })
     const { github } = adapter([["pr list", [
       ok([pr([{ id: "r1", state: "COMMENTED" }])]),
@@ -328,7 +379,7 @@ describe("triggers", () => {
 
     const { fired } = await twoPolls(github, "pr.review", { states: ["CHANGES_REQUESTED"] })
 
-    expect(fired).toEqual([{ number: 8, url: "u", head: "h", reviewId: "r2", state: "CHANGES_REQUESTED", author: "bob", body: "" }])
+    expect(fired).toEqual([{ number: 8, url: "u", head: "h", reviewId: "r2", state: "CHANGES_REQUESTED", author: "bob", body: "", commit: "c-r2" }])
   })
 
   it("checks.failed fires once per failing head commit", async () => {

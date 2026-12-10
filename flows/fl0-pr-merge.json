@@ -1,0 +1,274 @@
+{
+  "id": "fl0-pr-merge",
+  "name": "FL0 merge approved PRs",
+  "version": 1,
+  "policy": {
+    "budgetUsd": 4,
+    "guard": ["git push\\b", "--force", "gh pr merge", "gh release"],
+    "protect": ["flows/**", "library/**", "packages/engine/src/guard*.ts", "packages/engine/src/executors/agent.ts"]
+  },
+  "workspace": { "type": "worktree", "branch": "fl0/merge-{{trigger.reviewId}}" },
+  "nodes": [
+    {
+      "id": "approved",
+      "label": "PR approved",
+      "x": 0,
+      "y": 180,
+      "join": "any",
+      "type": "trigger",
+      "source": "adapter",
+      "adapter": "github",
+      "event": "pr.review",
+      "config": { "states": "APPROVED" }
+    },
+    {
+      "id": "pr",
+      "label": "Read the PR",
+      "x": 300,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "readPullRequest",
+      "args": { "number": "{{trigger.number}}" }
+    },
+    {
+      "id": "approver",
+      "label": "Approver's permission",
+      "x": 600,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "permission",
+      "args": { "user": "{{trigger.author}}" }
+    },
+    {
+      "id": "go",
+      "label": "fl0's open PR, approved at its head by a writer?",
+      "x": 900,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.pr.output.open and nodes.pr.output.author = \"fl0-app[bot]\" and nodes.pr.output.headSha = trigger.commit and nodes.approver.output.permission in [\"admin\", \"maintain\", \"write\"]"
+    },
+    {
+      "id": "ignore",
+      "label": "Not one to merge: end here",
+      "x": 1200,
+      "y": 420,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "\"not fl0's open PR approved at its head by someone with write access\""
+    },
+    {
+      "id": "conflicts",
+      "label": "Conflicts with main?",
+      "x": 1200,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.pr.output.mergeable = \"conflicting\""
+    },
+    {
+      "id": "merge",
+      "label": "Squash-merge as fl0's GitHub App",
+      "x": 3300,
+      "y": 60,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "mergePullRequest",
+      "args": { "number": "{{trigger.number}}", "sha": "{{nodes.pr.output.headSha}}", "title": "{{nodes.pr.output.title}} (#{{trigger.number}})" },
+      "retry": { "maxAttempts": 3, "intervalSec": 10, "backoffRate": 2, "maxDelaySec": 60, "on": ["adapter"] }
+    },
+    {
+      "id": "committer",
+      "label": "fl0's GitHub App identity",
+      "x": 1500,
+      "y": 300,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "identity",
+      "args": {}
+    },
+    {
+      "id": "rebase",
+      "label": "Rebase onto main",
+      "x": 1800,
+      "y": 300,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "sh",
+        "-c",
+        "set -e\ngit fetch -q origin main \"+refs/heads/$1:refs/fl0/pr-head\"\ngit reset -q --hard refs/fl0/pr-head\nif [ \"$(git rev-parse HEAD)\" != \"$2\" ]; then echo \"the PR's head moved since it was approved\"; exit 1; fi\nif git -c commit.gpgsign=false -c user.name=\"$3\" -c user.email=\"$4\" rebase -q origin/main; then echo rebased; else echo conflicts; fi",
+        "rebase",
+        "{{trigger.head}}",
+        "{{trigger.commit}}",
+        "{{nodes.committer.output.name}}",
+        "{{nodes.committer.output.email}}"
+      ],
+      "timeoutSec": 300
+    },
+    {
+      "id": "resolve",
+      "label": "Resolve the conflicts",
+      "x": 2100,
+      "y": 420,
+      "join": "any",
+      "type": "agent",
+      "prompt": "A rebase of fl0's PR #{{trigger.number}}, \"{{nodes.pr.output.title}}\", onto main has stopped on conflicts in your working directory. A person approved the PR, so finish the rebase without changing what it does.\n\nAt each stop, read `git status` and every conflicted file, and resolve each conflict so that both main's change and the PR's change survive. Then `git add` the files and run `GIT_EDITOR=true git -c commit.gpgsign=false -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" rebase --continue`. Repeat until the rebase is done. Change nothing a conflict doesn't need. Leave pushing and merging to the Flow, and don't commit outside the rebase.\n\nIf a conflict can only be resolved by guessing what someone meant, or it is in a file you may not edit, run `git rebase --abort` instead and say why.\n\nAnswer with resolved (true only when the rebase finished) and summary: file by file, what conflicted and how you resolved it.",
+      "skills": [],
+      "tools": ["Read", "Edit", "Glob", "Grep", "Bash"],
+      "output": {
+        "type": "object",
+        "required": ["resolved", "summary"],
+        "properties": { "resolved": { "type": "boolean" }, "summary": { "type": "string" } }
+      },
+      "maxTurns": 80,
+      "budgetUsd": 3,
+      "session": "fresh"
+    },
+    {
+      "id": "checks",
+      "label": "Typecheck, test, validate",
+      "x": 2400,
+      "y": 300,
+      "join": "any",
+      "type": "gate",
+      "cmd": ["sh", "-c", "pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm fl0 validate"],
+      "timeoutSec": 1800
+    },
+    {
+      "id": "push",
+      "label": "Force-push as fl0's GitHub App",
+      "x": 2700,
+      "y": 300,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "push",
+      "args": { "path": "{{run.workspace}}", "branch": "{{trigger.head}}", "force": "true" }
+    },
+    {
+      "id": "head",
+      "label": "Rebased head",
+      "x": 3000,
+      "y": 300,
+      "join": "any",
+      "type": "script",
+      "cmd": ["sh", "-c", "git fetch -q origin \"$1\" && git rev-parse HEAD", "head", "{{trigger.head}}"],
+      "timeoutSec": 120
+    },
+    {
+      "id": "merge-rebased",
+      "label": "Squash-merge the rebased PR",
+      "x": 3300,
+      "y": 300,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "mergePullRequest",
+      "args": { "number": "{{trigger.number}}", "sha": "{{nodes.head.output.stdout}}", "title": "{{nodes.pr.output.title}} (#{{trigger.number}})" },
+      "retry": { "maxAttempts": 4, "intervalSec": 10, "backoffRate": 2, "maxDelaySec": 60, "on": ["adapter"] }
+    },
+    {
+      "id": "ticket",
+      "label": "Ticket in the title?",
+      "x": 3600,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$match(nodes.pr.output.title, /^([A-Z][A-Z0-9]*-[0-9]+) /).groups[0]"
+    },
+    {
+      "id": "done",
+      "label": "Ticket to Done",
+      "x": 3900,
+      "y": 100,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": { "key": "{{nodes.ticket.output}}", "state": "completed" }
+    },
+    {
+      "id": "no-ticket",
+      "label": "No ticket: end here",
+      "x": 3900,
+      "y": 300,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "\"the PR title names no ticket\""
+    },
+    {
+      "id": "tell-unresolved",
+      "label": "Say the conflicts need a person",
+      "x": 2400,
+      "y": 560,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "comment",
+      "args": {
+        "number": "{{trigger.number}}",
+        "body": "fl0 didn't merge this. Rebasing it onto main hit conflicts it couldn't resolve safely:\n\n{{nodes.resolve.output.summary}}\n\nResolve them on the branch, then approve again."
+      }
+    },
+    {
+      "id": "tell-failed",
+      "label": "Say the checks failed",
+      "x": 2700,
+      "y": 560,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "comment",
+      "args": {
+        "number": "{{trigger.number}}",
+        "body": "fl0 didn't merge this. After rebasing it onto main, typecheck, tests or validate failed, so nothing was pushed:\n\n```\n{{nodes.checks.output.stdout}}\n```\n\nFix it on the branch, then approve again."
+      }
+    },
+    {
+      "id": "tell",
+      "label": "Say why it didn't merge",
+      "x": 3600,
+      "y": 560,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "comment",
+      "args": { "number": "{{trigger.number}}", "body": "fl0 couldn't merge this after its approval: {{run.failure.reason}}" }
+    }
+  ],
+  "edges": [
+    { "id": "approved-pr", "from": "approved", "to": "pr" },
+    { "id": "pr-approver", "from": "pr", "to": "approver" },
+    { "id": "approver-go", "from": "approver", "to": "go" },
+    { "id": "go-yes", "from": "go", "to": "conflicts", "when": "output = true", "label": "yes" },
+    { "id": "go-no", "from": "go", "to": "ignore", "when": "output != true", "label": "no" },
+    { "id": "conflicts-no", "from": "conflicts", "to": "merge", "when": "output = false", "label": "no" },
+    { "id": "conflicts-yes", "from": "conflicts", "to": "committer", "when": "output = true", "label": "yes" },
+    { "id": "committer-rebase", "from": "committer", "to": "rebase" },
+    { "id": "rebase-clean", "from": "rebase", "to": "checks", "when": "$contains(output.stdout, \"rebased\")", "label": "rebased" },
+    { "id": "rebase-stuck", "from": "rebase", "to": "resolve", "when": "$contains(output.stdout, \"conflicts\")", "label": "conflicts" },
+    { "id": "resolve-yes", "from": "resolve", "to": "checks", "when": "output.resolved = true", "label": "resolved" },
+    { "id": "resolve-no", "from": "resolve", "to": "tell-unresolved", "when": "output.resolved != true", "label": "unresolved" },
+    { "id": "checks-pass", "from": "checks", "to": "push", "when": "output.exitCode = 0", "label": "pass" },
+    { "id": "checks-fail", "from": "checks", "to": "tell-failed", "when": "output.exitCode != 0", "label": "fail" },
+    { "id": "push-head", "from": "push", "to": "head" },
+    { "id": "head-merge", "from": "head", "to": "merge-rebased" },
+    { "id": "merge-ticket", "from": "merge", "to": "ticket" },
+    { "id": "merge-rebased-ticket", "from": "merge-rebased", "to": "ticket" },
+    { "id": "ticket-yes", "from": "ticket", "to": "done", "when": "$type(output) = \"string\"", "label": "yes" },
+    { "id": "ticket-no", "from": "ticket", "to": "no-ticket", "when": "$type(output) != \"string\"", "label": "no" },
+    { "id": "run-tell", "from": "run", "to": "tell", "on": "failure" }
+  ]
+}
