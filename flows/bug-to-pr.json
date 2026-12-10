@@ -139,6 +139,7 @@
       "adapter": "github",
       "op": "openPullRequest",
       "args": {
+        "head": "{{run.branch}}",
         "title": "{{trigger.issue.key}}: {{nodes.fix.output.summary}}"
       },
       "x": 1500,
