@@ -3,7 +3,7 @@ import {
   type Connection, type Dimensions, type EdgeChangeset, type NodeChangeset, type OnDelete,
 } from "@xyflow/react"
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react"
-import { validateFlow, type Flow, type NodeType } from "@fl0/graph"
+import { RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
 import { Inspector } from "./components/Inspector.tsx"
 import { NODE_DRAG_TYPE, Palette } from "./components/Palette.tsx"
 import { SaveButton } from "./components/SaveButton.tsx"
@@ -15,8 +15,9 @@ import { estimatedSize, layoutFlow } from "./lib/layout.ts"
 import { toFlow, type CanvasNode } from "./lib/toFlow.ts"
 import { LoopEdge } from "./edges/LoopEdge.tsx"
 import { NodeCard } from "./nodes/NodeCard.tsx"
+import { RunMarker } from "./nodes/RunMarker.tsx"
 
-const nodeTypes = { step: NodeCard }
+const nodeTypes = { step: NodeCard, run: RunMarker }
 const edgeTypes = { loop: LoopEdge }
 
 // The theme's --color-primary: a marker's colour goes into its element id, so it can't be a CSS variable.
@@ -156,11 +157,12 @@ function Editor() {
     if (select.length) setPicked(p => ({ ...p, edges: toggled(p.edges, select) }))
   }
 
-  // The schema forbids edges into a trigger; repeats and self-edges are never what a drag meant.
+  // The schema forbids edges into a trigger or the run marker, and more than one edge from the run; repeats and self-edges are never what a drag meant.
   function isValidConnection({ source, target }: { source: string; target: string }) {
     const into = draft.flow.nodes.find(n => n.id === target)
+    const taken = source === RUN_SOURCE ? draft.flow.edges.some(e => e.from === RUN_SOURCE) : draft.flow.edges.some(e => e.from === source && e.to === target)
 
-    return source !== target && into?.type !== "trigger" && !draft.flow.edges.some(e => e.from === source && e.to === target)
+    return source !== target && target !== RUN_SOURCE && into?.type !== "trigger" && !taken
   }
 
   const onDelete: OnDelete = ({ nodes, edges }) => draft.remove(nodes.map(n => n.id), edges.map(e => e.id))

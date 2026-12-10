@@ -21,6 +21,14 @@ export const RUN_FIELDS: JsonSchema = {
   properties: {
     id: { type: "string", description: "this Run's id" },
     branch: { type: "string", description: "the worktree's branch, when the Flow works in one" },
+    failure: {
+      type: "object",
+      description: "why the run was stopped, once it has taken its run failure edge",
+      properties: {
+        reason: { type: "string", description: "what stopped the run" },
+        kind: { type: "string", description: "run:budget or run:max_traversals" },
+      },
+    },
   },
 }
 

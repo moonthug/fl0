@@ -12,7 +12,7 @@ export const scriptExecutor: Executor<"script"> = {
 
     return output.exitCode === 0
       ? { kind: "finished", output }
-      : { kind: "failed", reason: `exited ${output.exitCode}: ${output.stdout.slice(-500)}` }
+      : { kind: "failed", reason: `exited ${output.exitCode}: ${output.stdout.slice(-500)}`, cause: "script" }
   },
 }
 
@@ -23,7 +23,7 @@ export const gateExecutor: Executor<"gate"> = {
 
 export const decisionExecutor: Executor<"decision"> = {
   run: async (node, ctx) => {
-    if (node.mode !== "expr" || !node.expr) return { kind: "failed", reason: "judge decisions need the agent executor" }
+    if (node.mode !== "expr" || !node.expr) return { kind: "failed", reason: "judge decisions need the agent executor", cause: "decision" }
 
     return { kind: "finished", output: (await jsonata(node.expr).evaluate(ctx.data)) ?? null }
   },

@@ -31,7 +31,7 @@ describe("toFlow with issues", () => {
   const invalid = { nodes: new Set(["a"]), edges: new Set(["a-b"]) }
 
   it("flags an invalid node", () => {
-    const nodes = Object.fromEntries(toFlow(flow, invalid).nodes.map(n => [n.id, n.data.invalid]))
+    const nodes = Object.fromEntries(toFlow(flow, invalid).nodes.flatMap(n => (n.type === "step" ? [[n.id, n.data.invalid]] : [])))
 
     expect(nodes).toEqual({ a: true, b: false })
   })
@@ -102,5 +102,41 @@ describe("toFlow on a decision", () => {
 
   it("leaves other nodes' edges as they were", () => {
     expect(edge(decision({ x: 300, y: 300 }), "fix-clear").sourceHandle).toBeUndefined()
+  })
+})
+
+describe("toFlow with failure edges", () => {
+  const failing: Flow = {
+    ...flow,
+    edges: [...flow.edges, { id: "a-b-failed", from: "a", to: "b", on: "failure" }, { id: "run-b", from: "run", to: "b", on: "failure" }],
+  }
+
+  it("draws a failure edge dashed in the error colour", () => {
+    const edge = toFlow(failing).edges.find(e => e.id === "a-b-failed")!
+
+    expect(edge.className).toBe("edge-failure")
+    expect(edge.markerEnd).toMatchObject({ color: "#ff6b4e" })
+    expect(toFlow(failing).edges.find(e => e.id === "a-b")!.className).toBeUndefined()
+  })
+
+  it("draws the run's failure edge from a fixed run marker under the Flow, into its target from below so it crosses no node", () => {
+    const { nodes, edges } = toFlow(failing)
+    const marker = nodes.find(n => n.id === "run")!
+
+    expect(marker).toMatchObject({ type: "run", draggable: false, selectable: false, deletable: false })
+    expect(marker.position).toEqual({ x: 0, y: 160 })
+    expect(edges.find(e => e.id === "run-b")).toMatchObject({ source: "run", target: "b", targetHandle: "loop-in", className: "edge-failure" })
+    expect(edges.find(e => e.id === "run-b")).not.toHaveProperty("sourceHandle")
+  })
+
+  it("offers the run marker on any Flow with nodes, so a run failure edge can be drawn from it", () => {
+    expect(toFlow(flow).nodes.map(n => n.id)).toContain("run")
+    expect(toFlow({ ...flow, nodes: [], edges: [] }).nodes).toEqual([])
+  })
+
+  it("keeps an invalid failure edge dashed as well as flagged", () => {
+    const edge = toFlow(failing, { nodes: new Set(), edges: new Set(["a-b-failed"]) }).edges.find(e => e.id === "a-b-failed")!
+
+    expect(edge.className).toBe("edge-failure edge-invalid")
   })
 })

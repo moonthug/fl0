@@ -31,13 +31,23 @@ export class RunState {
     return finished + this.ofKind("node.failed").reduce((sum, e) => sum + (e.costUsd ?? 0), 0)
   }
 
+  // Set once the run has taken its failure edge from "run", which it does at most once.
+  get failedOver(): Of<"run.failed-over"> | undefined {
+    return this.ofKind("run.failed-over")[0]
+  }
+
   data(): TemplateData {
     const nodes: TemplateData["nodes"] = {}
-    for (const e of this.ofKind("node.finished")) nodes[e.nodeId] = { output: e.output }
+    for (const e of this.events) {
+      if (e.kind === "node.finished") nodes[e.nodeId] = { output: e.output }
+      if (e.kind === "node.failed") nodes[e.nodeId] = { output: { reason: e.reason, kind: e.cause } }
+    }
 
     const branch = this.workspace?.type === "worktree" ? this.workspace.branch : undefined
+    const over = this.failedOver
+    const failure = over && { reason: over.reason, kind: over.cause }
 
-    return { run: { id: this.runId, branch }, trigger: this.trigger, nodes }
+    return { run: { id: this.runId, branch, ...(failure && { failure }) }, trigger: this.trigger, nodes }
   }
 
   sessionOf(nodeId: string): string | undefined {
@@ -59,7 +69,8 @@ export class RunState {
 
     if (node.type === "trigger") return mine.length === 0
 
-    const lastStart = mine.filter(e => e.kind === "node.started").at(-1)?.seq ?? 0
+    // A stopped run drops the work it had pending, and runs only its fallback path.
+    const lastStart = Math.max(mine.filter(e => e.kind === "node.started").at(-1)?.seq ?? 0, this.failedOver?.seq ?? 0)
     const incoming = this.flow.edges.filter(e => e.to === node.id)
     const pending = new Set(
       this.ofKind("edge.taken")

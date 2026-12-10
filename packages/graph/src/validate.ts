@@ -1,7 +1,7 @@
 import { Cron } from "croner"
 import jsonata from "jsonata"
 import { z } from "zod"
-import { Flow, type FlowEdge, type FlowNode } from "./schema.ts"
+import { Flow, isFailure, RUN_SOURCE, type FlowEdge, type FlowNode } from "./schema.ts"
 import { isKnownRef } from "./references.ts"
 import { templateRefs } from "./templates.ts"
 
@@ -131,10 +131,18 @@ function checkIds({ nodes, edges }: Flow): Issue[] {
 
 function checkEdges({ nodes, edges }: Flow): Issue[] {
   const ids = new Set(nodes.map(n => n.id))
+  const triggers = new Set(nodes.filter(n => n.type === "trigger").map(n => n.id))
   const issues: Issue[] = []
+  let runEdges = 0
+
+  if (ids.has(RUN_SOURCE)) issues.push({ path: `nodes.${RUN_SOURCE}`, message: `"${RUN_SOURCE}" is reserved for the run's failure edge` })
 
   for (const edge of edges) {
-    if (!ids.has(edge.from)) issues.push({ path: `edges.${edge.id}.from`, message: `unknown node "${edge.from}"` })
+    if (edge.from === RUN_SOURCE && !ids.has(RUN_SOURCE)) {
+      if (!isFailure(edge)) issues.push({ path: `edges.${edge.id}.on`, message: `an edge from "${RUN_SOURCE}" must be on failure` })
+      else if (++runEdges > 1) issues.push({ path: `edges.${edge.id}.from`, message: `a flow can have only one failure edge from "${RUN_SOURCE}"` })
+    } else if (!ids.has(edge.from)) issues.push({ path: `edges.${edge.id}.from`, message: `unknown node "${edge.from}"` })
+    if (isFailure(edge) && triggers.has(edge.from)) issues.push({ path: `edges.${edge.id}.on`, message: "a trigger cannot have failure edges" })
     if (!ids.has(edge.to)) issues.push({ path: `edges.${edge.id}.to`, message: `unknown node "${edge.to}"` })
     if (edge.when) {
       try {
