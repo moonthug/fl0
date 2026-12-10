@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fakePlan } from "./fake.test-helper.ts"
+import { createItsaplan } from "./index.ts"
+
+const INTERVAL = 5
+
+function setup() {
+  const fake = fakePlan()
+  const errors: unknown[] = []
+  const adapter = createItsaplan({ client: async () => fake.client, pollIntervalSec: INTERVAL, onError: (_, e) => errors.push(e) })
+  const channel = adapter.channels!.itsaplan!
+  const answers: [unknown, string, string][] = []
+  const ask = (key: string, question = "Which column?") =>
+    channel.ask({ runId: "r1", nodeId: "n1", question, config: channel.config.parse({ key }) }) as Promise<{ issueId: number; commentId: number }>
+  const listen = (refs: unknown[]) => channel.listen(refs, (ref, body, by) => answers.push([ref, body, by]))
+  const poll = () => vi.advanceTimersByTimeAsync(INTERVAL * 1000)
+  return { fake, channel, answers, ask, listen, poll, errors }
+}
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => vi.useRealTimers())
+
+describe("itsaplan channel", () => {
+  it("asks with a comment on the ticket, as fl0's user, and refs the issue and comment", async () => {
+    const { fake, ask } = setup()
+    const issue = fake.add({ title: "t" })
+    const ref = await ask("TST-1")
+    const posted = fake.calls.filter(c => c.tool === "add_comment")
+    expect(posted).toHaveLength(1)
+    expect(posted[0]!.args.issueId).toBe(issue.id)
+    expect(posted[0]!.args).not.toHaveProperty("author")
+    const body = String(posted[0]!.args.body)
+    expect(body).toContain("Which column?")
+    expect(body.endsWith("Reply on this ticket to answer.")).toBe(true)
+    const activity = (await fake.client.call("list_issue_activity", { issueId: issue.id })) as { items: { id: number; actorName: string }[] }
+    expect(ref).toEqual({ issueId: issue.id, commentId: activity.items[0]!.id, by: "fl0 Bot" })
+    expect(activity.items[0]!.actorName).toBe("fl0 Bot")
+  })
+
+  it("reads back fl0's user when add_comment doesn't say who posted", async () => {
+    const { fake, ask } = setup()
+    fake.add({ title: "t" })
+    const call = fake.client.call
+    fake.client.call = async (tool, args) => {
+      const result = await call(tool, args)
+      if (tool !== "add_comment") return result
+      const { actorName: _, ...rest } = result as Record<string, unknown>
+      return rest
+    }
+    expect(await ask("TST-1")).toMatchObject({ by: "fl0 Bot" })
+  })
+
+  it("is answered by a person's comment after the question, once", async () => {
+    const { fake, ask, listen, poll, answers } = setup()
+    const issue = fake.add({ title: "t" })
+    const ref = await ask("TST-1")
+    const stop = listen([ref])
+    await poll()
+    expect(answers).toEqual([])
+    await fake.comment(issue, "The Ready one.")
+    await poll()
+    expect(answers).toEqual([[ref, "The Ready one.", "alex"]])
+    await fake.comment(issue, "Actually, Blocked.")
+    await poll()
+    await poll()
+    expect(answers).toHaveLength(1)
+    stop()
+  })
+
+  it("is still answered once more than a page of comments follows the question", async () => {
+    const { fake, ask, listen, poll, answers } = setup()
+    const issue = fake.add({ title: "t" })
+    const ref = await ask("TST-1")
+    const stop = listen([ref])
+    for (let n = 1; n <= 60; n++) await fake.client.call("add_comment", { issueId: issue.id, body: `fl0 note ${n}` })
+    await poll()
+    expect(answers).toEqual([])
+    await fake.comment(issue, "Ready.")
+    await poll()
+    expect(answers).toEqual([[ref, "Ready.", "alex"]])
+    stop()
+  })
+
+  it("counts a reply to the question as an answer", async () => {
+    const { fake, ask, listen, poll, answers } = setup()
+    const issue = fake.add({ title: "t" })
+    const ref = await ask("TST-1")
+    const stop = listen([ref])
+    await fake.comment(issue, "Ready.", { author: "sam", replyToId: ref.commentId })
+    await poll()
+    expect(answers).toEqual([[ref, "Ready.", "sam"]])
+    stop()
+  })
+
+  it("ignores fl0's own comments, the question, and older comments edited later", async () => {
+    const { fake, ask, listen, poll, answers } = setup()
+    const issue = fake.add({ title: "t" })
+    const old = (await fake.comment(issue, "an old remark")) as { id: number }
+    const ref = await ask("TST-1")
+    const stop = listen([ref])
+    fake.edit(old.id, "an old remark, edited")
+    await fake.client.call("add_comment", { issueId: issue.id, body: "Started by fl0." })
+    await poll()
+    await poll()
+    expect(answers).toEqual([])
+    await fake.comment(issue, "Ready.")
+    await poll()
+    expect(answers).toEqual([[ref, "Ready.", "alex"]])
+    stop()
+  })
+
+  it("closes with the note as a reply to the question", async () => {
+    const { fake, ask, channel } = setup()
+    const issue = fake.add({ title: "t" })
+    const ref = await ask("TST-1")
+    await channel.close(JSON.parse(JSON.stringify(ref)), "Answered on Matrix by bob: yes")
+    expect(fake.calls.at(-1)).toEqual({
+      tool: "add_comment",
+      args: { issueId: issue.id, body: "Answered on Matrix by bob: yes", replyToId: ref.commentId },
+    })
+  })
+
+  it("sends each answer to the question on its own ticket", async () => {
+    const { fake, ask, listen, poll, answers } = setup()
+    const one = fake.add({ title: "one" })
+    const two = fake.add({ title: "two" })
+    const ref1 = await ask("TST-1", "first?")
+    const ref2 = await ask("TST-2", "second?")
+    const stop = listen([ref1, ref2])
+    await fake.comment(two, "answer two", { author: "sam" })
+    await poll()
+    expect(answers).toEqual([[ref2, "answer two", "sam"]])
+    await fake.comment(one, "answer one")
+    await poll()
+    expect(answers).toEqual([[ref2, "answer two", "sam"], [ref1, "answer one", "alex"]])
+    stop()
+  })
+
+  it("stops polling once stopped", async () => {
+    const { fake, ask, listen, poll } = setup()
+    fake.add({ title: "t" })
+    const ref = await ask("TST-1")
+    const stop = listen([ref])
+    await poll()
+    stop()
+    const polls = () => fake.calls.filter(c => c.tool === "list_issue_activity").length
+    const before = polls()
+    await poll()
+    await poll()
+    expect(polls()).toBe(before)
+  })
+
+  it("reports a failed poll and keeps polling", async () => {
+    const { fake, ask, listen, poll, errors, answers } = setup()
+    const issue = fake.add({ title: "t" })
+    const ref = await ask("TST-1")
+    const call = fake.client.call
+    fake.client.call = async (tool, args) => {
+      if (tool === "list_issue_activity") throw new Error("itsaplan list_issue_activity failed (500): boom")
+      return call(tool, args)
+    }
+    const stop = listen([ref])
+    await poll()
+    expect(errors).toHaveLength(1)
+    fake.client.call = call
+    await fake.comment(issue, "Ready.")
+    await poll()
+    expect(answers).toEqual([[ref, "Ready.", "alex"]])
+    stop()
+  })
+})

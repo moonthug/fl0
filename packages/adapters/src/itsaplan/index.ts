@@ -1,4 +1,5 @@
 import { defineAdapter } from "../adapter.ts"
+import { itsaplanChannel } from "./channel.ts"
 import { connectPlanClient, resolvePlanConfig, type PlanClient } from "./client.ts"
 import { itsaplanOps } from "./ops.ts"
 import { Plan } from "./plan.ts"
@@ -24,6 +25,9 @@ export function createItsaplan(options: ItsaplanOptions = {}) {
     plan.catch(() => (plan = undefined))
     return plan
   }
+  // Triggers and the channel poll on the same interval and report errors the same way.
+  const intervalSec = options.pollIntervalSec ?? 30
+  const onError = options.onError ?? ((source: string, error: unknown) => console.error(`itsaplan ${source}: ${(error as Error).message ?? error}`))
   return defineAdapter({
     id: "itsaplan",
     // itsaplan's own mark, which Simple Icons doesn't carry; each element sets its own fill or stroke.
@@ -31,10 +35,11 @@ export function createItsaplan(options: ItsaplanOptions = {}) {
     connect: async () => void (await connect()),
     ops: itsaplanOps(connect),
     triggers: itsaplanTriggers(connect, {
-      defaultIntervalSec: options.pollIntervalSec ?? 30,
+      defaultIntervalSec: intervalSec,
       log: options.log ?? console.log,
-      onError: options.onError ?? ((trigger, error) => console.error(`itsaplan ${trigger}: ${(error as Error).message ?? error}`)),
+      onError,
     }),
+    channels: { itsaplan: itsaplanChannel(connect, { intervalSec, onError }) },
   })
 }
 

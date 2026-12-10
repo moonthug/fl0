@@ -31,7 +31,7 @@ const Comment = z.object({
   replyTo: z.number().nullable(),
 })
 
-interface RawActivity {
+export interface RawActivity {
   id: number
   kind: string
   body: string | null
