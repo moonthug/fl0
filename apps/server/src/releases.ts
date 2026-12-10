@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
-import { basename, join } from "node:path"
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { basename, delimiter, dirname, join, resolve } from "node:path"
 
 export interface ReleasesOptions {
   // Where releases, the pinned link and the launcher live: ~/.fl0 unless FL0_HOME says otherwise.
@@ -9,10 +9,15 @@ export interface ReleasesOptions {
   repo: string
   // Run in a fresh release checkout before it is pinned; a release that fails them is removed.
   checks?: string[][]
+  // Absolute paths of the pnpm and node the release was cut with; the launcher runs them without the caller's PATH.
+  pnpm: string
+  node: string
 }
 
+export type ToolPaths = Pick<ReleasesOptions, "pnpm" | "node">
+
 const TAG = /^v\d+\.\d+(\.\d+)?$/
-const DEFAULT_CHECKS = [["pnpm", "install", "--frozen-lockfile"], ["pnpm", "typecheck"], ["pnpm", "test"]]
+const DEFAULT_CHECKS = [["install", "--frozen-lockfile"], ["typecheck"], ["test"]]
 
 // Tagged fl0 builds, each in its own checkout, so a dogfood run never executes the tree it edits (ADR 0001).
 export class Releases {
@@ -23,7 +28,15 @@ export class Releases {
   }
 
   get launcher() {
-    return join(this.options.home, "bin", "fl0")
+    return launcherPath(this.options.home)
+  }
+
+  get pnpm() {
+    return this.options.pnpm
+  }
+
+  get node() {
+    return this.options.node
   }
 
   private get current() {
@@ -63,7 +76,9 @@ export class Releases {
       git(this.dir, "clone", "--quiet", "--branch", tag, this.options.repo, dir)
 
       try {
-        for (const [file, ...args] of this.options.checks ?? DEFAULT_CHECKS) run(dir, file!, args)
+        // The default checks use the recorded pnpm, so the pnpm that checked a release is the one that runs it.
+        const checks = this.options.checks ?? DEFAULT_CHECKS.map(args => [this.options.pnpm, ...args])
+        for (const [file, ...args] of checks) run(dir, file!, args)
       } catch (err) {
         rmSync(dir, { recursive: true, force: true })
         throw new Error(`release ${tag} failed its checks and was removed: ${(err as Error).message}`)
@@ -83,13 +98,15 @@ export class Releases {
     renameSync(next, this.current)
 
     mkdirSync(join(this.options.home, "bin"), { recursive: true })
-    writeFileSync(this.launcher, launcherScript(this.options.home, this.options.repo))
+    writeFileSync(this.launcher, launcherScript(this.options.home, this.options.repo, this.options))
     chmodSync(this.launcher, 0o755)
   }
 }
 
+export const launcherPath = (home: string) => join(home, "bin", "fl0")
+
 // Runs the pinned release; the work repo, event log and worktrees default to the shared ones.
-export function launcherScript(home: string, repo: string): string {
+export function launcherScript(home: string, repo: string, { pnpm, node }: ToolPaths): string {
   return `#!/bin/sh
 # Runs the pinned fl0 release (ADR 0001). Written by \`pnpm fl0 release\`; reinstalling rewrites it.
 [ -n "$FL0_HOME" ] || FL0_HOME=${quote(home)}
@@ -97,8 +114,24 @@ export function launcherScript(home: string, repo: string): string {
 [ -n "$FL0_DB" ] || FL0_DB=${quote(join(home, "fl0.db"))}
 FL0_CWD="$PWD"
 export FL0_HOME FL0_REPO FL0_DB FL0_CWD
-exec pnpm --silent --dir ${quote(join(home, "current"))} fl0 "$@"
+# A pnpm script and tsx find node through PATH; /usr/bin:/bin keeps git and sh under \`env -i\`.
+PATH=${quote(dirname(node))}:${quote(dirname(pnpm))}:"\${PATH:-/usr/bin:/bin}"
+export PATH
+exec ${quote(pnpm)} --silent --dir ${quote(join(home, "current"))} fl0 "$@"
 `
+}
+
+// This node, and the first executable pnpm on PATH; npm_execpath can name a pnpm.cjs that isn't executable.
+export function toolPaths(env: NodeJS.ProcessEnv = process.env): ToolPaths {
+  for (const folder of (env.PATH ?? "").split(delimiter).filter(Boolean)) {
+    const pnpm = resolve(folder, "pnpm")
+    try {
+      accessSync(pnpm, constants.X_OK)
+      return { pnpm, node: process.execPath }
+    } catch {}
+  }
+
+  throw new Error("no executable pnpm on PATH; a release records the pnpm its launcher runs, so put pnpm on PATH and try again")
 }
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`
