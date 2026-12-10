@@ -219,6 +219,22 @@ describe("AgentExecutor", () => {
       expect(lastCalls[0]!.options?.resume).toBe("s-failed")
     })
 
+    it("reports what the agent does as it goes, through the run's log", async () => {
+      const entries: unknown[] = []
+      const query: QueryFn = async function* (params) {
+        yield { type: "system", subtype: "init", skills: params.options?.skills ?? [] } as SDKMessage
+        yield { type: "assistant", message: { content: [{ type: "text", text: "On it." }] } } as SDKMessage
+        yield { type: "result", subtype: "success", session_id: "s1", total_cost_usd: 0.1, structured_output: {} } as SDKMessage
+      }
+      const agent = new AgentExecutor({ library: fixture.library, query })
+      const flow = agentFlow({ prompt: "go", budgetUsd: 2 })
+      const ctx = { runId: "r", data: { run: { id: "r" }, trigger: {}, nodes: {} }, workspace: fixture.workspace, policy: flow.policy, remainingUsd: 5, log: (e: unknown) => entries.push(e) }
+
+      await agent.run(flow.nodes[1] as Parameters<AgentExecutor["run"]>[0], ctx, new AbortController().signal)
+
+      expect(entries).toEqual([{ kind: "text", text: "On it." }])
+    })
+
     it("leaves a fresh node fresh when nothing asks for a resume", async () => {
       await failWith([{ subtype: "error_max_turns" }], { session: "fresh" }, 5, { session: "s-old" })
 

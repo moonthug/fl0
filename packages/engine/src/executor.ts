@@ -9,6 +9,13 @@ export type NodeResult =
   // sessionId is the agent session a failed attempt left, so a retry can resume it rather than start over.
   | { kind: "failed"; reason: string; cause?: string; costUsd?: number; sessionId?: string; skills?: NodeSkill[] }
 
+// One line of what a node did, for people to read back: agent text and tool use, or a command's output.
+export type NodeLogEntry =
+  | { kind: "text"; text: string }
+  | { kind: "tool"; tool: string; input: string }
+  | { kind: "tool-result"; tool?: string; text: string; error?: boolean }
+  | { kind: "output"; stream: "stdout" | "stderr"; text: string }
+
 // What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}, {{run.branch}}.
 export type TemplateData = {
   run: { id: string; branch?: string }
@@ -27,6 +34,8 @@ export interface RunContext {
   session?: string
   // A session to resume whatever the node's `session` says: set by the engine when it retries an attempt that left one.
   resumeSession?: string
+  // Where a node reports what it is doing as it goes; the engine records each entry.
+  log?: (entry: NodeLogEntry) => void
 }
 
 export interface Executor<T extends NodeType = NodeType> {

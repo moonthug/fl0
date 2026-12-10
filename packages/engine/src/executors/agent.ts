@@ -2,6 +2,7 @@ import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/
 import { renderTemplate } from "@fl0/graph"
 import type { Executor, NodeResult, NodeSkill, RunContext } from "../executor.ts"
 import { Guard } from "../guard.ts"
+import { Transcript } from "./transcript.ts"
 import type { ResolvedSkill, SkillLibrary } from "../skills.ts"
 
 type AgentNode = Parameters<Executor<"agent">["run"]>[0]
@@ -35,7 +36,9 @@ export class AgentExecutor implements Executor<"agent"> {
       options: this.sdkOptions(node, ctx, skills, abortController),
     })
 
+    const transcript = new Transcript()
     for await (const message of messages) {
+      if (ctx.log) for (const entry of transcript.entries(message)) ctx.log(entry)
       if (message.type === "system" && message.subtype === "init") {
         const unloaded = skills.filter(s => !message.skills.includes(s.sdkName)).map(s => s.name)
         if (unloaded.length) {
