@@ -17,10 +17,10 @@ export type NodeLogEntry =
   | { kind: "tool-result"; tool?: string; text: string; error?: boolean }
   | { kind: "output"; stream: "stdout" | "stderr"; text: string }
 
-// What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}, {{run.branch}}, {{run.failure.kind}}.
+// What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}, {{run.branch}}, {{run.workspace}}, {{run.failure.kind}}.
 // A failed node's output is { reason, kind }.
 export type TemplateData = {
-  run: { id: string; branch?: string; failure?: { reason: string; kind: string } }
+  run: { id: string; branch?: string; workspace?: string; failure?: { reason: string; kind: string } }
   trigger: unknown
   nodes: Record<string, { output: unknown }>
 }

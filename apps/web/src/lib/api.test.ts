@@ -52,3 +52,21 @@ describe("api.answer", () => {
     expect(await api.answer("r1", "ask", "yes")).toEqual({ ok: false, error: "ask is not waiting for an answer" })
   })
 })
+
+describe("api.runs and api.run", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("lists Runs, and reads one Run by its URL-encoded id", async () => {
+    const fetch = answer(200, [])
+
+    expect(await api.runs()).toEqual([])
+    await api.run("a/b c")
+    expect(fetch.mock.calls.map(c => (c as unknown[])[0])).toEqual(["/api/runs", "/api/runs/a%2Fb%20c"])
+  })
+
+  it("fails on a Run the server doesn't have", async () => {
+    answer(404, { error: "not found" })
+
+    await expect(api.run("nope")).rejects.toThrow(/404/)
+  })
+})

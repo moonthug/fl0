@@ -22,6 +22,9 @@ export function printEvent(e: Stamped) {
       return console.log(`  ✗ ${e.nodeId}${e.cause ? ` [${e.cause}]` : ""}: ${e.reason}`)
     case "run.failed-over":
       return console.log(`  ⤳ ${e.status} [${e.cause}]: ${e.reason}; taking the run's failure edge`)
+    // Every line a node logs would drown the run's outline; the canvas shows them.
+    case "node.log":
+      return
     case "node.waiting":
       return console.log(`  … ${e.nodeId} waiting until ${e.until}${e.question ? `: ${e.question}` : ""}`)
     case "run.waiting":

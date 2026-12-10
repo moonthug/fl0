@@ -86,13 +86,27 @@ export class GithubClient {
     return this.gh(args, await this.ghEnv(args))
   }
 
+  // The App's bot user, which commits and pushes; a person's gh login has no identity fl0 may commit as.
+  async identity(what = "identity"): Promise<Identity & { author: string }> {
+    const app = await this.requireApp(what)
+    const identity = await app.identity()
+
+    return { ...identity, author: `${identity.name} <${identity.email}>` }
+  }
+
   // The token and identity a push acts with; only the App has a token fl0 may hand to git.
-  async gitAuth(repo: string): Promise<{ token: string; identity: Identity }> {
-    await this.connect()
-    if (!this.app) throw new Error("github: push needs the GitHub App; set FL0_GITHUB_APP_ID and FL0_GITHUB_APP_KEY")
-    const [token, identity] = await Promise.all([this.app.token(repo), this.app.identity()])
+  async gitAuth(repo: string): Promise<{ token: string; identity: Identity & { author: string } }> {
+    const app = await this.requireApp("push")
+    const [token, identity] = await Promise.all([app.token(repo), this.identity("push")])
 
     return { token, identity }
+  }
+
+  private async requireApp(what: string): Promise<GithubApp> {
+    await this.connect()
+    if (!this.app) throw new Error(`github: ${what} needs the GitHub App; set FL0_GITHUB_APP_ID and FL0_GITHUB_APP_KEY`)
+
+    return this.app
   }
 
   // App tokens expire within the hour and belong to one installation, so each gh call asks for one for its own repo; the App's cache keeps that cheap.

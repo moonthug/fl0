@@ -41,7 +41,7 @@ function run(flowJson: unknown, adapters: Record<string, Adapter>, trigger: unkn
   const flow = Flow.parse(flowJson)
   const runId = engine.start(flow, trigger)
 
-  return { log, runId, done: engine.run(runId) }
+  return { log, runId, workspace, done: engine.run(runId) }
 }
 
 const outputs = (log: MemoryEventLog, runId: string) =>
@@ -114,6 +114,13 @@ describe("StoreExecutor", () => {
 
     expect((await done).status).toBe("succeeded")
     expect(outputs(log, runId).s).toEqual({ said: "hi" })
+  })
+
+  it("renders {{run.workspace}} to the path of the run's workspace", async () => {
+    const { log, runId, workspace, done } = run(chain([{ id: "s", adapter: "echo", op: "say", args: { text: "{{run.workspace}}" } }]), { echo: echo() })
+
+    expect((await done).status).toBe("succeeded")
+    expect(outputs(log, runId).s).toEqual({ said: workspace })
   })
 
   it("fails the node when the op returns something its output schema rejects", async () => {

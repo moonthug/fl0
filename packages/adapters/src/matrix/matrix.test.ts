@@ -120,6 +120,51 @@ describe("reply and react", () => {
   })
 })
 
+describe("readMessage", () => {
+  it("returns the first message's sender and body", async () => {
+    const s = setup()
+    const root = s.hs.postAs("@ann:fake.server", { body: "FL0-93: which way?" })
+    expect(await s.run("readMessage", { room: "#fl0:fake.server", eventId: root })).toStrictEqual({
+      sender: "@ann:fake.server",
+      body: "FL0-93: which way?",
+    })
+  })
+
+  it("returns the threadRoot of a message in a thread", async () => {
+    const s = setup()
+    const root = s.hs.postAs("@ann:fake.server", { body: "root" })
+    const answer = s.hs.postAs("@bob:fake.server", {
+      body: "left",
+      "m.relates_to": { rel_type: "m.thread", event_id: root, is_falling_back: true, "m.in_reply_to": { event_id: root } },
+    })
+    expect(await s.run("readMessage", { room: s.hs.rooms.plain, eventId: answer })).toStrictEqual({
+      sender: "@bob:fake.server",
+      body: "left",
+      threadRoot: root,
+    })
+  })
+
+  it("fails clearly on an unknown event id", async () => {
+    const s = setup()
+    await expect(s.run("readMessage", { room: "#fl0:fake.server", eventId: "$nope" })).rejects.toThrow(
+      "event $nope is not in room !plain:fake.server",
+    )
+  })
+
+  it("fails clearly on an event that isn't a text message", async () => {
+    const s = setup()
+    const { eventId } = await s.run("react", { room: s.hs.rooms.plain, eventId: "$x", key: "👍" })
+    await expect(s.run("readMessage", { room: s.hs.rooms.plain, eventId })).rejects.toThrow(
+      `event ${eventId} in !plain:fake.server is not a text message`,
+    )
+  })
+
+  it("refuses an encrypted room", async () => {
+    const s = setup()
+    await expect(s.run("readMessage", { room: s.hs.rooms.encrypted, eventId: "$x" })).rejects.toThrow(ENCRYPTED)
+  })
+})
+
 describe("rooms", () => {
   it("resolves an alias through the directory once, and checks encryption once", async () => {
     const s = setup()
@@ -174,7 +219,7 @@ describe("message.received", () => {
     const id = s.hs.postAs("@ann:fake.server", { body: "hello" })
     await w.poll()
     w.stop()
-    expect(w.fired).toEqual([{ room: s.hs.rooms.plain, sender: "@ann:fake.server", body: "hello", eventId: id }])
+    expect(w.fired).toStrictEqual([{ room: s.hs.rooms.plain, sender: "@ann:fake.server", body: "hello", eventId: id }])
     expect(s.hs.calls.filter(c => c.path === "/sync").at(-1)!.query.since).toBeDefined()
   })
 
@@ -253,6 +298,63 @@ describe("message.received", () => {
     await w.poll()
     w.stop()
     expect(w.fired.map(p => p.body)).toEqual(["  !fl0 go", "!fl0", "!fl0\nrun it"])
+  })
+
+  it("a thread reply fires with threadRoot", async () => {
+    const s = setup()
+    const w = await watching(s, { room: s.hs.rooms.plain })
+    const root = s.hs.postAs("@fl0:fake.server", { body: "FL0-1: which way?" })
+    s.hs.postAs("@ann:fake.server", {
+      body: "left",
+      "m.relates_to": { rel_type: "m.thread", event_id: root, is_falling_back: true, "m.in_reply_to": { event_id: root } },
+    })
+    await w.poll()
+    w.stop()
+    expect(w.fired.at(-1)).toMatchObject({ body: "left", threadRoot: root, replyTo: root })
+  })
+
+  it("a plain reply fires with replyTo and no threadRoot", async () => {
+    const s = setup()
+    const w = await watching(s, { room: s.hs.rooms.plain })
+    const x = s.hs.postAs("@bob:fake.server", { body: "question" })
+    s.hs.postAs("@ann:fake.server", { body: "answer", "m.relates_to": { "m.in_reply_to": { event_id: x } } })
+    await w.poll()
+    w.stop()
+    const reply = w.fired.at(-1)
+    expect(reply).toMatchObject({ body: "answer", replyTo: x })
+    expect(Object.keys(reply)).not.toContain("threadRoot")
+  })
+
+  it("threadsOnly skips messages outside a thread", async () => {
+    const s = setup()
+    const w = await watching(s, { room: s.hs.rooms.plain, threadsOnly: "true" })
+    const root = s.hs.postAs("@ann:fake.server", { body: "plain" })
+    s.hs.postAs("@ann:fake.server", { body: "plain reply", "m.relates_to": { "m.in_reply_to": { event_id: root } } })
+    s.hs.postAs("@ann:fake.server", { body: "in thread", "m.relates_to": { rel_type: "m.thread", event_id: root } })
+    await w.poll()
+    w.stop()
+    expect(w.fired.map(p => p.body)).toEqual(["in thread"])
+  })
+
+  it("threadsOnly 'false' lets every message through", async () => {
+    const s = setup()
+    const w = await watching(s, { room: s.hs.rooms.plain, threadsOnly: "false" })
+    s.hs.postAs("@ann:fake.server", { body: "just chatting" })
+    await w.poll()
+    w.stop()
+    expect(w.fired).toHaveLength(1)
+  })
+
+  it("threadsOnly still ignores the bot's own thread replies and edits in a thread", async () => {
+    const s = setup()
+    const w = await watching(s, { room: s.hs.rooms.plain, threadsOnly: "true" })
+    const root = s.hs.postAs("@ann:fake.server", { body: "root" })
+    await s.run("reply", { room: s.hs.rooms.plain, eventId: root, markdown: "from the bot" })
+    s.hs.postAs("@ann:fake.server", { body: "* edited", "m.relates_to": { rel_type: "m.replace", event_id: root } })
+    s.hs.postAs("@ann:fake.server", { body: "kept", "m.relates_to": { rel_type: "m.thread", event_id: root } })
+    await w.poll()
+    w.stop()
+    expect(w.fired.map(p => p.body)).toEqual(["kept"])
   })
 
   it("stops firing once unwatched", async () => {

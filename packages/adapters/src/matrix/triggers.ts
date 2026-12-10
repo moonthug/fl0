@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { TriggerDef } from "../adapter.ts"
-import { RoomRef, type MatrixClient, type SyncEvent } from "./client.ts"
+import { RoomRef, relation, type MatrixClient, type SyncEvent } from "./client.ts"
 
 export interface SyncOptions {
   onError: (trigger: string, error: unknown) => void
@@ -13,21 +13,30 @@ const Flag = z.union([z.boolean(), z.enum(["true", "false"]).transform(v => v ==
 const Config = z.object({
   room: RoomRef,
   mentionsOnly: Flag.default(false),
+  threadsOnly: Flag.default(false),
   prefix: z.string().min(1).optional(),
   intervalSec: z.coerce.number().positive().optional(),
 })
 
-const Payload = z.object({ room: z.string(), sender: z.string(), body: z.string(), eventId: z.string() })
+const Payload = z.object({
+  room: z.string(),
+  sender: z.string(),
+  body: z.string(),
+  eventId: z.string(),
+  threadRoot: z.string().optional(),
+  replyTo: z.string().optional(),
+})
 
 function wanted(event: SyncEvent, bot: string, cfg: z.infer<typeof Config>): boolean {
   const content = event.content as {
     body?: unknown
     formatted_body?: unknown
-    "m.relates_to"?: { rel_type?: string }
+    "m.relates_to"?: { rel_type?: unknown }
     "m.mentions"?: { user_ids?: unknown }
   }
   if (event.sender === bot || typeof content.body !== "string") return false
   if (content["m.relates_to"]?.rel_type === "m.replace") return false
+  if (cfg.threadsOnly && !relation(event.content).threadRoot) return false
   if (cfg.prefix && !commanded(content.body, cfg.prefix)) return false
   if (cfg.mentionsOnly) {
     const ids = content["m.mentions"]?.user_ids
@@ -80,7 +89,8 @@ function messageReceived(client: () => Promise<MatrixClient>, options: SyncOptio
           for (const event of timeline?.events ?? []) {
             if (event.type !== "m.room.message" || !wanted(event, bot, cfg)) continue
             if (stopped) return
-            fire(Payload.parse({ room, sender: event.sender, body: event.content.body, eventId: event.event_id }))
+            const message = { room, sender: event.sender, body: event.content.body, eventId: event.event_id }
+            fire(Payload.parse({ ...message, ...relation(event.content) }))
           }
           // The newest messages still fired; the gap before them is reported rather than lost silently.
           if (timeline?.limited) {

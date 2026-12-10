@@ -1,4 +1,4 @@
-import type { NodeSkill } from "./executor.ts"
+import type { NodeLogEntry, NodeSkill } from "./executor.ts"
 import type { Workspace } from "./workspaces.ts"
 
 export type RunStatus = "succeeded" | "failed" | "stuck" | "stopped"
@@ -6,6 +6,8 @@ export type RunStatus = "succeeded" | "failed" | "stuck" | "stopped"
 export type RunEvent =
   | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; trigger: unknown }
   | { kind: "node.started"; runId: string; nodeId: string }
+  // One line of what a node did as it ran, for people to read back; it changes no state.
+  | { kind: "node.log"; runId: string; nodeId: string; entry: NodeLogEntry }
   | { kind: "node.waiting"; runId: string; nodeId: string; until: string; question?: string }
   | { kind: "node.answered"; runId: string; nodeId: string; answer: string }
   // Nobody answered a waiting node in time; its timeout edges, or else its failure, follow.
