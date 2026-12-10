@@ -5,6 +5,7 @@ import {
   checkFlowId, checkId, DEFAULT_BRANCH, edgeFields, flowFields, flowIssues, issuesFor, nodeFields, type Field, type FlowField,
 } from "../lib/schemaForm.ts"
 import { FieldEditor } from "./FieldEditor.tsx"
+import { SkillPicker } from "./SkillPicker.tsx"
 
 export type Selection = { kind: "node" | "edge"; id: string }
 
@@ -153,7 +154,7 @@ function NodeForm({ tab, flow, node, issues, update, onSelect }: FormProps<FlowN
   return (
     <>
       <ItemIssues messages={issues.get("")} />
-      {fields.filter(f => f.kind !== "json").map(f => editor(f))}
+      {fields.filter(f => f.kind !== "json").map(f => (f.key === "skills" ? <SkillPicker key={f.key} pinned={node.type === "agent" ? node.skills : []} onChange={commit("skills")} issues={issues.get("skills")} /> : editor(f)))}
     </>
   )
 }

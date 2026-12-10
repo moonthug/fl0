@@ -1,14 +1,18 @@
 import { Hono } from "hono"
 import type { FlowVersions } from "@fl0/db"
+import type { SkillInfo } from "@fl0/engine"
 import type { FlowFolder } from "./flows.ts"
 
-export type AppDeps = { flows: FlowFolder; versions: FlowVersions }
+// skills is read on each request, so a skill added to the repo shows up without a restart.
+export type AppDeps = { flows: FlowFolder; versions: FlowVersions; skills: () => SkillInfo[] }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
-export function createApp({ flows, versions }: AppDeps): Hono {
+export function createApp({ flows, versions, skills }: AppDeps): Hono {
   const app = new Hono()
 
   app.get("/api/health", c => c.json({ ok: true }))
+
+  app.get("/api/skills", c => c.json(skills()))
 
   app.get("/api/flows", async c => {
     const entries = await flows.list()

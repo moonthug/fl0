@@ -15,7 +15,7 @@ const flows = new FlowFolder(flowsDir, () => library.names(workRepo), adapters)
 const versions = new FlowVersions(openDb(dbPath))
 const eventLog = new MemoryEventLog()
 
-const app = createApp({ flows, versions })
+const app = createApp({ flows, versions, skills: () => library.list(workRepo) })
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app })
 
 app.get("/ws/runs/:id", upgradeWebSocket(c => {

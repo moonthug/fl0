@@ -1,4 +1,5 @@
 import type { Flow, Issue } from "@fl0/graph"
+import type { SkillInfo } from "./skills.ts"
 
 export type FlowSummary = { id: string; name: string; ok: boolean }
 
@@ -35,4 +36,5 @@ export const api = {
   flows: () => getJson<FlowSummary[]>("/api/flows"),
   flow: (id: string) => getJson<FlowEntry>(`/api/flows/${id}`),
   save: putFlow,
+  skills: () => getJson<SkillInfo[]>("/api/skills"),
 }

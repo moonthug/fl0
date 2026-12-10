@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { FlowVersions, openDb } from "@fl0/db"
-import { Engine, MemoryEventLog, SharedFolder, basicExecutors } from "@fl0/engine"
+import { Engine, MemoryEventLog, SharedFolder, SkillLibrary, basicExecutors } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it } from "vitest"
 import { z } from "zod"
@@ -42,7 +42,7 @@ describe("PUT /api/flows/:id", () => {
     writeFileSync(join(dir, "demo.json"), JSON.stringify(handWritten))
     folder = new FlowFolder(dir, () => ["known-skill"], catalog)
     versions = new FlowVersions(openDb(":memory:"))
-    app = createApp({ flows: folder, versions })
+    app = createApp({ flows: folder, versions, skills: () => [] })
   })
 
   const load = async () => {
@@ -159,6 +159,34 @@ describe("PUT /api/flows/:id", () => {
 
     expect(await engine.run(runId)).toMatchObject({ status: "succeeded" })
     expect(log.read(runId)[0]).toMatchObject({ kind: "run.started", flowId: "demo", flowVersion: 2 })
+  })
+})
+
+describe("GET /api/skills", () => {
+  const skill = (dir: string, name: string, description: string) => {
+    mkdirSync(join(dir, name), { recursive: true })
+    writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n`)
+  }
+
+  it("lists the repo's and the library's skills, reading them afresh on each request", async () => {
+    const root = mkdtempSync(join(tmpdir(), "fl0-skills-"))
+    const libraryDir = join(root, "library")
+    const repo = join(root, "repo")
+    mkdirSync(join(libraryDir, ".claude-plugin"), { recursive: true })
+    writeFileSync(join(libraryDir, ".claude-plugin/plugin.json"), JSON.stringify({ name: "fl0" }))
+    skill(join(libraryDir, "skills"), "tdd", "Test first.")
+    skill(join(libraryDir, "skills"), "done", "Library check.")
+    const library = new SkillLibrary(libraryDir)
+    const app = createApp({ flows: new FlowFolder(root, () => [], catalog), versions: new FlowVersions(openDb(":memory:")), skills: () => library.list(repo) })
+
+    expect(await (await app.request("/api/skills")).json()).toEqual([
+      { name: "done", source: "library", description: "Library check.", overrides: false },
+      { name: "tdd", source: "library", description: "Test first.", overrides: false },
+    ])
+
+    skill(join(repo, ".claude/skills"), "done", "Repo check.")
+
+    expect(((await (await app.request("/api/skills")).json()) as unknown[])[0]).toEqual({ name: "done", source: "repo", description: "Repo check.", overrides: true })
   })
 })
 
