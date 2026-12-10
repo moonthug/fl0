@@ -16,6 +16,8 @@ export const TriggerNode = Base.extend({
   cron: z.string().optional(),
   adapter: z.string().optional(),
   event: z.string().optional(),
+  // Strings like store args, so the canvas edits them as text; the adapter's trigger schema parses them at watch time.
+  config: z.record(z.string(), z.string()).default({}),
 })
 
 export const AgentNode = Base.extend({

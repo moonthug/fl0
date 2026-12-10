@@ -24,6 +24,9 @@
       "source": "adapter",
       "adapter": "itsaplan",
       "event": "issue.ready",
+      "config": {
+        "project": "FL0"
+      },
       "x": 0,
       "y": 180
     },
