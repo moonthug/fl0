@@ -40,7 +40,7 @@ export function SaveButton({ flow, dirty, onSaved }: { flow: Flow; dirty: boolea
         Save{dirty ? "" : `d · v${flow.version}`}
       </button>
       {refusal && (
-        <div role="alert" className="alert alert-error absolute right-0 top-full z-10 mt-2 w-96 flex-col items-start text-sm">
+        <div role="alert" className="alert alert-error absolute left-0 top-full z-50 mt-2 w-96 flex-col items-start text-sm">
           <span className="font-semibold">{refusal.error}</span>
           {refusal.issues.map(i => <span key={i.path + i.message}><code>{i.path || "(root)"}</code> {i.message}</span>)}
         </div>
