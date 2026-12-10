@@ -14,7 +14,8 @@ _Avoid_: Step, task, block
 
 **Edge**:
 A path from one **Node** to the next, with an optional condition and an optional limit on how often it is taken.
-A **failure Edge** (`on: "failure"`) is taken when its Node fails, or from the reserved `run` source when the run is stopped.
+A **failure Edge** (`on: "failure"`) is taken when its Node fails. One from the reserved `run` source is taken, once, when the run is stopped or a Node fails with no failure Edge of its own to catch it.
+A **timeout Edge** (`on: "timeout"`) leaves a human Node and is taken when nobody answers within its `timeoutMin`.
 _Avoid_: Link, connection, transition
 
 **Run**:

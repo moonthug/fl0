@@ -58,6 +58,7 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
   let dir: string, repo: string, remote: string, root: string
   let log: MemoryEventLog
 
+  // Setup and cleanup run real git commands too, which outlast the 10s hook default on a loaded machine.
   beforeEach(() => {
     ({ dir, repo, remote, root } = tempRepo())
     log = new MemoryEventLog()

@@ -1,7 +1,7 @@
 import { Marked, type Tokens } from "marked"
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
-import { RoomRef, type MatrixClient } from "./client.ts"
+import { RoomRef, relation, type MatrixClient } from "./client.ts"
 
 const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
 
@@ -90,15 +90,28 @@ export function matrixOps(client: () => Promise<MatrixClient>) {
       async run({ room, eventId, markdown }) {
         const c = await client()
         const roomId = await c.room(room)
-        const relation = (await c.event(roomId, eventId)).content["m.relates_to"] as { rel_type?: string; event_id?: string } | undefined
         // A thread can't be rooted on an event that is itself in a thread, so a reply joins that thread instead.
-        const root = relation?.rel_type === "m.thread" && relation.event_id ? relation.event_id : eventId
+        const root = relation((await c.event(roomId, eventId)).content).threadRoot ?? eventId
         const content = {
           ...messageContent(markdown),
           // is_falling_back with m.in_reply_to lets clients without threads show it as a plain reply.
           "m.relates_to": { rel_type: "m.thread", event_id: root, is_falling_back: true, "m.in_reply_to": { event_id: eventId } },
         }
         return { eventId: await c.send(roomId, "m.room.message", content) }
+      },
+    }),
+
+    // Lets a Flow read a thread's first message, e.g. to find the ticket a question was about.
+    readMessage: op({
+      input: z.object({ room: Room, eventId: z.string().min(1) }),
+      output: z.object({ sender: z.string(), body: z.string(), threadRoot: z.string().optional() }),
+      async run({ room, eventId }) {
+        const c = await client()
+        const roomId = await c.room(room)
+        const event = await c.event(roomId, eventId)
+        if (typeof event.content.body !== "string") throw new Error(`event ${eventId} in ${roomId} is not a text message`)
+        const { threadRoot } = relation(event.content)
+        return { sender: event.sender, body: event.content.body, ...(threadRoot && { threadRoot }) }
       },
     }),
 

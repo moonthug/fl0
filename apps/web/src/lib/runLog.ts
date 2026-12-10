@@ -1,0 +1,76 @@
+// The fields of the engine's Runs and events the Last run tab reads; the web does not import the engine.
+export type RunSummary = {
+  id: string
+  flowId: string
+  flowVersion: number
+  status: string
+  startedAt: string
+  finishedAt?: string
+}
+
+export type NodeLogEntry =
+  | { kind: "text"; text: string }
+  | { kind: "tool"; tool: string; input: string }
+  | { kind: "tool-result"; tool?: string; text: string; error?: boolean }
+  | { kind: "output"; stream: "stdout" | "stderr"; text: string }
+
+type Stamp = { runId: string; seq: number; at: string }
+
+export type RunEventView = Stamp &
+  (
+    | { kind: "node.started"; nodeId: string }
+    | { kind: "node.log"; nodeId: string; entry: NodeLogEntry }
+    | { kind: "node.finished"; nodeId: string; costUsd: number }
+    | { kind: "node.failed"; nodeId: string; reason: string; costUsd?: number }
+    | { kind: "node.waiting"; nodeId: string; until: string }
+    | { kind: string; nodeId?: string }
+  )
+
+export type RunDetail = RunSummary & { events: RunEventView[] }
+
+export type NodeStatus = { kind: "running" } | { kind: "finished" } | { kind: "failed"; reason: string } | { kind: "waiting"; until: string }
+
+export type NodeLog = { status: NodeStatus; costUsd: number; entries: NodeLogEntry[] }
+
+// A Run the node ran in, with what it did on each pass.
+export type NodeRun = { run: RunSummary; attempts: NodeLog[] }
+
+// A Flow's Runs, newest first.
+export function flowRuns(runs: RunSummary[], flowId: string): RunSummary[] {
+  return runs.filter(r => r.flowId === flowId).sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))
+}
+
+// What the node did in each attempt, in order: one per node.started, so a node a loop sent back keeps every pass.
+export function nodeAttempts(events: RunEventView[], nodeId: string): NodeLog[] {
+  const logs: NodeLog[] = []
+  for (const e of events) {
+    if (e.nodeId !== nodeId) continue
+    if (e.kind === "node.started") {
+      logs.push({ status: { kind: "running" }, costUsd: 0, entries: [] })
+      continue
+    }
+    const log = logs.at(-1)
+    if (!log) continue
+    if (e.kind === "node.log") log.entries.push((e as Extract<RunEventView, { kind: "node.log" }>).entry)
+    else if (e.kind === "node.finished") {
+      log.status = { kind: "finished" }
+      log.costUsd = (e as Extract<RunEventView, { kind: "node.finished" }>).costUsd
+    } else if (e.kind === "node.failed") {
+      const failed = e as Extract<RunEventView, { kind: "node.failed" }>
+      log.status = { kind: "failed", reason: failed.reason }
+      log.costUsd = failed.costUsd ?? 0
+    } else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
+  }
+
+  return logs
+}
+
+// The first of runs (newest first) the node ran in, read one at a time: a newer Run may not have reached the node yet.
+export async function newestNodeRun(runs: RunSummary[], nodeId: string, read: (runId: string) => Promise<RunEventView[]>): Promise<NodeRun | undefined> {
+  for (const run of runs) {
+    const attempts = nodeAttempts(await read(run.id), nodeId)
+    if (attempts.length) return { run, attempts }
+  }
+
+  return undefined
+}

@@ -368,26 +368,53 @@
       "session": "fresh"
     },
     {
-      "id": "publish",
-      "label": "Commit and push",
+      "id": "committer",
+      "label": "fl0's GitHub App identity",
       "x": 3300,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "identity",
+      "args": {}
+    },
+    {
+      "id": "publish",
+      "label": "Commit as fl0's GitHub App",
+      "x": 3600,
       "y": 180,
       "join": "any",
       "type": "script",
       "cmd": [
         "sh",
         "-c",
-        "git add -A && (git diff --cached --quiet || git -c commit.gpgsign=false commit -q -m \"$1\" -m \"$2\") && git push -q -u origin HEAD",
+        "git add -A && (git diff --cached --quiet || git -c commit.gpgsign=false -c user.name=\"$3\" -c user.email=\"$4\" commit -q -m \"$1\" -m \"$2\")",
         "publish",
         "{{trigger.issue.key}} {{trigger.issue.title}}",
-        "{{nodes.build.output.summary}}"
+        "{{nodes.build.output.summary}}",
+        "{{nodes.committer.output.name}}",
+        "{{nodes.committer.output.email}}"
       ],
-      "timeoutSec": 600
+      "timeoutSec": 120
+    },
+    {
+      "id": "push",
+      "label": "Push as fl0's GitHub App",
+      "x": 3900,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "push",
+      "args": {
+        "path": "{{run.workspace}}",
+        "branch": "{{run.branch}}"
+      }
     },
     {
       "id": "pr",
       "label": "Open PR",
-      "x": 3600,
+      "x": 4200,
       "y": 180,
       "join": "any",
       "type": "store",
@@ -402,7 +429,7 @@
     {
       "id": "board-pr",
       "label": "Link PR on ticket",
-      "x": 3900,
+      "x": 4500,
       "y": 180,
       "join": "any",
       "type": "store",
@@ -416,7 +443,7 @@
     {
       "id": "board-review",
       "label": "Ticket to In Review",
-      "x": 4200,
+      "x": 4800,
       "y": 180,
       "join": "any",
       "type": "store",
@@ -430,7 +457,7 @@
     {
       "id": "pr-reviews",
       "label": "Post reviews on PR",
-      "x": 3900,
+      "x": 4500,
       "y": 400,
       "join": "any",
       "type": "store",
@@ -552,14 +579,14 @@
     {
       "id": "web-no",
       "from": "web",
-      "to": "publish",
+      "to": "committer",
       "when": "output = false",
       "label": "no"
     },
     {
       "id": "browser-pass",
       "from": "browser-review",
-      "to": "publish",
+      "to": "committer",
       "when": "output.approved = true",
       "label": "approved"
     },
@@ -572,8 +599,18 @@
       "label": "changes"
     },
     {
-      "id": "publish-pr",
+      "id": "committer-publish",
+      "from": "committer",
+      "to": "publish"
+    },
+    {
+      "id": "publish-push",
       "from": "publish",
+      "to": "push"
+    },
+    {
+      "id": "push-pr",
+      "from": "push",
       "to": "pr"
     },
     {

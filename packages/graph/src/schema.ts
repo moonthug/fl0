@@ -92,13 +92,13 @@ export const Node = z.discriminatedUnion("type", [
   TriggerNode, AgentNode, ScriptNode, GateNode, DecisionNode, StoreNode, HumanNode, SubflowNode,
 ])
 
-// `when` is JSONata, evaluated against the run context plus `output`: the source node's output, or { reason, kind } on a failure edge.
-// `on` is left out for "success", so existing Flows keep their shape.
+// `when` is JSONata, evaluated against the run context plus `output`: the source node's output, or { reason, kind } on a failure or timeout edge.
+// `on` is left out for "success", so existing Flows keep their shape. Only human nodes have "timeout" edges.
 export const Edge = z.object({
   id: Id,
   from: z.string(),
   to: z.string(),
-  on: z.enum(["success", "failure"]).optional(),
+  on: z.enum(["success", "failure", "timeout"]).optional(),
   when: z.string().optional(),
   maxTraversals: z.number().int().positive().optional(),
   label: z.string().optional(),
@@ -137,7 +137,11 @@ export type FlowWorkspace = z.infer<typeof Workspace>
 export type NodeType = FlowNode["type"]
 export const NODE_TYPES = Node.options.map(o => o.shape.type.value) as NodeType[]
 
-// The reserved source of the one failure edge a run takes when it is stopped: its budget spent or a loop used up.
+// The reserved source of the one failure edge a run takes when it is stopped (its budget spent or a loop used up) or a node fails uncaught.
 export const RUN_SOURCE = "run"
 
 export const isFailure = (edge: Pick<FlowEdge, "on">): boolean => edge.on === "failure"
+
+export const isTimeout = (edge: Pick<FlowEdge, "on">): boolean => edge.on === "timeout"
+
+export const isSuccess = (edge: Pick<FlowEdge, "on">): boolean => !isFailure(edge) && !isTimeout(edge)

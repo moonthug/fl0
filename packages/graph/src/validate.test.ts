@@ -147,6 +147,35 @@ describe("validateFlow", () => {
       expect(issuesOf(f)).toEqual([{ path: "edges.run-b.from", message: 'a flow can have only one failure edge from "run"' }])
     })
 
+    describe("timeout edges", () => {
+      const withHuman = () => {
+        const f = clone()
+        f.nodes.push({ id: "nudge", type: "human", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, x: 0, y: 0 })
+        f.edges.push({ id: "fix-ask", from: "fix", to: "nudge", on: "failure", maxTraversals: 1 })
+
+        return f
+      }
+
+      it("accepts a timeout edge from a human node", () => {
+        const f = withHuman()
+        f.edges.push({ id: "nudge-late", from: "nudge", to: "gates", on: "timeout" })
+
+        expect(issuesOf(f)).toEqual([])
+      })
+
+      it.each([
+        ["an agent", "fix"],
+        ["a trigger", "trigger"],
+        ["the run", "run"],
+      ])("rejects a timeout edge from %s", (_name, from) => {
+        const f = withHuman()
+        const source = from === "trigger" ? triggerId(f) : from
+        f.edges.push({ id: "late", from: source, to: "gates", on: "timeout" })
+
+        expect(issuesOf(f)).toContainEqual({ path: "edges.late.on", message: "only a human node can have timeout edges" })
+      })
+    })
+
     it("rejects a node with the reserved id run", () => {
       const f = clone()
       f.nodes.push({ id: "run", type: "script", label: "Run", cmd: ["true"], x: 0, y: 0 })

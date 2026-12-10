@@ -43,13 +43,14 @@ export class RunState {
     for (const e of this.events) {
       if (e.kind === "node.finished") nodes[e.nodeId] = { output: e.output }
       if (e.kind === "node.failed") nodes[e.nodeId] = { output: { reason: e.reason, kind: e.cause } }
+      if (e.kind === "node.timed-out") nodes[e.nodeId] = { output: { reason: e.reason, kind: "timeout" } }
     }
 
     const branch = this.workspace?.type === "worktree" ? this.workspace.branch : undefined
     const over = this.failedOver
     const failure = over && { reason: over.reason, kind: over.cause }
 
-    return { run: { id: this.runId, branch, ...(failure && { failure }) }, trigger: this.trigger, nodes }
+    return { run: { id: this.runId, branch, workspace: this.workspace?.path, ...(failure && { failure }) }, trigger: this.trigger, nodes }
   }
 
   sessionOf(nodeId: string): string | undefined {
@@ -60,12 +61,23 @@ export class RunState {
     return this.ofKind("edge.taken").filter(e => e.edgeId === edgeId).length
   }
 
+  // Nodes waiting for an answer: those whose last event is node.waiting, in a run not yet finished.
+  // Taking the run's failure edge drops pending work, so a wait from before it no longer counts.
+  waiting(): { nodeId: string; until: string; question?: string }[] {
+    if (this.finished) return []
+    const last = new Map<string, Stamped>()
+    for (const e of this.events) if ("nodeId" in e) last.set(e.nodeId, e)
+    const since = this.failedOver?.seq ?? 0
+
+    return [...last.values()].flatMap(e => (e.kind === "node.waiting" && e.seq > since ? [{ nodeId: e.nodeId, until: e.until, question: e.question }] : []))
+  }
+
   ready(): FlowNode[] {
     return this.flow.nodes.filter(node => this.isReady(node))
   }
 
   private isReady(node: FlowNode): boolean {
-    const mine = this.events.filter(e => "nodeId" in e && e.nodeId === node.id)
+    const mine = this.events.filter(e => "nodeId" in e && e.nodeId === node.id && e.kind !== "node.log")
     const last = mine.at(-1)
     if (last?.kind === "node.started" || last?.kind === "node.waiting") return false
 

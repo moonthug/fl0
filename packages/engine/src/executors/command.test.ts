@@ -1,8 +1,10 @@
 import { tmpdir } from "node:os"
 import { COMMAND_OUTPUT } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
-import { decisionExecutor, scriptExecutor } from "./basic.ts"
+import { decisionExecutor, gateExecutor, scriptExecutor } from "./basic.ts"
+import type { NodeLogEntry } from "../executor.ts"
 import { runCommand } from "./command.ts"
+import { MAX_ENTRY_CHARS } from "./transcript.ts"
 
 const ctx = { runId: "r1", data: { run: { id: "r1" }, trigger: {}, nodes: {} }, workspace: tmpdir(), policy: { budgetUsd: 1, guard: [], protect: [] }, remainingUsd: 1 }
 
@@ -13,6 +15,40 @@ describe("runCommand", () => {
 
     expect(Object.keys(output).sort()).toEqual(Object.keys(COMMAND_OUTPUT.properties as object).sort())
   })
+
+  const logged = async (cmd: string[]) => {
+    const entries: NodeLogEntry[] = []
+    const output = await runCommand(cmd, 10, { ...ctx, log: e => entries.push(e) }, new AbortController().signal)
+
+    return { entries, output }
+  }
+
+  it("logs each stdout and stderr line as it comes, and keeps the combined tail as output", async () => {
+    const { entries, output } = await logged(["sh", "-c", "echo out; echo err >&2"])
+
+    expect(entries).toContainEqual({ kind: "output", stream: "stdout", text: "out" })
+    expect(entries).toContainEqual({ kind: "output", stream: "stderr", text: "err" })
+    expect(entries).toHaveLength(2)
+    expect(output.stdout).toContain("out")
+  })
+
+  it("cuts a long line, so a noisy command can't bloat the event log", async () => {
+    const { entries } = await logged(["node", "-e", `console.log("x".repeat(${MAX_ENTRY_CHARS * 2}))`])
+
+    expect(entries).toHaveLength(1)
+    expect((entries[0] as { text: string }).text.length).toBeLessThan(MAX_ENTRY_CHARS + 50)
+  })
+
+  it("stops logging past the per-node cap, saying so once", async () => {
+    const { entries } = await logged(["node", "-e", "for (let i = 0; i < 5000; i++) console.log(i)"])
+
+    expect(entries.length).toBeLessThan(5000)
+    expect(entries.at(-1)).toMatchObject({ kind: "output", text: expect.stringMatching(/output cut/) })
+  })
+
+  it("runs without a log", async () => {
+    expect((await runCommand(["sh", "-c", "echo hi"], 10, ctx, new AbortController().signal)).exitCode).toBe(0)
+  })
 })
 
 describe("scriptExecutor", () => {
@@ -20,6 +56,22 @@ describe("scriptExecutor", () => {
     const node = { id: "s", type: "script" as const, label: "S", cmd: ["node", "-e", "process.exit(3)"], timeoutSec: 10, join: "any" as const, x: 0, y: 0 }
 
     expect(await scriptExecutor.run(node, ctx, new AbortController().signal)).toMatchObject({ kind: "failed", cause: "script", reason: expect.stringMatching(/^exited 3/) })
+  })
+})
+
+describe("gateExecutor", () => {
+  // A gate that exits non-zero still finished, and its output is what a reader wants to see.
+  it("logs its output, even when its command exits non-zero", async () => {
+    const entries: NodeLogEntry[] = []
+    const node = { id: "g", type: "gate" as const, label: "G", cmd: ["sh", "-c", "echo checking; echo broke >&2; exit 1"], timeoutSec: 10, join: "any" as const, x: 0, y: 0 }
+
+    const result = await gateExecutor.run(node, { ...ctx, log: e => entries.push(e) }, new AbortController().signal)
+
+    expect(result).toMatchObject({ kind: "finished", output: { exitCode: 1 } })
+    expect(entries).toEqual([
+      { kind: "output", stream: "stdout", text: "checking" },
+      { kind: "output", stream: "stderr", text: "broke" },
+    ])
   })
 })
 

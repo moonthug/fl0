@@ -459,6 +459,29 @@ describe("as the GitHub App", () => {
   })
 })
 
+describe("identity", () => {
+  it("returns the App's bot user without pushing", async () => {
+    vi.stubEnv("FL0_GITHUB_APP_ID", "42")
+    vi.stubEnv("FL0_GITHUB_APP_KEY", keyPath)
+    const gitCalls: string[][] = []
+    const git: Git = async args => { gitCalls.push(args); return { exitCode: 0, stdout: "", stderr: "" } }
+    const { github } = adapter([], { fetch: stubApi(appRoutes({ repo: REPO })).fetch, git })
+
+    expect(await runOp(github, "identity", {})).toEqual({
+      name: "fl0-bot[bot]", email: "9001+fl0-bot[bot]@users.noreply.github.com",
+      author: "fl0-bot[bot] <9001+fl0-bot[bot]@users.noreply.github.com>",
+    })
+    expect(gitCalls).toEqual([])
+  })
+
+  it("needs the GitHub App, not FL0_GITHUB_ACCOUNT", async () => {
+    vi.stubEnv("FL0_GITHUB_ACCOUNT", "someone")
+    const { github } = adapter([["auth token", ok("personal-token\n")]])
+
+    await expect(runOp(github, "identity", {})).rejects.toThrow("needs the GitHub App; set FL0_GITHUB_APP_ID and FL0_GITHUB_APP_KEY")
+  })
+})
+
 describe("push", { timeout: 20_000 }, () => {
   const TOKEN = "ghs_one"
   const BASIC = Buffer.from(`x-access-token:${TOKEN}`).toString("base64")

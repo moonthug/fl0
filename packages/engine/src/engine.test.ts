@@ -5,7 +5,9 @@ import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it } from "vitest"
 import { Engine } from "./engine.ts"
 import { MemoryEventLog } from "./events.ts"
+import type { Executor } from "./executor.ts"
 import { basicExecutors } from "./executors/basic.ts"
+import { RunState } from "./state.ts"
 import { SharedFolder } from "./workspaces.ts"
 
 const node = (cmd: string) => ["node", "-e", cmd]
@@ -211,6 +213,46 @@ describe("Engine", () => {
       expect(outcome.reason).toMatch(/^boom: exited 2: nope[\s\S]*; boom-retry reached its limit of 1$/)
     })
 
+    it("takes the run failure edge when a node fails with nothing to catch it", async () => {
+      const f = flow(
+        [trigger, boom, record("tell", "{{run.failure.kind}}|{{run.failure.reason}}")],
+        [{ id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", on: "failure", when: 'output.kind = "script"' }],
+      )
+      const runId = engine.start(f, {})
+      const outcome = await engine.run(runId)
+
+      expect(outcome.status).toBe("failed")
+      expect(outcome.reason).toMatch(/^boom: exited 2: nope/)
+      expect(path(runId)).toEqual(["start", "boom", "tell"])
+      expect(read("tell")).toMatch(/^script\|boom: exited 2: nope/)
+    })
+
+    it("takes the run failure edge for an uncaught agent failure, once", async () => {
+      const agent = { run: async () => ({ kind: "failed" as const, reason: "ran out of turns", cause: "agent:error_max_turns" }) }
+      engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace) })
+      const build = (id: string) => ({ id, type: "agent", label: id, prompt: "go", output: {}, ...at })
+      const f = flow(
+        [trigger, build("build"), build("fallback")],
+        [{ id: "s-b", from: "start", to: "build" }, { id: "run-fb", from: "run", to: "fallback", on: "failure" }],
+      )
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "failed", reason: "fallback: ran out of turns" })
+      expect(path(runId)).toEqual(["start", "build", "fallback"])
+      expect(log.read(runId).filter(e => e.kind === "run.failed-over")).toEqual([expect.objectContaining({ status: "failed", cause: "agent:error_max_turns" })])
+    })
+
+    it("fails the run when no run failure edge's condition holds", async () => {
+      const f = flow(
+        [trigger, boom, record("tell", "x")],
+        [{ id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", on: "failure", when: 'output.kind = "run:budget"' }],
+      )
+      const runId = engine.start(f, {})
+
+      expect((await engine.run(runId)).status).toBe("failed")
+      expect(path(runId)).toEqual(["start", "boom"])
+    })
+
     it("still fails the run when the node has no failure edge", async () => {
       const f = flow([trigger, boom, record("next", "x")], [{ id: "s-b", from: "start", to: "boom" }, { id: "b-next", from: "boom", to: "next" }])
       const outcome = await engine.run(engine.start(f, {}))
@@ -298,6 +340,186 @@ describe("Engine", () => {
 
       expect(await engine.run(runId)).toEqual({ status: "stuck", reason: "again-self reached its limit of 1" })
       expect(path(runId).filter(id => id === "again")).toHaveLength(2)
+    })
+  })
+  describe("human nodes", () => {
+    const trigger = { id: "start", type: "trigger", label: "Start", source: "manual", ...at }
+    const ask = { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ship {{trigger.name}}?", timeoutMin: 30, ...at }
+    const record = (id: string, text: string) => ({ id, type: "script", label: id, cmd: node(`require('fs').writeFileSync('${id}', process.argv[1])`).concat(text), ...at })
+    const read = (file: string) => readFileSync(join(workspace, file), "utf8")
+    const toAsk = { id: "s-a", from: "start", to: "ask" }
+
+    it("waits with its question, and an answer resumes the run with output { answer }", async () => {
+      const f = flow([trigger, ask, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: "ask", to: "next" }])
+      const runId = engine.start(f, { name: "v2" })
+      const before = Date.now()
+
+      expect((await engine.run(runId)).status).toBe("waiting")
+      const [waiting] = engine.waiting(runId)
+      expect(waiting).toMatchObject({ nodeId: "ask", question: "Ship v2?" })
+      expect(log.read(runId).at(-1)).toMatchObject({ kind: "run.waiting", nodeIds: ["ask"] })
+      expect(Date.parse(waiting!.until) - before).toBeGreaterThanOrEqual(30 * 60_000 - 1000)
+
+      expect(await engine.answer(runId, "ask", "yes")).toEqual({ status: "succeeded", reason: undefined })
+      expect(path(runId)).toEqual(["start", "ask", "next"])
+      expect(read("next")).toBe("yes")
+      expect(log.read(runId).find(e => e.kind === "node.answered")).toMatchObject({ nodeId: "ask", answer: "yes" })
+      expect(engine.waiting(runId)).toEqual([])
+    })
+
+    it("rejects an answer to a node that isn't waiting", async () => {
+      const f = flow([trigger, ask], [toAsk])
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      await expect(engine.answer(runId, "start", "yes")).rejects.toThrow(/start is not waiting/)
+      await engine.answer(runId, "ask", "yes")
+      await expect(engine.answer(runId, "ask", "again")).rejects.toThrow(/ask is not waiting/)
+    })
+
+    it("takes its timeout edge when nobody answers", async () => {
+      const f = flow(
+        [trigger, ask, record("next", "x"), record("late", "{{nodes.ask.output.kind}}|{{nodes.ask.output.reason}}")],
+        [toAsk, { id: "a-n", from: "ask", to: "next" }, { id: "a-late", from: "ask", to: "late", on: "timeout" }],
+      )
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      expect(await engine.timeout(runId, "ask")).toEqual({ status: "succeeded", reason: undefined })
+      expect(path(runId)).toEqual(["start", "ask", "late"])
+      expect(read("late")).toBe("timeout|no answer within 30 min")
+      expect(log.read(runId).some(e => e.kind === "node.failed")).toBe(false)
+    })
+
+    it("ignores a timeout once the node has been answered", async () => {
+      const f = flow([trigger, ask, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", on: "timeout" }])
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+      await engine.answer(runId, "ask", "yes")
+
+      expect(await engine.timeout(runId, "ask")).toBeUndefined()
+      expect(path(runId)).toEqual(["start", "ask"])
+    })
+
+    it("fails with cause timeout and takes its own failure edge when it has no timeout edge", async () => {
+      const f = flow([trigger, ask, record("tell", "{{nodes.ask.output.kind}}")], [toAsk, { id: "a-tell", from: "ask", to: "tell", on: "failure" }])
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      expect((await engine.timeout(runId, "ask"))?.status).toBe("succeeded")
+      expect(read("tell")).toBe("timeout")
+      expect(log.read(runId).find(e => e.kind === "node.failed")).toMatchObject({ nodeId: "ask", cause: "timeout" })
+    })
+
+    it("sends an uncaught timeout to the run failure edge", async () => {
+      const f = flow([trigger, ask, record("tell", "{{run.failure.kind}}")], [toAsk, { id: "run-tell", from: "run", to: "tell", on: "failure", when: 'output.kind = "timeout"' }])
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      expect(await engine.timeout(runId, "ask")).toEqual({ status: "failed", reason: "ask: no answer within 30 min" })
+      expect(path(runId)).toEqual(["start", "ask", "tell"])
+      expect(read("tell")).toBe("timeout")
+    })
+
+    it("fails the run on an uncaught timeout with no run failure edge", async () => {
+      const runId = engine.start(flow([trigger, ask], [toAsk]), {})
+      await engine.run(runId)
+
+      expect(await engine.timeout(runId, "ask")).toEqual({ status: "failed", reason: "ask: no answer within 30 min" })
+    })
+
+    it("is stuck, naming the edge, when its timeout edges have reached their limit", async () => {
+      const f = flow(
+        [trigger, ask, record("tell", "{{run.failure.kind}}")],
+        [toAsk, { id: "a-again", from: "ask", to: "ask", on: "timeout", maxTraversals: 1 }, { id: "run-tell", from: "run", to: "tell", on: "failure" }],
+      )
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      expect((await engine.timeout(runId, "ask"))?.status).toBe("waiting")
+      expect(await engine.timeout(runId, "ask")).toEqual({ status: "stuck", reason: "ask: no answer within 30 min; a-again reached its limit of 1" })
+      expect(path(runId)).toEqual(["start", "ask", "ask", "tell"])
+      expect(read("tell")).toBe("run:max_traversals")
+      expect(log.read(runId).find(e => e.kind === "run.failed-over")).toMatchObject({ status: "stuck", cause: "run:max_traversals" })
+    })
+
+    it("drops a waiting node once the run takes its failure edge", async () => {
+      const boom = { id: "boom", type: "script", label: "Boom", cmd: node("console.error('nope');process.exit(2)"), ...at }
+      const f = flow(
+        [trigger, ask, boom, record("tell", "x")],
+        [toAsk, { id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", on: "failure" }],
+      )
+      const runId = engine.start(f, {})
+      const outcome = await engine.run(runId)
+
+      expect(outcome.status).toBe("failed")
+      expect(outcome.reason).toMatch(/^boom: exited 2: nope/)
+      expect(path(runId)).toEqual(["start", "ask", "boom", "tell"])
+      expect(engine.waiting(runId)).toEqual([])
+      await expect(engine.answer(runId, "ask", "yes")).rejects.toThrow(/ask is not waiting/)
+      expect(await engine.timeout(runId, "ask")).toBeUndefined()
+    })
+
+    it("resumes from a fresh engine on the same log, as after a restart", async () => {
+      const f = flow([trigger, ask, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", on: "timeout" }])
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      const restarted = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(workspace) })
+      await expect(restarted.timeout(runId, "ask")).rejects.toThrow(/unknown run/)
+      restarted.adopt(f, runId)
+
+      expect(restarted.waiting(runId)).toHaveLength(1)
+      expect((await restarted.timeout(runId, "ask"))?.status).toBe("succeeded")
+      expect(path(runId)).toEqual(["start", "ask", "late"])
+    })
+  })
+
+  describe("node logs", () => {
+    const talker: Executor<"agent"> = {
+      async run(_node, ctx) {
+        ctx.log?.({ kind: "text", text: "looking" })
+        ctx.log?.({ kind: "tool", tool: "Read", input: "{}" })
+        ctx.log?.({ kind: "tool-result", tool: "Read", text: "missing", error: true })
+
+        return { kind: "finished", output: { ok: true } }
+      },
+    }
+    const talkFlow = () =>
+      flow(
+        [
+          { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+          { id: "think", type: "agent", label: "Think", prompt: "go", output: {}, ...at },
+          { id: "say", type: "script", label: "Say", cmd: node("console.log('hi')"), ...at },
+        ],
+        [
+          { id: "s-t", from: "start", to: "think" },
+          { id: "t-s", from: "think", to: "say" },
+        ],
+      )
+
+    it("records each entry a node logs as a node.log event between its start and finish", async () => {
+      engine = new Engine({ log, executors: { ...basicExecutors, agent: talker }, workspaces: new SharedFolder(workspace) })
+      const runId = engine.start(talkFlow(), {})
+
+      expect(await engine.run(runId)).toMatchObject({ status: "succeeded" })
+      const mine = log.read(runId).filter(e => "nodeId" in e && e.nodeId === "think").map(e => (e.kind === "node.log" ? e.entry : e.kind))
+      expect(mine).toEqual(["node.started", { kind: "text", text: "looking" }, { kind: "tool", tool: "Read", input: "{}" }, { kind: "tool-result", tool: "Read", text: "missing", error: true }, "node.finished"])
+      expect(log.read(runId)).toContainEqual(expect.objectContaining({ kind: "node.log", nodeId: "say", entry: { kind: "output", stream: "stdout", text: "hi" } }))
+    })
+
+    it("folds the same state with or without the log events", async () => {
+      engine = new Engine({ log, executors: { ...basicExecutors, agent: talker }, workspaces: new SharedFolder(workspace) })
+      const f = talkFlow()
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      const events = log.read(runId)
+      const withLogs = new RunState(f, runId, events)
+      const without = new RunState(f, runId, events.filter(e => e.kind !== "node.log"))
+      expect(withLogs.data()).toEqual(without.data())
+      expect(withLogs.ready()).toEqual(without.ready())
+      expect(withLogs.spentUsd).toBe(without.spentUsd)
     })
   })
 })

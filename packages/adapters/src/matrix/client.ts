@@ -151,3 +151,14 @@ export class MatrixClient {
     })
   }
 }
+
+// Keys are left out rather than undefined, so a Flow sees only the fields a message has; a thread reply has both.
+export function relation(content: Record<string, unknown>): { threadRoot?: string; replyTo?: string } {
+  const rel = content["m.relates_to"] as { rel_type?: unknown; event_id?: unknown; "m.in_reply_to"?: { event_id?: unknown } } | undefined
+  const threadRoot = rel?.rel_type === "m.thread" && typeof rel.event_id === "string" ? rel.event_id : undefined
+  const replyTo = rel?.["m.in_reply_to"]?.event_id
+  return {
+    ...(threadRoot && { threadRoot }),
+    ...(typeof replyTo === "string" && replyTo && { replyTo }),
+  }
+}
