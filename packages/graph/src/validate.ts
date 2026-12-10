@@ -1,6 +1,7 @@
 import jsonata from "jsonata"
 import { z } from "zod"
 import { Flow, type FlowEdge, type FlowNode } from "./schema.ts"
+import { isKnownRef } from "./references.ts"
 import { templateRefs } from "./templates.ts"
 
 export type Issue = { path: string; message: string }
@@ -233,9 +234,7 @@ function checkTemplates({ nodes }: Flow): Issue[] {
   for (const node of nodes) {
     for (const [field, text] of templatedFields(node)) {
       for (const ref of templateRefs(text)) {
-        const [root, id] = ref.split(".")
-        const valid = root === "trigger" || root === "run" || (root === "nodes" && id !== undefined && ids.has(id))
-        if (!valid) issues.push({ path: `nodes.${node.id}.${field}`, message: `unknown reference {{${ref}}}` })
+        if (!isKnownRef(ref, ids)) issues.push({ path: `nodes.${node.id}.${field}`, message: `unknown reference {{${ref}}}` })
       }
     }
   }

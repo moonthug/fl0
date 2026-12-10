@@ -1,5 +1,6 @@
-import { useState } from "react"
-import type { Flow, FlowEdge, FlowNode, Issue } from "@fl0/graph"
+import { useEffect, useState } from "react"
+import type { Flow, FlowEdge, FlowNode, Issue, OutputCatalog } from "@fl0/graph"
+import { api } from "../lib/api.ts"
 import type { FlowPatch } from "../lib/draft.ts"
 import {
   checkFlowId, checkId, DEFAULT_BRANCH, edgeFields, flowFields, flowIssues, issuesFor, nodeFields, type Field, type FlowField,
@@ -123,8 +124,26 @@ type FormProps<T> = {
   onSelect(selection: Selection): void
 }
 
+// Fetched once: the adapters' outputs only change when the server restarts.
+let catalogOnce: Promise<OutputCatalog> | undefined
+
+// Until it loads, or if it can't, suggestions still cover agents, scripts and gates.
+function useCatalog(): OutputCatalog | undefined {
+  const [catalog, setCatalog] = useState<OutputCatalog>()
+  useEffect(() => {
+    let live = true
+    catalogOnce ??= api.catalog().catch(() => ({}))
+    void catalogOnce.then(c => live && setCatalog(c))
+
+    return () => { live = false }
+  }, [])
+
+  return catalog
+}
+
 function NodeForm({ tab, flow, node, issues, update, onSelect }: FormProps<FlowNode> & { node: FlowNode }) {
   const fields = nodeFields(node.type)
+  const catalog = useCatalog()
   const commit = (key: string) => (value: unknown) => {
     update(node.id, { [key]: value } as Partial<FlowNode>)
     if (key === "id") onSelect({ kind: "node", id: value as string })
@@ -138,6 +157,7 @@ function NodeForm({ tab, flow, node, issues, update, onSelect }: FormProps<FlowN
       check={field.key === "id" ? v => checkId("node", v as string, node.id, flow) : undefined}
       issues={issues.get(field.key)}
       tall={tall}
+      templates={field.kind === "template" ? { flow, nodeId: node.id, catalog } : undefined}
     />
   )
 

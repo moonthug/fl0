@@ -1,5 +1,7 @@
 import { useState } from "react"
 import { labelOf, readField, sameRaw, toRaw, type Field, type Raw } from "../lib/schemaForm.ts"
+import type { TemplateContext } from "../lib/templateSuggest.ts"
+import { TemplateEditor } from "./TemplateEditor.tsx"
 
 type Props = {
   field: Field
@@ -12,10 +14,12 @@ type Props = {
   tall?: boolean
   // Why the field can't be changed, such as a saved Flow's id; shown under it in place of an editor.
   readOnly?: string
+  // The node a template field belongs to, for its {{…}} suggestions.
+  templates?: TemplateContext
 }
 
 // Holds what was typed until it is valid, so the draft only ever receives values the schema accepts.
-export function FieldEditor({ field, value, onCommit, check, issues = [], tall, readOnly }: Props) {
+export function FieldEditor({ field, value, onCommit, check, issues = [], tall, readOnly, templates }: Props) {
   const [pending, setPending] = useState<{ raw: Raw; error?: string }>()
   const raw = pending?.raw ?? toRaw(field, value)
   const error = pending?.error ?? issues[0]
@@ -31,7 +35,7 @@ export function FieldEditor({ field, value, onCommit, check, issues = [], tall, 
     setPending(sameRaw(toRaw(field, read.value), next) ? undefined : { raw: next })
   }
 
-  const props = { id, raw, error, change, field, tall }
+  const props = { id, raw, error, change, field, tall, templates }
 
   return (
     <fieldset className="fieldset" onBlur={() => pending && !pending.error && setPending(undefined)}>
@@ -47,10 +51,13 @@ export function FieldEditor({ field, value, onCommit, check, issues = [], tall, 
   )
 }
 
-type WidgetProps = { id: string; raw: Raw; error?: string; change(next: Raw): void; field: Field; tall?: boolean }
+type WidgetProps = { id: string; raw: Raw; error?: string; change(next: Raw): void; field: Field; tall?: boolean; templates?: TemplateContext }
 
-function Widget({ id, raw, error, change, field, tall }: WidgetProps) {
+function Widget({ id, raw, error, change, field, tall, templates }: WidgetProps) {
   switch (field.kind) {
+    case "template":
+      if (templates) return <TemplateEditor id={id} label={labelOf(field.key)} value={raw as string} context={templates} invalid={!!error} tall={tall} onChange={change} />
+    // falls through: without a node to suggest from, a template is plain text.
     case "textarea":
     case "json":
       return (
