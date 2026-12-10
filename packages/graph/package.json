@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "croner": "^11.1.0",
     "jsonata": "^2.3.2",
     "zod": "^4.6.7"
   },

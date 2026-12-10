@@ -1,3 +1,4 @@
+import { Cron } from "croner"
 import jsonata from "jsonata"
 import { z } from "zod"
 import { Flow, type FlowEdge, type FlowNode } from "./schema.ts"
@@ -155,9 +156,21 @@ function checkTriggers({ nodes, edges }: Flow): Issue[] {
     if (edges.some(e => e.to === trigger.id)) {
       issues.push({ path: `nodes.${trigger.id}`, message: "a trigger cannot have incoming edges" })
     }
+    if (trigger.source === "cron") issues.push(...checkSchedule(trigger.id, trigger.cron))
   }
 
   return issues
+}
+
+function checkSchedule(id: string, cron: string | undefined): Issue[] {
+  if (!cron?.trim()) return [{ path: `nodes.${id}.cron`, message: "a cron trigger needs a schedule, such as \"0 12 * * *\" for noon every day" }]
+  try {
+    new Cron(cron, { paused: true })
+  } catch (err) {
+    return [{ path: `nodes.${id}.cron`, message: `not a valid cron schedule: ${(err as Error).message}` }]
+  }
+
+  return []
 }
 
 // Every cycle must be bounded: with the limited edges removed, the graph must be acyclic.

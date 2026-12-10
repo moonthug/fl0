@@ -159,4 +159,70 @@ describe("fl0 watch", () => {
     await expect(make(flow("z", "issue.ready", {})).start()).rejects.toThrow(/z\/start: bad config/)
     expect(stub.watchers).toEqual([])
   })
+
+  describe("cron triggers", () => {
+    const daily = Flow.parse({
+      id: "daily", name: "daily", version: 1, policy: { budgetUsd: 1 },
+      nodes: [{ id: "noon", type: "trigger", label: "Noon", source: "cron", cron: "0 12 * * *", ...at }],
+      edges: [],
+    })
+
+    // A schedule that ticks only when the test says so.
+    function stubSchedule() {
+      const jobs: { cron: string; tick: () => void; stopped: boolean }[] = []
+      const schedule = (cron: string, tick: () => void) => {
+        const job = { cron, tick, stopped: false }
+        jobs.push(job)
+
+        return { stop: () => void (job.stopped = true), next: () => new Date("2026-12-10T12:00:00Z") }
+      }
+
+      return { jobs, schedule }
+    }
+
+    it("starts a run on each tick, with when it fired", async () => {
+      const { jobs, schedule } = stubSchedule()
+      const { runs, start } = stubRuns()
+      const lines: string[] = []
+      const watcher = new Watcher({ flows: [daily], adapters: {}, start, schedule, print: l => lines.push(l) })
+
+      expect(await watcher.start()).toBe(1)
+      expect(jobs.map(j => j.cron)).toEqual(["0 12 * * *"])
+      expect(lines[0]).toMatch(/^watching daily\/noon \(cron 0 12 \* \* \*, next /)
+
+      jobs[0]!.tick()
+      expect(runs).toHaveLength(1)
+      expect(runs[0]!.trigger).toMatchObject({ cron: "0 12 * * *", firedAt: expect.any(String) })
+    })
+
+    it("skips a tick while the last run from the same trigger is still going", async () => {
+      const { jobs, schedule } = stubSchedule()
+      const { runs, start } = stubRuns()
+      const lines: string[] = []
+      const watcher = new Watcher({ flows: [daily], adapters: {}, start, schedule, print: l => lines.push(l) })
+      await watcher.start()
+
+      jobs[0]!.tick()
+      jobs[0]!.tick()
+      expect(runs).toHaveLength(1)
+      expect(lines.at(-1)).toBe("cron daily/noon: run run-1 (daily) is still going, so daily does not start")
+
+      runs[0]!.finish()
+      await new Promise(r => setTimeout(r, 0))
+      jobs[0]!.tick()
+      expect(runs).toHaveLength(2)
+    })
+
+    it("stops the schedule when the watcher stops", async () => {
+      const { jobs, schedule } = stubSchedule()
+      const { runs, start } = stubRuns()
+      const watcher = new Watcher({ flows: [daily], adapters: {}, start, schedule, print: () => {} })
+      await watcher.start()
+      await watcher.stop()
+
+      expect(jobs[0]!.stopped).toBe(true)
+      jobs[0]!.tick()
+      expect(runs).toEqual([])
+    })
+  })
 })

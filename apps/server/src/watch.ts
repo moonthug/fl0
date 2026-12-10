@@ -1,14 +1,25 @@
 import type { Adapter } from "@fl0/adapters"
 import type { Flow } from "@fl0/graph"
+import { Cron } from "croner"
 
 // Starts one Run and settles when it ends; the signal asks it to stop.
 export type StartRun = (flow: Flow, trigger: unknown, signal: AbortSignal) => { runId: string; done: Promise<unknown> }
+
+// Calls tick on each match of a cron expression in local time, until stopped.
+export type Schedule = (cron: string, tick: () => void) => { stop: () => void; next: () => Date | null }
+
+export const cronSchedule: Schedule = (cron, tick) => {
+  const job = new Cron(cron, tick)
+
+  return { stop: () => job.stop(), next: () => job.nextRun() }
+}
 
 export interface WatchOptions {
   flows: Flow[]
   adapters: Record<string, Adapter>
   start: StartRun
   print?: (line: string) => void
+  schedule?: Schedule
 }
 
 interface ActiveRun {
@@ -57,12 +68,30 @@ export class Watcher {
       this.print(`watching ${w.label}`)
     }
 
-    return watches.length
+    return watches.length + this.startSchedules()
   }
 
-  private fire(flow: Flow, payload: unknown) {
+  // A tick while the trigger's last run is still going is skipped, and a tick missed while not watching is never made up.
+  private startSchedules(): number {
+    const schedule = this.options.schedule ?? cronSchedule
+    let count = 0
+
+    for (const flow of this.options.flows) {
+      for (const node of flow.nodes) {
+        if (node.type !== "trigger" || node.source !== "cron" || !node.cron) continue
+        const where = `${flow.id}/${node.id}`
+        const job = schedule(node.cron, () => this.fire(flow, { firedAt: new Date().toISOString(), cron: node.cron }, `cron ${where}`))
+        this.stops.push(job.stop)
+        this.print(`watching ${where} (cron ${node.cron}, next ${job.next()?.toLocaleString() ?? "never"})`)
+        count++
+      }
+    }
+
+    return count
+  }
+
+  private fire(flow: Flow, payload: unknown, subject = subjectOf(payload)) {
     if (this.controller.signal.aborted) return
-    const subject = subjectOf(payload)
     const busy = subject ? this.active.get(subject) : undefined
     if (busy) {
       this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is still going, so ${flow.id} does not start`)

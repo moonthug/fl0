@@ -75,7 +75,7 @@ async function run([target, ...pairs]: string[]) {
   return outcome.status === "succeeded" ? 0 : 1
 }
 
-// fl0 watch [flows/*.json]: starts a run each time an adapter trigger fires, until SIGINT or SIGTERM.
+// fl0 watch [flows/*.json]: starts a run each time an adapter trigger fires or a cron trigger ticks, until SIGINT or SIGTERM.
 async function watch(files: string[]) {
   const entries = files.length ? await Promise.all(files.map(f => folder.load(resolve(cwd, f)))) : await folder.list()
   const flows = entries.flatMap(entry => {
@@ -116,7 +116,7 @@ async function watch(files: string[]) {
     return 1
   }
   if (count === 0) {
-    console.log("no adapter triggers to watch")
+    console.log("no adapter or cron triggers to watch")
 
     return 0
   }
@@ -198,7 +198,7 @@ function usage(code: number) {
     "usage: pnpm fl0 validate [flows/*.json]",
     "       pnpm fl0 flows [flows/*.json]   list each flow with its triggers",
     "       pnpm fl0 run <flow> [key=value ...]",
-    "       pnpm fl0 watch [flows/*.json]   start a run each time an adapter trigger fires",
+    "       pnpm fl0 watch [flows/*.json]   start a run each time an adapter trigger fires or a cron trigger ticks",
     "       pnpm fl0 release [<tag>]   tag, install and pin a release; no tag shows the pinned one",
     "       pnpm fl0 browse <steps.mjs> [out-dir]   start the app and run steps({ page, url, shot }) in Chromium",
   ].join("\n"))

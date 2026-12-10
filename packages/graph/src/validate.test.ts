@@ -31,6 +31,26 @@ describe("validateFlow", () => {
     expect(validateFlow(f).ok).toBe(true)
   })
 
+  it.each([
+    ["no schedule", undefined, /needs a schedule/],
+    ["a malformed schedule", "every day at noon", /not a valid cron schedule/],
+    ["an out-of-range field", "0 25 * * *", /not a valid cron schedule/],
+  ])("rejects a cron trigger with %s", (_, cron, message) => {
+    const f = clone()
+    f.nodes.push({ id: "daily", type: "trigger", label: "Daily", source: "cron", ...(cron ? { cron } : {}), x: 0, y: 0 })
+    f.edges.push({ id: "daily-fix", from: "daily", to: "fix" })
+
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "nodes.daily.cron", message: expect.stringMatching(message) }] })
+  })
+
+  it("accepts a cron trigger with a valid schedule", () => {
+    const f = clone()
+    f.nodes.push({ id: "daily", type: "trigger", label: "Daily", source: "cron", cron: "0 12 * * *", x: 0, y: 0 })
+    f.edges.push({ id: "daily-fix", from: "daily", to: "fix" })
+
+    expect(validateFlow(f).ok).toBe(true)
+  })
+
   it("rejects an edge to an unknown node", () => {
     const f = clone()
     f.edges.push({ id: "bad", from: "fix", to: "nowhere" })
