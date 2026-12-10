@@ -4,6 +4,7 @@ import {
 } from "@xyflow/react"
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react"
 import { RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
+import { HumanQuestions } from "./components/HumanQuestions.tsx"
 import { Inspector } from "./components/Inspector.tsx"
 import { NODE_DRAG_TYPE, Palette } from "./components/Palette.tsx"
 import { SaveButton } from "./components/SaveButton.tsx"
@@ -34,6 +35,8 @@ export function App() {
   return (
     <ReactFlowProvider>
       <Editor />
+      {/* Questions come from any run, whichever Flow the canvas shows. */}
+      <HumanQuestions />
     </ReactFlowProvider>
   )
 }

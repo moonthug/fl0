@@ -4,7 +4,8 @@ export type NodeSkill = { name: string; source: "repo" | "library"; hash: string
 
 export type NodeResult =
   | { kind: "finished"; output: unknown; costUsd?: number; sessionId?: string; skills?: NodeSkill[] }
-  | { kind: "waiting"; until: Date }
+  // question is what a human node asks, rendered, so the canvas can show it.
+  | { kind: "waiting"; until: Date; question?: string }
   // cause names the kind of failure for a Flow to route on, such as "agent:error_max_turns"; reason is for people.
   // sessionId is the agent session a failed attempt left, so a retry can resume it rather than start over.
   | { kind: "failed"; reason: string; cause?: string; costUsd?: number; sessionId?: string; skills?: NodeSkill[] }

@@ -1,8 +1,9 @@
 import { MarkerType, type Edge, type Node } from "@xyflow/react"
-import { isFailure, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode } from "@fl0/graph"
+import { isFailure, isTimeout, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode } from "@fl0/graph"
 import { NO_BOTTOM, NO_TOP, YES, isNoEdge, noSide } from "./decisionPorts.ts"
 import type { IssueTargets } from "./issues.ts"
 import { estimatedSize, type Size } from "./layout.ts"
+import { TIMEOUT } from "./timeoutPort.ts"
 
 export type StepNode = Node<{ node: FlowNode; invalid: boolean }, "step">
 // The marker the run's failure edge leaves from: not a node of the Flow, so it can't be moved, selected or deleted.
@@ -16,6 +17,8 @@ const RUN_GAP = 160
 const INVALID_MARKER = { type: MarkerType.ArrowClosed, color: "#ff6b4e" }
 // A failure edge is drawn dashed in the same error colour; see .edge-failure in app.css.
 const FAILURE_MARKER = INVALID_MARKER
+// A timeout edge is drawn in the theme's --color-warning, with a clock-tick dash; see .edge-timeout in app.css.
+const TIMEOUT_MARKER = { type: MarkerType.ArrowClosed, color: "#f7e463" }
 
 // `sizeOf` gives the drawn size where the canvas knows it, so a decision's no port faces its target's true centre.
 export function toFlow(
@@ -35,6 +38,7 @@ export function toFlow(
     const from = byId.get(edge.from)
     const back = runsBack(edge.from, edge.to)
     const loop = back ? { targetHandle: "loop-in" } : {}
+    if (from?.type === "human" && isTimeout(edge)) return { sourceHandle: TIMEOUT, ...loop }
     if (from?.type !== "decision" || edge.from === edge.to) return back ? { sourceHandle: "loop-out", ...loop } : {}
     if (!isNoEdge(edge)) return { sourceHandle: back ? "loop-out" : YES, ...loop }
     const to = byId.get(edge.to)
@@ -65,11 +69,19 @@ export function toFlow(
     label: [edge.label, edge.maxTraversals && `max ${edge.maxTraversals}`].filter(Boolean).join(" · ") || undefined,
     markerEnd: { type: MarkerType.ArrowClosed },
     ...(isFailure(edge) && { className: "edge-failure", markerEnd: FAILURE_MARKER }),
-    ...(invalid?.edges.has(edge.id) && { className: isFailure(edge) ? "edge-failure edge-invalid" : "edge-invalid", markerEnd: INVALID_MARKER }),
+    ...(isTimeout(edge) && { className: "edge-timeout", markerEnd: TIMEOUT_MARKER }),
+    ...(invalid?.edges.has(edge.id) && { className: `${kindClass(edge)}edge-invalid`, markerEnd: INVALID_MARKER }),
     animated: edge.maxTraversals !== undefined,
   }))
 
   return { nodes, edges }
+}
+
+// Full class strings, so Tailwind and app.css see them whole.
+function kindClass(edge: FlowEdge): string {
+  if (isFailure(edge)) return "edge-failure "
+
+  return isTimeout(edge) ? "edge-timeout " : ""
 }
 
 // Under the Flow's bottom-left corner, so its edge runs below every node and enters its target from beneath.

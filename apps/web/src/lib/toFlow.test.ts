@@ -171,3 +171,22 @@ describe("toFlow with failure edges", () => {
     expect(edge.className).toBe("edge-failure edge-invalid")
   })
 })
+
+describe("toFlow with timeout edges", () => {
+  const asking: Flow = {
+    ...flow,
+    nodes: [...flow.nodes, { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ok?", timeoutMin: 5, x: 150, y: 200 }] as Flow["nodes"],
+    edges: [...flow.edges, { id: "ask-b", from: "ask", to: "b" }, { id: "ask-late", from: "ask", to: "b", on: "timeout" }, { id: "ask-back", from: "ask", to: "a", on: "timeout" }],
+  }
+  const edge = (id: string) => toFlow(asking).edges.find(e => e.id === id)!
+
+  it("draws a timeout edge from the human node's own timeout port, dashed in the warning colour", () => {
+    expect(edge("ask-late")).toMatchObject({ sourceHandle: "timeout", className: "edge-timeout", markerEnd: { color: "#f7e463" } })
+    expect(edge("ask-b").className).toBeUndefined()
+    expect(edge("ask-b").sourceHandle).toBeUndefined()
+  })
+
+  it("keeps a backward timeout edge on its port, entering its target from below", () => {
+    expect(edge("ask-back")).toMatchObject({ sourceHandle: "timeout", targetHandle: "loop-in", className: "edge-timeout" })
+  })
+})

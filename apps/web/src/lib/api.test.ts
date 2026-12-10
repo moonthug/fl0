@@ -35,3 +35,20 @@ describe("api.save", () => {
     expect(await api.save(flow)).toMatchObject({ ok: false, status: 409, issues: [] })
   })
 })
+
+describe("api.answer", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("POSTs the answer to its run", async () => {
+    const fetch = answer(202, { runId: "r1" })
+
+    expect(await api.answer("r1", "ask", "yes")).toEqual({ ok: true })
+    expect(fetch).toHaveBeenCalledWith("/api/runs/r1/answer", expect.objectContaining({ method: "POST", body: JSON.stringify({ nodeId: "ask", answer: "yes" }) }))
+  })
+
+  it("passes on why the server refused", async () => {
+    answer(409, { error: "ask is not waiting for an answer" })
+
+    expect(await api.answer("r1", "ask", "yes")).toEqual({ ok: false, error: "ask is not waiting for an answer" })
+  })
+})
