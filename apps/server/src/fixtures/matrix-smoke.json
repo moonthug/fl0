@@ -1,0 +1,48 @@
+{
+  "id": "matrix-smoke",
+  "name": "Matrix smoke test",
+  "version": 1,
+  "policy": { "budgetUsd": 0.1, "guard": [], "protect": [] },
+  "workspace": { "type": "shared" },
+  "nodes": [
+    { "id": "start", "label": "Run by hand with room=", "x": 0, "y": 0, "join": "any", "type": "trigger", "source": "manual" },
+    {
+      "id": "post",
+      "label": "Post a message",
+      "x": 300,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "matrix",
+      "op": "sendMessage",
+      "args": { "room": "{{trigger.room}}", "markdown": "**fl0 matrix smoke test**: a message, a reply and a reaction" }
+    },
+    {
+      "id": "answer",
+      "label": "Reply to it",
+      "x": 600,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "matrix",
+      "op": "reply",
+      "args": { "room": "{{trigger.room}}", "eventId": "{{nodes.post.output.eventId}}", "markdown": "a reply in _thread_" }
+    },
+    {
+      "id": "done",
+      "label": "React ✅",
+      "x": 900,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "matrix",
+      "op": "react",
+      "args": { "room": "{{trigger.room}}", "eventId": "{{nodes.post.output.eventId}}", "key": "✅" }
+    }
+  ],
+  "edges": [
+    { "id": "start-post", "from": "start", "to": "post" },
+    { "id": "post-answer", "from": "post", "to": "answer" },
+    { "id": "answer-done", "from": "answer", "to": "done" }
+  ]
+}
