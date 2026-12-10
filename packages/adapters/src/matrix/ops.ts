@@ -101,19 +101,17 @@ export function matrixOps(client: () => Promise<MatrixClient>) {
       },
     }),
 
-    // Lets a Flow read a thread's first message, e.g. to find the ticket a question was about; mine says the bot sent it.
+    // Lets a Flow read a thread's first message, e.g. to find the ticket a question was about.
     readMessage: op({
       input: z.object({ room: Room, eventId: z.string().min(1) }),
-      output: z.object({ sender: z.string(), body: z.string(), mine: z.boolean(), threadRoot: z.string().optional() }),
+      output: z.object({ sender: z.string(), body: z.string(), threadRoot: z.string().optional() }),
       async run({ room, eventId }) {
         const c = await client()
         const roomId = await c.room(room)
         const event = await c.event(roomId, eventId)
         if (typeof event.content.body !== "string") throw new Error(`event ${eventId} in ${roomId} is not a text message`)
         const { threadRoot } = relation(event.content)
-        const mine = event.sender === (await c.whoami())
-
-        return { sender: event.sender, body: event.content.body, mine, ...(threadRoot && { threadRoot }) }
+        return { sender: event.sender, body: event.content.body, ...(threadRoot && { threadRoot }) }
       },
     }),
 

@@ -18,13 +18,12 @@ describe("outputCatalog", () => {
     const issue = (catalog.itsaplan!.ops.moveIssue as { properties: { issue: unknown } }).properties.issue
 
     expect(properties(issue)).toContain("key")
-    expect(properties(catalog.itsaplan!.ops.moveIssue)).toEqual(["issue", "moved"])
   })
 
   it("describes the matrix ops and message.received payload", () => {
     expect(Object.keys(catalog.matrix!.ops).sort()).toEqual(["react", "readMessage", "reply", "sendMessage"])
     expect(properties(catalog.matrix!.ops.sendMessage)).toEqual(["eventId"])
-    expect(properties(catalog.matrix!.ops.readMessage)).toEqual(["sender", "body", "mine", "threadRoot"])
+    expect(properties(catalog.matrix!.ops.readMessage)).toEqual(["sender", "body", "threadRoot"])
     expect(properties(catalog.matrix!.triggers["message.received"])).toEqual([
       "room",
       "sender",

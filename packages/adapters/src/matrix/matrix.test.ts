@@ -127,14 +127,7 @@ describe("readMessage", () => {
     expect(await s.run("readMessage", { room: "#fl0:fake.server", eventId: root })).toStrictEqual({
       sender: "@ann:fake.server",
       body: "FL0-93: which way?",
-      mine: false,
     })
-  })
-
-  it("says when the bot sent the message", async () => {
-    const s = setup()
-    const { eventId } = await s.run("sendMessage", { room: s.hs.rooms.plain, markdown: "**FL0-94** needs an answer" })
-    expect(await s.run("readMessage", { room: s.hs.rooms.plain, eventId })).toMatchObject({ sender: s.hs.bot, body: "FL0-94 needs an answer", mine: true })
   })
 
   it("returns the threadRoot of a message in a thread", async () => {
@@ -147,7 +140,6 @@ describe("readMessage", () => {
     expect(await s.run("readMessage", { room: s.hs.rooms.plain, eventId: answer })).toStrictEqual({
       sender: "@bob:fake.server",
       body: "left",
-      mine: false,
       threadRoot: root,
     })
   })
