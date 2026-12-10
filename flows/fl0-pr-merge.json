@@ -1,7 +1,7 @@
 {
   "id": "fl0-pr-merge",
   "name": "FL0 merge approved PRs",
-  "version": 2,
+  "version": 3,
   "policy": {
     "budgetUsd": 4,
     "guard": [
@@ -137,7 +137,7 @@
       "cmd": [
         "sh",
         "-c",
-        "set -e\ngit fetch -q origin main \"+refs/heads/$1:refs/fl0/pr-head\"\ngit reset -q --hard refs/fl0/pr-head\nif [ \"$(git rev-parse HEAD)\" != \"$2\" ]; then echo \"the PR's head moved since it was approved\"; exit 1; fi\nif git -c commit.gpgsign=false -c user.name=\"$3\" -c user.email=\"$4\" rebase -q origin/main; then echo rebased; else echo conflicts; fi",
+        "set -e\ngit fetch -q origin main \"+refs/heads/$1:refs/fl0/pr-head\"\ngit reset -q --hard refs/fl0/pr-head\nif [ \"$(git rev-parse HEAD)\" != \"$2\" ]; then echo \"the PR's head moved since it was approved\"; exit 1; fi\nif git -c user.name=\"$3\" -c user.email=\"$4\" rebase -q origin/main; then echo rebased; else echo conflicts; fi",
         "rebase",
         "{{trigger.head}}",
         "{{trigger.commit}}",
@@ -153,7 +153,7 @@
       "y": 420,
       "join": "any",
       "type": "agent",
-      "prompt": "A rebase of fl0's PR #{{trigger.number}}, \"{{nodes.pr.output.title}}\", onto main has stopped on conflicts in your working directory. A person approved the PR, so finish the rebase without changing what it does.\n\nAt each stop, read `git status` and every conflicted file, and resolve each conflict so that both main's change and the PR's change survive. Then `git add` the files and run `GIT_EDITOR=true git -c commit.gpgsign=false -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" rebase --continue`. Repeat until the rebase is done. Change nothing a conflict doesn't need. Leave pushing and merging to the Flow, and don't commit outside the rebase.\n\nIf a conflict can only be resolved by guessing what someone meant, or it is in a file you may not edit, run `git rebase --abort` instead and say why.\n\nAnswer with resolved (true only when the rebase finished) and summary: file by file, what conflicted and how you resolved it.",
+      "prompt": "A rebase of fl0's PR #{{trigger.number}}, \"{{nodes.pr.output.title}}\", onto main has stopped on conflicts in your working directory. A person approved the PR, so finish the rebase without changing what it does.\n\nAt each stop, read `git status` and every conflicted file, and resolve each conflict so that both main's change and the PR's change survive. Then `git add` the files and run `GIT_EDITOR=true git -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" rebase --continue`. Repeat until the rebase is done. Change nothing a conflict doesn't need. Leave pushing and merging to the Flow, and don't commit outside the rebase.\n\nIf a conflict can only be resolved by guessing what someone meant, or it is in a file you may not edit, run `git rebase --abort` instead and say why.\n\nAnswer with resolved (true only when the rebase finished) and summary: file by file, what conflicted and how you resolved it.",
       "skills": [],
       "tools": [
         "Read",
