@@ -23,6 +23,7 @@ Draw a flow, and run it. Agent nodes run the Claude Agent SDK with the skills yo
 pnpm install
 pnpm dev                 # server on :4317, canvas on :5173
 pnpm fl0 validate        # check every flow in flows/
+pnpm fl0 flows           # list every flow with its triggers
 pnpm fl0 run self-check  # run a flow: here, fl0 typechecks and tests itself
 pnpm typecheck && pnpm test
 ```

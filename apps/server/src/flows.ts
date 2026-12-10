@@ -6,6 +6,27 @@ export type FlowEntry =
   | { id: string; file: string; ok: true; flow: Flow }
   | { id: string; file: string; ok: false; issues: Issue[] }
 
+type TriggerNode = Extract<Flow["nodes"][number], { type: "trigger" }>
+
+export function describeTrigger(node: TriggerNode): string {
+  if (node.source === "manual") return "manual"
+  if (node.source === "cron") return `cron ${node.cron}`
+
+  const config = Object.keys(node.config).sort().map(k => `${k}=${node.config[k]}`)
+
+  return `adapter ${node.adapter} ${node.event}${config.length ? ` (${config.join(", ")})` : ""}`
+}
+
+// One heading line per flow and one indented line per trigger; an invalid flow is marked, never hidden.
+export function describeFlows(entries: FlowEntry[]): string[] {
+  return entries.flatMap(entry => [
+    entry.id,
+    ...(entry.ok
+      ? entry.flow.nodes.flatMap(n => (n.type === "trigger" ? [`  ${describeTrigger(n)}`] : []))
+      : ["  ✗ not valid; see pnpm fl0 validate"]),
+  ])
+}
+
 export class FlowFolder {
   // `skills` lists the skill names a flow may pin, read fresh on every load; `adapters` are what store and trigger nodes may name.
   constructor(

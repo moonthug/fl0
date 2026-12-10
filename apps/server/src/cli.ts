@@ -2,7 +2,7 @@ import { resolve } from "node:path"
 import { SkillLibrary } from "@fl0/engine"
 import { adapters } from "./adapters.ts"
 import { makeEngine } from "./engine.ts"
-import { FlowFolder } from "./flows.ts"
+import { describeFlows, FlowFolder } from "./flows.ts"
 import { fl0Home, flowsDir, libraryDir, release, repoRoot, runsOwnRepo, workRepo } from "./paths.ts"
 import { Releases } from "./releases.ts"
 import { printEvent } from "./run-printer.ts"
@@ -27,6 +27,15 @@ async function validate(files: string[]) {
   }
 
   return entries.every(e => e.ok) ? 0 : 1
+}
+
+// fl0 flows [flows/*.json]: lists each flow with its triggers, and exits 0 even for invalid ones because listing isn't validating.
+async function flows(files: string[]) {
+  const entries = files.length ? await Promise.all(files.map(f => folder.load(resolve(cwd, f)))) : await folder.list()
+
+  for (const line of describeFlows(entries)) console.log(line)
+
+  return 0
 }
 
 // fl0 run <flow id or file> [key=value ...]; dotted keys nest, so issue.key=FL0-1 gives { issue: { key } }.
@@ -166,6 +175,7 @@ function triggerFrom(pairs: string[]) {
 function usage(code: number) {
   console.log([
     "usage: pnpm fl0 validate [flows/*.json]",
+    "       pnpm fl0 flows [flows/*.json]   list each flow with its triggers",
     "       pnpm fl0 run <flow> [key=value ...]",
     "       pnpm fl0 watch [flows/*.json]   start a run each time an adapter trigger fires",
     "       pnpm fl0 release [<tag>]   tag, install and pin a release; no tag shows the pinned one",
@@ -174,7 +184,7 @@ function usage(code: number) {
   return code
 }
 
-const commands: Record<string, (args: string[]) => Promise<number>> = { validate, run, watch, release: releaseCommand }
+const commands: Record<string, (args: string[]) => Promise<number>> = { validate, flows, run, watch, release: releaseCommand }
 const [command, ...args] = process.argv.slice(2)
 const handler = command ? commands[command] : undefined
 
