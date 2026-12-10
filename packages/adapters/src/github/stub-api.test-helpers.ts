@@ -52,7 +52,8 @@ export const T0 = Date.parse("2026-12-10T12:00:00Z")
 
 export function appRoutes(options: { tokens?: string[]; expiresIn?: number; now?: () => number; repo?: string; covers?: string[] } = {}): Record<string, Route> {
   const tokens = [...(options.tokens ?? ["ghs_one", "ghs_two", "ghs_three"])]
-  const now = options.now ?? (() => T0)
+  // The App's own default clock: a fixed one made every token stale once the wall clock passed T0 + 55 minutes.
+  const now = options.now ?? Date.now
 
   return {
     [`GET /repos/${options.repo ?? "o/r"}/installation`]: req => { checkJwt(req.headers.get("authorization")); return { status: 200, body: { id: 7 } } },

@@ -45,7 +45,7 @@ describe("GithubApp.fromEnv", () => {
 
 describe("GithubApp tokens", () => {
   it("exchanges a JWT signed with the App key for an installation token", async () => {
-    const api = stubApi(appRoutes())
+    const api = stubApi(appRoutes({ now: () => T0 }))
     const app = GithubApp.fromEnv(env(), { fetch: api.fetch, now: () => T0 })!
 
     expect(await app.token("o/r")).toBe("ghs_one")
@@ -75,7 +75,7 @@ describe("GithubApp tokens", () => {
   })
 
   it("mints one token for concurrent calls", async () => {
-    const api = stubApi(appRoutes())
+    const api = stubApi(appRoutes({ now: () => T0 }))
     const app = GithubApp.fromEnv(env(), { fetch: api.fetch, now: () => T0 })!
 
     expect(await Promise.all([app.token("o/r"), app.token("o/r"), app.token("o/r")])).toEqual(["ghs_one", "ghs_one", "ghs_one"])
@@ -83,7 +83,7 @@ describe("GithubApp tokens", () => {
   })
 
   it("skips the installation lookup when FL0_GITHUB_APP_INSTALLATION is set", async () => {
-    const api = stubApi(appRoutes())
+    const api = stubApi(appRoutes({ now: () => T0 }))
     const app = GithubApp.fromEnv(env({ FL0_GITHUB_APP_INSTALLATION: "7" }), { fetch: api.fetch, now: () => T0 })!
 
     expect(await app.token("o/r")).toBe("ghs_one")
@@ -91,7 +91,7 @@ describe("GithubApp tokens", () => {
   })
 
   it("asks for a token scoped to the repo", async () => {
-    const api = stubApi(appRoutes({ covers: ["r"] }))
+    const api = stubApi(appRoutes({ now: () => T0, covers: ["r"] }))
     const app = GithubApp.fromEnv(env(), { fetch: api.fetch, now: () => T0 })!
 
     await app.token("o/r")
@@ -108,7 +108,7 @@ describe("GithubApp tokens", () => {
   })
 
   it("names the repo and FL0_GITHUB_APP_INSTALLATION when the set installation doesn't cover the repo", async () => {
-    const api = stubApi(appRoutes({ covers: ["elsewhere"] }))
+    const api = stubApi(appRoutes({ now: () => T0, covers: ["elsewhere"] }))
     const app = GithubApp.fromEnv(env({ FL0_GITHUB_APP_INSTALLATION: "7" }), { fetch: api.fetch, now: () => T0 })!
 
     await expect(app.token("o/r")).rejects.toThrow(
@@ -139,7 +139,7 @@ describe("GithubApp tokens", () => {
 
 describe("GithubApp.identity", () => {
   it("is the bot user's noreply identity, looked up once", async () => {
-    const api = stubApi(appRoutes())
+    const api = stubApi(appRoutes({ now: () => T0 }))
     const app = GithubApp.fromEnv(env(), { fetch: api.fetch, now: () => T0 })!
 
     const identity = { name: "fl0-bot[bot]", email: "9001+fl0-bot[bot]@users.noreply.github.com" }
