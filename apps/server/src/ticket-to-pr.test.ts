@@ -31,9 +31,14 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
 
   const visits: Record<string, number> = {}
   const commands: string[][] = []
+  const prompts: Record<string, string[]> = {}
   const visit = (id: string) => (visits[id] = (visits[id] ?? 0) + 1)
   const agent: Executor<"agent"> = {
-    run: async (node, ctx): Promise<NodeResult> => ({ kind: "finished", output: agents[node.id]!(visit(node.id)), sessionId: ctx.runId }),
+    run: async (node, ctx): Promise<NodeResult> => {
+      ;(prompts[node.id] ??= []).push(renderTemplate(node.prompt, ctx.data))
+
+      return { kind: "finished", output: agents[node.id]!(visit(node.id)), sessionId: ctx.runId }
+    },
   }
   const script: Executor<"script"> = {
     run: async (node, ctx) => {
@@ -56,12 +61,14 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description } }
   const runId = engine.start(flow, trigger)
 
-  return { plan, issue, ghCalls, visits, commands, adapters, done: engine.run(runId) }
+  return { plan, issue, ghCalls, visits, commands, prompts, adapters, done: engine.run(runId) }
 }
 
 describe("fl0-ticket-to-pr", () => {
   const clear = () => ({ clear: true, plan: "Add the flag in cli.ts and test it.", question: "" })
   const built = () => ({ summary: "Add --quiet to fl0 run", files: ["apps/server/src/cli.ts"] })
+  const approve = () => ({ approved: true, findings: [], summary: "Matches the ticket." })
+  const reject = () => ({ approved: false, findings: ["--quiet still prints node lines"], summary: "Not yet." })
 
   it("validates against the real adapters", () => {
     const { adapters } = setup({})
@@ -70,7 +77,7 @@ describe("fl0-ticket-to-pr", () => {
   })
 
   it("takes a clear ticket to In Progress, builds it until the gates pass, pushes and links the PR", async () => {
-    const { plan, issue, ghCalls, visits, commands, done } = setup({ triage: clear, build: built }, [1, 0])
+    const { plan, issue, ghCalls, visits, commands, done } = setup({ triage: clear, build: built, review: approve }, [1, 0])
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(visits.build).toBe(2)
@@ -79,6 +86,25 @@ describe("fl0-ticket-to-pr", () => {
     expect(commands[1]).toContain(`${issue.identifier} Add a --quiet flag`)
     expect(ghCalls.find(c => c[1] === "create")).toEqual(expect.arrayContaining(["--head", `fl0/${issue.identifier}`, "--repo", "moonthug/fl0"]))
     expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toBe("Pull request: https://github.com/moonthug/fl0/pull/7")
+  })
+
+  it("sends a build the review rejects back to the builder, and opens the PR once it approves", async () => {
+    const { visits, commands, ghCalls, prompts, done } = setup({ triage: clear, build: built, review: n => (n === 1 ? reject() : approve()) })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(visits).toMatchObject({ build: 2, review: 2 })
+    expect(prompts.build![1]).toContain("--quiet still prints node lines")
+    expect(commands.map(c => c[0])).toEqual(["pnpm", "sh"])
+    expect(ghCalls.find(c => c[1] === "create")).toEqual(expect.arrayContaining(["--body", expect.stringContaining("Review: Matches the ticket.")]))
+  })
+
+  it("stops without pushing when the review keeps rejecting", async () => {
+    const { visits, commands, ghCalls, done } = setup({ triage: clear, build: built, review: reject })
+
+    expect(await done).toMatchObject({ status: "stuck", reason: expect.stringContaining("review-fail") })
+    expect(visits).toMatchObject({ build: 3, review: 3 })
+    expect(commands.map(c => c[0])).toEqual(["pnpm"])
+    expect(ghCalls).toEqual([])
   })
 
   it("asks on the ticket and parks it in Backlog when triage finds it unclear", async () => {

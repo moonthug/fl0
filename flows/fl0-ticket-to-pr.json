@@ -10,7 +10,12 @@
       "gh pr merge",
       "gh release"
     ],
-    "protect": ["flows/**", "library/**", "packages/engine/src/guard*.ts", "packages/engine/src/executors/agent.ts"]
+    "protect": [
+      "flows/**",
+      "library/**",
+      "packages/engine/src/guard*.ts",
+      "packages/engine/src/executors/agent.ts"
+    ]
   },
   "workspace": {
     "type": "worktree",
@@ -24,7 +29,9 @@
       "source": "adapter",
       "adapter": "itsaplan",
       "event": "issue.ready",
-      "config": { "project": "FL0" },
+      "config": {
+        "project": "FL0"
+      },
       "x": 0,
       "y": 180
     },
@@ -34,7 +41,10 @@
       "label": "Ticket to In Progress",
       "adapter": "itsaplan",
       "op": "moveIssue",
-      "args": { "key": "{{trigger.issue.key}}", "state": "started" },
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "state": "started"
+      },
       "x": 300,
       "y": -20
     },
@@ -42,7 +52,11 @@
       "id": "install",
       "type": "script",
       "label": "Install",
-      "cmd": ["pnpm", "install", "--frozen-lockfile"],
+      "cmd": [
+        "pnpm",
+        "install",
+        "--frozen-lockfile"
+      ],
       "x": 300,
       "y": 180
     },
@@ -51,16 +65,30 @@
       "type": "agent",
       "label": "Triage",
       "skills": [],
-      "tools": ["Read", "Glob", "Grep"],
+      "tools": [
+        "Read",
+        "Glob",
+        "Grep"
+      ],
       "budgetUsd": 1,
       "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. If it does not, write the one question whose answer would unblock it.",
       "output": {
         "type": "object",
-        "required": ["clear", "plan", "question"],
+        "required": [
+          "clear",
+          "plan",
+          "question"
+        ],
         "properties": {
-          "clear": { "type": "boolean" },
-          "plan": { "type": "string" },
-          "question": { "type": "string" }
+          "clear": {
+            "type": "boolean"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
         }
       },
       "x": 600,
@@ -94,7 +122,10 @@
       "label": "Ticket to Backlog",
       "adapter": "itsaplan",
       "op": "moveIssue",
-      "args": { "key": "{{trigger.issue.key}}", "state": "backlog" },
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "state": "backlog"
+      },
       "x": 1200,
       "y": 400
     },
@@ -102,18 +133,39 @@
       "id": "build",
       "type": "agent",
       "label": "Build test-first",
-      "skills": ["tdd", "fl0-done"],
-      "tools": ["Read", "Edit", "Write", "Glob", "Grep", "Bash", "Skill"],
+      "skills": [
+        "tdd",
+        "fl0-done"
+      ],
+      "tools": [
+        "Read",
+        "Edit",
+        "Write",
+        "Glob",
+        "Grep",
+        "Bash",
+        "Skill"
+      ],
       "session": "resume",
       "budgetUsd": 5,
       "maxTurns": 120,
-      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}",
+      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf the review sent it back, its findings: {{nodes.review.output.findings}}",
       "output": {
         "type": "object",
-        "required": ["summary", "files"],
+        "required": [
+          "summary",
+          "files"
+        ],
         "properties": {
-          "summary": { "type": "string" },
-          "files": { "type": "array", "items": { "type": "string" } }
+          "summary": {
+            "type": "string"
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
         }
       },
       "x": 1200,
@@ -123,8 +175,50 @@
       "id": "gates",
       "type": "gate",
       "label": "Typecheck, test, validate",
-      "cmd": ["sh", "-c", "pnpm typecheck && pnpm test && pnpm fl0 validate"],
+      "cmd": [
+        "sh",
+        "-c",
+        "pnpm typecheck && pnpm test && pnpm fl0 validate"
+      ],
       "x": 1500,
+      "y": 180
+    },
+    {
+      "id": "review",
+      "type": "agent",
+      "label": "Review against the ticket",
+      "skills": [],
+      "tools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash"
+      ],
+      "budgetUsd": 1,
+      "prompt": "You are reviewing a change to fl0, the repo in your working directory, before it goes out as a pull request for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached HEAD`; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nCheck the change against the ticket line by line: every behaviour the description asks for, the exact output or format it names, and each point of its \"Done when\". Also check that the tests cover what the ticket asks for. Approve only if all of it is met. Otherwise list each gap as a finding the builder can act on.",
+      "output": {
+        "type": "object",
+        "required": [
+          "approved",
+          "findings",
+          "summary"
+        ],
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "x": 1800,
       "y": 180
     },
     {
@@ -139,7 +233,7 @@
         "{{trigger.issue.key}} {{trigger.issue.title}}",
         "{{nodes.build.output.summary}}"
       ],
-      "x": 1800,
+      "x": 2100,
       "y": 180
     },
     {
@@ -151,9 +245,9 @@
       "args": {
         "head": "{{run.branch}}",
         "title": "{{trigger.issue.key}} {{trigger.issue.title}}",
-        "body": "{{nodes.build.output.summary}}\n\nOpened by the fl0-ticket-to-pr Flow for {{trigger.issue.key}}."
+        "body": "{{nodes.build.output.summary}}\n\nReview: {{nodes.review.output.summary}}\n\nOpened by the fl0-ticket-to-pr Flow for {{trigger.issue.key}}."
       },
-      "x": 2100,
+      "x": 2400,
       "y": 180
     },
     {
@@ -162,23 +256,98 @@
       "label": "Link PR on ticket",
       "adapter": "itsaplan",
       "op": "comment",
-      "args": { "key": "{{trigger.issue.key}}", "body": "Pull request: {{nodes.pr.output.url}}" },
-      "x": 2400,
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "body": "Pull request: {{nodes.pr.output.url}}"
+      },
+      "x": 2700,
       "y": 180
     }
   ],
   "edges": [
-    { "id": "ready-board", "from": "ready", "to": "board-start" },
-    { "id": "ready-install", "from": "ready", "to": "install" },
-    { "id": "install-triage", "from": "install", "to": "triage" },
-    { "id": "triage-clear", "from": "triage", "to": "clear" },
-    { "id": "clear-yes", "from": "clear", "to": "build", "when": "output = true", "label": "yes" },
-    { "id": "clear-no", "from": "clear", "to": "ask", "when": "output = false", "label": "no" },
-    { "id": "ask-backlog", "from": "ask", "to": "board-backlog" },
-    { "id": "build-gates", "from": "build", "to": "gates" },
-    { "id": "gates-fail", "from": "gates", "to": "build", "when": "output.exitCode != 0", "maxTraversals": 3, "label": "fail" },
-    { "id": "gates-pass", "from": "gates", "to": "publish", "when": "output.exitCode = 0", "label": "pass" },
-    { "id": "publish-pr", "from": "publish", "to": "pr" },
-    { "id": "pr-board", "from": "pr", "to": "board-pr" }
+    {
+      "id": "ready-board",
+      "from": "ready",
+      "to": "board-start"
+    },
+    {
+      "id": "ready-install",
+      "from": "ready",
+      "to": "install"
+    },
+    {
+      "id": "install-triage",
+      "from": "install",
+      "to": "triage"
+    },
+    {
+      "id": "triage-clear",
+      "from": "triage",
+      "to": "clear"
+    },
+    {
+      "id": "clear-yes",
+      "from": "clear",
+      "to": "build",
+      "when": "output = true",
+      "label": "yes"
+    },
+    {
+      "id": "clear-no",
+      "from": "clear",
+      "to": "ask",
+      "when": "output = false",
+      "label": "no"
+    },
+    {
+      "id": "ask-backlog",
+      "from": "ask",
+      "to": "board-backlog"
+    },
+    {
+      "id": "build-gates",
+      "from": "build",
+      "to": "gates"
+    },
+    {
+      "id": "gates-fail",
+      "from": "gates",
+      "to": "build",
+      "when": "output.exitCode != 0",
+      "maxTraversals": 3,
+      "label": "fail"
+    },
+    {
+      "id": "gates-review",
+      "from": "gates",
+      "to": "review",
+      "when": "output.exitCode = 0",
+      "label": "pass"
+    },
+    {
+      "id": "review-pass",
+      "from": "review",
+      "to": "publish",
+      "when": "output.approved = true",
+      "label": "approved"
+    },
+    {
+      "id": "review-fail",
+      "from": "review",
+      "to": "build",
+      "when": "output.approved = false",
+      "maxTraversals": 2,
+      "label": "changes"
+    },
+    {
+      "id": "publish-pr",
+      "from": "publish",
+      "to": "pr"
+    },
+    {
+      "id": "pr-board",
+      "from": "pr",
+      "to": "board-pr"
+    }
   ]
 }
