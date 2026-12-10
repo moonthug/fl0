@@ -17,7 +17,11 @@ export interface EngineOptions {
   workspaces: Workspaces
   // Waits between retries; tests pass one that returns at once.
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+  // Runs each executor call inside a scope, such as the node's tracing span; the engine itself knows nothing of tracing.
+  nodeScope?: (runId: string, nodeId: string) => NodeScope
 }
+
+export type NodeScope = <T>(fn: () => T) => T
 
 // Resolves after ms, or as soon as the signal aborts, so a stopped run doesn't sit out its backoff.
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -223,7 +227,9 @@ export class Engine {
     try {
       const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, policy: state.flow.policy, remainingUsd: Math.max(0, state.flow.policy.budgetUsd - state.spentUsd), session: state.sessionOf(node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
 
-      return await executor.run(node, ctx, signal)
+      const scope = this.options.nodeScope?.(state.runId, node.id)
+
+      return await (scope ? scope(() => executor.run(node, ctx, signal)) : executor.run(node, ctx, signal))
     } catch (err) {
       return { kind: "failed", reason: (err as Error).message, cause: Engine.kindOf(node.type) }
     }

@@ -42,4 +42,13 @@ The tag stays local until you push it. `FL0_HOME` moves `~/.fl0`; `FL0_UNPINNED=
 
 The GitHub Adapter acts as fl0's GitHub App when `FL0_GITHUB_APP_ID` and `FL0_GITHUB_APP_KEY` (the path to its private key) are set, and `FL0_GITHUB_APP_INSTALLATION` can name the installation. Its `identity` and `push` ops work only as the App, so a Flow that commits and pushes through them needs these. Start `~/.fl0/bin/fl0` with them in its env, and leave `FL0_GITHUB_ACCOUNT` unset: the App wins over it anyway, but the account is what it falls back to if the App settings go missing.
 
+### Export Runs as OpenTelemetry traces
+
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) and `fl0 run`, `fl0 watch` and the server export each Run as a trace over OTLP/HTTP: a `fl0.run <flow>` span, one span per node execution (`invoke_agent <node>` for agent nodes) with `fl0.node.type` and `fl0.cost.usd`, and each Edge taken as an event. Claude Code's own spans (`claude_code.interaction`, LLM requests, tools) are exported to the same collector under the agent node's span, with prompt and tool content redacted. The standard `OTEL_*` variables (headers, `OTEL_SERVICE_NAME`) apply. Each agent call then waits the few seconds Claude Code takes to start its telemetry. On a machine whose managed settings own Claude Code's OTel headers, Claude Code exports to their endpoint or `localhost:4318`, not to the one fl0 is given. Unset, nothing is exported ([ADR 0004](docs/adr/0004-opentelemetry-export.md)).
+
+```bash
+docker run --rm -p 4318:4318 -p 16686:16686 jaegertracing/all-in-one
+OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318 pnpm fl0 run agent-smoke   # then open http://localhost:16686
+```
+
 Requires Node 24+ and pnpm.

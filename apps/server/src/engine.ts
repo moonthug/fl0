@@ -1,16 +1,22 @@
+import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
 import { AgentExecutor, Engine, FlowWorkspaces, GitWorktrees, SharedFolder, SkillLibrary, StoreExecutor, basicExecutors } from "@fl0/engine"
 import { SqliteEventLog, openDb } from "@fl0/db"
 import { adapters } from "./adapters.ts"
 import { dbPath, libraryDir, workRepo, worktreesDir } from "./paths.ts"
+import { type Telemetry, startTelemetry, tracedEngine, tracedQuery } from "./telemetry/index.ts"
 
 // The engine as `fl0 run` and `fl0 watch` both use it: one event log, every executor, every adapter.
-export function makeEngine(library = new SkillLibrary(libraryDir)): { engine: Engine; log: SqliteEventLog } {
+// With an OTLP endpoint set, every Run it starts is also exported as a trace.
+export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = startTelemetry()): { engine: Engine; log: SqliteEventLog; telemetry?: Telemetry } {
   const log = new SqliteEventLog(openDb(dbPath))
   const workspaces = new FlowWorkspaces({
     shared: new SharedFolder(workRepo),
     worktree: new GitWorktrees({ repo: workRepo, root: worktreesDir }),
   })
-  const executors = { ...basicExecutors, agent: new AgentExecutor({ library }), store: new StoreExecutor(adapters) }
+  const agent = new AgentExecutor({ library, ...(telemetry && { query: tracedQuery(sdkQuery) }) })
+  const options = { log, executors: { ...basicExecutors, agent, store: new StoreExecutor(adapters) }, workspaces }
 
-  return { engine: new Engine({ log, executors, workspaces }), log }
+  if (!telemetry) return { engine: new Engine(options), log }
+
+  return { engine: tracedEngine(options, telemetry.tracer), log, telemetry }
 }
