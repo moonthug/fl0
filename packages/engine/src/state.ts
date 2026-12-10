@@ -63,7 +63,7 @@ export class RunState {
   }
 
   private isReady(node: FlowNode): boolean {
-    const mine = this.events.filter(e => "nodeId" in e && e.nodeId === node.id)
+    const mine = this.events.filter(e => "nodeId" in e && e.nodeId === node.id && e.kind !== "node.log")
     const last = mine.at(-1)
     if (last?.kind === "node.started" || last?.kind === "node.waiting") return false
 

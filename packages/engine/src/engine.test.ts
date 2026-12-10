@@ -5,7 +5,9 @@ import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it } from "vitest"
 import { Engine } from "./engine.ts"
 import { MemoryEventLog } from "./events.ts"
+import type { Executor } from "./executor.ts"
 import { basicExecutors } from "./executors/basic.ts"
+import { RunState } from "./state.ts"
 import { SharedFolder } from "./workspaces.ts"
 
 const node = (cmd: string) => ["node", "-e", cmd]
@@ -298,6 +300,54 @@ describe("Engine", () => {
 
       expect(await engine.run(runId)).toEqual({ status: "stuck", reason: "again-self reached its limit of 1" })
       expect(path(runId).filter(id => id === "again")).toHaveLength(2)
+    })
+  })
+
+  describe("node logs", () => {
+    const talker: Executor<"agent"> = {
+      async run(_node, ctx) {
+        ctx.log?.({ kind: "text", text: "looking" })
+        ctx.log?.({ kind: "tool", tool: "Read", input: "{}" })
+        ctx.log?.({ kind: "tool-result", tool: "Read", text: "missing", error: true })
+
+        return { kind: "finished", output: { ok: true } }
+      },
+    }
+    const talkFlow = () =>
+      flow(
+        [
+          { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+          { id: "think", type: "agent", label: "Think", prompt: "go", output: {}, ...at },
+          { id: "say", type: "script", label: "Say", cmd: node("console.log('hi')"), ...at },
+        ],
+        [
+          { id: "s-t", from: "start", to: "think" },
+          { id: "t-s", from: "think", to: "say" },
+        ],
+      )
+
+    it("records each entry a node logs as a node.log event between its start and finish", async () => {
+      engine = new Engine({ log, executors: { ...basicExecutors, agent: talker }, workspaces: new SharedFolder(workspace) })
+      const runId = engine.start(talkFlow(), {})
+
+      expect(await engine.run(runId)).toMatchObject({ status: "succeeded" })
+      const mine = log.read(runId).filter(e => "nodeId" in e && e.nodeId === "think").map(e => (e.kind === "node.log" ? e.entry : e.kind))
+      expect(mine).toEqual(["node.started", { kind: "text", text: "looking" }, { kind: "tool", tool: "Read", input: "{}" }, { kind: "tool-result", tool: "Read", text: "missing", error: true }, "node.finished"])
+      expect(log.read(runId)).toContainEqual(expect.objectContaining({ kind: "node.log", nodeId: "say", entry: { kind: "output", stream: "stdout", text: "hi" } }))
+    })
+
+    it("folds the same state with or without the log events", async () => {
+      engine = new Engine({ log, executors: { ...basicExecutors, agent: talker }, workspaces: new SharedFolder(workspace) })
+      const f = talkFlow()
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      const events = log.read(runId)
+      const withLogs = new RunState(f, runId, events)
+      const without = new RunState(f, runId, events.filter(e => e.kind !== "node.log"))
+      expect(withLogs.data()).toEqual(without.data())
+      expect(withLogs.ready()).toEqual(without.ready())
+      expect(withLogs.spentUsd).toBe(without.spentUsd)
     })
   })
 })
