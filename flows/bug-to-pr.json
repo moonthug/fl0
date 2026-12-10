@@ -105,7 +105,7 @@
       "y": 360,
       "join": "any",
       "type": "human",
-      "channel": "telegram",
+      "channel": "ui",
       "question": "{{nodes.triage.output.question}}",
       "timeoutMin": 30
     },
