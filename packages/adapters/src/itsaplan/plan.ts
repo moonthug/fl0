@@ -6,6 +6,14 @@ export type StateType = z.infer<typeof StateType>
 
 export const Priority = z.enum(["urgent", "high", "medium", "low"])
 
+export const IssueComment = z.object({
+  author: z.string().nullable(),
+  body: z.string(),
+  createdAt: z.string(),
+  replyTo: z.number().nullable(),
+})
+export type IssueComment = z.infer<typeof IssueComment>
+
 export const Issue = z.object({
   id: z.number(),
   key: z.string(),
@@ -19,6 +27,8 @@ export const Issue = z.object({
   labels: z.array(z.string()),
   createdAt: z.string(),
   updatedAt: z.string(),
+  // Only an issue read whole has its comments; lists leave them out to stay one call.
+  comments: z.array(IssueComment).optional(),
 })
 export type Issue = z.infer<typeof Issue>
 

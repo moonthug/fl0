@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { TriggerDef } from "../adapter.ts"
-import { Issue, StateType, type Plan } from "./plan.ts"
+import { Issue, StateType, type IssueComment, type Plan } from "./plan.ts"
 
 // One poll of a trigger: what to fire this time. Triggers poll until FL0-52 brings webhooks.
 export type Tick<P> = () => Promise<P[]>
@@ -101,13 +101,35 @@ export const tickers = {
   },
 } satisfies Record<string, (plan: Plan, config: never) => Tick<unknown>>
 
-// Lists leave out descriptions, so a fired issue is read whole before a Run sees it.
+// Enough of a thread to hold a question and its answer without swamping an agent's prompt.
+const MAX_COMMENTS = 30
+// A pasted log in one comment must not crowd out the rest of the ticket.
+const MAX_COMMENT_CHARS = 2000
+
+function clip(body: string): string {
+  if (body.length <= MAX_COMMENT_CHARS) return body
+  return `${body.slice(0, MAX_COMMENT_CHARS)}\n\n[… ${body.length - MAX_COMMENT_CHARS} more characters cut]`
+}
+
+// The newest comments, oldest first, so a question reads before its answer.
+async function comments(plan: Plan, issueId: number): Promise<IssueComment[]> {
+  const page = (await plan.client.call("list_issue_activity", {
+    issueId, filter: "comments", order: "desc", limit: MAX_COMMENTS,
+  })) as { items: RawActivity[] }
+  return page.items
+    .filter(a => a.kind === "comment")
+    .slice(0, MAX_COMMENTS)
+    .reverse()
+    .map(a => ({ author: a.actorName, body: clip(a.body ?? ""), createdAt: a.createdAt, replyTo: a.replyToId }))
+}
+
+// Lists leave out descriptions and comments, so a fired issue is read whole, comments too, before a Run sees it.
 export async function detailed<T>(plan: Plan, payload: T): Promise<T> {
   const issue = (payload as { issue?: Issue }).issue
   if (!issue) return payload
   const { project, raw } = await plan.issue(issue.key)
 
-  return { ...payload, issue: project.toIssue(raw) }
+  return { ...payload, issue: { ...project.toIssue(raw), comments: await comments(plan, raw.id) } }
 }
 
 function poll<C extends z.ZodType, P extends z.ZodType>(

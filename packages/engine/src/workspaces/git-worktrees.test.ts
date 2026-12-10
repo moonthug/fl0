@@ -51,7 +51,8 @@ function tempRepo() {
   return { dir, repo, remote, root }
 }
 
-describe("GitWorktrees", () => {
+// Each test runs real git and engine runs, which miss the 5s default when the whole repo tests at once.
+describe("GitWorktrees", { timeout: 30_000 }, () => {
   let dir: string, repo: string, remote: string, root: string
   let log: MemoryEventLog
 
