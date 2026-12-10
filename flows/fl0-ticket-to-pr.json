@@ -146,7 +146,7 @@
       "y": 180,
       "join": "any",
       "type": "agent",
-      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review sent it back, its findings.\nAgainst the ticket: {{nodes.review.output.findings}}\nCode and tests: {{nodes.code-review.output.findings}}\nIn the browser: {{nodes.browser-review.output.findings}}",
+      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review sent it back, its findings.\nAgainst the ticket: {{nodes.review.output.findings}}\nCode and tests: {{nodes.code-review.output.findings}}\nIn the browser: {{nodes.browser-review.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}",
       "skills": [
         "tdd",
         "fl0-done"
@@ -309,7 +309,7 @@
       "y": -20,
       "join": "any",
       "type": "agent",
-      "prompt": "You are checking a change to fl0's canvas in a real browser before it goes out as a pull request for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached HEAD`; change nothing in the repo yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nDrive the app with `pnpm fl0 browse <steps.mjs> <out-dir>`. It starts this checkout's app on free ports with a scratch copy of flows/, so saving can't touch the repo, runs the steps file's default export `async ({ page, url, shot }) => {}` (page is a Playwright Page already on the app; `await shot(\"name\")` saves a screenshot), then prints each screenshot's path and any page errors. Keep the steps file and screenshots in a folder from `mktemp -d`, outside the repo.\n\nDo what the ticket's \"Done when\" describes as a user would: click, type, drag, save. Take a screenshot after each step and look at every one with Read. Check that the change works, reads clearly and looks at home in the app, and that the page shows no errors.\n\nApprove when it does. Otherwise list each problem as a finding the builder can act on, saying what you did and what you saw.",
+      "prompt": "You are checking a change to fl0's canvas in a real browser before it goes out as a pull request for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached HEAD`; change nothing in the repo yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nDrive the app with `pnpm fl0 browse <steps.mjs> <out-dir>`. It starts this checkout's app on free ports with a scratch copy of flows/, so saving can't touch the repo, runs the steps file's default export `async ({ page, url, shot, mark }) => {}` (page is a Playwright Page already on the app; `await shot(\"name\")` saves a screenshot; `await mark(target, \"note\")` draws a numbered box and note around a Playwright locator, CSS selector or {x, y, width, height} box, for the next shot only), then prints each screenshot's path and any page errors. Keep the steps file and screenshots in a folder from `mktemp -d`, outside the repo.\n\nDo what the ticket's \"Done when\" describes as a user would: click, type, drag, save. Take a screenshot after each step and look at every one with Read. Check that the change works, reads clearly and looks at home in the app, and that the page shows no errors.\n\nApprove when it does. Otherwise list each problem as a finding the builder can act on, saying what you did and what you saw. Show every problem: reproduce it, `mark` the element it is about with a short note, and `shot` it; look at the marked screenshot to check the mark sits on the right thing. Start each finding with its mark's number and name its screenshot, and list the marked screenshots' paths in `screenshots`.",
       "skills": [],
       "tools": [
         "Read",
@@ -323,7 +323,8 @@
         "required": [
           "approved",
           "findings",
-          "summary"
+          "summary",
+          "screenshots"
         ],
         "properties": {
           "approved": {
@@ -337,6 +338,12 @@
           },
           "summary": {
             "type": "string"
+          },
+          "screenshots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },

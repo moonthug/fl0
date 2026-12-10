@@ -69,4 +69,25 @@ describe.skipIf(!chromium)("browse", () => {
     expect(existsSync(shots[0]!)).toBe(true)
     expect(errors).toEqual([])
   })
+
+  it("draws numbered marks into the next screenshot only", { timeout: 120_000 }, async () => {
+    const out = scratch()
+    const seen: number[] = []
+    const numbers: number[] = []
+    const count = (page: import("playwright-core").Page) => page.locator("[data-fl0-mark]").count()
+
+    const { shots } = await browse(async ({ page, shot, mark }) => {
+      await page.waitForSelector(".react-flow__node")
+      numbers.push(await mark(".react-flow__node", "first node"))
+      numbers.push(await mark({ x: 10, y: 10, width: 50, height: 20 }, "a corner"))
+      seen.push(await count(page))
+      await shot("marked")
+      seen.push(await count(page))
+      await expect(mark("#nothing-here", "missing")).rejects.toThrow(/isn't on screen/)
+    }, out)
+
+    expect(numbers).toEqual([1, 2])
+    expect(seen).toEqual([4, 0])
+    expect(shots).toEqual([join(out, "marked.png")])
+  })
 })

@@ -4,10 +4,68 @@ import { createServer } from "node:net"
 import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
-import { type Page, chromium } from "playwright-core"
+import { type Locator, type Page, chromium } from "playwright-core"
 import { repoRoot } from "./paths.ts"
 
-export type Steps = (tools: { page: Page; url: string; shot: (name: string) => Promise<string> }) => Promise<void>
+export type Box = { x: number; y: number; width: number; height: number }
+export type Target = Locator | string | Box
+export type Steps = (tools: {
+  page: Page
+  url: string
+  shot: (name: string) => Promise<string>
+  mark: (target: Target, note: string) => Promise<number>
+}) => Promise<void>
+
+// Runs in the page, which the server's TypeScript has no DOM types for; draws a numbered box with its note beside it.
+const DRAW_MARK = `({ box, n, note }) => {
+  const color = "#ff2d55"
+  const frame = document.createElement("div")
+  frame.dataset.fl0Mark = String(n)
+  Object.assign(frame.style, {
+    position: "fixed", left: box.x - 4 + "px", top: box.y - 4 + "px", width: box.width + 8 + "px", height: box.height + 8 + "px",
+    border: "3px solid " + color, borderRadius: "6px", zIndex: 2147483646, pointerEvents: "none", boxSizing: "border-box",
+  })
+  const label = document.createElement("div")
+  label.dataset.fl0Mark = String(n)
+  label.textContent = n + "  " + note
+  const below = box.y + box.height + 40 < innerHeight
+  Object.assign(label.style, {
+    position: "fixed", left: Math.max(4, Math.min(box.x - 4, innerWidth - 364)) + "px",
+    top: (below ? box.y + box.height + 8 : Math.max(4, box.y - 36)) + "px", maxWidth: "360px",
+    background: color, color: "white", font: "600 13px/1.35 system-ui, sans-serif", padding: "4px 8px", borderRadius: "4px",
+    zIndex: 2147483647, pointerEvents: "none", boxShadow: "0 2px 8px rgba(0,0,0,.4)",
+  })
+  document.body.append(frame, label)
+}`
+
+// Marks what a finding is about on the page itself, so the next screenshot shows it; numbers run on across the session.
+export class Marker {
+  private count = 0
+
+  constructor(private readonly page: Page) {}
+
+  async mark(target: Target, note: string): Promise<number> {
+    const box = await this.box(target)
+    if (!box) throw new Error(`mark "${note}": the target isn't on screen`)
+
+    const n = ++this.count
+    await this.page.evaluate(`(${DRAW_MARK})(${JSON.stringify({ box, n, note })})`)
+
+    return n
+  }
+
+  async clear(): Promise<void> {
+    await this.page.evaluate(`document.querySelectorAll("[data-fl0-mark]").forEach(e => e.remove())`)
+  }
+
+  private async box(target: Target): Promise<Box | null> {
+    if (typeof target === "object" && "width" in target) return target
+    const locator = typeof target === "string" ? this.page.locator(target).first() : target
+
+    // A short wait: the reviewer marks what it has just seen, so a missing target is a mistake to report, not to wait out.
+    return locator.boundingBox({ timeout: 3000 }).catch(() => null)
+  }
+}
 
 // A port the OS has just handed out, so two previews (or a dev server) never collide.
 export async function freePort(): Promise<number> {
@@ -120,14 +178,17 @@ export async function browse(steps: Steps, outDir: string): Promise<{ shots: str
     page.on("console", msg => msg.type() === "error" && errors.push(msg.text()))
     await page.goto(preview.url)
 
+    const marker = new Marker(page)
+    // Marks belong to the screenshot after them, so each one shows only its own.
     const shot = async (name: string) => {
       const path = resolve(outDir, `${name.replace(/[^\w.-]+/g, "-")}.png`)
       await page.screenshot({ path })
+      await marker.clear()
       shots.push(path)
 
       return path
     }
-    await steps({ page, url: preview.url, shot })
+    await steps({ page, url: preview.url, shot, mark: (target, note) => marker.mark(target, note) })
   } finally {
     await browser.close()
     await preview.stop()

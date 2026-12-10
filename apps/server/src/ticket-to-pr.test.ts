@@ -79,7 +79,8 @@ describe("fl0-ticket-to-pr", () => {
     expect(validateFlow(flowJson, { adapters })).toMatchObject({ ok: true })
   })
 
-  const reviewers = { review: approve, "code-review": approve, "browser-review": approve }
+  const browserReject = () => ({ ...reject(), screenshots: ["/tmp/review/1-quiet.png"] })
+  const reviewers = { review: approve, "code-review": approve, "browser-review": () => ({ ...approve(), screenshots: [] }) }
   const prComment = (ghCalls: string[][]) => ghCalls.find(c => c[0] === "api" && c[3]?.endsWith("/comments"))
 
   it("takes a clear ticket to In Progress, builds it until the gates pass, pushes and links the PR", async () => {
@@ -103,9 +104,20 @@ describe("fl0-ticket-to-pr", () => {
     expect(prComment(ghCalls)!.join(" ")).toContain("**Code and tests:** Matches the ticket.")
   })
 
+  it("hands the browser review's marked screenshots to the builder", async () => {
+    const { prompts, done } = setup(
+      { triage: clear, build: built, ...reviewers, "browser-review": (n: number) => (n === 1 ? browserReject() : { ...approve(), screenshots: [] }) },
+      [0],
+      "apps/web/src/App.tsx\n",
+    )
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(prompts.build![1]).toContain("/tmp/review/1-quiet.png")
+  })
+
   it("reviews a change to apps/web in the browser too", async () => {
     const { visits, ghCalls, done } = setup(
-      { triage: clear, build: built, ...reviewers, "browser-review": () => ({ approved: true, findings: [], summary: "Save works." }) },
+      { triage: clear, build: built, ...reviewers, "browser-review": () => ({ approved: true, findings: [], summary: "Save works.", screenshots: [] }) },
       [0],
       "apps/web/src/App.tsx\n",
     )
@@ -117,7 +129,7 @@ describe("fl0-ticket-to-pr", () => {
 
   it.each(["review", "code-review", "browser-review"])("sends a build the %s rejects back to the builder with its findings", async reviewer => {
     const { visits, scripts, prompts, done } = setup(
-      { triage: clear, build: built, ...reviewers, [reviewer]: (n: number) => (n === 1 ? reject() : approve()) },
+      { triage: clear, build: built, ...reviewers, [reviewer]: (n: number) => (n === 1 ? browserReject() : { ...approve(), screenshots: [] }) },
       [0],
       "apps/web/src/App.tsx\n",
     )
@@ -131,7 +143,7 @@ describe("fl0-ticket-to-pr", () => {
   it.each([["review", "review-fail"], ["code-review", "code-fail"], ["browser-review", "browser-fail"]])(
     "stops without pushing when the %s keeps rejecting",
     async (reviewer, edge) => {
-      const { visits, scripts, ghCalls, done } = setup({ triage: clear, build: built, ...reviewers, [reviewer]: reject }, [0], "apps/web/src/App.tsx\n")
+      const { visits, scripts, ghCalls, done } = setup({ triage: clear, build: built, ...reviewers, [reviewer]: browserReject }, [0], "apps/web/src/App.tsx\n")
 
       expect(await done).toMatchObject({ status: "stuck", reason: expect.stringContaining(edge) })
       expect(visits).toMatchObject({ build: 3, [reviewer]: 3 })
