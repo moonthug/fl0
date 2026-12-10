@@ -122,10 +122,27 @@ describe("moveIssue", () => {
     expect(fake.calls.some(c => c.tool === "update_issue")).toBe(false)
   })
 
+  it("moves only an issue in the column from names, and says whether it moved", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "answered", columnId: 106 })
+    fake.add({ title: "already building", columnId: 102 })
+
+    expect(await run("moveIssue", { key: "TST-1", state: "unstarted", from: "blocked" })).toMatchObject({ moved: true, issue: { column: "Ready" } })
+    expect(await run("moveIssue", { key: "TST-2", state: "unstarted", from: "Blocked" })).toMatchObject({ moved: false, issue: { column: "In Progress" } })
+    expect(fake.calls.filter(c => c.tool === "update_issue").map(c => c.args)).toEqual([{ issueId: 1, columnId: 101 }])
+  })
+
+  it("says it didn't move an issue already where it was sent", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "waiting", columnId: 105 })
+    expect(await run("moveIssue", { key: "TST-1", column: "In Review" })).toMatchObject({ moved: false })
+  })
+
   it("fails on a column the project doesn't have, or with neither state nor column", async () => {
     const { fake, run } = setup()
     fake.add({ title: "a" })
     await expect(run("moveIssue", { key: "TST-1", column: "QA" })).rejects.toThrow('no column "QA"')
+    await expect(run("moveIssue", { key: "TST-1", state: "unstarted", from: "QA" })).rejects.toThrow('no column "QA"')
     await expect(run("moveIssue", { key: "TST-1" })).rejects.toThrow("needs a state or a column")
   })
 
