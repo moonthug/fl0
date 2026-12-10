@@ -1,3 +1,4 @@
+import { siMatrix } from "simple-icons"
 import { defineAdapter } from "../adapter.ts"
 import { MatrixClient, resolveMatrixConfig } from "./client.ts"
 import { matrixOps } from "./ops.ts"
@@ -26,6 +27,7 @@ export function createMatrix(options: MatrixOptions = {}) {
   }
   return defineAdapter({
     id: "matrix",
+    icon: { viewBox: "0 0 24 24", body: `<path d="${siMatrix.path}"/>` },
     connect: async () => void (await connect()),
     ops: matrixOps(connect),
     triggers: matrixTriggers(connect, {

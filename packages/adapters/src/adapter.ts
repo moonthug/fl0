@@ -13,8 +13,13 @@ export interface OpDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.
   run(input: z.infer<I>): Promise<z.infer<O>>
 }
 
+// An SVG's inner markup and viewBox, drawn in currentColor so it takes the theme's colour on the canvas.
+export type AdapterIcon = { viewBox: string; body: string }
+
 export interface Adapter {
   id: string
+  // Without one the canvas draws a generic plug.
+  icon?: AdapterIcon
   connect(): Promise<void>
   triggers: Record<string, TriggerDef>
   ops: Record<string, OpDef>

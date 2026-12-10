@@ -26,6 +26,8 @@ export function createItsaplan(options: ItsaplanOptions = {}) {
   }
   return defineAdapter({
     id: "itsaplan",
+    // itsaplan's own mark, which Simple Icons doesn't carry; each element sets its own fill or stroke.
+    icon: { viewBox: "0 0 32 32", body: `<rect x="13" y="14.3" width="6" height="3.4" rx="1.7" fill="currentColor" opacity="0.4"/><circle cx="9.5" cy="16" r="6" fill="currentColor"/><rect x="17" y="10.5" width="11" height="11" rx="3.4" fill="none" stroke="currentColor" stroke-width="3"/>` },
     connect: async () => void (await connect()),
     ops: itsaplanOps(connect),
     triggers: itsaplanTriggers(connect, {

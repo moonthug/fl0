@@ -25,4 +25,12 @@ describe("outputCatalog", () => {
     expect(properties(catalog.matrix!.ops.sendMessage)).toEqual(["eventId"])
     expect(properties(catalog.matrix!.triggers["message.received"])).toEqual(["room", "sender", "body", "eventId"])
   })
+
+  it("carries each adapter's icon, and none for an adapter without one", () => {
+    expect(catalog.github!.icon).toEqual(github.icon)
+    expect(catalog.itsaplan!.icon).toEqual(itsaplan.icon)
+    expect(catalog.matrix!.icon).toEqual(matrix.icon)
+    expect(catalog.github!.icon).toBeDefined()
+    expect(outputCatalog({ bare: { ops: {}, triggers: {} } }).bare).not.toHaveProperty("icon")
+  })
 })

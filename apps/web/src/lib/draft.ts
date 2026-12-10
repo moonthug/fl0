@@ -37,12 +37,16 @@ export function uniqueId(base: string, taken: Iterable<string>): string {
   return `${base}-${n}`
 }
 
-// A node of `type` at (x, y) that passes the schema, with an id no node in `flow` has.
-export function newNode(flow: Flow, type: NodeType, x: number, y: number): FlowNode {
-  const id = uniqueId(type, flow.nodes.map(n => n.id))
+// The node the palette's `type` entry would create, so the palette shows that node's icon.
+export function draftNode(type: NodeType, id: string = type, x = 0, y = 0): FlowNode {
   const label = type[0]!.toUpperCase() + type.slice(1)
 
   return Node.parse({ id, label, x: Math.round(x), y: Math.round(y), type, ...REQUIRED[type] })
+}
+
+// A node of `type` at (x, y) that passes the schema, with an id no node in `flow` has.
+export function newNode(flow: Flow, type: NodeType, x: number, y: number): FlowNode {
+  return draftNode(type, uniqueId(type, flow.nodes.map(n => n.id)), x, y)
 }
 
 // `handle` is the source port it was dragged from; a decision's ports make it a yes or no Edge.
