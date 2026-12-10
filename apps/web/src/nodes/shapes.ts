@@ -35,10 +35,10 @@ type Point = { x: number; y: number }
 // How far a hexagon's points or a trapezoid's bottom corners step in, kept modest on tall nodes.
 const slant = (height: number) => Math.min(height * 0.3, 20)
 // How far a predefined process's side bars sit in from its sides, closer on small icons.
-const bar = (width: number) => Math.min(width * 0.12, BAR)
+export const bar = (width: number) => Math.min(width * 0.12, BAR)
 // The depth of a cylinder's end ellipses, shallower on small icons.
 const LID = 7
-const lid = (height: number) => Math.min(height * 0.15, LID)
+export const lid = (height: number) => Math.min(height * 0.15, LID)
 
 // The node's outer size for content of this size, and where the content's top sits, so the content fits inside the shape.
 export function frame(kind: ShapeKind, content: Size): Size & { contentY: number } {

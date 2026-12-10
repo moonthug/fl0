@@ -3,8 +3,20 @@ import { useCatalog } from "../lib/catalog.ts"
 import { draftNode } from "../lib/draft.ts"
 import { NodeIcon } from "../nodes/icons.tsx"
 import { NodeShape } from "../nodes/NodeShape.tsx"
+import { lid, SHAPES, type ShapeKind } from "../nodes/shapes.ts"
 
 export const NODE_DRAG_TYPE = "application/x-fl0-node"
+
+// One size for every type keeps the rows level; at 48×32 a 14px icon clears even the diamond's and terminator's outlines.
+export const SHAPE = { width: 48, height: 32 }
+export const ICON = 14
+export const STROKE = 1.5
+
+// Where the icon sits in the shape: centred, but a cylinder's drops by its lid depth to clear the lid's near rim.
+export function iconBox(kind: ShapeKind): { left: number; top: number } {
+  const drop = kind === "cylinder" ? lid(SHAPE.height) : 0
+  return { left: (SHAPE.width - ICON) / 2, top: +((SHAPE.height - ICON) / 2 + drop).toFixed(2) }
+}
 
 const blurb: Record<NodeType, string> = {
   trigger: "Starts a Run",
@@ -22,7 +34,7 @@ export function Palette({ onAdd }: { onAdd: (type: NodeType) => void }) {
   const catalog = useCatalog()
 
   return (
-    <ul className="menu min-h-full w-60 gap-1 bg-base-200 p-3">
+    <ul className="menu min-h-full w-68 gap-1 bg-base-200 p-3">
       <li className="menu-title">Nodes</li>
       {NODE_TYPES.map(type => (
         <li key={type}>
@@ -37,12 +49,12 @@ export function Palette({ onAdd }: { onAdd: (type: NodeType) => void }) {
             className="cursor-grab active:cursor-grabbing"
             aria-label={`Add ${type} node`}
           >
-            <NodeShape type={type} width={30} height={20} stroke={1.5} className="shrink-0" />
+            <span className="relative shrink-0" style={SHAPE} data-testid="palette-shape">
+              <NodeShape type={type} width={SHAPE.width} height={SHAPE.height} stroke={STROKE} className="absolute inset-0" />
+              <NodeIcon node={draftNode(type)} catalog={catalog} size={ICON} className="absolute text-base-content" style={iconBox(SHAPES[type].kind)} />
+            </span>
             <span className="flex flex-col items-start">
-              <span className="inline-flex items-center gap-1 font-semibold">
-                <NodeIcon node={draftNode(type)} catalog={catalog} />
-                {type}
-              </span>
+              <span className="font-semibold">{type}</span>
               <span className="text-xs opacity-60">{blurb[type]}</span>
             </span>
           </button>
