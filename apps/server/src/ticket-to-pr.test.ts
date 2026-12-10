@@ -87,12 +87,13 @@ describe("fl0-ticket-to-pr", () => {
   const reviewers = { review: approve, "code-review": approve, "browser-review": () => ({ ...approve(), screenshots: [] }) }
   const prComment = (ghCalls: string[][]) => ghCalls.find(c => c[0] === "api" && c[3]?.endsWith("/comments"))
 
-  it("takes a clear ticket to In Progress, builds it until the gates pass, pushes and links the PR", async () => {
+  it("takes a clear ticket to In Progress, builds it until the gates pass, pushes and links the PR, then moves the ticket to In Review", async () => {
     const { plan, issue, ghCalls, visits, commands, scripts, done } = setup({ triage: clear, build: built, ...reviewers }, [1, 0])
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(visits.build).toBe(2)
-    expect(plan.issues[0]!.columnId).toBe(102)
+    expect(plan.calls.filter(c => c.tool === "update_issue").map(c => c.args.columnId)).toEqual([102, 105])
+    expect(plan.issues[0]!.columnId).toBe(105)
     expect(scripts).toEqual(["install", "scope", "publish"])
     expect(commands.at(-1)).toContain(`${issue.identifier} Add a --quiet flag`)
     expect(ghCalls.find(c => c[1] === "create")).toEqual(expect.arrayContaining(["--head", `fl0/${issue.identifier}`, "--repo", "moonthug/fl0"]))

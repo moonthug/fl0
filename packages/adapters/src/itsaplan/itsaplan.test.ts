@@ -77,6 +77,28 @@ describe("moveIssue", () => {
     await expect(run("moveIssue", { key: "TST-1", state: "Doing" })).rejects.toThrow()
   })
 
+  it("moves to a column by name, past others that share its stateType", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "in review", columnId: 102 })
+    const { issue } = await run("moveIssue", { key: "TST-1", column: "in review" })
+    expect(issue).toMatchObject({ state: "started", column: "In Review" })
+    expect(fake.calls.find(c => c.tool === "update_issue")?.args).toEqual({ issueId: 1, columnId: 105 })
+  })
+
+  it("leaves an issue already in the named column alone", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "waiting", columnId: 105 })
+    await run("moveIssue", { key: "TST-1", column: "In Review" })
+    expect(fake.calls.some(c => c.tool === "update_issue")).toBe(false)
+  })
+
+  it("fails on a column the project doesn't have, or with neither state nor column", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "a" })
+    await expect(run("moveIssue", { key: "TST-1", column: "QA" })).rejects.toThrow('no column "QA"')
+    await expect(run("moveIssue", { key: "TST-1" })).rejects.toThrow("needs a state or a column")
+  })
+
   it("resolves get_project once per project", async () => {
     const { fake, run } = setup()
     fake.add({ title: "a" })

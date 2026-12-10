@@ -58,13 +58,16 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
     }),
 
     moveIssue: op({
-      input: IssueRef.extend({ state: StateType }),
+      // column names one column, for when several share a stateType, such as In Progress and In Review.
+      input: IssueRef.extend({ state: StateType.optional(), column: z.string().min(1).optional() }),
       output: z.object({ issue: Issue }),
-      run: async ({ key, state }) => {
+      run: async ({ key, state, column }) => {
+        if (!state && !column) throw new Error("itsaplan: moveIssue needs a state or a column")
         const p = await plan()
         const { project, raw } = await p.issue(key)
-        const target = project.column(state)
-        if (project.columnsOf(state).includes(raw.columnId)) return { issue: project.toIssue(raw) }
+        const target = column ? project.columnNamed(column) : project.column(state!)
+        const already = column ? [target.id] : project.columnsOf(state!)
+        if (already.includes(raw.columnId)) return { issue: project.toIssue(raw) }
         const moved = (await p.client.call("update_issue", { issueId: raw.id, columnId: target.id })) as RawIssue
         return { issue: project.toIssue(moved) }
       },

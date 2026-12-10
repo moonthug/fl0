@@ -11,6 +11,7 @@ export function fakePlan() {
       { id: 102, name: "Doing", stateType: "started", position: 2 },
       { id: 103, name: "Shipped", stateType: "completed", position: 3 },
       { id: 104, name: "Dropped", stateType: "canceled", position: 4 },
+      { id: 105, name: "In Review", stateType: "started", position: 5 },
     ],
     labels: [
       { id: 200, name: "engine" },

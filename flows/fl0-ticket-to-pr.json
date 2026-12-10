@@ -398,6 +398,20 @@
       }
     },
     {
+      "id": "board-review",
+      "label": "Ticket to In Review",
+      "x": 4200,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "column": "In Review"
+      }
+    },
+    {
       "id": "pr-reviews",
       "label": "Post reviews on PR",
       "x": 3900,
@@ -545,6 +559,11 @@
       "id": "pr-board",
       "from": "pr",
       "to": "board-pr"
+    },
+    {
+      "id": "board-review",
+      "from": "board-pr",
+      "to": "board-review"
     },
     {
       "id": "pr-reviews",

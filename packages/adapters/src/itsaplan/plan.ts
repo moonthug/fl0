@@ -71,6 +71,12 @@ export class Project {
     return column
   }
 
+  columnNamed(name: string) {
+    const column = this.raw.columns.find(c => c.name.toLowerCase() === name.trim().toLowerCase())
+    if (!column) throw new Error(`itsaplan: project ${this.key} has no column "${name}"`)
+    return column
+  }
+
   columnsOf(state: StateType): number[] {
     return this.raw.columns.filter(c => c.stateType === state).map(c => c.id)
   }
