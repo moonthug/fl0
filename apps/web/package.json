@@ -6,7 +6,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "typecheck": "tsc"
+    "typecheck": "tsc",
+    "test": "vitest run"
   },
   "dependencies": {
     "@fl0/graph": "workspace:*",
@@ -22,6 +23,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "daisyui": "^5.8.3",
     "tailwindcss": "^4.3.5",
+    "vitest": "^5.1.2",
     "vite": "^8.4.2"
   }
 }
