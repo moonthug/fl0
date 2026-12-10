@@ -191,7 +191,13 @@ function Editor() {
             const text = <><code>{i.path || "(root)"}</code> {i.message}</>
 
             return target
-              ? <button key={i.path + i.message} type="button" className="link text-left" onClick={() => setSelection(target)}>{text}</button>
+              ? <button key={i.path + i.message} type="button" className="link text-left" onClick={() => {
+                  setSelection(target)
+                  setPicked({
+                    nodes: new Set(target.kind === "node" ? [target.id] : []),
+                    edges: new Set(target.kind === "edge" ? [target.id] : []),
+                  })
+                }}>{text}</button>
               : <span key={i.path + i.message}>{text}</span>
           })}
         </div>
