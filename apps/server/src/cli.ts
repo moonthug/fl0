@@ -1,10 +1,12 @@
 import { resolve } from "node:path"
 import { SkillLibrary } from "@fl0/engine"
 import { makeEngine } from "./engine.ts"
+import { adapters } from "./adapters.ts"
 import { FlowFolder } from "./flows.ts"
 import { fl0Home, flowsDir, libraryDir, release, repoRoot, runsOwnRepo, workRepo } from "./paths.ts"
 import { Releases } from "./releases.ts"
 import { printEvent } from "./run-printer.ts"
+import { Watcher } from "./watch.ts"
 
 // Where the user ran fl0: pnpm rewrites INIT_CWD under --dir, so the release launcher passes FL0_CWD.
 const cwd = process.env.FL0_CWD ?? process.env.INIT_CWD ?? process.cwd()
@@ -63,6 +65,64 @@ async function run([target, ...pairs]: string[]) {
   return outcome.status === "succeeded" ? 0 : 1
 }
 
+// fl0 watch [flows/*.json]: starts a run each time an adapter trigger fires, until SIGINT or SIGTERM.
+async function watch(files: string[]) {
+  const entries = files.length ? await Promise.all(files.map(f => folder.load(resolve(cwd, f)))) : await folder.list()
+  const flows = entries.flatMap(entry => {
+    if (!entry.ok) {
+      console.log(`✗ ${entry.id} is not valid, so it is not watched; see pnpm fl0 validate`)
+
+      return []
+    }
+    // ADR 0001, as in `run`: a flow that edits fl0 runs from a pinned release.
+    if (entry.flow.workspace.type === "worktree" && runsOwnRepo() && !release && !process.env.FL0_UNPINNED) {
+      console.log(`${entry.id} works on this checkout's own repo, so it is watched only from a pinned release`)
+
+      return []
+    }
+
+    return [entry.flow]
+  })
+
+  const { engine, log } = makeEngine(library)
+  const watcher = new Watcher({
+    flows,
+    adapters,
+    start: (flow, trigger, signal) => {
+      const runId = engine.start(flow, trigger)
+      const unsubscribe = log.subscribe(runId, printEvent)
+
+      return { runId, done: engine.run(runId, signal).finally(unsubscribe) }
+    },
+  })
+
+  let count: number
+  try {
+    count = await watcher.start()
+  } catch (err) {
+    console.log((err as Error).message)
+    await watcher.stop()
+
+    return 1
+  }
+  if (count === 0) {
+    console.log("no adapter triggers to watch")
+
+    return 0
+  }
+
+  console.log(release ? `fl0 ${release} (pinned) watching for ${workRepo}` : `fl0 from ${repoRoot} watching for ${workRepo}`)
+  await new Promise(resolve => {
+    process.once("SIGINT", resolve)
+    process.once("SIGTERM", resolve)
+  })
+  const running = watcher.running()
+  console.log(running.length ? `stopping; waiting for ${running.map(r => `${r.runId} (${r.subject})`).join(", ")}` : "stopping")
+  await watcher.stop()
+
+  return 0
+}
+
 // fl0 release <tag>: tags HEAD of the fl0 repo if needed, installs that tag in its own checkout, and pins it.
 async function releaseCommand([tag]: string[]) {
   const releases = new Releases({ home: fl0Home, repo: workRepo })
@@ -107,13 +167,14 @@ function usage(code: number) {
   console.log([
     "usage: pnpm fl0 validate [flows/*.json]",
     "       pnpm fl0 run <flow> [key=value ...]",
+    "       pnpm fl0 watch [flows/*.json]   start a run each time an adapter trigger fires",
     "       pnpm fl0 release [<tag>]   tag, install and pin a release; no tag shows the pinned one",
   ].join("\n"))
 
   return code
 }
 
-const commands: Record<string, (args: string[]) => Promise<number>> = { validate, run, release: releaseCommand }
+const commands: Record<string, (args: string[]) => Promise<number>> = { validate, run, watch, release: releaseCommand }
 const [command, ...args] = process.argv.slice(2)
 const handler = command ? commands[command] : undefined
 
