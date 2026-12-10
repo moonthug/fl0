@@ -85,7 +85,7 @@ export function fakePlan() {
           const issue = find(args.issueId)
           const comment = {
             id: 5000 + comments.length, issueId: issue.id, kind: "comment", body: String(args.body),
-            actorName: "alex", createdAt: tick(), replyToId: (args.replyToId as number | undefined) ?? null,
+            actorName: (args.author as string | undefined) ?? "alex", createdAt: tick(), replyToId: (args.replyToId as number | undefined) ?? null,
           }
           comments.push(comment)
           issue.updatedAt = comment.createdAt
@@ -99,8 +99,11 @@ export function fakePlan() {
             priority: (args.priority as string | undefined) ?? null,
             description: args.description as string | undefined,
           }) }
-        case "list_issue_activity":
-          return { items: comments.filter(c => c.issueId === Number(args.issueId)).reverse(), nextCursor: null }
+        case "list_issue_activity": {
+          const mine = comments.filter(c => c.issueId === Number(args.issueId))
+          const ordered = args.order === "asc" ? mine : mine.reverse()
+          return { items: ordered.slice(0, args.limit === undefined ? undefined : Number(args.limit)), nextCursor: null }
+        }
         default:
           throw new Error(`fake itsaplan has no tool ${tool}`)
       }
@@ -113,7 +116,8 @@ export function fakePlan() {
     add,
     block: (blocker: RawIssue, blocked: RawIssue) => blocks.push([blocker.id, blocked.id]),
     // Adds a comment as someone else would, outside the adapter.
-    comment: (issue: RawIssue, body: string) => client.call("add_comment", { issueId: issue.id, body }),
+    comment: (issue: RawIssue, body: string, by: { author?: string; replyToId?: number } = {}) =>
+      client.call("add_comment", { issueId: issue.id, body, ...by }),
     // Moves the fake clock to the real one so the commented trigger's time window lines up.
     syncClock: () => (clock = Date.now()),
   }

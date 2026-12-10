@@ -6,7 +6,7 @@ import { resolvePlanConfig, unwrap } from "./client.ts"
 import { fakePlan } from "./fake.test-helper.ts"
 import { createItsaplan } from "./index.ts"
 import { Plan } from "./plan.ts"
-import { tickers } from "./triggers.ts"
+import { detailed, tickers } from "./triggers.ts"
 
 function setup() {
   const fake = fakePlan()
@@ -250,6 +250,40 @@ describe("triggers", () => {
       expect(fired).toHaveLength(1)
     })
 
+    it("fires a ticket's comments with it, oldest first, so an answer follows its question", async () => {
+      vi.useFakeTimers()
+      const { fake, adapter } = setup()
+      const issue = fake.add({ title: "asks", columnId: 100 })
+      const question = await fake.comment(issue, "Which column?", { author: "fl0" }) as any
+      const answer = await fake.comment(issue, "The Ready one.", { author: "sam", replyToId: question.id }) as any
+      const fired: any[] = []
+      const stop = adapter.triggers["issue.ready"]!.watch({ project: "TST", intervalSec: "5" }, p => void fired.push(p))
+      await vi.advanceTimersByTimeAsync(0)
+      await fake.client.call("update_issue", { issueId: issue.id, columnId: 101 })
+      await vi.advanceTimersByTimeAsync(5000)
+      stop()
+      expect(fired[0].issue.comments).toEqual([
+        { author: "fl0", body: "Which column?", replyTo: null, createdAt: question.createdAt },
+        { author: "sam", body: "The Ready one.", replyTo: question.id, createdAt: answer.createdAt },
+      ])
+    })
+
+    it("fires only the newest 30 comments, oldest first", async () => {
+      vi.useFakeTimers()
+      const { fake, adapter } = setup()
+      const issue = fake.add({ title: "long thread", columnId: 100 })
+      for (let n = 1; n <= 35; n++) await fake.comment(issue, `comment ${n}`)
+      const fired: any[] = []
+      const stop = adapter.triggers["issue.ready"]!.watch({ project: "TST", intervalSec: "5" }, p => void fired.push(p))
+      await vi.advanceTimersByTimeAsync(0)
+      await fake.client.call("update_issue", { issueId: issue.id, columnId: 101 })
+      await vi.advanceTimersByTimeAsync(5000)
+      stop()
+      const bodies = fired[0].issue.comments.map((c: any) => c.body)
+      expect(bodies).toHaveLength(30)
+      expect(bodies[0]).toBe("comment 6")
+      expect(bodies[29]).toBe("comment 35")
+    })
     it("reports poll errors without stopping", async () => {
       vi.useFakeTimers()
       const fake = fakePlan()
@@ -261,6 +295,42 @@ describe("triggers", () => {
       expect(errors.length).toBe(2)
       expect(errors[0]).toMatch(/^queue.poll: .*404/)
     })
+  })
+})
+
+describe("detailed", () => {
+  it("cuts a long comment to 2,000 characters and says how much was left out", async () => {
+    const { fake, plan } = setup()
+    const issue = fake.add({ title: "a" })
+    const long = "x".repeat(1999) + "y" + "z".repeat(500)
+    await fake.comment(issue, long)
+    const { issue: whole } = await detailed(plan, { issue: (await plan.ready("TST", "unstarted"))[0]! })
+    const body = whole.comments![0]!.body
+    expect(body.startsWith(long.slice(0, 2000))).toBe(true)
+    expect(body.slice(2000)).not.toContain("z")
+    expect(body).toMatch(/500 more characters cut/)
+    expect(body).not.toHaveLength(2500)
+  })
+
+  it("gives an issue with no comments an empty list", async () => {
+    const { fake, plan } = setup()
+    fake.add({ title: "quiet" })
+    const { issue } = await detailed(plan, { issue: (await plan.ready("TST", "unstarted"))[0]! })
+    expect(issue.comments).toEqual([])
+  })
+
+  it("leaves list ops without comments, and without the calls to fetch them", async () => {
+    const { fake, run, plan } = setup()
+    const issue = fake.add({ title: "a" })
+    await fake.comment(issue, "hello")
+    fake.calls.length = 0
+    const next = await run("nextIssue", { project: "TST" })
+    const listed = await run("listIssues", { project: "TST" })
+    const ready = await plan.ready("TST", "unstarted")
+    expect(next.issue.comments).toBeUndefined()
+    expect(listed.issues[0].comments).toBeUndefined()
+    expect(ready[0]!.comments).toBeUndefined()
+    expect(fake.calls.map(c => c.tool)).not.toContain("list_issue_activity")
   })
 })
 
@@ -299,6 +369,7 @@ describe("issue.queue", () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(q.keys()).toEqual(["TST-2", "TST-1", "TST-3"])
     expect(q.fired[0].issue.description).toBe("The whole ticket.")
+    expect(q.fired[0].issue.comments).toEqual([])
   })
 
   it("with concurrency 1, the next ticket waits until the run ends, then goes straight away", async () => {
