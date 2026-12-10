@@ -164,11 +164,127 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
     expect(worktrees()).toEqual([`worktree ${repo}`])
   })
 
+  // Moves the remote's main on, as a merged PR does; runs start from there.
   function commitOnMain(name: string) {
     writeFileSync(join(repo, name), `${name}\n`)
     git(repo, "add", name)
     git(repo, "commit", "-qm", name)
+    git(repo, "push", "-q", "origin", "main")
   }
+
+  function commitOn(cwd: string, name: string) {
+    writeFileSync(join(cwd, name), `${name}\n`)
+    git(cwd, "add", name)
+    git(cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", name)
+
+    return git(cwd, "rev-parse", "HEAD")
+  }
+
+  const remoteMain = () => git(remote, "rev-parse", "main")
+
+  it("starts a run at the remote's main while the checkout is on another branch", async () => {
+    git(repo, "checkout", "-qb", "pr-branch")
+    const pr = commitOn(repo, "pr.txt")
+    const e = engine()
+    const runId = e.start(flow("git rev-parse HEAD && ls"), ticket("FL0-20"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    expect(stdout(runId).split("\n")[0]).toBe(remoteMain())
+    expect(stdout(runId)).not.toContain("pr.txt")
+    expect(git(repo, "rev-list", "--count", `${pr}`, "--not", "fl0/fl0-20")).toBe("1")
+    expect(opened(runId)).toMatchObject({ baseRef: "origin/main", baseCommit: remoteMain(), base: remoteMain() })
+    expect(opened(runId)).not.toHaveProperty("fetchError")
+    expect(git(repo, "branch", "--show-current")).toBe("pr-branch")
+  })
+
+  it("starts a run at the remote's tip when the checkout is behind it", async () => {
+    const other = join(dir, "other")
+    execFileSync("git", ["clone", "-q", remote, other])
+    const tip = commitOn(other, "merged.txt")
+    git(other, "push", "-q", "origin", "main")
+    expect(git(repo, "rev-parse", "HEAD")).not.toBe(tip)
+    const e = engine()
+    const runId = e.start(flow("git rev-parse HEAD"), ticket("FL0-21"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    expect(stdout(runId)).toBe(tip)
+    expect(opened(runId)).toMatchObject({ baseRef: "origin/main", baseCommit: tip })
+    expectMainCheckoutUntouched()
+  })
+
+  it("resets a stale branch whose only extra commit is on another remote branch", async () => {
+    git(repo, "checkout", "-qb", "other")
+    commitOn(repo, "pr.txt")
+    git(repo, "push", "-q", "origin", "other")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "branch", "fl0/fl0-22", "other")
+    const e = engine()
+    const runId = e.start(flow("git rev-parse HEAD"), ticket("FL0-22"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    expect(stdout(runId)).toBe(remoteMain())
+    expect(git(repo, "rev-parse", "fl0/fl0-22")).toBe(remoteMain())
+  })
+
+  it("starts from the last fetched origin/main and says so when the fetch fails", async () => {
+    const fetched = remoteMain()
+    git(repo, "remote", "set-url", "origin", join(dir, "gone.git"))
+    commitOn(repo, "local.txt")
+    const e = engine()
+    const runId = e.start(flow("git rev-parse HEAD"), ticket("FL0-23"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    expect(stdout(runId)).toBe(fetched)
+    expect(opened(runId)).toMatchObject({ baseRef: "origin/main", baseCommit: fetched, fetchError: expect.stringContaining("gone.git") })
+  })
+
+  it("fails the run rather than use the checkout's HEAD when nothing was ever fetched", async () => {
+    git(repo, "remote", "set-url", "origin", join(dir, "gone.git"))
+    git(repo, "update-ref", "-d", "refs/remotes/origin/main")
+    const e = engine()
+    const runId = e.start(flow("true"), ticket("FL0-24"))
+
+    expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.stringContaining("origin/main") })
+    expect(worktrees()).toEqual([`worktree ${repo}`])
+  })
+
+  it("starts from the last fetched origin/main and records why when fetchEnv fails", async () => {
+    const fetched = remoteMain()
+    const other = join(dir, "other")
+    execFileSync("git", ["clone", "-q", remote, other])
+    commitOn(other, "merged.txt")
+    git(other, "push", "-q", "origin", "main")
+    const e = engine({ fetchEnv: async () => { throw new Error("github: the App couldn't get a token") } })
+    const runId = e.start(flow("git rev-parse HEAD"), ticket("FL0-26"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    expect(stdout(runId)).toBe(fetched)
+    expect(opened(runId)).toMatchObject({ baseCommit: fetched, fetchError: expect.stringContaining("the App couldn't get a token") })
+  })
+
+  it("fetches with the env fetchEnv gives for the remote's URL", async () => {
+    // The URL only resolves through the insteadOf rule in fetchEnv's env, so the fetch works only if that env reached it.
+    const url = "fl0-test-remote:"
+    git(repo, "remote", "set-url", "origin", url)
+    const other = join(dir, "other")
+    execFileSync("git", ["clone", "-q", remote, other])
+    const tip = commitOn(other, "merged.txt")
+    git(other, "push", "-q", "origin", "main")
+    const asked: string[] = []
+    const fetchEnv = async (remoteUrl: string) => {
+      asked.push(remoteUrl)
+
+      return { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: `url.${remote}.insteadOf`, GIT_CONFIG_VALUE_0: url }
+    }
+    const e = engine({ fetchEnv })
+    const runId = e.start(flow("git rev-parse HEAD"), ticket("FL0-25"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    expect(asked.length).toBeGreaterThan(0)
+    expect(asked.every(u => u === url)).toBe(true)
+    expect(stdout(runId)).toBe(tip)
+    expect(opened(runId)).not.toHaveProperty("fetchError")
+  })
 
   it.each([
     ["local", false],

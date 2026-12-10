@@ -34,24 +34,29 @@ async function withBody<T>(body: unknown, fn: (file: string) => Promise<T>): Pro
   }
 }
 
-// git's env for a push as the App: the token rides in a header set here, so it never reaches argv, .git/config or a remote.
+// git's env for a push or fetch as the App: the token rides in a header set here, so it never reaches argv, .git/config or a remote.
 // Every key names the exact URL, the most specific match, so nothing in the person's git config can outrank it.
-export function pushEnv(url: string, basic: string): Record<string, string> {
+// Without basic, git goes unauthenticated; aliases, such as an ssh remote for the repo, are sent to url instead.
+export function pushEnv(url: string, basic?: string, aliases: string[] = []): Record<string, string> {
   const config: [string, string][] = [
     // An empty extraheader drops every one inherited from system, global or local config, so only the App's goes out.
     [`http.${url}.extraheader`, ""],
-    [`http.${url}.extraheader`, `AUTHORIZATION: basic ${basic}`],
+    ...(basic ? [[`http.${url}.extraheader`, `AUTHORIZATION: basic ${basic}`] as [string, string]] : []),
     // Empty helpers reset the list, so a stored login such as gh's credential helper can't answer for the App.
     ["credential.helper", ""],
     [`credential.${url}.helper`, ""],
+    // Cleared as well as skipped through GIT_ASKPASS, so a person's askpass program never answers for the App.
+    ["core.askPass", ""],
     // Rules mapping the URL to itself are the longest match, so a person's insteadOf can't send the push over their own login.
     [`url.${url}.insteadOf`, url],
     [`url.${url}.pushInsteadOf`, url],
+    ...aliases.map(alias => [`url.${url}.insteadOf`, alias] as [string, string]),
   ]
   const env: Record<string, string> = {
     GIT_TERMINAL_PROMPT: "0",
     // Empty, not unset: git then skips core.askPass and SSH_ASKPASS too, so no prompt program can supply a password.
     GIT_ASKPASS: "",
+    SSH_ASKPASS: "",
     // git reads an inherited `git -c` after GIT_CONFIG_COUNT, so one could add a header after the App's.
     GIT_CONFIG_PARAMETERS: "",
     GIT_CONFIG_COUNT: String(config.length),

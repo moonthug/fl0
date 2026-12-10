@@ -934,3 +934,49 @@ describe("push", { timeout: 20_000 }, () => {
     })
   })
 })
+
+describe("fetchEnv", () => {
+  const https = `https://github.com/${REPO}.git`
+  const basic = Buffer.from("x-access-token:ghs_one").toString("base64")
+  // The GIT_CONFIG_* pairs an env sets, in order.
+  const config = (env: Record<string, string>) =>
+    Array.from({ length: Number(env.GIT_CONFIG_COUNT) }, (_, i) => [env[`GIT_CONFIG_KEY_${i}`], env[`GIT_CONFIG_VALUE_${i}`]])
+
+  it("fetches as the App over https, even from an ssh remote", async () => {
+    vi.stubEnv("FL0_GITHUB_APP_ID", "42")
+    vi.stubEnv("FL0_GITHUB_APP_KEY", keyPath)
+    vi.stubEnv("FL0_GITHUB_APP_INSTALLATION", "7")
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch })
+
+    const env = await github.fetchEnv(`git@github.com:${REPO}.git`)
+
+    expect(config(env)).toEqual(expect.arrayContaining([
+      [`http.${https}.extraheader`, `AUTHORIZATION: basic ${basic}`],
+      ["credential.helper", ""],
+      [`url.${https}.insteadOf`, `git@github.com:${REPO}.git`],
+    ]))
+    expect(env.GIT_CONFIG_PARAMETERS).toBe("")
+  })
+
+  it("reports the App's own error when the App is set up but can't get a token, rather than fetch unauthenticated", async () => {
+    vi.stubEnv("FL0_GITHUB_APP_ID", "42")
+    vi.stubEnv("FL0_GITHUB_APP_KEY", keyPath)
+    vi.stubEnv("FL0_GITHUB_APP_INSTALLATION", "7")
+    const routes = { ...appRoutes(), "POST /app/installations/7/access_tokens": () => ({ status: 500, body: { message: "token minting broke" } }) }
+    const { github } = adapter([], { fetch: stubApi(routes).fetch })
+
+    await expect(github.fetchEnv(`https://github.com/${REPO}.git`)).rejects.toThrow(/500|token minting broke/)
+  })
+
+  it.each([
+    ["without the App", `https://github.com/${REPO}.git`],
+    ["for a remote that isn't GitHub", "/tmp/some/remote.git"],
+  ])("fetches unauthenticated %s, with no stored login to fall back on", async (_, url) => {
+    const { github } = adapter([], { app: null })
+
+    const env = await github.fetchEnv(url)
+
+    expect(JSON.stringify(env)).not.toMatch(/AUTHORIZATION/i)
+    expect(config(env)).toEqual(expect.arrayContaining([["credential.helper", ""], [`http.${url}.extraheader`, ""]]))
+  })
+})

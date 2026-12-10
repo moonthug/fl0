@@ -37,4 +37,23 @@ describe("printEvent", () => {
 
     expect(lines).toEqual(["  ✎ ask answered on matrix by alex: yes", "  ✎ ask answered: yes", "  ⚠ ask can't use matrix: offline"])
   })
+
+  it("says which commit a worktree started from, and when it couldn't fetch it fresh", () => {
+    const workspace = { type: "worktree" as const, path: "/w/fl0-1", branch: "fl0/fl0-1", base: "abc1234def", baseRef: "origin/main", baseCommit: "abc1234def" }
+    printEvent(at({ kind: "workspace.opened", runId: "r", workspace }, 0))
+    printEvent(at({ kind: "workspace.opened", runId: "r", workspace: { ...workspace, fetchError: "could not resolve host" } }, 0))
+
+    expect(lines).toEqual([
+      "  ⎇ fl0/fl0-1 in /w/fl0-1 from origin/main @ abc1234",
+      "  ⎇ fl0/fl0-1 in /w/fl0-1 from origin/main @ abc1234",
+      "  ⚠ couldn't fetch origin/main, started from the last fetched origin/main: could not resolve host",
+    ])
+  })
+
+  it("prints a worktree opened before runs recorded their base commit, as fl0 watch replays it", () => {
+    const old = { type: "worktree", path: "/w/fl0-1", branch: "fl0/fl0-1", base: "abc1234def" } as unknown as Extract<RunEvent, { kind: "workspace.opened" }>["workspace"]
+    printEvent(at({ kind: "workspace.opened", runId: "r", workspace: old }, 0))
+
+    expect(lines).toEqual(["  ⎇ fl0/fl0-1 in /w/fl0-1"])
+  })
 })

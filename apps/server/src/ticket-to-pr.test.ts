@@ -76,7 +76,7 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
     run: async node => ({ kind: "finished", output: { exitCode: gateExits[visit(node.id) - 1] ?? 0, stdout: "1 test failed", durationMs: 1 } }),
   }
   const workspaces: Workspaces = {
-    open: async ({ runId }) => ({ type: "worktree", path: mkdtempSync(join(tmpdir(), `fl0-${runId}-`)), branch: `fl0/${issue.identifier}`, base: "abc123" }),
+    open: async ({ runId }) => ({ type: "worktree", path: mkdtempSync(join(tmpdir(), `fl0-${runId}-`)), branch: `fl0/${issue.identifier}`, base: "abc123", baseRef: "origin/main", baseCommit: "abc" }),
     close: async () => ({ removed: true }),
   }
 

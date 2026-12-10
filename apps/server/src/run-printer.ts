@@ -47,9 +47,15 @@ export function printEvent(e: Stamped) {
       return console.log(`  ⏱ ${e.nodeId} timed out: ${e.reason}`)
     case "edge.taken":
       return console.log(`  → ${e.edgeId}${e.traversal > 1 ? ` (${e.traversal})` : ""}`)
-    case "workspace.opened":
-      if (e.workspace.type === "worktree") console.log(`  ⎇ ${e.workspace.branch} in ${e.workspace.path}`)
+    case "workspace.opened": {
+      const w = e.workspace
+      if (w.type !== "worktree") return
+      // fl0 watch replays runs opened before the base was recorded, which have no baseRef or baseCommit.
+      const from = w.baseRef && w.baseCommit ? ` from ${w.baseRef} @ ${w.baseCommit.slice(0, 7)}` : ""
+      console.log(`  ⎇ ${w.branch} in ${w.path}${from}`)
+      if (w.fetchError) console.log(`  ⚠ couldn't fetch ${w.baseRef}, started from the last fetched ${w.baseRef}: ${w.fetchError}`)
       return
+    }
     case "workspace.removed":
       return console.log(`  ⎇ removed ${e.path}`)
     case "workspace.kept":
