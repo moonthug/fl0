@@ -46,6 +46,7 @@ export function FieldEditor({ field, value, onCommit, check, issues = [], tall, 
       {readOnly
         ? <><input id={id} type="text" className="input input-sm w-full font-mono" value={raw as string} readOnly /><p className="label whitespace-normal">{readOnly}</p></>
         : <Widget {...props} />}
+      {field.help && <p className="label whitespace-normal">{field.help}</p>}
       {error && <p className="label whitespace-normal text-error" role="alert">{error}</p>}
     </fieldset>
   )
@@ -65,6 +66,7 @@ function Widget({ id, raw, error, change, field, tall, templates }: WidgetProps)
           id={id}
           className={`textarea w-full font-mono text-xs ${tall ? "h-96" : "h-32"} ${error ? "textarea-error" : ""}`}
           value={raw as string}
+          placeholder={field.placeholder}
           spellCheck={false}
           aria-invalid={!!error}
           onChange={e => change(e.target.value)}

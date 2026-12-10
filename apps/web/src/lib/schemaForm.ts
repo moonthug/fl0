@@ -2,7 +2,7 @@ import { Edge, Node, Flow as FlowSchema, Policy, Workspace, type Flow, type Flow
 
 // The parts of a Zod schema this module reads, so the web app needn't depend on zod itself.
 type Schema = {
-  safeParse(value: unknown): { success: true } | { success: false; error: { issues: { message: string }[] } }
+  safeParse(value: unknown): { success: true } | { success: false; error: { issues: { message: string; path?: PropertyKey[] }[] } }
 }
 type Def = { type: string; innerType?: Schema; element?: Schema; valueType?: Schema; entries?: Record<string, string> }
 const def = (s: Schema) => (s as unknown as { def: Def }).def
@@ -16,6 +16,10 @@ export type Field = {
   integer: boolean
   options: string[]
   schema: Schema
+  // An example to start from, shown while the field is empty.
+  placeholder?: string
+  // One line under the field on what it takes.
+  help?: string
 }
 
 // What a widget holds while it is being edited: text for inputs, rows for lists and maps.
@@ -45,6 +49,8 @@ export function describe(key: string, schema: Schema): Field | undefined {
     case "string": return { ...base, kind: TEMPLATE_TEXT.has(key) ? "template" : LONG_TEXT.has(key) ? "textarea" : "text" }
     case "number": return { ...base, kind: "number", integer: (inner as { format?: string | null }).format === "safeint" }
     case "boolean": return { ...base, kind: "toggle" }
+    // Nested settings such as `retry` are edited as JSON and checked against their schema.
+    case "object": return { ...base, kind: "json" }
     case "enum": return { ...base, kind: "enum", options: Object.values(d.entries!).map(String) }
     case "array": return def(d.element!).type === "string" ? { ...base, kind: "list" } : undefined
     case "record": return def(d.valueType!).type === "string" ? { ...base, kind: "map" } : { ...base, kind: "json" }
@@ -63,7 +69,27 @@ function fieldsOf(shape: Record<string, Schema>): Field[] {
 const nodeSchemas = new Map(Node.options.map(o => [o.shape.type.value as NodeType, o]))
 
 export function nodeFields(type: NodeType): Field[] {
-  return fieldsOf(nodeSchemas.get(type)!.shape)
+  return fieldsOf(nodeSchemas.get(type)!.shape).map(f => (f.key === "retry" ? { ...f, ...retryHints(type) } : f))
+}
+
+// The failure kinds each node type can fail with, which a retry's `on` matches.
+const RETRY_KINDS: Partial<Record<NodeType, string[]>> = {
+  agent: ["agent:error_during_execution", "agent:error_max_turns", "agent:error_max_budget_usd"],
+  script: ["script"],
+  gate: ["script"],
+  store: ["adapter"],
+}
+
+// retry is a JSON object, so show its keys and defaults rather than an empty box.
+function retryHints(type: NodeType): Pick<Field, "placeholder" | "help"> {
+  const kinds = RETRY_KINDS[type] ?? []
+  // The example retries a kind this node type can fail with, so it works as pasted.
+  const example = { maxAttempts: 3, intervalSec: 5, backoffRate: 2, maxDelaySec: 300, on: kinds.slice(0, 1) }
+
+  return {
+    placeholder: JSON.stringify(example, null, 2),
+    help: `Runs the node again on a failure whose kind is in "on", before any failure edge. maxAttempts counts the first attempt; each wait is multiplied by backoffRate, up to maxDelaySec. Kinds here: ${kinds.join(", ")}. Leaving out "on" retries agent:error_during_execution and adapter only.`,
+  }
 }
 
 export function edgeFields(): Field[] {
@@ -147,7 +173,12 @@ export function readField(field: Field, raw: Raw): Read {
   if (!parsed.ok) return parsed
 
   const checked = field.schema.safeParse(parsed.value)
-  return checked.success ? parsed : { ok: false, error: checked.error.issues[0]!.message }
+  if (checked.success) return parsed
+  // Inside a JSON value, say which key is wrong.
+  const issue = checked.error.issues[0]!
+  const at = (issue.path ?? []).map(String).join(".")
+
+  return { ok: false, error: at ? `${at}: ${issue.message}` : issue.message }
 }
 
 function parseRaw(field: Field, raw: Raw): Read {

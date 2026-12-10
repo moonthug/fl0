@@ -25,6 +25,27 @@ group("nodeFields", () => {
     expect(field(agent, "label").kind).toBe("text")
     expect(field(agent, "skills").kind).toBe("list")
     expect(field(agent, "output").kind).toBe("json")
+    expect(field(agent, "retry")).toMatchObject({ kind: "json", optional: true })
+    for (const type of ["script", "gate", "store"] as const) expect(field(nodeFields(type), "retry").kind).toBe("json")
+    expect(nodeFields("decision").some(f => f.key === "retry")).toBe(false)
+  })
+
+  it("shows retry's keys and defaults, and the failure kinds each node type can retry on", () => {
+    const retry = field(agent, "retry")
+    expect(JSON.parse(retry.placeholder!)).toEqual({ maxAttempts: 3, intervalSec: 5, backoffRate: 2, maxDelaySec: 300, on: ["agent:error_during_execution"] })
+    expect(readField(retry, retry.placeholder!)).toMatchObject({ ok: true })
+    expect(retry.help).toMatch(/counts the first/)
+    expect(retry.help).toContain("agent:error_during_execution")
+    expect(retry.help).toContain("agent:error_max_turns")
+    expect(field(nodeFields("script"), "retry").help).toContain("script")
+    expect(field(nodeFields("gate"), "retry").help).toContain("script")
+    expect(field(nodeFields("store"), "retry").help).toContain("adapter")
+    expect(field(nodeFields("store"), "retry").help).toContain("Kinds here: adapter.")
+    expect(retry.help).toContain("multiplied by backoffRate")
+    // Each type's example retries a kind that type can fail with.
+    expect(JSON.parse(field(nodeFields("script"), "retry").placeholder!).on).toEqual(["script"])
+    expect(JSON.parse(field(nodeFields("gate"), "retry").placeholder!).on).toEqual(["script"])
+    expect(JSON.parse(field(nodeFields("store"), "retry").placeholder!).on).toEqual(["adapter"])
     expect(field(agent, "session")).toMatchObject({ kind: "enum", options: ["fresh", "resume"], optional: false })
     expect(field(agent, "maxTurns")).toMatchObject({ kind: "number", integer: true })
     expect(field(agent, "budgetUsd")).toMatchObject({ kind: "number", integer: false })
@@ -51,6 +72,12 @@ group("readField", () => {
     expect(readField(field(agent, "budgetUsd"), "-1")).toEqual({ ok: false, error: "Too small: expected number to be >0" })
     expect(readField(field(agent, "id"), "Bad Id")).toMatchObject({ ok: false, error: expect.stringContaining("starting with a letter") })
     expect(readField(field(nodeFields("script"), "cmd"), [])).toMatchObject({ ok: false, error: expect.stringContaining(">=1 items") })
+  })
+
+  it("names the key that is wrong inside a JSON value", () => {
+    const retry = field(agent, "retry")
+    expect(readField(retry, '{"maxAttempts": 3, "intervalSec": -1, "backoffRate": 2}')).toEqual({ ok: false, error: "intervalSec: Too small: expected number to be >=0" })
+    expect(readField(retry, '{"maxAttempts": 0}')).toEqual({ ok: false, error: "maxAttempts: Too small: expected number to be >=1" })
   })
 
   it("does not read text as a number", () => {
@@ -100,6 +127,8 @@ group("toRaw", () => {
       [field(agent, "output"), { type: "object" }],
       [field(nodeFields("store"), "args"), { id: "1" }],
       [field(agent, "model"), undefined],
+      [field(agent, "retry"), { maxAttempts: 3, intervalSec: 5, backoffRate: 2, maxDelaySec: 300, on: ["adapter"] }],
+      [field(agent, "retry"), undefined],
     ]
     for (const [f, value] of cases) expect(readField(f, toRaw(f, value))).toEqual({ ok: true, value })
   })

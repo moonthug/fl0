@@ -6,6 +6,35 @@ import { issueTarget, validateFlow } from "./validate.ts"
 const bugToPr = JSON.parse(readFileSync(new URL("../../../flows/bug-to-pr.json", import.meta.url), "utf8"))
 const clone = () => structuredClone(bugToPr)
 
+describe("retry", () => {
+  const withRetry = (retry: unknown) => ({
+    id: "r", name: "R", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+      { id: "build", type: "agent", label: "Build", prompt: "go", output: {}, retry, x: 0, y: 0 },
+    ],
+    edges: [{ id: "s-b", from: "start", to: "build" }],
+  })
+
+  it.each([
+    ["no attempts", { maxAttempts: 0 }, "maxAttempts"],
+    ["a missing maxAttempts", { intervalSec: 1 }, "maxAttempts"],
+    ["a negative interval", { maxAttempts: 2, intervalSec: -1 }, "intervalSec"],
+  ])("rejects a retry with %s, naming the field", (_, retry, key) => {
+    const result = validateFlow(withRetry(retry))
+
+    expect(result.ok ? [] : result.issues.map(i => i.path)).toEqual([`nodes.1.retry.${key}`])
+  })
+
+  it("accepts a retry on an agent and fills in its defaults", () => {
+    const result = validateFlow(withRetry({ maxAttempts: 3 }))
+
+    expect(result.ok && result.flow.nodes[1]).toMatchObject({
+      retry: { maxAttempts: 3, intervalSec: 5, backoffRate: 2, maxDelaySec: 300, on: ["agent:error_during_execution", "adapter"] },
+    })
+  })
+})
+
 describe("validateFlow", () => {
   it("accepts the bug-to-pr flow", () => {
     const result = validateFlow(bugToPr)

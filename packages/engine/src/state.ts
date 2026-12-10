@@ -28,7 +28,9 @@ export class RunState {
   get spentUsd(): number {
     const finished = this.ofKind("node.finished").reduce((sum, e) => sum + e.costUsd, 0)
 
-    return finished + this.ofKind("node.failed").reduce((sum, e) => sum + (e.costUsd ?? 0), 0)
+    const failed = [...this.ofKind("node.failed"), ...this.ofKind("node.retrying")].reduce((sum, e) => sum + (e.costUsd ?? 0), 0)
+
+    return finished + failed
   }
 
   // Set once the run has taken its failure edge from "run", which it does at most once.
