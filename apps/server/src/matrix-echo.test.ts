@@ -3,8 +3,9 @@ import { MatrixClient, createMatrix } from "@fl0/adapters"
 import { fakeHomeserver } from "@fl0/adapters/testing"
 import { Engine, MemoryEventLog, StoreExecutor, type Workspaces, basicExecutors } from "@fl0/engine"
 import { Flow, validateFlow } from "@fl0/graph"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { adapters as catalog } from "./adapters.ts"
+import { printEvent } from "./run-printer.ts"
 
 // A fixture, not a shipped Flow, so `pnpm fl0 watch` doesn't start watching Matrix for everyone.
 const fixture = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"))
@@ -16,13 +17,18 @@ function fakeEngine() {
   const hs = fakeHomeserver()
   const matrix = createMatrix({ client: async () => new MatrixClient({ homeserver: hs.homeserver, token: hs.token }, hs.fetch) })
   const workspaces: Workspaces = { open: async () => ({ type: "shared", path: process.cwd() }), close: async () => ({ removed: false }) }
-  const engine = new Engine({ log: new MemoryEventLog(), workspaces, executors: { ...basicExecutors, store: new StoreExecutor({ matrix }) } })
-  return { hs, engine }
+  const log = new MemoryEventLog()
+  const engine = new Engine({ log, workspaces, executors: { ...basicExecutors, store: new StoreExecutor({ matrix }) } })
+
+  return { hs, engine, log }
 }
 
 describe("matrix-smoke", () => {
-  it("validates, then posts a message, replies to it and reacts ✅", async () => {
+  it("validates against the real adapter catalog", () => {
     expect(validateFlow(smokeJson, { adapters: catalog })).toMatchObject({ ok: true })
+  })
+
+  it("posts a message, replies to it and reacts ✅", async () => {
     const { hs, engine } = fakeEngine()
     const runId = engine.start(Flow.parse(smokeJson), { room: "#fl0:fake.server" })
 
@@ -31,6 +37,22 @@ describe("matrix-smoke", () => {
     expect(post).toMatchObject({ room: hs.rooms.plain, type: "m.room.message", content: { format: "org.matrix.custom.html" } })
     expect(reply).toMatchObject({ content: { "m.relates_to": { "m.in_reply_to": { event_id: post!.event_id } } } })
     expect(reaction).toMatchObject({ type: "m.reaction", content: { "m.relates_to": { event_id: post!.event_id, key: "✅" } } })
+  })
+
+  // The fake echoes the token in its error body, as a careless homeserver or proxy might.
+  it("fails without the token in the Run's events or the lines printed for them", async () => {
+    const { hs, engine, log } = fakeEngine()
+    hs.fail(401)
+    const printed = vi.spyOn(console, "log").mockImplementation(() => {})
+    const runId = engine.start(Flow.parse(smokeJson), { room: "#fl0:fake.server" })
+
+    expect(await engine.run(runId)).toMatchObject({ status: "failed" })
+    const events = log.read(runId)
+    for (const e of events) printEvent(e)
+    printed.mockRestore()
+    expect(JSON.stringify(events)).toContain("M_UNKNOWN_TOKEN")
+    expect(JSON.stringify(events)).not.toContain(hs.token)
+    expect(JSON.stringify(printed.mock.calls)).not.toContain(hs.token)
   })
 })
 

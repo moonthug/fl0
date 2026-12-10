@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { MatrixClient, resolveMatrixConfig } from "./client.ts"
-import { fakeHomeserver } from "./fake.test-helper.ts"
+import { MatrixClient, MatrixError, resolveMatrixConfig } from "./client.ts"
+import { FAKE_TOKEN, fakeHomeserver } from "./fake.test-helper.ts"
 import { createMatrix } from "./index.ts"
 
 const ENCRYPTED = "room !secret:fake.server is end-to-end encrypted; the matrix adapter only supports unencrypted rooms"
@@ -269,6 +269,34 @@ describe("secrets and config", () => {
     }
     expect((err as Error).message).toContain(String(status))
     expect((err as Error).message).toContain("M_UNKNOWN_TOKEN")
+  })
+
+  it("keeps the token out of a network error, and drops its cause", async () => {
+    const leaky = (async () => {
+      throw new Error(`connect ECONNREFUSED with Bearer ${FAKE_TOKEN}`, { cause: { headers: { authorization: `Bearer ${FAKE_TOKEN}` } } })
+    }) as typeof fetch
+    const client = new MatrixClient({ homeserver: "https://fake.server", token: FAKE_TOKEN }, leaky)
+    const err = await client.whoami().catch(e => e)
+
+    expect(err).toBeInstanceOf(MatrixError)
+    expect(err.cause).toBeUndefined()
+    expect(`${err.message} ${err.stack} ${JSON.stringify(err)}`).not.toContain(FAKE_TOKEN)
+    expect(err.message).toContain("ECONNREFUSED")
+  })
+
+  it("the default onError logs a trigger's failure without the token", async () => {
+    const hs = fakeHomeserver()
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {})
+    const adapter = createMatrix({ client: async () => new MatrixClient({ homeserver: hs.homeserver, token: hs.token }, hs.fetch), pollIntervalSec: 3600 })
+    hs.fail(401)
+    vi.useFakeTimers()
+    const stop = adapter.triggers["message.received"]!.watch({ room: hs.rooms.plain }, () => {})
+    await vi.advanceTimersByTimeAsync(0)
+    stop()
+
+    expect(logged).toHaveBeenCalled()
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(hs.token)
+    logged.mockRestore()
   })
 
   it("connect() names the missing env vars, but createMatrix() does not throw", async () => {
