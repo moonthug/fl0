@@ -32,8 +32,12 @@ A named set of instructions pinned to an agent **Node**, found in the worked rep
 The **Skills** that fl0 itself provides for any **Flow**.
 
 **Adapter**:
-A connection to an outside system that provides triggers and store operations, such as GitHub or the issue tracker.
+A connection to an outside system that provides triggers, store operations and **Channels**, such as GitHub or the issue tracker.
 _Avoid_: Integration, connector, plugin
+
+**Channel**:
+A place a human **Node** asks its question and hears the answer, such as the canvas (`ui`), Matrix or a ticket; the built-in `ui` channel or one an **Adapter** provides.
+_Avoid_: Transport, medium
 
 **Guard policy**:
 The rules on what an agent **Node** may never do during a **Run**, such as merging or pushing to main.

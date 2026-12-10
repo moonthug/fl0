@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
 import { isFailure, isSuccess, isTimeout, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type NodeType, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, RunStatus } from "./events.ts"
-import type { Executors, NodeLogEntry, NodeResult } from "./executor.ts"
+import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
+import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { RunState } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
@@ -19,7 +20,12 @@ export interface EngineOptions {
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
   // Runs each executor call inside a scope, such as the node's tracing span; the engine itself knows nothing of tracing.
   nodeScope?: (runId: string, nodeId: string) => NodeScope
+  // Where human nodes ask, for listening for answers and closing questions; the same registry the human executor asks on.
+  channels?: ChannelRegistry
 }
+
+// Where an answer came from, and who gave it.
+export type AnswerSource = { channel?: string; by?: string }
 
 export type NodeScope = <T>(fn: () => T) => T
 
@@ -69,18 +75,21 @@ export class Engine {
     return this.state(this.flowOf(runId), runId).waiting()
   }
 
-  // Answers a waiting node: its output is { answer }, and the run goes on from it.
-  async answer(runId: string, nodeId: string, answer: string, signal: AbortSignal = new AbortController().signal): Promise<RunOutcome> {
+  // Answers a waiting node: its output is { answer, channel, by }, its other channels are closed, and the run goes on from it.
+  // The first answer wins: a later one finds the node no longer waiting.
+  async answer(runId: string, nodeId: string, answer: string, signal: AbortSignal = new AbortController().signal, { channel = "ui", by = "someone" }: AnswerSource = {}): Promise<RunOutcome> {
     const flow = this.flowOf(runId)
 
     return this.serial(runId, async () => {
-      if (!this.state(flow, runId).waiting().some(w => w.nodeId === nodeId)) throw new NotWaitingError(`${nodeId} is not waiting in run ${runId}`)
+      const waiting = this.state(flow, runId).waiting().find(w => w.nodeId === nodeId)
+      if (!waiting) throw new NotWaitingError(`${nodeId} is not waiting in run ${runId}`)
       const node = flow.nodes.find(n => n.id === nodeId)!
-      const output = { answer }
+      const output = { answer, channel, by }
 
       return this.drive(flow, runId, signal, async () => {
-        this.options.log.append({ kind: "node.answered", runId, nodeId, answer })
+        this.options.log.append({ kind: "node.answered", runId, nodeId, answer, channel, by })
         this.options.log.append({ kind: "node.finished", runId, nodeId, output, costUsd: 0 })
+        this.closeAsks(runId, nodeId, waiting.asks.filter(a => a.channel !== channel), `Answered on ${channel} by ${by}: ${answer}`)
 
         return this.follow(flow, runId, node, output)
       })
@@ -92,7 +101,8 @@ export class Engine {
     const flow = this.flowOf(runId)
 
     return this.serial(runId, async () => {
-      if (!this.state(flow, runId).waiting().some(w => w.nodeId === nodeId)) return undefined
+      const waiting = this.state(flow, runId).waiting().find(w => w.nodeId === nodeId)
+      if (!waiting) return undefined
       const node = flow.nodes.find(n => n.id === nodeId)!
       const reason = `no answer within ${node.type === "human" ? node.timeoutMin : "?"} min`
       const output = { reason, kind: "timeout" }
@@ -100,6 +110,7 @@ export class Engine {
       return this.drive(flow, runId, signal, async () => {
         const { log } = this.options
         log.append({ kind: "node.timed-out", runId, nodeId, reason })
+        this.closeAsks(runId, nodeId, waiting.asks, "No answer in time")
         const { taken, exhausted } = await this.take(flow, runId, flow.edges.filter(e => e.from === nodeId && isTimeout(e)), output)
         if (taken > 0) return undefined
         // Out of timeout edges is a limit reached, as in follow(), not a plain timeout.
@@ -110,6 +121,46 @@ export class Engine {
         return this.follow(flow, runId, node, output, `${nodeId}: ${reason}`, "timeout")
       })
     })
+  }
+
+  // Listens on every channel a waiting node asked on; each answer goes to answer(), and its outcome to `outcome`. Returns how to stop.
+  listen(runId: string, nodeId: string, outcome: (result: Promise<RunOutcome>) => void = () => {}, signal: AbortSignal = new AbortController().signal): () => void {
+    const waiting = this.waiting(runId).find(w => w.nodeId === nodeId)
+    if (!waiting) return () => {}
+    const byChannel = new Map<string, unknown[]>()
+    for (const ask of waiting.asks) byChannel.set(ask.channel, [...(byChannel.get(ask.channel) ?? []), ask.ref])
+
+    const stops = [...byChannel].map(([type, refs]) => {
+      const channel = this.channels[type]
+      if (!channel) return () => {}
+
+      return channel.listen(refs, (_ref, answer, by) => {
+        const result = this.answer(runId, nodeId, answer, signal, { channel: type, by })
+        // Whoever gets the outcome handles a refusal; without one, a late answer is simply dropped.
+        result.catch(() => {})
+        outcome(result)
+      })
+    })
+
+    return () => stops.forEach(stop => stop())
+  }
+
+  private get channels(): ChannelRegistry {
+    return this.options.channels ?? { ui: uiChannel }
+  }
+
+  // Closes a question on each channel, best effort and in the background: the node is already settled, so a slow or hanging channel holds nothing up.
+  // A channel that can't close is recorded on the run and nothing more.
+  private closeAsks(runId: string, nodeId: string, asks: Ask[], note: string) {
+    void Promise.all(asks.map(async ({ channel, ref }) => {
+      try {
+        const def = this.channels[channel]
+        if (!def) throw new Error(`no channel "${channel}"`)
+        await def.close(ref, note)
+      } catch (err) {
+        this.options.log.append({ kind: "channel.failed", runId, nodeId, channel, reason: `close: ${(err as Error).message}` })
+      }
+    }))
   }
 
   // Opens the run's workspace, takes a first step if given, then runs until the run finishes or waits.
@@ -210,7 +261,8 @@ export class Engine {
 
     // The loop goes on with other branches, and returns "waiting" when only waiting nodes are left.
     if (result.kind === "waiting") {
-      log.append({ kind: "node.waiting", runId, nodeId: node.id, until: result.until.toISOString(), question: result.question })
+      for (const { channel, reason } of result.askFailures ?? []) log.append({ kind: "channel.failed", runId, nodeId: node.id, channel, reason })
+      log.append({ kind: "node.waiting", runId, nodeId: node.id, until: result.until.toISOString(), question: result.question, ...(result.asks && { asks: result.asks }) })
 
       return undefined
     }

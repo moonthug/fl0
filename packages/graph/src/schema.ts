@@ -75,9 +75,16 @@ export const StoreNode = Base.extend({
   retry: Retry.optional(),
 })
 
+// Where a human node asks: a channel type an adapter provides, or the built-in "ui", with config strings that may hold {{...}} templates.
+export const HumanChannel = z.object({ type: z.string().min(1) }).catchall(z.string())
+
 export const HumanNode = Base.extend({
   type: z.literal("human"),
-  channel: z.enum(["ui", "telegram"]),
+  channels: z.array(HumanChannel).min(1).superRefine((channels, ctx) => {
+    channels.forEach((c, i) => {
+      if (channels.findIndex(o => o.type === c.type) < i) ctx.addIssue({ code: "custom", path: [i, "type"], message: `channel type "${c.type}" is listed twice` })
+    })
+  }),
   question: z.string(),
   timeoutMin: z.number().positive(),
 })
@@ -91,6 +98,15 @@ export const SubflowNode = Base.extend({
 export const Node = z.discriminatedUnion("type", [
   TriggerNode, AgentNode, ScriptNode, GateNode, DecisionNode, StoreNode, HumanNode, SubflowNode,
 ])
+
+// A Flow from before human nodes took several channels named one in `channel`; it reads as a list of that one.
+export function upgradeNode(input: unknown): unknown {
+  if (typeof input !== "object" || input === null) return input
+  const { channel, ...rest } = input as Record<string, unknown>
+  if ((rest as { type?: unknown }).type !== "human" || channel === undefined || "channels" in rest) return input
+
+  return { ...rest, channels: [{ type: channel }] }
+}
 
 // `when` is JSONata, evaluated against the run context plus `output`: the source node's output, or { reason, kind } on a failure or timeout edge.
 // `on` is left out for "success", so existing Flows keep their shape. Only human nodes have "timeout" edges.
@@ -125,7 +141,7 @@ export const Flow = z.object({
   version: z.number().int().nonnegative(),
   policy: Policy,
   workspace: Workspace.default({ type: "shared" }),
-  nodes: z.array(Node).min(1),
+  nodes: z.array(z.preprocess(upgradeNode, Node)).min(1),
   edges: z.array(Edge),
 })
 
@@ -133,6 +149,7 @@ export type Flow = z.infer<typeof Flow>
 export type FlowNode = z.infer<typeof Node>
 export type FlowEdge = z.infer<typeof Edge>
 export type RetryPolicy = z.infer<typeof Retry>
+export type HumanChannel = z.infer<typeof HumanChannel>
 export type FlowWorkspace = z.infer<typeof Workspace>
 export type NodeType = FlowNode["type"]
 export const NODE_TYPES = Node.options.map(o => o.shape.type.value) as NodeType[]

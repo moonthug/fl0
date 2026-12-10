@@ -1,5 +1,5 @@
 import { and, desc, eq } from "drizzle-orm"
-import type { Flow } from "@fl0/graph"
+import { Flow } from "@fl0/graph"
 import type { Db } from "./client.ts"
 import { flows } from "./schema.ts"
 
@@ -27,5 +27,10 @@ export class FlowVersions {
   }
 }
 
-const toVersion = (row: typeof flows.$inferSelect): FlowVersion =>
-  ({ id: row.id, version: row.version, flow: row.graph as Flow, savedAt: row.savedAt })
+// Parsed on the way out, so a version saved in an older shape, such as a human node's one `channel`, reads in today's.
+// One that no longer parses is returned as stored rather than lost from the history.
+const toVersion = (row: typeof flows.$inferSelect): FlowVersion => {
+  const parsed = Flow.safeParse(row.graph)
+
+  return { id: row.id, version: row.version, flow: parsed.success ? parsed.data : (row.graph as Flow), savedAt: row.savedAt }
+}

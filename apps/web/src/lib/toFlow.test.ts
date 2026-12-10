@@ -175,7 +175,7 @@ describe("toFlow with failure edges", () => {
 describe("toFlow with timeout edges", () => {
   const asking: Flow = {
     ...flow,
-    nodes: [...flow.nodes, { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ok?", timeoutMin: 5, x: 150, y: 200 }] as Flow["nodes"],
+    nodes: [...flow.nodes, { id: "ask", type: "human", label: "Ask", channels: [{ type: "ui" }], question: "Ok?", timeoutMin: 5, x: 150, y: 200 }] as Flow["nodes"],
     edges: [...flow.edges, { id: "ask-b", from: "ask", to: "b" }, { id: "ask-late", from: "ask", to: "b", on: "timeout" }, { id: "ask-back", from: "ask", to: "a", on: "timeout" }],
   }
   const edge = (id: string) => toFlow(asking).edges.find(e => e.id === id)!

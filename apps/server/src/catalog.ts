@@ -11,3 +11,8 @@ export function outputCatalog(adapters: Record<string, Pick<Adapter, "ops" | "tr
 
   return Object.fromEntries(Object.entries(adapters).map(([id, a]) => [id, { ops: map(a.ops, op => op.output), triggers: map(a.triggers, t => t.payload), ...(a.icon && { icon: a.icon }) }]))
 }
+
+// The channel types a human node can ask on, with the JSON Schema of each one's config, for the canvas's tick boxes.
+export function channelCatalog(channels: Record<string, { config: z.ZodType }>): Record<string, Record<string, unknown>> {
+  return Object.fromEntries(Object.entries(channels).map(([type, c]) => [type, z.toJSONSchema(c.config, { io: "input", unrepresentable: "any" }) as Record<string, unknown>]))
+}

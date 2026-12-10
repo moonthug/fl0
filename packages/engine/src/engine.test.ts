@@ -2,11 +2,13 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Flow } from "@fl0/graph"
-import { beforeEach, describe, expect, it } from "vitest"
-import { Engine } from "./engine.ts"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import { fakeChannel, type FakeChannel } from "@fl0/adapters/testing"
+import { Engine, NotWaitingError } from "./engine.ts"
 import { MemoryEventLog } from "./events.ts"
 import type { Executor } from "./executor.ts"
 import { basicExecutors } from "./executors/basic.ts"
+import { HumanExecutor, uiChannel } from "./executors/human.ts"
 import { RunState } from "./state.ts"
 import { SharedFolder } from "./workspaces.ts"
 
@@ -382,7 +384,7 @@ describe("Engine", () => {
       expect(await engine.answer(runId, "ask", "yes")).toEqual({ status: "succeeded", reason: undefined })
       expect(path(runId)).toEqual(["start", "ask", "next"])
       expect(read("next")).toBe("yes")
-      expect(log.read(runId).find(e => e.kind === "node.answered")).toMatchObject({ nodeId: "ask", answer: "yes" })
+      expect(log.read(runId).find(e => e.kind === "node.answered")).toMatchObject({ nodeId: "ask", answer: "yes", channel: "ui", by: "someone" })
       expect(engine.waiting(runId)).toEqual([])
     })
 
@@ -491,6 +493,113 @@ describe("Engine", () => {
       expect(restarted.waiting(runId)).toHaveLength(1)
       expect((await restarted.timeout(runId, "ask"))?.status).toBe("succeeded")
       expect(path(runId)).toEqual(["start", "ask", "late"])
+    })
+
+    describe("on several channels", () => {
+      let a: FakeChannel
+      let b: FakeChannel
+      const multi = { ...ask, channel: undefined, channels: [{ type: "a", room: "{{trigger.name}}-room" }, { type: "b" }] }
+
+      beforeEach(() => {
+        a = fakeChannel("a")
+        b = fakeChannel("b")
+        const channels = { ui: uiChannel, a, b }
+        engine = new Engine({ log, executors: { ...basicExecutors, human: new HumanExecutor(channels) }, workspaces: new SharedFolder(workspace), channels })
+      })
+
+      const waitOn = async (f = flow([trigger, multi, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: "ask", to: "next" }])) => {
+        const runId = engine.start(f, { name: "v2" })
+        expect((await engine.run(runId)).status).toBe("waiting")
+
+        return runId
+      }
+
+      it("asks on every channel with its config rendered, and records where", async () => {
+        const runId = await waitOn()
+
+        expect(a.asked).toEqual([{ runId, nodeId: "ask", question: "Ship v2?", config: { room: "v2-room" } }])
+        expect(b.asked).toEqual([{ runId, nodeId: "ask", question: "Ship v2?", config: {} }])
+        expect(log.read(runId).find(e => e.kind === "node.waiting")).toMatchObject({ asks: [{ channel: "a", ref: { channel: "a", n: 1 } }, { channel: "b", ref: { channel: "b", n: 1 } }] })
+        expect(engine.waiting(runId)[0]).toMatchObject({ asks: [{ channel: "a" }, { channel: "b" }] })
+      })
+
+      it("resumes on the first answer with { answer, channel, by }, closes the other channel, and refuses a second answer", async () => {
+        const runId = await waitOn()
+        const outcomes: Promise<unknown>[] = []
+        const stop = engine.listen(runId, "ask", o => outcomes.push(o))
+
+        a.answer({ channel: "a", n: 1 }, "yes", "alex")
+        expect(await outcomes[0]).toEqual({ status: "succeeded", reason: undefined })
+        expect(read("next")).toBe("yes")
+        expect(log.read(runId).find(e => e.kind === "node.answered")).toMatchObject({ answer: "yes", channel: "a", by: "alex" })
+        expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "yes", channel: "a", by: "alex" } })
+        await vi.waitFor(() => expect(b.closed).toEqual([{ ref: { channel: "b", n: 1 }, note: "Answered on a by alex: yes" }]))
+        expect(a.closed).toEqual([])
+
+        const before = log.read(runId).length
+        b.answer({ channel: "b", n: 1 }, "no", "sam")
+        await expect(outcomes[1]).rejects.toBeInstanceOf(NotWaitingError)
+        await expect(engine.answer(runId, "ask", "no")).rejects.toBeInstanceOf(NotWaitingError)
+        expect(log.read(runId)).toHaveLength(before)
+        stop()
+      })
+
+      it("closes every channel when nobody answers in time", async () => {
+        const runId = await waitOn()
+
+        await engine.timeout(runId, "ask")
+        await vi.waitFor(() => expect(a.closed).toEqual([{ ref: { channel: "a", n: 1 }, note: "No answer in time" }]))
+        expect(b.closed).toEqual([{ ref: { channel: "b", n: 1 }, note: "No answer in time" }])
+      })
+
+      it("finishes the node and goes on without waiting for a channel that never closes", async () => {
+        b.hangCloses()
+        const runId = await waitOn()
+
+        expect(await engine.answer(runId, "ask", "yes", undefined, { channel: "a", by: "alex" })).toEqual({ status: "succeeded", reason: undefined })
+        const kinds = log.read(runId).filter(e => "nodeId" in e && e.nodeId === "ask").map(e => e.kind)
+        expect(kinds.slice(-2)).toEqual(["node.answered", "node.finished"])
+        expect(b.closed).toHaveLength(1)
+      })
+
+      it("takes its timeout edges without waiting for a channel that never closes", async () => {
+        a.hangCloses()
+        const f = flow([trigger, multi, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", on: "timeout" }])
+        const runId = await waitOn(f)
+
+        expect((await engine.timeout(runId, "ask"))?.status).toBe("succeeded")
+        expect(read("late")).toBe("x")
+      })
+
+      it("records a channel that fails to close, and the run still succeeds", async () => {
+        b.failCloses("gone")
+        const runId = await waitOn()
+
+        expect((await engine.answer(runId, "ask", "yes", undefined, { channel: "a", by: "alex" })).status).toBe("succeeded")
+        await vi.waitFor(() => expect(log.read(runId).find(e => e.kind === "channel.failed")).toMatchObject({ nodeId: "ask", channel: "b", reason: "close: gone" }))
+      })
+
+      it("records a channel that fails to ask, and waits on the rest", async () => {
+        a.failAsks("room not found")
+        const runId = await waitOn()
+
+        expect(log.read(runId).find(e => e.kind === "channel.failed")).toMatchObject({ nodeId: "ask", channel: "a", reason: "room not found" })
+        expect(engine.waiting(runId)[0]).toMatchObject({ asks: [{ channel: "b" }] })
+      })
+
+      it("fails the node when every channel fails to ask", async () => {
+        a.failAsks("room not found")
+        b.failAsks("offline")
+        const runId = engine.start(flow([trigger, multi], [toAsk]), { name: "v2" })
+
+        expect(await engine.run(runId)).toEqual({ status: "failed", reason: "ask: every channel failed to ask: a: room not found; b: offline" })
+      })
+
+      it("counts a channel no adapter provides as a failed ask", async () => {
+        const runId = await waitOn(flow([trigger, { ...multi, channels: [{ type: "b" }, { type: "telegram" }] }], [toAsk]))
+
+        expect(log.read(runId).find(e => e.kind === "channel.failed")).toMatchObject({ channel: "telegram", reason: 'no channel "telegram"' })
+      })
     })
   })
 

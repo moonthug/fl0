@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { RunAnswers, RunLeases, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
-import { NotWaitingError, type Engine, type RunOutcome } from "@fl0/engine"
+import { NotWaitingError, type AnswerSource, type Engine, type RunOutcome } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import type { FlowFolder } from "./flows.ts"
 
@@ -44,6 +44,8 @@ const MAX_DELAY = 2 ** 31 - 1
 // answers resume them, and resume() finds them again after a restart. With leases, only the run's owner acts on it.
 export class HumanWaits {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
+  // A listener on each waiting node's channels, stopped once the node is answered, times out or the run is let go.
+  private readonly listening = new Map<string, () => void>()
   // Runs this process holds the lease on.
   private readonly held = new Set<string>()
   private readonly now: () => number
@@ -114,10 +116,11 @@ export class HumanWaits {
   }
 
   // An answer from the canvas: applied here if this process holds or can take the run, else posted to its owner.
-  async offer(runId: string, nodeId: string, answer: string): Promise<Offered> {
+  // A posted answer comes from the canvas; who gave it isn't kept in the mailbox.
+  async offer(runId: string, nodeId: string, answer: string, from?: AnswerSource): Promise<Offered> {
     if (!(await this.isWaiting(runId, nodeId))) return { ok: false, reason: "not waiting" }
     if (this.hold(runId)) {
-      void this.answer(runId, nodeId, answer)
+      void this.answer(runId, nodeId, answer, from)
 
       return { ok: true, queued: false }
     }
@@ -128,10 +131,10 @@ export class HumanWaits {
     return { ok: true, queued: true, owner }
   }
 
-  answer(runId: string, nodeId: string, answer: string): Promise<void> {
+  answer(runId: string, nodeId: string, answer: string, from: AnswerSource = { channel: "ui", by: "canvas" }): Promise<void> {
     this.clear(runId, nodeId)
 
-    return this.track(runId, this.deps.engine.answer(runId, nodeId, answer, this.controller.signal))
+    return this.track(runId, this.deps.engine.answer(runId, nodeId, answer, this.controller.signal, from))
   }
 
   // Re-arms every run left waiting that no other live process holds; a deadline already past times out at once.
@@ -154,6 +157,8 @@ export class HumanWaits {
     this.ticker = undefined
     this.timers.forEach(clearTimeout)
     this.timers.clear()
+    this.listening.forEach(stop => stop())
+    this.listening.clear()
     this.controller.abort()
     await Promise.allSettled([...this.going])
     for (const runId of this.held) this.deps.leases?.release(runId)
@@ -168,14 +173,14 @@ export class HumanWaits {
       return true
     }
     this.held.delete(runId)
-    for (const key of [...this.timers.keys()]) if (key.startsWith(`${runId}/`)) this.clear(runId, key.slice(runId.length + 1))
+    this.clearRun(runId)
 
     return false
   }
 
   // The run is over: its timers stop and its lease goes back, if it is still ours.
   private drop(runId: string) {
-    for (const key of [...this.timers.keys()]) if (key.startsWith(`${runId}/`)) this.clear(runId, key.slice(runId.length + 1))
+    this.clearRun(runId)
     this.settle(runId)
   }
 
@@ -202,7 +207,7 @@ export class HumanWaits {
   }
 
   // Arms a timer per waiting node, or gives the lease back when nothing waits.
-  // Channel listeners for a waiting node will start here and stop in clear(), once channels exist.
+  // It also listens on each waiting node's channels until clear() stops it.
   private arm(runId: string) {
     if (this.closed) return
     const waiting = this.deps.engine.waiting(runId)
@@ -210,6 +215,12 @@ export class HumanWaits {
 
     for (const { nodeId, until } of waiting) {
       const key = `${runId}/${nodeId}`
+      if (!this.listening.has(key)) {
+        this.listening.set(key, this.deps.engine.listen(runId, nodeId, outcome => {
+          this.clear(runId, nodeId)
+          void this.track(runId, outcome)
+        }, this.controller.signal))
+      }
       if (this.timers.has(key)) continue
 
       const delay = Math.max(0, Date.parse(until) - this.now())
@@ -218,6 +229,7 @@ export class HumanWaits {
         if (delay > MAX_DELAY) return this.arm(runId)
         // Only the run's owner times it out; the engine itself ignores a run that has finished since.
         if (!this.hold(runId)) return
+        this.stopListening(key)
         void this.track(runId, this.deps.engine.timeout(runId, nodeId, this.controller.signal))
       }, Math.min(delay, MAX_DELAY)))
     }
@@ -227,6 +239,17 @@ export class HumanWaits {
     const key = `${runId}/${nodeId}`
     clearTimeout(this.timers.get(key))
     this.timers.delete(key)
+    this.stopListening(key)
+  }
+
+  // Every timer and listener of the run's waiting nodes.
+  private clearRun(runId: string) {
+    for (const key of new Set([...this.timers.keys(), ...this.listening.keys()])) if (key.startsWith(`${runId}/`)) this.clear(runId, key.slice(runId.length + 1))
+  }
+
+  private stopListening(key: string) {
+    this.listening.get(key)?.()
+    this.listening.delete(key)
   }
 }
 

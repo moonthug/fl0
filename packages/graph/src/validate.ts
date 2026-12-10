@@ -15,7 +15,11 @@ export type Validation =
 export type AdapterCatalog = Record<string, {
   ops: Record<string, { input: z.ZodType }>
   triggers: Record<string, { config: z.ZodType }>
+  channels?: Record<string, { config: z.ZodType }>
 }>
+
+// The channel every server has: answers come from the canvas, and it takes no config.
+export const BUILTIN_CHANNELS: Record<string, { config: z.ZodType }> = { ui: { config: z.object({}) } }
 
 // `skills` and `adapters` list what exists; leave them out where they can't be looked up, as in the browser.
 export type ValidationContext = { skills?: readonly string[]; adapters?: AdapterCatalog }
@@ -36,6 +40,7 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkBranch(flow),
     ...checkSkills(flow, context.skills),
     ...checkAdapters(flow, context.adapters),
+    ...checkChannels(flow, context.adapters),
     ...checkGuard(flow),
   ]
 
@@ -80,6 +85,20 @@ function checkAdapters({ nodes }: Flow, catalog?: AdapterCatalog): Issue[] {
 
     return []
   })
+}
+
+function checkChannels({ nodes }: Flow, catalog?: AdapterCatalog): Issue[] {
+  if (!catalog) return []
+  const channels = Object.assign({}, BUILTIN_CHANNELS, ...Object.values(catalog).map(a => a.channels ?? {})) as Record<string, { config: z.ZodType }>
+  const known = Object.keys(channels).join(", ")
+
+  return nodes.flatMap(node => node.type !== "human" ? [] : node.channels.flatMap(({ type, ...config }, i): Issue[] => {
+    const at = `nodes.${node.id}.channels.${i}`
+    const channel = channels[type]
+    if (!channel) return [{ path: `${at}.type`, message: `unknown channel "${type}"; known: ${known}` }]
+
+    return checkFields(channel.config, config as Record<string, string>, at, "config")
+  }))
 }
 
 // Checks the fields that are known now: templated ones can only be checked when the run renders them.
@@ -277,7 +296,7 @@ function checkBranch({ workspace }: Flow): Issue[] {
 function templatedFields(node: FlowNode): [string, string][] {
   switch (node.type) {
     case "agent": return [["prompt", node.prompt]]
-    case "human": return [["question", node.question]]
+    case "human": return [["question", node.question], ...node.channels.flatMap((c, i) => Object.entries(c).filter(([k]) => k !== "type").map(([k, v]): [string, string] => [`channels.${i}.${k}`, v]))]
     case "store": return Object.entries(node.args).map(([k, v]) => [`args.${k}`, v])
     case "script":
     case "gate": return node.cmd.map((part, i) => [`cmd.${i}`, part])
