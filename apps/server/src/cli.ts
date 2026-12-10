@@ -1,6 +1,7 @@
 import { resolve } from "node:path"
 import { SkillLibrary } from "@fl0/engine"
 import { adapters } from "./adapters.ts"
+import { browse, loadSteps } from "./browse.ts"
 import { makeEngine } from "./engine.ts"
 import { describeFlows, FlowFolder } from "./flows.ts"
 import { fl0Home, flowsDir, libraryDir, release, repoRoot, runsOwnRepo, workRepo } from "./paths.ts"
@@ -166,6 +167,18 @@ async function releaseCommand([tag]: string[]) {
   return 0
 }
 
+// fl0 browse <steps.mjs> [out-dir]: starts this checkout's app on free ports and runs the steps' default export against it.
+async function browseCommand([file, out = resolve(cwd, "screenshots")]: string[]) {
+  if (!file) return usage(1)
+
+  const { shots, errors } = await browse(await loadSteps(resolve(cwd, file)), resolve(cwd, out))
+  for (const shot of shots) console.log(`screenshot ${shot}`)
+  for (const error of errors) console.log(`page error ${error}`)
+  if (!errors.length) console.log("no page errors")
+
+  return 0
+}
+
 function triggerFrom(pairs: string[]) {
   const trigger: Record<string, unknown> = {}
 
@@ -187,12 +200,13 @@ function usage(code: number) {
     "       pnpm fl0 run <flow> [key=value ...]",
     "       pnpm fl0 watch [flows/*.json]   start a run each time an adapter trigger fires",
     "       pnpm fl0 release [<tag>]   tag, install and pin a release; no tag shows the pinned one",
+    "       pnpm fl0 browse <steps.mjs> [out-dir]   start the app and run steps({ page, url, shot }) in Chromium",
   ].join("\n"))
 
   return code
 }
 
-const commands: Record<string, (args: string[]) => Promise<number>> = { validate, flows, run, watch, release: releaseCommand }
+const commands: Record<string, (args: string[]) => Promise<number>> = { validate, flows, run, watch, release: releaseCommand, browse: browseCommand }
 const [command, ...args] = process.argv.slice(2)
 const handler = command ? commands[command] : undefined
 

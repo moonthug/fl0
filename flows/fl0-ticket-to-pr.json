@@ -3,7 +3,7 @@
   "name": "FL0 ticket to PR",
   "version": 1,
   "policy": {
-    "budgetUsd": 10,
+    "budgetUsd": 13,
     "guard": [
       "git push\\b.*\\bmain\\b",
       "--force",
@@ -146,7 +146,7 @@
       "y": 180,
       "join": "any",
       "type": "agent",
-      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf the review sent it back, its findings: {{nodes.review.output.findings}}",
+      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review sent it back, its findings.\nAgainst the ticket: {{nodes.review.output.findings}}\nCode and tests: {{nodes.code-review.output.findings}}\nIn the browser: {{nodes.browser-review.output.findings}}",
       "skills": [
         "tdd",
         "fl0-done"
@@ -238,9 +238,116 @@
       "session": "fresh"
     },
     {
+      "id": "code-review",
+      "label": "Review code and tests",
+      "x": 2100,
+      "y": 180,
+      "join": "any",
+      "type": "agent",
+      "prompt": "You are reviewing the code of a change to fl0, the repo in your working directory, before it goes out as a pull request for ticket {{trigger.issue.key}}. Read AGENTS.md and GLOSSARY.md first. See the change with `git add -A && git diff --cached HEAD`; change nothing in the repo yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nAnother reviewer has checked that it does what the ticket asks. You check how it does it: correctness and edge cases, whether it fits the code around it and the conventions in AGENTS.md, and the words in GLOSSARY.md. Check that the tests prove the change: each would fail if the change were broken or reverted. Run the tests of the packages it touches with `pnpm --filter <package> test`.\n\nApprove when nothing needs fixing before a person reviews it. Otherwise list each thing to fix as a finding the builder can act on, naming the file and line. Put nits in the summary, not in the findings.",
+      "skills": [],
+      "tools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash"
+      ],
+      "output": {
+        "type": "object",
+        "required": [
+          "approved",
+          "findings",
+          "summary"
+        ],
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "maxTurns": 80,
+      "budgetUsd": 1.5,
+      "session": "fresh"
+    },
+    {
+      "id": "scope",
+      "label": "List changed files",
+      "x": 2400,
+      "y": 180,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "sh",
+        "-c",
+        "git add -A && git diff --cached --name-only HEAD"
+      ],
+      "timeoutSec": 60
+    },
+    {
+      "id": "web",
+      "label": "Touches the canvas?",
+      "x": 2700,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$contains(nodes.scope.output.stdout, \"apps/web/\")"
+    },
+    {
+      "id": "browser-review",
+      "label": "Review in the browser",
+      "x": 3000,
+      "y": -20,
+      "join": "any",
+      "type": "agent",
+      "prompt": "You are checking a change to fl0's canvas in a real browser before it goes out as a pull request for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached HEAD`; change nothing in the repo yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nDrive the app with `pnpm fl0 browse <steps.mjs> <out-dir>`. It starts this checkout's app on free ports with a scratch copy of flows/, so saving can't touch the repo, runs the steps file's default export `async ({ page, url, shot }) => {}` (page is a Playwright Page already on the app; `await shot(\"name\")` saves a screenshot), then prints each screenshot's path and any page errors. Keep the steps file and screenshots in a folder from `mktemp -d`, outside the repo.\n\nDo what the ticket's \"Done when\" describes as a user would: click, type, drag, save. Take a screenshot after each step and look at every one with Read. Check that the change works, reads clearly and looks at home in the app, and that the page shows no errors.\n\nApprove when it does. Otherwise list each problem as a finding the builder can act on, saying what you did and what you saw.",
+      "skills": [],
+      "tools": [
+        "Read",
+        "Write",
+        "Glob",
+        "Grep",
+        "Bash"
+      ],
+      "output": {
+        "type": "object",
+        "required": [
+          "approved",
+          "findings",
+          "summary"
+        ],
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "maxTurns": 80,
+      "budgetUsd": 1.5,
+      "session": "fresh"
+    },
+    {
       "id": "publish",
       "label": "Commit and push",
-      "x": 2100,
+      "x": 3300,
       "y": 180,
       "join": "any",
       "type": "script",
@@ -257,7 +364,7 @@
     {
       "id": "pr",
       "label": "Open PR",
-      "x": 2400,
+      "x": 3600,
       "y": 180,
       "join": "any",
       "type": "store",
@@ -266,13 +373,13 @@
       "args": {
         "head": "{{run.branch}}",
         "title": "{{trigger.issue.key}} {{trigger.issue.title}}",
-        "body": "{{nodes.build.output.summary}}\n\nReview: {{nodes.review.output.summary}}\n\nOpened by the fl0-ticket-to-pr Flow for {{trigger.issue.key}}."
+        "body": "{{nodes.build.output.summary}}\n\nOpened by the fl0-ticket-to-pr Flow for {{trigger.issue.key}}; its reviews follow as a comment."
       }
     },
     {
       "id": "board-pr",
       "label": "Link PR on ticket",
-      "x": 2700,
+      "x": 3900,
       "y": 180,
       "join": "any",
       "type": "store",
@@ -281,6 +388,20 @@
       "args": {
         "key": "{{trigger.issue.key}}",
         "body": "Pull request: {{nodes.pr.output.url}}"
+      }
+    },
+    {
+      "id": "pr-reviews",
+      "label": "Post reviews on PR",
+      "x": 3900,
+      "y": 400,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "comment",
+      "args": {
+        "number": "{{nodes.pr.output.number}}",
+        "body": "**Reviews from the fl0-ticket-to-pr Flow**\n\n**Against the ticket:** {{nodes.review.output.summary}}\n\n**Code and tests:** {{nodes.code-review.output.summary}}\n\n**In the browser:** {{nodes.browser-review.output.summary}}"
       }
     }
   ],
@@ -347,13 +468,62 @@
     {
       "id": "review-pass",
       "from": "review",
-      "to": "publish",
+      "to": "code-review",
       "when": "output.approved = true",
       "label": "approved"
     },
     {
       "id": "review-fail",
       "from": "review",
+      "to": "build",
+      "when": "output.approved = false",
+      "maxTraversals": 2,
+      "label": "changes"
+    },
+    {
+      "id": "code-pass",
+      "from": "code-review",
+      "to": "scope",
+      "when": "output.approved = true",
+      "label": "approved"
+    },
+    {
+      "id": "code-fail",
+      "from": "code-review",
+      "to": "build",
+      "when": "output.approved = false",
+      "maxTraversals": 2,
+      "label": "changes"
+    },
+    {
+      "id": "scope-web",
+      "from": "scope",
+      "to": "web"
+    },
+    {
+      "id": "web-yes",
+      "from": "web",
+      "to": "browser-review",
+      "when": "output = true",
+      "label": "yes"
+    },
+    {
+      "id": "web-no",
+      "from": "web",
+      "to": "publish",
+      "when": "output = false",
+      "label": "no"
+    },
+    {
+      "id": "browser-pass",
+      "from": "browser-review",
+      "to": "publish",
+      "when": "output.approved = true",
+      "label": "approved"
+    },
+    {
+      "id": "browser-fail",
+      "from": "browser-review",
       "to": "build",
       "when": "output.approved = false",
       "maxTraversals": 2,
@@ -368,6 +538,11 @@
       "id": "pr-board",
       "from": "pr",
       "to": "board-pr"
+    },
+    {
+      "id": "pr-reviews",
+      "from": "pr",
+      "to": "pr-reviews"
     }
   ]
 }
