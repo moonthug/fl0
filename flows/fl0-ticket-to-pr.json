@@ -134,7 +134,7 @@
       "cmd": [
         "sh",
         "-c",
-        "git add -A && (git diff --cached --quiet || git commit -q -m \"$1\" -m \"$2\") && git push -q -u origin HEAD",
+        "git add -A && (git diff --cached --quiet || git -c commit.gpgsign=false commit -q -m \"$1\" -m \"$2\") && git push -q -u origin HEAD",
         "publish",
         "{{trigger.issue.key}} {{trigger.issue.title}}",
         "{{nodes.build.output.summary}}"
