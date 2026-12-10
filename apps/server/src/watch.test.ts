@@ -19,12 +19,12 @@ function flow(id: string, event = "issue.ready", config: Record<string, string> 
 
 // An adapter whose triggers fire only when the test says so.
 function stubAdapter() {
-  const watchers: { event: string; config: unknown; fire: (p: unknown) => void; stopped: boolean }[] = []
+  const watchers: { event: string; config: unknown; fire: (p: unknown) => Promise<unknown> | undefined; stopped: boolean }[] = []
   let connects = 0
   const trigger = (event: string) => ({
     config: z.object({ project: z.string(), intervalSec: z.coerce.number().optional() }),
     payload: z.unknown(),
-    watch(config: unknown, fire: (p: unknown) => void) {
+    watch(config: unknown, fire: (p: unknown) => Promise<unknown> | undefined) {
       const w = { event, config, fire, stopped: false }
       watchers.push(w)
       return () => void (w.stopped = true)
@@ -104,6 +104,26 @@ describe("fl0 watch", () => {
     stub.fire("issue.ready", ready("TST-1"))
     // Flow a takes TST-1 again, and b is turned away once more.
     expect(runs.map(r => [r.flowId, subjectOf(r.trigger)])).toEqual([["a", "TST-1"], ["a", "TST-2"], ["a", "TST-1"]])
+  })
+
+  it("gives the trigger the run's end, or undefined when the ticket already has a run going", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [flow("a")], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    const fire = stub.watchers[0]!.fire
+    const done = fire(ready("TST-1"))
+    expect(done).toBeInstanceOf(Promise)
+    expect(fire(ready("TST-1"))).toBeUndefined()
+    let ended = false
+    void done!.then(() => (ended = true))
+    await settle()
+    expect(ended).toBe(false)
+    runs[0]!.finish()
+    await settle()
+    expect(ended).toBe(true)
+    await watcher.stop()
+    expect(fire(ready("TST-2"))).toBeUndefined()
   })
 
   it("does not limit payloads without a ticket", async () => {

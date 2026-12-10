@@ -3,11 +3,13 @@ import { Handle, Position, type NodeProps } from "@xyflow/react"
 import type { CanvasNode } from "../lib/toFlow.ts"
 import { NodeShape } from "./NodeShape.tsx"
 import { CONTENT_WIDTH, SHAPES, frame, sideInset } from "./shapes.ts"
+import { subtitle } from "./subtitle.ts"
 
 const STROKE = 2
 
 export function NodeCard({ data: { node, invalid }, selected }: NodeProps<CanvasNode>) {
   const skills = node.type === "agent" ? node.skills : []
+  const sub = subtitle(node)
   const { kind } = SHAPES[node.type]
   const [content, setContent] = useState<HTMLDivElement | null>(null)
   const contentHeight = useHeight(content)
@@ -28,6 +30,7 @@ export function NodeCard({ data: { node, invalid }, selected }: NodeProps<Canvas
       >
         <span className="text-xs opacity-60">{node.type}</span>
         <h3 className="text-sm leading-tight font-semibold text-balance break-words">{node.label}</h3>
+        {sub && <span className="font-mono text-xs opacity-70 break-all">{sub}</span>}
         {skills.length > 0 && (
           <div className="flex flex-wrap justify-center gap-1">
             {skills.map(s => <span key={s} className="badge badge-xs badge-outline badge-primary">{s}</span>)}

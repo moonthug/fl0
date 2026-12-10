@@ -80,7 +80,7 @@ export class Watcher {
       for (const node of flow.nodes) {
         if (node.type !== "trigger" || node.source !== "cron" || !node.cron) continue
         const where = `${flow.id}/${node.id}`
-        const job = schedule(node.cron, () => this.fire(flow, { firedAt: new Date().toISOString(), cron: node.cron }, `cron ${where}`))
+        const job = schedule(node.cron, () => void this.fire(flow, { firedAt: new Date().toISOString(), cron: node.cron }, `cron ${where}`))
         this.stops.push(job.stop)
         this.print(`watching ${where} (cron ${node.cron}, next ${job.next()?.toLocaleString() ?? "never"})`)
         count++
@@ -90,7 +90,8 @@ export class Watcher {
     return count
   }
 
-  private fire(flow: Flow, payload: unknown, subject = subjectOf(payload)) {
+  // The Run's end, or undefined when none started, so a trigger can wait for its Runs.
+  private fire(flow: Flow, payload: unknown, subject = subjectOf(payload)): Promise<unknown> | undefined {
     if (this.controller.signal.aborted) return
     const busy = subject ? this.active.get(subject) : undefined
     if (busy) {
@@ -114,6 +115,7 @@ export class Watcher {
     if (subject) this.active.set(subject, { runId: started.runId, flowId: flow.id, done })
     else this.unkeyed.add(done)
     this.print(`${flow.id}: started run ${started.runId}${subject ? ` for ${subject}` : ""}`)
+    return done
   }
 
   running(): { subject: string; runId: string; flowId: string }[] {

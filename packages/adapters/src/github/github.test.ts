@@ -268,7 +268,7 @@ describe("triggers", () => {
   async function twoPolls(github: ReturnType<typeof createGithub>, name: string, config: Record<string, unknown>) {
     const fired: unknown[] = []
     const t = github.triggers[name]!
-    const stop = t.watch(t.config.parse(config), p => fired.push(t.payload.parse(p)))
+    const stop = t.watch(t.config.parse(config), p => void fired.push(t.payload.parse(p)))
     await vi.advanceTimersByTimeAsync(0)
     const afterPrime = fired.length
     await vi.advanceTimersByTimeAsync(60_000)

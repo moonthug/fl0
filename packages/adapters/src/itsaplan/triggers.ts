@@ -8,6 +8,7 @@ export type Tick<P> = () => Promise<P[]>
 export interface PollOptions {
   onError: (trigger: string, error: unknown) => void
   defaultIntervalSec: number
+  log: (line: string) => void
 }
 
 const Base = z.object({
@@ -16,6 +17,10 @@ const Base = z.object({
 })
 
 const ReadyConfig = Base.extend({ state: StateType.default("unstarted") })
+const QueueConfig = ReadyConfig.extend({
+  concurrency: z.coerce.number().int().positive().default(1),
+  intervalSec: z.coerce.number().positive().default(60),
+})
 const LabelledConfig = Base.extend({ label: z.string().min(1) })
 
 const Comment = z.object({
@@ -149,6 +154,86 @@ function poll<C extends z.ZodType, P extends z.ZodType>(
   }
 }
 
+const QueuePayload = z.object({ issue: Issue })
+
+// Keeps up to `concurrency` Runs going on the queue's next ready tickets; a Run's end, or the interval when idle, starts the next look.
+function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<typeof QueueConfig, typeof QueuePayload> {
+  const name = "issue.queue"
+  return {
+    config: QueueConfig,
+    payload: QueuePayload,
+    watch(raw, fire) {
+      const cfg = QueueConfig.parse(raw)
+      const running = new Set<string>()
+      // Tickets this watcher ran that have not left the queue since: they are not picked again until they leave and come back.
+      const worked = new Set<string>()
+      const logged = new Set<string>()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      let busy = false
+      let again = false
+      let stopped = false
+
+      const later = () => {
+        clearTimeout(timer)
+        if (!stopped) timer = setTimeout(look, cfg.intervalSec * 1000)
+      }
+      const look = async (): Promise<void> => {
+        // A Run ending mid-look asks for one more look instead of stacking two.
+        if (busy) return void (again = true)
+        if (stopped) return
+        busy = true
+        again = false
+        clearTimeout(timer)
+        let failed = false
+        try {
+          const planned = await plan()
+          const ready = await planned.ready(cfg.project, cfg.state)
+          // A ticket out of the ready list has left the queue, so its return is new work; a blocked or parked one counts as left too.
+          const present = new Set(ready.map(i => i.key))
+          for (const key of worked) {
+            if (present.has(key) || running.has(key)) continue
+            worked.delete(key)
+            logged.delete(key)
+          }
+          for (const issue of ready) {
+            if (stopped || running.size >= cfg.concurrency) break
+            if (running.has(issue.key)) continue
+            if (worked.has(issue.key)) {
+              if (!logged.has(issue.key)) options.log(`${name}: ${issue.key} is still in ${cfg.state} after its run ended; not picking it again`)
+              logged.add(issue.key)
+              continue
+            }
+            const whole = QueuePayload.parse(await detailed(planned, { issue }))
+            if (stopped) break
+            const done = fire(whole)
+            if (!done) continue
+            worked.add(issue.key)
+            running.add(issue.key)
+            void done.catch(() => {}).finally(() => {
+              running.delete(issue.key)
+              void look()
+            })
+          }
+        } catch (error) {
+          failed = true
+          options.onError(name, error)
+        } finally {
+          busy = false
+        }
+        if (again && !failed) return look()
+        // With room for more Runs, an empty queue is looked at again on the interval.
+        if (failed || running.size < cfg.concurrency) later()
+      }
+
+      void look()
+      return () => {
+        stopped = true
+        clearTimeout(timer)
+      }
+    },
+  }
+}
+
 export function itsaplanTriggers(plan: () => Promise<Plan>, options: PollOptions) {
   return {
     "issue.ready": poll("issue.ready", ReadyConfig, z.object({ issue: Issue }), tickers["issue.ready"], plan, options),
@@ -158,6 +243,7 @@ export function itsaplanTriggers(plan: () => Promise<Plan>, options: PollOptions
     "issue.commented": poll(
       "issue.commented", Base, z.object({ issue: Issue, comment: Comment }), tickers["issue.commented"], plan, options,
     ),
+    "issue.queue": queue(plan, options),
     "queue.poll": poll("queue.poll", ReadyConfig, z.object({ issue: Issue }), tickers["queue.poll"], plan, options),
   }
 }
