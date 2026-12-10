@@ -1,5 +1,5 @@
 import ELK, { type ElkNode } from "elkjs/lib/elk.bundled.js"
-import type { Flow, FlowEdge, FlowNode } from "@fl0/graph"
+import { RUN_SOURCE, type Flow, type FlowEdge, type FlowNode } from "@fl0/graph"
 import { LOOP_DROP } from "../edges/loopPath.ts"
 import { CONTENT_WIDTH, SHAPES, frame } from "../nodes/shapes.ts"
 import { isNoEdge } from "./decisionPorts.ts"
@@ -88,8 +88,9 @@ export function elkGraph(flow: Flow, sizeOf: (node: FlowNode) => Size = estimate
         ],
       }
     }),
+    // The run's failure edge leaves from the canvas's run handle, not a node, so ELK has no shape to start it from.
     edges: flow.edges
-      .filter(e => e.from !== e.to)
+      .filter(e => e.from !== e.to && e.from !== RUN_SOURCE)
       .map(e => (back.has(e.id) ? { id: e.id, sources: [e.to], targets: [source(e)] } : { id: e.id, sources: [source(e)], targets: [e.to] })),
   }
 }

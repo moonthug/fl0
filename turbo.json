@@ -4,6 +4,6 @@
     "dev": { "cache": false, "persistent": true },
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
     "typecheck": { "dependsOn": ["^typecheck"] },
-    "test": { "dependsOn": ["^typecheck"], "outputs": ["coverage/**"] }
+    "test": { "dependsOn": ["^typecheck"], "outputs": ["coverage/**"], "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/flows/**", "$TURBO_ROOT$/library/**"] }
   }
 }
