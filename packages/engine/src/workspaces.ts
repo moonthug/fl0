@@ -1,9 +1,11 @@
 import type { Flow } from "@fl0/graph"
 
-// The folder a run's nodes work in. `base` is the commit the branch stood at when the run took it.
+// The folder a run's nodes work in. `base` is the commit the branch stood at when the run took it;
+// `baseCommit` is what `baseRef` (such as origin/main) pointed at, and `fetchError` says why that wasn't freshly fetched.
+// Both are optional because events logged before runs recorded them still replay.
 export type Workspace =
   | { type: "shared"; path: string }
-  | { type: "worktree"; path: string; branch: string; base: string }
+  | { type: "worktree"; path: string; branch: string; base: string; baseRef?: string; baseCommit?: string; fetchError?: string }
 
 export type OpenRequest = { runId: string; flow: Flow; trigger: unknown }
 

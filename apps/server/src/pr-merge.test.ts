@@ -87,7 +87,7 @@ function setup(o: Setup = {}) {
     },
   }
   const workspaces: Workspaces = {
-    open: async ({ runId }) => ({ type: "worktree", path: mkdtempSync(join(tmpdir(), `fl0-${runId}-`)), branch: "fl0/merge-r1", base: "abc" }),
+    open: async ({ runId }) => ({ type: "worktree", path: mkdtempSync(join(tmpdir(), `fl0-${runId}-`)), branch: "fl0/merge-r1", base: "abc", baseRef: "origin/main", baseCommit: "abc" }),
     close: async () => ({ removed: true }),
   }
 

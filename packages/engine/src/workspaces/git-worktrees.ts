@@ -9,21 +9,33 @@ export interface GitWorktreesOptions {
   repo: string
   // The folder each run's worktree is made in, outside the main checkout so its tools don't see them.
   root: string
-  // What a new branch starts from.
-  base?: string
+  // The remote a run's branch starts from; "origin" when left out.
+  remote?: string
+  // The remote's branch a run starts from; the remote's default branch when left out.
+  baseBranch?: string
+  // The auth git fetches with, given the remote's URL: the App's, never a person's (ADR 0004). Without it the fetch is unauthenticated.
+  fetchEnv?: (remoteUrl: string) => Promise<Record<string, string>>
   // Installs dependencies in a new worktree; detected from its lockfile when left out, skipped when false.
   install?: string[] | false
+  // How long asking the remote may take, 30 s when left out: a stalled remote would otherwise hold up this run and every run queued behind it.
+  fetchTimeoutMs?: number
 }
 
 // Gives each run a git worktree of the repo on a branch named from its trigger.
 export class GitWorktrees implements Workspaces {
+  // Runs started together share one fetch at a time, so they don't race to update the same remote-tracking ref.
+  private fetching: Promise<unknown> = Promise.resolve()
+
   constructor(private readonly options: GitWorktreesOptions) {}
 
   async open({ runId, flow, trigger }: OpenRequest): Promise<Workspace> {
     if (flow.workspace.type !== "worktree") throw new Error(`${flow.id} does not ask for a worktree`)
 
-    const { repo, root, base = "HEAD" } = this.options
+    const { repo, root } = this.options
     const branch = await branchName(repo, flow.workspace.branch, { trigger, run: { id: runId } })
+    const fetched = this.fetching.then(() => this.fetchBase())
+    this.fetching = fetched.catch(() => undefined)
+    const { ref: baseRef, commit: base, fetchError } = await fetched
     const path = join(root, `${branch.replaceAll("/", "-")}-${runId.slice(0, 8)}`)
     const existed = (await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], false)).exitCode === 0
 
@@ -39,7 +51,36 @@ export class GitWorktrees implements Workspaces {
       throw err
     }
 
-    return { type: "worktree", path, branch, base: (await git(path, ["rev-parse", "HEAD"])).stdout }
+    const start = (await git(path, ["rev-parse", "HEAD"])).stdout
+
+    return { type: "worktree", path, branch, base: start, baseRef, baseCommit: base, ...(fetchError && { fetchError }) }
+  }
+
+  // Fetches the base branch from the remote; on failure falls back to its last fetched commit, never to the checkout's HEAD.
+  private async fetchBase(): Promise<{ ref: string; commit: string; fetchError?: string }> {
+    const { repo, remote = "origin" } = this.options
+    const url = (await git(repo, ["remote", "get-url", remote])).stdout
+    // Without the auth it asked for, the fetch doesn't run at all; the run starts from the last fetched ref and says why.
+    const auth = await (this.options.fetchEnv ?? (async (u: string) => anonymousEnv(u)))(url).then(
+      env => ({ env }),
+      (err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }),
+    )
+    const env = "env" in auth ? { ...LOCKED_DOWN, ...auth.env, GIT_TERMINAL_PROMPT: "0" } : undefined
+
+    const timeout = this.options.fetchTimeoutMs ?? 30_000
+    const asked = this.options.baseBranch ? { name: this.options.baseBranch } : await remoteDefault(repo, remote, timeout, env)
+    const ref = `${remote}/${asked.name}`
+    // A remote that stalled on ls-remote won't answer a fetch either; skipping it keeps the wait to one timeout.
+    const fetch = !env
+      ? { exitCode: 1, stderr: (auth as { error: string }).error }
+      : asked.timedOut
+        ? { exitCode: 1, stderr: `git ls-remote timed out after ${seconds(timeout)}` }
+        : await git(repo, ["fetch", "--no-tags", "--quiet", remote, `+refs/heads/${asked.name}:refs/remotes/${ref}`], false, env, timeout)
+    const fetchError = "timedOut" in fetch && fetch.timedOut ? `git fetch timed out after ${seconds(timeout)}` : fetch.stderr || `git fetch exited ${fetch.exitCode}`
+    const commit = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/remotes/${ref}^{commit}`], false)
+    if (commit.exitCode !== 0) throw new Error(`couldn't fetch ${ref} and none was fetched before: ${fetch.exitCode !== 0 ? fetchError : "no such branch"}`)
+
+    return { ref, commit: commit.stdout, ...(fetch.exitCode !== 0 && { fetchError }) }
   }
 
   // Removes the worktree only when nothing in it would be lost: no uncommitted changes and every new commit pushed.
@@ -105,16 +146,76 @@ async function branchName(repo: string, template: string, data: Record<string, u
   return branch
 }
 
-// Commits on the branch, local or pushed under the same name to any remote, that base doesn't have.
+// Commits on the branch, local or pushed under its name, that neither base nor another remote branch has: a PR branch it was cut from isn't its own work.
 async function ownCommits(repo: string, branch: string, base: string): Promise<number> {
   const remote = (await git(repo, ["for-each-ref", "--format=%(refname)", `refs/remotes/*/${branch}`])).stdout.split("\n").filter(Boolean)
 
-  return Number((await git(repo, ["rev-list", "--count", branch, ...remote, "--not", base])).stdout)
+  return Number((await git(repo, ["rev-list", "--count", branch, ...remote, "--not", base, `--exclude=*/${branch}`, "--remotes"])).stdout)
 }
 
-async function git(cwd: string, args: string[], reject = true) {
-  const result = await execa("git", args, { cwd, reject: false })
+// The remote's default branch: asked of the remote, else its last known HEAD, else main.
+async function remoteDefault(repo: string, remote: string, timeout: number, env?: Record<string, string>): Promise<{ name: string; timedOut?: boolean }> {
+  // Without an env to ask the remote with, only what was fetched before is known.
+  const asked = env ? await git(repo, ["ls-remote", "--symref", remote, "HEAD"], false, env, timeout) : { exitCode: 1, stdout: "", timedOut: false }
+  const said = /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(asked.stdout)?.[1]
+  if (asked.exitCode === 0 && said) return { name: said }
+
+  const timedOut = asked.timedOut || undefined
+  const known = await git(repo, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${remote}/HEAD`], false)
+  if (known.exitCode === 0 && known.stdout.startsWith(`${remote}/`)) return { name: known.stdout.slice(remote.length + 1), timedOut }
+
+  return { name: "main", timedOut }
+}
+
+const seconds = (ms: number) => `${Math.round(ms / 100) / 10}s`
+
+// No ssh key, agent or askpass program answers for a fetch; its auth comes only from fetchEnv.
+const LOCKED_DOWN: Record<string, string> = {
+  // Set but empty, git skips core.askPass and SSH_ASKPASS too; clearing those as well doesn't rely on that.
+  GIT_ASKPASS: "",
+  SSH_ASKPASS: "",
+  SSH_ASKPASS_REQUIRE: "never",
+  SSH_AUTH_SOCK: "",
+  GIT_SSH_COMMAND: "ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityFile=/dev/null",
+}
+
+// An unauthenticated fetch: no credential helper or inherited auth header can supply a person's login.
+function anonymousEnv(url: string): Record<string, string> {
+  const config = [["credential.helper", ""], [`credential.${url}.helper`, ""], [`http.${url}.extraheader`, ""], ["core.askPass", ""]]
+  const env: Record<string, string> = { GIT_CONFIG_PARAMETERS: "", GIT_CONFIG_COUNT: String(config.length) }
+  config.forEach(([key, value], i) => {
+    env[`GIT_CONFIG_KEY_${i}`] = key!
+    env[`GIT_CONFIG_VALUE_${i}`] = value!
+  })
+
+  return env
+}
+
+async function git(cwd: string, args: string[], reject = true, env?: Record<string, string>, timeout?: number) {
+  // A timed git leads its own process group: killing only git would leave its transport (ssh, upload-pack) holding the output open.
+  const subprocess = execa("git", args, { cwd, reject: false, ...(env && { env }), ...(timeout && { detached: true }) })
+  let timedOut = false
+  let forceKill: NodeJS.Timeout | undefined
+  const timer = timeout
+    ? setTimeout(() => {
+        timedOut = true
+        killGroup(subprocess.pid, "SIGTERM")
+        forceKill = setTimeout(() => killGroup(subprocess.pid, "SIGKILL"), 2_000)
+      }, timeout)
+    : undefined
+  const result = await subprocess
+  clearTimeout(timer)
+  clearTimeout(forceKill)
   if (reject && result.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr.trim()}`)
 
-  return { exitCode: result.exitCode ?? 1, stdout: result.stdout.trim() }
+  return { exitCode: result.exitCode ?? 1, stdout: result.stdout.trim(), stderr: result.stderr.trim(), timedOut }
+}
+
+function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
+  if (!pid) return
+  try {
+    process.kill(-pid, signal)
+  } catch {
+    // The group has already gone.
+  }
 }

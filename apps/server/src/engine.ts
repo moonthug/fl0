@@ -1,7 +1,7 @@
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
 import { AgentExecutor, Engine, FlowWorkspaces, GitWorktrees, HumanExecutor, SharedFolder, SkillLibrary, StoreExecutor, basicExecutors, channelRegistry } from "@fl0/engine"
 import { SqliteEventLog, openDb } from "@fl0/db"
-import { adapters } from "./adapters.ts"
+import { adapters, github } from "./adapters.ts"
 import { dbPath, libraryDir, workRepo, worktreesDir } from "./paths.ts"
 import { type Telemetry, startTelemetry, tracedEngine, tracedQuery } from "./telemetry/index.ts"
 
@@ -11,7 +11,8 @@ export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = s
   const log = new SqliteEventLog(openDb(dbPath))
   const workspaces = new FlowWorkspaces({
     shared: new SharedFolder(workRepo),
-    worktree: new GitWorktrees({ repo: workRepo, root: worktreesDir }),
+    // Each run fetches origin's default branch as the App and starts there, whatever the checkout has out.
+    worktree: new GitWorktrees({ repo: workRepo, root: worktreesDir, fetchEnv: github.fetchEnv }),
   })
   const agent = new AgentExecutor({ library, ...(telemetry && { query: tracedQuery(sdkQuery) }) })
   const channels = channelRegistry(adapters)

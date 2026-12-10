@@ -1,6 +1,7 @@
 import { execa } from "execa"
 import { GithubApp, type Identity } from "./app.ts"
 import { execaGh, type Gh, GH_MISSING, GhError, ghMissing, repoFromRemote } from "./gh.ts"
+import { pushEnv } from "./ops.ts"
 
 export interface GithubOptions {
   // owner/repo; else FL0_GITHUB_REPO, else read from the cwd's origin remote.
@@ -100,6 +101,23 @@ export class GithubClient {
     const [token, identity] = await Promise.all([app.token(repo), this.identity("push")])
 
     return { token, identity }
+  }
+
+  // git's env for fetching remoteUrl: as the App over https when it's a GitHub repo the App can reach, else unauthenticated; never a person's login.
+  async fetchEnv(remoteUrl: string): Promise<Record<string, string>> {
+    const repo = /github\.com[:/]/.test(remoteUrl) || remoteUrl.startsWith(`${this.gitBase}/`) ? repoFromRemote(remoteUrl) : undefined
+    if (!repo) return pushEnv(remoteUrl)
+
+    const url = `${this.gitBase}/${repo}.git`
+    const aliases = remoteUrl === url ? [] : [remoteUrl]
+    await this.connect()
+    // Without the App a public repo still fetches; a private one fails the fetch, and the run says so.
+    if (!this.app) return pushEnv(url, undefined, aliases)
+
+    // An App that is set up but can't get a token throws, so the run reports that cause, not git's auth failure.
+    const token = await this.app.token(repo)
+
+    return pushEnv(url, Buffer.from(`x-access-token:${token}`).toString("base64"), aliases)
   }
 
   private async requireApp(what: string): Promise<GithubApp> {

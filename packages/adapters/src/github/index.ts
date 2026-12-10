@@ -17,13 +17,16 @@ export function createGithub(options: GithubOptions = {}) {
   const now = options.now ?? Date.now
   const onError = options.onError ?? ((err: Error) => console.error(`github trigger: ${err.message}`))
 
-  return defineAdapter({
+  const adapter = defineAdapter({
     id: "github",
     icon: { viewBox: "0 0 24 24", body: `<path d="${siGithub.path}"/>` },
     connect: () => client.connect(),
     triggers: githubTriggers(client, { intervalMs: options.pollMs ?? 60_000, onError }),
     ops: githubOps(client, sleep, now),
   })
+
+  // The env a run's worktree fetches its base with (ADR 0004).
+  return { ...adapter, fetchEnv: (remoteUrl: string) => client.fetchEnv(remoteUrl) }
 }
 
 export const github = createGithub()
