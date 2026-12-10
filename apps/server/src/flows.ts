@@ -19,21 +19,26 @@ export function formatFlow(flow: Flow): string {
 
 type TriggerNode = Extract<Flow["nodes"][number], { type: "trigger" }>
 
-export function describeTrigger(node: TriggerNode): string {
+// With `adapters`, a trigger's concurrency shows even when its config leaves it to the default.
+export function describeTrigger(node: TriggerNode, adapters?: AdapterCatalog): string {
   if (node.source === "manual") return "manual"
   if (node.source === "cron") return `cron ${node.cron}`
 
-  const config = Object.keys(node.config).sort().map(k => `${k}=${node.config[k]}`)
+  const schema = node.adapter && node.event ? adapters?.[node.adapter]?.triggers[node.event]?.config : undefined
+  const parsed = schema?.safeParse(node.config)
+  const concurrency = parsed?.success ? (parsed.data as { concurrency?: unknown }).concurrency : undefined
+  const shown: Record<string, unknown> = concurrency === undefined ? node.config : { ...node.config, concurrency }
+  const config = Object.keys(shown).sort().map(k => `${k}=${shown[k]}`)
 
   return `adapter ${node.adapter} ${node.event}${config.length ? ` (${config.join(", ")})` : ""}`
 }
 
 // One heading line per flow and one indented line per trigger; an invalid flow is marked, never hidden.
-export function describeFlows(entries: FlowEntry[]): string[] {
+export function describeFlows(entries: FlowEntry[], adapters?: AdapterCatalog): string[] {
   return entries.flatMap(entry => [
     entry.id,
     ...(entry.ok
-      ? entry.flow.nodes.flatMap(n => (n.type === "trigger" ? [`  ${describeTrigger(n)}`] : []))
+      ? entry.flow.nodes.flatMap(n => (n.type === "trigger" ? [`  ${describeTrigger(n, adapters)}`] : []))
       : ["  ✗ not valid; see pnpm fl0 validate"]),
   ])
 }

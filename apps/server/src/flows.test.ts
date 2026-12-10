@@ -41,6 +41,14 @@ describe("describeTrigger", () => {
     expect(describeTrigger(node)).toBe("adapter github issue.labeled (label=bug, repo=fl0)")
   })
 
+  it("shows a queue trigger's concurrency, defaulting to 1", () => {
+    const node = trigger({ source: "adapter", adapter: "itsaplan", event: "issue.queue", config: { project: "FL0" } })
+
+    expect(describeTrigger(node, adapters)).toBe("adapter itsaplan issue.queue (concurrency=1, project=FL0)")
+    expect(describeTrigger({ ...node, config: { project: "FL0", concurrency: "3" } }, adapters))
+      .toBe("adapter itsaplan issue.queue (concurrency=3, project=FL0)")
+  })
+
   it("leaves out the parentheses when an adapter trigger has no config", () => {
     expect(describeTrigger(trigger({ source: "adapter", adapter: "github", event: "issue.labeled" }))).toBe("adapter github issue.labeled")
   })

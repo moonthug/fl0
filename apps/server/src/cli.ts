@@ -34,7 +34,7 @@ async function validate(files: string[]) {
 async function flows(files: string[]) {
   const entries = files.length ? await Promise.all(files.map(f => folder.load(resolve(cwd, f)))) : await folder.list()
 
-  for (const line of describeFlows(entries)) console.log(line)
+  for (const line of describeFlows(entries, adapters)) console.log(line)
 
   return 0
 }

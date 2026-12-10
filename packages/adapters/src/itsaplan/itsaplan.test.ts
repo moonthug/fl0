@@ -217,7 +217,7 @@ describe("triggers", () => {
       vi.useFakeTimers()
       const { fake, adapter } = setup()
       const fired: unknown[] = []
-      const stop = adapter.triggers["issue.ready"]!.watch({ project: "TST", intervalSec: "5" }, p => fired.push(p))
+      const stop = adapter.triggers["issue.ready"]!.watch({ project: "TST", intervalSec: "5" }, p => void fired.push(p))
       await vi.advanceTimersByTimeAsync(0)
       fake.add({ title: "new", description: "What is wanted, and how to tell it is done." })
       await vi.advanceTimersByTimeAsync(5000)
@@ -239,6 +239,153 @@ describe("triggers", () => {
       expect(errors.length).toBe(2)
       expect(errors[0]).toMatch(/^queue.poll: .*404/)
     })
+  })
+})
+
+describe("issue.queue", () => {
+  afterEach(() => vi.useRealTimers())
+
+  // Watches the queue with runs the test ends by key; `fire` answers undefined for keys in `busy`.
+  function queue(config: Record<string, string>, busy = new Set<string>()) {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    const logs: string[] = []
+    const adapter = createItsaplan({
+      client: async () => fake.client, onError: e => { throw e }, log: line => logs.push(line),
+    })
+    const fired: any[] = []
+    const ends = new Map<string, () => void>()
+    const watch = () => adapter.triggers["issue.queue"]!.watch(adapter.triggers["issue.queue"]!.config.parse({ project: "TST", ...config }), p => {
+      const key = (p as any).issue.key as string
+      if (busy.has(key)) return undefined
+      fired.push(p)
+      return new Promise<void>(resolve => ends.set(key, resolve))
+    })
+    const end = async (key: string) => {
+      ends.get(key)!()
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    return { fake, logs, fired, watch, end, keys: () => fired.map(p => p.issue.key) }
+  }
+
+  it("works tickets already in Todo at start, in priority then age order", async () => {
+    const q = queue({ concurrency: "3" })
+    q.fake.add({ title: "old low", priority: "low" })
+    q.fake.add({ title: "high", priority: "high", description: "The whole ticket." })
+    q.fake.add({ title: "none" })
+    q.watch()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(q.keys()).toEqual(["TST-2", "TST-1", "TST-3"])
+    expect(q.fired[0].issue.description).toBe("The whole ticket.")
+  })
+
+  it("with concurrency 1, the next ticket waits until the run ends, then goes straight away", async () => {
+    const q = queue({})
+    q.fake.add({ title: "a" })
+    q.fake.add({ title: "b" })
+    q.watch()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(q.keys()).toEqual(["TST-1"])
+    await q.fake.client.call("update_issue", { issueId: 1, columnId: 102 })
+    await q.end("TST-1")
+    expect(q.keys()).toEqual(["TST-1", "TST-2"])
+  })
+
+  it("skips a blocked ticket until its blocker is done, and a parked one", async () => {
+    const q = queue({ intervalSec: "10" })
+    const blocker = q.fake.add({ title: "blocker", columnId: 102 })
+    const blocked = q.fake.add({ title: "blocked", priority: "urgent" })
+    q.fake.block(blocker, blocked)
+    q.fake.add({ title: "parked", priority: "urgent", labelIds: [201] })
+    q.watch()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(q.fired).toEqual([])
+    await q.fake.client.call("update_issue", { issueId: blocker.id, columnId: 103 })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(q.keys()).toEqual(["TST-2"])
+  })
+
+  it("looks again at an empty Todo only after intervalSec, which defaults to 60", async () => {
+    const q = queue({})
+    q.watch()
+    await vi.advanceTimersByTimeAsync(0)
+    const looks = () => q.fake.calls.filter(c => c.tool === "list_issues").length
+    const before = looks()
+    q.fake.add({ title: "late" })
+    await vi.advanceTimersByTimeAsync(59_000)
+    expect(looks()).toBe(before)
+    expect(q.fired).toEqual([])
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(q.keys()).toEqual(["TST-1"])
+  })
+
+  it("with room for more runs, picks a ticket that arrives while one runs after intervalSec", async () => {
+    const q = queue({ concurrency: "2", intervalSec: "5" })
+    q.fake.add({ title: "a" })
+    q.watch()
+    await vi.advanceTimersByTimeAsync(0)
+    q.fake.add({ title: "b" })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(q.keys()).toEqual(["TST-1", "TST-2"])
+  })
+
+  it("does not pick a ticket again that stays in Todo after its run, and logs it once", async () => {
+    const q = queue({ intervalSec: "5" })
+    q.fake.add({ title: "forgotten", priority: "high" })
+    q.watch()
+    await vi.advanceTimersByTimeAsync(0)
+    q.fake.add({ title: "behind" })
+    await q.end("TST-1")
+    expect(q.keys()).toEqual(["TST-1", "TST-2"])
+    await q.fake.client.call("update_issue", { issueId: 2, columnId: 103 })
+    await q.end("TST-2")
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(q.keys()).toEqual(["TST-1", "TST-2"])
+    expect(q.logs.filter(l => l.includes("TST-1"))).toEqual(["issue.queue: TST-1 is still in unstarted after its run ended; not picking it again"])
+  })
+
+  it("works a ticket again when it comes back to Todo after leaving it", async () => {
+    const q = queue({ intervalSec: "5" })
+    q.fake.add({ title: "rework" })
+    q.watch()
+    await vi.advanceTimersByTimeAsync(0)
+    await q.fake.client.call("update_issue", { issueId: 1, columnId: 102 })
+    await q.end("TST-1")
+    await q.fake.client.call("update_issue", { issueId: 1, columnId: 101 })
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(q.keys()).toEqual(["TST-1", "TST-1"])
+    expect(q.logs).toEqual([])
+  })
+
+  it("tries the next ticket when one is busy in another run, without marking it worked", async () => {
+    const busy = new Set(["TST-1"])
+    const q = queue({ intervalSec: "5" }, busy)
+    q.fake.add({ title: "busy", priority: "high" })
+    q.fake.add({ title: "free" })
+    q.watch()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(q.keys()).toEqual(["TST-2"])
+    busy.clear()
+    await q.fake.client.call("update_issue", { issueId: 2, columnId: 102 })
+    await q.end("TST-2")
+    expect(q.keys()).toEqual(["TST-2", "TST-1"])
+  })
+
+  it("parses concurrency, defaulting to 1", () => {
+    const config = createItsaplan().triggers["issue.queue"]!.config
+    expect(config.parse({ project: "TST" })).toMatchObject({ concurrency: 1, state: "unstarted" })
+    expect(config.parse({ project: "TST", concurrency: "2" })).toMatchObject({ concurrency: 2 })
+    expect(config.safeParse({ project: "TST", concurrency: "0" }).success).toBe(false)
+  })
+
+  it("fires nothing more once stopped", async () => {
+    const q = queue({ intervalSec: "5" })
+    const stop = q.watch()
+    await vi.advanceTimersByTimeAsync(0)
+    stop()
+    q.fake.add({ title: "after stop" })
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(q.fired).toEqual([])
   })
 })
 

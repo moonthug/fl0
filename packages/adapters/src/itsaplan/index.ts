@@ -12,6 +12,7 @@ export interface ItsaplanOptions {
   client?: () => Promise<PlanClient>
   pollIntervalSec?: number
   onError?: (trigger: string, error: unknown) => void
+  log?: (line: string) => void
 }
 
 // An MCP client of the itsaplan server. Columns are chosen by stateType, ids resolved per project.
@@ -29,6 +30,7 @@ export function createItsaplan(options: ItsaplanOptions = {}) {
     ops: itsaplanOps(connect),
     triggers: itsaplanTriggers(connect, {
       defaultIntervalSec: options.pollIntervalSec ?? 30,
+      log: options.log ?? console.log,
       onError: options.onError ?? ((trigger, error) => console.error(`itsaplan ${trigger}: ${(error as Error).message ?? error}`)),
     }),
   })
