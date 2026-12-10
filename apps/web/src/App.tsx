@@ -207,6 +207,8 @@ function Editor() {
                 forceColorMode="dark"
                 // On an empty Flow, fitView would zoom onto the first node dropped.
                 fitView={base.nodes.length > 0}
+                // React Flow stops at 0.5, too close for a long Flow such as fl0-ticket-to-pr to fit beside the inspector.
+                minZoom={0.2}
                 onNodeClick={(_, n) => setSelection({ kind: "node", id: n.id })}
                 onEdgeClick={(_, e) => setSelection({ kind: "edge", id: e.id })}
                 onPaneClick={() => setSelection(undefined)}
