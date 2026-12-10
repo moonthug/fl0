@@ -123,7 +123,7 @@ exec ${quote(pnpm)} --silent --dir ${quote(join(home, "current"))} fl0 "$@"
 
 // This node, and the first executable pnpm on PATH; npm_execpath can name a pnpm.cjs that isn't executable.
 export function toolPaths(env: NodeJS.ProcessEnv = process.env): ToolPaths {
-  for (const folder of (env.PATH ?? "").split(delimiter).filter(Boolean)) {
+  for (const folder of (env.PATH === undefined ? [] : env.PATH.split(delimiter))) {
     const pnpm = resolve(folder, "pnpm")
     try {
       accessSync(pnpm, constants.X_OK)
