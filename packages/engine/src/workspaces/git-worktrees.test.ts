@@ -51,17 +51,19 @@ function tempRepo() {
   return { dir, repo, remote, root }
 }
 
-// Each test runs real git and engine runs, which miss the 5s default when the whole repo tests at once.
-describe("GitWorktrees", { timeout: 30_000 }, () => {
+// Each test drives real git and a whole run, which takes well over vitest's 5s default on a busy machine.
+const GIT_TIMEOUT = 60_000
+
+describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
   let dir: string, repo: string, remote: string, root: string
   let log: MemoryEventLog
 
   beforeEach(() => {
     ({ dir, repo, remote, root } = tempRepo())
     log = new MemoryEventLog()
-  })
+  }, GIT_TIMEOUT)
 
-  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  afterEach(() => rmSync(dir, { recursive: true, force: true }), GIT_TIMEOUT)
 
   const engine = (options: Partial<GitWorktreesOptions> = {}) =>
     new Engine({ log, executors: basicExecutors, workspaces: new GitWorktrees({ repo, root, install: false, ...options }) })

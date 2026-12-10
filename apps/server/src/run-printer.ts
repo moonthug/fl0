@@ -1,6 +1,8 @@
 import type { Stamped } from "@fl0/engine"
 
 const started = new Map<string, number>()
+// The attempt a retried node is on next, so its timer runs from the first attempt rather than restarting.
+const attempts = new Map<string, number>()
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`
 
@@ -9,9 +11,17 @@ export function printEvent(e: Stamped) {
   switch (e.kind) {
     case "run.started":
       return console.log(`run ${e.runId} · ${e.flowId} v${e.flowVersion}`)
-    case "node.started":
-      started.set(e.nodeId, Date.parse(e.at))
-      return console.log(`  ▶ ${e.nodeId}`)
+    case "node.started": {
+      const attempt = attempts.get(e.nodeId)
+      attempts.delete(e.nodeId)
+      if (!attempt) started.set(e.nodeId, Date.parse(e.at))
+      return console.log(`  ▶ ${e.nodeId}${attempt ? ` (attempt ${attempt})` : ""}`)
+    }
+    case "node.retrying": {
+      attempts.set(e.nodeId, e.attempt + 1)
+      const cost = e.costUsd ? ` $${e.costUsd.toFixed(2)}` : ""
+      return console.log(`  ↻ ${e.nodeId} [${e.cause}] attempt ${e.attempt} failed: ${e.reason}${cost}; retrying in ${e.delaySec}s`)
+    }
     case "node.finished": {
       const took = seconds(Date.parse(e.at) - (started.get(e.nodeId) ?? Date.parse(e.at)))
       const exit = typeof e.output === "object" && e.output && "exitCode" in e.output ? ` exit ${e.output.exitCode}` : ""

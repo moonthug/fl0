@@ -151,7 +151,7 @@ function NodeForm({ tab, flow, node, issues, update, onSelect }: FormProps<FlowN
 
   if (tab === "run") return <LastRun />
   if (tab === "output") {
-    const output = fields.find(f => f.kind === "json")
+    const output = fields.find(f => f.key === "output")
     return output
       ? <>{editor(output, true)}<p className="text-xs opacity-60">The agent must answer with JSON that matches this schema; edges read it as <code>output</code>.</p></>
       : <Empty title="No output schema">Only agent nodes declare an output schema.</Empty>
@@ -160,7 +160,7 @@ function NodeForm({ tab, flow, node, issues, update, onSelect }: FormProps<FlowN
   return (
     <>
       <ItemIssues messages={issues.get("")} />
-      {fields.filter(f => f.kind !== "json").map(f => (f.key === "skills" ? <SkillPicker key={f.key} pinned={node.type === "agent" ? node.skills : []} onChange={commit("skills")} issues={issues.get("skills")} /> : editor(f)))}
+      {fields.filter(f => f.key !== "output").map(f => (f.key === "skills" ? <SkillPicker key={f.key} pinned={node.type === "agent" ? node.skills : []} onChange={commit("skills")} issues={issues.get("skills")} /> : editor(f)))}
     </>
   )
 }

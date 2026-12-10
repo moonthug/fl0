@@ -13,6 +13,16 @@ const Base = z.object({
 
 const JsonSchema = z.record(z.string(), z.unknown())
 
+// Retries a failed node whose cause is in `on`, before any failure edge: the delay before retry n is min(intervalSec * backoffRate^(n-1), maxDelaySec).
+// maxAttempts counts the first attempt too, so 1 means no retry.
+export const Retry = z.object({
+  maxAttempts: z.number().int().min(1),
+  intervalSec: z.number().min(0).default(5),
+  backoffRate: z.number().min(1).default(2),
+  maxDelaySec: z.number().min(0).default(300),
+  on: z.array(z.string()).default(["agent:error_during_execution", "adapter"]),
+})
+
 export const TriggerNode = Base.extend({
   type: z.literal("trigger"),
   source: z.enum(["manual", "cron", "adapter"]),
@@ -33,18 +43,21 @@ export const AgentNode = Base.extend({
   maxTurns: z.number().int().positive().default(60),
   budgetUsd: z.number().positive().default(2),
   session: z.enum(["fresh", "resume"]).default("fresh"),
+  retry: Retry.optional(),
 })
 
 export const ScriptNode = Base.extend({
   type: z.literal("script"),
   cmd: z.array(z.string()).min(1),
   timeoutSec: z.number().int().positive().default(600),
+  retry: Retry.optional(),
 })
 
 export const GateNode = Base.extend({
   type: z.literal("gate"),
   cmd: z.array(z.string()).min(1),
   timeoutSec: z.number().int().positive().default(1800),
+  retry: Retry.optional(),
 })
 
 export const DecisionNode = Base.extend({
@@ -59,6 +72,7 @@ export const StoreNode = Base.extend({
   adapter: z.string(),
   op: z.string(),
   args: z.record(z.string(), z.string()).default({}),
+  retry: Retry.optional(),
 })
 
 export const HumanNode = Base.extend({
@@ -118,6 +132,7 @@ export const Flow = z.object({
 export type Flow = z.infer<typeof Flow>
 export type FlowNode = z.infer<typeof Node>
 export type FlowEdge = z.infer<typeof Edge>
+export type RetryPolicy = z.infer<typeof Retry>
 export type FlowWorkspace = z.infer<typeof Workspace>
 export type NodeType = FlowNode["type"]
 export const NODE_TYPES = Node.options.map(o => o.shape.type.value) as NodeType[]

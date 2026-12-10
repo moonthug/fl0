@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type NodeType } from "@fl0/graph"
+import { isFailure, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type NodeType, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, RunStatus } from "./events.ts"
 import type { Executors, NodeResult } from "./executor.ts"
 import { RunState } from "./state.ts"
@@ -12,7 +12,22 @@ export interface EngineOptions {
   log: EventLog
   executors: Executors
   workspaces: Workspaces
+  // Waits between retries; tests pass one that returns at once.
+  sleep?: (ms: number, signal: AbortSignal) => Promise<void>
 }
+
+// Resolves after ms, or as soon as the signal aborts, so a stopped run doesn't sit out its backoff.
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>(resolve => {
+    if (signal.aborted) return resolve()
+    const timer = setTimeout(done, ms)
+    function done() {
+      clearTimeout(timer)
+      signal.removeEventListener("abort", done)
+      resolve()
+    }
+    signal.addEventListener("abort", done, { once: true })
+  })
 
 export class Engine {
   private readonly flows = new Map<string, Flow>()
@@ -68,12 +83,32 @@ export class Engine {
   private async step(flow: Flow, state: RunState, node: FlowNode, signal: AbortSignal): Promise<RunOutcome | undefined> {
     const { log } = this.options
     const runId = state.runId
-    log.append({ kind: "node.started", runId, nodeId: node.id })
+    let result: NodeResult
+    let cause = ""
+    // Retries come before any failure edge, so a transient fault never reaches the fallback while attempts are left.
+    for (let attempt = 1, resume: string | undefined; ; attempt++) {
+      log.append({ kind: "node.started", runId, nodeId: node.id })
+      result = await this.execute(node, attempt === 1 ? state : this.state(flow, runId), signal, resume)
+      if (result.kind !== "failed") break
 
-    const result = await this.execute(node, state, signal)
+      cause = result.cause ?? Engine.kindOf(node.type)
+      const retry = "retry" in node ? node.retry : undefined
+      if (!retry || !this.retries(flow, runId, retry, attempt, cause, result.costUsd, signal)) break
+
+      const delaySec = Engine.delayOf(retry, attempt)
+      log.append({ kind: "node.retrying", runId, nodeId: node.id, attempt, cause, delaySec, reason: result.reason, costUsd: result.costUsd, sessionId: result.sessionId })
+      await (this.options.sleep ?? sleep)(delaySec * 1000, signal)
+      // Aborted mid-wait: the attempt stays the node's one failure, its cost already counted by node.retrying, and the run loop stops the run.
+      if (signal.aborted) {
+        log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, skills: result.skills })
+        return undefined
+      }
+
+      // Only an agent can pick up where it stopped; the session is the failed attempt's, not the node's last finished one.
+      resume = node.type === "agent" ? result.sessionId : undefined
+    }
 
     if (result.kind === "failed") {
-      const cause = result.cause ?? Engine.kindOf(node.type)
       log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills })
 
       return this.follow(flow, runId, node, { reason: result.reason, kind: cause }, `${node.id}: ${result.reason}`)
@@ -90,12 +125,12 @@ export class Engine {
     return this.follow(flow, runId, node, result.output)
   }
 
-  private async execute(node: FlowNode, state: RunState, signal: AbortSignal): Promise<NodeResult> {
+  private async execute(node: FlowNode, state: RunState, signal: AbortSignal, resumeSession?: string): Promise<NodeResult> {
     const executor = this.options.executors[node.type] as { run: (...args: unknown[]) => Promise<NodeResult> } | undefined
     if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet`, cause: Engine.kindOf(node.type) }
 
     try {
-      const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, policy: state.flow.policy, remainingUsd: Math.max(0, state.flow.policy.budgetUsd - state.spentUsd), session: state.sessionOf(node.id) }
+      const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, policy: state.flow.policy, remainingUsd: Math.max(0, state.flow.policy.budgetUsd - state.spentUsd), session: state.sessionOf(node.id), ...(resumeSession && { resumeSession }) }
 
       return await executor.run(node, ctx, signal)
     } catch (err) {
@@ -172,6 +207,18 @@ export class Engine {
 
     if (closed.removed) log.append({ kind: "workspace.removed", runId, path: workspace.path })
     else if (closed.reason) log.append({ kind: "workspace.kept", runId, path: workspace.path, reason: closed.reason })
+  }
+
+  // Whether a failed attempt runs again: its cause is covered, attempts are left, and the run can still afford it.
+  private retries(flow: Flow, runId: string, retry: RetryPolicy, attempt: number, cause: string, costUsd: number | undefined, signal: AbortSignal): boolean {
+    if (!retry.on.includes(cause) || attempt >= retry.maxAttempts || signal.aborted) return false
+
+    // The failed attempt's cost isn't logged yet, so count it here.
+    return this.state(flow, runId).spentUsd + (costUsd ?? 0) < flow.policy.budgetUsd
+  }
+
+  private static delayOf(retry: RetryPolicy, attempt: number): number {
+    return Math.min(retry.intervalSec * retry.backoffRate ** (attempt - 1), retry.maxDelaySec)
   }
 
   // The kind a failure gets when its executor didn't name one, as when it threw.

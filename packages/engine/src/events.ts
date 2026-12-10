@@ -9,6 +9,8 @@ export type RunEvent =
   | { kind: "node.waiting"; runId: string; nodeId: string; until: string }
   | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string; skills?: NodeSkill[] }
   | { kind: "node.failed"; runId: string; nodeId: string; reason: string; cause?: string; costUsd?: number; skills?: NodeSkill[] }
+  // An attempt failed with a cause its retry policy covers; the node runs again after delaySec. Only the last failure writes node.failed.
+  | { kind: "node.retrying"; runId: string; nodeId: string; attempt: number; cause: string; delaySec: number; reason: string; costUsd?: number; sessionId?: string }
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
   // The run was stopped and took its failure edge from "run"; it finishes with this status once that path is done.
   | { kind: "run.failed-over"; runId: string; status: RunStatus; reason: string; cause: string }
