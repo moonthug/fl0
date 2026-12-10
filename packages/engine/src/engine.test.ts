@@ -3,8 +3,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { createItsaplan } from "@fl0/adapters"
-import { fakeChannel, fakePlan, type FakeChannel } from "@fl0/adapters/testing"
+import { createItsaplan, createMatrix, MatrixClient } from "@fl0/adapters"
+import { fakeChannel, fakeHomeserver, fakePlan, type FakeChannel } from "@fl0/adapters/testing"
 import { Engine, NotWaitingError } from "./engine.ts"
 import { MemoryEventLog } from "./events.ts"
 import type { Executor } from "./executor.ts"
@@ -600,6 +600,120 @@ describe("Engine", () => {
         const runId = await waitOn(flow([trigger, { ...multi, channels: [{ type: "b" }, { type: "telegram" }] }], [toAsk]))
 
         expect(log.read(runId).find(e => e.kind === "channel.failed")).toMatchObject({ channel: "telegram", reason: 'no channel "telegram"' })
+      })
+    })
+
+    describe("matrix channel", () => {
+      let hs: ReturnType<typeof fakeHomeserver>
+      let b: FakeChannel
+      const onMatrix = { ...ask, channel: undefined, channels: [{ type: "matrix", room: "#fl0:fake.server" }, { type: "b" }] }
+      const answerFlow = flow([trigger, onMatrix, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: "ask", to: "next" }])
+
+      beforeEach(() => {
+        hs = fakeHomeserver()
+        hs.setDisplayName("@alex:fake.server", "Alex")
+        b = fakeChannel("b")
+        const matrix = createMatrix({
+          client: async () => new MatrixClient({ homeserver: hs.homeserver, token: hs.token }, hs.fetch),
+          pollIntervalSec: 3600,
+          channelIntervalSec: 0.01,
+          onError: () => {},
+        })
+        const channels = { ...channelRegistry({ matrix }), b }
+        engine = new Engine({ log, executors: { ...basicExecutors, human: new HumanExecutor(channels) }, workspaces: new SharedFolder(workspace), channels })
+      })
+
+      const syncs = () => hs.calls.filter(c => c.path === "/sync").length
+      // Waits on the question and listens, with the first sync primed so a reply from now on is seen.
+      const waitOn = async (f = answerFlow, nodeId = "ask") => {
+        const runId = engine.start(f, { name: "v2" })
+        expect((await engine.run(runId)).status).toBe("waiting")
+        const outcomes: Promise<unknown>[] = []
+        const before = syncs()
+        const stop = engine.listen(runId, nodeId, o => outcomes.push(o))
+        await vi.waitFor(() => expect(syncs()).toBeGreaterThanOrEqual(before + 2))
+        const question = engine.waiting(runId).find(w => w.nodeId === nodeId)!.asks.find(a => a.channel === "matrix")!.ref as { room: string; eventId: string }
+        return { runId, outcomes, stop, question }
+      }
+      const thread = (eventId: string) => hs.timeline.filter(e => (e.content["m.relates_to"] as { event_id?: string } | undefined)?.event_id === eventId)
+
+      it("resumes the run on a thread reply with { answer, channel: matrix, by }", async () => {
+        const { runId, outcomes, stop, question } = await waitOn()
+        expect(hs.timeline.find(e => e.event_id === question.eventId)?.content.body).toBe("Ship v2?\n\nReply in this thread to answer.")
+
+        hs.replyInThread("@alex:fake.server", question.eventId, "yes")
+        await vi.waitFor(() => expect(outcomes).toHaveLength(1))
+        expect(await outcomes[0]).toEqual({ status: "succeeded", reason: undefined })
+        expect(read("next")).toBe("yes")
+        expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "yes", channel: "matrix", by: "Alex" } })
+        await vi.waitFor(() => expect(b.closed).toEqual([{ ref: { channel: "b", n: 1 }, note: "Answered on matrix by Alex: yes" }]))
+        stop()
+      })
+
+      it("resumes on a reply sent before it started listening, as after a restart", async () => {
+        const runId = engine.start(answerFlow, { name: "v2" })
+        expect((await engine.run(runId)).status).toBe("waiting")
+        const question = engine.waiting(runId)[0]!.asks.find(a => a.channel === "matrix")!.ref as { eventId: string }
+        hs.replyInThread("@alex:fake.server", question.eventId, "yes")
+
+        const outcomes: Promise<unknown>[] = []
+        const stop = engine.listen(runId, "ask", o => outcomes.push(o))
+        await vi.waitFor(() => expect(outcomes).toHaveLength(1))
+        expect(await outcomes[0]).toEqual({ status: "succeeded", reason: undefined })
+        expect(log.read(runId).find(e => e.kind === "node.answered")).toMatchObject({ answer: "yes", channel: "matrix", by: "Alex" })
+        stop()
+      })
+
+      it("keeps waiting through a reply outside the thread and fl0's own reply", async () => {
+        const { runId, outcomes, stop, question } = await waitOn()
+
+        hs.postAs("@alex:fake.server", { body: "yes" })
+        hs.replyInThread(hs.bot, question.eventId, "fl0 here")
+        const seen = syncs()
+        await vi.waitFor(() => expect(syncs()).toBeGreaterThanOrEqual(seen + 2))
+        expect(outcomes).toEqual([])
+        expect(engine.waiting(runId)).toHaveLength(1)
+        stop()
+      })
+
+      it("refuses a late thread reply after another channel answered, and closes the thread with how", async () => {
+        const { runId, outcomes, stop, question } = await waitOn()
+
+        b.answer({ channel: "b", n: 1 }, "no", "sam")
+        expect(await outcomes[0]).toMatchObject({ status: "succeeded" })
+        await vi.waitFor(() => expect(thread(question.eventId).map(e => e.content.body)).toEqual(["Answered on b by sam: no"]))
+        const before = log.read(runId).length
+
+        hs.replyInThread("@alex:fake.server", question.eventId, "yes")
+        await vi.waitFor(() => expect(outcomes).toHaveLength(2))
+        await expect(outcomes[1]).rejects.toBeInstanceOf(NotWaitingError)
+        expect(log.read(runId)).toHaveLength(before)
+        expect(read("next")).toBe("no")
+        stop()
+      })
+
+      it("posts No answer in time in the thread when nobody answers", async () => {
+        const { runId, stop, question } = await waitOn()
+
+        await engine.timeout(runId, "ask")
+        await vi.waitFor(() => expect(thread(question.eventId).map(e => e.content.body)).toEqual(["No answer in time"]))
+        expect(thread(question.eventId)[0]).toMatchObject({ sender: hs.bot })
+        stop()
+      })
+
+      it("answers each of two waiting runs from its own thread", async () => {
+        const one = await waitOn()
+        const two = await waitOn()
+        expect(one.question.eventId).not.toBe(two.question.eventId)
+
+        hs.replyInThread("@sam:fake.server", two.question.eventId, "for two")
+        hs.replyInThread("@alex:fake.server", one.question.eventId, "for one")
+        await vi.waitFor(() => expect(one.outcomes.length + two.outcomes.length).toBe(2))
+        await Promise.all([...one.outcomes, ...two.outcomes])
+        expect(log.read(one.runId).find(e => e.kind === "node.answered")).toMatchObject({ answer: "for one", channel: "matrix", by: "Alex" })
+        expect(log.read(two.runId).find(e => e.kind === "node.answered")).toMatchObject({ answer: "for two", channel: "matrix", by: "@sam:fake.server" })
+        one.stop()
+        two.stop()
       })
     })
   })

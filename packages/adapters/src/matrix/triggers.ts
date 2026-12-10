@@ -1,10 +1,13 @@
 import { z } from "zod"
 import type { TriggerDef } from "../adapter.ts"
 import { RoomRef, relation, type MatrixClient, type SyncEvent } from "./client.ts"
+import type { SyncHub } from "./sync.ts"
 
 export interface SyncOptions {
   onError: (trigger: string, error: unknown) => void
   defaultIntervalSec: number
+  // The adapter's shared sync loop for a given interval.
+  hub: (intervalSec: number) => SyncHub
 }
 
 // Trigger config arrives as strings from the Flow file, and "false" must not coerce to true.
@@ -69,23 +72,18 @@ function messageReceived(client: () => Promise<MatrixClient>, options: SyncOptio
     payload: Payload,
     watch(raw, fire) {
       const cfg = Config.parse(raw)
-      let since: string | undefined
-      let busy = false
       let stopped = false
-      const run = async () => {
-        // A slow homeserver must not stack syncs on top of each other.
-        if (busy || stopped) return
-        busy = true
-        try {
-          const c = await client()
-          const room = await c.room(cfg.room)
-          const bot = await c.whoami()
-          const res = await c.sync(since, 0)
-          // The first sync only primes, so a restarted watcher doesn't replay old messages.
-          const primed = since !== undefined
-          since = res.next_batch
-          if (!primed) return
-          const timeline = res.rooms?.join?.[room]?.timeline
+      const onError = (error: unknown) => options.onError("message.received", error)
+      const target = async () => {
+        const c = await client()
+        return { room: await c.room(cfg.room), bot: await c.whoami() }
+      }
+      // Checked up front too, so a wrong or encrypted room is reported without waiting for the first message.
+      target().catch(onError)
+      const unsubscribe = options.hub(cfg.intervalSec ?? options.defaultIntervalSec).subscribe({
+        onSync: async timelines => {
+          const { room, bot } = await target()
+          const timeline = timelines[room]
           for (const event of timeline?.events ?? []) {
             if (event.type !== "m.room.message" || !wanted(event, bot, cfg)) continue
             if (stopped) return
@@ -94,22 +92,14 @@ function messageReceived(client: () => Promise<MatrixClient>, options: SyncOptio
           }
           // The newest messages still fired; the gap before them is reported rather than lost silently.
           if (timeline?.limited) {
-            options.onError(
-              "message.received",
-              new Error(`more messages arrived in ${room} than one sync returns; some were skipped. Lower intervalSec to keep up`),
-            )
+            onError(new Error(`more messages arrived in ${room} than one sync returns; some were skipped. Lower intervalSec to keep up`))
           }
-        } catch (error) {
-          options.onError("message.received", error)
-        } finally {
-          busy = false
-        }
-      }
-      void run()
-      const timer = setInterval(run, (cfg.intervalSec ?? options.defaultIntervalSec) * 1000)
+        },
+        onError,
+      })
       return () => {
         stopped = true
-        clearInterval(timer)
+        unsubscribe()
       }
     },
   }
