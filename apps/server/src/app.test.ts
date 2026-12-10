@@ -2,10 +2,10 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { FlowVersions, openDb } from "@fl0/db"
+import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
 import { Engine, MemoryEventLog, SharedFolder, SkillLibrary, basicExecutors } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { createApp } from "./app.ts"
 import { FlowFolder, formatFlow } from "./flows.ts"
@@ -160,6 +160,95 @@ describe("PUT /api/flows/:id", () => {
 
     expect(await engine.run(runId)).toMatchObject({ status: "succeeded" })
     expect(log.read(runId)[0]).toMatchObject({ kind: "run.started", flowId: "demo", flowVersion: 2 })
+  })
+})
+
+describe("runs", () => {
+  let app: ReturnType<typeof createApp>
+  let dir: string
+  let log: SqliteEventLog
+  let engine: Engine
+  const make = (runs: Partial<NonNullable<Parameters<typeof createApp>[0]["runs"]>> = {}) =>
+    createApp({
+      flows: new FlowFolder(dir, () => [], catalog),
+      versions: new FlowVersions(openDb(":memory:")),
+      skills: () => [],
+      runs: { engine, log, pinning: () => ({ ownRepo: false, unpinned: false }), ...runs },
+    })
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "fl0-runs-"))
+    writeFileSync(join(dir, "demo.json"), JSON.stringify(handWritten))
+    writeFileSync(join(dir, "broken.json"), JSON.stringify({ id: "broken" }))
+    writeFileSync(join(dir, "own.json"), JSON.stringify({ ...handWritten, id: "own", workspace: { type: "worktree", branch: "fl0/{{trigger.key}}" } }))
+    log = new SqliteEventLog(openDb(join(dir, "db/fl0.db")))
+    engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    app = make()
+  })
+
+  const finished = (runId: string) =>
+    vi.waitFor(() => expect(log.read(runId).at(-1)?.kind).toBe("run.finished"))
+
+  it("refuses with 409 a worktree flow on the server's own repo unless fl0 is pinned (ADR 0001)", async () => {
+    app = make({ pinning: () => ({ ownRepo: true, unpinned: false }) })
+
+    const res = await start("own", { key: "FL0-1" })
+
+    expect(res.status).toBe(409)
+    expect(((await res.json()) as { error: string }).error).toMatch(/pinned release/)
+    expect(log.runs()).toEqual([])
+  })
+
+  it("fails a run whose engine throws, so it is never left running", async () => {
+    const throwing = { start: engine.start.bind(engine), run: () => Promise.reject(new Error("boom")) } as unknown as Engine
+    app = make({ engine: throwing })
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    const { runId } = (await (await start("demo")).json()) as { runId: string }
+
+    await finished(runId)
+    expect(log.read(runId).at(-1)).toMatchObject({ kind: "run.finished", status: "failed", reason: "boom" })
+    expect(log.runs()[0]?.status).toBe("failed")
+    error.mockRestore()
+  })
+
+  const start = (id: string, body?: unknown) =>
+    app.request(`/api/flows/${id}/runs`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }) })
+
+  it("refuses to start an unknown flow with 404 and an invalid one with 422", async () => {
+    expect((await start("nope")).status).toBe(404)
+    expect((await start("broken")).status).toBe(422)
+  })
+
+  it("starts a run that is listed and readable once it finishes", async () => {
+    const res = await start("demo", { key: "FL0-34" })
+
+    expect(res.status).toBe(202)
+    const { runId } = (await res.json()) as { runId: string }
+
+    await vi.waitFor(async () => {
+      const runs = (await (await app.request("/api/runs")).json()) as { id: string; status: string }[]
+      expect(runs).toEqual([expect.objectContaining({ id: runId, flowId: "demo", flowVersion: 1, status: "succeeded" })])
+    })
+
+    const run = (await (await app.request(`/api/runs/${runId}`)).json()) as { status: string; events: { kind: string; trigger?: unknown }[] }
+    expect(run.status).toBe("succeeded")
+    expect(run.events[0]).toMatchObject({ kind: "run.started", trigger: { key: "FL0-34" } })
+    expect(run.events.at(-1)?.kind).toBe("run.finished")
+  })
+
+  it("takes an empty body as an empty trigger", async () => {
+    const res = await start("demo")
+
+    expect(res.status).toBe(202)
+    const { runId } = (await res.json()) as { runId: string }
+    await finished(runId)
+    const run = (await (await app.request(`/api/runs/${runId}`)).json()) as { events: { trigger?: unknown }[] }
+    expect(run.events[0]?.trigger).toEqual({})
+  })
+
+  it("answers 404 for an unknown run", async () => {
+    expect((await app.request("/api/runs/nope")).status).toBe(404)
   })
 })
 

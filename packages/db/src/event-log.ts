@@ -1,7 +1,19 @@
-import { asc, eq } from "drizzle-orm"
-import { Listeners, type EventLog, type Listener, type RunEvent, type Stamped } from "@fl0/engine"
+import { asc, desc, eq, inArray, max } from "drizzle-orm"
+import { Listeners, type EventLog, type Listener, type RunEvent, type RunStatus, type Stamped } from "@fl0/engine"
 import type { Db } from "./client.ts"
 import { events } from "./schema.ts"
+
+export type RunSummary = {
+  id: string
+  flowId: string
+  flowVersion: number
+  status: RunStatus | "running" | "waiting"
+  startedAt: string
+  finishedAt?: string
+}
+
+type Started = Extract<RunEvent, { kind: "run.started" }>
+type Finished = Extract<RunEvent, { kind: "run.finished" }>
 
 export class SqliteEventLog implements EventLog {
   private listeners = new Listeners()
@@ -30,6 +42,24 @@ export class SqliteEventLog implements EventLog {
       .orderBy(asc(events.seq))
       .all()
       .map(row => ({ ...(row.payload as RunEvent), seq: row.seq, at: row.at }))
+  }
+
+  // Built from events, since the engine writes nothing else; newest run first.
+  runs(): RunSummary[] {
+    // Three queries in all, however many runs: their starts, their finishes, and each run's last event.
+    const started = this.db.select().from(events).where(eq(events.kind, "run.started")).orderBy(desc(events.seq)).all()
+    const finished = new Map(this.db.select().from(events).where(eq(events.kind, "run.finished")).all().map(row => [row.runId, row]))
+    const lastSeqs = this.db.select({ seq: max(events.seq) }).from(events).groupBy(events.runId)
+    const last = new Map(this.db.select({ runId: events.runId, kind: events.kind }).from(events).where(inArray(events.seq, lastSeqs)).all().map(row => [row.runId, row.kind]))
+
+    return started.map(row => {
+      const { runId, flowId, flowVersion } = row.payload as Started
+      const summary = { id: runId, flowId, flowVersion, startedAt: row.at }
+      const end = finished.get(runId)
+      if (end) return { ...summary, status: (end.payload as Finished).status, finishedAt: end.at }
+
+      return { ...summary, status: last.get(runId) === "node.waiting" ? "waiting" : "running" }
+    })
   }
 
   subscribe(runId: string, listener: Listener): () => void {
