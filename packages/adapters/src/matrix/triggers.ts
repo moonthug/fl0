@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { TriggerDef } from "../adapter.ts"
-import type { MatrixClient, SyncEvent } from "./client.ts"
+import { RoomRef, type MatrixClient, type SyncEvent } from "./client.ts"
 
 export interface SyncOptions {
   onError: (trigger: string, error: unknown) => void
@@ -11,7 +11,7 @@ export interface SyncOptions {
 const Flag = z.union([z.boolean(), z.enum(["true", "false"]).transform(v => v === "true")])
 
 const Config = z.object({
-  room: z.string().regex(/^[!#].+:.+$/, "a room id (!abc:server) or alias (#name:server)"),
+  room: RoomRef,
   mentionsOnly: Flag.default(false),
   prefix: z.string().min(1).optional(),
   intervalSec: z.coerce.number().positive().optional(),

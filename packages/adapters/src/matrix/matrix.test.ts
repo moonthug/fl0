@@ -136,6 +136,19 @@ describe("rooms", () => {
     expect(s.sent()).toEqual([])
   })
 
+  it("accepts room ids with and without a server part, and aliases that name their server", () => {
+    const { adapter } = setup()
+    const op = adapter.ops.sendMessage!.input
+    const config = adapter.triggers["message.received"]!.config
+    for (const room of ["!KPDqFPNkNtTDmqIUiAUoz1gKCXSBedZHHDRUVvbXado", "!abc:example.org", "#fl0:matrix.example.org"]) {
+      expect(op.safeParse({ room, markdown: "m" }).success).toBe(true)
+      expect(config.safeParse({ room }).success).toBe(true)
+    }
+    for (const room of ["fl0", "#fl0", "!", "! spaced:x", "https://matrix.to/#/#fl0:example.org"]) {
+      expect(op.safeParse({ room, markdown: "m" }).success).toBe(false)
+    }
+  })
+
   it("the trigger refuses an encrypted room through onError", async () => {
     const s = setup()
     const w = await watching(s, { room: s.hs.rooms.encrypted })

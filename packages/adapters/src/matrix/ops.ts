@@ -1,7 +1,7 @@
 import { Marked, type Tokens } from "marked"
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
-import type { MatrixClient } from "./client.ts"
+import { RoomRef, type MatrixClient } from "./client.ts"
 
 const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
 
@@ -69,7 +69,7 @@ export function messageContent(md: string) {
   }
 }
 
-const Room = z.string().regex(/^[!#].+:.+$/, "a room id (!abc:server) or alias (#name:server)")
+const Room = RoomRef
 const Sent = z.object({ eventId: z.string() })
 
 export function matrixOps(client: () => Promise<MatrixClient>) {

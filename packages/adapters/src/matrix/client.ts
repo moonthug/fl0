@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto"
+import { z } from "zod"
+
+// Room version 12 ids carry no server part (!opaque), older ones do (!abc:server); an alias always names its server.
+export const RoomRef = z.string().regex(/^(![^\s:]+(:\S+)?|#[^\s:]+:\S+)$/, "a room id (!abc or !abc:server) or alias (#name:server)")
 
 export interface MatrixConfig {
   homeserver: string
