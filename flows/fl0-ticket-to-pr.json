@@ -142,6 +142,20 @@
       }
     },
     {
+      "id": "matrix-ask",
+      "label": "Ask in #fl0 on Matrix",
+      "x": 1500,
+      "y": 400,
+      "join": "any",
+      "type": "store",
+      "adapter": "matrix",
+      "op": "sendMessage",
+      "args": {
+        "room": "!LQOpCR8HnL2mcw3BVo51a9hqD0sQc0viOxFpdDNSkUE",
+        "markdown": "**{{trigger.issue.key}}** needs an answer before fl0 can build it: {{trigger.issue.title}}\n\n{{nodes.triage.output.question}}\n\nAnswer on the ticket, then move it back to Todo."
+      }
+    },
+    {
       "id": "build",
       "label": "Build test-first",
       "x": 1200,
@@ -467,6 +481,11 @@
       "id": "ask-blocked",
       "from": "ask",
       "to": "board-blocked"
+    },
+    {
+      "id": "blocked-matrix",
+      "from": "board-blocked",
+      "to": "matrix-ask"
     },
     {
       "id": "build-gates",
