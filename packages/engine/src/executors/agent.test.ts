@@ -195,6 +195,35 @@ describe("AgentExecutor", () => {
     })
   })
 
+  describe("failure cause", () => {
+    // The executor on its own, since the engine does not record a cause yet.
+    async function failWith(results: Record<string, unknown>[], node: Record<string, unknown> = {}, remainingUsd = 5) {
+      const { query } = stubQuery(results)
+      const agent = new AgentExecutor({ library: fixture.library, query })
+      const flow = agentFlow({ prompt: "go", budgetUsd: 2, ...node })
+      const ctx = { runId: "r", data: { run: { id: "r" }, trigger: {}, nodes: {} }, workspace: fixture.workspace, policy: flow.policy, remainingUsd }
+
+      return agent.run(flow.nodes[1] as Parameters<AgentExecutor["run"]>[0], ctx, new AbortController().signal)
+    }
+
+    it("names the SDK's stop reason", async () => {
+      expect(await failWith([{ subtype: "error_max_turns" }])).toMatchObject({ kind: "failed", cause: "agent:error_max_turns" })
+      expect(await failWith([{ subtype: "error_during_execution" }])).toMatchObject({ cause: "agent:error_during_execution" })
+    })
+
+    it("keeps the stop reason when the run budget stops the agent", async () => {
+      expect(await failWith([{ subtype: "error_max_budget_usd" }], {}, 1)).toMatchObject({
+        cause: "agent:error_max_budget_usd",
+        reason: expect.stringContaining("run budget"),
+      })
+    })
+
+    it("says plain agent for a failure the SDK gives no reason for", async () => {
+      expect(await failWith([{ subtype: "success" }])).toMatchObject({ cause: "agent", reason: expect.stringContaining("no structured output") })
+      expect(await failWith([], { skills: ["ghost"] })).toMatchObject({ cause: "agent", reason: "unknown skills: ghost" })
+    })
+  })
+
   describe("skills", () => {
     it("prefers the repo's skill and loads library skills through the library plugin", async () => {
       const { query, calls } = stubQuery([success({ summary: "ok" })])

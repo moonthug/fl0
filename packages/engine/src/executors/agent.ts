@@ -24,7 +24,7 @@ export class AgentExecutor implements Executor<"agent"> {
 
   async run(node: AgentNode, ctx: RunContext, signal: AbortSignal): Promise<NodeResult> {
     const { skills, missing } = this.options.library.resolve(node.skills, ctx.workspace)
-    if (missing.length) return { kind: "failed", reason: `unknown skills: ${missing.join(", ")}` }
+    if (missing.length) return { kind: "failed", reason: `unknown skills: ${missing.join(", ")}`, cause: "agent" }
 
     const recorded: NodeSkill[] = skills.map(({ name, source, hash }) => ({ name, source, hash }))
     const abortController = new AbortController()
@@ -41,14 +41,14 @@ export class AgentExecutor implements Executor<"agent"> {
         if (unloaded.length) {
           abortController.abort()
 
-          return { kind: "failed", reason: `skills did not load: ${unloaded.join(", ")}`, skills: recorded }
+          return { kind: "failed", reason: `skills did not load: ${unloaded.join(", ")}`, cause: "agent", skills: recorded }
         }
       }
 
       if (message.type === "result") return { ...this.result(message, node, ctx), skills: recorded }
     }
 
-    return { kind: "failed", reason: "the agent ended without a result", skills: recorded }
+    return { kind: "failed", reason: "the agent ended without a result", cause: "agent", skills: recorded }
   }
 
   private sdkOptions(node: AgentNode, ctx: RunContext, skills: ResolvedSkill[], abortController: AbortController): Options {
@@ -81,14 +81,14 @@ export class AgentExecutor implements Executor<"agent"> {
     if (message.subtype === "error_max_budget_usd" && ctx.remainingUsd < node.budgetUsd) {
       const left = `$${ctx.remainingUsd.toFixed(2)}`
 
-      return { kind: "failed", reason: `agent stopped: the run budget of $${ctx.policy.budgetUsd} ran out (${left} was left when it started)`, costUsd }
+      return { kind: "failed", reason: `agent stopped: the run budget of $${ctx.policy.budgetUsd} ran out (${left} was left when it started)`, cause: `agent:${message.subtype}`, costUsd }
     }
-    if (message.subtype !== "success") return { kind: "failed", reason: `agent stopped: ${message.subtype}`, costUsd }
+    if (message.subtype !== "success") return { kind: "failed", reason: `agent stopped: ${message.subtype}`, cause: `agent:${message.subtype}`, costUsd }
     if (message.structured_output === undefined) {
       // Claude Code reports a refusal such as a missing login as a "success" whose text is the only clue.
       const said = typeof message.result === "string" ? message.result.trim().slice(0, 300) : ""
 
-      return { kind: "failed", reason: said ? `agent returned no structured output: ${said}` : "agent returned no structured output", costUsd }
+      return { kind: "failed", reason: said ? `agent returned no structured output: ${said}` : "agent returned no structured output", cause: "agent", costUsd }
     }
 
     return { kind: "finished", output: message.structured_output, costUsd, sessionId: message.session_id }

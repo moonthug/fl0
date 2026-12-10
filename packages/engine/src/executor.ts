@@ -5,7 +5,8 @@ export type NodeSkill = { name: string; source: "repo" | "library"; hash: string
 export type NodeResult =
   | { kind: "finished"; output: unknown; costUsd?: number; sessionId?: string; skills?: NodeSkill[] }
   | { kind: "waiting"; until: Date }
-  | { kind: "failed"; reason: string; costUsd?: number; skills?: NodeSkill[] }
+  // cause names the kind of failure for a Flow to route on, such as "agent:error_max_turns"; reason is for people.
+  | { kind: "failed"; reason: string; cause?: string; costUsd?: number; skills?: NodeSkill[] }
 
 // What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}, {{run.branch}}.
 export type TemplateData = {
