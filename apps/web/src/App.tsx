@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from "react"
 import { validateFlow, type Flow, type NodeType } from "@fl0/graph"
 import { Inspector } from "./components/Inspector.tsx"
 import { NODE_DRAG_TYPE, Palette } from "./components/Palette.tsx"
+import { SaveButton } from "./components/SaveButton.tsx"
 import { api, type FlowEntry, type FlowSummary } from "./lib/api.ts"
 import { emptyFlow, newEdge, newNode, useFlowDraft } from "./lib/draft.ts"
 import { toFlow, type CanvasNode } from "./lib/toFlow.ts"
@@ -156,6 +157,7 @@ function Editor() {
           {list.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
         <button type="button" className="btn btn-sm btn-primary" onClick={newFlow}>New Flow</button>
+        <SaveButton flow={draft.flow} dirty={draft.dirty} onSaved={draft.markSaved} />
         {validation.ok
           ? <span className="badge badge-success">valid</span>
           : <span className="badge badge-error" title={validation.issues.map(i => `${i.path}: ${i.message}`).join("\n")}>{validation.issues.length} issues</span>}
