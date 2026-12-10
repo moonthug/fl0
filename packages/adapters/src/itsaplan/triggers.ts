@@ -96,6 +96,15 @@ export const tickers = {
   },
 } satisfies Record<string, (plan: Plan, config: never) => Tick<unknown>>
 
+// Lists leave out descriptions, so a fired issue is read whole before a Run sees it.
+export async function detailed<T>(plan: Plan, payload: T): Promise<T> {
+  const issue = (payload as { issue?: Issue }).issue
+  if (!issue) return payload
+  const { project, raw } = await plan.issue(issue.key)
+
+  return { ...payload, issue: project.toIssue(raw) }
+}
+
 function poll<C extends z.ZodType, P extends z.ZodType>(
   name: string,
   config: C,
@@ -110,6 +119,7 @@ function poll<C extends z.ZodType, P extends z.ZodType>(
     watch(raw, fire) {
       const cfg = config.parse(raw) as z.infer<C> & { intervalSec?: number }
       let tick: Tick<z.infer<P>> | undefined
+      let planned: Plan | undefined
       let busy = false
       let stopped = false
       const run = async () => {
@@ -117,8 +127,12 @@ function poll<C extends z.ZodType, P extends z.ZodType>(
         if (busy || stopped) return
         busy = true
         try {
-          tick ??= make(await plan(), cfg)
-          for (const p of await tick()) if (!stopped) fire(payload.parse(p))
+          planned ??= await plan()
+          tick ??= make(planned, cfg)
+          for (const p of await tick()) {
+            const whole = await detailed(planned, p)
+            if (!stopped) fire(payload.parse(whole))
+          }
         } catch (error) {
           options.onError(name, error)
         } finally {

@@ -179,9 +179,9 @@ describe("triggers", () => {
       const fired: unknown[] = []
       const stop = adapter.triggers["issue.ready"]!.watch({ project: "TST", intervalSec: "5" }, p => fired.push(p))
       await vi.advanceTimersByTimeAsync(0)
-      fake.add({ title: "new" })
+      fake.add({ title: "new", description: "What is wanted, and how to tell it is done." })
       await vi.advanceTimersByTimeAsync(5000)
-      expect(fired).toMatchObject([{ issue: { title: "new", state: "unstarted" } }])
+      expect(fired).toMatchObject([{ issue: { title: "new", state: "unstarted", description: "What is wanted, and how to tell it is done." } }])
       stop()
       fake.add({ title: "after stop" })
       await vi.advanceTimersByTimeAsync(10_000)

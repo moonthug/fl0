@@ -69,7 +69,8 @@ export function fakePlan() {
             .filter(i => args.blocked !== "true" || blocks.some(([b, x]) => x === i.id && isOpen(find(b))))
             .filter(i => args.labelIds === undefined || String(args.labelIds).split(",").every(l => i.labelIds.includes(Number(l))))
             .filter(i => args.updatedFrom === undefined || i.updatedAt >= String(args.updatedFrom))
-            .map(i => ({ ...i }))
+            // Like the real list_issues: no description.
+            .map(({ description: _, ...i }) => ({ ...i }))
         case "update_issue": {
           const issue = find(args.issueId)
           if (args.columnId !== undefined) issue.columnId = Number(args.columnId)
