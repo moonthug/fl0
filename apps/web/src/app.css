@@ -19,9 +19,13 @@
   --color-neutral: #16224f;
   --color-neutral-content: #eef0fa;
   --color-info: #8592ff;
+  --color-info-content: #0b1433;
   --color-success: #7be0a6;
+  --color-success-content: #0b1433;
   --color-warning: #f7e463;
+  --color-warning-content: #0b1433;
   --color-error: #ff6b4e;
+  --color-error-content: #0b1433;
   --radius-selector: 0.5rem;
   --radius-field: 0.5rem;
   --radius-box: 0.875rem;
@@ -64,6 +68,15 @@
 .react-flow__edge.edge-failure .react-flow__edge-path {
   stroke: var(--color-error);
   stroke-dasharray: 6 4;
+}
+/* A clock-tick dash in the warning colour, so a timeout edge never reads as a failure edge. */
+.react-flow__edge.edge-timeout .react-flow__edge-path {
+  stroke: var(--color-warning);
+  stroke-dasharray: 1 4 8 4;
+  stroke-linecap: round;
+}
+.react-flow__handle.handle-timeout {
+  background: var(--color-warning);
 }
 .react-flow__edge.selected .react-flow__edge-path {
   stroke-width: 3;

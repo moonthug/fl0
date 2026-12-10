@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type NodeType } from "@fl0/graph"
+import { isFailure, isSuccess, isTimeout, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type NodeType } from "@fl0/graph"
 import type { EventLog, RunStatus } from "./events.ts"
 import type { Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { RunState } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
 export type RunOutcome = { status: RunStatus | "waiting"; reason?: string }
+
+// Thrown by answer() when the node isn't waiting for one, so the server can answer 409.
+export class NotWaitingError extends Error {}
 
 export interface EngineOptions {
   log: EventLog
@@ -16,6 +19,7 @@ export interface EngineOptions {
 
 export class Engine {
   private readonly flows = new Map<string, Flow>()
+  private readonly queues = new Map<string, Promise<unknown>>()
 
   constructor(private readonly options: EngineOptions) {}
 
@@ -27,10 +31,70 @@ export class Engine {
     return runId
   }
 
-  async run(runId: string, signal: AbortSignal = new AbortController().signal): Promise<RunOutcome> {
-    const flow = this.flows.get(runId)
-    if (!flow) throw new Error(`unknown run ${runId}`)
+  // Gives a run started by an earlier engine its Flow again, as after a restart, so it can be answered or timed out.
+  adopt(flow: Flow, runId: string) {
+    this.flows.set(runId, flow)
+  }
 
+  knows(runId: string): boolean {
+    return this.flows.has(runId)
+  }
+
+  async run(runId: string, signal: AbortSignal = new AbortController().signal): Promise<RunOutcome> {
+    const flow = this.flowOf(runId)
+
+    return this.serial(runId, () => this.drive(flow, runId, signal))
+  }
+
+  waiting(runId: string): ReturnType<RunState["waiting"]> {
+    return this.state(this.flowOf(runId), runId).waiting()
+  }
+
+  // Answers a waiting node: its output is { answer }, and the run goes on from it.
+  async answer(runId: string, nodeId: string, answer: string, signal: AbortSignal = new AbortController().signal): Promise<RunOutcome> {
+    const flow = this.flowOf(runId)
+
+    return this.serial(runId, async () => {
+      if (!this.state(flow, runId).waiting().some(w => w.nodeId === nodeId)) throw new NotWaitingError(`${nodeId} is not waiting in run ${runId}`)
+      const node = flow.nodes.find(n => n.id === nodeId)!
+      const output = { answer }
+
+      return this.drive(flow, runId, signal, async () => {
+        this.options.log.append({ kind: "node.answered", runId, nodeId, answer })
+        this.options.log.append({ kind: "node.finished", runId, nodeId, output, costUsd: 0 })
+
+        return this.follow(flow, runId, node, output)
+      })
+    })
+  }
+
+  // Nobody answered in time: the node takes its timeout edges, or else fails with cause "timeout". Does nothing once it's answered.
+  async timeout(runId: string, nodeId: string, signal: AbortSignal = new AbortController().signal): Promise<RunOutcome | undefined> {
+    const flow = this.flowOf(runId)
+
+    return this.serial(runId, async () => {
+      if (!this.state(flow, runId).waiting().some(w => w.nodeId === nodeId)) return undefined
+      const node = flow.nodes.find(n => n.id === nodeId)!
+      const reason = `no answer within ${node.type === "human" ? node.timeoutMin : "?"} min`
+      const output = { reason, kind: "timeout" }
+
+      return this.drive(flow, runId, signal, async () => {
+        const { log } = this.options
+        log.append({ kind: "node.timed-out", runId, nodeId, reason })
+        const { taken, exhausted } = await this.take(flow, runId, flow.edges.filter(e => e.from === nodeId && isTimeout(e)), output)
+        if (taken > 0) return undefined
+        // Out of timeout edges is a limit reached, as in follow(), not a plain timeout.
+        if (exhausted.length) return this.failOver(flow, runId, "stuck", [`${nodeId}: ${reason}`, ...exhausted].join("; "), "run:max_traversals")
+
+        log.append({ kind: "node.failed", runId, nodeId, reason, cause: "timeout" })
+
+        return this.follow(flow, runId, node, output, `${nodeId}: ${reason}`, "timeout")
+      })
+    })
+  }
+
+  // Opens the run's workspace, takes a first step if given, then runs until the run finishes or waits.
+  private async drive(flow: Flow, runId: string, signal: AbortSignal, first?: () => Promise<RunOutcome | undefined>): Promise<RunOutcome> {
     let workspace: Workspace
     try {
       workspace = await this.open(flow, runId)
@@ -38,10 +102,27 @@ export class Engine {
       return this.finish(runId, "failed", `no workspace: ${(err as Error).message}`)
     }
 
-    const outcome = await this.loop(flow, runId, signal)
+    const outcome = (first && (await first())) || (await this.loop(flow, runId, signal))
     if (outcome.status !== "waiting") await this.close(runId, workspace)
 
     return outcome
+  }
+
+  // One thing at a time per run, so an answer can't race the loop or a timeout.
+  private serial<T>(runId: string, fn: () => Promise<T>): Promise<T> {
+    const next = (this.queues.get(runId) ?? Promise.resolve()).then(fn, fn)
+    const settled = next.catch(() => {})
+    this.queues.set(runId, settled)
+    settled.then(() => this.queues.get(runId) === settled && this.queues.delete(runId))
+
+    return next
+  }
+
+  private flowOf(runId: string): Flow {
+    const flow = this.flows.get(runId)
+    if (!flow) throw new Error(`unknown run ${runId}`)
+
+    return flow
   }
 
   private async loop(flow: Flow, runId: string, signal: AbortSignal): Promise<RunOutcome> {
@@ -52,7 +133,16 @@ export class Engine {
       const over = state.failedOver
 
       if (signal.aborted) return this.finish(runId, "stopped", "aborted")
-      if (!node) return over ? this.finish(runId, over.status, over.reason) : this.finish(runId, "succeeded")
+      if (!node) {
+        const waiting = state.waiting()
+        if (waiting.length) {
+          this.options.log.append({ kind: "run.waiting", runId, nodeIds: waiting.map(w => w.nodeId) })
+
+          return { status: "waiting", reason: waiting.map(w => `${w.nodeId} is waiting until ${w.until}`).join("; ") }
+        }
+
+        return over ? this.finish(runId, over.status, over.reason) : this.finish(runId, "succeeded")
+      }
       // The fallback path runs past the budget, so what stopped the run can't also stop its fallback.
       if (!over && state.spentUsd >= flow.policy.budgetUsd) {
         const outcome = await this.failOver(flow, runId, "stopped", `run budget of $${flow.policy.budgetUsd} spent`, "run:budget")
@@ -76,13 +166,14 @@ export class Engine {
       const cause = result.cause ?? Engine.kindOf(node.type)
       log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills })
 
-      return this.follow(flow, runId, node, { reason: result.reason, kind: cause }, `${node.id}: ${result.reason}`)
+      return this.follow(flow, runId, node, { reason: result.reason, kind: cause }, `${node.id}: ${result.reason}`, cause)
     }
 
+    // The loop goes on with other branches, and returns "waiting" when only waiting nodes are left.
     if (result.kind === "waiting") {
-      log.append({ kind: "node.waiting", runId, nodeId: node.id, until: result.until.toISOString() })
+      log.append({ kind: "node.waiting", runId, nodeId: node.id, until: result.until.toISOString(), question: result.question })
 
-      return { status: "waiting", reason: `${node.id} is waiting until ${result.until.toISOString()}` }
+      return undefined
     }
 
     log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId, skills: result.skills })
@@ -104,20 +195,21 @@ export class Engine {
   }
 
   // Takes every outgoing edge whose condition holds and whose limit isn't reached: success edges, or failure edges when the node `failed` (the run's reason).
-  private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown, failed?: string): Promise<RunOutcome | undefined> {
-    const outgoing = flow.edges.filter(e => e.from === node.id && isFailure(e) === (failed !== undefined))
+  // A failure nothing catches goes to the run's failure edge, with the node's `cause` as its kind.
+  private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown, failed?: string, cause = "unknown"): Promise<RunOutcome | undefined> {
+    const outgoing = flow.edges.filter(e => e.from === node.id && (failed !== undefined ? isFailure(e) : isSuccess(e)))
     const { taken, exhausted } = await this.take(flow, runId, outgoing, output)
 
     if (taken > 0) return undefined
     // A failed node's own reason leads, so whoever hears of the stop learns why the node failed.
     if (exhausted.length) return this.failOver(flow, runId, "stuck", [failed, ...exhausted].filter(Boolean).join("; "), "run:max_traversals")
-    if (failed !== undefined) return this.finish(runId, "failed", failed)
+    if (failed !== undefined) return this.failOver(flow, runId, "failed", failed, cause)
     if (outgoing.length === 0) return undefined
 
     return this.finish(runId, "stuck", `no edge out of ${node.id} matched`)
   }
 
-  // A stopped run takes its failure edge from "run", once, if the edge's condition holds; otherwise it finishes as it would have.
+  // A stopped run, or one with a node failure nothing caught, takes its failure edge from "run", once, if the edge's condition holds; otherwise it finishes as it would have.
   private async failOver(flow: Flow, runId: string, status: RunStatus, reason: string, kind: string): Promise<RunOutcome | undefined> {
     const state = this.state(flow, runId)
     const edge = flow.edges.find(e => e.from === RUN_SOURCE && isFailure(e))

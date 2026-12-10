@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState } from "react"
 import { Handle, Position, type NodeProps } from "@xyflow/react"
 import { NO_BOTTOM, NO_TOP, YES } from "../lib/decisionPorts.ts"
+import { TIMEOUT } from "../lib/timeoutPort.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { NodeIcon } from "./icons.tsx"
@@ -62,6 +63,8 @@ export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNo
           <Handle type="source" position={Position.Right} style={{ right: inset }} />
           <Handle id="loop-out" type="source" position={Position.Bottom} />
           <Handle id="loop-in" type="target" position={Position.Bottom} />
+          {/* A human node's timeout port is its own side, so drawing from it makes a timeout edge. */}
+          {node.type === "human" && <Handle id={TIMEOUT} type="source" position={Position.Top} className="handle-timeout" title="on timeout" />}
         </>
       )}
     </div>

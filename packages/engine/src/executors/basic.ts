@@ -1,6 +1,7 @@
 import jsonata from "jsonata"
 import type { Executor, Executors } from "../executor.ts"
 import { runCommand } from "./command.ts"
+import { humanExecutor } from "./human.ts"
 
 export const triggerExecutor: Executor<"trigger"> = {
   run: async (_node, ctx) => ({ kind: "finished", output: ctx.data.trigger }),
@@ -34,4 +35,5 @@ export const basicExecutors: Executors = {
   script: scriptExecutor,
   gate: gateExecutor,
   decision: decisionExecutor,
+  human: humanExecutor,
 }

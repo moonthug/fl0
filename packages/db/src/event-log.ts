@@ -58,7 +58,9 @@ export class SqliteEventLog implements EventLog {
       const end = finished.get(runId)
       if (end) return { ...summary, status: (end.payload as Finished).status, finishedAt: end.at }
 
-      return { ...summary, status: last.get(runId) === "node.waiting" ? "waiting" : "running" }
+      const parked = last.get(runId) === "run.waiting" || last.get(runId) === "node.waiting"
+
+      return { ...summary, status: parked ? "waiting" : "running" }
     })
   }
 

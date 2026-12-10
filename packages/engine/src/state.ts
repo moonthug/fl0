@@ -41,6 +41,7 @@ export class RunState {
     for (const e of this.events) {
       if (e.kind === "node.finished") nodes[e.nodeId] = { output: e.output }
       if (e.kind === "node.failed") nodes[e.nodeId] = { output: { reason: e.reason, kind: e.cause } }
+      if (e.kind === "node.timed-out") nodes[e.nodeId] = { output: { reason: e.reason, kind: "timeout" } }
     }
 
     const branch = this.workspace?.type === "worktree" ? this.workspace.branch : undefined
@@ -56,6 +57,17 @@ export class RunState {
 
   traversals(edgeId: string): number {
     return this.ofKind("edge.taken").filter(e => e.edgeId === edgeId).length
+  }
+
+  // Nodes waiting for an answer: those whose last event is node.waiting, in a run not yet finished.
+  // Taking the run's failure edge drops pending work, so a wait from before it no longer counts.
+  waiting(): { nodeId: string; until: string; question?: string }[] {
+    if (this.finished) return []
+    const last = new Map<string, Stamped>()
+    for (const e of this.events) if ("nodeId" in e) last.set(e.nodeId, e)
+    const since = this.failedOver?.seq ?? 0
+
+    return [...last.values()].flatMap(e => (e.kind === "node.waiting" && e.seq > since ? [{ nodeId: e.nodeId, until: e.until, question: e.question }] : []))
   }
 
   ready(): FlowNode[] {

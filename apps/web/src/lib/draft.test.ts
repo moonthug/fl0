@@ -93,6 +93,17 @@ describe("newEdge", () => {
   })
 })
 
+describe("newEdge from a human node's timeout port", () => {
+  it("makes a timeout edge, and an ordinary edge from its other port", () => {
+    let flow = twoNodes()
+    flow = addNode(flow, newNode(flow, "human", 100, 100))
+
+    expect(newEdge(flow, "human", "agent", "timeout")).toEqual({ id: "human-agent", from: "human", to: "agent", on: "timeout" })
+    expect(newEdge(flow, "human", "agent", null)).not.toHaveProperty("on")
+    expect(validateFlow(connect(flow, newEdge(flow, "human", "agent", "timeout"))).ok).toBe(true)
+  })
+})
+
 describe("updateEdge", () => {
   it("merges the patch into the edge", () => {
     const flow = updateEdge(twoNodes(), "trigger-agent", { maxTraversals: 3 })

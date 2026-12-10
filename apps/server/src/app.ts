@@ -5,6 +5,7 @@ import type { Engine, SkillInfo, Stamped } from "@fl0/engine"
 import type { OutputCatalog } from "@fl0/graph"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
+import { HumanWaits, flowLoader } from "./waiting.ts"
 
 // skills is read on each request, so a skill added to the repo shows up without a restart.
 export type AppDeps = {
@@ -14,7 +15,8 @@ export type AppDeps = {
   catalog?: OutputCatalog
   // The engine and the log it writes to; without them the server only edits flows.
   // pinning says where fl0 runs from, for the ADR 0001 check; tests pass their own.
-  runs?: { engine: Engine; log: SqliteEventLog; pinning?: () => Pinning }
+  // waits times out and resumes human nodes; the server passes its own so it can resume them at startup.
+  runs?: { engine: Engine; log: SqliteEventLog; pinning?: () => Pinning; waits?: HumanWaits }
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
@@ -62,6 +64,7 @@ export function createApp({ flows, versions, skills, catalog = {}, runs }: AppDe
 
   if (runs) {
     const { engine, log, pinning = currentPinning } = runs
+    const waits = runs.waits ?? new HumanWaits({ engine, log, load: flowLoader(versions, flows) })
 
     app.post("/api/flows/:id/runs", async c => {
       const id = c.req.param("id")
@@ -84,13 +87,20 @@ export function createApp({ flows, versions, skills, catalog = {}, runs }: AppDe
 
       const runId = engine.start(entry.flow, trigger)
       // The run outlives the request; its progress is read from the log.
-      engine.run(runId).catch(err => {
-        console.error(`run ${runId} failed:`, err)
-        // Finish it in the log, so it isn't listed as running and its sockets close.
-        if (!log.read(runId).some(e => e.kind === "run.finished")) {
-          log.append({ kind: "run.finished", runId, status: "failed", reason: (err as Error).message })
-        }
-      })
+      void waits.track(runId, engine.run(runId))
+
+      return c.json({ runId }, 202)
+    })
+
+    // Answers a waiting human node; like a start, the run goes on after the response.
+    app.post("/api/runs/:id/answer", async c => {
+      const runId = c.req.param("id")
+      const body = (await c.req.json().catch(() => undefined)) as { nodeId?: unknown; answer?: unknown } | undefined
+      if (typeof body?.nodeId !== "string" || typeof body.answer !== "string") return c.json({ error: "the body needs a nodeId and an answer" }, 400)
+      if (!log.runs().some(r => r.id === runId)) return c.json({ error: "not found" }, 404)
+      if (!(await waits.isWaiting(runId, body.nodeId))) return c.json({ error: `${body.nodeId} is not waiting for an answer` }, 409)
+
+      void waits.answer(runId, body.nodeId, body.answer)
 
       return c.json({ runId }, 202)
     })

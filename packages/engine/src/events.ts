@@ -8,11 +8,16 @@ export type RunEvent =
   | { kind: "node.started"; runId: string; nodeId: string }
   // One line of what a node did as it ran, for people to read back; it changes no state.
   | { kind: "node.log"; runId: string; nodeId: string; entry: NodeLogEntry }
-  | { kind: "node.waiting"; runId: string; nodeId: string; until: string }
+  | { kind: "node.waiting"; runId: string; nodeId: string; until: string; question?: string }
+  | { kind: "node.answered"; runId: string; nodeId: string; answer: string }
+  // Nobody answered a waiting node in time; its timeout edges, or else its failure, follow.
+  | { kind: "node.timed-out"; runId: string; nodeId: string; reason: string }
   | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string; skills?: NodeSkill[] }
   | { kind: "node.failed"; runId: string; nodeId: string; reason: string; cause?: string; costUsd?: number; skills?: NodeSkill[] }
+  // Only waiting nodes are left, so the run is parked until an answer or a timeout; lists it as waiting whatever ran last.
+  | { kind: "run.waiting"; runId: string; nodeIds: string[] }
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
-  // The run was stopped and took its failure edge from "run"; it finishes with this status once that path is done.
+  // The run was stopped, or a node failed uncaught, and it took its failure edge from "run"; it finishes with this status once that path is done.
   | { kind: "run.failed-over"; runId: string; status: RunStatus; reason: string; cause: string }
   | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string }
   | { kind: "workspace.opened"; runId: string; workspace: Workspace }

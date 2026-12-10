@@ -33,6 +33,19 @@ async function putFlow(flow: Flow): Promise<SaveResult> {
   return { ok: false, status: res.status, error: body.error ?? `save failed: ${res.status}`, issues: body.issues ?? [] }
 }
 
+// Answers a waiting human node; the run goes on on the server.
+async function postAnswer(runId: string, nodeId: string, answer: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const res = await fetch(`/api/runs/${runId}/answer`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ nodeId, answer }),
+  })
+  if (res.ok) return { ok: true }
+  const body = (await res.json().catch(() => ({}))) as { error?: string }
+
+  return { ok: false, error: body.error ?? `answer failed: ${res.status}` }
+}
+
 export const api = {
   flows: () => getJson<FlowSummary[]>("/api/flows"),
   flow: (id: string) => getJson<FlowEntry>(`/api/flows/${id}`),
@@ -41,4 +54,5 @@ export const api = {
   catalog: () => getJson<OutputCatalog>("/api/catalog"),
   runs: () => getJson<RunSummary[]>("/api/runs"),
   run: (id: string) => getJson<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
+  answer: postAnswer,
 }
