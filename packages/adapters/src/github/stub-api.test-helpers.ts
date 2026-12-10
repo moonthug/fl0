@@ -48,8 +48,7 @@ export function stubApi(routes: Record<string, Route>) {
 }
 
 export const HOUR = 3600_000
-// Far ahead, so a stub token never looks expired to an App on the real clock; a date near today expired the day it passed.
-export const T0 = Date.parse("2999-01-01T12:00:00Z")
+export const T0 = Date.parse("2026-12-10T12:00:00Z")
 
 export function appRoutes(options: { tokens?: string[]; expiresIn?: number; now?: () => number; repo?: string; covers?: string[] } = {}): Record<string, Route> {
   const tokens = [...(options.tokens ?? ["ghs_one", "ghs_two", "ghs_three"])]

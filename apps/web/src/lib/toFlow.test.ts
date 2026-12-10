@@ -115,6 +115,13 @@ describe("toFlow on a decision", () => {
     expect(below.targetHandle).toBeUndefined()
   })
 
+  it("keeps a bent no edge on the no port its target faces", () => {
+    const f = decision({ x: 300, y: -300 })
+    const bent = { ...f, edges: f.edges.map(e => (e.id === "clear-no" ? { ...e, points: [{ x: 100, y: -200 }] } : e)) }
+
+    expect(edge(bent, "clear-no")).toMatchObject({ type: "bend", sourceHandle: "no-top" })
+  })
+
   it("leaves other nodes' edges as they were", () => {
     expect(edge(decision({ x: 300, y: 300 }), "fix-clear").sourceHandle).toBeUndefined()
   })
@@ -147,6 +154,15 @@ describe("toFlow with failure edges", () => {
   it("offers the run marker on any Flow with nodes, so a run failure edge can be drawn from it", () => {
     expect(toFlow(flow).nodes.map(n => n.id)).toContain("run")
     expect(toFlow({ ...flow, nodes: [], edges: [] }).nodes).toEqual([])
+  })
+
+  it("keeps a bent failure edge, and the run's, dashed and on their ports", () => {
+    const points = [{ x: 150, y: 250 }]
+    const bent = { ...failing, edges: failing.edges.map(e => (e.on === "failure" ? { ...e, points } : e)) }
+    const edges = toFlow(bent).edges
+
+    expect(edges.find(e => e.id === "a-b-failed")).toMatchObject({ type: "bend", className: "edge-failure", data: { points } })
+    expect(edges.find(e => e.id === "run-b")).toMatchObject({ type: "bend", source: "run", targetHandle: "loop-in", className: "edge-failure" })
   })
 
   it("keeps an invalid failure edge dashed as well as flagged", () => {
