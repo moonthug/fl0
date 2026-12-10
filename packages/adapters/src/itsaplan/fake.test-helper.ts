@@ -93,7 +93,8 @@ export function fakePlan() {
           const issue = find(args.issueId)
           const comment = {
             id: 5000 + comments.length, issueId: issue.id, kind: "comment", body: String(args.body),
-            actorName: (args.author as string | undefined) ?? "alex", createdAt: tick(), replyToId: (args.replyToId as number | undefined) ?? null,
+            // The adapter never passes an author, so what it posts comes from fl0's own user.
+            actorName: (args.author as string | undefined) ?? "fl0 Bot", createdAt: tick(), replyToId: (args.replyToId as number | undefined) ?? null,
           }
           comments.push(comment)
           issue.updatedAt = comment.createdAt
@@ -125,7 +126,13 @@ export function fakePlan() {
     block: (blocker: RawIssue, blocked: RawIssue) => blocks.push([blocker.id, blocked.id]),
     // Adds a comment as someone else would, outside the adapter.
     comment: (issue: RawIssue, body: string, by: { author?: string; replyToId?: number } = {}) =>
-      client.call("add_comment", { issueId: issue.id, body, ...by }),
+      client.call("add_comment", { issueId: issue.id, body, author: "alex", ...by }),
+    // Edits a comment in place: like the real board, it keeps its id and createdAt.
+    edit: (commentId: number, body: string) => {
+      const comment = comments.find(c => c.id === commentId)
+      if (!comment) throw new Error(`fake itsaplan has no comment ${commentId}`)
+      comment.body = body
+    },
     // Moves the fake clock to the real one so the commented trigger's time window lines up.
     syncClock: () => (clock = Date.now()),
   }

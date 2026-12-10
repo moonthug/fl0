@@ -3,12 +3,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { fakeChannel, type FakeChannel } from "@fl0/adapters/testing"
+import { createItsaplan } from "@fl0/adapters"
+import { fakeChannel, fakePlan, type FakeChannel } from "@fl0/adapters/testing"
 import { Engine, NotWaitingError } from "./engine.ts"
 import { MemoryEventLog } from "./events.ts"
 import type { Executor } from "./executor.ts"
 import { basicExecutors } from "./executors/basic.ts"
-import { HumanExecutor, uiChannel } from "./executors/human.ts"
+import { channelRegistry, HumanExecutor, uiChannel } from "./executors/human.ts"
 import { RunState } from "./state.ts"
 import { SharedFolder } from "./workspaces.ts"
 
@@ -649,5 +650,13 @@ describe("Engine", () => {
       expect(withLogs.ready()).toEqual(without.ready())
       expect(withLogs.spentUsd).toBe(without.spentUsd)
     })
+  })
+})
+
+describe("channelRegistry", () => {
+  it("offers the itsaplan adapter's channel alongside ui", () => {
+    const fake = fakePlan()
+    const registry = channelRegistry({ itsaplan: createItsaplan({ client: async () => fake.client }) })
+    expect(Object.keys(registry).sort()).toEqual(["itsaplan", "ui"])
   })
 })
