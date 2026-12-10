@@ -10,7 +10,7 @@ fl0 used to act on GitHub through a person's `gh` login. Its commits, pushes, PR
   - a push goes through the `push` op, with the App's token.
 - **Work done for fl0 outside a run** is fl0's too, whether a lead session or an agent does it by hand. It commits as `fl0-app[bot] <367311360+fl0-app[bot]@users.noreply.github.com>`, and it pushes and opens PRs with an App installation token.
 - **Tokens stay out of sight.** An installation token is minted for its repo when it's needed, expires within the hour, and reaches `gh` or `git` only through its environment. It is never printed, logged or written to a file.
-- **People keep the decisions.** Reviewing and merging stay with people, under their own accounts. fl0 never merges on its own. When a person asks for a merge, it is made under that person's account, because the decision is theirs.
+- **People decide, the App acts.** A person's approving review is the decision to merge, and fl0 then makes the merge as the App. fl0 never merges a PR that no person has approved. Reviews and approvals stay under people's own accounts.
 
 ## Consequences
 

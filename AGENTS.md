@@ -7,7 +7,7 @@ fl0 runs **Flows**: graphs drawn on a canvas and executed by an engine. Use the 
 - **Done** means `pnpm typecheck && pnpm test` is green, and `pnpm fl0 validate` passes after any change to `packages/graph` or `flows/`.
 - **fl0 is built by fl0** ([ADR 0001](docs/adr/0001-dogfood-fl0.md)). Build what the dogfood flow needs next; a feature is done when that flow uses it.
 - **Decisions** that are hard to reverse get an ADR in `docs/adr/`, numbered in sequence.
-- **On GitHub, fl0 acts only as its App**, `fl0-app[bot]` ([ADR 0004](docs/adr/0004-fl0-acts-on-github-as-its-app.md)): commits, pushes, PRs and comments, by hand or in a run. Every change reaches `main` through a PR that a person merges.
+- **On GitHub, fl0 acts only as its App**, `fl0-app[bot]` ([ADR 0004](docs/adr/0004-fl0-acts-on-github-as-its-app.md)): commits, pushes, PRs and comments, by hand or in a run. Every change reaches `main` through a PR, merged once a person approves it.
 
 ## Conventions
 
