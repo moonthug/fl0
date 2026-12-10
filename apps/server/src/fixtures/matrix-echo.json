@@ -1,0 +1,47 @@
+{
+  "id": "matrix-echo",
+  "name": "Matrix echo",
+  "version": 1,
+  "policy": { "budgetUsd": 0.1, "guard": [], "protect": [] },
+  "workspace": { "type": "shared" },
+  "nodes": [
+    {
+      "id": "asked",
+      "label": "!fl0 in the room",
+      "x": 0,
+      "y": 0,
+      "join": "any",
+      "type": "trigger",
+      "source": "adapter",
+      "adapter": "matrix",
+      "event": "message.received",
+      "config": { "room": "#fl0:fake.server", "prefix": "!fl0" }
+    },
+    {
+      "id": "answer",
+      "label": "Reply in thread",
+      "x": 300,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "matrix",
+      "op": "reply",
+      "args": { "room": "{{trigger.room}}", "eventId": "{{trigger.eventId}}", "markdown": "**Heard** {{trigger.sender}}: {{trigger.body}}" }
+    },
+    {
+      "id": "done",
+      "label": "React ✅",
+      "x": 600,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "matrix",
+      "op": "react",
+      "args": { "room": "{{trigger.room}}", "eventId": "{{trigger.eventId}}", "key": "✅" }
+    }
+  ],
+  "edges": [
+    { "id": "asked-answer", "from": "asked", "to": "answer" },
+    { "id": "answer-done", "from": "answer", "to": "done" }
+  ]
+}
