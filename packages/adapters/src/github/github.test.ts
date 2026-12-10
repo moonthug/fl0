@@ -1,10 +1,12 @@
+import { execFileSync } from "node:child_process"
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Gh, GhResult } from "./gh.ts"
 import { execaGh, repoFromRemote } from "./gh.ts"
-import { createGithub, parseCommand } from "./index.ts"
+import { createGithub, type Git, parseCommand } from "./index.ts"
+import { appRoutes, keyPath, stubApi } from "./stub-api.test-helpers.ts"
 
 const REPO = "acme/widgets"
 
@@ -33,7 +35,9 @@ function stubGh(routes: [string, Reply | Reply[]][]): { gh: Gh; calls: Call[] } 
 }
 
 // A Flow run sets FL0_GITHUB_ACCOUNT for its gates, which would send the stub gh an auth call it doesn't answer.
-beforeEach(() => vi.stubEnv("FL0_GITHUB_ACCOUNT", ""))
+beforeEach(() => {
+  for (const name of ["FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION"]) vi.stubEnv(name, "")
+})
 afterEach(() => vi.unstubAllEnvs())
 
 const connected: [string, Reply][] = [["repo view", ok({ nameWithOwner: REPO })]]
@@ -371,5 +375,214 @@ describe("triggers", () => {
     await vi.advanceTimersByTimeAsync(300_000)
 
     expect(calls.length).toBe(count)
+  })
+})
+
+describe("as the GitHub App", () => {
+  const useApp = (extra: Record<string, string> = {}) => {
+    vi.stubEnv("FL0_GITHUB_APP_ID", "42")
+    vi.stubEnv("FL0_GITHUB_APP_KEY", keyPath)
+    for (const [k, v] of Object.entries(extra)) vi.stubEnv(k, v)
+  }
+
+  it("exchanges a JWT for an installation token and hands it to gh as GH_TOKEN", async () => {
+    useApp()
+    const api = stubApi(appRoutes({ repo: REPO }))
+    const { github, calls } = adapter([["pr list", ok([])]], { fetch: api.fetch })
+
+    await runOp(github, "listPullRequests", {})
+
+    expect(api.calls.map(c => `${c.method} ${c.path}`)).toEqual([`GET /repos/${REPO}/installation`, "POST /app/installations/7/access_tokens"])
+    expect(calls.map(c => c.env)).toEqual([{ GH_TOKEN: "ghs_one" }, { GH_TOKEN: "ghs_one" }])
+  })
+
+  it("gives gh a token for the op's own repo when it isn't the default one", async () => {
+    useApp()
+    const api = stubApi({
+      ...appRoutes({ repo: REPO }),
+      "GET /repos/other/repo/installation": () => ({ status: 200, body: { id: 8 } }),
+      "POST /app/installations/8/access_tokens": () => ({ status: 201, body: { token: "ghs_other", expires_at: "2999-01-01T00:00:00Z" } }),
+    })
+    const { github, calls } = adapter([["pr list", ok([])]], { fetch: api.fetch })
+
+    await runOp(github, "listPullRequests", { repo: "other/repo" })
+
+    expect(calls.find(c => c.args[0] === "pr")!.env).toEqual({ GH_TOKEN: "ghs_other" })
+  })
+
+  it("wins over FL0_GITHUB_ACCOUNT", async () => {
+    useApp({ FL0_GITHUB_ACCOUNT: "someone" })
+    const api = stubApi(appRoutes({ repo: REPO }))
+    const { github, calls } = adapter([["auth token", ok("personal-token\n")]], { fetch: api.fetch })
+
+    await github.connect()
+
+    expect(calls.some(c => c.args[0] === "auth")).toBe(false)
+    expect(calls[0]!.env).toEqual({ GH_TOKEN: "ghs_one" })
+  })
+
+  it("uses FL0_GITHUB_ACCOUNT without an App, and gh's own login with neither", async () => {
+    vi.stubEnv("FL0_GITHUB_ACCOUNT", "someone")
+    const withAccount = adapter([["auth token", ok("personal-token\n")]])
+    await withAccount.github.connect()
+    expect(withAccount.calls.at(-1)!.env).toEqual({ GH_TOKEN: "personal-token" })
+
+    vi.stubEnv("FL0_GITHUB_ACCOUNT", "")
+    const neither = adapter([])
+    await neither.github.connect()
+    expect(neither.calls.at(-1)!.env).toEqual({})
+  })
+
+  it("fails to connect, naming the setting, when the App isn't installed on the repo", async () => {
+    useApp()
+    const { github } = adapter([], { fetch: stubApi({}).fetch })
+
+    await expect(github.connect()).rejects.toThrow(`isn't installed on ${REPO}; install it or set FL0_GITHUB_APP_INSTALLATION`)
+  })
+})
+
+describe("push", { timeout: 20_000 }, () => {
+  const TOKEN = "ghs_one"
+  const BASIC = Buffer.from(`x-access-token:${TOKEN}`).toString("base64")
+  const sh = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" })
+
+  let dir: string
+  let work: string
+  let bare: string
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "fl0-push-"))
+    work = join(dir, "work")
+    bare = join(dir, "bare.git")
+    sh(dir, "init", "-q", "--bare", bare)
+    sh(dir, "init", "-q", work)
+    sh(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first")
+    vi.stubEnv("FL0_GITHUB_APP_ID", "42")
+    vi.stubEnv("FL0_GITHUB_APP_KEY", keyPath)
+    vi.stubEnv("FL0_GITHUB_APP_INSTALLATION", "7")
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  // Records each git call, then runs it for real with the GitHub URL swapped for the local bare repo, unless told to leave it.
+  function recordingGit(fails = false, { swap = true, env: extra = {} as Record<string, string> } = {}) {
+    const calls: { args: string[]; env: Record<string, string> }[] = []
+    const git: Git = async (args, env) => {
+      calls.push({ args, env })
+      if (fails) return { exitCode: 128, stdout: "", stderr: `fatal: auth failed for ${TOKEN} (${BASIC})` }
+      try {
+        const stdout = execFileSync("git", args.map(a => swap && a.startsWith("https://github.com/") ? bare : a), { env: { ...process.env, ...env, ...extra }, encoding: "utf8", stdio: "pipe" })
+        return { exitCode: 0, stdout, stderr: "" }
+      } catch (err: any) {
+        return { exitCode: err.status ?? 1, stdout: "", stderr: String(err.stderr) }
+      }
+    }
+
+    return { git, calls }
+  }
+
+  it("pushes the workspace as the App without the token reaching args, URLs or git config", async () => {
+    const api = stubApi(appRoutes())
+    const { git, calls } = recordingGit()
+    const { github } = adapter([], { fetch: api.fetch, git })
+    const remotes = sh(work, "remote", "-v")
+
+    const out = await runOp(github, "push", { path: work, branch: "fl0/FL0-85" })
+
+    expect(out).toEqual({ branch: "fl0/FL0-85", identity: {
+      name: "fl0-bot[bot]", email: "9001+fl0-bot[bot]@users.noreply.github.com",
+      author: "fl0-bot[bot] <9001+fl0-bot[bot]@users.noreply.github.com>",
+    } })
+    expect(JSON.stringify(out)).not.toContain(TOKEN)
+    expect(sh(bare, "rev-parse", "refs/heads/fl0/FL0-85").trim()).toBe(sh(work, "rev-parse", "HEAD").trim())
+
+    const args = calls.flatMap(c => c.args)
+    expect(args.join(" ")).not.toContain(TOKEN)
+    expect(args.join(" ")).not.toContain(BASIC)
+    expect(args).toContain(`https://github.com/${REPO}.git`)
+    expect(args.filter(a => a.includes("github.com")).every(a => !a.includes("@"))).toBe(true)
+    expect(Object.values(calls[0]!.env).join(" ")).toContain(BASIC)
+
+    const config = sh(work, "config", "--list", "--show-origin")
+    expect(config).not.toContain(TOKEN)
+    expect(config).not.toContain(BASIC)
+    expect(config).not.toContain("extraheader")
+    expect(sh(work, "remote", "-v")).toBe(remotes)
+  })
+
+  it("looks the identity up only once", async () => {
+    const api = stubApi(appRoutes())
+    const { github } = adapter([], { fetch: api.fetch, git: recordingGit().git })
+
+    await runOp(github, "push", { path: work, branch: "a" })
+    await runOp(github, "push", { path: work, branch: "b" })
+
+    expect(api.calls.filter(c => c.path === "/app" || c.path.startsWith("/users/"))).toHaveLength(2)
+  })
+
+  it("hides the token in a failed push's error", async () => {
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git: recordingGit(true).git })
+
+    const err = await runOp(github, "push", { path: work, branch: "a" }).catch((e: Error) => e)
+
+    expect(String(err)).toMatch(/auth failed for \*\*\* \(\*\*\*\)/)
+    expect(String(err)).not.toContain(TOKEN)
+    expect(String(err)).not.toContain(BASIC)
+  })
+
+  it("still pushes to GitHub over https when the workspace's git config rewrites the URL", async () => {
+    // A person's insteadOf rules would send the push over their own SSH login, here a local bare repo.
+    const theirs = join(dir, "theirs", `${REPO}.git`)
+    sh(dir, "init", "-q", "--bare", theirs)
+    sh(work, "config", `url.${join(dir, "theirs")}/.insteadOf`, "https://github.com/")
+    sh(work, "config", `url.${join(dir, "theirs")}/.pushInsteadOf`, "https://github.com/")
+    // Only file transport is allowed, so a push that really goes to https://github.com fails fast without the network.
+    const { git } = recordingGit(false, { swap: false, env: { GIT_ALLOW_PROTOCOL: "file" } })
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git })
+
+    const err = await runOp(github, "push", { path: work, branch: "a" }).catch((e: Error) => e)
+
+    expect(String(err)).toMatch(/transport 'https' not allowed/)
+    expect(sh(theirs, "for-each-ref")).toBe("")
+  })
+
+  it("with force, replaces a branch the remote already has", async () => {
+    sh(work, "push", "-q", bare, "HEAD:refs/heads/a")
+    sh(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--amend", "--allow-empty", "-m", "amended")
+    const { git, calls } = recordingGit()
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git })
+
+    await runOp(github, "push", { path: work, branch: "a", force: "true" })
+
+    expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(sh(work, "rev-parse", "HEAD").trim())
+    expect(calls.flatMap(c => c.args).join(" ")).not.toContain(TOKEN)
+  })
+
+  it("won't write to main or master, with or without force, and never calls git", async () => {
+    const { git, calls } = recordingGit()
+    const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git })
+
+    for (const branch of ["main", "master", "refs/heads/main"]) {
+      for (const force of ["false", "true"]) {
+        await expect(runOp(github, "push", { path: work, branch, force })).rejects.toThrow(`github: push won't write to ${branch.replace("refs/heads/", "")}`)
+      }
+    }
+    expect(calls).toEqual([])
+  })
+
+  it("won't write to the repo's default branch", async () => {
+    const { git, calls } = recordingGit()
+    const stub = stubGh([["repo view", ok({ nameWithOwner: REPO, defaultBranchRef: { name: "trunk" } })]])
+    const github = createGithub({ repo: REPO, gh: stub.gh, fetch: stubApi(appRoutes()).fetch, git })
+
+    await expect(runOp(github, "push", { path: work, branch: "trunk" })).rejects.toThrow("github: push won't write to trunk, the default branch of acme/widgets")
+    expect(calls).toEqual([])
+  })
+
+  it("needs the App", async () => {
+    vi.stubEnv("FL0_GITHUB_APP_ID", "")
+    vi.stubEnv("FL0_GITHUB_APP_KEY", "")
+    const { github } = adapter([], { git: recordingGit().git })
+
+    await expect(runOp(github, "push", { path: work, branch: "a" }))
+      .rejects.toThrow("github: push needs the GitHub App; set FL0_GITHUB_APP_ID and FL0_GITHUB_APP_KEY")
   })
 })

@@ -54,8 +54,10 @@ const chain = (nodes: Record<string, unknown>[]) => ({
 })
 
 describe("StoreExecutor", () => {
-  // A Flow run sets FL0_GITHUB_ACCOUNT for its gates, which would send the stub gh an auth call it doesn't answer.
-  beforeEach(() => vi.stubEnv("FL0_GITHUB_ACCOUNT", ""))
+  // A Flow run sets FL0_GITHUB_ACCOUNT or FL0_GITHUB_APP_* for its gates, which would send the stub gh an auth call it doesn't answer.
+  beforeEach(() => {
+    for (const name of ["FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION"]) vi.stubEnv(name, "")
+  })
   afterEach(() => vi.unstubAllEnvs())
 
   it("runs a flow of GitHub and itsaplan store nodes, each reading the ones before it", async () => {

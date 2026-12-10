@@ -3,12 +3,13 @@ import { GithubClient, type GithubOptions } from "./client.ts"
 import { githubOps } from "./ops.ts"
 import { githubTriggers } from "./triggers.ts"
 
-export type { GithubOptions } from "./client.ts"
+export type { GithubOptions, Git } from "./client.ts"
+export { GithubApp, type Identity } from "./app.ts"
 export type { Gh, GhResult } from "./gh.ts"
 export { parseCommand } from "./triggers.ts"
 export { summarise } from "./ops.ts"
 
-// Talks to GitHub through the gh CLI, as the user's own gh login, so fl0 holds no token of its own.
+// Talks to GitHub through the gh CLI, as fl0's GitHub App when FL0_GITHUB_APP_* is set, else as a gh login.
 export function createGithub(options: GithubOptions = {}) {
   const client = new GithubClient(options)
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms)))
