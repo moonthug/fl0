@@ -1,0 +1,171 @@
+import { Edge, Node, type Flow, type FlowEdge, type FlowNode, type Issue, type NodeType } from "@fl0/graph"
+
+// The parts of a Zod schema this module reads, so the web app needn't depend on zod itself.
+type Schema = {
+  safeParse(value: unknown): { success: true } | { success: false; error: { issues: { message: string }[] } }
+}
+type Def = { type: string; innerType?: Schema; element?: Schema; valueType?: Schema; entries?: Record<string, string> }
+const def = (s: Schema) => (s as unknown as { def: Def }).def
+
+export type FieldKind = "text" | "textarea" | "number" | "enum" | "toggle" | "list" | "map" | "json"
+
+export type Field = {
+  key: string
+  kind: FieldKind
+  optional: boolean
+  integer: boolean
+  options: string[]
+  schema: Schema
+}
+
+// What a widget holds while it is being edited: text for inputs, rows for lists and maps.
+export type Raw = string | boolean | string[] | [string, string][]
+
+export type Read = { ok: true; value: unknown } | { ok: false; error: string }
+
+// Prose and expressions get a multi-line box; the rest of the strings fit on one line.
+const LONG_TEXT = new Set(["prompt", "rubric", "question", "expr", "when"])
+// The base fields every node shares, shown around the type's own fields in this order.
+const FIRST = ["label", "id"]
+const LAST = ["join", "x", "y"]
+
+export function describe(key: string, schema: Schema): Field | undefined {
+  let inner = schema
+  let optional = false
+  while (def(inner).type === "optional" || def(inner).type === "default") {
+    optional ||= def(inner).type === "optional"
+    inner = def(inner).innerType!
+  }
+
+  const d = def(inner)
+  const base = { key, optional, integer: false, options: [] as string[], schema }
+  switch (d.type) {
+    case "string": return { ...base, kind: LONG_TEXT.has(key) ? "textarea" : "text" }
+    case "number": return { ...base, kind: "number", integer: (inner as { format?: string | null }).format === "safeint" }
+    case "boolean": return { ...base, kind: "toggle" }
+    case "enum": return { ...base, kind: "enum", options: Object.values(d.entries!).map(String) }
+    case "array": return def(d.element!).type === "string" ? { ...base, kind: "list" } : undefined
+    case "record": return def(d.valueType!).type === "string" ? { ...base, kind: "map" } : { ...base, kind: "json" }
+    // The node type is the discriminator, not a field: changing it makes a different node.
+    default: return undefined
+  }
+}
+
+function fieldsOf(shape: Record<string, Schema>): Field[] {
+  const keys = Object.keys(shape)
+  const ordered = [...FIRST, ...keys.filter(k => !FIRST.includes(k) && !LAST.includes(k)), ...LAST].filter(k => k in shape)
+
+  return ordered.flatMap(k => describe(k, shape[k]!) ?? [])
+}
+
+const nodeSchemas = new Map(Node.options.map(o => [o.shape.type.value as NodeType, o]))
+
+export function nodeFields(type: NodeType): Field[] {
+  return fieldsOf(nodeSchemas.get(type)!.shape)
+}
+
+export function edgeFields(): Field[] {
+  return fieldsOf(Edge.shape)
+}
+
+// The value a widget shows for a stored value.
+export function toRaw(field: Field, value: unknown): Raw {
+  switch (field.kind) {
+    case "number": return value === undefined ? "" : String(value)
+    case "toggle": return value === true
+    case "list": return [...(value as string[] | undefined ?? [])]
+    case "map": return Object.entries(value as Record<string, string> | undefined ?? {})
+    case "json": return value === undefined ? "" : JSON.stringify(value, null, 2)
+    default: return value === undefined ? "" : String(value)
+  }
+}
+
+// Turns what was typed into a value and checks it against the field's own schema.
+export function readField(field: Field, raw: Raw): Read {
+  const parsed = parseRaw(field, raw)
+  if (!parsed.ok) return parsed
+
+  const checked = field.schema.safeParse(parsed.value)
+  return checked.success ? parsed : { ok: false, error: checked.error.issues[0]!.message }
+}
+
+function parseRaw(field: Field, raw: Raw): Read {
+  switch (field.kind) {
+    case "number": {
+      const text = (raw as string).trim()
+      if (text === "") return { ok: true, value: undefined }
+      // Number("") and Number(" ") are 0, so only call a non-blank string a number.
+      const n = Number(text)
+      return { ok: true, value: Number.isNaN(n) ? text : n }
+    }
+    case "map": {
+      const rows = raw as [string, string][]
+      const keys = rows.map(([k]) => k.trim())
+      if (keys.some(k => k === "")) return { ok: false, error: "every entry needs a key" }
+      const dupe = keys.find((k, i) => keys.indexOf(k) !== i)
+      if (dupe) return { ok: false, error: `duplicate key "${dupe}"` }
+
+      return { ok: true, value: Object.fromEntries(rows.map(([k, v]) => [k.trim(), v])) }
+    }
+    case "json": {
+      if ((raw as string).trim() === "") return { ok: true, value: undefined }
+      try {
+        return { ok: true, value: JSON.parse(raw as string) }
+      } catch (err) {
+        return { ok: false, error: `not valid JSON: ${(err as Error).message}` }
+      }
+    }
+    case "text":
+    case "textarea":
+    case "enum":
+      // An empty optional string means the field is unset, so it drops out of the saved Flow.
+      return { ok: true, value: raw === "" && field.optional ? undefined : raw }
+    default: return { ok: true, value: raw }
+  }
+}
+
+export function sameRaw(a: Raw, b: Raw): boolean {
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+// Ids are referenced elsewhere in the Flow, so a new one must not collide with another node's or edge's.
+export function checkId(kind: "node" | "edge", id: string, current: string, flow: Flow): string | undefined {
+  if (id === current) return undefined
+  const taken = (kind === "node" ? flow.nodes : flow.edges).some(item => item.id === id)
+
+  return taken ? `another ${kind} already has the id "${id}"` : undefined
+}
+
+// The Flow-wide checks (JSONata, template refs, loops) that land on one node or edge, keyed by field; "" is the item itself.
+export function issuesFor(issues: Issue[], kind: "nodes" | "edges", item: FlowNode | FlowEdge, index: number): Map<string, string[]> {
+  const byField = new Map<string, string[]>()
+  for (const issue of issues) {
+    const [head, at, ...rest] = issue.path.split(".")
+    if (head !== kind || (at !== item.id && at !== String(index))) continue
+    const field = rest[0] ?? ""
+    byField.set(field, [...byField.get(field) ?? [], issue.message])
+  }
+
+  return byField
+}
+
+const LABELS: Record<string, string> = {
+  id: "Id",
+  cmd: "Command",
+  expr: "Expression",
+  op: "Operation",
+  args: "Arguments",
+  join: "Join incoming edges",
+  when: "When (JSONata)",
+  budgetUsd: "Budget (USD)",
+  timeoutSec: "Timeout (seconds)",
+  timeoutMin: "Timeout (minutes)",
+  output: "Output schema (JSON Schema)",
+}
+
+export function labelOf(key: string): string {
+  if (LABELS[key]) return LABELS[key]
+  const words = key.replace(/([A-Z])/g, " $1").toLowerCase()
+
+  return words[0]!.toUpperCase() + words.slice(1)
+}
