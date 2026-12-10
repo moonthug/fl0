@@ -11,6 +11,44 @@ const csv = z
 
 const IssueRef = z.object({ key: z.string().min(1) })
 
+const NewIssue = z.object({
+  title: z.string().min(1),
+  description: z.string().optional(),
+  type: z.string().optional(),
+  labels: csv.default([]),
+  priority: Priority.optional(),
+  parent: z.string().optional(),
+})
+type NewIssue = z.infer<typeof NewIssue>
+
+// A list arrives as rendered template text, so a JSON string is parsed before it is checked.
+const NewIssues = z.preprocess((value, ctx) => {
+  if (typeof value !== "string") return value
+  try {
+    return JSON.parse(value)
+  } catch {
+    ctx.addIssue({ code: "custom", message: "issues must be a JSON array of { title, description, ... }" })
+    return z.NEVER
+  }
+}, z.array(NewIssue))
+
+async function create(p: Plan, projectKey: string, state: z.infer<typeof StateType>, input: NewIssue) {
+  const project = await p.project(projectKey)
+  const parentId = input.parent ? (await p.issue(input.parent)).raw.id : undefined
+  const created = (await p.client.call("create_issue", {
+    projectKey,
+    title: input.title,
+    columnId: project.column(state).id,
+    labelIds: input.labels.map(name => project.labelId(name)),
+    ...(input.description ? { description: input.description } : {}),
+    ...(input.type ? { typeId: project.typeId(input.type) } : {}),
+    ...(input.priority ? { priority: input.priority } : {}),
+    ...(parentId === undefined ? {} : { parentId }),
+  })) as RawIssue
+
+  return project.toIssue(created)
+}
+
 export function itsaplanOps(plan: () => Promise<Plan>) {
   return {
     nextIssue: op({
@@ -60,34 +98,47 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       },
     }),
 
+    listIssues: op({
+      input: z.object({ project: z.string().min(1), state: StateType.optional() }),
+      output: z.object({ issues: z.array(Issue) }),
+      // Titles, states and labels only: list_issues leaves out descriptions, and a list is for seeing what exists.
+      run: async ({ project, state }) => {
+        const p = await plan()
+        const proj = await p.project(project)
+        const raw = state
+          ? (await Promise.all(proj.columnsOf(state).map(columnId => p.list(project, { columnId })))).flat()
+          : await p.list(project, {})
+
+        return { issues: raw.filter(i => !i.archived).map(i => proj.toIssue(i)) }
+      },
+    }),
+
     createIssue: op({
-      input: z.object({
+      input: NewIssue.extend({
         project: z.string().min(1),
-        title: z.string().min(1),
-        description: z.string().optional(),
         // Backlog by default so a new issue does not enter the queue until someone readies it.
         state: StateType.default("backlog"),
-        type: z.string().optional(),
-        labels: csv.default([]),
-        priority: Priority.optional(),
-        parent: z.string().optional(),
       }),
       output: z.object({ issue: Issue }),
-      run: async input => {
+      run: async ({ project, state, ...input }) => ({ issue: await create(await plan(), project, state, input) }),
+    }),
+
+    createIssues: op({
+      input: z.object({
+        project: z.string().min(1),
+        issues: NewIssues,
+        // Added to every issue in the list, on top of its own.
+        labels: csv.default([]),
+        state: StateType.default("backlog"),
+      }),
+      output: z.object({ issues: z.array(Issue) }),
+      run: async ({ project, issues, labels, state }) => {
         const p = await plan()
-        const project = await p.project(input.project)
-        const parentId = input.parent ? (await p.issue(input.parent)).raw.id : undefined
-        const created = (await p.client.call("create_issue", {
-          projectKey: input.project,
-          title: input.title,
-          columnId: project.column(input.state).id,
-          labelIds: input.labels.map(name => project.labelId(name)),
-          ...(input.description ? { description: input.description } : {}),
-          ...(input.type ? { typeId: project.typeId(input.type) } : {}),
-          ...(input.priority ? { priority: input.priority } : {}),
-          ...(parentId === undefined ? {} : { parentId }),
-        })) as RawIssue
-        return { issue: project.toIssue(created) }
+        const created: Issue[] = []
+        // One at a time, so the board numbers them in the order given.
+        for (const issue of issues) created.push(await create(p, project, state, { ...issue, labels: [...new Set([...labels, ...issue.labels])] }))
+
+        return { issues: created }
       },
     }),
   }

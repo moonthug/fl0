@@ -120,6 +120,46 @@ describe("comment, label, createIssue", () => {
   })
 })
 
+describe("listIssues, createIssues", () => {
+  it("lists a project's issues without archived ones, and by state when asked", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "backlog", columnId: 100, labelIds: [200] })
+    fake.add({ title: "ready" })
+    fake.add({ title: "gone", archived: true })
+
+    expect((await run("listIssues", { project: "TST" })).issues.map((i: any) => i.title)).toEqual(["backlog", "ready"])
+    expect((await run("listIssues", { project: "TST", state: "backlog" })).issues).toMatchObject([{ title: "backlog", labels: ["engine"] }])
+  })
+
+  it("creates a JSON list of issues in the backlog, in order, with shared labels on top of their own", async () => {
+    const { run } = setup()
+    const issues = JSON.stringify([
+      { title: "One", description: "First", labels: ["engine"] },
+      { title: "Two", type: "feature", priority: "low" },
+    ])
+    const { issues: created } = await run("createIssues", { project: "TST", issues, labels: "adapters" })
+
+    expect(created).toMatchObject([
+      { key: "TST-1", title: "One", description: "First", state: "backlog", labels: ["engine", "adapters"] },
+      { key: "TST-2", title: "Two", state: "backlog", labels: ["adapters"], priority: "low" },
+    ])
+  })
+
+  it("creates nothing for an empty list", async () => {
+    const { run } = setup()
+
+    expect((await run("createIssues", { project: "TST", issues: "[]" })).issues).toEqual([])
+  })
+
+  it("rejects a list that isn't JSON, or an issue with no title", async () => {
+    const { adapter } = setup()
+    const input = adapter.ops.createIssues!.input
+
+    expect(input.safeParse({ project: "TST", issues: "One, Two" }).error?.issues[0]?.message).toMatch(/JSON array/)
+    expect(input.safeParse({ project: "TST", issues: JSON.stringify([{ description: "no title" }]) }).success).toBe(false)
+  })
+})
+
 describe("triggers", () => {
   it("issue.ready fires for an issue that becomes ready after the first poll", async () => {
     const { fake, plan } = setup()

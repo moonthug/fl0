@@ -16,6 +16,8 @@ export function fakePlan() {
       { id: 200, name: "engine" },
       { id: 201, name: "Parked" },
       { id: 202, name: "adapters" },
+      { id: 203, name: "research" },
+      { id: 204, name: "canvas" },
     ],
     issueTypes: [{ id: 300, name: "Feature", isDefault: true }],
   }
