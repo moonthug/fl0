@@ -1,0 +1,138 @@
+{
+  "id": "fl0-research",
+  "name": "FL0 daily research",
+  "version": 1,
+  "policy": {
+    "budgetUsd": 4,
+    "guard": [],
+    "protect": [
+      "flows/**",
+      "library/**"
+    ]
+  },
+  "workspace": {
+    "type": "shared"
+  },
+  "nodes": [
+    {
+      "id": "noon",
+      "label": "Every day at 12:00",
+      "x": 0,
+      "y": 0,
+      "join": "any",
+      "type": "trigger",
+      "source": "cron",
+      "cron": "0 12 * * *"
+    },
+    {
+      "id": "backlog",
+      "label": "Read the board",
+      "x": 300,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "listIssues",
+      "args": {
+        "project": "FL0"
+      }
+    },
+    {
+      "id": "research",
+      "label": "Research and compare",
+      "x": 600,
+      "y": 0,
+      "join": "any",
+      "type": "agent",
+      "prompt": "You research for fl0, the repo in your working directory: an engine and canvas for Flows, graphs of agent, script, gate, decision, store and human nodes that run work such as taking a ticket to a pull request. Read AGENTS.md, GLOSSARY.md and docs/adr/ first, then enough of packages/graph, packages/engine, packages/adapters and apps/web to know what fl0 does today. Change nothing.\n\nResearch graph orchestration and the fields around it: durable execution and replay, agent orchestration frameworks, workflow and DAG engines, visual graph editors, human-in-the-loop steps, scheduling and triggers, observability, evaluation and cost control of agent runs. Use WebSearch and WebFetch, and prefer primary sources: project docs, papers, engineering blogs. Today is {{trigger.firedAt}}. Pick a focus that the board's earlier research tickets (label `research`) haven't covered, so each day adds something new.\n\nThe board, every ticket with its state and labels:\n{{nodes.backlog.output.issues}}\n\nPropose at most five features or changes that would make fl0 better, each grounded in what you found and fitting fl0's design. Leave out anything the board already has in any state, under any wording; fewer good ideas beat five thin ones, and none is a fine answer. For each, write a title that says what changes, and a description in plain markdown with: what to build; why it matters for fl0, citing what you found; the sources as links; and a final line `**Done when:** ...` that a reviewer can check. Pick the labels for the areas it touches. Put what you looked at and what you concluded in the summary.",
+      "skills": [],
+      "tools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "WebSearch",
+        "WebFetch"
+      ],
+      "output": {
+        "type": "object",
+        "required": [
+          "summary",
+          "ideas"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "ideas": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "description",
+                "labels"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "engine",
+                      "canvas",
+                      "adapters",
+                      "infra"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "maxTurns": 100,
+      "budgetUsd": 3.5,
+      "session": "fresh"
+    },
+    {
+      "id": "file",
+      "label": "File ideas in Backlog",
+      "x": 900,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "createIssues",
+      "args": {
+        "project": "FL0",
+        "issues": "{{nodes.research.output.ideas}}",
+        "labels": "research",
+        "state": "backlog"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "noon-backlog",
+      "from": "noon",
+      "to": "backlog"
+    },
+    {
+      "id": "backlog-research",
+      "from": "backlog",
+      "to": "research"
+    },
+    {
+      "id": "research-file",
+      "from": "research",
+      "to": "file"
+    }
+  ]
+}
