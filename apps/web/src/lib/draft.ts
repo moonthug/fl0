@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { Node, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
 
 // The fields each type needs beyond id, label and position; the schema fills in its own defaults.
@@ -114,10 +114,25 @@ export function moveNode(flow: Flow, id: string, x: number, y: number): Flow {
   return { ...flow, nodes: flow.nodes.map(n => (n.id === id ? { ...n, x, y } : n)) }
 }
 
-export type DraftState = { initial: Flow; flow: Flow; saved: Flow }
+// Writes Tidy's positions into the draft, so a save keeps the layout.
+export function placeNodes(flow: Flow, positions: ReadonlyMap<string, { x: number; y: number }>): Flow {
+  const moved = flow.nodes.some(n => {
+    const p = positions.get(n.id)
+    return p && (p.x !== n.x || p.y !== n.y)
+  })
+  if (!moved) return flow
+
+  return { ...flow, nodes: flow.nodes.map(n => ({ ...n, ...positions.get(n.id) })) }
+}
+
+// `past` and `future` are the Flows undo and redo step to; `group` names the step the last edit belongs to.
+export type DraftState = { initial: Flow; flow: Flow; saved: Flow; past: Flow[]; future: Flow[]; group?: string }
+
+// Older steps are dropped, so a long session doesn't hold every Flow it passed through.
+export const HISTORY_LIMIT = 200
 
 export function startDraft(initial: Flow): DraftState {
-  return { initial, flow: initial, saved: initial }
+  return { initial, flow: initial, saved: initial, past: [], future: [] }
 }
 
 // Ops return the same Flow when nothing changed, so identity with the saved Flow is what `dirty` means.
@@ -125,23 +140,64 @@ export function isDirty(state: DraftState): boolean {
   return state.flow !== state.saved
 }
 
+// An edit in the same `group` as the one before it (one drag, typing in one field) joins its undo step.
+export function edit(state: DraftState, op: (flow: Flow) => Flow, group?: string): DraftState {
+  const flow = op(state.flow)
+  if (flow === state.flow) return state
+  if (group !== undefined && group === state.group) return { ...state, flow, future: [] }
+
+  return { ...state, flow, past: [...state.past, state.flow].slice(-HISTORY_LIMIT), future: [], group }
+}
+
+// The next edit starts its own undo step, even in the same group: a drag ended, a field lost focus.
+export function endGroup(state: DraftState): DraftState {
+  return state.group === undefined ? state : { ...state, group: undefined }
+}
+
+export function undo(state: DraftState): DraftState {
+  const flow = state.past.at(-1)
+  if (!flow) return state
+
+  return { ...state, flow, past: state.past.slice(0, -1), future: [state.flow, ...state.future], group: undefined }
+}
+
+export function redo(state: DraftState): DraftState {
+  const [flow, ...future] = state.future
+  if (!flow) return state
+
+  return { ...state, flow, past: [...state.past, state.flow], future, group: undefined }
+}
+
+// The server gives a saved Flow its version (and a new one its id), so every step carries them: undoing past a save must not resave an old version.
 export function markSaved(state: DraftState, flow: Flow): DraftState {
-  return { ...state, flow, saved: flow }
+  const rebase = (f: Flow) => (f.id === flow.id && f.version === flow.version ? f : { ...f, id: flow.id, version: flow.version })
+
+  return { ...state, flow, saved: flow, past: state.past.map(rebase), future: state.future.map(rebase), group: undefined }
 }
 
 export type FlowDraft = {
   flow: Flow
   dirty: boolean
+  canUndo: boolean
+  canRedo: boolean
   addNode(node: FlowNode): void
-  removeNodes(ids: string[]): void
+  // Nodes and edges removed together, such as by the Delete key, are one undo step.
+  remove(nodeIds: string[], edgeIds: string[]): void
   connect(edge: Edge): void
-  removeEdges(ids: string[]): void
   updateNode(id: string, patch: Partial<FlowNode>): void
   updateEdge(id: string, patch: Partial<Edge>): void
-  moveNode(id: string, x: number, y: number): void
+  // `dragging` joins the move to the drag's undo step; call endGroup when the drag stops.
+  moveNode(id: string, x: number, y: number, dragging?: boolean): void
+  placeNodes(positions: ReadonlyMap<string, { x: number; y: number }>): void
   updateFlow(patch: FlowPatch): void
+  endGroup(): void
+  undo(): void
+  redo(): void
   markSaved(flow: Flow): void
 }
+
+// Inspector edits group by field until endGroup (on blur), so typing a word is one undo step, not one per key.
+const field = (kind: string, patch: object) => `field:${kind}:${Object.keys(patch).sort().join(",")}`
 
 // Passing a different `initial` (another Flow loaded, or a new one) starts the draft over from it.
 export function useFlowDraft(initial: Flow): FlowDraft {
@@ -149,25 +205,24 @@ export function useFlowDraft(initial: Flow): FlowDraft {
   const current = state.initial === initial ? state : startDraft(initial)
   if (current !== state) setState(current)
 
-  const edit = useCallback((op: (flow: Flow) => Flow) => {
-    setState(s => {
-      const flow = op(s.flow)
+  const ops = useMemo(() => {
+    const change = (op: (flow: Flow) => Flow, group?: string) => setState(s => edit(s, op, group))
 
-      return flow === s.flow ? s : { ...s, flow }
-    })
+    return {
+      addNode: (node: FlowNode) => change(f => addNode(f, node)),
+      remove: (nodeIds: string[], edgeIds: string[]) => change(f => removeEdges(removeNodes(f, nodeIds), edgeIds)),
+      connect: (edge: Edge) => change(f => connect(f, edge)),
+      updateNode: (id: string, patch: Partial<FlowNode>) => change(f => updateNode(f, id, patch), field("node", patch)),
+      updateEdge: (id: string, patch: Partial<Edge>) => change(f => updateEdge(f, id, patch), field("edge", patch)),
+      moveNode: (id: string, x: number, y: number, dragging?: boolean) => change(f => moveNode(f, id, x, y), dragging ? "drag" : undefined),
+      placeNodes: (positions: ReadonlyMap<string, { x: number; y: number }>) => change(f => placeNodes(f, positions)),
+      updateFlow: (patch: FlowPatch) => change(f => updateFlow(f, patch), field("flow", patch)),
+      endGroup: () => setState(endGroup),
+      undo: () => setState(undo),
+      redo: () => setState(redo),
+      markSaved: (flow: Flow) => setState(s => markSaved(s, flow)),
+    }
   }, [])
 
-  const ops = useMemo(() => ({
-    addNode: (node: FlowNode) => edit(f => addNode(f, node)),
-    removeNodes: (ids: string[]) => edit(f => removeNodes(f, ids)),
-    connect: (edge: Edge) => edit(f => connect(f, edge)),
-    removeEdges: (ids: string[]) => edit(f => removeEdges(f, ids)),
-    updateNode: (id: string, patch: Partial<FlowNode>) => edit(f => updateNode(f, id, patch)),
-    updateEdge: (id: string, patch: Partial<Edge>) => edit(f => updateEdge(f, id, patch)),
-    moveNode: (id: string, x: number, y: number) => edit(f => moveNode(f, id, x, y)),
-    updateFlow: (patch: FlowPatch) => edit(f => updateFlow(f, patch)),
-    markSaved: (flow: Flow) => setState(s => markSaved(s, flow)),
-  }), [edit])
-
-  return { flow: current.flow, dirty: isDirty(current), ...ops }
+  return { flow: current.flow, dirty: isDirty(current), canUndo: current.past.length > 0, canRedo: current.future.length > 0, ...ops }
 }

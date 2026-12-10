@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { Node, NODE_TYPES, validateFlow, type Flow } from "@fl0/graph"
 import {
-  addNode, connect, emptyFlow, isDirty, markSaved, moveNode, newEdge, newNode, removeEdges, removeNodes,
-  startDraft, uniqueId, updateEdge, updateFlow, updateNode,
+  addNode, connect, edit, emptyFlow, endGroup, HISTORY_LIMIT, isDirty, markSaved, moveNode, newEdge, newNode, placeNodes, redo,
+  removeEdges, removeNodes, startDraft, undo, uniqueId, updateEdge, updateFlow, updateNode,
 } from "./draft.ts"
 
 function twoNodes(): Flow {
@@ -142,4 +142,114 @@ describe("updateFlow", () => {
     const state = startDraft(flow)
     expect(isDirty({ ...state, flow: updateFlow(state.flow, { workspace: { type: "shared" } }) })).toBe(false)
   })
+})
+
+describe("placeNodes", () => {
+  it("writes the positions it is given and leaves other nodes where they are", () => {
+    const flow = placeNodes(twoNodes(), new Map([["agent", { x: 300, y: 40 }]]))
+    expect(flow.nodes.map(n => [n.id, n.x, n.y])).toEqual([["trigger", 0, 0], ["agent", 300, 40]])
+  })
+
+  it("returns the same Flow when every node is already in place", () => {
+    const flow = twoNodes()
+    expect(placeNodes(flow, new Map([["agent", { x: 200, y: 0 }]]))).toBe(flow)
+  })
+})
+
+describe("history", () => {
+  const rename = (label: string) => (f: Flow) => updateNode(f, "agent", { label })
+  const moveTo = (x: number) => (f: Flow) => moveNode(f, "agent", x, 0)
+
+  it("undoes and redoes each edit as its own step", () => {
+    const start = startDraft(twoNodes())
+    const one = edit(start, moveTo(10))
+    const two = edit(one, rename("Plan"))
+
+    expect(undo(two).flow).toBe(one.flow)
+    expect(undo(undo(two)).flow).toBe(start.flow)
+    expect(redo(undo(undo(two))).flow).toBe(one.flow)
+    expect(redo(redo(undo(undo(two)))).flow).toBe(two.flow)
+  })
+
+  it("does nothing with nothing to undo or redo", () => {
+    const start = startDraft(twoNodes())
+    expect(undo(start)).toBe(start)
+    expect(redo(start)).toBe(start)
+  })
+
+  it("makes no step for an edit that changes nothing", () => {
+    const start = startDraft(twoNodes())
+    expect(edit(start, moveTo(200))).toBe(start)
+  })
+
+  it("forgets what was undone once a new edit is made", () => {
+    const back = undo(edit(startDraft(twoNodes()), moveTo(10)))
+    const branched = edit(back, rename("Plan"))
+    expect(branched.future).toEqual([])
+    expect(redo(branched)).toBe(branched)
+  })
+
+  it("makes a drag one step, however many moves it sends", () => {
+    let state = startDraft(twoNodes())
+    for (let x = 201; x <= 260; x++) state = edit(state, moveTo(x), "drag")
+    state = endGroup(state)
+
+    expect(state.past).toHaveLength(1)
+    expect(undo(state).flow.nodes[1]).toMatchObject({ x: 200 })
+  })
+
+  it("starts a new step after endGroup, even in the same group", () => {
+    let state = edit(startDraft(twoNodes()), rename("P"), "field:node:label")
+    state = edit(state, rename("Pl"), "field:node:label")
+    state = endGroup(state)
+    state = edit(state, rename("Plan"), "field:node:label")
+
+    expect(state.past).toHaveLength(2)
+    expect(undo(state).flow.nodes[1]).toMatchObject({ label: "Pl" })
+  })
+
+  it("starts a new step when the group changes", () => {
+    let state = edit(startDraft(twoNodes()), rename("Plan"), "field:node:label")
+    state = edit(state, moveTo(10), "drag")
+    expect(state.past).toHaveLength(2)
+  })
+
+  it("starts a new step after an undo, even in the same group", () => {
+    let state = edit(startDraft(twoNodes()), rename("A"), "field:node:label")
+    state = edit(state, rename("AB"), "field:node:label")
+    state = edit(undo(state), rename("C"), "field:node:label")
+    expect(state.past).toHaveLength(1)
+    expect(undo(state).flow.nodes[1]).toMatchObject({ label: "Agent" })
+  })
+
+  it("keeps at most HISTORY_LIMIT steps", () => {
+    let state = startDraft(twoNodes())
+    for (let x = 1; x <= HISTORY_LIMIT + 5; x++) state = edit(state, moveTo(x))
+    expect(state.past).toHaveLength(HISTORY_LIMIT)
+  })
+})
+
+describe("undo across a save", () => {
+  it("makes the draft dirty again, and redo back to the save makes it clean", () => {
+    const edited = edit(startDraft(twoNodes()), moveTo(10))
+    const saved = markSaved(edited, { ...edited.flow, version: 1 })
+
+    const undone = undo(saved)
+    expect(isDirty(undone)).toBe(true)
+    expect(undone.flow.nodes[1]).toMatchObject({ x: 200 })
+    expect(isDirty(redo(undone))).toBe(false)
+  })
+
+  it("keeps the saved version and id on every step, so saving an undo doesn't resave an old version", () => {
+    let state = edit(startDraft(twoNodes()), f => updateFlow(f, { id: "ticket-to-pr" }))
+    state = edit(state, moveTo(10))
+    state = markSaved(state, { ...state.flow, version: 1 })
+
+    const first = undo(undo(state))
+    expect(first.flow).toMatchObject({ id: "ticket-to-pr", version: 1 })
+  })
+
+  function moveTo(x: number) {
+    return (f: Flow) => moveNode(f, "agent", x, 0)
+  }
 })

@@ -1,6 +1,6 @@
 import {
   Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow,
-  type Connection, type Dimensions, type EdgeChangeset, type NodeChangeset,
+  type Connection, type Dimensions, type EdgeChangeset, type NodeChangeset, type OnDelete,
 } from "@xyflow/react"
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react"
 import { validateFlow, type Flow, type NodeType } from "@fl0/graph"
@@ -8,8 +8,9 @@ import { Inspector } from "./components/Inspector.tsx"
 import { NODE_DRAG_TYPE, Palette } from "./components/Palette.tsx"
 import { SaveButton } from "./components/SaveButton.tsx"
 import { api, type FlowEntry, type FlowSummary } from "./lib/api.ts"
-import { emptyFlow, newEdge, newNode, useFlowDraft } from "./lib/draft.ts"
+import { emptyFlow, newEdge, newNode, placeNodes, useFlowDraft } from "./lib/draft.ts"
 import { issueTargets, resolveTarget } from "./lib/issues.ts"
+import { estimatedSize, layoutFlow } from "./lib/layout.ts"
 import { toFlow, type CanvasNode } from "./lib/toFlow.ts"
 import { LoopEdge } from "./edges/LoopEdge.tsx"
 import { NodeCard } from "./nodes/NodeCard.tsx"
@@ -45,11 +46,34 @@ function Editor() {
   const [showJson, setShowJson] = useState(false)
   const [error, setError] = useState<string>()
   const canvas = useRef<HTMLDivElement>(null)
-  const { screenToFlowPosition, setViewport } = useReactFlow()
+  const { screenToFlowPosition, setViewport, fitView } = useReactFlow()
 
   const draft = useFlowDraft(base ?? EMPTY)
   const validation = useMemo(() => validateFlow(draft.flow), [draft.flow])
   const issues = validation.ok ? [] : validation.issues
+  const [tidying, setTidying] = useState(false)
+  // Set by Tidy; the fit waits for the effect after the new positions render, as fitting sooner frames the old layout.
+  const fitAfterTidy = useRef(false)
+
+  useEffect(() => {
+    if (!fitAfterTidy.current) return
+    fitAfterTidy.current = false
+    void fitView({ duration: 300 })
+  }, [draft.flow, fitView])
+
+  // Also while typing in the inspector: its edits are draft steps too, and the browser's own undo can't reach them.
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      const key = e.key.toLowerCase()
+      if (key === "z" && !e.shiftKey) draft.undo()
+      else if ((key === "z" && e.shiftKey) || (key === "y" && e.ctrlKey)) draft.redo()
+      else return
+      e.preventDefault()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [draft.undo, draft.redo])
 
   useEffect(() => {
     api.flows()
@@ -101,32 +125,27 @@ function Editor() {
   }, [draft.flow, issues, picked, measured])
 
   function onNodesChange(changes: NodeChangeset<CanvasNode>) {
-    const removed: string[] = []
     const select: [string, boolean][] = []
     const sized: [string, Dimensions][] = []
 
     for (const c of changes.toArray()) {
-      if (c.type === "position" && c.position) draft.moveNode(c.id, Math.round(c.position.x), Math.round(c.position.y))
-      else if (c.type === "remove") removed.push(c.id)
+      if (c.type === "position" && c.position) draft.moveNode(c.id, Math.round(c.position.x), Math.round(c.position.y), c.dragging)
       else if (c.type === "select") select.push([c.id, c.selected])
       else if (c.type === "dimensions" && c.dimensions) sized.push([c.id, c.dimensions])
     }
 
-    if (removed.length) draft.removeNodes(removed)
     if (select.length) setPicked(p => ({ ...p, nodes: toggled(p.nodes, select) }))
     if (sized.length) setMeasured(m => new Map([...m, ...sized]))
   }
 
+  // Removals arrive in onDelete instead, which sees a node and its edges together, so deleting them is one undo step.
   function onEdgesChange(changes: EdgeChangeset) {
-    const removed: string[] = []
     const select: [string, boolean][] = []
 
     for (const c of changes.toArray()) {
-      if (c.type === "remove") removed.push(c.id)
-      else if (c.type === "select") select.push([c.id, c.selected])
+      if (c.type === "select") select.push([c.id, c.selected])
     }
 
-    if (removed.length) draft.removeEdges(removed)
     if (select.length) setPicked(p => ({ ...p, edges: toggled(p.edges, select) }))
   }
 
@@ -135,6 +154,24 @@ function Editor() {
     const into = draft.flow.nodes.find(n => n.id === target)
 
     return source !== target && into?.type !== "trigger" && !draft.flow.edges.some(e => e.from === source && e.to === target)
+  }
+
+  const onDelete: OnDelete = ({ nodes, edges }) => draft.remove(nodes.map(n => n.id), edges.map(e => e.id))
+
+  // Measured sizes where the canvas has drawn the node, so the layout leaves room for long labels and skills.
+  async function tidy() {
+    setTidying(true)
+    try {
+      const positions = await layoutFlow(draft.flow, n => measured.get(n.id) ?? estimatedSize(n))
+      // An already tidy Flow doesn't change, so no render follows to fit after.
+      if (placeNodes(draft.flow, positions) === draft.flow) return void fitView({ duration: 300 })
+      fitAfterTidy.current = true
+      draft.placeNodes(positions)
+    } catch (err) {
+      setError(String(err))
+    } finally {
+      setTidying(false)
+    }
   }
 
   function onConnect({ source, target }: Connection) {
@@ -172,6 +209,14 @@ function Editor() {
         </select>
         <button type="button" className="btn btn-sm btn-primary" onClick={newFlow}>New Flow</button>
         <SaveButton flow={draft.flow} dirty={draft.dirty} issues={issues.length} onSaved={onSaved} />
+        <div className="join">
+          <button type="button" className="btn btn-sm btn-ghost join-item" onClick={draft.undo} disabled={!draft.canUndo} title="Undo (⌘Z)" aria-label="Undo">↶</button>
+          <button type="button" className="btn btn-sm btn-ghost join-item" onClick={draft.redo} disabled={!draft.canRedo} title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
+        </div>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={tidy} disabled={!base || tidying || draft.flow.nodes.length === 0} title="Lay the Flow out left to right">
+          {tidying && <span className="loading loading-spinner loading-xs" />}
+          Tidy
+        </button>
         {validation.ok
           ? <span className="badge badge-success">valid</span>
           : <span className="badge badge-error">{issues.length} {issues.length === 1 ? "issue" : "issues"}</span>}
@@ -223,6 +268,8 @@ function Editor() {
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
                 onConnect={onConnect}
+                onDelete={onDelete}
+                onNodeDragStop={draft.endGroup}
                 isValidConnection={isValidConnection}
                 deleteKeyCode={["Delete", "Backspace"]}
                 forceColorMode="dark"
@@ -245,7 +292,8 @@ function Editor() {
               )}
             </div>
           )}
-          {base && <Inspector flow={draft.flow} issues={issues} selection={selection} flowIds={list.map(f => f.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} />}
+          {/* A field losing focus ends its undo step, so the next edit there is a step of its own. */}
+          {base && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={issues} selection={selection} flowIds={list.map(f => f.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} /></div>}
           {showJson && (
             <aside className="w-96 shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
               {!validation.ok && (
