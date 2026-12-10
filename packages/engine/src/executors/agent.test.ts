@@ -143,6 +143,17 @@ describe("AgentExecutor", () => {
     expect(await e.run(e.start(agentFlow({ prompt: "go" }), {}))).toMatchObject({ status: "failed" })
   })
 
+  it("says what the agent said when it gives text but no structured output", async () => {
+    const { query } = stubQuery([{ subtype: "success", result: "Not logged in · Please run /login" }])
+    const e = engine(query)
+    const runId = e.start(agentFlow({ prompt: "go" }), {})
+    await e.run(runId)
+
+    expect(log.read(runId).find(ev => ev.kind === "node.failed")).toMatchObject({
+      reason: "agent returned no structured output: Not logged in · Please run /login",
+    })
+  })
+
   describe("skills", () => {
     it("prefers the repo's skill and loads library skills through the library plugin", async () => {
       const { query, calls } = stubQuery([success({ summary: "ok" })])

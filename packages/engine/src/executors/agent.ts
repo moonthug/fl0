@@ -78,7 +78,12 @@ export class AgentExecutor implements Executor<"agent"> {
     const costUsd = message.total_cost_usd
 
     if (message.subtype !== "success") return { kind: "failed", reason: `agent stopped: ${message.subtype}`, costUsd }
-    if (message.structured_output === undefined) return { kind: "failed", reason: "agent returned no structured output", costUsd }
+    if (message.structured_output === undefined) {
+      // Claude Code reports a refusal such as a missing login as a "success" whose text is the only clue.
+      const said = typeof message.result === "string" ? message.result.trim().slice(0, 300) : ""
+
+      return { kind: "failed", reason: said ? `agent returned no structured output: ${said}` : "agent returned no structured output", costUsd }
+    }
 
     return { kind: "finished", output: message.structured_output, costUsd, sessionId: message.session_id }
   }
