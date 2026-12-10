@@ -52,3 +52,16 @@
   --xy-controls-button-color: var(--color-base-content);
   --xy-minimap-background-color: var(--color-base-200);
 }
+
+/* A selected edge takes the same primary colour as a selected node's ring, and stands out by width too. */
+.react-flow {
+  --xy-edge-stroke-selected: var(--color-primary);
+}
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke-width: 3;
+  filter: drop-shadow(0 0 3px var(--color-primary));
+}
+.react-flow__edge.selected .react-flow__edge-text {
+  fill: var(--color-primary);
+  font-weight: 700;
+}

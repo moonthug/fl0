@@ -1,5 +1,5 @@
 import {
-  Background, BackgroundVariant, Controls, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow,
+  Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow, ReactFlowProvider, useReactFlow,
   type Connection, type Dimensions, type EdgeChangeset, type NodeChangeset,
 } from "@xyflow/react"
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react"
@@ -10,9 +10,14 @@ import { SaveButton } from "./components/SaveButton.tsx"
 import { api, type FlowEntry, type FlowSummary } from "./lib/api.ts"
 import { emptyFlow, newEdge, newNode, useFlowDraft } from "./lib/draft.ts"
 import { toFlow, type CanvasNode } from "./lib/toFlow.ts"
+import { LoopEdge } from "./edges/LoopEdge.tsx"
 import { NodeCard } from "./nodes/NodeCard.tsx"
 
 const nodeTypes = { step: NodeCard }
+const edgeTypes = { loop: LoopEdge }
+
+// The theme's --color-primary: a marker's colour goes into its element id, so it can't be a CSS variable.
+const SELECTED_MARKER = { type: MarkerType.ArrowClosed, color: "#8592ff" }
 
 // Half a NodeCard, so a dropped node lands centred on the pointer.
 const DROP_OFFSET = { x: 96, y: 36 }
@@ -48,20 +53,27 @@ function Editor() {
     api.flows()
       .then(flows => {
         setList(flows)
-        setCurrentId(flows[0]?.id)
+        if (flows[0]) load(flows[0].id)
       })
       .catch(err => setError(String(err)))
   }, [])
 
-  useEffect(() => {
-    if (!currentId) return
-    api.flow(currentId)
+  function load(id: string) {
+    setCurrentId(id)
+    api.flow(id)
       .then(e => {
         setEntry(e)
         if (e.ok) start(e.flow)
       })
       .catch(err => setError(String(err)))
-  }, [currentId])
+  }
+
+  // A first save creates the Flow's file, so the picker lists it and selects it; the draft carries on as it is.
+  function onSaved(flow: Flow) {
+    draft.markSaved(flow)
+    setCurrentId(flow.id)
+    api.flows().then(setList).catch(err => setError(String(err)))
+  }
 
   function start(flow: Flow) {
     setBase(flow)
@@ -82,7 +94,7 @@ function Editor() {
 
     return {
       nodes: nodes.map((n): CanvasNode => ({ ...n, selected: picked.nodes.has(n.id), measured: measured.get(n.id) })),
-      edges: edges.map(e => ({ ...e, selected: picked.edges.has(e.id) })),
+      edges: edges.map(e => (picked.edges.has(e.id) ? { ...e, selected: true, markerEnd: SELECTED_MARKER } : e)),
     }
   }, [draft.flow, picked, measured])
 
@@ -152,12 +164,12 @@ function Editor() {
       <header className="navbar gap-3 border-b border-base-300 bg-base-200 px-4">
         <label htmlFor="palette" className="btn btn-ghost btn-sm btn-square lg:hidden" aria-label="Show node palette">☰</label>
         <span className="text-xl font-extrabold tracking-tight">fl0</span>
-        <select className="select select-sm w-56" value={currentId ?? ""} onChange={e => setCurrentId(e.target.value)} aria-label="Flow">
+        <select className="select select-sm w-56" value={currentId ?? ""} onChange={e => load(e.target.value)} aria-label="Flow">
           {!currentId && <option value="" disabled>{draft.flow.name}</option>}
           {list.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
         <button type="button" className="btn btn-sm btn-primary" onClick={newFlow}>New Flow</button>
-        <SaveButton flow={draft.flow} dirty={draft.dirty} onSaved={draft.markSaved} />
+        <SaveButton flow={draft.flow} dirty={draft.dirty} onSaved={onSaved} />
         {validation.ok
           ? <span className="badge badge-success">valid</span>
           : <span className="badge badge-error" title={validation.issues.map(i => `${i.path}: ${i.message}`).join("\n")}>{validation.issues.length} {validation.issues.length === 1 ? "issue" : "issues"}</span>}
@@ -186,6 +198,7 @@ function Editor() {
                 nodes={view.nodes}
                 edges={view.edges}
                 nodeTypes={nodeTypes}
+                edgeTypes={edgeTypes}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
                 onConnect={onConnect}
