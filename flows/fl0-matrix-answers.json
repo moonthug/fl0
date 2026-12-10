@@ -1,0 +1,120 @@
+{
+  "id": "fl0-matrix-answers",
+  "name": "FL0 answers from Matrix",
+  "version": 1,
+  "policy": { "budgetUsd": 0.1, "guard": [], "protect": [] },
+  "workspace": { "type": "shared" },
+  "nodes": [
+    {
+      "id": "answered",
+      "label": "Reply in a #fl0 thread",
+      "x": 0,
+      "y": 180,
+      "join": "any",
+      "type": "trigger",
+      "source": "adapter",
+      "adapter": "matrix",
+      "event": "message.received",
+      "config": { "room": "!LQOpCR8HnL2mcw3BVo51a9hqD0sQc0viOxFpdDNSkUE", "threadsOnly": "true" }
+    },
+    {
+      "id": "root",
+      "label": "Read the thread's first message",
+      "x": 300,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "matrix",
+      "op": "readMessage",
+      "args": { "room": "{{trigger.room}}", "eventId": "{{trigger.threadRoot}}" }
+    },
+    {
+      "id": "question",
+      "label": "fl0's question? Its ticket",
+      "x": 600,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.root.output.mine ? $match(nodes.root.output.body, /^([A-Z][A-Z0-9]*-[0-9]+) needs an answer/).groups[0] : null"
+    },
+    {
+      "id": "ignore",
+      "label": "Not fl0's question: end here",
+      "x": 900,
+      "y": 400,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "\"not a reply to one of fl0's questions\""
+    },
+    {
+      "id": "note",
+      "label": "Answer on the ticket",
+      "x": 900,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": { "key": "{{nodes.question.output}}", "body": "Answer from {{trigger.sender}} on Matrix: {{trigger.body}}" }
+    },
+    {
+      "id": "board",
+      "label": "Blocked ticket back to Todo",
+      "x": 1200,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": { "key": "{{nodes.question.output}}", "state": "unstarted", "from": "Blocked" }
+    },
+    {
+      "id": "moved",
+      "label": "Moved?",
+      "x": 1500,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.board.output.moved"
+    },
+    {
+      "id": "thanks",
+      "label": "Say it's back in Todo",
+      "x": 1800,
+      "y": 80,
+      "join": "any",
+      "type": "store",
+      "adapter": "matrix",
+      "op": "reply",
+      "args": { "room": "{{trigger.room}}", "eventId": "{{trigger.eventId}}", "markdown": "Thanks, **{{nodes.question.output}}** is back in Todo." }
+    },
+    {
+      "id": "noted",
+      "label": "Say it's noted",
+      "x": 1800,
+      "y": 300,
+      "join": "any",
+      "type": "store",
+      "adapter": "matrix",
+      "op": "reply",
+      "args": {
+        "room": "{{trigger.room}}",
+        "eventId": "{{trigger.eventId}}",
+        "markdown": "Thanks, that's on **{{nodes.question.output}}**. It isn't Blocked, so it stays where it is."
+      }
+    }
+  ],
+  "edges": [
+    { "id": "answered-root", "from": "answered", "to": "root" },
+    { "id": "root-question", "from": "root", "to": "question" },
+    { "id": "question-yes", "from": "question", "to": "note", "when": "$type(output) = \"string\"", "label": "yes" },
+    { "id": "question-no", "from": "question", "to": "ignore", "when": "$type(output) != \"string\"", "label": "no" },
+    { "id": "note-board", "from": "note", "to": "board" },
+    { "id": "board-moved", "from": "board", "to": "moved" },
+    { "id": "moved-yes", "from": "moved", "to": "thanks", "when": "output = true", "label": "yes" },
+    { "id": "moved-no", "from": "moved", "to": "noted", "when": "output = false", "label": "no" }
+  ]
+}

@@ -152,7 +152,7 @@
       "op": "sendMessage",
       "args": {
         "room": "!LQOpCR8HnL2mcw3BVo51a9hqD0sQc0viOxFpdDNSkUE",
-        "markdown": "**{{trigger.issue.key}}** needs an answer before fl0 can build it: {{trigger.issue.title}}\n\n{{nodes.triage.output.question}}\n\nAnswer on the ticket, then move it back to Todo."
+        "markdown": "**{{trigger.issue.key}}** needs an answer before fl0 can build it: {{trigger.issue.title}}\n\n{{nodes.triage.output.question}}\n\nReply in this thread to answer."
       }
     },
     {
