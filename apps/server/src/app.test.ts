@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
-import { Engine, MemoryEventLog, SharedFolder, SkillLibrary, basicExecutors } from "@fl0/engine"
+import { Engine, MemoryEventLog, SharedFolder, SkillLibrary, basicExecutors, type Executor } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
@@ -254,6 +254,41 @@ describe("runs", () => {
 
     const run = (await (await app.request(`/api/runs/${runId}`)).json()) as { events: { kind: string }[] }
     expect(run.events).toContainEqual(expect.objectContaining({ kind: "node.log", nodeId: "say", entry: { kind: "output", stream: "stdout", text: "hello" } }))
+  })
+
+  it("serves an agent's transcript and a gate's stderr with the run's events", async () => {
+    const talker: Executor<"agent"> = {
+      async run(_node, ctx) {
+        ctx.log?.({ kind: "text", text: "The word is **lantern**." })
+        ctx.log?.({ kind: "tool", tool: "Bash", input: "{\"command\":\"ls\"}" })
+        ctx.log?.({ kind: "tool-result", tool: "Bash", text: "no such file", error: true })
+
+        return { kind: "finished", output: {} }
+      },
+    }
+    engine = new Engine({ log, executors: { ...basicExecutors, agent: talker }, workspaces: new SharedFolder(dir) })
+    app = make()
+    writeFileSync(join(dir, "talk.json"), JSON.stringify({
+      ...handWritten,
+      id: "talk",
+      nodes: [
+        handWritten.nodes[0],
+        { type: "agent", id: "think", label: "Think", prompt: "go", output: {}, x: 200, y: 0 },
+        { type: "gate", id: "check", label: "Check", cmd: ["node", "-e", "console.error('nope')"], x: 400, y: 0 },
+      ],
+      edges: [{ id: "s-t", from: "start", to: "think" }, { id: "t-c", from: "think", to: "check" }],
+    }))
+
+    const { runId } = (await (await start("talk")).json()) as { runId: string }
+    await finished(runId)
+
+    const run = (await (await app.request(`/api/runs/${runId}`)).json()) as { events: { kind: string; nodeId?: string; entry?: unknown }[] }
+    expect(run.events.filter(e => e.kind === "node.log").map(e => [e.nodeId, e.entry])).toEqual([
+      ["think", { kind: "text", text: "The word is **lantern**." }],
+      ["think", { kind: "tool", tool: "Bash", input: "{\"command\":\"ls\"}" }],
+      ["think", { kind: "tool-result", tool: "Bash", text: "no such file", error: true }],
+      ["check", { kind: "output", stream: "stderr", text: "nope" }],
+    ])
   })
 
   it("answers 404 for an unknown run", async () => {

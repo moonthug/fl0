@@ -30,16 +30,14 @@ export type RunDetail = RunSummary & { events: RunEventView[] }
 
 export type NodeStatus = { kind: "running" } | { kind: "finished" } | { kind: "failed"; reason: string } | { kind: "waiting"; until: string }
 
-// attempts counts every start, so the tab can say when earlier attempts are left out.
-export type NodeLog = { status: NodeStatus; costUsd: number; attempts: number; entries: NodeLogEntry[] }
+export type NodeLog = { status: NodeStatus; costUsd: number; entries: NodeLogEntry[] }
 
-// A Flow's Runs, newest first: the tab falls back to an older one when the newest has not reached a node.
+// A Run the node ran in, with what it did on each pass.
+export type NodeRun = { run: RunSummary; attempts: NodeLog[] }
+
+// A Flow's Runs, newest first.
 export function flowRuns(runs: RunSummary[], flowId: string): RunSummary[] {
   return runs.filter(r => r.flowId === flowId).sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))
-}
-
-export function latestRun(runs: RunSummary[], flowId: string): RunSummary | undefined {
-  return flowRuns(runs, flowId)[0]
 }
 
 // What the node did in each attempt, in order: one per node.started, so a node a loop sent back keeps every pass.
@@ -48,7 +46,7 @@ export function nodeAttempts(events: RunEventView[], nodeId: string): NodeLog[] 
   for (const e of events) {
     if (e.nodeId !== nodeId) continue
     if (e.kind === "node.started") {
-      logs.push({ status: { kind: "running" }, costUsd: 0, attempts: 0, entries: [] })
+      logs.push({ status: { kind: "running" }, costUsd: 0, entries: [] })
       continue
     }
     const log = logs.at(-1)
@@ -64,10 +62,15 @@ export function nodeAttempts(events: RunEventView[], nodeId: string): NodeLog[] 
     } else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
   }
 
-  return logs.map(log => ({ ...log, attempts: logs.length }))
+  return logs
 }
 
-// The node's last attempt.
-export function nodeLog(events: RunEventView[], nodeId: string): NodeLog | undefined {
-  return nodeAttempts(events, nodeId).at(-1)
+// The first of runs (newest first) the node ran in, read one at a time: a newer Run may not have reached the node yet.
+export async function newestNodeRun(runs: RunSummary[], nodeId: string, read: (runId: string) => Promise<RunEventView[]>): Promise<NodeRun | undefined> {
+  for (const run of runs) {
+    const attempts = nodeAttempts(await read(run.id), nodeId)
+    if (attempts.length) return { run, attempts }
+  }
+
+  return undefined
 }

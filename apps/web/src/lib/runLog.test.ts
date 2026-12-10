@@ -1,19 +1,11 @@
-import { describe, expect, it } from "vitest"
-import { flowRuns, latestRun, nodeAttempts, nodeLog, type RunEventView, type RunSummary } from "./runLog.ts"
+import { describe, expect, it, vi } from "vitest"
+import { flowRuns, newestNodeRun, nodeAttempts, type RunEventView, type RunSummary } from "./runLog.ts"
 
 const run = (id: string, flowId: string, startedAt: string): RunSummary => ({ id, flowId, flowVersion: 1, status: "succeeded", startedAt })
 
-describe("latestRun", () => {
-  it("picks the newest Run of the Flow and ignores other Flows", () => {
-    const runs = [run("a", "demo", "2026-01-01T00:00:00Z"), run("b", "other", "2026-03-01T00:00:00Z"), run("c", "demo", "2026-02-01T00:00:00Z")]
-
-    expect(latestRun(runs, "demo")?.id).toBe("c")
-  })
-
-  it("is undefined when the Flow has no Run", () => {
-    expect(latestRun([run("b", "other", "2026-03-01T00:00:00Z")], "demo")).toBeUndefined()
-  })
-})
+let seq = 0
+const ev = (e: Record<string, unknown>): RunEventView => ({ runId: "r", seq: ++seq, at: "2026-01-01T00:00:00Z", ...e }) as RunEventView
+const out = (nodeId: string, text: string) => ev({ kind: "node.log", nodeId, entry: { kind: "output", stream: "stdout", text } })
 
 describe("flowRuns", () => {
   it("lists the Flow's Runs newest first, without other Flows' Runs", () => {
@@ -21,15 +13,15 @@ describe("flowRuns", () => {
 
     expect(flowRuns(runs, "demo").map(r => r.id)).toEqual(["c", "a"])
   })
+
+  it("is empty when the Flow has no Run", () => {
+    expect(flowRuns([run("b", "other", "2026-03-01T00:00:00Z")], "demo")).toEqual([])
+  })
 })
 
-describe("nodeLog", () => {
-  let seq = 0
-  const ev = (e: Record<string, unknown>): RunEventView => ({ runId: "r", seq: ++seq, at: "2026-01-01T00:00:00Z", ...e }) as RunEventView
-  const out = (nodeId: string, text: string) => ev({ kind: "node.log", nodeId, entry: { kind: "output", stream: "stdout", text } })
-
-  it("is undefined for a node that did not run", () => {
-    expect(nodeLog([ev({ kind: "node.started", nodeId: "a" })], "b")).toBeUndefined()
+describe("nodeAttempts", () => {
+  it("is empty for a node that did not run", () => {
+    expect(nodeAttempts([ev({ kind: "node.started", nodeId: "a" })], "b")).toEqual([])
   })
 
   it("returns only that node's entries, its status and cost", () => {
@@ -40,7 +32,7 @@ describe("nodeLog", () => {
       ev({ kind: "node.finished", nodeId: "a", output: {}, costUsd: 0.25 }),
     ]
 
-    expect(nodeLog(events, "a")).toEqual({ status: { kind: "finished" }, costUsd: 0.25, attempts: 1, entries: [{ kind: "output", stream: "stdout", text: "mine" }] })
+    expect(nodeAttempts(events, "a")).toEqual([{ status: { kind: "finished" }, costUsd: 0.25, entries: [{ kind: "output", stream: "stdout", text: "mine" }] }])
   })
 
   it("passes an agent's transcript through as it was logged", () => {
@@ -51,27 +43,15 @@ describe("nodeLog", () => {
     ]
     const events = [ev({ kind: "node.started", nodeId: "a" }), ...transcript.map(entry => ev({ kind: "node.log", nodeId: "a", entry })), ev({ kind: "node.finished", nodeId: "a", output: {}, costUsd: 0.1 })]
 
-    expect(nodeLog(events, "a")?.entries).toEqual(transcript)
-  })
-
-  it("keeps only the last attempt of a node that looped", () => {
-    const events = [
-      ev({ kind: "node.started", nodeId: "a" }),
-      out("a", "first"),
-      ev({ kind: "node.failed", nodeId: "a", reason: "exited 1" }),
-      ev({ kind: "node.started", nodeId: "a" }),
-      out("a", "second"),
-    ]
-
-    expect(nodeLog(events, "a")).toMatchObject({ status: { kind: "running" }, attempts: 2, entries: [{ text: "second" }] })
+    expect(nodeAttempts(events, "a")[0]?.entries).toEqual(transcript)
   })
 
   it("reports a failed node's reason, and a waiting node's time", () => {
-    expect(nodeLog([ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.failed", nodeId: "a", reason: "exited 2", costUsd: 1 })], "a")).toMatchObject({ status: { kind: "failed", reason: "exited 2" }, costUsd: 1 })
-    expect(nodeLog([ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.waiting", nodeId: "a", until: "2027-01-01T00:00:00Z" })], "a")).toMatchObject({ status: { kind: "waiting", until: "2027-01-01T00:00:00Z" } })
+    expect(nodeAttempts([ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.failed", nodeId: "a", reason: "exited 2", costUsd: 1 })], "a")[0]).toMatchObject({ status: { kind: "failed", reason: "exited 2" }, costUsd: 1 })
+    expect(nodeAttempts([ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.waiting", nodeId: "a", until: "2027-01-01T00:00:00Z" })], "a")[0]).toMatchObject({ status: { kind: "waiting", until: "2027-01-01T00:00:00Z" } })
   })
 
-  it("gives every attempt of a node that looped, each with its own entries and status", () => {
+  it("keeps every attempt of a node a loop sent back, each with its own entries and status", () => {
     const events = [
       ev({ kind: "node.started", nodeId: "a" }),
       out("a", "first"),
@@ -79,12 +59,38 @@ describe("nodeLog", () => {
       ev({ kind: "node.started", nodeId: "a" }),
       out("a", "second"),
       ev({ kind: "node.failed", nodeId: "a", reason: "exited 1" }),
+      ev({ kind: "node.started", nodeId: "a" }),
+      out("a", "third"),
     ]
 
     expect(nodeAttempts(events, "a")).toEqual([
-      { status: { kind: "finished" }, costUsd: 0.5, attempts: 2, entries: [{ kind: "output", stream: "stdout", text: "first" }] },
-      { status: { kind: "failed", reason: "exited 1" }, costUsd: 0, attempts: 2, entries: [{ kind: "output", stream: "stdout", text: "second" }] },
+      { status: { kind: "finished" }, costUsd: 0.5, entries: [{ kind: "output", stream: "stdout", text: "first" }] },
+      { status: { kind: "failed", reason: "exited 1" }, costUsd: 0, entries: [{ kind: "output", stream: "stdout", text: "second" }] },
+      { status: { kind: "running" }, costUsd: 0, entries: [{ kind: "output", stream: "stdout", text: "third" }] },
     ])
-    expect(nodeAttempts(events, "b")).toEqual([])
+  })
+})
+
+describe("newestNodeRun", () => {
+  const ran = (nodeId: string, text: string) => [ev({ kind: "node.started", nodeId }), out(nodeId, text), ev({ kind: "node.finished", nodeId, output: {}, costUsd: 0 })]
+  const runs = [run("new", "demo", "2026-03-01T00:00:00Z"), run("mid", "demo", "2026-02-01T00:00:00Z"), run("old", "demo", "2026-01-01T00:00:00Z")]
+
+  it("is the newest Run when the node ran in it", async () => {
+    const read = vi.fn(async (id: string) => ran("a", id))
+
+    expect(await newestNodeRun(runs, "a", read)).toMatchObject({ run: { id: "new" }, attempts: [{ entries: [{ text: "new" }] }] })
+    expect(read.mock.calls).toEqual([["new"]])
+  })
+
+  it("falls back past a newer Run that has not reached the node, to its finished log in an earlier one", async () => {
+    const events: Record<string, RunEventView[]> = { new: ran("start", "-"), mid: ran("a", "earlier"), old: ran("a", "oldest") }
+    const read = vi.fn(async (id: string) => events[id]!)
+
+    expect(await newestNodeRun(runs, "a", read)).toMatchObject({ run: { id: "mid" }, attempts: [{ status: { kind: "finished" }, entries: [{ text: "earlier" }] }] })
+    expect(read.mock.calls).toEqual([["new"], ["mid"]])
+  })
+
+  it("is undefined when the node ran in none of them", async () => {
+    expect(await newestNodeRun(runs, "a", async () => ran("b", "-"))).toBeUndefined()
   })
 })
