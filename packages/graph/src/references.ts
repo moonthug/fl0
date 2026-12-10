@@ -1,0 +1,67 @@
+import type { Flow, FlowNode } from "./schema.ts"
+
+export type JsonSchema = Record<string, unknown>
+
+// Each adapter's op outputs and trigger payloads as JSON Schema, so the browser can read them without the adapters or zod.
+export type OutputCatalog = Record<string, { ops: Record<string, JsonSchema>; triggers: Record<string, JsonSchema> }>
+
+// What a script or gate node finishes with: the engine's runCommand returns exactly these fields.
+export const COMMAND_OUTPUT: JsonSchema = {
+  type: "object",
+  properties: {
+    exitCode: { type: "integer", description: "the command's exit code" },
+    stdout: { type: "string", description: "the tail of stdout and stderr together" },
+    durationMs: { type: "integer", description: "how long the command ran" },
+  },
+}
+
+// What {{run.…}} offers: the engine's TemplateData.run.
+export const RUN_FIELDS: JsonSchema = {
+  type: "object",
+  properties: {
+    id: { type: "string", description: "this Run's id" },
+    branch: { type: "string", description: "the worktree's branch, when the Flow works in one" },
+  },
+}
+
+// A template may read the trigger, the run, or a node that exists; anything else renders empty, so validateFlow rejects it.
+export function isKnownRef(ref: string, nodeIds: ReadonlySet<string>): boolean {
+  const [root, id] = ref.split(".")
+
+  return root === "trigger" || root === "run" || (root === "nodes" && id !== undefined && nodeIds.has(id))
+}
+
+// Every node a run can have finished before `nodeId` starts: reachable backwards along edges, so a loop brings in its later nodes, and the node itself only if it loops.
+export function upstreamOf(flow: Flow, nodeId: string): FlowNode[] {
+  const seen = new Set<string>()
+  const queue = [nodeId]
+  while (queue.length) {
+    const to = queue.shift()!
+    for (const edge of flow.edges) {
+      if (edge.to !== to || seen.has(edge.from)) continue
+      seen.add(edge.from)
+      queue.push(edge.from)
+    }
+  }
+
+  return flow.nodes.filter(n => seen.has(n.id))
+}
+
+// The schema of what a node finishes with, where it is known: a decision's expression and a human's answer can be any value.
+export function outputSchemaOf(node: FlowNode, catalog: OutputCatalog = {}): JsonSchema | undefined {
+  switch (node.type) {
+    case "agent": return node.output
+    case "script":
+    case "gate": return COMMAND_OUTPUT
+    case "store": return catalog[node.adapter]?.ops[node.op]
+    // A trigger node passes its payload on as its output.
+    case "trigger": return triggerSchemaOf(node, catalog)
+    default: return undefined
+  }
+}
+
+export function triggerSchemaOf(node: FlowNode, catalog: OutputCatalog = {}): JsonSchema | undefined {
+  if (node.type !== "trigger" || node.source !== "adapter" || !node.adapter || !node.event) return undefined
+
+  return catalog[node.adapter]?.triggers[node.event]
+}

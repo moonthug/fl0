@@ -4,6 +4,7 @@ import { FlowVersions, openDb } from "@fl0/db"
 import { MemoryEventLog, SkillLibrary } from "@fl0/engine"
 import { adapters } from "./adapters.ts"
 import { createApp } from "./app.ts"
+import { outputCatalog } from "./catalog.ts"
 import { FlowFolder } from "./flows.ts"
 import { dbPath, flowsDir, libraryDir, workRepo } from "./paths.ts"
 
@@ -15,7 +16,7 @@ const flows = new FlowFolder(flowsDir, () => library.names(workRepo), adapters)
 const versions = new FlowVersions(openDb(dbPath))
 const eventLog = new MemoryEventLog()
 
-const app = createApp({ flows, versions, skills: () => library.list(workRepo) })
+const app = createApp({ flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters) })
 const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app })
 
 app.get("/ws/runs/:id", upgradeWebSocket(c => {

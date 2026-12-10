@@ -7,7 +7,7 @@ type Schema = {
 type Def = { type: string; innerType?: Schema; element?: Schema; valueType?: Schema; entries?: Record<string, string> }
 const def = (s: Schema) => (s as unknown as { def: Def }).def
 
-export type FieldKind = "text" | "textarea" | "number" | "enum" | "toggle" | "list" | "map" | "json"
+export type FieldKind = "text" | "textarea" | "template" | "number" | "enum" | "toggle" | "list" | "map" | "json"
 
 export type Field = {
   key: string
@@ -24,7 +24,9 @@ export type Raw = string | boolean | string[] | [string, string][]
 export type Read = { ok: true; value: unknown } | { ok: false; error: string }
 
 // Prose and expressions get a multi-line box; the rest of the strings fit on one line.
-const LONG_TEXT = new Set(["prompt", "rubric", "question", "expr", "when"])
+const LONG_TEXT = new Set(["rubric", "expr", "when"])
+// Prose the engine renders with {{…}} before an agent or a person reads it.
+const TEMPLATE_TEXT = new Set(["prompt", "question"])
 // The base fields every node shares, shown around the type's own fields in this order.
 const FIRST = ["label", "id"]
 const LAST = ["join", "x", "y"]
@@ -40,7 +42,7 @@ export function describe(key: string, schema: Schema): Field | undefined {
   const d = def(inner)
   const base = { key, optional, integer: false, options: [] as string[], schema }
   switch (d.type) {
-    case "string": return { ...base, kind: LONG_TEXT.has(key) ? "textarea" : "text" }
+    case "string": return { ...base, kind: TEMPLATE_TEXT.has(key) ? "template" : LONG_TEXT.has(key) ? "textarea" : "text" }
     case "number": return { ...base, kind: "number", integer: (inner as { format?: string | null }).format === "safeint" }
     case "boolean": return { ...base, kind: "toggle" }
     case "enum": return { ...base, kind: "enum", options: Object.values(d.entries!).map(String) }
@@ -176,6 +178,7 @@ function parseRaw(field: Field, raw: Raw): Read {
     }
     case "text":
     case "textarea":
+    case "template":
     case "enum":
       // An empty optional string means the field is unset, so it drops out of the saved Flow.
       return { ok: true, value: raw === "" && field.optional ? undefined : raw }

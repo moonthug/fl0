@@ -1,7 +1,12 @@
 const TEMPLATE = /\{\{\s*([^}]+?)\s*\}\}/g
 
 export function templateRefs(text: string): string[] {
-  return [...text.matchAll(TEMPLATE)].map(m => m[1]!)
+  return templateSpans(text).map(s => s.ref)
+}
+
+// Where each {{…}} sits in the text, for an editor to mark them.
+export function templateSpans(text: string): { from: number; to: number; ref: string }[] {
+  return [...text.matchAll(TEMPLATE)].map(m => ({ from: m.index, to: m.index + m[0].length, ref: m[1]! }))
 }
 
 export function renderTemplate(text: string, context: Record<string, unknown>): string {
