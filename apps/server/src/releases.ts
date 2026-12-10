@@ -9,12 +9,13 @@ export interface ReleasesOptions {
   repo: string
   // Run in a fresh release checkout before it is pinned; a release that fails them is removed.
   checks?: string[][]
-  // Absolute paths of the pnpm and node the release was cut with; the launcher runs them without the caller's PATH.
+  // Absolute paths of the pnpm, node and gh the release was cut with; the launcher runs them without the caller's PATH.
   pnpm: string
   node: string
+  gh: string
 }
 
-export type ToolPaths = Pick<ReleasesOptions, "pnpm" | "node">
+export type ToolPaths = Pick<ReleasesOptions, "pnpm" | "node" | "gh">
 
 const TAG = /^v\d+\.\d+(\.\d+)?$/
 const DEFAULT_CHECKS = [["install", "--frozen-lockfile"], ["typecheck"], ["test"]]
@@ -37,6 +38,10 @@ export class Releases {
 
   get node() {
     return this.options.node
+  }
+
+  get gh() {
+    return this.options.gh
   }
 
   private get current() {
@@ -106,7 +111,7 @@ export class Releases {
 export const launcherPath = (home: string) => join(home, "bin", "fl0")
 
 // Runs the pinned release; the work repo, event log and worktrees default to the shared ones.
-export function launcherScript(home: string, repo: string, { pnpm, node }: ToolPaths): string {
+export function launcherScript(home: string, repo: string, { pnpm, node, gh }: ToolPaths): string {
   return `#!/bin/sh
 # Runs the pinned fl0 release (ADR 0001). Written by \`pnpm fl0 release\`; reinstalling rewrites it.
 [ -n "$FL0_HOME" ] || FL0_HOME=${quote(home)}
@@ -114,24 +119,32 @@ export function launcherScript(home: string, repo: string, { pnpm, node }: ToolP
 [ -n "$FL0_DB" ] || FL0_DB=${quote(join(home, "fl0.db"))}
 FL0_CWD="$PWD"
 export FL0_HOME FL0_REPO FL0_DB FL0_CWD
-# A pnpm script and tsx find node through PATH; /usr/bin:/bin keeps git and sh under \`env -i\`.
-PATH=${quote(dirname(node))}:${quote(dirname(pnpm))}:"\${PATH:-/usr/bin:/bin}"
+# A pnpm script and tsx find node, and the GitHub Adapter gh, through PATH; /usr/bin:/bin keeps git and sh under \`env -i\`.
+PATH=${quote(dirname(node))}:${quote(dirname(pnpm))}:${quote(dirname(gh))}:"\${PATH:-/usr/bin:/bin}"
 export PATH
+# Claude Code finds its login through USER and LOGNAME, which \`env -i\` drops.
+[ -n "$USER" ] || USER=$(/usr/bin/id -un)
+[ -n "$LOGNAME" ] || LOGNAME="$USER"
+export USER LOGNAME
 exec ${quote(pnpm)} --silent --dir ${quote(join(home, "current"))} fl0 "$@"
 `
 }
 
-// This node, and the first executable pnpm on PATH; npm_execpath can name a pnpm.cjs that isn't executable.
+// This node, and the first executable pnpm and gh on PATH; npm_execpath can name a pnpm.cjs that isn't executable.
 export function toolPaths(env: NodeJS.ProcessEnv = process.env): ToolPaths {
+  return { pnpm: firstExecutable("pnpm", env), node: process.execPath, gh: firstExecutable("gh", env) }
+}
+
+function firstExecutable(name: string, env: NodeJS.ProcessEnv): string {
   for (const folder of (env.PATH === undefined ? [] : env.PATH.split(delimiter))) {
-    const pnpm = resolve(folder, "pnpm")
+    const file = resolve(folder, name)
     try {
-      accessSync(pnpm, constants.X_OK)
-      return { pnpm, node: process.execPath }
+      accessSync(file, constants.X_OK)
+      return file
     } catch {}
   }
 
-  throw new Error("no executable pnpm on PATH; a release records the pnpm its launcher runs, so put pnpm on PATH and try again")
+  throw new Error(`no executable ${name} on PATH; a release records the ${name} its launcher runs, so put ${name} on PATH and try again`)
 }
 
 const quote = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`

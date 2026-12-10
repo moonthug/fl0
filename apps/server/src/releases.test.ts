@@ -34,7 +34,9 @@ describe("Releases", () => {
 
   const pnpm = () => join(dir, "bin", "pnpm")
   const node = process.execPath
-  const releases = (checks: string[][] = [markCheck], tools = { pnpm: pnpm(), node }) => new Releases({ home, repo, checks, ...tools })
+  // A folder the caller's PATH never has, as /opt/homebrew/bin under `env -i`.
+  const gh = () => join(dir, "homebrew", "bin", "gh")
+  const releases = (checks: string[][] = [markCheck], tools = { pnpm: pnpm(), node, gh: gh() }) => new Releases({ home, repo, checks, ...tools })
 
   // Stands in for pnpm at the given path.
   function fakePnpm(file: string, script: string) {
@@ -124,9 +126,36 @@ describe("Releases", () => {
     expect(out.trim()).toBe(`--silent --dir ${join(home, "current")} fl0 validate`)
   })
 
+  it("puts gh's folder on PATH, so the GitHub Adapter finds a gh the caller's PATH lacks", () => {
+    const r = releases()
+    r.release("v0.1")
+    fakePnpm(gh(), "#!/bin/sh\necho gh ran\n")
+    fakePnpm(pnpm(), '#!/bin/sh\necho "$PATH"\ngh\n')
+
+    const out = execFileSync(r.launcher, ["validate"], { cwd: dir, env: { HOME: dir }, encoding: "utf8" })
+    const [path, ran] = out.trim().split("\n")
+
+    expect(path!.split(":").slice(0, 3)).toEqual([dirname(node), dirname(pnpm()), dirname(gh())])
+    expect(ran).toBe("gh ran")
+  })
+
+  it("sets USER and LOGNAME from id -un when they are missing, so Claude Code finds its login", () => {
+    const r = releases()
+    r.release("v0.1")
+    fakePnpm(pnpm(), '#!/bin/sh\necho "$USER|$LOGNAME"\n')
+    const me = execFileSync("id", ["-un"], { encoding: "utf8" }).trim()
+
+    const bare = execFileSync(r.launcher, [], { cwd: dir, env: { HOME: dir }, encoding: "utf8" })
+    const given = execFileSync(r.launcher, [], { cwd: dir, env: { HOME: dir, USER: "someone", LOGNAME: "other" }, encoding: "utf8" })
+
+    expect(bare.trim()).toBe(`${me}|${me}`)
+    expect(given.trim()).toBe("someone|other")
+  })
+
   it("quotes recorded paths that hold a space or a quote", () => {
     const odd = join(dir, "tools it's got", "pnpm")
-    const r = releases([markCheck], { pnpm: odd, node })
+    const oddGh = join(dir, "gh it's got", "gh")
+    const r = releases([markCheck], { pnpm: odd, node, gh: oddGh })
     r.release("v0.1")
     fakePnpm(odd, '#!/bin/sh\necho "$@"\necho "$PATH"\n')
 
@@ -135,6 +164,7 @@ describe("Releases", () => {
 
     expect(args).toBe(`--silent --dir ${join(home, "current")} fl0 validate`)
     expect(path!.split(":")[1]).toBe(dirname(odd))
+    expect(path!.split(":")[2]).toBe(dirname(oddGh))
   })
 })
 
@@ -147,20 +177,34 @@ describe("toolPaths", () => {
 
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
-  it("records this node and the first executable pnpm on PATH as absolute paths", () => {
+  function executable(file: string) {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, "#!/bin/sh\n")
+    chmodSync(file, 0o755)
+  }
+
+  it("records this node and the first executable pnpm and gh on PATH as absolute paths", () => {
     mkdirSync(join(dir, "a"))
-    mkdirSync(join(dir, "b"))
     writeFileSync(join(dir, "a", "pnpm"), "not executable")
-    writeFileSync(join(dir, "b", "pnpm"), "#!/bin/sh\n")
-    chmodSync(join(dir, "b", "pnpm"), 0o755)
+    writeFileSync(join(dir, "a", "gh"), "not executable")
+    executable(join(dir, "b", "pnpm"))
+    executable(join(dir, "c", "gh"))
 
-    const tools = toolPaths({ PATH: `${join(dir, "missing")}:${join(dir, "a")}:${join(dir, "b")}` })
+    const tools = toolPaths({ PATH: `${join(dir, "missing")}:${join(dir, "a")}:${join(dir, "b")}:${join(dir, "c")}` })
 
-    expect(tools).toEqual({ node: process.execPath, pnpm: join(dir, "b", "pnpm") })
+    expect(tools).toEqual({ node: process.execPath, pnpm: join(dir, "b", "pnpm"), gh: join(dir, "c", "gh") })
   })
 
   it("throws when PATH has no pnpm", () => {
+    executable(join(dir, "gh"))
+
     expect(() => toolPaths({ PATH: dir })).toThrow(/pnpm/)
     expect(() => toolPaths({})).toThrow(/pnpm/)
+  })
+
+  it("throws when PATH has no gh", () => {
+    executable(join(dir, "pnpm"))
+
+    expect(() => toolPaths({ PATH: dir })).toThrow(/no executable gh on PATH/)
   })
 })

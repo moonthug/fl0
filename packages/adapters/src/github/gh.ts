@@ -11,13 +11,21 @@ export const execaGh: Gh = async (args, env = {}) => {
     env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1", ...env },
   })
 
+  // Only a gh that couldn't be spawned gets the shell's "command not found" code; a killed gh keeps its own error.
+  if (result.code === "ENOENT") return { exitCode: 127, stdout: "", stderr: "gh not found on PATH" }
+
   return { exitCode: result.exitCode ?? 1, stdout: result.stdout, stderr: result.stderr }
 }
+
+// Exit 127 is the shell's "command not found", from execaGh or a launcher's sh.
+export const ghMissing = (r: GhResult) => r.exitCode === 127
+
+export const GH_MISSING = "github: gh can't be run (not found on PATH, exit 127); install gh or re-cut the release so the launcher records it"
 
 export class GhError extends Error {
   constructor(args: string[], result: GhResult) {
     // Only the subcommand is named: bodies in later args may be long.
-    super(`gh ${args.slice(0, 2).join(" ")} exited ${result.exitCode}: ${(result.stderr || result.stdout).trim().slice(-500)}`)
+    super(ghMissing(result) ? GH_MISSING : `gh ${args.slice(0, 2).join(" ")} exited ${result.exitCode}: ${(result.stderr || result.stdout).trim().slice(-500)}`)
   }
 }
 
