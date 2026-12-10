@@ -27,8 +27,9 @@ export class GitWorktrees implements Workspaces {
     const path = join(root, `${branch.replaceAll("/", "-")}-${runId.slice(0, 8)}`)
     const existed = (await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], false)).exitCode === 0
 
-    // An existing branch carries on from earlier runs of the same trigger; git refuses it while another run has it.
-    await git(repo, existed ? ["worktree", "add", path, branch] : ["worktree", "add", "-b", branch, path, base])
+    // A branch with commits carries on from earlier runs; an empty one moves to the current base. Git refuses either while another run has it.
+    const carryOn = existed && (await ownCommits(repo, branch, base)) > 0
+    await git(repo, carryOn ? ["worktree", "add", path, branch] : ["worktree", "add", existed ? "-B" : "-b", branch, path, base])
 
     try {
       await this.install(path)
@@ -102,6 +103,13 @@ async function branchName(repo: string, template: string, data: Record<string, u
   if (check.exitCode !== 0) throw new Error(`"${branch}" is not a valid branch name`)
 
   return branch
+}
+
+// Commits on the branch, local or pushed under the same name to any remote, that base doesn't have.
+async function ownCommits(repo: string, branch: string, base: string): Promise<number> {
+  const remote = (await git(repo, ["for-each-ref", "--format=%(refname)", `refs/remotes/*/${branch}`])).stdout.split("\n").filter(Boolean)
+
+  return Number((await git(repo, ["rev-list", "--count", branch, ...remote, "--not", base])).stdout)
 }
 
 async function git(cwd: string, args: string[], reject = true) {
