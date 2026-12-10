@@ -61,7 +61,7 @@ async function run([target, ...pairs]: string[]) {
   }
 
   console.log(release ? `fl0 ${release} (pinned) working on ${workRepo}` : `fl0 from ${repoRoot} working on ${workRepo}`)
-  const { engine, log } = makeEngine(library)
+  const { engine, log, telemetry } = makeEngine(library)
   const runId = engine.start(entry.flow, triggerFrom(pairs))
 
   for (const e of log.read(runId)) printEvent(e)
@@ -71,6 +71,8 @@ async function run([target, ...pairs]: string[]) {
   process.once("SIGINT", () => controller.abort())
 
   const outcome = await engine.run(runId, controller.signal)
+  // Batched spans are sent before the process exits.
+  await telemetry?.shutdown()
 
   return outcome.status === "succeeded" ? 0 : 1
 }
@@ -93,7 +95,7 @@ async function watch(files: string[]) {
     return [entry.flow]
   })
 
-  const { engine, log } = makeEngine(library)
+  const { engine, log, telemetry } = makeEngine(library)
   const watcher = new Watcher({
     flows,
     adapters,
@@ -128,6 +130,7 @@ async function watch(files: string[]) {
   const running = watcher.running()
   console.log(running.length ? `stopping; waiting for ${running.map(r => `${r.runId} (${r.subject})`).join(", ")}` : "stopping")
   await watcher.stop()
+  await telemetry?.shutdown()
 
   return 0
 }

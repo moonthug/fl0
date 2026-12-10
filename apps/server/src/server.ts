@@ -29,3 +29,9 @@ const server = serve({ fetch: app.fetch, port: PORT }, info => {
   console.log(`fl0 server on http://localhost:${info.port}`)
 })
 injectWebSocket(server)
+
+// Traced runs' last spans are batched, so send them before the server stops; untraced, the signals keep their default.
+const { telemetry } = runs
+if (telemetry) {
+  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void telemetry.shutdown().finally(() => process.exit(0)))
+}

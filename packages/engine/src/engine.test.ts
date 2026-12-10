@@ -52,6 +52,25 @@ describe("Engine", () => {
   const path = (runId: string) =>
     log.read(runId).flatMap(e => (e.kind === "node.started" ? [e.nodeId] : []))
 
+  it("runs each executor call inside the node scope it was given", async () => {
+    const seen: string[] = []
+    let current: string | undefined
+    const probe: Executor<"script"> = { run: async () => (seen.push(`ran in ${current}`), { kind: "finished", output: {} }) }
+    const nodeScope = (runId: string, nodeId: string) => <T>(fn: () => T): T => {
+      current = `${runId}/${nodeId}`
+      try {
+        return fn()
+      } finally {
+        current = undefined
+      }
+    }
+    const scoped = new Engine({ log, executors: { ...basicExecutors, script: probe }, workspaces: new SharedFolder(workspace), nodeScope })
+    const runId = scoped.start(flow([{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: node("0"), ...at }], [{ id: "s-w", from: "start", to: "work" }]), {})
+
+    expect((await scoped.run(runId)).status).toBe("succeeded")
+    expect(seen).toEqual([`ran in ${runId}/work`])
+  })
+
   it("takes the branch whose condition holds", async () => {
     const f = flow(
       [
