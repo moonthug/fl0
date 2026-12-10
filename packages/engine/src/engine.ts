@@ -81,8 +81,10 @@ export class Engine {
       return this.drive(flow, runId, signal, async () => {
         const { log } = this.options
         log.append({ kind: "node.timed-out", runId, nodeId, reason })
-        const { taken } = await this.take(flow, runId, flow.edges.filter(e => e.from === nodeId && isTimeout(e)), output)
+        const { taken, exhausted } = await this.take(flow, runId, flow.edges.filter(e => e.from === nodeId && isTimeout(e)), output)
         if (taken > 0) return undefined
+        // Out of timeout edges is a limit reached, as in follow(), not a plain timeout.
+        if (exhausted.length) return this.failOver(flow, runId, "stuck", [`${nodeId}: ${reason}`, ...exhausted].join("; "), "run:max_traversals")
 
         log.append({ kind: "node.failed", runId, nodeId, reason, cause: "timeout" })
 

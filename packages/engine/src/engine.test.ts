@@ -426,6 +426,21 @@ describe("Engine", () => {
       expect(await engine.timeout(runId, "ask")).toEqual({ status: "failed", reason: "ask: no answer within 30 min" })
     })
 
+    it("is stuck, naming the edge, when its timeout edges have reached their limit", async () => {
+      const f = flow(
+        [trigger, ask, record("tell", "{{run.failure.kind}}")],
+        [toAsk, { id: "a-again", from: "ask", to: "ask", on: "timeout", maxTraversals: 1 }, { id: "run-tell", from: "run", to: "tell", on: "failure" }],
+      )
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      expect((await engine.timeout(runId, "ask"))?.status).toBe("waiting")
+      expect(await engine.timeout(runId, "ask")).toEqual({ status: "stuck", reason: "ask: no answer within 30 min; a-again reached its limit of 1" })
+      expect(path(runId)).toEqual(["start", "ask", "ask", "tell"])
+      expect(read("tell")).toBe("run:max_traversals")
+      expect(log.read(runId).find(e => e.kind === "run.failed-over")).toMatchObject({ status: "stuck", cause: "run:max_traversals" })
+    })
+
     it("drops a waiting node once the run takes its failure edge", async () => {
       const boom = { id: "boom", type: "script", label: "Boom", cmd: node("console.error('nope');process.exit(2)"), ...at }
       const f = flow(
