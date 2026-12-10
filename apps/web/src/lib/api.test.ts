@@ -1,0 +1,37 @@
+import type { Flow } from "@fl0/graph"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { api } from "./api.ts"
+
+const flow = { id: "demo", name: "Demo", version: 1 } as Flow
+
+const answer = (status: number, body: unknown) => {
+  const fetch = vi.fn(async () => new Response(JSON.stringify(body), { status }))
+  vi.stubGlobal("fetch", fetch)
+
+  return fetch
+}
+
+describe("api.save", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("PUTs the draft to its flow and returns the version the server wrote", async () => {
+    const fetch = answer(200, { id: "demo", ok: true, flow: { ...flow, version: 2 } })
+
+    expect(await api.save(flow)).toEqual({ ok: true, flow: { ...flow, version: 2 } })
+    expect(fetch).toHaveBeenCalledWith("/api/flows/demo", expect.objectContaining({ method: "PUT", body: JSON.stringify(flow) }))
+  })
+
+  it("passes on the issues of an invalid flow", async () => {
+    answer(422, { ok: false, error: "not a valid flow", issues: [{ path: "nodes", message: "a flow needs at least one trigger" }] })
+
+    expect(await api.save(flow)).toEqual({
+      ok: false, status: 422, error: "not a valid flow", issues: [{ path: "nodes", message: "a flow needs at least one trigger" }],
+    })
+  })
+
+  it("says why a stale save was refused", async () => {
+    answer(409, { ok: false, error: "saved as version 2 since this draft was loaded", version: 2 })
+
+    expect(await api.save(flow)).toMatchObject({ ok: false, status: 409, issues: [] })
+  })
+})
