@@ -52,7 +52,7 @@ export class AgentExecutor implements Executor<"agent"> {
   }
 
   private sdkOptions(node: AgentNode, ctx: RunContext, skills: ResolvedSkill[], abortController: AbortController): Options {
-    const resume = node.session === "resume" ? ctx.session : undefined
+    const resume = ctx.resumeSession ?? (node.session === "resume" ? ctx.session : undefined)
     const usesLibrary = skills.some(s => s.source === "library")
 
     return {
@@ -81,14 +81,14 @@ export class AgentExecutor implements Executor<"agent"> {
     if (message.subtype === "error_max_budget_usd" && ctx.remainingUsd < node.budgetUsd) {
       const left = `$${ctx.remainingUsd.toFixed(2)}`
 
-      return { kind: "failed", reason: `agent stopped: the run budget of $${ctx.policy.budgetUsd} ran out (${left} was left when it started)`, cause: `agent:${message.subtype}`, costUsd }
+      return { kind: "failed", reason: `agent stopped: the run budget of $${ctx.policy.budgetUsd} ran out (${left} was left when it started)`, cause: `agent:${message.subtype}`, costUsd, sessionId: message.session_id }
     }
-    if (message.subtype !== "success") return { kind: "failed", reason: `agent stopped: ${message.subtype}`, cause: `agent:${message.subtype}`, costUsd }
+    if (message.subtype !== "success") return { kind: "failed", reason: `agent stopped: ${message.subtype}`, cause: `agent:${message.subtype}`, costUsd, sessionId: message.session_id }
     if (message.structured_output === undefined) {
       // Claude Code reports a refusal such as a missing login as a "success" whose text is the only clue.
       const said = typeof message.result === "string" ? message.result.trim().slice(0, 300) : ""
 
-      return { kind: "failed", reason: said ? `agent returned no structured output: ${said}` : "agent returned no structured output", cause: "agent", costUsd }
+      return { kind: "failed", reason: said ? `agent returned no structured output: ${said}` : "agent returned no structured output", cause: "agent", costUsd, sessionId: message.session_id }
     }
 
     return { kind: "finished", output: message.structured_output, costUsd, sessionId: message.session_id }

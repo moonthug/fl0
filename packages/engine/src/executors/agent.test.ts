@@ -197,14 +197,33 @@ describe("AgentExecutor", () => {
 
   describe("failure cause", () => {
     // The executor on its own, since the engine does not record a cause yet.
-    async function failWith(results: Record<string, unknown>[], node: Record<string, unknown> = {}, remainingUsd = 5) {
-      const { query } = stubQuery(results)
+    async function failWith(results: Record<string, unknown>[], node: Record<string, unknown> = {}, remainingUsd = 5, extra: Record<string, string> = {}) {
+      const { query, calls } = stubQuery(results)
+      lastCalls = calls
       const agent = new AgentExecutor({ library: fixture.library, query })
       const flow = agentFlow({ prompt: "go", budgetUsd: 2, ...node })
-      const ctx = { runId: "r", data: { run: { id: "r" }, trigger: {}, nodes: {} }, workspace: fixture.workspace, policy: flow.policy, remainingUsd }
+      const ctx = { runId: "r", data: { run: { id: "r" }, trigger: {}, nodes: {} }, workspace: fixture.workspace, policy: flow.policy, remainingUsd, ...extra }
 
       return agent.run(flow.nodes[1] as Parameters<AgentExecutor["run"]>[0], ctx, new AbortController().signal)
     }
+    let lastCalls: Call[] = []
+
+    it("hands back the session a failed attempt left, so a retry can resume it", async () => {
+      expect(await failWith([{ subtype: "error_during_execution" }])).toMatchObject({ kind: "failed", sessionId: "s1" })
+      expect(await failWith([{ subtype: "success" }])).toMatchObject({ kind: "failed", sessionId: "s1" })
+    })
+
+    it("resumes the session the engine asks for, even on a fresh node", async () => {
+      await failWith([{ subtype: "error_max_turns" }], { session: "fresh" }, 5, { resumeSession: "s-failed", session: "s-old" })
+
+      expect(lastCalls[0]!.options?.resume).toBe("s-failed")
+    })
+
+    it("leaves a fresh node fresh when nothing asks for a resume", async () => {
+      await failWith([{ subtype: "error_max_turns" }], { session: "fresh" }, 5, { session: "s-old" })
+
+      expect(lastCalls[0]!.options?.resume).toBeUndefined()
+    })
 
     it("names the SDK's stop reason", async () => {
       expect(await failWith([{ subtype: "error_max_turns" }])).toMatchObject({ kind: "failed", cause: "agent:error_max_turns" })

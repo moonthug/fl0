@@ -6,7 +6,8 @@ export type NodeResult =
   | { kind: "finished"; output: unknown; costUsd?: number; sessionId?: string; skills?: NodeSkill[] }
   | { kind: "waiting"; until: Date }
   // cause names the kind of failure for a Flow to route on, such as "agent:error_max_turns"; reason is for people.
-  | { kind: "failed"; reason: string; cause?: string; costUsd?: number; skills?: NodeSkill[] }
+  // sessionId is the agent session a failed attempt left, so a retry can resume it rather than start over.
+  | { kind: "failed"; reason: string; cause?: string; costUsd?: number; sessionId?: string; skills?: NodeSkill[] }
 
 // What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}, {{run.branch}}.
 export type TemplateData = {
@@ -24,6 +25,8 @@ export interface RunContext {
   remainingUsd: number
   // The agent session this node last finished with, for `session: "resume"`.
   session?: string
+  // A session to resume whatever the node's `session` says: set by the engine when it retries an attempt that left one.
+  resumeSession?: string
 }
 
 export interface Executor<T extends NodeType = NodeType> {
