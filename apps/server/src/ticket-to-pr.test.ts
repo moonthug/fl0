@@ -124,6 +124,8 @@ describe("fl0-ticket-to-pr", () => {
     expect(commit[2]).not.toContain("git push")
     expect(gitCalls).toEqual([
       ["-C", expect.stringContaining(`fl0-`), "push", "--no-verify", "https://github.com/moonthug/fl0.git", `HEAD:refs/heads/fl0/${issue.identifier}`],
+      // Then the remotes, to record the push on the ones for this repo.
+      ["-C", expect.stringContaining(`fl0-`), "config", "--get-regexp", "^remote\\..*\\.url$"],
     ])
   })
 

@@ -1,7 +1,7 @@
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
 import type { GithubClient } from "./client.ts"
-import { GhError } from "./gh.ts"
+import { GhError, repoFromRemote } from "./gh.ts"
 
 // Store node args arrive as strings, so numbers and flags accept their string forms too.
 const Num = z.coerce.number().int().positive()
@@ -334,6 +334,15 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           args.push(`--force-with-lease=${ref}:${sha}`)
         }
         await git("push to", args)
+
+        // Pushed to a URL, git updates no remote-tracking ref; set the ones `git push <remote>` would, so the branch counts as pushed and the run's worktree can go.
+        const remotes = await client.git(["-C", input.path, "config", "--get-regexp", "^remote\\..*\\.url$"], {})
+        for (const line of remotes.exitCode === 0 ? remotes.stdout.split("\n") : []) {
+          const [, name, remoteUrl] = /^remote\.(.+)\.url (.+)$/.exec(line.trim()) ?? []
+          if (name && remoteUrl && repoFromRemote(remoteUrl)?.toLowerCase() === repo.toLowerCase()) {
+            await git("record the push of", ["update-ref", `refs/remotes/${name}/${branch}`, "HEAD"])
+          }
+        }
 
         return { branch, identity }
       },
