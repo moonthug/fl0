@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { validateFlow } from "./validate.ts"
+import { issueTarget, validateFlow } from "./validate.ts"
 
 const bugToPr = JSON.parse(readFileSync(new URL("../../../flows/bug-to-pr.json", import.meta.url), "utf8"))
 const clone = () => structuredClone(bugToPr)
@@ -24,7 +24,33 @@ describe("validateFlow", () => {
     const f = clone()
     delete f.edges.find((e: { id: string }) => e.id === "gates-fail").maxTraversals
 
-    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ message: expect.stringContaining("unbounded loop") }] })
+    const result = validateFlow(f)
+    const issues = result.ok ? [] : result.issues
+
+    expect(issues.map(i => i.path).sort()).toEqual(["edges.fix-gates", "edges.gates-fail"])
+    for (const issue of issues) {
+      expect(issue.message).toContain("unbounded loop")
+      expect(issue.message).not.toMatch(/\bpr\b|board-review/)
+    }
+  })
+
+  it("rejects an unbounded self-loop on its edge", () => {
+    const f = clone()
+    f.edges.push({ id: "fix-self", from: "fix", to: "fix" })
+
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "edges.fix-self", message: expect.stringContaining("through fix:") }] })
+  })
+
+  it("reports two separate unbounded loops separately", () => {
+    const f = clone()
+    delete f.edges.find((e: { id: string }) => e.id === "gates-fail").maxTraversals
+    f.edges.push({ id: "board-back", from: "board-review", to: "pr" })
+    const result = validateFlow(f)
+    const issues = result.ok ? [] : result.issues
+
+    expect(issues.map(i => i.path).sort()).toEqual(["edges.board-back", "edges.fix-gates", "edges.gates-fail", "edges.pr-board"])
+    expect(issues.find(i => i.path === "edges.pr-board")!.message).toMatch(/through (pr, board-review|board-review, pr):/)
+    expect(issues.find(i => i.path === "edges.fix-gates")!.message).not.toContain("pr")
   })
 
   it("rejects a skill that isn't in the given list, and skips the check without one", () => {
@@ -145,5 +171,23 @@ describe("validateFlow with adapters", () => {
     node(f, "pr").op = "openPR"
 
     expect(validateFlow(f).ok).toBe(true)
+  })
+})
+
+describe("issueTarget", () => {
+  it("maps node and edge paths to their target", () => {
+    expect(issueTarget("nodes.fix.prompt")).toEqual({ kind: "node", id: "fix" })
+    expect(issueTarget("nodes.fix")).toEqual({ kind: "node", id: "fix" })
+    expect(issueTarget("edges.gates-fail.when")).toEqual({ kind: "edge", id: "gates-fail" })
+  })
+
+  it("passes an array index through for the caller to resolve", () => {
+    expect(issueTarget("nodes.3.type")).toEqual({ kind: "node", id: "3" })
+  })
+
+  it("gives nothing for Flow-level paths", () => {
+    for (const path of ["nodes", "edges", "workspace.branch", "policy.guard.0", "id", ""]) {
+      expect(issueTarget(path)).toBeUndefined()
+    }
   })
 })

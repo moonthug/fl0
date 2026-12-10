@@ -57,6 +57,9 @@
 .react-flow {
   --xy-edge-stroke-selected: var(--color-primary);
 }
+.react-flow__edge.edge-invalid path {
+  stroke: var(--color-error);
+}
 .react-flow__edge.selected .react-flow__edge-path {
   stroke-width: 3;
   filter: drop-shadow(0 0 3px var(--color-primary));

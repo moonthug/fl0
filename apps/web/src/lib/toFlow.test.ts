@@ -26,3 +26,24 @@ describe("toFlow", () => {
     expect(toFlow(flow).edges.find(e => e.id === "b-b")?.label).toBe("again · max 1")
   })
 })
+
+describe("toFlow with issues", () => {
+  const invalid = { nodes: new Set(["a"]), edges: new Set(["a-b"]) }
+
+  it("flags an invalid node", () => {
+    const nodes = Object.fromEntries(toFlow(flow, invalid).nodes.map(n => [n.id, n.data.invalid]))
+
+    expect(nodes).toEqual({ a: true, b: false })
+  })
+
+  it("draws an invalid edge in the error colour", () => {
+    const edges = toFlow(flow, invalid).edges
+    const bad = edges.find(e => e.id === "a-b")!
+    const good = edges.find(e => e.id === "b-b")!
+
+    expect(bad.className).toBe("edge-invalid")
+    expect(bad.markerEnd).toMatchObject({ color: "#ff6b4e" })
+    expect(good.className).toBeUndefined()
+    expect(good.markerEnd).not.toHaveProperty("color")
+  })
+})

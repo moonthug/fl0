@@ -4,8 +4,8 @@ import { api, type SaveResult } from "../lib/api.ts"
 
 type Refusal = Extract<SaveResult, { ok: false }>
 
-// Saves the draft as the server's next version; a refused draft stays disabled until it changes again.
-export function SaveButton({ flow, dirty, onSaved }: { flow: Flow; dirty: boolean; onSaved: (flow: Flow) => void }) {
+// Saves the draft as the server's next version; a draft with issues, or one the server refused, stays disabled until it changes.
+export function SaveButton({ flow, dirty, issues, onSaved }: { flow: Flow; dirty: boolean; issues: number; onSaved: (flow: Flow) => void }) {
   const [saving, setSaving] = useState(false)
   const [refused, setRefused] = useState<{ flow: Flow; refusal: Refusal }>()
   const refusal = refused?.flow === flow ? refused.refusal : undefined
@@ -32,9 +32,9 @@ export function SaveButton({ flow, dirty, onSaved }: { flow: Flow; dirty: boolea
       <button
         type="button"
         className="btn btn-sm btn-primary"
-        disabled={!dirty || saving || refusal !== undefined}
+        disabled={!dirty || saving || issues > 0 || refusal !== undefined}
         onClick={save}
-        title={refusal?.error}
+        title={issues > 0 ? `Fix ${issues} ${issues === 1 ? "issue" : "issues"} to save` : refusal?.error}
       >
         {saving ? <span className="loading loading-spinner loading-xs" /> : null}
         Save{dirty ? "" : `d · v${flow.version}`}

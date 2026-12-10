@@ -1,9 +1,13 @@
 import { MarkerType, type Edge, type Node } from "@xyflow/react"
 import type { Flow, FlowNode } from "@fl0/graph"
+import type { IssueTargets } from "./issues.ts"
 
-export type CanvasNode = Node<{ node: FlowNode }, "step">
+export type CanvasNode = Node<{ node: FlowNode; invalid: boolean }, "step">
 
-export function toFlow(flow: Flow): { nodes: CanvasNode[]; edges: Edge[] } {
+// SVG markers take a colour, not a class, so this is the theme's --color-error written out.
+const INVALID_MARKER = { type: MarkerType.ArrowClosed, color: "#ff6b4e" }
+
+export function toFlow(flow: Flow, invalid?: IssueTargets): { nodes: CanvasNode[]; edges: Edge[] } {
   const x = new Map(flow.nodes.map(n => [n.id, n.x]))
   const runsBack = (from: string, to: string) => (x.get(to) ?? 0) < (x.get(from) ?? 0)
 
@@ -11,7 +15,7 @@ export function toFlow(flow: Flow): { nodes: CanvasNode[]; edges: Edge[] } {
     id: node.id,
     type: "step",
     position: { x: node.x, y: node.y },
-    data: { node },
+    data: { node, invalid: invalid?.nodes.has(node.id) ?? false },
   }))
 
   const edges: Edge[] = flow.edges.map(edge => ({
@@ -24,6 +28,7 @@ export function toFlow(flow: Flow): { nodes: CanvasNode[]; edges: Edge[] } {
     type: edge.from === edge.to ? "loop" : "smoothstep",
     label: [edge.label, edge.maxTraversals && `max ${edge.maxTraversals}`].filter(Boolean).join(" · ") || undefined,
     markerEnd: { type: MarkerType.ArrowClosed },
+    ...(invalid?.edges.has(edge.id) && { className: "edge-invalid", markerEnd: INVALID_MARKER }),
     animated: edge.maxTraversals !== undefined,
   }))
 

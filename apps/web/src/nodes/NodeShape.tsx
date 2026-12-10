@@ -13,20 +13,21 @@ const tone: Record<NodeType, { fill: string; line: string }> = {
   subflow: { fill: "fill-node-subflow/10", line: "stroke-node-subflow" },
 }
 
-type Props = { type: NodeType; width: number; height: number; stroke: number; selected?: boolean; className?: string }
+type Props = { type: NodeType; width: number; height: number; stroke: number; selected?: boolean; invalid?: boolean; className?: string }
 
 // A node type's flowchart symbol in its colour; the selection outline follows the shape, not a box around it.
-export function NodeShape({ type, width, height, stroke, selected = false, className = "" }: Props) {
+export function NodeShape({ type, width, height, stroke, selected = false, invalid = false, className = "" }: Props) {
   const { kind, dashed } = SHAPES[type]
   const { outline: path, details } = outline(kind, { width, height }, stroke)
+  const line = invalid ? "stroke-error" : tone[type].line
   const dash = dashed ? `${stroke * 3} ${stroke * 2}` : undefined
 
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} overflow="visible" aria-hidden className={className}>
       {selected && <path d={path} className="fill-none stroke-primary" strokeWidth={stroke + 4} strokeLinejoin="round" />}
-      <path d={path} className={`${tone[type].fill} ${tone[type].line}`} strokeWidth={stroke} strokeDasharray={dash} strokeLinejoin="round" />
+      <path d={path} className={`${tone[type].fill} ${line}`} strokeWidth={stroke} strokeDasharray={dash} strokeLinejoin="round" />
       {details.map(d => (
-        <path key={d} d={d} className={`fill-none ${tone[type].line}`} strokeWidth={stroke} strokeDasharray={dash} />
+        <path key={d} d={d} className={`fill-none ${line}`} strokeWidth={stroke} strokeDasharray={dash} />
       ))}
     </svg>
   )

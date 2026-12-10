@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest"
+import { validateFlow, type Flow, type Issue } from "@fl0/graph"
+import { emptyFlow } from "./draft.ts"
+import { issueTargets } from "./issues.ts"
+
+const flow = (): Flow => ({
+  ...emptyFlow(),
+  nodes: [
+    { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+    { id: "write", type: "agent", label: "Write", prompt: "Go", output: { type: "object" }, x: 300, y: 0 },
+    { id: "check", type: "gate", label: "Check", cmd: ["true"], x: 600, y: 0 },
+    { id: "done", type: "script", label: "Done", cmd: ["true"], x: 900, y: 0 },
+  ],
+  edges: [
+    { id: "start-write", from: "start", to: "write" },
+    { id: "write-check", from: "write", to: "check" },
+    { id: "check-fail", from: "check", to: "write", when: "output.exitCode != 0", maxTraversals: 3 },
+    { id: "check-pass", from: "check", to: "done", when: "output.exitCode = 0" },
+  ],
+} as Flow)
+
+const targets = (f: Flow) => {
+  const result = validateFlow(f)
+
+  return issueTargets(f, result.ok ? [] : result.issues)
+}
+
+describe("issueTargets", () => {
+  it("marks nothing on a valid Flow", () => {
+    expect(targets(flow())).toEqual({ nodes: new Set(), edges: new Set() })
+  })
+
+  it("marks the edges of an unbounded loop, and nothing downstream", () => {
+    const f = flow()
+    delete f.edges.find(e => e.id === "check-fail")!.maxTraversals
+
+    expect(targets(f)).toEqual({ nodes: new Set(), edges: new Set(["write-check", "check-fail"]) })
+  })
+
+  it("marks the node with a broken template", () => {
+    const f = flow()
+    const write = f.nodes.find(n => n.id === "write")!
+    if (write.type === "agent") write.prompt = "Use {{nodes.nope.x}}"
+
+    expect(targets(f)).toEqual({ nodes: new Set(["write"]), edges: new Set() })
+  })
+
+  it("marks the edge with a bad condition", () => {
+    const f = flow()
+    f.edges.find(e => e.id === "check-pass")!.when = "output.exitCode = ("
+
+    expect(targets(f)).toEqual({ nodes: new Set(), edges: new Set(["check-pass"]) })
+  })
+
+  it("resolves an array index from a parse error to the id at that index", () => {
+    const issues: Issue[] = [{ path: "nodes.2.type", message: "bad" }, { path: "edges.1.from", message: "bad" }]
+
+    expect(issueTargets(flow(), issues)).toEqual({ nodes: new Set(["check"]), edges: new Set(["write-check"]) })
+  })
+
+  it("marks nothing for a Flow-level issue", () => {
+    const issues: Issue[] = [{ path: "workspace.branch", message: "bad" }, { path: "nodes", message: "bad" }]
+
+    expect(issueTargets(flow(), issues)).toEqual({ nodes: new Set(), edges: new Set() })
+  })
+})
