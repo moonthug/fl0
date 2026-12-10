@@ -16,4 +16,5 @@ fl0 runs **Flows**: graphs drawn on a canvas and executed by an engine. Use the 
 - Tailwind only sees complete class names, so map node types to full class strings (see `apps/web/src/nodes/NodeCard.tsx`), never `border-node-${type}`.
 - The custom daisyUI theme in `apps/web/src/app.css` defines every size, radius and border variable; components render without padding if one is missing.
 - A new dependency with an install script fails `pnpm install` until approved: `pnpm approve-builds <package>`.
+- Name each migration for what it adds: `pnpm --filter @fl0/db db:generate --name <what_it_adds>`. Without `--name`, drizzle-kit makes up a random one.
 - Comments are one line and say why.

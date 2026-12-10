@@ -1,14 +1,16 @@
 import { resolve } from "node:path"
+import { FlowVersions, openDb } from "@fl0/db"
 import { SkillLibrary } from "@fl0/engine"
 import { adapters } from "./adapters.ts"
 import { browse, loadSteps } from "./browse.ts"
 import { makeEngine } from "./engine.ts"
 import { describeFlows, FlowFolder } from "./flows.ts"
-import { fl0Home, flowsDir, libraryDir, release, repoRoot, workRepo } from "./paths.ts"
+import { dbPath, fl0Home, flowsDir, libraryDir, release, repoRoot, workRepo } from "./paths.ts"
 import { currentPinning, needsRelease } from "./pinning.ts"
 import { launcherPath, Releases, toolPaths } from "./releases.ts"
 import { printEvent } from "./run-printer.ts"
-import { Watcher } from "./watch.ts"
+import { flowLoader, processWaits } from "./waiting.ts"
+import { Watcher, engineRuns, startWatching, stopWatching } from "./watch.ts"
 
 // Where the user ran fl0: pnpm rewrites INIT_CWD under --dir, so the release launcher passes FL0_CWD.
 const cwd = process.env.FL0_CWD ?? process.env.INIT_CWD ?? process.cwd()
@@ -96,23 +98,24 @@ async function watch(files: string[]) {
   })
 
   const { engine, log, telemetry } = makeEngine(library)
-  const watcher = new Watcher({
-    flows,
-    adapters,
-    start: (flow, trigger, signal) => {
-      const runId = engine.start(flow, trigger)
-      const unsubscribe = log.subscribe(runId, printEvent)
-
-      return { runId, done: engine.run(runId, signal).finally(unsubscribe) }
-    },
-  })
+  // Each run is printed until it finishes: the ones it starts, and the ones it takes on, as after a restart.
+  const follow = (runId: string) => {
+    const unsubscribe = log.subscribe(runId, e => {
+      printEvent(e)
+      if (e.kind === "run.finished") unsubscribe()
+    })
+    for (const e of log.read(runId)) printEvent(e)
+  }
+  // Runs this watcher leaves waiting on a person stay its own while it runs, and are picked up again after a restart.
+  const waits = processWaits("watch", openDb(dbPath), { engine, log, load: flowLoader(new FlowVersions(openDb(dbPath)), folder), follow })
+  const watcher = new Watcher({ flows, adapters, start: engineRuns(engine, waits, follow) })
 
   let count: number
   try {
-    count = await watcher.start()
+    count = await startWatching(watcher, waits)
   } catch (err) {
     console.log((err as Error).message)
-    await watcher.stop()
+    await stopWatching(watcher, waits)
 
     return 1
   }
@@ -129,7 +132,7 @@ async function watch(files: string[]) {
   })
   const running = watcher.running()
   console.log(running.length ? `stopping; waiting for ${running.map(r => `${r.runId} (${r.subject})`).join(", ")}` : "stopping")
-  await watcher.stop()
+  await stopWatching(watcher, waits)
   await telemetry?.shutdown()
 
   return 0

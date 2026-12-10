@@ -24,3 +24,20 @@ export const events = sqliteTable("events", {
   payload: text("payload", { mode: "json" }).notNull(),
   at: text("at").notNull(),
 })
+
+// Which process looks after a waiting run (ADR 0006): it answers, times out and resumes it until expires_at, in ms.
+export const runLeases = sqliteTable("run_leases", {
+  runId: text("run_id").primaryKey(),
+  owner: text("owner").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+})
+
+// Answers given in one process for a run another holds the lease on; the holder takes and applies them.
+export const runAnswers = sqliteTable("run_answers", {
+  seq: integer("seq").primaryKey({ autoIncrement: true }),
+  runId: text("run_id").notNull(),
+  nodeId: text("node_id").notNull(),
+  answer: text("answer").notNull(),
+  at: text("at").notNull(),
+  takenAt: text("taken_at"),
+})

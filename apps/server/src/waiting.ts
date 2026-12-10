@@ -1,4 +1,5 @@
-import type { FlowVersions, SqliteEventLog } from "@fl0/db"
+import { randomUUID } from "node:crypto"
+import { RunAnswers, RunLeases, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
 import { NotWaitingError, type Engine, type RunOutcome } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import type { FlowFolder } from "./flows.ts"
@@ -16,25 +17,78 @@ export function flowLoader(versions: FlowVersions, flows: FlowFolder): FlowLoade
   }
 }
 
-export type HumanWaitsDeps = { engine: Engine; log: SqliteEventLog; load: FlowLoader; now?: () => number }
+// leases and answers make it share fl0.db with other processes (ADR 0006); without them it looks after every waiting run it finds.
+export type HumanWaitsDeps = {
+  engine: Engine
+  log: SqliteEventLog
+  load: FlowLoader
+  now?: () => number
+  leases?: RunLeases
+  answers?: RunAnswers
+  // How often start() renews leases, takes posted answers and looks for runs to take over.
+  pollMs?: number
+  // Called when this process takes on a run it didn't start, so fl0 watch can print it.
+  follow?: (runId: string) => void
+}
+
+// Where an answer went: applied here, posted for the process that holds the run, or nowhere.
+export type Offered =
+  | { ok: true; queued: false }
+  | { ok: true; queued: true; owner: string }
+  | { ok: false; reason: "not waiting" | "no owner" }
 
 // setTimeout overflows past about 24.8 days, so a longer wait re-arms on the way.
 const MAX_DELAY = 2 ** 31 - 1
 
-// Runs waiting on people: a timer per waiting node calls engine.timeout, and resume() finds them again after a restart.
+// Runs waiting on people, for both fl0 serve and fl0 watch: a timer per waiting node calls engine.timeout,
+// answers resume them, and resume() finds them again after a restart. With leases, only the run's owner acts on it.
 export class HumanWaits {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
+  // Runs this process holds the lease on.
+  private readonly held = new Set<string>()
   private readonly now: () => number
+  private ticker?: ReturnType<typeof setInterval>
+  // Stops the runs this process resumed after an answer or a timeout; close() waits for them.
+  private readonly controller = new AbortController()
+  private readonly going = new Set<Promise<void>>()
+  private closed = false
 
   constructor(private readonly deps: HumanWaitsDeps) {
     this.now = deps.now ?? Date.now
   }
 
+  // Ticks every pollMs until close().
+  start() {
+    this.ticker ??= setInterval(() => void this.tick().catch(err => console.error("looking after waiting runs failed:", err)), this.deps.pollMs ?? 2_000)
+  }
+
+  // Renews the leases held, applies answers posted for those runs, and takes over runs whose owner is gone.
+  // The run list is read once per tick: it scans the whole event log.
+  async tick(): Promise<void> {
+    const runs = this.deps.log.runs()
+    const status = new Map(runs.map(r => [r.id, r.status]))
+    for (const runId of [...this.held]) {
+      // Another process may have finished it since: its lease isn't to be taken again.
+      const s = status.get(runId)
+      if (s !== "waiting" && s !== "running") {
+        this.drop(runId)
+        continue
+      }
+      if (!this.hold(runId)) continue
+      for (const { nodeId, answer } of this.deps.answers?.take(runId) ?? []) void this.answer(runId, nodeId, answer)
+    }
+    await this.resume(runs)
+  }
+
   // Follows a run the engine is driving: arms timers when it waits, and finishes it in the log if the engine throws.
   track(runId: string, outcome: Promise<RunOutcome | undefined>): Promise<void> {
-    return outcome.then(
+    if (this.closed) return outcome.then(() => {}, () => {})
+    this.hold(runId)
+
+    const tracked: Promise<void> = outcome.then(
       () => this.arm(runId),
       err => {
+        this.settle(runId)
         // Someone else answered first, so this answer is simply too late.
         if (err instanceof NotWaitingError) return
         console.error(`run ${runId} failed:`, err)
@@ -43,7 +97,10 @@ export class HumanWaits {
           this.deps.log.append({ kind: "run.finished", runId, status: "failed", reason: (err as Error).message })
         }
       },
-    )
+    ).finally(() => this.going.delete(tracked))
+    this.going.add(tracked)
+
+    return tracked
   }
 
   // Whether nodeId waits in runId, giving the engine the run's Flow first if this process didn't start it.
@@ -51,35 +108,85 @@ export class HumanWaits {
   async isWaiting(runId: string, nodeId: string): Promise<boolean> {
     const run = this.deps.log.runs().find(r => r.id === runId)
     if (run?.status !== "waiting" && !this.deps.engine.knows(runId)) return false
-    if (!(await this.adopt(runId))) return false
+    if (!run || !(await this.adopt(run))) return false
 
     return this.deps.engine.waiting(runId).some(w => w.nodeId === nodeId)
+  }
+
+  // An answer from the canvas: applied here if this process holds or can take the run, else posted to its owner.
+  async offer(runId: string, nodeId: string, answer: string): Promise<Offered> {
+    if (!(await this.isWaiting(runId, nodeId))) return { ok: false, reason: "not waiting" }
+    if (this.hold(runId)) {
+      void this.answer(runId, nodeId, answer)
+
+      return { ok: true, queued: false }
+    }
+    const owner = this.deps.leases?.holder(runId)
+    if (!owner || !this.deps.answers) return { ok: false, reason: "no owner" }
+    this.deps.answers.post(runId, nodeId, answer)
+
+    return { ok: true, queued: true, owner }
   }
 
   answer(runId: string, nodeId: string, answer: string): Promise<void> {
     this.clear(runId, nodeId)
 
-    return this.track(runId, this.deps.engine.answer(runId, nodeId, answer))
+    return this.track(runId, this.deps.engine.answer(runId, nodeId, answer, this.controller.signal))
   }
 
-  // Re-arms every run left waiting; a deadline already past times out at once.
+  // Re-arms every run left waiting that no other live process holds; a deadline already past times out at once.
   // A running run is armed only if this engine drives it: another process may still be working on it, and both would run its nodes.
-  async resume(): Promise<void> {
-    for (const run of this.deps.log.runs()) {
+  async resume(runs = this.deps.log.runs()): Promise<void> {
+    for (const run of runs) {
       const mine = run.status === "running" && this.deps.engine.knows(run.id)
       if (run.status !== "waiting" && !mine) continue
-      if (await this.adopt(run.id)) this.arm(run.id)
+      if (!this.held.has(run.id) && !this.hold(run.id)) continue
+      if (await this.adopt(run)) this.arm(run.id)
+      else this.settle(run.id)
     }
   }
 
-  close() {
+  // Stops looking after runs and frees their leases at once; they stay waiting in fl0.db for the next process.
+  // Stops the runs it resumed and waits for them to end, so none is left running with nobody driving it.
+  async close(): Promise<void> {
+    this.closed = true
+    clearInterval(this.ticker)
+    this.ticker = undefined
     this.timers.forEach(clearTimeout)
     this.timers.clear()
+    this.controller.abort()
+    await Promise.allSettled([...this.going])
+    for (const runId of this.held) this.deps.leases?.release(runId)
+    this.held.clear()
   }
 
-  private async adopt(runId: string): Promise<boolean> {
-    const run = this.deps.log.runs().find(r => r.id === runId)
-    if (!run) return false
+  // Takes or renews the run's lease; on losing it, drops the run's timers so only its new owner acts.
+  private hold(runId: string): boolean {
+    if (!this.deps.leases || this.deps.leases.acquire(runId)) {
+      this.held.add(runId)
+
+      return true
+    }
+    this.held.delete(runId)
+    for (const key of [...this.timers.keys()]) if (key.startsWith(`${runId}/`)) this.clear(runId, key.slice(runId.length + 1))
+
+    return false
+  }
+
+  // The run is over: its timers stop and its lease goes back, if it is still ours.
+  private drop(runId: string) {
+    for (const key of [...this.timers.keys()]) if (key.startsWith(`${runId}/`)) this.clear(runId, key.slice(runId.length + 1))
+    this.settle(runId)
+  }
+
+  // The run no longer waits here: its lease goes back.
+  private settle(runId: string) {
+    if (!this.held.delete(runId)) return
+    this.deps.leases?.release(runId)
+  }
+
+  private async adopt(run: RunSummary): Promise<boolean> {
+    const runId = run.id
     if (this.deps.engine.knows(runId)) return true
 
     const flow = await this.deps.load(run.flowId, run.flowVersion)
@@ -89,12 +196,19 @@ export class HumanWaits {
       return false
     }
     this.deps.engine.adopt(flow, runId)
+    this.deps.follow?.(runId)
 
     return true
   }
 
+  // Arms a timer per waiting node, or gives the lease back when nothing waits.
+  // Channel listeners for a waiting node will start here and stop in clear(), once channels exist.
   private arm(runId: string) {
-    for (const { nodeId, until } of this.deps.engine.waiting(runId)) {
+    if (this.closed) return
+    const waiting = this.deps.engine.waiting(runId)
+    if (!waiting.length) return this.settle(runId)
+
+    for (const { nodeId, until } of waiting) {
       const key = `${runId}/${nodeId}`
       if (this.timers.has(key)) continue
 
@@ -102,7 +216,9 @@ export class HumanWaits {
       this.timers.set(key, setTimeout(() => {
         this.timers.delete(key)
         if (delay > MAX_DELAY) return this.arm(runId)
-        void this.track(runId, this.deps.engine.timeout(runId, nodeId))
+        // Only the run's owner times it out; the engine itself ignores a run that has finished since.
+        if (!this.hold(runId)) return
+        void this.track(runId, this.deps.engine.timeout(runId, nodeId, this.controller.signal))
       }, Math.min(delay, MAX_DELAY)))
     }
   }
@@ -112,4 +228,11 @@ export class HumanWaits {
     clearTimeout(this.timers.get(key))
     this.timers.delete(key)
   }
+}
+
+// The waits of one fl0 serve or fl0 watch process, sharing runs with the others on db through leases and the answer mailbox.
+export function processWaits(kind: "serve" | "watch", db: Db, deps: Omit<HumanWaitsDeps, "leases" | "answers">): HumanWaits {
+  const leases = new RunLeases(db, `${kind}:${process.pid}:${randomUUID().slice(0, 8)}`)
+
+  return new HumanWaits({ ...deps, leases, answers: new RunAnswers(db) })
 }

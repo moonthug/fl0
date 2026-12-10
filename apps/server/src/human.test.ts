@@ -45,7 +45,7 @@ describe("human nodes on the server", () => {
     writeFileSync(join(dir, "ask-flow.json"), JSON.stringify(ask))
     writeFileSync(join(dir, "ask-side.json"), JSON.stringify(askSide))
   })
-  afterEach(() => waits.splice(0).forEach(w => w.close()))
+  afterEach(() => Promise.all(waits.splice(0).map(w => w.close())))
 
   // One server process: its own engine and log on the shared db, as after each restart.
   const boot = (now = () => Date.now()) => {
@@ -106,7 +106,7 @@ describe("human nodes on the server", () => {
   it("takes the timeout edge after a restart", async () => {
     const first = boot()
     const runId = await startWaiting(first.app, first.log)
-    first.human.close()
+    await first.human.close()
 
     // A new process with a clock past the deadline finds the waiting run in the log.
     const second = boot(() => Date.now() + 31 * 60_000)
@@ -136,7 +136,7 @@ describe("human nodes on the server", () => {
     const first = boot()
     const runId = await startWaiting(first.app, first.log, askSide.id)
     expect(nodesRun(first.log, runId)).toEqual(["start", "ask", "side"])
-    first.human.close()
+    await first.human.close()
 
     const second = boot(() => Date.now() + 31 * 60_000)
     await second.human.resume()
@@ -160,7 +160,7 @@ describe("human nodes on the server", () => {
   it("answers a run after a restart", async () => {
     const first = boot()
     const runId = await startWaiting(first.app, first.log)
-    first.human.close()
+    await first.human.close()
 
     const second = boot()
     await second.human.resume()
