@@ -16,6 +16,8 @@ export interface GithubOptions {
   git?: Git
   // Where push sends git, https://github.com unless a test points it at a local server.
   gitBase?: string
+  // How push gets commits to GitHub: "github" has GitHub make and sign them through the API; else FL0_GITHUB_SIGN_COMMITS, else "off".
+  signCommits?: SignCommits
   // Where the origin remote is read from when no repo is given.
   cwd?: string
   pollMs?: number
@@ -24,11 +26,14 @@ export interface GithubOptions {
   onError?: (err: Error) => void
 }
 
-// One call of git. Tests pass a recorder in its place.
-export type Git = (args: string[], env: Record<string, string>) => Promise<{ exitCode: number; stdout: string; stderr: string }>
+export type SignCommits = "off" | "github"
+const SIGN_MODES: readonly string[] = ["off", "github"]
 
-export const execaGit: Git = async (args, env) => {
-  const result = await execa("git", args, { reject: false, env })
+// One call of git. Tests pass a recorder in its place; base64 keeps a binary blob's bytes intact.
+export type Git = (args: string[], env: Record<string, string>, opts?: { encoding?: "base64" }) => Promise<{ exitCode: number; stdout: string; stderr: string }>
+
+export const execaGit: Git = async (args, env, opts) => {
+  const result = await execa("git", args, { reject: false, env, ...(opts?.encoding && { encoding: opts.encoding }) })
 
   return { exitCode: result.exitCode ?? 1, stdout: result.stdout, stderr: result.stderr }
 }
@@ -40,10 +45,16 @@ export class GithubClient {
   private env: Record<string, string> = {}
   private defaultRepo?: string
   private connecting?: Promise<void>
+  private sign: SignCommits = "off"
 
   constructor(private readonly options: GithubOptions) {
     this.gh = options.gh ?? execaGh
     this.git = options.git ?? execaGit
+  }
+
+  // Read after connect(); never needs a signing key on this machine, only the App's token.
+  get signCommits(): SignCommits {
+    return this.sign
   }
 
   get gitBase(): string {
@@ -133,6 +144,9 @@ export class GithubClient {
   }
 
   private async resolve() {
+    const sign = this.options.signCommits ?? (process.env.FL0_GITHUB_SIGN_COMMITS || "off")
+    if (!SIGN_MODES.includes(sign)) throw new Error(`github: FL0_GITHUB_SIGN_COMMITS is ${sign}; use off or github`)
+    this.sign = sign as SignCommits
     this.defaultRepo = this.options.repo ?? process.env.FL0_GITHUB_REPO ?? (await this.originRepo())
     if (!this.defaultRepo) throw new Error("github: no repo; set FL0_GITHUB_REPO or pass repo")
 

@@ -38,7 +38,7 @@ function stubGh(routes: [string, Reply | Reply[]][]): { gh: Gh; calls: Call[] } 
 
 // A Flow run sets FL0_GITHUB_ACCOUNT for its gates, which would send the stub gh an auth call it doesn't answer.
 beforeEach(() => {
-  for (const name of ["FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION"]) vi.stubEnv(name, "")
+  for (const name of ["FL0_GITHUB_SIGN_COMMITS", "FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION"]) vi.stubEnv(name, "")
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -95,6 +95,13 @@ describe("connect", () => {
     const err = await github.connect().catch((e: Error) => e)
     expect(String(err)).toMatch(/gh can't be run \(not found on PATH, exit 127\)/)
     expect(String(err)).not.toMatch(/no login/)
+  })
+
+  it("refuses a signing mode it doesn't know", async () => {
+    vi.stubEnv("FL0_GITHUB_SIGN_COMMITS", "gpg")
+    const { github } = adapter([])
+
+    await expect(github.connect()).rejects.toThrow("github: FL0_GITHUB_SIGN_COMMITS is gpg; use off or github")
   })
 
   it("says gh can't be run when the repo check finds no gh", async () => {
@@ -645,11 +652,13 @@ describe("push", { timeout: 20_000 }, () => {
   // Records each git call, then runs it for real with the GitHub URL swapped for the local bare repo, unless told to leave it.
   function recordingGit(fails = false, { swap = true, env: extra = {} as Record<string, string> } = {}) {
     const calls: { args: string[]; env: Record<string, string> }[] = []
-    const git: Git = async (args, env) => {
+    const git: Git = async (args, env, opts) => {
       calls.push({ args, env })
       if (fails) return { exitCode: 128, stdout: "", stderr: `fatal: auth failed for ${TOKEN} (${BASIC})` }
       try {
-        const stdout = execFileSync("git", args.map(a => swap && a.startsWith("https://github.com/") ? bare : a), { env: { ...process.env, ...env, ...extra }, encoding: "utf8", stdio: "pipe" })
+        const out = execFileSync("git", args.map(a => swap && a.startsWith("https://github.com/") ? bare : a), { env: { ...process.env, ...env, ...extra }, stdio: "pipe" })
+        // Like execaGit: text loses its final newline, base64 keeps every byte.
+        const stdout = opts?.encoding === "base64" ? out.toString("base64") : out.toString("utf8").replace(/\r?\n$/, "")
         return { exitCode: 0, stdout, stderr: "" }
       } catch (err: any) {
         return { exitCode: err.status ?? 1, stdout: "", stderr: String(err.stderr) }
@@ -667,7 +676,7 @@ describe("push", { timeout: 20_000 }, () => {
 
     const out = await runOp(github, "push", { path: work, branch: "fl0/FL0-85" })
 
-    expect(out).toEqual({ branch: "fl0/FL0-85", identity: {
+    expect(out).toEqual({ branch: "fl0/FL0-85", signCommits: "off", identity: {
       name: "fl0-bot[bot]", email: "9001+fl0-bot[bot]@users.noreply.github.com",
       author: "fl0-bot[bot] <9001+fl0-bot[bot]@users.noreply.github.com>",
     } })
@@ -861,6 +870,140 @@ describe("push", { timeout: 20_000 }, () => {
     expect(calls.find(c => c.args.join(" ").startsWith("repo view other/repo"))!.env).toEqual({ GH_TOKEN: "ghs_other" })
     expect(Object.values(gitCalls[0]!.env)).toContain(`AUTHORIZATION: basic ${Buffer.from("x-access-token:ghs_other").toString("base64")}`)
     expect(gitCalls[0]!.args).toContain("https://github.com/other/repo.git")
+  })
+
+  it("with signCommits off, pushes with git and makes no API commits", async () => {
+    const { git, calls } = recordingGit()
+    const { github, calls: ghCalls } = adapter([], { fetch: stubApi(appRoutes()).fetch, git, signCommits: "off" })
+
+    const out = await runOp(github, "push", { path: work, branch: "a" })
+
+    expect(out.signCommits).toBe("off")
+    expect(calls[0]!.args.slice(2, 4)).toEqual(["push", "--no-verify"])
+    expect(ghCalls.some(c => c.args.some(a => a.includes("git/blobs")))).toBe(false)
+    expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(sh(work, "rev-parse", "HEAD").trim())
+  })
+
+  describe("with signCommits github", () => {
+    const API = `repos/${REPO}`
+    const bodyOf = (args: string[]) => JSON.parse(readFileSync(args[args.indexOf("--input") + 1]!, "utf8"))
+    const commit = (...args: string[]) => sh(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", ...args)
+    let base: string
+    let local: string[]
+
+    // A base GitHub has, then two local commits: one adds a file, the next deletes one.
+    beforeEach(() => {
+      sh(work, "remote", "add", "origin", `https://github.com/${REPO}.git`)
+      writeFileSync(join(work, "old.txt"), "old\n")
+      sh(work, "add", "old.txt")
+      commit("-m", "base")
+      base = sh(work, "rev-parse", "HEAD").trim()
+      sh(work, "update-ref", "refs/remotes/origin/main", base)
+      writeFileSync(join(work, "a.txt"), "hello\n")
+      sh(work, "add", "a.txt")
+      commit("-m", "add a", "-m", "with a body")
+      sh(work, "rm", "-q", "old.txt")
+      commit("-m", "drop old")
+      local = sh(work, "rev-list", "--reverse", `${base}..HEAD`).trim().split("\n")
+    })
+
+    // Stands in for GitHub's git API: each commit it makes is a real one with the local tree, made by "GitHub", so the worktree can point at it.
+    function gitApi(remote: string | undefined, refReply?: Reply) {
+      const bodies: { blobs: any[]; trees: any[]; commits: any[]; refs: any[] } = { blobs: [], trees: [], commits: [], refs: [] }
+      const record = (kind: keyof typeof bodies, reply: (body: any) => unknown) => (args: string[]) => {
+        const body = bodyOf(args)
+        bodies[kind].push(body)
+
+        return ok(reply(body))
+      }
+      const trees = local.map(c => sh(work, "rev-parse", `${c}^{tree}`).trim())
+      const made: string[] = []
+      const routes: [string, Reply | Reply[]][] = [
+        [`api ${API}/git/ref/heads/b`, remote ? ok({ object: { sha: remote } }) : fail("gh: Not Found (HTTP 404)")],
+        [`api ${API}/git/commits/${base}`, ok({ sha: base, tree: { sha: sh(work, "rev-parse", `${base}^{tree}`).trim() } })],
+        [`api --method POST ${API}/git/blobs`, record("blobs", () => ({ sha: "blob1" }))],
+        [`api --method POST ${API}/git/trees`, trees.map(sha => record("trees", () => ({ sha })))],
+        [`api --method POST ${API}/git/commits`, record("commits", body => {
+          const sha = execFileSync("git", ["-c", "commit.gpgsign=false", "commit-tree", body.tree, ...body.parents.flatMap((p: string) => ["-p", p]), "-m", body.message], {
+            cwd: work, encoding: "utf8",
+            env: { ...process.env, GIT_AUTHOR_NAME: body.author.name, GIT_AUTHOR_EMAIL: body.author.email, GIT_COMMITTER_NAME: "GitHub", GIT_COMMITTER_EMAIL: "noreply@github.com" },
+          }).trim()
+          made.push(sha)
+
+          return { sha, tree: { sha: body.tree } }
+        })],
+        [`api --method PATCH ${API}/git/refs/heads/b`, refReply ?? record("refs", () => ({}))],
+        [`api --method POST ${API}/git/refs`, record("refs", () => ({}))],
+      ]
+
+      return { routes, bodies, made }
+    }
+
+    it("makes each new commit through the API, unsigned locally and without a committer, and moves the worktree onto them", async () => {
+      const api = gitApi(undefined)
+      const { git, calls } = recordingGit()
+      const { github, calls: ghCalls } = adapter(api.routes, { fetch: stubApi(appRoutes()).fetch, git, signCommits: "github" })
+
+      const out = await runOp(github, "push", { path: work, branch: "b" })
+
+      expect(out.signCommits).toBe("github")
+      expect(api.bodies.blobs).toEqual([{ content: Buffer.from("hello\n").toString("base64"), encoding: "base64" }])
+      expect(api.bodies.trees).toHaveLength(2)
+      expect(api.bodies.trees[0]).toEqual({ base_tree: sh(work, "rev-parse", `${base}^{tree}`).trim(), tree: [{ path: "a.txt", mode: "100644", type: "blob", sha: "blob1" }] })
+      expect(api.bodies.trees[1].tree).toEqual([{ path: "old.txt", mode: "100644", type: "blob", sha: null }])
+      expect(api.bodies.commits.map(c => c.message)).toEqual(["add a\n\nwith a body\n", "drop old\n"])
+      for (const c of api.bodies.commits) {
+        expect(c.author.name).toBe("fl0-bot[bot]")
+        expect(c.author.date).toMatch(/^\d{4}-\d\d-\d\dT/)
+        expect(c).not.toHaveProperty("committer")
+      }
+      expect(api.bodies.commits[0].parents).toEqual([base])
+      expect(api.bodies.commits[1].parents).toEqual([api.made[0]])
+      expect(api.bodies.refs).toEqual([{ ref: "refs/heads/b", sha: api.made[1] }])
+      const order = ghCalls.map(c => c.args.join(" ")).filter(l => l.includes("--method"))
+      expect(order.at(-1)).toContain(`POST ${API}/git/refs`)
+      expect(calls.some(c => c.args.includes("push"))).toBe(false)
+
+      expect(sh(work, "rev-parse", "HEAD").trim()).toBe(api.made[1])
+      expect(sh(work, "rev-parse", "refs/remotes/origin/b").trim()).toBe(api.made[1])
+      expect(sh(work, "status", "--porcelain")).toBe("")
+      expect(sh(work, "log", "-1", "--format=%cn")).toBe("GitHub\n")
+    })
+
+    it("without force, moves an existing branch only as a fast-forward", async () => {
+      const api = gitApi(base)
+      const { github } = adapter(api.routes, { fetch: stubApi(appRoutes()).fetch, git: recordingGit().git, signCommits: "github" })
+
+      await runOp(github, "push", { path: work, branch: "b" })
+
+      expect(api.bodies.refs).toEqual([{ sha: api.made[1], force: false }])
+    })
+
+    it("fails as git push would when GitHub refuses a non-fast-forward", async () => {
+      const api = gitApi(base, fail("gh: Update is not a fast forward (HTTP 422)"))
+      const { github } = adapter(api.routes, { fetch: stubApi(appRoutes()).fetch, git: recordingGit().git, signCommits: "github" })
+
+      await expect(runOp(github, "push", { path: work, branch: "b" })).rejects.toThrow(/github: push to acme\/widgets b failed: .*fast forward/)
+      expect(sh(work, "rev-parse", "HEAD").trim()).toBe(local[1])
+    })
+
+    it("with force, forces the branch to the new head", async () => {
+      const api = gitApi(base)
+      const { github } = adapter(api.routes, { fetch: stubApi(appRoutes()).fetch, git: recordingGit().git, signCommits: "github" })
+
+      await runOp(github, "push", { path: work, branch: "b", force: true })
+
+      expect(api.bodies.refs).toEqual([{ sha: api.made[1], force: true }])
+    })
+
+    it("reads the mode from FL0_GITHUB_SIGN_COMMITS", async () => {
+      vi.stubEnv("FL0_GITHUB_SIGN_COMMITS", "github")
+      const api = gitApi(undefined)
+      const { github } = adapter(api.routes, { fetch: stubApi(appRoutes()).fetch, git: recordingGit().git })
+
+      expect((await runOp(github, "push", { path: work, branch: "b" })).signCommits).toBe("github")
+      expect(api.bodies.commits).toHaveLength(2)
+    })
   })
 
   it("needs the App", async () => {

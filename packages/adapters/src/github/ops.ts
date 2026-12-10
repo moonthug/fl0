@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
 import type { GithubClient } from "./client.ts"
+import { pushThroughApi } from "./api-push.ts"
 import { GhError, repoFromRemote } from "./gh.ts"
 
 // Store node args arrive as strings, so numbers and flags accept their string forms too.
@@ -323,6 +324,8 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
       output: z.object({
         branch: z.string(),
         identity: Identity,
+        // How the commits got there, so a run's event log shows it.
+        signCommits: z.enum(["off", "github"]),
       }),
       run: async input => {
         const repo = await client.repo(input.repo)
@@ -339,14 +342,36 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         const url = `${client.gitBase}/${repo}.git`
         const ref = `refs/heads/${branch}`
         const env = pushEnv(url, basic)
-        const git = async (what: string, args: string[]) => {
-          const result = await client.git(["-C", input.path, ...args], env)
+        const git = async (what: string, args: string[], opts?: { encoding?: "base64" }) => {
+          const result = await client.git(["-C", input.path, ...args], env, opts)
           if (result.exitCode !== 0) {
             const said = (result.stderr || result.stdout).replaceAll(token, "***").replaceAll(basic, "***").trim().slice(-500)
             throw new Error(`github: git ${what} ${repo} ${branch} exited ${result.exitCode}: ${said}`)
           }
 
           return result.stdout
+        }
+        // The remotes naming this repo, whose tracking refs `git push <remote>` would set.
+        const sameRepo = async () => {
+          const remotes = await client.git(["-C", input.path, "config", "--get-regexp", "^remote\\..*\\.url$"], {})
+          return (remotes.exitCode === 0 ? remotes.stdout.split("\n") : []).flatMap(line => {
+            const [, name, remoteUrl] = /^remote\.(.+)\.url (.+)$/.exec(line.trim()) ?? []
+            return name && remoteUrl && repoFromRemote(remoteUrl)?.toLowerCase() === repo.toLowerCase() ? [name] : []
+          })
+        }
+        // Pushed to a URL or through the API, git updates no remote-tracking ref; set them, so the branch counts as pushed and the run's worktree can go.
+        const recordPush = async (names: string[]) => {
+          for (const name of names) await git("record the push of", ["update-ref", `refs/remotes/${name}/${branch}`, "HEAD"])
+        }
+
+        if (client.signCommits === "github") {
+          const remotes = await sameRepo()
+          const post = <T>(method: string, path: string, body: unknown) =>
+            withBody(body, file => client.json<T>(["api", "--method", method, `repos/${repo}/${path}`, "--input", file]))
+          await pushThroughApi(client, { repo, branch, force: input.force, identity, remotes, path: input.path, git, post })
+          await recordPush(remotes)
+
+          return { branch, identity, signCommits: client.signCommits }
         }
 
         // --no-verify, because a pre-push hook in the workspace would run with the token in its env.
@@ -359,17 +384,9 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           args.push(`--force-with-lease=${ref}:${sha}`)
         }
         await git("push to", args)
+        await recordPush(await sameRepo())
 
-        // Pushed to a URL, git updates no remote-tracking ref; set the ones `git push <remote>` would, so the branch counts as pushed and the run's worktree can go.
-        const remotes = await client.git(["-C", input.path, "config", "--get-regexp", "^remote\\..*\\.url$"], {})
-        for (const line of remotes.exitCode === 0 ? remotes.stdout.split("\n") : []) {
-          const [, name, remoteUrl] = /^remote\.(.+)\.url (.+)$/.exec(line.trim()) ?? []
-          if (name && remoteUrl && repoFromRemote(remoteUrl)?.toLowerCase() === repo.toLowerCase()) {
-            await git("record the push of", ["update-ref", `refs/remotes/${name}/${branch}`, "HEAD"])
-          }
-        }
-
-        return { branch, identity }
+        return { branch, identity, signCommits: client.signCommits }
       },
     }),
 
