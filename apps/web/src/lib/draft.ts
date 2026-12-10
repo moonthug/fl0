@@ -13,9 +13,10 @@ const REQUIRED: Record<NodeType, Record<string, unknown>> = {
   subflow: { flow: "" },
 }
 
-export function emptyFlow(): Flow {
+// `taken` is the ids of saved Flows, so a second New Flow doesn't overwrite the first.
+export function emptyFlow(taken: Iterable<string> = []): Flow {
   return {
-    id: "new-flow",
+    id: uniqueId("new-flow", taken),
     name: "New Flow",
     version: 0,
     policy: { budgetUsd: 5, guard: [], protect: [] },
@@ -97,6 +98,15 @@ export function updateEdge(flow: Flow, id: string, patch: Partial<Edge>): Flow {
   return { ...flow, edges: flow.edges.map(e => (e.id === id ? { ...e, ...patch } : e)) }
 }
 
+// The Flow's own fields; its nodes, edges and version change only through their own ops and a save.
+export type FlowPatch = Partial<Pick<Flow, "id" | "name" | "policy" | "workspace">>
+
+export function updateFlow(flow: Flow, patch: FlowPatch): Flow {
+  const changed = (Object.keys(patch) as (keyof FlowPatch)[]).some(k => JSON.stringify(patch[k]) !== JSON.stringify(flow[k]))
+
+  return changed ? { ...flow, ...patch } : flow
+}
+
 export function moveNode(flow: Flow, id: string, x: number, y: number): Flow {
   const node = flow.nodes.find(n => n.id === id)
   if (!node || (node.x === x && node.y === y)) return flow
@@ -129,6 +139,7 @@ export type FlowDraft = {
   updateNode(id: string, patch: Partial<FlowNode>): void
   updateEdge(id: string, patch: Partial<Edge>): void
   moveNode(id: string, x: number, y: number): void
+  updateFlow(patch: FlowPatch): void
   markSaved(flow: Flow): void
 }
 
@@ -154,6 +165,7 @@ export function useFlowDraft(initial: Flow): FlowDraft {
     updateNode: (id: string, patch: Partial<FlowNode>) => edit(f => updateNode(f, id, patch)),
     updateEdge: (id: string, patch: Partial<Edge>) => edit(f => updateEdge(f, id, patch)),
     moveNode: (id: string, x: number, y: number) => edit(f => moveNode(f, id, x, y)),
+    updateFlow: (patch: FlowPatch) => edit(f => updateFlow(f, patch)),
     markSaved: (flow: Flow) => setState(s => markSaved(s, flow)),
   }), [edit])
 

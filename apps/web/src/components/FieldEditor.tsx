@@ -10,10 +10,12 @@ type Props = {
   // Messages from validating the whole Flow that belong to this field.
   issues?: string[]
   tall?: boolean
+  // Why the field can't be changed, such as a saved Flow's id; shown under it in place of an editor.
+  readOnly?: string
 }
 
 // Holds what was typed until it is valid, so the draft only ever receives values the schema accepts.
-export function FieldEditor({ field, value, onCommit, check, issues = [], tall }: Props) {
+export function FieldEditor({ field, value, onCommit, check, issues = [], tall, readOnly }: Props) {
   const [pending, setPending] = useState<{ raw: Raw; error?: string }>()
   const raw = pending?.raw ?? toRaw(field, value)
   const error = pending?.error ?? issues[0]
@@ -37,7 +39,9 @@ export function FieldEditor({ field, value, onCommit, check, issues = [], tall }
         <label htmlFor={id}>{labelOf(field.key)}</label>
         {field.optional && <span className="font-normal opacity-50">optional</span>}
       </legend>
-      <Widget {...props} />
+      {readOnly
+        ? <><input id={id} type="text" className="input input-sm w-full font-mono" value={raw as string} readOnly /><p className="label whitespace-normal">{readOnly}</p></>
+        : <Widget {...props} />}
       {error && <p className="label whitespace-normal text-error" role="alert">{error}</p>}
     </fieldset>
   )

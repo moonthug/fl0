@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { Node, NODE_TYPES, validateFlow, type Flow } from "@fl0/graph"
 import {
   addNode, connect, emptyFlow, isDirty, markSaved, moveNode, newEdge, newNode, removeEdges, removeNodes,
-  startDraft, uniqueId, updateEdge, updateNode,
+  startDraft, uniqueId, updateEdge, updateFlow, updateNode,
 } from "./draft.ts"
 
 function twoNodes(): Flow {
@@ -112,5 +112,34 @@ describe("dirty", () => {
     const saved = markSaved(edited, { ...edited.flow, version: 1 })
     expect(isDirty(saved)).toBe(false)
     expect(saved.flow.version).toBe(1)
+  })
+})
+
+describe("emptyFlow", () => {
+  it("picks an id no saved Flow has", () => {
+    expect(emptyFlow().id).toBe("new-flow")
+    expect(emptyFlow(["new-flow", "demo"]).id).toBe("new-flow-2")
+  })
+})
+
+describe("updateFlow", () => {
+  it("changes the Flow's own fields and leaves its nodes alone", () => {
+    const flow = twoNodes()
+    const next = updateFlow(flow, { id: "ticket-to-pr", name: "Ticket to PR", policy: { budgetUsd: 2, guard: ["gh pr merge"], protect: ["flows/**"] } })
+    expect(next).toMatchObject({ id: "ticket-to-pr", name: "Ticket to PR", policy: { budgetUsd: 2, guard: ["gh pr merge"], protect: ["flows/**"] } })
+    expect(next.nodes).toBe(flow.nodes)
+    expect(validateFlow(next).ok).toBe(true)
+  })
+
+  it("switches the workspace to a worktree", () => {
+    const next = updateFlow(twoNodes(), { workspace: { type: "worktree", branch: "fl0/{{trigger.issue.key}}" } })
+    expect(next.workspace).toEqual({ type: "worktree", branch: "fl0/{{trigger.issue.key}}" })
+  })
+
+  it("returns the same Flow when nothing changed, so the draft stays clean", () => {
+    const flow = twoNodes()
+    expect(updateFlow(flow, { name: flow.name, policy: { ...flow.policy } })).toBe(flow)
+    const state = startDraft(flow)
+    expect(isDirty({ ...state, flow: updateFlow(state.flow, { workspace: { type: "shared" } }) })).toBe(false)
   })
 })

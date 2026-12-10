@@ -1,13 +1,20 @@
 import { useMemo, useState } from "react"
 import { validateFlow, type Flow, type FlowEdge, type FlowNode } from "@fl0/graph"
-import { checkId, edgeFields, issuesFor, nodeFields, type Field } from "../lib/schemaForm.ts"
+import type { FlowPatch } from "../lib/draft.ts"
+import {
+  checkFlowId, checkId, DEFAULT_BRANCH, edgeFields, flowFields, flowIssues, issuesFor, nodeFields, type Field, type FlowField,
+} from "../lib/schemaForm.ts"
 import { FieldEditor } from "./FieldEditor.tsx"
 
 export type Selection = { kind: "node" | "edge"; id: string }
 
 type Props = {
   flow: Flow
-  selection: Selection
+  // Nothing selected shows the Flow's own settings.
+  selection?: Selection
+  // The ids of the Flows the server lists, which a new Flow's id must not take.
+  flowIds: string[]
+  updateFlow(patch: FlowPatch): void
   updateNode(id: string, patch: Partial<FlowNode>): void
   updateEdge(id: string, patch: Partial<FlowEdge>): void
   onSelect(selection: Selection): void
@@ -16,12 +23,14 @@ type Props = {
 
 type Tab = "config" | "output" | "run"
 
-export function Inspector({ flow, selection, updateNode, updateEdge, onSelect, onClose }: Props) {
+export function Inspector({ flow, selection, flowIds, updateFlow, updateNode, updateEdge, onSelect, onClose }: Props) {
   const [tab, setTab] = useState<Tab>("config")
   const issues = useMemo(() => {
     const result = validateFlow(flow)
     return result.ok ? [] : result.issues
   }, [flow])
+
+  if (!selection) return <FlowSettings flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} />
 
   const list = selection.kind === "node" ? flow.nodes : flow.edges
   const index = list.findIndex(item => item.id === selection.id)
@@ -51,6 +60,57 @@ export function Inspector({ flow, selection, updateNode, updateEdge, onSelect, o
         {selection.kind === "node"
           ? <NodeForm tab={shown} flow={flow} node={list[index] as FlowNode} issues={issuesFor(issues, "nodes", list[index]!, index)} update={updateNode} onSelect={onSelect} />
           : <EdgeForm tab={shown} flow={flow} edge={list[index] as FlowEdge} issues={issuesFor(issues, "edges", list[index]!, index)} update={updateEdge} onSelect={onSelect} />}
+      </div>
+    </aside>
+  )
+}
+
+const GROUPS: [FlowField["group"], string][] = [["flow", "Flow"], ["policy", "Policy"], ["workspace", "Workspace"]]
+
+// A Flow is saved once the server has given it a version, and the server files it under that id for good.
+function FlowSettings({ flow, flowIds, issues, update }: { flow: Flow; flowIds: string[]; issues: Map<string, string[]>; update(patch: FlowPatch): void }) {
+  const saved = flow.version > 0
+  const fields = flowFields(flow.workspace)
+  const valueOf = (f: FlowField): unknown => {
+    if (f.group === "flow") return flow[f.key as "id" | "name"]
+    if (f.group === "policy") return flow.policy[f.key as keyof Flow["policy"]]
+
+    return f.key === "workspace" ? flow.workspace.type : (flow.workspace as { branch?: string }).branch
+  }
+  const commit = (f: FlowField) => (value: unknown) => {
+    if (f.group === "flow") return update({ [f.key]: value })
+    if (f.group === "policy") return update({ policy: { ...flow.policy, [f.key]: value } })
+    if (f.key === "branch") return update({ workspace: { type: "worktree", branch: value as string } })
+    if (value === flow.workspace.type) return
+    update({ workspace: value === "worktree" ? { type: "worktree", branch: DEFAULT_BRANCH } : { type: "shared" } })
+  }
+
+  return (
+    <aside className="flex w-96 shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Inspector">
+      <div className="p-4 pb-2">
+        <span className="badge badge-outline badge-sm">flow</span>
+        <h2 className="mt-1 truncate text-lg font-bold">{flow.name || flow.id}</h2>
+        <p className="text-xs opacity-60">{saved ? `Version ${flow.version}` : "Not saved yet"} · select a node or edge to edit it instead.</p>
+      </div>
+
+      {/* A different saved Flow starts the form afresh; a new one keeps its typed text while its id changes. */}
+      <div key={saved ? flow.id : "new"} className="flex-1 overflow-y-auto p-4 pt-0">
+        {GROUPS.map(([group, title]) => (
+          <section key={group} className="mt-2">
+            <h3 className="text-sm font-semibold opacity-70">{title}</h3>
+            {fields.filter(f => f.group === group).map(f => (
+              <FieldEditor
+                key={f.key}
+                field={f}
+                value={valueOf(f)}
+                onCommit={commit(f)}
+                check={f.key === "id" ? v => checkFlowId(v as string, flow.id, saved, flowIds) : undefined}
+                issues={f.key === "id" && !saved && flowIds.includes(flow.id) ? [checkFlowId(flow.id, flow.id, saved, flowIds)!, ...issues.get("id") ?? []] : issues.get(f.key)}
+                readOnly={f.key === "id" && saved ? "A saved Flow keeps its id." : undefined}
+              />
+            ))}
+          </section>
+        ))}
       </div>
     </aside>
   )

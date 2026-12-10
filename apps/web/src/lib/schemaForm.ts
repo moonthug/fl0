@@ -1,4 +1,4 @@
-import { Edge, Node, type Flow, type FlowEdge, type FlowNode, type Issue, type NodeType } from "@fl0/graph"
+import { Edge, Node, Flow as FlowSchema, Policy, Workspace, type Flow, type FlowEdge, type FlowNode, type Issue, type NodeType } from "@fl0/graph"
 
 // The parts of a Zod schema this module reads, so the web app needn't depend on zod itself.
 type Schema = {
@@ -66,6 +66,65 @@ export function nodeFields(type: NodeType): Field[] {
 
 export function edgeFields(): Field[] {
   return fieldsOf(Edge.shape)
+}
+
+// Where a Flow-level field lives: on the Flow itself, in its policy, or in its workspace.
+export type FlowFieldGroup = "flow" | "policy" | "workspace"
+export type FlowField = Field & { group: FlowFieldGroup }
+
+const WORKSPACE_TYPES = Workspace.options.map(o => o.shape.type.value)
+const worktree = Workspace.options.find(o => o.shape.type.value === "worktree")!
+
+// The workspace type picks a member of the union, so it is an enum of the union's types rather than a schema field.
+const workspaceType: Field = {
+  key: "workspace",
+  kind: "enum",
+  optional: false,
+  integer: false,
+  options: WORKSPACE_TYPES,
+  schema: { safeParse: v => (WORKSPACE_TYPES.includes(v as never) ? { success: true } : { success: false, error: { issues: [{ message: `must be one of ${WORKSPACE_TYPES.join(", ")}` }] } }) },
+}
+
+// The Flow's id, name, policy and workspace, in the order the inspector shows them; the branch only for a worktree.
+export function flowFields(workspace: Flow["workspace"]): FlowField[] {
+  const of = (group: FlowFieldGroup, shape: Record<string, Schema>, keys: string[]) => keys.map(k => ({ ...describe(k, shape[k]!)!, group }))
+
+  return [
+    ...of("flow", FlowSchema.shape, ["id", "name"]),
+    ...of("policy", Policy.shape, ["budgetUsd", "guard", "protect"]),
+    { ...workspaceType, group: "workspace" },
+    ...(workspace.type === "worktree" ? of("workspace", worktree.shape, ["branch"]) : []),
+  ]
+}
+
+// A new worktree needs a branch; the run id is the one template every trigger can fill.
+export const DEFAULT_BRANCH = "fl0/{{run.id}}"
+
+// Saving under another Flow's id would overwrite it, so the id must be one the server doesn't list.
+export function checkFlowId(id: string, current: string, saved: boolean, flowIds: string[]): string | undefined {
+  if (saved && id === current) return undefined
+
+  return flowIds.includes(id) ? `a saved Flow already has the id "${id}"` : undefined
+}
+
+// The Flow-wide issues that land on the Flow's own fields, keyed by field: "policy.guard.1" is the guard field's.
+export function flowIssues(issues: Issue[]): Map<string, string[]> {
+  const byField = new Map<string, string[]>()
+  for (const issue of issues) {
+    const field = flowFieldAt(issue.path)
+    if (field) byField.set(field, [...byField.get(field) ?? [], issue.message])
+  }
+
+  return byField
+}
+
+function flowFieldAt(path: string): string | undefined {
+  const [head, sub] = path.split(".")
+  if (head === "id" || head === "name") return head
+  if (head === "policy") return sub
+  if (head === "workspace") return sub === "branch" ? "branch" : "workspace"
+
+  return undefined
 }
 
 // The value a widget shows for a stored value.

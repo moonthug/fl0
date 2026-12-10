@@ -1,8 +1,8 @@
 import { describe as group, expect, it } from "vitest"
 import { Node, validateFlow, type Flow } from "@fl0/graph"
-import { checkId, edgeFields, issuesFor, labelOf, nodeFields, readField, sameRaw, toRaw, type Field } from "./schemaForm.ts"
+import { checkFlowId, checkId, edgeFields, flowFields, flowIssues, issuesFor, labelOf, nodeFields, readField, sameRaw, toRaw, type Field } from "./schemaForm.ts"
 
-const field = (fields: Field[], key: string) => fields.find(f => f.key === key)!
+const field = <F extends Field>(fields: F[], key: string) => fields.find(f => f.key === key)!
 const agent = nodeFields("agent")
 
 group("nodeFields", () => {
@@ -151,5 +151,57 @@ group("labelOf", () => {
   it("names fields for people", () => {
     expect(labelOf("maxTraversals")).toBe("Max traversals")
     expect(labelOf("budgetUsd")).toBe("Budget (USD)")
+  })
+})
+
+group("flowFields", () => {
+  it("lists the Flow's id, name, policy and workspace, built from the schema", () => {
+    const fields = flowFields({ type: "shared" })
+    expect(fields.map(f => [f.group, f.key, f.kind])).toEqual([
+      ["flow", "id", "text"],
+      ["flow", "name", "text"],
+      ["policy", "budgetUsd", "number"],
+      ["policy", "guard", "list"],
+      ["policy", "protect", "list"],
+      ["workspace", "workspace", "enum"],
+    ])
+  })
+
+  it("adds the branch for a worktree", () => {
+    const branch = field(flowFields({ type: "worktree", branch: "x" }), "branch")
+    expect(branch.group).toBe("workspace")
+    expect(readField(branch, "")).toMatchObject({ ok: false })
+    expect(readField(branch, "fl0/{{run.id}}")).toEqual({ ok: true, value: "fl0/{{run.id}}" })
+  })
+
+  it("flags a bad id and a non-positive budget as they are typed", () => {
+    const fields = flowFields({ type: "shared" })
+    expect(readField(field(fields, "id"), "Bad Id")).toMatchObject({ ok: false })
+    expect(readField(field(fields, "id"), "ticket-to-pr")).toEqual({ ok: true, value: "ticket-to-pr" })
+    expect(readField(field(fields, "budgetUsd"), "0")).toMatchObject({ ok: false })
+    expect(readField(field(fields, "budgetUsd"), "2.5")).toEqual({ ok: true, value: 2.5 })
+    expect(readField(field(fields, "workspace"), "cloud")).toMatchObject({ ok: false })
+  })
+})
+
+group("checkFlowId", () => {
+  it("refuses an id a saved Flow has", () => {
+    expect(checkFlowId("demo", "new-flow", false, ["demo"])).toMatch(/already has the id "demo"/)
+    expect(checkFlowId("mine", "new-flow", false, ["demo"])).toBeUndefined()
+  })
+
+  it("lets a saved Flow keep its own id", () => {
+    expect(checkFlowId("demo", "demo", true, ["demo"])).toBeUndefined()
+  })
+})
+
+group("flowIssues", () => {
+  it("puts a bad guard regex on the guard field and a branch ref on the branch", () => {
+    const bad = { ...flow, policy: { budgetUsd: 1, guard: ["ok", "("], protect: [] }, workspace: { type: "worktree", branch: "{{nope.x}}" } }
+    const result = validateFlow(bad)
+    expect(result.ok).toBe(false)
+    const issues = flowIssues(result.ok ? [] : result.issues)
+    expect(issues.get("guard")?.[0]).toMatch(/not a valid regex/)
+    expect(issues.get("branch")?.[0]).toMatch(/a branch can only use/)
   })
 })

@@ -72,7 +72,7 @@ function Editor() {
   function newFlow() {
     setCurrentId(undefined)
     setEntry(undefined)
-    start(emptyFlow())
+    start(emptyFlow(list.map(f => f.id)))
     // fitView has nothing to fit on an empty Flow, so the last Flow's zoom would carry over.
     void setViewport({ x: 0, y: 0, zoom: 1 })
   }
@@ -209,7 +209,7 @@ function Editor() {
               )}
             </div>
           )}
-          {selection && <Inspector flow={draft.flow} selection={selection} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} />}
+          {base && <Inspector flow={draft.flow} selection={selection} flowIds={list.map(f => f.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} />}
           {showJson && (
             <aside className="w-96 shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
               {!validation.ok && (
