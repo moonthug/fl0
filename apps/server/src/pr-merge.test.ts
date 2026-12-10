@@ -106,7 +106,7 @@ function setup(o: Setup = {}) {
 describe("fl0-pr-merge", () => {
   // A run sets FL0_GITHUB_ACCOUNT or FL0_GITHUB_APP_* for its gates, which would send the stub gh calls it doesn't answer.
   beforeEach(() => {
-    for (const name of ["FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION"]) vi.stubEnv(name, "")
+    for (const name of ["FL0_GITHUB_SIGN_COMMITS", "FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION"]) vi.stubEnv(name, "")
   })
   afterEach(() => vi.unstubAllEnvs())
 
