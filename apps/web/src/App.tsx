@@ -144,8 +144,6 @@ function Editor() {
     addAt(type, { x: box.left + box.width / 2, y: box.top + box.height / 2 })
   }
 
-  const selectedNode = selection?.kind === "node" ? draft.flow.nodes.find(n => n.id === selection.id) : undefined
-
   return (
     <div className="flex h-screen flex-col">
       <header className="navbar gap-3 border-b border-base-300 bg-base-200 px-4">
@@ -206,7 +204,7 @@ function Editor() {
               )}
             </div>
           )}
-          {selectedNode && <Inspector node={selectedNode} onClose={() => setSelection(undefined)} />}
+          {selection && <Inspector flow={draft.flow} selection={selection} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} />}
           {showJson && (
             <aside className="w-96 shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
               {!validation.ok && (
