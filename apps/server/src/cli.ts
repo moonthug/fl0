@@ -4,7 +4,8 @@ import { adapters } from "./adapters.ts"
 import { browse, loadSteps } from "./browse.ts"
 import { makeEngine } from "./engine.ts"
 import { describeFlows, FlowFolder } from "./flows.ts"
-import { fl0Home, flowsDir, libraryDir, release, repoRoot, runsOwnRepo, workRepo } from "./paths.ts"
+import { fl0Home, flowsDir, libraryDir, release, repoRoot, workRepo } from "./paths.ts"
+import { currentPinning, needsRelease } from "./pinning.ts"
 import { launcherPath, Releases, toolPaths } from "./releases.ts"
 import { printEvent } from "./run-printer.ts"
 import { Watcher } from "./watch.ts"
@@ -51,8 +52,7 @@ async function run([target, ...pairs]: string[]) {
   }
   if (!entry.ok) return validate([entry.file])
 
-  // ADR 0001: a flow that edits fl0 runs from a pinned release, never from the checkout it branches from.
-  if (entry.flow.workspace.type === "worktree" && runsOwnRepo() && !process.env.FL0_UNPINNED) {
+  if (needsRelease(entry.flow, currentPinning())) {
     console.log(`${entry.id} works on this checkout's own repo, so run it from a pinned release:`)
     console.log(`  ${launcherPath(fl0Home)} run ${[target, ...pairs].join(" ")}`)
     console.log("Install one with `pnpm fl0 release <tag>`, or set FL0_UNPINNED=1 to run it from here anyway.")
@@ -84,8 +84,7 @@ async function watch(files: string[]) {
 
       return []
     }
-    // ADR 0001, as in `run`: a flow that edits fl0 runs from a pinned release.
-    if (entry.flow.workspace.type === "worktree" && runsOwnRepo() && !release && !process.env.FL0_UNPINNED) {
+    if (needsRelease(entry.flow, currentPinning())) {
       console.log(`${entry.id} works on this checkout's own repo, so it is watched only from a pinned release`)
 
       return []

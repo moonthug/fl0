@@ -23,4 +23,20 @@ describe("SqliteEventLog", () => {
 
     expect(seen).toEqual(["node.started"])
   })
+
+  it("lists runs newest first, with their status from the events", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    const start = (runId: string) => log.append({ kind: "run.started", runId, flowId: "f", flowVersion: 2, trigger: {} })
+    start("done")
+    log.append({ kind: "node.started", runId: "done", nodeId: "a" })
+    const finished = log.append({ kind: "run.finished", runId: "done", status: "stuck" })
+    start("waiting")
+    log.append({ kind: "node.waiting", runId: "waiting", nodeId: "a", until: "2030-01-01T00:00:00Z" })
+    start("running")
+    log.append({ kind: "node.started", runId: "running", nodeId: "a" })
+
+    expect(log.runs().map(r => [r.id, r.status])).toEqual([["running", "running"], ["waiting", "waiting"], ["done", "stuck"]])
+    expect(log.runs()[2]).toEqual({ id: "done", flowId: "f", flowVersion: 2, status: "stuck", startedAt: expect.any(String), finishedAt: finished.at })
+    expect(log.runs()[0]).not.toHaveProperty("finishedAt")
+  })
 })
