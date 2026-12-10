@@ -19,7 +19,9 @@ export function printEvent(e: Stamped) {
       return console.log(`  ✓ ${e.nodeId}${exit}${cost} ${took}`)
     }
     case "node.failed":
-      return console.log(`  ✗ ${e.nodeId}: ${e.reason}`)
+      return console.log(`  ✗ ${e.nodeId}${e.cause ? ` [${e.cause}]` : ""}: ${e.reason}`)
+    case "run.failed-over":
+      return console.log(`  ⤳ ${e.status} [${e.cause}]: ${e.reason}; taking the run's failure edge`)
     case "node.waiting":
       return console.log(`  … ${e.nodeId} waiting until ${e.until}`)
     case "edge.taken":

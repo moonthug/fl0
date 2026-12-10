@@ -13,9 +13,9 @@ export class StoreExecutor implements Executor<"store"> {
 
   async run(node: Parameters<Executor<"store">["run"]>[0], ctx: Parameters<Executor<"store">["run"]>[1], signal: AbortSignal): Promise<NodeResult> {
     const adapter = this.adapters[node.adapter]
-    if (!adapter) return { kind: "failed", reason: `no adapter "${node.adapter}"` }
+    if (!adapter) return { kind: "failed", cause: "adapter", reason: `no adapter "${node.adapter}"` }
     const op = adapter.ops[node.op]
-    if (!op) return { kind: "failed", reason: `adapter "${node.adapter}" has no op "${node.op}"` }
+    if (!op) return { kind: "failed", cause: "adapter", reason: `adapter "${node.adapter}" has no op "${node.op}"` }
 
     // A template that renders empty is left out, so the op's default applies rather than "".
     const args = Object.fromEntries(Object.entries(node.args).flatMap(([key, text]) => {
@@ -25,14 +25,14 @@ export class StoreExecutor implements Executor<"store"> {
     }))
 
     const input = op.input.safeParse(args)
-    if (!input.success) return { kind: "failed", reason: `${node.adapter}.${node.op} args: ${describe(input.error)}` }
+    if (!input.success) return { kind: "failed", cause: "adapter", reason: `${node.adapter}.${node.op} args: ${describe(input.error)}` }
 
     await this.connect(node.adapter, adapter)
     const result = await abortable(op.run(input.data), signal)
-    if (result.aborted) return { kind: "failed", reason: "aborted" }
+    if (result.aborted) return { kind: "failed", cause: "adapter", reason: "aborted" }
 
     const output = op.output.safeParse(result.value)
-    if (!output.success) return { kind: "failed", reason: `${node.adapter}.${node.op} returned: ${describe(output.error)}` }
+    if (!output.success) return { kind: "failed", cause: "adapter", reason: `${node.adapter}.${node.op} returned: ${describe(output.error)}` }
 
     return { kind: "finished", output: output.data }
   }

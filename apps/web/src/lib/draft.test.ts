@@ -86,10 +86,24 @@ describe("updateNode", () => {
   })
 })
 
+describe("newEdge", () => {
+  it("makes an edge from the run marker a failure edge, the only kind the run takes", () => {
+    expect(newEdge(twoNodes(), "run", "agent")).toEqual({ id: "run-agent", from: "run", to: "agent", on: "failure" })
+    expect(newEdge(twoNodes(), "trigger", "agent")).not.toHaveProperty("on")
+  })
+})
+
 describe("updateEdge", () => {
   it("merges the patch into the edge", () => {
     const flow = updateEdge(twoNodes(), "trigger-agent", { maxTraversals: 3 })
     expect(flow.edges[0]).toMatchObject({ maxTraversals: 3 })
+  })
+
+  it("turns an edge into a failure edge and back, leaving no `on` key behind", () => {
+    const failing = updateEdge(twoNodes(), "trigger-agent", { on: "failure" })
+    expect(failing.edges[0]).toMatchObject({ on: "failure" })
+
+    expect(updateEdge(failing, "trigger-agent", { on: undefined }).edges[0]).not.toHaveProperty("on")
   })
 })
 

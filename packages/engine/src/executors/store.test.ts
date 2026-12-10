@@ -128,7 +128,7 @@ describe("StoreExecutor", () => {
     const b = run(chain([{ id: "s", adapter: "echo", op: "shout" }]), { echo: echo() })
     await Promise.all([a.done, b.done])
 
-    expect(failure(a.log, a.runId)).toMatchObject({ reason: 'no adapter "nope"' })
+    expect(failure(a.log, a.runId)).toMatchObject({ reason: 'no adapter "nope"', cause: "adapter" })
     expect(failure(b.log, b.runId)).toMatchObject({ reason: 'adapter "echo" has no op "shout"' })
   })
 
@@ -151,6 +151,6 @@ describe("StoreExecutor", () => {
     const result = executor.run(node, { runId: "r", data: { run: { id: "r" }, trigger: {}, nodes: {} }, workspace: "/", policy: { budgetUsd: 1, guard: [], protect: [] }, remainingUsd: 1 }, controller.signal)
     controller.abort()
 
-    expect(await result).toEqual({ kind: "failed", reason: "aborted" })
+    expect(await result).toEqual({ kind: "failed", reason: "aborted", cause: "adapter" })
   })
 })

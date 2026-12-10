@@ -196,7 +196,7 @@ describe("AgentExecutor", () => {
   })
 
   describe("failure cause", () => {
-    // The executor on its own, since the engine does not record a cause yet.
+    // The executor on its own; engine.test.ts covers the engine passing the cause on as a failure edge's output.kind.
     async function failWith(results: Record<string, unknown>[], node: Record<string, unknown> = {}, remainingUsd = 5, extra: Record<string, string> = {}) {
       const { query, calls } = stubQuery(results)
       lastCalls = calls

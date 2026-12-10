@@ -72,6 +72,66 @@ describe("validateFlow", () => {
     }
   })
 
+  describe("failure edges", () => {
+    const issuesOf = (f: unknown) => {
+      const result = validateFlow(f)
+
+      return result.ok ? [] : result.issues
+    }
+    const triggerId = (f: { nodes: { id: string; type: string }[] }) => f.nodes.find(n => n.type === "trigger")!.id
+
+    it("accepts a failure edge from a node and one from the run", () => {
+      const f = clone()
+      f.edges.push({ id: "fix-failed", from: "fix", to: "gates", on: "failure", maxTraversals: 1 })
+      f.edges.push({ id: "run-failed", from: "run", to: "gates", on: "failure" })
+
+      expect(issuesOf(f)).toEqual([])
+    })
+
+    it("rejects a failure edge from a trigger", () => {
+      const f = clone()
+      f.edges.push({ id: "start-failed", from: triggerId(f), to: "fix", on: "failure" })
+
+      expect(issuesOf(f)).toEqual([{ path: "edges.start-failed.on", message: "a trigger cannot have failure edges" }])
+    })
+
+    it("rejects a success edge from the run", () => {
+      const f = clone()
+      f.edges.push({ id: "run-ok", from: "run", to: "fix" })
+
+      expect(issuesOf(f)).toEqual([{ path: "edges.run-ok.on", message: 'an edge from "run" must be on failure' }])
+    })
+
+    it("rejects a second failure edge from the run", () => {
+      const f = clone()
+      f.edges.push({ id: "run-a", from: "run", to: "fix", on: "failure" }, { id: "run-b", from: "run", to: "gates", on: "failure" })
+
+      expect(issuesOf(f)).toEqual([{ path: "edges.run-b.from", message: 'a flow can have only one failure edge from "run"' }])
+    })
+
+    it("rejects a node with the reserved id run", () => {
+      const f = clone()
+      f.nodes.push({ id: "run", type: "script", label: "Run", cmd: ["true"], x: 0, y: 0 })
+
+      expect(issuesOf(f)).toEqual([{ path: "nodes.run", message: '"run" is reserved for the run\'s failure edge' }])
+    })
+
+    it("flags an unbounded loop through a failure edge", () => {
+      const f = clone()
+      f.edges.push({ id: "fix-retry", from: "fix", to: "fix", on: "failure" })
+
+      expect(issuesOf(f)).toMatchObject([{ path: "edges.fix-retry", message: expect.stringContaining("unbounded loop") }])
+    })
+
+    it("lets a failed node's next node read its reason", () => {
+      const f = clone()
+      f.nodes.push({ id: "tell", type: "script", label: "Tell", cmd: ["echo", "{{nodes.fix.output.reason}}", "{{run.failure.kind}}"], x: 0, y: 0 })
+      f.edges.push({ id: "fix-tell", from: "fix", to: "tell", on: "failure" })
+
+      expect(issuesOf(f)).toEqual([])
+    })
+  })
+
   it("rejects an unbounded self-loop on its edge", () => {
     const f = clone()
     f.edges.push({ id: "fix-self", from: "fix", to: "fix" })

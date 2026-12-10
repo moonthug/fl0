@@ -155,4 +155,149 @@ describe("Engine", () => {
     expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "run budget of $2 spent" })
     expect(path(runId)).toEqual(["start", "one"])
   })
+
+  describe("failure edges", () => {
+    const trigger = { id: "start", type: "trigger", label: "Start", source: "manual", ...at }
+    const boom = { id: "boom", type: "script", label: "Boom", cmd: node("console.error('nope');process.exit(2)"), ...at }
+    // Writes its argument to a file, so a test can read what a template rendered to.
+    const record = (id: string, text: string) => ({ id, type: "script", label: id, cmd: node(`require('fs').writeFileSync('${id}', process.argv[1])`).concat(text), ...at })
+    const read = (file: string) => readFileSync(join(workspace, file), "utf8")
+
+    it("takes a failed script's failure edge, passing on its reason and kind", async () => {
+      const f = flow(
+        [trigger, boom, record("tell", "{{nodes.boom.output.kind}}|{{nodes.boom.output.reason}}"), record("next", "x")],
+        [
+          { id: "s-b", from: "start", to: "boom" },
+          { id: "b-next", from: "boom", to: "next" },
+          { id: "b-tell", from: "boom", to: "tell", on: "failure", when: 'output.kind = "script"' },
+        ],
+      )
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "succeeded", reason: undefined })
+      expect(path(runId)).toEqual(["start", "boom", "tell"])
+      expect(read("tell")).toMatch(/^script\|exited 2: nope/)
+      expect(log.read(runId).find(e => e.kind === "node.failed")).toMatchObject({ nodeId: "boom", cause: "script" })
+    })
+
+    it("skips failure edges when the node succeeds", async () => {
+      const ok = { id: "ok", type: "script", label: "Ok", cmd: node("0"), ...at }
+      const f = flow(
+        [trigger, ok, record("next", "x"), record("tell", "x")],
+        [{ id: "s-o", from: "start", to: "ok" }, { id: "o-next", from: "ok", to: "next" }, { id: "o-tell", from: "ok", to: "tell", on: "failure" }],
+      )
+      const runId = engine.start(f, {})
+
+      expect((await engine.run(runId)).status).toBe("succeeded")
+      expect(path(runId)).toEqual(["start", "ok", "next"])
+    })
+
+    it("gives a node with no executor its type's kind", async () => {
+      engine = new Engine({ log, executors: { trigger: basicExecutors.trigger!, script: basicExecutors.script! }, workspaces: new SharedFolder(workspace) })
+      const f = flow(
+        [trigger, { id: "save", type: "store", label: "Save", adapter: "jira", op: "comment", ...at }, record("tell", "{{nodes.save.output.kind}}")],
+        [{ id: "s-s", from: "start", to: "save" }, { id: "s-tell", from: "save", to: "tell", on: "failure", when: 'output.kind = "adapter"' }],
+      )
+
+      expect((await engine.run(engine.start(f, {}))).status).toBe("succeeded")
+      expect(read("tell")).toBe("adapter")
+    })
+
+    it("keeps the node's reason when its failure edge is at its limit", async () => {
+      const f = flow([trigger, boom], [{ id: "s-b", from: "start", to: "boom" }, { id: "boom-retry", from: "boom", to: "boom", on: "failure", maxTraversals: 1 }])
+      const outcome = await engine.run(engine.start(f, {}))
+
+      expect(outcome.status).toBe("stuck")
+      expect(outcome.reason).toMatch(/^boom: exited 2: nope[\s\S]*; boom-retry reached its limit of 1$/)
+    })
+
+    it("still fails the run when the node has no failure edge", async () => {
+      const f = flow([trigger, boom, record("next", "x")], [{ id: "s-b", from: "start", to: "boom" }, { id: "b-next", from: "boom", to: "next" }])
+      const outcome = await engine.run(engine.start(f, {}))
+
+      expect(outcome.status).toBe("failed")
+      expect(outcome.reason).toMatch(/^boom: exited 2: nope/)
+    })
+
+    it("fails the run with the node's reason when no failure edge's condition holds", async () => {
+      const f = flow(
+        [trigger, boom, record("tell", "x")],
+        [{ id: "s-b", from: "start", to: "boom" }, { id: "b-tell", from: "boom", to: "tell", on: "failure", when: 'output.kind = "adapter"' }],
+      )
+      const runId = engine.start(f, {})
+      const outcome = await engine.run(runId)
+
+      expect(outcome.status).toBe("failed")
+      expect(outcome.reason).toMatch(/^boom: exited 2/)
+      expect(path(runId)).toEqual(["start", "boom"])
+    })
+
+    it("routes a failed agent on its SDK stop reason", async () => {
+      const agent = { run: async () => ({ kind: "failed" as const, reason: "ran out of turns", cause: "agent:error_max_turns" }) }
+      engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace) })
+      const f = flow(
+        [trigger, { id: "build", type: "agent", label: "Build", prompt: "go", output: {}, ...at }, record("tell", "{{nodes.build.output.kind}}")],
+        [{ id: "s-b", from: "start", to: "build" }, { id: "b-tell", from: "build", to: "tell", on: "failure", when: 'output.kind = "agent:error_max_turns"' }],
+      )
+      const runId = engine.start(f, {})
+
+      expect((await engine.run(runId)).status).toBe("succeeded")
+      expect(read("tell")).toBe("agent:error_max_turns")
+    })
+
+    it("gives a thrown failure the node's kind", async () => {
+      const store = { run: async () => { throw new Error("connection refused") } }
+      engine = new Engine({ log, executors: { ...basicExecutors, store }, workspaces: new SharedFolder(workspace) })
+      const f = flow(
+        [trigger, { id: "save", type: "store", label: "Save", adapter: "jira", op: "comment", ...at }, record("tell", "{{nodes.save.output.kind}}")],
+        [{ id: "s-s", from: "start", to: "save" }, { id: "s-tell", from: "save", to: "tell", on: "failure" }],
+      )
+
+      expect((await engine.run(engine.start(f, {}))).status).toBe("succeeded")
+      expect(read("tell")).toBe("adapter")
+    })
+
+    it("takes the run failure edge once the run budget is spent", async () => {
+      const costly = { run: async () => ({ kind: "finished" as const, output: null, costUsd: 3 }) }
+      engine = new Engine({ log, executors: { ...basicExecutors, script: costly, gate: basicExecutors.gate! }, workspaces: new SharedFolder(workspace) })
+      const f = flow(
+        [trigger, { id: "one", type: "script", label: "One", cmd: node("0"), ...at }, { id: "two", type: "script", label: "Two", cmd: node("0"), ...at },
+          { id: "tell", type: "gate", label: "Tell", cmd: node("require('fs').writeFileSync('tell', process.argv[1])").concat("{{run.failure.kind}}"), ...at }],
+        [
+          { id: "s-1", from: "start", to: "one" },
+          { id: "one-two", from: "one", to: "two" },
+          { id: "run-tell", from: "run", to: "tell", on: "failure", when: 'output.kind = "run:budget"' },
+        ],
+        2,
+      )
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "run budget of $2 spent" })
+      expect(path(runId)).toEqual(["start", "one", "tell"])
+      expect(read("tell")).toBe("run:budget")
+    })
+
+    it("takes the run failure edge when a loop is used up", async () => {
+      const loop = retryFlow(99, 2)
+      const f = Flow.parse({ ...loop, nodes: [...loop.nodes, record("tell", "{{run.failure.kind}}|{{run.failure.reason}}")], edges: [...loop.edges, { id: "run-tell", from: "run", to: "tell", on: "failure" }] })
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "stuck", reason: "g-fail reached its limit of 2" })
+      expect(path(runId).at(-1)).toBe("tell")
+      expect(read("tell")).toBe("run:max_traversals|g-fail reached its limit of 2")
+    })
+
+    it("takes the run failure edge only once", async () => {
+      const loop = retryFlow(99, 1)
+      const f = Flow.parse({
+        ...loop,
+        nodes: [...loop.nodes, { id: "again", type: "gate", label: "Again", cmd: node("process.exit(1)"), ...at }],
+        edges: [...loop.edges, { id: "run-again", from: "run", to: "again", on: "failure" }, { id: "again-self", from: "again", to: "again", when: "output.exitCode != 0", maxTraversals: 1 }],
+      })
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "stuck", reason: "again-self reached its limit of 1" })
+      expect(path(runId).filter(id => id === "again")).toHaveLength(2)
+    })
+  })
 })

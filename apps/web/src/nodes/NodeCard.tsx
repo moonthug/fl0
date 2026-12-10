@@ -1,7 +1,7 @@
 import { useLayoutEffect, useState } from "react"
 import { Handle, Position, type NodeProps } from "@xyflow/react"
 import { NO_BOTTOM, NO_TOP, YES } from "../lib/decisionPorts.ts"
-import type { CanvasNode } from "../lib/toFlow.ts"
+import type { StepNode } from "../lib/toFlow.ts"
 import { NodeShape } from "./NodeShape.tsx"
 import { CONTENT_WIDTH, SHAPES, frame, sideInset } from "./shapes.ts"
 import { subtitle } from "./subtitle.ts"
@@ -11,7 +11,7 @@ const STROKE = 2
 const LOOP_OUT_ON_DIAMOND = { left: "25%", top: "75%", bottom: "auto", transform: "translate(-50%, -50%)" }
 const LOOP_IN_ON_DIAMOND = { ...LOOP_OUT_ON_DIAMOND, left: "75%" }
 
-export function NodeCard({ data: { node, invalid }, selected }: NodeProps<CanvasNode>) {
+export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNode>) {
   const skills = node.type === "agent" ? node.skills : []
   const sub = subtitle(node)
   const { kind } = SHAPES[node.type]

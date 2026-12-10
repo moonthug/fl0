@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import type { Flow, FlowEdge, FlowNode, Issue, OutputCatalog } from "@fl0/graph"
+import { isFailure, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type Issue, type OutputCatalog } from "@fl0/graph"
 import { api } from "../lib/api.ts"
 import type { FlowPatch } from "../lib/draft.ts"
 import {
@@ -182,7 +182,10 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
 
   const nodeIds = flow.nodes.map(n => n.id)
   // An edge's ends are node ids, so offer the nodes that exist rather than free text.
-  const fields = edgeFields().map(f => (f.key === "from" || f.key === "to" ? { ...f, kind: "enum" as const, options: nodeIds } : f))
+  // `on` is a toggle of its own below, since a missing value means "success".
+  const fields = edgeFields()
+    .filter(f => f.key !== "on")
+    .map(f => (f.key === "from" || f.key === "to" ? { ...f, kind: "enum" as const, options: f.key === "from" ? [RUN_SOURCE, ...nodeIds] : nodeIds } : f))
   const commit = (key: string) => (value: unknown) => {
     update(edge.id, { [key]: value } as Partial<FlowEdge>)
     if (key === "id") onSelect({ kind: "edge", id: value as string })
@@ -201,6 +204,19 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
           issues={issues.get(field.key)}
         />
       ))}
+      <fieldset className="fieldset">
+        <label className="label gap-2 text-sm">
+          <input type="checkbox" className="toggle toggle-error toggle-sm" checked={isFailure(edge)} onChange={e => update(edge.id, { on: e.target.checked ? "failure" : undefined })} />
+          On failure
+        </label>
+        <p className="label whitespace-normal">
+          {/* One span, so the label's flex layout keeps the sentence on one line rather than a column per part. */}
+          <span>
+            {edge.from === RUN_SOURCE ? "Taken once, when the run is stopped" : `Taken when ${edge.from} fails`}; <code>output</code> is its reason and kind.
+          </span>
+        </p>
+        {issues.get("on")?.map(m => <p key={m} className="label whitespace-normal text-error" role="alert">{m}</p>)}
+      </fieldset>
     </>
   )
 }

@@ -8,8 +8,10 @@ export type RunEvent =
   | { kind: "node.started"; runId: string; nodeId: string }
   | { kind: "node.waiting"; runId: string; nodeId: string; until: string }
   | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string; skills?: NodeSkill[] }
-  | { kind: "node.failed"; runId: string; nodeId: string; reason: string; costUsd?: number; skills?: NodeSkill[] }
+  | { kind: "node.failed"; runId: string; nodeId: string; reason: string; cause?: string; costUsd?: number; skills?: NodeSkill[] }
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
+  // The run was stopped and took its failure edge from "run"; it finishes with this status once that path is done.
+  | { kind: "run.failed-over"; runId: string; status: RunStatus; reason: string; cause: string }
   | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string }
   | { kind: "workspace.opened"; runId: string; workspace: Workspace }
   | { kind: "workspace.removed"; runId: string; path: string }

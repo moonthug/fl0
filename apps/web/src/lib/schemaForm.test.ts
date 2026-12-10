@@ -39,7 +39,7 @@ group("nodeFields", () => {
 group("edgeFields", () => {
   it("covers when, maxTraversals and label", () => {
     const edge = edgeFields()
-    expect(edge.map(f => f.key)).toEqual(["label", "id", "from", "to", "when", "maxTraversals"])
+    expect(edge.map(f => f.key)).toEqual(["label", "id", "from", "to", "on", "when", "maxTraversals"])
     expect(field(edge, "when").kind).toBe("textarea")
     expect(field(edge, "maxTraversals")).toMatchObject({ kind: "number", integer: true, optional: true })
   })

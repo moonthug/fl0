@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import type { Flow, FlowNode } from "@fl0/graph"
+import { isFailure, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type NodeType } from "@fl0/graph"
 import type { EventLog, RunStatus } from "./events.ts"
 import type { Executors, NodeResult } from "./executor.ts"
 import { RunState } from "./state.ts"
@@ -49,10 +49,15 @@ export class Engine {
       const state = this.state(flow, runId)
       const node = state.ready()[0]
 
+      const over = state.failedOver
+
       if (signal.aborted) return this.finish(runId, "stopped", "aborted")
-      if (!node) return this.finish(runId, "succeeded")
-      if (state.spentUsd >= flow.policy.budgetUsd) {
-        return this.finish(runId, "stopped", `run budget of $${flow.policy.budgetUsd} spent`)
+      if (!node) return over ? this.finish(runId, over.status, over.reason) : this.finish(runId, "succeeded")
+      // The fallback path runs past the budget, so what stopped the run can't also stop its fallback.
+      if (!over && state.spentUsd >= flow.policy.budgetUsd) {
+        const outcome = await this.failOver(flow, runId, "stopped", `run budget of $${flow.policy.budgetUsd} spent`, "run:budget")
+        if (outcome) return outcome
+        continue
       }
 
       const outcome = await this.step(flow, state, node, signal)
@@ -68,9 +73,10 @@ export class Engine {
     const result = await this.execute(node, state, signal)
 
     if (result.kind === "failed") {
-      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, costUsd: result.costUsd, skills: result.skills })
+      const cause = result.cause ?? Engine.kindOf(node.type)
+      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills })
 
-      return this.finish(runId, "failed", `${node.id}: ${result.reason}`)
+      return this.follow(flow, runId, node, { reason: result.reason, kind: cause }, `${node.id}: ${result.reason}`)
     }
 
     if (result.kind === "waiting") {
@@ -86,26 +92,53 @@ export class Engine {
 
   private async execute(node: FlowNode, state: RunState, signal: AbortSignal): Promise<NodeResult> {
     const executor = this.options.executors[node.type] as { run: (...args: unknown[]) => Promise<NodeResult> } | undefined
-    if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet` }
+    if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet`, cause: Engine.kindOf(node.type) }
 
     try {
       const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, policy: state.flow.policy, remainingUsd: Math.max(0, state.flow.policy.budgetUsd - state.spentUsd), session: state.sessionOf(node.id) }
 
       return await executor.run(node, ctx, signal)
     } catch (err) {
-      return { kind: "failed", reason: (err as Error).message }
+      return { kind: "failed", reason: (err as Error).message, cause: Engine.kindOf(node.type) }
     }
   }
 
-  // Takes every outgoing edge whose condition holds and whose limit isn't reached.
-  private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown): Promise<RunOutcome | undefined> {
+  // Takes every outgoing edge whose condition holds and whose limit isn't reached: success edges, or failure edges when the node `failed` (the run's reason).
+  private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown, failed?: string): Promise<RunOutcome | undefined> {
+    const outgoing = flow.edges.filter(e => e.from === node.id && isFailure(e) === (failed !== undefined))
+    const { taken, exhausted } = await this.take(flow, runId, outgoing, output)
+
+    if (taken > 0) return undefined
+    // A failed node's own reason leads, so whoever hears of the stop learns why the node failed.
+    if (exhausted.length) return this.failOver(flow, runId, "stuck", [failed, ...exhausted].filter(Boolean).join("; "), "run:max_traversals")
+    if (failed !== undefined) return this.finish(runId, "failed", failed)
+    if (outgoing.length === 0) return undefined
+
+    return this.finish(runId, "stuck", `no edge out of ${node.id} matched`)
+  }
+
+  // A stopped run takes its failure edge from "run", once, if the edge's condition holds; otherwise it finishes as it would have.
+  private async failOver(flow: Flow, runId: string, status: RunStatus, reason: string, kind: string): Promise<RunOutcome | undefined> {
+    const state = this.state(flow, runId)
+    const edge = flow.edges.find(e => e.from === RUN_SOURCE && isFailure(e))
+    if (!edge || state.failedOver) return this.finish(runId, status, reason)
+
+    const data = { ...state.data(), output: { reason, kind } }
+    if (edge.when && !(await jsonata(edge.when).evaluate(data))) return this.finish(runId, status, reason)
+
+    this.options.log.append({ kind: "run.failed-over", runId, status, reason, cause: kind })
+    this.options.log.append({ kind: "edge.taken", runId, edgeId: edge.id, traversal: 1 })
+
+    return undefined
+  }
+
+  private async take(flow: Flow, runId: string, edges: FlowEdge[], output: unknown): Promise<{ taken: number; exhausted: string[] }> {
     const state = this.state(flow, runId)
     const data = { ...state.data(), output }
-    const outgoing = flow.edges.filter(e => e.from === node.id)
     const exhausted: string[] = []
     let taken = 0
 
-    for (const edge of outgoing) {
+    for (const edge of edges) {
       if (edge.when && !(await jsonata(edge.when).evaluate(data))) continue
 
       const traversal = state.traversals(edge.id) + 1
@@ -118,11 +151,7 @@ export class Engine {
       taken++
     }
 
-    if (outgoing.length === 0 || taken > 0) return undefined
-
-    const reason = exhausted.length ? exhausted.join("; ") : `no edge out of ${node.id} matched`
-
-    return this.finish(runId, "stuck", reason)
+    return { taken, exhausted }
   }
 
   // A run resumed after waiting keeps the workspace it opened first.
@@ -143,6 +172,13 @@ export class Engine {
 
     if (closed.removed) log.append({ kind: "workspace.removed", runId, path: workspace.path })
     else if (closed.reason) log.append({ kind: "workspace.kept", runId, path: workspace.path, reason: closed.reason })
+  }
+
+  // The kind a failure gets when its executor didn't name one, as when it threw.
+  private static kindOf(type: NodeType): string {
+    if (type === "script" || type === "gate") return "script"
+
+    return type === "store" ? "adapter" : type
   }
 
   private state(flow: Flow, runId: string): RunState {

@@ -100,8 +100,9 @@ describe("suggest", () => {
     expect(labels("plan", "trigger.issue.")).toEqual(["key"])
   })
 
-  it("offers the run's id and branch", () => {
-    expect(labels("plan", "run.")).toEqual(["id", "branch"])
+  it("offers the run's id, branch and failure", () => {
+    expect(labels("plan", "run.")).toEqual(["id", "branch", "failure"])
+    expect(labels("plan", "run.failure.")).toEqual(["reason", "kind"])
   })
 
   it("offers nothing under an unknown root or node", () => {
