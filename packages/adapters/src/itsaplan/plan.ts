@@ -32,6 +32,8 @@ export interface RawIssue {
   priority: string | null
   columnId: number
   labelIds: number[]
+  assigneeUserId?: string | null
+  delegateUserId?: string | null
   archived?: boolean
   createdAt: string
   updatedAt: string
@@ -42,6 +44,7 @@ interface RawProject {
   columns: { id: number; name: string; stateType: StateType; position: number }[]
   labels: { id: number; name: string }[]
   issueTypes: { id: number; name: string; isDefault: boolean }[]
+  assignees?: { userId: string; name: string; username?: string | null }[]
 }
 
 // Labels that keep an issue out of the queue even when its column is ready.
@@ -89,6 +92,13 @@ export class Project {
 
   holdLabelIds(): Set<number> {
     return new Set(this.raw.labels.filter(l => HOLD_LABELS.includes(l.name.toLowerCase())).map(l => l.id))
+  }
+
+  memberId(name: string): string {
+    const wanted = name.trim().replace(/^@/, "").toLowerCase()
+    const member = this.raw.assignees?.find(m => m.username?.toLowerCase() === wanted || m.name.toLowerCase() === wanted)
+    if (!member) throw new Error(`itsaplan: project ${this.key} has no member "${name}"`)
+    return member.userId
   }
 
   typeId(name: string): number {
@@ -149,11 +159,12 @@ export class Plan {
     return (await this.client.call("list_issues", { projectKey, limit: 500, ...filter })) as RawIssue[]
   }
 
-  // Issues in a column of this stateType that nothing open blocks and no hold label parks.
-  async ready(projectKey: string, state: StateType): Promise<Issue[]> {
+  // Issues in a column of this stateType that nothing open blocks and no hold label parks; with a delegate, only the ones handed to that agent.
+  async ready(projectKey: string, state: StateType, delegate?: string): Promise<Issue[]> {
     const project = await this.project(projectKey)
+    const handedTo = delegate ? { delegateUserId: project.memberId(delegate) } : {}
     const [columns, blocked] = await Promise.all([
-      Promise.all(project.columnsOf(state).map(columnId => this.list(projectKey, { columnId }))),
+      Promise.all(project.columnsOf(state).map(columnId => this.list(projectKey, { columnId, ...handedTo }))),
       this.list(projectKey, { blocked: "true" }),
     ])
     const blockedIds = new Set(blocked.map(i => i.id))

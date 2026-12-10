@@ -47,7 +47,7 @@
       "op": "moveIssue",
       "args": {
         "key": "{{trigger.issue.key}}",
-        "state": "started"
+        "column": "In Progress"
       }
     },
     {

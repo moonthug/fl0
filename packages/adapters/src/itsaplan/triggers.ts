@@ -16,7 +16,7 @@ const Base = z.object({
   intervalSec: z.coerce.number().positive().optional(),
 })
 
-const ReadyConfig = Base.extend({ state: StateType.default("unstarted") })
+const ReadyConfig = Base.extend({ state: StateType.default("unstarted"), delegate: z.string().min(1).optional() })
 const QueueConfig = ReadyConfig.extend({
   concurrency: z.coerce.number().int().positive().default(1),
   intervalSec: z.coerce.number().positive().default(60),
@@ -53,7 +53,7 @@ function arrivals<T>(list: () => Promise<T[]>, id: (item: T) => string | number)
 
 export const tickers = {
   "issue.ready": (plan: Plan, c: z.infer<typeof ReadyConfig>): Tick<{ issue: Issue }> =>
-    arrivals(async () => (await plan.ready(c.project, c.state)).map(issue => ({ issue })), p => p.issue.id),
+    arrivals(async () => (await plan.ready(c.project, c.state, c.delegate)).map(issue => ({ issue })), p => p.issue.id),
 
   "issue.labelled": (plan: Plan, c: z.infer<typeof LabelledConfig>): Tick<{ issue: Issue; label: string }> =>
     arrivals(async () => {
@@ -96,7 +96,7 @@ export const tickers = {
 
   // Offers the head of the queue on every poll; the Run it starts is expected to move it on.
   "queue.poll": (plan: Plan, c: z.infer<typeof ReadyConfig>): Tick<{ issue: Issue }> => async () => {
-    const head = (await plan.ready(c.project, c.state))[0]
+    const head = (await plan.ready(c.project, c.state, c.delegate))[0]
     return head ? [{ issue: head }] : []
   },
 } satisfies Record<string, (plan: Plan, config: never) => Tick<unknown>>
@@ -187,7 +187,7 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
         let failed = false
         try {
           const planned = await plan()
-          const ready = await planned.ready(cfg.project, cfg.state)
+          const ready = await planned.ready(cfg.project, cfg.state, cfg.delegate)
           // A ticket out of the ready list has left the queue, so its return is new work; a blocked or parked one counts as left too.
           const present = new Set(ready.map(i => i.key))
           for (const key of worked) {

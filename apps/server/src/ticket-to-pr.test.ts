@@ -167,12 +167,12 @@ describe("fl0-ticket-to-pr", () => {
     },
   )
 
-  it("asks on the ticket and parks it in Backlog when triage finds it unclear", async () => {
+  it("asks on the ticket, then blocks it and assigns it to Alex, when triage finds it unclear", async () => {
     const { plan, ghCalls, visits, done } = setup({ triage: () => ({ clear: false, plan: "", question: "Quiet for errors too?" }), build: built })
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(visits.build).toBeUndefined()
-    expect(plan.issues[0]!.columnId).toBe(100)
+    expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
     expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toContain("Quiet for errors too?")
     expect(ghCalls).toEqual([])
   })

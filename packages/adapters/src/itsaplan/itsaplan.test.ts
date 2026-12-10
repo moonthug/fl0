@@ -54,15 +54,45 @@ describe("nextIssue", () => {
     const { run } = setup()
     expect(await run("nextIssue", { project: "TST" })).toEqual({ issue: null })
   })
+
+  it("with a delegate, offers only the issues handed to that member", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "nobody's", priority: "urgent" })
+    fake.add({ title: "the person's", priority: "urgent", delegateUserId: "u-person" })
+    fake.add({ title: "the bot's", delegateUserId: "u-bot" })
+    expect((await run("nextIssue", { project: "TST", delegate: "fl0-bot" })).issue?.title).toBe("the bot's")
+    expect((await run("nextIssue", { project: "TST", delegate: "@FL0-BOT" })).issue?.title).toBe("the bot's")
+    expect((await run("nextIssue", { project: "TST" })).issue?.title).toBe("nobody's")
+  })
+
+  it("fails on a delegate who isn't a member", async () => {
+    const { run } = setup()
+    await expect(run("nextIssue", { project: "TST", delegate: "ghost" })).rejects.toThrow('no member "ghost"')
+  })
 })
 
 describe("moveIssue", () => {
-  it("moves to the column with the stateType, resolved from get_project", async () => {
+  it("moves to the leftmost column with the stateType, resolved from get_project", async () => {
     const { fake, run } = setup()
     fake.add({ title: "work me" })
     const { issue } = await run("moveIssue", { key: "TST-1", state: "started" })
-    expect(issue).toMatchObject({ state: "started", column: "Doing" })
-    expect(fake.calls.find(c => c.tool === "update_issue")?.args).toEqual({ issueId: 1, columnId: 102 })
+    expect(issue).toMatchObject({ state: "started", column: "Blocked" })
+    expect(fake.calls.find(c => c.tool === "update_issue")?.args).toEqual({ issueId: 1, columnId: 106 })
+  })
+
+  it("hands the issue to a member as it moves, by username", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "needs an answer", columnId: 102 })
+    await run("moveIssue", { key: "TST-1", column: "Blocked", assignee: "alex" })
+    expect(fake.calls.find(c => c.tool === "update_issue")?.args).toEqual({ issueId: 1, columnId: 106, assigneeUserId: "u-person" })
+  })
+
+  it("still assigns an issue already in the column, and does nothing once both match", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "parked", columnId: 106 })
+    await run("moveIssue", { key: "TST-1", column: "Blocked", assignee: "alex" })
+    await run("moveIssue", { key: "TST-1", column: "Blocked", assignee: "alex" })
+    expect(fake.calls.filter(c => c.tool === "update_issue").map(c => c.args)).toEqual([{ issueId: 1, assigneeUserId: "u-person" }])
   })
 
   it("leaves an issue already in that state alone", async () => {
@@ -74,7 +104,7 @@ describe("moveIssue", () => {
 
   it("rejects a column name in place of a stateType", async () => {
     const { run } = setup()
-    await expect(run("moveIssue", { key: "TST-1", state: "Doing" })).rejects.toThrow()
+    await expect(run("moveIssue", { key: "TST-1", state: "In Progress" })).rejects.toThrow()
   })
 
   it("moves to a column by name, past others that share its stateType", async () => {
@@ -221,6 +251,17 @@ describe("triggers", () => {
     expect(fired.map(p => p.comment.body)).toContain("hello")
     expect(fired[0]?.issue.key).toBe("TST-1")
     expect(await tick()).toEqual([])
+  })
+
+  it("issue.ready with a delegate fires when an issue is handed to that member", async () => {
+    const { fake, plan } = setup()
+    const tick = tickers["issue.ready"](plan, { project: "TST", state: "unstarted", delegate: "fl0-bot" })
+    expect(await tick()).toEqual([])
+    const later = fake.add({ title: "not handed over yet" })
+    fake.add({ title: "handed over", delegateUserId: "u-bot" })
+    expect((await tick()).map(p => p.issue.title)).toEqual(["handed over"])
+    await plan.client.call("update_issue", { issueId: later.id, delegateUserId: "u-bot" })
+    expect((await tick()).map(p => p.issue.title)).toEqual(["not handed over yet"])
   })
 
   it("queue.poll offers the head of the queue every poll", async () => {
