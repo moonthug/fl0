@@ -4,7 +4,7 @@ import { adapters } from "./adapters.ts"
 import { makeEngine } from "./engine.ts"
 import { describeFlows, FlowFolder } from "./flows.ts"
 import { fl0Home, flowsDir, libraryDir, release, repoRoot, runsOwnRepo, workRepo } from "./paths.ts"
-import { Releases } from "./releases.ts"
+import { launcherPath, Releases, toolPaths } from "./releases.ts"
 import { printEvent } from "./run-printer.ts"
 import { Watcher } from "./watch.ts"
 
@@ -53,7 +53,7 @@ async function run([target, ...pairs]: string[]) {
   // ADR 0001: a flow that edits fl0 runs from a pinned release, never from the checkout it branches from.
   if (entry.flow.workspace.type === "worktree" && runsOwnRepo() && !process.env.FL0_UNPINNED) {
     console.log(`${entry.id} works on this checkout's own repo, so run it from a pinned release:`)
-    console.log(`  ${new Releases({ home: fl0Home, repo: workRepo }).launcher} run ${[target, ...pairs].join(" ")}`)
+    console.log(`  ${launcherPath(fl0Home)} run ${[target, ...pairs].join(" ")}`)
     console.log("Install one with `pnpm fl0 release <tag>`, or set FL0_UNPINNED=1 to run it from here anyway.")
 
     return 1
@@ -134,7 +134,14 @@ async function watch(files: string[]) {
 
 // fl0 release <tag>: tags HEAD of the fl0 repo if needed, installs that tag in its own checkout, and pins it.
 async function releaseCommand([tag]: string[]) {
-  const releases = new Releases({ home: fl0Home, repo: workRepo })
+  let releases: Releases
+  try {
+    releases = new Releases({ home: fl0Home, repo: workRepo, ...toolPaths() })
+  } catch (err) {
+    console.log((err as Error).message)
+
+    return 1
+  }
   if (!tag) {
     console.log(releases.pinned() ? `pinned: ${releases.pinned()}` : "no release pinned yet")
 
@@ -153,6 +160,7 @@ async function releaseCommand([tag]: string[]) {
   const { tagged, dir } = result
   console.log(`${tagged ? "tagged" : "found tag"} ${tag} (local only, not pushed)`)
   console.log(`pinned ${tag} in ${dir}`)
+  console.log(`the launcher runs pnpm ${releases.pnpm} with node ${releases.node}`)
   console.log(`run flows with: ${releases.launcher} run <flow> [key=value ...]`)
 
   return 0

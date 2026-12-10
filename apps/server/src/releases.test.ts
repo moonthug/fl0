@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { Releases } from "./releases.ts"
+import { Releases, toolPaths } from "./releases.ts"
 
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim()
 
@@ -32,7 +32,16 @@ describe("Releases", () => {
     git(repo, "commit", "-qm", version)
   }
 
-  const releases = (checks: string[][] = [markCheck]) => new Releases({ home, repo, checks })
+  const pnpm = () => join(dir, "bin", "pnpm")
+  const node = process.execPath
+  const releases = (checks: string[][] = [markCheck], tools = { pnpm: pnpm(), node }) => new Releases({ home, repo, checks, ...tools })
+
+  // Stands in for pnpm at the given path.
+  function fakePnpm(file: string, script: string) {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, script)
+    chmodSync(file, 0o755)
+  }
 
   it("tags HEAD, checks it out in its own folder, runs the checks there and pins it", () => {
     const head = git(repo, "rev-parse", "HEAD")
@@ -87,23 +96,71 @@ describe("Releases", () => {
     expect(git(repo, "tag", "--list")).toBe("")
   })
 
-  it("writes a launcher that runs the pinned release against the repo it was cut from", () => {
+  it("writes a launcher that runs the pinned release against the repo it was cut from, without the caller's PATH", () => {
     const r = releases()
     r.release("v0.1")
-    // Stands in for pnpm: reports its arguments and the environment the launcher set.
-    const bin = join(dir, "bin")
-    mkdirSync(bin)
-    writeFileSync(join(bin, "pnpm"), '#!/bin/sh\necho "$@"\necho "$FL0_REPO|$FL0_DB|$FL0_CWD"\n')
-    chmodSync(join(bin, "pnpm"), 0o755)
+    // Reports its arguments and the environment the launcher set.
+    fakePnpm(pnpm(), '#!/bin/sh\necho "$@"\necho "$FL0_REPO|$FL0_DB|$FL0_CWD"\necho "$PATH"\n')
     const elsewhere = join(dir, "elsewhere")
     mkdirSync(elsewhere)
 
-    const env = { PATH: `${bin}:${process.env.PATH}`, HOME: dir }
-    const out = execFileSync(r.launcher, ["run", "bug-to-pr", "issue.key=FL0-14"], { cwd: elsewhere, env, encoding: "utf8" })
+    // No PATH, as under `env -i`.
+    const out = execFileSync(r.launcher, ["run", "bug-to-pr", "issue.key=FL0-14"], { cwd: elsewhere, env: { HOME: dir }, encoding: "utf8" })
+    const [args, vars, path] = out.trim().split("\n")
 
-    expect(out.trim().split("\n")).toEqual([
-      `--silent --dir ${join(home, "current")} fl0 run bug-to-pr issue.key=FL0-14`,
-      `${repo}|${join(home, "fl0.db")}|${elsewhere}`,
-    ])
+    expect(args).toBe(`--silent --dir ${join(home, "current")} fl0 run bug-to-pr issue.key=FL0-14`)
+    expect(vars).toBe(`${repo}|${join(home, "fl0.db")}|${elsewhere}`)
+    // The shell may fill in its own default PATH after these, so only the front is fixed.
+    expect(path!.split(":").slice(0, 2)).toEqual([dirname(node), dirname(pnpm())])
+  })
+
+  it("puts node's folder on PATH, so a pnpm that is a node script runs without the caller's PATH", () => {
+    const r = releases()
+    r.release("v0.1")
+    fakePnpm(pnpm(), "#!/usr/bin/env node\nconsole.log(process.argv.slice(2).join(' '))\n")
+
+    const out = execFileSync(r.launcher, ["validate"], { cwd: dir, env: { HOME: dir }, encoding: "utf8" })
+
+    expect(out.trim()).toBe(`--silent --dir ${join(home, "current")} fl0 validate`)
+  })
+
+  it("quotes recorded paths that hold a space or a quote", () => {
+    const odd = join(dir, "tools it's got", "pnpm")
+    const r = releases([markCheck], { pnpm: odd, node })
+    r.release("v0.1")
+    fakePnpm(odd, '#!/bin/sh\necho "$@"\necho "$PATH"\n')
+
+    const out = execFileSync(r.launcher, ["validate"], { cwd: dir, env: { HOME: dir }, encoding: "utf8" })
+    const [args, path] = out.trim().split("\n")
+
+    expect(args).toBe(`--silent --dir ${join(home, "current")} fl0 validate`)
+    expect(path!.split(":")[1]).toBe(dirname(odd))
+  })
+})
+
+describe("toolPaths", () => {
+  let dir: string
+
+  beforeEach(() => {
+    dir = realpathSync(mkdtempSync(join(tmpdir(), "fl0-tools-")))
+  })
+
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+  it("records this node and the first executable pnpm on PATH as absolute paths", () => {
+    mkdirSync(join(dir, "a"))
+    mkdirSync(join(dir, "b"))
+    writeFileSync(join(dir, "a", "pnpm"), "not executable")
+    writeFileSync(join(dir, "b", "pnpm"), "#!/bin/sh\n")
+    chmodSync(join(dir, "b", "pnpm"), 0o755)
+
+    const tools = toolPaths({ PATH: `${join(dir, "missing")}:${join(dir, "a")}:${join(dir, "b")}` })
+
+    expect(tools).toEqual({ node: process.execPath, pnpm: join(dir, "b", "pnpm") })
+  })
+
+  it("throws when PATH has no pnpm", () => {
+    expect(() => toolPaths({ PATH: dir })).toThrow(/pnpm/)
+    expect(() => toolPaths({})).toThrow(/pnpm/)
   })
 })
