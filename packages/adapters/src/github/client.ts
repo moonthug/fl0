@@ -1,5 +1,5 @@
 import { execa } from "execa"
-import { execaGh, type Gh, GhError, repoFromRemote } from "./gh.ts"
+import { execaGh, type Gh, GH_MISSING, GhError, ghMissing, repoFromRemote } from "./gh.ts"
 
 export interface GithubOptions {
   // owner/repo; else FL0_GITHUB_REPO, else read from the cwd's origin remote.
@@ -67,6 +67,7 @@ export class GithubClient {
     if (account) {
       // The token goes only into the env of gh's own child processes, so the active gh account is left alone.
       const token = await this.gh(["auth", "token", "--hostname", "github.com", "--user", account])
+      if (ghMissing(token)) throw new Error(GH_MISSING)
       if (token.exitCode !== 0) throw new Error(`github: gh has no login for account ${account}`)
       this.env = { GH_TOKEN: token.stdout.trim() }
     }

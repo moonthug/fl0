@@ -1,6 +1,9 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Gh, GhResult } from "./gh.ts"
-import { repoFromRemote } from "./gh.ts"
+import { execaGh, repoFromRemote } from "./gh.ts"
 import { createGithub, parseCommand } from "./index.ts"
 
 const REPO = "acme/widgets"
@@ -74,6 +77,45 @@ describe("connect", () => {
     const { github } = adapter([["auth token", fail("no oauth token found")]], { account: "ghost" })
 
     await expect(github.connect()).rejects.toThrow("gh has no login for account ghost")
+  })
+
+  it("says gh can't be run, not that the account has no login, when gh is missing", async () => {
+    const { github } = adapter([["auth token", fail("sh: gh: command not found", 127)]], { account: "ghost" })
+
+    const err = await github.connect().catch((e: Error) => e)
+    expect(String(err)).toMatch(/gh can't be run \(not found on PATH, exit 127\)/)
+    expect(String(err)).not.toMatch(/no login/)
+  })
+
+  it("says gh can't be run when the repo check finds no gh", async () => {
+    const { gh } = stubGh([["repo view", fail("", 127)]])
+    const github = createGithub({ repo: REPO, gh })
+
+    await expect(github.connect()).rejects.toThrow(/gh can't be run \(not found on PATH, exit 127\)/)
+  })
+})
+
+describe("execaGh", () => {
+  it("reports a gh that isn't on PATH as exit 127", async () => {
+    const result = await execaGh(["--version"], { PATH: "/nonexistent" })
+
+    expect(result.exitCode).toBe(127)
+    expect(result.stderr).toMatch(/not found/)
+  })
+
+  it("doesn't report a gh killed by a signal as missing", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-gh-"))
+    try {
+      writeFileSync(join(dir, "gh"), "#!/bin/sh\necho dying >&2\nkill -TERM $$\n")
+      chmodSync(join(dir, "gh"), 0o755)
+
+      const result = await execaGh(["--version"], { PATH: dir })
+
+      expect(result.exitCode).not.toBe(127)
+      expect(result.stderr).not.toMatch(/not found/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
