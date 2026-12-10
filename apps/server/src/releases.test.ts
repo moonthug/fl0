@@ -10,7 +10,8 @@ const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd,
 // Writes the marker into the folder it runs in, so a test can see where checks ran.
 const markCheck = ["node", "-e", "require('fs').writeFileSync('checked', process.cwd())"]
 
-describe("Releases", () => {
+// These run real git and child processes, which take more than the default timeout on a busy machine.
+describe("Releases", { timeout: 60_000 }, () => {
   let dir: string, repo: string, home: string
 
   beforeEach(() => {

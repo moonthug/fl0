@@ -136,7 +136,8 @@ describe("PUT /api/flows/:id", () => {
     expect(res.status).toBe(400)
   })
 
-  it("makes a save a readable git diff, and the next run runs the new version", async () => {
+  // Runs real git, which takes more than the default timeout on a busy machine.
+  it("makes a save a readable git diff, and the next run runs the new version", { timeout: 60_000 }, async () => {
     git(dir, "init", "-q")
     writeFileSync(join(dir, "demo.json"), formatFlow(await load()))
     git(dir, "add", ".")

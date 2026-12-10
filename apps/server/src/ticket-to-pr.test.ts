@@ -5,7 +5,7 @@ import { type GhResult, createGithub, createItsaplan } from "@fl0/adapters"
 import { fakePlan } from "@fl0/adapters/testing"
 import { Engine, type Executor, MemoryEventLog, type NodeResult, StoreExecutor, type Workspaces, basicExecutors } from "@fl0/engine"
 import { Flow, renderTemplate, validateFlow } from "@fl0/graph"
-import { describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/fl0-ticket-to-pr.json", import.meta.url), "utf8"))
 const ok = (value: unknown): GhResult => ({ exitCode: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" })
@@ -68,6 +68,10 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
 }
 
 describe("fl0-ticket-to-pr", () => {
+  // A Flow run sets FL0_GITHUB_ACCOUNT for its gates, which would send the stub gh an auth call it doesn't answer.
+  beforeEach(() => vi.stubEnv("FL0_GITHUB_ACCOUNT", ""))
+  afterEach(() => vi.unstubAllEnvs())
+
   const clear = () => ({ clear: true, plan: "Add the flag in cli.ts and test it.", question: "" })
   const built = () => ({ summary: "Add --quiet to fl0 run", files: ["apps/server/src/cli.ts"] })
   const approve = () => ({ approved: true, findings: [], summary: "Matches the ticket." })
