@@ -1,3 +1,6 @@
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
 import type { GithubClient } from "./client.ts"
@@ -13,6 +16,23 @@ const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
 
 // Branches push never writes to, whatever the repo's default branch is.
 const PROTECTED = new Set(["main", "master"])
+
+// A path inside the screenshots branch: no leading slash and no . or .. segments, so it can't climb out of its folder.
+const Folder = z.string().regex(/^(?!\/)(?!.*(^|\/)\.{1,2}(\/|$))[\w ./-]+$/)
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i
+
+// Runs fn with body written to a temp file for `gh api --input`, as base64 images are too big for argv.
+async function withBody<T>(body: unknown, fn: (file: string) => Promise<T>): Promise<T> {
+  const dir = await mkdtemp(join(tmpdir(), "fl0-gh-"))
+  const file = join(dir, "body.json")
+  try {
+    await writeFile(file, JSON.stringify(body))
+
+    return await fn(file)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
 
 // git's env for a push as the App: the token rides in a header set here, so it never reaches argv, .git/config or a remote.
 // Every key names the exact URL, the most specific match, so nothing in the person's git config can outrank it.
@@ -253,6 +273,64 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         await git("push to", args)
 
         return { branch, identity }
+      },
+    }),
+
+    // Commits a folder of images to a side branch through GitHub's git API, leaving the run's own branch and worktree alone.
+    // The links name the commit, so they keep showing these images whatever is published after.
+    publishImages: op({
+      input: z.object({
+        repo: Repo,
+        // The folder the images are read from, on this machine.
+        dir: z.string().min(1),
+        // Where they go in the branch.
+        folder: Folder,
+        branch: z.string().regex(/^(?![-+])[^\s:^~?*[\\]+$/).default("fl0-review-shots"),
+        // A Markdown heading put above the images; there's no heading, or anything else, when there are no images.
+        heading: z.string().min(1).optional(),
+      }),
+      output: z.object({
+        commit: z.string(),
+        images: z.array(z.object({ name: z.string(), url: z.string() })),
+        markdown: z.string(),
+      }),
+      run: async input => {
+        const names = (await readdir(input.dir).catch(() => [] as string[])).filter(n => IMAGE.test(n)).sort()
+        if (names.length === 0) return { commit: "", images: [], markdown: "" }
+
+        const repo = await client.repo(input.repo)
+        if (PROTECTED.has(input.branch)) throw new Error(`github: publishImages won't write to ${input.branch}`)
+        const view = await client.json<{ defaultBranchRef?: { name?: string } }>(["repo", "view", repo, "--json", "defaultBranchRef"])
+        if (input.branch === view.defaultBranchRef?.name) throw new Error(`github: publishImages won't write to ${input.branch}, the default branch of ${repo}`)
+
+        const post = <T>(method: string, path: string, body: unknown) =>
+          withBody(body, file => client.json<T>(["api", "--method", method, `repos/${repo}/${path}`, "--input", file]))
+        const refArgs = ["api", `repos/${repo}/git/ref/heads/${input.branch}`]
+        const ref = await client.raw(refArgs)
+        if (ref.exitCode !== 0 && !/HTTP 404/.test(ref.stderr)) throw new GhError(refArgs, ref)
+        const parent = ref.exitCode === 0 ? (JSON.parse(ref.stdout) as { object: { sha: string } }).object.sha : undefined
+        const baseTree = parent ? (await client.json<{ tree: { sha: string } }>(["api", `repos/${repo}/git/commits/${parent}`])).tree.sha : undefined
+
+        const tree = []
+        for (const name of names) {
+          const content = (await readFile(join(input.dir, name))).toString("base64")
+          const blob = await post<{ sha: string }>("POST", "git/blobs", { content, encoding: "base64" })
+          tree.push({ path: `${input.folder}/${name}`, mode: "100644", type: "blob", sha: blob.sha })
+        }
+        const madeTree = await post<{ sha: string }>("POST", "git/trees", { ...(baseTree && { base_tree: baseTree }), tree })
+        const commit = await post<{ sha: string }>("POST", "git/commits", {
+          message: `Screenshots for ${input.folder}`, tree: madeTree.sha, parents: parent ? [parent] : [],
+        })
+        // Not forced: if another run published first the update fails, and a retry builds on top of theirs.
+        if (parent) await post("PATCH", `git/refs/heads/${input.branch}`, { sha: commit.sha, force: false })
+        else await post("POST", "git/refs", { ref: `refs/heads/${input.branch}`, sha: commit.sha })
+
+        const raw = client.gitBase === "https://github.com" ? `https://raw.githubusercontent.com/${repo}` : `${client.gitBase}/${repo}/raw`
+        const path = (name: string) => `${input.folder}/${name}`.split("/").map(encodeURIComponent).join("/")
+        const images = names.map(name => ({ name, url: `${raw}/${commit.sha}/${path(name)}` }))
+        const shown = images.map(i => `**${i.name}**\n\n![${i.name}](${i.url})`).join("\n\n")
+
+        return { commit: commit.sha, images, markdown: input.heading ? `## ${input.heading}\n\n${shown}` : shown }
       },
     }),
 
