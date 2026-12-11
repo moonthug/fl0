@@ -108,13 +108,17 @@ export function upgradeNode(input: unknown): unknown {
   return { ...rest, channels: [{ type: channel }] }
 }
 
-// `when` is JSONata, evaluated against the run context plus `output`: the source node's output, or { reason, kind } on a failure or timeout edge.
-// `on` is left out for "success", so existing Flows keep their shape. Only human nodes have "timeout" edges.
+// `when` is JSONata, evaluated against the run context plus `output`: the source node's output, or { reason, kind } on the run's error edge.
+// `port` is left out for the source's default port, so plain edges keep their shape.
 export const Edge = z.object({
   id: Id,
   from: z.string(),
   to: z.string(),
-  on: z.enum(["success", "failure", "timeout"]).optional(),
+  port: z.string().optional(),
+  // Kept only on a node's old failure edge, so validation can refuse it by name: no node has an error port.
+  on: z.literal("failure").optional(),
+  // Saved, so a guessed port stays warned of until someone sets it by hand.
+  guessed: z.boolean().optional(),
   when: z.string().optional(),
   maxTraversals: z.number().int().positive().optional(),
   label: z.string().optional(),
@@ -135,7 +139,9 @@ export const Workspace = z.discriminatedUnion("type", [
   z.object({ type: z.literal("worktree"), branch: z.string().min(1) }),
 ])
 
-export const Flow = z.object({
+export const NO_ERROR_PORT = "a node has no error port; give it a retry policy, or handle failures on the run's error port"
+
+export const Flow = z.preprocess(upgradeEdges, z.object({
   id: Id,
   name: z.string(),
   version: z.number().int().nonnegative(),
@@ -143,7 +149,11 @@ export const Flow = z.object({
   workspace: Workspace.default({ type: "shared" }),
   nodes: z.array(z.preprocess(upgradeNode, Node)).min(1),
   edges: z.array(Edge),
-})
+}).superRefine(({ edges }, ctx) => {
+  for (const edge of edges) {
+    if (edge.on === "failure") ctx.addIssue({ code: "custom", path: ["edges", edge.id, "on"], message: NO_ERROR_PORT })
+  }
+}))
 
 export type Flow = z.infer<typeof Flow>
 export type FlowNode = z.infer<typeof Node>
@@ -154,11 +164,98 @@ export type FlowWorkspace = z.infer<typeof Workspace>
 export type NodeType = FlowNode["type"]
 export const NODE_TYPES = Node.options.map(o => o.shape.type.value) as NodeType[]
 
-// The reserved source of the one failure edge a run takes when it is stopped (its budget spent or a loop used up) or a node fails uncaught.
+// The reserved source of the run's error edge, which a run takes when it is stopped (its budget spent or a loop used up) or a node fails after its retries.
 export const RUN_SOURCE = "run"
 
-export const isFailure = (edge: Pick<FlowEdge, "on">): boolean => edge.on === "failure"
+export type PortKind = "out" | "branch" | "timeout" | "error"
+export type Port = { id: string; kind: PortKind; label: string }
 
-export const isTimeout = (edge: Pick<FlowEdge, "on">): boolean => edge.on === "timeout"
+const out: Port = { id: "out", kind: "out", label: "out" }
 
-export const isSuccess = (edge: Pick<FlowEdge, "on">): boolean => !isFailure(edge) && !isTimeout(edge)
+// Each node type's out ports, the first its default. No node type has an error port: a failed node retries, then the run's error port takes over.
+export const PORTS: Record<NodeType, readonly Port[]> = {
+  trigger: [out],
+  agent: [out],
+  script: [out],
+  store: [out],
+  subflow: [out],
+  gate: [{ id: "pass", kind: "branch", label: "pass" }, { id: "fail", kind: "branch", label: "fail" }],
+  // yes when the output is truthy in JSONata's $boolean sense, else no.
+  decision: [{ id: "yes", kind: "branch", label: "yes" }, { id: "no", kind: "branch", label: "no" }],
+  human: [{ id: "answered", kind: "out", label: "answered" }, { id: "timeout", kind: "timeout", label: "timeout" }],
+}
+
+export const RUN_PORTS: readonly Port[] = [{ id: "error", kind: "error", label: "error" }]
+
+export function portsOf(type: NodeType | typeof RUN_SOURCE): readonly Port[] {
+  return type === RUN_SOURCE ? RUN_PORTS : PORTS[type]
+}
+
+// An edge's port, with its source's default filled in; undefined when the source is unknown.
+export function portOf(edge: Pick<FlowEdge, "from" | "port">, flow: Pick<Flow, "nodes">): string | undefined {
+  if (edge.port !== undefined) return edge.port
+  if (edge.from === RUN_SOURCE) return RUN_PORTS[0]!.id
+  const node = flow.nodes.find(n => n.id === edge.from)
+
+  return node && PORTS[node.type][0]!.id
+}
+
+// The ways a decision's `when` tests for false; spacing may vary only where JSONata allows it.
+export const NO_WHEN = /^\s*(?:output\s*=\s*false|output\s*!=\s*true|not\s+output|\$not\s*\(\s*output\s*\))\s*$/
+const YES_WHEN = /^\s*output\s*=\s*true\s*$/
+const PASS_WHEN = /^\s*output\.exitCode\s*=\s*0\s*$/
+const FAIL_WHEN = /^\s*output\.exitCode\s*!=\s*0\s*$/
+
+// A decision's no edge: on its no port or, with none, a `when` that tests for false or, with neither, labelled "no".
+export function isNoEdge(edge: Pick<FlowEdge, "when" | "label" | "port">): boolean {
+  if (edge.port !== undefined) return edge.port === "no"
+  if (edge.when !== undefined) return NO_WHEN.test(edge.when)
+
+  return edge.label?.trim().toLowerCase() === "no"
+}
+
+type RawEdge = Record<string, unknown> & { from?: unknown; on?: unknown; when?: unknown; port?: unknown }
+
+// A Flow from before ports said what an edge leaves on with `on` and its `when`; this names the port, keeping `when`, which the engine still follows.
+export function upgradeEdges(input: unknown): unknown {
+  if (typeof input !== "object" || input === null) return input
+  const { nodes, edges } = input as { nodes?: unknown; edges?: unknown }
+  if (!Array.isArray(nodes) || !Array.isArray(edges)) return input
+  const types = new Map(nodes.map(n => [(n as { id?: unknown })?.id, (n as { type?: unknown })?.type]))
+
+  return { ...input, edges: edges.map(e => upgradeEdge(e, types.get((e as RawEdge)?.from))) }
+}
+
+function upgradeEdge(input: unknown, type: unknown): unknown {
+  if (typeof input !== "object" || input === null) return input
+  const edge = input as RawEdge
+  if (edge.port !== undefined) return input
+  const { on, ...rest } = edge
+  const when = typeof edge.when === "string" ? edge.when : undefined
+
+  // A node's failure edge is left for validation to refuse.
+  if (on === "failure" && edge.from !== RUN_SOURCE) return input
+  if (on === "failure") return { ...rest, port: "error" }
+  if (on === "timeout") return { ...rest, port: "timeout" }
+  if (type === "decision") {
+    if (when === undefined || YES_WHEN.test(when)) return { ...rest, port: "yes" }
+    if (NO_WHEN.test(when)) return { ...rest, port: "no" }
+
+    return { ...rest, port: "yes", guessed: true }
+  }
+  if (type === "gate" && when !== undefined) {
+    if (PASS_WHEN.test(when)) return { ...rest, port: "pass" }
+    if (FAIL_WHEN.test(when)) return { ...rest, port: "fail" }
+
+    return { ...rest, port: "pass", guessed: true }
+  }
+
+  return rest
+}
+
+// The run's error edge; a run edge with no port is on error, its only one.
+export const isFailure = (edge: Pick<FlowEdge, "from" | "port">): boolean => (edge.port ?? (edge.from === RUN_SOURCE ? "error" : undefined)) === "error"
+
+export const isTimeout = (edge: Pick<FlowEdge, "port">): boolean => edge.port === "timeout"
+
+export const isSuccess = (edge: Pick<FlowEdge, "from" | "port">): boolean => !isFailure(edge) && !isTimeout(edge)

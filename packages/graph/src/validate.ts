@@ -1,14 +1,14 @@
 import { Cron } from "croner"
 import jsonata from "jsonata"
 import { z } from "zod"
-import { Flow, isFailure, isTimeout, RUN_SOURCE, type FlowEdge, type FlowNode } from "./schema.ts"
+import { Flow, isFailure, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode } from "./schema.ts"
 import { isKnownRef } from "./references.ts"
 import { templateRefs } from "./templates.ts"
 
 export type Issue = { path: string; message: string }
 
 export type Validation =
-  | { ok: true; flow: Flow }
+  | { ok: true; flow: Flow; warnings: Issue[] }
   | { ok: false; issues: Issue[] }
 
 // The parts of each adapter that validation reads: an Adapter from @fl0/adapters fits it.
@@ -44,7 +44,17 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkGuard(flow),
   ]
 
-  return issues.length ? { ok: false, issues } : { ok: true, flow }
+  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: guessedPorts(flow) }
+}
+
+// A port the upgrade guessed from a `when` that can't say which it means; the Flow still loads.
+function guessedPorts(flow: Flow): Issue[] {
+  return flow.edges.filter(e => e.guessed).map(e => {
+    const source = flow.nodes.find(n => n.id === e.from)
+    const ports = source ? portsOf(source.type).map(p => p.id) : []
+
+    return { path: `edges.${e.id}.port`, message: `edge ${e.id}: port guessed as ${portOf(e, flow)}; set ${ports.join(" or ")}` }
+  })
 }
 
 function checkSkills({ nodes }: Flow, known?: readonly string[]): Issue[] {
@@ -150,20 +160,21 @@ function checkIds({ nodes, edges }: Flow): Issue[] {
 
 function checkEdges({ nodes, edges }: Flow): Issue[] {
   const ids = new Set(nodes.map(n => n.id))
-  const triggers = new Set(nodes.filter(n => n.type === "trigger").map(n => n.id))
-  const humans = new Set(nodes.filter(n => n.type === "human").map(n => n.id))
+  const types = new Map(nodes.map(n => [n.id, n.type]))
   const issues: Issue[] = []
   let runEdges = 0
 
-  if (ids.has(RUN_SOURCE)) issues.push({ path: `nodes.${RUN_SOURCE}`, message: `"${RUN_SOURCE}" is reserved for the run's failure edge` })
+  if (ids.has(RUN_SOURCE)) issues.push({ path: `nodes.${RUN_SOURCE}`, message: `"${RUN_SOURCE}" is reserved for the run's error edge` })
 
   for (const edge of edges) {
+    const type = types.get(edge.from)
     if (edge.from === RUN_SOURCE && !ids.has(RUN_SOURCE)) {
-      if (!isFailure(edge)) issues.push({ path: `edges.${edge.id}.on`, message: `an edge from "${RUN_SOURCE}" must be on failure` })
-      else if (++runEdges > 1) issues.push({ path: `edges.${edge.id}.from`, message: `a flow can have only one failure edge from "${RUN_SOURCE}"` })
-    } else if (!ids.has(edge.from)) issues.push({ path: `edges.${edge.id}.from`, message: `unknown node "${edge.from}"` })
-    if (isFailure(edge) && triggers.has(edge.from)) issues.push({ path: `edges.${edge.id}.on`, message: "a trigger cannot have failure edges" })
-    if (isTimeout(edge) && !humans.has(edge.from)) issues.push({ path: `edges.${edge.id}.on`, message: "only a human node can have timeout edges" })
+      if (!isFailure(edge)) issues.push({ path: `edges.${edge.id}.port`, message: `"${RUN_SOURCE}" takes only error` })
+      else if (++runEdges > 1) issues.push({ path: `edges.${edge.id}.from`, message: `a flow can have only one error edge from "${RUN_SOURCE}"` })
+    } else if (!type) issues.push({ path: `edges.${edge.id}.from`, message: `unknown node "${edge.from}"` })
+    else if (edge.port !== undefined && !portsOf(type).some(p => p.id === edge.port)) {
+      issues.push({ path: `edges.${edge.id}.port`, message: `no port "${edge.port}": ${type} has ports ${portsOf(type).map(p => p.id).join(", ")}` })
+    }
     if (!ids.has(edge.to)) issues.push({ path: `edges.${edge.id}.to`, message: `unknown node "${edge.to}"` })
     if (edge.when) {
       try {
