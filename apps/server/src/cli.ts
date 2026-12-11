@@ -23,6 +23,8 @@ async function validate(files: string[]) {
   for (const entry of entries) {
     if (entry.ok) {
       console.log(`✓ ${entry.id}`)
+      // Warnings don't fail validation: the Flow still loads.
+      for (const warning of entry.warnings ?? []) console.log(`    warning: ${warning.message}`)
       continue
     }
 

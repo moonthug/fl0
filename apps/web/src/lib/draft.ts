@@ -53,10 +53,10 @@ export function newNode(flow: Flow, type: NodeType, x: number, y: number): FlowN
 // `handle` is the source port it was dragged from; a decision's ports make it a yes or no Edge, a human's timeout port a timeout Edge.
 export function newEdge(flow: Flow, from: string, to: string, handle?: string | null): Edge {
   const id = uniqueId(`${from}-${to}`, flow.edges.map(e => e.id))
-  // The run takes only failure edges, so one drawn from its marker is one.
-  if (from === RUN_SOURCE) return { id, from, to, on: "failure" }
+  // The run has only an error port, so an edge drawn from its marker leaves on it.
+  if (from === RUN_SOURCE) return { id, from, to, port: "error" }
   const type = flow.nodes.find(n => n.id === from)?.type
-  if (type === "human" && handle === TIMEOUT) return { id, from, to, on: "timeout" }
+  if (type === "human" && handle === TIMEOUT) return { id, from, to, port: "timeout" }
   const decision = type === "decision"
 
   return { id, from, to, ...(decision && edgeForHandle(handle)) }
@@ -109,7 +109,7 @@ export function updateNode(flow: Flow, id: string, patch: Partial<FlowNode>): Fl
 export function updateEdge(flow: Flow, id: string, patch: Partial<Edge>): Flow {
   if (!flow.edges.some(e => e.id === id)) return flow
 
-  // An undefined value removes the key, so a failure edge switched back saves as it was before.
+  // An undefined value removes the key, so a port or guess cleared saves as it was before.
   const apply = (e: Edge) => Object.fromEntries(Object.entries({ ...e, ...patch }).filter(([, v]) => v !== undefined)) as Edge
 
   return { ...flow, edges: flow.edges.map(e => (e.id === id ? apply(e) : e)) }

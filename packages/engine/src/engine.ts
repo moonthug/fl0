@@ -287,10 +287,10 @@ export class Engine {
     }
   }
 
-  // Takes every outgoing edge whose condition holds and whose limit isn't reached: success edges, or failure edges when the node `failed` (the run's reason).
-  // A failure nothing catches goes to the run's failure edge, with the node's `cause` as its kind.
+  // Takes every outgoing edge whose condition holds and whose limit isn't reached, unless the node `failed` (the run's reason).
+  // No node has an error port, so a failed node goes to the run's error edge, with the node's `cause` as its kind.
   private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown, failed?: string, cause = "unknown"): Promise<RunOutcome | undefined> {
-    const outgoing = flow.edges.filter(e => e.from === node.id && (failed !== undefined ? isFailure(e) : isSuccess(e)))
+    const outgoing = failed !== undefined ? [] : flow.edges.filter(e => e.from === node.id && isSuccess(e))
     const { taken, exhausted } = await this.take(flow, runId, outgoing, output)
 
     if (taken > 0) return undefined

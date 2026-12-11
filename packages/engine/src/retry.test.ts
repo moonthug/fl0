@@ -109,7 +109,7 @@ describe("retry policy", () => {
     expect(calls).toHaveLength(1)
   })
 
-  it("uses up its retries before taking a failure edge", async () => {
+  it("uses up its retries before taking the run's error edge", async () => {
     let runs = 0
     const script = { run: async () => { runs++; return { kind: "failed" as const, reason: "exited 1", cause: "script" } } }
     const e = engine({ script })
@@ -118,11 +118,11 @@ describe("retry policy", () => {
         { id: "boom", type: "script", label: "Boom", cmd: ["false"], retry: { maxAttempts: 2, on: ["script"] }, ...at },
         { id: "fallback", type: "decision", label: "Fallback", mode: "expr", expr: "true", ...at },
       ],
-      [{ id: "s-b", from: "start", to: "boom" }, { id: "b-fallback", from: "boom", to: "fallback", on: "failure" }],
+      [{ id: "s-b", from: "start", to: "boom" }, { id: "b-fallback", from: "run", to: "fallback", port: "error" }],
     )
     const runId = e.start(f, {})
 
-    expect((await e.run(runId)).status).toBe("succeeded")
+    expect((await e.run(runId)).status).toBe("failed")
     expect(runs).toBe(2)
     expect(kinds(runId).filter(k => k.endsWith(":boom") || k.endsWith(":b-fallback"))).toEqual([
       "node.started:boom", "node.retrying:boom", "node.started:boom", "node.failed:boom", "edge.taken:b-fallback",

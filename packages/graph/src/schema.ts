@@ -109,7 +109,7 @@ export function upgradeNode(input: unknown): unknown {
 }
 
 // `when` is JSONata, evaluated against the run context plus `output`: the source node's output, or { reason, kind } on the run's error edge.
-// `port` is left out for the source's default port, so plain edges keep their shape.
+// `port` is the one the edge leaves from; parsing fills it in for a Flow saved before ports.
 export const Edge = z.object({
   id: Id,
   from: z.string(),
@@ -141,7 +141,8 @@ export const Workspace = z.discriminatedUnion("type", [
 
 export const NO_ERROR_PORT = "a node has no error port; give it a retry policy, or handle failures on the run's error port"
 
-export const Flow = z.preprocess(upgradeEdges, z.object({
+// A Flow's fields before edges are upgraded and refined, for forms that read the shape.
+export const FlowFields = z.object({
   id: Id,
   name: z.string(),
   version: z.number().int().nonnegative(),
@@ -149,7 +150,9 @@ export const Flow = z.preprocess(upgradeEdges, z.object({
   workspace: Workspace.default({ type: "shared" }),
   nodes: z.array(z.preprocess(upgradeNode, Node)).min(1),
   edges: z.array(Edge),
-}).superRefine(({ edges }, ctx) => {
+})
+
+export const Flow = z.preprocess(upgradeEdges, FlowFields.superRefine(({ edges }, ctx) => {
   for (const edge of edges) {
     if (edge.on === "failure") ctx.addIssue({ code: "custom", path: ["edges", edge.id, "on"], message: NO_ERROR_PORT })
   }
@@ -201,7 +204,9 @@ export function portOf(edge: Pick<FlowEdge, "from" | "port">, flow: Pick<Flow, "
 }
 
 // The ways a decision's `when` tests for false; spacing may vary only where JSONata allows it.
-export const NO_WHEN = /^\s*(?:output\s*=\s*false|output\s*!=\s*true|not\s+output|\$not\s*\(\s*output\s*\))\s*$/
+export const NO_WHEN = /^\s*(?:output\s*=\s*false|not\s+output|\$not\s*\(\s*output\s*\))\s*$/
+// The upgrade also reads `output != true` as no, the complement of the yes test, so fl0-pr-merge's go-no isn't a guess.
+const UPGRADE_NO_WHEN = /^\s*output\s*!=\s*true\s*$/
 const YES_WHEN = /^\s*output\s*=\s*true\s*$/
 const PASS_WHEN = /^\s*output\.exitCode\s*=\s*0\s*$/
 const FAIL_WHEN = /^\s*output\.exitCode\s*!=\s*0\s*$/
@@ -239,23 +244,31 @@ function upgradeEdge(input: unknown, type: unknown): unknown {
   if (on === "timeout") return { ...rest, port: "timeout" }
   if (type === "decision") {
     if (when === undefined || YES_WHEN.test(when)) return { ...rest, port: "yes" }
-    if (NO_WHEN.test(when)) return { ...rest, port: "no" }
+    if (NO_WHEN.test(when) || UPGRADE_NO_WHEN.test(when)) return { ...rest, port: "no" }
 
     return { ...rest, port: "yes", guessed: true }
   }
+  // A gate edge with no `when` is taken on pass and fail alike today, so it stays on the default port unmarked.
   if (type === "gate" && when !== undefined) {
     if (PASS_WHEN.test(when)) return { ...rest, port: "pass" }
     if (FAIL_WHEN.test(when)) return { ...rest, port: "fail" }
 
     return { ...rest, port: "pass", guessed: true }
   }
+  if (edge.from === RUN_SOURCE) return { ...rest, port: RUN_PORTS[0]!.id }
+  // An unknown source has no ports to choose from; validation names it.
+  if (typeof type !== "string" || !(type in PORTS)) return rest
 
-  return rest
+  return { ...rest, port: PORTS[type as NodeType][0]!.id }
 }
 
-// The run's error edge; a run edge with no port is on error, its only one.
-export const isFailure = (edge: Pick<FlowEdge, "from" | "port">): boolean => (edge.port ?? (edge.from === RUN_SOURCE ? "error" : undefined)) === "error"
+// An edge as stored in a version that no longer parses keeps its old `on` and has no port, so the checks read that too.
+type EdgeKind = Pick<FlowEdge, "from" | "port"> & { on?: string }
 
-export const isTimeout = (edge: Pick<FlowEdge, "port">): boolean => edge.port === "timeout"
+// The run's error edge, or an old failure edge; a run edge with no port is on error, its only one.
+export const isFailure = (edge: EdgeKind): boolean =>
+  edge.port === undefined ? edge.from === RUN_SOURCE || edge.on === "failure" : edge.port === "error"
 
-export const isSuccess = (edge: Pick<FlowEdge, "from" | "port">): boolean => !isFailure(edge) && !isTimeout(edge)
+export const isTimeout = (edge: EdgeKind): boolean => (edge.port === undefined ? edge.on === "timeout" : edge.port === "timeout")
+
+export const isSuccess = (edge: EdgeKind): boolean => !isFailure(edge) && !isTimeout(edge)

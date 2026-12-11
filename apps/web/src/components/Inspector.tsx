@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { isFailure, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { portsOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import type { FlowPatch } from "../lib/draft.ts"
@@ -179,12 +179,17 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
 
   const nodeIds = flow.nodes.map(n => n.id)
   // An edge's ends are node ids, so offer the nodes that exist rather than free text.
-  // `on` is a toggle of its own below, since a missing value means "success".
-  const fields = edgeFields()
-    .filter(f => f.key !== "on")
-    .map(f => (f.key === "from" || f.key === "to" ? { ...f, kind: "enum" as const, options: f.key === "from" ? [RUN_SOURCE, ...nodeIds] : nodeIds } : f))
+  const source = edge.from === RUN_SOURCE ? RUN_SOURCE : flow.nodes.find(n => n.id === edge.from)?.type
+  // A port is one its source's type has, so offer those.
+  const ports = source ? portsOf(source).map(p => p.id) : []
+  const fields = edgeFields().map(f => {
+    if (f.key === "from" || f.key === "to") return { ...f, kind: "enum" as const, options: f.key === "from" ? [RUN_SOURCE, ...nodeIds] : nodeIds }
+
+    return f.key === "port" && ports.length ? { ...f, kind: "enum" as const, options: ports } : f
+  })
   const commit = (key: string) => (value: unknown) => {
-    update(edge.id, { [key]: value } as Partial<FlowEdge>)
+    // Setting a port by hand settles a guessed one.
+    update(edge.id, { [key]: value, ...(key === "port" && { guessed: undefined }) } as Partial<FlowEdge>)
     if (key === "id") onSelect({ kind: "edge", id: value as string })
   }
 
@@ -201,19 +206,15 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
           issues={issues.get(field.key)}
         />
       ))}
-      <fieldset className="fieldset">
-        <label className="label gap-2 text-sm">
-          <input type="checkbox" className="toggle toggle-error toggle-sm" checked={isFailure(edge)} onChange={e => update(edge.id, { on: e.target.checked ? "failure" : undefined })} />
-          On failure
-        </label>
+      {edge.from === RUN_SOURCE && (
         <p className="label whitespace-normal">
           {/* One span, so the label's flex layout keeps the sentence on one line rather than a column per part. */}
           <span>
-            {edge.from === RUN_SOURCE ? "Taken once, when the run is stopped" : `Taken when ${edge.from} fails`}; <code>output</code> is its reason and kind.
+            Taken once, when the run is stopped or a node fails after its retries; <code>output</code> is its reason and kind.
           </span>
         </p>
-        {issues.get("on")?.map(m => <p key={m} className="label whitespace-normal text-error" role="alert">{m}</p>)}
-      </fieldset>
+      )}
+      {issues.get("on")?.map(m => <p key={m} className="label whitespace-normal text-error" role="alert">{m}</p>)}
     </>
   )
 }

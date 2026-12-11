@@ -187,28 +187,28 @@ describe("Engine", () => {
     const record = (id: string, text: string) => ({ id, type: "script", label: id, cmd: node(`require('fs').writeFileSync('${id}', process.argv[1])`).concat(text), ...at })
     const read = (file: string) => readFileSync(join(workspace, file), "utf8")
 
-    it("takes a failed script's failure edge, passing on its reason and kind", async () => {
+    it("sends a failed script to the run's error edge, not its own edges, passing on its reason and kind", async () => {
       const f = flow(
         [trigger, boom, record("tell", "{{nodes.boom.output.kind}}|{{nodes.boom.output.reason}}"), record("next", "x")],
         [
           { id: "s-b", from: "start", to: "boom" },
           { id: "b-next", from: "boom", to: "next" },
-          { id: "b-tell", from: "boom", to: "tell", on: "failure", when: 'output.kind = "script"' },
+          { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "script"' },
         ],
       )
       const runId = engine.start(f, {})
 
-      expect(await engine.run(runId)).toEqual({ status: "succeeded", reason: undefined })
+      expect((await engine.run(runId)).status).toBe("failed")
       expect(path(runId)).toEqual(["start", "boom", "tell"])
       expect(read("tell")).toMatch(/^script\|exited 2: nope/)
       expect(log.read(runId).find(e => e.kind === "node.failed")).toMatchObject({ nodeId: "boom", cause: "script" })
     })
 
-    it("skips failure edges when the node succeeds", async () => {
+    it("skips the run's error edge when the node succeeds", async () => {
       const ok = { id: "ok", type: "script", label: "Ok", cmd: node("0"), ...at }
       const f = flow(
         [trigger, ok, record("next", "x"), record("tell", "x")],
-        [{ id: "s-o", from: "start", to: "ok" }, { id: "o-next", from: "ok", to: "next" }, { id: "o-tell", from: "ok", to: "tell", on: "failure" }],
+        [{ id: "s-o", from: "start", to: "ok" }, { id: "o-next", from: "ok", to: "next" }, { id: "run-tell", from: "run", to: "tell", port: "error" }],
       )
       const runId = engine.start(f, {})
 
@@ -220,25 +220,17 @@ describe("Engine", () => {
       engine = new Engine({ log, executors: { trigger: basicExecutors.trigger!, script: basicExecutors.script! }, workspaces: new SharedFolder(workspace) })
       const f = flow(
         [trigger, { id: "save", type: "store", label: "Save", adapter: "jira", op: "comment", ...at }, record("tell", "{{nodes.save.output.kind}}")],
-        [{ id: "s-s", from: "start", to: "save" }, { id: "s-tell", from: "save", to: "tell", on: "failure", when: 'output.kind = "adapter"' }],
+        [{ id: "s-s", from: "start", to: "save" }, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "adapter"' }],
       )
 
-      expect((await engine.run(engine.start(f, {}))).status).toBe("succeeded")
+      expect((await engine.run(engine.start(f, {}))).status).toBe("failed")
       expect(read("tell")).toBe("adapter")
-    })
-
-    it("keeps the node's reason when its failure edge is at its limit", async () => {
-      const f = flow([trigger, boom], [{ id: "s-b", from: "start", to: "boom" }, { id: "boom-retry", from: "boom", to: "boom", on: "failure", maxTraversals: 1 }])
-      const outcome = await engine.run(engine.start(f, {}))
-
-      expect(outcome.status).toBe("stuck")
-      expect(outcome.reason).toMatch(/^boom: exited 2: nope[\s\S]*; boom-retry reached its limit of 1$/)
     })
 
     it("takes the run failure edge when a node fails with nothing to catch it", async () => {
       const f = flow(
         [trigger, boom, record("tell", "{{run.failure.kind}}|{{run.failure.reason}}")],
-        [{ id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", on: "failure", when: 'output.kind = "script"' }],
+        [{ id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "script"' }],
       )
       const runId = engine.start(f, {})
       const outcome = await engine.run(runId)
@@ -255,7 +247,7 @@ describe("Engine", () => {
       const build = (id: string) => ({ id, type: "agent", label: id, prompt: "go", output: {}, ...at })
       const f = flow(
         [trigger, build("build"), build("fallback")],
-        [{ id: "s-b", from: "start", to: "build" }, { id: "run-fb", from: "run", to: "fallback", on: "failure" }],
+        [{ id: "s-b", from: "start", to: "build" }, { id: "run-fb", from: "run", to: "fallback", port: "error" }],
       )
       const runId = engine.start(f, {})
 
@@ -267,7 +259,7 @@ describe("Engine", () => {
     it("fails the run when no run failure edge's condition holds", async () => {
       const f = flow(
         [trigger, boom, record("tell", "x")],
-        [{ id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", on: "failure", when: 'output.kind = "run:budget"' }],
+        [{ id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "run:budget"' }],
       )
       const runId = engine.start(f, {})
 
@@ -283,29 +275,16 @@ describe("Engine", () => {
       expect(outcome.reason).toMatch(/^boom: exited 2: nope/)
     })
 
-    it("fails the run with the node's reason when no failure edge's condition holds", async () => {
-      const f = flow(
-        [trigger, boom, record("tell", "x")],
-        [{ id: "s-b", from: "start", to: "boom" }, { id: "b-tell", from: "boom", to: "tell", on: "failure", when: 'output.kind = "adapter"' }],
-      )
-      const runId = engine.start(f, {})
-      const outcome = await engine.run(runId)
-
-      expect(outcome.status).toBe("failed")
-      expect(outcome.reason).toMatch(/^boom: exited 2/)
-      expect(path(runId)).toEqual(["start", "boom"])
-    })
-
     it("routes a failed agent on its SDK stop reason", async () => {
       const agent = { run: async () => ({ kind: "failed" as const, reason: "ran out of turns", cause: "agent:error_max_turns" }) }
       engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace) })
       const f = flow(
         [trigger, { id: "build", type: "agent", label: "Build", prompt: "go", output: {}, ...at }, record("tell", "{{nodes.build.output.kind}}")],
-        [{ id: "s-b", from: "start", to: "build" }, { id: "b-tell", from: "build", to: "tell", on: "failure", when: 'output.kind = "agent:error_max_turns"' }],
+        [{ id: "s-b", from: "start", to: "build" }, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "agent:error_max_turns"' }],
       )
       const runId = engine.start(f, {})
 
-      expect((await engine.run(runId)).status).toBe("succeeded")
+      expect((await engine.run(runId)).status).toBe("failed")
       expect(read("tell")).toBe("agent:error_max_turns")
     })
 
@@ -314,10 +293,10 @@ describe("Engine", () => {
       engine = new Engine({ log, executors: { ...basicExecutors, store }, workspaces: new SharedFolder(workspace) })
       const f = flow(
         [trigger, { id: "save", type: "store", label: "Save", adapter: "jira", op: "comment", ...at }, record("tell", "{{nodes.save.output.kind}}")],
-        [{ id: "s-s", from: "start", to: "save" }, { id: "s-tell", from: "save", to: "tell", on: "failure" }],
+        [{ id: "s-s", from: "start", to: "save" }, { id: "run-tell", from: "run", to: "tell", port: "error" }],
       )
 
-      expect((await engine.run(engine.start(f, {}))).status).toBe("succeeded")
+      expect((await engine.run(engine.start(f, {}))).status).toBe("failed")
       expect(read("tell")).toBe("adapter")
     })
 
@@ -330,7 +309,7 @@ describe("Engine", () => {
         [
           { id: "s-1", from: "start", to: "one" },
           { id: "one-two", from: "one", to: "two" },
-          { id: "run-tell", from: "run", to: "tell", on: "failure", when: 'output.kind = "run:budget"' },
+          { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "run:budget"' },
         ],
         2,
       )
@@ -343,7 +322,7 @@ describe("Engine", () => {
 
     it("takes the run failure edge when a loop is used up", async () => {
       const loop = retryFlow(99, 2)
-      const f = Flow.parse({ ...loop, nodes: [...loop.nodes, record("tell", "{{run.failure.kind}}|{{run.failure.reason}}")], edges: [...loop.edges, { id: "run-tell", from: "run", to: "tell", on: "failure" }] })
+      const f = Flow.parse({ ...loop, nodes: [...loop.nodes, record("tell", "{{run.failure.kind}}|{{run.failure.reason}}")], edges: [...loop.edges, { id: "run-tell", from: "run", to: "tell", port: "error" }] })
       const runId = engine.start(f, {})
 
       expect(await engine.run(runId)).toEqual({ status: "stuck", reason: "g-fail reached its limit of 2" })
@@ -356,7 +335,7 @@ describe("Engine", () => {
       const f = Flow.parse({
         ...loop,
         nodes: [...loop.nodes, { id: "again", type: "gate", label: "Again", cmd: node("process.exit(1)"), ...at }],
-        edges: [...loop.edges, { id: "run-again", from: "run", to: "again", on: "failure" }, { id: "again-self", from: "again", to: "again", when: "output.exitCode != 0", maxTraversals: 1 }],
+        edges: [...loop.edges, { id: "run-again", from: "run", to: "again", port: "error" }, { id: "again-self", from: "again", to: "again", when: "output.exitCode != 0", maxTraversals: 1 }],
       })
       const runId = engine.start(f, {})
 
@@ -402,7 +381,7 @@ describe("Engine", () => {
     it("takes its timeout edge when nobody answers", async () => {
       const f = flow(
         [trigger, ask, record("next", "x"), record("late", "{{nodes.ask.output.kind}}|{{nodes.ask.output.reason}}")],
-        [toAsk, { id: "a-n", from: "ask", to: "next" }, { id: "a-late", from: "ask", to: "late", on: "timeout" }],
+        [toAsk, { id: "a-n", from: "ask", to: "next" }, { id: "a-late", from: "ask", to: "late", port: "timeout" }],
       )
       const runId = engine.start(f, {})
       await engine.run(runId)
@@ -414,7 +393,7 @@ describe("Engine", () => {
     })
 
     it("ignores a timeout once the node has been answered", async () => {
-      const f = flow([trigger, ask, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", on: "timeout" }])
+      const f = flow([trigger, ask, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", port: "timeout" }])
       const runId = engine.start(f, {})
       await engine.run(runId)
       await engine.answer(runId, "ask", "yes")
@@ -423,18 +402,18 @@ describe("Engine", () => {
       expect(path(runId)).toEqual(["start", "ask"])
     })
 
-    it("fails with cause timeout and takes its own failure edge when it has no timeout edge", async () => {
-      const f = flow([trigger, ask, record("tell", "{{nodes.ask.output.kind}}")], [toAsk, { id: "a-tell", from: "ask", to: "tell", on: "failure" }])
+    it("fails with cause timeout when it has no timeout edge", async () => {
+      const f = flow([trigger, ask, record("tell", "{{nodes.ask.output.kind}}")], [toAsk, { id: "run-tell", from: "run", to: "tell", port: "error" }])
       const runId = engine.start(f, {})
       await engine.run(runId)
 
-      expect((await engine.timeout(runId, "ask"))?.status).toBe("succeeded")
+      expect((await engine.timeout(runId, "ask"))?.status).toBe("failed")
       expect(read("tell")).toBe("timeout")
       expect(log.read(runId).find(e => e.kind === "node.failed")).toMatchObject({ nodeId: "ask", cause: "timeout" })
     })
 
     it("sends an uncaught timeout to the run failure edge", async () => {
-      const f = flow([trigger, ask, record("tell", "{{run.failure.kind}}")], [toAsk, { id: "run-tell", from: "run", to: "tell", on: "failure", when: 'output.kind = "timeout"' }])
+      const f = flow([trigger, ask, record("tell", "{{run.failure.kind}}")], [toAsk, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "timeout"' }])
       const runId = engine.start(f, {})
       await engine.run(runId)
 
@@ -453,7 +432,7 @@ describe("Engine", () => {
     it("is stuck, naming the edge, when its timeout edges have reached their limit", async () => {
       const f = flow(
         [trigger, ask, record("tell", "{{run.failure.kind}}")],
-        [toAsk, { id: "a-again", from: "ask", to: "ask", on: "timeout", maxTraversals: 1 }, { id: "run-tell", from: "run", to: "tell", on: "failure" }],
+        [toAsk, { id: "a-again", from: "ask", to: "ask", port: "timeout", maxTraversals: 1 }, { id: "run-tell", from: "run", to: "tell", port: "error" }],
       )
       const runId = engine.start(f, {})
       await engine.run(runId)
@@ -469,7 +448,7 @@ describe("Engine", () => {
       const boom = { id: "boom", type: "script", label: "Boom", cmd: node("console.error('nope');process.exit(2)"), ...at }
       const f = flow(
         [trigger, ask, boom, record("tell", "x")],
-        [toAsk, { id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", on: "failure" }],
+        [toAsk, { id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", port: "error" }],
       )
       const runId = engine.start(f, {})
       const outcome = await engine.run(runId)
@@ -483,7 +462,7 @@ describe("Engine", () => {
     })
 
     it("resumes from a fresh engine on the same log, as after a restart", async () => {
-      const f = flow([trigger, ask, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", on: "timeout" }])
+      const f = flow([trigger, ask, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", port: "timeout" }])
       const runId = engine.start(f, {})
       await engine.run(runId)
 
@@ -494,6 +473,34 @@ describe("Engine", () => {
       expect(restarted.waiting(runId)).toHaveLength(1)
       expect((await restarted.timeout(runId, "ask"))?.status).toBe("succeeded")
       expect(path(runId)).toEqual(["start", "ask", "late"])
+    })
+
+    // A stored version that no longer parses (a node failure edge) reaches the engine as stored, without ports.
+    it("takes an unparsed version's old timeout edge only on a timeout, and its node failure edge never on success", async () => {
+      const ok = { id: "ok", type: "script", label: "Ok", cmd: node("0"), ...at }
+      // Nodes as parsed, so they have their defaults; edges as stored, so they have no ports.
+      const stored = {
+        ...flow([trigger, ask, ok, record("next", "x"), record("late", "x"), record("tell", "x")], [toAsk]),
+        edges: [
+          toAsk,
+          { id: "a-next", from: "ask", to: "next" },
+          { id: "a-late", from: "ask", to: "late", on: "timeout" },
+          { id: "s-o", from: "start", to: "ok" },
+          { id: "o-tell", from: "ok", to: "tell", on: "failure" },
+        ],
+      }
+      expect(Flow.safeParse(stored).success).toBe(false)
+      const f = stored as unknown as Flow
+      const runId = engine.start(f, {})
+      expect((await engine.run(runId)).status).toBe("waiting")
+
+      expect(await engine.answer(runId, "ask", "yes")).toEqual({ status: "succeeded", reason: undefined })
+      expect(path(runId).sort()).toEqual(["ask", "next", "ok", "start"])
+
+      const timedOut = engine.start(f, {})
+      await engine.run(timedOut)
+      expect((await engine.timeout(timedOut, "ask"))?.status).toBe("succeeded")
+      expect(path(timedOut).sort()).toEqual(["ask", "late", "ok", "start"])
     })
 
     describe("on several channels", () => {
@@ -565,7 +572,7 @@ describe("Engine", () => {
 
       it("takes its timeout edges without waiting for a channel that never closes", async () => {
         a.hangCloses()
-        const f = flow([trigger, multi, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", on: "timeout" }])
+        const f = flow([trigger, multi, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", port: "timeout" }])
         const runId = await waitOn(f)
 
         expect((await engine.timeout(runId, "ask"))?.status).toBe("succeeded")

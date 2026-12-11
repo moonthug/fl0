@@ -65,7 +65,7 @@ describe("PUT /api/flows/:id", () => {
     expect(text).toBe(formatFlow({ ...flow, name: "Renamed", version: 2 }))
     expect(text.endsWith("}\n")).toBe(true)
     expect(Object.keys(JSON.parse(text))).toEqual(["id", "name", "version", "policy", "workspace", "nodes", "edges"])
-    expect(Object.keys(JSON.parse(text).edges[0])).toEqual(["id", "from", "to"])
+    expect(Object.keys(JSON.parse(text).edges[0])).toEqual(["id", "from", "to", "port"])
     expect(versions.list("demo").map(v => [v.version, v.flow.name])).toEqual([[2, "Renamed"]])
   })
 

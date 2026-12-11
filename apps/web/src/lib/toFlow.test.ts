@@ -127,14 +127,14 @@ describe("toFlow on a decision", () => {
   })
 })
 
-describe("toFlow with failure edges", () => {
+describe("toFlow with the run's error edge", () => {
   const failing: Flow = {
     ...flow,
-    edges: [...flow.edges, { id: "a-b-failed", from: "a", to: "b", on: "failure" }, { id: "run-b", from: "run", to: "b", on: "failure" }],
+    edges: [...flow.edges, { id: "run-b", from: "run", to: "b", port: "error" }],
   }
 
-  it("draws a failure edge dashed in the error colour", () => {
-    const edge = toFlow(failing).edges.find(e => e.id === "a-b-failed")!
+  it("draws the error edge dashed in the error colour", () => {
+    const edge = toFlow(failing).edges.find(e => e.id === "run-b")!
 
     expect(edge.className).toBe("edge-failure")
     expect(edge.markerEnd).toMatchObject({ color: "#ff6b4e" })
@@ -156,17 +156,16 @@ describe("toFlow with failure edges", () => {
     expect(toFlow({ ...flow, nodes: [], edges: [] }).nodes).toEqual([])
   })
 
-  it("keeps a bent failure edge, and the run's, dashed and on their ports", () => {
+  it("keeps a bent error edge dashed and on its port", () => {
     const points = [{ x: 150, y: 250 }]
-    const bent = { ...failing, edges: failing.edges.map(e => (e.on === "failure" ? { ...e, points } : e)) }
+    const bent = { ...failing, edges: failing.edges.map(e => (e.port === "error" ? { ...e, points } : e)) }
     const edges = toFlow(bent).edges
 
-    expect(edges.find(e => e.id === "a-b-failed")).toMatchObject({ type: "bend", className: "edge-failure", data: { points } })
     expect(edges.find(e => e.id === "run-b")).toMatchObject({ type: "bend", source: "run", targetHandle: "loop-in", className: "edge-failure" })
   })
 
-  it("keeps an invalid failure edge dashed as well as flagged", () => {
-    const edge = toFlow(failing, { nodes: new Set(), edges: new Set(["a-b-failed"]) }).edges.find(e => e.id === "a-b-failed")!
+  it("keeps an invalid error edge dashed as well as flagged", () => {
+    const edge = toFlow(failing, { nodes: new Set(), edges: new Set(["run-b"]) }).edges.find(e => e.id === "run-b")!
 
     expect(edge.className).toBe("edge-failure edge-invalid")
   })
@@ -176,7 +175,7 @@ describe("toFlow with timeout edges", () => {
   const asking: Flow = {
     ...flow,
     nodes: [...flow.nodes, { id: "ask", type: "human", label: "Ask", channels: [{ type: "ui" }], question: "Ok?", timeoutMin: 5, x: 150, y: 200 }] as Flow["nodes"],
-    edges: [...flow.edges, { id: "ask-b", from: "ask", to: "b" }, { id: "ask-late", from: "ask", to: "b", on: "timeout" }, { id: "ask-back", from: "ask", to: "a", on: "timeout" }],
+    edges: [...flow.edges, { id: "ask-b", from: "ask", to: "b" }, { id: "ask-late", from: "ask", to: "b", port: "timeout" }, { id: "ask-back", from: "ask", to: "a", port: "timeout" }],
   }
   const edge = (id: string) => toFlow(asking).edges.find(e => e.id === id)!
 

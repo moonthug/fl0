@@ -7,100 +7,100 @@ const flowsDir = new URL("../../../flows/", import.meta.url)
 const read = (name: string) => JSON.parse(readFileSync(new URL(name, flowsDir), "utf8"))
 const files = readdirSync(flowsDir).filter(f => f.endsWith(".json")).sort()
 
-type Row = { port?: string; when?: string }
+type Row = { port: string; when?: string }
 
 // The port and `when` each edge has after parsing; `when` is as in the file, since the engine still follows it.
 const expected: Record<string, Record<string, Row>> = {
   "agent-smoke.json": {
-    "s-r": {},
-    again: { when: "output.seen = false" },
-    "r-d": { when: "output.seen = true" },
+    "s-r": { port: "out" },
+    again: { port: "out", when: "output.seen = false" },
+    "r-d": { port: "out", when: "output.seen = true" },
   },
   "bug-to-pr.json": {
-    "bug-board": {},
-    "bug-triage": {},
-    "triage-clear": {},
+    "bug-board": { port: "out" },
+    "bug-triage": { port: "out" },
+    "triage-clear": { port: "out" },
     "clear-yes": { port: "yes", when: "output = true" },
     "clear-no": { port: "no", when: "output = false" },
-    "ask-fix": {},
-    "fix-gates": {},
+    "ask-fix": { port: "answered" },
+    "fix-gates": { port: "out" },
     "gates-fail": { port: "fail", when: "output.exitCode != 0" },
     "gates-pass": { port: "pass", when: "output.exitCode = 0" },
-    "pr-board": {},
-    "pr-ask-review": {},
+    "pr-board": { port: "out" },
+    "pr-ask-review": { port: "out" },
   },
   "fl0-pr-merge.json": {
-    "approved-pr": {},
-    "pr-approver": {},
-    "approver-go": {},
+    "approved-pr": { port: "out" },
+    "pr-approver": { port: "out" },
+    "approver-go": { port: "out" },
     "go-yes": { port: "yes", when: "output = true" },
     "go-no": { port: "no", when: "output != true" },
     "conflicts-no": { port: "no", when: "output = false" },
     "conflicts-yes": { port: "yes", when: "output = true" },
-    "committer-rebase": {},
-    "rebase-clean": { when: '$contains(output.stdout, "rebased")' },
-    "rebase-stuck": { when: '$contains(output.stdout, "conflicts")' },
-    "resolve-yes": { when: "output.resolved = true" },
-    "resolve-no": { when: "output.resolved != true" },
+    "committer-rebase": { port: "out" },
+    "rebase-clean": { port: "out", when: '$contains(output.stdout, "rebased")' },
+    "rebase-stuck": { port: "out", when: '$contains(output.stdout, "conflicts")' },
+    "resolve-yes": { port: "out", when: "output.resolved = true" },
+    "resolve-no": { port: "out", when: "output.resolved != true" },
     "checks-pass": { port: "pass", when: "output.exitCode = 0" },
     "checks-fail": { port: "fail", when: "output.exitCode != 0" },
-    "push-head": {},
-    "head-merge": {},
-    "merge-ticket": {},
-    "merge-rebased-ticket": {},
+    "push-head": { port: "out" },
+    "head-merge": { port: "out" },
+    "merge-ticket": { port: "out" },
+    "merge-rebased-ticket": { port: "out" },
     "ticket-yes": { port: "yes", when: '$type(output) = "string"' },
     "ticket-no": { port: "yes", when: '$type(output) != "string"' },
     "run-tell": { port: "error" },
   },
   "fl0-research.json": {
-    "noon-backlog": {},
-    "backlog-research": {},
-    "research-file": {},
+    "noon-backlog": { port: "out" },
+    "backlog-research": { port: "out" },
+    "research-file": { port: "out" },
   },
   "fl0-ticket-to-pr.json": {
-    "ready-board": {},
-    "ready-install": {},
-    "install-triage": {},
-    "triage-clear": {},
+    "ready-board": { port: "out" },
+    "ready-install": { port: "out" },
+    "install-triage": { port: "out" },
+    "triage-clear": { port: "out" },
     "clear-yes": { port: "yes", when: "output = true" },
     "clear-no": { port: "no", when: "output = false" },
-    "blocked-ask": {},
-    "ask-answered": {},
-    "answered-triage": {},
+    "blocked-ask": { port: "out" },
+    "ask-answered": { port: "answered" },
+    "answered-triage": { port: "out" },
     "ask-timeout": { port: "timeout" },
     "run-give-up": { port: "error", when: 'output.kind = "run:max_traversals" and $contains(output.reason, "clear-no")' },
-    "note-board": {},
-    "build-gates": {},
+    "note-board": { port: "out" },
+    "build-gates": { port: "out" },
     "gates-fail": { port: "fail", when: "output.exitCode != 0" },
     "gates-review": { port: "pass", when: "output.exitCode = 0" },
-    "review-pass": { when: "output.approved = true" },
-    "review-fail": { when: "output.approved = false" },
-    "code-pass": { when: "output.approved = true" },
-    "code-fail": { when: "output.approved = false" },
-    "scope-web": {},
+    "review-pass": { port: "out", when: "output.approved = true" },
+    "review-fail": { port: "out", when: "output.approved = false" },
+    "code-pass": { port: "out", when: "output.approved = true" },
+    "code-fail": { port: "out", when: "output.approved = false" },
+    "scope-web": { port: "out" },
     "web-yes": { port: "yes", when: "output = true" },
     "web-no": { port: "no", when: "output = false" },
-    "browser-pass": { when: "output.approved = true" },
-    "shots-committer": {},
-    "browser-fail": { when: "output.approved = false" },
-    "committer-publish": {},
-    "publish-push": {},
-    "push-pr": {},
-    "pr-board": {},
-    "pr-ask-review": {},
-    "board-review": {},
-    "pr-reviews": {},
+    "browser-pass": { port: "out", when: "output.approved = true" },
+    "shots-committer": { port: "out" },
+    "browser-fail": { port: "out", when: "output.approved = false" },
+    "committer-publish": { port: "out" },
+    "publish-push": { port: "out" },
+    "push-pr": { port: "out" },
+    "pr-board": { port: "out" },
+    "pr-ask-review": { port: "out" },
+    "board-review": { port: "out" },
+    "pr-reviews": { port: "out" },
   },
   "self-check.json": {
-    "start-checks": {},
-    "checks-green": {},
+    "start-checks": { port: "out" },
+    "checks-green": { port: "pass" },
     "green-yes": { port: "yes", when: "output = true" },
     "green-no": { port: "no", when: "output = false" },
   },
 }
 
 const rows = (edges: FlowEdge[]) =>
-  Object.fromEntries(edges.map(e => [e.id, { ...(e.port && { port: e.port }), ...(e.when !== undefined && { when: e.when }) }]))
+  Object.fromEntries(edges.map(e => [e.id, { port: e.port, ...(e.when !== undefined && { when: e.when }) }]))
 
 describe("the Flows in flows/", () => {
   it("has a table for every Flow", () => {
@@ -108,9 +108,12 @@ describe("the Flows in flows/", () => {
   })
 
   it.each(files)("%s parses with each edge on the port the upgrade gives", file => {
-    const flow = Flow.parse(read(file))
+    const raw = read(file) as { edges: { id: string; when?: string }[] }
+    const flow = Flow.parse(raw)
 
     expect(rows(flow.edges)).toEqual(expected[file])
+    expect(flow.edges.map(e => [e.id, e.when])).toEqual(raw.edges.map(e => [e.id, e.when]))
+    expect(flow.edges.filter(e => e.port === undefined)).toEqual([])
     expect(flow.edges.filter(e => "on" in e)).toEqual([])
   })
 
@@ -207,9 +210,20 @@ describe("upgradeEdges", () => {
     expect(upgrade({ from: "check", when: "output.stdout = ''" })).toMatchObject({ port: "pass", guessed: true })
   })
 
-  it("leaves a plain edge on its implied default, dropping a success `on`", () => {
-    expect(upgrade({ from: "work", when: "output.a" })).toEqual({ id: "e", from: "work", to: "work", when: "output.a" })
-    expect(upgrade({ from: "work", on: "success" })).toEqual({ id: "e", from: "work", to: "work" })
+  it("puts any other edge on its source's default port, dropping a success `on`", () => {
+    expect(upgrade({ from: "work", when: "output.a" })).toEqual({ id: "e", from: "work", to: "work", port: "out", when: "output.a" })
+    expect(upgrade({ from: "work", on: "success" })).toEqual({ id: "e", from: "work", to: "work", port: "out" })
+    expect(upgrade({ from: "start" })).toEqual({ id: "e", from: "start", to: "work", port: "out" })
+    expect(upgrade({ from: "ask" })).toEqual({ id: "e", from: "ask", to: "work", port: "answered" })
+    expect(upgrade({ from: "run" })).toEqual({ id: "e", from: "run", to: "work", port: "error" })
+  })
+
+  it("puts a gate edge with no when on pass without marking it, since it is taken either way today", () => {
+    expect(upgrade({ from: "check" })).toEqual({ id: "e", from: "check", to: "work", port: "pass" })
+  })
+
+  it("leaves an edge from an unknown source without a port, for validation to name the source", () => {
+    expect(upgrade({ from: "nowhere" })).toEqual({ id: "e", from: "nowhere", to: "work" })
   })
 
   it("leaves a node's failure edge for validation to refuse", () => {
@@ -226,6 +240,10 @@ describe("isNoEdge", () => {
     expect(isNoEdge({ port: "no", when: "output = true" })).toBe(true)
     expect(isNoEdge({ port: "yes", when: "output = false" })).toBe(false)
     expect(isNoEdge({ when: "output = false" })).toBe(true)
+  })
+
+  it("matches only the no patterns the canvas matched before ports", () => {
+    expect(isNoEdge({ when: "output != true" })).toBe(false)
   })
 })
 
@@ -275,13 +293,17 @@ describe("validating ports", () => {
     expect(issuesOf(f)).toEqual([])
   })
 
-  it("saves a parsed Flow with port and no on", () => {
+  it("saves a parsed Flow with a port on every edge and no on", () => {
     const f = base()
     f.edges.push({ id: "run-err", from: "run", to: "fix", on: "failure" })
     const result = validateFlow(f)
-    const saved = JSON.stringify(result.ok && result.flow.edges)
+    const saved = JSON.parse(JSON.stringify(result.ok && result.flow)) as { edges: Record<string, unknown>[] }
 
-    expect(saved).toContain('"port":"error"')
-    expect(saved).not.toContain('"on":')
+    expect(saved.edges).toHaveLength(f.edges.length)
+    for (const edge of saved.edges) {
+      expect(edge).toHaveProperty("port")
+      expect(edge).not.toHaveProperty("on")
+    }
+    expect(saved.edges.at(-1)).toMatchObject({ id: "run-err", port: "error" })
   })
 })

@@ -13,10 +13,14 @@ One step of a **Flow**, of a fixed type: trigger, agent, script, gate, decision,
 _Avoid_: Step, task, block
 
 **Edge**:
-A path from one **Node** to the next, with an optional condition and an optional limit on how often it is taken.
-A **failure Edge** (`on: "failure"`) is taken when its Node fails. One from the reserved `run` source is taken, once, when the run is stopped or a Node fails with no failure Edge of its own to catch it.
-A **timeout Edge** (`on: "timeout"`) leaves a human Node and is taken when nobody answers within its `timeoutMin`.
+A path from one **Node** to the next, leaving on one of its source's **Ports**, with an optional condition and an optional limit on how often it is taken.
+The **error Edge** leaves the reserved `run` source on its `error` Port. It is taken, once, when the run is stopped or a Node fails after its retries.
+A **timeout Edge** leaves a human Node on its `timeout` Port and is taken when nobody answers within its `timeoutMin`.
 _Avoid_: Link, connection, transition
+
+**Port**:
+One of the fixed ways out of a **Node**, set by its type; the first is the default. A gate has `pass` and `fail`, a decision `yes` and `no`, a human Node `answered` and `timeout`, and every other type `out`. No Node has an error Port: the run has the only one, `error`.
+_Avoid_: Handle, outlet
 
 **Run**:
 One execution of a **Flow**, started by its trigger and recorded as a sequence of **Events**.
