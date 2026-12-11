@@ -1,0 +1,58 @@
+import { renderToStaticMarkup } from "react-dom/server"
+import { NO_ERROR_PORT, validateFlow, type Flow } from "@fl0/graph"
+import { describe, expect, it } from "vitest"
+import { emptyFlow } from "../lib/draft.ts"
+import { Inspector } from "./Inspector.tsx"
+
+const flow: Flow = {
+  ...emptyFlow(),
+  nodes: [
+    { id: "d", type: "decision", label: "D", mode: "expr", expr: "true", x: 0, y: 0 },
+    { id: "s", type: "script", label: "S", cmd: ["true"], x: 300, y: 0 },
+  ] as Flow["nodes"],
+  edges: [{ id: "d-s", from: "d", to: "s", port: "no" }],
+}
+
+const noop = () => {}
+const markup = renderToStaticMarkup(
+  <Inspector flow={flow} issues={[]} selection={{ kind: "edge", id: "d-s" }} flowIds={[]} updateFlow={noop} updateNode={noop} updateEdge={noop} onSelect={noop} onClose={noop} />,
+)
+
+describe("Inspector on an edge", () => {
+  it("shows the port it leaves from, as text", () => {
+    expect(markup.replace(/<[^>]+>/g, "")).toContain("leaves from: no")
+  })
+
+  it("offers no field to change its port or its on", () => {
+    expect(markup).not.toMatch(/>\s*port\s*</)
+    expect(markup).not.toMatch(/>\s*on\s*</)
+  })
+})
+
+describe("Inspector on an edge whose port the upgrade guessed", () => {
+  const guessed: Flow = { ...flow, edges: [{ id: "d-s", from: "d", to: "s", port: "yes", guessed: true }] }
+  const html = renderToStaticMarkup(
+    <Inspector flow={guessed} issues={[]} selection={{ kind: "edge", id: "d-s" }} flowIds={[]} updateFlow={noop} updateNode={noop} updateEdge={noop} onSelect={noop} onClose={noop} />,
+  )
+
+  it("says the port is a guess, read-only, with no control to change it", () => {
+    expect(html.replace(/<[^>]+>/g, "")).toContain("leaves from: yes (guessed)")
+    expect(html).not.toMatch(/<button[^>]*>\s*(yes|no)\s*<\/button>/)
+    expect(html).not.toMatch(/Leaves from (yes|no)/)
+    expect(html).not.toMatch(/>\s*port\s*</)
+  })
+})
+
+describe("Inspector on a node's old failure edge", () => {
+  const raw = { ...flow, edges: [{ id: "d-s", from: "s", to: "d", on: "failure" }] } as unknown as Flow
+  const result = validateFlow(raw)
+  const issues = result.ok ? [] : result.issues
+  const html = renderToStaticMarkup(
+    <Inspector flow={raw} issues={issues} selection={{ kind: "edge", id: "d-s" }} flowIds={[]} updateFlow={noop} updateNode={noop} updateEdge={noop} onSelect={noop} onClose={noop} />,
+  )
+
+  it("says why validation refuses it", () => {
+    expect(issues.some(i => i.path === "edges.d-s.on")).toBe(true)
+    expect(html.replaceAll("&#x27;", "'")).toContain(NO_ERROR_PORT)
+  })
+})

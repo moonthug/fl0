@@ -89,7 +89,53 @@ describe("updateNode", () => {
 describe("newEdge", () => {
   it("puts an edge from the run marker on the error port, the only one the run has", () => {
     expect(newEdge(twoNodes(), "run", "agent")).toEqual({ id: "run-agent", from: "run", to: "agent", port: "error" })
-    expect(newEdge(twoNodes(), "trigger", "agent")).not.toHaveProperty("port")
+    expect(newEdge(twoNodes(), "trigger", "agent").port).toBe("out")
+  })
+
+  it.each([
+    ["gate", "pass", "pass"], ["gate", "fail", "fail"], ["decision", "yes", "yes"], ["decision", "no", "no"], ["decision", "no-top", "no"],
+    ["human", "answered", "answered"], ["human", "timeout", "timeout"], ["agent", "out", "out"],
+  ] as const)("makes a %s edge drawn from %s leave on port %s", (type, handle, port) => {
+    let flow = twoNodes()
+    flow = addNode(flow, newNode(flow, type, 100, 100))
+    const from = flow.nodes.at(-1)!.id
+    const edge = newEdge(flow, from, "agent", handle)
+
+    expect(edge).toMatchObject({ id: `${from}-agent`, from, to: "agent", port })
+    expect(validateFlow(connect(flow, edge)).ok).toBe(true)
+  })
+
+  // The engine still routes on `when`, so a branch drawn by port carries the test for that port, in the form the upgrade reads back as it.
+  it.each([
+    ["gate", "pass", "output.exitCode = 0"], ["gate", "fail", "output.exitCode != 0"],
+    ["decision", "yes", "output = true"], ["decision", "no", "output = false"], ["decision", "no-top", "output = false"],
+  ] as const)("gives a %s edge drawn from %s the when %j and the port as its label", (type, handle, when) => {
+    let flow = twoNodes()
+    flow = addNode(flow, newNode(flow, type, 100, 100))
+    const from = flow.nodes.at(-1)!.id
+    const edge = newEdge(flow, from, "agent", handle)
+
+    expect(edge).toMatchObject({ when, label: edge.port })
+    expect(edge).not.toHaveProperty("guessed")
+    // Read back through the upgrade, the edge keeps its port and is not a guess.
+    const check = validateFlow(connect(flow, { ...edge, port: undefined }))
+    expect(check.ok && check.flow.edges.find(e => e.id === edge.id)).toMatchObject({ port: edge.port })
+    expect(check.ok && check.flow.edges.find(e => e.id === edge.id)!.guessed).toBeFalsy()
+  })
+
+  it.each([["human", "answered"], ["human", "timeout"], ["agent", "out"]] as const)("gives a %s edge drawn from %s no when", (type, handle) => {
+    let flow = twoNodes()
+    flow = addNode(flow, newNode(flow, type, 100, 100))
+    const edge = newEdge(flow, flow.nodes.at(-1)!.id, "agent", handle)
+
+    expect(edge).not.toHaveProperty("when")
+    expect(edge).not.toHaveProperty("label")
+  })
+
+  it.each([["gate", "pass"], ["decision", "yes"], ["human", "answered"]] as const)("puts a %s edge with no handle on its default port %s", (type, port) => {
+    let flow = twoNodes()
+    flow = addNode(flow, newNode(flow, type, 100, 100))
+    expect(newEdge(flow, flow.nodes.at(-1)!.id, "agent", null).port).toBe(port)
   })
 })
 
@@ -99,7 +145,7 @@ describe("newEdge from a human node's timeout port", () => {
     flow = addNode(flow, newNode(flow, "human", 100, 100))
 
     expect(newEdge(flow, "human", "agent", "timeout")).toEqual({ id: "human-agent", from: "human", to: "agent", port: "timeout" })
-    expect(newEdge(flow, "human", "agent", null)).not.toHaveProperty("port")
+    expect(newEdge(flow, "human", "agent", null).port).toBe("answered")
     expect(validateFlow(connect(flow, newEdge(flow, "human", "agent", "timeout"))).ok).toBe(true)
   })
 })
@@ -279,29 +325,6 @@ describe("undo across a save", () => {
   }
 })
 
-describe("newEdge from a decision port", () => {
-  const flow: Flow = {
-    ...emptyFlow(),
-    nodes: [
-      { id: "clear", type: "decision", label: "Clear?", mode: "expr", expr: "true", x: 0, y: 0 },
-      { id: "s", type: "script", label: "S", cmd: ["true"], x: 300, y: 0 },
-    ] as Flow["nodes"],
-  }
-
-  it("makes a no edge from the bottom or top port", () => {
-    expect(newEdge(flow, "clear", "s", "no-bottom")).toMatchObject({ when: "output = false", label: "no" })
-    expect(newEdge(flow, "clear", "s", "no-top")).toMatchObject({ when: "output = false", label: "no" })
-  })
-
-  it("makes a yes edge from the right", () => {
-    expect(newEdge(flow, "clear", "s", "yes")).toMatchObject({ when: "output = true", label: "yes" })
-  })
-
-  it("adds nothing from another node", () => {
-    expect(newEdge(flow, "s", "clear", null)).toEqual({ id: "s-clear", from: "s", to: "clear" })
-  })
-})
-
 describe("bend points", () => {
   const id = "trigger-agent"
   const points = [{ x: 100, y: 50 }, { x: 100, y: 150 }]
@@ -335,5 +358,23 @@ describe("bend points", () => {
   it("survive a save as JSON and pass the schema", () => {
     const saved = JSON.parse(JSON.stringify(bent()))
     expect(validateFlow(saved)).toMatchObject({ ok: true, flow: { edges: [{ points }] } })
+  })
+})
+
+describe("updateEdge moving an edge to another source", () => {
+  it("puts it on the new source's default port, dropping the old port's when and label, and settles a guess", () => {
+    let flow = twoNodes()
+    flow = addNode(flow, newNode(flow, "gate", 100, 100))
+    flow = connect(flow, { ...newEdge(flow, "gate", "agent", "fail"), guessed: true })
+
+    expect(updateEdge(flow, "gate-agent", { from: "trigger" }).edges.find(e => e.id === "gate-agent")).toEqual({ id: "gate-agent", from: "trigger", to: "agent", port: "out" })
+  })
+
+  it("keeps the port when the source stays", () => {
+    let flow = twoNodes()
+    flow = addNode(flow, newNode(flow, "gate", 100, 100))
+    flow = connect(flow, newEdge(flow, "gate", "agent", "fail"))
+
+    expect(updateEdge(flow, "gate-agent", { to: "trigger" }).edges.find(e => e.id === "gate-agent")!.port).toBe("fail")
   })
 })

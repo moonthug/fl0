@@ -1,7 +1,8 @@
 import { useLayoutEffect, useState } from "react"
+import type { CSSProperties } from "react"
 import { Handle, Position, type NodeProps } from "@xyflow/react"
-import { NO_BOTTOM, NO_TOP, YES } from "../lib/decisionPorts.ts"
-import { TIMEOUT } from "../lib/timeoutPort.ts"
+import { PORTS, type FlowNode, type Port } from "@fl0/graph"
+import { handleClass, NO_TOP } from "../lib/ports.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { NodeIcon } from "./icons.tsx"
@@ -29,7 +30,7 @@ export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNo
     <div className="relative" style={{ width: box.width, height: box.height }}>
       <NodeShape type={node.type} width={box.width} height={box.height} stroke={STROKE} selected={selected} invalid={invalid} className="absolute inset-0" />
 
-      <Handle type="target" position={Position.Left} style={{ left: inset }} />
+      {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} />}
 
       <div
         ref={setContent}
@@ -51,23 +52,38 @@ export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNo
 
       {node.type === "decision" ? (
         <>
-          <Handle id={YES} type="source" position={Position.Right} style={{ right: inset }} />
-          <Handle id={NO_BOTTOM} type="source" position={Position.Bottom} />
-          <Handle id={NO_TOP} type="source" position={Position.Top} />
           {/* The loop handles sit on the diamond's lower edges, so they stay clear of the no port at its bottom point. */}
           <Handle id="loop-out" type="source" position={Position.Bottom} style={LOOP_OUT_ON_DIAMOND} />
           <Handle id="loop-in" type="target" position={Position.Bottom} style={LOOP_IN_ON_DIAMOND} />
         </>
       ) : (
         <>
-          <Handle type="source" position={Position.Right} style={{ right: inset }} />
           <Handle id="loop-out" type="source" position={Position.Bottom} />
           <Handle id="loop-in" type="target" position={Position.Bottom} />
-          {/* A human node's timeout port is its own side, so drawing from it makes a timeout edge. */}
-          {node.type === "human" && <Handle id={TIMEOUT} type="source" position={Position.Top} className="handle-timeout" title="on timeout" />}
         </>
       )}
+      {PORTS[node.type].map((port, i) => <PortHandle key={port.id} port={port} {...placement(node, port, i, inset)} />)}
+      {/* The no port faces its target, so it has a second handle at the top; toFlow picks between them. */}
+      {node.type === "decision" && <PortHandle id={NO_TOP} port={PORTS.decision[1]!} position={Position.Top} />}
     </div>
+  )
+}
+
+type Placement = { position: Position; style?: CSSProperties }
+
+// The first port leaves right, as the Flow reads; a branch's other way goes down, a timeout up.
+function placement(node: FlowNode, port: Port, index: number, inset: number): Placement {
+  if (index === 0) return { position: Position.Right, style: { right: inset } }
+  if (port.kind === "timeout") return { position: Position.Top }
+  // Off the bottom centre, where a non-diamond node's loop-out handle sits.
+  return { position: Position.Bottom, style: node.type === "decision" ? undefined : { left: "75%" } }
+}
+
+function PortHandle({ port, id = port.id, position, style }: Placement & { port: Port; id?: string }) {
+  return (
+    <Handle id={id} type="source" position={position} style={style} className={handleClass(port.kind)}>
+      <span className="handle-label">{port.label}</span>
+    </Handle>
   )
 }
 

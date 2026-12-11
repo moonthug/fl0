@@ -74,8 +74,8 @@ describe("toFlow on a decision", () => {
     ] as Flow["nodes"],
     edges: [
       { id: "fix-clear", from: "fix", to: "clear" },
-      { id: "clear-yes", from: "clear", to: "build", when: "output = true", label: "yes" },
-      { id: "clear-no", from: "clear", to: "ask", when: "output = false", label: "no" },
+      { id: "clear-yes", from: "clear", to: "build", port: "yes", label: "yes" },
+      { id: "clear-no", from: "clear", to: "ask", port: "no", label: "no" },
     ],
   })
   const edge = (f: Flow, id: string) => toFlow(f).edges.find(e => e.id === id)!
@@ -85,7 +85,7 @@ describe("toFlow on a decision", () => {
   })
 
   it("sends no out of the bottom when its target is below", () => {
-    expect(edge(decision({ x: 300, y: 300 }), "clear-no").sourceHandle).toBe("no-bottom")
+    expect(edge(decision({ x: 300, y: 300 }), "clear-no").sourceHandle).toBe("no")
   })
 
   it("sends no out of the top once its target moves above", () => {
@@ -102,7 +102,7 @@ describe("toFlow on a decision", () => {
   it("keeps a no edge that runs back on the loop routing, leaving from the no port", () => {
     const e = edge(decision({ x: -600, y: 0 }), "clear-no")
 
-    expect(e).toMatchObject({ sourceHandle: "no-bottom", targetHandle: "loop-in", type: "smoothstep" })
+    expect(e).toMatchObject({ sourceHandle: "no", targetHandle: "loop-in", type: "smoothstep" })
   })
 
   it("treats a no target in the decision's column as above or below, not a loop, though snapping nudged it left", () => {
@@ -110,9 +110,9 @@ describe("toFlow on a decision", () => {
     const below = edge(decision({ x: -4, y: 300 }), "clear-no")
 
     expect(above).toMatchObject({ sourceHandle: "no-top" })
-    expect(above.targetHandle).toBeUndefined()
-    expect(below).toMatchObject({ sourceHandle: "no-bottom" })
-    expect(below.targetHandle).toBeUndefined()
+    expect(above.targetHandle).toBe("in")
+    expect(below).toMatchObject({ sourceHandle: "no" })
+    expect(below.targetHandle).toBe("in")
   })
 
   it("keeps a bent no edge on the no port its target faces", () => {
@@ -122,8 +122,8 @@ describe("toFlow on a decision", () => {
     expect(edge(bent, "clear-no")).toMatchObject({ type: "bend", sourceHandle: "no-top" })
   })
 
-  it("leaves other nodes' edges as they were", () => {
-    expect(edge(decision({ x: 300, y: 300 }), "fix-clear").sourceHandle).toBeUndefined()
+  it("sends other nodes' edges out of their default port", () => {
+    expect(edge(decision({ x: 300, y: 300 }), "fix-clear")).toMatchObject({ sourceHandle: "out", targetHandle: "in" })
   })
 })
 
@@ -182,10 +182,57 @@ describe("toFlow with timeout edges", () => {
   it("draws a timeout edge from the human node's own timeout port, dashed in the warning colour", () => {
     expect(edge("ask-late")).toMatchObject({ sourceHandle: "timeout", className: "edge-timeout", markerEnd: { color: "#f7e463" } })
     expect(edge("ask-b").className).toBeUndefined()
-    expect(edge("ask-b").sourceHandle).toBeUndefined()
+    expect(edge("ask-b").sourceHandle).toBe("answered")
   })
 
   it("keeps a backward timeout edge on its port, entering its target from below", () => {
     expect(edge("ask-back")).toMatchObject({ sourceHandle: "timeout", targetHandle: "loop-in", className: "edge-timeout" })
+  })
+})
+
+describe("toFlow by port", () => {
+  const ported: Flow = {
+    ...emptyFlow(),
+    nodes: [
+      { id: "g", type: "gate", label: "G", cmd: ["true"], x: 0, y: 0 },
+      { id: "d", type: "decision", label: "D", mode: "expr", expr: "true", x: 300, y: 0 },
+      { id: "h", type: "human", label: "H", channels: [{ type: "ui" }], question: "?", timeoutMin: 5, x: 600, y: 0 },
+      { id: "a", type: "agent", label: "A", prompt: "", output: {}, x: 900, y: 0 },
+      { id: "z", type: "script", label: "Z", cmd: ["true"], x: 1200, y: 300 },
+    ] as Flow["nodes"],
+    edges: [
+      { id: "pass", from: "g", to: "d", port: "pass" },
+      { id: "fail", from: "g", to: "z", port: "fail" },
+      { id: "yes", from: "d", to: "h", port: "yes" },
+      { id: "no", from: "d", to: "z", port: "no" },
+      { id: "answered", from: "h", to: "a", port: "answered" },
+      { id: "timeout", from: "h", to: "z", port: "timeout" },
+      { id: "out", from: "a", to: "z" },
+      { id: "error", from: "run", to: "z", port: "error" },
+    ],
+  }
+  const edges = toFlow(ported).edges
+
+  it.each(["pass", "fail", "yes", "no", "answered", "timeout", "out"])("lands the %s edge on its port's handle", port => {
+    expect(edges.find(e => e.id === port)).toMatchObject({ sourceHandle: port, targetHandle: "in" })
+  })
+
+  it("dashes only the run's error edge as a failure, and styles the timeout edge as a timeout", () => {
+    expect(edges.filter(e => e.className?.includes("edge-failure")).map(e => e.id)).toEqual(["error"])
+    expect(edges.filter(e => e.className?.includes("edge-timeout")).map(e => e.id)).toEqual(["timeout"])
+  })
+
+  it("styles a gate's fail edge as an ordinary branch, though its when once read as a failure", () => {
+    const old = { ...ported, edges: ported.edges.map(e => (e.id === "fail" ? { ...e, when: "output.exitCode != 0" } : e)) }
+    expect(toFlow(old).edges.find(e => e.id === "fail")!.className).toBeUndefined()
+  })
+})
+
+describe("toFlow with a port its source doesn't have", () => {
+  // Validation flags such an edge; the canvas still draws it, so it can be selected and fixed.
+  const moved: Flow = { ...flow, nodes: [...flow.nodes, { id: "g", type: "gate", label: "G", cmd: ["true"], x: 600, y: 0 }] as Flow["nodes"], edges: [{ id: "a-b", from: "a", to: "b", port: "pass" }] }
+
+  it("draws it from the source's default port", () => {
+    expect(toFlow(moved).edges[0]).toMatchObject({ sourceHandle: "out", targetHandle: "in" })
   })
 })

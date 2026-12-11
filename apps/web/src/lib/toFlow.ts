@@ -1,9 +1,8 @@
 import { MarkerType, type Edge, type Node } from "@xyflow/react"
-import { isFailure, isTimeout, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode } from "@fl0/graph"
-import { NO_BOTTOM, NO_TOP, YES, isNoEdge, noSide } from "./decisionPorts.ts"
+import { PORTS, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type PortKind } from "@fl0/graph"
 import type { IssueTargets } from "./issues.ts"
 import { estimatedSize, type Size } from "./layout.ts"
-import { TIMEOUT } from "./timeoutPort.ts"
+import { drawnPort, NO_TOP, noSide } from "./ports.ts"
 
 export type StepNode = Node<{ node: FlowNode; invalid: boolean }, "step">
 // The marker the run's failure edge leaves from: not a node of the Flow, so it can't be moved, selected or deleted.
@@ -36,17 +35,22 @@ export function toFlow(
     // The run's edge comes up from under the Flow, so it crosses no node and shares no path with another edge.
     if (edge.from === RUN_SOURCE) return { targetHandle: "loop-in" }
     const from = byId.get(edge.from)
+    const port = drawnPort(edge, flow)
     const back = runsBack(edge.from, edge.to)
-    const loop = back ? { targetHandle: "loop-in" } : {}
-    if (from?.type === "human" && isTimeout(edge)) return { sourceHandle: TIMEOUT, ...loop }
-    if (from?.type !== "decision" || edge.from === edge.to) return back ? { sourceHandle: "loop-out", ...loop } : {}
-    if (!isNoEdge(edge)) return { sourceHandle: back ? "loop-out" : YES, ...loop }
-    const to = byId.get(edge.to)
-    // A no target in the decision's own column sits above or below it, even when snapping has nudged it left.
-    const noLoop = back && to !== undefined && to.x + sizeOf(to).width / 2 < from.x
-    if (noLoop || !to) return { sourceHandle: NO_BOTTOM, ...(noLoop && { targetHandle: "loop-in" }) }
+    const targetHandle = back ? "loop-in" : "in"
+    if (!from || port === undefined) return { targetHandle }
+    if (from.type === "decision" && port === "no" && edge.from !== edge.to) {
+      const to = byId.get(edge.to)
+      // A no target in the decision's own column sits above or below it, even when snapping has nudged it left.
+      const noLoop = back && to !== undefined && to.x + sizeOf(to).width / 2 < from.x
+      if (noLoop || !to) return { sourceHandle: "no", targetHandle: noLoop ? "loop-in" : "in" }
 
-    return { sourceHandle: noSide(centreY(from), centreY(to)) === "top" ? NO_TOP : NO_BOTTOM }
+      return { sourceHandle: noSide(centreY(from), centreY(to)) === "top" ? NO_TOP : "no", targetHandle: "in" }
+    }
+    // A back edge on the default port leaves underneath; any other port already has a side of its own.
+    const sourceHandle = back && port === PORTS[from.type][0]!.id ? "loop-out" : port
+
+    return { sourceHandle, targetHandle }
   }
 
   const steps: StepNode[] = flow.nodes.map(node => ({
@@ -56,6 +60,15 @@ export function toFlow(
     data: { node, invalid: invalid?.nodes.has(node.id) ?? false },
   }))
   const nodes: CanvasNode[] = flow.nodes.length ? [...steps, runMarker(flow)] : steps
+
+  // The run's one port is out by kind, but its edge is the failure path; every other edge is styled by its port's kind.
+  const kindOf = (edge: FlowEdge): PortKind | "failure" | undefined => {
+    if (edge.from === RUN_SOURCE) return "failure"
+    const type = byId.get(edge.from)?.type
+    const port = drawnPort(edge, flow)
+
+    return type && PORTS[type].find(p => p.id === port)?.kind
+  }
 
   const edges: Edge[] = flow.edges.map(edge => ({
     id: edge.id,
@@ -68,9 +81,9 @@ export function toFlow(
     ...(edge.points?.length && { data: { points: edge.points } }),
     label: [edge.label, edge.maxTraversals && `max ${edge.maxTraversals}`].filter(Boolean).join(" · ") || undefined,
     markerEnd: { type: MarkerType.ArrowClosed },
-    ...(isFailure(edge) && { className: "edge-failure", markerEnd: FAILURE_MARKER }),
-    ...(isTimeout(edge) && { className: "edge-timeout", markerEnd: TIMEOUT_MARKER }),
-    ...(invalid?.edges.has(edge.id) && { className: `${kindClass(edge)}edge-invalid`, markerEnd: INVALID_MARKER }),
+    ...(kindOf(edge) === "failure" && { className: "edge-failure", markerEnd: FAILURE_MARKER }),
+    ...(kindOf(edge) === "timeout" && { className: "edge-timeout", markerEnd: TIMEOUT_MARKER }),
+    ...(invalid?.edges.has(edge.id) && { className: `${kindClass(kindOf(edge))}edge-invalid`, markerEnd: INVALID_MARKER }),
     animated: edge.maxTraversals !== undefined,
   }))
 
@@ -78,10 +91,10 @@ export function toFlow(
 }
 
 // Full class strings, so Tailwind and app.css see them whole.
-function kindClass(edge: FlowEdge): string {
-  if (isFailure(edge)) return "edge-failure "
+function kindClass(kind: PortKind | "failure" | undefined): string {
+  if (kind === "failure") return "edge-failure "
 
-  return isTimeout(edge) ? "edge-timeout " : ""
+  return kind === "timeout" ? "edge-timeout " : ""
 }
 
 // Under the Flow's bottom-left corner, so its edge runs below every node and enters its target from beneath.

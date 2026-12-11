@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest"
-import { Flow, type FlowNode } from "@fl0/graph"
+import { Flow, PORTS, portOf, RUN_SOURCE, type FlowNode } from "@fl0/graph"
 import bugToPr from "../../../../flows/bug-to-pr.json"
 import prMerge from "../../../../flows/fl0-pr-merge.json"
 import ticketToPr from "../../../../flows/fl0-ticket-to-pr.json"
 import { LOOP_DROP } from "../edges/loopPath.ts"
 import { placeNodes } from "./draft.ts"
 import { backEdges, elkGraph, estimatedSize, layoutFlow, type Positions } from "./layout.ts"
+import { NO_TOP } from "./ports.ts"
+import { toFlow } from "./toFlow.ts"
 
 const flow = Flow.parse(bugToPr)
 
@@ -117,7 +119,7 @@ describe("layoutFlow on a decision", () => {
 
     expect(edges.get("clear-yes")!.sources).toEqual(["clear:yes"])
     expect(edges.get("clear-no")!.sources).toEqual(["clear:no"])
-    expect(edges.get("triage-clear")!.sources).toEqual(["triage"])
+    expect(edges.get("triage-clear")!.sources).toEqual(["triage:out"])
   })
 
   it("places both of fl0-ticket-to-pr's no branches below their decisions", async () => {
@@ -134,5 +136,80 @@ describe("layoutFlow on a decision", () => {
       expect(elkGraph(f).edges!.flatMap(e => e.sources)).not.toContain("run")
       expect((await layoutFlow(f)).size).toBe(f.nodes.length)
     }
+  })
+})
+
+// Every Flow the repo ships, so a new one is checked without editing this test.
+const shipped = Object.entries(import.meta.glob<{ default: unknown }>("../../../../flows/*.json", { eager: true }))
+
+describe("Tidy on every shipped Flow", () => {
+  it("finds the Flows", () => expect(shipped.length).toBeGreaterThan(3))
+
+  it.each(shipped)("%s keeps every edge on its port's handle", async (_, mod) => {
+    const f = Flow.parse(mod.default)
+    expect(f.edges.filter(e => e.guessed).map(e => e.id), "guessed ports").toEqual([])
+    const tidied = placeNodes(f, await layoutFlow(f))
+    const node = new Map(tidied.nodes.map(n => [n.id, n]))
+    const elk = new Map(elkGraph(f).edges!.map(e => [e.id, e]))
+
+    for (const drawn of toFlow(tidied).edges) {
+      const edge = tidied.edges.find(e => e.id === drawn.id)!
+      if (edge.from === RUN_SOURCE) continue
+      const from = node.get(edge.from)!
+      const port = portOf(edge, tidied)!
+      // Only a back edge on the default port leaves from underneath; every other port keeps its own handle.
+      const back = edge.from !== edge.to && node.get(edge.to)!.x < from.x
+      const allowed = back && port === PORTS[from.type][0]!.id ? ["loop-out"] : port === "no" ? ["no", NO_TOP] : [port]
+      expect(allowed, edge.id).toContain(drawn.sourceHandle)
+      if (edge.from !== edge.to) expect([...elk.get(edge.id)!.sources, ...elk.get(edge.id)!.targets], edge.id).toContain(`${edge.from}:${port}`)
+    }
+  })
+})
+
+describe("elkGraph's ports", () => {
+  const f = Flow.parse({
+    id: "ports", name: "Ports", version: 0, policy: { budgetUsd: 1, guard: [], protect: [] }, workspace: { type: "shared" },
+    nodes: [
+      { id: "t", type: "trigger", label: "T", source: "manual", x: 0, y: 0 },
+      { id: "g", type: "gate", label: "G", cmd: ["true"], x: 0, y: 0 },
+      { id: "h", type: "human", label: "H", channels: [{ type: "ui" }], question: "?", timeoutMin: 5, x: 0, y: 0 },
+      { id: "a", type: "script", label: "A", cmd: ["true"], x: 0, y: 0 },
+      { id: "b", type: "script", label: "B", cmd: ["true"], x: 0, y: 0 },
+    ],
+    edges: [
+      { id: "t-g", from: "t", to: "g" },
+      { id: "pass", from: "g", to: "h", port: "pass" },
+      { id: "fail", from: "g", to: "b", port: "fail" },
+      { id: "answered", from: "h", to: "a", port: "answered" },
+      { id: "timeout", from: "h", to: "b", port: "timeout" },
+    ],
+  })
+  const graph = elkGraph(f)
+  const sources = new Map(graph.edges!.map(e => [e.id, e.sources]))
+  const side = (id: string) => graph.children!.flatMap(c => c.ports ?? []).find(p => p.id === id)!.layoutOptions!["org.eclipse.elk.port.side"]
+
+  it("starts a gate's fail and a human's timeout at their own ports", () => {
+    expect(sources.get("pass")).toEqual(["g:pass"])
+    expect(sources.get("fail")).toEqual(["g:fail"])
+    expect(sources.get("answered")).toEqual(["h:answered"])
+    expect(sources.get("timeout")).toEqual(["h:timeout"])
+  })
+
+  it("puts each port on the side NodeCard draws it", () => {
+    expect([side("g:pass"), side("g:fail"), side("h:answered"), side("h:timeout")]).toEqual(["EAST", "SOUTH", "EAST", "NORTH"])
+  })
+})
+
+describe("elkGraph with a port its source doesn't have", () => {
+  const f = Flow.parse(prMerge)
+  const first = f.edges.find(e => e.from !== RUN_SOURCE && f.nodes.find(n => n.id === e.from)?.type === "store")!
+  const broken = { ...f, edges: f.edges.map(e => (e.id === first.id ? { ...e, port: "pass" } : e)) }
+
+  it("starts the edge at the source's default port", () => {
+    expect(elkGraph(broken).edges!.find(e => e.id === first.id)!.sources).toEqual([`${first.from}:out`])
+  })
+
+  it("still lays the Flow out", async () => {
+    expect((await layoutFlow(broken)).size).toBe(f.nodes.length)
   })
 })

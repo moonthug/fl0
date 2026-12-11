@@ -1,7 +1,6 @@
 import { useMemo, useState } from "react"
-import { Node, RUN_SOURCE, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
-import { edgeForHandle } from "./decisionPorts.ts"
-import { TIMEOUT } from "./timeoutPort.ts"
+import { Node, PORTS, RUN_SOURCE, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
+import { portOfHandle } from "./ports.ts"
 
 // The fields each type needs beyond id, label and position; the schema fills in its own defaults.
 const REQUIRED: Record<NodeType, Record<string, unknown>> = {
@@ -50,16 +49,26 @@ export function newNode(flow: Flow, type: NodeType, x: number, y: number): FlowN
   return draftNode(type, uniqueId(type, flow.nodes.map(n => n.id)), x, y)
 }
 
-// `handle` is the source port it was dragged from; a decision's ports make it a yes or no Edge, a human's timeout port a timeout Edge.
+// The engine still routes on `when`, so a branch port's edge carries its test, in the form the upgrade reads back as that port.
+const BRANCH_WHEN: Partial<Record<NodeType, Record<string, string>>> = {
+  decision: { yes: "output = true", no: "output = false" },
+  gate: { pass: "output.exitCode = 0", fail: "output.exitCode != 0" },
+}
+
+// `handle` is the source handle it was dragged from, whose port the Edge leaves on; any other handle gives the source's default port.
 export function newEdge(flow: Flow, from: string, to: string, handle?: string | null): Edge {
   const id = uniqueId(`${from}-${to}`, flow.edges.map(e => e.id))
   // The run has only an error port, so an edge drawn from its marker leaves on it.
   if (from === RUN_SOURCE) return { id, from, to, port: "error" }
   const type = flow.nodes.find(n => n.id === from)?.type
-  if (type === "human" && handle === TIMEOUT) return { id, from, to, port: "timeout" }
-  const decision = type === "decision"
+  if (!type) return { id, from, to }
+  const port = portOfHandle(handle)
+  const ports = PORTS[type]
 
-  return { id, from, to, ...(decision && edgeForHandle(handle)) }
+  const chosen = ports.some(p => p.id === port) ? port! : ports[0]!.id
+  const when = BRANCH_WHEN[type]?.[chosen]
+
+  return { id, from, to, port: chosen, ...(when && { when, label: chosen }) }
 }
 
 export function addNode(flow: Flow, node: FlowNode): Flow {
@@ -107,7 +116,13 @@ export function updateNode(flow: Flow, id: string, patch: Partial<FlowNode>): Fl
 }
 
 export function updateEdge(flow: Flow, id: string, patch: Partial<Edge>): Flow {
-  if (!flow.edges.some(e => e.id === id)) return flow
+  const edge = flow.edges.find(e => e.id === id)
+  if (!edge) return flow
+  // A new source has its own ports, so the edge leaves on its default, with that port's when, as one drawn from it with no handle would.
+  if (patch.from !== undefined && patch.from !== edge.from) {
+    const fresh = newEdge(flow, patch.from, edge.to)
+    patch = { ...patch, port: fresh.port, when: fresh.when, label: fresh.label, guessed: undefined }
+  }
 
   // An undefined value removes the key, so a port or guess cleared saves as it was before.
   const apply = (e: Edge) => Object.fromEntries(Object.entries({ ...e, ...patch }).filter(([, v]) => v !== undefined)) as Edge

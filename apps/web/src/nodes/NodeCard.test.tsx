@@ -1,0 +1,78 @@
+import { readFileSync } from "node:fs"
+import { renderToStaticMarkup } from "react-dom/server"
+import { ReactFlowProvider } from "@xyflow/react"
+import type { NodeProps } from "@xyflow/react"
+import { NODE_TYPES, PORTS, type NodeType } from "@fl0/graph"
+import { describe, expect, it } from "vitest"
+import { draftNode } from "../lib/draft.ts"
+import type { StepNode } from "../lib/toFlow.ts"
+import { NodeCard } from "./NodeCard.tsx"
+
+type HandleTag = { id: string; type: string; tag: string }
+
+function handles(type: NodeType): HandleTag[] {
+  const props = { id: type, data: { node: draftNode(type), invalid: false }, selected: false } as unknown as NodeProps<StepNode>
+  const html = renderToStaticMarkup(<ReactFlowProvider><NodeCard {...props} /></ReactFlowProvider>)
+  return [...html.matchAll(/<div[^>]*data-handleid="([^"]*)"[^>]*>/g)].map(m => ({
+    id: m[1]!,
+    type: /\bsource\b/.test(m[0]) ? "source" : "target",
+    tag: m[0],
+  }))
+}
+
+const sources = (type: NodeType) => handles(type).filter(h => h.type === "source" && !h.id.startsWith("loop")).map(h => h.id)
+
+describe("NodeCard handles", () => {
+  it("draws a gate's pass and fail", () => expect(sources("gate")).toEqual(["pass", "fail"]))
+  it("draws a decision's yes and no, the no at the bottom and the top", () => expect(sources("decision")).toEqual(["yes", "no", "no-top"]))
+  it("draws a human's answered and timeout", () => expect(sources("human")).toEqual(["answered", "timeout"]))
+  it("draws an agent's one out", () => expect(sources("agent")).toEqual(["out"]))
+
+  it("draws an in handle on every node but a trigger", () => {
+    for (const type of NODE_TYPES) expect(handles(type).some(h => h.id === "in" && h.type === "target")).toBe(type !== "trigger")
+  })
+
+  it("keeps the loop handles", () => {
+    expect(handles("agent").map(h => h.id)).toEqual(expect.arrayContaining(["loop-out", "loop-in"]))
+  })
+
+  it("classes and labels each port's handle by its kind and label, with no title to show it twice", () => {
+    for (const type of NODE_TYPES) {
+      for (const port of PORTS[type]) {
+        const tag = handles(type).find(h => h.id === port.id)!.tag
+        expect(tag).toContain(`handle-${port.kind}`)
+        expect(tag).not.toContain("title=")
+      }
+    }
+  })
+})
+
+describe("a handle's label", () => {
+  // Read from disk: vitest hands a CSS import back empty.
+  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8")
+  // The declarations of the first rule whose selector is exactly `selector`.
+  const rule = (selector: string) => {
+    const at = css.indexOf(`${selector} {`)
+    return at < 0 ? "" : css.slice(at, css.indexOf("}", at))
+  }
+
+  it("rides on each port's handle", () => {
+    const tag = renderToStaticMarkup(<ReactFlowProvider><NodeCard {...({ id: "g", data: { node: draftNode("gate"), invalid: false }, selected: false } as unknown as NodeProps<StepNode>)} /></ReactFlowProvider>)
+    expect(tag).toContain('<span class="handle-label">fail</span>')
+  })
+
+  it("is hidden until its handle is hovered", () => {
+    expect(rule(".react-flow__handle .handle-label")).toMatch(/opacity:\s*0;/)
+    expect(rule(".react-flow__handle:hover .handle-label")).toMatch(/opacity:\s*1;/)
+  })
+})
+
+describe("a bottom handle's label", () => {
+  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8")
+
+  it("sits below the handle, outside the node", () => {
+    const at = css.indexOf(".react-flow__handle-bottom .handle-label {")
+    expect(at).toBeGreaterThan(-1)
+    expect(css.slice(at, css.indexOf("}", at))).toMatch(/top:\s*calc\(100% \+ 4px\)/)
+  })
+})

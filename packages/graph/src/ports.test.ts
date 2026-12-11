@@ -179,7 +179,7 @@ describe("a guessed port", () => {
 
     expect(validateFlow(flow)).toMatchObject({
       ok: true,
-      warnings: [{ path: "edges.ok-yes.port", message: "edge ok-yes: port guessed as yes; set yes or no" }],
+      warnings: [{ path: "edges.ok-yes.port", message: "edge ok-yes: port guessed as yes; set its port to yes or no" }],
     })
   })
 })

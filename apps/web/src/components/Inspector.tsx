@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { portsOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { portOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import type { FlowPatch } from "../lib/draft.ts"
@@ -179,23 +179,22 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
 
   const nodeIds = flow.nodes.map(n => n.id)
   // An edge's ends are node ids, so offer the nodes that exist rather than free text.
-  const source = edge.from === RUN_SOURCE ? RUN_SOURCE : flow.nodes.find(n => n.id === edge.from)?.type
-  // A port is one its source's type has, so offer those.
-  const ports = source ? portsOf(source).map(p => p.id) : []
-  const fields = edgeFields().map(f => {
-    if (f.key === "from" || f.key === "to") return { ...f, kind: "enum" as const, options: f.key === "from" ? [RUN_SOURCE, ...nodeIds] : nodeIds }
-
-    return f.key === "port" && ports.length ? { ...f, kind: "enum" as const, options: ports } : f
-  })
+  const fields = edgeFields().map(f =>
+    f.key === "from" || f.key === "to" ? { ...f, kind: "enum" as const, options: f.key === "from" ? [RUN_SOURCE, ...nodeIds] : nodeIds } : f,
+  )
   const commit = (key: string) => (value: unknown) => {
-    // Setting a port by hand settles a guessed one.
-    update(edge.id, { [key]: value, ...(key === "port" && { guessed: undefined }) } as Partial<FlowEdge>)
+    update(edge.id, { [key]: value } as Partial<FlowEdge>)
     if (key === "id") onSelect({ kind: "edge", id: value as string })
   }
 
   return (
     <>
       <ItemIssues messages={issues.get("")} />
+      {/* The port is the handle the edge was drawn from, so it changes, and a guessed one settles, by redrawing the edge. */}
+      <p className="text-sm">leaves from: <code>{portOf(edge, flow) ?? "?"}</code>{edge.guessed && " (guessed)"}</p>
+      <ItemIssues messages={issues.get("port")} />
+      {/* `on` is no longer a field, but validation still refuses a node's old failure edge there. */}
+      <ItemIssues messages={issues.get("on")} />
       {fields.map(field => (
         <FieldEditor
           key={field.key}
@@ -214,7 +213,6 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
           </span>
         </p>
       )}
-      {issues.get("on")?.map(m => <p key={m} className="label whitespace-normal text-error" role="alert">{m}</p>)}
     </>
   )
 }
