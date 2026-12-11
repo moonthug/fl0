@@ -1,7 +1,7 @@
 {
   "id": "fl0-pr-merge",
   "name": "FL0 merge approved PRs",
-  "version": 3,
+  "version": 4,
   "policy": {
     "budgetUsd": 4,
     "guard": [
@@ -331,132 +331,152 @@
     {
       "id": "approved-pr",
       "from": "approved",
-      "to": "pr"
+      "to": "pr",
+      "port": "out"
     },
     {
       "id": "pr-approver",
       "from": "pr",
-      "to": "approver"
+      "to": "approver",
+      "port": "out"
     },
     {
       "id": "approver-go",
       "from": "approver",
-      "to": "go"
+      "to": "go",
+      "port": "out"
     },
     {
       "id": "go-yes",
       "from": "go",
       "to": "conflicts",
       "when": "output = true",
-      "label": "yes"
+      "label": "yes",
+      "port": "yes"
     },
     {
       "id": "go-no",
       "from": "go",
       "to": "ignore",
       "when": "output != true",
-      "label": "no"
+      "label": "no",
+      "port": "no"
     },
     {
       "id": "conflicts-no",
       "from": "conflicts",
       "to": "merge",
       "when": "output = false",
-      "label": "no"
+      "label": "no",
+      "port": "no"
     },
     {
       "id": "conflicts-yes",
       "from": "conflicts",
       "to": "committer",
       "when": "output = true",
-      "label": "yes"
+      "label": "yes",
+      "port": "yes"
     },
     {
       "id": "committer-rebase",
       "from": "committer",
-      "to": "rebase"
+      "to": "rebase",
+      "port": "out"
     },
     {
       "id": "rebase-clean",
       "from": "rebase",
       "to": "checks",
       "when": "$contains(output.stdout, \"rebased\")",
-      "label": "rebased"
+      "label": "rebased",
+      "port": "out"
     },
     {
       "id": "rebase-stuck",
       "from": "rebase",
       "to": "resolve",
       "when": "$contains(output.stdout, \"conflicts\")",
-      "label": "conflicts"
+      "label": "conflicts",
+      "port": "out"
     },
     {
       "id": "resolve-yes",
       "from": "resolve",
       "to": "checks",
       "when": "output.resolved = true",
-      "label": "resolved"
+      "label": "resolved",
+      "port": "out"
     },
     {
       "id": "resolve-no",
       "from": "resolve",
       "to": "tell-unresolved",
       "when": "output.resolved != true",
-      "label": "unresolved"
+      "label": "unresolved",
+      "port": "out"
     },
     {
       "id": "checks-pass",
       "from": "checks",
       "to": "push",
       "when": "output.exitCode = 0",
-      "label": "pass"
+      "label": "pass",
+      "port": "pass"
     },
     {
       "id": "checks-fail",
       "from": "checks",
       "to": "tell-failed",
       "when": "output.exitCode != 0",
-      "label": "fail"
+      "label": "fail",
+      "port": "fail"
     },
     {
       "id": "push-head",
       "from": "push",
-      "to": "head"
+      "to": "head",
+      "port": "out"
     },
     {
       "id": "head-merge",
       "from": "head",
-      "to": "merge-rebased"
+      "to": "merge-rebased",
+      "port": "out"
     },
     {
       "id": "merge-ticket",
       "from": "merge",
-      "to": "ticket"
+      "to": "ticket",
+      "port": "out"
     },
     {
       "id": "merge-rebased-ticket",
       "from": "merge-rebased",
-      "to": "ticket"
+      "to": "ticket",
+      "port": "out"
     },
     {
       "id": "ticket-yes",
       "from": "ticket",
       "to": "done",
       "when": "$type(output) = \"string\"",
-      "label": "yes"
+      "label": "yes",
+      "port": "yes"
     },
     {
       "id": "ticket-no",
       "from": "ticket",
       "to": "no-ticket",
       "when": "$type(output) != \"string\"",
-      "label": "no"
+      "label": "no",
+      "port": "no"
     },
     {
       "id": "run-tell",
       "from": "run",
       "to": "tell",
-      "on": "failure"
+      "port": "error"
     }
   ]
 }
