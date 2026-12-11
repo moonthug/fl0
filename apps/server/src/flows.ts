@@ -3,7 +3,7 @@ import { join } from "node:path"
 import { validateFlow, type AdapterCatalog, type Issue, type Flow } from "@fl0/graph"
 
 export type FlowEntry =
-  | { id: string; file: string; ok: true; flow: Flow }
+  | { id: string; file: string; ok: true; flow: Flow; warnings?: Issue[] }
   | { id: string; file: string; ok: false; issues: Issue[] }
 
 export type SaveResult =
@@ -76,7 +76,9 @@ export class FlowFolder {
 
     const result = validateFlow(json, { skills: this.skills?.(), adapters: this.adapters })
 
-    return result.ok ? { id, file, ok: true, flow: result.flow } : { id, file, ok: false, issues: result.issues }
+    if (!result.ok) return { id, file, ok: false, issues: result.issues }
+
+    return { id, file, ok: true, flow: result.flow, ...(result.warnings.length > 0 && { warnings: result.warnings }) }
   }
 
   // Writes the next version of a flow; `input.version` must be the version on disk, or 0 for a flow with no file yet.

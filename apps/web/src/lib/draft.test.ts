@@ -87,9 +87,9 @@ describe("updateNode", () => {
 })
 
 describe("newEdge", () => {
-  it("makes an edge from the run marker a failure edge, the only kind the run takes", () => {
-    expect(newEdge(twoNodes(), "run", "agent")).toEqual({ id: "run-agent", from: "run", to: "agent", on: "failure" })
-    expect(newEdge(twoNodes(), "trigger", "agent")).not.toHaveProperty("on")
+  it("puts an edge from the run marker on the error port, the only one the run has", () => {
+    expect(newEdge(twoNodes(), "run", "agent")).toEqual({ id: "run-agent", from: "run", to: "agent", port: "error" })
+    expect(newEdge(twoNodes(), "trigger", "agent")).not.toHaveProperty("port")
   })
 })
 
@@ -98,8 +98,8 @@ describe("newEdge from a human node's timeout port", () => {
     let flow = twoNodes()
     flow = addNode(flow, newNode(flow, "human", 100, 100))
 
-    expect(newEdge(flow, "human", "agent", "timeout")).toEqual({ id: "human-agent", from: "human", to: "agent", on: "timeout" })
-    expect(newEdge(flow, "human", "agent", null)).not.toHaveProperty("on")
+    expect(newEdge(flow, "human", "agent", "timeout")).toEqual({ id: "human-agent", from: "human", to: "agent", port: "timeout" })
+    expect(newEdge(flow, "human", "agent", null)).not.toHaveProperty("port")
     expect(validateFlow(connect(flow, newEdge(flow, "human", "agent", "timeout"))).ok).toBe(true)
   })
 })
@@ -110,11 +110,11 @@ describe("updateEdge", () => {
     expect(flow.edges[0]).toMatchObject({ maxTraversals: 3 })
   })
 
-  it("turns an edge into a failure edge and back, leaving no `on` key behind", () => {
-    const failing = updateEdge(twoNodes(), "trigger-agent", { on: "failure" })
-    expect(failing.edges[0]).toMatchObject({ on: "failure" })
+  it("sets an edge's port and back, leaving no `port` key behind", () => {
+    const timed = updateEdge(twoNodes(), "trigger-agent", { port: "timeout" })
+    expect(timed.edges[0]).toMatchObject({ port: "timeout" })
 
-    expect(updateEdge(failing, "trigger-agent", { on: undefined }).edges[0]).not.toHaveProperty("on")
+    expect(updateEdge(timed, "trigger-agent", { port: undefined }).edges[0]).not.toHaveProperty("port")
   })
 })
 

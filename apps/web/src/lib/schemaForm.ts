@@ -1,4 +1,4 @@
-import { Edge, Node, Flow as FlowSchema, Policy, Workspace, type Flow, type FlowEdge, type FlowNode, type Issue, type NodeType } from "@fl0/graph"
+import { Edge, Node, FlowFields, Policy, Workspace, type Flow, type FlowEdge, type FlowNode, type Issue, type NodeType } from "@fl0/graph"
 
 // The parts of a Zod schema this module reads, so the web app needn't depend on zod itself.
 type Schema = {
@@ -89,12 +89,13 @@ function retryHints(type: NodeType): Pick<Field, "placeholder" | "help"> {
 
   return {
     placeholder: JSON.stringify(example, null, 2),
-    help: `Runs the node again on a failure whose kind is in "on", before any failure edge. maxAttempts counts the first attempt; each wait is multiplied by backoffRate, up to maxDelaySec. Kinds here: ${kinds.join(", ")}. Leaving out "on" retries agent:error_during_execution and adapter only.`,
+    help: `Runs the node again on a failure whose kind is in "on", before the run's error edge takes over. maxAttempts counts the first attempt; each wait is multiplied by backoffRate, up to maxDelaySec. Kinds here: ${kinds.join(", ")}. Leaving out "on" retries agent:error_during_execution and adapter only.`,
   }
 }
 
+// `on` survives only for validation to refuse, and `guessed` is cleared by setting the port, so neither is a field.
 export function edgeFields(): Field[] {
-  return fieldsOf(Edge.shape)
+  return fieldsOf(Edge.shape).filter(f => f.key !== "on" && f.key !== "guessed")
 }
 
 // Where a Flow-level field lives: on the Flow itself, in its policy, or in its workspace.
@@ -119,7 +120,7 @@ export function flowFields(workspace: Flow["workspace"]): FlowField[] {
   const of = (group: FlowFieldGroup, shape: Record<string, Schema>, keys: string[]) => keys.map(k => ({ ...describe(k, shape[k]!)!, group }))
 
   return [
-    ...of("flow", FlowSchema.shape, ["id", "name"]),
+    ...of("flow", FlowFields.shape, ["id", "name"]),
     ...of("policy", Policy.shape, ["budgetUsd", "guard", "protect"]),
     { ...workspaceType, group: "workspace" },
     ...(workspace.type === "worktree" ? of("workspace", worktree.shape, ["branch"]) : []),

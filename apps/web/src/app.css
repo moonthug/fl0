@@ -64,7 +64,7 @@
 .react-flow__edge.edge-invalid path {
   stroke: var(--color-error);
 }
-/* A failure edge: the path a node takes when it fails. */
+/* The run's error edge: the path a run takes when it fails or is stopped. */
 .react-flow__edge.edge-failure .react-flow__edge-path {
   stroke: var(--color-error);
   stroke-dasharray: 6 4;

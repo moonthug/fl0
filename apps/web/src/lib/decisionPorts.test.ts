@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { NO_BOTTOM, NO_TOP, YES, edgeForHandle, isNoEdge, noSide } from "./decisionPorts.ts"
 
-const edge = (fields: { when?: string; label?: string }) => ({ id: "e", from: "d", to: "t", ...fields })
+const edge = (fields: { when?: string; label?: string; port?: string }) => ({ id: "e", from: "d", to: "t", ...fields })
 
 describe("isNoEdge", () => {
   it.each(["output = false", "output=false", "  output   =  false ", "not output", "not  output", "$not(output)", "$not( output )"])(
@@ -11,6 +11,11 @@ describe("isNoEdge", () => {
 
   it.each(["no", "NO", " No "])("counts label %j with no when as no", label => {
     expect(isNoEdge(edge({ label }))).toBe(true)
+  })
+
+  it("goes by port over when", () => {
+    expect(isNoEdge(edge({ port: "no", when: "output = true" }))).toBe(true)
+    expect(isNoEdge(edge({ port: "yes", when: "output = false" }))).toBe(false)
   })
 
   it("goes by when over the label", () => {
@@ -40,12 +45,12 @@ describe("noSide", () => {
 
 describe("edgeForHandle", () => {
   it("makes a no edge from either no port", () => {
-    expect(edgeForHandle(NO_BOTTOM)).toEqual({ when: "output = false", label: "no" })
-    expect(edgeForHandle(NO_TOP)).toEqual({ when: "output = false", label: "no" })
+    expect(edgeForHandle(NO_BOTTOM)).toEqual({ port: "no", when: "output = false", label: "no" })
+    expect(edgeForHandle(NO_TOP)).toEqual({ port: "no", when: "output = false", label: "no" })
   })
 
   it("makes a yes edge from the yes port", () => {
-    expect(edgeForHandle(YES)).toEqual({ when: "output = true", label: "yes" })
+    expect(edgeForHandle(YES)).toEqual({ port: "yes", when: "output = true", label: "yes" })
   })
 
   it("adds nothing for other handles", () => {
