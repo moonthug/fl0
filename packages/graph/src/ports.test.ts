@@ -9,7 +9,7 @@ const files = readdirSync(flowsDir).filter(f => f.endsWith(".json")).sort()
 
 type Row = { port: string; when?: string }
 
-// The port and `when` each edge has after parsing; `when` is as in the file, since the engine still follows it.
+// The port each edge names in its file, and its `when`, which the engine still follows.
 const expected: Record<string, Record<string, Row>> = {
   "agent-smoke.json": {
     "s-r": { port: "out" },
@@ -49,7 +49,7 @@ const expected: Record<string, Record<string, Row>> = {
     "merge-ticket": { port: "out" },
     "merge-rebased-ticket": { port: "out" },
     "ticket-yes": { port: "yes", when: '$type(output) = "string"' },
-    "ticket-no": { port: "yes", when: '$type(output) != "string"' },
+    "ticket-no": { port: "no", when: '$type(output) != "string"' },
     "run-tell": { port: "error" },
   },
   "fl0-research.json": {
@@ -93,9 +93,8 @@ const expected: Record<string, Record<string, Row>> = {
   },
   "self-check.json": {
     "start-checks": { port: "out" },
-    "checks-green": { port: "pass" },
-    "green-yes": { port: "yes", when: "output = true" },
-    "green-no": { port: "no", when: "output = false" },
+    "checks-ok": { port: "pass", when: "output.exitCode = 0" },
+    "checks-not-ok": { port: "fail", when: "output.exitCode != 0" },
   },
 }
 
@@ -107,30 +106,18 @@ describe("the Flows in flows/", () => {
     expect(Object.keys(expected).sort()).toEqual(files)
   })
 
-  it.each(files)("%s parses with each edge on the port the upgrade gives", file => {
-    const raw = read(file) as { edges: { id: string; when?: string }[] }
+  it.each(files)("%s names each edge's port itself, and parsing keeps it", file => {
+    const raw = read(file) as { edges: FlowEdge[] }
     const flow = Flow.parse(raw)
 
+    expect(rows(raw.edges)).toEqual(expected[file])
     expect(rows(flow.edges)).toEqual(expected[file])
     expect(flow.edges.map(e => [e.id, e.when])).toEqual(raw.edges.map(e => [e.id, e.when]))
     expect(flow.edges.filter(e => e.port === undefined)).toEqual([])
     expect(flow.edges.filter(e => "on" in e)).toEqual([])
   })
 
-  it("guesses the port only for fl0-pr-merge's ticket-yes and ticket-no, and warns of each", () => {
-    const guessed = files.flatMap(file => Flow.parse(read(file)).edges.filter(e => e.guessed).map(e => `${file}:${e.id}`))
-    expect(guessed).toEqual(["fl0-pr-merge.json:ticket-yes", "fl0-pr-merge.json:ticket-no"])
-
-    expect(validateFlow(read("fl0-pr-merge.json"))).toMatchObject({
-      ok: true,
-      warnings: [
-        { path: "edges.ticket-yes.port", message: "edge ticket-yes: port guessed as yes; set yes or no" },
-        { path: "edges.ticket-no.port", message: "edge ticket-no: port guessed as yes; set yes or no" },
-      ],
-    })
-  })
-
-  it.each(files.filter(f => f !== "fl0-pr-merge.json"))("%s validates with no warnings", file => {
+  it.each(files)("%s validates with no warnings, so no port is guessed", file => {
     expect(validateFlow(read(file))).toMatchObject({ ok: true, warnings: [] })
   })
 })
@@ -172,6 +159,28 @@ describe("portOf", () => {
     expect(portOf({ from: "start" }, flow)).toBe("out")
     expect(portOf({ from: "run" }, flow)).toBe("error")
     expect(portOf({ from: "nowhere" }, flow)).toBeUndefined()
+  })
+})
+
+describe("a guessed port", () => {
+  it("is warned of by validation, and the Flow still loads", () => {
+    const flow = {
+      id: "f", name: "F", version: 1, policy: { budgetUsd: 1 },
+      nodes: [
+        { id: "start", type: "trigger", label: "S", source: "manual", x: 0, y: 0 },
+        { id: "ok", type: "decision", label: "D", mode: "expr", expr: "true", x: 0, y: 0 },
+        { id: "say", type: "script", label: "Say", cmd: ["true"], x: 0, y: 0 },
+      ],
+      edges: [
+        { id: "start-ok", from: "start", to: "ok" },
+        { id: "ok-yes", from: "ok", to: "say", when: '$type(output) = "string"' },
+      ],
+    }
+
+    expect(validateFlow(flow)).toMatchObject({
+      ok: true,
+      warnings: [{ path: "edges.ok-yes.port", message: "edge ok-yes: port guessed as yes; set yes or no" }],
+    })
   })
 })
 

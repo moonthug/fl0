@@ -1,7 +1,7 @@
 {
   "id": "self-check",
   "name": "Self check",
-  "version": 1,
+  "version": 2,
   "policy": {
     "budgetUsd": 1,
     "guard": [],
@@ -39,16 +39,6 @@
       "timeoutSec": 1800
     },
     {
-      "id": "green",
-      "label": "Green?",
-      "x": 600,
-      "y": 100,
-      "join": "any",
-      "type": "decision",
-      "mode": "expr",
-      "expr": "nodes.checks.output.exitCode = 0"
-    },
-    {
       "id": "ok",
       "label": "Say so",
       "x": 900,
@@ -82,26 +72,24 @@
     {
       "id": "start-checks",
       "from": "start",
-      "to": "checks"
+      "to": "checks",
+      "port": "out"
     },
     {
-      "id": "checks-green",
+      "id": "checks-ok",
       "from": "checks",
-      "to": "green"
-    },
-    {
-      "id": "green-yes",
-      "from": "green",
       "to": "ok",
-      "when": "output = true",
-      "label": "yes"
+      "when": "output.exitCode = 0",
+      "label": "pass",
+      "port": "pass"
     },
     {
-      "id": "green-no",
-      "from": "green",
+      "id": "checks-not-ok",
+      "from": "checks",
       "to": "not-ok",
-      "when": "output = false",
-      "label": "no"
+      "when": "output.exitCode != 0",
+      "label": "fail",
+      "port": "fail"
     }
   ]
 }
