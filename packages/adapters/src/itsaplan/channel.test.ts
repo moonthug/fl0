@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { HumanAnswer } from "@fl0/graph"
 import { fakePlan } from "./fake.test-helper.ts"
 import { createItsaplan } from "./index.ts"
 
@@ -9,7 +10,7 @@ function setup() {
   const errors: unknown[] = []
   const adapter = createItsaplan({ client: async () => fake.client, pollIntervalSec: INTERVAL, onError: (_, e) => errors.push(e) })
   const channel = adapter.channels!.itsaplan!
-  const answers: [unknown, string, string][] = []
+  const answers: [unknown, HumanAnswer, string][] = []
   const ask = (key: string, question = "Which column?") =>
     channel.ask({ runId: "r1", nodeId: "n1", question, config: channel.config.parse({ key }) }) as Promise<{ issueId: number; commentId: number }>
   const listen = (refs: unknown[]) => channel.listen(refs, (ref, body, by) => answers.push([ref, body, by]))
@@ -35,6 +36,69 @@ describe("itsaplan channel", () => {
     const activity = (await fake.client.call("list_issue_activity", { issueId: issue.id })) as { items: { id: number; actorName: string }[] }
     expect(ref).toEqual({ issueId: issue.id, commentId: activity.items[0]!.id, by: "fl0 Bot" })
     expect(activity.items[0]!.actorName).toBe("fl0 Bot")
+  })
+
+  it("lists the choices in the comment, and still takes a typed reply", async () => {
+    const { fake, channel, listen, poll, answers } = setup()
+    const issue = fake.add({ title: "t" })
+    const ref = await channel.ask({ runId: "r1", nodeId: "n1", question: "Which column?", options: { kind: "choice", choices: ["Ready", "Blocked"] }, config: { key: "TST-1" } })
+    const body = String(fake.calls.find(c => c.tool === "add_comment")!.args.body)
+    expect(body).toBe("Which column?\n\nReply with one of: Ready, Blocked\n\nReply on this ticket to answer.")
+    const stop = listen([ref])
+    await fake.comment(issue, "Ready")
+    await poll()
+    expect(answers).toEqual([[ref, "Ready", "alex"]])
+    stop()
+  })
+
+  it("reads a form's reply into an object by field name, listing the fields by name", async () => {
+    const { fake, channel, listen, poll, answers } = setup()
+    const issue = fake.add({ title: "t" })
+    const options = { kind: "form" as const, fields: [{ name: "column", label: "Column", choices: ["Ready", "Blocked"] }] }
+    const ref = await channel.ask({ runId: "r1", nodeId: "n1", question: "Where?", options, config: { key: "TST-1" } })
+    expect(String(fake.calls.find(c => c.tool === "add_comment")!.args.body)).toBe("Where?\n\nReply with one line per field, as name: value\n- column: Column, one of: Ready, Blocked\n\nReply on this ticket to answer.")
+    const stop = listen([ref])
+    await fake.comment(issue, "column: blocked")
+    await poll()
+    expect(answers).toEqual([[ref, { column: "Blocked" }, "alex"]])
+    stop()
+  })
+
+  it("leaves a form open on a comment it can't read, replying once with what's wrong, and takes a later one", async () => {
+    const { fake, channel, listen, poll, answers } = setup()
+    const issue = fake.add({ title: "t" })
+    const options = { kind: "form" as const, fields: [{ name: "column", label: "Column", choices: ["Ready", "Blocked"] }] }
+    const ref = await channel.ask({ runId: "r1", nodeId: "n1", question: "Where?", options, config: { key: "TST-1" } })
+    const stop = listen([ref])
+    const replies = () => fake.calls.filter(c => c.tool === "add_comment" && c.args.replyToId !== undefined).map(c => c.args.body)
+
+    await fake.comment(issue, "column: Done")
+    await poll()
+    await poll()
+    expect(answers).toEqual([])
+    expect(replies()).toEqual(["Couldn't read that: column must be one of: Ready, Blocked. Reply with one line per field, as name: value."])
+
+    await fake.comment(issue, "column: ready")
+    await poll()
+    expect(answers).toEqual([[ref, { column: "Ready" }, "alex"]])
+    stop()
+  })
+
+  it("tells a form comment it can't read even when fl0 comments elsewhere on the ticket before the poll", async () => {
+    const { fake, channel, listen, poll, answers } = setup()
+    const issue = fake.add({ title: "t" })
+    const options = { kind: "form" as const, fields: [{ name: "column", label: "Column", choices: ["Ready", "Blocked"] }] }
+    const ref = await channel.ask({ runId: "r1", nodeId: "n1", question: "Where?", options, config: { key: "TST-1" } })
+    const stop = listen([ref])
+    const told = () => fake.calls.filter(c => c.tool === "add_comment" && c.args.body !== undefined && String(c.args.body).startsWith("Couldn't read that"))
+
+    await fake.comment(issue, "column: Done")
+    await fake.client.call("add_comment", { issueId: issue.id, body: "Another Run asking" })
+    await poll()
+    await poll()
+    expect(told()).toHaveLength(1)
+    expect(answers).toEqual([])
+    stop()
   })
 
   it("reads back fl0's user when add_comment doesn't say who posted", async () => {

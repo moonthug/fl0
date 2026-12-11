@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import type { HumanAnswer } from "@fl0/graph"
 import { RocketChatClient } from "./client.ts"
 import { FAKE_TOKEN, fakeRocketChat } from "./fake.test-helper.ts"
 import { createRocketChat } from "./index.ts"
@@ -13,7 +14,7 @@ function setup(rc = fakeRocketChat()) {
   const channel = adapter.channels!.rocketchat!
   const ask = (question = "Ship it?", room: string = "#fl0") =>
     channel.ask({ runId: "r1", nodeId: "ask", question, config: channel.config.parse({ room }) }) as Promise<{ roomId: string; msgId: string }>
-  const answers: { ref: unknown; answer: string; by: string }[] = []
+  const answers: { ref: unknown; answer: HumanAnswer; by: string }[] = []
   const settle = () => vi.advanceTimersByTimeAsync(0)
   const listen = async (refs: unknown[]) => {
     const stop = channel.listen(refs, (ref, answer, by) => void answers.push({ ref, answer, by }))
@@ -169,7 +170,7 @@ describe("rocketchat channel", () => {
       client: async () => new RocketChatClient({ url: s.rc.url, userId: s.rc.userId, token: s.rc.token }, flaky, s.rc.socket),
       onError: (_, e) => void errors.push(e),
     })
-    const answers: string[] = []
+    const answers: HumanAnswer[] = []
     const stop = adapter.channels!.rocketchat!.listen([ref], (_, answer) => void answers.push(answer))
     await s.settle()
     expect(answers).toEqual([])

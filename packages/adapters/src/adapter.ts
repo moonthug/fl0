@@ -1,3 +1,4 @@
+import type { HumanAnswer, HumanOptions } from "@fl0/graph"
 import type { z } from "zod"
 
 export interface TriggerDef<C extends z.ZodType = z.ZodType, P extends z.ZodType = z.ZodType> {
@@ -18,10 +19,10 @@ export type AskRef = unknown
 
 export interface ChannelDef<C extends z.ZodType = z.ZodType> {
   config: C
-  // Posts the question; the ref it returns is kept on the run, so it survives a restart.
-  ask(q: { runId: string; nodeId: string; question: string; config: z.infer<C> }): Promise<AskRef>
+  // Posts the question, with how it may be answered (already rendered); the ref it returns is kept on the run, so it survives a restart.
+  ask(q: { runId: string; nodeId: string; question: string; options?: HumanOptions; config: z.infer<C> }): Promise<AskRef>
   // Calls `answered` for each answer to one of `asks`; returns how to stop listening.
-  listen(asks: AskRef[], answered: (ref: AskRef, answer: string, by: string) => void): () => void
+  listen(asks: AskRef[], answered: (ref: AskRef, answer: HumanAnswer, by: string) => void): () => void
   // Marks the question as settled, with a note on how.
   close(ref: AskRef, note: string): Promise<void>
 }

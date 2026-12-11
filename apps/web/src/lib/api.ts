@@ -1,4 +1,4 @@
-import type { Flow, Issue, OutputCatalog } from "@fl0/graph"
+import type { Flow, HumanAnswer, Issue, OutputCatalog } from "@fl0/graph"
 import type { RunDetail, RunSummary } from "./runLog.ts"
 import type { SkillInfo } from "./skills.ts"
 
@@ -34,7 +34,7 @@ async function putFlow(flow: Flow): Promise<SaveResult> {
 }
 
 // Answers a waiting human node; the run goes on on the server.
-async function postAnswer(runId: string, nodeId: string, answer: string): Promise<{ ok: true } | { ok: false; error: string }> {
+async function postAnswer(runId: string, nodeId: string, answer: HumanAnswer): Promise<{ ok: true } | { ok: false; error: string }> {
   const res = await fetch(`/api/runs/${runId}/answer`, {
     method: "POST",
     headers: { "content-type": "application/json" },

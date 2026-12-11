@@ -179,6 +179,13 @@ describe("toFlow with timeout edges", () => {
   }
   const edge = (id: string) => toFlow(asking).edges.find(e => e.id === id)!
 
+  it("keeps a human node's answer options on the node it draws", () => {
+    const options = { kind: "choice" as const, choices: ["yes", "no"] }
+    const withOptions = { ...asking, nodes: asking.nodes.map(n => (n.type === "human" ? { ...n, options } : n)) }
+
+    expect(toFlow(withOptions).nodes.find(n => n.id === "ask")?.data).toMatchObject({ node: { options } })
+  })
+
   it("draws a timeout edge from the human node's own timeout port, dashed in the warning colour", () => {
     expect(edge("ask-late")).toMatchObject({ sourceHandle: "timeout", className: "edge-timeout", markerEnd: { color: "#f7e463" } })
     expect(edge("ask-b").className).toBeUndefined()

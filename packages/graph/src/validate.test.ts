@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
+import { renderOptions } from "./templates.ts"
 import { issueTarget, validateFlow } from "./validate.ts"
 
 const bugToPr = JSON.parse(readFileSync(new URL("../../../flows/bug-to-pr.json", import.meta.url), "utf8"))
@@ -379,6 +380,64 @@ describe("human channels", () => {
 
   it("reports an unknown reference in a channel's config", () => {
     expect(issues(withAsk({ channels: [{ type: "ui" }, { type: "matrix", room: "{{nodes.nope.output}}" }] }))).toEqual([{ path: "nodes.ask.channels.1.room", message: "unknown reference {{nodes.nope.output}}" }])
+  })
+})
+
+describe("human answer options", () => {
+  const withOptions = (options: unknown) => ({
+    id: "h", name: "H", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+      { id: "ask", type: "human", label: "Ask", question: "Ship?", channels: [{ type: "ui" }], timeoutMin: 30, x: 0, y: 0, options },
+    ],
+    edges: [{ id: "s-a", from: "start", to: "ask" }],
+  })
+  const issues = (f: unknown) => {
+    const result = validateFlow(f)
+
+    return result.ok ? [] : result.issues
+  }
+
+  it("takes a choice and a form", () => {
+    const choice = { kind: "choice", choices: ["yes", "no"] }
+    const form = { kind: "form", fields: [{ name: "env", label: "Env", choices: ["dev", "prod"] }, { name: "note", label: "Note" }] }
+
+    for (const options of [choice, form]) {
+      const result = validateFlow(withOptions(options))
+      expect(result.ok && result.flow.nodes[1]).toMatchObject({ options })
+    }
+  })
+
+  it("rejects an empty choice list, a duplicate choice and a duplicate field name", () => {
+    expect(issues(withOptions({ kind: "choice", choices: [] })).map(i => i.path)).toEqual(["nodes.1.options.choices"])
+    expect(issues(withOptions({ kind: "choice", choices: ["a", "a"] }))).toEqual([{ path: "nodes.1.options.choices.1", message: 'choice "a" is listed twice' }])
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "x", label: "X" }, { name: "x", label: "Y" }] }))).toEqual([{ path: "nodes.1.options.fields.1.name", message: 'field "x" is listed twice' }])
+  })
+
+  it("reports an unknown reference in a choice or label where it sits", () => {
+    expect(issues(withOptions({ kind: "choice", choices: ["ok", "{{nodes.nope.output}}"] }))).toEqual([{ path: "nodes.ask.options.choices.1", message: "unknown reference {{nodes.nope.output}}" }])
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "env", label: "{{nodes.nope.output}}", choices: ["a", "{{nodes.gone.output}}"] }] }))).toEqual([
+      { path: "nodes.ask.options.fields.0.label", message: "unknown reference {{nodes.nope.output}}" },
+      { path: "nodes.ask.options.fields.0.choices.1", message: "unknown reference {{nodes.gone.output}}" },
+    ])
+  })
+})
+
+describe("renderOptions", () => {
+  it("renders every choice and label, but not field names", () => {
+    const data = { trigger: { a: "A", b: "B" } }
+
+    expect(renderOptions({ kind: "choice", choices: ["{{trigger.a}}", "x"] }, data)).toEqual({ kind: "choice", choices: ["A", "x"] })
+    expect(renderOptions({ kind: "form", fields: [{ name: "{{trigger.a}}", label: "{{trigger.b}}", choices: ["{{trigger.a}}"] }, { name: "n", label: "N" }] }, data))
+      .toEqual({ kind: "form", fields: [{ name: "{{trigger.a}}", label: "B", choices: ["A"] }, { name: "n", label: "N" }] })
+    expect(renderOptions(undefined, data)).toBeUndefined()
+  })
+
+  it("drops choices that render empty or the same as an earlier one", () => {
+    const data = { trigger: { a: "A", none: "" } }
+
+    expect(renderOptions({ kind: "choice", choices: ["{{trigger.a}}", "A", "{{trigger.none}}", "B"] }, data)).toEqual({ kind: "choice", choices: ["A", "B"] })
+    expect(renderOptions({ kind: "form", fields: [{ name: "x", label: "X", choices: ["{{trigger.none}}"] }] }, data)).toEqual({ kind: "form", fields: [{ name: "x", label: "X", choices: [] }] })
   })
 })
 

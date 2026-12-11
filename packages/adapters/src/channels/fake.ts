@@ -1,11 +1,12 @@
 import { z } from "zod"
+import type { HumanAnswer, HumanOptions } from "@fl0/graph"
 import type { AskRef, ChannelDef } from "../adapter.ts"
 
 export type FakeChannel = ChannelDef<z.ZodRecord<z.ZodString, z.ZodString>> & {
-  asked: { runId: string; nodeId: string; question: string; config: Record<string, string> }[]
+  asked: { runId: string; nodeId: string; question: string; options?: HumanOptions; config: Record<string, string> }[]
   closed: { ref: AskRef; note: string }[]
   // Answers as a person would on this channel, through whoever is listening.
-  answer(ref: AskRef, answer: string, by: string): void
+  answer(ref: AskRef, answer: HumanAnswer, by: string): void
   // Makes every ask throw from now on.
   failAsks(reason: string): void
   // Makes every close from now on throw, or never settle.
@@ -15,7 +16,7 @@ export type FakeChannel = ChannelDef<z.ZodRecord<z.ZodString, z.ZodString>> & {
 
 // A channel that keeps what it was asked, for tests; its refs are { channel, n }.
 export function fakeChannel(name: string): FakeChannel {
-  const listeners = new Set<{ asks: AskRef[]; answered: (ref: AskRef, answer: string, by: string) => void }>()
+  const listeners = new Set<{ asks: AskRef[]; answered: (ref: AskRef, answer: HumanAnswer, by: string) => void }>()
   const same = (a: AskRef, b: AskRef) => JSON.stringify(a) === JSON.stringify(b)
   let failure: string | undefined
   let closing: "ok" | "hang" | { reason: string } = "ok"

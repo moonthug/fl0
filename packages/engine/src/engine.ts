@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, isSuccess, isTimeout, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type NodeType, type RetryPolicy } from "@fl0/graph"
+import { isFailure, isSuccess, isTimeout, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
@@ -77,7 +77,7 @@ export class Engine {
 
   // Answers a waiting node: its output is { answer, channel, by }, its other channels are closed, and the run goes on from it.
   // The first answer wins: a later one finds the node no longer waiting.
-  async answer(runId: string, nodeId: string, answer: string, signal: AbortSignal = new AbortController().signal, { channel = "ui", by = "someone" }: AnswerSource = {}): Promise<RunOutcome> {
+  async answer(runId: string, nodeId: string, answer: HumanAnswer, signal: AbortSignal = new AbortController().signal, { channel = "ui", by = "someone" }: AnswerSource = {}): Promise<RunOutcome> {
     const flow = this.flowOf(runId)
 
     return this.serial(runId, async () => {
@@ -89,7 +89,7 @@ export class Engine {
       return this.drive(flow, runId, signal, async () => {
         this.options.log.append({ kind: "node.answered", runId, nodeId, answer, channel, by })
         this.options.log.append({ kind: "node.finished", runId, nodeId, output, costUsd: 0 })
-        this.closeAsks(runId, nodeId, waiting.asks.filter(a => a.channel !== channel), `Answered on ${channel} by ${by}: ${answer}`)
+        this.closeAsks(runId, nodeId, waiting.asks.filter(a => a.channel !== channel), `Answered on ${channel} by ${by}: ${typeof answer === "string" ? answer : JSON.stringify(answer)}`)
 
         return this.follow(flow, runId, node, output)
       })
@@ -278,7 +278,7 @@ export class Engine {
     // The loop goes on with other branches, and returns "waiting" when only waiting nodes are left.
     if (result.kind === "waiting") {
       for (const { channel, reason } of result.askFailures ?? []) log.append({ kind: "channel.failed", runId, nodeId: node.id, channel, reason })
-      log.append({ kind: "node.waiting", runId, nodeId: node.id, until: result.until.toISOString(), question: result.question, ...(result.asks && { asks: result.asks }) })
+      log.append({ kind: "node.waiting", runId, nodeId: node.id, until: result.until.toISOString(), question: result.question, ...(result.options && { options: result.options }), ...(result.asks && { asks: result.asks }) })
 
       return undefined
     }

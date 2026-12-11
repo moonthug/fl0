@@ -1,5 +1,7 @@
+import { HumanOptions, readReply } from "@fl0/graph"
 import { z } from "zod"
 import type { AskRef, ChannelDef } from "../adapter.ts"
+import { couldNotRead, optionsText } from "../channels/options.ts"
 import type { Plan } from "./plan.ts"
 import type { RawActivity } from "./triggers.ts"
 
@@ -12,7 +14,8 @@ const Config = z.object({ key: z.string().min(1) })
 
 // Refs come back from the run's events as plain JSON, so they are parsed rather than trusted.
 // `by` is fl0's own user on the board, so listening needn't find the question among the newest comments.
-const Ref = z.object({ issueId: z.number(), commentId: z.number(), by: z.string().nullable() })
+// options come along so a reply can be read against them.
+const Ref = z.object({ issueId: z.number(), commentId: z.number(), by: z.string().nullable(), options: HumanOptions.optional() })
 type Ref = z.infer<typeof Ref>
 
 // Reads who posted a comment just made, for a server whose add_comment doesn't say.
@@ -30,13 +33,14 @@ export function itsaplanChannel(plan: () => Promise<Plan>, options: ChannelOptio
   return {
     config: Config,
 
-    async ask({ question, config }) {
+    // Lists any choices, then reads the typed reply against them: see readReply for one it can't read.
+    async ask({ question, options: answerOptions, config }) {
       const p = await plan()
       const { raw } = await p.issue(config.key)
-      const comment = (await p.client.call("add_comment", { issueId: raw.id, body: `${question}\n\n${REPLY_HINT}` })) as {
+      const comment = (await p.client.call("add_comment", { issueId: raw.id, body: `${question}\n\n${optionsText(answerOptions)}${REPLY_HINT}` })) as {
         id: number; actorName?: string | null
       }
-      return { issueId: raw.id, commentId: comment.id, by: comment.actorName ?? (await authorOf(p, raw.id, comment.id)) } satisfies Ref
+      return { issueId: raw.id, commentId: comment.id, by: comment.actorName ?? (await authorOf(p, raw.id, comment.id)), ...(answerOptions && { options: answerOptions }) } satisfies Ref
     },
 
     listen(asks, answered) {
@@ -45,6 +49,8 @@ export function itsaplanChannel(plan: () => Promise<Plan>, options: ChannelOptio
         const ref = Ref.parse(raw)
         open.set(ref.issueId, [...(open.get(ref.issueId) ?? []), { raw, ref }])
       }
+      // Comments already told they couldn't be read, so a poll before the reply shows in the listing doesn't tell them twice.
+      const told = new Set<number>()
       let inFlight = false
       let stopped = false
       const tick = async () => {
@@ -61,11 +67,21 @@ export function itsaplanChannel(plan: () => Promise<Plan>, options: ChannelOptio
             const oldestFirst = page.items.filter(a => a.kind === "comment").reverse()
             for (const ask of [...waiting]) {
               // Ids only grow and an edit keeps its comment's id, so a later id means a comment posted after the question.
-              const answer = oldestFirst.find(a => a.id > ask.ref.commentId && a.actorName !== ask.ref.by)
-              if (!answer || stopped) continue
-              waiting.splice(waiting.indexOf(ask), 1)
-              if (!waiting.length) open.delete(issueId)
-              answered(ask.raw, answer.body ?? "", answer.actorName ?? "someone")
+              const replies = oldestFirst.filter(a => a.id > ask.ref.commentId && a.actorName !== ask.ref.by)
+              for (const reply of replies) {
+                if (stopped) break
+                const read = readReply(ask.ref.options, reply.body ?? "")
+                if (read.ok) {
+                  waiting.splice(waiting.indexOf(ask), 1)
+                  if (!waiting.length) open.delete(issueId)
+                  answered(ask.raw, read.answer, reply.actorName ?? "someone")
+                  break
+                }
+                // A form comment it can't read leaves the question open; fl0 replies once, so a later reply of its own to this question means it already has.
+                if (told.has(reply.id) || oldestFirst.some(a => a.id > reply.id && a.actorName === ask.ref.by && a.replyToId === ask.ref.commentId)) continue
+                told.add(reply.id)
+                await p.client.call("add_comment", { issueId, body: couldNotRead(read.problem), replyToId: ask.ref.commentId })
+              }
             }
           }
         } catch (error) {
