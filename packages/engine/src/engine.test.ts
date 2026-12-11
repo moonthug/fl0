@@ -159,6 +159,15 @@ describe("Engine", () => {
     expect(readFileSync(join(workspace, "seen"), "utf8").trim()).toBe("a b join")
   })
 
+  it("records why a stopped run was stopped, from the abort reason", async () => {
+    const runId = engine.start(flow([{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: node("0"), ...at }], [{ id: "s-w", from: "start", to: "work" }]), {})
+    const controller = new AbortController()
+    controller.abort("stopped by alice")
+
+    expect(await engine.run(runId, controller.signal)).toEqual({ status: "stopped", reason: "stopped by alice" })
+    expect(log.read(runId).at(-1)).toMatchObject({ kind: "run.finished", status: "stopped", reason: "stopped by alice" })
+  })
+
   it("stops before a node once the run budget is spent", async () => {
     const costly = { run: async () => ({ kind: "finished" as const, output: null, costUsd: 3 }) }
     engine = new Engine({ log, executors: { ...basicExecutors, script: costly }, workspaces: new SharedFolder(workspace) })
