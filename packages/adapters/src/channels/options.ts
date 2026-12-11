@@ -1,0 +1,14 @@
+import type { HumanOptions } from "@fl0/graph"
+
+// How to answer, for a channel that takes a typed reply; a form's fields go by name, as readReply reads them.
+export function optionsText(options: HumanOptions | undefined): string {
+  if (!options) return ""
+  if (options.kind === "choice") return `Reply with one of: ${options.choices.join(", ")}\n\n`
+  const line = (f: Extract<HumanOptions, { kind: "form" }>["fields"][number]) =>
+    `- ${f.name}${f.label && f.label !== f.name ? `: ${f.label}` : ""}${f.choices ? `${f.label && f.label !== f.name ? "," : ":"} one of: ${f.choices.join(", ")}` : ""}`
+
+  return `Reply with one line per field, as name: value\n${options.fields.map(line).join("\n")}\n\n`
+}
+
+// Said back on a typed reply to a form that readReply refused; the question stays open.
+export const couldNotRead = (problem: string) => `Couldn't read that: ${problem}. Reply with one line per field, as name: value.`

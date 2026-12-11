@@ -40,7 +40,8 @@ export function printEvent(e: Stamped) {
     case "run.waiting":
       return console.log(`  … waiting on ${e.nodeIds.join(", ")}`)
     case "node.answered":
-      return console.log(`  ✎ ${e.nodeId} answered${e.channel ? ` on ${e.channel} by ${e.by}` : ""}: ${e.answer}`)
+      // A form's answer is an object, so it prints as JSON.
+      return console.log(`  ✎ ${e.nodeId} answered${e.channel ? ` on ${e.channel} by ${e.by}` : ""}: ${typeof e.answer === "string" ? e.answer : JSON.stringify(e.answer)}`)
     case "channel.failed":
       return console.log(`  ⚠ ${e.nodeId} can't use ${e.channel}: ${e.reason}`)
     case "node.timed-out":

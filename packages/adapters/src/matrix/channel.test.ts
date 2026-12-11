@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
+import type { HumanAnswer } from "@fl0/graph"
 import { MatrixClient } from "./client.ts"
 import { FAKE_TOKEN, fakeHomeserver } from "./fake.test-helper.ts"
 import { createMatrix } from "./index.ts"
 
 const ENCRYPTED = "room !secret:fake.server is end-to-end encrypted; the matrix adapter only supports unencrypted rooms"
 const TICK = 10_000
+const FORM = { kind: "form" as const, fields: [{ name: "env", label: "Environment", choices: ["dev", "prod"] }, { name: "note", label: "Note" }] }
 
 function setup(hs = fakeHomeserver()) {
   vi.useFakeTimers()
@@ -17,7 +19,7 @@ function setup(hs = fakeHomeserver()) {
   const channel = adapter.channels!.matrix!
   const ask = (question = "Ship it?", room: string = hs.rooms.plain) =>
     channel.ask({ runId: "r1", nodeId: "ask", question, config: channel.config.parse({ room }) }) as Promise<{ room: string; eventId: string }>
-  const answers: { ref: unknown; answer: string; by: string }[] = []
+  const answers: { ref: unknown; answer: HumanAnswer; by: string }[] = []
   const listen = async (refs: unknown[]) => {
     const stop = channel.listen(refs, (ref, answer, by) => void answers.push({ ref, answer, by }))
     // Lets the first sync prime before anyone replies.
@@ -43,6 +45,58 @@ describe("matrix channel", () => {
     expect(posted).toMatchObject({ room: s.hs.rooms.plain, type: "m.room.message", sender: s.hs.bot })
     expect(posted.content).toMatchObject({ msgtype: "m.text", body: "Ship v2?\n\nReply in this thread to answer." })
     expect(JSON.parse(JSON.stringify(ref))).toEqual(ref)
+  })
+
+  it("lists the choices and a form's fields by name in the question", async () => {
+    const s = setup()
+    const choice = await s.channel.ask({ runId: "r1", nodeId: "ask", question: "Ship?", options: { kind: "choice", choices: ["yes", "no"] }, config: { room: s.hs.rooms.plain } }) as { eventId: string }
+    const form = await s.channel.ask({ runId: "r1", nodeId: "ask", question: "Where?", options: FORM, config: { room: s.hs.rooms.plain } }) as { eventId: string }
+
+    expect(s.hs.timeline.find(e => e.event_id === choice.eventId)!.content.body).toBe("Ship?\n\nReply with one of: yes, no\n\nReply in this thread to answer.")
+    expect(s.hs.timeline.find(e => e.event_id === form.eventId)!.content.body).toBe(
+      "Where?\n\nReply with one line per field, as name: value\n- env: Environment, one of: dev, prod\n- note: Note\n\nReply in this thread to answer.",
+    )
+  })
+
+  it("takes a typed reply to a choice as the choice it names, or as typed", async () => {
+    const s = setup()
+    const ask = () => s.channel.ask({ runId: "r1", nodeId: "ask", question: "Ship?", options: { kind: "choice", choices: ["Yes", "No"] }, config: { room: s.hs.rooms.plain } }) as Promise<{ eventId: string }>
+    const [one, two] = [await ask(), await ask()]
+    const stop = await s.listen([one, two])
+
+    s.hs.replyInThread("@alex:fake.server", one.eventId, "yes")
+    s.hs.replyInThread("@alex:fake.server", two.eventId, "maybe")
+    await s.tick()
+    expect(s.answers.map(a => a.answer)).toEqual(["Yes", "maybe"])
+    stop()
+  })
+
+  it("reads a form's reply into an object by field name", async () => {
+    const s = setup()
+    const ref = await s.channel.ask({ runId: "r1", nodeId: "ask", question: "Where?", options: FORM, config: { room: s.hs.rooms.plain } }) as { eventId: string }
+    const stop = await s.listen([ref])
+
+    s.hs.replyInThread("@alex:fake.server", ref.eventId, "env: prod\nnote: today")
+    await s.tick()
+    expect(s.answers.map(a => a.answer)).toEqual([{ env: "prod", note: "today" }])
+    stop()
+  })
+
+  it("leaves a form open on a reply it can't read, saying in the thread what's wrong, and takes a later one", async () => {
+    const s = setup()
+    const ref = await s.channel.ask({ runId: "r1", nodeId: "ask", question: "Where?", options: FORM, config: { room: s.hs.rooms.plain } }) as { eventId: string }
+    const stop = await s.listen([ref])
+    const fromFl0 = () => s.hs.timeline.filter(e => e.sender === s.hs.bot && (e.content["m.relates_to"] as { event_id?: string } | undefined)?.event_id === ref.eventId).map(e => e.content.body)
+
+    s.hs.replyInThread("@alex:fake.server", ref.eventId, "prod please")
+    await s.tick()
+    expect(s.answers).toEqual([])
+    expect(fromFl0()).toEqual(["Couldn't read that: missing env, note. Reply with one line per field, as name: value."])
+
+    s.hs.replyInThread("@alex:fake.server", ref.eventId, "env: dev\nnote: x")
+    await s.tick()
+    expect(s.answers.map(a => a.answer)).toEqual([{ env: "dev", note: "x" }])
+    stop()
   })
 
   it("refuses to ask in an encrypted room", async () => {

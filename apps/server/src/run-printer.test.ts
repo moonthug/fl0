@@ -33,9 +33,15 @@ describe("printEvent", () => {
   it("says where an answer came from, and which channel couldn't ask", () => {
     printEvent(at({ kind: "node.answered", runId: "r", nodeId: "ask", answer: "yes", channel: "matrix", by: "alex" }, 0))
     printEvent(at({ kind: "node.answered", runId: "r", nodeId: "ask", answer: "yes" }, 0))
+    printEvent(at({ kind: "node.answered", runId: "r", nodeId: "ask", answer: { env: "prod", note: "x" }, channel: "ui", by: "canvas" }, 0))
     printEvent(at({ kind: "channel.failed", runId: "r", nodeId: "ask", channel: "matrix", reason: "offline" }, 0))
 
-    expect(lines).toEqual(["  ✎ ask answered on matrix by alex: yes", "  ✎ ask answered: yes", "  ⚠ ask can't use matrix: offline"])
+    expect(lines).toEqual([
+      "  ✎ ask answered on matrix by alex: yes",
+      "  ✎ ask answered: yes",
+      '  ✎ ask answered on ui by canvas: {"env":"prod","note":"x"}',
+      "  ⚠ ask can't use matrix: offline",
+    ])
   })
 
   it("says which commit a worktree started from, and when it couldn't fetch it fresh", () => {

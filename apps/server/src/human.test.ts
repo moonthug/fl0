@@ -29,6 +29,14 @@ const ask = {
   ],
 }
 
+// The same ask, with buttons and with a form.
+const askChoice = { ...ask, id: "ask-choice", nodes: ask.nodes.map(n => (n.id === "ask" ? { ...n, options: { kind: "choice", choices: ["ship", "hold"] } } : n)) }
+const askForm = {
+  ...ask,
+  id: "ask-form",
+  nodes: ask.nodes.map(n => (n.id === "ask" ? { ...n, options: { kind: "form", fields: [{ name: "env", label: "Env", choices: ["dev", "prod"] }, { name: "note", label: "Note" }] } } : n)),
+}
+
 // The same, with a branch that finishes after ask starts waiting, so the run's last node event isn't node.waiting.
 const askSide = {
   ...ask,
@@ -47,6 +55,8 @@ describe("human nodes on the server", () => {
     dbPath = join(dir, "db/fl0.db")
     writeFileSync(join(dir, "ask-flow.json"), JSON.stringify(ask))
     writeFileSync(join(dir, "ask-side.json"), JSON.stringify(askSide))
+    writeFileSync(join(dir, "ask-choice.json"), JSON.stringify(askChoice))
+    writeFileSync(join(dir, "ask-form.json"), JSON.stringify(askForm))
   })
   afterEach(() => Promise.all(waits.splice(0).map(w => w.close())))
 
@@ -88,6 +98,29 @@ describe("human nodes on the server", () => {
     await vi.waitFor(() => expect(log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
     expect(nodesRun(log, runId)).toEqual(["start", "ask", "next"])
     expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "yes", channel: "ui", by: "canvas" } })
+  })
+
+  it("outputs the choice picked on the canvas, and refuses one that isn't a choice", async () => {
+    const { app, log } = boot()
+    const runId = await startWaiting(app, log, askChoice.id)
+    expect(log.read(runId).find(e => e.kind === "node.waiting")).toMatchObject({ options: { kind: "choice", choices: ["ship", "hold"] } })
+
+    const refused = await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "maybe" })
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toEqual({ error: 'the answer must be one of: ship, hold' })
+    expect((await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "hold" })).status).toBe(202)
+    await vi.waitFor(() => expect(log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
+    expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "hold", channel: "ui" } })
+  })
+
+  it("takes a form's answer as an object, and refuses one missing a field", async () => {
+    const { app, log } = boot()
+    const runId = await startWaiting(app, log, askForm.id)
+
+    expect((await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: { env: "prod" } })).status).toBe(400)
+    expect((await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: { env: "prod", note: 3 } })).status).toBe(400)
+    expect((await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: { env: "prod", note: "x" } })).status).toBe(202)
+    await vi.waitFor(() => expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: { env: "prod", note: "x" } } }))
   })
 
   it("records who answered on the canvas, when the body says", async () => {

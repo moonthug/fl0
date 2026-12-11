@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto"
 import { RunAnswers, RunLeases, RunStops, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
 import { NotWaitingError, type AnswerSource, type Engine, type RunOutcome } from "@fl0/engine"
-import type { Flow } from "@fl0/graph"
+import type { Flow, HumanAnswer } from "@fl0/graph"
+import { answerProblem } from "./answers.ts"
 import type { FlowFolder } from "./flows.ts"
 
 // Finds the Flow a run started on: its recorded version, or the file when that is still the same version.
@@ -40,6 +41,7 @@ export type Offered =
   | { ok: true; queued: false }
   | { ok: true; queued: true; owner: string }
   | { ok: false; reason: "not waiting" | "no owner" }
+  | { ok: false; reason: "bad answer"; problem: string }
 
 // setTimeout overflows past about 24.8 days, so a longer wait re-arms on the way.
 const MAX_DELAY = 2 ** 31 - 1
@@ -129,17 +131,25 @@ export class HumanWaits {
   // Whether nodeId waits in runId, giving the engine the run's Flow first if this process didn't start it.
   // A run another process is still driving isn't this server's to answer: both would run its nodes.
   async isWaiting(runId: string, nodeId: string): Promise<boolean> {
-    const run = this.deps.log.runs().find(r => r.id === runId)
-    if (run?.status !== "waiting" && !this.deps.engine.knows(runId)) return false
-    if (!run || !(await this.adopt(run))) return false
+    return (await this.waitingOn(runId, nodeId)) !== undefined
+  }
 
-    return this.deps.engine.waiting(runId).some(w => w.nodeId === nodeId)
+  // The node's wait, with its options, as isWaiting finds it.
+  private async waitingOn(runId: string, nodeId: string) {
+    const run = this.deps.log.runs().find(r => r.id === runId)
+    if (run?.status !== "waiting" && !this.deps.engine.knows(runId)) return undefined
+    if (!run || !(await this.adopt(run))) return undefined
+
+    return this.deps.engine.waiting(runId).find(w => w.nodeId === nodeId)
   }
 
   // An answer from the canvas: applied here if this process holds or can take the run, else posted to its owner.
   // A posted answer comes from the canvas; who gave it isn't kept in the mailbox.
-  async offer(runId: string, nodeId: string, answer: string, from?: AnswerSource): Promise<Offered> {
-    if (!(await this.isWaiting(runId, nodeId))) return { ok: false, reason: "not waiting" }
+  async offer(runId: string, nodeId: string, answer: HumanAnswer, from?: AnswerSource): Promise<Offered> {
+    const waiting = await this.waitingOn(runId, nodeId)
+    if (!waiting) return { ok: false, reason: "not waiting" }
+    const problem = answerProblem(waiting.options, answer)
+    if (problem) return { ok: false, reason: "bad answer", problem }
     if (this.hold(runId)) {
       void this.answer(runId, nodeId, answer, from)
 
@@ -152,7 +162,7 @@ export class HumanWaits {
     return { ok: true, queued: true, owner }
   }
 
-  answer(runId: string, nodeId: string, answer: string, from: AnswerSource = { channel: "ui", by: "canvas" }): Promise<void> {
+  answer(runId: string, nodeId: string, answer: HumanAnswer, from: AnswerSource = { channel: "ui", by: "canvas" }): Promise<void> {
     this.clear(runId, nodeId)
 
     return this.track(runId, this.deps.engine.answer(runId, nodeId, answer, this.signal(runId), from))

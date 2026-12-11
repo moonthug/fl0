@@ -377,6 +377,39 @@ describe("Engine", () => {
       expect(engine.waiting(runId)).toEqual([])
     })
 
+    it("waits with its choices rendered, and the chosen one is the answer a later node reads", async () => {
+      const choose = { ...ask, options: { kind: "choice", choices: ["ship {{trigger.name}}", "hold"] } }
+      const f = flow([trigger, choose, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: "ask", to: "next" }])
+      const runId = engine.start(f, { name: "v2" })
+      await engine.run(runId)
+
+      const options = { kind: "choice", choices: ["ship v2", "hold"] }
+      expect(log.read(runId).find(e => e.kind === "node.waiting")).toMatchObject({ options })
+      expect(engine.waiting(runId)[0]).toMatchObject({ options })
+      expect((await engine.answer(runId, "ask", "hold")).status).toBe("succeeded")
+      expect(read("next")).toBe("hold")
+      expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "hold", channel: "ui" } })
+    })
+
+    it("fails without asking when its choices all render empty", async () => {
+      const choose = { ...ask, options: { kind: "choice", choices: ["{{trigger.none}}"] } }
+      const runId = engine.start(flow([trigger, choose], [toAsk]), {})
+      await engine.run(runId)
+
+      expect(log.read(runId).find(e => e.kind === "node.failed")).toMatchObject({ nodeId: "ask", reason: "options: every choice rendered empty", cause: "human" })
+    })
+
+    it("outputs a form's answer as the object given", async () => {
+      const form = { ...ask, options: { kind: "form", fields: [{ name: "env", label: "Env", choices: ["dev", "prod"] }, { name: "note", label: "Note" }] } }
+      const f = flow([trigger, form, record("next", "{{nodes.ask.output.answer.env}}")], [toAsk, { id: "a-n", from: "ask", to: "next" }])
+      const runId = engine.start(f, { name: "v2" })
+      await engine.run(runId)
+
+      await engine.answer(runId, "ask", { env: "prod", note: "x" })
+      expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: { env: "prod", note: "x" } } })
+      expect(read("next")).toBe("prod")
+    })
+
     it("rejects an answer to a node that isn't waiting", async () => {
       const f = flow([trigger, ask], [toAsk])
       const runId = engine.start(f, {})
@@ -538,6 +571,16 @@ describe("Engine", () => {
         expect(b.asked).toEqual([{ runId, nodeId: "ask", question: "Ship v2?", config: {} }])
         expect(log.read(runId).find(e => e.kind === "node.waiting")).toMatchObject({ asks: [{ channel: "a", ref: { channel: "a", n: 1 } }, { channel: "b", ref: { channel: "b", n: 1 } }] })
         expect(engine.waiting(runId)[0]).toMatchObject({ asks: [{ channel: "a" }, { channel: "b" }] })
+      })
+
+      it("passes each channel the rendered options, and closes the others with a form answer as JSON", async () => {
+        const options = { kind: "form", fields: [{ name: "env", label: "Env for {{trigger.name}}" }] }
+        const runId = await waitOn(flow([trigger, { ...multi, options }], [toAsk]))
+
+        expect(a.asked[0]).toMatchObject({ options: { kind: "form", fields: [{ name: "env", label: "Env for v2" }] } })
+        expect(b.asked[0]).toMatchObject({ options: { kind: "form", fields: [{ name: "env", label: "Env for v2" }] } })
+        await engine.answer(runId, "ask", { env: "prod" }, undefined, { channel: "a", by: "sam" })
+        await vi.waitFor(() => expect(b.closed).toEqual([{ ref: { channel: "b", n: 1 }, note: 'Answered on a by sam: {"env":"prod"}' }]))
       })
 
       it("resumes on the first answer with { answer, channel, by }, closes the other channel, and refuses a second answer", async () => {

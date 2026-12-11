@@ -31,6 +31,14 @@ group("nodeFields", () => {
     expect(nodeFields("decision").some(f => f.key === "retry")).toBe(false)
   })
 
+  it("edits a human node's answer options as JSON checked against their schema", () => {
+    const options = field(nodeFields("human"), "options")
+    expect(options).toMatchObject({ kind: "json", optional: true, placeholder: expect.stringContaining('"choice"') })
+    expect(readField(options, '{"kind":"choice","choices":["yes","no"]}')).toEqual({ ok: true, value: { kind: "choice", choices: ["yes", "no"] } })
+    expect(readField(options, "")).toEqual({ ok: true, value: undefined })
+    expect(readField(options, '{"kind":"choice","choices":[]}').ok).toBe(false)
+  })
+
   it("shows retry's keys and defaults, and the failure kinds each node type can retry on", () => {
     const retry = field(agent, "retry")
     expect(JSON.parse(retry.placeholder!)).toEqual({ maxAttempts: 3, intervalSec: 5, backoffRate: 2, maxDelaySec: 300, on: ["agent:error_during_execution"] })

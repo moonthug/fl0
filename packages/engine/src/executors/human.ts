@@ -1,5 +1,5 @@
 import type { Adapter, ChannelDef } from "@fl0/adapters"
-import { renderTemplate } from "@fl0/graph"
+import { renderOptions, renderTemplate } from "@fl0/graph"
 import { z } from "zod"
 import type { Executor, NodeResult } from "../executor.ts"
 
@@ -26,6 +26,9 @@ export class HumanExecutor implements Executor<"human"> {
 
   async run(node: Parameters<Executor<"human">["run"]>[0], ctx: Parameters<Executor<"human">["run"]>[1]): Promise<NodeResult> {
     const question = renderTemplate(node.question, ctx.data)
+    const options = renderOptions(node.options, ctx.data)
+    const emptied = options?.kind === "choice" ? !options.choices.length : options?.fields.some(f => f.choices && !f.choices.length)
+    if (emptied) return { kind: "failed", reason: "options: every choice rendered empty", cause: "human" }
     const settled = await Promise.allSettled(node.channels.map(async ({ type, ...raw }) => {
       const channel = this.channels[type]
       if (!channel) throw new Error(`no channel "${type}"`)
@@ -33,14 +36,14 @@ export class HumanExecutor implements Executor<"human"> {
       const config = channel.config.safeParse(rendered)
       if (!config.success) throw new Error(`config: ${config.error.issues.map(i => `${i.path.join(".") || "(config)"}: ${i.message}`).join("; ")}`)
 
-      return channel.ask({ runId: ctx.runId, nodeId: node.id, question, config: config.data })
+      return channel.ask({ runId: ctx.runId, nodeId: node.id, question, ...(options && { options }), config: config.data })
     }))
 
     const asks = settled.flatMap((s, i) => (s.status === "fulfilled" ? [{ channel: node.channels[i]!.type, ref: s.value }] : []))
     const askFailures = settled.flatMap((s, i) => (s.status === "rejected" ? [{ channel: node.channels[i]!.type, reason: reasonOf(s.reason) }] : []))
     if (!asks.length) return { kind: "failed", reason: `every channel failed to ask: ${askFailures.map(f => `${f.channel}: ${f.reason}`).join("; ")}`, cause: "human" }
 
-    return { kind: "waiting", until: new Date(Date.now() + node.timeoutMin * 60_000), question, asks, askFailures }
+    return { kind: "waiting", until: new Date(Date.now() + node.timeoutMin * 60_000), question, ...(options && { options }), asks, askFailures }
   }
 }
 

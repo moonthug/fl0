@@ -1,7 +1,7 @@
 import { Cron } from "croner"
 import jsonata from "jsonata"
 import { z } from "zod"
-import { Flow, isFailure, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode } from "./schema.ts"
+import { Flow, isFailure, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode, type HumanOptions } from "./schema.ts"
 import { isKnownRef } from "./references.ts"
 import { templateRefs } from "./templates.ts"
 
@@ -304,10 +304,18 @@ function checkBranch({ workspace }: Flow): Issue[] {
     .map(ref => ({ path: "workspace.branch", message: `a branch can only use {{trigger.…}} and {{run.id}}, not {{${ref}}}` }))
 }
 
+// Field names aren't templated: they key the answer.
+function optionFields(options: HumanOptions | undefined): [string, string][] {
+  if (!options) return []
+  if (options.kind === "choice") return options.choices.map((c, i) => [`options.choices.${i}`, c])
+
+  return options.fields.flatMap((f, i): [string, string][] => [[`options.fields.${i}.label`, f.label], ...(f.choices ?? []).map((c, j): [string, string] => [`options.fields.${i}.choices.${j}`, c])])
+}
+
 function templatedFields(node: FlowNode): [string, string][] {
   switch (node.type) {
     case "agent": return [["prompt", node.prompt]]
-    case "human": return [["question", node.question], ...node.channels.flatMap((c, i) => Object.entries(c).filter(([k]) => k !== "type").map(([k, v]): [string, string] => [`channels.${i}.${k}`, v]))]
+    case "human": return [["question", node.question], ...node.channels.flatMap((c, i) => Object.entries(c).filter(([k]) => k !== "type").map(([k, v]): [string, string] => [`channels.${i}.${k}`, v])), ...optionFields(node.options)]
     case "store": return Object.entries(node.args).map(([k, v]) => [`args.${k}`, v])
     case "script":
     case "gate": return node.cmd.map((part, i) => [`cmd.${i}`, part])

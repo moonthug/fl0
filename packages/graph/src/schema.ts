@@ -78,6 +78,29 @@ export const StoreNode = Base.extend({
 // Where a human node asks: a channel type an adapter provides, or the built-in "ui", with config strings that may hold {{...}} templates.
 export const HumanChannel = z.object({ type: z.string().min(1) }).catchall(z.string())
 
+const Choices = z.array(z.string().min(1)).min(1).superRefine((choices, ctx) => {
+  choices.forEach((c, i) => {
+    if (choices.indexOf(c) < i) ctx.addIssue({ code: "custom", path: [i], message: `choice "${c}" is listed twice` })
+  })
+})
+
+// How a human node may be answered: one of some choices, or a form whose fields are each text or one of some choices; left out, free text.
+export const HumanOptions = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("choice"), choices: Choices }),
+  z.object({
+    kind: z.literal("form"),
+    fields: z.array(z.object({ name: z.string().min(1), label: z.string(), choices: Choices.optional() })).min(1).superRefine((fields, ctx) => {
+      fields.forEach((f, i) => {
+        if (fields.findIndex(o => o.name === f.name) < i) ctx.addIssue({ code: "custom", path: [i, "name"], message: `field "${f.name}" is listed twice` })
+      })
+    }),
+  }),
+])
+export type HumanOptions = z.infer<typeof HumanOptions>
+
+// A string for free text or a choice; a form gives its values by field name.
+export type HumanAnswer = string | Record<string, string>
+
 export const HumanNode = Base.extend({
   type: z.literal("human"),
   channels: z.array(HumanChannel).min(1).superRefine((channels, ctx) => {
@@ -86,6 +109,7 @@ export const HumanNode = Base.extend({
     })
   }),
   question: z.string(),
+  options: HumanOptions.optional(),
   timeoutMin: z.number().positive(),
 })
 

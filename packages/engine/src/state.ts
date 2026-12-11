@@ -1,4 +1,4 @@
-import type { Flow, FlowNode } from "@fl0/graph"
+import type { Flow, FlowNode, HumanOptions } from "@fl0/graph"
 import type { Stamped, RunEvent } from "./events.ts"
 import type { Ask, TemplateData } from "./executor.ts"
 import type { Workspace } from "./workspaces.ts"
@@ -63,13 +63,13 @@ export class RunState {
 
   // Nodes waiting for an answer: those whose last event is node.waiting, in a run not yet finished.
   // Taking the run's failure edge drops pending work, so a wait from before it no longer counts.
-  waiting(): { nodeId: string; until: string; question?: string; asks: Ask[] }[] {
+  waiting(): { nodeId: string; until: string; question?: string; options?: HumanOptions; asks: Ask[] }[] {
     if (this.finished) return []
     const last = new Map<string, Stamped>()
     for (const e of this.events) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
     const since = this.failedOver?.seq ?? 0
 
-    return [...last.values()].flatMap(e => (e.kind === "node.waiting" && e.seq > since ? [{ nodeId: e.nodeId, until: e.until, question: e.question, asks: e.asks ?? [{ channel: "ui", ref: {} }] }] : []))
+    return [...last.values()].flatMap(e => (e.kind === "node.waiting" && e.seq > since ? [{ nodeId: e.nodeId, until: e.until, question: e.question, ...(e.options && { options: e.options }), asks: e.asks ?? [{ channel: "ui", ref: {} }] }] : []))
   }
 
   ready(): FlowNode[] {

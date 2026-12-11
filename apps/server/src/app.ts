@@ -3,6 +3,7 @@ import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
 import type { FlowVersions, SqliteEventLog } from "@fl0/db"
 import { channelRegistry, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
 import type { OutputCatalog } from "@fl0/graph"
+import { readAnswer } from "./answers.ts"
 import { channelCatalog } from "./catalog.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
@@ -101,9 +102,11 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     app.post("/api/runs/:id/answer", async c => {
       const runId = c.req.param("id")
       const body = (await c.req.json().catch(() => undefined)) as { nodeId?: unknown; answer?: unknown; by?: unknown } | undefined
-      if (typeof body?.nodeId !== "string" || typeof body.answer !== "string") return c.json({ error: "the body needs a nodeId and an answer" }, 400)
+      const answer = readAnswer(body?.answer)
+      if (typeof body?.nodeId !== "string" || answer === undefined) return c.json({ error: "the body needs a nodeId and an answer: text, or an object of text" }, 400)
       if (!log.runs().some(r => r.id === runId)) return c.json({ error: "not found" }, 404)
-      const offered = await waits.offer(runId, body.nodeId, body.answer, { channel: "ui", by: typeof body.by === "string" && body.by ? body.by : "canvas" })
+      const offered = await waits.offer(runId, body.nodeId, answer, { channel: "ui", by: typeof body.by === "string" && body.by ? body.by : "canvas" })
+      if (!offered.ok && offered.reason === "bad answer") return c.json({ error: offered.problem }, 400)
       if (!offered.ok && offered.reason === "not waiting") return c.json({ error: `${body.nodeId} is not waiting for an answer` }, 409)
       if (!offered.ok) return c.json({ error: `the answer to run ${runId} can't be delivered to the fl0 process looking after it; try again in a minute` }, 409)
       // Another process holds the run: it takes the answer from fl0.db and resumes the run there.

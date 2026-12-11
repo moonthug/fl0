@@ -51,6 +51,8 @@ export function describe(key: string, schema: Schema): Field | undefined {
     case "boolean": return { ...base, kind: "toggle" }
     // Nested settings such as `retry` are edited as JSON and checked against their schema.
     case "object": return { ...base, kind: "json" }
+    // So is a union of shapes, such as a human node's answer options.
+    case "union": return { ...base, kind: "json" }
     case "enum": return { ...base, kind: "enum", options: Object.values(d.entries!).map(String) }
     // A human node's channels get tick boxes of their own, fed by the server's channel list.
     case "array": return def(d.element!).type === "string" ? { ...base, kind: "list" } : key === "channels" ? { ...base, kind: "channels" } : undefined
@@ -70,7 +72,13 @@ function fieldsOf(shape: Record<string, Schema>): Field[] {
 const nodeSchemas = new Map(Node.options.map(o => [o.shape.type.value as NodeType, o]))
 
 export function nodeFields(type: NodeType): Field[] {
-  return fieldsOf(nodeSchemas.get(type)!.shape).map(f => (f.key === "retry" ? { ...f, ...retryHints(type) } : f))
+  return fieldsOf(nodeSchemas.get(type)!.shape).map(f => (f.key === "retry" ? { ...f, ...retryHints(type) } : f.key === "options" && type === "human" ? { ...f, ...OPTIONS_HINTS } : f))
+}
+
+// options is a JSON union, so show both shapes rather than an empty box.
+const OPTIONS_HINTS: Pick<Field, "placeholder" | "help"> = {
+  placeholder: JSON.stringify({ kind: "choice", choices: ["yes", "no"] }, null, 2),
+  help: 'How it may be answered: {"kind":"choice","choices":[…]} for buttons, or {"kind":"form","fields":[{"name","label","choices"?}]} for a form, whose answer is an object by field name. Left out, free text. Choices and labels may hold {{…}}.',
 }
 
 // The failure kinds each node type can fail with, which a retry's `on` matches.

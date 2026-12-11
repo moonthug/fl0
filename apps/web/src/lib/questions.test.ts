@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { alsoAskedOn, pendingQuestions } from "./questions.ts"
+import { alsoAskedOn, formAnswer, pendingQuestions } from "./questions.ts"
 
 const waiting = (runId: string, nodeId: string, question = "Ship it?") => ({ kind: "node.waiting", runId, nodeId, until: "2026-12-10T14:00:00.000Z", question })
 
@@ -27,5 +27,22 @@ describe("where else a question was asked", () => {
     expect(q?.asks).toEqual(asks)
     expect(alsoAskedOn(q!)).toEqual(["matrix", "itsaplan"])
     expect(alsoAskedOn({ ...q!, asks: [{ channel: "ui", ref: {} }] })).toEqual([])
+  })
+})
+
+describe("answer options", () => {
+  it("carries the options from node.waiting, and none for free text", () => {
+    const options = { kind: "choice" as const, choices: ["ship", "hold"] }
+    const [q] = pendingQuestions({ r: [{ ...waiting("r", "ask"), options }] })
+
+    expect(q?.options).toEqual(options)
+    expect(pendingQuestions({ r: [waiting("r", "ask")] })[0]).not.toHaveProperty("options")
+  })
+
+  it("builds a form's answer from its fields, starting each field with choices on its first", () => {
+    const fields = [{ name: "env", label: "Env", choices: ["dev", "prod"] }, { name: "note", label: "Note" }]
+
+    expect(formAnswer(fields, {})).toEqual({ env: "dev", note: "" })
+    expect(formAnswer(fields, { env: "prod", note: "x", stale: "y" })).toEqual({ env: "prod", note: "x" })
   })
 })

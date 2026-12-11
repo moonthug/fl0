@@ -1,3 +1,4 @@
+import type { HumanAnswer, HumanOptions } from "@fl0/graph"
 import type { Ask, NodeLogEntry, NodeSkill } from "./executor.ts"
 import type { Workspace } from "./workspaces.ts"
 
@@ -8,9 +9,9 @@ export type RunEvent =
   | { kind: "node.started"; runId: string; nodeId: string }
   // One line of what a node did as it ran, for people to read back; it changes no state.
   | { kind: "node.log"; runId: string; nodeId: string; entry: NodeLogEntry }
-  | { kind: "node.waiting"; runId: string; nodeId: string; until: string; question?: string; asks?: Ask[] }
+  | { kind: "node.waiting"; runId: string; nodeId: string; until: string; question?: string; options?: HumanOptions; asks?: Ask[] }
   // channel and by say where the answer came from and who gave it; older runs have neither.
-  | { kind: "node.answered"; runId: string; nodeId: string; answer: string; channel?: string; by?: string }
+  | { kind: "node.answered"; runId: string; nodeId: string; answer: HumanAnswer; channel?: string; by?: string }
   // A human node's channel couldn't ask, or close its question; the node goes on without it.
   | { kind: "channel.failed"; runId: string; nodeId: string; channel: string; reason: string }
   // Nobody answered a waiting node in time; its timeout edges, or else its failure, follow.
