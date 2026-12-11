@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 2,
+  "version": 3,
   "policy": {
     "budgetUsd": 13,
     "guard": [
@@ -461,7 +461,7 @@
       "cmd": [
         "sh",
         "-c",
-        "git add -A && (git diff --cached --quiet || git -c commit.gpgsign=false -c user.name=\"$3\" -c user.email=\"$4\" commit -q -m \"$1\" -m \"$2\")",
+        "git add -A && (git diff --cached --quiet || git -c user.name=\"$3\" -c user.email=\"$4\" commit -q -m \"$1\" -m \"$2\")",
         "publish",
         "{{trigger.issue.key}} {{trigger.issue.title}}",
         "{{nodes.build.output.summary}}",
