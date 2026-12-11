@@ -147,6 +147,7 @@ describe("Tidy on every shipped Flow", () => {
 
   it.each(shipped)("%s keeps every edge on its port's handle", async (_, mod) => {
     const f = Flow.parse(mod.default)
+    expect(f.edges.filter(e => e.guessed).map(e => e.id), "guessed ports").toEqual([])
     const tidied = placeNodes(f, await layoutFlow(f))
     const node = new Map(tidied.nodes.map(n => [n.id, n]))
     const elk = new Map(elkGraph(f).edges!.map(e => [e.id, e]))

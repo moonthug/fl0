@@ -53,7 +53,7 @@ function guessedPorts(flow: Flow): Issue[] {
     const source = flow.nodes.find(n => n.id === e.from)
     const ports = source ? portsOf(source.type).map(p => p.id) : []
 
-    return { path: `edges.${e.id}.port`, message: `edge ${e.id}: port guessed as ${portOf(e, flow)}; set ${ports.join(" or ")}` }
+    return { path: `edges.${e.id}.port`, message: `edge ${e.id}: port guessed as ${portOf(e, flow)}; set its port to ${ports.join(" or ")}` }
   })
 }
 
