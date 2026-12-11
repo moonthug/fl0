@@ -123,6 +123,20 @@ export class Engine {
     })
   }
 
+  // Stops a run no loop is driving, as one waiting on people: its questions close, it finishes stopped and its workspace closes. Does nothing once it has finished.
+  async stop(runId: string, reason: string): Promise<RunOutcome | undefined> {
+    const flow = this.flowOf(runId)
+
+    return this.serial(runId, async () => {
+      if (this.options.log.read(runId).some(e => e.kind === "run.finished")) return undefined
+      for (const w of this.state(flow, runId).waiting()) this.closeAsks(runId, w.nodeId, w.asks, reason)
+      const stopped = new AbortController()
+      stopped.abort(reason)
+
+      return this.drive(flow, runId, stopped.signal, async () => this.finish(runId, "stopped", reason))
+    })
+  }
+
   // Listens on every channel a waiting node asked on; each answer goes to answer(), and its outcome to `outcome`. Returns how to stop.
   listen(runId: string, nodeId: string, outcome: (result: Promise<RunOutcome>) => void = () => {}, signal: AbortSignal = new AbortController().signal): () => void {
     const waiting = this.waiting(runId).find(w => w.nodeId === nodeId)
@@ -202,7 +216,7 @@ export class Engine {
 
       const over = state.failedOver
 
-      if (signal.aborted) return this.finish(runId, "stopped", "aborted")
+      if (signal.aborted) return this.finish(runId, "stopped", typeof signal.reason === "string" ? signal.reason : "aborted")
       if (!node) {
         const waiting = state.waiting()
         if (waiting.length) {
@@ -255,6 +269,8 @@ export class Engine {
 
     if (result.kind === "failed") {
       log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills })
+      // Killed because the run was stopped: the run loop records it stopped, with whoever stopped it.
+      if (signal.aborted) return undefined
 
       return this.follow(flow, runId, node, { reason: result.reason, kind: cause }, `${node.id}: ${result.reason}`, cause)
     }

@@ -9,13 +9,13 @@ export type StartRun = (flow: Flow, trigger: unknown, signal: AbortSignal) => { 
 
 // Runs started on the engine and looked after by waits: done settles when the run ends or waits on a person,
 // so a waiting run frees its ticket and outlives the watcher in fl0.db.
-// follow is called before the run goes, to watch its events.
+// follow is called before the run goes, to watch its events. waits can stop the run on its own too, as fl0 stop asks.
 export function engineRuns(engine: Engine, waits: HumanWaits, follow: (runId: string) => void = () => {}): StartRun {
   return (flow, trigger, signal) => {
     const runId = engine.start(flow, trigger)
     follow(runId)
 
-    return { runId, done: waits.track(runId, engine.run(runId, signal)) }
+    return { runId, done: waits.track(runId, engine.run(runId, AbortSignal.any([signal, waits.signal(runId)]))) }
   }
 }
 
@@ -67,7 +67,9 @@ export class Watcher {
   private readonly stops: (() => void)[] = []
   private readonly active = new Map<string, ActiveRun>()
   private readonly unkeyed = new Set<Promise<unknown>>()
-  private readonly controller = new AbortController()
+  // Each run's own, which stop() aborts; fl0 stop reaches a single run through HumanWaits instead.
+  private readonly controllers = new Map<string, AbortController>()
+  private stopping = false
   private readonly print: (line: string) => void
 
   constructor(private readonly options: WatchOptions) {
@@ -121,7 +123,7 @@ export class Watcher {
 
   // The Run's end, or undefined when none started, so a trigger can wait for its Runs.
   private fire(flow: Flow, payload: unknown, subject = subjectOf(payload)): Promise<unknown> | undefined {
-    if (this.controller.signal.aborted) return
+    if (this.stopping) return
     const busy = subject ? this.active.get(subject) : undefined
     if (busy) {
       this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is still going, so ${flow.id} does not start`)
@@ -129,8 +131,9 @@ export class Watcher {
     }
 
     let started: { runId: string; done: Promise<unknown> }
+    const controller = new AbortController()
     try {
-      started = this.options.start(flow, payload, this.controller.signal)
+      started = this.options.start(flow, payload, controller.signal)
     } catch (err) {
       this.print(`${flow.id}: could not start a run: ${(err as Error).message}`)
       return
@@ -140,7 +143,9 @@ export class Watcher {
       .finally(() => {
         if (subject && this.active.get(subject)?.runId === started.runId) this.active.delete(subject)
         this.unkeyed.delete(done)
+        this.controllers.delete(started.runId)
       })
+    this.controllers.set(started.runId, controller)
     if (subject) this.active.set(subject, { runId: started.runId, flowId: flow.id, done })
     else this.unkeyed.add(done)
     this.print(`${flow.id}: started run ${started.runId}${subject ? ` for ${subject}` : ""}`)
@@ -153,8 +158,9 @@ export class Watcher {
 
   // Stops watching first so nothing new starts, then asks the Runs to stop and waits for them.
   async stop(): Promise<void> {
+    this.stopping = true
     for (const stop of this.stops.splice(0)) stop()
-    this.controller.abort()
+    for (const controller of this.controllers.values()) controller.abort("fl0 watch stopped")
     await Promise.allSettled([...[...this.active.values()].map(r => r.done), ...this.unkeyed])
   }
 }

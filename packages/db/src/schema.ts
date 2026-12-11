@@ -41,3 +41,11 @@ export const runAnswers = sqliteTable("run_answers", {
   at: text("at").notNull(),
   takenAt: text("taken_at"),
 })
+
+// Requests to stop a run (ADR 0006): fl0 stop records one, the run's lease holder takes it and stops the run.
+export const runStops = sqliteTable("run_stops", {
+  runId: text("run_id").primaryKey(),
+  by: text("by").notNull(),
+  at: text("at").notNull(),
+  takenAt: text("taken_at"),
+})

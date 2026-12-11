@@ -4,7 +4,7 @@ import { GithubClient, type GithubOptions } from "./client.ts"
 import { githubOps } from "./ops.ts"
 import { githubTriggers } from "./triggers.ts"
 
-export type { GithubOptions, Git } from "./client.ts"
+export type { GithubOptions, Git, SignCommits } from "./client.ts"
 export { GithubApp, type Identity } from "./app.ts"
 export type { Gh, GhResult } from "./gh.ts"
 export { parseCommand } from "./triggers.ts"

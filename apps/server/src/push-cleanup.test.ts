@@ -29,7 +29,7 @@ describe("a run that pushes as fl0's GitHub App", { timeout: 60_000 }, () => {
 
   // A main checkout whose origin names the GitHub repo; git calls reach a local bare repo in its place.
   beforeEach(() => {
-    for (const name of ["FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION"]) vi.stubEnv(name, "")
+    for (const name of ["FL0_GITHUB_SIGN_COMMITS", "FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION"]) vi.stubEnv(name, "")
     dir = realpathSync(mkdtempSync(join(tmpdir(), "fl0-push-cleanup-")))
     repo = join(dir, "repo")
     remote = join(dir, "remote.git")

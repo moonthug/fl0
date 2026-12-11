@@ -6,6 +6,7 @@ import { createServer } from "./app.ts"
 import { outputCatalog } from "./catalog.ts"
 import { makeEngine } from "./engine.ts"
 import { FlowFolder } from "./flows.ts"
+import { STOP_SIGNALS } from "./signals.ts"
 import { flowLoader, processWaits } from "./waiting.ts"
 import { dbPath, flowsDir, libraryDir, workRepo } from "./paths.ts"
 
@@ -30,8 +31,16 @@ const server = serve({ fetch: app.fetch, port: PORT }, info => {
 })
 injectWebSocket(server)
 
-// Traced runs' last spans are batched, so send them before the server stops; untraced, the signals keep their default.
-const { telemetry } = runs
-if (telemetry) {
-  for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void telemetry.shutdown().finally(() => process.exit(0)))
+// On any stop signal its runs are stopped and waited for, their leases given back, and traced runs' last spans sent.
+let stopping = false
+for (const signal of STOP_SIGNALS) {
+  process.on(signal, () => {
+    if (stopping) return
+    stopping = true
+    void (async () => {
+      await waits.close("fl0 serve stopped")
+      server.close()
+      await runs.telemetry?.shutdown()
+    })().finally(() => process.exit(0))
+  })
 }

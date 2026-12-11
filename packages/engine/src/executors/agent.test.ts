@@ -118,6 +118,16 @@ describe("AgentExecutor", () => {
     expect(calls[1]!.options?.resume).toBe("s1")
   })
 
+  it("turns off background tasks, so nothing an agent leaves running can answer its session's next resume", async () => {
+    const { query, calls } = stubQuery([success({ summary: "done" })])
+    const e = engine(query)
+
+    await e.run(e.start(Flow.parse(agentFlow({ prompt: "go" })), {}))
+
+    expect(calls[0]!.options?.settings).toEqual({ env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" } })
+    expect(calls[0]!.options?.env).toBeUndefined()
+  })
+
   it("starts fresh sessions by default", async () => {
     const { query, calls } = stubQuery([success({ summary: "1" }), success({ summary: "2" })])
     const e = engine(query)
