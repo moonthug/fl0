@@ -35,14 +35,11 @@ describe("Inspector on an edge whose port the upgrade guessed", () => {
     <Inspector flow={guessed} issues={[]} selection={{ kind: "edge", id: "d-s" }} flowIds={[]} updateFlow={noop} updateNode={noop} updateEdge={noop} onSelect={noop} onClose={noop} />,
   )
 
-  it("says the port is a guess and offers each of the source's ports to settle it", () => {
+  it("says the port is a guess, read-only, with no control to change it", () => {
     expect(html.replace(/<[^>]+>/g, "")).toContain("leaves from: yes (guessed)")
-    expect(html).toContain('aria-label="Leaves from yes"')
-    expect(html).toContain('aria-label="Leaves from no"')
-  })
-
-  it("offers no choice once the port is settled", () => {
-    expect(markup).not.toContain('aria-label="Leaves from')
+    expect(html).not.toMatch(/<button[^>]*>\s*(yes|no)\s*<\/button>/)
+    expect(html).not.toMatch(/Leaves from (yes|no)/)
+    expect(html).not.toMatch(/>\s*port\s*</)
   })
 })
 

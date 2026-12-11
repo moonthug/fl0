@@ -93,7 +93,7 @@ function retryHints(type: NodeType): Pick<Field, "placeholder" | "help"> {
   }
 }
 
-// `on` survives only for validation to refuse; the port is the handle it was drawn from, and the Inspector settles a guessed one with buttons.
+// `on` survives only for validation to refuse; the port is the handle it was drawn from, shown read-only.
 export function edgeFields(): Field[] {
   return fieldsOf(Edge.shape).filter(f => f.key !== "on" && f.key !== "guessed" && f.key !== "port")
 }

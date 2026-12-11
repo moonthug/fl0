@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { portOf, portsOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { portOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import type { FlowPatch } from "../lib/draft.ts"
@@ -178,7 +178,6 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
   if (tab === "run") return <LastRun />
 
   const nodeIds = flow.nodes.map(n => n.id)
-  const source = edge.from === RUN_SOURCE ? RUN_SOURCE : flow.nodes.find(n => n.id === edge.from)?.type
   // An edge's ends are node ids, so offer the nodes that exist rather than free text.
   const fields = edgeFields().map(f =>
     f.key === "from" || f.key === "to" ? { ...f, kind: "enum" as const, options: f.key === "from" ? [RUN_SOURCE, ...nodeIds] : nodeIds } : f,
@@ -191,12 +190,11 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
   return (
     <>
       <ItemIssues messages={issues.get("")} />
-      {/* The port is the handle the edge was drawn from, so it changes by redrawing the edge, not here. */}
+      {/* The port is the handle the edge was drawn from, so it changes, and a guessed one settles, by redrawing the edge. */}
       <p className="text-sm">leaves from: <code>{portOf(edge, flow) ?? "?"}</code>{edge.guessed && " (guessed)"}</p>
       <ItemIssues messages={issues.get("port")} />
       {/* `on` is no longer a field, but validation still refuses a node's old failure edge there. */}
       <ItemIssues messages={issues.get("on")} />
-      {edge.guessed && <SettlePort ports={source ? portsOf(source).map(p => p.id) : []} settle={port => update(edge.id, { port, guessed: undefined })} />}
       {fields.map(field => (
         <FieldEditor
           key={field.key}
@@ -216,18 +214,6 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
         </p>
       )}
     </>
-  )
-}
-
-// The upgrade couldn't tell a guessed edge's port from its `when`, so a person says which it is; once settled, it is read-only.
-function SettlePort({ ports, settle }: { ports: string[]; settle(port: string): void }) {
-  return (
-    <div className="flex flex-wrap items-center gap-1 text-sm">
-      <span className="opacity-70">It leaves from:</span>
-      {ports.map(p => (
-        <button key={p} type="button" className="btn btn-xs btn-outline" aria-label={`Leaves from ${p}`} onClick={() => settle(p)}>{p}</button>
-      ))}
-    </div>
   )
 }
 
