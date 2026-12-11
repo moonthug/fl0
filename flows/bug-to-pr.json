@@ -1,7 +1,7 @@
 {
   "id": "bug-to-pr",
   "name": "Bug to PR",
-  "version": 1,
+  "version": 2,
   "policy": {
     "budgetUsd": 5,
     "guard": [
@@ -221,43 +221,50 @@
     {
       "id": "bug-board",
       "from": "bug",
-      "to": "board-start"
+      "to": "board-start",
+      "port": "out"
     },
     {
       "id": "bug-triage",
       "from": "bug",
       "to": "triage",
-      "label": "ticket"
+      "label": "ticket",
+      "port": "out"
     },
     {
       "id": "triage-clear",
       "from": "triage",
-      "to": "clear"
+      "to": "clear",
+      "port": "out"
     },
     {
       "id": "clear-yes",
       "from": "clear",
       "to": "fix",
       "when": "output = true",
-      "label": "yes"
+      "label": "yes",
+      "port": "yes"
     },
     {
       "id": "clear-no",
       "from": "clear",
       "to": "ask",
       "when": "output = false",
-      "label": "no"
+      "label": "no",
+      "port": "no"
     },
     {
       "id": "ask-fix",
       "from": "ask",
       "to": "fix",
-      "label": "answer"
+      "label": "answer",
+      "port": "answered"
     },
     {
       "id": "fix-gates",
       "from": "fix",
-      "to": "gates"
+      "to": "gates",
+      "port": "out"
     },
     {
       "id": "gates-fail",
@@ -265,24 +272,28 @@
       "to": "fix",
       "when": "output.exitCode != 0",
       "maxTraversals": 3,
-      "label": "fail"
+      "label": "fail",
+      "port": "fail"
     },
     {
       "id": "gates-pass",
       "from": "gates",
       "to": "pr",
       "when": "output.exitCode = 0",
-      "label": "pass"
+      "label": "pass",
+      "port": "pass"
     },
     {
       "id": "pr-board",
       "from": "pr",
-      "to": "board-review"
+      "to": "board-review",
+      "port": "out"
     },
     {
       "id": "pr-ask-review",
       "from": "pr",
-      "to": "ask-review"
+      "to": "ask-review",
+      "port": "out"
     }
   ]
 }

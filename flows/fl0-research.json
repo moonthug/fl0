@@ -1,7 +1,7 @@
 {
   "id": "fl0-research",
   "name": "FL0 daily research",
-  "version": 1,
+  "version": 2,
   "policy": {
     "budgetUsd": 4,
     "guard": [],
@@ -122,17 +122,20 @@
     {
       "id": "noon-backlog",
       "from": "noon",
-      "to": "backlog"
+      "to": "backlog",
+      "port": "out"
     },
     {
       "id": "backlog-research",
       "from": "backlog",
-      "to": "research"
+      "to": "research",
+      "port": "out"
     },
     {
       "id": "research-file",
       "from": "research",
-      "to": "file"
+      "to": "file",
+      "port": "out"
     }
   ]
 }
