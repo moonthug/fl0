@@ -84,6 +84,23 @@ describe("itsaplan channel", () => {
     stop()
   })
 
+  it("tells a form comment it can't read even when fl0 comments elsewhere on the ticket before the poll", async () => {
+    const { fake, channel, listen, poll, answers } = setup()
+    const issue = fake.add({ title: "t" })
+    const options = { kind: "form" as const, fields: [{ name: "column", label: "Column", choices: ["Ready", "Blocked"] }] }
+    const ref = await channel.ask({ runId: "r1", nodeId: "n1", question: "Where?", options, config: { key: "TST-1" } })
+    const stop = listen([ref])
+    const told = () => fake.calls.filter(c => c.tool === "add_comment" && c.args.body !== undefined && String(c.args.body).startsWith("Couldn't read that"))
+
+    await fake.comment(issue, "column: Done")
+    await fake.client.call("add_comment", { issueId: issue.id, body: "Another Run asking" })
+    await poll()
+    await poll()
+    expect(told()).toHaveLength(1)
+    expect(answers).toEqual([])
+    stop()
+  })
+
   it("reads back fl0's user when add_comment doesn't say who posted", async () => {
     const { fake, ask } = setup()
     fake.add({ title: "t" })
