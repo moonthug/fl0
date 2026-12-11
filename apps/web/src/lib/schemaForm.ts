@@ -93,9 +93,9 @@ function retryHints(type: NodeType): Pick<Field, "placeholder" | "help"> {
   }
 }
 
-// `on` survives only for validation to refuse, and `guessed` is cleared by setting the port, so neither is a field.
+// `on` survives only for validation to refuse; the port is the handle it was drawn from, and the Inspector settles a guessed one with buttons.
 export function edgeFields(): Field[] {
-  return fieldsOf(Edge.shape).filter(f => f.key !== "on" && f.key !== "guessed")
+  return fieldsOf(Edge.shape).filter(f => f.key !== "on" && f.key !== "guessed" && f.key !== "port")
 }
 
 // Where a Flow-level field lives: on the Flow itself, in its policy, or in its workspace.

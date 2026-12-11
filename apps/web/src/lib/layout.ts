@@ -1,9 +1,9 @@
 import ELK, { type ElkNode } from "elkjs/lib/elk.bundled.js"
-import { RUN_SOURCE, type Flow, type FlowEdge, type FlowNode } from "@fl0/graph"
+import { PORTS, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type NodeType } from "@fl0/graph"
 import { LOOP_DROP } from "../edges/loopPath.ts"
 import { CONTENT_WIDTH, SHAPES, frame } from "../nodes/shapes.ts"
-import { isNoEdge } from "./decisionPorts.ts"
 import { snap } from "./grid.ts"
+import { drawnPort } from "./ports.ts"
 
 export type Size = { width: number; height: number }
 export type Positions = Map<string, { x: number; y: number }>
@@ -59,17 +59,22 @@ const OPTIONS = {
   "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
 }
 
-// A decision's yes Edges leave east and its no Edges south, so Tidy puts a no branch below its decision.
-const DECISION_PORTS = { "org.eclipse.elk.portConstraints": "FIXED_SIDE" }
-const portSide = (side: "EAST" | "SOUTH") => ({ "org.eclipse.elk.port.side": side })
+// Each port on the side NodeCard draws it, so Tidy puts a no or fail branch below its node and a timeout above.
+const FIXED_PORTS = { "org.eclipse.elk.portConstraints": "FIXED_SIDE" }
+const portSide = (side: "EAST" | "SOUTH" | "NORTH") => ({ "org.eclipse.elk.port.side": side })
+
+function sideOf(type: NodeType, port: string): "EAST" | "SOUTH" | "NORTH" {
+  if (port === PORTS[type][0]!.id) return "EAST"
+
+  return port === "timeout" ? "NORTH" : "SOUTH"
+}
 
 // Left to right in layers. Back edges are laid out reversed, so their target stays left of their source and
 // toFlow routes them underneath; self-loops are left out and their node made taller, keeping LoopEdge's loop clear.
 export function elkGraph(flow: Flow, sizeOf: (node: FlowNode) => Size = estimatedSize): ElkNode {
   const back = backEdges(flow)
   const looped = new Set(flow.edges.filter(e => e.from === e.to).map(e => e.from))
-  const decisions = new Set(flow.nodes.filter(n => n.type === "decision").map(n => n.id))
-  const source = (e: FlowEdge) => (decisions.has(e.from) ? `${e.from}:${isNoEdge(e) ? "no" : "yes"}` : e.from)
+  const source = (e: FlowEdge) => `${e.from}:${drawnPort(e, flow)}`
 
   return {
     id: "root",
@@ -77,16 +82,8 @@ export function elkGraph(flow: Flow, sizeOf: (node: FlowNode) => Size = estimate
     children: flow.nodes.map(n => {
       const { width, height } = sizeOf(n)
       const box = { id: n.id, width, height: height + (looped.has(n.id) ? LOOP_DROP + LOOP_LABEL : 0) }
-      if (!decisions.has(n.id)) return box
 
-      return {
-        ...box,
-        layoutOptions: DECISION_PORTS,
-        ports: [
-          { id: `${n.id}:yes`, layoutOptions: portSide("EAST") },
-          { id: `${n.id}:no`, layoutOptions: portSide("SOUTH") },
-        ],
-      }
+      return { ...box, layoutOptions: FIXED_PORTS, ports: PORTS[n.type].map(p => ({ id: `${n.id}:${p.id}`, layoutOptions: portSide(sideOf(n.type, p.id)) })) }
     }),
     // The run's failure edge leaves from the canvas's run handle, not a node, so ELK has no shape to start it from.
     edges: flow.edges
