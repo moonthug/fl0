@@ -156,6 +156,21 @@ describe("fl0 watch", () => {
     expect(lines).toContain("a: run run-2 failed: boom")
   })
 
+  it("stops one run on its own, leaving the others going", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [flow("a")], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    stub.fire("issue.ready", ready("TST-1"))
+    stub.fire("issue.ready", ready("TST-2"))
+
+    expect(watcher.stopRun("run-1", "stopped by alice")).toBe(true)
+    expect(runs[0]!.signal.reason).toBe("stopped by alice")
+    expect(runs[1]!.signal.aborted).toBe(false)
+    expect(watcher.stopRun("nope", "stopped by alice")).toBe(false)
+    await watcher.stop()
+  })
+
   it("stops watching, asks runs to stop and waits for them", async () => {
     const stub = stubAdapter()
     const { runs, start } = stubRuns()

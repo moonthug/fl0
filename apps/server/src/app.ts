@@ -92,7 +92,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
 
       const runId = engine.start(entry.flow, trigger)
       // The run outlives the request; its progress is read from the log.
-      void waits.track(runId, engine.run(runId))
+      void waits.track(runId, engine.run(runId, waits.signal(runId)))
 
       return c.json({ runId }, 202)
     })

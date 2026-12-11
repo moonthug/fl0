@@ -1,5 +1,6 @@
+import { userInfo } from "node:os"
 import { resolve } from "node:path"
-import { FlowVersions, openDb } from "@fl0/db"
+import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
 import { SkillLibrary } from "@fl0/engine"
 import { adapters } from "./adapters.ts"
 import { browse, loadSteps } from "./browse.ts"
@@ -9,6 +10,8 @@ import { dbPath, fl0Home, flowsDir, libraryDir, release, repoRoot, workRepo } fr
 import { currentPinning, needsRelease } from "./pinning.ts"
 import { launcherPath, Releases, toolPaths } from "./releases.ts"
 import { printEvent } from "./run-printer.ts"
+import { stopSignal } from "./signals.ts"
+import { stopRun } from "./stop.ts"
 import { flowLoader, processWaits } from "./waiting.ts"
 import { Watcher, engineRuns, startWatching, stopWatching } from "./watch.ts"
 
@@ -69,17 +72,22 @@ async function run([target, ...pairs]: string[]) {
   for (const e of log.read(runId)) printEvent(e)
   log.subscribe(runId, printEvent)
 
+  // The run holds a lease, so fl0 stop can reach it and no other process takes it for dead.
+  const waits = processWaits("run", openDb(dbPath), { engine, log, load: flowLoader(new FlowVersions(openDb(dbPath)), folder) })
   const controller = new AbortController()
-  process.once("SIGINT", () => controller.abort())
+  const done = waits.track(runId, engine.run(runId, AbortSignal.any([controller.signal, waits.signal(runId)])))
+  waits.start()
+  void stopSignal().then(() => controller.abort("fl0 run stopped"))
 
-  const outcome = await engine.run(runId, controller.signal)
+  await done
+  await waits.close("fl0 run stopped")
   // Batched spans are sent before the process exits.
   await telemetry?.shutdown()
 
-  return outcome.status === "succeeded" ? 0 : 1
+  return log.runs().find(r => r.id === runId)?.status === "succeeded" ? 0 : 1
 }
 
-// fl0 watch [flows/*.json]: starts a run each time an adapter trigger fires or a cron trigger ticks, until SIGINT or SIGTERM.
+// fl0 watch [flows/*.json]: starts a run each time an adapter trigger fires or a cron trigger ticks, until SIGINT, SIGTERM or SIGHUP.
 async function watch(files: string[]) {
   const entries = files.length ? await Promise.all(files.map(f => folder.load(resolve(cwd, f)))) : await folder.list()
   const flows = entries.flatMap(entry => {
@@ -126,16 +134,38 @@ async function watch(files: string[]) {
   }
 
   console.log(release ? `fl0 ${release} (pinned) watching for ${workRepo}` : `fl0 from ${repoRoot} watching for ${workRepo}`)
-  await new Promise(resolve => {
-    process.once("SIGINT", resolve)
-    process.once("SIGTERM", resolve)
-  })
+  await stopSignal()
   const running = watcher.running()
   console.log(running.length ? `stopping; waiting for ${running.map(r => `${r.runId} (${r.subject})`).join(", ")}` : "stopping")
   await stopWatching(watcher, waits)
   await telemetry?.shutdown()
 
   return 0
+}
+
+// fl0 stop <runId> [--by name]: asks whichever process drives the run to stop it, or records it stopped when none does.
+async function stop(args: string[]) {
+  const at = args.indexOf("--by")
+  const by = at >= 0 ? args[at + 1] : userInfo().username
+  const runId = args.find((_, i) => i !== at && i !== at + 1)
+  if (!runId || !by) return usage(1)
+
+  const db = openDb(dbPath)
+  const stopped = stopRun(db, new SqliteEventLog(db), runId, by)
+  switch (stopped.kind) {
+    case "unknown":
+      console.log(`no run ${runId} in ${dbPath}`)
+      return 1
+    case "finished":
+      console.log(`run ${runId} already ${stopped.status}`)
+      return 1
+    case "asked":
+      console.log(`asked ${stopped.owner} to stop run ${runId}`)
+      return 0
+    case "recorded":
+      console.log(`nobody was driving run ${runId}; recorded it as stopped`)
+      return 0
+  }
 }
 
 // fl0 release <tag>: tags HEAD of the fl0 repo if needed, installs that tag in its own checkout, and pins it.
@@ -204,6 +234,7 @@ function usage(code: number) {
     "       pnpm fl0 flows [flows/*.json]   list each flow with its triggers",
     "       pnpm fl0 run <flow> [key=value ...]",
     "       pnpm fl0 watch [flows/*.json]   start a run each time an adapter trigger fires or a cron trigger ticks",
+    "       pnpm fl0 stop <runId> [--by name]   stop one run, whichever process drives it",
     "       pnpm fl0 release [<tag>]   tag, install and pin a release; no tag shows the pinned one",
     "       pnpm fl0 browse <steps.mjs> [out-dir]   start the app and run steps({ page, url, shot }) in Chromium",
   ].join("\n"))
@@ -211,7 +242,7 @@ function usage(code: number) {
   return code
 }
 
-const commands: Record<string, (args: string[]) => Promise<number>> = { validate, flows, run, watch, release: releaseCommand, browse: browseCommand }
+const commands: Record<string, (args: string[]) => Promise<number>> = { validate, flows, run, watch, stop, release: releaseCommand, browse: browseCommand }
 const [command, ...args] = process.argv.slice(2)
 const handler = command ? commands[command] : undefined
 
