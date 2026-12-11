@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 4,
+  "version": 5,
   "policy": {
     "budgetUsd": 13,
     "guard": [
@@ -268,7 +268,7 @@
       "y": 180,
       "join": "any",
       "type": "agent",
-      "prompt": "You are reviewing a change to fl0, the repo in your working directory, before it goes out as a pull request for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached HEAD`; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nCheck the change against the ticket line by line: every behaviour the description asks for, the exact output or format it names, and each point of its \"Done when\". Also check that the tests cover what the ticket asks for. Approve only if all of it is met. Otherwise list each gap as a finding the builder can act on.",
+      "prompt": "You are reviewing a change to fl0, the repo in your working directory, before it goes out as a pull request for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached HEAD`; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nCheck the change against the ticket line by line: every behaviour the description asks for, the exact output or format it names, and each point of its \"Done when\". Also check that the tests cover what the ticket asks for. A \"Done when\" point that asks for a check in the browser is not yours: a browser review runs after the code review and does it, so don't list it as a gap. Approve only if all the rest is met. Otherwise list each gap as a finding the builder can act on.",
       "skills": [],
       "tools": [
         "Read",
