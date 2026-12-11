@@ -1,0 +1,60 @@
+import { z } from "zod"
+import type { OpDef } from "../adapter.ts"
+import { RoomRef, type RocketChatClient } from "./client.ts"
+
+const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
+
+const Sent = z.object({ msgId: z.string() })
+// A shortcode, as Rocket.Chat names its emoji; the colons are optional.
+const Emoji = z.string().regex(/^:?[\w+-]+:?$/, "an emoji shortcode, such as white_check_mark").transform(e => `:${e.replace(/^:|:$/g, "")}:`)
+
+// Rocket.Chat renders Markdown itself, so text is sent as it is.
+export function rocketChatOps(client: () => Promise<RocketChatClient>) {
+  return {
+    sendMessage: op({
+      input: z.object({ room: RoomRef, text: z.string().min(1) }),
+      output: Sent,
+      async run({ room, text }) {
+        const c = await client()
+        return { msgId: (await c.send(await c.room(room), text))._id }
+      },
+    }),
+
+    // Posts in the message's thread, or starts one on it, so a Run's messages stay together.
+    reply: op({
+      input: z.object({ room: RoomRef, msgId: z.string().min(1), text: z.string().min(1) }),
+      output: Sent,
+      async run({ room, msgId, text }) {
+        const c = await client()
+        const rid = await c.room(room)
+        // A thread can't be rooted on a message that is itself in a thread, so a reply joins that thread instead.
+        const message = await c.getMessage(rid, msgId)
+        return { msgId: (await c.send(rid, text, message.tmid ?? message._id))._id }
+      },
+    }),
+
+    // Lets a Flow read a thread's first message, e.g. to find the ticket a question was about; mine says the bot sent it.
+    readMessage: op({
+      input: z.object({ room: RoomRef, msgId: z.string().min(1) }),
+      output: z.object({ sender: z.string(), body: z.string(), mine: z.boolean(), threadRoot: z.string().optional() }),
+      async run({ room, msgId }) {
+        const c = await client()
+        const message = await c.getMessage(await c.room(room), msgId)
+        const sender = message.u.username ?? message.u._id
+        return { sender, body: message.msg ?? "", mine: message.u._id === c.userId, ...(message.tmid && { threadRoot: message.tmid }) }
+      },
+    }),
+
+    // Returns the id of the message reacted to, as chat.react gives none of its own.
+    react: op({
+      input: z.object({ room: RoomRef, msgId: z.string().min(1), emoji: Emoji }),
+      output: Sent,
+      async run({ room, msgId, emoji }) {
+        const c = await client()
+        await c.getMessage(await c.room(room), msgId)
+        await c.react(msgId, emoji)
+        return { msgId }
+      },
+    }),
+  }
+}

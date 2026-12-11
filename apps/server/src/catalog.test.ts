@@ -1,4 +1,4 @@
-import { createGithub, itsaplan, matrix } from "@fl0/adapters"
+import { createGithub, itsaplan, matrix, rocketchat } from "@fl0/adapters"
 import { describe, expect, it } from "vitest"
 import { outputCatalog } from "./catalog.ts"
 
@@ -6,7 +6,7 @@ const properties = (schema: unknown) => Object.keys((schema as { properties?: ob
 
 describe("outputCatalog", () => {
   const github = createGithub({ repo: "acme/widgets", gh: async () => ({ exitCode: 1, stdout: "", stderr: "" }) })
-  const catalog = outputCatalog({ github, itsaplan, matrix })
+  const catalog = outputCatalog({ github, itsaplan, matrix, rocketchat })
 
   it("describes every op's output and trigger's payload as JSON Schema", () => {
     expect(Object.keys(catalog.github!.ops).sort()).toEqual(Object.keys(github.ops).sort())
@@ -35,10 +35,20 @@ describe("outputCatalog", () => {
     ])
   })
 
+  it("describes the rocketchat ops and message.received payload", () => {
+    expect(Object.keys(catalog.rocketchat!.ops).sort()).toEqual(["react", "readMessage", "reply", "sendMessage"])
+    expect(properties(catalog.rocketchat!.ops.sendMessage)).toEqual(["msgId"])
+    expect(properties(catalog.rocketchat!.ops.reply)).toEqual(["msgId"])
+    expect(properties(catalog.rocketchat!.ops.react)).toEqual(["msgId"])
+    expect(properties(catalog.rocketchat!.ops.readMessage)).toEqual(["sender", "body", "mine", "threadRoot"])
+    expect(properties(catalog.rocketchat!.triggers["message.received"])).toEqual(["room", "sender", "body", "msgId", "threadRoot"])
+  })
+
   it("carries each adapter's icon, and none for an adapter without one", () => {
     expect(catalog.github!.icon).toEqual(github.icon)
     expect(catalog.itsaplan!.icon).toEqual(itsaplan.icon)
     expect(catalog.matrix!.icon).toEqual(matrix.icon)
+    expect(catalog.rocketchat!.icon).toEqual(rocketchat.icon)
     expect(catalog.github!.icon).toBeDefined()
     expect(outputCatalog({ bare: { ops: {}, triggers: {} } }).bare).not.toHaveProperty("icon")
   })

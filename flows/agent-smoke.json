@@ -1,7 +1,7 @@
 {
   "id": "agent-smoke",
   "name": "Agent smoke test",
-  "version": 1,
+  "version": 2,
   "policy": {
     "budgetUsd": 0.5,
     "guard": [
@@ -78,7 +78,8 @@
     {
       "id": "s-r",
       "from": "start",
-      "to": "remember"
+      "to": "remember",
+      "port": "out"
     },
     {
       "id": "again",
@@ -86,13 +87,15 @@
       "to": "remember",
       "when": "output.seen = false",
       "maxTraversals": 1,
-      "label": "ask again"
+      "label": "ask again",
+      "port": "out"
     },
     {
       "id": "r-d",
       "from": "remember",
       "to": "done",
-      "when": "output.seen = true"
+      "when": "output.seen = true",
+      "port": "out"
     }
   ]
 }

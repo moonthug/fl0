@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 3,
+  "version": 4,
   "policy": {
     "budgetUsd": 13,
     "guard": [
@@ -569,75 +569,86 @@
     {
       "id": "ready-board",
       "from": "ready",
-      "to": "board-start"
+      "to": "board-start",
+      "port": "out"
     },
     {
       "id": "ready-install",
       "from": "ready",
-      "to": "install"
+      "to": "install",
+      "port": "out"
     },
     {
       "id": "install-triage",
       "from": "install",
-      "to": "triage"
+      "to": "triage",
+      "port": "out"
     },
     {
       "id": "triage-clear",
       "from": "triage",
-      "to": "clear"
+      "to": "clear",
+      "port": "out"
     },
     {
       "id": "clear-yes",
       "from": "clear",
       "to": "build",
       "when": "output = true",
-      "label": "yes"
+      "label": "yes",
+      "port": "yes"
     },
     {
       "id": "clear-no",
       "from": "clear",
       "to": "board-blocked",
       "when": "output = false",
-      "maxTraversals": 3
+      "maxTraversals": 3,
+      "port": "no"
     },
     {
       "id": "blocked-ask",
       "from": "board-blocked",
-      "to": "ask"
+      "to": "ask",
+      "port": "out"
     },
     {
       "id": "ask-answered",
       "from": "ask",
-      "to": "board-answered"
+      "to": "board-answered",
+      "port": "answered"
     },
     {
       "id": "answered-triage",
       "from": "board-answered",
-      "to": "triage"
+      "to": "triage",
+      "port": "out"
     },
     {
       "id": "ask-timeout",
       "from": "ask",
       "to": "no-answer",
-      "on": "timeout"
+      "port": "timeout"
     },
     {
       "id": "run-give-up",
       "from": "run",
       "to": "give-up-note",
-      "on": "failure",
       "when": "output.kind = \"run:max_traversals\" and $contains(output.reason, \"clear-no\")",
-      "label": "A 4th question"
+      "label": "A 4th question",
+      "port": "error"
     },
     {
       "id": "note-board",
       "from": "give-up-note",
-      "to": "give-up-board"
+      "to": "give-up-board",
+      "port": "out"
     },
     {
       "id": "build-gates",
       "from": "build",
-      "to": "gates"
+      "to": "gates",
+      "port": "out"
     },
     {
       "id": "gates-fail",
@@ -645,21 +656,24 @@
       "to": "build",
       "when": "output.exitCode != 0",
       "maxTraversals": 3,
-      "label": "fail"
+      "label": "fail",
+      "port": "fail"
     },
     {
       "id": "gates-review",
       "from": "gates",
       "to": "review",
       "when": "output.exitCode = 0",
-      "label": "pass"
+      "label": "pass",
+      "port": "pass"
     },
     {
       "id": "review-pass",
       "from": "review",
       "to": "code-review",
       "when": "output.approved = true",
-      "label": "approved"
+      "label": "approved",
+      "port": "out"
     },
     {
       "id": "review-fail",
@@ -667,14 +681,16 @@
       "to": "build",
       "when": "output.approved = false",
       "maxTraversals": 2,
-      "label": "changes"
+      "label": "changes",
+      "port": "out"
     },
     {
       "id": "code-pass",
       "from": "code-review",
       "to": "scope",
       "when": "output.approved = true",
-      "label": "approved"
+      "label": "approved",
+      "port": "out"
     },
     {
       "id": "code-fail",
@@ -682,38 +698,44 @@
       "to": "build",
       "when": "output.approved = false",
       "maxTraversals": 2,
-      "label": "changes"
+      "label": "changes",
+      "port": "out"
     },
     {
       "id": "scope-web",
       "from": "scope",
-      "to": "web"
+      "to": "web",
+      "port": "out"
     },
     {
       "id": "web-yes",
       "from": "web",
       "to": "browser-review",
       "when": "output = true",
-      "label": "yes"
+      "label": "yes",
+      "port": "yes"
     },
     {
       "id": "web-no",
       "from": "web",
       "to": "committer",
       "when": "output = false",
-      "label": "no"
+      "label": "no",
+      "port": "no"
     },
     {
       "id": "browser-pass",
       "from": "browser-review",
       "to": "shots",
       "when": "output.approved = true",
-      "label": "approved"
+      "label": "approved",
+      "port": "out"
     },
     {
       "id": "shots-committer",
       "from": "shots",
-      "to": "committer"
+      "to": "committer",
+      "port": "out"
     },
     {
       "id": "browser-fail",
@@ -721,42 +743,50 @@
       "to": "build",
       "when": "output.approved = false",
       "maxTraversals": 2,
-      "label": "changes"
+      "label": "changes",
+      "port": "out"
     },
     {
       "id": "committer-publish",
       "from": "committer",
-      "to": "publish"
+      "to": "publish",
+      "port": "out"
     },
     {
       "id": "publish-push",
       "from": "publish",
-      "to": "push"
+      "to": "push",
+      "port": "out"
     },
     {
       "id": "push-pr",
       "from": "push",
-      "to": "pr"
+      "to": "pr",
+      "port": "out"
     },
     {
       "id": "pr-board",
       "from": "pr",
-      "to": "board-pr"
+      "to": "board-pr",
+      "port": "out"
     },
     {
       "id": "pr-ask-review",
       "from": "pr",
-      "to": "ask-review"
+      "to": "ask-review",
+      "port": "out"
     },
     {
       "id": "board-review",
       "from": "board-pr",
-      "to": "board-review"
+      "to": "board-review",
+      "port": "out"
     },
     {
       "id": "pr-reviews",
       "from": "pr",
-      "to": "pr-reviews"
+      "to": "pr-reviews",
+      "port": "out"
     }
   ]
 }
