@@ -1,6 +1,6 @@
 # Failure Edges route failures through the Flow
 
-Nodes no longer have failure Edges: since [ADR 0008](0008-edges-leave-on-ports.md), an Edge leaves on a port, no node has an error port, and a failed node retries and then goes to the run's `error` Edge. The run Edge below is that `error` Edge.
+Nodes no longer have failure Edges: since [ADR 0009](0009-edges-leave-on-ports.md), an Edge leaves on a port, no node has an error port, and a failed node retries and then goes to the run's `error` Edge. The run Edge below is that `error` Edge.
 
 A failed node used to end its run. Now an Edge can carry `on: "failure"`, and a node that fails takes its failure Edges instead, the way Step Functions' `Catch` or n8n's error output do. Every decision stays in the graph, as an Edge with a JSONata `when`, rather than in engine settings.
 

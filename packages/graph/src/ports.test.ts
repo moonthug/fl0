@@ -147,7 +147,7 @@ describe("PORTS", () => {
   it("gives no node type an error port, and the run only that one", () => {
     expect(Object.values(PORTS).flat().map(p => p.id)).not.toContain("error")
     expect(portsOf("run")).toBe(RUN_PORTS)
-    expect(RUN_PORTS).toEqual([{ id: "error", kind: "error", label: "error" }])
+    expect(RUN_PORTS).toEqual([{ id: "error", kind: "out", label: "error" }])
   })
 
   it("names the kinds of the branching and timeout ports", () => {
@@ -232,6 +232,12 @@ describe("upgradeEdges", () => {
 
   it("leaves an edge with a port alone", () => {
     expect(upgrade({ from: "ok", port: "no", when: "output = true" })).toEqual({ id: "e", from: "ok", to: "work", port: "no", when: "output = true" })
+  })
+
+  it("drops an old on that says the same as the edge's port", () => {
+    expect(upgrade({ from: "work", port: "out", on: "success" })).toEqual({ id: "e", from: "work", to: "work", port: "out" })
+    expect(upgrade({ from: "ask", port: "timeout", on: "timeout" })).toEqual({ id: "e", from: "ask", to: "work", port: "timeout" })
+    expect(upgrade({ from: "run", port: "error", on: "failure" })).toEqual({ id: "e", from: "run", to: "work", port: "error" })
   })
 })
 

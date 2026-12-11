@@ -170,7 +170,7 @@ export const NODE_TYPES = Node.options.map(o => o.shape.type.value) as NodeType[
 // The reserved source of the run's error edge, which a run takes when it is stopped (its budget spent or a loop used up) or a node fails after its retries.
 export const RUN_SOURCE = "run"
 
-export type PortKind = "out" | "branch" | "timeout" | "error"
+export type PortKind = "out" | "branch" | "timeout"
 export type Port = { id: string; kind: PortKind; label: string }
 
 const out: Port = { id: "out", kind: "out", label: "out" }
@@ -188,7 +188,8 @@ export const PORTS: Record<NodeType, readonly Port[]> = {
   human: [{ id: "answered", kind: "out", label: "answered" }, { id: "timeout", kind: "timeout", label: "timeout" }],
 }
 
-export const RUN_PORTS: readonly Port[] = [{ id: "error", kind: "error", label: "error" }]
+// The run's one way out, so its kind is out; the id says it is for errors.
+export const RUN_PORTS: readonly Port[] = [{ id: "error", kind: "out", label: "error" }]
 
 export function portsOf(type: NodeType | typeof RUN_SOURCE): readonly Port[] {
   return type === RUN_SOURCE ? RUN_PORTS : PORTS[type]
@@ -231,11 +232,14 @@ export function upgradeEdges(input: unknown): unknown {
   return { ...input, edges: edges.map(e => upgradeEdge(e, types.get((e as RawEdge)?.from))) }
 }
 
+const OLD_ON: Record<string, string> = { timeout: "timeout", error: "failure" }
+
 function upgradeEdge(input: unknown, type: unknown): unknown {
   if (typeof input !== "object" || input === null) return input
   const edge = input as RawEdge
-  if (edge.port !== undefined) return input
   const { on, ...rest } = edge
+  // An old `on` that says what the port does is dropped; one that disagrees is left for the schema to refuse.
+  if (edge.port !== undefined) return on === undefined || on === "success" || (typeof edge.port === "string" && on === OLD_ON[edge.port]) ? rest : input
   const when = typeof edge.when === "string" ? edge.when : undefined
 
   // A node's failure edge is left for validation to refuse.
