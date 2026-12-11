@@ -4,9 +4,7 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 
 export type Reply = { ok: true; answer: HumanAnswer } | { ok: false; problem: string }
 
-// A reply typed on a channel such as Matrix, read against how the node may be answered.
-// A choice is matched ignoring case, and any other reply is kept as typed; a form is read from "name: value" lines or a JSON object.
-// A form reply missing a field, or with a value outside a field's choices, is refused with why, so a form's answer is always an object.
+// Typed replies match choices ignoring case but keep other text, while a bad form reply is refused so a form's answer is always an object.
 export function readReply(options: HumanOptions | undefined, text: string): Reply {
   if (!options) return { ok: true, answer: text }
   if (options.kind === "choice") return { ok: true, answer: options.choices.find(c => same(c, text)) ?? text }

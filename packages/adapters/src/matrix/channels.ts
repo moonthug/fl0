@@ -16,6 +16,12 @@ const threadReply = (rootId: string, body: string) => ({
   "m.relates_to": { rel_type: "m.thread", event_id: rootId, is_falling_back: true, "m.in_reply_to": { event_id: rootId } },
 })
 
+// Whether fl0 posted in the thread of events[i] after it; the room is shared, so its posts elsewhere don't count.
+const repliedLater = (events: SyncEvent[], i: number, bot: string) => {
+  const root = relation(events[i]!.content).threadRoot
+  return events.slice(i + 1).some(e => e.sender === bot && relation(e.content).threadRoot === root)
+}
+
 // Asks in a room; the first reply in the question's thread from anyone but fl0 answers it.
 function matrixChannel(client: () => Promise<MatrixClient>, hub: SyncHub, onError: (error: unknown) => void): ChannelDef<typeof Config> {
   return {
@@ -33,9 +39,11 @@ function matrixChannel(client: () => Promise<MatrixClient>, hub: SyncHub, onErro
         const ref = Ref.safeParse(ask)
         if (ref.success) open.set(ref.data.eventId, { ref: ask, room: ref.data.room, options: ref.data.options })
       }
+      // Replies already told this listen, as a sync's events can also come back in the catch-up it ran first.
+      const told = new Set<string>()
       // Takes the event as the answer if it is the first reply from a person in an open question's thread.
-      // `live` is false when catching up, so a reply fl0 already said it couldn't read isn't told again after a restart.
-      const consider = async (c: MatrixClient, bot: string, room: string, event: SyncEvent, live = false) => {
+      // `tell` is false when fl0 already replied later in the thread, so a reply it couldn't read isn't told twice.
+      const consider = async (c: MatrixClient, bot: string, room: string, event: SyncEvent, tell: boolean) => {
         const body = event.content.body
         const rel = event.content["m.relates_to"] as { rel_type?: unknown } | undefined
         if (event.type !== "m.room.message" || event.sender === bot || typeof body !== "string" || rel?.rel_type === "m.replace") return
@@ -45,7 +53,10 @@ function matrixChannel(client: () => Promise<MatrixClient>, hub: SyncHub, onErro
         const reply = readReply(question.options, body)
         // A form reply it can't read leaves the question open, and the thread is told why.
         if (!reply.ok) {
-          if (live) await c.send(room, "m.room.message", threadReply(root, couldNotRead(reply.problem)))
+          if (tell && !told.has(event.event_id)) {
+            told.add(event.event_id)
+            await c.send(room, "m.room.message", threadReply(root, couldNotRead(reply.problem)))
+          }
           return
         }
         // Taken before the name lookup, so a second reply can't answer too.
@@ -56,8 +67,10 @@ function matrixChannel(client: () => Promise<MatrixClient>, hub: SyncHub, onErro
       const catchUp = async (c: MatrixClient, bot: string, rooms?: Set<string>) => {
         for (const [root, { room }] of [...open]) {
           if (rooms && !rooms.has(room)) continue
-          for await (const event of c.threadReplies(room, root)) {
-            await consider(c, bot, room, event)
+          const replies: SyncEvent[] = []
+          for await (const event of c.threadReplies(room, root)) replies.push(event)
+          for (const [i, event] of replies.entries()) {
+            await consider(c, bot, room, event, !repliedLater(replies, i, bot))
             if (!open.has(root)) break
           }
         }
@@ -78,7 +91,7 @@ function matrixChannel(client: () => Promise<MatrixClient>, hub: SyncHub, onErro
           const limited = new Set(Object.entries(timelines).flatMap(([room, t]) => (t.limited ? [room] : [])))
           if (limited.size) await catchUp(c, bot, limited)
           for (const [room, { events }] of Object.entries(timelines)) {
-            for (const event of events) await consider(c, bot, room, event, true)
+            for (const [i, event] of events.entries()) await consider(c, bot, room, event, !repliedLater(events, i, bot))
           }
         },
         onError,

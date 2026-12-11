@@ -212,6 +212,60 @@ describe("matrix channel", () => {
     stop()
   })
 
+  it("tells a form reply it can't read that was sent while fl0 was down, once, across catch-ups and restarts", async () => {
+    const before = setup()
+    const ref = await before.channel.ask({ runId: "r1", nodeId: "ask", question: "Where?", options: FORM, config: { room: before.hs.rooms.plain } }) as { room: string; eventId: string }
+    const fromFl0 = () => before.hs.timeline.filter(e => e.sender === before.hs.bot && (e.content["m.relates_to"] as { event_id?: string } | undefined)?.event_id === ref.eventId)
+    before.hs.replyInThread("@alex:fake.server", ref.eventId, "prod please")
+
+    const first = setup(before.hs)
+    const stopFirst = await first.listen([ref])
+    await first.tick()
+    await first.tick()
+    expect(fromFl0().map(e => e.content.body)).toEqual(["Couldn't read that: missing env, note. Reply with one line per field, as name: value."])
+
+    first.hs.timelineLimit = 2
+    for (let i = 0; i < 5; i++) first.hs.postAs("@sam:fake.server", { body: `chatter ${i}` })
+    await first.tick()
+    stopFirst()
+    expect(fromFl0()).toHaveLength(1)
+
+    const second = setup(before.hs)
+    const stopSecond = await second.listen([ref])
+    await second.tick()
+    await second.tick()
+    expect(fromFl0()).toHaveLength(1)
+    expect(second.answers).toEqual([])
+    stopSecond()
+  })
+
+  it("tells a form reply it can't read once when a limited sync both rereads the thread and carries the reply", async () => {
+    const s = setup()
+    const ref = await s.channel.ask({ runId: "r1", nodeId: "ask", question: "Where?", options: FORM, config: { room: s.hs.rooms.plain } }) as { eventId: string }
+    const stop = await s.listen([ref])
+    await s.tick()
+    s.hs.timelineLimit = 2
+
+    for (let i = 0; i < 5; i++) s.hs.postAs("@sam:fake.server", { body: `chatter ${i}` })
+    s.hs.replyInThread("@alex:fake.server", ref.eventId, "prod please")
+    await s.tick()
+    expect(s.hs.timeline.filter(e => e.sender === s.hs.bot && (e.content["m.relates_to"] as { event_id?: string } | undefined)?.event_id === ref.eventId)).toHaveLength(1)
+    stop()
+  })
+
+  it("tells a form reply it can't read even when fl0 posts elsewhere in the room later in the same sync", async () => {
+    const s = setup()
+    const a = await s.channel.ask({ runId: "r1", nodeId: "ask", question: "Where?", options: FORM, config: { room: s.hs.rooms.plain } }) as { eventId: string }
+    const stop = await s.listen([a])
+    await s.tick()
+
+    s.hs.replyInThread("@alex:fake.server", a.eventId, "prod please")
+    await s.ask("Another Run asking")
+    await s.tick()
+    expect(s.hs.timeline.filter(e => e.sender === s.hs.bot && (e.content["m.relates_to"] as { event_id?: string } | undefined)?.event_id === a.eventId)).toHaveLength(1)
+    stop()
+  })
+
   it("skips fl0's own replies when catching up on a thread", async () => {
     const s = setup()
     const ref = await s.ask()

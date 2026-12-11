@@ -19,8 +19,7 @@ export function renderTemplate(text: string, context: Record<string, unknown>): 
   })
 }
 
-// Renders a human node's choices and labels; field names stay as written, as they key the answer.
-// A choice that renders empty or repeats an earlier one is dropped, so no blank or doubled button shows; the executor refuses a list left empty.
+// Field names aren't rendered as they key the answer; empty or repeated choices are dropped so no blank or doubled button shows.
 export function renderOptions(options: HumanOptions | undefined, context: Record<string, unknown>): HumanOptions | undefined {
   if (!options) return undefined
   const render = (choices?: string[]) => choices && [...new Set(choices.map(c => renderTemplate(c, context)))].filter(Boolean)
