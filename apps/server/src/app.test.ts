@@ -9,6 +9,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { createApp } from "./app.ts"
 import { FlowFolder, formatFlow } from "./flows.ts"
+import { stopRun } from "./stop.ts"
+import { processWaits } from "./waiting.ts"
 
 // Keys out of schema order and defaults left out, as a hand-written file has them.
 const handWritten = {
@@ -214,6 +216,22 @@ describe("runs", () => {
 
   const start = (id: string, body?: unknown) =>
     app.request(`/api/flows/${id}/runs`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }) })
+
+  it("takes a stop request from fl0 stop for one of its runs, and stops that run alone", async () => {
+    writeFileSync(join(dir, "slow.json"), JSON.stringify({ ...handWritten, id: "slow", nodes: [handWritten.nodes[0], { ...handWritten.nodes[1], cmd: ["node", "-e", "setTimeout(() => {}, 1500)"] }] }))
+    const db = openDb(join(dir, "db/fl0.db"))
+    const waits = processWaits("serve", db, { engine, log, load: async () => undefined, pollMs: 20 })
+    app = make({ waits })
+    waits.start()
+    const a = ((await (await start("slow")).json()) as { runId: string }).runId
+    const b = ((await (await start("slow")).json()) as { runId: string }).runId
+
+    expect(stopRun(db, log, a, "alice")).toMatchObject({ kind: "asked", owner: expect.stringMatching(/^serve:/) })
+    await finished(a)
+    expect(log.read(a).at(-1)).toMatchObject({ status: "stopped", reason: "stopped by alice" })
+    await vi.waitFor(() => expect(log.runs().find(r => r.id === b)?.status).toBe("succeeded"), { timeout: 5_000 })
+    await waits.close()
+  }, 10_000)
 
   it("refuses to start an unknown flow with 404 and an invalid one with 422", async () => {
     expect((await start("nope")).status).toBe(404)

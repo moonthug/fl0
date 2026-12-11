@@ -31,6 +31,8 @@ export type HumanWaitsDeps = {
   pollMs?: number
   // Called when this process takes on a run it didn't start, so fl0 watch can print it.
   follow?: (runId: string) => void
+  // False for fl0 run: it looks after only the runs it tracks, and leaves others' waiting and dead runs to fl0 serve and fl0 watch.
+  adopt?: boolean
 }
 
 // Where an answer went: applied here, posted for the process that holds the run, or nowhere.
@@ -55,6 +57,8 @@ export class HumanWaits {
   // One per run, so a run can be stopped on its own; close() stops them all and waits for them.
   private readonly controllers = new Map<string, AbortController>()
   private readonly going = new Set<Promise<void>>()
+  // How many engine calls are driving each run here: such a run keeps its lease and controller until they end.
+  private readonly driving = new Map<string, number>()
   private closed = false
 
   constructor(private readonly deps: HumanWaitsDeps) {
@@ -93,10 +97,20 @@ export class HumanWaits {
   track(runId: string, outcome: Promise<RunOutcome | undefined>): Promise<void> {
     if (this.closed) return outcome.then(() => {}, () => {})
     this.hold(runId)
+    this.driving.set(runId, (this.driving.get(runId) ?? 0) + 1)
+    const ended = () => {
+      const n = (this.driving.get(runId) ?? 1) - 1
+      if (n > 0) this.driving.set(runId, n)
+      else this.driving.delete(runId)
+    }
 
     const tracked: Promise<void> = outcome.then(
-      () => this.arm(runId),
+      () => {
+        ended()
+        this.arm(runId)
+      },
       err => {
+        ended()
         this.settle(runId)
         // Someone else answered first, so this answer is simply too late.
         if (err instanceof NotWaitingError) return
@@ -168,11 +182,17 @@ export class HumanWaits {
   // A running run no engine here knows, whose lease has lapsed, lost its process: it is recorded stopped rather than left running.
   async resume(runs = this.deps.log.runs()): Promise<void> {
     for (const run of runs) {
+      if (this.deps.adopt === false && !this.driving.has(run.id) && !this.held.has(run.id)) continue
       if (run.status === "running" && !this.deps.engine.knows(run.id)) {
-        if (this.deps.leases && !this.held.has(run.id) && this.hold(run.id)) {
+        if (this.deps.leases && !this.held.has(run.id) && this.lost(run, this.deps.leases) && this.hold(run.id)) {
           this.deps.log.append({ kind: "run.finished", runId: run.id, status: "stopped", reason: "its fl0 process ended without stopping it" })
           this.settle(run.id)
         }
+        continue
+      }
+      // Still being driven here: it keeps its lease, and arm() would let it go.
+      if (this.driving.has(run.id)) {
+        if (!this.held.has(run.id)) this.hold(run.id)
         continue
       }
       const mine = run.status === "running" && this.deps.engine.knows(run.id)
@@ -217,6 +237,11 @@ export class HumanWaits {
   private drop(runId: string) {
     this.clearRun(runId)
     this.settle(runId)
+  }
+
+  // A run with no lease yet may only just have been started by another process, so it counts as lost once older than a lease.
+  private lost(run: RunSummary, leases: RunLeases): boolean {
+    return leases.lapsed(run.id) || (!leases.holder(run.id) && this.now() - Date.parse(run.startedAt) > leases.ttlMs)
   }
 
   // The run no longer waits here: its lease goes back.
@@ -290,8 +315,8 @@ export class HumanWaits {
 }
 
 // The waits of one fl0 serve, watch or run process, sharing runs with the others on db through leases and the answer and stop mailboxes.
-export function processWaits(kind: "serve" | "watch" | "run", db: Db, deps: Omit<HumanWaitsDeps, "leases" | "answers" | "stops">): HumanWaits {
+export function processWaits(kind: "serve" | "watch" | "run", db: Db, deps: Omit<HumanWaitsDeps, "leases" | "answers" | "stops" | "adopt">): HumanWaits {
   const leases = new RunLeases(db, `${kind}:${process.pid}:${randomUUID().slice(0, 8)}`)
 
-  return new HumanWaits({ ...deps, leases, answers: new RunAnswers(db), stops: new RunStops(db) })
+  return new HumanWaits({ ...deps, leases, answers: new RunAnswers(db), stops: new RunStops(db), adopt: kind !== "run" })
 }

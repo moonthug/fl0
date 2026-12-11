@@ -67,7 +67,7 @@ export class Watcher {
   private readonly stops: (() => void)[] = []
   private readonly active = new Map<string, ActiveRun>()
   private readonly unkeyed = new Set<Promise<unknown>>()
-  // One per run going, so one can be stopped without the others.
+  // Each run's own, which stop() aborts; fl0 stop reaches a single run through HumanWaits instead.
   private readonly controllers = new Map<string, AbortController>()
   private stopping = false
   private readonly print: (line: string) => void
@@ -154,14 +154,6 @@ export class Watcher {
 
   running(): { subject: string; runId: string; flowId: string }[] {
     return [...this.active].map(([subject, r]) => ({ subject, runId: r.runId, flowId: r.flowId }))
-  }
-
-  // Stops one run going here, leaving the others; false when it isn't one of them.
-  stopRun(runId: string, reason: string): boolean {
-    const controller = this.controllers.get(runId)
-    controller?.abort(reason)
-
-    return controller !== undefined
   }
 
   // Stops watching first so nothing new starts, then asks the Runs to stop and waits for them.

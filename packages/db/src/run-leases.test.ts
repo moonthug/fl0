@@ -37,4 +37,16 @@ describe("RunLeases", () => {
     a.release("r1")
     expect(b.acquire("r1")).toBe(true)
   })
+
+  it("tells a lapsed lease from a live one and from none", () => {
+    const db = openDb(":memory:")
+    let now = 0
+    const a = new RunLeases(db, "a", 100, () => now)
+    a.acquire("r1")
+
+    expect(a.lapsed("r1")).toBe(false)
+    expect(a.lapsed("r2")).toBe(false)
+    now = 101
+    expect(a.lapsed("r1")).toBe(true)
+  })
 })

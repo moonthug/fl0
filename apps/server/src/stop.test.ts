@@ -112,4 +112,77 @@ describe("runs whose process died", () => {
     expect(log.runs().find(r => r.id === held)?.status).toBe("running")
     await waits.close()
   })
+
+  it("leaves a run another process has only just started, before it takes its lease", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-young-"))
+    const dbPath = join(dir, "fl0.db")
+    const log = new SqliteEventLog(openDb(dbPath))
+    const young = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) }).start(slow, {})
+
+    const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    const waits = new HumanWaits({ engine, log, load, leases: new RunLeases(openDb(dbPath), "serve:next") })
+    await waits.resume()
+
+    expect(log.runs().find(r => r.id === young)?.status).toBe("running")
+    expect(new RunLeases(openDb(dbPath), "x").holder(young)).toBeUndefined()
+    await waits.close()
+  })
+
+  it("records a run with no lease at all as stopped once it is older than a lease", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-old-"))
+    const dbPath = join(dir, "fl0.db")
+    const log = new SqliteEventLog(openDb(dbPath))
+    const old = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) }).start(slow, {})
+
+    const ttl = 30_000
+    const later = () => Date.now() + ttl + 1
+    const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    const waits = new HumanWaits({ engine, log, load, now: later, leases: new RunLeases(openDb(dbPath), "serve:next", ttl, later) })
+    await waits.resume()
+
+    expect(log.read(old).find(e => e.kind === "run.finished")).toMatchObject({ status: "stopped", reason: "its fl0 process ended without stopping it" })
+    await waits.close()
+  })
+})
+
+describe("fl0 run's waits", () => {
+  const ask = Flow.parse({
+    id: "ask",
+    name: "Ask",
+    version: 1,
+    policy: { budgetUsd: 1 },
+    nodes: [
+      { type: "trigger", id: "start", label: "Go", source: "manual", x: 0, y: 0 },
+      { type: "human", id: "ask", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, x: 200, y: 0 },
+    ],
+    edges: [{ id: "start-ask", from: "start", to: "ask" }],
+  })
+
+  it("look after its own run only: others' waiting and dead runs are left to fl0 serve and fl0 watch", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-run-own-"))
+    const dbPath = join(dir, "fl0.db")
+    const log = new SqliteEventLog(openDb(dbPath))
+    const other = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    // A run waiting on a person whose deadline has passed, and a running run whose process died; nobody holds either.
+    const waiting = other.start(ask, {})
+    await other.run(waiting)
+    const dead = other.start(slow, {})
+    const ttl = 30_000
+    const later = () => Date.now() + 60 * 60_000
+    new RunLeases(openDb(dbPath), "watch:gone", ttl, () => Date.now() - ttl - 1).acquire(dead)
+
+    const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    const waits = processWaits("run", openDb(dbPath), { engine, log, load: async id => (id === "ask" ? ask : slow), now: later })
+    const own = engine.start(slow, {})
+    const done = waits.track(own, engine.run(own, waits.signal(own)))
+    await waits.tick()
+
+    expect(log.runs().find(r => r.id === waiting)?.status).toBe("waiting")
+    expect(log.runs().find(r => r.id === dead)?.status).toBe("running")
+    expect(new RunLeases(openDb(dbPath), "x").holder(waiting)).toBeUndefined()
+    expect(new RunLeases(openDb(dbPath), "x").holder(own)).toMatch(/^run:/)
+    await done
+    await waits.close("fl0 run stopped")
+    expect(log.runs().find(r => r.id === waiting)?.status).toBe("waiting")
+  })
 })

@@ -7,7 +7,7 @@ export class RunLeases {
   constructor(
     private readonly db: Db,
     readonly owner: string,
-    private readonly ttlMs = 30_000,
+    readonly ttlMs = 30_000,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -35,5 +35,10 @@ export class RunLeases {
   // The owner of a live lease on the run, if any.
   holder(runId: string): string | undefined {
     return this.db.select().from(runLeases).where(and(eq(runLeases.runId, runId), gt(runLeases.expiresAt, this.now() - 1))).get()?.owner
+  }
+
+  // Whether the run had a lease that its owner let lapse, as a process that died does.
+  lapsed(runId: string): boolean {
+    return this.db.select().from(runLeases).where(and(eq(runLeases.runId, runId), lt(runLeases.expiresAt, this.now()))).get() !== undefined
   }
 }
