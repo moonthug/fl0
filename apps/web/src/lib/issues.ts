@@ -1,4 +1,4 @@
-import { issueTarget, type Flow, type Issue } from "@fl0/graph"
+import { deadEnds, issueTarget, type Flow, type Issue, type Validation } from "@fl0/graph"
 
 export type IssueTargets = { nodes: Set<string>; edges: Set<string> }
 
@@ -24,3 +24,10 @@ export function resolveTarget(flow: Flow, issue: Issue): { kind: "node" | "edge"
 
   return at ? { kind: target.kind, id: at.id } : undefined
 }
+
+// What the canvas marks: the errors, and the dead ends, which are warnings so far but show as other issues do.
+export function markedIssues(flow: Flow, validation: Validation): Issue[] {
+  return validation.ok ? validation.warnings.filter(w => DEAD_END.test(w.message)) : [...validation.issues, ...deadEnds(flow)]
+}
+
+const DEAD_END = /has nowhere to go; add an End$/

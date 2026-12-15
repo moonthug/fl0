@@ -53,6 +53,18 @@ export class RunState {
     return { run: { id: this.runId, branch, workspace: this.workspace?.path, ...(failure && { failure }) }, trigger: this.trigger, nodes }
   }
 
+  // The failed Ends the run has reached, in the order it reached them.
+  failedEnds(): { nodeId: string; reason?: string }[] {
+    const ends = new Set(this.flow.nodes.filter(n => n.type === "end").map(n => n.id))
+
+    return this.ofKind("node.finished").flatMap(e => {
+      const output = e.output as { outcome?: unknown; reason?: unknown } | null
+      if (!ends.has(e.nodeId) || output?.outcome !== "failed") return []
+
+      return [{ nodeId: e.nodeId, reason: typeof output.reason === "string" ? output.reason : undefined }]
+    })
+  }
+
   sessionOf(nodeId: string): string | undefined {
     return this.ofKind("node.finished").filter(e => e.nodeId === nodeId).at(-1)?.sessionId
   }

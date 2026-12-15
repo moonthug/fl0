@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, portOf, PORTS, RUN_SOURCE, upgradeEdges, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
+import { isFailure, portOf, PORTS, renderTemplate, RUN_SOURCE, upgradeEdges, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
@@ -226,7 +226,10 @@ export class Engine {
           return { status: "waiting", reason: waiting.map(w => `${w.nodeId} is waiting until ${w.until}`).join("; ") }
         }
 
-        return over ? this.finish(runId, over.status, over.reason) : this.finish(runId, "succeeded")
+        if (over) return this.finish(runId, over.status, over.reason)
+        const failed = state.failedEnds()[0]
+
+        return failed ? this.finish(runId, "failed", failed.reason ?? `${failed.nodeId} ended failed`) : this.finish(runId, "succeeded")
       }
       // The fallback path runs past the budget, so what stopped the run can't also stop its fallback.
       if (!over && state.spentUsd >= flow.policy.budgetUsd) {
@@ -243,6 +246,14 @@ export class Engine {
   private async step(flow: Flow, state: RunState, node: FlowNode, signal: AbortSignal): Promise<RunOutcome | undefined> {
     const { log } = this.options
     const runId = state.runId
+    // An End needs no executor: it records how its branch went and takes no edge, so the branch closes.
+    if (node.type === "end") {
+      const reason = node.reason === undefined ? undefined : renderTemplate(node.reason, state.data())
+      log.append({ kind: "node.started", runId, nodeId: node.id })
+      log.append({ kind: "node.finished", runId, nodeId: node.id, output: { outcome: node.outcome, reason }, costUsd: 0 })
+
+      return undefined
+    }
     let result: NodeResult
     let cause = ""
     // Retries come before the run's error edge, so a transient fault never reaches the fallback while attempts are left.
@@ -306,8 +317,9 @@ export class Engine {
   }
 
   // Takes the edges on the port the node's result chose whose `when` holds and whose limit isn't reached.
-  // A port with no edges ends the branch; one whose edges all miss leaves the run stuck.
-  private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown, port: string): Promise<RunOutcome | undefined> {
+  // A port with no edges, or a node with no port, ends the branch; one whose edges all miss leaves the run stuck.
+  private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown, port: string | undefined): Promise<RunOutcome | undefined> {
+    if (port === undefined) return undefined
     const outgoing = edgesOn(flow, node.id, port)
     const { taken, exhausted } = await this.take(flow, runId, outgoing, output)
 
@@ -410,11 +422,11 @@ export class Engine {
 }
 
 // The port a finished node's result picks: a decision's yes when its output is $boolean-true, a gate's pass on exit code 0, else its type's first port.
-export async function portOfResult(node: Pick<FlowNode, "type">, output: unknown): Promise<string> {
+export async function portOfResult(node: Pick<FlowNode, "type">, output: unknown): Promise<string | undefined> {
   if (node.type === "decision") return (await jsonata("$boolean(output)").evaluate({ output })) === true ? "yes" : "no"
   if (node.type === "gate") return (output as { exitCode?: unknown } | null)?.exitCode === 0 ? "pass" : "fail"
 
-  return PORTS[node.type][0]!.id
+  return PORTS[node.type][0]?.id
 }
 
 // A node's edges on a port; an old node failure edge, which only an unparsed version still has, is on none.

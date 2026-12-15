@@ -74,6 +74,81 @@ describe("Engine", () => {
     expect(seen).toEqual([`ran in ${runId}/work`])
   })
 
+  describe("an End", () => {
+    const start = { id: "start", type: "trigger", label: "Start", source: "manual", ...at }
+    const script = (id: string, out = "") => ({ id, type: "script", label: id, cmd: node(`process.stdout.write('${out}')`), ...at })
+    const end = (id: string, extra: Record<string, unknown> = {}) => ({ id, type: "end", label: id, ...at, ...extra })
+    const finished = (runId: string, nodeId: string) => log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === nodeId)
+    const runFinished = (runId: string) => log.read(runId).find(e => e.kind === "run.finished")!
+
+    it("finishes the run succeeded only after both parallel branches reach their succeeded Ends", async () => {
+      const f = flow(
+        [start, script("a"), script("b"), end("end-a"), end("end-b")],
+        [
+          { id: "s-a", from: "start", to: "a" }, { id: "s-b", from: "start", to: "b" },
+          { id: "a-e", from: "a", to: "end-a" }, { id: "b-e", from: "b", to: "end-b" },
+        ],
+      )
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "succeeded", reason: undefined })
+      const ends = ["end-a", "end-b"].map(id => finished(runId, id)!)
+      expect(ends.map(e => e.kind === "node.finished" && e.output)).toEqual([{ outcome: "succeeded" }, { outcome: "succeeded" }])
+      expect(runFinished(runId).seq).toBeGreaterThan(Math.max(...ends.map(e => e.seq)))
+    })
+
+    it("lets other branches finish after a failed End, then fails the run with its rendered reason", async () => {
+      const f = flow(
+        [start, script("bad", "disk full"), end("stop", { outcome: "failed", reason: "{{nodes.bad.output.stdout}} broke" }), script("one"), script("two"), end("done")],
+        [
+          { id: "s-bad", from: "start", to: "bad" }, { id: "bad-stop", from: "bad", to: "stop" },
+          { id: "s-one", from: "start", to: "one" }, { id: "one-two", from: "one", to: "two" }, { id: "two-done", from: "two", to: "done" },
+        ],
+      )
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "failed", reason: "disk full broke" })
+      const stop = finished(runId, "stop")!
+      expect(stop.kind === "node.finished" && stop.output).toEqual({ outcome: "failed", reason: "disk full broke" })
+      expect(stop.kind === "node.finished" && stop.port).toBeUndefined()
+      expect(finished(runId, "two")!.seq).toBeGreaterThan(stop.seq)
+      expect(finished(runId, "done")).toBeDefined()
+      expect(runFinished(runId)).toMatchObject({ status: "failed", reason: "disk full broke" })
+    })
+
+    it("takes its reason from the first failed End reached when several fail", async () => {
+      const f = flow(
+        [start, end("first", { outcome: "failed", reason: "first" }), script("x"), end("second", { outcome: "failed", reason: "second" })],
+        [{ id: "s-f", from: "start", to: "first" }, { id: "s-x", from: "start", to: "x" }, { id: "x-s", from: "x", to: "second" }],
+      )
+
+      expect(await engine.run(engine.start(f, {}))).toEqual({ status: "failed", reason: "first" })
+    })
+
+    it("closes its branch with no reason", async () => {
+      const f = flow([start, end("done")], [{ id: "s-d", from: "start", to: "done" }])
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "succeeded", reason: undefined })
+      const done = finished(runId, "done")!
+      expect(done.kind === "node.finished" && done.output).toEqual({ outcome: "succeeded", reason: undefined })
+      expect(done.kind === "node.finished" && done.costUsd).toBe(0)
+    })
+
+    it("leaves a run failed over by its error port with the status it failed over with", async () => {
+      const f = flow(
+        [start, { id: "boom", type: "script", label: "Boom", cmd: node("process.exit(3)"), ...at }, script("tell"), end("told")],
+        [{ id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", port: "error" }, { id: "t-e", from: "tell", to: "told" }],
+      )
+      const runId = engine.start(f, {})
+      const outcome = await engine.run(runId)
+
+      expect(outcome.status).toBe("failed")
+      expect(outcome.reason).toMatch(/^boom: /)
+      expect(finished(runId, "told")).toBeDefined()
+    })
+  })
+
   it("takes the branch whose condition holds", async () => {
     const f = flow(
       [

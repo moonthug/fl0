@@ -11,21 +11,26 @@ const tone: Record<NodeType, { fill: string; line: string }> = {
   store: { fill: "fill-node-store/15", line: "stroke-node-store" },
   human: { fill: "fill-node-human/15", line: "stroke-node-human" },
   subflow: { fill: "fill-node-subflow/10", line: "stroke-node-subflow" },
+  end: { fill: "fill-node-end/10", line: "stroke-node-end" },
 }
 
-type Props = { type: NodeType; width: number; height: number; stroke: number; selected?: boolean; invalid?: boolean; className?: string }
+// A failed End is drawn in the error colour, so how a branch ends shows at a glance.
+const FAILED = { fill: "fill-error/15", line: "stroke-error" }
+
+type Props = { type: NodeType; width: number; height: number; stroke: number; selected?: boolean; invalid?: boolean; failed?: boolean; className?: string }
 
 // A node type's flowchart symbol in its colour; the selection outline follows the shape, not a box around it.
-export function NodeShape({ type, width, height, stroke, selected = false, invalid = false, className = "" }: Props) {
+export function NodeShape({ type, width, height, stroke, selected = false, invalid = false, failed = false, className = "" }: Props) {
   const { kind, dashed } = SHAPES[type]
   const { outline: path, details } = outline(kind, { width, height }, stroke)
-  const line = invalid ? "stroke-error" : tone[type].line
+  const colour = failed ? FAILED : tone[type]
+  const line = invalid ? "stroke-error" : colour.line
   const dash = dashed ? `${stroke * 3} ${stroke * 2}` : undefined
 
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} overflow="visible" aria-hidden className={className}>
       {selected && <path d={path} className="fill-none stroke-primary" strokeWidth={stroke + 4} strokeLinejoin="round" />}
-      <path d={path} className={`${tone[type].fill} ${line}`} strokeWidth={stroke} strokeDasharray={dash} strokeLinejoin="round" />
+      <path d={path} className={`${colour.fill} ${line}`} strokeWidth={stroke} strokeDasharray={dash} strokeLinejoin="round" />
       {details.map(d => (
         <path key={d} d={d} className={`fill-none ${line}`} strokeWidth={stroke} strokeDasharray={dash} />
       ))}

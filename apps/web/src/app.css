@@ -45,6 +45,7 @@
   --color-node-store: #ff6b4e;
   --color-node-human: #e58fd0;
   --color-node-subflow: #aab3d8;
+  --color-node-end: #8fd49a;
 }
 
 .react-flow {

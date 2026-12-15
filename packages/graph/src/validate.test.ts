@@ -458,3 +458,57 @@ describe("issueTarget", () => {
     }
   })
 })
+
+describe("an End", () => {
+  const withEnd = (end: Record<string, unknown>, edges: unknown[] = []) => ({
+    id: "e", name: "E", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+      { id: "done", type: "end", label: "Done", x: 0, y: 0, ...end },
+      { id: "after", type: "script", label: "After", cmd: ["true"], x: 0, y: 0 },
+    ],
+    edges: [{ id: "s-d", from: "start", to: "done" }, ...edges],
+  })
+
+  it("defaults its outcome to succeeded, with no reason", () => {
+    const result = validateFlow(withEnd({}))
+
+    expect(result.ok && result.flow.nodes[1]).toEqual({ id: "done", type: "end", label: "Done", x: 0, y: 0, join: "any", outcome: "succeeded" })
+  })
+
+  it("refuses an edge out of it", () => {
+    const result = validateFlow(withEnd({}, [{ id: "d-a", from: "done", to: "after" }]))
+
+    expect(result.ok ? [] : result.issues).toContainEqual({ path: "edges.d-a.from", message: "an End has no way out" })
+  })
+
+  it("checks the template references in its reason", () => {
+    const result = validateFlow(withEnd({ outcome: "failed", reason: "{{nodes.nope.output}} broke" }))
+
+    expect(result.ok ? [] : result.issues).toEqual([{ path: "nodes.done.reason", message: "unknown reference {{nodes.nope.output}}" }])
+  })
+
+  it("accepts a reason that reads a node that exists", () => {
+    expect(validateFlow(withEnd({ outcome: "failed", reason: "{{nodes.start.output.why}}" })).ok).toBe(true)
+  })
+})
+
+describe("a dead end", () => {
+  const flow = (edges: unknown[]) => ({
+    id: "d", name: "D", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+      { id: "work", type: "script", label: "Work", cmd: ["true"], x: 0, y: 0 },
+      { id: "done", type: "end", label: "Done", x: 0, y: 0 },
+    ],
+    edges: [{ id: "s-w", from: "start", to: "work" }, ...edges],
+  })
+
+  it("is warned of on a node other than an End with no edges out, and the Flow still loads", () => {
+    expect(validateFlow(flow([]))).toMatchObject({ ok: true, warnings: [{ path: "nodes.work", message: "work has nowhere to go; add an End" }] })
+  })
+
+  it("is not warned of on an End", () => {
+    expect(validateFlow(flow([{ id: "w-d", from: "work", to: "done" }]))).toMatchObject({ ok: true, warnings: [] })
+  })
+})

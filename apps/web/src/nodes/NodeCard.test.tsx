@@ -2,11 +2,12 @@ import { readFileSync } from "node:fs"
 import { renderToStaticMarkup } from "react-dom/server"
 import { ReactFlowProvider } from "@xyflow/react"
 import type { NodeProps } from "@xyflow/react"
-import { NODE_TYPES, PORTS, type NodeType } from "@fl0/graph"
+import { NODE_TYPES, PORTS, type FlowNode, type NodeType } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { draftNode } from "../lib/draft.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { NodeCard } from "./NodeCard.tsx"
+import { SHAPES } from "./shapes.ts"
 
 type HandleTag = { id: string; type: string; tag: string }
 
@@ -74,5 +75,36 @@ describe("a bottom handle's label", () => {
     const at = css.indexOf(".react-flow__handle-bottom .handle-label {")
     expect(at).toBeGreaterThan(-1)
     expect(css.slice(at, css.indexOf("}", at))).toMatch(/top:\s*calc\(100% \+ 4px\)/)
+  })
+})
+
+describe("an End", () => {
+  const card = (node: FlowNode) =>
+    renderToStaticMarkup(<ReactFlowProvider><NodeCard {...({ id: node.id, data: { node, invalid: false }, selected: false } as unknown as NodeProps<StepNode>)} /></ReactFlowProvider>)
+  const paths = (html: string) => [...html.matchAll(/<path d="([^"]*)" class="([^"]*)"/g)].map(m => ({ d: m[1]!, cls: m[2]! }))
+
+  it("is drawn as a terminator, the trigger's shape, in its own colour", () => {
+    const [shape] = paths(card(draftNode("end")))
+    expect(SHAPES.end).toEqual(SHAPES.trigger)
+    expect(shape!.d).toMatch(/^M [\d.]+ [\d.]+ H [\d.]+ A /)
+    expect(shape!.cls).toContain("stroke-node-end")
+  })
+
+  it("is drawn in the error colour when its outcome is failed", () => {
+    const [shape] = paths(card({ ...draftNode("end"), outcome: "failed" } as FlowNode))
+    expect(shape!.cls).toContain("stroke-error")
+    expect(shape!.cls).toContain("fill-error/15")
+  })
+
+  it("wraps its reason between words, as it is prose", () => {
+    const html = card({ ...draftNode("end"), outcome: "failed", reason: "Gave up after three questions were left unanswered" } as FlowNode)
+    const sub = html.match(/<span class="([^"]*)">failed: Gave up/)
+    expect(sub?.[1]).toContain("break-words")
+    expect(sub?.[1]).not.toContain("break-all")
+  })
+
+  it("has an in handle and no way out, not even a loop", () => {
+    expect(handles("end").filter(h => h.type === "source")).toEqual([])
+    expect(handles("end").some(h => h.id === "in")).toBe(true)
   })
 })

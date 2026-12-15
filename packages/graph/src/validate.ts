@@ -44,7 +44,7 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkGuard(flow),
   ]
 
-  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: guessedPorts(flow) }
+  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...deadEnds(flow)] }
 }
 
 // A port the upgrade guessed from a `when` that can't say which it means; the Flow still loads.
@@ -55,6 +55,13 @@ function guessedPorts(flow: Flow): Issue[] {
 
     return { path: `edges.${e.id}.port`, message: `edge ${e.id}: port guessed as ${portOf(e, flow)}; set its port to ${ports.join(" or ")}` }
   })
+}
+
+// A node other than an End with no edge out stops its branch without saying how it went.
+export function deadEnds({ nodes, edges }: Pick<Flow, "nodes" | "edges">): Issue[] {
+  return nodes
+    .filter(n => n.type !== "end" && !edges.some(e => e.from === n.id))
+    .map(n => ({ path: `nodes.${n.id}`, message: `${n.id} has nowhere to go; add an End` }))
 }
 
 function checkSkills({ nodes }: Flow, known?: readonly string[]): Issue[] {
@@ -172,6 +179,7 @@ function checkEdges({ nodes, edges }: Flow): Issue[] {
       if (!isFailure(edge)) issues.push({ path: `edges.${edge.id}.port`, message: `"${RUN_SOURCE}" takes only error` })
       else if (++runEdges > 1) issues.push({ path: `edges.${edge.id}.from`, message: `a flow can have only one error edge from "${RUN_SOURCE}"` })
     } else if (!type) issues.push({ path: `edges.${edge.id}.from`, message: `unknown node "${edge.from}"` })
+    else if (type === "end") issues.push({ path: `edges.${edge.id}.from`, message: "an End has no way out" })
     else if (edge.port !== undefined && !portsOf(type).some(p => p.id === edge.port)) {
       issues.push({ path: `edges.${edge.id}.port`, message: `no port "${edge.port}": ${type} has ports ${portsOf(type).map(p => p.id).join(", ")}` })
     }
@@ -319,6 +327,7 @@ function templatedFields(node: FlowNode): [string, string][] {
     case "store": return Object.entries(node.args).map(([k, v]) => [`args.${k}`, v])
     case "script":
     case "gate": return node.cmd.map((part, i) => [`cmd.${i}`, part])
+    case "end": return node.reason === undefined ? [] : [["reason", node.reason]]
     default: return []
   }
 }

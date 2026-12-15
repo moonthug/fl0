@@ -117,15 +117,19 @@ describe("the Flows in flows/", () => {
     expect(flow.edges.filter(e => "on" in e)).toEqual([])
   })
 
-  it.each(files)("%s validates with no warnings, so no port is guessed", file => {
-    expect(validateFlow(read(file))).toMatchObject({ ok: true, warnings: [] })
+  // Dead ends are warned of until the Flows have Ends.
+  it.each(files)("%s validates with no warnings but dead ends, so no port is guessed", file => {
+    const result = validateFlow(read(file))
+
+    expect(result.ok).toBe(true)
+    expect(result.ok && result.warnings.filter(w => !w.message.endsWith("has nowhere to go; add an End"))).toEqual([])
   })
 })
 
 describe("PORTS", () => {
   it.each([
     ["trigger", ["out"]], ["agent", ["out"]], ["script", ["out"]], ["store", ["out"]], ["subflow", ["out"]],
-    ["gate", ["pass", "fail"]], ["decision", ["yes", "no"]], ["human", ["answered", "timeout"]],
+    ["gate", ["pass", "fail"]], ["decision", ["yes", "no"]], ["human", ["answered", "timeout"]], ["end", []],
   ] as const)("gives %s the ports %j, the first the default", (type, ids) => {
     expect(PORTS[type].map(p => p.id)).toEqual(ids)
     expect(portsOf(type)).toBe(PORTS[type])
@@ -149,6 +153,7 @@ describe("portOf", () => {
     nodes: [
       { id: "start", type: "trigger", label: "S", source: "manual", x: 0, y: 0 },
       { id: "ok", type: "decision", label: "D", mode: "expr", expr: "true", x: 0, y: 0 },
+      { id: "done", type: "end", label: "E", x: 0, y: 0 },
     ],
     edges: [],
   })
@@ -159,6 +164,7 @@ describe("portOf", () => {
     expect(portOf({ from: "start" }, flow)).toBe("out")
     expect(portOf({ from: "run" }, flow)).toBe("error")
     expect(portOf({ from: "nowhere" }, flow)).toBeUndefined()
+    expect(portOf({ from: "done" }, flow)).toBeUndefined()
   })
 })
 
@@ -179,7 +185,10 @@ describe("a guessed port", () => {
 
     expect(validateFlow(flow)).toMatchObject({
       ok: true,
-      warnings: [{ path: "edges.ok-yes.port", message: "edge ok-yes: port guessed as yes; set its port to yes or no" }],
+      warnings: [
+        { path: "edges.ok-yes.port", message: "edge ok-yes: port guessed as yes; set its port to yes or no" },
+        { path: "nodes.say", message: "say has nowhere to go; add an End" },
+      ],
     })
   })
 })

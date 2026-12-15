@@ -12,6 +12,7 @@ const REQUIRED: Record<NodeType, Record<string, unknown>> = {
   store: { adapter: "", op: "" },
   human: { channels: [{ type: "ui" }], question: "", timeoutMin: 60 },
   subflow: { flow: "" },
+  end: { outcome: "succeeded" },
 }
 
 // `taken` is the ids of saved Flows, so a second New Flow doesn't overwrite the first.
@@ -65,6 +66,8 @@ export function newEdge(flow: Flow, from: string, to: string, handle?: string | 
   const port = portOfHandle(handle)
   const ports = PORTS[type]
 
+  // An End has no port, so its edge has none either and validation refuses it.
+  if (ports.length === 0) return { id, from, to }
   const chosen = ports.some(p => p.id === port) ? port! : ports[0]!.id
   const when = BRANCH_WHEN[type]?.[chosen]
 

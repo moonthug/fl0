@@ -72,7 +72,7 @@ describe("StoreExecutor", () => {
       { id: "note", adapter: "itsaplan", op: "comment", args: { key: "{{trigger.issue.key}}", body: "{{nodes.pr.output.url}} is {{nodes.checks.output.state}}" } },
     ])
 
-    expect(validateFlow(flow, { adapters })).toEqual({ ok: true, flow: expect.anything(), warnings: [] })
+    expect(validateFlow(flow, { adapters })).toEqual({ ok: true, flow: expect.anything(), warnings: [{ path: "nodes.note", message: "note has nowhere to go; add an End" }] })
     const { log, runId, done } = run(flow, adapters, { issue: { key: "TST-1" }, branch: "fl0/TST-1" })
 
     expect(await done).toEqual({ status: "succeeded", reason: undefined })

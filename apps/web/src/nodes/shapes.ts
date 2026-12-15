@@ -12,6 +12,7 @@ export const SHAPES: Record<NodeType, { kind: ShapeKind; dashed: boolean }> = {
   store: { kind: "cylinder", dashed: false },
   human: { kind: "manual", dashed: true },
   subflow: { kind: "predefined", dashed: true },
+  end: { kind: "terminator", dashed: false },
 }
 
 // Width given to a node's label; narrow shapes get less so the whole node stays within the 300px grid of flows/.

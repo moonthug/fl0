@@ -48,7 +48,7 @@ export function toFlow(
       return { sourceHandle: noSide(centreY(from), centreY(to)) === "top" ? NO_TOP : "no", targetHandle: "in" }
     }
     // A back edge on the default port leaves underneath; any other port already has a side of its own.
-    const sourceHandle = back && port === PORTS[from.type][0]!.id ? "loop-out" : port
+    const sourceHandle = back && port === PORTS[from.type][0]?.id ? "loop-out" : port
 
     return { sourceHandle, targetHandle }
   }

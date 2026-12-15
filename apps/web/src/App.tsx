@@ -10,7 +10,7 @@ import { NODE_DRAG_TYPE, Palette } from "./components/Palette.tsx"
 import { SaveButton } from "./components/SaveButton.tsx"
 import { api, type FlowEntry, type FlowSummary } from "./lib/api.ts"
 import { emptyFlow, newEdge, newNode, placeNodes, useFlowDraft } from "./lib/draft.ts"
-import { issueTargets, resolveTarget } from "./lib/issues.ts"
+import { issueTargets, markedIssues, resolveTarget } from "./lib/issues.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "./lib/grid.ts"
 import { estimatedSize, layoutFlow } from "./lib/layout.ts"
 import { toFlow, type CanvasNode } from "./lib/toFlow.ts"
@@ -61,6 +61,8 @@ function Editor() {
   const draft = useFlowDraft(base ?? EMPTY)
   const validation = useMemo(() => validateFlow(draft.flow), [draft.flow])
   const issues = validation.ok ? [] : validation.issues
+  // Marked on the canvas and in the inspector, though only errors block a save.
+  const marked = useMemo(() => markedIssues(draft.flow, validation), [draft.flow, validation])
   const [tidying, setTidying] = useState(false)
   // Set by Tidy; the fit waits for the effect after the new positions render, as fitting sooner frames the old layout.
   const fitAfterTidy = useRef(false)
@@ -131,13 +133,13 @@ function Editor() {
   )
 
   const view = useMemo(() => {
-    const { nodes, edges } = toFlow(draft.flow, issueTargets(draft.flow, issues), n => measured.get(n.id) ?? estimatedSize(n))
+    const { nodes, edges } = toFlow(draft.flow, issueTargets(draft.flow, marked), n => measured.get(n.id) ?? estimatedSize(n))
 
     return {
       nodes: nodes.map((n): CanvasNode => ({ ...n, selected: picked.nodes.has(n.id), measured: measured.get(n.id) })),
       edges: edges.map(e => (picked.edges.has(e.id) ? { ...e, selected: true, markerEnd: SELECTED_MARKER } : e)),
     }
-  }, [draft.flow, issues, picked, measured])
+  }, [draft.flow, marked, picked, measured])
 
   function onNodesChange(changes: NodeChangeset<CanvasNode>) {
     const select: [string, boolean][] = []
@@ -333,7 +335,7 @@ function Editor() {
             </div>
           )}
           {/* A field losing focus ends its undo step, so the next edit there is a step of its own. */}
-          {base && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={issues} selection={selection} flowIds={list.map(f => f.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} /></div>}
+          {base && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection} flowIds={list.map(f => f.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} /></div>}
           {showJson && (
             <aside className="w-96 shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
               {!validation.ok && (
