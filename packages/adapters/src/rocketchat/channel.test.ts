@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import type { HumanAnswer } from "@fl0/graph"
+import type { HumanAnswer, HumanOptions } from "@fl0/graph"
 import { RocketChatClient } from "./client.ts"
 import { FAKE_TOKEN, fakeRocketChat } from "./fake.test-helper.ts"
 import { createRocketChat } from "./index.ts"
+
+const FORM = { kind: "form" as const, fields: [{ name: "env", label: "Environment", choices: ["dev", "prod"] }, { name: "note", label: "Note" }] }
 
 function setup(rc = fakeRocketChat()) {
   vi.useFakeTimers()
@@ -21,8 +23,10 @@ function setup(rc = fakeRocketChat()) {
     await settle()
     return stop
   }
+  const askWith = (question: string, options: HumanOptions) =>
+    channel.ask({ runId: "r1", nodeId: "ask", question, options, config: channel.config.parse({ room: "#fl0" }) }) as Promise<{ roomId: string; msgId: string }>
   const threadReads = (msgId: string) => rc.calls.filter(c => c.path === "/api/v1/chat.getThreadMessages" && c.query.tmid === msgId).length
-  return { rc, adapter, channel, ask, listen, answers, settle, errors, threadReads }
+  return { rc, adapter, channel, ask, askWith, listen, answers, settle, errors, threadReads }
 }
 
 afterEach(() => {
@@ -37,6 +41,70 @@ describe("rocketchat channel", () => {
     expect(ref).toEqual({ roomId: s.rc.rooms.plain, msgId: s.rc.messages.at(-1)!._id })
     expect(s.rc.messages.at(-1)).toMatchObject({ rid: s.rc.rooms.plain, msg: "Ship v2?\n\nReply in this thread to answer.", u: { _id: s.rc.bot._id } })
     expect(JSON.parse(JSON.stringify(ref))).toEqual(ref)
+  })
+
+  it("lists the choices and a form's fields by name in the question, and keeps them on the reference", async () => {
+    const s = setup()
+    const choice = await s.askWith("Ship?", { kind: "choice", choices: ["yes", "no"] })
+    expect(s.rc.messages.at(-1)!.msg).toBe("Ship?\n\nReply with one of: yes, no\n\nReply in this thread to answer.")
+    expect(choice).toMatchObject({ options: { kind: "choice", choices: ["yes", "no"] } })
+
+    await s.askWith("Where?", FORM)
+    expect(s.rc.messages.at(-1)!.msg).toBe(
+      "Where?\n\nReply with one line per field, as name: value\n- env: Environment, one of: dev, prod\n- note: Note\n\nReply in this thread to answer.",
+    )
+  })
+
+  it("takes a typed reply to a choice as the choice it names, or as typed", async () => {
+    const s = setup()
+    const one = await s.askWith("Ship?", { kind: "choice", choices: ["Yes", "No"] })
+    const two = await s.askWith("Ship?", { kind: "choice", choices: ["Yes", "No"] })
+    const stop = await s.listen([one, two])
+
+    s.rc.replyInThread("alex", one.msgId, "yes")
+    s.rc.replyInThread("alex", two.msgId, "maybe")
+    await s.settle()
+    expect(s.answers.map(a => a.answer)).toEqual(["Yes", "maybe"])
+    stop()
+  })
+
+  it("reads a form's reply into an object by field name", async () => {
+    const s = setup()
+    const ref = await s.askWith("Where?", FORM)
+    const stop = await s.listen([ref])
+
+    s.rc.replyInThread("alex", ref.msgId, "env: prod\nnote: today")
+    await s.settle()
+    expect(s.answers.map(a => a.answer)).toEqual([{ env: "prod", note: "today" }])
+    stop()
+  })
+
+  it("leaves a form open on a reply it can't read, saying so in the thread, and takes a later one", async () => {
+    const s = setup()
+    const ref = await s.askWith("Where?", FORM)
+    const stop = await s.listen([ref])
+    const fromFl0 = () => s.rc.messages.filter(m => m.u._id === s.rc.bot._id && m.tmid === ref.msgId).map(m => m.msg)
+
+    s.rc.replyInThread("alex", ref.msgId, "prod please")
+    await s.settle()
+    expect(s.answers).toEqual([])
+    expect(fromFl0()).toEqual(["Couldn't read that: missing env, note. Reply with one line per field, as name: value."])
+
+    s.rc.replyInThread("alex", ref.msgId, "env: dev\nnote: x")
+    await s.settle()
+    expect(s.answers.map(a => a.answer)).toEqual([{ env: "dev", note: "x" }])
+    stop()
+  })
+
+  it("doesn't repeat what's wrong with an unreadable reply that catch-up meets again", async () => {
+    const s = setup()
+    const ref = await s.askWith("Where?", FORM)
+    s.rc.replyInThread("alex", ref.msgId, "prod please")
+    const stop = await s.listen([ref])
+
+    expect(s.answers).toEqual([])
+    expect(s.rc.messages.filter(m => m.u._id === s.rc.bot._id && m.tmid === ref.msgId)).toEqual([])
+    stop()
   })
 
   it("takes a thread reply as the answer, by the sender's name", async () => {

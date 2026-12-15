@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 8,
+  "version": 9,
   "policy": {
     "budgetUsd": 13,
     "guard": [
@@ -130,15 +130,15 @@
     },
     {
       "id": "ask",
-      "label": "Ask on Matrix and the ticket",
+      "label": "Ask on Rocket.Chat and the ticket",
       "x": 1500,
       "y": 620,
       "join": "any",
       "type": "human",
       "channels": [
         {
-          "type": "matrix",
-          "room": "!LQOpCR8HnL2mcw3BVo51a9hqD0sQc0viOxFpdDNSkUE"
+          "type": "rocketchat",
+          "room": "#fl0"
         },
         {
           "type": "itsaplan",

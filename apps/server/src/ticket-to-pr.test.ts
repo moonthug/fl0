@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type GhResult, type GithubOptions, MatrixClient, createGithub, createItsaplan, createMatrix } from "@fl0/adapters"
-import { fakeHomeserver, fakePlan } from "@fl0/adapters/testing"
+import { type GhResult, type GithubOptions, RocketChatClient, createGithub, createItsaplan, createRocketChat } from "@fl0/adapters"
+import { fakePlan, fakeRocketChat } from "@fl0/adapters/testing"
 import { Engine, type Executor, HumanExecutor, MemoryEventLog, type NodeResult, type RunOutcome, StoreExecutor, type Workspaces, basicExecutors, channelRegistry } from "@fl0/engine"
 import { Flow, renderTemplate, validateFlow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -46,9 +46,10 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
       return { exitCode: 1, stdout: "", stderr: `unstubbed ${line}` }
     },
   })
-  const hs = fakeHomeserver()
-  const matrix = createMatrix({ client: async () => new MatrixClient({ homeserver: hs.homeserver, token: hs.token }, hs.fetch), pollIntervalSec: 3600, channelIntervalSec: POLL_SEC })
-  const adapters = { github, itsaplan: createItsaplan({ client: async () => plan.client, pollIntervalSec: POLL_SEC }), matrix }
+  const rc = fakeRocketChat()
+  rc.setName("alexId", "Alex")
+  const rocketchat = createRocketChat({ client: async () => new RocketChatClient({ url: rc.url, userId: rc.userId, token: rc.token }, rc.fetch, rc.socket), onError: () => {} })
+  const adapters = { github, itsaplan: createItsaplan({ client: async () => plan.client, pollIntervalSec: POLL_SEC }), rocketchat }
   const channels = channelRegistry(adapters)
 
   const visits: Record<string, number> = {}
@@ -94,7 +95,7 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description, comments } }
   const runId = engine.start(flow, trigger)
 
-  return { plan, hs, issue, gitCalls, ghCalls, visits, commands, scripts, prompts, adapters, engine, runId, done: engine.run(runId) }
+  return { plan, rc, issue, gitCalls, ghCalls, visits, commands, scripts, prompts, adapters, engine, runId, done: engine.run(runId) }
 }
 
 describe("fl0-ticket-to-pr", () => {
@@ -265,7 +266,7 @@ describe("fl0-ticket-to-pr", () => {
   )
 
   const unclear = (question = "Quiet for errors too?") => () => ({ clear: false, plan: "", question })
-  const ROOM = flowJson.nodes.find((n: { id: string }) => n.id === "ask").channels[0].room
+  const asked = (rc: ReturnType<typeof fakeRocketChat>) => rc.messages.filter(m => m.u._id === rc.bot._id && !m.tmid)
   const fl0Comments = (plan: ReturnType<typeof fakePlan>) => plan.calls.filter(c => c.tool === "add_comment").map(c => c.args.body as string)
 
   // Listens on the waiting run's channels, as fl0 watch does, and hands back the outcome of the first answer.
@@ -273,7 +274,7 @@ describe("fl0-ticket-to-pr", () => {
     vi.useFakeTimers()
     let answered: Promise<RunOutcome> | undefined
     const stop = engine.listen(runId, "ask", result => (answered ??= result))
-    // Lets the first Matrix sync prime before anyone replies.
+    // Lets the realtime connection open before anyone replies.
     await vi.advanceTimersByTimeAsync(0)
     const outcome = async () => {
       await vi.advanceTimersByTimeAsync(POLL_SEC * 1000)
@@ -286,8 +287,8 @@ describe("fl0-ticket-to-pr", () => {
     return { outcome }
   }
 
-  it("blocks the ticket, assigns it to Alex, and asks on Matrix and the ticket when triage finds it unclear, then waits", async () => {
-    const { plan, hs, ghCalls, visits, done } = setup({ triage: unclear(), build: built })
+  it("blocks the ticket, assigns it to Alex, and asks on Rocket.Chat and the ticket when triage finds it unclear, then waits", async () => {
+    const { plan, rc, ghCalls, visits, done } = setup({ triage: unclear(), build: built })
 
     expect(await done).toMatchObject({ status: "waiting" })
     expect(visits.build).toBeUndefined()
@@ -295,30 +296,28 @@ describe("fl0-ticket-to-pr", () => {
     expect(fl0Comments(plan).at(-1)).toMatch(/TST-1 \(Add a --quiet flag\): Quiet for errors too\?/)
     expect(ghCalls).toEqual([])
 
-    const asked = hs.timeline.filter(e => e.type === "m.room.message")
-    expect(asked).toHaveLength(1)
-    expect(asked[0]).toMatchObject({ room: ROOM, sender: hs.bot })
-    expect(asked[0]!.content.body).toMatch(/TST-1[\s\S]*Quiet for errors too\?[\s\S]*Reply in this thread/)
+    expect(asked(rc)).toHaveLength(1)
+    expect(asked(rc)[0]).toMatchObject({ rid: rc.rooms.plain })
+    expect(asked(rc)[0]!.msg).toMatch(/TST-1[\s\S]*Quiet for errors too\?[\s\S]*Reply in this thread/)
   })
 
-  it("resumes the same run on a reply in the Matrix thread: back to In Progress, triage again with the answer, then build and open the PR", async () => {
-    const { plan, hs, visits, prompts, engine, runId, done } = setup({ triage: n => (n === 1 ? unclear()() : clear()), build: built, ...reviewers })
+  it("resumes the same run on a reply in the Rocket.Chat thread: back to In Progress, triage again with the answer, then build and open the PR", async () => {
+    const { plan, rc, visits, prompts, engine, runId, done } = setup({ triage: n => (n === 1 ? unclear()() : clear()), build: built, ...reviewers })
     expect(await done).toMatchObject({ status: "waiting" })
 
     const { outcome } = await listening(engine, runId)
-    const question = hs.timeline.find(e => e.type === "m.room.message")!
-    hs.replyInThread("@alex:fake.server", question.event_id, "Yes, errors too.", ROOM)
+    rc.replyInThread("alexId", asked(rc)[0]!._id, "Yes, errors too.")
 
     expect(await (await outcome())).toMatchObject({ status: "succeeded" })
     expect(visits.triage).toBe(2)
-    expect(prompts.triage![1]).toMatch(/the answer: Yes, errors too\. \(from .*alex.*, on matrix\)/)
+    expect(prompts.triage![1]).toMatch(/the answer: Yes, errors too\. \(from Alex, on rocketchat\)/)
     expect(prompts.build![0]).toContain("Yes, errors too.")
     expect(plan.calls.filter(c => c.tool === "update_issue").map(c => c.args.columnId)).toEqual([102, 106, 102, 105])
     expect(fl0Comments(plan)).toContain("Pull request: https://github.com/moonthug/fl0/pull/7")
   })
 
-  it("resumes the same run on a comment on the ticket, and notes the answer in the Matrix thread", async () => {
-    const { plan, hs, visits, prompts, engine, runId, done } = setup({ triage: n => (n === 1 ? unclear()() : clear()), build: built, ...reviewers })
+  it("resumes the same run on a comment on the ticket, and notes the answer in the Rocket.Chat thread", async () => {
+    const { plan, rc, visits, prompts, engine, runId, done } = setup({ triage: n => (n === 1 ? unclear()() : clear()), build: built, ...reviewers })
     expect(await done).toMatchObject({ status: "waiting" })
 
     const { outcome } = await listening(engine, runId)
@@ -328,7 +327,7 @@ describe("fl0-ticket-to-pr", () => {
     expect(visits.build).toBe(1)
     expect(prompts.triage![1]).toMatch(/the answer: Errors still print\. \(from alex, on itsaplan\)/)
     expect(plan.issues[0]!.columnId).toBe(105)
-    await vi.waitFor(() => expect(hs.timeline.at(-1)!.content.body).toMatch(/Answered on itsaplan by alex: Errors still print\./))
+    await vi.waitFor(() => expect(rc.messages.at(-1)!.msg).toMatch(/Answered on itsaplan by alex: Errors still print\./))
   })
 
   it("leaves the ticket Blocked with a note when no one answers in 3 days", async () => {
@@ -378,9 +377,9 @@ describe("fl0-ticket-to-pr", () => {
   })
 
   it("asks in #fl0 only when triage has a question", async () => {
-    const { hs, done } = setup({ triage: clear, build: built, ...reviewers })
+    const { rc, done } = setup({ triage: clear, build: built, ...reviewers })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(hs.timeline).toEqual([])
+    expect(rc.messages).toEqual([])
   })
 })

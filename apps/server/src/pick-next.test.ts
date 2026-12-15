@@ -1,23 +1,29 @@
 import { readFileSync } from "node:fs"
-import { createItsaplan } from "@fl0/adapters"
-import { fakePlan } from "@fl0/adapters/testing"
-import { Engine, type Executor, MemoryEventLog, type NodeResult, StoreExecutor, type Workspaces, basicExecutors } from "@fl0/engine"
+import { RocketChatClient, createItsaplan, createRocketChat } from "@fl0/adapters"
+import { fakePlan, fakeRocketChat } from "@fl0/adapters/testing"
+import { Engine, type Executor, HumanExecutor, MemoryEventLog, type NodeResult, type RunOutcome, StoreExecutor, type Workspaces, basicExecutors, channelRegistry } from "@fl0/engine"
 import { Flow, renderTemplate, validateFlow } from "@fl0/graph"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/fl0-pick-next.json", import.meta.url), "utf8"))
 
 const BACKLOG = 100
 const TODO = 101
-const IN_REVIEW = 105
+const PARKED = 201
+const PROPOSED = 205
 
 type Board = ReturnType<typeof fakePlan>
+type Pick = { key: string; title: string; why: string }
 
-// The real Flow and store nodes over a fake board; the picking agent is a stand-in that answers with `pick`.
-function setup(fill: (plan: Board) => void, pick: (prompt: string) => { key: string; why: string } = () => ({ key: "", why: "" })) {
+// The real Flow, store nodes and channels over a fake board and a fake Rocket.Chat; the picking agent is a stand-in that answers with `pick`.
+function setup(fill: (plan: Board) => void, pick: (prompt: string) => Pick = () => ({ key: "", title: "", why: "" })) {
   const plan = fakePlan()
   fill(plan)
-  const adapters = { itsaplan: createItsaplan({ client: async () => plan.client }) }
+  const rc = fakeRocketChat()
+  rc.setName("alexId", "Alex")
+  const rocketchat = createRocketChat({ client: async () => new RocketChatClient({ url: rc.url, userId: rc.userId, token: rc.token }, rc.fetch, rc.socket), onError: () => {} })
+  const adapters = { itsaplan: createItsaplan({ client: async () => plan.client, pollIntervalSec: 5 }), rocketchat }
+  const channels = channelRegistry(adapters)
 
   const prompts: string[] = []
   const agent: Executor<"agent"> = {
@@ -31,58 +37,104 @@ function setup(fill: (plan: Board) => void, pick: (prompt: string) => { key: str
   const workspaces: Workspaces = { open: async () => ({ type: "shared", path: process.cwd() }), close: async () => ({ removed: false }) }
 
   const log = new MemoryEventLog()
-  const engine = new Engine({ log, workspaces, executors: { ...basicExecutors, agent, store: new StoreExecutor(adapters) } })
+  const engine = new Engine({ log, workspaces, channels, executors: { ...basicExecutors, agent, store: new StoreExecutor(adapters), human: new HumanExecutor(channels) } })
   // The fake board is project TST, with its Backlog called Ideas.
   const json = JSON.stringify(flowJson).replaceAll('"project":"FL0"', '"project":"TST"').replaceAll('"from":"Backlog"', '"from":"Ideas"')
   const runId = engine.start(Flow.parse(JSON.parse(json)), { firedAt: "2026-12-15T13:00:00.000Z", cron: "*/15 * * * *" })
 
-  const comments = () => plan.calls.filter(c => c.tool === "add_comment").map(c => c.args.body)
   // A succeeded run keeps no reason, so the End it reached is read from the log.
   const end = () => {
     const ended = log.read(runId).find(e => e.kind === "node.finished" && e.nodeId.startsWith("end-"))
 
     return ended && ended.kind === "node.finished" ? { id: ended.nodeId, ...(ended.output as { reason?: string }) } : undefined
   }
+  const question = () => rc.messages.find(m => m.u._id === rc.bot._id && !m.tmid)
 
-  return { plan, adapters, prompts, comments, end, done: engine.run(runId) }
+  // Answers in the question's Rocket.Chat thread, as fl0 watch listens, and gives the run's outcome.
+  const answer = async (text: string): Promise<RunOutcome | undefined> => {
+    vi.useFakeTimers()
+    let answered: Promise<RunOutcome> | undefined
+    const stop = engine.listen(runId, "ask", result => (answered ??= result))
+    await vi.advanceTimersByTimeAsync(0)
+    rc.replyInThread("alexId", question()!._id, text)
+    await vi.advanceTimersByTimeAsync(5000)
+    stop()
+    vi.useRealTimers()
+
+    return answered
+  }
+
+  return { plan, rc, prompts, end, question, answer, engine, runId, done: engine.run(runId) }
 }
 
-const bots = (plan: Board, title: string, more: Parameters<Board["add"]>[0] | object = {}) =>
-  plan.add({ title, columnId: BACKLOG, delegateUserId: "u-bot", ...more })
+const bots = (plan: Board, title: string, more: object = {}) => plan.add({ title, columnId: BACKLOG, delegateUserId: "u-bot", ...more })
+const picks = (key: string): Pick => ({ key, title: "Add --quiet", why: "Small and clear; the spike needs a decision first." })
 
 describe("fl0-pick-next", () => {
+  afterEach(() => vi.useRealTimers())
+
   it("runs every 15 minutes and validates against the real adapters", () => {
-    const { adapters } = setup(() => {})
+    const adapters = { itsaplan: createItsaplan({ client: async () => fakePlan().client }), rocketchat: createRocketChat({ client: async () => { throw new Error("offline") } }) }
 
     expect(flowJson.nodes[0]).toMatchObject({ type: "trigger", source: "cron", cron: "*/15 * * * *" })
     expect(validateFlow(flowJson, { adapters })).toMatchObject({ ok: true })
   })
 
-  it("moves the agent's pick to Todo and says why on the ticket", async () => {
-    const { plan, prompts, comments, end, done } = setup(
+  it("labels its pick proposed and asks on Rocket.Chat and the ticket whether to move it, then waits", async () => {
+    const { plan, prompts, question, done } = setup(
       plan => {
         bots(plan, "Spike: ports", { priority: "high" })
         bots(plan, "Add --quiet", { description: "Print only the outcome." })
         plan.add({ title: "Undo and redo", columnId: 103 })
       },
-      () => ({ key: "TST-2", why: "Small and clear; the spike needs a decision first." }),
+      () => picks("TST-2"),
     )
 
-    expect(await done).toMatchObject({ status: "succeeded" })
-    expect(end()?.reason).toBe("TST-2 to Todo")
-    expect(plan.issues.map(i => i.columnId)).toEqual([BACKLOG, TODO, 103])
-    expect(comments()).toEqual(["Picked for Todo by fl0-pick-next: Small and clear; the spike needs a decision first."])
+    expect(await done).toMatchObject({ status: "waiting" })
+    expect(plan.issues[1]).toMatchObject({ columnId: BACKLOG, labelIds: [PROPOSED] })
+    expect(question()!.msg).toBe(
+      "fl0 suggests building TST-2 (Add --quiet) next. Small and clear; the spike needs a decision first.\n\nMove it to Todo? yes moves it; no parks it.\n\nReply with one of: yes, no\n\nReply in this thread to answer.",
+    )
+    expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toContain("fl0 suggests building TST-2")
 
     // The agent sees each candidate whole, and the rest of the board for what's done.
     expect(prompts[0]).toContain("Print only the outcome.")
     expect(prompts[0]).toContain("Undo and redo")
   })
 
+  it("moves the ticket to Todo on a yes, and drops the proposed label", async () => {
+    const { plan, end, answer, done } = setup(plan => bots(plan, "Add --quiet"), () => picks("TST-1"))
+    expect(await done).toMatchObject({ status: "waiting" })
+
+    expect(await answer("Yes")).toMatchObject({ status: "succeeded" })
+    expect(plan.issues[0]).toMatchObject({ columnId: TODO, labelIds: [] })
+    expect(end()).toEqual({ id: "end-moved", outcome: "succeeded", reason: "TST-1 to Todo, on Alex's yes" })
+  })
+
+  it("parks the ticket on a no, leaving it in the Backlog", async () => {
+    const { plan, end, answer, done } = setup(plan => bots(plan, "Add --quiet"), () => picks("TST-1"))
+    expect(await done).toMatchObject({ status: "waiting" })
+
+    expect(await answer("no")).toMatchObject({ status: "succeeded" })
+    expect(plan.issues[0]).toMatchObject({ columnId: BACKLOG, labelIds: [PARKED] })
+    expect(end()?.id).toBe("end-parked")
+  })
+
+  it("drops the proposed label when no one answers in a day, leaving the ticket in the Backlog", async () => {
+    const { plan, end, engine, runId, done } = setup(plan => bots(plan, "Add --quiet"), () => picks("TST-1"))
+    expect(await done).toMatchObject({ status: "waiting" })
+    expect(flowJson.nodes.find((n: { id: string }) => n.id === "ask").timeoutMin).toBe(24 * 60)
+
+    expect(await engine.timeout(runId, "ask")).toMatchObject({ status: "succeeded" })
+    expect(plan.issues[0]).toMatchObject({ columnId: BACKLOG, labelIds: [] })
+    expect(end()?.id).toBe("end-no-answer")
+  })
+
   it("offers only fl0-bot's unblocked, unparked Backlog tickets", async () => {
     const { prompts, done } = setup(plan => {
       bots(plan, "the bot's")
       plan.add({ title: "the person's", columnId: BACKLOG, delegateUserId: "u-person" })
-      bots(plan, "parked", { labelIds: [201] })
+      bots(plan, "parked", { labelIds: [PARKED] })
       plan.block(plan.add({ title: "blocker", columnId: 102 }), bots(plan, "blocked"))
     })
 
@@ -92,61 +144,57 @@ describe("fl0-pick-next", () => {
     expect(candidates).not.toMatch(/"title":"(the person's|parked|blocked)"/)
   })
 
-  it("moves nothing when the agent picks nothing, and ends with its reason", async () => {
-    const { plan, comments, end, done } = setup(
-      plan => bots(plan, "M3: Scale up"),
-      () => ({ key: "", why: "Only a milestone is left." }),
-    )
+  it("asks nothing when the agent picks nothing, and ends with its reason", async () => {
+    const { plan, rc, end, done } = setup(plan => bots(plan, "M3: Scale up"), () => ({ key: "", title: "", why: "Only a milestone is left." }))
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(end()?.reason).toBe("Only a milestone is left.")
-    expect(plan.issues[0]!.columnId).toBe(BACKLOG)
-    expect(comments()).toEqual([])
+    expect(end()).toMatchObject({ id: "end-none", reason: "Only a milestone is left." })
+    expect(plan.issues[0]).toMatchObject({ columnId: BACKLOG, labelIds: [] })
+    expect(rc.messages).toEqual([])
   })
 
-  it("moves nothing when the agent names a ticket that isn't a candidate", async () => {
-    const { plan, done } = setup(
+  it("asks nothing when the agent names a ticket that isn't a candidate", async () => {
+    const { plan, rc, end, done } = setup(
       plan => {
         bots(plan, "a candidate")
         plan.add({ title: "someone else's", columnId: BACKLOG })
       },
-      () => ({ key: "TST-2", why: "It looked good." }),
+      () => picks("TST-2"),
     )
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(plan.issues.map(i => i.columnId)).toEqual([BACKLOG, BACKLOG])
+    expect(end()?.id).toBe("end-none")
+    expect(plan.issues[1]!.labelIds).toEqual([])
+    expect(rc.messages).toEqual([])
   })
 
-  it("doesn't ask the agent when Todo already holds 2 tickets", async () => {
+  it("doesn't ask the agent while Todo holds a ticket", async () => {
     const { prompts, end, done } = setup(plan => {
       plan.add({ title: "one", columnId: TODO })
-      plan.add({ title: "two", columnId: TODO })
       bots(plan, "waiting")
     })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(end()?.reason).toBe("Todo has 2 tickets or 5 are in review")
+    expect(end()?.id).toBe("end-busy")
     expect(prompts).toEqual([])
   })
 
-  it("doesn't ask the agent while 5 PRs wait in review", async () => {
-    const { prompts, done } = setup(plan => {
-      for (let i = 0; i < 5; i++) plan.add({ title: `pr ${i}`, columnId: IN_REVIEW })
+  it("doesn't ask again while an earlier pick waits for its answer", async () => {
+    const { prompts, end, done } = setup(plan => {
+      bots(plan, "asked about", { labelIds: [PROPOSED] })
       bots(plan, "waiting")
     })
 
     expect(await done).toMatchObject({ status: "succeeded" })
+    expect(end()?.id).toBe("end-busy")
     expect(prompts).toEqual([])
   })
 
   it("doesn't ask the agent when the Backlog has nothing for fl0-bot", async () => {
-    const { prompts, end, done } = setup(plan => {
-      plan.add({ title: "one", columnId: TODO })
-      plan.add({ title: "the person's", columnId: BACKLOG })
-    })
+    const { prompts, end, done } = setup(plan => plan.add({ title: "the person's", columnId: BACKLOG }))
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(end()?.reason).toBe("nothing in the Backlog is handed to fl0-bot and unblocked")
+    expect(end()).toMatchObject({ id: "end-empty", reason: "nothing in the Backlog is handed to fl0-bot and unblocked" })
     expect(prompts).toEqual([])
   })
 })
