@@ -20,6 +20,7 @@ export function fakePlan() {
       { id: 202, name: "adapters" },
       { id: 203, name: "research" },
       { id: 204, name: "canvas" },
+      { id: 205, name: "proposed" },
     ],
     issueTypes: [{ id: 300, name: "Feature", isDefault: true }],
     assignees: [
