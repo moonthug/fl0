@@ -23,10 +23,13 @@ export interface FakeMessage {
   editedAt?: string
   mentions?: { _id: string; username: string }[]
   reactions?: Record<string, { usernames: string[] }>
+  blocks?: Record<string, unknown>[]
 }
 
 export const FAKE_TOKEN = "rc_fake_secret_token"
 export const FAKE_USER_ID = "fl0BotUserId"
+export const FAKE_APP_SECRET = "fake_app_shared_secret"
+export const FAKE_APP_PATH = "/api/apps/private/appId123/hash456"
 
 class FakeSocket implements Socket {
   onopen: (() => void) | null = null
@@ -72,6 +75,9 @@ export function fakeRocketChat() {
   let seq = 0
   // Set to make every request answer with this status, as a broken or unauthorised server would.
   let failWith: number | undefined
+  // The fl0 App's endpoints: what they were sent, and a status to fail with.
+  const appCalls: { path: string; body: unknown; secret: string | null }[] = []
+  let appFailWith: number | undefined
 
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
   const bad = (error: string, errorType = "error-invalid-params") => json(400, { success: false, error, errorType })
@@ -120,6 +126,19 @@ export function fakeRocketChat() {
     const headers = new Headers(init.headers)
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     const query = Object.fromEntries(url.searchParams)
+    if (path.startsWith(`${FAKE_APP_PATH}/`) && method === "POST") {
+      appCalls.push({ path: path.slice(FAKE_APP_PATH.length), body, secret: headers.get("x-fl0-secret") })
+      if (headers.get("x-fl0-secret") !== FAKE_APP_SECRET) return json(401, { error: "missing or wrong X-Fl0-Secret" })
+      if (appFailWith) return json(appFailWith, { error: "the App failed" })
+      if (path.endsWith("/ask")) {
+        const { room, question } = body as { room: string; question: string }
+        const rid = room.startsWith("#") ? names[room.slice(1)] : room
+        if (!rid) return json(404, { error: `no room ${room}` })
+        return json(200, { roomId: rid, msgId: append(rid, bot._id, question, { blocks: [{ type: "actions", elements: [] }] }) })
+      }
+      if (path.endsWith("/close")) return json(200, { ok: true })
+      return json(404, {})
+    }
     calls.push({ method, path, query, body, userId: headers.get("x-user-id"), authToken: headers.get("x-auth-token") })
 
     if (failWith) return json(failWith, { success: false, status: "error", error: `Invalid token ${FAKE_TOKEN}`, errorType: "error-unauthorized" })
@@ -186,6 +205,12 @@ export function fakeRocketChat() {
       return s
     },
     url: "https://chat.fake",
+    appUrl: `https://chat.fake${FAKE_APP_PATH}`,
+    appCalls,
+    appFail: (status: number | undefined) => void (appFailWith = status),
+    // The App's reply in the thread after a click, posted as the bot with the answer in its block.
+    appAnswer: (tmid: string, value: unknown, by: string, room = rooms.plain) =>
+      append(room, bot._id, `✅ answered by ${by}`, { tmid, blocks: [{ type: "section", blockId: `fl0.answer:${JSON.stringify({ value, by })}`, text: { type: "mrkdwn", text: "✅" } }] }),
     userId: bot._id,
     token: FAKE_TOKEN,
     bot,

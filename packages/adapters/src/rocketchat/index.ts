@@ -1,16 +1,18 @@
 import { siRocketdotchat } from "simple-icons"
 import { defineAdapter } from "../adapter.ts"
-import { RocketChatClient, resolveRocketChatConfig } from "./client.ts"
+import { RocketChatAppClient, RocketChatClient, resolveRocketChatAppConfig, resolveRocketChatConfig } from "./client.ts"
 import { rocketChatChannels } from "./channels.ts"
 import { rocketChatOps } from "./ops.ts"
 import { streamHub } from "./stream.ts"
 import { rocketChatTriggers } from "./triggers.ts"
 
-export { RocketChatClient, RocketChatError, resolveRocketChatConfig, type RocketChatConfig } from "./client.ts"
+export { RocketChatAppClient, RocketChatClient, RocketChatError, resolveRocketChatAppConfig, resolveRocketChatConfig, type RocketChatAppConfig, type RocketChatConfig } from "./client.ts"
 
 export interface RocketChatOptions {
   // Inject a client in tests; otherwise one is made from FL0_ROCKETCHAT_URL, FL0_ROCKETCHAT_USER_ID and FL0_ROCKETCHAT_TOKEN.
   client?: () => Promise<RocketChatClient>
+  // Inject the fl0 App's client in tests; otherwise one is made from FL0_ROCKETCHAT_APP_URL and FL0_ROCKETCHAT_APP_SECRET, or none when both are unset.
+  app?: () => Promise<RocketChatAppClient | undefined>
   onError?: (source: string, error: unknown) => void
 }
 
@@ -26,6 +28,12 @@ export function createRocketChat(options: RocketChatOptions = {}) {
     client.catch(() => (client = undefined))
     return client
   }
+  const app =
+    options.app ??
+    (async () => {
+      const config = resolveRocketChatAppConfig()
+      return config && new RocketChatAppClient(config)
+    })
   const onError = options.onError ?? ((source, error) => console.error(`rocketchat ${source}: ${(error as Error).message ?? error}`))
   // Triggers and channels share one realtime connection, however many runs are waiting.
   const hub = streamHub(connect)
@@ -35,7 +43,7 @@ export function createRocketChat(options: RocketChatOptions = {}) {
     connect: async () => void (await connect()),
     ops: rocketChatOps(connect),
     triggers: rocketChatTriggers(connect, { onError, hub }),
-    channels: rocketChatChannels(connect, hub, error => onError("channel", error)),
+    channels: rocketChatChannels(connect, app, hub, error => onError("channel", error)),
   })
 }
 

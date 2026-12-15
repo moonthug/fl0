@@ -1,0 +1,18 @@
+{
+    "id": "a4769ea2-6b32-4f63-b675-78b15f3d9138",
+    "version": "0.1.0",
+    "requiredApiVersion": "^1.69.0",
+    "iconFile": "icon.png",
+    "author": {
+        "name": "fl0",
+        "homepage": "https://github.com/",
+        "support": "https://github.com/"
+    },
+    "name": "fl0",
+    "nameSlug": "fl-zero",
+    "classFile": "Fl0App.ts",
+    "description": "Posts fl0's questions with buttons and forms, and records each click as a reply in the question's thread.",
+    "implements": [
+        "IUIKitInteractionHandler"
+    ]
+}

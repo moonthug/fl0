@@ -22,6 +22,21 @@ export function resolveRocketChatConfig(env: Record<string, string | undefined> 
   return { url: url!.replace(/\/+$/, ""), userId: userId!, token: token! }
 }
 
+export interface RocketChatAppConfig {
+  // The App's endpoint base, …/api/apps/private/<appId>/<hash>, from its details page.
+  url: string
+  secret: string
+}
+
+// The fl0 App is optional: unset means plain-text questions, half set is a mistake worth stopping on.
+export function resolveRocketChatAppConfig(env: Record<string, string | undefined> = process.env): RocketChatAppConfig | undefined {
+  const url = env.FL0_ROCKETCHAT_APP_URL?.trim()
+  const secret = env.FL0_ROCKETCHAT_APP_SECRET?.trim()
+  if (!url && !secret) return undefined
+  if (!url || !secret) throw new Error(`the rocketchat adapter needs ${url ? "FL0_ROCKETCHAT_APP_SECRET" : "FL0_ROCKETCHAT_APP_URL"} set too, or neither, to use the fl0 App`)
+  return { url: url.replace(/\/+$/, ""), secret }
+}
+
 // Carries the status and errorType only: no request, headers or token, so it is safe to log.
 export class RocketChatError extends Error {
   constructor(readonly status: number, readonly errorType: string | undefined, message: string) {
@@ -42,6 +57,8 @@ export interface Message {
   ts?: unknown
   _updatedAt?: unknown
   mentions?: { _id?: string; username?: string }[]
+  // UIKit blocks; the fl0 App carries a click's answer in one of these.
+  blocks?: { blockId?: unknown }[]
 }
 
 // The part of a WebSocket the realtime API uses, so tests can hand in a fake.
@@ -233,5 +250,50 @@ export class RocketChatClient {
       done = true
       ws.close()
     }
+  }
+}
+
+// Calls the fl0 Rocket.Chat App's endpoints with the shared secret, which never appears in an error.
+export class RocketChatAppClient {
+  constructor(
+    private readonly config: RocketChatAppConfig,
+    private readonly fetcher: typeof fetch = globalThis.fetch,
+  ) {}
+
+  private async post<T>(path: string, body: unknown): Promise<T> {
+    let res: Response
+    try {
+      res = await this.fetcher(`${this.config.url}/${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-fl0-secret": this.config.secret },
+        body: JSON.stringify(body),
+      })
+    } catch (error) {
+      throw new RocketChatError(0, undefined, this.redact(`rocketchat App /${path} failed: ${(error as Error).message ?? error}`))
+    }
+    const text = await res.text()
+    let json: { error?: unknown } & Record<string, unknown> = {}
+    try {
+      json = text ? JSON.parse(text) : {}
+    } catch {}
+    if (!res.ok) {
+      const reason = typeof json.error === "string" ? ` ${json.error}` : ""
+      throw new RocketChatError(res.status, undefined, this.redact(`rocketchat App /${path} returned ${res.status}${reason}`))
+    }
+    return json as T
+  }
+
+  private redact(text: string) {
+    return text.split(this.config.secret).join("[redacted]")
+  }
+
+  async ask(body: { room: string; question: string; options: unknown }): Promise<{ roomId: string; msgId: string }> {
+    const { roomId, msgId } = await this.post<{ roomId?: unknown; msgId?: unknown }>("ask", body)
+    if (typeof roomId !== "string" || typeof msgId !== "string") throw new RocketChatError(200, undefined, "rocketchat App /ask returned no roomId and msgId")
+    return { roomId, msgId }
+  }
+
+  async close(body: { roomId: string; msgId: string; note?: string }): Promise<void> {
+    await this.post("close", body)
   }
 }
