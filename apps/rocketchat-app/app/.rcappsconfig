@@ -1,0 +1,4 @@
+{
+  "url": "http://localhost:3000",
+  "ignoredFiles": ["**/README.md", "**/package.json", "**/tsconfig.json", "**/vitest.config.ts", "**/*.js", "**/*.js.map", "**/*.d.ts", "**/*.test.ts", "**/node_modules/**", "**/dist/**", "**/.*"]
+}

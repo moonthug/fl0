@@ -1,17 +1,18 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { HumanAnswer, HumanOptions } from "@fl0/graph"
-import { RocketChatClient } from "./client.ts"
-import { FAKE_TOKEN, fakeRocketChat } from "./fake.test-helper.ts"
+import { RocketChatAppClient, RocketChatClient, resolveRocketChatAppConfig } from "./client.ts"
+import { FAKE_APP_SECRET, FAKE_TOKEN, fakeRocketChat } from "./fake.test-helper.ts"
 import { createRocketChat } from "./index.ts"
 
 const FORM = { kind: "form" as const, fields: [{ name: "env", label: "Environment", choices: ["dev", "prod"] }, { name: "note", label: "Note" }] }
 
-function setup(rc = fakeRocketChat()) {
+function setup(rc = fakeRocketChat(), withApp = false) {
   vi.useFakeTimers()
   const errors: unknown[] = []
   const adapter = createRocketChat({
     client: async () => new RocketChatClient({ url: rc.url, userId: rc.userId, token: rc.token }, rc.fetch, rc.socket),
     onError: (_, e) => void errors.push(e),
+    app: async () => (withApp ? new RocketChatAppClient({ url: rc.appUrl, secret: FAKE_APP_SECRET }, rc.fetch) : undefined),
   })
   const channel = adapter.channels!.rocketchat!
   const ask = (question = "Ship it?", room: string = "#fl0") =>
@@ -287,5 +288,148 @@ describe("rocketchat channel", () => {
 
     expect(s.errors.length).toBeGreaterThan(0)
     for (const e of s.errors) expect(`${(e as Error).message} ${(e as Error).stack} ${JSON.stringify(e)}`).not.toContain(FAKE_TOKEN)
+  })
+})
+
+describe("rocketchat channel with the fl0 App", () => {
+  const CHOICE = { kind: "choice" as const, choices: ["Yes", "No"] }
+  const appSetup = () => setup(fakeRocketChat(), true)
+
+  it("asks through the App's /ask with the secret when there are options, and marks the reference", async () => {
+    const s = appSetup()
+    const ref = await s.askWith("Ship it?", CHOICE)
+
+    expect(s.rc.appCalls).toEqual([{ path: "/ask", secret: FAKE_APP_SECRET, body: { room: "#fl0", question: "Ship it?", options: CHOICE } }])
+    expect(ref).toEqual({ roomId: s.rc.rooms.plain, msgId: s.rc.messages.at(-1)!._id, options: CHOICE, app: true })
+    expect(s.rc.calls.some(c => c.path === "/api/v1/chat.sendMessage")).toBe(false)
+  })
+
+  it("posts plain text without options, or without the App", async () => {
+    const s = appSetup()
+    expect(await s.ask("Ship it?")).not.toHaveProperty("app")
+    const t = setup()
+    expect(await t.askWith("Ship it?", CHOICE)).not.toHaveProperty("app")
+    expect(s.rc.appCalls).toEqual([])
+    expect(t.rc.messages.at(-1)!.msg).toContain("Reply with one of: Yes, No")
+  })
+
+  it("reads the App's settings from the environment, both or neither", () => {
+    expect(resolveRocketChatAppConfig({})).toBeUndefined()
+    expect(resolveRocketChatAppConfig({ FL0_ROCKETCHAT_APP_URL: "https://chat/api/apps/private/a/h/", FL0_ROCKETCHAT_APP_SECRET: "x" })).toEqual({ url: "https://chat/api/apps/private/a/h", secret: "x" })
+    expect(() => resolveRocketChatAppConfig({ FL0_ROCKETCHAT_APP_URL: "https://chat" })).toThrow(/FL0_ROCKETCHAT_APP_SECRET/)
+    expect(() => resolveRocketChatAppConfig({ FL0_ROCKETCHAT_APP_SECRET: "x" })).toThrow(/FL0_ROCKETCHAT_APP_URL/)
+  })
+
+  it("fails the ask on an App error, without the secret in it", async () => {
+    const s = appSetup()
+    s.rc.appFail(500)
+    const error = await s.askWith("Ship it?", CHOICE).catch(e => e as Error)
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toMatch(/500/)
+    expect((error as Error).message).not.toContain(FAKE_APP_SECRET)
+  })
+
+  it("answers from the App's reply in the thread, by the name it carries, live and on catch-up", async () => {
+    const s = appSetup()
+    const live = await s.askWith("Ship it?", CHOICE)
+    const early = await s.askWith("Where?", FORM)
+    s.rc.appAnswer(early.msgId, { env: "prod", note: "" }, "Sam")
+    const stop = await s.listen([live, early])
+
+    s.rc.appAnswer(live.msgId, "Yes", "Alex Smith")
+    await s.settle()
+    expect(s.answers).toEqual([
+      { ref: early, answer: { env: "prod", note: "" }, by: "Sam" },
+      { ref: live, answer: "Yes", by: "Alex Smith" },
+    ])
+    stop()
+  })
+
+  it("ignores fl0's own replies without an answer, or with a malformed one", async () => {
+    const s = appSetup()
+    const ref = await s.askWith("Ship it?", CHOICE)
+    const stop = await s.listen([ref])
+
+    s.rc.replyInThread(s.rc.bot._id, ref.msgId, "✅ Yes, answered by Alex")
+    s.rc.appAnswer(ref.msgId, 42, "Alex")
+    s.rc.appAnswer(ref.msgId, { env: 1 }, "Alex")
+    await s.settle()
+    expect(s.answers).toEqual([])
+    stop()
+  })
+
+  it("still takes a typed reply to an App question, and only the first of a typed reply and a click", async () => {
+    const s = appSetup()
+    const ref = await s.askWith("Ship it?", CHOICE)
+    const stop = await s.listen([ref])
+
+    s.rc.replyInThread("alex", ref.msgId, "no")
+    s.rc.appAnswer(ref.msgId, "Yes", "Sam")
+    await s.settle()
+    expect(s.answers.map(a => [a.answer, a.by])).toEqual([["No", "alex"]])
+    stop()
+  })
+
+  it("takes the buttons away through /close when a typed reply answers, and still answers if that fails", async () => {
+    const s = appSetup()
+    s.rc.setName("alexId", "Alex")
+    const ref = await s.askWith("Ship it?", CHOICE)
+    const form = await s.askWith("Where?", FORM)
+    const stop = await s.listen([ref, form])
+
+    s.rc.replyInThread("alexId", ref.msgId, "no")
+    await s.settle()
+    expect(s.rc.appCalls.at(-1)).toEqual({ path: "/close", secret: FAKE_APP_SECRET, body: { roomId: ref.roomId, msgId: ref.msgId, note: "✅ No, answered by Alex" } })
+
+    s.rc.appFail(500)
+    s.rc.replyInThread("alexId", form.msgId, "env: dev\nnote: x")
+    await s.settle()
+    expect(s.rc.appCalls.at(-1)).toMatchObject({ path: "/close", body: { note: "✅ env: dev, note: x, answered by Alex" } })
+    expect(s.answers.map(a => a.answer)).toEqual(["No", { env: "dev", note: "x" }])
+    expect(s.errors).toHaveLength(1)
+    stop()
+  })
+
+  it("doesn't call /close after a typed reply to a question asked without the App", async () => {
+    const s = appSetup()
+    const ref = await s.ask()
+    const stop = await s.listen([ref])
+    s.rc.replyInThread("alex", ref.msgId, "yes")
+    await s.settle()
+    expect(s.rc.appCalls).toEqual([])
+    stop()
+  })
+
+  it("takes a click over a later typed reply", async () => {
+    const s = appSetup()
+    const ref = await s.askWith("Ship it?", CHOICE)
+    const stop = await s.listen([ref])
+
+    s.rc.appAnswer(ref.msgId, "Yes", "Sam")
+    s.rc.replyInThread("alex", ref.msgId, "no")
+    await s.settle()
+    expect(s.answers.map(a => [a.answer, a.by])).toEqual([["Yes", "Sam"]])
+    stop()
+  })
+
+  it("closes through the App's /close, and still posts the note when that fails", async () => {
+    const s = appSetup()
+    const ref = await s.askWith("Ship it?", CHOICE)
+    await s.channel.close!(ref, "Answered: Yes")
+    expect(s.rc.appCalls.at(-1)).toEqual({ path: "/close", secret: FAKE_APP_SECRET, body: { roomId: ref.roomId, msgId: ref.msgId, note: "Answered: Yes" } })
+    expect(s.rc.messages.at(-1)).toMatchObject({ tmid: ref.msgId, msg: "Answered: Yes" })
+
+    const other = await s.askWith("Ship it?", CHOICE)
+    s.rc.appFail(500)
+    await s.channel.close!(other, "Timed out")
+    expect(s.rc.messages.at(-1)).toMatchObject({ tmid: other.msgId, msg: "Timed out" })
+    expect(s.errors).toHaveLength(1)
+  })
+
+  it("closes an old reference without the App flag by the note alone", async () => {
+    const s = appSetup()
+    const ref = await s.ask()
+    await s.channel.close!(ref, "Done")
+    expect(s.rc.appCalls).toEqual([])
   })
 })
