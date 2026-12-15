@@ -107,6 +107,17 @@ describe("readyIssues", () => {
   })
 })
 
+describe("readIssue", () => {
+  it("reads one issue by key, with the agent it's delegated to by username", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "the bot's", delegateUserId: "u-bot" })
+    fake.add({ title: "a person's" })
+
+    expect((await run("readIssue", { key: "TST-1" })).issue).toMatchObject({ key: "TST-1", title: "the bot's", delegate: "fl0-bot" })
+    expect((await run("readIssue", { key: "TST-2" })).issue).not.toHaveProperty("delegate")
+  })
+})
+
 describe("moveIssue", () => {
   it("moves to the leftmost column with the stateType, resolved from get_project", async () => {
     const { fake, run } = setup()

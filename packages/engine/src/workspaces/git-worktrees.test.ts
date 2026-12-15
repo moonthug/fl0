@@ -154,7 +154,8 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
 
   it("fails a second run on a branch another run is working", async () => {
     const e = engine()
-    const f = flow("sleep 0.3")
+    // Long enough to outlast the second run's fetches, so the first still holds the branch.
+    const f = flow("sleep 3")
     const runs = [e.start(f, ticket("FL0-6")), e.start(f, ticket("FL0-6"))]
 
     const outcomes = await Promise.all(runs.map(r => e.run(r)))
@@ -224,6 +225,51 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
     expect((await e.run(runId)).status).toBe("succeeded")
     expect(stdout(runId)).toBe(remoteMain())
     expect(git(repo, "rev-parse", "fl0/fl0-22")).toBe(remoteMain())
+  })
+
+  it("carries on from the branch as pushed when it moved on the remote, as a PR's branch does", async () => {
+    const e = engine()
+    const first = e.start(flow(`${commit} && ${push}`), ticket("FL0-27"))
+    expect((await e.run(first)).status).toBe("succeeded")
+    const other = join(dir, "other")
+    execFileSync("git", ["clone", "-q", "-b", "fl0/fl0-27", remote, other])
+    const tip = commitOn(other, "fix.txt")
+    git(other, "push", "-q", "origin", "fl0/fl0-27")
+    expect(git(repo, "rev-parse", "fl0/fl0-27")).not.toBe(tip)
+
+    const again = e.start(flow("git rev-parse HEAD"), ticket("FL0-27"))
+
+    expect((await e.run(again)).status).toBe("succeeded")
+    expect(stdout(again)).toBe(tip)
+    expectMainCheckoutUntouched()
+  })
+
+  it("starts from the pushed branch when no local branch exists, as on another machine", async () => {
+    const other = join(dir, "other")
+    execFileSync("git", ["clone", "-q", remote, other])
+    git(other, "checkout", "-qb", "fl0/fl0-28")
+    const tip = commitOn(other, "pr.txt")
+    git(other, "push", "-q", "origin", "fl0/fl0-28")
+    const e = engine()
+    const runId = e.start(flow("git rev-parse HEAD"), ticket("FL0-28"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    expect(stdout(runId)).toBe(tip)
+  })
+
+  it("keeps a local branch with commits the remote lacks, rather than drop them", async () => {
+    const e = engine()
+    const first = e.start(flow(`${commit} && ${push}`), ticket("FL0-29"))
+    expect((await e.run(first)).status).toBe("succeeded")
+    const wt = join(dir, "wt-29")
+    git(repo, "worktree", "add", "-q", wt, "fl0/fl0-29")
+    const ahead = commitOn(wt, "local.txt")
+    git(repo, "worktree", "remove", "--force", wt)
+
+    const again = e.start(flow("git rev-parse HEAD"), ticket("FL0-29"))
+
+    expect((await e.run(again)).status).toBe("succeeded")
+    expect(stdout(again)).toBe(ahead)
   })
 
   it("starts from the last fetched origin/main and says so when the fetch fails", async () => {
@@ -340,8 +386,7 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
     expect(opened(second)).toMatchObject({ base: tip })
   })
 
-  it("keeps a reused branch whose own commits are only on the remote", async () => {
-    const left = git(repo, "rev-parse", "main")
+  it("moves a reused branch on to its own commits on the remote", async () => {
     git(repo, "branch", "fl0/fl0-10")
     const pushed = git(repo, "commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "pushed elsewhere")
     git(repo, "push", "-q", "origin", `${pushed}:refs/heads/fl0/fl0-10`)
@@ -351,9 +396,9 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
     const runId = e.start(flow("git rev-parse HEAD"), ticket("FL0-10"))
 
     expect((await e.run(runId)).status).toBe("succeeded")
-    expect(stdout(runId)).toBe(left)
-    expect(opened(runId)).toMatchObject({ base: left })
-    expect(git(repo, "rev-parse", "fl0/fl0-10")).toBe(left)
+    expect(stdout(runId)).toBe(pushed)
+    expect(opened(runId)).toMatchObject({ base: pushed })
+    expect(git(repo, "rev-parse", "fl0/fl0-10")).toBe(pushed)
   })
 
   it("keeps a reused branch that has unpushed commits of its own", async () => {

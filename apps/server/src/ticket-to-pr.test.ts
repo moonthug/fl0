@@ -10,10 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/fl0-ticket-to-pr.json", import.meta.url), "utf8"))
 const POLL_SEC = 5
+const DEFAULT_COMMENTS = [{ id: 1, body: "Errors still print under --quiet.", author: "alex", createdAt: "2026-12-10T12:00:00Z", replyTo: null }]
 const ok = (value: unknown): GhResult => ({ exitCode: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" })
 
 // The real Flow and store nodes; agents, scripts and gates are stand-ins that answer by node id.
-function setup(agents: Record<string, (visit: number) => unknown>, gateExits: number[] = [0], changed = "apps/server/src/cli.ts\n") {
+function setup(agents: Record<string, (visit: number) => unknown>, gateExits: number[] = [0], changed = "apps/server/src/cli.ts\n", openPrs: unknown[] = [], comments = DEFAULT_COMMENTS) {
   const plan = fakePlan()
   const issue = plan.add({ title: "Add a --quiet flag", description: "fl0 run prints every event; --quiet prints only the outcome." })
   const ghCalls: string[][] = []
@@ -32,7 +33,7 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
       ghCalls.push(args)
       const line = args.join(" ")
       if (line.startsWith("repo view")) return ok({ nameWithOwner: "moonthug/fl0", defaultBranchRef: { name: "main" } })
-      if (line.startsWith("pr list")) return ok([])
+      if (line.startsWith("pr list")) return ok(openPrs)
       if (line.startsWith("pr create")) return ok("https://github.com/moonthug/fl0/pull/7\n")
       if (line.startsWith("pr edit 7")) return ok("https://github.com/moonthug/fl0/pull/7\n")
       if (line.startsWith("api --method POST repos/moonthug/fl0/issues/7/comments")) return ok({ id: 1, html_url: "https://github.com/moonthug/fl0/pull/7#issuecomment-1" })
@@ -103,7 +104,6 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const log = new MemoryEventLog()
   const engine = new Engine({ log, workspaces, channels, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters), human: new HumanExecutor(channels) } })
   const flow = Flow.parse(flowJson)
-  const comments = [{ id: 1, body: "Errors still print under --quiet.", author: "alex", createdAt: "2026-12-10T12:00:00Z", replyTo: null }]
   const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description, comments } }
   const runId = engine.start(flow, trigger)
 
@@ -220,6 +220,21 @@ describe("fl0-ticket-to-pr", () => {
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(prComment(ghCalls)!.join(" ")).toContain("**Complexity:** 3/5, so reviewed with `claude-opus-5-5`. One flag in one file.")
+  })
+
+  it("reworks the same PR from a review on the ticket: triage, build and the ticket review read it, and every review sees the whole branch", async () => {
+    const review = { id: 2, body: "**Review of PR #7: changes requested by alex**\nhttps://github.com/moonthug/fl0/pull/7\n\nErrors must still print.", author: "fl0", createdAt: "2026-12-11T12:00:00Z", replyTo: null }
+    const pr = { number: 7, title: "TST-1 Add a --quiet flag", url: "https://github.com/moonthug/fl0/pull/7", headRefName: "fl0/TST-1", baseRefName: "main", state: "OPEN", isDraft: false, author: { login: "fl0-app[bot]" } }
+    const { prompts, ghCalls, done } = setup({ triage: clear, build: built, ...reviewers }, [0], undefined, [pr], [...DEFAULT_COMMENTS, review])
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    for (const id of ["triage", "build", "review"]) {
+      expect(prompts[id]![0]).toContain("Errors must still print.")
+      expect(prompts[id]![0]).toMatch(/headed \*\*Review of PR #…\*\*/)
+    }
+    for (const id of ["score", "review", "code-review"]) expect(prompts[id]![0]).toContain("git diff --cached $(git merge-base HEAD origin/main)")
+    expect(ghCalls.some(c => c[0] === "pr" && c[1] === "create")).toBe(false)
+    expect(prComment(ghCalls)!.join(" ")).toContain("repos/moonthug/fl0/issues/7/comments")
   })
 
   it("describes the PR with the last build's summary, which build is told to write in full for the whole change", async () => {
@@ -345,11 +360,24 @@ describe("fl0-ticket-to-pr", () => {
     expect(visits.build).toBeUndefined()
     expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
     expect(fl0Comments(plan).at(-1)).toMatch(/TST-1 \(Add a --quiet flag\): Quiet for errors too\?/)
-    expect(ghCalls).toEqual([])
+    expect(ghCalls.map(c => c.slice(0, 2).join(" "))).toEqual(["repo view", "pr list"])
 
     expect(asked(rc)).toHaveLength(1)
     expect(asked(rc)[0]).toMatchObject({ rid: rc.rooms.plain })
     expect(asked(rc)[0]!.msg).toMatch(/TST-1[\s\S]*Quiet for errors too\?[\s\S]*Reply in this thread/)
+  })
+
+  it("also asks on the ticket's open PR, saying where to answer, when triage of a rework finds the review unclear", async () => {
+    const pr = { number: 7, title: "TST-1 Add a --quiet flag", url: "https://github.com/moonthug/fl0/pull/7", headRefName: "fl0/TST-1", baseRefName: "main", state: "OPEN", isDraft: false, author: { login: "fl0-app[bot]" } }
+    const { rc, ghCalls, done } = setup({ triage: unclear("Which errors?"), build: built }, [0], undefined, [pr])
+
+    expect(await done).toMatchObject({ status: "waiting" })
+    expect(ghCalls.find(c => c[0] === "pr" && c[1] === "list")).toEqual(expect.arrayContaining(["--head", "fl0/TST-1", "--state", "open"]))
+    expect(prComment(ghCalls)).toEqual(expect.arrayContaining([
+      "body=**fl0 needs an answer before it can carry on with TST-1:** Which errors?\n\nAnswer in the thread in #fl0 on Rocket.Chat, or in a comment on TST-1.",
+    ]))
+    expect(prComment(ghCalls)!.join(" ")).toContain("repos/moonthug/fl0/issues/7/comments")
+    expect(asked(rc)).toHaveLength(1)
   })
 
   it("resumes the same run on a reply in the Rocket.Chat thread: back to In Progress, triage again with the answer, then build and open the PR", async () => {
