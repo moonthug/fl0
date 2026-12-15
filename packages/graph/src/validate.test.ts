@@ -234,6 +234,13 @@ describe("validateFlow", () => {
     expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "nodes.fix.prompt" }] })
   })
 
+  it("rejects an agent's model that reads a node that does not exist", () => {
+    const f = clone()
+    f.nodes.find((n: { id: string }) => n.id === "fix").model = "{{nodes.ghost.output.stdout}}"
+
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "nodes.fix.model", message: "unknown reference {{nodes.ghost.output.stdout}}" }] })
+  })
+
   it("rejects a branch name that reads a node's output", () => {
     const f = clone()
     f.workspace = { type: "worktree", branch: "fl0/{{nodes.triage.output.summary}}" }

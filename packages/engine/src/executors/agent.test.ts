@@ -101,6 +101,17 @@ describe("AgentExecutor", () => {
     })
   })
 
+  it("renders a templated model, and leaves the default model when it renders empty", async () => {
+    const { query, calls } = stubQuery([success({ summary: "1" }), success({ summary: "2" })])
+    const flow = agentFlow({ prompt: "go", model: " {{trigger.model}}\n" }, { prompt: "go", model: "{{trigger.missing}}" })
+    const e = engine(query)
+    const runId = e.start(flow, { model: "claude-haiku-5-5" })
+
+    expect(await e.run(runId)).toEqual({ status: "succeeded", reason: undefined })
+    expect(calls[0]!.options?.model).toBe("claude-haiku-5-5")
+    expect(calls[1]!.options?.model).toBeUndefined()
+  })
+
   it("resumes the node's own earlier session when it runs again", async () => {
     const { query, calls } = stubQuery([success({ summary: "1" }), success({ summary: "2" })])
     const flow = Flow.parse({

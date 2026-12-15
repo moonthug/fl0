@@ -56,10 +56,12 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const commands: string[][] = []
   const scripts: string[] = []
   const prompts: Record<string, string[]> = {}
+  const models: Record<string, string[]> = {}
   const visit = (id: string) => (visits[id] = (visits[id] ?? 0) + 1)
   const agent: Executor<"agent"> = {
     run: async (node, ctx): Promise<NodeResult> => {
       ;(prompts[node.id] ??= []).push(renderTemplate(node.prompt, ctx.data))
+      ;(models[node.id] ??= []).push(renderTemplate(node.model ?? "", ctx.data))
       // The browser review saves a screenshot per round, as the real one does in .fl0/review/.
       if (node.id === "browser-review") {
         mkdirSync(join(ctx.workspace, ".fl0/review"), { recursive: true })
@@ -73,6 +75,16 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
     run: async (node, ctx) => {
       commands.push(node.cmd.map(part => renderTemplate(part, ctx.data)))
       scripts.push(node.id)
+
+      // The model picker is the Flow's real command, so its score-to-model mapping is what's tested.
+      if (node.id === "model") {
+        const [file, ...args] = commands.at(-1)!
+        try {
+          return { kind: "finished", output: { exitCode: 0, stdout: execFileSync(file!, args, { encoding: "utf8" }), durationMs: 1 } }
+        } catch (error) {
+          return { kind: "finished", output: { exitCode: (error as { status: number }).status, stdout: String((error as { stderr: string }).stderr), durationMs: 1 } }
+        }
+      }
 
       // The question counter prints its round, as the real one adds 1 to its last output.
       const stdout = node.id === "scope" ? changed : node.id === "asked" ? `${visit(node.id)}\n` : ""
@@ -95,7 +107,7 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description, comments } }
   const runId = engine.start(flow, trigger)
 
-  return { plan, rc, issue, gitCalls, ghCalls, visits, commands, scripts, prompts, adapters, engine, runId, done: engine.run(runId) }
+  return { plan, rc, issue, gitCalls, ghCalls, visits, commands, scripts, prompts, models, adapters, engine, runId, done: engine.run(runId) }
 }
 
 describe("fl0-ticket-to-pr", () => {
@@ -124,7 +136,8 @@ describe("fl0-ticket-to-pr", () => {
   })
 
   const browserReject = () => ({ ...reject(), screenshots: ["/tmp/review/1-quiet.png"] })
-  const reviewers = { review: approve, "code-review": approve, "browser-review": () => ({ ...approve(), screenshots: [] }) }
+  const scored = (score: number) => () => ({ score, why: "One flag in one file." })
+  const reviewers = { score: scored(2), review: approve, "code-review": approve, "browser-review": () => ({ ...approve(), screenshots: [] }) }
   const prComment = (ghCalls: string[][]) => ghCalls.find(c => c[0] === "api" && c[3]?.endsWith("/comments"))
 
   it("takes a clear ticket to In Progress, builds it until the gates pass, pushes and links the PR, then moves the ticket to In Review", async () => {
@@ -134,7 +147,7 @@ describe("fl0-ticket-to-pr", () => {
     expect(visits.build).toBe(2)
     expect(plan.calls.filter(c => c.tool === "update_issue").map(c => c.args.columnId)).toEqual([102, 105])
     expect(plan.issues[0]!.columnId).toBe(105)
-    expect(scripts).toEqual(["install", "scope", "publish"])
+    expect(scripts).toEqual(["install", "model", "scope", "publish"])
     expect(commands.at(-1)).toContain(`${issue.identifier} Add a --quiet flag`)
     expect(ghCalls.find(c => c[1] === "create")).toEqual(expect.arrayContaining(["--head", `fl0/${issue.identifier}`, "--repo", "moonthug/fl0"]))
     expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toBe("Pull request: https://github.com/moonthug/fl0/pull/7")
@@ -169,6 +182,43 @@ describe("fl0-ticket-to-pr", () => {
     expect(visits).toMatchObject({ review: 1, "code-review": 1 })
     expect(visits["browser-review"]).toBeUndefined()
     expect(prComment(ghCalls)!.join(" ")).toContain("**Code and tests:** Matches the ticket.")
+  })
+
+  it.each([
+    [1, "claude-haiku-5-5"],
+    [2, "claude-sonnet-5-5"],
+    [3, "claude-opus-5-5"],
+    [4, "claude-opus-5-5"],
+    [5, "claude-fable-5-2"],
+  ])("scores the change once the gates pass, and a score of %i has %s review it", async (score, model) => {
+    const { models, done } = setup({ triage: clear, build: built, ...reviewers, score: scored(score) })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(models.score).toEqual(["claude-sonnet-5-5"])
+    expect(models.review).toEqual([model])
+    expect(models["code-review"]).toEqual([model])
+  })
+
+  it("builds the first round on the default model, and the rework on the model the score picked", async () => {
+    const { models, visits, done } = setup({ triage: clear, build: built, ...reviewers, score: scored(5), review: (n: number) => (n === 1 ? reject() : approve()) })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(visits.score).toBe(2)
+    expect(models.build).toEqual(["", "claude-fable-5-2"])
+  })
+
+  it("browser-reviews on the model the score picked", async () => {
+    const { models, done } = setup({ triage: clear, build: built, ...reviewers, score: scored(4) }, [0], "apps/web/src/App.tsx\n")
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(models["browser-review"]).toEqual(["claude-opus-5-5"])
+  })
+
+  it("states the score, why, and the model in the reviews it posts on the PR", async () => {
+    const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers, score: scored(3) })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(prComment(ghCalls)!.join(" ")).toContain("**Complexity:** 3/5, so reviewed with `claude-opus-5-5`. One flag in one file.")
   })
 
   it("describes the PR with the last build's summary, which build is told to write in full for the whole change", async () => {

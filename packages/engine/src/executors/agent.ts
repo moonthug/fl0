@@ -60,7 +60,7 @@ export class AgentExecutor implements Executor<"agent"> {
 
     return {
       cwd: ctx.workspace,
-      model: node.model,
+      model: this.model(node, ctx),
       maxTurns: node.maxTurns,
       // The SDK caps one call; the run's total is fl0's to enforce, so a node never gets more than the run has left.
       maxBudgetUsd: Math.min(node.budgetUsd, ctx.remainingUsd),
@@ -79,6 +79,13 @@ export class AgentExecutor implements Executor<"agent"> {
       abortController,
       ...(resume ? { resume } : {}),
     }
+  }
+
+  // A templated model can pick itself from an earlier node's output; one that renders empty falls back to the default model.
+  private model(node: AgentNode, ctx: RunContext): string | undefined {
+    const model = node.model && renderTemplate(node.model, ctx.data).trim()
+
+    return model || undefined
   }
 
   private result(message: ResultMessage, node: AgentNode, ctx: RunContext): Exclude<NodeResult, { kind: "waiting" }> {

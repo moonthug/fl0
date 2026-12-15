@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 9,
+  "version": 10,
   "policy": {
     "budgetUsd": 13,
     "guard": [
@@ -246,7 +246,8 @@
       },
       "maxTurns": 120,
       "budgetUsd": 5,
-      "session": "resume"
+      "session": "resume",
+      "model": "{{nodes.model.output.stdout}}"
     },
     {
       "id": "gates",
@@ -261,6 +262,64 @@
         "pnpm typecheck && pnpm test && pnpm fl0 validate"
       ],
       "timeoutSec": 1800
+    },
+    {
+      "id": "score",
+      "label": "Score the complexity",
+      "x": 1500,
+      "y": 420,
+      "join": "any",
+      "type": "agent",
+      "prompt": "You are scoring how complex a change to fl0 is, the repo in your working directory, for ticket {{trigger.issue.key}}. The score picks the model that reviews it and builds any rework. See the change with `git add -A && git diff --cached HEAD`; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\nScore it from 1 to 5:\n1. Trivial: a typo, a copy change, a config value or a one-line fix.\n2. Small: one module, an obvious approach and straightforward tests.\n3. Moderate: several files in one package, or a new behaviour with edge cases to test.\n4. Involved: across packages, or changes to the engine, the graph schema, an adapter's protocol, concurrency or persistence.\n5. Hard: a subtle design call, many interacting parts, security or data-loss risk, or something hard to undo.\n\nJudge the risk and how much reasoning a reviewer needs, not the line count: a long mechanical change can be a 2. In `why`, give the reason in one sentence.",
+      "skills": [],
+      "tools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash"
+      ],
+      "model": "claude-sonnet-5-5",
+      "output": {
+        "type": "object",
+        "required": [
+          "score",
+          "why"
+        ],
+        "properties": {
+          "score": {
+            "type": "integer",
+            "enum": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ]
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
+      "maxTurns": 30,
+      "budgetUsd": 0.5,
+      "session": "fresh"
+    },
+    {
+      "id": "model",
+      "label": "Pick the model: 1 Haiku, 2 Sonnet, 3-4 Opus, 5 Fable",
+      "x": 1800,
+      "y": 420,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "sh",
+        "-c",
+        "case \"$1\" in 1) m=claude-haiku-5-5 ;; 2) m=claude-sonnet-5-5 ;; 3|4) m=claude-opus-5-5 ;; 5) m=claude-fable-5-2 ;; *) echo \"no model for score '$1'\" >&2; exit 1 ;; esac; printf %s \"$m\"",
+        "sh",
+        "{{nodes.score.output.score}}"
+      ],
+      "timeoutSec": 10
     },
     {
       "id": "review",
@@ -301,7 +360,8 @@
       },
       "maxTurns": 60,
       "budgetUsd": 1,
-      "session": "fresh"
+      "session": "fresh",
+      "model": "{{nodes.model.output.stdout}}"
     },
     {
       "id": "code-review",
@@ -342,7 +402,8 @@
       },
       "maxTurns": 80,
       "budgetUsd": 1.5,
-      "session": "fresh"
+      "session": "fresh",
+      "model": "{{nodes.model.output.stdout}}"
     },
     {
       "id": "scope",
@@ -415,7 +476,8 @@
       },
       "maxTurns": 80,
       "budgetUsd": 1.5,
-      "session": "fresh"
+      "session": "fresh",
+      "model": "{{nodes.model.output.stdout}}"
     },
     {
       "id": "shots",
@@ -562,7 +624,7 @@
       "op": "comment",
       "args": {
         "number": "{{nodes.pr.output.number}}",
-        "body": "**Reviews from the fl0-ticket-to-pr Flow**\n\n**Against the ticket:** {{nodes.review.output.summary}}\n\n**Code and tests:** {{nodes.code-review.output.summary}}\n\n**In the browser:** {{nodes.browser-review.output.summary}}"
+        "body": "**Reviews from the fl0-ticket-to-pr Flow**\n\n**Complexity:** {{nodes.score.output.score}}/5, so reviewed with `{{nodes.model.output.stdout}}`. {{nodes.score.output.why}}\n\n**Against the ticket:** {{nodes.review.output.summary}}\n\n**Code and tests:** {{nodes.code-review.output.summary}}\n\n**In the browser:** {{nodes.browser-review.output.summary}}"
       }
     },
     {
@@ -732,11 +794,23 @@
       "port": "fail"
     },
     {
-      "id": "gates-review",
+      "id": "gates-score",
       "from": "gates",
-      "to": "review",
+      "to": "score",
       "label": "pass",
       "port": "pass"
+    },
+    {
+      "id": "score-model",
+      "from": "score",
+      "to": "model",
+      "port": "out"
+    },
+    {
+      "id": "model-review",
+      "from": "model",
+      "to": "review",
+      "port": "out"
     },
     {
       "id": "review-pass",
