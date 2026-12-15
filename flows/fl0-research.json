@@ -1,7 +1,7 @@
 {
   "id": "fl0-research",
   "name": "FL0 daily research",
-  "version": 2,
+  "version": 3,
   "policy": {
     "budgetUsd": 4,
     "guard": [],
@@ -116,6 +116,15 @@
         "labels": "research",
         "state": "backlog"
       }
+    },
+    {
+      "id": "end",
+      "label": "Ideas filed",
+      "x": 1200,
+      "y": 0,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
     }
   ],
   "edges": [
@@ -135,6 +144,12 @@
       "id": "research-file",
       "from": "research",
       "to": "file",
+      "port": "out"
+    },
+    {
+      "id": "file-end",
+      "from": "file",
+      "to": "end",
       "port": "out"
     }
   ]

@@ -21,8 +21,9 @@ const handWritten = {
   nodes: [
     { type: "trigger", id: "start", label: "Go", source: "manual", x: 0, y: 0 },
     { type: "script", id: "say", label: "Say", cmd: ["node", "-e", "0"], x: 200, y: 0 },
+    { type: "end", id: "done", label: "Done", x: 400, y: 0 },
   ],
-  edges: [{ to: "say", from: "start", id: "start-say" }],
+  edges: [{ to: "say", from: "start", id: "start-say" }, { to: "done", from: "say", id: "say-done" }],
 }
 
 const catalog = { github: { ops: { "pr.open": { input: z.object({ title: z.string() }) } }, triggers: {} } }
@@ -105,6 +106,8 @@ describe("PUT /api/flows/:id", () => {
     expect((await answer(res)).issues).toEqual([
       { path: "nodes.think.skills", message: 'unknown skill "no-such-skill"' },
       { path: "nodes.open.op", message: 'github has no op "pr.close"; it has: pr.open' },
+      { path: "nodes.think", message: "think has nowhere to go; add an End" },
+      { path: "nodes.open", message: "open has nowhere to go; add an End" },
     ])
     expect(JSON.parse(readFileSync(join(dir, "demo.json"), "utf8"))).toEqual(handWritten)
   })
@@ -218,7 +221,7 @@ describe("runs", () => {
     app.request(`/api/flows/${id}/runs`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }) })
 
   it("takes a stop request from fl0 stop for one of its runs, and stops that run alone", async () => {
-    writeFileSync(join(dir, "slow.json"), JSON.stringify({ ...handWritten, id: "slow", nodes: [handWritten.nodes[0], { ...handWritten.nodes[1], cmd: ["node", "-e", "setTimeout(() => {}, 1500)"] }] }))
+    writeFileSync(join(dir, "slow.json"), JSON.stringify({ ...handWritten, id: "slow", nodes: [handWritten.nodes[0], { ...handWritten.nodes[1], cmd: ["node", "-e", "setTimeout(() => {}, 1500)"] }, handWritten.nodes[2]] }))
     const db = openDb(join(dir, "db/fl0.db"))
     const waits = processWaits("serve", db, { engine, log, load: async () => undefined, pollMs: 20 })
     app = make({ waits })
@@ -266,7 +269,7 @@ describe("runs", () => {
   })
 
   it("serves a script node's output lines with the run's events", async () => {
-    writeFileSync(join(dir, "echo.json"), JSON.stringify({ ...handWritten, id: "echo", nodes: [handWritten.nodes[0], { ...handWritten.nodes[1], cmd: ["node", "-e", "console.log('hello')"] }] }))
+    writeFileSync(join(dir, "echo.json"), JSON.stringify({ ...handWritten, id: "echo", nodes: [handWritten.nodes[0], { ...handWritten.nodes[1], cmd: ["node", "-e", "console.log('hello')"] }, handWritten.nodes[2]] }))
     const { runId } = (await (await start("echo")).json()) as { runId: string }
     await finished(runId)
 
@@ -293,8 +296,9 @@ describe("runs", () => {
         handWritten.nodes[0],
         { type: "agent", id: "think", label: "Think", prompt: "go", output: {}, x: 200, y: 0 },
         { type: "gate", id: "check", label: "Check", cmd: ["node", "-e", "console.error('nope')"], x: 400, y: 0 },
+        { type: "end", id: "done", label: "Done", x: 600, y: 0 },
       ],
-      edges: [{ id: "s-t", from: "start", to: "think" }, { id: "t-c", from: "think", to: "check" }],
+      edges: [{ id: "s-t", from: "start", to: "think" }, { id: "t-c", from: "think", to: "check" }, { id: "c-d", from: "check", to: "done", port: "fail" }],
     }))
 
     const { runId } = (await (await start("talk")).json()) as { runId: string }

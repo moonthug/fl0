@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -72,7 +73,10 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
       commands.push(node.cmd.map(part => renderTemplate(part, ctx.data)))
       scripts.push(node.id)
 
-      return { kind: "finished", output: { exitCode: 0, stdout: node.id === "scope" ? changed : "", durationMs: 1 } }
+      // The question counter prints its round, as the real one adds 1 to its last output.
+      const stdout = node.id === "scope" ? changed : node.id === "asked" ? `${visit(node.id)}\n` : ""
+
+      return { kind: "finished", output: { exitCode: 0, stdout, durationMs: 1 } }
     },
   }
   const gate: Executor<"gate"> = {
@@ -331,6 +335,18 @@ describe("fl0-ticket-to-pr", () => {
     expect(fl0Comments(plan).at(-1)).toBe("No answer in 3 days; still Blocked. Move it to Todo once it's clearer.")
   })
 
+  it("counts its rounds of questions with a script that adds 1 to its last output", () => {
+    const asked = flowJson.nodes.find((n: { id: string }) => n.id === "asked")
+    const round = (last: string) => {
+      const [cmd, ...args] = asked.cmd.map((part: string) => renderTemplate(part, { nodes: { asked: { output: { stdout: last } } } }))
+
+      return execFileSync(cmd, args, { encoding: "utf8" })
+    }
+
+    expect(round("")).toBe("1\n")
+    expect(round("3\n")).toBe("4\n")
+  })
+
   it("stops after 3 rounds of questions, with a note, and leaves the ticket Blocked", async () => {
     const { plan, visits, engine, runId, done } = setup({ triage: n => unclear(`Question ${n}?`)(), build: built })
     expect(await done).toMatchObject({ status: "waiting" })
@@ -338,7 +354,7 @@ describe("fl0-ticket-to-pr", () => {
     for (const n of [1, 2]) expect(await engine.answer(runId, "ask", `Answer ${n}`)).toMatchObject({ status: "waiting" })
     const last = await engine.answer(runId, "ask", "Answer 3")
 
-    expect(last).toMatchObject({ status: "stuck", reason: expect.stringContaining("clear-no reached its limit of 3") })
+    expect(last).toEqual({ status: "failed", reason: "fl0 asked 3 questions and the ticket is still unclear" })
     expect(visits.triage).toBe(4)
     expect(visits.build).toBeUndefined()
     expect(fl0Comments(plan).filter(b => b.startsWith("fl0 needs an answer"))).toHaveLength(3)

@@ -156,10 +156,10 @@ describe("fl0-pr-merge", () => {
     expect(mergeCalls()).toHaveLength(1)
   })
 
-  it("says so on the PR, and neither pushes nor merges, when the agent can't resolve the conflicts", async () => {
+  it("says so on the PR, neither pushes nor merges, and fails the run when the agent can't resolve the conflicts", async () => {
     const { ran, pushes, mergeCalls, comments, plan, done } = setup({ mergeable: false, rebase: "conflicts", resolved: false })
 
-    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(await done).toEqual({ status: "failed", reason: "the agent couldn't resolve the conflicts" })
     expect(ran).toEqual(["rebase", "resolve"])
     expect(pushes()).toEqual([])
     expect(mergeCalls()).toEqual([])
@@ -167,10 +167,10 @@ describe("fl0-pr-merge", () => {
     expect(plan.issues[0]!.columnId).toBe(105)
   })
 
-  it("says so on the PR, and neither pushes nor merges, when the checks fail after the rebase", async () => {
+  it("says so on the PR, neither pushes nor merges, and fails the run when the checks fail after the rebase", async () => {
     const { pushes, mergeCalls, comments, done } = setup({ mergeable: false, checksExit: 1 })
 
-    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(await done).toEqual({ status: "failed", reason: "the checks failed after the rebase" })
     expect(pushes()).toEqual([])
     expect(mergeCalls()).toEqual([])
     expect(comments()[0]).toMatch(/typecheck, tests or validate failed[\s\S]*1 test failed: quiet.test.ts/)

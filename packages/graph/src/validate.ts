@@ -42,9 +42,10 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkAdapters(flow, context.adapters),
     ...checkChannels(flow, context.adapters),
     ...checkGuard(flow),
+    ...deadEnds(flow),
   ]
 
-  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...deadEnds(flow)] }
+  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: guessedPorts(flow) }
 }
 
 // A port the upgrade guessed from a `when` that can't say which it means; the Flow still loads.
@@ -57,7 +58,7 @@ function guessedPorts(flow: Flow): Issue[] {
   })
 }
 
-// A node other than an End with no edge out stops its branch without saying how it went.
+// A node other than an End with no edge out would stop its branch without saying how it went.
 export function deadEnds({ nodes, edges }: Pick<Flow, "nodes" | "edges">): Issue[] {
   return nodes
     .filter(n => n.type !== "end" && !edges.some(e => e.from === n.id))

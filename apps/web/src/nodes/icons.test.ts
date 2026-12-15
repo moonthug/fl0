@@ -1,6 +1,7 @@
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Node, NODE_TYPES, validateFlow, type FlowNode, type OutputCatalog } from "@fl0/graph"
+import { ended } from "@fl0/graph/testing"
 import { describe, expect, it } from "vitest"
 import { draftNode } from "../lib/draft.ts"
 import { iconFor, NodeIcon } from "./icons.tsx"
@@ -90,14 +91,14 @@ describe("NodeIcon", () => {
 
 describe("a Flow saved with the old one-channel human node", () => {
   it("loads with its channel as a list, and keeps its icon", () => {
-    const result = validateFlow({
+    const result = validateFlow(ended({
       id: "old", name: "Old", version: 1, policy: { budgetUsd: 1 },
       nodes: [
         { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
         { id: "ask", type: "human", label: "Ask", channel: "telegram", question: "Ok?", timeoutMin: 5, x: 0, y: 0 },
       ],
       edges: [{ id: "s-a", from: "start", to: "ask" }],
-    })
+    }))
     const ask = result.ok ? result.flow.nodes[1]! : undefined
 
     expect(ask).toMatchObject({ channels: [{ type: "telegram" }] })

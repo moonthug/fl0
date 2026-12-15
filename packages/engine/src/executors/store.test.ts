@@ -47,10 +47,15 @@ function run(flowJson: unknown, adapters: Record<string, Adapter>, trigger: unkn
 const outputs = (log: MemoryEventLog, runId: string) =>
   Object.fromEntries(log.read(runId).flatMap(e => (e.kind === "node.finished" ? [[e.nodeId, e.output]] : [])))
 
+// Store nodes one after another, from a trigger to an End.
 const chain = (nodes: Record<string, unknown>[]) => ({
   id: "store-test", name: "Store test", version: 1, policy: { budgetUsd: 1 },
-  nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, ...nodes.map(n => ({ type: "store", label: "Store", ...at, ...n }))],
-  edges: nodes.map((n, i) => ({ id: `e${i}`, from: i ? nodes[i - 1]!.id : "start", to: n.id })),
+  nodes: [
+    { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+    ...nodes.map(n => ({ type: "store", label: "Store", ...at, ...n })),
+    { id: "end", type: "end", label: "End", ...at },
+  ],
+  edges: [...nodes, { id: "end" }].map((n, i) => ({ id: `e${i}`, from: i ? nodes[i - 1]!.id : "start", to: n.id })),
 })
 
 describe("StoreExecutor", () => {
@@ -72,7 +77,7 @@ describe("StoreExecutor", () => {
       { id: "note", adapter: "itsaplan", op: "comment", args: { key: "{{trigger.issue.key}}", body: "{{nodes.pr.output.url}} is {{nodes.checks.output.state}}" } },
     ])
 
-    expect(validateFlow(flow, { adapters })).toEqual({ ok: true, flow: expect.anything(), warnings: [{ path: "nodes.note", message: "note has nowhere to go; add an End" }] })
+    expect(validateFlow(flow, { adapters })).toEqual({ ok: true, flow: expect.anything(), warnings: [] })
     const { log, runId, done } = run(flow, adapters, { issue: { key: "TST-1" }, branch: "fl0/TST-1" })
 
     expect(await done).toEqual({ status: "succeeded", reason: undefined })

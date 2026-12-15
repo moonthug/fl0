@@ -2,10 +2,14 @@ import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import { renderOptions } from "./templates.ts"
-import { issueTarget, validateFlow } from "./validate.ts"
+import { ended } from "./testing.ts"
+import { issueTarget, validateFlow as validateAsIs } from "./validate.ts"
 
 const bugToPr = JSON.parse(readFileSync(new URL("../../../flows/bug-to-pr.json", import.meta.url), "utf8"))
 const clone = () => structuredClone(bugToPr)
+
+// Most of these tests are about something else, so their Flows get an End wherever a branch stops.
+const validateFlow: typeof validateAsIs = (input, context) => validateAsIs(ended(input), context)
 
 describe("retry", () => {
   const withRetry = (retry: unknown) => ({
@@ -173,7 +177,8 @@ describe("validateFlow", () => {
       const f = clone()
       f.nodes.push({ id: "run", type: "script", label: "Run", cmd: ["true"], x: 0, y: 0 })
 
-      expect(issuesOf(f)).toEqual([{ path: "nodes.run", message: '"run" is reserved for the run\'s error edge' }])
+      // An edge out of it would read as the run's, so this one is left a dead end as well.
+      expect(issuesOf(f)).toContainEqual({ path: "nodes.run", message: '"run" is reserved for the run\'s error edge' })
     })
 
     it("lets the run's error edge read a failed node's reason", () => {
@@ -504,11 +509,11 @@ describe("a dead end", () => {
     edges: [{ id: "s-w", from: "start", to: "work" }, ...edges],
   })
 
-  it("is warned of on a node other than an End with no edges out, and the Flow still loads", () => {
-    expect(validateFlow(flow([]))).toMatchObject({ ok: true, warnings: [{ path: "nodes.work", message: "work has nowhere to go; add an End" }] })
+  it("is refused on a node other than an End with no edges out", () => {
+    expect(validateAsIs(flow([]))).toEqual({ ok: false, issues: [{ path: "nodes.work", message: "work has nowhere to go; add an End" }] })
   })
 
-  it("is not warned of on an End", () => {
-    expect(validateFlow(flow([{ id: "w-d", from: "work", to: "done" }]))).toMatchObject({ ok: true, warnings: [] })
+  it("is not refused on an End", () => {
+    expect(validateAsIs(flow([{ id: "w-d", from: "work", to: "done" }]))).toMatchObject({ ok: true, warnings: [] })
   })
 })

@@ -1,7 +1,7 @@
 {
   "id": "bug-to-pr",
   "name": "Bug to PR",
-  "version": 3,
+  "version": 4,
   "policy": {
     "budgetUsd": 5,
     "guard": [
@@ -215,6 +215,33 @@
         "key": "{{trigger.issue.key}}",
         "body": "Pull request: {{nodes.pr.output.url}}"
       }
+    },
+    {
+      "id": "end-started",
+      "label": "Ticket started",
+      "x": 600,
+      "y": -20,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "end-asked",
+      "label": "Review asked for",
+      "x": 2100,
+      "y": 180,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "end-linked",
+      "label": "PR linked",
+      "x": 1800,
+      "y": -20,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
     }
   ],
   "edges": [
@@ -289,6 +316,24 @@
       "id": "pr-ask-review",
       "from": "pr",
       "to": "ask-review",
+      "port": "out"
+    },
+    {
+      "id": "board-start-end-started",
+      "from": "board-start",
+      "to": "end-started",
+      "port": "out"
+    },
+    {
+      "id": "ask-review-end-asked",
+      "from": "ask-review",
+      "to": "end-asked",
+      "port": "out"
+    },
+    {
+      "id": "board-review-end-linked",
+      "from": "board-review",
+      "to": "end-linked",
       "port": "out"
     }
   ]

@@ -131,7 +131,8 @@ describe("layoutFlow on a decision", () => {
   })
 
   it("lays out a Flow with a run failure edge, leaving that edge to the canvas's run handle", async () => {
-    for (const f of [ticket, Flow.parse(prMerge)]) {
+    // fl0-ticket-to-pr gives up at an End now, so fl0-pr-merge is the shipped Flow with a run edge.
+    for (const f of [Flow.parse(prMerge)]) {
       expect(f.edges.some(e => e.from === "run")).toBe(true)
       expect(elkGraph(f).edges!.flatMap(e => e.sources)).not.toContain("run")
       expect((await layoutFlow(f)).size).toBe(f.nodes.length)
