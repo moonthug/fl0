@@ -9,7 +9,7 @@ const files = readdirSync(flowsDir).filter(f => f.endsWith(".json")).sort()
 
 type Row = { port: string; when?: string }
 
-// Each edge's port and `when` once parsed: a `when` that only restates its port is dropped.
+// Each edge's port and `when`, in the file and once parsed: no Flow keeps a `when` that only restates its port.
 const expected: Record<string, Record<string, Row>> = {
   "agent-smoke.json": {
     "s-r": { port: "out" },
@@ -34,7 +34,7 @@ const expected: Record<string, Record<string, Row>> = {
     "pr-approver": { port: "out" },
     "approver-go": { port: "out" },
     "go-yes": { port: "yes" },
-    "go-no": { port: "no", when: "output != true" },
+    "go-no": { port: "no" },
     "conflicts-no": { port: "no" },
     "conflicts-yes": { port: "yes" },
     "committer-rebase": { port: "out" },
@@ -48,8 +48,8 @@ const expected: Record<string, Record<string, Row>> = {
     "head-merge": { port: "out" },
     "merge-ticket": { port: "out" },
     "merge-rebased-ticket": { port: "out" },
-    "ticket-yes": { port: "yes", when: '$type(output) = "string"' },
-    "ticket-no": { port: "no", when: '$type(output) != "string"' },
+    "ticket-yes": { port: "yes" },
+    "ticket-no": { port: "no" },
     "run-tell": { port: "error" },
   },
   "fl0-research.json": {
@@ -106,14 +106,13 @@ describe("the Flows in flows/", () => {
     expect(Object.keys(expected).sort()).toEqual(files)
   })
 
-  it.each(files)("%s names each edge's port itself, and parsing keeps it, dropping only a redundant when", file => {
+  it.each(files)("%s names each edge's port itself, with no redundant when, and parsing keeps both", file => {
     const raw = read(file) as { edges: FlowEdge[] }
     const flow = Flow.parse(raw)
 
     expect(raw.edges.map(e => [e.id, e.port])).toEqual(Object.entries(expected[file]!).map(([id, row]) => [id, row.port]))
     expect(rows(flow.edges)).toEqual(expected[file])
-    // Until the file is saved without them, a redundant when is all that parsing drops.
-    raw.edges.forEach((e, i) => expect([e.when, undefined]).toContain(flow.edges[i]!.when))
+    expect(rows(raw.edges)).toEqual(expected[file])
     expect(flow.edges.filter(e => e.port === undefined)).toEqual([])
     expect(flow.edges.filter(e => "on" in e)).toEqual([])
   })
