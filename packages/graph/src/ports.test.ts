@@ -9,7 +9,7 @@ const files = readdirSync(flowsDir).filter(f => f.endsWith(".json")).sort()
 
 type Row = { port: string; when?: string }
 
-// The port each edge names in its file, and its `when`, which the engine still follows.
+// Each edge's port and `when` once parsed: a `when` that only restates its port is dropped.
 const expected: Record<string, Record<string, Row>> = {
   "agent-smoke.json": {
     "s-r": { port: "out" },
@@ -20,12 +20,12 @@ const expected: Record<string, Record<string, Row>> = {
     "bug-board": { port: "out" },
     "bug-triage": { port: "out" },
     "triage-clear": { port: "out" },
-    "clear-yes": { port: "yes", when: "output = true" },
-    "clear-no": { port: "no", when: "output = false" },
+    "clear-yes": { port: "yes" },
+    "clear-no": { port: "no" },
     "ask-fix": { port: "answered" },
     "fix-gates": { port: "out" },
-    "gates-fail": { port: "fail", when: "output.exitCode != 0" },
-    "gates-pass": { port: "pass", when: "output.exitCode = 0" },
+    "gates-fail": { port: "fail" },
+    "gates-pass": { port: "pass" },
     "pr-board": { port: "out" },
     "pr-ask-review": { port: "out" },
   },
@@ -33,17 +33,17 @@ const expected: Record<string, Record<string, Row>> = {
     "approved-pr": { port: "out" },
     "pr-approver": { port: "out" },
     "approver-go": { port: "out" },
-    "go-yes": { port: "yes", when: "output = true" },
+    "go-yes": { port: "yes" },
     "go-no": { port: "no", when: "output != true" },
-    "conflicts-no": { port: "no", when: "output = false" },
-    "conflicts-yes": { port: "yes", when: "output = true" },
+    "conflicts-no": { port: "no" },
+    "conflicts-yes": { port: "yes" },
     "committer-rebase": { port: "out" },
     "rebase-clean": { port: "out", when: '$contains(output.stdout, "rebased")' },
     "rebase-stuck": { port: "out", when: '$contains(output.stdout, "conflicts")' },
     "resolve-yes": { port: "out", when: "output.resolved = true" },
     "resolve-no": { port: "out", when: "output.resolved != true" },
-    "checks-pass": { port: "pass", when: "output.exitCode = 0" },
-    "checks-fail": { port: "fail", when: "output.exitCode != 0" },
+    "checks-pass": { port: "pass" },
+    "checks-fail": { port: "fail" },
     "push-head": { port: "out" },
     "head-merge": { port: "out" },
     "merge-ticket": { port: "out" },
@@ -62,8 +62,8 @@ const expected: Record<string, Record<string, Row>> = {
     "ready-install": { port: "out" },
     "install-triage": { port: "out" },
     "triage-clear": { port: "out" },
-    "clear-yes": { port: "yes", when: "output = true" },
-    "clear-no": { port: "no", when: "output = false" },
+    "clear-yes": { port: "yes" },
+    "clear-no": { port: "no" },
     "blocked-ask": { port: "out" },
     "ask-answered": { port: "answered" },
     "answered-triage": { port: "out" },
@@ -71,15 +71,15 @@ const expected: Record<string, Record<string, Row>> = {
     "run-give-up": { port: "error", when: 'output.kind = "run:max_traversals" and $contains(output.reason, "clear-no")' },
     "note-board": { port: "out" },
     "build-gates": { port: "out" },
-    "gates-fail": { port: "fail", when: "output.exitCode != 0" },
-    "gates-review": { port: "pass", when: "output.exitCode = 0" },
+    "gates-fail": { port: "fail" },
+    "gates-review": { port: "pass" },
     "review-pass": { port: "out", when: "output.approved = true" },
     "review-fail": { port: "out", when: "output.approved = false" },
     "code-pass": { port: "out", when: "output.approved = true" },
     "code-fail": { port: "out", when: "output.approved = false" },
     "scope-web": { port: "out" },
-    "web-yes": { port: "yes", when: "output = true" },
-    "web-no": { port: "no", when: "output = false" },
+    "web-yes": { port: "yes" },
+    "web-no": { port: "no" },
     "browser-pass": { port: "out", when: "output.approved = true" },
     "shots-committer": { port: "out" },
     "browser-fail": { port: "out", when: "output.approved = false" },
@@ -93,8 +93,8 @@ const expected: Record<string, Record<string, Row>> = {
   },
   "self-check.json": {
     "start-checks": { port: "out" },
-    "checks-ok": { port: "pass", when: "output.exitCode = 0" },
-    "checks-not-ok": { port: "fail", when: "output.exitCode != 0" },
+    "checks-ok": { port: "pass" },
+    "checks-not-ok": { port: "fail" },
   },
 }
 
@@ -106,13 +106,14 @@ describe("the Flows in flows/", () => {
     expect(Object.keys(expected).sort()).toEqual(files)
   })
 
-  it.each(files)("%s names each edge's port itself, and parsing keeps it", file => {
+  it.each(files)("%s names each edge's port itself, and parsing keeps it, dropping only a redundant when", file => {
     const raw = read(file) as { edges: FlowEdge[] }
     const flow = Flow.parse(raw)
 
-    expect(rows(raw.edges)).toEqual(expected[file])
+    expect(raw.edges.map(e => [e.id, e.port])).toEqual(Object.entries(expected[file]!).map(([id, row]) => [id, row.port]))
     expect(rows(flow.edges)).toEqual(expected[file])
-    expect(flow.edges.map(e => [e.id, e.when])).toEqual(raw.edges.map(e => [e.id, e.when]))
+    // Until the file is saved without them, a redundant when is all that parsing drops.
+    raw.edges.forEach((e, i) => expect([e.when, undefined]).toContain(flow.edges[i]!.when))
     expect(flow.edges.filter(e => e.port === undefined)).toEqual([])
     expect(flow.edges.filter(e => "on" in e)).toEqual([])
   })
@@ -202,16 +203,39 @@ describe("upgradeEdges", () => {
     expect(upgrade({ from: "ask", on: "timeout" })).toEqual({ id: "e", from: "ask", to: "work", port: "timeout" })
   })
 
-  it.each([undefined, "output = true", " output=true "])("puts a decision edge with when %j on yes", when => {
-    expect(upgrade({ from: "ok", ...(when !== undefined && { when }) })).toEqual({ id: "e", from: "ok", to: "work", port: "yes", ...(when !== undefined && { when }) })
+  it.each([undefined, "output = true", " output=true "])("puts a decision edge with when %j on yes, dropping the when", when => {
+    expect(upgrade({ from: "ok", ...(when !== undefined && { when }) })).toEqual({ id: "e", from: "ok", to: "work", port: "yes" })
   })
 
-  it.each(["output = false", "not output", "$not(output)", "$not( output )", "output != true"])("puts a decision edge with when %j on no", when => {
-    expect(upgrade({ from: "ok", when })).toEqual({ id: "e", from: "ok", to: "work", port: "no", when })
+  it.each(["output = false", "not output", "$not(output)", "$not( output )"])("puts a decision edge with when %j on no, dropping the when", when => {
+    expect(upgrade({ from: "ok", when })).toEqual({ id: "e", from: "ok", to: "work", port: "no" })
   })
 
-  it.each([["output.exitCode = 0", "pass"], ["output.exitCode != 0", "fail"], ["output.exitCode=0", "pass"]])("puts a gate edge with when %j on %s", (when, port) => {
-    expect(upgrade({ from: "check", when })).toEqual({ id: "e", from: "check", to: "work", port, when })
+  it("puts output != true on no but keeps it, since it is not $boolean's false", () => {
+    expect(upgrade({ from: "ok", when: "output != true" })).toEqual({ id: "e", from: "ok", to: "work", port: "no", when: "output != true" })
+  })
+
+  it.each([["output.exitCode = 0", "pass"], ["output.exitCode != 0", "fail"], ["output.exitCode=0", "pass"]])("puts a gate edge with when %j on %s, dropping the when", (when, port) => {
+    expect(upgrade({ from: "check", when })).toEqual({ id: "e", from: "check", to: "work", port })
+  })
+
+  it.each([
+    ["ok", "yes", "output = true"],
+    ["ok", "no", "output = false"],
+    ["ok", "no", "not output"],
+    ["ok", "no", "$not(output)"],
+    ["check", "pass", "output.exitCode = 0"],
+    ["check", "fail", "output.exitCode != 0"],
+  ])("drops the when %s's %s port makes redundant on an edge that already names it", (from, port, when) => {
+    expect(upgrade({ from, port, when })).toEqual({ id: "e", from, to: "work", port })
+  })
+
+  it("keeps any other when on a port", () => {
+    expect(upgrade({ from: "ok", port: "yes", when: "output.score > 3" })).toMatchObject({ port: "yes", when: "output.score > 3" })
+    expect(upgrade({ from: "ok", port: "no", when: "output != true" })).toMatchObject({ port: "no", when: "output != true" })
+    expect(upgrade({ from: "check", port: "pass", when: "output.exitCode != 0" })).toMatchObject({ port: "pass", when: "output.exitCode != 0" })
+    expect(upgrade({ from: "work", port: "out", when: "output = true" })).toMatchObject({ port: "out", when: "output = true" })
+    expect(upgrade({ from: "ok", when: "output.score > 3" })).toMatchObject({ port: "yes", when: "output.score > 3", guessed: true })
   })
 
   it("guesses the default port for a decision or gate edge whose when names no port", () => {

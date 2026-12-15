@@ -777,6 +777,121 @@ describe("Engine", () => {
     })
   })
 
+  describe("ports", () => {
+    const trigger = { id: "start", type: "trigger", label: "Start", source: "manual", ...at }
+    const ok = (id: string) => ({ id, type: "script", label: id, cmd: node("0"), ...at })
+    const decide = (expr: string) => ({ id: "d", type: "decision", label: "D", mode: "expr", expr, ...at })
+    const gate = (code: number) => ({ id: "g", type: "gate", label: "G", cmd: node(`process.exit(${code})`), ...at })
+    const finished = (runId: string, nodeId: string) => log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === nodeId)
+
+    it.each([["true", "yes"], ['"abc"', "yes"], ["false", "no"], ["trigger.missing", "no"], ['""', "no"], ["0", "no"]])("takes a decision whose output is %s out of %s", async (expr, port) => {
+      const f = flow(
+        [trigger, decide(expr), ok("yes"), ok("no")],
+        [{ id: "s-d", from: "start", to: "d" }, { id: "d-yes", from: "d", to: "yes", port: "yes" }, { id: "d-no", from: "d", to: "no", port: "no" }],
+      )
+      const runId = engine.start(f, {})
+
+      expect((await engine.run(runId)).status).toBe("succeeded")
+      expect(path(runId)).toEqual(["start", "d", port])
+      expect(finished(runId, "d")).toMatchObject({ port })
+    })
+
+    it.each([[0, "pass"], [1, "fail"], [3, "fail"]])("takes a gate that exits %i out of %s", async (code, port) => {
+      const f = flow(
+        [trigger, gate(code), ok("pass"), ok("fail")],
+        [{ id: "s-g", from: "start", to: "g" }, { id: "g-pass", from: "g", to: "pass", port: "pass" }, { id: "g-fail", from: "g", to: "fail", port: "fail" }],
+      )
+      const runId = engine.start(f, {})
+
+      expect((await engine.run(runId)).status).toBe("succeeded")
+      expect(path(runId)).toEqual(["start", "g", port])
+      expect(finished(runId, "g")).toMatchObject({ port })
+    })
+
+    it("takes a human node's answered port on an answer, and its timeout port on a timeout", async () => {
+      const ask = { id: "ask", type: "human", label: "Ask", channels: [{ type: "ui" }], question: "?", timeoutMin: 1, ...at }
+      const f = flow(
+        [trigger, ask, ok("next"), ok("late")],
+        [{ id: "s-a", from: "start", to: "ask" }, { id: "a-next", from: "ask", to: "next", port: "answered" }, { id: "a-late", from: "ask", to: "late", port: "timeout" }],
+      )
+      const answered = engine.start(f, {})
+      await engine.run(answered)
+      expect((await engine.answer(answered, "ask", "go")).status).toBe("succeeded")
+      expect(path(answered)).toEqual(["start", "ask", "next"])
+      expect(finished(answered, "ask")).toMatchObject({ port: "answered" })
+
+      const timedOut = engine.start(f, {})
+      await engine.run(timedOut)
+      expect((await engine.timeout(timedOut, "ask"))?.status).toBe("succeeded")
+      expect(path(timedOut)).toEqual(["start", "ask", "late"])
+      expect(log.read(timedOut).find(e => e.kind === "node.timed-out")).toMatchObject({ port: "timeout" })
+    })
+
+    it("puts out on node.finished for a node with one port", async () => {
+      const f = flow([trigger, ok("work")], [{ id: "s-w", from: "start", to: "work" }])
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      expect(finished(runId, "start")).toMatchObject({ port: "out" })
+      expect(finished(runId, "work")).toMatchObject({ port: "out" })
+    })
+
+    it("never takes an edge on the port not chosen, even when its when holds", async () => {
+      const f = flow(
+        [trigger, decide("true"), ok("yes"), ok("no")],
+        [{ id: "s-d", from: "start", to: "d" }, { id: "d-yes", from: "d", to: "yes", port: "yes" }, { id: "d-no", from: "d", to: "no", port: "no", when: "true" }],
+      )
+      const runId = engine.start(f, {})
+
+      expect((await engine.run(runId)).status).toBe("succeeded")
+      expect(path(runId)).toEqual(["start", "d", "yes"])
+      expect(log.read(runId).some(e => e.kind === "edge.taken" && e.edgeId === "d-no")).toBe(false)
+    })
+
+    it("still applies when on the chosen port, and is stuck when none of its edges match", async () => {
+      const f = flow(
+        [trigger, decide("true"), ok("yes"), ok("no")],
+        [{ id: "s-d", from: "start", to: "d" }, { id: "d-yes", from: "d", to: "yes", port: "yes", when: "false" }, { id: "d-no", from: "d", to: "no", port: "no" }],
+      )
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "stuck", reason: "no edge out of d matched" })
+      expect(path(runId)).toEqual(["start", "d"])
+    })
+
+    it("ends the branch, not the run, when the chosen port has no edges", async () => {
+      const f = flow([trigger, decide("false"), ok("yes")], [{ id: "s-d", from: "start", to: "d" }, { id: "d-yes", from: "d", to: "yes", port: "yes" }])
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "succeeded", reason: undefined })
+      expect(path(runId)).toEqual(["start", "d"])
+    })
+
+    it("retries a failing node per its policy, then takes the run's error port", async () => {
+      const shaky = { id: "shaky", type: "script", label: "Shaky", cmd: flaky(99), retry: { maxAttempts: 3, intervalSec: 0, on: ["script"] }, ...at }
+      const quick = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(workspace), sleep: async () => {} })
+      const f = flow(
+        [trigger, shaky, ok("next"), ok("tell")],
+        [{ id: "s-x", from: "start", to: "shaky" }, { id: "x-next", from: "shaky", to: "next" }, { id: "run-tell", from: "run", to: "tell", port: "error" }],
+      )
+      const runId = quick.start(f, {})
+
+      expect((await quick.run(runId)).status).toBe("failed")
+      expect(path(runId)).toEqual(["start", "shaky", "shaky", "shaky", "tell"])
+      expect(log.read(runId).filter(e => e.kind === "node.retrying")).toHaveLength(2)
+      expect(log.read(runId).find(e => e.kind === "run.failed-over")).toMatchObject({ status: "failed", cause: "script" })
+      expect(log.read(runId).some(e => e.kind === "edge.taken" && e.edgeId === "run-tell")).toBe(true)
+    })
+
+    it("fails the run when a failing node has no run edge to take", async () => {
+      const f = flow([trigger, gate(0), { id: "boom", type: "script", label: "Boom", cmd: node("process.exit(1)"), ...at }, ok("next")], [{ id: "s-b", from: "start", to: "boom" }, { id: "b-next", from: "boom", to: "next" }])
+      const runId = engine.start(f, {})
+
+      expect((await engine.run(runId)).status).toBe("failed")
+      expect(path(runId)).toEqual(["start", "boom"])
+    })
+  })
+
   describe("node logs", () => {
     const talker: Executor<"agent"> = {
       async run(_node, ctx) {
