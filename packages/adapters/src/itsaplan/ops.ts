@@ -49,12 +49,43 @@ async function create(p: Plan, projectKey: string, state: z.infer<typeof StateTy
   return project.toIssue(created)
 }
 
+// A long description must not crowd the other tickets out of a picker's prompt.
+const MAX_DESCRIPTION_CHARS = 1500
+
+function clip(description: string | null | undefined): string | undefined {
+  if (!description || description.length <= MAX_DESCRIPTION_CHARS) return description ?? undefined
+
+  return `${description.slice(0, MAX_DESCRIPTION_CHARS)}\n\n[… ${description.length - MAX_DESCRIPTION_CHARS} more characters cut]`
+}
+
 export function itsaplanOps(plan: () => Promise<Plan>) {
   return {
     nextIssue: op({
       input: z.object({ project: z.string().min(1), state: StateType.default("unstarted"), delegate: z.string().min(1).optional() }),
       output: z.object({ issue: Issue.nullable() }),
       run: async ({ project, state, delegate }) => ({ issue: (await (await plan()).ready(project, state, delegate))[0] ?? null }),
+    }),
+
+    // The head of the queue in any state, read whole without comments, so a picker can judge each ticket by what it asks for.
+    readyIssues: op({
+      input: z.object({
+        project: z.string().min(1),
+        state: StateType.default("backlog"),
+        delegate: z.string().min(1).optional(),
+        limit: z.coerce.number().int().positive().default(15),
+      }),
+      output: z.object({ issues: z.array(Issue) }),
+      run: async ({ project, state, delegate, limit }) => {
+        const p = await plan()
+        const head = (await p.ready(project, state, delegate)).slice(0, limit)
+        const issues = []
+        for (const issue of head) {
+          const whole = await p.issue(issue.key)
+          issues.push(whole.project.toIssue({ ...whole.raw, description: clip(whole.raw.description) }))
+        }
+
+        return { issues }
+      },
     }),
 
     moveIssue: op({

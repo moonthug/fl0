@@ -71,6 +71,42 @@ describe("nextIssue", () => {
   })
 })
 
+describe("readyIssues", () => {
+  it("reads the head of the queue in any state whole, in queue order, with its type and parent", async () => {
+    const { fake, run } = setup()
+    const milestone = fake.add({ title: "M3", columnId: 100, typeId: 300, delegateUserId: "u-bot" })
+    fake.add({ title: "sub", columnId: 100, priority: "high", description: "After TST-9.", parent: { identifier: milestone.identifier }, delegateUserId: "u-bot" })
+    fake.add({ title: "someone else's", columnId: 100, priority: "urgent" })
+    fake.add({ title: "in Ready", delegateUserId: "u-bot" })
+
+    const { issues } = await run("readyIssues", { project: "TST", delegate: "fl0-bot" })
+    expect(issues).toMatchObject([
+      { title: "sub", state: "backlog", description: "After TST-9.", parent: "TST-1" },
+      { title: "M3", type: "Feature" },
+    ])
+    expect(issues[0].type).toBeUndefined()
+    expect(issues[1].parent).toBeUndefined()
+  })
+
+  it("skips blocked and parked issues, like the queue", async () => {
+    const { fake, run } = setup()
+    const blocker = fake.add({ title: "blocker", columnId: 102 })
+    fake.block(blocker, fake.add({ title: "blocked", columnId: 100 }))
+    fake.add({ title: "parked", columnId: 100, labelIds: [201] })
+    fake.add({ title: "free", columnId: 100 })
+    expect((await run("readyIssues", { project: "TST" })).issues.map((i: any) => i.title)).toEqual(["free"])
+  })
+
+  it("reads at most limit issues, and cuts a long description", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "long", columnId: 100, priority: "high", description: "x".repeat(1600) })
+    fake.add({ title: "second", columnId: 100 })
+    const { issues } = await run("readyIssues", { project: "TST", limit: "1" })
+    expect(issues).toHaveLength(1)
+    expect(issues[0].description).toMatch(/^x{1500}\n\n\[… 100 more characters cut\]$/)
+  })
+})
+
 describe("moveIssue", () => {
   it("moves to the leftmost column with the stateType, resolved from get_project", async () => {
     const { fake, run } = setup()
