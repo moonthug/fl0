@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 7,
+  "version": 8,
   "policy": {
     "budgetUsd": 13,
     "guard": [
@@ -24,17 +24,18 @@
   "nodes": [
     {
       "id": "ready",
-      "label": "Ticket in Todo",
+      "label": "Next ticket in Todo",
       "x": 0,
       "y": 180,
       "join": "any",
       "type": "trigger",
       "source": "adapter",
       "adapter": "itsaplan",
-      "event": "issue.ready",
+      "event": "issue.queue",
       "config": {
         "project": "FL0",
-        "delegate": "fl0-bot"
+        "delegate": "fl0-bot",
+        "concurrency": "2"
       }
     },
     {
