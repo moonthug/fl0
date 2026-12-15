@@ -44,7 +44,7 @@ A connection to an outside system that provides triggers, store operations and *
 _Avoid_: Integration, connector, plugin
 
 **Channel**:
-A place a human **Node** asks its question and hears the answer, such as the canvas (`ui`), Matrix or a ticket; the built-in `ui` channel or one an **Adapter** provides.
+A place a human **Node** asks its question and hears the answer, such as the canvas (`ui`), a Rocket.Chat room or a ticket; the built-in `ui` channel or one an **Adapter** provides. On a chat, the answer is a reply in the question's thread.
 _Avoid_: Transport, medium
 
 **Guard policy**:
