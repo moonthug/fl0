@@ -246,14 +246,29 @@ export function isNoEdge(edge: Pick<FlowEdge, "when" | "label" | "port">): boole
 
 type RawEdge = Record<string, unknown> & { from?: unknown; on?: unknown; when?: unknown; port?: unknown }
 
-// A Flow from before ports said what an edge leaves on with `on` and its `when`; this names the port, keeping `when`, which the engine still follows.
+// A Flow from before ports said what an edge leaves on with `on` and its `when`; this names the port.
+// The engine follows ports, so a `when` that only restates the port is dropped; any other `when` is kept as an extra condition.
 export function upgradeEdges(input: unknown): unknown {
   if (typeof input !== "object" || input === null) return input
   const { nodes, edges } = input as { nodes?: unknown; edges?: unknown }
   if (!Array.isArray(nodes) || !Array.isArray(edges)) return input
   const types = new Map(nodes.map(n => [(n as { id?: unknown })?.id, (n as { type?: unknown })?.type]))
 
-  return { ...input, edges: edges.map(e => upgradeEdge(e, types.get((e as RawEdge)?.from))) }
+  return { ...input, edges: edges.map(e => dropRedundantWhen(upgradeEdge(e, types.get((e as RawEdge)?.from)), types.get((e as RawEdge)?.from))) }
+}
+
+// The `when` each port of a decision or gate takes as given; `output != true` isn't here, as it is not $boolean's false.
+const REDUNDANT_WHEN: Partial<Record<NodeType, Record<string, RegExp>>> = {
+  decision: { yes: YES_WHEN, no: NO_WHEN },
+  gate: { pass: PASS_WHEN, fail: FAIL_WHEN },
+}
+
+function dropRedundantWhen(input: unknown, type: unknown): unknown {
+  if (typeof input !== "object" || input === null) return input
+  const { when, ...rest } = input as RawEdge
+  const test = typeof rest.port === "string" ? REDUNDANT_WHEN[type as NodeType]?.[rest.port] : undefined
+
+  return typeof when === "string" && test?.test(when) ? rest : input
 }
 
 const OLD_ON: Record<string, string> = { timeout: "timeout", error: "failure" }
@@ -296,7 +311,3 @@ type EdgeKind = Pick<FlowEdge, "from" | "port"> & { on?: string }
 // The run's error edge, or an old failure edge; a run edge with no port is on error, its only one.
 export const isFailure = (edge: EdgeKind): boolean =>
   edge.port === undefined ? edge.from === RUN_SOURCE || edge.on === "failure" : edge.port === "error"
-
-export const isTimeout = (edge: EdgeKind): boolean => (edge.port === undefined ? edge.on === "timeout" : edge.port === "timeout")
-
-export const isSuccess = (edge: EdgeKind): boolean => !isFailure(edge) && !isTimeout(edge)

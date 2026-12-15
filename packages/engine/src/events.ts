@@ -14,9 +14,10 @@ export type RunEvent =
   | { kind: "node.answered"; runId: string; nodeId: string; answer: HumanAnswer; channel?: string; by?: string }
   // A human node's channel couldn't ask, or close its question; the node goes on without it.
   | { kind: "channel.failed"; runId: string; nodeId: string; channel: string; reason: string }
-  // Nobody answered a waiting node in time; its timeout edges, or else its failure, follow.
-  | { kind: "node.timed-out"; runId: string; nodeId: string; reason: string }
-  | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string; skills?: NodeSkill[] }
+  // Nobody answered a waiting node in time; its timeout port's edges, or else its failure, follow.
+  // port says which way the node went, for the canvas to show; older runs have none.
+  | { kind: "node.timed-out"; runId: string; nodeId: string; reason: string; port?: string }
+  | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string; skills?: NodeSkill[]; port?: string }
   | { kind: "node.failed"; runId: string; nodeId: string; reason: string; cause?: string; costUsd?: number; skills?: NodeSkill[] }
   // An attempt failed with a cause its retry policy covers; the node runs again after delaySec. Only the last failure writes node.failed.
   | { kind: "node.retrying"; runId: string; nodeId: string; attempt: number; cause: string; delaySec: number; reason: string; costUsd?: number; sessionId?: string }

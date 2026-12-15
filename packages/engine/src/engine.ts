@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, isSuccess, isTimeout, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
+import { isFailure, portOf, PORTS, RUN_SOURCE, upgradeEdges, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
@@ -50,7 +50,7 @@ export class Engine {
 
   start(flow: Flow, trigger: unknown): string {
     const runId = randomUUID()
-    this.flows.set(runId, flow)
+    this.flows.set(runId, withPorts(flow))
     this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, trigger })
 
     return runId
@@ -58,7 +58,7 @@ export class Engine {
 
   // Gives a run started by an earlier engine its Flow again, as after a restart, so it can be answered or timed out.
   adopt(flow: Flow, runId: string) {
-    this.flows.set(runId, flow)
+    this.flows.set(runId, withPorts(flow))
   }
 
   knows(runId: string): boolean {
@@ -88,15 +88,16 @@ export class Engine {
 
       return this.drive(flow, runId, signal, async () => {
         this.options.log.append({ kind: "node.answered", runId, nodeId, answer, channel, by })
-        this.options.log.append({ kind: "node.finished", runId, nodeId, output, costUsd: 0 })
+        const port = await portOfResult(node, output)
+        this.options.log.append({ kind: "node.finished", runId, nodeId, output, costUsd: 0, port })
         this.closeAsks(runId, nodeId, waiting.asks.filter(a => a.channel !== channel), `Answered on ${channel} by ${by}: ${typeof answer === "string" ? answer : JSON.stringify(answer)}`)
 
-        return this.follow(flow, runId, node, output)
+        return this.follow(flow, runId, node, output, port)
       })
     })
   }
 
-  // Nobody answered in time: the node takes its timeout edges, or else fails with cause "timeout". Does nothing once it's answered.
+  // Nobody answered in time: the node takes its timeout port's edges, or else fails with cause "timeout". Does nothing once it's answered.
   async timeout(runId: string, nodeId: string, signal: AbortSignal = new AbortController().signal): Promise<RunOutcome | undefined> {
     const flow = this.flowOf(runId)
 
@@ -109,16 +110,16 @@ export class Engine {
 
       return this.drive(flow, runId, signal, async () => {
         const { log } = this.options
-        log.append({ kind: "node.timed-out", runId, nodeId, reason })
+        log.append({ kind: "node.timed-out", runId, nodeId, reason, port: "timeout" })
         this.closeAsks(runId, nodeId, waiting.asks, "No answer in time")
-        const { taken, exhausted } = await this.take(flow, runId, flow.edges.filter(e => e.from === nodeId && isTimeout(e)), output)
+        const { taken, exhausted } = await this.take(flow, runId, edgesOn(flow, nodeId, "timeout"), output)
         if (taken > 0) return undefined
         // Out of timeout edges is a limit reached, as in follow(), not a plain timeout.
         if (exhausted.length) return this.failOver(flow, runId, "stuck", [`${nodeId}: ${reason}`, ...exhausted].join("; "), "run:max_traversals")
 
         log.append({ kind: "node.failed", runId, nodeId, reason, cause: "timeout" })
 
-        return this.follow(flow, runId, node, output, `${nodeId}: ${reason}`, "timeout")
+        return this.fail(flow, runId, `${nodeId}: ${reason}`, "timeout")
       })
     })
   }
@@ -244,7 +245,7 @@ export class Engine {
     const runId = state.runId
     let result: NodeResult
     let cause = ""
-    // Retries come before any failure edge, so a transient fault never reaches the fallback while attempts are left.
+    // Retries come before the run's error edge, so a transient fault never reaches the fallback while attempts are left.
     for (let attempt = 1, resume: string | undefined; ; attempt++) {
       log.append({ kind: "node.started", runId, nodeId: node.id })
       result = await this.execute(node, attempt === 1 ? state : this.state(flow, runId), signal, resume)
@@ -272,7 +273,7 @@ export class Engine {
       // Killed because the run was stopped: the run loop records it stopped, with whoever stopped it.
       if (signal.aborted) return undefined
 
-      return this.follow(flow, runId, node, { reason: result.reason, kind: cause }, `${node.id}: ${result.reason}`, cause)
+      return this.fail(flow, runId, `${node.id}: ${result.reason}`, cause)
     }
 
     // The loop goes on with other branches, and returns "waiting" when only waiting nodes are left.
@@ -283,9 +284,10 @@ export class Engine {
       return undefined
     }
 
-    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId, skills: result.skills })
+    const port = await portOfResult(node, result.output)
+    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId, skills: result.skills, port })
 
-    return this.follow(flow, runId, node, result.output)
+    return this.follow(flow, runId, node, result.output, port)
   }
 
   private async execute(node: FlowNode, state: RunState, signal: AbortSignal, resumeSession?: string): Promise<NodeResult> {
@@ -303,19 +305,21 @@ export class Engine {
     }
   }
 
-  // Takes every outgoing edge whose condition holds and whose limit isn't reached, unless the node `failed` (the run's reason).
-  // No node has an error port, so a failed node goes to the run's error edge, with the node's `cause` as its kind.
-  private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown, failed?: string, cause = "unknown"): Promise<RunOutcome | undefined> {
-    const outgoing = failed !== undefined ? [] : flow.edges.filter(e => e.from === node.id && isSuccess(e))
+  // Takes the edges on the port the node's result chose whose `when` holds and whose limit isn't reached.
+  // A port with no edges ends the branch; one whose edges all miss leaves the run stuck.
+  private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown, port: string): Promise<RunOutcome | undefined> {
+    const outgoing = edgesOn(flow, node.id, port)
     const { taken, exhausted } = await this.take(flow, runId, outgoing, output)
 
-    if (taken > 0) return undefined
-    // A failed node's own reason leads, so whoever hears of the stop learns why the node failed.
-    if (exhausted.length) return this.failOver(flow, runId, "stuck", [failed, ...exhausted].filter(Boolean).join("; "), "run:max_traversals")
-    if (failed !== undefined) return this.failOver(flow, runId, "failed", failed, cause)
-    if (outgoing.length === 0) return undefined
+    if (taken > 0 || outgoing.length === 0) return undefined
+    if (exhausted.length) return this.failOver(flow, runId, "stuck", exhausted.join("; "), "run:max_traversals")
 
     return this.finish(runId, "stuck", `no edge out of ${node.id} matched`)
+  }
+
+  // Node failure edges are gone (ADR 0009 supersedes ADR 0002's): a failed node has retried already, so it takes the run's error port, with its cause as the kind.
+  private fail(flow: Flow, runId: string, reason: string, cause: string): Promise<RunOutcome | undefined> {
+    return this.failOver(flow, runId, "failed", reason, cause)
   }
 
   // A stopped run, or one with a node failure nothing caught, takes its failure edge from "run", once, if the edge's condition holds; otherwise it finishes as it would have.
@@ -404,3 +408,18 @@ export class Engine {
     return { status, reason }
   }
 }
+
+// The port a finished node's result picks: a decision's yes when its output is $boolean-true, a gate's pass on exit code 0, else its type's first port.
+export async function portOfResult(node: Pick<FlowNode, "type">, output: unknown): Promise<string> {
+  if (node.type === "decision") return (await jsonata("$boolean(output)").evaluate({ output })) === true ? "yes" : "no"
+  if (node.type === "gate") return (output as { exitCode?: unknown } | null)?.exitCode === 0 ? "pass" : "fail"
+
+  return PORTS[node.type][0]!.id
+}
+
+// A node's edges on a port; an old node failure edge, which only an unparsed version still has, is on none.
+const edgesOn = (flow: Flow, nodeId: string, port: string): FlowEdge[] =>
+  flow.edges.filter(e => e.from === nodeId && e.on !== "failure" && portOf(e, flow) === port)
+
+// A version stored before ports reaches the engine unparsed, so its edges are given ports here as parsing would.
+const withPorts = (flow: Flow): Flow => upgradeEdges(flow) as Flow
