@@ -1,7 +1,7 @@
 {
   "id": "fl0-pr-merge",
   "name": "FL0 merge approved PRs",
-  "version": 5,
+  "version": 6,
   "policy": {
     "budgetUsd": 4,
     "guard": [
@@ -74,13 +74,13 @@
     },
     {
       "id": "ignore",
-      "label": "Not one to merge: end here",
+      "label": "Not one to merge",
       "x": 1200,
       "y": 420,
       "join": "any",
-      "type": "decision",
-      "mode": "expr",
-      "expr": "\"not fl0's open PR approved at its head by someone with write access\""
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "not fl0's open PR approved at its head by someone with write access"
     },
     {
       "id": "conflicts",
@@ -276,19 +276,19 @@
     },
     {
       "id": "no-ticket",
-      "label": "No ticket: end here",
+      "label": "No ticket to move",
       "x": 3900,
       "y": 300,
       "join": "any",
-      "type": "decision",
-      "mode": "expr",
-      "expr": "\"the PR title names no ticket\""
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "the PR title names no ticket"
     },
     {
       "id": "tell-unresolved",
       "label": "State the conflicts need a person",
-      "x": 2400,
-      "y": 560,
+      "x": 2100,
+      "y": 760,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -325,6 +325,45 @@
         "number": "{{trigger.number}}",
         "body": "fl0 couldn't merge this after its approval: {{run.failure.reason}}"
       }
+    },
+    {
+      "id": "merged",
+      "label": "Merged",
+      "x": 4200,
+      "y": 100,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "end-unresolved",
+      "label": "Conflicts need a person",
+      "x": 2400,
+      "y": 760,
+      "join": "any",
+      "type": "end",
+      "outcome": "failed",
+      "reason": "the agent couldn't resolve the conflicts"
+    },
+    {
+      "id": "end-checks-failed",
+      "label": "Checks failed",
+      "x": 3000,
+      "y": 560,
+      "join": "any",
+      "type": "end",
+      "outcome": "failed",
+      "reason": "the checks failed after the rebase"
+    },
+    {
+      "id": "end-not-merged",
+      "label": "Didn't merge",
+      "x": 3900,
+      "y": 560,
+      "join": "any",
+      "type": "end",
+      "outcome": "failed",
+      "reason": "{{run.failure.reason}}"
     }
   ],
   "edges": [
@@ -469,6 +508,30 @@
       "from": "run",
       "to": "tell",
       "port": "error"
+    },
+    {
+      "id": "done-merged",
+      "from": "done",
+      "to": "merged",
+      "port": "out"
+    },
+    {
+      "id": "tell-unresolved-end-unresolved",
+      "from": "tell-unresolved",
+      "to": "end-unresolved",
+      "port": "out"
+    },
+    {
+      "id": "tell-failed-end-checks-failed",
+      "from": "tell-failed",
+      "to": "end-checks-failed",
+      "port": "out"
+    },
+    {
+      "id": "tell-end-not-merged",
+      "from": "tell",
+      "to": "end-not-merged",
+      "port": "out"
     }
   ]
 }

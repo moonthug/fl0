@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest"
-import { Node, NODE_TYPES, validateFlow, type Flow } from "@fl0/graph"
+import { Node, NODE_TYPES, validateFlow as validateAsIs, type Flow } from "@fl0/graph"
+import { ended } from "@fl0/graph/testing"
 import {
   addNode, connect, edit, emptyFlow, endGroup, HISTORY_LIMIT, isDirty, markSaved, moveNode, newEdge, newNode, placeNodes, redo,
   removeEdges, removeNodes, setEdgePoints, startDraft, undo, uniqueId, updateEdge, updateFlow, updateNode,
 } from "./draft.ts"
+
+// These drafts are about drawing, so each gets an End wherever a branch stops, as a saved Flow needs.
+const validateFlow: typeof validateAsIs = (input, context) => validateAsIs(ended(input), context)
 
 function twoNodes(): Flow {
   let flow = emptyFlow()
@@ -357,7 +361,8 @@ describe("bend points", () => {
 
   it("survive a save as JSON and pass the schema", () => {
     const saved = JSON.parse(JSON.stringify(bent()))
-    expect(validateFlow(saved)).toMatchObject({ ok: true, flow: { edges: [{ points }] } })
+    const result = validateFlow(saved)
+    expect(result.ok && result.flow.edges.find(e => e.id === id)?.points).toEqual(points)
   })
 })
 

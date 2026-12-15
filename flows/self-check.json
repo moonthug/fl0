@@ -1,7 +1,7 @@
 {
   "id": "self-check",
   "name": "Self check",
-  "version": 3,
+  "version": 4,
   "policy": {
     "budgetUsd": 1,
     "guard": [],
@@ -40,32 +40,23 @@
     },
     {
       "id": "ok",
-      "label": "Say so",
+      "label": "Green",
       "x": 900,
       "y": 0,
       "join": "any",
-      "type": "script",
-      "cmd": [
-        "node",
-        "-e",
-        "console.log('fl0 is green')"
-      ],
-      "timeoutSec": 600
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "fl0 is green"
     },
     {
       "id": "not-ok",
-      "label": "Fail with the log",
+      "label": "Not green",
       "x": 900,
       "y": 200,
       "join": "any",
-      "type": "script",
-      "cmd": [
-        "node",
-        "-e",
-        "console.error(process.argv[1]); process.exit(1)",
-        "{{nodes.checks.output.stdout}}"
-      ],
-      "timeoutSec": 600
+      "type": "end",
+      "outcome": "failed",
+      "reason": "{{nodes.checks.output.stdout}}"
     }
   ],
   "edges": [

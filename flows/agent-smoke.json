@@ -1,7 +1,7 @@
 {
   "id": "agent-smoke",
   "name": "Agent smoke test",
-  "version": 2,
+  "version": 3,
   "policy": {
     "budgetUsd": 0.5,
     "guard": [
@@ -72,6 +72,15 @@
         "{{nodes.remember.output.word}}"
       ],
       "timeoutSec": 600
+    },
+    {
+      "id": "end",
+      "label": "Done",
+      "x": 900,
+      "y": 100,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
     }
   ],
   "edges": [
@@ -95,6 +104,12 @@
       "from": "remember",
       "to": "done",
       "when": "output.seen = true",
+      "port": "out"
+    },
+    {
+      "id": "done-end",
+      "from": "done",
+      "to": "end",
       "port": "out"
     }
   ]

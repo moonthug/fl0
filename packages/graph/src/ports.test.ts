@@ -15,6 +15,7 @@ const expected: Record<string, Record<string, Row>> = {
     "s-r": { port: "out" },
     again: { port: "out", when: "output.seen = false" },
     "r-d": { port: "out", when: "output.seen = true" },
+    "done-end": { port: "out" },
   },
   "bug-to-pr.json": {
     "bug-board": { port: "out" },
@@ -28,6 +29,9 @@ const expected: Record<string, Record<string, Row>> = {
     "gates-pass": { port: "pass" },
     "pr-board": { port: "out" },
     "pr-ask-review": { port: "out" },
+    "board-start-end-started": { port: "out" },
+    "ask-review-end-asked": { port: "out" },
+    "board-review-end-linked": { port: "out" },
   },
   "fl0-pr-merge.json": {
     "approved-pr": { port: "out" },
@@ -51,11 +55,16 @@ const expected: Record<string, Record<string, Row>> = {
     "ticket-yes": { port: "yes" },
     "ticket-no": { port: "no" },
     "run-tell": { port: "error" },
+    "done-merged": { port: "out" },
+    "tell-unresolved-end-unresolved": { port: "out" },
+    "tell-failed-end-checks-failed": { port: "out" },
+    "tell-end-not-merged": { port: "out" },
   },
   "fl0-research.json": {
     "noon-backlog": { port: "out" },
     "backlog-research": { port: "out" },
     "research-file": { port: "out" },
+    "file-end": { port: "out" },
   },
   "fl0-ticket-to-pr.json": {
     "ready-board": { port: "out" },
@@ -68,7 +77,6 @@ const expected: Record<string, Record<string, Row>> = {
     "ask-answered": { port: "answered" },
     "answered-triage": { port: "out" },
     "ask-timeout": { port: "timeout" },
-    "run-give-up": { port: "error", when: 'output.kind = "run:max_traversals" and $contains(output.reason, "clear-no")' },
     "note-board": { port: "out" },
     "build-gates": { port: "out" },
     "gates-fail": { port: "fail" },
@@ -90,6 +98,15 @@ const expected: Record<string, Record<string, Row>> = {
     "pr-ask-review": { port: "out" },
     "board-review": { port: "out" },
     "pr-reviews": { port: "out" },
+    "asked-too-many": { port: "out" },
+    "too-many-yes": { port: "yes" },
+    "too-many-no": { port: "no" },
+    "give-up-board-end-gave-up": { port: "out" },
+    "no-answer-end-no-answer": { port: "out" },
+    "board-start-end-started": { port: "out" },
+    "ask-review-end-asked": { port: "out" },
+    "board-review-end-in-review": { port: "out" },
+    "pr-reviews-end-reviews": { port: "out" },
   },
   "self-check.json": {
     "start-checks": { port: "out" },
@@ -117,12 +134,8 @@ describe("the Flows in flows/", () => {
     expect(flow.edges.filter(e => "on" in e)).toEqual([])
   })
 
-  // Dead ends are warned of until the Flows have Ends.
-  it.each(files)("%s validates with no warnings but dead ends, so no port is guessed", file => {
-    const result = validateFlow(read(file))
-
-    expect(result.ok).toBe(true)
-    expect(result.ok && result.warnings.filter(w => !w.message.endsWith("has nowhere to go; add an End"))).toEqual([])
+  it.each(files)("%s validates with no warnings, so no port is guessed and no branch stops short of an End", file => {
+    expect(validateFlow(read(file))).toMatchObject({ ok: true, warnings: [] })
   })
 })
 
@@ -176,10 +189,12 @@ describe("a guessed port", () => {
         { id: "start", type: "trigger", label: "S", source: "manual", x: 0, y: 0 },
         { id: "ok", type: "decision", label: "D", mode: "expr", expr: "true", x: 0, y: 0 },
         { id: "say", type: "script", label: "Say", cmd: ["true"], x: 0, y: 0 },
+        { id: "end", type: "end", label: "End", x: 0, y: 0 },
       ],
       edges: [
         { id: "start-ok", from: "start", to: "ok" },
         { id: "ok-yes", from: "ok", to: "say", when: '$type(output) = "string"' },
+        { id: "say-end", from: "say", to: "end" },
       ],
     }
 
@@ -187,7 +202,6 @@ describe("a guessed port", () => {
       ok: true,
       warnings: [
         { path: "edges.ok-yes.port", message: "edge ok-yes: port guessed as yes; set its port to yes or no" },
-        { path: "nodes.say", message: "say has nowhere to go; add an End" },
       ],
     })
   })

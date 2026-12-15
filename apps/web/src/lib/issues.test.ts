@@ -10,14 +10,19 @@ const flow = (): Flow => ({
     { id: "write", type: "agent", label: "Write", prompt: "Go", output: { type: "object" }, x: 300, y: 0 },
     { id: "check", type: "gate", label: "Check", cmd: ["true"], x: 600, y: 0 },
     { id: "done", type: "script", label: "Done", cmd: ["true"], x: 900, y: 0 },
+    { id: "end", type: "end", label: "End", x: 1200, y: 0 },
   ],
   edges: [
     { id: "start-write", from: "start", to: "write" },
     { id: "write-check", from: "write", to: "check" },
     { id: "check-fail", from: "check", to: "write", when: "output.exitCode != 0", maxTraversals: 3 },
     { id: "check-pass", from: "check", to: "done", when: "output.exitCode = 0" },
+    { id: "done-end", from: "done", to: "end" },
   ],
 } as Flow)
+
+// The same Flow with its End's edge gone, so `done` leads nowhere.
+const deadEnded = (): Flow => ({ ...flow(), edges: flow().edges.filter(e => e.id !== "done-end") })
 
 const targets = (f: Flow) => {
   const result = validateFlow(f)
@@ -66,23 +71,27 @@ describe("issueTargets", () => {
 })
 
 describe("markedIssues", () => {
-  it("marks a dead end as it marks other validation issues, without making it an error", () => {
-    const f = flow()
+  it("marks a dead end as the error it is", () => {
+    const f = deadEnded()
     const validation = validateFlow(f)
 
-    expect(validation.ok).toBe(true)
-    expect(markedIssues(f, validation)).toContainEqual({ path: "nodes.done", message: "done has nowhere to go; add an End" })
-    expect(issueTargets(f, markedIssues(f, validation)).nodes).toEqual(new Set(["done"]))
+    expect(validation.ok).toBe(false)
+    expect(markedIssues(validation)).toContainEqual({ path: "nodes.done", message: "done has nowhere to go; add an End" })
+    expect(issueTargets(f, markedIssues(validation)).nodes).toEqual(new Set(["done"]))
   })
 
-  it("marks dead ends in a Flow that has errors too", () => {
-    const f = { ...flow(), edges: flow().edges.filter(e => e.id !== "check-pass") }
+  it("marks dead ends alongside a Flow's other errors", () => {
+    const f = { ...deadEnded(), edges: deadEnded().edges.filter(e => e.id !== "check-pass") }
     f.nodes = [...f.nodes, { id: "bad", type: "gate", label: "Bad", cmd: ["true"], timeoutSec: 60, join: "any", x: 0, y: 0 }]
     f.edges = [...f.edges, { id: "to-nowhere", from: "bad", to: "nowhere" }]
     const validation = validateFlow(f)
 
     expect(validation.ok).toBe(false)
-    expect(issueTargets(f, markedIssues(f, validation)).nodes).toEqual(new Set(["done"]))
-    expect(issueTargets(f, markedIssues(f, validation)).edges).toEqual(new Set(["to-nowhere"]))
+    expect(issueTargets(f, markedIssues(validation)).nodes).toEqual(new Set(["done"]))
+    expect(issueTargets(f, markedIssues(validation)).edges).toEqual(new Set(["to-nowhere"]))
+  })
+
+  it("marks nothing on a valid Flow", () => {
+    expect(markedIssues(validateFlow(flow()))).toEqual([])
   })
 })

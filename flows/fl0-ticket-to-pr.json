@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 6,
+  "version": 7,
   "policy": {
     "budgetUsd": 13,
     "guard": [
@@ -115,8 +115,8 @@
     {
       "id": "board-blocked",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 900,
-      "y": 400,
+      "x": 1200,
+      "y": 620,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -130,8 +130,8 @@
     {
       "id": "ask",
       "label": "Ask on Matrix and the ticket",
-      "x": 1200,
-      "y": 400,
+      "x": 1500,
+      "y": 620,
       "join": "any",
       "type": "human",
       "channels": [
@@ -150,8 +150,8 @@
     {
       "id": "board-answered",
       "label": "Ticket back to In Progress",
-      "x": 900,
-      "y": 600,
+      "x": 1500,
+      "y": 840,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -164,8 +164,8 @@
     {
       "id": "no-answer",
       "label": "Say no one answered",
-      "x": 1500,
-      "y": 400,
+      "x": 1800,
+      "y": 620,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -178,8 +178,8 @@
     {
       "id": "give-up-note",
       "label": "Say three questions weren't enough",
-      "x": 1200,
-      "y": 800,
+      "x": 1500,
+      "y": 400,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -192,8 +192,8 @@
     {
       "id": "give-up-board",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 1500,
-      "y": 800,
+      "x": 1800,
+      "y": 400,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -563,6 +563,88 @@
         "number": "{{nodes.pr.output.number}}",
         "body": "**Reviews from the fl0-ticket-to-pr Flow**\n\n**Against the ticket:** {{nodes.review.output.summary}}\n\n**Code and tests:** {{nodes.code-review.output.summary}}\n\n**In the browser:** {{nodes.browser-review.output.summary}}"
       }
+    },
+    {
+      "id": "asked",
+      "label": "Count the questions",
+      "x": 900,
+      "y": 400,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "sh",
+        "-c",
+        "n=$(printf %s \"$1\" | tr -dc 0-9); echo $(( ${n:-0} + 1 ))",
+        "asked",
+        "{{nodes.asked.output.stdout}}"
+      ],
+      "timeoutSec": 60
+    },
+    {
+      "id": "too-many",
+      "label": "A 4th question?",
+      "x": 1200,
+      "y": 400,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$number($trim(nodes.asked.output.stdout)) > 3"
+    },
+    {
+      "id": "end-gave-up",
+      "label": "Gave up",
+      "x": 2100,
+      "y": 400,
+      "join": "any",
+      "type": "end",
+      "outcome": "failed",
+      "reason": "fl0 asked 3 questions and the ticket is still unclear"
+    },
+    {
+      "id": "end-no-answer",
+      "label": "No answer yet",
+      "x": 2100,
+      "y": 620,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "no one answered in 3 days; the ticket stays Blocked"
+    },
+    {
+      "id": "end-started",
+      "label": "Ticket started",
+      "x": 600,
+      "y": -20,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "end-asked",
+      "label": "Review asked for",
+      "x": 4800,
+      "y": -40,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "end-in-review",
+      "label": "In Review",
+      "x": 5100,
+      "y": 180,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "end-reviews",
+      "label": "Reviews posted",
+      "x": 4800,
+      "y": 400,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
     }
   ],
   "edges": [
@@ -600,9 +682,9 @@
     {
       "id": "clear-no",
       "from": "clear",
-      "to": "board-blocked",
-      "maxTraversals": 3,
-      "port": "no"
+      "to": "asked",
+      "port": "no",
+      "label": "no"
     },
     {
       "id": "blocked-ask",
@@ -627,14 +709,6 @@
       "from": "ask",
       "to": "no-answer",
       "port": "timeout"
-    },
-    {
-      "id": "run-give-up",
-      "from": "run",
-      "to": "give-up-note",
-      "when": "output.kind = \"run:max_traversals\" and $contains(output.reason, \"clear-no\")",
-      "label": "A 4th question",
-      "port": "error"
     },
     {
       "id": "note-board",
@@ -780,6 +854,63 @@
       "id": "pr-reviews",
       "from": "pr",
       "to": "pr-reviews",
+      "port": "out"
+    },
+    {
+      "id": "asked-too-many",
+      "from": "asked",
+      "to": "too-many",
+      "port": "out"
+    },
+    {
+      "id": "too-many-yes",
+      "from": "too-many",
+      "to": "give-up-note",
+      "label": "give up",
+      "port": "yes"
+    },
+    {
+      "id": "too-many-no",
+      "from": "too-many",
+      "to": "board-blocked",
+      "label": "ask",
+      "maxTraversals": 3,
+      "port": "no"
+    },
+    {
+      "id": "give-up-board-end-gave-up",
+      "from": "give-up-board",
+      "to": "end-gave-up",
+      "port": "out"
+    },
+    {
+      "id": "no-answer-end-no-answer",
+      "from": "no-answer",
+      "to": "end-no-answer",
+      "port": "out"
+    },
+    {
+      "id": "board-start-end-started",
+      "from": "board-start",
+      "to": "end-started",
+      "port": "out"
+    },
+    {
+      "id": "ask-review-end-asked",
+      "from": "ask-review",
+      "to": "end-asked",
+      "port": "out"
+    },
+    {
+      "id": "board-review-end-in-review",
+      "from": "board-review",
+      "to": "end-in-review",
+      "port": "out"
+    },
+    {
+      "id": "pr-reviews-end-reviews",
+      "from": "pr-reviews",
+      "to": "end-reviews",
       "port": "out"
     }
   ]

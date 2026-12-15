@@ -14,8 +14,9 @@ const flow = {
   nodes: [
     { type: "trigger", id: "tick", label: "Tick", source: "cron", cron: "* * * * * *", x: 0, y: 0 },
     { type: "script", id: "work", label: "Work", cmd: ["node", "-e", "setTimeout(() => {}, 60000)"], x: 200, y: 0 },
+    { type: "end", id: "done", label: "Done", x: 400, y: 0 },
   ],
-  edges: [{ id: "tick-work", from: "tick", to: "work" }],
+  edges: [{ id: "tick-work", from: "tick", to: "work" }, { id: "work-done", from: "work", to: "done" }],
 }
 
 describe("fl0 watch on SIGHUP", () => {

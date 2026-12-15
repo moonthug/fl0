@@ -21,11 +21,15 @@ const ask = {
     { type: "human", id: "ask", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, x: 200, y: 0 },
     { type: "script", id: "next", label: "Next", cmd: ["node", "-e", "0"], x: 400, y: 0 },
     { type: "script", id: "late", label: "Late", cmd: ["node", "-e", "0"], x: 400, y: 100 },
+    { type: "end", id: "answered", label: "Answered", x: 600, y: 0 },
+    { type: "end", id: "timed-out", label: "Timed out", x: 600, y: 100 },
   ],
   edges: [
     { id: "start-ask", from: "start", to: "ask" },
     { id: "ask-next", from: "ask", to: "next" },
     { id: "ask-late", from: "ask", to: "late", on: "timeout" },
+    { id: "next-answered", from: "next", to: "answered" },
+    { id: "late-timed-out", from: "late", to: "timed-out" },
   ],
 }
 
@@ -41,8 +45,8 @@ const askForm = {
 const askSide = {
   ...ask,
   id: "ask-side",
-  nodes: [...ask.nodes, { type: "script", id: "side", label: "Side", cmd: ["node", "-e", "0"], x: 200, y: 200 }],
-  edges: [...ask.edges, { id: "start-side", from: "start", to: "side" }],
+  nodes: [...ask.nodes, { type: "script", id: "side", label: "Side", cmd: ["node", "-e", "0"], x: 200, y: 200 }, { type: "end", id: "side-done", label: "Side done", x: 400, y: 200 }],
+  edges: [...ask.edges, { id: "start-side", from: "start", to: "side" }, { id: "side-side-done", from: "side", to: "side-done" }],
 }
 
 describe("human nodes on the server", () => {
@@ -96,7 +100,7 @@ describe("human nodes on the server", () => {
 
     expect(res.status).toBe(202)
     await vi.waitFor(() => expect(log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
-    expect(nodesRun(log, runId)).toEqual(["start", "ask", "next"])
+    expect(nodesRun(log, runId)).toEqual(["start", "ask", "next", "answered"])
     expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "yes", channel: "ui", by: "canvas" } })
   })
 
@@ -172,7 +176,7 @@ describe("human nodes on the server", () => {
     const { runId } = (await (await post(app, "/api/flows/ask-flow/runs", {})).json()) as { runId: string }
 
     await vi.waitFor(() => expect(log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
-    expect(nodesRun(log, runId)).toEqual(["start", "ask", "late"])
+    expect(nodesRun(log, runId)).toEqual(["start", "ask", "late", "timed-out"])
     expect(log.read(runId).some(e => e.kind === "node.timed-out")).toBe(true)
   })
 
@@ -186,7 +190,7 @@ describe("human nodes on the server", () => {
     await second.human.resume()
 
     await vi.waitFor(() => expect(second.log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
-    expect(nodesRun(second.log, runId)).toEqual(["start", "ask", "late"])
+    expect(nodesRun(second.log, runId)).toEqual(["start", "ask", "late", "timed-out"])
   })
 
   it("leaves alone a running run that another process drives", async () => {
@@ -208,14 +212,14 @@ describe("human nodes on the server", () => {
   it("takes the timeout edge after a restart when another branch finished after the wait began", async () => {
     const first = boot()
     const runId = await startWaiting(first.app, first.log, askSide.id)
-    expect(nodesRun(first.log, runId)).toEqual(["start", "ask", "side"])
+    expect(nodesRun(first.log, runId)).toEqual(["start", "ask", "side", "side-done"])
     await first.human.close()
 
     const second = boot(() => Date.now() + 31 * 60_000)
     await second.human.resume()
 
     await vi.waitFor(() => expect(second.log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
-    expect(nodesRun(second.log, runId)).toEqual(["start", "ask", "side", "late"])
+    expect(nodesRun(second.log, runId)).toEqual(["start", "ask", "side", "side-done", "late", "timed-out"])
   })
 
   it("refuses with 409 an answer to a run another process is still driving", async () => {
@@ -240,7 +244,7 @@ describe("human nodes on the server", () => {
 
     expect((await post(second.app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "yes" })).status).toBe(202)
     await vi.waitFor(() => expect(second.log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
-    expect(nodesRun(second.log, runId)).toEqual(["start", "ask", "next"])
+    expect(nodesRun(second.log, runId)).toEqual(["start", "ask", "next", "answered"])
   })
 
   it("asks again after a restart on a stored version saved with the old one-channel shape", async () => {

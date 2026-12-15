@@ -62,7 +62,7 @@ function Editor() {
   const validation = useMemo(() => validateFlow(draft.flow), [draft.flow])
   const issues = validation.ok ? [] : validation.issues
   // Marked on the canvas and in the inspector, though only errors block a save.
-  const marked = useMemo(() => markedIssues(draft.flow, validation), [draft.flow, validation])
+  const marked = useMemo(() => markedIssues(validation), [validation])
   const [tidying, setTidying] = useState(false)
   // Set by Tidy; the fit waits for the effect after the new positions render, as fitting sooner frames the old layout.
   const fitAfterTidy = useRef(false)

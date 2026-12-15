@@ -27,11 +27,15 @@ const flowJson = {
     },
     { id: "heard", type: "store", label: "Heard", adapter: "rocketchat", op: "sendMessage", args: { room: "#fl0", text: "Heard {{nodes.ask.output.by}}: {{nodes.ask.output.answer}}" }, ...at },
     { id: "late", type: "store", label: "Late", adapter: "rocketchat", op: "sendMessage", args: { room: "#fl0", text: "Nobody answered" }, ...at },
+    { id: "answered", type: "end", label: "Answered", ...at },
+    { id: "timed-out", type: "end", label: "Timed out", ...at },
   ],
   edges: [
     { id: "start-ask", from: "start", to: "ask" },
     { id: "ask-heard", from: "ask", to: "heard", port: "answered" },
     { id: "ask-late", from: "ask", to: "late", port: "timeout" },
+    { id: "heard-answered", from: "heard", to: "answered" },
+    { id: "late-timed-out", from: "late", to: "timed-out" },
   ],
 }
 
