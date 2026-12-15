@@ -22,3 +22,12 @@ describe("subtitle", () => {
     expect(subtitle({ id: "a", label: "A", x: 0, y: 0, join: "all", type: "agent", skills: [] } as unknown as Node)).toBeUndefined()
   })
 })
+
+describe("an End's subtitle", () => {
+  const end = (fields: Record<string, unknown>) => ({ id: "done", label: "Done", x: 0, y: 0, join: "any", type: "end", outcome: "succeeded", ...fields }) as unknown as Node
+
+  it("is its outcome, with its reason when it has one", () => {
+    expect(subtitle(end({}))).toBe("succeeded")
+    expect(subtitle(end({ outcome: "failed", reason: "{{nodes.ci.output.stdout}}" }))).toBe("failed: {{nodes.ci.output.stdout}}")
+  })
+})

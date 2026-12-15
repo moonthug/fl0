@@ -58,7 +58,12 @@ describe("iconFor", () => {
     expect(Object.fromEntries(NODE_TYPES.map(t => [t, iconFor(draftNode(t), catalog)]))).toEqual({
       trigger: lucide("Play"), agent: brand("claude"), script: lucide("SquareTerminal"), gate: lucide("ShieldCheck"),
       decision: lucide("Split"), store: lucide("Plug"), human: lucide("User"), subflow: lucide("Workflow"),
+      end: lucide("CircleCheck"),
     })
+  })
+
+  it("gives a failed End a cross", () => {
+    expect(iconFor({ ...draftNode("end"), outcome: "failed" } as never, catalog)).toEqual(lucide("CircleX"))
   })
 })
 

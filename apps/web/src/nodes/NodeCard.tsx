@@ -28,7 +28,7 @@ export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNo
 
   return (
     <div className="relative" style={{ width: box.width, height: box.height }}>
-      <NodeShape type={node.type} width={box.width} height={box.height} stroke={STROKE} selected={selected} invalid={invalid} className="absolute inset-0" />
+      <NodeShape type={node.type} width={box.width} height={box.height} stroke={STROKE} selected={selected} invalid={invalid} failed={node.type === "end" && node.outcome === "failed"} className="absolute inset-0" />
 
       {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} />}
 
@@ -42,7 +42,8 @@ export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNo
           <span className="opacity-60">{node.type}</span>
         </span>
         <h3 className="text-sm leading-tight font-semibold text-balance break-words">{node.label}</h3>
-        {sub && <span className="font-mono text-xs opacity-70 break-all">{sub}</span>}
+        {/* An End's reason is prose, so it wraps between words; other subtitles are ids and events, which may break anywhere. */}
+        {sub && <span className={node.type === "end" ? "font-mono text-xs opacity-70 break-words" : "font-mono text-xs opacity-70 break-all"}>{sub}</span>}
         {skills.length > 0 && (
           <div className="flex flex-wrap justify-center gap-1">
             {skills.map(s => <span key={s} className="badge badge-xs badge-outline badge-primary">{s}</span>)}
@@ -50,7 +51,8 @@ export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNo
         )}
       </div>
 
-      {node.type === "decision" ? (
+      {/* An End has no way out, so no loop either. */}
+      {node.type === "end" ? null : node.type === "decision" ? (
         <>
           {/* The loop handles sit on the diamond's lower edges, so they stay clear of the no port at its bottom point. */}
           <Handle id="loop-out" type="source" position={Position.Bottom} style={LOOP_OUT_ON_DIAMOND} />

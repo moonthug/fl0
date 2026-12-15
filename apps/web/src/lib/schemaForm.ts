@@ -30,7 +30,7 @@ export type Read = { ok: true; value: unknown } | { ok: false; error: string }
 // Prose and expressions get a multi-line box; the rest of the strings fit on one line.
 const LONG_TEXT = new Set(["rubric", "expr", "when"])
 // Prose the engine renders with {{…}} before an agent or a person reads it.
-const TEMPLATE_TEXT = new Set(["prompt", "question"])
+const TEMPLATE_TEXT = new Set(["prompt", "question", "reason"])
 // The base fields every node shares, shown around the type's own fields in this order.
 const FIRST = ["label", "id"]
 const LAST = ["join", "x", "y"]

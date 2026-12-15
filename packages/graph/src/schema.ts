@@ -119,8 +119,15 @@ export const SubflowNode = Base.extend({
   each: z.string().optional(),
 })
 
+// Closes its branch with an outcome; a run finishes failed if any End it reached failed. `reason` may hold {{...}} templates.
+export const EndNode = Base.extend({
+  type: z.literal("end"),
+  outcome: z.enum(["succeeded", "failed"]).default("succeeded"),
+  reason: z.string().optional(),
+})
+
 export const Node = z.discriminatedUnion("type", [
-  TriggerNode, AgentNode, ScriptNode, GateNode, DecisionNode, StoreNode, HumanNode, SubflowNode,
+  TriggerNode, AgentNode, ScriptNode, GateNode, DecisionNode, StoreNode, HumanNode, SubflowNode, EndNode,
 ])
 
 // A Flow from before human nodes took several channels named one in `channel`; it reads as a list of that one.
@@ -210,6 +217,8 @@ export const PORTS: Record<NodeType, readonly Port[]> = {
   // yes when the output is truthy in JSONata's $boolean sense, else no.
   decision: [{ id: "yes", kind: "branch", label: "yes" }, { id: "no", kind: "branch", label: "no" }],
   human: [{ id: "answered", kind: "out", label: "answered" }, { id: "timeout", kind: "timeout", label: "timeout" }],
+  // An End closes its branch, so it has no way out.
+  end: [],
 }
 
 // The run's one way out, so its kind is out; the id says it is for errors.
@@ -219,13 +228,13 @@ export function portsOf(type: NodeType | typeof RUN_SOURCE): readonly Port[] {
   return type === RUN_SOURCE ? RUN_PORTS : PORTS[type]
 }
 
-// An edge's port, with its source's default filled in; undefined when the source is unknown.
+// An edge's port, with its source's default filled in; undefined when the source is unknown or has no ports.
 export function portOf(edge: Pick<FlowEdge, "from" | "port">, flow: Pick<Flow, "nodes">): string | undefined {
   if (edge.port !== undefined) return edge.port
   if (edge.from === RUN_SOURCE) return RUN_PORTS[0]!.id
   const node = flow.nodes.find(n => n.id === edge.from)
 
-  return node && PORTS[node.type][0]!.id
+  return node && PORTS[node.type][0]?.id
 }
 
 // The ways a decision's `when` tests for false; spacing may vary only where JSONata allows it.
@@ -301,8 +310,10 @@ function upgradeEdge(input: unknown, type: unknown): unknown {
   if (edge.from === RUN_SOURCE) return { ...rest, port: RUN_PORTS[0]!.id }
   // An unknown source has no ports to choose from; validation names it.
   if (typeof type !== "string" || !(type in PORTS)) return rest
+  const port = PORTS[type as NodeType][0]?.id
 
-  return { ...rest, port: PORTS[type as NodeType][0]!.id }
+  // An edge out of an End has no port to take; validation refuses it.
+  return port === undefined ? rest : { ...rest, port }
 }
 
 // An edge as stored in a version that no longer parses keeps its old `on` and has no port, so the checks read that too.

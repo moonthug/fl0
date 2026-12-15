@@ -69,3 +69,10 @@ describe("Palette rows", () => {
     expect(sizes).toEqual(new Set([`width:${SHAPE.width}px;height:${SHAPE.height}px`]))
   })
 })
+
+describe("Palette's End entry", () => {
+  it("adds an End, which closes a branch", () => {
+    expect(NODE_TYPES).toContain("end")
+    expect(row("end")).toContain("Closes a branch")
+  })
+})

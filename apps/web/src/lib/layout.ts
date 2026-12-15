@@ -64,7 +64,7 @@ const FIXED_PORTS = { "org.eclipse.elk.portConstraints": "FIXED_SIDE" }
 const portSide = (side: "EAST" | "SOUTH" | "NORTH") => ({ "org.eclipse.elk.port.side": side })
 
 function sideOf(type: NodeType, port: string): "EAST" | "SOUTH" | "NORTH" {
-  if (port === PORTS[type][0]!.id) return "EAST"
+  if (port === PORTS[type][0]?.id) return "EAST"
 
   return port === "timeout" ? "NORTH" : "SOUTH"
 }

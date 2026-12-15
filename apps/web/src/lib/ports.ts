@@ -28,5 +28,5 @@ export function drawnPort(edge: Pick<FlowEdge, "from" | "port">, flow: Pick<Flow
   const type = flow.nodes.find(n => n.id === edge.from)?.type
   if (!type) return port
 
-  return PORTS[type].some(p => p.id === port) ? port : PORTS[type][0]!.id
+  return PORTS[type].some(p => p.id === port) ? port : PORTS[type][0]?.id
 }

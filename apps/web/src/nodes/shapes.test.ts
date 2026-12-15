@@ -17,6 +17,7 @@ describe("SHAPES", () => {
     expect(SHAPES.store.kind).toBe("cylinder")
     expect(SHAPES.human.kind).toBe("manual")
     expect(SHAPES.subflow.kind).toBe("predefined")
+    expect(SHAPES.end.kind).toBe("terminator")
   })
 })
 

@@ -1,11 +1,11 @@
-import { Clock, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow } from "lucide-react"
+import { CircleCheck, CircleX, Clock, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow } from "lucide-react"
 import { siClaude, siTelegram } from "simple-icons"
 import type { CSSProperties } from "react"
 import type { FlowNode, OutputCatalog } from "@fl0/graph"
 
 export type AdapterIcon = NonNullable<OutputCatalog[string]["icon"]>
 
-const LUCIDE = { Clock, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow }
+const LUCIDE = { CircleCheck, CircleX, Clock, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow }
 const BRANDS = { claude: siClaude, telegram: siTelegram }
 
 export type IconDescriptor =
@@ -35,6 +35,7 @@ export function iconFor(node: FlowNode, catalog?: OutputCatalog): IconDescriptor
     case "decision": return lucide(node.mode === "judge" ? "Scale" : "Split")
     case "human": return node.channels.some(c => c.type === "telegram") ? { kind: "brand", name: "telegram" } : lucide("User")
     case "subflow": return lucide("Workflow")
+    case "end": return lucide(node.outcome === "failed" ? "CircleX" : "CircleCheck")
   }
 }
 

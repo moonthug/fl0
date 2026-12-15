@@ -27,6 +27,7 @@ const blurb: Record<NodeType, string> = {
   store: "Reads or writes an Adapter",
   human: "Asks a person",
   subflow: "Runs another Flow",
+  end: "Closes a branch with an outcome",
 }
 
 // Drag a type onto the canvas, or click it to drop it in the middle of the view.

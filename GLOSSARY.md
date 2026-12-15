@@ -9,8 +9,12 @@ A versioned graph of **Nodes** and **Edges** that does one job, such as taking a
 _Avoid_: Factory, software factory, pipeline, workflow
 
 **Node**:
-One step of a **Flow**, of a fixed type: trigger, agent, script, gate, decision, store, human or subflow.
+One step of a **Flow**, of a fixed type: trigger, agent, script, gate, decision, store, human, subflow or end.
 _Avoid_: Step, task, block
+
+**End**:
+The **Node** that closes a branch of a **Flow** with an outcome: succeeded, or failed with a reason. A **Run** finishes failed if any End it reached failed.
+_Avoid_: Terminator, stop, finish
 
 **Edge**:
 A path from one **Node** to the next, leaving on one of its source's **Ports**, with an optional condition and an optional limit on how often it is taken.
@@ -19,7 +23,7 @@ A **timeout Edge** leaves a human Node on its `timeout` Port and is taken when n
 _Avoid_: Link, connection, transition
 
 **Port**:
-One of the fixed ways out of a **Node**, set by its type; the first is the default. A gate has `pass` and `fail`, a decision `yes` and `no`, a human Node `answered` and `timeout`, and every other type `out`. No Node has an error Port: the run has the only one, `error`.
+One of the fixed ways out of a **Node**, set by its type; the first is the default. A gate has `pass` and `fail`, a decision `yes` and `no`, a human Node `answered` and `timeout`, an **End** none, and every other type `out`. No Node has an error Port: the run has the only one, `error`.
 _Avoid_: Handle, outlet
 
 **Run**:

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { validateFlow, type Flow, type Issue } from "@fl0/graph"
 import { emptyFlow } from "./draft.ts"
-import { issueTargets } from "./issues.ts"
+import { issueTargets, markedIssues } from "./issues.ts"
 
 const flow = (): Flow => ({
   ...emptyFlow(),
@@ -62,5 +62,27 @@ describe("issueTargets", () => {
     const issues: Issue[] = [{ path: "workspace.branch", message: "bad" }, { path: "nodes", message: "bad" }]
 
     expect(issueTargets(flow(), issues)).toEqual({ nodes: new Set(), edges: new Set() })
+  })
+})
+
+describe("markedIssues", () => {
+  it("marks a dead end as it marks other validation issues, without making it an error", () => {
+    const f = flow()
+    const validation = validateFlow(f)
+
+    expect(validation.ok).toBe(true)
+    expect(markedIssues(f, validation)).toContainEqual({ path: "nodes.done", message: "done has nowhere to go; add an End" })
+    expect(issueTargets(f, markedIssues(f, validation)).nodes).toEqual(new Set(["done"]))
+  })
+
+  it("marks dead ends in a Flow that has errors too", () => {
+    const f = { ...flow(), edges: flow().edges.filter(e => e.id !== "check-pass") }
+    f.nodes = [...f.nodes, { id: "bad", type: "gate", label: "Bad", cmd: ["true"], timeoutSec: 60, join: "any", x: 0, y: 0 }]
+    f.edges = [...f.edges, { id: "to-nowhere", from: "bad", to: "nowhere" }]
+    const validation = validateFlow(f)
+
+    expect(validation.ok).toBe(false)
+    expect(issueTargets(f, markedIssues(f, validation)).nodes).toEqual(new Set(["done"]))
+    expect(issueTargets(f, markedIssues(f, validation)).edges).toEqual(new Set(["to-nowhere"]))
   })
 })
