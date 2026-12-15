@@ -1,0 +1,265 @@
+{
+  "id": "fl0-pick-next",
+  "name": "FL0 pick the next ticket",
+  "version": 1,
+  "policy": {
+    "budgetUsd": 1.5,
+    "guard": [],
+    "protect": [
+      "flows/**",
+      "library/**"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "every-15",
+      "label": "Every 15 minutes",
+      "x": 0,
+      "y": 0,
+      "join": "any",
+      "type": "trigger",
+      "source": "cron",
+      "cron": "*/15 * * * *"
+    },
+    {
+      "id": "board",
+      "label": "Read the board",
+      "x": 300,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "listIssues",
+      "args": {
+        "project": "FL0"
+      }
+    },
+    {
+      "id": "room",
+      "label": "Room in Todo, and under 5 in review?",
+      "x": 600,
+      "y": 0,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$count(nodes.board.output.issues[state = \"unstarted\"]) < 2 and $count(nodes.board.output.issues[column = \"In Review\"]) < 5"
+    },
+    {
+      "id": "candidates",
+      "label": "fl0-bot's Backlog, unblocked",
+      "x": 900,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "readyIssues",
+      "args": {
+        "project": "FL0",
+        "state": "backlog",
+        "delegate": "fl0-bot"
+      }
+    },
+    {
+      "id": "any",
+      "label": "Any candidates?",
+      "x": 1200,
+      "y": 0,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$count(nodes.candidates.output.issues) > 0"
+    },
+    {
+      "id": "pick",
+      "label": "Pick the next ticket",
+      "x": 1500,
+      "y": 0,
+      "join": "any",
+      "type": "agent",
+      "skills": [],
+      "tools": [
+        "Read",
+        "Glob",
+        "Grep"
+      ],
+      "prompt": "You pick fl0's next ticket to build. fl0 is the repo in your working directory: an engine and canvas for Flows. Another Flow, fl0-ticket-to-pr, takes each ticket in Todo through triage, a test-first build, reviews and a pull request. Your one job is to choose which Backlog ticket goes to Todo next, or none. Change nothing. Read AGENTS.md if you need context on the codebase; keep your reading short.\n\nThe candidates: Backlog tickets handed to fl0-bot, not blocked and not parked, in queue order (priority first, then oldest), each with its description:\n{{nodes.candidates.output.issues}}\n\nThe whole board, every ticket with its state, column, type, parent and labels, for checking what is done, in flight or still to come:\n{{nodes.board.output.issues}}\n\nPick at most one candidate. Leave out a ticket when:\n- it is a milestone or umbrella: its title starts like \"M3:\", or other tickets on the board have it as their parent and are not all Done or Canceled;\n- it is a spike or research question (type Research, or a \"Spike:\" title): those need a person's decision;\n- its description says it is done by hand, or it has to change `flows/` or `library/`: runs can't write there;\n- it depends on work that isn't Done yet: a \"blocks\" link, or wording like \"after FL0-…\", \"once FL0-… is released\", or a parent ticket's earlier subtasks still open;\n- it is already being worked: the same change is in Todo, In Progress, Blocked or In Review under another ticket;\n- its description is too thin to build from without asking questions.\n\nAmong the rest, prefer the highest priority, then a ticket that unblocks others or finishes a parent already under way, then the oldest. A ticket that is small and clear beats a large vague one of the same priority.\n\nAnswer with `key`: the ticket's key, such as FL0-42, or \"\" to pick nothing; and `why`: one or two plain sentences a person reads on the ticket, saying why this one is next (or why nothing is ready), naming any ticket you passed over for a reason they might not expect.",
+      "output": {
+        "type": "object",
+        "required": [
+          "key",
+          "why"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
+      "maxTurns": 30,
+      "budgetUsd": 1,
+      "session": "fresh"
+    },
+    {
+      "id": "picked",
+      "label": "Picked a candidate?",
+      "x": 1800,
+      "y": 0,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$trim(nodes.pick.output.key) in nodes.candidates.output.issues.key"
+    },
+    {
+      "id": "to-todo",
+      "label": "Ticket to Todo",
+      "x": 2100,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{nodes.pick.output.key}}",
+        "state": "unstarted",
+        "from": "Backlog"
+      }
+    },
+    {
+      "id": "say-why",
+      "label": "Say why it's next",
+      "x": 2400,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{nodes.pick.output.key}}",
+        "body": "Picked for Todo by fl0-pick-next: {{nodes.pick.output.why}}"
+      }
+    },
+    {
+      "id": "end-picked",
+      "label": "Picked",
+      "x": 2700,
+      "y": 0,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "{{nodes.pick.output.key}} to Todo"
+    },
+    {
+      "id": "end-full",
+      "label": "No room",
+      "x": 900,
+      "y": 220,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "Todo has 2 tickets or 5 are in review"
+    },
+    {
+      "id": "end-empty",
+      "label": "Backlog empty",
+      "x": 1500,
+      "y": 220,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "nothing in the Backlog is handed to fl0-bot and unblocked"
+    },
+    {
+      "id": "end-none",
+      "label": "Nothing ready",
+      "x": 2100,
+      "y": 220,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "{{nodes.pick.output.why}}"
+    }
+  ],
+  "edges": [
+    {
+      "id": "every-15-board",
+      "from": "every-15",
+      "to": "board",
+      "port": "out"
+    },
+    {
+      "id": "board-room",
+      "from": "board",
+      "to": "room",
+      "port": "out"
+    },
+    {
+      "id": "room-candidates",
+      "from": "room",
+      "to": "candidates",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "room-end-full",
+      "from": "room",
+      "to": "end-full",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "candidates-any",
+      "from": "candidates",
+      "to": "any",
+      "port": "out"
+    },
+    {
+      "id": "any-pick",
+      "from": "any",
+      "to": "pick",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "any-end-empty",
+      "from": "any",
+      "to": "end-empty",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "pick-picked",
+      "from": "pick",
+      "to": "picked",
+      "port": "out"
+    },
+    {
+      "id": "picked-to-todo",
+      "from": "picked",
+      "to": "to-todo",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "picked-end-none",
+      "from": "picked",
+      "to": "end-none",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "to-todo-say-why",
+      "from": "to-todo",
+      "to": "say-why",
+      "port": "out"
+    },
+    {
+      "id": "say-why-end-picked",
+      "from": "say-why",
+      "to": "end-picked",
+      "port": "out"
+    }
+  ]
+}

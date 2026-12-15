@@ -25,6 +25,9 @@ export const Issue = z.object({
   state: StateType,
   column: z.string(),
   labels: z.array(z.string()),
+  // The issue type's name and the parent's key, when the board has them: enough to tell a milestone or a subtask from a list.
+  type: z.string().optional(),
+  parent: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   // Only an issue read whole has its comments; lists leave them out to stay one call.
@@ -42,6 +45,8 @@ export interface RawIssue {
   priority: string | null
   columnId: number
   labelIds: number[]
+  typeId?: number | null
+  parent?: { identifier: string } | null
   assigneeUserId?: string | null
   delegateUserId?: string | null
   archived?: boolean
@@ -122,6 +127,7 @@ export class Project {
     if (!column) throw new Error(`itsaplan: ${raw.identifier} is in unknown column ${raw.columnId}`)
     const labels = this.raw.labels.filter(l => raw.labelIds.includes(l.id)).map(l => l.name)
     const priority = Priority.safeParse(raw.priority)
+    const type = this.raw.issueTypes.find(t => t.id === raw.typeId)?.name
     return {
       id: raw.id,
       key: raw.identifier,
@@ -133,6 +139,8 @@ export class Project {
       state: column.stateType,
       column: column.name,
       labels,
+      ...(type ? { type } : {}),
+      ...(raw.parent ? { parent: raw.parent.identifier } : {}),
       createdAt: raw.createdAt,
       updatedAt: raw.updatedAt,
     }
