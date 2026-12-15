@@ -199,12 +199,13 @@ describe("fl0-ticket-to-pr", () => {
     expect(models["code-review"]).toEqual([model])
   })
 
-  it("builds the first round on the default model, and the rework on the model the score picked", async () => {
+  it("builds on the default model every round, so the score only picks who reviews", async () => {
     const { models, visits, done } = setup({ triage: clear, build: built, ...reviewers, score: scored(5), review: (n: number) => (n === 1 ? reject() : approve()) })
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(visits.score).toBe(2)
-    expect(models.build).toEqual(["", "claude-fable-5-2"])
+    expect(models.build).toEqual(["", ""])
+    expect(models.review).toEqual(["claude-fable-5-2", "claude-fable-5-2"])
   })
 
   it("browser-reviews on the model the score picked", async () => {
