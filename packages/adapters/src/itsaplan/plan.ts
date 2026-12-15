@@ -28,6 +28,8 @@ export const Issue = z.object({
   // The issue type's name and the parent's key, when the board has them: enough to tell a milestone or a subtask from a list.
   type: z.string().optional(),
   parent: z.string().optional(),
+  // The agent the issue is handed to, by username (else name), so a Flow can tell fl0-bot's tickets from a person's.
+  delegate: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   // Only an issue read whole has its comments; lists leave them out to stay one call.
@@ -128,6 +130,7 @@ export class Project {
     const labels = this.raw.labels.filter(l => raw.labelIds.includes(l.id)).map(l => l.name)
     const priority = Priority.safeParse(raw.priority)
     const type = this.raw.issueTypes.find(t => t.id === raw.typeId)?.name
+    const delegate = this.raw.assignees?.find(m => m.userId === raw.delegateUserId)
     return {
       id: raw.id,
       key: raw.identifier,
@@ -141,6 +144,7 @@ export class Project {
       labels,
       ...(type ? { type } : {}),
       ...(raw.parent ? { parent: raw.parent.identifier } : {}),
+      ...(delegate ? { delegate: delegate.username ?? delegate.name } : {}),
       createdAt: raw.createdAt,
       updatedAt: raw.updatedAt,
     }

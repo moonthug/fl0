@@ -323,7 +323,7 @@ function optionFields(options: HumanOptions | undefined): [string, string][] {
 
 function templatedFields(node: FlowNode): [string, string][] {
   switch (node.type) {
-    case "agent": return [["prompt", node.prompt]]
+    case "agent": return [["prompt", node.prompt], ...(node.model === undefined ? [] : [["model", node.model] as [string, string]])]
     case "human": return [["question", node.question], ...node.channels.flatMap((c, i) => Object.entries(c).filter(([k]) => k !== "type").map(([k, v]): [string, string] => [`channels.${i}.${k}`, v])), ...optionFields(node.options)]
     case "store": return Object.entries(node.args).map(([k, v]) => [`args.${k}`, v])
     case "script":

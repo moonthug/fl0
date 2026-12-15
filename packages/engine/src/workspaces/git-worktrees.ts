@@ -33,15 +33,19 @@ export class GitWorktrees implements Workspaces {
 
     const { repo, root } = this.options
     const branch = await branchName(repo, flow.workspace.branch, { trigger, run: { id: runId } })
-    const fetched = this.fetching.then(() => this.fetchBase())
+    const fetched = this.fetching.then(() => this.fetchBase(branch))
     this.fetching = fetched.catch(() => undefined)
-    const { ref: baseRef, commit: base, fetchError } = await fetched
+    const { ref: baseRef, commit: base, fetchError, pushed } = await fetched
     const path = join(root, `${branch.replaceAll("/", "-")}-${runId.slice(0, 8)}`)
     const existed = (await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], false)).exitCode === 0
 
+    // The branch as pushed wins when the local one has nothing it lacks: a PR's branch may have moved on GitHub, by a person or a rebase.
+    const fromRemote = pushed !== undefined && (await count(repo, [pushed, "--not", base])) > 0 && (!existed || (await count(repo, [branch, "--not", pushed])) === 0)
     // A branch with commits carries on from earlier runs; an empty one moves to the current base. Git refuses either while another run has it.
-    const carryOn = existed && (await ownCommits(repo, branch, base)) > 0
-    await git(repo, carryOn ? ["worktree", "add", path, branch] : ["worktree", "add", existed ? "-B" : "-b", branch, path, base])
+    const carryOn = !fromRemote && existed && (await ownCommits(repo, branch, base)) > 0
+    await git(repo, fromRemote
+      ? ["worktree", "add", existed ? "-B" : "-b", branch, path, pushed]
+      : carryOn ? ["worktree", "add", path, branch] : ["worktree", "add", existed ? "-B" : "-b", branch, path, base])
 
     try {
       await this.install(path)
@@ -57,7 +61,8 @@ export class GitWorktrees implements Workspaces {
   }
 
   // Fetches the base branch from the remote; on failure falls back to its last fetched commit, never to the checkout's HEAD.
-  private async fetchBase(): Promise<{ ref: string; commit: string; fetchError?: string }> {
+  // Also fetches the run's own branch, whose commit is `pushed` when the remote has it.
+  private async fetchBase(branch: string): Promise<{ ref: string; commit: string; fetchError?: string; pushed?: string }> {
     const { repo, remote = "origin" } = this.options
     const url = (await git(repo, ["remote", "get-url", remote])).stdout
     // Without the auth it asked for, the fetch doesn't run at all; the run starts from the last fetched ref and says why.
@@ -80,7 +85,14 @@ export class GitWorktrees implements Workspaces {
     const commit = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/remotes/${ref}^{commit}`], false)
     if (commit.exitCode !== 0) throw new Error(`couldn't fetch ${ref} and none was fetched before: ${fetch.exitCode !== 0 ? fetchError : "no such branch"}`)
 
-    return { ref, commit: commit.stdout, ...(fetch.exitCode !== 0 && { fetchError }) }
+    // Only a fresh fetch counts: a remote-tracking ref left from before may name a branch since deleted.
+    const own = `refs/remotes/${remote}/${branch}`
+    const pushed = env && fetch.exitCode === 0
+      ? (await git(repo, ["fetch", "--no-tags", "--quiet", remote, `+refs/heads/${branch}:${own}`], false, env, timeout)).exitCode === 0
+      : false
+    const pushedCommit = pushed ? (await git(repo, ["rev-parse", "--verify", "--quiet", `${own}^{commit}`], false)).stdout : undefined
+
+    return { ref, commit: commit.stdout, ...(fetch.exitCode !== 0 && { fetchError }), ...(pushedCommit && { pushed: pushedCommit }) }
   }
 
   // Removes the worktree only when nothing in it would be lost: no uncommitted changes and every new commit pushed.
@@ -151,6 +163,10 @@ async function ownCommits(repo: string, branch: string, base: string): Promise<n
   const remote = (await git(repo, ["for-each-ref", "--format=%(refname)", `refs/remotes/*/${branch}`])).stdout.split("\n").filter(Boolean)
 
   return Number((await git(repo, ["rev-list", "--count", branch, ...remote, "--not", base, `--exclude=*/${branch}`, "--remotes"])).stdout)
+}
+
+async function count(repo: string, revs: string[]): Promise<number> {
+  return Number((await git(repo, ["rev-list", "--count", ...revs])).stdout)
 }
 
 // The remote's default branch: asked of the remote, else its last known HEAD, else main.
