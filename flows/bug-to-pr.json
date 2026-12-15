@@ -1,7 +1,7 @@
 {
   "id": "bug-to-pr",
   "name": "Bug to PR",
-  "version": 2,
+  "version": 3,
   "policy": {
     "budgetUsd": 5,
     "guard": [
@@ -241,7 +241,6 @@
       "id": "clear-yes",
       "from": "clear",
       "to": "fix",
-      "when": "output = true",
       "label": "yes",
       "port": "yes"
     },
@@ -249,7 +248,6 @@
       "id": "clear-no",
       "from": "clear",
       "to": "ask",
-      "when": "output = false",
       "label": "no",
       "port": "no"
     },
@@ -270,7 +268,6 @@
       "id": "gates-fail",
       "from": "gates",
       "to": "fix",
-      "when": "output.exitCode != 0",
       "maxTraversals": 3,
       "label": "fail",
       "port": "fail"
@@ -279,7 +276,6 @@
       "id": "gates-pass",
       "from": "gates",
       "to": "pr",
-      "when": "output.exitCode = 0",
       "label": "pass",
       "port": "pass"
     },

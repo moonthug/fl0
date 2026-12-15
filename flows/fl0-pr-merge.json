@@ -1,7 +1,7 @@
 {
   "id": "fl0-pr-merge",
   "name": "FL0 merge approved PRs",
-  "version": 4,
+  "version": 5,
   "policy": {
     "budgetUsd": 4,
     "guard": [
@@ -350,7 +350,6 @@
       "id": "go-yes",
       "from": "go",
       "to": "conflicts",
-      "when": "output = true",
       "label": "yes",
       "port": "yes"
     },
@@ -358,7 +357,6 @@
       "id": "go-no",
       "from": "go",
       "to": "ignore",
-      "when": "output != true",
       "label": "no",
       "port": "no"
     },
@@ -366,7 +364,6 @@
       "id": "conflicts-no",
       "from": "conflicts",
       "to": "merge",
-      "when": "output = false",
       "label": "no",
       "port": "no"
     },
@@ -374,7 +371,6 @@
       "id": "conflicts-yes",
       "from": "conflicts",
       "to": "committer",
-      "when": "output = true",
       "label": "yes",
       "port": "yes"
     },
@@ -420,7 +416,6 @@
       "id": "checks-pass",
       "from": "checks",
       "to": "push",
-      "when": "output.exitCode = 0",
       "label": "pass",
       "port": "pass"
     },
@@ -428,7 +423,6 @@
       "id": "checks-fail",
       "from": "checks",
       "to": "tell-failed",
-      "when": "output.exitCode != 0",
       "label": "fail",
       "port": "fail"
     },
@@ -460,7 +454,6 @@
       "id": "ticket-yes",
       "from": "ticket",
       "to": "done",
-      "when": "$type(output) = \"string\"",
       "label": "yes",
       "port": "yes"
     },
@@ -468,7 +461,6 @@
       "id": "ticket-no",
       "from": "ticket",
       "to": "no-ticket",
-      "when": "$type(output) != \"string\"",
       "label": "no",
       "port": "no"
     },

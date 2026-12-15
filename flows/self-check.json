@@ -1,7 +1,7 @@
 {
   "id": "self-check",
   "name": "Self check",
-  "version": 2,
+  "version": 3,
   "policy": {
     "budgetUsd": 1,
     "guard": [],
@@ -79,7 +79,6 @@
       "id": "checks-ok",
       "from": "checks",
       "to": "ok",
-      "when": "output.exitCode = 0",
       "label": "pass",
       "port": "pass"
     },
@@ -87,7 +86,6 @@
       "id": "checks-not-ok",
       "from": "checks",
       "to": "not-ok",
-      "when": "output.exitCode != 0",
       "label": "fail",
       "port": "fail"
     }

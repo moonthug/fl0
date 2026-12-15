@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 5,
+  "version": 6,
   "policy": {
     "budgetUsd": 13,
     "guard": [
@@ -594,7 +594,6 @@
       "id": "clear-yes",
       "from": "clear",
       "to": "build",
-      "when": "output = true",
       "label": "yes",
       "port": "yes"
     },
@@ -602,7 +601,6 @@
       "id": "clear-no",
       "from": "clear",
       "to": "board-blocked",
-      "when": "output = false",
       "maxTraversals": 3,
       "port": "no"
     },
@@ -654,7 +652,6 @@
       "id": "gates-fail",
       "from": "gates",
       "to": "build",
-      "when": "output.exitCode != 0",
       "maxTraversals": 3,
       "label": "fail",
       "port": "fail"
@@ -663,7 +660,6 @@
       "id": "gates-review",
       "from": "gates",
       "to": "review",
-      "when": "output.exitCode = 0",
       "label": "pass",
       "port": "pass"
     },
@@ -711,7 +707,6 @@
       "id": "web-yes",
       "from": "web",
       "to": "browser-review",
-      "when": "output = true",
       "label": "yes",
       "port": "yes"
     },
@@ -719,7 +714,6 @@
       "id": "web-no",
       "from": "web",
       "to": "committer",
-      "when": "output = false",
       "label": "no",
       "port": "no"
     },
