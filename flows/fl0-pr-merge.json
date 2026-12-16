@@ -1,7 +1,7 @@
 {
   "id": "fl0-pr-merge",
   "name": "FL0 merge approved PRs",
-  "version": 6,
+  "version": 7,
   "policy": {
     "budgetUsd": 4,
     "guard": [
@@ -24,7 +24,7 @@
   "nodes": [
     {
       "id": "approved",
-      "label": "PR approved",
+      "label": "PR approved, or changes requested",
       "x": 0,
       "y": 180,
       "join": "any",
@@ -33,7 +33,7 @@
       "adapter": "github",
       "event": "pr.review",
       "config": {
-        "states": "APPROVED"
+        "states": "APPROVED,CHANGES_REQUESTED"
       }
     },
     {
@@ -63,9 +63,133 @@
       }
     },
     {
+      "id": "kind",
+      "label": "Approved?",
+      "x": 900,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "trigger.state = \"APPROVED\""
+    },
+    {
+      "id": "rework",
+      "label": "fl0's open PR for a ticket, changes asked by a writer?",
+      "x": 1200,
+      "y": -200,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.pr.output.open and nodes.pr.output.author = \"fl0-app[bot]\" and nodes.approver.output.permission in [\"admin\", \"maintain\", \"write\"] and $exists($match(nodes.pr.output.title, /^[A-Z][A-Z0-9]*-[0-9]+ /))"
+    },
+    {
+      "id": "rework-key",
+      "label": "The ticket's key",
+      "x": 1500,
+      "y": -200,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$match(nodes.pr.output.title, /^([A-Z][A-Z0-9]*-[0-9]+) /).groups[0]"
+    },
+    {
+      "id": "issue",
+      "label": "Read the ticket",
+      "x": 1800,
+      "y": -200,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "readIssue",
+      "args": {
+        "key": "{{nodes.rework-key.output}}"
+      }
+    },
+    {
+      "id": "bots",
+      "label": "fl0-bot's ticket?",
+      "x": 2100,
+      "y": -200,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.issue.output.issue.delegate = \"fl0-bot\""
+    },
+    {
+      "id": "review",
+      "label": "Read the review",
+      "x": 2400,
+      "y": -200,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "readReview",
+      "args": {
+        "reviewId": "{{trigger.reviewId}}"
+      }
+    },
+    {
+      "id": "review-note",
+      "label": "Put the review on the ticket",
+      "x": 2700,
+      "y": -200,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{nodes.rework-key.output}}",
+        "body": "**Review of PR #{{trigger.number}}: changes requested by {{trigger.author}}**\n{{trigger.url}}\n\n{{nodes.review.output.markdown}}\n\nfl0 reworks the PR from this review in the same branch and PR."
+      }
+    },
+    {
+      "id": "to-todo",
+      "label": "Ticket to Todo for rework",
+      "x": 3000,
+      "y": -200,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{nodes.rework-key.output}}",
+        "state": "unstarted"
+      }
+    },
+    {
+      "id": "end-rework",
+      "label": "Back in Todo for rework",
+      "x": 3300,
+      "y": -200,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "the review is on the ticket, back in Todo"
+    },
+    {
+      "id": "ignore-changes",
+      "label": "Not one to rework",
+      "x": 1500,
+      "y": -420,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "not changes asked by a writer on fl0's open PR for a ticket"
+    },
+    {
+      "id": "not-bots",
+      "label": "A person's ticket",
+      "x": 2400,
+      "y": -420,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "the ticket isn't delegated to fl0-bot, so a person reworks it"
+    },
+    {
       "id": "go",
       "label": "fl0's open PR, approved at its head by a writer?",
-      "x": 900,
+      "x": 1200,
       "y": 180,
       "join": "any",
       "type": "decision",
@@ -75,7 +199,7 @@
     {
       "id": "ignore",
       "label": "Not one to merge",
-      "x": 1200,
+      "x": 1500,
       "y": 420,
       "join": "any",
       "type": "end",
@@ -85,7 +209,7 @@
     {
       "id": "conflicts",
       "label": "Conflicts with main?",
-      "x": 1200,
+      "x": 1500,
       "y": 180,
       "join": "any",
       "type": "decision",
@@ -95,7 +219,7 @@
     {
       "id": "merge",
       "label": "Squash-merge as fl0's GitHub App",
-      "x": 3300,
+      "x": 3600,
       "y": 60,
       "join": "any",
       "type": "store",
@@ -119,7 +243,7 @@
     {
       "id": "committer",
       "label": "fl0's GitHub App identity",
-      "x": 1500,
+      "x": 1800,
       "y": 300,
       "join": "any",
       "type": "store",
@@ -130,7 +254,7 @@
     {
       "id": "rebase",
       "label": "Rebase onto main",
-      "x": 1800,
+      "x": 2100,
       "y": 300,
       "join": "any",
       "type": "script",
@@ -149,7 +273,7 @@
     {
       "id": "resolve",
       "label": "Resolve the conflicts",
-      "x": 2100,
+      "x": 2400,
       "y": 420,
       "join": "any",
       "type": "agent",
@@ -184,7 +308,7 @@
     {
       "id": "checks",
       "label": "Typecheck, test, validate",
-      "x": 2400,
+      "x": 2700,
       "y": 300,
       "join": "any",
       "type": "gate",
@@ -198,7 +322,7 @@
     {
       "id": "push",
       "label": "Force-push as fl0's GitHub App",
-      "x": 2700,
+      "x": 3000,
       "y": 300,
       "join": "any",
       "type": "store",
@@ -213,7 +337,7 @@
     {
       "id": "head",
       "label": "Rebased head",
-      "x": 3000,
+      "x": 3300,
       "y": 300,
       "join": "any",
       "type": "script",
@@ -229,7 +353,7 @@
     {
       "id": "merge-rebased",
       "label": "Squash-merge the rebased PR",
-      "x": 3300,
+      "x": 3600,
       "y": 300,
       "join": "any",
       "type": "store",
@@ -253,7 +377,7 @@
     {
       "id": "ticket",
       "label": "Ticket in the title?",
-      "x": 3600,
+      "x": 3900,
       "y": 180,
       "join": "any",
       "type": "decision",
@@ -263,7 +387,7 @@
     {
       "id": "done",
       "label": "Ticket to Done",
-      "x": 3900,
+      "x": 4200,
       "y": 100,
       "join": "any",
       "type": "store",
@@ -277,7 +401,7 @@
     {
       "id": "no-ticket",
       "label": "No ticket to move",
-      "x": 3900,
+      "x": 4200,
       "y": 300,
       "join": "any",
       "type": "end",
@@ -287,7 +411,7 @@
     {
       "id": "tell-unresolved",
       "label": "State the conflicts need a person",
-      "x": 2100,
+      "x": 2400,
       "y": 760,
       "join": "any",
       "type": "store",
@@ -301,7 +425,7 @@
     {
       "id": "tell-failed",
       "label": "Say the checks failed",
-      "x": 2700,
+      "x": 3000,
       "y": 560,
       "join": "any",
       "type": "store",
@@ -315,7 +439,7 @@
     {
       "id": "tell",
       "label": "Say why it didn't merge",
-      "x": 3600,
+      "x": 3900,
       "y": 560,
       "join": "any",
       "type": "store",
@@ -323,13 +447,13 @@
       "op": "comment",
       "args": {
         "number": "{{trigger.number}}",
-        "body": "fl0 couldn't merge this after its approval: {{run.failure.reason}}"
+        "body": "fl0 couldn't act on this review: {{run.failure.reason}}"
       }
     },
     {
       "id": "merged",
       "label": "Merged",
-      "x": 4200,
+      "x": 4500,
       "y": 100,
       "join": "any",
       "type": "end",
@@ -338,7 +462,7 @@
     {
       "id": "end-unresolved",
       "label": "Conflicts need a person",
-      "x": 2400,
+      "x": 2700,
       "y": 760,
       "join": "any",
       "type": "end",
@@ -348,7 +472,7 @@
     {
       "id": "end-checks-failed",
       "label": "Checks failed",
-      "x": 3000,
+      "x": 3300,
       "y": 560,
       "join": "any",
       "type": "end",
@@ -358,7 +482,7 @@
     {
       "id": "end-not-merged",
       "label": "Didn't merge",
-      "x": 3900,
+      "x": 4200,
       "y": 560,
       "join": "any",
       "type": "end",
@@ -380,9 +504,89 @@
       "port": "out"
     },
     {
-      "id": "approver-go",
+      "id": "approver-kind",
       "from": "approver",
+      "to": "kind",
+      "port": "out"
+    },
+    {
+      "id": "kind-yes",
+      "from": "kind",
       "to": "go",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "kind-no",
+      "from": "kind",
+      "to": "rework",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "rework-yes",
+      "from": "rework",
+      "to": "rework-key",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "rework-no",
+      "from": "rework",
+      "to": "ignore-changes",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "rework-key-yes",
+      "from": "rework-key",
+      "to": "issue",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "rework-key-no",
+      "from": "rework-key",
+      "to": "ignore-changes",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "issue-bots",
+      "from": "issue",
+      "to": "bots",
+      "port": "out"
+    },
+    {
+      "id": "bots-yes",
+      "from": "bots",
+      "to": "review",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "bots-no",
+      "from": "bots",
+      "to": "not-bots",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "review-to-note",
+      "from": "review",
+      "to": "review-note",
+      "port": "out"
+    },
+    {
+      "id": "note-todo",
+      "from": "review-note",
+      "to": "to-todo",
+      "port": "out"
+    },
+    {
+      "id": "todo-end",
+      "from": "to-todo",
+      "to": "end-rework",
       "port": "out"
     },
     {

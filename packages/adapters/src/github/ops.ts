@@ -98,6 +98,16 @@ type GhPullRequest = {
   state: string; isDraft: boolean; author: { login: string } | null
 }
 
+type GhReview = {
+  state: string; url: string; body: string; author: { login: string } | null
+  comments: { nodes: { path: string; line: number | null; originalLine: number | null; body: string }[] }
+}
+
+const REVIEW_QUERY = `query($id: ID!) { node(id: $id) { ... on PullRequestReview {
+  state url body author { login }
+  comments(first: 100) { nodes { path line originalLine body } }
+} } }`
+
 const PR_FIELDS = "number,title,url,headRefName,baseRefName,state,isDraft,author"
 
 const toPullRequest = (pr: GhPullRequest): z.infer<typeof PullRequest> => ({
@@ -447,6 +457,26 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         const shown = images.map(i => `**${i.name}**\n\n![${i.name}](${i.url})`).join("\n\n")
 
         return { commit: commit.sha, images, markdown: input.heading ? `## ${input.heading}\n\n${shown}` : shown }
+      },
+    }),
+
+    // A review's summary and its line comments, as one Markdown text a builder can act on.
+    readReview: op({
+      input: z.object({ reviewId: z.string().min(1) }),
+      output: z.object({
+        state: z.string(), author: z.string(), url: z.string(), body: z.string(),
+        comments: z.array(z.object({ path: z.string(), line: z.number().int().nullable(), body: z.string() })),
+        markdown: z.string(),
+      }),
+      run: async ({ reviewId }) => {
+        const { data } = await client.json<{ data: { node: GhReview | null } }>(["api", "graphql", "-f", `query=${REVIEW_QUERY}`, "-f", `id=${reviewId}`])
+        if (!data.node) throw new Error(`github: no review ${reviewId}`)
+        const { state, url, body } = data.node
+        const author = data.node.author?.login ?? ""
+        const comments = data.node.comments.nodes.map(c => ({ path: c.path, line: c.line ?? c.originalLine ?? null, body: c.body }))
+        const notes = comments.map(c => `**\`${c.path}\`${c.line === null ? "" : ` line ${c.line}`}:** ${c.body}`)
+
+        return { state, author, url, body, comments, markdown: [body.trim(), ...notes].filter(Boolean).join("\n\n") }
       },
     }),
 
