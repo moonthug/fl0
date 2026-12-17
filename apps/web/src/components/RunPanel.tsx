@@ -10,12 +10,27 @@ const STEP: Record<RunNodeStatus["kind"], string> = {
   "timed-out": "step step-neutral",
 }
 
+const ROW = "cursor-pointer text-start hover:text-primary"
+const ROW_PICKED = "cursor-pointer text-start font-semibold text-primary"
+
 const STATUS_TEXT: Record<string, string> = { running: "text-info", waiting: "text-warning", succeeded: "text-success", failed: "text-error" }
+
+type Props = {
+  overlay: RunOverlay
+  labelOf: (nodeId: string) => string
+  now?: number
+  onClose?: () => void
+  // What the Run is about, shown in place of its raw id.
+  subject?: string
+  picked?: string
+  onPick?: (nodeId: string) => void
+}
 
 // The live Run beside the canvas: each Node it started, in order, and what it has cost and taken so far.
 // A column of its own, not over the canvas, so it never hides the Nodes whose badges are changing.
 // `now` pins the clock for tests; otherwise it ticks each second while the Run is live.
-export function RunPanel({ overlay, labelOf, now, onClose }: { overlay: RunOverlay; labelOf: (nodeId: string) => string; now?: number; onClose?: () => void }) {
+// With onPick each row is a button that picks its Node, and `picked` marks the rows of the Node whose log is open.
+export function RunPanel({ overlay, labelOf, now, onClose, subject, picked, onPick }: Props) {
   const clock = useClock(now === undefined && isLive(overlay))
   const duration = runDurationMs(overlay, now ?? clock)
   const last = useRef<HTMLLIElement>(null)
@@ -28,7 +43,9 @@ export function RunPanel({ overlay, labelOf, now, onClose }: { overlay: RunOverl
   return (
     <aside className="flex w-72 shrink-0 flex-col gap-3 border-l border-base-300 bg-base-200 p-4" aria-label="Run">
       <div className="flex items-center justify-between">
-        <h2 className="text-sm font-semibold">Run <code className="text-xs opacity-60">{overlay.runId}</code></h2>
+        {subject
+          ? <h2 className="min-w-0 truncate text-sm font-semibold" title={`${subject} · Run ${overlay.runId}`}>{subject}</h2>
+          : <h2 className="text-sm font-semibold">Run <code className="text-xs opacity-60">{overlay.runId}</code></h2>}
         {onClose && <button type="button" className="btn btn-ghost btn-xs btn-square" onClick={onClose} aria-label="Hide the Run">✕</button>}
       </div>
       <div className="stats stats-vertical shrink-0 bg-base-100">
@@ -49,7 +66,11 @@ export function RunPanel({ overlay, labelOf, now, onClose }: { overlay: RunOverl
         {overlay.steps.length > 0 && (
           <ul className="steps steps-vertical w-full text-sm">
             {overlay.steps.map((s, i) => (
-              <li key={i} ref={i === overlay.steps.length - 1 ? last : undefined} className={`${STEP[s.status.kind]} text-start`}>{labelOf(s.nodeId)}</li>
+              <li key={i} ref={i === overlay.steps.length - 1 ? last : undefined} className={`${STEP[s.status.kind]} text-start`}>
+                {onPick
+                  ? <button type="button" className={s.nodeId === picked ? ROW_PICKED : ROW} aria-pressed={s.nodeId === picked} onClick={() => onPick(s.nodeId)}>{labelOf(s.nodeId)}</button>
+                  : labelOf(s.nodeId)}
+              </li>
             ))}
           </ul>
         )}

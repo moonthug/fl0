@@ -7,6 +7,8 @@ export type RunSummary = {
   startedAt: string
   finishedAt?: string
   overspentUsd?: number
+  // What the Run is about, from its trigger: a ticket key and title, a pull request, a schedule.
+  subject?: string
 }
 
 export type NodeLogEntry =

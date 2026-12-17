@@ -126,3 +126,12 @@
   fill: var(--color-primary);
   font-weight: 700;
 }
+/* On a Run's canvas nothing connects, so a handle is only a mark, and a Node is clicked for its log. */
+/* React Flow 13's Handle is connectable unless told otherwise, whatever nodesConnectable says, so this is what stops a drag from one. */
+.run-canvas .react-flow .react-flow__handle {
+  cursor: inherit;
+  pointer-events: none;
+}
+.run-canvas .react-flow__node-step {
+  cursor: pointer;
+}

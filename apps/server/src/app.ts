@@ -123,6 +123,21 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
 
       return summary ? c.json({ ...summary, events: log.read(id) }) : c.json({ error: "not found" }, 404)
     })
+
+    // The Flow as the run ran it; the file as it is now when that version was never recorded.
+    app.get("/api/runs/:id/flow", async c => {
+      const id = c.req.param("id")
+      const summary = log.runs().find(r => r.id === id)
+      if (!summary) return c.json({ error: "not found" }, 404)
+
+      const version = versions.get(summary.flowId, summary.flowVersion)
+      if (version) return c.json({ flow: version.flow, exact: true })
+
+      const entry = await flows.get(summary.flowId)
+      if (!entry?.ok) return c.json({ error: `no flow "${summary.flowId}" for run ${id}` }, 404)
+
+      return c.json({ flow: entry.flow, exact: false })
+    })
   }
 
   return app

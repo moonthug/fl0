@@ -48,3 +48,17 @@ describe("RunPanel", () => {
     expect(html).toContain("2m 5s")
   })
 })
+
+describe("RunPanel on the Runs page", () => {
+  const html = renderToStaticMarkup(<RunPanel overlay={overlay} labelOf={id => labels[id as keyof typeof labels] ?? id} now={0} subject="FL0-35 Live run overlay" picked="build" onPick={() => {}} />)
+
+  it("shows what the Run is about in place of its id", () => {
+    expect(html).toMatch(/<h2[^>]*>FL0-35 Live run overlay<\/h2>/)
+    expect(html).not.toContain("<code")
+  })
+
+  it("makes each row a button, and marks the picked Node's", () => {
+    const rows = [...html.matchAll(/<li class="step[^"]*"[^>]*><button[^>]*aria-pressed="(true|false)"[^>]*>([^<]*)/g)].map(m => [m[2], m[1]])
+    expect(rows).toEqual([["Plan it", "false"], ["Build it", "true"], ["Ask Alex", "false"], ["Nudge", "false"]])
+  })
+})

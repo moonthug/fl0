@@ -1,0 +1,137 @@
+// @vitest-environment happy-dom
+import { act } from "react"
+import { createRoot } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { FlowSummary } from "../lib/api.ts"
+import type { RunSummary } from "../lib/runLog.ts"
+import { RunsPage } from "./RunsPage.tsx"
+
+// So act() flushes React's work in this test environment.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const runs = vi.fn<() => Promise<RunSummary[]>>()
+const flows = vi.fn<() => Promise<FlowSummary[]>>()
+vi.mock("../lib/api.ts", () => ({ api: { runs: () => runs(), flows: () => flows() } }))
+
+const mounted: string[] = []
+vi.mock("../components/RunCanvas.tsx", async () => {
+  const { useEffect } = await import("react")
+
+  return {
+    RunCanvas: ({ run }: { run: RunSummary }) => {
+      useEffect(() => { mounted.push(run.id) }, [])
+
+      return <div data-testid="canvas">{run.id} {run.status}</div>
+    },
+  }
+})
+
+const run = (id: string, status: string, startedAt: string): RunSummary => ({ id, flowId: "ticket", flowVersion: 2, status, startedAt })
+const list = [run("r1", "running", "2026-12-17T09:50:00Z"), run("r2", "succeeded", "2026-12-17T09:00:00Z")]
+
+let host: HTMLDivElement
+let unmount = () => {}
+const onSelect = vi.fn()
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date("2026-12-17T10:00:00Z"))
+  runs.mockReset().mockResolvedValue(list)
+  flows.mockReset().mockResolvedValue([{ id: "ticket", name: "Ticket to PR", ok: true }])
+  onSelect.mockReset()
+  mounted.length = 0
+})
+afterEach(() => {
+  unmount()
+  unmount = () => {}
+  vi.useRealTimers()
+})
+
+let rerender: (runId?: string) => Promise<void>
+async function mount(runId?: string) {
+  host = document.createElement("div")
+  document.body.append(host)
+  const root = createRoot(host)
+  unmount = () => { act(() => root.unmount()); host.remove() }
+  rerender = id => act(async () => root.render(<RunsPage runId={id} onSelect={onSelect} nav={<nav>tabs</nav>} />))
+  await rerender(runId)
+}
+
+const canvas = () => host.querySelector("[data-testid=canvas]")
+const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+
+describe("RunsPage", () => {
+  it("has the brand and the tabs in its header", async () => {
+    await mount()
+    const header = host.querySelector("header.navbar")!
+
+    expect(header.textContent).toBe("fl0tabs")
+  })
+
+  it("lists the Runs under their Flow's name and asks for one to be picked", async () => {
+    await mount()
+
+    expect(host.querySelector("aside")!.textContent).toContain("Ticket to PR")
+    expect(host.querySelector("main")!.textContent).toContain("Pick a Run")
+    expect(canvas()).toBeNull()
+  })
+
+  it("shows the Run in the URL on its canvas, selected in the list", async () => {
+    await mount("r2")
+
+    expect(canvas()!.textContent).toBe("r2 succeeded")
+    expect(host.querySelectorAll("[aria-current]")).toHaveLength(1)
+    expect(host.textContent).not.toContain("Pick a Run")
+  })
+
+  it("asks for a Run to be picked when the one in the URL is not in the list", async () => {
+    await mount("gone")
+
+    expect(canvas()).toBeNull()
+    expect(host.textContent).toContain("Pick a Run")
+  })
+
+  it("waits for the list before saying a Run is missing", async () => {
+    runs.mockReturnValue(new Promise(() => {}))
+    await mount("r1")
+
+    expect(host.textContent).not.toContain("Pick a Run")
+    expect(host.querySelector(".loading")).not.toBeNull()
+  })
+
+  it("answers a click on a row with the Run's id", async () => {
+    await mount()
+    const row = [...host.querySelectorAll("aside button")].at(-1)!
+    act(() => row.dispatchEvent(new MouseEvent("click", { bubbles: true })))
+
+    expect(onSelect).toHaveBeenCalledWith("r2")
+  })
+
+  it("starts a fresh canvas for another Run, and keeps it through polls", async () => {
+    await mount("r1")
+    await poll()
+    runs.mockResolvedValue([{ ...list[0]!, status: "waiting" }, list[1]!])
+    await poll()
+    expect(canvas()!.textContent).toBe("r1 waiting")
+    expect(mounted).toEqual(["r1"])
+
+    await rerender("r2")
+    expect(mounted).toEqual(["r1", "r2"])
+  })
+
+  it("shows why the Runs can't be read, over the last list it had", async () => {
+    await mount("r1")
+    runs.mockRejectedValue(new Error("/api/runs: 500"))
+    await poll()
+
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("/api/runs: 500")
+    expect(canvas()).not.toBeNull()
+  })
+
+  it("falls back to Flow ids when the Flows can't be read", async () => {
+    flows.mockRejectedValue(new Error("down"))
+    await mount()
+
+    expect(host.querySelector("aside")!.textContent).toContain("ticket")
+  })
+})

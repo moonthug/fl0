@@ -173,10 +173,11 @@ describe("runs", () => {
   let dir: string
   let log: SqliteEventLog
   let engine: Engine
+  let versions: FlowVersions
   const make = (runs: Partial<NonNullable<Parameters<typeof createApp>[0]["runs"]>> = {}) =>
     createApp({
       flows: new FlowFolder(dir, () => [], catalog),
-      versions: new FlowVersions(openDb(":memory:")),
+      versions,
       skills: () => [],
       runs: { engine, log, pinning: () => ({ ownRepo: false, unpinned: false }), ...runs },
     })
@@ -188,6 +189,7 @@ describe("runs", () => {
     writeFileSync(join(dir, "own.json"), JSON.stringify({ ...handWritten, id: "own", workspace: { type: "worktree", branch: "fl0/{{trigger.key}}" } }))
     log = new SqliteEventLog(openDb(join(dir, "db/fl0.db")))
     engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    versions = new FlowVersions(openDb(":memory:"))
     app = make()
   })
 
@@ -311,6 +313,62 @@ describe("runs", () => {
       ["think", { kind: "tool-result", tool: "Bash", text: "no such file", error: true }],
       ["check", { kind: "output", stream: "stderr", text: "nope" }],
     ])
+  })
+
+  it("says what a run is about, in the list and on the run", async () => {
+    const { runId } = (await (await start("demo", { issue: { key: "FL0-64", title: "Edge ids follow the node id rule" } })).json()) as { runId: string }
+    await finished(runId)
+
+    const runs = (await (await app.request("/api/runs")).json()) as { subject?: string }[]
+    const run = (await (await app.request(`/api/runs/${runId}`)).json()) as { subject?: string }
+    expect(runs[0]?.subject).toBe("FL0-64 Edge ids follow the node id rule")
+    expect(run.subject).toBe("FL0-64 Edge ids follow the node id rule")
+  })
+
+  describe("GET /api/runs/:id/flow", () => {
+    type RunFlow = { flow: Flow; exact: boolean }
+    const runFlow = (runId: string) => app.request(`/api/runs/${runId}/flow`)
+    const demo = async () => {
+      const entry = await new FlowFolder(dir, () => [], catalog).get("demo")
+      if (!entry?.ok) throw new Error("demo did not load")
+
+      return entry.flow
+    }
+
+    it("serves the flow at the version the run ran, however the file has changed since", async () => {
+      versions.record(await demo())
+      const { runId } = (await (await start("demo")).json()) as { runId: string }
+      await finished(runId)
+      writeFileSync(join(dir, "demo.json"), JSON.stringify({ ...handWritten, name: "Edited", version: 2 }))
+
+      const res = await runFlow(runId)
+
+      expect(res.status).toBe(200)
+      expect((await res.json()) as RunFlow).toMatchObject({ exact: true, flow: { id: "demo", name: "Demo", version: 1 } })
+    })
+
+    it("serves the flow's file as it is now when the run's version was never recorded", async () => {
+      const { runId } = (await (await start("demo")).json()) as { runId: string }
+      await finished(runId)
+      writeFileSync(join(dir, "demo.json"), JSON.stringify({ ...handWritten, name: "Edited", version: 2 }))
+
+      const res = await runFlow(runId)
+
+      expect(res.status).toBe(200)
+      expect((await res.json()) as RunFlow).toMatchObject({ exact: false, flow: { id: "demo", name: "Edited", version: 2 } })
+    })
+
+    it("answers 404 for an unknown run, and for a run whose flow is gone or no longer valid", async () => {
+      expect((await runFlow("nope")).status).toBe(404)
+
+      log.append({ kind: "run.started", runId: "orphan", flowId: "deleted", flowVersion: 1, trigger: {} })
+      log.append({ kind: "run.started", runId: "invalid", flowId: "broken", flowVersion: 1, trigger: {} })
+
+      const res = await runFlow("orphan")
+      expect(res.status).toBe(404)
+      expect((await res.json()) as { error: string }).toEqual({ error: expect.stringContaining("deleted") })
+      expect((await runFlow("invalid")).status).toBe(404)
+    })
   })
 
   it("answers 404 for an unknown run", async () => {
