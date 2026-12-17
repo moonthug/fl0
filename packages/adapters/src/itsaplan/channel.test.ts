@@ -177,10 +177,10 @@ describe("itsaplan channel", () => {
     const { fake, ask, channel } = setup()
     const issue = fake.add({ title: "t" })
     const ref = await ask("TST-1")
-    await channel.close(JSON.parse(JSON.stringify(ref)), "Answered on Matrix by bob: yes")
+    await channel.close(JSON.parse(JSON.stringify(ref)), "Answered on rocketchat by bob: yes")
     expect(fake.calls.at(-1)).toEqual({
       tool: "add_comment",
-      args: { issueId: issue.id, body: "Answered on Matrix by bob: yes", replyToId: ref.commentId },
+      args: { issueId: issue.id, body: "Answered on rocketchat by bob: yes", replyToId: ref.commentId },
     })
   })
 
