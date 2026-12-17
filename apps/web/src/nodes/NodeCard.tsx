@@ -3,6 +3,7 @@ import type { CSSProperties } from "react"
 import { Handle, Position, type NodeProps } from "@xyflow/react"
 import { PORTS, type FlowNode, type Port } from "@fl0/graph"
 import { handleClass, NO_TOP } from "../lib/ports.ts"
+import type { NodeRunState } from "../lib/runOverlay.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { NodeIcon } from "./icons.tsx"
@@ -15,7 +16,7 @@ const STROKE = 2
 const LOOP_OUT_ON_DIAMOND = { left: "25%", top: "75%", bottom: "auto", transform: "translate(-50%, -50%)" }
 const LOOP_IN_ON_DIAMOND = { ...LOOP_OUT_ON_DIAMOND, left: "75%" }
 
-export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNode>) {
+export function NodeCard({ data: { node, invalid, run }, selected }: NodeProps<StepNode>) {
   const skills = node.type === "agent" ? node.skills : []
   const sub = subtitle(node)
   const catalog = useCatalog()
@@ -41,6 +42,7 @@ export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNo
           <NodeIcon node={node} catalog={catalog} />
           <span className="opacity-60">{node.type}</span>
         </span>
+        {run && <RunBadge run={run} />}
         <h3 className="text-sm leading-tight font-semibold text-balance break-words">{node.label}</h3>
         {/* An End's reason is prose, so it wraps between words; other subtitles are ids and events, which may break anywhere. */}
         {sub && <span className={node.type === "end" ? "font-mono text-xs opacity-70 break-words" : "font-mono text-xs opacity-70 break-all"}>{sub}</span>}
@@ -68,6 +70,27 @@ export function NodeCard({ data: { node, invalid }, selected }: NodeProps<StepNo
       {/* The no port faces its target, so it has a second handle at the top; toFlow picks between them. */}
       {node.type === "decision" && <PortHandle id={NO_TOP} port={PORTS.decision[1]!} position={Position.Top} />}
     </div>
+  )
+}
+
+// Full class strings, so Tailwind sees them whole.
+const BADGE: Record<NodeRunState["status"]["kind"], string> = {
+  running: "badge badge-sm badge-info gap-1",
+  finished: "badge badge-sm badge-success gap-1",
+  waiting: "badge badge-sm badge-warning gap-1",
+  failed: "badge badge-sm badge-error gap-1",
+  "timed-out": "badge badge-sm badge-neutral gap-1",
+}
+
+function RunBadge({ run: { status, passes } }: { run: NodeRunState }) {
+  const title = status.kind === "failed" || status.kind === "timed-out" ? status.reason : status.kind === "waiting" ? `until ${status.until}` : undefined
+
+  return (
+    <span className={BADGE[status.kind]} title={title}>
+      {status.kind === "running" && <span className="loading loading-spinner loading-xs" />}
+      {status.kind === "timed-out" ? "timed out" : status.kind}
+      {passes > 1 && <span className="font-mono">×{passes}</span>}
+    </span>
   )
 }
 

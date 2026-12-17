@@ -76,6 +76,11 @@
   stroke-dasharray: 1 4 8 4;
   stroke-linecap: round;
 }
+/* An edge the live Run took; after the kind rules, so a taken failure or timeout edge lights too. */
+.react-flow__edge.edge-taken .react-flow__edge-path {
+  stroke: var(--color-primary);
+  stroke-width: 2.5;
+}
 /* A handle's look follows its port's kind: out filled, a branch hollow, a timeout amber. */
 .react-flow__handle.handle-out {
   background: var(--color-primary);

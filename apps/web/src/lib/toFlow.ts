@@ -3,8 +3,10 @@ import { PORTS, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type PortKi
 import type { IssueTargets } from "./issues.ts"
 import { estimatedSize, type Size } from "./layout.ts"
 import { drawnPort, NO_TOP, noSide } from "./ports.ts"
+import type { NodeRunState } from "./runOverlay.ts"
 
-export type StepNode = Node<{ node: FlowNode; invalid: boolean }, "step">
+// `run` is the live Run's state for the node, laid on by withRun (runOverlay.ts) and never saved.
+export type StepNode = Node<{ node: FlowNode; invalid: boolean; run?: NodeRunState }, "step">
 // The marker the run's failure edge leaves from: not a node of the Flow, so it can't be moved, selected or deleted.
 export type RunNode = Node<Record<string, never>, "run">
 export type CanvasNode = StepNode | RunNode

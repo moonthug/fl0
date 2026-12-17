@@ -1,0 +1,81 @@
+import { useEffect, useRef, useState } from "react"
+import { isLive, runDurationMs, type RunNodeStatus, type RunOverlay } from "../lib/runOverlay.ts"
+
+// Full class strings, so Tailwind sees them whole.
+const STEP: Record<RunNodeStatus["kind"], string> = {
+  running: "step step-info",
+  finished: "step step-success",
+  waiting: "step step-warning",
+  failed: "step step-error",
+  "timed-out": "step step-neutral",
+}
+
+const STATUS_TEXT: Record<string, string> = { running: "text-info", waiting: "text-warning", succeeded: "text-success", failed: "text-error" }
+
+// The live Run beside the canvas: each Node it started, in order, and what it has cost and taken so far.
+// A column of its own, not over the canvas, so it never hides the Nodes whose badges are changing.
+// `now` pins the clock for tests; otherwise it ticks each second while the Run is live.
+export function RunPanel({ overlay, labelOf, now, onClose }: { overlay: RunOverlay; labelOf: (nodeId: string) => string; now?: number; onClose?: () => void }) {
+  const clock = useClock(now === undefined && isLive(overlay))
+  const duration = runDurationMs(overlay, now ?? clock)
+  const last = useRef<HTMLLIElement>(null)
+
+  // The newest step is the one to watch, so a new one scrolls into view; nearest leaves the stats where they are.
+  useEffect(() => {
+    last.current?.scrollIntoView({ block: "nearest" })
+  }, [overlay.steps.length])
+
+  return (
+    <aside className="flex w-72 shrink-0 flex-col gap-3 border-l border-base-300 bg-base-200 p-4" aria-label="Run">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold">Run <code className="text-xs opacity-60">{overlay.runId}</code></h2>
+        {onClose && <button type="button" className="btn btn-ghost btn-xs btn-square" onClick={onClose} aria-label="Hide the Run">✕</button>}
+      </div>
+      <div className="stats stats-vertical shrink-0 bg-base-100">
+        <div className="stat py-2">
+          <div className="stat-title">Status</div>
+          <div className={`stat-value text-lg ${STATUS_TEXT[overlay.status] ?? ""}`}>{overlay.status}</div>
+        </div>
+        <div className="stat py-2">
+          <div className="stat-title">Cost</div>
+          <div className="stat-value text-lg">${overlay.costUsd.toFixed(2)}</div>
+        </div>
+        <div className="stat py-2">
+          <div className="stat-title">Duration</div>
+          <div className="stat-value text-lg">{formatDuration(duration)}</div>
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {overlay.steps.length > 0 && (
+          <ul className="steps steps-vertical w-full text-sm">
+            {overlay.steps.map((s, i) => (
+              <li key={i} ref={i === overlay.steps.length - 1 ? last : undefined} className={`${STEP[s.status.kind]} text-start`}>{labelOf(s.nodeId)}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </aside>
+  )
+}
+
+export function formatDuration(ms: number): string {
+  const total = Math.floor(ms / 1000)
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  if (h) return `${h}h ${m}m`
+
+  return m ? `${m}m ${s}s` : `${s}s`
+}
+
+function useClock(ticking: boolean): number {
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!ticking) return
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [ticking])
+
+  return now
+}

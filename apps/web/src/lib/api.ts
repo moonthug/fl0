@@ -46,6 +46,9 @@ async function postAnswer(runId: string, nodeId: string, answer: HumanAnswer): P
   return { ok: false, error: body.error ?? `answer failed: ${res.status}` }
 }
 
+// A Run's Event stream: it replays the Run's Events, then sends each new one until run.finished.
+export const socketUrl = (runId: string) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/runs/${encodeURIComponent(runId)}`
+
 export const api = {
   flows: () => getJson<FlowSummary[]>("/api/flows"),
   flow: (id: string) => getJson<FlowEntry>(`/api/flows/${id}`),
