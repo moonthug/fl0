@@ -118,6 +118,32 @@ describe("fl0-pr-merge", () => {
   })
   afterEach(() => vi.unstubAllEnvs())
 
+  it("isn't started by the reviews fl0 posts on its own PRs, only by a person's", async () => {
+    vi.useFakeTimers()
+    try {
+      const review = (id: string, login: string, state: string) => ({ id, author: { login }, state, body: "", submittedAt: "2026-12-17T12:00:00Z", commit: { oid: "abc1234" } })
+      const reviews: unknown[] = []
+      const github = createGithub({
+        repo: "moonthug/fl0",
+        app: null,
+        gh: async args => ok(args[0] === "pr" ? [{ number: 7, url: "u", headRefName: "fl0/tst-1", headRefOid: "abc1234", reviews, statusCheckRollup: [] }] : { nameWithOwner: "moonthug/fl0" }),
+      })
+      const { event, config } = flowJson.nodes.find((n: { id: string }) => n.id === "approved")
+      const trigger = github.triggers[event]!
+      const fired: unknown[] = []
+      const stop = trigger.watch(trigger.config.parse(config), payload => void fired.push(payload))
+      await vi.advanceTimersByTimeAsync(0)
+
+      reviews.push(review("r1", "fl0-app", "COMMENTED"), review("r2", "alex", "APPROVED"))
+      await vi.advanceTimersByTimeAsync(60_000)
+      stop()
+
+      expect(fired).toMatchObject([{ reviewId: "r2", author: "alex" }])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("validates against the real adapters", () => {
     const { adapters } = setup()
 

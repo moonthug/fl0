@@ -166,6 +166,192 @@ describe("openPullRequest", () => {
   })
 })
 
+describe("openPullRequest on a PR that's already open", () => {
+  const open = (isDraft: boolean) => [{ number: 7, title: "old", url: "https://github.com/acme/widgets/pull/7", headRefName: "f", baseRefName: "main", state: "OPEN", isDraft, author: null }]
+  const args = { head: "f", title: "New title", body: "The whole change", draft: "true", update: "true" }
+
+  it("puts it back to draft and gives it the new title and description", async () => {
+    const { github, calls } = adapter([["pr list", ok(open(false))], ["pr ready", ok("")], ["api --method PATCH repos/acme/widgets/pulls/7", ok({})]])
+
+    expect(await runOp(github, "openPullRequest", args)).toEqual({ number: 7, url: "https://github.com/acme/widgets/pull/7", created: false })
+    expect(calls.map(c => c.args)).toContainEqual(["pr", "ready", "7", "--repo", REPO, "--undo"])
+    expect(calls.map(c => c.args)).toContainEqual(["api", "--method", "PATCH", "repos/acme/widgets/pulls/7", "-f", "title=New title", "-f", "body=The whole change"])
+  })
+
+  it("leaves a draft a draft, and the description alone unless told to update it", async () => {
+    const { github, calls } = adapter([["pr list", ok(open(true))]])
+
+    await runOp(github, "openPullRequest", { ...args, update: "false" })
+    expect(calls.some(c => c.args[1] === "ready" || c.args.includes("PATCH"))).toBe(false)
+  })
+})
+
+describe("readyPullRequest", () => {
+  it("marks a draft ready for review", async () => {
+    const { github, calls } = adapter([["pr ready", ok("")]])
+
+    expect(await runOp(github, "readyPullRequest", { number: "7" })).toEqual({ number: 7 })
+    expect(calls.at(-1)!.args).toEqual(["pr", "ready", "7", "--repo", REPO])
+  })
+})
+
+describe("postReview", () => {
+  const PULL = "repos/acme/widgets/pulls/7"
+  const SHA = "a".repeat(40)
+  // cli.ts shows lines 10-13 of its new version, 11 and 12 added; logo.png has no patch, as GitHub gives for a binary file.
+  const files = [[
+    { filename: "src/cli.ts", patch: "@@ -10,3 +10,4 @@ run\n a\n-b\n+B\n+C\n d\n\\ No newline at end of file" },
+    { filename: "logo.png" },
+  ]]
+  const posted: any[] = []
+  beforeEach(() => void posted.splice(0))
+  const post = (args: string[]) => {
+    posted.push(JSON.parse(readFileSync(args[args.indexOf("--input") + 1]!, "utf8")))
+
+    return ok({ id: 55, html_url: "https://github.com/acme/widgets/pull/7#pullrequestreview-55" })
+  }
+  // GitHub gives each line comment an id of its own, in an order it doesn't promise.
+  const comments = () => ok([posted.at(-1).comments.map((c: any, i: number) => ({ id: 900 + i, body: c.body })).reverse()])
+  const routes: [string, Reply | Reply[]][] = [
+    [`api --paginate --slurp ${PULL}/files`, ok(files)],
+    [`api --method POST ${PULL}/reviews`, post],
+    [`api --paginate --slurp ${PULL}/reviews/55/comments`, comments],
+  ]
+  const review = (extra: Record<string, unknown> = {}) => ({
+    number: "7", commit: SHA, name: "Code and tests", approved: "false", summary: "Not yet.", model: "claude-opus-5-5", score: "3", why: "One flag.", findings: "[]", ...extra,
+  })
+  const onLine = { file: "src/cli.ts", line: 12, body: "C hides errors." }
+  const offDiff = { file: "src/cli.ts", line: 40, body: "This caller breaks." }
+  const noLine = { body: "No test covers --quiet." }
+
+  it("comments on a finding's line, and keeps one outside the diff or without a line in the body", async () => {
+    const { github } = adapter(routes)
+
+    const out = await runOp(github, "postReview", review({ findings: JSON.stringify([offDiff, onLine, noLine]) }))
+
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toMatchObject({ event: "COMMENT", commit_id: SHA, comments: [{ path: "src/cli.ts", line: 12, side: "RIGHT" }] })
+    expect(posted[0].comments[0].body).toMatch(/^C hides errors\./)
+    expect(posted[0].body).toMatch(/^\*\*Changes needed\*\* · Code and tests/)
+    expect(posted[0].body).toContain("`claude-opus-5-5`, complexity 3/5: One flag.")
+    expect(posted[0].body).toContain("Not yet.")
+    expect(posted[0].body).toContain("**1.** `src/cli.ts` line 40: This caller breaks.")
+    expect(posted[0].body).toContain("**2.** No test covers --quiet.")
+    expect(posted[0].body).not.toContain("C hides errors.")
+    expect(out).toMatchObject({ approved: false, name: "Code and tests", url: "https://github.com/acme/widgets/pull/7#pullrequestreview-55" })
+    expect(out.findings).toEqual([{ id: "r55-1", ...offDiff }, { id: "c900", ...onLine }, { id: "r55-2", ...noLine }])
+    expect(out.markdown).toContain("- c900: `src/cli.ts` line 12: C hides errors.")
+  })
+
+  it.each([10, 11, 13])("takes line %i, changed or shown around the change, as in the diff", async line => {
+    const { github } = adapter(routes)
+
+    await runOp(github, "postReview", review({ findings: JSON.stringify([{ ...onLine, line }]) }))
+    expect(posted[0].comments.map((c: any) => c.line)).toEqual([line])
+  })
+
+  it.each([["line 14", { file: "src/cli.ts", line: 14, body: "x" }], ["a file without a patch", { file: "logo.png", line: 1, body: "x" }], ["a file not in the PR", { file: "src/other.ts", line: 11, body: "x" }]])("keeps %s in the body", async (_, finding) => {
+    const { github } = adapter(routes)
+
+    await runOp(github, "postReview", review({ findings: JSON.stringify([finding]) }))
+    expect(posted[0].comments).toEqual([])
+    expect(posted[0].body).toContain(`\`${finding.file}\` line ${finding.line}: x`)
+  })
+
+  it("puts every finding in the body when GitHub refuses the line comments, so none is lost", async () => {
+    const refuse = (args: string[]) => (post(args), fail("gh: Unprocessable Entity (HTTP 422)"))
+    const { github } = adapter([routes[0]!, [`api --method POST ${PULL}/reviews`, [refuse, post]], routes[2]!])
+
+    const out = await runOp(github, "postReview", review({ findings: JSON.stringify([onLine, noLine]) }))
+
+    expect(posted).toHaveLength(2)
+    expect(posted[1].comments).toEqual([])
+    expect(posted[1].body).toContain("**1.** `src/cli.ts` line 12: C hides errors.")
+    expect(posted[1].body).toContain("**2.** No test covers --quiet.")
+    expect(out.findings.map((f: any) => f.id)).toEqual(["r55-1", "r55-2"])
+  })
+
+  it("fails on any other refusal rather than post twice", async () => {
+    const { github } = adapter([routes[0]!, [`api --method POST ${PULL}/reviews`, fail("gh: Server Error (HTTP 502)")]])
+
+    await expect(runOp(github, "postReview", review({ findings: JSON.stringify([onLine]) }))).rejects.toThrow("502")
+  })
+
+  it("says Approved, and asks for no diff when nothing was found", async () => {
+    const { github, calls } = adapter(routes)
+
+    const out = await runOp(github, "postReview", review({ approved: "true", summary: "Reads well." }))
+
+    expect(posted[0].body).toMatch(/^\*\*Approved\*\* · Code and tests/)
+    expect(out).toMatchObject({ approved: true, findings: [], markdown: "" })
+    expect(calls.some(c => c.args.join(" ").includes("/files"))).toBe(false)
+  })
+
+  it("shows each screenshot under the finding that names it, then this round's others, and not an earlier round's", async () => {
+    const image = (name: string, fresh: boolean) => ({ name, url: `https://img/${name}`, fresh })
+    const images = JSON.stringify([image("r1-old.png", false), image("r2-save.png", true), image("r2-save-2.png", true)])
+    const { github } = adapter(routes)
+
+    await runOp(github, "postReview", review({ name: "In the browser", images, findings: JSON.stringify([{ body: "1 Save: see r2-save.png" }]) }))
+
+    const { body } = posted[0]
+    expect(body).toContain("1 Save: see r2-save.png\n\n![r2-save.png](https://img/r2-save.png)")
+    expect(body).toContain("**r2-save-2.png**\n\n![r2-save-2.png](https://img/r2-save-2.png)")
+    expect(body.match(/!\[/g)).toHaveLength(2)
+    expect(body).not.toContain("r1-old.png")
+  })
+
+  it("says so when the screenshots couldn't be uploaded", async () => {
+    const { github } = adapter(routes)
+
+    await runOp(github, "postReview", review({ images: "[]", uploaded: "false" }))
+    expect(posted[0].body).toContain("The screenshots couldn't be uploaded.")
+  })
+})
+
+describe("replyFixed", () => {
+  const PULL = "repos/acme/widgets/pulls/7"
+  const SHA = "abcdef1".padEnd(40, "0")
+  const routes = (reviewComments: unknown[], conversation: unknown[] = []): [string, Reply | Reply[]][] => [
+    [`api --paginate --slurp ${PULL}/comments`, ok([reviewComments])],
+    [`api --paginate --slurp ${PULL}/reviews`, ok([[{ id: 55, html_url: "https://github.com/acme/widgets/pull/7#pullrequestreview-55" }]])],
+    [`api --paginate --slurp repos/acme/widgets/issues/7/comments`, ok([conversation])],
+    [`api --method POST`, ok({ id: 1 })],
+  ]
+  const posts = (calls: Call[]) => calls.filter(c => c.args.includes("POST")).map(c => [c.args[3], c.args.at(-1)])
+
+  it("replies on a fixed line comment's thread, and in one comment for findings from a review's body, naming the commit", async () => {
+    const { github, calls } = adapter(routes([{ id: 900, body: "C hides errors." }]))
+
+    const out = await runOp(github, "replyFixed", { number: "7", commit: SHA, fixed: JSON.stringify(["c900", "r55-1", "r55-2"]) })
+
+    expect(posts(calls)).toEqual([
+      [`${PULL}/comments/900/replies`, `body=Fixed in ${SHA}.`],
+      ["repos/acme/widgets/issues/7/comments", expect.stringContaining(`body=Fixed in ${SHA}:`)],
+    ])
+    expect(posts(calls)[1]![1]).toContain("- finding 1 of [this review](https://github.com/acme/widgets/pull/7#pullrequestreview-55)")
+    expect(posts(calls)[1]![1]).toContain("- finding 2 of")
+    expect(out).toEqual({ replied: ["c900", "r55-1", "r55-2"] })
+  })
+
+  it("skips findings already answered and ids this PR doesn't have, so a repeat posts nothing", async () => {
+    const { github, calls } = adapter(routes(
+      [{ id: 900, body: "C hides errors." }, { id: 901, body: "Fixed in 1234567.", in_reply_to_id: 900 }],
+      [{ id: 3, body: "Fixed in 1234567:\n\n- finding 1 of [this review](x) <!-- fl0:fixed r55-1 -->" }],
+    ))
+
+    expect(await runOp(github, "replyFixed", { number: 7, commit: SHA, fixed: ["c900", "r55-1", "c12", "r9-1", "nonsense"] })).toEqual({ replied: [] })
+    expect(posts(calls)).toEqual([])
+  })
+
+  it("calls nothing when nothing was fixed, as on the first build", async () => {
+    const { github, calls } = adapter([])
+
+    expect(await runOp(github, "replyFixed", { number: 7, commit: SHA, fixed: "[]" })).toEqual({ replied: [] })
+    expect(calls.filter(c => c.args[0] === "api")).toEqual([])
+  })
+})
+
 describe("readReview", () => {
   const review = {
     state: "CHANGES_REQUESTED", url: "https://x/pull/3#pullrequestreview-1", body: "Only the reviews should change model.\n", author: { login: "ann" },
@@ -382,8 +568,8 @@ describe("publishImages", () => {
       { name: "pr-fl0-tst-1-run9-r1-save.png", type: "Content-Type: image/png", bytes: "png-two" },
     ])
     expect(out.images).toEqual([
-      { name: "r1-open.jpg", url: download("pr-fl0-tst-1-run9-r1-open.jpg") },
-      { name: "r1-save.png", url: download("pr-fl0-tst-1-run9-r1-save.png") },
+      { name: "r1-open.jpg", url: download("pr-fl0-tst-1-run9-r1-open.jpg"), fresh: true },
+      { name: "r1-save.png", url: download("pr-fl0-tst-1-run9-r1-save.png"), fresh: true },
     ])
     expect(out.uploaded).toBe(true)
     expect(calls.some(c => c.args.some(a => a.includes("git/")))).toBe(false)
@@ -414,17 +600,30 @@ describe("publishImages", () => {
   it("tries again, and once its tries are spent says the screenshots couldn't be uploaded rather than failing", async () => {
     const { github, sleeps } = adapter([[TAG, ok(release())], [UPLOAD, fail("gh: Server Error (HTTP 502)")]], { now: () => DEC })
 
-    const out = await publish(github, { summary: "It saves.", findings: JSON.stringify(["1 Save button: r1-save.png"]), approved: "false" })
+    const out = await publish(github)
 
     expect(sleeps).toHaveLength(2)
     expect(out.uploaded).toBe(false)
     expect(out.images).toEqual([])
-    expect(out.section).toContain("1 Save button: r1-save.png")
-    expect(out.section).toContain("The screenshots couldn't be uploaded.")
     expect(out.reason).toContain("HTTP 502")
   })
 
-  it("keeps the images a try before uploaded, so a retry doesn't upload them twice", async () => {
+  it("calls an image fresh when this call uploaded it, even if a later try finished the job", async () => {
+    const taken: { name: string; browser_download_url: string }[] = []
+    let calls = 0
+    const flaky = (args: string[]) => {
+      if (++calls === 2) return fail("gh: Server Error (HTTP 502)")
+      const reply = upload(args)
+      taken.push(JSON.parse(reply.stdout))
+
+      return reply
+    }
+    const { github } = adapter([[TAG, () => ok(release(taken))], [UPLOAD, flaky]], { now: () => DEC })
+
+    expect((await publish(github)).images.map((i: { fresh: boolean }) => i.fresh)).toEqual([true, true])
+  })
+
+  it("keeps the images an earlier call uploaded, not fresh, rather than upload them twice", async () => {
     const first = release([{ name: "pr-fl0-tst-1-run9-r1-open.jpg", browser_download_url: download("pr-fl0-tst-1-run9-r1-open.jpg") }])
     const { github } = adapter([[TAG, ok(first)], [UPLOAD, upload]], { now: () => DEC })
 
@@ -432,41 +631,15 @@ describe("publishImages", () => {
 
     expect(uploaded.map(u => u.name)).toEqual(["pr-fl0-tst-1-run9-r1-save.png"])
     expect(out.images.map((i: { url: string }) => i.url)).toEqual([download("pr-fl0-tst-1-run9-r1-open.jpg"), download("pr-fl0-tst-1-run9-r1-save.png")])
+    expect(out.images.map((i: { fresh: boolean }) => i.fresh)).toEqual([false, true])
   })
 
-  it("shows each finding followed by the screenshot it names, then the screenshots no finding names", async () => {
-    const { github } = adapter([[TAG, ok(release())], [UPLOAD, upload]], { now: () => DEC })
-
-    const out = await publish(github, { summary: "Saving loses the label.", findings: JSON.stringify(["1 Save: the label goes, see r1-save.png"]), approved: "false" })
-
-    const save = download("pr-fl0-tst-1-run9-r1-save.png")
-    const open = download("pr-fl0-tst-1-run9-r1-open.jpg")
-    expect(out.section).toBe([
-      "The pull request was opened with the browser review's findings unresolved, as its tries ran out.",
-      "Saving loses the label.",
-      "1 Save: the label goes, see r1-save.png",
-      `![r1-save.png](${save})`,
-      "**r1-open.jpg**",
-      `![r1-open.jpg](${open})`,
-    ].join("\n\n"))
-  })
-
-  it("takes only a screenshot's whole name as naming it, so r1-save-2 doesn't also show r1-save", async () => {
-    const { github } = adapter([[TAG, ok(release())], [UPLOAD, upload]], { now: () => DEC })
-
-    const out = await publish(github, { findings: JSON.stringify(["1 Still wrong, see r1-save-2.png", "2 Menu: r1-open"]), approved: "false" })
-
-    expect(out.section).toContain("see r1-save-2.png\n\n2 Menu: r1-open\n\n![r1-open.jpg](")
-    expect(out.section).toContain("**r1-save.png**\n\n![r1-save.png](")
-  })
-
-  it("uploads nothing and makes no release when there are no images, and shows the summary and findings", async () => {
+  it("uploads nothing and makes no release when there are no images", async () => {
     const { github, calls } = adapter([], { now: () => DEC })
     const empty = mkdtempSync(join(tmpdir(), "fl0-shots-"))
 
     for (const dir of [empty, join(empty, "missing")]) {
-      const out = await runOp(github, "publishImages", { dir, folder: "pr/x", summary: "Looks right.", findings: "[]", approved: "true" })
-      expect(out).toEqual({ images: [], section: "Looks right.", uploaded: true })
+      expect(await runOp(github, "publishImages", { dir, folder: "pr/x" })).toEqual({ images: [], uploaded: true })
     }
     expect(calls.filter(c => c.args[0] === "api")).toEqual([])
   })
@@ -763,7 +936,7 @@ describe("push", { timeout: 20_000 }, () => {
 
     const out = await runOp(github, "push", { path: work, branch: "fl0/FL0-85" })
 
-    expect(out).toEqual({ branch: "fl0/FL0-85", signCommits: "off", identity: {
+    expect(out).toEqual({ branch: "fl0/FL0-85", sha: sh(work, "rev-parse", "HEAD").trim(), signCommits: "off", identity: {
       name: "fl0-bot[bot]", email: "9001+fl0-bot[bot]@users.noreply.github.com",
       author: "fl0-bot[bot] <9001+fl0-bot[bot]@users.noreply.github.com>",
     } })
@@ -927,7 +1100,7 @@ describe("push", { timeout: 20_000 }, () => {
 
     await runOp(github, "push", { path: work, branch: "a" })
 
-    expect(calls.map(c => c.args[2])).toEqual(["push", "config"])
+    expect(calls.map(c => c.args[2])).toEqual(["push", "config", "rev-parse"])
     expect(calls[0]!.args.some(a => a.startsWith("--force") || a.startsWith("+"))).toBe(false)
   })
 
@@ -1033,7 +1206,7 @@ describe("push", { timeout: 20_000 }, () => {
 
       const out = await runOp(github, "push", { path: work, branch: "b" })
 
-      expect(out.signCommits).toBe("github")
+      expect(out).toMatchObject({ signCommits: "github", sha: api.made[1] })
       expect(api.bodies.blobs).toEqual([{ content: Buffer.from("hello\n").toString("base64"), encoding: "base64" }])
       expect(api.bodies.trees).toHaveLength(2)
       expect(api.bodies.trees[0]).toEqual({ base_tree: sh(work, "rev-parse", `${base}^{tree}`).trim(), tree: [{ path: "a.txt", mode: "100644", type: "blob", sha: "blob1" }] })
