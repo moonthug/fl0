@@ -28,6 +28,7 @@
     "hono": "^4.13.24"
   },
   "devDependencies": {
+    "@fl0/claude-plugin": "workspace:*",
     "@fl0/tsconfig": "workspace:*",
     "playwright-core": "^1.65.2",
     "tsx": "^4.23.15",
