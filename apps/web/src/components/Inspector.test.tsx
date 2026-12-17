@@ -56,3 +56,15 @@ describe("Inspector on a node's old failure edge", () => {
     expect(html.replaceAll("&#x27;", "'")).toContain(NO_ERROR_PORT)
   })
 })
+
+describe("Inspector with nothing selected", () => {
+  const html = renderToStaticMarkup(
+    <Inspector flow={flow} issues={[]} flowIds={[]} updateFlow={noop} updateNode={noop} updateEdge={noop} onSelect={noop} onClose={noop} />,
+  )
+
+  it("offers the Flow's settings and its last runs as tabs, settings first", () => {
+    expect([...html.matchAll(/role="tab"[^>]*>([^<]+)</g)].map(m => m[1])).toEqual(["Config", "Last run"])
+    expect(html).toMatch(/aria-selected="true"[^>]*>Config</)
+    expect(html).toContain("Policy")
+  })
+})

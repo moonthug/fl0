@@ -7,9 +7,11 @@ import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type NodeLo
 import {
   checkFlowId, checkId, DEFAULT_BRANCH, edgeFields, flowFields, flowIssues, issuesFor, nodeFields, type Field, type FlowField,
 } from "../lib/schemaForm.ts"
+import { useRunHistory } from "../lib/useRunHistory.ts"
 import { FieldEditor } from "./FieldEditor.tsx"
 import { ChannelPicker } from "./ChannelPicker.tsx"
 import { NodeLogView } from "./NodeLogView.tsx"
+import { RunHistoryChart } from "./RunHistoryChart.tsx"
 import { SkillPicker } from "./SkillPicker.tsx"
 import { NodeIcon } from "../nodes/icons.tsx"
 
@@ -36,7 +38,7 @@ export function Inspector({ flow, issues, selection, flowIds, updateFlow, update
   const [tab, setTab] = useState<Tab>("config")
   const catalog = useCatalog()
 
-  if (!selection) return <FlowSettings flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} />
+  if (!selection) return <FlowInspector tab={tab === "run" ? "run" : "config"} setTab={setTab} flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} />
 
   const list = selection.kind === "node" ? flow.nodes : flow.edges
   const index = list.findIndex(item => item.id === selection.id)
@@ -76,8 +78,56 @@ export function Inspector({ flow, issues, selection, flowIds, updateFlow, update
 
 const GROUPS: [FlowField["group"], string][] = [["flow", "Flow"], ["policy", "Policy"], ["workspace", "Workspace"]]
 
-// A Flow is saved once the server has given it a version, and the server files it under that id for good.
-function FlowSettings({ flow, flowIds, issues, update }: { flow: Flow; flowIds: string[]; issues: Map<string, string[]>; update(patch: FlowPatch): void }) {
+const FLOW_TABS: ["config" | "run", string][] = [["config", "Config"], ["run", "Last run"]]
+
+type FlowProps = { flow: Flow; flowIds: string[]; issues: Map<string, string[]>; update(patch: FlowPatch): void }
+
+// Nothing selected is about the Flow as a whole: its settings, and how its Runs have gone.
+function FlowInspector({ tab, setTab, ...settings }: FlowProps & { tab: "config" | "run"; setTab(tab: Tab): void }) {
+  const { flow } = settings
+  // A Flow is saved once the server has given it a version, and the server files it under that id for good.
+  const saved = flow.version > 0
+
+  return (
+    <aside className="flex w-96 shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Inspector">
+      <div className="p-4 pb-2">
+        <span className="badge badge-outline badge-sm">flow</span>
+        <h2 className="mt-1 truncate text-lg font-bold">{flow.name || flow.id}</h2>
+        <p className="text-xs opacity-60">{saved ? `Version ${flow.version}` : "Not saved yet"} · select a node or edge to edit it instead.</p>
+      </div>
+
+      <div role="tablist" className="tabs tabs-border px-2">
+        {FLOW_TABS.map(([t, name]) => (
+          <button key={t} type="button" role="tab" aria-selected={tab === t} className={tab === t ? "tab tab-active" : "tab"} onClick={() => setTab(t)}>{name}</button>
+        ))}
+      </div>
+
+      {/* A different saved Flow starts the form afresh; a new one keeps its typed text while its id changes. */}
+      <div key={saved ? flow.id : "new"} className="flex-1 overflow-y-auto p-4 pt-2">
+        {tab === "config" && <FlowSettings {...settings} />}
+        {/* An unsaved Flow has never run, and its id may still be another Flow's. */}
+        {tab === "run" && (saved ? <FlowRuns flowId={flow.id} /> : <NoFlowRuns />)}
+      </div>
+    </aside>
+  )
+}
+
+function NoFlowRuns() {
+  return <Empty title="No runs yet">Once this Flow has finished Runs, what each cost and how long it took is charted here.</Empty>
+}
+
+// The Flow's finished Runs over time, read afresh each time the tab is opened.
+function FlowRuns({ flowId }: { flowId: string }) {
+  const history = useRunHistory(flowId)
+
+  if (history.state === "loading") return <div className="flex justify-center py-12"><span className="loading loading-spinner loading-sm" /></div>
+  if (history.state === "error") return <div role="alert" className="alert alert-error alert-soft text-sm">Could not load runs: {history.message}</div>
+  if (history.state === "none") return <NoFlowRuns />
+
+  return <RunHistoryChart points={history.points} />
+}
+
+function FlowSettings({ flow, flowIds, issues, update }: FlowProps) {
   const saved = flow.version > 0
   const fields = flowFields(flow.workspace)
   const valueOf = (f: FlowField): unknown => {
@@ -95,33 +145,24 @@ function FlowSettings({ flow, flowIds, issues, update }: { flow: Flow; flowIds: 
   }
 
   return (
-    <aside className="flex w-96 shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Inspector">
-      <div className="p-4 pb-2">
-        <span className="badge badge-outline badge-sm">flow</span>
-        <h2 className="mt-1 truncate text-lg font-bold">{flow.name || flow.id}</h2>
-        <p className="text-xs opacity-60">{saved ? `Version ${flow.version}` : "Not saved yet"} · select a node or edge to edit it instead.</p>
-      </div>
-
-      {/* A different saved Flow starts the form afresh; a new one keeps its typed text while its id changes. */}
-      <div key={saved ? flow.id : "new"} className="flex-1 overflow-y-auto p-4 pt-0">
-        {GROUPS.map(([group, title]) => (
-          <section key={group} className="mt-2">
-            <h3 className="text-sm font-semibold opacity-70">{title}</h3>
-            {fields.filter(f => f.group === group).map(f => (
-              <FieldEditor
-                key={f.key}
-                field={f}
-                value={valueOf(f)}
-                onCommit={commit(f)}
-                check={f.key === "id" ? v => checkFlowId(v as string, flow.id, saved, flowIds) : undefined}
-                issues={f.key === "id" && !saved && flowIds.includes(flow.id) ? [checkFlowId(flow.id, flow.id, saved, flowIds)!, ...issues.get("id") ?? []] : issues.get(f.key)}
-                readOnly={f.key === "id" && saved ? "A saved Flow keeps its id." : undefined}
-              />
-            ))}
-          </section>
-        ))}
-      </div>
-    </aside>
+    <>
+      {GROUPS.map(([group, title]) => (
+        <section key={group} className="mt-2">
+          <h3 className="text-sm font-semibold opacity-70">{title}</h3>
+          {fields.filter(f => f.group === group).map(f => (
+            <FieldEditor
+              key={f.key}
+              field={f}
+              value={valueOf(f)}
+              onCommit={commit(f)}
+              check={f.key === "id" ? v => checkFlowId(v as string, flow.id, saved, flowIds) : undefined}
+              issues={f.key === "id" && !saved && flowIds.includes(flow.id) ? [checkFlowId(flow.id, flow.id, saved, flowIds)!, ...issues.get("id") ?? []] : issues.get(f.key)}
+              readOnly={f.key === "id" && saved ? "A saved Flow keeps its id." : undefined}
+            />
+          ))}
+        </section>
+      ))}
+    </>
   )
 }
 
