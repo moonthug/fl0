@@ -1,0 +1,163 @@
+import type { Edge } from "@xyflow/react"
+import { describe, expect, it } from "vitest"
+import type { RunEventView } from "./runLog.ts"
+import type { CanvasNode } from "./toFlow.ts"
+import { applyEvent, emptyOverlay, overlayOf, runDurationMs, withRun } from "./runOverlay.ts"
+
+let seq = 0
+const ev = (e: Record<string, unknown>, at = "2026-12-17T10:00:00.000Z") => ({ runId: "r1", seq: seq++, at, ...e }) as RunEventView
+
+describe("applyEvent", () => {
+  it("marks a node running then finished, and counts the edge it took", () => {
+    const o = overlayOf("r1", [
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.finished", nodeId: "a", costUsd: 0.5 }),
+      ev({ kind: "edge.taken", edgeId: "a-b", traversal: 1 }),
+      ev({ kind: "node.started", nodeId: "b" }),
+    ])
+
+    expect(o.nodes.a).toEqual({ status: { kind: "finished" }, passes: 1 })
+    expect(o.nodes.b).toEqual({ status: { kind: "running" }, passes: 1 })
+    expect(o.edges).toEqual({ "a-b": 1 })
+    expect(o.steps).toEqual([{ nodeId: "a", status: { kind: "finished" } }, { nodeId: "b", status: { kind: "running" } }])
+  })
+
+  it("counts a loop's passes and traversals", () => {
+    const o = overlayOf("r1", [
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.finished", nodeId: "a", costUsd: 0 }),
+      ev({ kind: "edge.taken", edgeId: "a-a", traversal: 1 }),
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.finished", nodeId: "a", costUsd: 0 }),
+      ev({ kind: "edge.taken", edgeId: "a-a", traversal: 2 }),
+    ])
+
+    expect(o.nodes.a?.passes).toBe(2)
+    expect(o.edges["a-a"]).toBe(2)
+    expect(o.steps).toHaveLength(2)
+  })
+
+  it("keeps a failure's reason, and goes back to running once a wait is answered", () => {
+    const failed = overlayOf("r1", [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.failed", nodeId: "a", reason: "boom" })])
+    expect(failed.nodes.a?.status).toEqual({ kind: "failed", reason: "boom" })
+
+    const waited = overlayOf("r1", [ev({ kind: "node.started", nodeId: "h" }), ev({ kind: "node.waiting", nodeId: "h", until: "2026-12-18T00:00:00.000Z" })])
+    expect(waited.nodes.h?.status).toEqual({ kind: "waiting", until: "2026-12-18T00:00:00.000Z" })
+    expect(waited.steps.at(-1)?.status.kind).toBe("waiting")
+    expect(applyEvent(waited, ev({ kind: "node.answered", nodeId: "h" })).nodes.h?.status).toEqual({ kind: "running" })
+  })
+
+  it("marks a wait nobody answered as timed out, with its reason", () => {
+    const o = overlayOf("r1", [
+      ev({ kind: "node.started", nodeId: "h" }),
+      ev({ kind: "node.waiting", nodeId: "h", until: "2026-12-18T00:00:00.000Z" }),
+      ev({ kind: "node.timed-out", nodeId: "h", reason: "no answer in time", port: "timeout" }),
+      ev({ kind: "edge.taken", edgeId: "h-timeout", traversal: 1 }),
+    ])
+
+    expect(o.nodes.h).toEqual({ status: { kind: "timed-out", reason: "no answer in time" }, passes: 1 })
+    expect(o.steps).toEqual([{ nodeId: "h", status: { kind: "timed-out", reason: "no answer in time" } }])
+    expect(o.edges["h-timeout"]).toBe(1)
+  })
+
+  it("shows a retried attempt as failed and counts it as an attempt, not a pass", () => {
+    const o = overlayOf("r1", [
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.retrying", nodeId: "a", reason: "rate limited", costUsd: 0.1 }),
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.finished", nodeId: "a", costUsd: 0.2 }),
+    ])
+
+    expect(o.nodes.a).toEqual({ status: { kind: "finished" }, passes: 1 })
+    expect(o.steps).toEqual([
+      { nodeId: "a", status: { kind: "failed", reason: "rate limited" } },
+      { nodeId: "a", status: { kind: "finished" } },
+    ])
+  })
+
+  it("keeps a Node running while it waits to retry", () => {
+    const o = overlayOf("r1", [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.retrying", nodeId: "a", reason: "x" })])
+    expect(o.nodes.a?.status).toEqual({ kind: "running" })
+  })
+
+  it("still counts a loop's pass after a retry", () => {
+    const o = overlayOf("r1", [
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.retrying", nodeId: "a", reason: "x" }),
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.finished", nodeId: "a", costUsd: 0 }),
+      ev({ kind: "node.started", nodeId: "a" }),
+    ])
+    expect(o.nodes.a?.passes).toBe(2)
+  })
+
+  it("keeps the Run running while one branch waits and another works, until run.waiting", () => {
+    const o = overlayOf("r1", [
+      ev({ kind: "node.started", nodeId: "ask" }),
+      ev({ kind: "node.started", nodeId: "build" }),
+      ev({ kind: "node.waiting", nodeId: "ask", until: "2026-12-18T00:00:00.000Z" }),
+    ])
+    expect(o.status).toBe("running")
+
+    const built = applyEvent(o, ev({ kind: "node.finished", nodeId: "build", costUsd: 0 }))
+    expect(built.status).toBe("running")
+
+    const waiting = applyEvent(built, ev({ kind: "run.waiting", nodeIds: ["ask"] }))
+    expect(waiting.status).toBe("waiting")
+    expect(applyEvent(waiting, ev({ kind: "node.finished", nodeId: "x", costUsd: 0 })).status).toBe("waiting")
+    expect(applyEvent(waiting, ev({ kind: "node.answered", nodeId: "ask" })).status).toBe("running")
+    expect(applyEvent(waiting, ev({ kind: "node.timed-out", nodeId: "ask", reason: "late" })).status).toBe("running")
+  })
+
+  it("adds up the cost of finished, failed and retried attempts", () => {
+    const o = overlayOf("r1", [
+      ev({ kind: "node.finished", nodeId: "a", costUsd: 0.25 }),
+      ev({ kind: "node.retrying", nodeId: "b", costUsd: 0.5 }),
+      ev({ kind: "node.failed", nodeId: "b", reason: "x", costUsd: 0.125 }),
+      ev({ kind: "node.failed", nodeId: "c", reason: "x" }),
+    ])
+
+    expect(o.costUsd).toBe(0.875)
+  })
+
+  it("takes the Run's status and times from run.started and run.finished", () => {
+    const start = overlayOf("r1", [ev({ kind: "run.started" }, "2026-12-17T10:00:00.000Z"), ev({ kind: "run.waiting", nodeIds: ["h"] })])
+    expect(start.status).toBe("waiting")
+    expect(start.startedAt).toBe("2026-12-17T10:00:00.000Z")
+
+    const done = applyEvent(start, ev({ kind: "run.finished", status: "succeeded" }, "2026-12-17T10:01:30.000Z"))
+    expect(done.status).toBe("succeeded")
+    expect(runDurationMs(done, Date.parse("2026-12-17T11:00:00.000Z"))).toBe(90_000)
+    expect(runDurationMs(start, Date.parse("2026-12-17T10:00:05.000Z"))).toBe(5_000)
+  })
+
+  it("leaves the overlay it was given alone", () => {
+    const o = emptyOverlay("r1")
+    applyEvent(o, ev({ kind: "node.started", nodeId: "a" }))
+    expect(o.nodes).toEqual({})
+  })
+})
+
+describe("withRun", () => {
+  const nodes = [{ id: "a", type: "step", position: { x: 0, y: 0 }, data: { node: { id: "a" }, invalid: false } }] as unknown as CanvasNode[]
+  const edges: Edge[] = [{ id: "a-a", source: "a", target: "a", label: "max 3", className: "edge-timeout" }, { id: "x", source: "a", target: "b" }]
+
+  it("puts each node's state on it and lights taken edges with their count", () => {
+    const o = overlayOf("r1", [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "edge.taken", edgeId: "a-a", traversal: 2 })])
+    const view = withRun({ nodes, edges }, o)
+
+    expect((view.nodes[0]!.data as { run?: unknown }).run).toEqual({ status: { kind: "running" }, passes: 1 })
+    expect(view.edges[0]).toMatchObject({ label: "max 3 · ×2", className: "edge-timeout edge-taken", animated: true })
+    expect(view.edges[1]).toBe(edges[1])
+  })
+
+  it("stops a finished Run's edges moving", () => {
+    const o = overlayOf("r1", [ev({ kind: "edge.taken", edgeId: "a-a", traversal: 1 }), ev({ kind: "run.finished", status: "failed" })])
+    expect(withRun({ nodes, edges }, o).edges[0]).toMatchObject({ animated: false, label: "max 3 · ×1" })
+  })
+
+  it("leaves the canvas untouched without a Run", () => {
+    const view = { nodes, edges }
+    expect(withRun(view, undefined)).toBe(view)
+  })
+})

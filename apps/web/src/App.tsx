@@ -7,13 +7,17 @@ import { RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
 import { HumanQuestions } from "./components/HumanQuestions.tsx"
 import { Inspector } from "./components/Inspector.tsx"
 import { NODE_DRAG_TYPE, Palette } from "./components/Palette.tsx"
+import { RunPanel } from "./components/RunPanel.tsx"
 import { SaveButton } from "./components/SaveButton.tsx"
 import { api, type FlowEntry, type FlowSummary } from "./lib/api.ts"
 import { emptyFlow, newEdge, newNode, placeNodes, useFlowDraft } from "./lib/draft.ts"
 import { issueTargets, markedIssues, resolveTarget } from "./lib/issues.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "./lib/grid.ts"
 import { estimatedSize, layoutFlow } from "./lib/layout.ts"
+import { withRun } from "./lib/runOverlay.ts"
 import { toFlow, type CanvasNode } from "./lib/toFlow.ts"
+import { useRefitOnPanel } from "./lib/useRefitOnPanel.ts"
+import { useRunOverlay } from "./lib/useRunOverlay.ts"
 import { BendEdge, EdgeEditingContext, SmoothBendableEdge, type EdgeEditing } from "./edges/BendEdge.tsx"
 import { LoopEdge } from "./edges/LoopEdge.tsx"
 import { NodeCard } from "./nodes/NodeCard.tsx"
@@ -59,6 +63,10 @@ function Editor() {
   const { screenToFlowPosition, setViewport, fitView } = useReactFlow()
 
   const draft = useFlowDraft(base ?? EMPTY)
+  const liveRun = useRunOverlay(currentId)
+  // Hidden per Run, so the next Run shows again.
+  const [hiddenRun, setHiddenRun] = useState<string>()
+  const run = liveRun && liveRun.runId !== hiddenRun ? liveRun : undefined
   const validation = useMemo(() => validateFlow(draft.flow), [draft.flow])
   const issues = validation.ok ? [] : validation.issues
   // Marked on the canvas and in the inspector, though only errors block a save.
@@ -72,6 +80,8 @@ function Editor() {
     fitAfterTidy.current = false
     void fitView({ duration: 300 })
   }, [draft.flow, fitView])
+
+  useRefitOnPanel(Boolean(base && run), () => void fitView({ duration: 300 }))
 
   // Also while typing in the inspector: its edits are draft steps too, and the browser's own undo can't reach them.
   useEffect(() => {
@@ -135,11 +145,11 @@ function Editor() {
   const view = useMemo(() => {
     const { nodes, edges } = toFlow(draft.flow, issueTargets(draft.flow, marked), n => measured.get(n.id) ?? estimatedSize(n))
 
-    return {
+    return withRun({
       nodes: nodes.map((n): CanvasNode => ({ ...n, selected: picked.nodes.has(n.id), measured: measured.get(n.id) })),
       edges: edges.map(e => (picked.edges.has(e.id) ? { ...e, selected: true, markerEnd: SELECTED_MARKER } : e)),
-    }
-  }, [draft.flow, marked, picked, measured])
+    }, run)
+  }, [draft.flow, marked, picked, measured, run])
 
   function onNodesChange(changes: NodeChangeset<CanvasNode>) {
     const select: [string, boolean][] = []
@@ -333,6 +343,13 @@ function Editor() {
                 </p>
               )}
             </div>
+          )}
+          {base && run && (
+            <RunPanel
+              overlay={run}
+              labelOf={id => draft.flow.nodes.find(n => n.id === id)?.label ?? id}
+              onClose={() => setHiddenRun(run.runId)}
+            />
           )}
           {/* A field losing focus ends its undo step, so the next edit there is a step of its own. */}
           {base && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection} flowIds={list.map(f => f.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} /></div>}

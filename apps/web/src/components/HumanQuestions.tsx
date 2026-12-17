@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from "react"
-import { api } from "../lib/api.ts"
+import { api, socketUrl } from "../lib/api.ts"
 import { AnswerControls } from "./AnswerControls.tsx"
 import type { HumanAnswer } from "@fl0/graph"
 import { alsoAskedOn, pendingQuestions, type Question, type RunEventLite } from "../lib/questions.ts"
 
 // How often to look for runs started since, from the canvas, the CLI or a watch.
 const POLL_MS = 5000
-
-const socketUrl = (runId: string) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/runs/${runId}`
 
 const keyOf = (q: Question) => `${q.runId}/${q.nodeId}`
 

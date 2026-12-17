@@ -1,0 +1,50 @@
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it } from "vitest"
+import type { RunEventView } from "../lib/runLog.ts"
+import { overlayOf } from "../lib/runOverlay.ts"
+import { RunPanel } from "./RunPanel.tsx"
+
+const ev = (e: Record<string, unknown>, at = "2026-12-17T10:00:00.000Z") => ({ runId: "r1", seq: 0, at, ...e }) as RunEventView
+
+const overlay = overlayOf("r1", [
+  ev({ kind: "run.started" }),
+  ev({ kind: "node.started", nodeId: "plan" }),
+  ev({ kind: "node.finished", nodeId: "plan", costUsd: 1.234 }),
+  ev({ kind: "node.started", nodeId: "build" }),
+  ev({ kind: "node.failed", nodeId: "build", reason: "tests red", costUsd: 0.5 }),
+  ev({ kind: "node.started", nodeId: "ask" }),
+  ev({ kind: "node.waiting", nodeId: "ask", until: "2026-12-18T00:00:00.000Z" }),
+  ev({ kind: "node.started", nodeId: "nudge" }),
+  ev({ kind: "node.waiting", nodeId: "nudge", until: "2026-12-18T00:00:00.000Z" }),
+  ev({ kind: "node.timed-out", nodeId: "nudge", reason: "no answer" }),
+  ev({ kind: "run.finished", status: "failed" }, "2026-12-17T10:02:05.000Z"),
+])
+
+const labels = { plan: "Plan it", build: "Build it", ask: "Ask Alex", nudge: "Nudge" }
+
+describe("RunPanel", () => {
+  const html = renderToStaticMarkup(<RunPanel overlay={overlay} labelOf={id => labels[id as keyof typeof labels] ?? id} now={0} onClose={() => {}} />)
+
+  it("lists each Node the Run reached in order, classed by how it went", () => {
+    const steps = [...html.matchAll(/<li class="(step[^"]*)"[^>]*>([^<]*)/g)].map(m => [m[1], m[2]])
+    expect(steps).toEqual([
+      ["step step-success text-start", "Plan it"],
+      ["step step-error text-start", "Build it"],
+      ["step step-warning text-start", "Ask Alex"],
+      ["step step-neutral text-start", "Nudge"],
+    ])
+  })
+
+  it("scrolls only the steps, so the header and stats stay in view", () => {
+    const scroller = html.match(/<div class="[^"]*overflow-y-auto[^"]*"[^>]*>(.*?)<\/div>/)?.[1] ?? ""
+    expect(scroller).toMatch(/^<ul class="steps/)
+    expect(html.split(scroller)[0]).toContain("stat-title")
+    expect(html.split(scroller)[0]).toContain("Hide the Run")
+  })
+
+  it("shows the Run's status, cost and duration", () => {
+    expect(html).toContain("failed")
+    expect(html).toContain("$1.73")
+    expect(html).toContain("2m 5s")
+  })
+})

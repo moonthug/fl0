@@ -1,6 +1,6 @@
 import type { Flow } from "@fl0/graph"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { api } from "./api.ts"
+import { api, socketUrl } from "./api.ts"
 
 const flow = { id: "demo", name: "Demo", version: 1 } as Flow
 
@@ -68,5 +68,16 @@ describe("api.runs and api.run", () => {
     answer(404, { error: "not found" })
 
     await expect(api.run("nope")).rejects.toThrow(/404/)
+  })
+})
+
+describe("socketUrl", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("opens the Run's socket on the page's host, secure when the page is", () => {
+    vi.stubGlobal("location", { protocol: "https:", host: "fl0.test" })
+    expect(socketUrl("r 1")).toBe("wss://fl0.test/ws/runs/r%201")
+    vi.stubGlobal("location", { protocol: "http:", host: "localhost:5173" })
+    expect(socketUrl("r1")).toBe("ws://localhost:5173/ws/runs/r1")
   })
 })

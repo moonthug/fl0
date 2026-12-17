@@ -1,0 +1,120 @@
+import type { Edge } from "@xyflow/react"
+import type { NodeStatus, RunEventView } from "./runLog.ts"
+import type { CanvasNode } from "./toFlow.ts"
+
+// A wait nobody answered ends in node.timed-out and nothing else, so the overlay needs a status of its own for it.
+export type RunNodeStatus = NodeStatus | { kind: "timed-out"; reason: string }
+
+// A Node's place in the live Run: its latest status, and how many times a loop has sent the Run through it; retries are not passes.
+export type NodeRunState = { status: RunNodeStatus; passes: number }
+
+// One node.started each, so the run panel shows every pass and every retried attempt.
+export type RunStep = { nodeId: string; status: RunNodeStatus }
+
+export type RunOverlay = {
+  runId: string
+  nodes: Record<string, NodeRunState>
+  // Each taken Edge's latest traversal count.
+  edges: Record<string, number>
+  steps: RunStep[]
+  costUsd: number
+  // "running", "waiting" or the status run.finished gave.
+  status: string
+  startedAt?: string
+  finishedAt?: string
+  // Nodes whose next node.started is a retry of the same pass.
+  retrying: string[]
+}
+
+export const emptyOverlay = (runId: string): RunOverlay => ({ runId, nodes: {}, edges: {}, steps: [], costUsd: 0, status: "running", retrying: [] })
+
+export const isLive = (o: RunOverlay) => o.status === "running" || o.status === "waiting"
+
+type Of<K extends string> = Extract<RunEventView, { kind: K }>
+
+// Folds one Event into a new overlay, so React sees every change.
+export function applyEvent(o: RunOverlay, e: RunEventView): RunOverlay {
+  // Only run.waiting makes the Run wait; a Node that starts, is answered or times out sets it going again.
+  const resume = (next: RunOverlay): RunOverlay => ({ ...next, status: o.status === "waiting" ? "running" : next.status })
+  const setNode = (nodeId: string, status: RunNodeStatus, started = false): RunOverlay => {
+    const retry = started && o.retrying.includes(nodeId)
+    const passes = (o.nodes[nodeId]?.passes ?? 0) + (started && !retry ? 1 : 0)
+    const steps = started ? [...o.steps, { nodeId, status }] : updateLastStep(o.steps, nodeId, status)
+    const retrying = retry ? o.retrying.filter(id => id !== nodeId) : o.retrying
+
+    return { ...o, nodes: { ...o.nodes, [nodeId]: { status, passes } }, steps, retrying }
+  }
+  const cost = (n: number | undefined) => (n ? o.costUsd + n : o.costUsd)
+
+  switch (e.kind) {
+    case "run.started":
+      return { ...o, startedAt: e.at }
+    case "run.waiting":
+      return { ...o, status: "waiting" }
+    case "run.finished":
+      return { ...o, status: (e as Of<"run.finished">).status, finishedAt: e.at }
+    case "edge.taken": {
+      const { edgeId, traversal } = e as Of<"edge.taken">
+      return { ...o, edges: { ...o.edges, [edgeId]: traversal } }
+    }
+    case "node.started":
+      return resume(setNode(e.nodeId!, { kind: "running" }, true))
+    case "node.answered":
+      return resume(setNode(e.nodeId!, { kind: "running" }))
+    case "node.waiting":
+      return setNode(e.nodeId!, { kind: "waiting", until: (e as Of<"node.waiting">).until })
+    case "node.finished":
+      return { ...setNode(e.nodeId!, { kind: "finished" }), costUsd: cost((e as Of<"node.finished">).costUsd) }
+    case "node.failed": {
+      const { reason, costUsd } = e as Of<"node.failed">
+      return { ...setNode(e.nodeId!, { kind: "failed", reason }), costUsd: cost(costUsd) }
+    }
+    case "node.timed-out":
+      return resume(setNode(e.nodeId!, { kind: "timed-out", reason: (e as Of<"node.timed-out">).reason }))
+    // The attempt failed and closes its step; the Node itself stays running until the retry starts.
+    case "node.retrying": {
+      const { nodeId, reason, costUsd } = e as Of<"node.retrying">
+      const steps = updateLastStep(o.steps, nodeId, { kind: "failed", reason })
+      const passes = o.nodes[nodeId]?.passes ?? 1
+
+      return { ...o, steps, nodes: { ...o.nodes, [nodeId]: { status: { kind: "running" }, passes } }, retrying: [...o.retrying, nodeId], costUsd: cost(costUsd) }
+    }
+    default:
+      return o
+  }
+}
+
+export const overlayOf = (runId: string, events: RunEventView[]) => events.reduce(applyEvent, emptyOverlay(runId))
+
+// To finishedAt, or to now while the Run is live.
+export function runDurationMs(o: RunOverlay, now: number): number {
+  if (!o.startedAt) return 0
+  const end = o.finishedAt ? Date.parse(o.finishedAt) : now
+
+  return Math.max(0, end - Date.parse(o.startedAt))
+}
+
+// A copy of the canvas with the Run on it; the draft Flow is never touched, so saving ignores the overlay.
+export function withRun<V extends { nodes: CanvasNode[]; edges: Edge[] }>(view: V, o: RunOverlay | undefined): V {
+  if (!o) return view
+  const live = isLive(o)
+
+  return {
+    ...view,
+    nodes: view.nodes.map(n => (n.type === "step" && o.nodes[n.id] ? { ...n, data: { ...n.data, run: o.nodes[n.id] } } : n)),
+    edges: view.edges.map(e => {
+      const count = o.edges[e.id]
+      if (!count) return e
+      const label = [e.label, `×${count}`].filter(Boolean).join(" · ")
+
+      return { ...e, label, className: [e.className, "edge-taken"].filter(Boolean).join(" "), animated: live }
+    }),
+  }
+}
+
+function updateLastStep(steps: RunStep[], nodeId: string, status: RunNodeStatus): RunStep[] {
+  const i = steps.findLastIndex(s => s.nodeId === nodeId)
+  if (i < 0) return [...steps, { nodeId, status }]
+
+  return steps.map((s, j) => (j === i ? { nodeId, status } : s))
+}

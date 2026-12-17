@@ -108,3 +108,25 @@ describe("an End", () => {
     expect(handles("end").some(h => h.id === "in")).toBe(true)
   })
 })
+
+describe("a node in a live Run", () => {
+  const card = (run?: unknown) => {
+    const props = { id: "a", data: { node: draftNode("agent"), invalid: false, run }, selected: false } as unknown as NodeProps<StepNode>
+    return renderToStaticMarkup(<ReactFlowProvider><NodeCard {...props} /></ReactFlowProvider>)
+  }
+
+  it("shows a badge for each status, with a failure's reason in its title", () => {
+    expect(card({ status: { kind: "running" }, passes: 1 })).toMatch(/badge badge-sm badge-info[^>]*>.*running/)
+    expect(card({ status: { kind: "finished" }, passes: 1 })).toMatch(/badge badge-sm badge-success[^>]*>.*finished/)
+    expect(card({ status: { kind: "waiting", until: "2026-12-18T00:00:00.000Z" }, passes: 1 })).toMatch(/badge badge-sm badge-warning[^>]*>.*waiting/)
+    expect(card({ status: { kind: "failed", reason: "tests red" }, passes: 1 })).toMatch(/badge badge-sm badge-error[^>]*title="tests red"[^>]*>.*failed/)
+    expect(card({ status: { kind: "timed-out", reason: "no answer" }, passes: 1 })).toMatch(/badge badge-sm badge-neutral[^>]*title="no answer"[^>]*>.*timed out/)
+  })
+
+  it("counts passes only once a loop sends the Run back", () => {
+    expect(card({ status: { kind: "finished" }, passes: 1 })).not.toContain("×")
+    expect(card({ status: { kind: "running" }, passes: 3 })).toContain("×3")
+  })
+
+  it("shows no badge outside a Run", () => expect(card()).not.toContain("badge-sm"))
+})

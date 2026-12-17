@@ -23,6 +23,10 @@ export type RunEventView = Stamp &
     | { kind: "node.finished"; nodeId: string; costUsd: number }
     | { kind: "node.failed"; nodeId: string; reason: string; costUsd?: number }
     | { kind: "node.waiting"; nodeId: string; until: string }
+    | { kind: "node.retrying"; nodeId: string; reason: string; costUsd?: number }
+    | { kind: "node.timed-out"; nodeId: string; reason: string }
+    | { kind: "edge.taken"; edgeId: string; traversal: number; nodeId?: undefined }
+    | { kind: "run.finished"; status: string; nodeId?: undefined }
     | { kind: string; nodeId?: string }
   )
 
