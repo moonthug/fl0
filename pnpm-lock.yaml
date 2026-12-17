@@ -179,7 +179,21 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(happy-dom@21.0.4)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
-  apps/claude-plugin: {}
+  apps/claude-plugin:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.32.2
+        version: 1.32.2(supports-color@8.1.1)(zod@4.6.7)
+      tsx:
+        specifier: ^4.23.15
+        version: 4.23.15
+      zod:
+        specifier: ^4.6.7
+        version: 4.6.7
+    devDependencies:
+      '@fl0/tsconfig':
+        specifier: workspace:*
+        version: link:../../packages/tsconfig
 
   apps/rocketchat-app:
     devDependencies:
@@ -250,6 +264,9 @@ importers:
         specifier: ^4.13.24
         version: 4.13.24
     devDependencies:
+      '@fl0/claude-plugin':
+        specifier: workspace:*
+        version: link:../claude-plugin
       '@fl0/tsconfig':
         specifier: workspace:*
         version: link:../../packages/tsconfig

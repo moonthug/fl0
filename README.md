@@ -8,7 +8,7 @@ Draw a flow, and run it. Agent nodes run the Claude Agent SDK with the skills yo
 |---|---|
 | `apps/web` | The canvas: Vite, React, React Flow, daisyUI |
 | `apps/server` | Hono API and WebSocket, the engine host, and the `fl0` CLI |
-| `apps/claude-plugin` | Remote control from Claude Code (planned) |
+| `apps/claude-plugin` | Remote control from Claude Code: an MCP server and `/fl0:` commands |
 | `packages/graph` | The flow format: schema, validation, templates. Imported by everything |
 | `packages/engine` | Run events, event log and executor contracts |
 | `packages/adapters` | GitHub and itsaplan adapters |

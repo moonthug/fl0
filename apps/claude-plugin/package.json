@@ -1,1 +1,19 @@
-{ "name": "@fl0/claude-plugin", "private": true, "type": "module" }
+{
+  "name": "@fl0/claude-plugin",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "start": "tsx src/server.ts",
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@fl0/tsconfig": "workspace:*"
+  }
+}
