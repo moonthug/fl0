@@ -117,6 +117,47 @@ describe("Releases", { timeout: 60_000 }, () => {
     expect(path!.split(":").slice(0, 2)).toEqual([dirname(node), dirname(pnpm())])
   })
 
+  describe("in a folder fl0 up has set up", () => {
+    const vars = (cwd: string, args: string[] = ["runs"], env: Record<string, string> = {}) => {
+      const r = releases()
+      if (!r.pinned()) r.release("v0.1")
+      fakePnpm(pnpm(), '#!/bin/sh\necho "$FL0_REPO|$FL0_DB|$FL0_FLOWS|$FL0_WORKTREES"\n')
+
+      return execFileSync(r.launcher, args, { cwd, env: { HOME: dir, ...env }, encoding: "utf8" }).trim()
+    }
+    const setUp = (folder: string) => {
+      mkdirSync(join(folder, ".fl0"), { recursive: true })
+      writeFileSync(join(folder, ".fl0/server.json"), "{}")
+
+      return folder
+    }
+    const shared = () => `${repo}|${join(home, "fl0.db")}||`
+
+    it("works on that folder with its own .fl0, from anywhere inside it", () => {
+      const project = setUp(join(dir, "my project"))
+      mkdirSync(join(project, "src/lib"), { recursive: true })
+      const own = `${project}|${project}/.fl0/fl0.db|${project}/.fl0/flows|${project}/.fl0/worktrees`
+
+      expect(vars(project)).toBe(own)
+      expect(vars(join(project, "src/lib"))).toBe(own)
+    })
+
+    it("keeps the shared database in the shared repo, so its watcher never moves to another one", () => {
+      // Released first: a release refuses a repo with uncommitted files.
+      releases().release("v0.1")
+      setUp(repo)
+
+      expect(vars(repo)).toBe(shared())
+    })
+
+    it("cuts a release from the shared repo, and lets FL0_REPO win", () => {
+      const project = setUp(join(dir, "project"))
+
+      expect(vars(project, ["release"])).toBe(shared())
+      expect(vars(project, ["runs"], { FL0_REPO: "/elsewhere" })).toBe(`/elsewhere|${join(home, "fl0.db")}||`)
+    })
+  })
+
   it("puts node's folder on PATH, so a pnpm that is a node script runs without the caller's PATH", () => {
     const r = releases()
     r.release("v0.1")
