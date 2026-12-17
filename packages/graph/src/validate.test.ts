@@ -1,6 +1,7 @@
-import { readFileSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
+import { Id } from "./schema.ts"
 import { renderOptions } from "./templates.ts"
 import { ended } from "./testing.ts"
 import { issueTarget, validateFlow as validateAsIs } from "./validate.ts"
@@ -458,6 +459,19 @@ describe("issueTarget", () => {
     expect(issueTarget("nodes.fix.prompt")).toEqual({ kind: "node", id: "fix" })
     expect(issueTarget("nodes.fix")).toEqual({ kind: "node", id: "fix" })
     expect(issueTarget("edges.gates-fail.when")).toEqual({ kind: "edge", id: "gates-fail" })
+  })
+
+  it("gives back the full id of every edge a valid Flow can have", () => {
+    const flowsDir = new URL("../../../flows/", import.meta.url)
+    const fromFlows = readdirSync(flowsDir).filter(f => f.endsWith(".json"))
+      .flatMap(f => (JSON.parse(readFileSync(new URL(f, flowsDir), "utf8")) as { edges: { id: string }[] }).edges.map(e => e.id))
+
+    expect(fromFlows.length).toBeGreaterThan(0)
+    for (const id of ["a", "retry-back", "gates-fail-2", "x1-y2", "a-", ...fromFlows]) {
+      expect(Id.safeParse(id).success, id).toBe(true)
+      expect(issueTarget(`edges.${id}.when`)).toEqual({ kind: "edge", id })
+      expect(issueTarget(`edges.${id}`)).toEqual({ kind: "edge", id })
+    }
   })
 
   it("passes an array index through for the caller to resolve", () => {

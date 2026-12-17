@@ -63,6 +63,35 @@ describe("issueTargets", () => {
     expect(issueTargets(flow(), issues)).toEqual({ nodes: new Set(["check"]), edges: new Set(["write-check"]) })
   })
 
+  it("marks the edge at a parse error's index, even when another edge's id looks like that index", () => {
+    const f = { ...flow(), edges: [{ id: "1", from: "start", to: "write" }, { id: "second", from: "write", to: "check", maxTraversals: 0 }] } as Flow
+    const issues: Issue[] = [{ path: "edges.1.maxTraversals", message: "bad" }]
+
+    expect(issueTargets(f, issues)).toEqual({ nodes: new Set(), edges: new Set(["second"]) })
+  })
+
+  it("marks the node at a parse error's index, even when another node's id looks like that index", () => {
+    const f = { ...flow(), nodes: flow().nodes.map((n, i) => (i === 0 ? { ...n, id: "3" } : n)) } as Flow
+    const issues: Issue[] = [{ path: "nodes.3.type", message: "bad" }]
+
+    expect(issueTargets(f, issues)).toEqual({ nodes: new Set(["done"]), edges: new Set() })
+  })
+
+  it("marks nothing for an index past the end", () => {
+    const issues: Issue[] = [{ path: "edges.99.from", message: "bad" }, { path: "nodes.99.type", message: "bad" }]
+
+    expect(issueTargets(flow(), issues)).toEqual({ nodes: new Set(), edges: new Set() })
+  })
+
+  it("marks the edge a real parse error names by its index", () => {
+    const f = flow()
+    f.edges[2]!.maxTraversals = 0
+    const result = validateFlow(f)
+
+    expect(result.ok ? [] : result.issues.map(i => i.path)).toContain("edges.2.maxTraversals")
+    expect(targets(f).edges).toEqual(new Set(["check-fail"]))
+  })
+
   it("marks nothing for a Flow-level issue", () => {
     const issues: Issue[] = [{ path: "workspace.branch", message: "bad" }, { path: "nodes", message: "bad" }]
 
