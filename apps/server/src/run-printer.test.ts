@@ -15,6 +15,12 @@ describe("printEvent", () => {
 
   afterEach(() => vi.restoreAllMocks())
 
+  it("says how far a finished run went over its budget", () => {
+    printEvent(at({ kind: "run.finished", runId: "r", status: "succeeded", overspentUsd: 3 }, 0))
+
+    expect(lines).toEqual(["succeeded, over budget by $3.00"])
+  })
+
   it("says why a node is retried, and times the node from its first attempt", () => {
     const runId = "r"
     printEvent(at({ kind: "node.started", runId, nodeId: "build" }, 0))

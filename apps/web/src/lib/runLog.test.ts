@@ -1,11 +1,33 @@
 import { describe, expect, it, vi } from "vitest"
-import { flowRuns, newestNodeRun, nodeAttempts, type RunEventView, type RunSummary } from "./runLog.ts"
+import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type RunEventView, type RunSummary } from "./runLog.ts"
 
 const run = (id: string, flowId: string, startedAt: string): RunSummary => ({ id, flowId, flowVersion: 1, status: "succeeded", startedAt })
 
 let seq = 0
 const ev = (e: Record<string, unknown>): RunEventView => ({ runId: "r", seq: ++seq, at: "2026-01-01T00:00:00Z", ...e }) as RunEventView
 const out = (nodeId: string, text: string) => ev({ kind: "node.log", nodeId, entry: { kind: "output", stream: "stdout", text } })
+
+describe("overrunOf", () => {
+  it("says how far a Run went over its budget, and nothing for a Run inside it", () => {
+    expect(overrunOf({ ...run("a", "demo", "2026-01-01T00:00:00Z"), overspentUsd: 3 })).toBe("Over budget by $3.00")
+    expect(overrunOf(run("a", "demo", "2026-01-01T00:00:00Z"))).toBeUndefined()
+  })
+})
+
+describe("runLabel", () => {
+  const when = (iso: string) => new Date(iso).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+
+  it("names a Run by id, status and start, spaced around each separator", () => {
+    const r = run("aaaaaaaa-1", "demo", "2026-12-17T10:00:00Z")
+    expect(runLabel(r, true)).toBe(`latest · aaaaaaaa · succeeded · ${when(r.startedAt)}`)
+    expect(runLabel(r, false)).toBe(`aaaaaaaa · succeeded · ${when(r.startedAt)}`)
+  })
+
+  it("marks a Run that went over its budget", () => {
+    const r = { ...run("aaaaaaaa-1", "demo", "2026-12-17T10:00:00Z"), overspentUsd: 3 }
+    expect(runLabel(r, false)).toBe(`aaaaaaaa · succeeded ⚠ · ${when(r.startedAt)}`)
+  })
+})
 
 describe("flowRuns", () => {
   it("lists the Flow's Runs newest first, without other Flows' Runs", () => {

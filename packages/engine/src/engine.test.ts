@@ -20,8 +20,8 @@ const at = { x: 0, y: 0 }
 const flaky = (passOn: number) =>
   node(`const f='count';const fs=require('fs');const n=(fs.existsSync(f)?+fs.readFileSync(f,'utf8'):0)+1;fs.writeFileSync(f,String(n));process.exit(n>=${passOn}?0:1)`)
 
-function flow(nodes: unknown[], edges: unknown[], budgetUsd = 5) {
-  return Flow.parse({ id: "test", name: "Test", version: 1, policy: { budgetUsd }, nodes, edges })
+function flow(nodes: unknown[], edges: unknown[], budgetUsd = 5, policy: Record<string, unknown> = {}) {
+  return Flow.parse({ id: "test", name: "Test", version: 1, policy: { budgetUsd, ...policy }, nodes, edges })
 }
 
 function retryFlow(passOn: number, maxTraversals: number) {
@@ -278,6 +278,161 @@ describe("Engine", () => {
 
     expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "run budget of $2 spent" })
     expect(path(runId)).toEqual(["start", "one"])
+  })
+
+  describe("spending inside the run budget", () => {
+    const start = { id: "start", type: "trigger", label: "Start", source: "manual", ...at }
+    const spend = (id: string) => ({ id, type: "script", label: id, cmd: node("0"), ...at })
+    const agentNode = (id: string, extra: Record<string, unknown> = {}) => ({ id, type: "agent", label: id, prompt: "go", output: {}, ...at, ...extra })
+    // A script that costs what the test says, and an agent that records the budget it was offered.
+    const stubs = (scriptCostUsd: number, agentCostUsd = 0, scriptFails = false) => {
+      const offered: number[] = []
+      const script = { run: async () => (scriptFails ? { kind: "failed" as const, reason: "boom", costUsd: scriptCostUsd } : { kind: "finished" as const, output: null, costUsd: scriptCostUsd }) }
+      const agent = { run: async (_n: unknown, ctx: { remainingUsd: number }) => (offered.push(ctx.remainingUsd), { kind: "finished" as const, output: true, costUsd: agentCostUsd }) }
+      engine = new Engine({ log, executors: { ...basicExecutors, script, agent, decision: agent }, workspaces: new SharedFolder(workspace) })
+
+      return offered
+    }
+
+    it("doesn't start an agent with less than minNodeUsd left, and stops the run saying why", async () => {
+      const offered = stubs(4.5)
+      const f = flow([start, spend("one"), agentNode("build", { budgetUsd: 2 })], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 5, { minNodeUsd: 1 })
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "build not started: $0.50 left of the $5 run budget, below $1" })
+      expect(offered).toEqual([])
+      expect(path(runId)).toEqual(["start", "one"])
+    })
+
+    it("doesn't retry an agent once its failed attempt leaves too little for another", async () => {
+      const offered: number[] = []
+      const script = { run: async () => ({ kind: "finished" as const, output: null, costUsd: 11 }) }
+      const agent = { run: async (_n: unknown, ctx: { remainingUsd: number }) => (offered.push(ctx.remainingUsd), { kind: "failed" as const, reason: "flaky", cause: "agent", costUsd: 1 }) }
+      engine = new Engine({ log, executors: { ...basicExecutors, script, agent }, workspaces: new SharedFolder(workspace), sleep: async () => {} })
+      const build = agentNode("build", { retry: { maxAttempts: 3, intervalSec: 0, on: ["agent"] } })
+      const runId = engine.start(flow([start, spend("one"), build], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 13), {})
+
+      expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "build not started: $1.00 left of the $13 run budget, all of it in the $1.30 reserve" })
+      expect(offered).toHaveLength(1)
+      expect(path(runId)).toEqual(["start", "one", "build"])
+      expect(log.read(runId).filter(e => e.kind === "node.retrying")).toHaveLength(0)
+      expect(log.read(runId).find(e => e.kind === "node.failed")).toMatchObject({ nodeId: "build", costUsd: 1 })
+    })
+
+    it("retries the run's fallback agent, though the budget that stopped the run leaves too little to start one", async () => {
+      const offered: number[] = []
+      const script = { run: async () => ({ kind: "finished" as const, output: null, costUsd: 4.5 }) }
+      const agent = {
+        run: async (_n: unknown, ctx: { remainingUsd: number }) => {
+          offered.push(ctx.remainingUsd)
+
+          return offered.length === 1 ? { kind: "failed" as const, reason: "flaky", cause: "agent", costUsd: 0.25 } : { kind: "finished" as const, output: true, costUsd: 0 }
+        },
+      }
+      engine = new Engine({ log, executors: { ...basicExecutors, script, agent }, workspaces: new SharedFolder(workspace), sleep: async () => {} })
+      const fallback = agentNode("fallback", { retry: { maxAttempts: 2, intervalSec: 0, on: ["agent"] } })
+      const f = flow(
+        [start, spend("one"), agentNode("build"), fallback],
+        [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }, { id: "run-fb", from: "run", to: "fallback", port: "error" }],
+        5,
+      )
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "build not started: $0.50 left of the $5 run budget, below $1" })
+      expect(offered).toEqual([0.5, 0.25])
+      expect(log.read(runId).filter(e => e.kind === "node.retrying")).toHaveLength(1)
+    })
+
+    it("takes the run's error edge when it doesn't start a node", async () => {
+      stubs(4.5)
+      const f = flow(
+        [start, spend("one"), agentNode("build"), spend("tell")],
+        [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "run:budget"' }],
+        5,
+      )
+      const runId = engine.start(f, {})
+
+      expect((await engine.run(runId)).status).toBe("stopped")
+      expect(path(runId)).toEqual(["start", "one", "tell"])
+    })
+
+    it("doesn't start a judge decision with less than minNodeUsd left", async () => {
+      const offered = stubs(4.5)
+      const judge = { id: "judge", type: "decision", label: "Judge", mode: "judge", rubric: "good?", ...at }
+      const f = flow([start, spend("one"), judge], [{ id: "s-1", from: "start", to: "one" }, { id: "one-judge", from: "one", to: "judge" }], 5)
+      const runId = engine.start(f, {})
+
+      expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "judge not started: $0.50 left of the $5 run budget, below $1" })
+      expect(offered).toEqual([])
+    })
+
+    it("doesn't start an agent the reserve would leave nothing, though minNodeUsd is left", async () => {
+      const offered = stubs(11.8)
+      const f = flow([start, spend("one"), agentNode("build")], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 13)
+
+      expect(await engine.run(engine.start(f, {}))).toEqual({ status: "stopped", reason: "build not started: $1.20 left of the $13 run budget, all of it in the $1.30 reserve" })
+      expect(offered).toEqual([])
+    })
+
+    it("starts a small run's agent when its budget covers minNodeUsd, though the reserve takes the offer below it", async () => {
+      const offered = stubs(0)
+      const f = flow([start, agentNode("build")], [{ id: "s-build", from: "start", to: "build" }], 1)
+
+      expect((await engine.run(engine.start(f, {}))).status).toBe("succeeded")
+      expect(offered).toEqual([0.9])
+    })
+
+    it("offers the run's fallback what is left with the reserve given back", async () => {
+      const offered = stubs(3, 0, true)
+      const f = flow(
+        [start, spend("one"), agentNode("fallback")],
+        [{ id: "s-1", from: "start", to: "one" }, { id: "run-fb", from: "run", to: "fallback", port: "error" }],
+        10,
+      )
+      await engine.run(engine.start(f, {}))
+
+      expect(offered).toEqual([7])
+    })
+
+    it("starts an agent whose own budget fits in what is left, even below minNodeUsd", async () => {
+      const offered = stubs(4.5)
+      const f = flow([start, spend("one"), agentNode("build", { budgetUsd: 0.4 })], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 5, { reserveUsd: 0 })
+
+      expect((await engine.run(engine.start(f, {}))).status).toBe("succeeded")
+      expect(offered).toEqual([0.5])
+    })
+
+    it("offers a node what is left less a reserve of 10% of the budget", async () => {
+      const offered = stubs(3)
+      const f = flow([start, spend("one"), agentNode("build")], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 10)
+      await engine.run(engine.start(f, {}))
+
+      expect(offered).toEqual([6])
+    })
+
+    it("offers a node what is left less policy.reserveUsd", async () => {
+      const offered = stubs(3)
+      const f = flow([start, spend("one"), agentNode("build")], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 10, { reserveUsd: 0.5 })
+      await engine.run(engine.start(f, {}))
+
+      expect(offered).toEqual([6.5])
+    })
+
+    it("reports how far a run went over its budget", async () => {
+      stubs(0, 3.5)
+      const runId = engine.start(flow([start, agentNode("build")], [{ id: "s-build", from: "start", to: "build" }], 2), {})
+      await engine.run(runId)
+
+      expect(log.read(runId).at(-1)).toMatchObject({ kind: "run.finished", status: "succeeded", overspentUsd: 1.5 })
+    })
+
+    it("reports no overrun on a run inside its budget", async () => {
+      stubs(0, 1)
+      const runId = engine.start(flow([start, agentNode("build")], [{ id: "s-build", from: "start", to: "build" }], 2), {})
+      await engine.run(runId)
+
+      expect(log.read(runId).at(-1)).not.toHaveProperty("overspentUsd")
+    })
   })
 
   describe("failure edges", () => {

@@ -237,6 +237,12 @@ export class Engine {
         if (outcome) return outcome
         continue
       }
+      const short = over ? undefined : Engine.tooLittleFor(node, state)
+      if (short) {
+        const outcome = await this.failOver(flow, runId, "stopped", short, "run:budget")
+        if (outcome) return outcome
+        continue
+      }
 
       const outcome = await this.step(flow, state, node, signal)
       if (outcome) return outcome
@@ -265,6 +271,13 @@ export class Engine {
       cause = result.cause ?? Engine.kindOf(node.type)
       const retry = "retry" in node ? node.retry : undefined
       if (!retry || !this.retries(flow, runId, retry, attempt, cause, result.costUsd, signal)) break
+      // A retry is a new start, so it needs what a first attempt does, except on the fallback path; the failed attempt's cost isn't logged yet.
+      const now = this.state(flow, runId)
+      const short = now.failedOver ? undefined : Engine.tooLittleFor(node, now, result.costUsd ?? 0)
+      if (short) {
+        log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills })
+        return this.failOver(flow, runId, "stopped", short, "run:budget")
+      }
 
       const delaySec = Engine.delayOf(retry, attempt)
       log.append({ kind: "node.retrying", runId, nodeId: node.id, attempt, cause, delaySec, reason: result.reason, costUsd: result.costUsd, sessionId: result.sessionId })
@@ -306,7 +319,7 @@ export class Engine {
     if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet`, cause: Engine.kindOf(node.type) }
 
     try {
-      const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, policy: state.flow.policy, remainingUsd: Math.max(0, state.flow.policy.budgetUsd - state.spentUsd), session: state.sessionOf(node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
+      const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, policy: state.flow.policy, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
 
       const scope = this.options.nodeScope?.(state.runId, node.id)
 
@@ -399,6 +412,35 @@ export class Engine {
     return this.state(flow, runId).spentUsd + (costUsd ?? 0) < flow.policy.budgetUsd
   }
 
+  // Why a node that spends money can't start, or undefined if it can. What is left is weighed against minNodeUsd, so a
+  // small run's reserve doesn't keep its agents from ever starting; and a node the reserve would leave $0 never starts.
+  private static tooLittleFor(node: FlowNode, state: RunState, unloggedUsd = 0): string | undefined {
+    if (!(node.type === "agent" || (node.type === "decision" && node.mode === "judge"))) return undefined
+
+    const { budgetUsd, minNodeUsd = 1, reserveUsd = budgetUsd * 0.1 } = state.flow.policy
+    const leftUsd = budgetUsd - state.spentUsd - unloggedUsd
+    const neededUsd = Math.min(node.type === "agent" ? node.budgetUsd : minNodeUsd, minNodeUsd)
+    const left = `${node.id} not started: $${leftUsd.toFixed(2)} left of the $${budgetUsd} run budget`
+
+    if (leftUsd < neededUsd) return `${left}, below $${neededUsd}`
+    if (Engine.offerOf(state, unloggedUsd) <= 0) return `${left}, all of it in the $${reserveUsd.toFixed(2)} reserve`
+
+    return undefined
+  }
+
+  // The SDK checks maxBudgetUsd only after each turn, so a session ends past its cap by up to one turn and reports the
+  // full cost in total_cost_usd. Checked with packages/engine/src/probe-budget-cap.ts against claude-agent-sdk 0.3.337:
+  // a $0.02 cap stopped after turn 1 at $0.139 (error_max_budget_usd); a $0.13 cap stopped after turn 3 at $0.134.
+  // A session whose overshooting turn is also its last reports "success", as FL0-71's build did: $3.66 against a $0.66 cap.
+  // So a node is offered what is left less a reserve, and an overshooting turn spends the reserve, not money past the budget.
+  // The fallback path gets the reserve back: it runs once the budget is spent, and the reserve is there for it to use.
+  private static offerOf(state: RunState, unloggedUsd = 0): number {
+    const { budgetUsd, reserveUsd = budgetUsd * 0.1 } = state.flow.policy
+    const leftUsd = budgetUsd - state.spentUsd - unloggedUsd
+
+    return Math.max(0, state.failedOver ? leftUsd : leftUsd - reserveUsd)
+  }
+
   private static delayOf(retry: RetryPolicy, attempt: number): number {
     return Math.min(retry.intervalSec * retry.backoffRate ** (attempt - 1), retry.maxDelaySec)
   }
@@ -415,7 +457,10 @@ export class Engine {
   }
 
   private finish(runId: string, status: RunStatus, reason?: string): RunOutcome {
-    this.options.log.append({ kind: "run.finished", runId, status, reason })
+    const flow = this.flowOf(runId)
+    // Rounded to cents, so float sums don't report a stray fraction.
+    const overspentUsd = Math.round((this.state(flow, runId).spentUsd - flow.policy.budgetUsd) * 100) / 100
+    this.options.log.append({ kind: "run.finished", runId, status, reason, ...(overspentUsd > 0 && { overspentUsd }) })
 
     return { status, reason }
   }

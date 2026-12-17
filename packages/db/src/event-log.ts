@@ -10,6 +10,8 @@ export type RunSummary = {
   status: RunStatus | "running" | "waiting"
   startedAt: string
   finishedAt?: string
+  // Set when the run spent past its budget, so the list shows the overrun.
+  overspentUsd?: number
 }
 
 type Started = Extract<RunEvent, { kind: "run.started" }>
@@ -56,7 +58,11 @@ export class SqliteEventLog implements EventLog {
       const { runId, flowId, flowVersion } = row.payload as Started
       const summary = { id: runId, flowId, flowVersion, startedAt: row.at }
       const end = finished.get(runId)
-      if (end) return { ...summary, status: (end.payload as Finished).status, finishedAt: end.at }
+      if (end) {
+        const { status, overspentUsd } = end.payload as Finished
+
+        return { ...summary, status, finishedAt: end.at, ...(overspentUsd !== undefined && { overspentUsd }) }
+      }
 
       const parked = last.get(runId) === "run.waiting" || last.get(runId) === "node.waiting"
 

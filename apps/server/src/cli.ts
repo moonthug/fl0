@@ -10,6 +10,7 @@ import { dbPath, fl0Home, flowsDir, libraryDir, release, repoRoot, workRepo } fr
 import { currentPinning, needsRelease } from "./pinning.ts"
 import { launcherPath, Releases, toolPaths } from "./releases.ts"
 import { printEvent } from "./run-printer.ts"
+import { describeRuns } from "./runs-list.ts"
 import { stopSignal } from "./signals.ts"
 import { stopRun } from "./stop.ts"
 import { flowLoader, processWaits } from "./waiting.ts"
@@ -145,6 +146,14 @@ async function watch(files: string[]) {
   return 0
 }
 
+// fl0 runs: lists the runs in fl0.db, newest first, with any that went over budget marked.
+async function runs() {
+  const db = openDb(dbPath)
+  for (const line of describeRuns(new SqliteEventLog(db).runs())) console.log(line)
+
+  return 0
+}
+
 // fl0 stop <runId> [--by name]: asks whichever process drives the run to stop it, or records it stopped when none does.
 async function stop(args: string[]) {
   const at = args.indexOf("--by")
@@ -235,6 +244,7 @@ function usage(code: number) {
     "usage: pnpm fl0 validate [flows/*.json]",
     "       pnpm fl0 flows [flows/*.json]   list each flow with its triggers",
     "       pnpm fl0 run <flow> [key=value ...]",
+    "       pnpm fl0 runs   list runs, newest first, marking any that went over budget",
     "       pnpm fl0 watch [flows/*.json]   start a run each time an adapter trigger fires or a cron trigger ticks",
     "       pnpm fl0 stop <runId> [--by name]   stop one run, whichever process drives it",
     "       pnpm fl0 release [<tag>]   tag, install and pin a release; no tag shows the pinned one",
@@ -244,7 +254,7 @@ function usage(code: number) {
   return code
 }
 
-const commands: Record<string, (args: string[]) => Promise<number>> = { validate, flows, run, watch, stop, release: releaseCommand, browse: browseCommand }
+const commands: Record<string, (args: string[]) => Promise<number>> = { validate, flows, run, runs, watch, stop, release: releaseCommand, browse: browseCommand }
 const [command, ...args] = process.argv.slice(2)
 const handler = command ? commands[command] : undefined
 
