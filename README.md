@@ -46,6 +46,19 @@ The GitHub Adapter acts as fl0's GitHub App when `FL0_GITHUB_APP_ID` and `FL0_GI
 
 A run's local commits are never signed: they are drafts, and `FL0_GITHUB_SIGN_COMMITS` decides how `push` gets them to GitHub. `off`, the default, runs `git push`. `github` has GitHub make each commit through its API as the App, so it comes out Verified with committer `GitHub`, and moves the run's branch onto those commits; no signing key is needed on the machine. `push` reports the mode it used ([ADR 0008](docs/adr/0008-run-commits-are-unsigned-drafts.md)).
 
+### Run fl0 in any folder
+
+Put the launcher on your `PATH` once, for example with `ln -s ~/.fl0/bin/fl0 ~/.local/bin/fl0`. Then, in any folder:
+
+```bash
+fl0 up               # start the server and canvas, with everything in this folder's own .fl0/
+fl0 run agent-smoke  # run, flows, runs, stop and watch use that .fl0 too, from anywhere inside the folder
+fl0 watch            # start its Flows from their cron and adapter triggers
+fl0 down             # stop the server and canvas
+```
+
+In a folder that has never had `fl0 up`, they work on the repo the release was cut from. [The Claude Code plugin](apps/claude-plugin/README.md) does the same with `/fl0 up`.
+
 ### Export Runs as OpenTelemetry traces
 
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) and `fl0 run`, `fl0 watch` and the server export each Run as a trace over OTLP/HTTP: a `fl0.run <flow>` span, one span per node execution (`invoke_agent <node>` for agent nodes) with `fl0.node.type` and `fl0.cost.usd`, and each Edge taken as an event. Claude Code's own spans (`claude_code.interaction`, LLM requests, tools) are exported to the same collector under the agent node's span, with prompt and tool content redacted. The standard `OTEL_*` variables (headers, `OTEL_SERVICE_NAME`) apply. Each agent call then waits the few seconds Claude Code takes to start its telemetry. On a machine whose managed settings own Claude Code's OTel headers, Claude Code exports to their endpoint or `localhost:4318`, not to the one fl0 is given. Unset, nothing is exported ([ADR 0005](docs/adr/0005-opentelemetry-export.md)).
