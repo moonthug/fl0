@@ -48,4 +48,15 @@ describe("SqliteEventLog", () => {
 
     expect(log.runs()[0]).toMatchObject({ id: "over", status: "succeeded", overspentUsd: 1.5 })
   })
+
+  it("says what each run is about, from the trigger that started it", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    const start = (runId: string, trigger: unknown) => log.append({ kind: "run.started", runId, flowId: "f", flowVersion: 1, trigger })
+    start("ticket", { issue: { key: "FL0-64", title: "Edge ids follow the node id rule" } })
+    start("pr", { number: 72, head: "fl0/tests-no-real-credentials" })
+    start("manual", {})
+
+    expect(log.runs().map(r => [r.id, r.subject])).toEqual([["manual", undefined], ["pr", "#72 fl0/tests-no-real-credentials"], ["ticket", "FL0-64 Edge ids follow the node id rule"]])
+    expect(log.runs()[0]).not.toHaveProperty("subject")
+  })
 })

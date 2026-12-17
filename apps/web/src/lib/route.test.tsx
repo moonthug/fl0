@@ -1,0 +1,109 @@
+// @vitest-environment happy-dom
+import { act } from "react"
+import { createRoot } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { formatRoute, parseRoute, useRoute, type Route } from "./route.ts"
+
+// So act() flushes React's work in this test environment.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+describe("parseRoute", () => {
+  it.each<[string, Route]>([
+    ["", { page: "flows" }],
+    ["#", { page: "flows" }],
+    ["#/flows", { page: "flows" }],
+    ["#/flows/", { page: "flows" }],
+    ["#/flows/ticket-to-pr", { page: "flows", flowId: "ticket-to-pr" }],
+    ["#/runs", { page: "runs" }],
+    ["#/runs/r1", { page: "runs", runId: "r1" }],
+    ["#/runs/a%2Fb%20c", { page: "runs", runId: "a/b c" }],
+    ["#/runs/100%", { page: "runs", runId: "100%" }],
+    ["#/settings/x", { page: "flows" }],
+  ])("reads %j", (hash, route) => {
+    expect(parseRoute(hash)).toEqual(route)
+  })
+})
+
+describe("formatRoute", () => {
+  it.each<Route>([
+    { page: "flows" },
+    { page: "flows", flowId: "ticket-to-pr" },
+    { page: "runs" },
+    { page: "runs", runId: "a/b c" },
+  ])("is read back by parseRoute: %j", route => {
+    expect(parseRoute(formatRoute(route))).toEqual(route)
+  })
+
+  it("encodes an id, so it stays one part of the path", () => {
+    expect(formatRoute({ page: "runs", runId: "a/b c" })).toBe("#/runs/a%2Fb%20c")
+  })
+})
+
+describe("useRoute", () => {
+  let seen: Route
+  let go: (route: Route, replace?: boolean) => void
+  let unmount = () => {}
+
+  function Probe() {
+    [seen, go] = useRoute()
+    return null
+  }
+
+  function mount() {
+    const root = createRoot(document.createElement("div"))
+    act(() => root.render(<Probe />))
+    unmount = () => act(() => root.unmount())
+  }
+
+  // happy-dom sends hashchange itself only on some versions, so the test sends it as a browser would.
+  function hashTo(hash: string) {
+    act(() => {
+      location.hash = hash
+      window.dispatchEvent(new Event("hashchange"))
+    })
+  }
+
+  beforeEach(() => {
+    location.hash = ""
+  })
+  afterEach(() => unmount())
+
+  it("starts from the hash the page opened on", () => {
+    location.hash = "#/runs/r1"
+    mount()
+    expect(seen).toEqual({ page: "runs", runId: "r1" })
+  })
+
+  it("follows the hash, as back and forward change it", () => {
+    mount()
+    hashTo("#/runs")
+    expect(seen).toEqual({ page: "runs" })
+    hashTo("#/flows/f1")
+    expect(seen).toEqual({ page: "flows", flowId: "f1" })
+  })
+
+  it("writes the hash when going somewhere", () => {
+    mount()
+    act(() => go({ page: "runs", runId: "r2" }))
+    expect(location.hash).toBe("#/runs/r2")
+  })
+
+  it("replaces the history entry when asked, and shows the new Route at once", () => {
+    mount()
+    const entries = history.length
+    act(() => go({ page: "flows", flowId: "f1" }, true))
+    expect(location.hash).toBe("#/flows/f1")
+    expect(history.length).toBe(entries)
+    expect(seen).toEqual({ page: "flows", flowId: "f1" })
+  })
+
+  it("stops listening once unmounted", () => {
+    mount()
+    unmount()
+    unmount = () => {}
+    const before = seen
+    location.hash = "#/runs"
+    window.dispatchEvent(new Event("hashchange"))
+    expect(seen).toBe(before)
+  })
+})

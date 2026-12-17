@@ -1,0 +1,182 @@
+// @vitest-environment happy-dom
+import { ReactFlowProvider } from "@xyflow/react"
+import { act } from "react"
+import { createRoot } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Flow } from "@fl0/graph"
+import type { RunFlow } from "../lib/api.ts"
+import { emptyFlow } from "../lib/draft.ts"
+import type { RunSummary } from "../lib/runLog.ts"
+import { RunCanvas } from "./RunCanvas.tsx"
+
+// So act() flushes React's work in this test environment.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const runFlow = vi.fn<(id: string) => Promise<RunFlow>>()
+vi.mock("../lib/api.ts", () => ({
+  api: { runFlow: (id: string) => runFlow(id), catalog: () => new Promise(() => {}) },
+  socketUrl: (id: string) => `ws://test/ws/runs/${id}`,
+}))
+
+class FakeSocket {
+  static all: FakeSocket[] = []
+  onmessage?: (m: { data: string }) => void
+  onclose?: () => void
+  constructor(readonly url: string) { FakeSocket.all.push(this) }
+  close() {}
+  send(e: Record<string, unknown>) { this.onmessage?.({ data: JSON.stringify({ runId: "r1", seq: 0, at: "2026-12-17T10:00:00.000Z", ...e }) }) }
+}
+
+const flow: Flow = {
+  ...emptyFlow(),
+  id: "f",
+  nodes: [
+    { id: "plan", type: "script", label: "Plan it", cmd: ["true"], x: 0, y: 0 },
+    { id: "build", type: "script", label: "Build it", cmd: ["true"], x: 300, y: 0 },
+    { id: "ship", type: "script", label: "Ship it", cmd: ["true"], x: 600, y: 0 },
+  ] as Flow["nodes"],
+  edges: [
+    { id: "plan-build", from: "plan", to: "build", points: [{ x: 250, y: 80 }] },
+    { id: "build-ship", from: "build", to: "ship" },
+  ] as Flow["edges"],
+}
+
+const run: RunSummary = { id: "r1", flowId: "f", flowVersion: 3, status: "running", startedAt: "2026-12-17T10:00:00.000Z", subject: "FL0-35 Live run overlay" }
+
+let host: HTMLDivElement
+let unmount = () => {}
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
+  vi.stubGlobal("WebSocket", FakeSocket)
+  FakeSocket.all = []
+  runFlow.mockReset()
+})
+afterEach(() => {
+  unmount()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+async function mount() {
+  host = document.createElement("div")
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<ReactFlowProvider><RunCanvas run={run} /></ReactFlowProvider>))
+  unmount = () => { act(() => root.unmount()); host.remove() }
+}
+
+// The Run so far: plan finished, build failed once and is running again; ship not reached.
+function replay() {
+  const socket = FakeSocket.all[0]!
+  act(() => {
+    socket.send({ kind: "run.started" })
+    socket.send({ kind: "node.started", nodeId: "plan" })
+    socket.send({ kind: "node.log", nodeId: "plan", entry: { kind: "output", stream: "stdout", text: "planned" } })
+    socket.send({ kind: "node.finished", nodeId: "plan", costUsd: 0.5 })
+    socket.send({ kind: "edge.taken", edgeId: "plan-build", traversal: 1 })
+    socket.send({ kind: "node.started", nodeId: "build" })
+    socket.send({ kind: "node.log", nodeId: "build", entry: { kind: "output", stream: "stderr", text: "first try" } })
+    socket.send({ kind: "node.retrying", nodeId: "build", reason: "tests red" })
+    socket.send({ kind: "node.started", nodeId: "build" })
+    socket.send({ kind: "node.log", nodeId: "build", entry: { kind: "output", stream: "stdout", text: "second try" } })
+    vi.advanceTimersByTime(20)
+  })
+}
+
+const node = (id: string) => host.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!
+const log = () => host.querySelector<HTMLElement>('aside[aria-label="Node log"]')
+const click = (el: Element) => act(() => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })) })
+
+describe("RunCanvas", () => {
+  it("shows a spinner while the Flow loads, then one line if it can't be loaded", async () => {
+    let fail = (_: Error) => {}
+    runFlow.mockReturnValue(new Promise((_, reject) => { fail = reject }))
+    await mount()
+
+    expect(host.querySelector(".loading-spinner")).not.toBeNull()
+    expect(runFlow).toHaveBeenCalledWith("r1")
+
+    await act(async () => fail(new Error("/api/runs/r1/flow: 404")))
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("Could not load this Run's Flow: /api/runs/r1/flow: 404")
+    expect(host.querySelector(".react-flow")).toBeNull()
+  })
+
+  it("draws the Run on its Flow, with the Run's progress beside it", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount()
+    replay()
+
+    expect(FakeSocket.all.map(s => s.url)).toEqual(["ws://test/ws/runs/r1"])
+    expect(node("plan").textContent).toContain("finished")
+    expect(node("build").textContent).toContain("running")
+    expect(host.querySelector('aside[aria-label="Run"] h2')?.textContent).toBe("FL0-35 Live run overlay")
+    expect([...host.querySelectorAll('aside[aria-label="Run"] li')].map(li => li.textContent)).toEqual(["Plan it", "Build it", "Build it"])
+    expect(host.querySelector(".badge-warning.absolute")).toBeNull()
+  })
+
+  it("offers nothing that changes the Flow", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount()
+    replay()
+
+    const nodes = [...host.querySelectorAll(".react-flow__node")]
+    expect(nodes.length).toBeGreaterThan(0)
+    expect(nodes.some(n => n.classList.contains("draggable") || n.classList.contains("selectable"))).toBe(false)
+    expect(host.querySelector(".react-flow__controls-interactive")).toBeNull()
+
+    // happy-dom lays nothing out, so no edge is drawn here; the bend handles are checked in the browser.
+    expect(host.querySelector('[aria-label="Add a bend point"], [aria-label="Bend point"]')).toBeNull()
+    expect(host.querySelector("input, select, textarea")).toBeNull()
+  })
+
+  it("opens a clicked Node's log for this Run, newest attempt first, and closes it", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount()
+    replay()
+    expect(log()).toBeNull()
+
+    click(node("build"))
+    expect(log()?.querySelector("h2")?.textContent).toBe("Build it")
+    expect(log()?.querySelector("h2 + .badge")?.textContent).toBe("running")
+    expect(log()?.textContent).toContain("second try")
+    expect(log()?.textContent).not.toContain("first try")
+    expect(node("build").classList.contains("selected")).toBe(true)
+
+    click(log()!.querySelector('[aria-label="Attempt"] button')!)
+    expect(log()?.textContent).toContain("first try")
+    expect(log()?.textContent).not.toContain("second try")
+
+    click(log()!.querySelector('button[aria-label="Close"]')!)
+    expect(log()).toBeNull()
+  })
+
+  it("picks a Node from its row in the Run panel, and closes the log on a click on the pane", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount()
+    replay()
+
+    click(host.querySelector('aside[aria-label="Run"] li button')!)
+    expect(log()?.querySelector("h2")?.textContent).toBe("Plan it")
+    expect(log()?.textContent).toContain("planned")
+
+    click(host.querySelector(".react-flow__pane")!)
+    expect(log()).toBeNull()
+  })
+
+  it("says so when the Run never reached the Node", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount()
+    replay()
+
+    click(node("ship"))
+    expect(log()?.querySelector("h2")?.textContent).toBe("Ship it")
+    expect(log()?.textContent).toContain("Not reached in this Run.")
+  })
+
+  it("warns when the Flow shown is not the version that ran", async () => {
+    runFlow.mockResolvedValue({ flow, exact: false })
+    await mount()
+
+    expect(host.querySelector(".badge-warning.absolute")?.textContent).toBe("v3 not kept · showing the current Flow")
+  })
+})

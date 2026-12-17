@@ -1,6 +1,7 @@
 import { asc, desc, eq, inArray, max } from "drizzle-orm"
 import { Listeners, type EventLog, type Listener, type RunEvent, type RunStatus, type Stamped } from "@fl0/engine"
 import type { Db } from "./client.ts"
+import { runSubject } from "./run-subject.ts"
 import { events } from "./schema.ts"
 
 export type RunSummary = {
@@ -12,6 +13,8 @@ export type RunSummary = {
   finishedAt?: string
   // Set when the run spent past its budget, so the list shows the overrun.
   overspentUsd?: number
+  // What the run is about, from its trigger: a ticket, a pull request or a schedule.
+  subject?: string
 }
 
 type Started = Extract<RunEvent, { kind: "run.started" }>
@@ -55,8 +58,9 @@ export class SqliteEventLog implements EventLog {
     const last = new Map(this.db.select({ runId: events.runId, kind: events.kind }).from(events).where(inArray(events.seq, lastSeqs)).all().map(row => [row.runId, row.kind]))
 
     return started.map(row => {
-      const { runId, flowId, flowVersion } = row.payload as Started
-      const summary = { id: runId, flowId, flowVersion, startedAt: row.at }
+      const { runId, flowId, flowVersion, trigger } = row.payload as Started
+      const subject = runSubject(trigger)
+      const summary = { id: runId, flowId, flowVersion, startedAt: row.at, ...(subject && { subject }) }
       const end = finished.get(runId)
       if (end) {
         const { status, overspentUsd } = end.payload as Finished

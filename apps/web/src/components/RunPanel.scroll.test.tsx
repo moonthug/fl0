@@ -30,4 +30,17 @@ describe("RunPanel as the Run goes on", () => {
 
     expect(scrolled).toEqual(["n2", "n3"])
   })
+
+  it("picks a row's Node when the row is clicked", () => {
+    const picked: string[] = []
+    const host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    act(() => root.render(<RunPanel overlay={overlayOf("r1", started(3))} labelOf={id => id} now={0} onPick={id => picked.push(id)} />))
+
+    act(() => host.querySelectorAll<HTMLButtonElement>("li.step button")[1]!.click())
+
+    expect(picked).toEqual(["n1"])
+  })
 })

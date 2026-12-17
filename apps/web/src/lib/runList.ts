@@ -1,0 +1,61 @@
+import type { RunSummary } from "./runLog.ts"
+
+// The Runs page's two lists: Runs still going or waiting on a person, and those that ended, each newest first.
+export type RunGroups = { active: RunSummary[]; ended: RunSummary[] }
+
+const ACTIVE = new Set(["running", "waiting"])
+
+export const isActive = (run: RunSummary) => ACTIVE.has(run.status)
+
+const newestFirst = (a: RunSummary, b: RunSummary) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0)
+
+export function groupRuns(runs: RunSummary[]): RunGroups {
+  const sorted = [...runs].sort(newestFirst)
+
+  return { active: sorted.filter(isActive), ended: sorted.filter(r => !isActive(r)) }
+}
+
+// How long the Run took, or has been going; undefined for an ended Run that never recorded its end.
+export function runDurationMs(run: RunSummary, now: number): number | undefined {
+  const started = Date.parse(run.startedAt)
+  if (run.finishedAt) return Math.max(0, Date.parse(run.finishedAt) - started)
+
+  return isActive(run) ? Math.max(0, now - started) : undefined
+}
+
+// "3m ago": one unit, as the list only needs a rough when.
+export function timeAgo(at: string, now: number): string {
+  const s = Math.floor((now - Date.parse(at)) / 1000)
+  if (s < 5) return "now"
+  if (s < 60) return `${s}s ago`
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`
+
+  return `${Math.floor(s / 86400)}d ago`
+}
+
+export const shortId = (id: string) => id.slice(0, 8)
+
+// The Flows the Runs ran on, in name order, for the list's filter.
+export function flowsOf(runs: RunSummary[], flowNames: Record<string, string>): { id: string; name: string }[] {
+  const ids = [...new Set(runs.map(r => r.flowId))]
+
+  return ids.map(id => ({ id, name: flowNames[id] ?? id })).sort((a, b) => a.name.localeCompare(b.name))
+}
+
+const sameRun = (a: RunSummary, b: RunSummary) =>
+  a.id === b.id && a.flowId === b.flowId && a.flowVersion === b.flowVersion && a.status === b.status &&
+  a.startedAt === b.startedAt && a.finishedAt === b.finishedAt && a.subject === b.subject
+
+// next, keeping prev's objects where a Run is unchanged, and prev itself when nothing changed, so a poll doesn't re-render the list.
+export function mergeRuns(prev: RunSummary[], next: RunSummary[]): RunSummary[] {
+  const known = new Map(prev.map(r => [r.id, r]))
+  const merged = next.map(r => {
+    const old = known.get(r.id)
+
+    return old && sameRun(old, r) ? old : r
+  })
+  const unchanged = merged.length === prev.length && merged.every((r, i) => r === prev[i])
+
+  return unchanged ? prev : merged
+}

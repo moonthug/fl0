@@ -1,0 +1,63 @@
+import { useEffect, useState } from "react"
+import { socketUrl } from "./api.ts"
+import type { RunEventView } from "./runLog.ts"
+import { applyEvent, emptyOverlay, type RunOverlay } from "./runOverlay.ts"
+
+const RECONNECT_MS = 1500
+
+type RunState = { overlay: RunOverlay; events: RunEventView[] }
+
+const fresh = (runId: string): RunState => ({ overlay: emptyOverlay(runId), events: [] })
+
+// One Run by id: its overlay folded Event by Event from its socket, and the Events themselves for the node log.
+export function useRun(runId: string): { overlay: RunOverlay; events: RunEventView[] } {
+  const [state, setState] = useState(() => fresh(runId))
+
+  useEffect(() => {
+    setState(s => (s.overlay.runId === runId ? s : fresh(runId)))
+    let ws: WebSocket | undefined
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let frame: number | undefined
+    let stopped = false
+
+    const open = () => {
+      const socket = new WebSocket(socketUrl(runId))
+      ws = socket
+      // The socket replays the Run's Events first, so each connection folds from nothing and a reconnect counts nothing twice.
+      let overlay = emptyOverlay(runId)
+      const events: RunEventView[] = []
+      let finished = false
+
+      // One render a frame, however many Events the replay sends.
+      const flush = () => {
+        frame = undefined
+        if (ws === socket) setState({ overlay, events: events.slice() })
+      }
+
+      socket.onmessage = m => {
+        if (stopped || ws !== socket) return
+        const event = JSON.parse(m.data as string) as RunEventView
+        if (event.kind === "run.finished") finished = true
+        overlay = applyEvent(overlay, event)
+        events.push(event)
+        frame ??= requestAnimationFrame(flush)
+      }
+      // Dropped before the Run finished (a restart, the network): what is shown stays until the new socket's replay takes its place.
+      socket.onclose = () => {
+        if (!stopped && ws === socket && !finished) retry = setTimeout(open, RECONNECT_MS)
+      }
+    }
+
+    open()
+
+    return () => {
+      stopped = true
+      clearTimeout(retry)
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      ws?.close()
+    }
+  }, [runId])
+
+  // The render before the effect swaps Runs must not show the last Run's Events as this one's.
+  return state.overlay.runId === runId ? state : fresh(runId)
+}

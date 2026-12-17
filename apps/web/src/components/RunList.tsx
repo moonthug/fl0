@@ -1,0 +1,144 @@
+import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, Inbox } from "lucide-react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { flowsOf, groupRuns, runDurationMs, timeAgo } from "../lib/runList.ts"
+import type { RunSummary } from "../lib/runLog.ts"
+import { formatDuration } from "./RunPanel.tsx"
+
+export type RunListProps = {
+  runs: RunSummary[]
+  // Flow names by id, for a Run's line; the id shows when its Flow is not listed.
+  flowNames: Record<string, string>
+  selected?: string
+  onSelect(runId: string): void
+}
+
+const PAGE = 50
+
+// The Runs page's left column: in progress first, then ended.
+export function RunList({ runs, flowNames, selected, onSelect }: RunListProps) {
+  const [flowId, setFlowId] = useState("")
+  const [limit, setLimit] = useState(PAGE)
+  const flows = useMemo(() => flowsOf(runs, flowNames), [runs, flowNames])
+  // A Flow whose Runs have all gone can't stay picked, or the list would be empty with no way back.
+  const filter = flows.some(f => f.id === flowId) ? flowId : ""
+  const { active, ended } = useMemo(() => groupRuns(filter ? runs.filter(r => r.flowId === filter) : runs), [runs, filter])
+  // Each second while a Run is going, so its duration counts up; otherwise only "3m ago" needs to move.
+  const now = useNow(active.length ? 1000 : 30_000)
+
+  const row = (run: RunSummary) => (
+    <li key={run.id}>
+      <RunRow run={run} flowName={flowNames[run.flowId] ?? run.flowId} selected={run.id === selected} now={now} onSelect={onSelect} />
+    </li>
+  )
+
+  return (
+    <aside className="flex w-80 shrink-0 flex-col border-r border-base-300 bg-base-200" aria-label="Runs">
+      {flows.length > 1 && (
+        <div className="border-b border-base-300 p-2">
+          <select
+            className="select select-sm w-full"
+            value={filter}
+            onChange={e => {
+              setFlowId(e.target.value)
+              setLimit(PAGE)
+            }}
+            aria-label="Flow"
+          >
+            <option value="">All Flows</option>
+            {flows.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
+        </div>
+      )}
+
+      {runs.length === 0 ? (
+        <div className="grid flex-1 place-items-center p-4 text-sm text-base-content/50">
+          <span className="flex flex-col items-center gap-2"><Inbox className="size-6" aria-hidden />No Runs yet</span>
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <Section title="In progress" count={active.length}>
+            {active.length ? <ul>{active.map(row)}</ul> : <p className="px-3 pb-2 text-sm text-base-content/50">No Runs in progress</p>}
+          </Section>
+          <Section title="Ended" count={ended.length}>
+            <ul>{ended.slice(0, limit).map(row)}</ul>
+            {ended.length > limit && (
+              <div className="p-2">
+                <button type="button" className="btn btn-ghost btn-sm btn-block" onClick={() => setLimit(l => l + PAGE)}>Show more</button>
+              </div>
+            )}
+          </Section>
+        </div>
+      )}
+    </aside>
+  )
+}
+
+function Section({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  return (
+    <section aria-label={title}>
+      <h2 className="sticky top-0 z-10 flex items-center justify-between bg-base-200 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-base-content/60">
+        {title}
+        <span className="badge badge-sm badge-ghost">{count}</span>
+      </h2>
+      {children}
+    </section>
+  )
+}
+
+function RunRow({ run, flowName, selected, now, onSelect }: { run: RunSummary; flowName: string; selected: boolean; now: number; onSelect(runId: string): void }) {
+  const title = run.subject ?? flowName
+  const duration = runDurationMs(run, now)
+  const details = [
+    run.subject ? flowName : undefined,
+    `v${run.flowVersion}`,
+    timeAgo(run.startedAt, now),
+    duration === undefined ? undefined : formatDuration(duration),
+  ].filter(Boolean)
+
+  return (
+    <button
+      type="button"
+      // The selected Run keeps a primary edge, so it stands out from a hovered one.
+      className={selected
+        ? "flex w-full items-start gap-2 border-l-2 border-primary bg-base-300 px-3 py-2 text-left"
+        : "flex w-full items-start gap-2 border-l-2 border-transparent px-3 py-2 text-left hover:bg-base-300/60"}
+      aria-current={selected ? "true" : undefined}
+      onClick={() => onSelect(run.id)}
+    >
+      <StatusMark status={run.status} />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm" title={title}>{title}</span>
+        <span className="block truncate text-xs text-base-content/50" title={new Date(run.startedAt).toLocaleString()}>{details.join(" · ")}</span>
+      </span>
+    </button>
+  )
+}
+
+// Full class strings, so Tailwind sees them whole.
+const MARK = "mt-0.5 size-4 shrink-0"
+
+function StatusMark({ status }: { status: string }) {
+  const label = { role: "img", "aria-label": status } as const
+
+  switch (status) {
+    case "running": return <span className="loading loading-spinner mt-0.5 size-4 shrink-0 text-info" {...label} />
+    // A person's turn, so it takes the one colour that asks for attention.
+    case "waiting": return <CircleUser className={`${MARK} text-warning`} {...label} />
+    case "succeeded": return <CircleCheck className={`${MARK} text-success`} {...label} />
+    case "failed": return <CircleX className={`${MARK} text-error`} {...label} />
+    case "stuck": return <CircleAlert className={`${MARK} text-base-content/50`} {...label} />
+    default: return <CircleStop className={`${MARK} text-base-content/50`} {...label} />
+  }
+}
+
+function useNow(tickMs: number): number {
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), tickMs)
+
+    return () => clearInterval(timer)
+  }, [tickMs])
+
+  return now
+}

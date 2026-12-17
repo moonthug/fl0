@@ -4,6 +4,9 @@ import type { SkillInfo } from "./skills.ts"
 
 export type FlowSummary = { id: string; name: string; ok: boolean }
 
+// The Flow a Run ran on. exact is false when that version was never recorded, and the Flow's current file stands in.
+export type RunFlow = { flow: Flow; exact: boolean }
+
 export type FlowEntry =
   | { id: string; ok: true; flow: Flow }
   | { id: string; ok: false; issues: Issue[] }
@@ -58,5 +61,6 @@ export const api = {
   channels: () => getJson<Record<string, Record<string, unknown>>>("/api/channels"),
   runs: () => getJson<RunSummary[]>("/api/runs"),
   run: (id: string) => getJson<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
+  runFlow: (id: string) => getJson<RunFlow>(`/api/runs/${encodeURIComponent(id)}/flow`),
   answer: postAnswer,
 }

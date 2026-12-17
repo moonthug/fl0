@@ -1,0 +1,153 @@
+// @vitest-environment happy-dom
+import { act } from "react"
+import { createRoot } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { RunSummary } from "../lib/runLog.ts"
+import { RunList } from "./RunList.tsx"
+
+// So act() flushes React's work in this test environment.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const run = (id: string, status: string, startedAt: string, more: Partial<RunSummary> = {}): RunSummary => ({ id, flowId: "ticket", flowVersion: 3, status, startedAt, ...more })
+
+const flowNames = { ticket: "Ticket to PR", review: "Review" }
+
+const runs = [
+  run("done", "succeeded", "2026-12-17T09:00:00Z", { finishedAt: "2026-12-17T09:02:05Z", subject: "FL0-12 Runs page" }),
+  run("going", "running", "2026-12-17T09:57:00Z"),
+  run("asking", "waiting", "2026-12-17T09:30:00Z", { flowId: "review", flowVersion: 1, subject: "PR #71" }),
+  run("broke", "failed", "2026-12-17T08:00:00Z", { finishedAt: "2026-12-17T08:00:40Z", flowId: "unlisted" }),
+]
+
+let host: HTMLDivElement
+let unmount = () => {}
+const onSelect = vi.fn()
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date("2026-12-17T10:00:00Z"))
+  onSelect.mockReset()
+})
+afterEach(() => {
+  unmount()
+  unmount = () => {}
+  vi.useRealTimers()
+})
+
+function render(list: RunSummary[], selected?: string) {
+  host = document.createElement("div")
+  document.body.append(host)
+  const root = createRoot(host)
+  unmount = () => { act(() => root.unmount()); host.remove() }
+  act(() => root.render(<RunList runs={list} flowNames={flowNames} selected={selected} onSelect={onSelect} />))
+}
+
+const section = (name: string) => host.querySelector(`section[aria-label="${name}"]`)!
+const rows = (name: string) => [...section(name).querySelectorAll("button[aria-current], li > button")]
+const lines = (name: string) => rows(name).map(b => [...b.querySelectorAll("span.block")].map(s => s.textContent))
+const count = (name: string) => section(name).querySelector(".badge")?.textContent
+const click = (el: Element) => act(() => el.dispatchEvent(new MouseEvent("click", { bubbles: true })))
+
+describe("RunList", () => {
+  it("lists Runs in progress first, then ended, newest first with a count each", () => {
+    render(runs)
+
+    expect(count("In progress")).toBe("2")
+    expect(count("Ended")).toBe("2")
+    expect(lines("In progress")).toEqual([
+      ["Ticket to PR", "v3 · 3m ago · 3m 0s"],
+      ["PR #71", "Review · v1 · 30m ago · 30m 0s"],
+    ])
+    expect(lines("Ended")).toEqual([
+      ["FL0-12 Runs page", "Ticket to PR · v3 · 1h ago · 2m 5s"],
+      ["unlisted", "v3 · 2h ago · 40s"],
+    ])
+  })
+
+  it("marks each Run by its status", () => {
+    render([...runs, run("lost", "stuck", "2026-12-17T07:00:00Z"), run("halted", "stopped", "2026-12-17T06:00:00Z")])
+    const marks = [...host.querySelectorAll("[role=img]")].map(m => [m.getAttribute("aria-label"), m.getAttribute("class")])
+
+    expect(marks.map(m => m[0])).toEqual(["running", "waiting", "succeeded", "failed", "stuck", "stopped"])
+    expect(marks[0]![1]).toContain("loading-spinner")
+    expect(marks[1]![1]).toContain("text-warning")
+    expect(marks[2]![1]).toContain("text-success")
+    expect(marks[3]![1]).toContain("text-error")
+  })
+
+  it("gives the full subject as a title, for one cut short", () => {
+    render(runs)
+
+    expect(host.querySelector('[title="FL0-12 Runs page"]')?.className).toContain("truncate")
+  })
+
+  it("marks the selected Run and answers a click with the Run's id", () => {
+    render(runs, "asking")
+    const current = host.querySelectorAll("[aria-current]")
+
+    expect(current).toHaveLength(1)
+    expect(current[0]!.textContent).toContain("PR #71")
+
+    click(rows("Ended")[1]!)
+    expect(onSelect).toHaveBeenCalledWith("broke")
+  })
+
+  it("counts a running Run's duration up each second", () => {
+    render(runs)
+    act(() => { vi.advanceTimersByTime(2000) })
+
+    expect(lines("In progress")[0]![1]).toBe("v3 · 3m ago · 3m 2s")
+  })
+
+  it("says so when no Run is in progress", () => {
+    render(runs.filter(r => r.status === "succeeded"))
+
+    expect(section("In progress").textContent).toContain("No Runs in progress")
+    expect(count("In progress")).toBe("0")
+  })
+
+  it("shows a note alone when there are no Runs at all", () => {
+    render([])
+
+    expect(host.textContent).toBe("No Runs yet")
+    expect(host.querySelector("select")).toBeNull()
+  })
+
+  it("shows the newest 50 ended Runs, and 50 more for each Show more", () => {
+    const many = Array.from({ length: 120 }, (_, i) => run(`r${i}`, "succeeded", new Date(Date.UTC(2026, 11, 16, 0, i)).toISOString()))
+    render(many)
+    const more = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Show more")
+
+    expect(rows("Ended")).toHaveLength(50)
+    expect(count("Ended")).toBe("120")
+
+    click(more()!)
+    expect(rows("Ended")).toHaveLength(100)
+
+    click(more()!)
+    expect(rows("Ended")).toHaveLength(120)
+    expect(more()).toBeUndefined()
+  })
+
+  it("filters by Flow, with All Flows by default", () => {
+    render(runs)
+    const select = host.querySelector("select")!
+
+    expect([...select.options].map(o => o.textContent)).toEqual(["All Flows", "Review", "Ticket to PR", "unlisted"])
+    expect(select.value).toBe("")
+
+    act(() => {
+      select.value = "review"
+      select.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+
+    expect(lines("In progress").map(l => l[0])).toEqual(["PR #71"])
+    expect(count("Ended")).toBe("0")
+  })
+
+  it("offers no filter when every Run is of one Flow", () => {
+    render(runs.filter(r => r.flowId === "ticket"))
+
+    expect(host.querySelector("select")).toBeNull()
+  })
+})
