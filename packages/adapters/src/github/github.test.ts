@@ -338,86 +338,142 @@ describe("readChecks", () => {
 })
 
 describe("publishImages", () => {
-  const SHOTS = "api repos/acme/widgets/git/ref/heads/fl0-review-shots"
+  const DEC = Date.UTC(2026, 11, 17, 10)
+  const TAG = "api repos/acme/widgets/releases/tags/review-screenshots-2026-12"
+  const CREATE = "api --method POST repos/acme/widgets/releases"
+  const UPLOAD = "api --method POST https://uploads.github.com/repos/acme/widgets/releases/7/assets"
+  const release = (assets: { name: string; browser_download_url: string }[] = []) =>
+    ({ id: 7, upload_url: "https://uploads.github.com/repos/acme/widgets/releases/7/assets{?name,label}", assets })
+  const download = (name: string) => `https://github.com/acme/widgets/releases/download/review-screenshots-2026-12/${name}`
   const imagesDir = () => {
     const d = mkdtempSync(join(tmpdir(), "fl0-shots-"))
-    writeFileSync(join(d, "02-after.png"), "png-two")
-    writeFileSync(join(d, "01 before.jpg"), "jpg-one")
+    writeFileSync(join(d, "r1-save.png"), "png-two")
+    writeFileSync(join(d, "r1-open.jpg"), "jpg-one")
     writeFileSync(join(d, "steps.mjs"), "not an image")
 
     return d
   }
-  // Each git-data call sends its JSON body in a file; the stub reads it while the call is in flight.
   const bodyOf = (args: string[]) => JSON.parse(readFileSync(args[args.indexOf("--input") + 1]!, "utf8"))
+  // Answers an upload with the asset GitHub makes, named as the call asked; the file's bytes are read while the call is in flight.
+  const uploaded: { name: string; type: string; bytes: string }[] = []
+  const upload = (args: string[]) => {
+    const name = decodeURIComponent(new URL(args[3]!).searchParams.get("name")!)
+    uploaded.push({ name, type: args[args.indexOf("-H") + 1]!, bytes: readFileSync(args[args.indexOf("--input") + 1]!, "utf8") })
 
-  function git(parent: string | undefined) {
-    const bodies: { blobs: any[]; trees: any[]; commits: any[]; refs: any[] } = { blobs: [], trees: [], commits: [], refs: [] }
-    const record = (kind: keyof typeof bodies, reply: unknown) => (args: string[]) => {
-      bodies[kind].push(bodyOf(args))
-
-      return ok(reply)
-    }
-    const routes: [string, Reply | Reply[]][] = [
-      [SHOTS, parent ? ok({ object: { sha: parent } }) : fail("gh: Not Found (HTTP 404)")],
-      ["api repos/acme/widgets/git/commits/p1", ok({ tree: { sha: "t0" } })],
-      ["api --method POST repos/acme/widgets/git/blobs", [record("blobs", { sha: "b1" }), record("blobs", { sha: "b2" })]],
-      ["api --method POST repos/acme/widgets/git/trees", record("trees", { sha: "t1" })],
-      ["api --method POST repos/acme/widgets/git/commits", record("commits", { sha: "c1" })],
-      ["api --method PATCH repos/acme/widgets/git/refs/heads/fl0-review-shots", record("refs", {})],
-      ["api --method POST repos/acme/widgets/git/refs", record("refs", {})],
-    ]
-
-    return { routes, bodies }
+    return ok({ name, browser_download_url: download(name) })
   }
+  const publish = (github: ReturnType<typeof adapter>["github"], extra: Record<string, unknown> = {}) =>
+    runOp(github, "publishImages", { dir: imagesDir(), folder: "pr/fl0/tst-1/run9", ...extra })
+  beforeEach(() => void uploaded.splice(0))
 
-  it("commits a folder's images to the screenshots branch and returns links pinned to that commit", async () => {
-    const { routes, bodies } = git("p1")
-    const { github, calls } = adapter(routes)
+  it("makes the month's pre-release when there isn't one, never marked latest, and uploads each image to it", async () => {
+    const created: unknown[] = []
+    const { github, calls } = adapter([
+      [TAG, fail("gh: Not Found (HTTP 404)")],
+      [CREATE, args => (created.push(bodyOf(args)), ok(release()))],
+      [UPLOAD, upload],
+    ], { now: () => DEC })
 
-    const out = await runOp(github, "publishImages", { dir: imagesDir(), folder: "pr/fl0/tst-1/r1", heading: "Screenshots" })
+    const out = await publish(github)
 
-    expect(bodies.blobs).toEqual([
-      { content: Buffer.from("jpg-one").toString("base64"), encoding: "base64" },
-      { content: Buffer.from("png-two").toString("base64"), encoding: "base64" },
+    expect(created).toEqual([{ tag_name: "review-screenshots-2026-12", name: "Review screenshots 2026-12", prerelease: true, make_latest: "false" }])
+    expect(uploaded).toEqual([
+      { name: "pr-fl0-tst-1-run9-r1-open.jpg", type: "Content-Type: image/jpeg", bytes: "jpg-one" },
+      { name: "pr-fl0-tst-1-run9-r1-save.png", type: "Content-Type: image/png", bytes: "png-two" },
     ])
-    expect(bodies.trees).toEqual([{ base_tree: "t0", tree: [
-      { path: "pr/fl0/tst-1/r1/01 before.jpg", mode: "100644", type: "blob", sha: "b1" },
-      { path: "pr/fl0/tst-1/r1/02-after.png", mode: "100644", type: "blob", sha: "b2" },
-    ] }])
-    expect(bodies.commits).toEqual([{ message: "Screenshots for pr/fl0/tst-1/r1", tree: "t1", parents: ["p1"] }])
-    expect(bodies.refs).toEqual([{ sha: "c1", force: false }])
-    const raw = "https://raw.githubusercontent.com/acme/widgets/c1/pr/fl0/tst-1/r1"
-    expect(out.commit).toBe("c1")
-    expect(out.images).toEqual([{ name: "01 before.jpg", url: `${raw}/01%20before.jpg` }, { name: "02-after.png", url: `${raw}/02-after.png` }])
-    expect(out.markdown).toBe(`## Screenshots\n\n**01 before.jpg**\n\n![01 before.jpg](${raw}/01%20before.jpg)\n\n**02-after.png**\n\n![02-after.png](${raw}/02-after.png)`)
-    expect(calls.every(c => c.args.every(a => !a.includes(Buffer.from("png-two").toString("base64"))))).toBe(true)
+    expect(out.images).toEqual([
+      { name: "r1-open.jpg", url: download("pr-fl0-tst-1-run9-r1-open.jpg") },
+      { name: "r1-save.png", url: download("pr-fl0-tst-1-run9-r1-save.png") },
+    ])
+    expect(out.uploaded).toBe(true)
+    expect(calls.some(c => c.args.some(a => a.includes("git/")))).toBe(false)
   })
 
-  it("starts the screenshots branch when it doesn't exist yet", async () => {
-    const { routes, bodies } = git(undefined)
-    const { github } = adapter(routes)
+  it("uploads to the month's release when it exists, without making another", async () => {
+    const { github, calls } = adapter([[TAG, ok(release())], [UPLOAD, upload]], { now: () => DEC })
 
-    await runOp(github, "publishImages", { dir: imagesDir(), folder: "pr/x" })
+    await publish(github)
 
-    expect(bodies.trees[0].base_tree).toBeUndefined()
-    expect(bodies.commits[0].parents).toEqual([])
-    expect(bodies.refs).toEqual([{ ref: "refs/heads/fl0-review-shots", sha: "c1" }])
+    expect(calls.filter(c => c.args.join(" ").startsWith(CREATE))).toEqual([])
+    expect(uploaded.map(u => u.name)).toEqual(["pr-fl0-tst-1-run9-r1-open.jpg", "pr-fl0-tst-1-run9-r1-save.png"])
   })
 
-  it("publishes nothing, and says so with empty Markdown, when there are no images", async () => {
-    const { github, calls } = adapter([])
+  it("uses the release another run made when both make it at once", async () => {
+    const { github } = adapter([
+      [TAG, [fail("gh: Not Found (HTTP 404)"), ok(release())]],
+      [CREATE, fail("gh: Validation Failed (HTTP 422)", 1, JSON.stringify({ errors: [{ code: "already_exists", field: "tag_name" }] }))],
+      [UPLOAD, upload],
+    ], { now: () => DEC })
+
+    const out = await publish(github)
+
+    expect(out.uploaded).toBe(true)
+    expect(uploaded).toHaveLength(2)
+  })
+
+  it("tries again, and once its tries are spent says the screenshots couldn't be uploaded rather than failing", async () => {
+    const { github, sleeps } = adapter([[TAG, ok(release())], [UPLOAD, fail("gh: Server Error (HTTP 502)")]], { now: () => DEC })
+
+    const out = await publish(github, { summary: "It saves.", findings: JSON.stringify(["1 Save button: r1-save.png"]), approved: "false" })
+
+    expect(sleeps).toHaveLength(2)
+    expect(out.uploaded).toBe(false)
+    expect(out.images).toEqual([])
+    expect(out.section).toContain("1 Save button: r1-save.png")
+    expect(out.section).toContain("The screenshots couldn't be uploaded.")
+    expect(out.reason).toContain("HTTP 502")
+  })
+
+  it("keeps the images a try before uploaded, so a retry doesn't upload them twice", async () => {
+    const first = release([{ name: "pr-fl0-tst-1-run9-r1-open.jpg", browser_download_url: download("pr-fl0-tst-1-run9-r1-open.jpg") }])
+    const { github } = adapter([[TAG, ok(first)], [UPLOAD, upload]], { now: () => DEC })
+
+    const out = await publish(github)
+
+    expect(uploaded.map(u => u.name)).toEqual(["pr-fl0-tst-1-run9-r1-save.png"])
+    expect(out.images.map((i: { url: string }) => i.url)).toEqual([download("pr-fl0-tst-1-run9-r1-open.jpg"), download("pr-fl0-tst-1-run9-r1-save.png")])
+  })
+
+  it("shows each finding followed by the screenshot it names, then the screenshots no finding names", async () => {
+    const { github } = adapter([[TAG, ok(release())], [UPLOAD, upload]], { now: () => DEC })
+
+    const out = await publish(github, { summary: "Saving loses the label.", findings: JSON.stringify(["1 Save: the label goes, see r1-save.png"]), approved: "false" })
+
+    const save = download("pr-fl0-tst-1-run9-r1-save.png")
+    const open = download("pr-fl0-tst-1-run9-r1-open.jpg")
+    expect(out.section).toBe([
+      "The pull request was opened with the browser review's findings unresolved, as its tries ran out.",
+      "Saving loses the label.",
+      "1 Save: the label goes, see r1-save.png",
+      `![r1-save.png](${save})`,
+      "**r1-open.jpg**",
+      `![r1-open.jpg](${open})`,
+    ].join("\n\n"))
+  })
+
+  it("takes only a screenshot's whole name as naming it, so r1-save-2 doesn't also show r1-save", async () => {
+    const { github } = adapter([[TAG, ok(release())], [UPLOAD, upload]], { now: () => DEC })
+
+    const out = await publish(github, { findings: JSON.stringify(["1 Still wrong, see r1-save-2.png", "2 Menu: r1-open"]), approved: "false" })
+
+    expect(out.section).toContain("see r1-save-2.png\n\n2 Menu: r1-open\n\n![r1-open.jpg](")
+    expect(out.section).toContain("**r1-save.png**\n\n![r1-save.png](")
+  })
+
+  it("uploads nothing and makes no release when there are no images, and shows the summary and findings", async () => {
+    const { github, calls } = adapter([], { now: () => DEC })
     const empty = mkdtempSync(join(tmpdir(), "fl0-shots-"))
 
     for (const dir of [empty, join(empty, "missing")]) {
-      expect(await runOp(github, "publishImages", { dir, folder: "pr/x", heading: "Screenshots" })).toEqual({ commit: "", images: [], markdown: "" })
+      const out = await runOp(github, "publishImages", { dir, folder: "pr/x", summary: "Looks right.", findings: "[]", approved: "true" })
+      expect(out).toEqual({ images: [], section: "Looks right.", uploaded: true })
     }
     expect(calls.filter(c => c.args[0] === "api")).toEqual([])
   })
 
-  it("won't write to the main line or outside its folder", async () => {
+  it("won't name a file outside its folder", () => {
     const { github } = adapter([])
 
-    await expect(runOp(github, "publishImages", { dir: imagesDir(), folder: "pr/x", branch: "main" })).rejects.toThrow(/won't write to main/)
     for (const folder of ["../up", "/abs", "pr/../x", "pr/./x"]) {
       expect(() => github.ops.publishImages!.input.parse({ dir: "d", folder })).toThrow()
     }

@@ -140,6 +140,7 @@ export function upgradeNode(input: unknown): unknown {
 }
 
 // `when` is JSONata, evaluated against the run context plus `output`: the source node's output, or { reason, kind } on the run's error edge.
+// `edges.<id>.traversals` counts how often each edge was taken, so a loop can branch off before its maxTraversals fails the run.
 // `port` is the one the edge leaves from; parsing fills it in for a Flow saved before ports.
 export const Edge = z.object({
   id: Id,

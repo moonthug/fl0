@@ -184,6 +184,22 @@ describe("Engine", () => {
     expect(path(runId).filter(id => id === "gate")).toHaveLength(3)
   })
 
+  it("lets an edge's when read how often another edge was taken, so a loop can branch off once its tries run out", async () => {
+    const loop = retryFlow(99, 2)
+    const f = Flow.parse({
+      ...loop,
+      nodes: [...loop.nodes, { id: "out", type: "script", label: "Out", cmd: node("0"), ...at }],
+      edges: [
+        ...loop.edges.map(e => (e.id === "g-fail" ? { ...e, port: "fail", when: "edges.`g-fail`.traversals < 2" } : e)),
+        { id: "g-out", from: "gate", to: "out", port: "fail", when: "edges.`g-fail`.traversals >= 2" },
+      ],
+    })
+    const runId = engine.start(f, {})
+
+    expect((await engine.run(runId)).status).toBe("succeeded")
+    expect(path(runId)).toEqual(["start", "work", "gate", "work", "gate", "work", "gate", "out"])
+  })
+
   it("renders templates into command arguments", async () => {
     const f = flow(
       [
@@ -992,7 +1008,7 @@ describe("Engine", () => {
       engine = new Engine({ log, executors: { ...basicExecutors, agent: talker }, workspaces: new SharedFolder(workspace) })
       const runId = engine.start(talkFlow(), {})
 
-      expect(await engine.run(runId)).toMatchObject({ status: "succeeded" })
+      expect((await engine.run(runId)).status).toBe("succeeded")
       const mine = log.read(runId).filter(e => "nodeId" in e && e.nodeId === "think").map(e => (e.kind === "node.log" ? e.entry : e.kind))
       expect(mine).toEqual(["node.started", { kind: "text", text: "looking" }, { kind: "tool", tool: "Read", input: "{}" }, { kind: "tool-result", tool: "Read", text: "missing", error: true }, "node.finished"])
       expect(log.read(runId)).toContainEqual(expect.objectContaining({ kind: "node.log", nodeId: "say", entry: { kind: "output", stream: "stdout", text: "hi" } }))
