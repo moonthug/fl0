@@ -19,7 +19,7 @@ describe("Releases", { timeout: 60_000 }, () => {
     repo = join(dir, "fl0")
     home = join(dir, "home")
     execFileSync("git", ["init", "-q", "-b", "main", repo])
-    for (const [key, value] of [["user.name", "fl0 test"], ["user.email", "test@example.invalid"], ["commit.gpgsign", "false"], ["tag.gpgsign", "false"]]) {
+    for (const [key, value] of [["user.name", "fl0 test"], ["user.email", "test@example.invalid"]]) {
       git(repo, "config", key!, value!)
     }
     commit("one")

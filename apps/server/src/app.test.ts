@@ -32,7 +32,7 @@ type Answer = { ok: boolean; flow: Flow; issues: { path: string; message: string
 const answer = async (res: Response) => (await res.json()) as Answer
 
 const git = (dir: string, ...args: string[]) =>
-  execFileSync("git", ["-c", "commit.gpgsign=false", "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, encoding: "utf8" })
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, encoding: "utf8" })
 
 describe("PUT /api/flows/:id", () => {
   let dir: string

@@ -708,8 +708,7 @@ describe("identity", () => {
 describe("push", { timeout: 20_000 }, () => {
   const TOKEN = "ghs_one"
   const BASIC = Buffer.from(`x-access-token:${TOKEN}`).toString("base64")
-  // Unsigned, so a signing key in the person's git config never prompts mid-test.
-  const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" })
+  const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=fl0 test", "-c", "user.email=test@example.invalid", ...args], { cwd, encoding: "utf8" })
 
   let dir: string
   let work: string
@@ -1002,7 +1001,7 @@ describe("push", { timeout: 20_000 }, () => {
         [`api --method POST ${API}/git/blobs`, record("blobs", () => ({ sha: "blob1" }))],
         [`api --method POST ${API}/git/trees`, trees.map(sha => record("trees", () => ({ sha })))],
         [`api --method POST ${API}/git/commits`, record("commits", body => {
-          const sha = execFileSync("git", ["-c", "commit.gpgsign=false", "commit-tree", body.tree, ...body.parents.flatMap((p: string) => ["-p", p]), "-m", body.message], {
+          const sha = execFileSync("git", ["commit-tree", body.tree, ...body.parents.flatMap((p: string) => ["-p", p]), "-m", body.message], {
             cwd: work, encoding: "utf8",
             env: { ...process.env, GIT_AUTHOR_NAME: body.author.name, GIT_AUTHOR_EMAIL: body.author.email, GIT_COMMITTER_NAME: "GitHub", GIT_COMMITTER_EMAIL: "noreply@github.com" },
           }).trim()
@@ -1163,6 +1162,8 @@ describe("push", { timeout: 20_000 }, () => {
       chmodSync(join(dir, "askpass"), 0o755)
       sh(work, "config", "http.extraheader", "X-Theirs: local")
       vi.stubEnv("HOME", home)
+      // The shared test config points git's global config at /dev/null, so point it back at this person's.
+      vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, ".gitconfig"))
       vi.stubEnv("XDG_CONFIG_HOME", home)
       vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1")
       vi.stubEnv("SSH_ASKPASS", join(dir, "askpass"))
