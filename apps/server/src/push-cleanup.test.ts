@@ -35,7 +35,7 @@ describe("a run that pushes as fl0's GitHub App", { timeout: 60_000 }, () => {
     remote = join(dir, "remote.git")
     execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote])
     execFileSync("git", ["init", "-q", "-b", "main", repo])
-    for (const [key, value] of [["user.name", "fl0 test"], ["user.email", "test@example.invalid"], ["commit.gpgsign", "false"]]) git(repo, "config", key!, value!)
+    for (const [key, value] of [["user.name", "fl0 test"], ["user.email", "test@example.invalid"]]) git(repo, "config", key!, value!)
     writeFileSync(join(repo, "README.md"), "temp repo\n")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "init")

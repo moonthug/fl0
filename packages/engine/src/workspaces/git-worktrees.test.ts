@@ -38,7 +38,7 @@ function tempRepo() {
 
   execFileSync("git", ["init", "-q", "--bare", "-b", "main", remote])
   execFileSync("git", ["init", "-q", "-b", "main", repo])
-  for (const [key, value] of [["user.name", "fl0 test"], ["user.email", "test@example.invalid"], ["commit.gpgsign", "false"]]) {
+  for (const [key, value] of [["user.name", "fl0 test"], ["user.email", "test@example.invalid"]]) {
     git(repo, "config", key!, value!)
   }
   writeFileSync(join(repo, "README.md"), "temp repo\n")
@@ -154,11 +154,14 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
 
   it("fails a second run on a branch another run is working", async () => {
     const e = engine()
-    // Long enough to outlast the second run's fetches, so the first still holds the branch.
-    const f = flow("sleep 3")
-    const runs = [e.start(f, ticket("FL0-6")), e.start(f, ticket("FL0-6"))]
+    const go = join(dir, "go")
+    // The run that gets the branch holds it until the other has settled, so a slow machine can't let them take turns.
+    const f = flow(`while [ ! -f ${go} ]; do sleep 0.05; done`)
+    const runs = [e.start(f, ticket("FL0-6")), e.start(f, ticket("FL0-6"))].map(r => e.run(r))
 
-    const outcomes = await Promise.all(runs.map(r => e.run(r)))
+    await Promise.race(runs)
+    writeFileSync(go, "")
+    const outcomes = await Promise.all(runs)
 
     expect(outcomes.map(o => o.status).sort()).toEqual(["failed", "succeeded"])
     expect(outcomes.find(o => o.status === "failed")?.reason).toMatch(/no workspace/)
@@ -176,7 +179,7 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
   function commitOn(cwd: string, name: string) {
     writeFileSync(join(cwd, name), `${name}\n`)
     git(cwd, "add", name)
-    git(cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", name)
+    git(cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", name)
 
     return git(cwd, "rev-parse", "HEAD")
   }
