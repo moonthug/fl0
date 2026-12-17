@@ -5,11 +5,12 @@ import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createItsaplan, createRocketChat, RocketChatClient } from "@fl0/adapters"
 import { fakeChannel, fakePlan, fakeRocketChat, type FakeChannel } from "@fl0/adapters/testing"
-import { Engine, NotWaitingError } from "./engine.ts"
+import { Engine, NotWaitingError, portOfResult } from "./engine.ts"
 import { MemoryEventLog } from "./events.ts"
 import type { Executor } from "./executor.ts"
 import { basicExecutors } from "./executors/basic.ts"
 import { channelRegistry, HumanExecutor, uiChannel } from "./executors/human.ts"
+import { JudgeExecutor } from "./executors/judge.ts"
 import { RunState } from "./state.ts"
 import { SharedFolder } from "./workspaces.ts"
 
@@ -54,6 +55,58 @@ describe("Engine", () => {
 
   const path = (runId: string) =>
     log.read(runId).flatMap(e => (e.kind === "node.started" ? [e.nodeId] : []))
+
+  describe("judge decisions", () => {
+    const judged = (choice: string, reasoning: string) => {
+      const prompts: string[] = []
+      const judge = new JudgeExecutor({
+        query: async function* ({ prompt }) {
+          prompts.push(prompt)
+          yield { type: "result", subtype: "success", session_id: "s1", total_cost_usd: 0.02, structured_output: { choice, reasoning } } as never
+        },
+      })
+      engine = new Engine({ log, executors: { ...basicExecutors, decision: judge }, workspaces: new SharedFolder(workspace) })
+
+      return prompts
+    }
+    const judgeFlow = () => flow(
+      [
+        { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+        { id: "judge", type: "decision", label: "Judge", mode: "judge", rubric: "Is {{trigger.title}} small enough to build?", ...at },
+        { id: "build", type: "end", label: "Build", ...at },
+        { id: "park", type: "end", label: "Park", ...at },
+      ],
+      [
+        { id: "s-j", from: "start", to: "judge" },
+        { id: "j-yes", from: "judge", to: "build", port: "yes" },
+        { id: "j-no", from: "judge", to: "park", port: "no" },
+      ],
+    )
+
+    it.each([
+      ["yes", "build"],
+      ["no", "park"],
+    ])("routes the run on the %s Port the judge chose, and records its reasoning and cost", async (choice, end) => {
+      const prompts = judged(choice, "one file and a test")
+      const runId = engine.start(judgeFlow(), { title: "FL0-41" })
+
+      expect(await engine.run(runId)).toEqual({ status: "succeeded", reason: undefined })
+      expect(path(runId)).toEqual(["start", "judge", end])
+      expect(prompts[0]).toContain("Is FL0-41 small enough to build?")
+      expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "judge")).toMatchObject({ port: choice, output: { choice, reasoning: "one file and a test" }, costUsd: 0.02 })
+
+      const state = new RunState(judgeFlow(), runId, log.read(runId))
+      expect(state.spentUsd).toBe(0.02)
+      expect(state.data().nodes.judge!.output).toEqual({ choice, reasoning: "one file and a test" })
+    })
+
+    it("reads a judge's Port from its choice, and an expr decision's from its truth", async () => {
+      expect(await portOfResult({ type: "decision", mode: "judge" }, { choice: "no", reasoning: "too big" })).toBe("no")
+      expect(await portOfResult({ type: "decision", mode: "judge" }, { choice: "yes", reasoning: "small" })).toBe("yes")
+      expect(await portOfResult({ type: "decision", mode: "expr" }, { choice: "no" })).toBe("yes")
+      expect(await portOfResult({ type: "decision", mode: "expr" }, false)).toBe("no")
+    })
+  })
 
   it("runs each executor call inside the node scope it was given", async () => {
     const seen: string[] = []

@@ -319,7 +319,7 @@ export class Engine {
     if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet`, cause: Engine.kindOf(node.type) }
 
     try {
-      const ctx = { runId: state.runId, data: state.data(), workspace: state.workspace!.path, policy: state.flow.policy, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
+      const ctx = { runId: state.runId, data: state.data(), edges: edgesOut(state.flow, node.id), workspace: state.workspace!.path, policy: state.flow.policy, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
 
       const scope = this.options.nodeScope?.(state.runId, node.id)
 
@@ -466,8 +466,10 @@ export class Engine {
   }
 }
 
-// The port a finished node's result picks: a decision's yes when its output is $boolean-true, a gate's pass on exit code 0, else its type's first port.
-export async function portOfResult(node: Pick<FlowNode, "type">, output: unknown): Promise<string | undefined> {
+// The port a finished node's result picks: a judge decision's choice, an expr decision's yes when its output is $boolean-true, a gate's pass on exit code 0, else its type's first port.
+export async function portOfResult(node: { type: NodeType; mode?: "expr" | "judge" }, output: unknown): Promise<string | undefined> {
+  // A judge's output is { choice, reasoning }, always truthy, so its port is the choice itself.
+  if (node.type === "decision" && node.mode === "judge") return (output as { choice?: string } | null)?.choice
   if (node.type === "decision") return (await jsonata("$boolean(output)").evaluate({ output })) === true ? "yes" : "no"
   if (node.type === "gate") return (output as { exitCode?: unknown } | null)?.exitCode === 0 ? "pass" : "fail"
 
@@ -477,6 +479,10 @@ export async function portOfResult(node: Pick<FlowNode, "type">, output: unknown
 // A node's edges on a port; an old node failure edge, which only an unparsed version still has, is on none.
 const edgesOn = (flow: Flow, nodeId: string, port: string): FlowEdge[] =>
   flow.edges.filter(e => e.from === nodeId && e.on !== "failure" && portOf(e, flow) === port)
+
+// A node's edges on any port, each with its port filled in, for an executor that chooses between them.
+const edgesOut = (flow: Flow, nodeId: string): FlowEdge[] =>
+  flow.edges.filter(e => e.from === nodeId && e.on !== "failure").map(e => ({ ...e, port: portOf(e, flow) }))
 
 // A version stored before ports reaches the engine unparsed, so its edges are given ports here as parsing would.
 const withPorts = (flow: Flow): Flow => upgradeEdges(flow) as Flow

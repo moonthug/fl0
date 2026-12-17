@@ -35,6 +35,7 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkIds(flow),
     ...checkEdges(flow),
     ...checkTriggers(flow),
+    ...checkDecisions(flow),
     ...checkLoops(flow),
     ...checkTemplates(flow),
     ...checkBranch(flow),
@@ -209,6 +210,13 @@ function checkTriggers({ nodes, edges }: Flow): Issue[] {
   }
 
   return issues
+}
+
+// A judge with no rubric has nothing to choose by, so say so here and not on its first run.
+function checkDecisions({ nodes }: Flow): Issue[] {
+  return nodes.flatMap(n => (n.type === "decision" && n.mode === "judge" && !n.rubric?.trim()
+    ? [{ path: `nodes.${n.id}.rubric`, message: "a judge decision needs a rubric to choose by" }]
+    : []))
 }
 
 function checkSchedule(id: string, cron: string | undefined): Issue[] {

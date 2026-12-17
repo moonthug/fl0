@@ -224,7 +224,7 @@ export const PORTS: Record<NodeType, readonly Port[]> = {
   store: [out],
   subflow: [out],
   gate: [{ id: "pass", kind: "branch", label: "pass" }, { id: "fail", kind: "branch", label: "fail" }],
-  // yes when the output is truthy in JSONata's $boolean sense, else no.
+  // In expr mode, yes when the output is truthy in JSONata's $boolean sense, else no; in judge mode, whichever the model chose.
   decision: [{ id: "yes", kind: "branch", label: "yes" }, { id: "no", kind: "branch", label: "no" }],
   human: [{ id: "answered", kind: "out", label: "answered" }, { id: "timeout", kind: "timeout", label: "timeout" }],
   // An End closes its branch, so it has no way out.
