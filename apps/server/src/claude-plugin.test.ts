@@ -1,6 +1,7 @@
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { createClient, createTools } from "@fl0/claude-plugin"
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
 import { Engine, HumanExecutor, SharedFolder, basicExecutors, channelRegistry } from "@fl0/engine"
@@ -51,7 +52,7 @@ describe("the Claude Code plugin against the fl0 API", () => {
       return { isError: result.isError === true, text, json: () => JSON.parse(text) }
     }
 
-    return { call }
+    return { call, app }
   }
 
   it("starts a run, follows it to its question, answers it and sees it finish", async () => {
@@ -90,5 +91,18 @@ describe("the Claude Code plugin against the fl0 API", () => {
     const invalid = await call("save_flow", { flow: { ...ask, version: 2, edges: [...ask.edges, { id: "ask-nowhere", from: "ask", to: "nowhere" }] } })
     expect(invalid.isError).toBe(true)
     expect(invalid.text).toMatch(/^not a valid flow\n- edges/)
+  })
+
+  it("saves the draw-flow skill's example as a new Flow, which then opens", async () => {
+    const { call, app } = await session()
+    const skill = readFileSync(fileURLToPath(new URL("../../claude-plugin/skills/draw-flow/SKILL.md", import.meta.url)), "utf8")
+    const example = JSON.parse(/^```json\n([\s\S]*?)^```/m.exec(skill)![1]!) as { id: string }
+
+    expect((await call("save_flow", { flow: example })).json()).toEqual({ id: example.id, ok: true, version: 1 })
+
+    // The canvas opens a Flow by reading it from here.
+    const opened = await app.request(`/api/flows/${example.id}`)
+    expect(await opened.json()).toMatchObject({ id: example.id, ok: true, flow: { version: 1 } })
+    expect((await call("list_flows")).json()).toContainEqual(expect.objectContaining({ id: example.id, ok: true }))
   })
 })

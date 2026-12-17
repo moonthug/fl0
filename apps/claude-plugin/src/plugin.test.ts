@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { NODE_TYPES, PORTS, RUN_PORTS, RUN_SOURCE, validateFlow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { createClient, type Fetch } from "./client.ts"
 import { createMcpServer } from "./mcp.ts"
@@ -48,6 +49,49 @@ describe("the plugin's files", () => {
 
   it.each(["`run <flow> [key=value…]`", "`status [run]`"])("says under %s how to answer a waiting Node", heading => {
     expect(command().sections[heading]).toContain("`/fl0 answer <run> <text>`")
+  })
+
+  // The draw-flow skill, split into its frontmatter and body, with the Flow its worked example draws.
+  const skill = () => {
+    const [, frontmatter, body] = read("skills/draw-flow/SKILL.md").split(/^---$/m)
+
+    return { frontmatter: frontmatter!, body: body!, example: JSON.parse(/^```json\n([\s\S]*?)^```/m.exec(body!)![1]!) as unknown }
+  }
+
+  it("has the skill draw-flow, which says when to use it", () => {
+    const { frontmatter } = skill()
+
+    expect(frontmatter).toMatch(/^name: draw-flow$/m)
+    expect(frontmatter).toMatch(/^description: \S/m)
+  })
+
+  it("has the skill save the Flow, fix its issues and give the canvas link, in fl0's words", () => {
+    const { body } = skill()
+
+    for (const toolName of ["up", "list_flows", "save_flow"]) expect(body).toContain(`\`${toolName}\` tool`)
+    expect(body).toContain('"version": 0')
+    expect(body).toContain("#/flows/<id>")
+    expect(body).not.toMatch(/workflow|pipeline/i)
+  })
+
+  it.each(NODE_TYPES)("has the skill say what a %s Node needs and the Ports it leaves on", type => {
+    const row = skill().body.split("\n").find(line => line.startsWith(`| \`${type}\` |`))
+
+    expect(row).toBeDefined()
+    for (const port of PORTS[type]) expect(row).toContain(`\`${port.id}\``)
+  })
+
+  it("has the skill say where failures go: the run's error Port", () => {
+    expect(skill().body).toContain(`"from": "${RUN_SOURCE}", "port": "${RUN_PORTS[0]!.id}"`)
+  })
+
+  it("has a worked example in the skill that is a valid Flow, asking a person on the canvas", () => {
+    const { example } = skill()
+    const result = validateFlow(example, { skills: [], adapters: {} })
+
+    expect(result).toMatchObject({ ok: true, warnings: [] })
+    expect(example).toMatchObject({ version: 0 })
+    expect(result.ok && result.flow.nodes.filter(n => n.type === "human").map(n => n.channels)).toEqual([[{ type: "ui" }]])
   })
 })
 
