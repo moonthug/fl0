@@ -16,6 +16,7 @@ import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snappi
 import { estimatedSize, layoutFlow } from "./lib/layout.ts"
 import { withRun } from "./lib/runOverlay.ts"
 import { toFlow, type CanvasNode } from "./lib/toFlow.ts"
+import { useRefitOnPanel } from "./lib/useRefitOnPanel.ts"
 import { useRunOverlay } from "./lib/useRunOverlay.ts"
 import { BendEdge, EdgeEditingContext, SmoothBendableEdge, type EdgeEditing } from "./edges/BendEdge.tsx"
 import { LoopEdge } from "./edges/LoopEdge.tsx"
@@ -80,13 +81,7 @@ function Editor() {
     void fitView({ duration: 300 })
   }, [draft.flow, fitView])
 
-  // The Run panel takes a column from the canvas as it opens or hides, so the Flow is fitted again once the canvas has its new width.
-  const shownRun = run?.runId
-  useEffect(() => {
-    if (!base?.nodes.length) return
-    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => void fitView({ duration: 300 })) })
-    return () => cancelAnimationFrame(frame)
-  }, [shownRun])
+  useRefitOnPanel(Boolean(base && run), () => void fitView({ duration: 300 }))
 
   // Also while typing in the inspector: its edits are draft steps too, and the browser's own undo can't reach them.
   useEffect(() => {
