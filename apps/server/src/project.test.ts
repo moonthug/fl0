@@ -1,0 +1,81 @@
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { afterEach, describe, expect, it } from "vitest"
+import { Project, type Instance } from "./project.ts"
+
+const folder = () => mkdtempSync(join(tmpdir(), "fl0-project-"))
+const health = async (url: string) => (await fetch(`${url}/api/health`)).json()
+
+describe("a folder's own fl0", () => {
+  const started: Project[] = []
+  afterEach(async () => {
+    for (const project of started.splice(0)) await project.down()
+  })
+  const project = (dir = folder()) => {
+    const p = new Project(dir)
+    started.push(p)
+
+    return p
+  }
+
+  it("creates .fl0 with a Flow to try, and only its Flows are git's", () => {
+    const p = project()
+    execFileSync("git", ["init", "-q"], { cwd: p.dir })
+    p.init()
+    writeFileSync(join(p.home, "fl0.db"), "")
+
+    expect(readdirSync(p.home).sort()).toEqual([".gitignore", "fl0.db", "flows", "worktrees"])
+    expect(execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: p.dir, encoding: "utf8" }).trim().split("\n")).toEqual([".fl0/.gitignore", ".fl0/flows/agent-smoke.json"])
+  })
+
+  it("leaves what is already there alone", () => {
+    const p = project()
+    p.init()
+    rmSync(join(p.home, "flows/agent-smoke.json"))
+    writeFileSync(join(p.home, ".gitignore"), "mine")
+    p.init()
+
+    expect(readdirSync(join(p.home, "flows"))).toEqual([])
+    expect(readFileSync(join(p.home, ".gitignore"), "utf8")).toBe("mine")
+  })
+
+  it("won't start in the folder that holds fl0's own .fl0", () => {
+    const dir = new Project(folder()).dir
+
+    expect(() => new Project(dir, { home: join(dir, ".fl0") })).toThrow("is fl0's own folder")
+  })
+
+  it("runs two folders side by side, each with its own Flows, and starts again on the same ports", async () => {
+    const [a, b] = [project(), project()]
+    const first = await a.up()
+    const second = await b.up()
+
+    expect(first.started).toBe(true)
+    expect(await health(first.instance.url)).toEqual({ ok: true, dir: a.dir })
+    expect(await health(second.instance.url)).toEqual({ ok: true, dir: b.dir })
+    expect(existsSync(join(a.home, "fl0.db")) && existsSync(join(b.home, "fl0.db"))).toBe(true)
+
+    rmSync(join(a.home, "flows/agent-smoke.json"))
+    expect(await (await fetch(`${first.instance.url}/api/flows`)).json()).toEqual([])
+    expect(await (await fetch(`${second.instance.url}/api/flows`)).json()).toHaveLength(1)
+
+    expect(await a.up()).toEqual({ instance: first.instance, started: false })
+    expect(await a.down()).toBe(true)
+    await expect(health(first.instance.apiUrl)).rejects.toThrow()
+    expect(await health(second.instance.url)).toEqual({ ok: true, dir: b.dir })
+
+    expect((await a.up()).instance).toMatchObject({ url: first.instance.url, apiUrl: first.instance.apiUrl })
+  }, 180_000)
+
+  it("doesn't stop a program that has since been given a recorded process id", async () => {
+    const p = project()
+    p.init()
+    const instance: Instance = { url: "http://localhost:1", apiUrl: "http://localhost:1", apiPort: 1, webPort: 1, pids: [process.ppid] }
+    writeFileSync(join(p.home, "server.json"), JSON.stringify(instance))
+
+    expect(await p.down()).toBe(false)
+    expect(() => process.kill(process.ppid, 0)).not.toThrow()
+  })
+})

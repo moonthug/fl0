@@ -8,6 +8,7 @@ import { makeEngine } from "./engine.ts"
 import { describeFlows, FlowFolder } from "./flows.ts"
 import { dbPath, fl0Home, flowsDir, libraryDir, release, repoRoot, workRepo } from "./paths.ts"
 import { currentPinning, needsRelease } from "./pinning.ts"
+import { Project } from "./project.ts"
 import { launcherPath, Releases, toolPaths } from "./releases.ts"
 import { printEvent } from "./run-printer.ts"
 import { describeRuns } from "./runs-list.ts"
@@ -146,6 +147,38 @@ async function watch(files: string[]) {
   return 0
 }
 
+// fl0 up: starts the server and web app for the folder it is run in, which keeps everything in its own .fl0/.
+async function up() {
+  try {
+    const project = new Project(cwd)
+    const { instance, started } = await project.up()
+    console.log(`${started ? "fl0 is up" : "fl0 was already up"} for ${project.dir}`)
+    console.log(`  canvas  ${instance.url}`)
+    console.log(`  api     ${instance.apiUrl}`)
+    console.log(`  files   ${project.home}`)
+
+    return 0
+  } catch (err) {
+    console.log((err as Error).message)
+
+    return 1
+  }
+}
+
+// fl0 down: stops what fl0 up started for this folder, and keeps its Flows, runs and ports.
+async function down() {
+  try {
+    const project = new Project(cwd)
+    console.log((await project.down()) ? `stopped fl0 for ${project.dir}` : `fl0 isn't running for ${project.dir}`)
+
+    return 0
+  } catch (err) {
+    console.log((err as Error).message)
+
+    return 1
+  }
+}
+
 // fl0 runs: lists the runs in fl0.db, newest first, with any that went over budget marked.
 async function runs() {
   const db = openDb(dbPath)
@@ -241,7 +274,9 @@ function triggerFrom(pairs: string[]) {
 
 function usage(code: number) {
   console.log([
-    "usage: pnpm fl0 validate [flows/*.json]",
+    "usage: pnpm fl0 up   start the server and canvas for this folder, with its own .fl0/",
+    "       pnpm fl0 down   stop them",
+    "       pnpm fl0 validate [flows/*.json]",
     "       pnpm fl0 flows [flows/*.json]   list each flow with its triggers",
     "       pnpm fl0 run <flow> [key=value ...]",
     "       pnpm fl0 runs   list runs, newest first, marking any that went over budget",
@@ -254,7 +289,7 @@ function usage(code: number) {
   return code
 }
 
-const commands: Record<string, (args: string[]) => Promise<number>> = { validate, flows, run, runs, watch, stop, release: releaseCommand, browse: browseCommand }
+const commands: Record<string, (args: string[]) => Promise<number>> = { up, down, validate, flows, run, runs, watch, stop, release: releaseCommand, browse: browseCommand }
 const [command, ...args] = process.argv.slice(2)
 const handler = command ? commands[command] : undefined
 

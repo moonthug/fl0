@@ -15,6 +15,8 @@ export type AppDeps = {
   versions: FlowVersions
   skills: () => SkillInfo[]
   catalog?: OutputCatalog
+  // The folder this fl0 works on, so a caller can tell it has reached the right one.
+  dir?: string
   // Where human nodes can ask; "ui" alone when left out.
   channels?: ChannelRegistry
   // The engine and the log it writes to; without them the server only edits flows.
@@ -24,10 +26,10 @@ export type AppDeps = {
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
-export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), runs }: AppDeps): Hono {
+export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, runs }: AppDeps): Hono {
   const app = new Hono()
 
-  app.get("/api/health", c => c.json({ ok: true }))
+  app.get("/api/health", c => c.json({ ok: true, ...(dir && { dir }) }))
 
   app.get("/api/skills", c => c.json(skills()))
 

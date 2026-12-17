@@ -1,13 +1,24 @@
 ---
-description: Start a Run of a fl0 Flow, follow it, or answer the question it waits on
-argument-hint: run <flow> [key=value…] | status [run] | answer <run> <text>
+description: Start fl0 for this folder, start a Run of a fl0 Flow, follow it, or answer the question it waits on
+argument-hint: up | down | run <flow> [key=value…] | status [run] | answer <run> <text>
 ---
 
 Remote-control fl0 through the fl0 MCP server's tools. The arguments are: $ARGUMENTS
 
-The first argument is the subcommand: `run`, `status` or `answer`. Follow the section below that matches it, reading the arguments after it as that section says. If it is missing or is none of the three, show the three forms below and stop.
+The first argument is the subcommand: `up`, `down`, `run`, `status` or `answer`. Follow the section below that matches it, reading the arguments after it as that section says. If it is missing or is none of the five, show the five forms below and stop.
 
 If a tool returns an error, show its message as it is and stop.
+
+## `up`
+
+Start fl0's server and canvas for this folder. Call the `up` tool, then show the canvas's address it returns. It is safe when fl0 is already up.
+
+## `down`
+
+Stop them.
+
+1. Call `get_run` with no id. If any Run is `running`, say which, warn that stopping fl0 stops it too, and ask before going on. If the tool says fl0 isn't running, go on.
+2. Call the `down` tool and say what it returned.
 
 ## `run <flow> [key=value…]`
 

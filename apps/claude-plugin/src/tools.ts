@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { ApiError, type Client, type Run, type RunEvent } from "./client.ts"
+import type { Project } from "./project.ts"
 
 export type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean }
 
@@ -20,7 +21,7 @@ const BULKY = new Set(["runId", "output", "entry", "trigger", "skills", "workspa
 // Kinds that end a Node's wait.
 const SETTLES = new Set(["node.answered", "node.timed-out", "node.finished", "node.failed", "node.started"])
 
-const text = (value: unknown): ToolResult => ({ content: [{ type: "text", text: JSON.stringify(value, null, 2) }] })
+const text = (value: unknown): ToolResult => ({ content: [{ type: "text", text: typeof value === "string" ? value : JSON.stringify(value, null, 2) }] })
 
 const failed = (error: unknown): ToolResult => {
   const message = error instanceof Error ? error.message : String(error)
@@ -60,8 +61,20 @@ export function followRun({ events, ...summary }: Run) {
   }
 }
 
-export function createTools(client: Client): Tool[] {
+export function createTools(client: Client, project: Project): Tool[] {
   return [
+    {
+      name: "up",
+      description: "Start fl0's server and canvas for this session's folder, creating its .fl0 folder if needed. Safe to call when it is already up. Returns the canvas's address.",
+      inputSchema: {},
+      handler: safely(() => project.up()),
+    },
+    {
+      name: "down",
+      description: "Stop the fl0 server and canvas of this session's folder, and any Run going on in them. Its Flows and past Runs are kept.",
+      inputSchema: {},
+      handler: safely(() => project.down()),
+    },
     {
       name: "list_flows",
       description: "List the Flows the fl0 server knows: each one's id, its name, and whether it is valid and so can be run.",

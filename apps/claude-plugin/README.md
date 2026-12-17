@@ -1,30 +1,46 @@
 # fl0 Claude Code plugin
 
-The remote control for a running fl0 server: start a Run of a Flow, follow it and answer its questions from a Claude Code session. Nothing here runs a Flow itself: the server's engine does.
+fl0 in any folder, from a Claude Code session: start its server and canvas, start a Run of a Flow, follow it and answer its questions. Nothing here runs a Flow itself: the server's engine does.
 
 ## Use it
 
 ```sh
-pnpm install                              # once, from the repo root: the plugin runs from source with tsx
-pnpm dev                                  # the fl0 server, on http://localhost:4317
-claude --plugin-dir apps/claude-plugin    # a session with the plugin loaded
+pnpm install                                        # once, from the fl0 repo's root: the plugin runs from source with tsx
+cd ~/my-project
+claude --plugin-dir <fl0 repo>/apps/claude-plugin   # a session with the plugin loaded
+/fl0 up                                             # in the session: start fl0 for ~/my-project
 ```
 
-The plugin talks to `http://localhost:4317`. Set `FL0_URL` before starting `claude` to point it at another fl0 server.
+`/fl0 up` keeps everything for a folder in its own `.fl0/`, so each folder has its own fl0 and several can be up at once:
+
+| Path | What it is |
+|---|---|
+| `.fl0/flows/` | The folder's Flows; a new folder starts with `agent-smoke`. The only part git doesn't ignore |
+| `.fl0/fl0.db` | Its Runs |
+| `.fl0/worktrees/` | Its Runs' worktrees |
+| `.fl0/server.json`, `.fl0/server.log` | Where the server and canvas are, and what they printed |
+
+It picks free ports and uses the same ones next time if it can. The server and canvas listen on this machine only, and stay up after the session ends, until `/fl0 down`. `fl0 up` and `fl0 down` in a terminal do the same.
+
+The other commands use the folder's own server. Set `FL0_URL` before starting `claude` to use another one, such as `http://localhost:4317` for `pnpm dev`.
+
+A folder's server runs Flows when asked. Only `fl0 watch` starts them from their cron and adapter triggers.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `/fl0 up` | Starts the server and canvas for this folder, and gives the canvas's address |
+| `/fl0 down` | Stops them, asking first if a Run is going on |
 | `/fl0 run <flow> [key=value…]` | Starts a Run of the Flow, with the `key=value` pairs as its trigger data, and reports the Run's id |
 | `/fl0 status [run]` | Says what the Run is doing: running, waiting (with the question) or finished. With no Run, the latest Runs |
 | `/fl0 answer <run> <text>` | Answers the human Node the Run is waiting on |
 
-All three are one command, `commands/fl0.md`, which reads its first argument as the subcommand. If another command in the session is also named `fl0`, type it in full: `/fl0:fl0 run …`.
+All five are one command, `commands/fl0.md`, which reads its first argument as the subcommand. If another command in the session is also named `fl0`, type it in full: `/fl0:fl0 run …`.
 
 ## Tools
 
-The MCP server `fl0` (`src/server.ts`, over stdio) has five tools, each a call to the fl0 API:
+The MCP server `fl0` (`src/server.ts`, over stdio) has seven tools. `up` and `down` run the fl0 CLI beside the plugin; the rest each call the fl0 API:
 
 | Tool | API call | Returns |
 |---|---|---|

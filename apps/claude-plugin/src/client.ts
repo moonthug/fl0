@@ -1,3 +1,5 @@
+import { projectDir, projectUrl } from "./project.ts"
+
 export type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
 export type Issue = { path: string; message: string }
@@ -43,21 +45,25 @@ export interface Client {
   saveFlow(id: string, flow: unknown): Promise<Saved>
 }
 
-const DEFAULT_URL = "http://localhost:4317"
-
-// The server listens on FL0_PORT's default unless FL0_URL says where else it is.
+// FL0_URL if set, else the server `fl0 up` started for the session's folder. No default: it could be another folder's server.
 export function baseUrlFrom(env: Record<string, string | undefined>): string {
-  return (env.FL0_URL?.trim() || DEFAULT_URL).replace(/\/+$/, "")
+  const dir = projectDir(env)
+  const url = env.FL0_URL?.trim() || projectUrl(dir)
+  if (!url) throw new ApiError(`fl0 isn't running for ${dir}; start it with /fl0 up`)
+
+  return url.replace(/\/+$/, "")
 }
 
-export function createClient({ baseUrl = baseUrlFrom(process.env), fetch = globalThis.fetch as Fetch }: { baseUrl?: string; fetch?: Fetch } = {}): Client {
+export function createClient({ baseUrl, fetch = globalThis.fetch as Fetch }: { baseUrl?: string; fetch?: Fetch } = {}): Client {
   const call = async <T>(method: string, path: string, body?: unknown): Promise<T> => {
+    // Looked up on each call, so a server started after this session is found.
+    const base = baseUrl ?? baseUrlFrom(process.env)
     let res: Response
     try {
-      res = await fetch(`${baseUrl}${path}`, { method, ...(body !== undefined && { body: JSON.stringify(body), headers: { "content-type": "application/json" } }) })
+      res = await fetch(`${base}${path}`, { method, ...(body !== undefined && { body: JSON.stringify(body), headers: { "content-type": "application/json" } }) })
     } catch {
       // fetch only throws when nothing answered, and the likeliest cause is that the server isn't running.
-      throw new ApiError(`no fl0 server at ${baseUrl}; start it with pnpm dev`)
+      throw new ApiError(`no fl0 server at ${base}; start it with /fl0 up`)
     }
 
     const json = (await res.json().catch(() => undefined)) as { error?: unknown; issues?: Issue[] } | undefined
