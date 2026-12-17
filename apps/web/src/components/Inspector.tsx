@@ -4,7 +4,7 @@ import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import type { FlowPatch } from "../lib/draft.ts"
 import { markdownBlocks, type Span } from "../lib/markdown.ts"
-import { flowRuns, newestNodeRun, nodeAttempts, type NodeLog, type NodeLogEntry, type RunSummary } from "../lib/runLog.ts"
+import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type NodeLog, type NodeLogEntry, type RunSummary } from "../lib/runLog.ts"
 import {
   checkFlowId, checkId, DEFAULT_BRANCH, edgeFields, flowFields, flowIssues, issuesFor, nodeFields, type Field, type FlowField,
 } from "../lib/schemaForm.ts"
@@ -285,11 +285,12 @@ function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
       <div className="flex items-center gap-2 text-xs">
         <select className="select select-xs min-w-0 flex-1" aria-label="Run" value={run.id} onChange={e => pick(e.target.value)}>
           {runs.map((r, i) => (
-            <option key={r.id} value={r.id}>{i === 0 ? "latest · " : ""}{r.id.slice(0, 8)} · {r.status} · {new Date(r.startedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</option>
+            <option key={r.id} value={r.id}>{runLabel(r, i === 0)}</option>
           ))}
         </select>
         <button type="button" className="btn btn-ghost btn-xs" onClick={() => setRefresh(n => n + 1)}>Refresh</button>
       </div>
+      {overrunOf(run) && <p role="status" className="text-xs font-medium text-warning">{overrunOf(run)}</p>}
       {!pickedRun && run.id !== latest.id && (
         <p className="text-xs opacity-60">From an earlier Run: the latest Run (<code>{latest.id.slice(0, 8)}</code>, {latest.status}) has not reached this node.</p>
       )}

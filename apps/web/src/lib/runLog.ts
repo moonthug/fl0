@@ -6,6 +6,7 @@ export type RunSummary = {
   status: string
   startedAt: string
   finishedAt?: string
+  overspentUsd?: number
 }
 
 export type NodeLogEntry =
@@ -38,6 +39,17 @@ export type NodeLog = { status: NodeStatus; costUsd: number; entries: NodeLogEnt
 
 // A Run the node ran in, with what it did on each pass.
 export type NodeRun = { run: RunSummary; attempts: NodeLog[] }
+
+// How far a Run went over its budget, shown beside it so an overrun can't pass unseen.
+export function overrunOf(run: RunSummary): string | undefined {
+  return run.overspentUsd ? `Over budget by $${run.overspentUsd.toFixed(2)}` : undefined
+}
+
+// A Run's line in the picker; kept short so the start time still shows at the inspector's width, with ⚠ for an overrun.
+export function runLabel(run: RunSummary, latest: boolean): string {
+  const started = new Date(run.startedAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+  return `${latest ? "latest · " : ""}${run.id.slice(0, 8)} · ${run.status}${run.overspentUsd ? " ⚠" : ""} · ${started}`
+}
 
 // A Flow's Runs, newest first.
 export function flowRuns(runs: RunSummary[], flowId: string): RunSummary[] {

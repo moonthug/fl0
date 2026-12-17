@@ -38,5 +38,14 @@ describe("SqliteEventLog", () => {
     expect(log.runs().map(r => [r.id, r.status])).toEqual([["running", "running"], ["waiting", "waiting"], ["done", "stuck"]])
     expect(log.runs()[2]).toEqual({ id: "done", flowId: "f", flowVersion: 2, status: "stuck", startedAt: expect.any(String), finishedAt: finished.at })
     expect(log.runs()[0]).not.toHaveProperty("finishedAt")
+    expect(log.runs()[2]).not.toHaveProperty("overspentUsd")
+  })
+
+  it("lists how far a run went over its budget", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append({ kind: "run.started", runId: "over", flowId: "f", flowVersion: 1, trigger: {} })
+    log.append({ kind: "run.finished", runId: "over", status: "succeeded", overspentUsd: 1.5 })
+
+    expect(log.runs()[0]).toMatchObject({ id: "over", status: "succeeded", overspentUsd: 1.5 })
   })
 })

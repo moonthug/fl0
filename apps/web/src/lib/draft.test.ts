@@ -200,7 +200,7 @@ describe("emptyFlow", () => {
 describe("updateFlow", () => {
   it("changes the Flow's own fields and leaves its nodes alone", () => {
     const flow = twoNodes()
-    const next = updateFlow(flow, { id: "ticket-to-pr", name: "Ticket to PR", policy: { budgetUsd: 2, guard: ["gh pr merge"], protect: ["flows/**"] } })
+    const next = updateFlow(flow, { id: "ticket-to-pr", name: "Ticket to PR", policy: { budgetUsd: 2, minNodeUsd: 1, guard: ["gh pr merge"], protect: ["flows/**"] } })
     expect(next).toMatchObject({ id: "ticket-to-pr", name: "Ticket to PR", policy: { budgetUsd: 2, guard: ["gh pr merge"], protect: ["flows/**"] } })
     expect(next.nodes).toBe(flow.nodes)
     expect(validateFlow(next).ok).toBe(true)

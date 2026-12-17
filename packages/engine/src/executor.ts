@@ -35,7 +35,7 @@ export interface RunContext {
   data: TemplateData
   workspace: string
   policy: Flow["policy"]
-  // What is left of policy.budgetUsd before this node starts; a node that spends money keeps under it.
+  // What is left of policy.budgetUsd before this node starts, less policy.reserveUsd (none on the fallback path); a node that spends money keeps under it.
   remainingUsd: number
   // The agent session this node last finished with, for `session: "resume"`.
   session?: string

@@ -179,6 +179,8 @@ describe("AgentExecutor", () => {
     const withBudget = (budgetUsd: number, ...agents: Record<string, unknown>[]) => {
       const f = agentFlow(...agents)
       f.policy.budgetUsd = budgetUsd
+      // No reserve, so these see the executor's own capping; engine.test.ts covers the reserve.
+      f.policy.reserveUsd = 0
 
       return f
     }

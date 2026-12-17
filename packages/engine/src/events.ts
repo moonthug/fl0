@@ -26,7 +26,8 @@ export type RunEvent =
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
   // The run was stopped, or a node failed uncaught, and it took its failure edge from "run"; it finishes with this status once that path is done.
   | { kind: "run.failed-over"; runId: string; status: RunStatus; reason: string; cause: string }
-  | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string }
+  // overspentUsd: how far the run's spend went past policy.budgetUsd, set only when it did.
+  | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string; overspentUsd?: number }
   | { kind: "workspace.opened"; runId: string; workspace: Workspace }
   | { kind: "workspace.removed"; runId: string; path: string }
   | { kind: "workspace.kept"; runId: string; path: string; reason: string }

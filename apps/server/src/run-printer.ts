@@ -62,6 +62,6 @@ export function printEvent(e: Stamped) {
     case "workspace.kept":
       return console.log(`  ⎇ kept: ${e.reason}`)
     case "run.finished":
-      return console.log(`${e.status}${e.reason ? `: ${e.reason}` : ""}`)
+      return console.log(`${e.status}${e.overspentUsd ? `, over budget by $${e.overspentUsd.toFixed(2)}` : ""}${e.reason ? `: ${e.reason}` : ""}`)
   }
 }

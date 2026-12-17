@@ -161,8 +161,17 @@ export const Edge = z.object({
 // `guard`: regexes a Bash command may not match. `protect`: globs, relative to the workspace, that agents may not change.
 export const Policy = z.object({
   budgetUsd: z.number().positive(),
+  // A node that spends money isn't started with less than this (or its own budget, if lower) left: a turn or two can't finish its work.
+  minNodeUsd: z.number().nonnegative().default(1),
+  // Held back from what a node is offered, since the SDK's cap can overshoot by a turn; unset is 10% of budgetUsd.
+  reserveUsd: z.number().nonnegative().optional(),
   guard: z.array(z.string()).default([]),
   protect: z.array(z.string()).default([]),
+}).superRefine((p, ctx) => {
+  // A reserve of the whole budget would keep every agent from starting, so say so at validate time, not on the first run.
+  if (p.reserveUsd !== undefined && p.reserveUsd >= p.budgetUsd) {
+    ctx.addIssue({ code: "custom", path: ["reserveUsd"], message: `reserveUsd ($${p.reserveUsd}) must be less than budgetUsd ($${p.budgetUsd})` })
+  }
 })
 
 // Where a run's nodes work: the folder fl0 runs in, or a git worktree of its own on a branch named from the trigger.
