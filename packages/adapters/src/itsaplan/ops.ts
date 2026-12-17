@@ -88,6 +88,16 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       },
     }),
 
+    readIssue: op({
+      input: IssueRef,
+      output: z.object({ issue: Issue }),
+      run: async ({ key }) => {
+        const { project, raw } = await (await plan()).issue(key)
+
+        return { issue: project.toIssue(raw) }
+      },
+    }),
+
     moveIssue: op({
       // column names one column, for when several share a stateType, such as In Progress and In Review; assignee hands the issue to a member as it moves.
       // from moves it only while it sits in that column, so a late answer can't pull back a ticket that is already being built.

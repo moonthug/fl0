@@ -166,6 +166,38 @@ describe("openPullRequest", () => {
   })
 })
 
+describe("readReview", () => {
+  const review = {
+    state: "CHANGES_REQUESTED", url: "https://x/pull/3#pullrequestreview-1", body: "Only the reviews should change model.\n", author: { login: "ann" },
+    comments: { nodes: [
+      { path: "flows/a.json", line: 12, originalLine: 12, body: "Drop this." },
+      { path: "b.ts", line: null, originalLine: 4, body: "Outdated, but still true." },
+      { path: "c.ts", line: null, originalLine: null, body: "On the file." },
+    ] },
+  }
+
+  it("reads a review's summary and line comments by its node id, and writes them as Markdown", async () => {
+    const { github, calls } = adapter([["api graphql", ok({ data: { node: review } })]])
+
+    expect(await runOp(github, "readReview", { reviewId: "PRR_1" })).toEqual({
+      state: "CHANGES_REQUESTED", author: "ann", url: review.url, body: review.body,
+      comments: [
+        { path: "flows/a.json", line: 12, body: "Drop this." },
+        { path: "b.ts", line: 4, body: "Outdated, but still true." },
+        { path: "c.ts", line: null, body: "On the file." },
+      ],
+      markdown: "Only the reviews should change model.\n\n**`flows/a.json` line 12:** Drop this.\n\n**`b.ts` line 4:** Outdated, but still true.\n\n**`c.ts`:** On the file.",
+    })
+    expect(calls.at(-1)!.args).toEqual(expect.arrayContaining(["api", "graphql", "-f", "id=PRR_1"]))
+  })
+
+  it("fails when there is no such review", async () => {
+    const { github } = adapter([["api graphql", ok({ data: { node: null } })]])
+
+    await expect(runOp(github, "readReview", { reviewId: "PRR_x" })).rejects.toThrow(/no review PRR_x/)
+  })
+})
+
 describe("comment, react, requestReviewer, listPullRequests", () => {
   it("comments on a PR with the body as a raw field", async () => {
     const { github, calls } = adapter([["api --method POST", ok({ id: 9, html_url: "https://x/9" })]])

@@ -15,3 +15,7 @@ A human node with answer options, such as yes or no, should take a single click,
 - **Matrix widgets that post the answer as the person.** Rejected: they show only in a side panel on Element Web and Desktop, not on a phone, and not in the message.
 - **A widget that posts to an fl0 endpoint, with the person proven by Matrix OpenID.** Rejected: fl0 would need a public endpoint and OpenID checks. The thread would also stop being the one record of the answer, so catch-up would need a second path.
 - **Rocket.Chat's legacy attachment buttons.** Rejected: they can't open a form, and a click posts text as the person, which reads as a typed reply.
+
+## Addendum: the answer rides in a block, not customFields
+
+Rocket.Chat refuses a message's `customFields` unless an admin turns on `Message_CustomFields_Enabled`, which is off by default. Even then, the default `Message_CustomFields` schema allows only `priority`. So the App's reply carries `{ value, by }` as JSON in the id of a block starting with `fl0.answer:`, and the channel reads that instead. Rocket.Chat stores and returns a message's blocks unchanged, so the answer needs no workspace setting.

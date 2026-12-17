@@ -11,6 +11,11 @@ const flowJson = JSON.parse(readFileSync(new URL("../../../flows/fl0-pr-merge.js
 const ok = (value: unknown): GhResult => ({ exitCode: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" })
 const fail = (stderr: string): GhResult => ({ exitCode: 1, stdout: "", stderr })
 const SHIPPED = 103
+const READY = 101
+const REVIEW = {
+  state: "CHANGES_REQUESTED", url: "https://github.com/moonthug/fl0/pull/7#pullrequestreview-1", body: "Errors must still print.", author: { login: "alex" },
+  comments: { nodes: [{ path: "apps/server/src/cli.ts", line: 40, originalLine: 40, body: "This hides errors too." }] },
+}
 
 type Setup = {
   mergeable?: boolean | null
@@ -22,12 +27,14 @@ type Setup = {
   resolved?: boolean
   checksExit?: number
   merge?: GhResult[]
+  review?: "APPROVED" | "CHANGES_REQUESTED"
+  delegate?: string | null
 }
 
 // The real Flow and store nodes on a stubbed gh and git; the rebase script, the checks gate and the agent answer by node id.
 function setup(o: Setup = {}) {
   const plan = fakePlan()
-  plan.add({ title: "Add a --quiet flag", columnId: 105 })
+  plan.add({ title: "Add a --quiet flag", columnId: 105, delegateUserId: o.delegate === null ? null : "u-bot" })
   const ghCalls: string[][] = []
   const gitCalls: string[][] = []
   const merges = [...(o.merge ?? [ok({ sha: "m1", merged: true })])]
@@ -52,6 +59,7 @@ function setup(o: Setup = {}) {
       if (line === "api repos/moonthug/fl0/pulls/7") return ok(pr)
       if (line.startsWith("api repos/moonthug/fl0/collaborators/")) return ok({ permission: o.permission ?? "write" })
       if (line.startsWith("api --method PUT repos/moonthug/fl0/pulls/7/merge")) return merges.length > 1 ? merges.shift()! : merges[0]!
+      if (line.startsWith("api graphql")) return ok({ data: { node: REVIEW } })
       if (line.startsWith("api --method POST repos/moonthug/fl0/issues/7/comments")) return ok({ id: 1, html_url: "https://github.com/moonthug/fl0/pull/7#c1" })
 
       return fail(`unstubbed ${line}`)
@@ -93,7 +101,7 @@ function setup(o: Setup = {}) {
 
   const log = new MemoryEventLog()
   const engine = new Engine({ log, workspaces, sleep: async () => {}, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters) } })
-  const trigger = { number: 7, url: pr.html_url, head: "fl0/tst-1", reviewId: "r1", state: "APPROVED", author: "alex", body: "", commit: o.commit ?? "abc1234" }
+  const trigger = { number: 7, url: pr.html_url, head: "fl0/tst-1", reviewId: "r1", state: o.review ?? "APPROVED", author: "alex", body: "", commit: o.commit ?? "abc1234" }
   const done = engine.run(engine.start(Flow.parse(flowJson), trigger))
 
   const mergeCalls = () => ghCalls.filter(c => c[2] === "PUT")
@@ -116,8 +124,41 @@ describe("fl0-pr-merge", () => {
     expect(validateFlow(flowJson, { adapters })).toMatchObject({ ok: true })
   })
 
-  it("starts on an approving review", () => {
-    expect(flowJson.nodes[0]).toMatchObject({ adapter: "github", event: "pr.review", config: { states: "APPROVED" } })
+  it("starts on an approving review, or one asking for changes", () => {
+    expect(flowJson.nodes[0]).toMatchObject({ adapter: "github", event: "pr.review", config: { states: "APPROVED,CHANGES_REQUESTED" } })
+  })
+
+  describe("on changes requested", () => {
+    const changes = (o: Setup = {}) => setup({ review: "CHANGES_REQUESTED", ...o })
+    const ticketComments = (plan: ReturnType<typeof fakePlan>) => plan.calls.filter(c => c.tool === "add_comment").map(c => c.args.body as string)
+
+    it("puts the review, with its line comments, on fl0-bot's ticket and moves the ticket back to Todo for Ticket to PR", async () => {
+      const { plan, mergeCalls, pushes, comments, ran, done } = changes()
+
+      expect(await done).toMatchObject({ status: "succeeded" })
+      expect(ticketComments(plan)).toEqual([
+        "**Review of PR #7: changes requested by alex**\nhttps://github.com/moonthug/fl0/pull/7\n\nErrors must still print.\n\n**`apps/server/src/cli.ts` line 40:** This hides errors too.\n\nfl0 reworks the PR from this review in the same branch and PR.",
+      ])
+      expect(plan.issues[0]!.columnId).toBe(READY)
+      expect(mergeCalls()).toEqual([])
+      expect(pushes()).toEqual([])
+      expect(comments()).toEqual([])
+      expect(ran).toEqual([])
+    })
+
+    it.each([
+      ["a reviewer without write access", { permission: "read" }],
+      ["a PR fl0 didn't open", { author: "someone" }],
+      ["a closed PR", { state: "closed" }],
+      ["a ticket delegated to no one, which a person reworks", { delegate: null }],
+    ] as [string, Setup][])("leaves alone %s", async (_, o) => {
+      const { plan, mergeCalls, done } = changes(o)
+
+      expect(await done).toMatchObject({ status: "succeeded" })
+      expect(ticketComments(plan)).toEqual([])
+      expect(plan.issues[0]!.columnId).toBe(105)
+      expect(mergeCalls()).toEqual([])
+    })
   })
 
   it("squash-merges a clean PR at the approved commit, then moves its ticket to Done", async () => {
@@ -198,7 +239,7 @@ describe("fl0-pr-merge", () => {
 
     expect((await done).status).toBe("failed")
     expect(mergeCalls()).toHaveLength(3)
-    expect(comments()).toEqual([expect.stringMatching(/^fl0 couldn't merge this after its approval: merge: .*Head branch was modified/)])
+    expect(comments()).toEqual([expect.stringMatching(/^fl0 couldn't act on this review: merge: .*Head branch was modified/)])
   })
 
   it("merges on a retry after a passing server error", async () => {

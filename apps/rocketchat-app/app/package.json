@@ -1,0 +1,6 @@
+{
+  "name": "fl0-rocketchat-app",
+  "private": true,
+  "description": "rc-apps reads the engine version here; installs come from ../package.json.",
+  "devDependencies": { "@rocket.chat/apps-engine": "^1.69.0" }
+}

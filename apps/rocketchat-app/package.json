@@ -1,0 +1,16 @@
+{
+  "name": "@fl0/rocketchat-app",
+  "private": true,
+  "scripts": {
+    "package": "cd app && rc-apps package",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@rocket.chat/apps-cli": "^1.14.0",
+    "@rocket.chat/apps-engine": "^1.69.0",
+    "@rocket.chat/icons": "^0.53.0",
+    "@rocket.chat/ui-kit": "^3.0.0",
+    "typescript": "~5.9.3"
+  }
+}
