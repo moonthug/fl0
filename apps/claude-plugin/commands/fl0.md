@@ -1,6 +1,6 @@
 ---
 description: Start fl0 for this folder, start a Run of a fl0 Flow, follow it, or answer the question it waits on
-argument-hint: up | down | run <flow> [key=value…] | status [run] | answer <run> <text>
+argument-hint: up [--host] | down | run <flow> [key=value…] | status [run] | answer <run> <text>
 ---
 
 Remote-control fl0 through the fl0 MCP server's tools. The arguments are: $ARGUMENTS
@@ -9,9 +9,11 @@ The first argument is the subcommand: `up`, `down`, `run`, `status` or `answer`.
 
 If a tool returns an error, show its message as it is and stop.
 
-## `up`
+## `up [--host]`
 
-Start fl0's server and canvas for this folder. Call the `up` tool, then show the canvas's address it returns. It is safe when fl0 is already up.
+Start fl0's server and canvas for this folder. Call the `up` tool, with `network` set to true when the argument `--host` is given, then show the addresses it returns. It is safe when fl0 is already up.
+
+`--host` opens the canvas to other machines, such as over a VPN. Pass it on only when it was typed, and repeat the tool's warning that anyone who can reach those addresses can start Runs on this machine.
 
 ## `down`
 

@@ -69,6 +69,24 @@ describe("a folder's own fl0", () => {
     expect((await a.up()).instance).toMatchObject({ url: first.instance.url, apiUrl: first.instance.apiUrl })
   }, 180_000)
 
+  it("opens the canvas to the network when asked, and closes it again when not", async () => {
+    const p = project()
+    const open = await p.up({ network: true })
+    const ip = open.instance.networkUrls?.[0]
+
+    expect(open.instance.network).toBe(true)
+    // A machine with no network has no address to try.
+    if (ip) expect(await health(ip)).toEqual({ ok: true, dir: p.dir })
+    // The server itself never leaves this machine.
+    if (ip) await expect(fetch(ip.replace(`:${open.instance.webPort}`, `:${open.instance.apiPort}`) + "/api/health")).rejects.toThrow()
+
+    const closed = await p.up()
+    expect(closed.started).toBe(true)
+    expect(closed.instance).not.toHaveProperty("network")
+    expect(closed.instance.url).toBe(open.instance.url)
+    if (ip) await expect(fetch(`${ip}/api/health`, { signal: AbortSignal.timeout(3000) })).rejects.toThrow()
+  }, 180_000)
+
   it("doesn't stop a program that has since been given a recorded process id", async () => {
     const p = project()
     p.init()

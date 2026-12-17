@@ -38,11 +38,11 @@ describe("the plugin's files", () => {
     expect(frontmatter).toMatch(/^description: \S/m)
     expect(frontmatter).toMatch(/^argument-hint: up .*down.*run.*status.*answer/m)
     expect(intro).toContain("$ARGUMENTS")
-    expect(Object.keys(sections)).toEqual(["`up`", "`down`", "`run <flow> [key=value…]`", "`status [run]`", "`answer <run> <text>`"])
+    expect(Object.keys(sections)).toEqual(["`up [--host]`", "`down`", "`run <flow> [key=value…]`", "`status [run]`", "`answer <run> <text>`"])
     expect(body).not.toMatch(/workflow|pipeline|\/fl0:/i)
   })
 
-  it.each([["`up`", "up"], ["`down`", "down"], ["`run <flow> [key=value…]`", "start_run"], ["`status [run]`", "get_run"], ["`answer <run> <text>`", "answer"]])("has the subcommand %s, which calls %s", (heading, toolName) => {
+  it.each([["`up [--host]`", "up"], ["`down`", "down"], ["`run <flow> [key=value…]`", "start_run"], ["`status [run]`", "get_run"], ["`answer <run> <text>`", "answer"]])("has the subcommand %s, which calls %s", (heading, toolName) => {
     expect(command().sections[heading]).toContain(`\`${toolName}\` tool`)
   })
 

@@ -22,6 +22,8 @@ claude --plugin-dir <fl0 repo>/apps/claude-plugin   # a session with the plugin 
 
 It picks free ports and uses the same ones next time if it can. The server and canvas listen on this machine only, and stay up after the session ends, until `/fl0 down`. `fl0 up` and `fl0 down` in a terminal do the same.
 
+`fl0 up --host` (or `/fl0 up --host`) also opens the canvas to other machines, at each of this machine's network addresses, for example over a VPN. The server stays on this machine, behind the canvas. fl0 has no login, so anyone who can reach those addresses can start Runs here. To reach it by a host name rather than an address, list the name in `FL0_ALLOWED_HOSTS` before `fl0 up`. Plain `fl0 up` closes it again.
+
 The other commands use the folder's own server. Set `FL0_URL` before starting `claude` to use another one, such as `http://localhost:4317` for `pnpm dev`.
 
 A folder's server runs Flows when asked. Only `fl0 watch` starts them from their cron and adapter triggers.
@@ -30,7 +32,7 @@ A folder's server runs Flows when asked. Only `fl0 watch` starts them from their
 
 | Command | What it does |
 |---|---|
-| `/fl0 up` | Starts the server and canvas for this folder, and gives the canvas's address |
+| `/fl0 up [--host]` | Starts the server and canvas for this folder, and gives the canvas's address. `--host` opens the canvas to the network |
 | `/fl0 down` | Stops them, asking first if a Run is going on |
 | `/fl0 run <flow> [key=value…]` | Starts a Run of the Flow, with the `key=value` pairs as its trigger data, and reports the Run's id |
 | `/fl0 status [run]` | Says what the Run is doing: running, waiting (with the question) or finished. With no Run, the latest Runs |

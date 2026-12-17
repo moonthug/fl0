@@ -20,7 +20,7 @@ const said = (result: Awaited<ReturnType<Tool["handler"]>>) => JSON.parse(result
 
 const at = (seq: number) => ({ runId: "r1", seq, at: `t${seq}` })
 
-const project: Project = { up: async () => "fl0 is up", down: async () => { throw new Error("can't stop fl0") } }
+const project: Project = { up: async network => (network ? "fl0 is up for the network" : "fl0 is up"), down: async () => { throw new Error("can't stop fl0") } }
 
 describe("the fl0 tools", () => {
   it("are the ones the commands use, each described", () => {
@@ -182,6 +182,7 @@ describe("the fl0 tools", () => {
     const tools = createTools(client(), project)
 
     expect(await tool(tools, "up").handler({})).toEqual({ content: [{ type: "text", text: "fl0 is up" }] })
+    expect(await tool(tools, "up").handler({ network: true })).toEqual({ content: [{ type: "text", text: "fl0 is up for the network" }] })
     expect(await tool(tools, "down").handler({})).toEqual({ isError: true, content: [{ type: "text", text: "can't stop fl0" }] })
   })
 })

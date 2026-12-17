@@ -51,7 +51,7 @@ A run's local commits are never signed: they are drafts, and `FL0_GITHUB_SIGN_CO
 Put the launcher on your `PATH` once, for example with `ln -s ~/.fl0/bin/fl0 ~/.local/bin/fl0`. Then, in any folder:
 
 ```bash
-fl0 up               # start the server and canvas, with everything in this folder's own .fl0/
+fl0 up               # start the server and canvas, with everything in this folder's own .fl0/; --host opens the canvas to the network
 fl0 run agent-smoke  # run, flows, runs, stop and watch use that .fl0 too, from anywhere inside the folder
 fl0 watch            # start its Flows from their cron and adapter triggers
 fl0 down             # stop the server and canvas

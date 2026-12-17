@@ -1,11 +1,15 @@
 import { execFileSync, spawn } from "node:child_process"
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
+import { networkInterfaces } from "node:os"
 import { join, resolve } from "node:path"
 import { fl0Home, repoRoot } from "./paths.ts"
 
 // What .fl0/server.json holds: where this folder's server and web app are, and the processes to stop.
-export type Instance = { url: string; apiUrl: string; apiPort: number; webPort: number; pids: number[] }
+// network: the canvas also listens on every interface, at networkUrls; the server stays on this machine either way.
+export type Instance = { url: string; apiUrl: string; apiPort: number; webPort: number; pids: number[]; network?: boolean; networkUrls?: string[] }
+
+export type UpOptions = { network?: boolean }
 
 export type ProjectOptions = { root?: string; home?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }
 
@@ -45,11 +49,11 @@ export class Project {
     if (isNew) copyFileSync(join(this.root, "flows/agent-smoke.json"), join(flows, "agent-smoke.json"))
   }
 
-  async up(): Promise<{ instance: Instance; started: boolean }> {
+  async up({ network = false }: UpOptions = {}): Promise<{ instance: Instance; started: boolean }> {
     const last = this.read()
-    if (last && (await this.isReady(last))) return { instance: last, started: false }
+    if (last && !!last.network === network && (await this.isReady(last))) return { instance: last, started: false }
 
-    // Half of it may still be up, such as a server whose web app died.
+    // Half of it may still be up, such as a server whose web app died, or it listens where it was asked not to.
     if (last) await this.down()
     this.init()
 
@@ -58,9 +62,10 @@ export class Project {
     const env = this.serverEnv(apiPort)
     const pids = [
       this.launch("apps/server", "tsx", ["src/server.ts"], env),
-      this.launch("apps/web", "vite", ["--port", String(webPort), "--strictPort", "--bypass-lock"], env),
+      this.launch("apps/web", "vite", ["--port", String(webPort), "--strictPort", "--bypass-lock", ...(network ? ["--host", "0.0.0.0"] : [])], env),
     ]
-    const instance = { url: `http://localhost:${webPort}`, apiUrl: `http://localhost:${apiPort}`, apiPort, webPort, pids }
+    const local: Instance = { url: `http://localhost:${webPort}`, apiUrl: `http://localhost:${apiPort}`, apiPort, webPort, pids }
+    const instance = network ? { ...local, network, networkUrls: addresses().map(a => `http://${a}:${webPort}`) } : local
     writeFileSync(this.file, `${JSON.stringify(instance, null, 2)}\n`)
 
     const deadline = Date.now() + this.timeoutMs
@@ -155,6 +160,11 @@ export class Project {
       return false
     }
   }
+}
+
+// This machine's IPv4 addresses that other machines can reach it at, such as its LAN or VPN ones.
+function addresses(): string[] {
+  return Object.values(networkInterfaces()).flatMap(list => (list ?? []).filter(a => a.family === "IPv4" && !a.internal).map(a => a.address))
 }
 
 const pause = (ms: number) => new Promise(done => setTimeout(done, ms))
