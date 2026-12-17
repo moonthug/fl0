@@ -1,3 +1,4 @@
+import type { Project } from "./project.ts"
 import { describe, expect, it, vi } from "vitest"
 import { ApiError, type Client } from "./client.ts"
 import { createTools, followRun, type Tool } from "./tools.ts"
@@ -19,28 +20,30 @@ const said = (result: Awaited<ReturnType<Tool["handler"]>>) => JSON.parse(result
 
 const at = (seq: number) => ({ runId: "r1", seq, at: `t${seq}` })
 
-describe("the fl0 tools", () => {
-  it("are the five the ticket names, each described", () => {
-    const tools = createTools(client())
+const project: Project = { up: async () => "fl0 is up", down: async () => { throw new Error("can't stop fl0") } }
 
-    expect(tools.map(t => t.name)).toEqual(["list_flows", "start_run", "get_run", "answer", "save_flow"])
+describe("the fl0 tools", () => {
+  it("are the ones the commands use, each described", () => {
+    const tools = createTools(client(), project)
+
+    expect(tools.map(t => t.name)).toEqual(["up", "down", "list_flows", "start_run", "get_run", "answer", "save_flow"])
     for (const t of tools) expect(t.description.length).toBeGreaterThan(20)
   })
 
   it("speak of Flows and Runs, never workflows, jobs or steps", () => {
-    for (const t of createTools(client())) expect(t.description).not.toMatch(/workflow|pipeline|job|step/i)
+    for (const t of createTools(client(), project)) expect(t.description).not.toMatch(/workflow|pipeline|job|step/i)
   })
 
   it("list_flows lists the Flows", async () => {
     const c = client({ listFlows: vi.fn(async () => [{ id: "a", ok: true, name: "A" }]) })
 
-    expect(said(await tool(createTools(c), "list_flows").handler({}))).toEqual([{ id: "a", ok: true, name: "A" }])
+    expect(said(await tool(createTools(c, project), "list_flows").handler({}))).toEqual([{ id: "a", ok: true, name: "A" }])
   })
 
   it("start_run starts the Flow with its trigger", async () => {
     const c = client()
 
-    const result = await tool(createTools(c), "start_run").handler({ flowId: "a", trigger: { ticket: "FL0-1" } })
+    const result = await tool(createTools(c, project), "start_run").handler({ flowId: "a", trigger: { ticket: "FL0-1" } })
 
     expect(c.startRun).toHaveBeenCalledWith("a", { ticket: "FL0-1" })
     expect(said(result)).toEqual({ runId: "r1" })
@@ -50,7 +53,7 @@ describe("the fl0 tools", () => {
     const runs = Array.from({ length: 12 }, (_, i) => ({ id: `r${i}`, flowId: "a", flowVersion: 1, status: "succeeded", startedAt: "t" }))
     const c = client({ listRuns: vi.fn(async () => runs) })
 
-    const result = said(await tool(createTools(c), "get_run").handler({}))
+    const result = said(await tool(createTools(c, project), "get_run").handler({}))
 
     expect(result.runs.map((r: { id: string }) => r.id)).toEqual(runs.slice(0, 10).map(r => r.id))
     expect(c.getRun).not.toHaveBeenCalled()
@@ -66,7 +69,7 @@ describe("the fl0 tools", () => {
     ]
     const c = client({ getRun: vi.fn(async () => ({ id: "r1", flowId: "a", flowVersion: 1, status: "waiting", startedAt: "t1", events })) })
 
-    const result = said(await tool(createTools(c), "get_run").handler({ runId: "r1" }))
+    const result = said(await tool(createTools(c, project), "get_run").handler({ runId: "r1" }))
 
     expect(c.getRun).toHaveBeenCalledWith("r1")
     expect(result).toMatchObject({ id: "r1", flowId: "a", status: "waiting", waiting: [{ nodeId: "ask", question: "Ship it?", options, until: "t9" }], failures: [] })
@@ -131,7 +134,7 @@ describe("the fl0 tools", () => {
   it("answer answers the Node as claude-code", async () => {
     const c = client()
 
-    const result = await tool(createTools(c), "answer").handler({ runId: "r1", nodeId: "ask", answer: "yes" })
+    const result = await tool(createTools(c, project), "answer").handler({ runId: "r1", nodeId: "ask", answer: "yes" })
 
     expect(c.answer).toHaveBeenCalledWith("r1", "ask", "yes", "claude-code")
     expect(said(result)).toEqual({ runId: "r1" })
@@ -141,7 +144,7 @@ describe("the fl0 tools", () => {
     const c = client()
     const flow = { id: "a", version: 1, nodes: [] }
 
-    const result = await tool(createTools(c), "save_flow").handler({ flow })
+    const result = await tool(createTools(c, project), "save_flow").handler({ flow })
 
     expect(c.saveFlow).toHaveBeenCalledWith("a", flow)
     expect(said(result)).toEqual({ id: "a", ok: true, version: 2 })
@@ -150,7 +153,7 @@ describe("the fl0 tools", () => {
   it("save_flow refuses a Flow with no id, without calling the API", async () => {
     const c = client()
 
-    const result = await tool(createTools(c), "save_flow").handler({ flow: { name: "A" } })
+    const result = await tool(createTools(c, project), "save_flow").handler({ flow: { name: "A" } })
 
     expect(result.isError).toBe(true)
     expect(c.saveFlow).not.toHaveBeenCalled()
@@ -160,7 +163,7 @@ describe("the fl0 tools", () => {
     const issues = [{ path: "nodes.0.id", message: "must be unique" }]
     const c = client({ saveFlow: vi.fn(async () => { throw new ApiError("not a valid flow", 422, issues) }) })
 
-    const result = await tool(createTools(c), "save_flow").handler({ flow: { id: "a" } })
+    const result = await tool(createTools(c, project), "save_flow").handler({ flow: { id: "a" } })
 
     expect(result.isError).toBe(true)
     expect(result.content[0]!.text).toContain("not a valid flow")
@@ -170,8 +173,15 @@ describe("the fl0 tools", () => {
   it("gives any other failure back as an error result too", async () => {
     const c = client({ listFlows: vi.fn(async () => { throw new Error("boom") }) })
 
-    const result = await tool(createTools(c), "list_flows").handler({})
+    const result = await tool(createTools(c, project), "list_flows").handler({})
 
     expect(result).toEqual({ isError: true, content: [{ type: "text", text: "boom" }] })
+  })
+
+  it("starts and stops the folder's fl0, passing on what the CLI said", async () => {
+    const tools = createTools(client(), project)
+
+    expect(await tool(tools, "up").handler({})).toEqual({ content: [{ type: "text", text: "fl0 is up" }] })
+    expect(await tool(tools, "down").handler({})).toEqual({ isError: true, content: [{ type: "text", text: "can't stop fl0" }] })
   })
 })

@@ -36,13 +36,13 @@ describe("the plugin's files", () => {
 
     expect(readdirSync(`${root}commands`)).toEqual(["fl0.md"])
     expect(frontmatter).toMatch(/^description: \S/m)
-    expect(frontmatter).toMatch(/^argument-hint: .*run.*status.*answer/m)
+    expect(frontmatter).toMatch(/^argument-hint: up .*down.*run.*status.*answer/m)
     expect(intro).toContain("$ARGUMENTS")
-    expect(Object.keys(sections)).toEqual(["`run <flow> [key=value…]`", "`status [run]`", "`answer <run> <text>`"])
+    expect(Object.keys(sections)).toEqual(["`up`", "`down`", "`run <flow> [key=value…]`", "`status [run]`", "`answer <run> <text>`"])
     expect(body).not.toMatch(/workflow|pipeline|\/fl0:/i)
   })
 
-  it.each([["`run <flow> [key=value…]`", "start_run"], ["`status [run]`", "get_run"], ["`answer <run> <text>`", "answer"]])("has the subcommand %s, which calls %s", (heading, toolName) => {
+  it.each([["`up`", "up"], ["`down`", "down"], ["`run <flow> [key=value…]`", "start_run"], ["`status [run]`", "get_run"], ["`answer <run> <text>`", "answer"]])("has the subcommand %s, which calls %s", (heading, toolName) => {
     expect(command().sections[heading]).toContain(`\`${toolName}\` tool`)
   })
 
@@ -54,19 +54,19 @@ describe("the plugin's files", () => {
 describe("the MCP server", () => {
   const connect = async (fetch: Fetch) => {
     const [near, far] = InMemoryTransport.createLinkedPair()
-    await createMcpServer(createClient({ baseUrl: "http://fl0", fetch })).connect(far)
+    await createMcpServer(createClient({ baseUrl: "http://fl0", fetch }), { up: async () => "", down: async () => "" }).connect(far)
     const session = new Client({ name: "test", version: "0" })
     await session.connect(near)
 
     return session
   }
 
-  it("offers the five tools to a session", async () => {
+  it("offers its tools to a session", async () => {
     const session = await connect(async () => new Response("[]"))
 
     const { tools } = await session.listTools()
 
-    expect(tools.map(t => t.name)).toEqual(["list_flows", "start_run", "get_run", "answer", "save_flow"])
+    expect(tools.map(t => t.name)).toEqual(["up", "down", "list_flows", "start_run", "get_run", "answer", "save_flow"])
     expect(tools.find(t => t.name === "answer")!.inputSchema.required).toEqual(["runId", "nodeId", "answer"])
   })
 

@@ -11,6 +11,8 @@ import { flowLoader, processWaits } from "./waiting.ts"
 import { dbPath, flowsDir, libraryDir, workRepo } from "./paths.ts"
 
 const PORT = Number(process.env.FL0_PORT ?? 4317)
+// Unset, it listens on every interface, as before.
+const HOST = process.env.FL0_HOST || undefined
 
 const library = new SkillLibrary(libraryDir)
 // The same skills and adapters as `pnpm fl0 validate`, so the server accepts exactly what the CLI does.
@@ -24,9 +26,9 @@ await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()
 
-const { app, injectWebSocket } = createServer({ flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits } })
+const { app, injectWebSocket } = createServer({ dir: workRepo, flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits } })
 
-const server = serve({ fetch: app.fetch, port: PORT }, info => {
+const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, info => {
   console.log(`fl0 server on http://localhost:${info.port}`)
 })
 injectWebSocket(server)

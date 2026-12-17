@@ -42,7 +42,7 @@ describe("the Claude Code plugin against the fl0 API", () => {
     waits.push(human)
     const app = createApp({ flows, versions, skills: () => [], channels, runs: { engine, log, waits: human, pinning: () => ({ ownRepo: false, unpinned: false }) } })
 
-    const tools = createTools(createClient({ baseUrl: "http://fl0", fetch: async (url, init) => app.request(url, init) }))
+    const tools = createTools(createClient({ baseUrl: "http://fl0", fetch: async (url, init) => app.request(url, init) }), { up: async () => "", down: async () => "" })
 
     const call = async (name: string, args: Record<string, unknown> = {}) => {
       const result = await tools.find(t => t.name === name)!.handler(args)

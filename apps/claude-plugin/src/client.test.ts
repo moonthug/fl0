@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { ApiError, baseUrlFrom, createClient, type Fetch } from "./client.ts"
 
@@ -109,12 +112,30 @@ describe("the fl0 API client", () => {
 
     const error = await failure(createClient({ baseUrl: "http://localhost:4317", fetch }).listFlows())
 
-    expect(error.message).toBe("no fl0 server at http://localhost:4317; start it with pnpm dev")
+    expect(error.message).toBe("no fl0 server at http://localhost:4317; start it with /fl0 up")
   })
 
-  it("takes its base URL from FL0_URL, or the default port", () => {
-    expect(baseUrlFrom({})).toBe("http://localhost:4317")
-    expect(baseUrlFrom({ FL0_URL: "" })).toBe("http://localhost:4317")
-    expect(baseUrlFrom({ FL0_URL: "http://fl0.test:9000/" })).toBe("http://fl0.test:9000")
+  describe("finding the server", () => {
+    const folder = (instance?: object) => {
+      const dir = mkdtempSync(join(tmpdir(), "fl0-client-"))
+      mkdirSync(join(dir, ".fl0"))
+      if (instance) writeFileSync(join(dir, ".fl0/server.json"), JSON.stringify(instance))
+
+      return dir
+    }
+    const up = { apiUrl: "http://localhost:5001", pids: [1] }
+
+    it("uses the one started for the session's folder, unless FL0_URL names another", () => {
+      const dir = folder(up)
+
+      expect(baseUrlFrom({ CLAUDE_PROJECT_DIR: dir, FL0_URL: "" })).toBe("http://localhost:5001")
+      expect(baseUrlFrom({ CLAUDE_PROJECT_DIR: dir, FL0_URL: "http://fl0.test:9000/" })).toBe("http://fl0.test:9000")
+    })
+
+    it.each([["was never started", undefined], ["was stopped", { ...up, pids: [] }]])("says to run /fl0 up when it %s, rather than use another folder's", (_why, instance) => {
+      const dir = folder(instance)
+
+      expect(() => baseUrlFrom({ CLAUDE_PROJECT_DIR: dir })).toThrow(`fl0 isn't running for ${dir}; start it with /fl0 up`)
+    })
   })
 })

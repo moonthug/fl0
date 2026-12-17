@@ -1,12 +1,12 @@
 {
   "name": "fl0",
   "version": "0.0.1",
-  "description": "Remote control for fl0: start Runs of a Flow, follow them and answer their questions from Claude Code.",
+  "description": "Run fl0 in any folder: start its server and canvas, start Runs of a Flow, follow them and answer their questions from Claude Code.",
   "mcpServers": {
     "fl0": {
       "command": "${CLAUDE_PLUGIN_ROOT}/node_modules/.bin/tsx",
       "args": ["${CLAUDE_PLUGIN_ROOT}/src/server.ts"],
-      "env": { "FL0_URL": "${FL0_URL:-http://localhost:4317}" }
+      "env": { "FL0_URL": "${FL0_URL:-}" }
     }
   }
 }
