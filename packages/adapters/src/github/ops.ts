@@ -6,11 +6,14 @@ import type { OpDef } from "../adapter.ts"
 import type { GithubClient } from "./client.ts"
 import { pushThroughApi } from "./api-push.ts"
 import { GhError, repoFromRemote } from "./gh.ts"
+import { diffLines, Finding, fixedReplies, IMAGE, listFindings, ReviewDraft, ReviewImage } from "./review.ts"
 
 // Store node args arrive as strings, so numbers and flags accept their string forms too.
 const Num = z.coerce.number().int().positive()
 const Flag = z.union([z.boolean(), z.stringbool()])
 const Repo = z.string().regex(/^[\w.-]+\/[\w.-]+$/).optional()
+// A template renders a list as JSON, so a store node's list of objects arrives as that text.
+const JsonList = <T extends z.ZodType>(item: T) => z.preprocess(v => (typeof v === "string" ? JSON.parse(v) : v), z.array(item))
 const List = z.union([z.array(z.string()), z.string().transform(s => s.split(",").map(x => x.trim()).filter(Boolean))])
 
 const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
@@ -20,9 +23,7 @@ const PROTECTED = new Set(["main", "master"])
 
 // A run's folder, turned into a prefix of each screenshot's file name; no leading slash and no . or .. segments keep that prefix plain.
 const Folder = z.string().regex(/^(?!\/)(?!.*(^|\/)\.{1,2}(\/|$))[\w ./-]+$/)
-const IMAGE = /\.(png|jpe?g|gif|webp)$/i
 
-type Image = { name: string; url: string }
 const UPLOAD_TRIES = 3
 const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" }
 
@@ -55,12 +56,12 @@ async function monthRelease(client: GithubClient, now: () => number, repo: strin
 }
 
 // Images already on the release, from an earlier try, are kept rather than uploaded again.
-async function uploadToRelease(client: GithubClient, now: () => number, repoInput: string | undefined, dir: string, folder: string, names: string[]): Promise<Image[]> {
+async function uploadToRelease(client: GithubClient, now: () => number, repoInput: string | undefined, dir: string, folder: string, names: string[], fresh: Set<string>): Promise<ReviewImage[]> {
   const repo = await client.repo(repoInput)
   const release = await monthRelease(client, now, repo)
   const base = release.upload_url.replace(/\{.*\}$/, "")
   const prefix = folder.replaceAll("/", "-")
-  const images: Image[] = []
+  const images: ReviewImage[] = []
   for (const name of names) {
     const file = `${prefix}-${name}`
     let asset = release.assets.find(a => a.name === file)
@@ -68,32 +69,12 @@ async function uploadToRelease(client: GithubClient, now: () => number, repoInpu
       const type = TYPES[name.split(".").pop()!.toLowerCase()]!
       asset = await client.json<{ name: string; browser_download_url: string }>(
         ["api", "--method", "POST", `${base}?name=${encodeURIComponent(file)}`, "-H", `Content-Type: ${type}`, "--input", join(dir, name)])
+      fresh.add(name)
     }
-    images.push({ name, url: asset.browser_download_url })
+    images.push({ name, url: asset.browser_download_url, fresh: fresh.has(name) })
   }
 
   return images
-}
-
-// The browser review's part of the PR comment: why the PR opened if it didn't approve, then each finding above the screenshot it names.
-function browserSection(input: { summary?: string; findings?: string[]; approved?: boolean }, images: Image[], uploaded: boolean): string {
-  // The whole name, with or without its extension, so r1-save-2 doesn't also show r1-save.
-  const names = (finding: string, image: Image) => {
-    const stem = image.name.replace(IMAGE, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-
-    return new RegExp(`(?<![\\w-])${stem}(?![\\w-])`).test(finding)
-  }
-  const show = (i: Image) => `![${i.name}](${i.url})`
-  const findings = input.findings ?? []
-  const parts = [
-    input.approved === false ? "The pull request was opened with the browser review's findings unresolved, as its tries ran out." : "",
-    input.summary?.trim() ?? "",
-    ...findings.flatMap(f => [f.trim(), ...images.filter(i => names(f, i)).map(show)]),
-    ...images.filter(i => !findings.some(f => names(f, i))).flatMap(i => [`**${i.name}**`, show(i)]),
-    uploaded ? "" : "The screenshots couldn't be uploaded.",
-  ]
-
-  return parts.filter(Boolean).join("\n\n")
 }
 
 // Runs fn with body written to a temp file for `gh api --input`, as base64 images are too big for argv.
@@ -233,6 +214,9 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     throw new GhError(args, result)
   }
 
+  // Every page of a list, in one array.
+  const all = async <T>(path: string) => (await client.json<T[][]>(["api", "--paginate", "--slurp", `${path}?per_page=100`])).flat()
+
   return {
     openPullRequest: op({
       input: z.object({
@@ -241,7 +225,10 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         base: z.string().min(1).default("main"),
         title: z.string().min(1),
         body: z.string().default(""),
+        // A PR already open is put back to draft too.
         draft: Flag.default(false),
+        // Gives a PR already open this title and body.
+        update: Flag.default(false),
       }),
       output: PullRequestRef.extend({ created: z.boolean() }),
       run: async input => {
@@ -249,7 +236,13 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         // A retried node finds the PR it opened last time rather than failing on a duplicate.
         const open = await client.json<GhPullRequest[]>(["pr", "list", "--repo", repo, "--head", input.head, "--state", "open", "--json", PR_FIELDS])
         const existing = open.find(pr => pr.baseRefName === input.base)
-        if (existing) return { number: existing.number, url: existing.url, created: false }
+        if (existing) {
+          const { number, url } = existing
+          if (input.draft && !existing.isDraft) await client.run(["pr", "ready", String(number), "--repo", repo, "--undo"])
+          if (input.update) await client.run(["api", "--method", "PATCH", `repos/${repo}/pulls/${number}`, "-f", `title=${input.title}`, "-f", `body=${input.body}`])
+
+          return { number, url, created: false }
+        }
 
         const args = ["pr", "create", "--repo", repo, "--head", input.head, "--base", input.base, "--title", input.title, "--body", input.body]
         const url = (await client.run(input.draft ? [...args, "--draft"] : args)).trim().split("\n").pop()!
@@ -257,6 +250,97 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         if (!number) throw new Error(`github: gh pr create printed no PR url: ${url}`)
 
         return { number, url, created: true }
+      },
+    }),
+
+    readyPullRequest: op({
+      input: z.object({ repo: Repo, number: Num }),
+      output: z.object({ number: z.number().int() }),
+      run: async input => {
+        await client.run(["pr", "ready", String(input.number), "--repo", await client.repo(input.repo)])
+
+        return { number: input.number }
+      },
+    }),
+
+    // Posts a COMMENT review, as GitHub lets no author approve or ask for changes on their own PR.
+    postReview: op({
+      input: z.object({
+        repo: Repo,
+        number: Num,
+        // The commit that was reviewed.
+        commit: z.string().min(1),
+        // Which review it is, such as "Code and tests".
+        name: z.string().min(1),
+        approved: Flag,
+        summary: z.string().default(""),
+        findings: JsonList(Finding).default([]),
+        model: z.string().optional(),
+        // How complex the change was scored, which picked the model, and why.
+        score: z.string().optional(),
+        why: z.string().optional(),
+        // publishImages' images: each shows under the finding that names it.
+        images: JsonList(ReviewImage).default([]),
+        uploaded: Flag.default(true),
+      }),
+      output: z.object({
+        id: z.number().int(),
+        url: z.string(),
+        name: z.string(),
+        approved: z.boolean(),
+        // Each with the id replyFixed takes.
+        findings: z.array(Finding.extend({ id: z.string().optional() })),
+        markdown: z.string(),
+      }),
+      run: async input => {
+        const pull = `repos/${await client.repo(input.repo)}/pulls/${input.number}`
+        const findings = input.findings.map(f => ({ ...f, ...(f.file && { file: f.file.replace(/^\.\//, "") }) }))
+        const files = findings.some(f => f.file && f.line) ? await all<{ filename: string; patch?: string }>(`${pull}/files`) : []
+        const lines = new Map(files.map(f => [f.filename, diffLines(f.patch ?? "")]))
+        const onDiff = (f: Finding) => Boolean(f.file && f.line && lines.get(f.file)?.has(f.line))
+
+        const send = (draft: ReviewDraft) => withBody({ commit_id: input.commit, event: "COMMENT", body: draft.body, comments: draft.comments }, async file => {
+          const args = ["api", "--method", "POST", `${pull}/reviews`, "--input", file]
+          const result = await client.raw(args)
+          if (result.exitCode === 0) return JSON.parse(result.stdout) as { id: number; html_url: string }
+          // One line GitHub won't take refuses the whole review.
+          if (draft.comments.length && /HTTP 422/.test(result.stderr)) return undefined
+          throw new GhError(args, result)
+        })
+
+        let draft = new ReviewDraft(input, findings, onDiff)
+        let review = await send(draft)
+        if (!review) {
+          draft = new ReviewDraft(input, findings, () => false)
+          review = (await send(draft))!
+        }
+        const comments = draft.comments.length ? await all<{ id: number; body: string }>(`${pull}/reviews/${review.id}/comments`) : []
+        const identified = draft.identify(review.id, comments)
+
+        return { id: review.id, url: review.html_url, name: input.name, approved: input.approved, findings: identified, markdown: listFindings(identified) }
+      },
+    }),
+
+    // Answers each fixed finding with the commit that fixed it, once, however often it is told.
+    replyFixed: op({
+      input: z.object({ repo: Repo, number: Num, commit: z.string().min(1), fixed: JsonList(z.string()).default([]) }),
+      output: z.object({ replied: z.array(z.string()) }),
+      run: async input => {
+        if (!input.fixed.length) return { replied: [] }
+        const repo = await client.repo(input.repo)
+        const pull = `repos/${repo}/pulls/${input.number}`
+        const conversationPath = `repos/${repo}/issues/${input.number}/comments`
+        const [comments, reviews, conversation] = await Promise.all([
+          all<{ id: number; body: string; in_reply_to_id?: number }>(`${pull}/comments`),
+          all<{ id: number; html_url: string }>(`${pull}/reviews`),
+          all<{ body: string }>(conversationPath),
+        ])
+        const { threads, note } = fixedReplies(input.fixed, input.commit, { comments, reviews, conversation })
+
+        for (const { commentId, body } of threads) await client.run(["api", "--method", "POST", `${pull}/comments/${commentId}/replies`, "-f", `body=${body}`])
+        if (note) await client.run(["api", "--method", "POST", conversationPath, "-f", `body=${note.body}`])
+
+        return { replied: [...threads.map(t => t.id), ...(note?.ids ?? [])] }
       },
     }),
 
@@ -407,6 +491,8 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
       }),
       output: z.object({
         branch: z.string(),
+        // The commit the branch is at now, on GitHub too.
+        sha: z.string(),
         identity: Identity,
         // How the commits got there, so a run's event log shows it.
         signCommits: z.enum(["off", "github"]),
@@ -450,6 +536,8 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           for (const name of names) await git("record the push of", ["update-ref", `refs/remotes/${name}/${branch}`, "HEAD"])
         }
 
+        const head = async () => (await git("read the head pushed to", ["rev-parse", "HEAD"])).trim()
+
         if (signCommits === "github") {
           const remotes = await sameRepo()
           const post = <T>(method: string, path: string, body: unknown) =>
@@ -457,7 +545,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           await pushThroughApi(client, { repo, branch, force: input.force, identity, remotes, path: input.path, git, post })
           await recordPush(remotes)
 
-          return { branch, identity, signCommits }
+          return { branch, sha: await head(), identity, signCommits }
         }
 
         // --no-verify, because a pre-push hook in the workspace would run with the token in its env.
@@ -472,12 +560,11 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         await git("push to", args)
         await recordPush(await sameRepo())
 
-        return { branch, identity, signCommits }
+        return { branch, sha: await head(), identity, signCommits }
       },
     }),
 
     // Uploads a folder of images to the month's pre-release, so no branch grows and the images show inline on a PR.
-    // With summary, findings and approved, it also writes the PR comment's browser section, each finding above the screenshot it names.
     publishImages: op({
       input: z.object({
         repo: Repo,
@@ -485,28 +572,24 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         dir: z.string().min(1),
         // Prefixed to each file name, "/" turned to "-", so runs and rework rounds never overwrite each other.
         folder: Folder,
-        summary: z.string().optional(),
-        // A template renders a list as JSON, which a comma split would break, as findings hold commas.
-        findings: z.union([z.array(z.string()), z.string().transform(s => z.array(z.string()).parse(JSON.parse(s)))]).optional(),
-        approved: Flag.optional(),
       }),
       output: z.object({
-        images: z.array(z.object({ name: z.string(), url: z.string() })),
-        section: z.string(),
-        // False once every try has failed: the PR still goes out, and the section says why it has no screenshots.
+        images: z.array(ReviewImage),
+        // False once every try has failed: the review is still posted, and says it has no screenshots.
         uploaded: z.boolean(),
         // Why the last try failed.
         reason: z.string().optional(),
       }),
       run: async input => {
         const names = (await readdir(input.dir).catch(() => [] as string[])).filter(n => IMAGE.test(n)).sort()
-        let images: Image[] = []
+        const fresh = new Set<string>()
+        let images: ReviewImage[] = []
         let uploaded = true
         let reason: string | undefined
         if (names.length) {
           for (let attempt = 1; ; attempt++) {
             try {
-              images = await uploadToRelease(client, now, input.repo, input.dir, input.folder, names)
+              images = await uploadToRelease(client, now, input.repo, input.dir, input.folder, names, fresh)
               break
             } catch (err) {
               if (attempt >= UPLOAD_TRIES) {
@@ -519,7 +602,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           }
         }
 
-        return { images, section: browserSection(input, images, uploaded), uploaded, ...(reason && { reason }) }
+        return { images, uploaded, ...(reason && { reason }) }
       },
     }),
 

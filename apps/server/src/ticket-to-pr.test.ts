@@ -17,6 +17,76 @@ const DOWNLOADS = "https://github.com/moonthug/fl0/releases/download/review-scre
 const shots = { uploadFails: false, none: false, made: [] as unknown[] }
 const ok = (value: unknown): GhResult => ({ exitCode: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" })
 
+type Posted = { name: string; body: string; commit: string; comments: { path: string; line: number; body: string }[] }
+
+// The ticket's pull request as GitHub would hold it, so a test can read what a person sees and in what order it happened.
+function fakePull(open: unknown[]) {
+  const pull = {
+    prs: [...open] as Record<string, unknown>[],
+    history: [] as string[],
+    reviews: [] as Posted[],
+    comments: [] as { id: number; body: string; in_reply_to_id?: number }[],
+    conversation: [] as string[],
+    body: "",
+    pushes: 0,
+    sha: () => String(pull.pushes).repeat(40),
+    replies: () => pull.comments.filter(c => c.in_reply_to_id).map(c => [c.in_reply_to_id, c.body]),
+  }
+  const field = (args: string[], name: string) => args.find(a => a.startsWith(`${name}=`))?.slice(name.length + 1)
+  const setDraft = (isDraft: boolean) => {
+    pull.prs[0]!.isDraft = isDraft
+    pull.history.push(isDraft ? "draft" : "ready")
+  }
+  // cli.ts and App.tsx show lines 1 to 3.
+  const files = ["apps/server/src/cli.ts", "apps/web/src/App.tsx"].map(filename => ({ filename, patch: "@@ -1,2 +1,3 @@\n a\n+b\n c" }))
+
+  const answer = (args: string[]): GhResult | undefined => {
+    const line = args.join(" ").replace("--paginate --slurp ", "").replace("?per_page=100", "")
+    const api = "repos/moonthug/fl0"
+    if (line.startsWith("pr list")) return ok(pull.prs)
+    if (line.startsWith("pr create")) {
+      pull.prs = [{ number: 7, title: "", url: "https://github.com/moonthug/fl0/pull/7", headRefName: "", baseRefName: "main", state: "OPEN", isDraft: args.includes("--draft"), author: null }]
+      pull.body = args[args.indexOf("--body") + 1]!
+      pull.history.push(args.includes("--draft") ? "open draft" : "open")
+
+      return ok("https://github.com/moonthug/fl0/pull/7\n")
+    }
+    if (line.startsWith("pr ready 7")) return setDraft(args.includes("--undo")), ok("")
+    if (line.startsWith("pr edit 7")) return pull.history.push("ask moonthug"), ok("https://github.com/moonthug/fl0/pull/7\n")
+    if (line.startsWith(`api --method PATCH ${api}/pulls/7`)) return (pull.body = field(args, "body")!), ok({})
+    if (line === `api ${api}/pulls/7/files`) return ok([files])
+    if (line.startsWith(`api --method POST ${api}/pulls/7/reviews`)) {
+      const sent = JSON.parse(readFileSync(args[args.indexOf("--input") + 1]!, "utf8"))
+      const name = /· (.+)/.exec(sent.body)![1]!
+      pull.reviews.push({ name, body: sent.body, commit: sent.commit_id, comments: sent.comments })
+      for (const c of sent.comments) pull.comments.push({ id: 900 + pull.comments.length, body: c.body })
+      pull.history.push(`${/^\*\*(.+?)\*\*/.exec(sent.body)![1]}: ${name}`)
+
+      return ok({ id: pull.reviews.length, html_url: `https://github.com/moonthug/fl0/pull/7#pullrequestreview-${pull.reviews.length}` })
+    }
+    if (/pulls\/7\/reviews\/\d+\/comments$/.test(line)) return ok([pull.comments.slice(-pull.reviews.at(-1)!.comments.length)])
+    if (line === `api ${api}/pulls/7/reviews`) return ok([pull.reviews.map((_, i) => ({ id: i + 1, html_url: `https://github.com/moonthug/fl0/pull/7#pullrequestreview-${i + 1}` }))])
+    if (line === `api ${api}/pulls/7/comments`) return ok([pull.comments])
+    const thread = /POST repos\/moonthug\/fl0\/pulls\/7\/comments\/(\d+)\/replies/.exec(line)
+    if (thread) {
+      pull.comments.push({ id: 900 + pull.comments.length, body: field(args, "body")!, in_reply_to_id: Number(thread[1]) })
+      pull.history.push("reply")
+
+      return ok({ id: 1 })
+    }
+    if (line === `api ${api}/issues/7/comments`) return ok([pull.conversation.map(body => ({ body }))])
+    if (line.startsWith(`api --method POST ${api}/issues/7/comments`)) {
+      pull.conversation.push(field(args, "body")!)
+
+      return ok({ id: 1, html_url: "https://github.com/moonthug/fl0/pull/7#issuecomment-1" })
+    }
+
+    return undefined
+  }
+
+  return { pull, answer }
+}
+
 // The real Flow and store nodes; agents, scripts and gates are stand-ins that answer by node id.
 function setup(agents: Record<string, (visit: number) => unknown>, gateExits: number[] = [0], changed = "apps/server/src/cli.ts\n", openPrs: unknown[] = [], comments = DEFAULT_COMMENTS) {
   const plan = fakePlan()
@@ -25,6 +95,8 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   // fl0's GitHub App, without a key or the network: it commits and pushes, and push hands git its token.
   const app = { token: async () => "ghs_test", identity: async () => ({ name: "fl0-app[bot]", email: "1+fl0-app[bot]@users.noreply.github.com" }) }
   const gitCalls: string[][] = []
+  const { pull, answer } = fakePull(openPrs)
+  const release = { id: 3, upload_url: `${UPLOADS}{?name,label}`, assets: [] as { name: string; browser_download_url: string }[] }
   const github = createGithub({
     repo: "moonthug/fl0",
     // Upload tries wait between them; the test needn't.
@@ -32,29 +104,31 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
     app: app as unknown as NonNullable<GithubOptions["app"]>,
     git: async args => {
       gitCalls.push(args)
+      if (args.includes("push")) pull.pushes++
 
-      return { exitCode: 0, stdout: "", stderr: "" }
+      return { exitCode: 0, stdout: args.includes("rev-parse") ? pull.sha() : "", stderr: "" }
     },
     gh: async args => {
       ghCalls.push(args)
       const line = args.join(" ")
       if (line.startsWith("repo view")) return ok({ nameWithOwner: "moonthug/fl0", defaultBranchRef: { name: "main" } })
-      if (line.startsWith("pr list")) return ok(openPrs)
-      if (line.startsWith("pr create")) return ok("https://github.com/moonthug/fl0/pull/7\n")
-      if (line.startsWith("pr edit 7")) return ok("https://github.com/moonthug/fl0/pull/7\n")
-      if (line.startsWith("api --method POST repos/moonthug/fl0/issues/7/comments")) return ok({ id: 1, html_url: "https://github.com/moonthug/fl0/pull/7#issuecomment-1" })
+      const answered = answer(args)
+      if (answered) return answered
       // The month's screenshots pre-release: new on the first publish, then uploaded to.
-      if (line.startsWith("api repos/moonthug/fl0/releases/tags/review-screenshots-")) return { exitCode: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }
+      if (line.startsWith("api repos/moonthug/fl0/releases/tags/review-screenshots-")) return shots.made.length ? ok(release) : { exitCode: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }
       if (line.startsWith("api --method POST repos/moonthug/fl0/releases")) {
         shots.made.push(JSON.parse(readFileSync(args[args.indexOf("--input") + 1]!, "utf8")))
 
-        return ok({ id: 3, upload_url: `${UPLOADS}{?name,label}`, assets: [] })
+        return ok(release)
       }
       if (line.startsWith(`api --method POST ${UPLOADS}`)) {
         if (shots.uploadFails) return { exitCode: 1, stdout: "", stderr: "gh: Server Error (HTTP 502)" }
         const name = new URL(args[3]!).searchParams.get("name")!
 
-        return ok({ name, browser_download_url: `${DOWNLOADS}/${name}` })
+        const asset = { name, browser_download_url: `${DOWNLOADS}/${name}` }
+        release.assets.push(asset)
+
+        return ok(asset)
       }
 
       return { exitCode: 1, stdout: "", stderr: `unstubbed ${line}` }
@@ -115,12 +189,12 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   }
 
   const log = new MemoryEventLog()
-  const engine = new Engine({ log, workspaces, channels, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters), human: new HumanExecutor(channels) } })
+  const engine = new Engine({ log, workspaces, channels, sleep: async () => {}, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters), human: new HumanExecutor(channels) } })
   const flow = Flow.parse(flowJson)
   const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description, comments } }
   const runId = engine.start(flow, trigger)
 
-  return { plan, rc, issue, gitCalls, ghCalls, visits, commands, scripts, prompts, models, adapters, engine, runId, done: engine.run(runId) }
+  return { plan, rc, issue, pull, gitCalls, ghCalls, visits, commands, scripts, prompts, models, adapters, engine, runId, done: engine.run(runId) }
 }
 
 describe("fl0-ticket-to-pr", () => {
@@ -136,9 +210,9 @@ describe("fl0-ticket-to-pr", () => {
   })
 
   const clear = () => ({ clear: true, plan: "Add the flag in cli.ts and test it.", question: "" })
-  const built = () => ({ summary: "Add --quiet to fl0 run", files: ["apps/server/src/cli.ts"] })
+  const built = () => ({ summary: "Add --quiet to fl0 run", files: ["apps/server/src/cli.ts"], fixed: [] })
   const approve = () => ({ approved: true, findings: [], summary: "Matches the ticket." })
-  const reject = () => ({ approved: false, findings: ["--quiet still prints node lines"], summary: "Not yet." })
+  const reject = () => ({ approved: false, findings: [{ file: "apps/server/src/cli.ts", line: 2, body: "--quiet still prints node lines" }], summary: "Not yet." })
 
   it("validates against the real adapters", () => {
     const { adapters } = setup({})
@@ -165,8 +239,8 @@ describe("fl0-ticket-to-pr", () => {
     expect(visits.build).toBe(2)
     expect(plan.calls.filter(c => c.tool === "update_issue").map(c => c.args.columnId)).toEqual([102, 105])
     expect(plan.issues[0]!.columnId).toBe(105)
-    expect(scripts).toEqual(["install", "model", "scope", "publish"])
-    expect(commands.at(-1)).toContain(`${issue.identifier} Add a --quiet flag`)
+    expect(scripts).toEqual(["install", "publish", "model", "scope"])
+    expect(commands.find(c => c.includes("publish"))).toContain(`${issue.identifier} Add a --quiet flag`)
     expect(ghCalls.find(c => c[1] === "create")).toEqual(expect.arrayContaining(["--head", `fl0/${issue.identifier}`, "--repo", "moonthug/fl0"]))
     expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toBe("Pull request: https://github.com/moonthug/fl0/pull/7")
   })
@@ -190,16 +264,49 @@ describe("fl0-ticket-to-pr", () => {
       ["-C", expect.stringContaining(`fl0-`), "push", "--no-verify", "https://github.com/moonthug/fl0.git", `HEAD:refs/heads/fl0/${issue.identifier}`],
       // Then the remotes, to record the push on the ones for this repo.
       ["-C", expect.stringContaining(`fl0-`), "config", "--get-regexp", "^remote\\..*\\.url$"],
+      // Then the commit it pushed, which the reviews are posted on.
+      ["-C", expect.stringContaining(`fl0-`), "rev-parse", "HEAD"],
     ])
   })
 
-  it("reviews a change outside apps/web against the ticket and the code, skips the browser, and posts the reviews on the PR", async () => {
-    const { visits, ghCalls, done } = setup({ triage: clear, build: built, ...reviewers })
+  it("opens a draft before its first review, posts each review on its commit, then marks it ready and asks a person", async () => {
+    const { pull, visits, done } = setup({ triage: clear, build: built, ...reviewers })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(visits).toMatchObject({ review: 1, "code-review": 1 })
+    expect(pull.history.slice(0, 4)).toEqual(["open draft", "Approved: Against the ticket", "Approved: Code and tests", "ready"])
+    expect(pull.history).toHaveLength(5)
+    expect(pull.history).toContain("ask moonthug")
+    expect(pull.reviews.map(r => r.commit)).toEqual([pull.sha(), pull.sha()])
+    expect(pull.reviews[1]!.body).toContain("Matches the ticket.")
+    expect(pull.conversation).toEqual([])
     expect(visits["browser-review"]).toBeUndefined()
-    expect(prComment(ghCalls)!.join(" ")).toContain("**Code and tests:** Matches the ticket.")
+  })
+
+  it("shows a rejected round's findings, its fix as a new commit and a reply to each fixed one on the same PR", async () => {
+    const findings = [
+      { file: "apps/server/src/cli.ts", line: 2, body: "Node lines still print" },
+      { file: "apps/server/src/cli.ts", line: 90, body: "This caller breaks" },
+      { file: "apps/server/src/cli.ts", line: 3, body: "Not fixed this time" },
+    ]
+    const build = (n: number) => ({ ...built(), fixed: n === 1 ? [] : ["c900", "r2-1"] })
+    const { pull, prompts, ghCalls, visits, done } = setup({ triage: clear, build, ...reviewers, "code-review": (n: number) => (n === 1 ? { approved: false, findings, summary: "Not yet." } : approve()) })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(pull.history.slice(0, 8)).toEqual([
+      "open draft", "Approved: Against the ticket", "Changes needed: Code and tests",
+      "reply", "Approved: Against the ticket", "Approved: Code and tests", "ready", expect.anything(),
+    ])
+    const rejected = pull.reviews[1]!
+    expect(rejected.comments.map(c => [c.path, c.line])).toEqual([["apps/server/src/cli.ts", 2], ["apps/server/src/cli.ts", 3]])
+    expect(rejected.body).toContain("**1.** `apps/server/src/cli.ts` line 90: This caller breaks")
+    expect(pull.pushes).toBe(2)
+    expect(rejected.commit).toBe("1".repeat(40))
+    expect(pull.reviews.at(-1)!.commit).toBe("2".repeat(40))
+    expect(pull.replies()).toEqual([[900, `Fixed in ${"2".repeat(40)}.`]])
+    expect(pull.conversation).toEqual([expect.stringContaining(`Fixed in ${"2".repeat(40)}:\n\n- finding 1 of`)])
+    for (const id of ["c900", "r2-1", "c901"]) expect(prompts.build![1]).toContain(`"id":"${id}"`)
+    expect(ghCalls.filter(c => c[1] === "create")).toHaveLength(1)
+    expect(visits).toMatchObject({ build: 2, gates: 2 })
   })
 
   it.each([
@@ -233,17 +340,17 @@ describe("fl0-ticket-to-pr", () => {
     expect(models["browser-review"]).toEqual(["claude-opus-5-5"])
   })
 
-  it("states the score, why, and the model in the reviews it posts on the PR", async () => {
-    const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers, score: scored(3) })
+  it("names the model, the score and why in each review", async () => {
+    const { pull, done } = setup({ triage: clear, build: built, ...reviewers, score: scored(3) })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(prComment(ghCalls)!.join(" ")).toContain("**Complexity:** 3/5, so reviewed with `claude-opus-5-5`. One flag in one file.")
+    for (const { body } of pull.reviews) expect(body).toContain("Reviewed by `claude-opus-5-5`, complexity 3/5: One flag in one file.")
   })
 
   it("reworks the same PR from a review on the ticket: triage, build and the ticket review read it, and every review sees the whole branch", async () => {
     const review = { id: 2, body: "**Review of PR #7: changes requested by alex**\nhttps://github.com/moonthug/fl0/pull/7\n\nErrors must still print.", author: "fl0", createdAt: "2026-12-11T12:00:00Z", replyTo: null }
     const pr = { number: 7, title: "TST-1 Add a --quiet flag", url: "https://github.com/moonthug/fl0/pull/7", headRefName: "fl0/TST-1", baseRefName: "main", state: "OPEN", isDraft: false, author: { login: "fl0-app[bot]" } }
-    const { prompts, ghCalls, done } = setup({ triage: clear, build: built, ...reviewers }, [0], undefined, [pr], [...DEFAULT_COMMENTS, review])
+    const { prompts, pull, ghCalls, done } = setup({ triage: clear, build: built, ...reviewers }, [0], undefined, [pr], [...DEFAULT_COMMENTS, review])
 
     expect(await done).toMatchObject({ status: "succeeded" })
     for (const id of ["triage", "build", "review"]) {
@@ -252,17 +359,18 @@ describe("fl0-ticket-to-pr", () => {
     }
     for (const id of ["score", "review", "code-review"]) expect(prompts[id]![0]).toContain("git diff --cached $(git merge-base HEAD origin/main)")
     expect(ghCalls.some(c => c[0] === "pr" && c[1] === "create")).toBe(false)
-    expect(prComment(ghCalls)!.join(" ")).toContain("repos/moonthug/fl0/issues/7/comments")
+    expect(pull.history.slice(0, 4)).toEqual(["draft", "Approved: Against the ticket", "Approved: Code and tests", "ready"])
+    expect(pull.history).toContain("ask moonthug")
+    expect(pull.body).toMatch(/^Add --quiet to fl0 run/)
   })
 
   it("describes the PR with the last build's summary, which build is told to write in full for the whole change", async () => {
-    const build = (n: number) => ({ summary: n === 1 ? "First draft" : "Adds --quiet to fl0 run, tested in cli.test.ts", files: ["apps/server/src/cli.ts"] })
-    const { prompts, ghCalls, done } = setup({ triage: clear, build, ...reviewers, review: (n: number) => (n === 1 ? reject() : approve()) })
+    const build = (n: number) => ({ summary: n === 1 ? "First draft" : "Adds --quiet to fl0 run, tested in cli.test.ts", files: ["apps/server/src/cli.ts"], fixed: [] })
+    const { prompts, pull, done } = setup({ triage: clear, build, ...reviewers, review: (n: number) => (n === 1 ? reject() : approve()) })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    const create = ghCalls.find(c => c[1] === "create")!
-    expect(create[create.indexOf("--body") + 1]).toMatch(/^Adds --quiet to fl0 run, tested in cli\.test\.ts/)
-    expect(create.join(" ")).not.toContain("First draft")
+    expect(pull.body).toMatch(/^Adds --quiet to fl0 run, tested in cli\.test\.ts/)
+    expect(pull.body).not.toContain("First draft")
     for (const prompt of prompts.build!) expect(prompt).toMatch(/in full for the whole change every time/)
   })
 
@@ -285,51 +393,46 @@ describe("fl0-ticket-to-pr", () => {
     expect(readFileSync(new URL("../../../.gitignore", import.meta.url), "utf8").split("\n")).toContain(".fl0")
   })
 
-  it("reviews a change to apps/web in the browser too", async () => {
-    const { visits, ghCalls, done } = setup(
-      { triage: clear, build: built, ...reviewers, "browser-review": () => ({ approved: true, findings: [], summary: "Save works.", screenshots: [] }) },
-      [0],
-      "apps/web/src/App.tsx\n",
-    )
+  it("reviews a change to apps/web in the browser too, before the PR is ready", async () => {
+    const { visits, pull, done } = setup({ triage: clear, build: built, ...reviewers }, [0], "apps/web/src/App.tsx\n")
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(visits).toMatchObject({ review: 1, "code-review": 1, "browser-review": 1 })
-    expect(prComment(ghCalls)!.join(" ")).toContain("**In the browser:** Save works.")
+    expect(pull.history.slice(3, 5)).toEqual(["Approved: In the browser", "ready"])
   })
 
-  it("shows every round's browser screenshots in the reviews comment, uploaded to the month's pre-release and committed to no branch", async () => {
-    const { ghCalls, prompts, done } = setup(
-      { triage: clear, build: built, ...reviewers, "browser-review": (n: number) => (n === 1 ? browserReject() : { ...approve(), screenshots: [] }) },
+  it("shows each browser round's own screenshots in its review, uploaded to the month's pre-release and committed to no branch", async () => {
+    const rejects = { approved: false, findings: [{ body: "1 The palette covers the title, in r1-palette.png" }], summary: "Broken.", screenshots: [] }
+    const { pull, ghCalls, prompts, done } = setup(
+      { triage: clear, build: built, ...reviewers, "browser-review": (n: number) => (n === 1 ? rejects : { ...approve(), screenshots: [] }) },
       [0],
       "apps/web/src/App.tsx\n",
     )
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    const create = ghCalls.find(c => c[1] === "create")!
-    const body = create[create.indexOf("--body") + 1]!
-    expect(body).not.toContain("![")
-    const comment = prComment(ghCalls)!.join(" ")
-    expect(comment).toContain(`**r1-palette.png**\n\n![r1-palette.png](${DOWNLOADS}/pr-fl0-TST-1-`)
-    expect(comment).toContain("![r2-palette.png](")
+    const [first, second] = pull.reviews.filter(r => r.name === "In the browser")
+    expect(first!.body).toContain(`1 The palette covers the title, in r1-palette.png\n\n![r1-palette.png](${DOWNLOADS}/pr-fl0-TST-1-`)
+    expect(second!.body).toContain("![r2-palette.png](")
+    expect(second!.body).not.toContain("![r1-palette.png](")
+    expect(pull.body).not.toContain("![")
     expect(shots.made).toEqual([expect.objectContaining({ tag_name: expect.stringMatching(/^review-screenshots-\d{4}-\d{2}$/), prerelease: true, make_latest: "false" })])
     expect(ghCalls.filter(c => c[3]?.startsWith(UPLOADS))).toHaveLength(2)
     expect(ghCalls.some(c => c.join(" ").includes("git/"))).toBe(false)
     expect(prompts["browser-review"]![0]).toMatch(/Leave earlier rounds' screenshots in place/)
   })
 
-  it("still opens the PR and posts its reviews when the screenshots can't be uploaded", async () => {
+  it("still posts the browser review when the screenshots can't be uploaded", async () => {
     shots.uploadFails = true
-    const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers }, [0], "apps/web/src/App.tsx\n")
+    const { pull, ghCalls, done } = setup({ triage: clear, build: built, ...reviewers }, [0], "apps/web/src/App.tsx\n")
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(ghCalls.filter(c => c[3]?.startsWith(UPLOADS))).toHaveLength(3)
-    expect(ghCalls.find(c => c[1] === "create")).toBeDefined()
-    expect(prComment(ghCalls)!.join(" ")).toContain("The screenshots couldn't be uploaded.")
+    expect(pull.reviews.at(-1)!.body).toContain("The screenshots couldn't be uploaded.")
   })
 
   it("makes no release and uploads nothing when the browser review took no screenshots", async () => {
     shots.none = true
-    const { ghCalls, done } = setup(
+    const { pull, ghCalls, done } = setup(
       { triage: clear, build: built, ...reviewers, "browser-review": () => ({ approved: true, findings: [], summary: "Save works.", screenshots: [] }) },
       [0],
       "apps/web/src/App.tsx\n",
@@ -337,20 +440,11 @@ describe("fl0-ticket-to-pr", () => {
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(ghCalls.some(c => c.join(" ").includes("releases"))).toBe(false)
-    expect(prComment(ghCalls)!.join(" ")).toContain("**In the browser:** Save works.")
-  })
-
-  it("has no Screenshots section for a change outside apps/web", async () => {
-    const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers })
-
-    expect(await done).toMatchObject({ status: "succeeded" })
-    const create = ghCalls.find(c => c[1] === "create")!
-    expect(create[create.indexOf("--body") + 1]).not.toContain("Screenshots")
-    expect(ghCalls.some(c => c.join(" ").includes("git/"))).toBe(false)
+    expect(pull.reviews.at(-1)!.body).toContain("Save works.")
   })
 
   it.each(["review", "code-review", "browser-review"])("sends a build the %s rejects back to the builder with its findings", async reviewer => {
-    const { visits, scripts, prompts, done } = setup(
+    const { visits, pull, prompts, done } = setup(
       { triage: clear, build: built, ...reviewers, [reviewer]: (n: number) => (n === 1 ? browserReject() : { ...approve(), screenshots: [] }) },
       [0],
       "apps/web/src/App.tsx\n",
@@ -359,32 +453,44 @@ describe("fl0-ticket-to-pr", () => {
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(visits).toMatchObject({ build: 2, [reviewer]: 2 })
     expect(prompts.build![1]).toContain("--quiet still prints node lines")
-    expect(scripts.filter(id => id === "publish")).toHaveLength(1)
+    expect(pull.pushes).toBe(2)
   })
 
-  it("opens the PR with the unresolved findings, each above its screenshot, when the browser review keeps rejecting", async () => {
-    const rejects = (n: number) => ({ approved: false, findings: [`1 The palette covers the title, in r${n}-palette.png`], summary: "Still broken.", screenshots: [] })
-    const { visits, ghCalls, done } = setup({ triage: clear, build: built, ...reviewers, "browser-review": rejects }, [0], "apps/web/src/App.tsx\n")
+  it.each([["review", "Against the ticket"], ["code-review", "Code and tests"], ["browser-review", "In the browser"]])(
+    "leaves the PR a draft with its open findings, and says so on it and the ticket, when the %s keeps rejecting",
+    async (reviewer, name) => {
+      const { plan, pull, visits, done } = setup({ triage: clear, build: built, ...reviewers, [reviewer]: browserReject }, [0], "apps/web/src/App.tsx\n")
 
-    expect(await done).toMatchObject({ status: "succeeded" })
-    expect(visits).toMatchObject({ build: 3, "browser-review": 3 })
-    expect(ghCalls.some(c => c[1] === "create")).toBe(true)
-    const comment = prComment(ghCalls)!.join(" ")
-    expect(comment).toContain("The pull request was opened with the browser review's findings unresolved")
-    expect(comment).toContain(`1 The palette covers the title, in r3-palette.png\n\n![r3-palette.png](${DOWNLOADS}/`)
-  })
-
-  it.each([["review", "review-fail"], ["code-review", "code-fail"]])(
-    "stops without pushing when the %s keeps rejecting",
-    async (reviewer, edge) => {
-      const { visits, scripts, ghCalls, done } = setup({ triage: clear, build: built, ...reviewers, [reviewer]: browserReject }, [0], "apps/web/src/App.tsx\n")
-
-      expect(await done).toMatchObject({ status: "stuck", reason: expect.stringContaining(edge) })
+      expect(await done).toEqual({ status: "failed", reason: `out of tries: the review "${name}" still asks for changes` })
       expect(visits).toMatchObject({ build: 3, [reviewer]: 3 })
-      expect(scripts).not.toContain("publish")
-      expect(ghCalls).toEqual([])
+      expect(pull.prs[0]).toMatchObject({ isDraft: true })
+      expect(pull.history).not.toContain("ready")
+      expect(pull.history).not.toContain("ask moonthug")
+      expect(pull.reviews.filter(r => r.name === name)).toHaveLength(3)
+      expect(pull.conversation).toEqual([expect.stringContaining(`this stays a draft.** out of tries: the review "${name}" still asks for changes.`)])
+      const note = fl0Comments(plan).at(-1)!
+      expect(note).toContain("https://github.com/moonthug/fl0/pull/7")
+      expect(note).toContain("- c902: `apps/server/src/cli.ts` line 2: --quiet still prints node lines")
+      expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
     },
   )
+
+  it("says the PR stays a draft when a fix's checks keep failing too", async () => {
+    const { plan, pull, done } = setup({ triage: clear, build: built, ...reviewers, review: reject }, [0, 1, 1, 1, 1])
+
+    expect(await done).toMatchObject({ status: "stuck", reason: expect.stringContaining("gates-fail") })
+    expect(pull.pushes).toBe(1)
+    expect(pull.prs[0]).toMatchObject({ isDraft: true })
+    expect(pull.conversation).toEqual([expect.stringContaining("gates-fail reached its limit of 3")])
+    expect(fl0Comments(plan).at(-1)).toContain("--quiet still prints node lines")
+  })
+
+  it("opens no PR and says nothing on GitHub when the checks never pass", async () => {
+    const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers }, [1, 1, 1, 1])
+
+    expect(await done).toMatchObject({ status: "stuck" })
+    expect(ghCalls).toEqual([])
+  })
 
   const unclear = (question = "Quiet for errors too?") => () => ({ clear: false, plan: "", question })
   const asked = (rc: ReturnType<typeof fakeRocketChat>) => rc.messages.filter(m => m.u._id === rc.bot._id && !m.tmid)
