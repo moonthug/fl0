@@ -50,7 +50,10 @@ export class RunState {
     const over = this.failedOver
     const failure = over && { reason: over.reason, kind: over.cause }
 
-    return { run: { id: this.runId, branch, workspace: this.workspace?.path, ...(failure && { failure }) }, trigger: this.trigger, nodes }
+    // Every edge, taken or not, so a `when` can compare a loop's count before the loop has run.
+    const edges = Object.fromEntries(this.flow.edges.map(e => [e.id, { traversals: this.traversals(e.id) }]))
+
+    return { run: { id: this.runId, branch, workspace: this.workspace?.path, ...(failure && { failure }) }, trigger: this.trigger, nodes, edges }
   }
 
   // The failed Ends the run has reached, in the order it reached them.

@@ -11,6 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/fl0-ticket-to-pr.json", import.meta.url), "utf8"))
 const POLL_SEC = 5
 const DEFAULT_COMMENTS = [{ id: 1, body: "Errors still print under --quiet.", author: "alex", createdAt: "2026-12-10T12:00:00Z", replyTo: null }]
+const UPLOADS = "https://uploads.github.com/repos/moonthug/fl0/releases/3/assets"
+const DOWNLOADS = "https://github.com/moonthug/fl0/releases/download/review-screenshots-2026-12"
+// Set by a test whose screenshot uploads fail every try.
+const shots = { uploadFails: false, none: false, made: [] as unknown[] }
 const ok = (value: unknown): GhResult => ({ exitCode: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" })
 
 // The real Flow and store nodes; agents, scripts and gates are stand-ins that answer by node id.
@@ -23,6 +27,8 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const gitCalls: string[][] = []
   const github = createGithub({
     repo: "moonthug/fl0",
+    // Upload tries wait between them; the test needn't.
+    sleep: async () => {},
     app: app as unknown as NonNullable<GithubOptions["app"]>,
     git: async args => {
       gitCalls.push(args)
@@ -37,12 +43,19 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
       if (line.startsWith("pr create")) return ok("https://github.com/moonthug/fl0/pull/7\n")
       if (line.startsWith("pr edit 7")) return ok("https://github.com/moonthug/fl0/pull/7\n")
       if (line.startsWith("api --method POST repos/moonthug/fl0/issues/7/comments")) return ok({ id: 1, html_url: "https://github.com/moonthug/fl0/pull/7#issuecomment-1" })
-      // The screenshots branch, through GitHub's git API: new on the first publish.
-      if (line === "api repos/moonthug/fl0/git/ref/heads/fl0-review-shots") return { exitCode: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }
-      if (line.startsWith("api --method POST repos/moonthug/fl0/git/blobs")) return ok({ sha: "b1" })
-      if (line.startsWith("api --method POST repos/moonthug/fl0/git/trees")) return ok({ sha: "t1" })
-      if (line.startsWith("api --method POST repos/moonthug/fl0/git/commits")) return ok({ sha: "c9" })
-      if (line.startsWith("api --method POST repos/moonthug/fl0/git/refs")) return ok({})
+      // The month's screenshots pre-release: new on the first publish, then uploaded to.
+      if (line.startsWith("api repos/moonthug/fl0/releases/tags/review-screenshots-")) return { exitCode: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" }
+      if (line.startsWith("api --method POST repos/moonthug/fl0/releases")) {
+        shots.made.push(JSON.parse(readFileSync(args[args.indexOf("--input") + 1]!, "utf8")))
+
+        return ok({ id: 3, upload_url: `${UPLOADS}{?name,label}`, assets: [] })
+      }
+      if (line.startsWith(`api --method POST ${UPLOADS}`)) {
+        if (shots.uploadFails) return { exitCode: 1, stdout: "", stderr: "gh: Server Error (HTTP 502)" }
+        const name = new URL(args[3]!).searchParams.get("name")!
+
+        return ok({ name, browser_download_url: `${DOWNLOADS}/${name}` })
+      }
 
       return { exitCode: 1, stdout: "", stderr: `unstubbed ${line}` }
     },
@@ -64,7 +77,7 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
       ;(prompts[node.id] ??= []).push(renderTemplate(node.prompt, ctx.data))
       ;(models[node.id] ??= []).push(renderTemplate(node.model ?? "", ctx.data))
       // The browser review saves a screenshot per round, as the real one does in .fl0/review/.
-      if (node.id === "browser-review") {
+      if (node.id === "browser-review" && !shots.none) {
         mkdirSync(join(ctx.workspace, ".fl0/review"), { recursive: true })
         writeFileSync(join(ctx.workspace, `.fl0/review/r${(visits[node.id] ?? 0) + 1}-palette.png`), "png")
       }
@@ -115,7 +128,12 @@ describe("fl0-ticket-to-pr", () => {
   beforeEach(() => {
     for (const name of ["FL0_GITHUB_SIGN_COMMITS", "FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION"]) vi.stubEnv(name, "")
   })
-  afterEach(() => vi.unstubAllEnvs())
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    shots.uploadFails = false
+    shots.none = false
+    shots.made = []
+  })
 
   const clear = () => ({ clear: true, plan: "Add the flag in cli.ts and test it.", question: "" })
   const built = () => ({ summary: "Add --quiet to fl0 run", files: ["apps/server/src/cli.ts"] })
@@ -279,7 +297,7 @@ describe("fl0-ticket-to-pr", () => {
     expect(prComment(ghCalls)!.join(" ")).toContain("**In the browser:** Save works.")
   })
 
-  it("shows every round's browser screenshots in the PR description, published to the screenshots branch", async () => {
+  it("shows every round's browser screenshots, uploaded to the month's pre-release, without committing them to a branch", async () => {
     const { ghCalls, prompts, done } = setup(
       { triage: clear, build: built, ...reviewers, "browser-review": (n: number) => (n === 1 ? browserReject() : { ...approve(), screenshots: [] }) },
       [0],
@@ -289,12 +307,36 @@ describe("fl0-ticket-to-pr", () => {
     expect(await done).toMatchObject({ status: "succeeded" })
     const create = ghCalls.find(c => c[1] === "create")!
     const body = create[create.indexOf("--body") + 1]!
-    const raw = "https://raw.githubusercontent.com/moonthug/fl0/c9/pr/fl0/TST-1/"
     expect(body).toMatch(/## Screenshots\n\n\*\*r1-palette\.png\*\*/)
-    expect(body).toContain(`![r1-palette.png](${raw}`)
+    expect(body).toContain(`![r1-palette.png](${DOWNLOADS}/pr-fl0-TST-1-`)
     expect(body).toContain("r2-palette.png")
-    expect(ghCalls.filter(c => c.join(" ").includes("git/blobs"))).toHaveLength(2)
+    expect(shots.made).toEqual([expect.objectContaining({ tag_name: expect.stringMatching(/^review-screenshots-\d{4}-\d{2}$/), prerelease: true, make_latest: "false" })])
+    expect(ghCalls.filter(c => c[3]?.startsWith(UPLOADS))).toHaveLength(2)
+    expect(ghCalls.some(c => c.join(" ").includes("git/"))).toBe(false)
     expect(prompts["browser-review"]![0]).toMatch(/Leave earlier rounds' screenshots in place/)
+  })
+
+  it("still opens the PR and posts its reviews when the screenshots can't be uploaded", async () => {
+    shots.uploadFails = true
+    const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers }, [0], "apps/web/src/App.tsx\n")
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(ghCalls.filter(c => c[3]?.startsWith(UPLOADS))).toHaveLength(3)
+    expect(ghCalls.find(c => c[1] === "create")).toBeDefined()
+    expect(prComment(ghCalls)).toBeDefined()
+  })
+
+  it("makes no release and uploads nothing when the browser review took no screenshots", async () => {
+    shots.none = true
+    const { ghCalls, done } = setup(
+      { triage: clear, build: built, ...reviewers, "browser-review": () => ({ approved: true, findings: [], summary: "Save works.", screenshots: [] }) },
+      [0],
+      "apps/web/src/App.tsx\n",
+    )
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(ghCalls.some(c => c.join(" ").includes("releases"))).toBe(false)
+    expect(prComment(ghCalls)!.join(" ")).toContain("**In the browser:** Save works.")
   })
 
   it("has no Screenshots section for a change outside apps/web", async () => {

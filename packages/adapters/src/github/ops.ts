@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -18,9 +18,78 @@ const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
 // Branches push never writes to, whatever the repo's default branch is.
 const PROTECTED = new Set(["main", "master"])
 
-// A path inside the screenshots branch: no leading slash and no . or .. segments, so it can't climb out of its folder.
+// A run's folder, turned into a prefix of each screenshot's file name; no leading slash and no . or .. segments keep that prefix plain.
 const Folder = z.string().regex(/^(?!\/)(?!.*(^|\/)\.{1,2}(\/|$))[\w ./-]+$/)
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i
+
+type Image = { name: string; url: string }
+const UPLOAD_TRIES = 3
+const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" }
+
+// One pre-release a month, as a release holds at most 1,000 files, and old ones stay so old PRs keep their images.
+async function monthRelease(client: GithubClient, now: () => number, repo: string) {
+  const month = new Date(now()).toISOString().slice(0, 7)
+  const tag = `review-screenshots-${month}`
+  type Release = { id: number; upload_url: string; assets: { name: string; browser_download_url: string }[] }
+  const get = async (): Promise<Release | undefined> => {
+    const args = ["api", `repos/${repo}/releases/tags/${tag}`]
+    const found = await client.raw(args)
+    if (found.exitCode === 0) return JSON.parse(found.stdout) as Release
+    if (!/HTTP 404/.test(found.stderr)) throw new GhError(args, found)
+  }
+
+  const existing = await get()
+  if (existing) return existing
+  const made = await withBody({ tag_name: tag, name: `Review screenshots ${month}`, prerelease: true, make_latest: "false" }, async file => {
+    const args = ["api", "--method", "POST", `repos/${repo}/releases`, "--input", file]
+    const result = await client.raw(args)
+    if (result.exitCode === 0) return JSON.parse(result.stdout) as Release
+    // Another run made the month's release first: use theirs.
+    if (/HTTP 422/.test(result.stderr) && /already_exists/.test(result.stdout + result.stderr)) return undefined
+    throw new GhError(args, result)
+  })
+  const release = made ?? (await get())
+  if (!release) throw new Error(`github: release ${tag} is neither there nor makeable`)
+
+  return release
+}
+
+// Images already on the release, from an earlier try, are kept rather than uploaded again.
+async function uploadToRelease(client: GithubClient, now: () => number, repoInput: string | undefined, dir: string, folder: string, names: string[]): Promise<Image[]> {
+  const repo = await client.repo(repoInput)
+  const release = await monthRelease(client, now, repo)
+  const base = release.upload_url.replace(/\{.*\}$/, "")
+  const prefix = folder.replaceAll("/", "-")
+  const images: Image[] = []
+  for (const name of names) {
+    const file = `${prefix}-${name}`
+    let asset = release.assets.find(a => a.name === file)
+    if (!asset) {
+      const type = TYPES[name.split(".").pop()!.toLowerCase()]!
+      asset = await client.json<{ name: string; browser_download_url: string }>(
+        ["api", "--method", "POST", `${base}?name=${encodeURIComponent(file)}`, "-H", `Content-Type: ${type}`, "--input", join(dir, name)])
+    }
+    images.push({ name, url: asset.browser_download_url })
+  }
+
+  return images
+}
+
+// The browser review's part of the PR comment: why the PR opened if it didn't approve, then each finding above the screenshot it names.
+function browserSection(input: { summary?: string; findings?: string[]; approved?: boolean }, images: Image[], uploaded: boolean): string {
+  const names = (finding: string, image: Image) => finding.includes(image.name) || finding.includes(image.name.replace(IMAGE, ""))
+  const show = (i: Image) => `![${i.name}](${i.url})`
+  const findings = input.findings ?? []
+  const parts = [
+    input.approved === false ? "The pull request was opened with the browser review's findings unresolved, as its tries ran out." : "",
+    input.summary?.trim() ?? "",
+    ...findings.flatMap(f => [f.trim(), ...images.filter(i => names(f, i)).map(show)]),
+    ...images.filter(i => !findings.some(f => names(f, i))).flatMap(i => [`**${i.name}**`, show(i)]),
+    uploaded ? "" : "The screenshots couldn't be uploaded.",
+  ]
+
+  return parts.filter(Boolean).join("\n\n")
+}
 
 // Runs fn with body written to a temp file for `gh api --input`, as base64 images are too big for argv.
 async function withBody<T>(body: unknown, fn: (file: string) => Promise<T>): Promise<T> {
@@ -402,61 +471,52 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
       },
     }),
 
-    // Commits a folder of images to a side branch through GitHub's git API, leaving the run's own branch and worktree alone.
-    // The links name the commit, so they keep showing these images whatever is published after.
+    // Uploads a folder of images to the month's pre-release, so no branch grows and the images show inline on a PR.
+    // With summary, findings and approved, it also writes the PR comment's browser section, each finding above the screenshot it names.
     publishImages: op({
       input: z.object({
         repo: Repo,
         // The folder the images are read from, on this machine.
         dir: z.string().min(1),
-        // Where they go in the branch.
+        // Prefixed to each file name, "/" turned to "-", so runs and rework rounds never overwrite each other.
         folder: Folder,
-        branch: z.string().regex(/^(?![-+])[^\s:^~?*[\\]+$/).default("fl0-review-shots"),
-        // A Markdown heading put above the images; there's no heading, or anything else, when there are no images.
+        // For `markdown`, the images alone under a heading, for a Flow that lists them without findings; nothing at all when there are no images.
         heading: z.string().min(1).optional(),
+        summary: z.string().optional(),
+        // A template renders a list as JSON, which a comma split would break, as findings hold commas.
+        findings: z.union([z.array(z.string()), z.string().transform(s => z.array(z.string()).parse(JSON.parse(s)))]).optional(),
+        approved: Flag.optional(),
       }),
       output: z.object({
-        commit: z.string(),
         images: z.array(z.object({ name: z.string(), url: z.string() })),
         markdown: z.string(),
+        section: z.string(),
+        // False once every try has failed: the PR still goes out, and the section says why it has no screenshots.
+        uploaded: z.boolean(),
       }),
       run: async input => {
         const names = (await readdir(input.dir).catch(() => [] as string[])).filter(n => IMAGE.test(n)).sort()
-        if (names.length === 0) return { commit: "", images: [], markdown: "" }
-
-        const repo = await client.repo(input.repo)
-        if (PROTECTED.has(input.branch)) throw new Error(`github: publishImages won't write to ${input.branch}`)
-        const view = await client.json<{ defaultBranchRef?: { name?: string } }>(["repo", "view", repo, "--json", "defaultBranchRef"])
-        if (input.branch === view.defaultBranchRef?.name) throw new Error(`github: publishImages won't write to ${input.branch}, the default branch of ${repo}`)
-
-        const post = <T>(method: string, path: string, body: unknown) =>
-          withBody(body, file => client.json<T>(["api", "--method", method, `repos/${repo}/${path}`, "--input", file]))
-        const refArgs = ["api", `repos/${repo}/git/ref/heads/${input.branch}`]
-        const ref = await client.raw(refArgs)
-        if (ref.exitCode !== 0 && !/HTTP 404/.test(ref.stderr)) throw new GhError(refArgs, ref)
-        const parent = ref.exitCode === 0 ? (JSON.parse(ref.stdout) as { object: { sha: string } }).object.sha : undefined
-        const baseTree = parent ? (await client.json<{ tree: { sha: string } }>(["api", `repos/${repo}/git/commits/${parent}`])).tree.sha : undefined
-
-        const tree = []
-        for (const name of names) {
-          const content = (await readFile(join(input.dir, name))).toString("base64")
-          const blob = await post<{ sha: string }>("POST", "git/blobs", { content, encoding: "base64" })
-          tree.push({ path: `${input.folder}/${name}`, mode: "100644", type: "blob", sha: blob.sha })
+        let images: Image[] = []
+        let uploaded = true
+        if (names.length) {
+          for (let attempt = 1; ; attempt++) {
+            try {
+              images = await uploadToRelease(client, now, input.repo, input.dir, input.folder, names)
+              break
+            } catch {
+              if (attempt >= UPLOAD_TRIES) {
+                uploaded = false
+                break
+              }
+              await sleep(5000 * 2 ** (attempt - 1))
+            }
+          }
         }
-        const madeTree = await post<{ sha: string }>("POST", "git/trees", { ...(baseTree && { base_tree: baseTree }), tree })
-        const commit = await post<{ sha: string }>("POST", "git/commits", {
-          message: `Screenshots for ${input.folder}`, tree: madeTree.sha, parents: parent ? [parent] : [],
-        })
-        // Not forced: if another run published first the update fails, and a retry builds on top of theirs.
-        if (parent) await post("PATCH", `git/refs/heads/${input.branch}`, { sha: commit.sha, force: false })
-        else await post("POST", "git/refs", { ref: `refs/heads/${input.branch}`, sha: commit.sha })
 
-        const raw = client.gitBase === "https://github.com" ? `https://raw.githubusercontent.com/${repo}` : `${client.gitBase}/${repo}/raw`
-        const path = (name: string) => `${input.folder}/${name}`.split("/").map(encodeURIComponent).join("/")
-        const images = names.map(name => ({ name, url: `${raw}/${commit.sha}/${path(name)}` }))
         const shown = images.map(i => `**${i.name}**\n\n![${i.name}](${i.url})`).join("\n\n")
+        const markdown = shown && input.heading ? `## ${input.heading}\n\n${shown}` : shown
 
-        return { commit: commit.sha, images, markdown: input.heading ? `## ${input.heading}\n\n${shown}` : shown }
+        return { images, markdown, section: browserSection(input, images, uploaded), uploaded }
       },
     }),
 
