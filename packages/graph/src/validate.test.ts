@@ -348,7 +348,7 @@ describe("human channels", () => {
   })
   const channelsOf = (result: ReturnType<typeof validateFlow>) => (result.ok ? result.flow.nodes.find(n => n.type === "human") as Record<string, unknown> : undefined)
   const adapters = {
-    matrix: { ops: {}, triggers: {}, channels: { matrix: { config: z.object({ room: z.string().min(1) }) } } },
+    rocketchat: { ops: {}, triggers: {}, channels: { rocketchat: { config: z.object({ room: z.string().min(1) }) } } },
   }
   const issues = (f: unknown, context = {}) => {
     const result = validateFlow(f, context)
@@ -364,8 +364,8 @@ describe("human channels", () => {
   })
 
   it("takes several channels, each with its own config", () => {
-    expect(channelsOf(validateFlow(withAsk({ channels: [{ type: "ui" }, { type: "matrix", room: "{{trigger.room}}" }] })))).toMatchObject({
-      channels: [{ type: "ui" }, { type: "matrix", room: "{{trigger.room}}" }],
+    expect(channelsOf(validateFlow(withAsk({ channels: [{ type: "ui" }, { type: "rocketchat", room: "{{trigger.room}}" }] })))).toMatchObject({
+      channels: [{ type: "ui" }, { type: "rocketchat", room: "{{trigger.room}}" }],
     })
   })
 
@@ -380,18 +380,18 @@ describe("human channels", () => {
   it("reports a channel type no adapter provides, when the adapters are known", () => {
     const f = withAsk({ channels: [{ type: "ui" }, { type: "telegram" }] })
 
-    expect(issues(f, { adapters })).toEqual([{ path: "nodes.ask.channels.1.type", message: 'unknown channel "telegram"; known: ui, matrix' }])
+    expect(issues(f, { adapters })).toEqual([{ path: "nodes.ask.channels.1.type", message: 'unknown channel "telegram"; known: ui, rocketchat' }])
     expect(issues(f)).toEqual([])
   })
 
   it("checks a known channel's literal config, and leaves templated config to the run", () => {
-    expect(issues(withAsk({ channels: [{ type: "matrix", room: "{{trigger.room}}" }] }), { adapters })).toEqual([])
-    expect(issues(withAsk({ channels: [{ type: "matrix" }] }), { adapters })).toEqual([{ path: "nodes.ask.channels.0.room", message: 'missing config "room"' }])
+    expect(issues(withAsk({ channels: [{ type: "rocketchat", room: "{{trigger.room}}" }] }), { adapters })).toEqual([])
+    expect(issues(withAsk({ channels: [{ type: "rocketchat" }] }), { adapters })).toEqual([{ path: "nodes.ask.channels.0.room", message: 'missing config "room"' }])
     expect(issues(withAsk({ channels: [{ type: "ui", room: "x" }] }), { adapters })).toEqual([{ path: "nodes.ask.channels.0.room", message: 'unknown config "room"; takes: ' }])
   })
 
   it("reports an unknown reference in a channel's config", () => {
-    expect(issues(withAsk({ channels: [{ type: "ui" }, { type: "matrix", room: "{{nodes.nope.output}}" }] }))).toEqual([{ path: "nodes.ask.channels.1.room", message: "unknown reference {{nodes.nope.output}}" }])
+    expect(issues(withAsk({ channels: [{ type: "ui" }, { type: "rocketchat", room: "{{nodes.nope.output}}" }] }))).toEqual([{ path: "nodes.ask.channels.1.room", message: "unknown reference {{nodes.nope.output}}" }])
   })
 })
 

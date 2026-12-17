@@ -21,11 +21,11 @@ describe("pendingQuestions", () => {
 
 describe("where else a question was asked", () => {
   it("carries the asks from node.waiting, and names every channel but the canvas", () => {
-    const asks = [{ channel: "ui", ref: {} }, { channel: "matrix", ref: { event: "$1" } }, { channel: "itsaplan", ref: { key: "FL0-1" } }]
+    const asks = [{ channel: "ui", ref: {} }, { channel: "rocketchat", ref: { event: "$1" } }, { channel: "itsaplan", ref: { key: "FL0-1" } }]
     const [q] = pendingQuestions({ r: [{ ...waiting("r", "ask"), asks }, { kind: "channel.failed", runId: "r", nodeId: "ask" }] })
 
     expect(q?.asks).toEqual(asks)
-    expect(alsoAskedOn(q!)).toEqual(["matrix", "itsaplan"])
+    expect(alsoAskedOn(q!)).toEqual(["rocketchat", "itsaplan"])
     expect(alsoAskedOn({ ...q!, asks: [{ channel: "ui", ref: {} }] })).toEqual([])
   })
 })

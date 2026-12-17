@@ -10,7 +10,7 @@ const icon = (body: string) => ({ viewBox: "0 0 24 24", body })
 const catalog: OutputCatalog = {
   github: { ops: {}, triggers: {}, icon: icon("<path d=\"G\"/>") },
   itsaplan: { ops: {}, triggers: {}, icon: { viewBox: "0 0 32 32", body: "<circle r=\"6\"/>" } },
-  matrix: { ops: {}, triggers: {}, icon: icon("<path d=\"M\"/>") },
+  rocketchat: { ops: {}, triggers: {}, icon: icon("<path d=\"R\"/>") },
   bare: { ops: {}, triggers: {} },
 }
 
@@ -25,8 +25,8 @@ describe("iconFor", () => {
     ["github trigger", { type: "trigger", source: "adapter", adapter: "github", event: "x" }, { kind: "adapter", icon: catalog.github!.icon }],
     ["itsaplan store", { type: "store", adapter: "itsaplan", op: "x" }, { kind: "adapter", icon: catalog.itsaplan!.icon }],
     ["itsaplan trigger", { type: "trigger", source: "adapter", adapter: "itsaplan", event: "x" }, { kind: "adapter", icon: catalog.itsaplan!.icon }],
-    ["matrix store", { type: "store", adapter: "matrix", op: "x" }, { kind: "adapter", icon: catalog.matrix!.icon }],
-    ["matrix trigger", { type: "trigger", source: "adapter", adapter: "matrix", event: "x" }, { kind: "adapter", icon: catalog.matrix!.icon }],
+    ["rocketchat store", { type: "store", adapter: "rocketchat", op: "x" }, { kind: "adapter", icon: catalog.rocketchat!.icon }],
+    ["rocketchat trigger", { type: "trigger", source: "adapter", adapter: "rocketchat", event: "x" }, { kind: "adapter", icon: catalog.rocketchat!.icon }],
     ["cron trigger", { type: "trigger", source: "cron", cron: "* * * * *" }, lucide("Clock")],
     ["manual trigger", { type: "trigger", source: "manual" }, lucide("Play")],
     ["script", { type: "script", cmd: ["true"] }, lucide("SquareTerminal")],
@@ -35,7 +35,7 @@ describe("iconFor", () => {
     ["judge decision", { type: "decision", mode: "judge", rubric: "good?" }, lucide("Scale")],
     ["ui human", { type: "human", channels: [{ type: "ui" }], question: "", timeoutMin: 60 }, lucide("User")],
     ["telegram human", { type: "human", channels: [{ type: "ui" }, { type: "telegram" }], question: "", timeoutMin: 60 }, brand("telegram")],
-    ["matrix human", { type: "human", channels: [{ type: "ui" }, { type: "matrix", room: "x" }], question: "", timeoutMin: 60 }, lucide("User")],
+    ["rocketchat human", { type: "human", channels: [{ type: "ui" }, { type: "rocketchat", room: "x" }], question: "", timeoutMin: 60 }, lucide("User")],
     ["subflow", { type: "subflow", flow: "x" }, lucide("Workflow")],
   ])("%s", (_, fields, expected) => {
     expect(iconFor(node(fields), catalog)).toEqual(expected)
