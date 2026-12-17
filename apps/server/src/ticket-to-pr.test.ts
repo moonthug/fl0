@@ -297,7 +297,7 @@ describe("fl0-ticket-to-pr", () => {
     expect(prComment(ghCalls)!.join(" ")).toContain("**In the browser:** Save works.")
   })
 
-  it("shows every round's browser screenshots, uploaded to the month's pre-release, without committing them to a branch", async () => {
+  it("shows every round's browser screenshots in the reviews comment, uploaded to the month's pre-release and committed to no branch", async () => {
     const { ghCalls, prompts, done } = setup(
       { triage: clear, build: built, ...reviewers, "browser-review": (n: number) => (n === 1 ? browserReject() : { ...approve(), screenshots: [] }) },
       [0],
@@ -307,9 +307,10 @@ describe("fl0-ticket-to-pr", () => {
     expect(await done).toMatchObject({ status: "succeeded" })
     const create = ghCalls.find(c => c[1] === "create")!
     const body = create[create.indexOf("--body") + 1]!
-    expect(body).toMatch(/## Screenshots\n\n\*\*r1-palette\.png\*\*/)
-    expect(body).toContain(`![r1-palette.png](${DOWNLOADS}/pr-fl0-TST-1-`)
-    expect(body).toContain("r2-palette.png")
+    expect(body).not.toContain("![")
+    const comment = prComment(ghCalls)!.join(" ")
+    expect(comment).toContain(`**r1-palette.png**\n\n![r1-palette.png](${DOWNLOADS}/pr-fl0-TST-1-`)
+    expect(comment).toContain("![r2-palette.png](")
     expect(shots.made).toEqual([expect.objectContaining({ tag_name: expect.stringMatching(/^review-screenshots-\d{4}-\d{2}$/), prerelease: true, make_latest: "false" })])
     expect(ghCalls.filter(c => c[3]?.startsWith(UPLOADS))).toHaveLength(2)
     expect(ghCalls.some(c => c.join(" ").includes("git/"))).toBe(false)
@@ -323,7 +324,7 @@ describe("fl0-ticket-to-pr", () => {
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(ghCalls.filter(c => c[3]?.startsWith(UPLOADS))).toHaveLength(3)
     expect(ghCalls.find(c => c[1] === "create")).toBeDefined()
-    expect(prComment(ghCalls)).toBeDefined()
+    expect(prComment(ghCalls)!.join(" ")).toContain("The screenshots couldn't be uploaded.")
   })
 
   it("makes no release and uploads nothing when the browser review took no screenshots", async () => {
@@ -361,7 +362,19 @@ describe("fl0-ticket-to-pr", () => {
     expect(scripts.filter(id => id === "publish")).toHaveLength(1)
   })
 
-  it.each([["review", "review-fail"], ["code-review", "code-fail"], ["browser-review", "browser-fail"]])(
+  it("opens the PR with the unresolved findings, each above its screenshot, when the browser review keeps rejecting", async () => {
+    const rejects = (n: number) => ({ approved: false, findings: [`1 The palette covers the title, in r${n}-palette.png`], summary: "Still broken.", screenshots: [] })
+    const { visits, ghCalls, done } = setup({ triage: clear, build: built, ...reviewers, "browser-review": rejects }, [0], "apps/web/src/App.tsx\n")
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(visits).toMatchObject({ build: 3, "browser-review": 3 })
+    expect(ghCalls.some(c => c[1] === "create")).toBe(true)
+    const comment = prComment(ghCalls)!.join(" ")
+    expect(comment).toContain("The pull request was opened with the browser review's findings unresolved")
+    expect(comment).toContain(`1 The palette covers the title, in r3-palette.png\n\n![r3-palette.png](${DOWNLOADS}/`)
+  })
+
+  it.each([["review", "review-fail"], ["code-review", "code-fail"]])(
     "stops without pushing when the %s keeps rejecting",
     async (reviewer, edge) => {
       const { visits, scripts, ghCalls, done } = setup({ triage: clear, build: built, ...reviewers, [reviewer]: browserReject }, [0], "apps/web/src/App.tsx\n")

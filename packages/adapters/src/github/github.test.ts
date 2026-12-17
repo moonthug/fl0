@@ -421,6 +421,7 @@ describe("publishImages", () => {
     expect(out.images).toEqual([])
     expect(out.section).toContain("1 Save button: r1-save.png")
     expect(out.section).toContain("The screenshots couldn't be uploaded.")
+    expect(out.reason).toContain("HTTP 502")
   })
 
   it("keeps the images a try before uploaded, so a retry doesn't upload them twice", async () => {
@@ -450,13 +451,22 @@ describe("publishImages", () => {
     ].join("\n\n"))
   })
 
+  it("takes only a screenshot's whole name as naming it, so r1-save-2 doesn't also show r1-save", async () => {
+    const { github } = adapter([[TAG, ok(release())], [UPLOAD, upload]], { now: () => DEC })
+
+    const out = await publish(github, { findings: JSON.stringify(["1 Still wrong, see r1-save-2.png", "2 Menu: r1-open"]), approved: "false" })
+
+    expect(out.section).toContain("see r1-save-2.png\n\n2 Menu: r1-open\n\n![r1-open.jpg](")
+    expect(out.section).toContain("**r1-save.png**\n\n![r1-save.png](")
+  })
+
   it("uploads nothing and makes no release when there are no images, and shows the summary and findings", async () => {
     const { github, calls } = adapter([], { now: () => DEC })
     const empty = mkdtempSync(join(tmpdir(), "fl0-shots-"))
 
     for (const dir of [empty, join(empty, "missing")]) {
       const out = await runOp(github, "publishImages", { dir, folder: "pr/x", summary: "Looks right.", findings: "[]", approved: "true" })
-      expect(out).toEqual({ images: [], markdown: "", section: "Looks right.", uploaded: true })
+      expect(out).toEqual({ images: [], section: "Looks right.", uploaded: true })
     }
     expect(calls.filter(c => c.args[0] === "api")).toEqual([])
   })

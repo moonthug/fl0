@@ -77,7 +77,12 @@ async function uploadToRelease(client: GithubClient, now: () => number, repoInpu
 
 // The browser review's part of the PR comment: why the PR opened if it didn't approve, then each finding above the screenshot it names.
 function browserSection(input: { summary?: string; findings?: string[]; approved?: boolean }, images: Image[], uploaded: boolean): string {
-  const names = (finding: string, image: Image) => finding.includes(image.name) || finding.includes(image.name.replace(IMAGE, ""))
+  // The whole name, with or without its extension, so r1-save-2 doesn't also show r1-save.
+  const names = (finding: string, image: Image) => {
+    const stem = image.name.replace(IMAGE, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+    return new RegExp(`(?<![\\w-])${stem}(?![\\w-])`).test(finding)
+  }
   const show = (i: Image) => `![${i.name}](${i.url})`
   const findings = input.findings ?? []
   const parts = [
@@ -480,8 +485,6 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         dir: z.string().min(1),
         // Prefixed to each file name, "/" turned to "-", so runs and rework rounds never overwrite each other.
         folder: Folder,
-        // For `markdown`, the images alone under a heading, for a Flow that lists them without findings; nothing at all when there are no images.
-        heading: z.string().min(1).optional(),
         summary: z.string().optional(),
         // A template renders a list as JSON, which a comma split would break, as findings hold commas.
         findings: z.union([z.array(z.string()), z.string().transform(s => z.array(z.string()).parse(JSON.parse(s)))]).optional(),
@@ -489,23 +492,26 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
       }),
       output: z.object({
         images: z.array(z.object({ name: z.string(), url: z.string() })),
-        markdown: z.string(),
         section: z.string(),
         // False once every try has failed: the PR still goes out, and the section says why it has no screenshots.
         uploaded: z.boolean(),
+        // Why the last try failed.
+        reason: z.string().optional(),
       }),
       run: async input => {
         const names = (await readdir(input.dir).catch(() => [] as string[])).filter(n => IMAGE.test(n)).sort()
         let images: Image[] = []
         let uploaded = true
+        let reason: string | undefined
         if (names.length) {
           for (let attempt = 1; ; attempt++) {
             try {
               images = await uploadToRelease(client, now, input.repo, input.dir, input.folder, names)
               break
-            } catch {
+            } catch (err) {
               if (attempt >= UPLOAD_TRIES) {
                 uploaded = false
+                reason = err instanceof Error ? err.message : String(err)
                 break
               }
               await sleep(5000 * 2 ** (attempt - 1))
@@ -513,10 +519,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           }
         }
 
-        const shown = images.map(i => `**${i.name}**\n\n![${i.name}](${i.url})`).join("\n\n")
-        const markdown = shown && input.heading ? `## ${input.heading}\n\n${shown}` : shown
-
-        return { images, markdown, section: browserSection(input, images, uploaded), uploaded }
+        return { images, section: browserSection(input, images, uploaded), uploaded, ...(reason && { reason }) }
       },
     }),
 
