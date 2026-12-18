@@ -109,22 +109,20 @@ describe("newEdge", () => {
     expect(validateFlow(connect(flow, edge)).ok).toBe(true)
   })
 
-  // The engine still routes on `when`, so a branch drawn by port carries the test for that port, in the form the migration from format 1 reads back as it.
-  it.each([
-    ["gate", "pass", "output.exitCode = 0"], ["gate", "fail", "output.exitCode != 0"],
-    ["decision", "yes", "output = true"], ["decision", "no", "output = false"], ["decision", "no-top", "output = false"],
-  ] as const)("gives a %s edge drawn from %s the when %j and the port as its label", (type, handle, when) => {
+  // The engine routes on the port alone; a `when` restating it would be a second test that a judge's output never passes.
+  it.each([["gate", "pass"], ["gate", "fail"], ["decision", "yes"], ["decision", "no"], ["decision", "no-top"]] as const)("gives a %s edge drawn from %s its port as its label, and no when", (type, handle) => {
     let flow = twoNodes()
     flow = addNode(flow, newNode(flow, type, 100, 100))
     const from = flow.nodes.at(-1)!.id
     const edge = newEdge(flow, from, "agent", handle)
 
-    expect(edge).toMatchObject({ when, label: edge.port })
+    expect(edge).toMatchObject({ label: edge.port })
+    expect(edge).not.toHaveProperty("when")
     expect(edge).not.toHaveProperty("guessed")
-    // Read back as format 1, through the migration, the edge keeps its port and is not a guess.
-    const check = validateFlow({ ...connect(flow, { ...edge, port: undefined }), format: undefined })
+
+    const check = validateFlow(connect(flow, edge))
     expect(check.ok && check.flow.edges.find(e => e.id === edge.id)).toMatchObject({ port: edge.port })
-    expect(check.ok && check.flow.edges.find(e => e.id === edge.id)!.guessed).toBeFalsy()
+    expect(check.ok && check.flow.edges.find(e => e.id === edge.id)).not.toHaveProperty("when")
   })
 
   it.each([["human", "answered"], ["human", "timeout"], ["agent", "out"]] as const)("gives a %s edge drawn from %s no when", (type, handle) => {

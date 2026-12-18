@@ -51,11 +51,8 @@ export function newNode(flow: Flow, type: NodeType, x: number, y: number): FlowN
   return draftNode(type, uniqueId(type, flow.nodes.map(n => n.id)), x, y)
 }
 
-// The engine still routes on `when`, so a branch port's edge carries its test, in the form the upgrade reads back as that port.
-const BRANCH_WHEN: Partial<Record<NodeType, Record<string, string>>> = {
-  decision: { yes: "output = true", no: "output = false" },
-  gate: { pass: "output.exitCode = 0", fail: "output.exitCode != 0" },
-}
+// The engine routes on the port alone, so a branch's edge carries no `when`: one that restated its port would be a second test, which a judge's output never passes.
+const BRANCH_LABELLED: NodeType[] = ["decision", "gate"]
 
 // `handle` is the source handle it was dragged from, whose port the Edge leaves on; any other handle gives the source's default port.
 export function newEdge(flow: Flow, from: string, to: string, handle?: string | null): Edge {
@@ -70,9 +67,8 @@ export function newEdge(flow: Flow, from: string, to: string, handle?: string | 
   // An End has no port, so its edge has none either and validation refuses it.
   if (ports.length === 0) return { id, from, to }
   const chosen = ports.some(p => p.id === port) ? port! : ports[0]!.id
-  const when = BRANCH_WHEN[type]?.[chosen]
 
-  return { id, from, to, port: chosen, ...(when && { when, label: chosen }) }
+  return { id, from, to, port: chosen, ...(BRANCH_LABELLED.includes(type) && { label: chosen }) }
 }
 
 export function addNode(flow: Flow, node: FlowNode): Flow {

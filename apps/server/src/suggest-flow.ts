@@ -152,6 +152,7 @@ const RULES = [
   "- A Flow has at least one trigger, and nothing leads into a trigger.",
   "- Every branch ends in an End node: every node but an End has at least one edge out. An End has no edges out; set `outcome` and, when it fails, a `reason`.",
   "- An edge leaves on one of its source's ports (below); set `port` on every edge that leaves a gate, decision or human node. No node has an error port.",
+  "- The port alone routes an edge. Give an edge a `when` only for a further condition, never one that restates its port, such as `output = true` on a decision's yes edge: a judge's output never passes it.",
   `- The run has one error edge, \`{ "from": "${RUN_SOURCE}", "port": "error" }\`, taken when a node fails after its retries or the run is stopped. Use it at most once, usually to a failed End. Give a flaky node a \`retry\` instead.`,
   "- Every loop needs `maxTraversals` on one of its edges, such as a rework loop back to an agent.",
   "- Node and edge ids are unique, lowercase letters, digits and dashes, starting with a letter. `run` is reserved.",
@@ -333,8 +334,7 @@ export function layOut(nodes: Positioned[], edges: Linked[]): Map<string, { x: n
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
-// Sets what fl0 owns: the id, version and format, and positions (kept from the canvas for nodes it already had).
-// The model is asked for a current Flow, so the draft says it is one whatever `format` it carried, and no migration runs on it.
+// Sets what fl0 owns: id, version, positions (kept for nodes the canvas already had) and format, the current one, since that is what the model is asked for.
 export function shapeDraft(raw: Record<string, unknown>, base: Record<string, unknown> | undefined, savedIds: string[]): Record<string, unknown> {
   const id = base && typeof base.id === "string" ? base.id : freeId(String(raw.id ?? raw.name ?? ""), savedIds)
   const version = base && typeof base.version === "number" ? base.version : 0

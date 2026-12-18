@@ -21,5 +21,5 @@ fl0 runs in other folders, each with its own Flow files and its own `fl0.db`, wh
 
 ## Consequences
 
-- A Flow already in the current format is no longer run through the format 1 upgrades, so an edge in it with no `port`, or with a `when` that restates its port, is kept as written. An edge with no port still leaves on its source's default.
+- A Flow already in the current format is no longer run through the format 1 upgrades, so an edge in it with no `port`, or with a `when` that restates its port, is kept as written. An edge with no port still leaves on its source's default. A kept `when` is not harmless: the engine tests it as well as the port, and `output = true` is never true of a judge decision's output, so such an edge is never taken. So nothing that writes a current-format Flow may add one: the canvas draws a branch edge with its port and label only, and the prompt for a suggested Flow says the same.
 - A fl0 older than a Flow's format can't open it. Update fl0 in that folder.

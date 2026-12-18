@@ -83,6 +83,29 @@ describe("Engine", () => {
       ],
     )
 
+    // As the canvas draws them: a port and its label, no `when`, since `output = true` is never true of a judge's { choice, reasoning }.
+    it.each([
+      ["yes", "build"],
+      ["no", "park"],
+    ])("takes the %s edge of a judge decision that has only a port and a label", async (choice, end) => {
+      judged(choice, "one file and a test")
+      const drawn = judgeFlow()
+      const labelled = { ...drawn, edges: drawn.edges.map(e => (e.port ? { ...e, label: e.port } : e)) }
+      const runId = engine.start(labelled, { title: "PROJ-41" })
+
+      expect(await engine.run(runId)).toEqual({ status: "succeeded", reason: undefined })
+      expect(path(runId)).toEqual(["start", "judge", end])
+    })
+
+    it("takes neither edge of a judge decision when each restates its port in a when", async () => {
+      judged("yes", "one file and a test")
+      const drawn = judgeFlow()
+      const restated = { ...drawn, edges: drawn.edges.map(e => (e.port ? { ...e, when: e.port === "yes" ? "output = true" : "output = false" } : e)) }
+      const runId = engine.start(restated, { title: "PROJ-41" })
+
+      expect((await engine.run(runId)).status).toBe("stuck")
+    })
+
     it.each([
       ["yes", "build"],
       ["no", "park"],
