@@ -23,7 +23,7 @@ A **timeout Edge** leaves a human Node on its `timeout` Port and is taken when n
 _Avoid_: Link, connection, transition
 
 **Port**:
-One of the fixed ways out of a **Node**, set by its type; the first is the default. A gate has `pass` and `fail`, a decision `yes` and `no`, a human Node `answered` and `timeout`, an **End** none, and every other type `out`. No Node has an error Port: the run has the only one, `error`.
+One of the fixed ways out of a **Node**, set by its type; the first is the default. A gate has `pass` and `fail`, a decision `yes` and `no`, a human Node `answered` and `timeout`, an **End** none, and every other type `out`. A decision in `judge` mode takes the `yes` or `no` a small model chose against its rubric. No Node has an error Port: the run has the only one, `error`.
 _Avoid_: Handle, outlet
 
 **Run**:

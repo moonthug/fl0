@@ -1,4 +1,4 @@
-import type { Flow, FlowNode, HumanOptions, NodeType } from "@fl0/graph"
+import type { Flow, FlowEdge, FlowNode, HumanOptions, NodeType } from "@fl0/graph"
 
 // Where a human node's question was posted: the channel's type and the ref its ask returned.
 export type Ask = { channel: string; ref: unknown }
@@ -41,6 +41,8 @@ export interface RunContext {
   session?: string
   // A session to resume whatever the node's `session` says: set by the engine when it retries an attempt that left one.
   resumeSession?: string
+  // The Edges out of this node, each with its Port filled in, so a judge decision knows what it may choose.
+  edges?: FlowEdge[]
   // Where a node reports what it is doing as it goes; the engine records each entry.
   log?: (entry: NodeLogEntry) => void
 }

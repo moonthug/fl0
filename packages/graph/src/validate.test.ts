@@ -41,6 +41,33 @@ describe("retry", () => {
   })
 })
 
+describe("decisions", () => {
+  const withDecision = (decision: Record<string, unknown>) => ({
+    id: "d", name: "D", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+      { id: "pick", type: "decision", label: "Pick", x: 0, y: 0, ...decision },
+    ],
+    edges: [{ id: "s-p", from: "start", to: "pick" }],
+  })
+
+  it.each([
+    ["no rubric", { mode: "judge" }],
+    ["a blank rubric", { mode: "judge", rubric: "  " }],
+  ])("rejects a judge decision with %s", (_, decision) => {
+    expect(validateFlow(withDecision(decision))).toMatchObject({
+      ok: false,
+      issues: [{ path: "nodes.pick.rubric", message: "a judge decision needs a rubric to choose by" }],
+    })
+  })
+
+  it("accepts a judge decision with a rubric", () => {
+    const result = validateFlow(withDecision({ mode: "judge", rubric: "Is {{trigger.title}} small?" }))
+
+    expect(result.ok ? [] : result.issues).toEqual([])
+  })
+})
+
 describe("validateFlow", () => {
   it("accepts the bug-to-pr flow", () => {
     const result = validateFlow(bugToPr)
