@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { defineAdapter } from "@fl0/adapters"
-import { RunLeases, SqliteEventLog, openDb } from "@fl0/db"
+import { FlowVersions, RunLeases, SqliteEventLog, openDb } from "@fl0/db"
 import { Engine, SharedFolder, basicExecutors } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -56,7 +56,7 @@ describe("fl0 stop", () => {
       triggers: { "issue.ready": { config: z.object({}), payload: z.unknown(), watch: (_c: unknown, fire: (p: unknown) => unknown) => (fires.push(fire), () => {}) } },
       ops: {},
     })
-    const watcher = new Watcher({ flows: [slow], adapters: { stub }, start: engineRuns(engine, waits), print: () => {} })
+    const watcher = new Watcher({ flows: [slow], adapters: { stub }, start: engineRuns(engine, waits, new FlowVersions(openDb(dbPath))), print: () => {} })
     await startWatching(watcher, waits)
     closers.push(() => stopWatching(watcher, waits))
     fires.forEach(f => f({ issue: { key: "FL0-1" } }))

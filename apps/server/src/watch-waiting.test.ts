@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -10,7 +10,8 @@ import { Flow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createApp } from "./app.ts"
 import { FlowFolder } from "./flows.ts"
-import { HumanWaits, processWaits } from "./waiting.ts"
+import { startRun } from "./start-run.ts"
+import { HumanWaits, flowLoader, processWaits, type FlowLoader } from "./waiting.ts"
 import { Watcher, engineRuns, startWatching, stopWatching } from "./watch.ts"
 
 const ask = Flow.parse({
@@ -43,7 +44,7 @@ const chatAsk = Flow.parse({
   id: "ask-chat",
   nodes: ask.nodes.map(n => (n.id === "ask" ? { ...n, channel: undefined, channels: [{ type: "chat" }, { type: "ui" }] } : n)),
 })
-const load = async (flowId: string) => [ask, slow, chatAsk].find(f => f.id === flowId)
+const known: FlowLoader = async flowId => [ask, slow, chatAsk].find(f => f.id === flowId)
 
 const TTL = 60_000
 
@@ -60,12 +61,12 @@ describe("fl0 watch with runs waiting on a person", () => {
     for (const close of closers.splice(0).reverse()) await close()
   })
 
-  type Options = { flow?: Flow; follow?: (runId: string) => void; now?: () => number; leaseClock?: () => number; mailbox?: boolean; real?: boolean; chat?: FakeChannel }
+  type Options = { flow?: Flow; follow?: (runId: string) => void; now?: () => number; leaseClock?: () => number; mailbox?: boolean; real?: boolean; chat?: FakeChannel; load?: FlowLoader }
 
   // One fl0 process on the shared db; leaseClock stands in for time passing between processes.
   // real builds its waits as fl0 watch does, polling every 20 ms on its own; mailbox: false leaves serve without one.
   // chat is the outside system both processes would reach, so one fake is shared between them.
-  const proc = (owner: string, { now = Date.now, leaseClock = Date.now, mailbox = true, real = false, follow, chat }: Options = {}) => {
+  const proc = (owner: string, { now = Date.now, leaseClock = Date.now, mailbox = true, real = false, follow, chat, load = known }: Options = {}) => {
     const log = new SqliteEventLog(openDb(dbPath))
     const channels = { ui: uiChannel, ...(chat && { chat }) }
     const engine = new Engine({ log, executors: { ...basicExecutors, human: new HumanExecutor(channels) }, workspaces: new SharedFolder(dir), channels })
@@ -76,20 +77,22 @@ describe("fl0 watch with runs waiting on a person", () => {
       : new HumanWaits({ engine, log, load, now, leases, answers: mailbox ? new RunAnswers(db) : undefined, follow })
     closers.push(() => waits.close())
 
-    return { log, engine, waits, leases }
+    return { log, engine, waits, leases, versions: new FlowVersions(openDb(dbPath)) }
   }
 
   // fl0 watch: a stub adapter whose trigger fires when the test says so.
-  const watch = async (owner: string, options?: Options) => {
-    const p = proc(owner, options)
-    const fires: ((payload: unknown) => unknown)[] = []
-    const stub = defineAdapter({
+  const stubAdapter = (fires: ((payload: unknown) => unknown)[] = []) =>
+    defineAdapter({
       id: "stub",
       connect: async () => {},
       triggers: { "issue.ready": { config: z.object({}), payload: z.unknown(), watch: (_c: unknown, fire: (p: unknown) => unknown) => (fires.push(fire), () => {}) } },
       ops: {},
     })
-    const watcher = new Watcher({ flows: [options?.flow ?? ask], adapters: { stub }, start: engineRuns(p.engine, p.waits), print: () => {} })
+  const watch = async (owner: string, options?: Options) => {
+    const p = proc(owner, options)
+    const fires: ((payload: unknown) => unknown)[] = []
+    const stub = stubAdapter(fires)
+    const watcher = new Watcher({ flows: [options?.flow ?? ask], adapters: { stub }, start: engineRuns(p.engine, p.waits, p.versions), print: () => {} })
     await startWatching(watcher, p.waits)
     closers.push(() => stopWatching(watcher, p.waits))
     const fire = (key: string) => fires.forEach(f => f({ issue: { key } }))
@@ -274,5 +277,94 @@ describe("fl0 watch with runs waiting on a person", () => {
       expect(nodesRun(w.log, runId)).toEqual(["start", "ask", "next"])
       expect(w.leases.holder(runId)).toBeUndefined()
     }, 10_000)
+  })
+
+  describe("after a release that changed its Flow", () => {
+    // The Flow as a release ships it: a file, which the next release replaces.
+    // With an End, as a Flow file must have to load.
+    const filed = {
+      ...ask,
+      nodes: [...ask.nodes, { type: "end", id: "done", label: "Done", x: 600, y: 0 }],
+      edges: [...ask.edges, { id: "next-done", from: "next", to: "done" }, { id: "late-done", from: "late", to: "done" }],
+    }
+    const answeredGoesLate = { edges: filed.edges.map(e => (e.id === "ask-next" ? { ...e, to: "late" } : e)) }
+    const shipped = () => join(dir, "shipped")
+    const folder = () => new FlowFolder(shipped(), () => [], { stub: stubAdapter() })
+    const ship = async (flow: unknown) => {
+      mkdirSync(shipped(), { recursive: true })
+      writeFileSync(join(shipped(), "ask-watch.json"), JSON.stringify(flow))
+      const entry = await folder().get("ask-watch")
+      if (!entry?.ok) throw new Error(`ask-watch did not load: ${JSON.stringify(entry?.issues)}`)
+
+      return entry.flow
+    }
+    // The loader fl0 watch uses: the version history, then the file.
+    const fromFile: FlowLoader = (...args) => flowLoader(new FlowVersions(openDb(dbPath)), folder())(...args)
+    // fl0 watch as the CLI builds it, watching the Flow its file holds now.
+    const release = (flow: Flow, load = fromFile) => watch("unused", { real: true, flow, load })
+
+    it("resumes a waiting run on the version it started on, though the file now has a newer one", async () => {
+      const a = await release(await ship(filed))
+      a.fire("FL0-1")
+      const runId = await waitingRun(a.log)
+      await stopWatching(a.watcher, a.waits)
+
+      const b = await release(await ship({ ...filed, ...answeredGoesLate, version: 2 }))
+      expect(await b.waits.offer(runId, "ask", "yes")).toMatchObject({ ok: true })
+
+      await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"))
+      expect(nodesRun(b.log, runId)).toEqual(["start", "ask", "next", "done"])
+      expect(b.log.runs().find(r => r.id === runId)?.flowVersion).toBe(1)
+      expect(b.versions.list("ask-watch").map(v => v.version)).toEqual([1])
+    })
+
+    it("resumes each run on the graph it started with when the file was edited without raising its version", async () => {
+      const a = await release(await ship(filed))
+      a.fire("FL0-1")
+      const first = await waitingRun(a.log)
+      await stopWatching(a.watcher, a.waits)
+
+      const b = await release(await ship({ ...filed, ...answeredGoesLate }))
+      b.fire("FL0-2")
+      await vi.waitFor(() => expect(b.log.runs().filter(r => r.status === "waiting")).toHaveLength(2))
+      const second = b.log.runs().find(r => r.id !== first)!.id
+      await stopWatching(b.watcher, b.waits)
+
+      const c = await release(await ship({ ...filed, version: 2 }))
+      await c.waits.offer(first, "ask", "yes")
+      await c.waits.offer(second, "ask", "yes")
+
+      await vi.waitFor(() => expect([status(c.log, first), status(c.log, second)]).toEqual(["succeeded", "succeeded"]))
+      expect(nodesRun(c.log, first)).toEqual(["start", "ask", "next", "done"])
+      expect(nodesRun(c.log, second)).toEqual(["start", "ask", "late", "done"])
+      expect(c.versions.list("ask-watch")).toHaveLength(1)
+    })
+
+    it("records the Flow for a run started by hand too, as fl0 run does", () => {
+      const p = proc("run:a")
+
+      const runId = startRun(p.engine, p.versions, ask, {})
+      startRun(p.engine, p.versions, ask, {})
+
+      expect(p.log.runs().map(r => r.id)).toContain(runId)
+      expect(p.versions.list("ask-watch").map(v => v.version)).toEqual([1])
+    })
+
+    it("says once, not on every poll, that a waiting run's Flow version can't be found", async () => {
+      const a = await watch("watch:a")
+      a.fire("FL0-1")
+      const runId = await waitingRun(a.log)
+      await stopWatching(a.watcher, a.waits)
+      const error = vi.spyOn(console, "error").mockImplementation(() => {})
+      closers.push(() => error.mockRestore())
+
+      const b = await release(ask, async () => undefined)
+      const polls = vi.spyOn(b.log, "runs")
+      await vi.waitFor(() => expect(polls.mock.calls.length).toBeGreaterThan(3))
+      expect((await b.waits.offer(runId, "ask", "yes")).ok).toBe(false)
+
+      expect(error.mock.calls.map(c => String(c[0]))).toEqual([`run ${runId} waits, but ask-watch v1 can't be found`])
+      expect(status(b.log, runId)).toBe("waiting")
+    })
   })
 })

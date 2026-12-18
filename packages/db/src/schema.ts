@@ -1,10 +1,16 @@
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core"
+import { integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 export const flows = sqliteTable("flows", {
   id: text("id").notNull(),
   version: integer("version").notNull(),
   graph: text("graph", { mode: "json" }).notNull(),
   savedAt: text("saved_at").notNull(),
+}, t => [uniqueIndex("flows_id_version").on(t.id, t.version)])
+
+// The graph a run started on, kept only when the history holds another graph for that version.
+export const runFlows = sqliteTable("run_flows", {
+  runId: text("run_id").primaryKey(),
+  graph: text("graph", { mode: "json" }).notNull(),
 })
 
 export const runs = sqliteTable("runs", {
