@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { migrateFlow } from "./migrations.ts"
 
 // One rule for every id, so an issue path such as edges.<id>.when splits on dots cleanly and a number in it is always an array index.
 export const Id = z.string().regex(/^[a-z][a-z0-9-]*$/, "must be lowercase letters, digits and dashes, starting with a letter")
@@ -285,18 +286,9 @@ export const Node = z.discriminatedUnion("type", [
   TriggerNode, AgentNode, ScriptNode, GateNode, DecisionNode, StoreNode, HumanNode, SubflowNode, EndNode,
 ])
 
-// A Flow from before human nodes took several channels named one in `channel`; it reads as a list of that one.
-export function upgradeNode(input: unknown): unknown {
-  if (typeof input !== "object" || input === null) return input
-  const { channel, ...rest } = input as Record<string, unknown>
-  if ((rest as { type?: unknown }).type !== "human" || channel === undefined || "channels" in rest) return input
-
-  return { ...rest, channels: [{ type: channel }] }
-}
-
 // `when` is JSONata, evaluated against the run context plus `output`: the source node's output, or { reason, kind } on the run's error edge.
 // `edges.<id>.traversals` counts how often each edge was taken, so a loop can branch off before its maxTraversals fails the run.
-// `port` is the one the edge leaves from; parsing fills it in for a Flow saved before ports.
+// `port` is the one the edge leaves from; the first migration fills it in for a Flow saved before ports.
 export const Edge = z.object({
   id: Id.meta(fieldHelp([
     "The edge's id, unique in the Flow: lowercase letters, digits and dashes, starting with a letter.",
@@ -386,7 +378,7 @@ export const Workspace = z.discriminatedUnion("type", [
 
 export const NO_ERROR_PORT = "a node has no error port; give it a retry policy, or handle failures on the run's error port"
 
-// A Flow's fields before edges are upgraded and refined, for forms that read the shape.
+// A Flow's fields before it is migrated and refined, for forms that read the shape.
 export const FlowFields = z.object({
   id: Id.meta(fieldHelp([
     "The Flow's id, used in file names and links: lowercase letters, digits and dashes, starting with a letter.",
@@ -394,13 +386,27 @@ export const FlowFields = z.object({
   ], ["ticket-to-pr"])),
   name: z.string().meta(fieldHelp(["The Flow's name, as people see it in lists and on the canvas."], ["Ticket to PR"])),
   version: z.number().int().nonnegative(),
+  // The file format, not the save count: reading migrates a Flow to FLOW_FORMAT, so a save always writes that.
+  format: z.number().int().positive().optional().meta(fieldHelp([
+    "The format the Flow's file is written in, which fl0 sets: it is not `version`, which counts saves.",
+    "A Flow without one is format 1. fl0 migrates an older format when it reads the Flow, and writes the current one on the next save.",
+  ])),
   policy: Policy,
   workspace: Workspace.default({ type: "shared" }),
-  nodes: z.array(z.preprocess(upgradeNode, Node)).min(1),
+  nodes: z.array(Node).min(1),
   edges: z.array(Edge),
 })
 
-export const Flow = z.preprocess(upgradeEdges, FlowFields.superRefine(({ edges }, ctx) => {
+// Migrated before it is validated, so every reader of a Flow gets the current format; a newer format is an issue on `format`.
+const migrated = (input: unknown, ctx: z.RefinementCtx) => {
+  const result = migrateFlow(input)
+  if (result.ok) return result.flow
+  ctx.addIssue({ code: "custom", path: ["format"], message: result.message })
+
+  return z.NEVER
+}
+
+export const Flow = z.preprocess(migrated, FlowFields.superRefine(({ edges }, ctx) => {
   for (const edge of edges) {
     if (edge.on === "failure") ctx.addIssue({ code: "custom", path: ["edges", edge.id, "on"], message: NO_ERROR_PORT })
   }
@@ -456,11 +462,6 @@ export function portOf(edge: Pick<FlowEdge, "from" | "port">, flow: Pick<Flow, "
 
 // The ways a decision's `when` tests for false; spacing may vary only where JSONata allows it.
 export const NO_WHEN = /^\s*(?:output\s*=\s*false|not\s+output|\$not\s*\(\s*output\s*\))\s*$/
-// The upgrade also reads `output != true` as no, the complement of the yes test, so fl0-pr-merge's go-no isn't a guess.
-const UPGRADE_NO_WHEN = /^\s*output\s*!=\s*true\s*$/
-const YES_WHEN = /^\s*output\s*=\s*true\s*$/
-const PASS_WHEN = /^\s*output\.exitCode\s*=\s*0\s*$/
-const FAIL_WHEN = /^\s*output\.exitCode\s*!=\s*0\s*$/
 
 // A decision's no edge: on its no port or, with none, a `when` that tests for false or, with neither, labelled "no".
 export function isNoEdge(edge: Pick<FlowEdge, "when" | "label" | "port">): boolean {
@@ -468,69 +469,6 @@ export function isNoEdge(edge: Pick<FlowEdge, "when" | "label" | "port">): boole
   if (edge.when !== undefined) return NO_WHEN.test(edge.when)
 
   return edge.label?.trim().toLowerCase() === "no"
-}
-
-type RawEdge = Record<string, unknown> & { from?: unknown; on?: unknown; when?: unknown; port?: unknown }
-
-// A Flow from before ports said what an edge leaves on with `on` and its `when`; this names the port.
-// The engine follows ports, so a `when` that only restates the port is dropped; any other `when` is kept as an extra condition.
-export function upgradeEdges(input: unknown): unknown {
-  if (typeof input !== "object" || input === null) return input
-  const { nodes, edges } = input as { nodes?: unknown; edges?: unknown }
-  if (!Array.isArray(nodes) || !Array.isArray(edges)) return input
-  const types = new Map(nodes.map(n => [(n as { id?: unknown })?.id, (n as { type?: unknown })?.type]))
-
-  return { ...input, edges: edges.map(e => dropRedundantWhen(upgradeEdge(e, types.get((e as RawEdge)?.from)), types.get((e as RawEdge)?.from))) }
-}
-
-// The `when` each port of a decision or gate takes as given; `output != true` isn't here, as it is not $boolean's false.
-const REDUNDANT_WHEN: Partial<Record<NodeType, Record<string, RegExp>>> = {
-  decision: { yes: YES_WHEN, no: NO_WHEN },
-  gate: { pass: PASS_WHEN, fail: FAIL_WHEN },
-}
-
-function dropRedundantWhen(input: unknown, type: unknown): unknown {
-  if (typeof input !== "object" || input === null) return input
-  const { when, ...rest } = input as RawEdge
-  const test = typeof rest.port === "string" ? REDUNDANT_WHEN[type as NodeType]?.[rest.port] : undefined
-
-  return typeof when === "string" && test?.test(when) ? rest : input
-}
-
-const OLD_ON: Record<string, string> = { timeout: "timeout", error: "failure" }
-
-function upgradeEdge(input: unknown, type: unknown): unknown {
-  if (typeof input !== "object" || input === null) return input
-  const edge = input as RawEdge
-  const { on, ...rest } = edge
-  // An old `on` that says what the port does is dropped; one that disagrees is left for the schema to refuse.
-  if (edge.port !== undefined) return on === undefined || on === "success" || (typeof edge.port === "string" && on === OLD_ON[edge.port]) ? rest : input
-  const when = typeof edge.when === "string" ? edge.when : undefined
-
-  // A node's failure edge is left for validation to refuse.
-  if (on === "failure" && edge.from !== RUN_SOURCE) return input
-  if (on === "failure") return { ...rest, port: "error" }
-  if (on === "timeout") return { ...rest, port: "timeout" }
-  if (type === "decision") {
-    if (when === undefined || YES_WHEN.test(when)) return { ...rest, port: "yes" }
-    if (NO_WHEN.test(when) || UPGRADE_NO_WHEN.test(when)) return { ...rest, port: "no" }
-
-    return { ...rest, port: "yes", guessed: true }
-  }
-  // A gate edge with no `when` is taken on pass and fail alike today, so it stays on the default port unmarked.
-  if (type === "gate" && when !== undefined) {
-    if (PASS_WHEN.test(when)) return { ...rest, port: "pass" }
-    if (FAIL_WHEN.test(when)) return { ...rest, port: "fail" }
-
-    return { ...rest, port: "pass", guessed: true }
-  }
-  if (edge.from === RUN_SOURCE) return { ...rest, port: RUN_PORTS[0]!.id }
-  // An unknown source has no ports to choose from; validation names it.
-  if (typeof type !== "string" || !(type in PORTS)) return rest
-  const port = PORTS[type as NodeType][0]?.id
-
-  // An edge out of an End has no port to take; validation refuses it.
-  return port === undefined ? rest : { ...rest, port }
 }
 
 // An edge as stored in a version that no longer parses keeps its old `on` and has no port, so the checks read that too.

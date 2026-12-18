@@ -1,7 +1,7 @@
-import { readdir } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Flow } from "@fl0/graph"
+import { FLOW_FORMAT, type Flow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { adapters } from "./adapters.ts"
 import { describeFlows, describeTrigger, FlowFolder, type FlowEntry } from "./flows.ts"
@@ -76,5 +76,62 @@ describe("describeFlows", () => {
     const entries: FlowEntry[] = [{ id: "broken", file: "broken.json", ok: false, issues: [{ path: "", message: "bad" }] }]
 
     expect(describeFlows(entries)).toEqual(["broken", "  ✗ not valid; see pnpm fl0 validate"])
+  })
+})
+
+describe("a Flow file in an older format", () => {
+  // Format 1 as fl0 wrote it: no `format`, a human node's one `channel`, and edges that say `on` rather than a port.
+  const old = {
+    id: "old",
+    name: "Old",
+    version: 4,
+    policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Go", source: "manual", x: 0, y: 0 },
+      { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ok?", timeoutMin: 5, x: 0, y: 0 },
+      { id: "done", type: "end", label: "Done", x: 0, y: 0 },
+    ],
+    edges: [
+      { id: "s-ask", from: "start", to: "ask" },
+      { id: "ask-done", from: "ask", to: "done" },
+      { id: "ask-late", from: "ask", to: "done", on: "timeout" },
+    ],
+  }
+  const folderWith = async (flow: unknown) => {
+    const dir = await mkdtemp(join(tmpdir(), "fl0-format-"))
+    const text = `${JSON.stringify(flow, null, 2)}\n`
+    await writeFile(join(dir, "old.json"), text)
+
+    return { folder: new FlowFolder(dir), file: join(dir, "old.json"), text }
+  }
+
+  it("loads as a valid current Flow, leaving the file as it was", async () => {
+    const { folder, file, text } = await folderWith(old)
+
+    const entry = await folder.get("old")
+
+    expect(entry).toMatchObject({ ok: true, flow: { format: FLOW_FORMAT, version: 4 } })
+    expect(entry?.ok && entry.flow.nodes[1]).toMatchObject({ channels: [{ type: "ui" }] })
+    expect(entry?.ok && entry.flow.edges.map(e => e.port)).toEqual(["out", "answered", "timeout"])
+    expect(await readFile(file, "utf8")).toBe(text)
+  })
+
+  it("is written in the current format by its next save", async () => {
+    const { folder, file } = await folderWith(old)
+    const entry = await folder.get("old")
+
+    expect(await folder.save("old", entry?.ok && entry.flow)).toMatchObject({ ok: true, flow: { format: FLOW_FORMAT, version: 5 } })
+
+    const saved = JSON.parse(await readFile(file, "utf8")) as { format: number; edges: { port: string }[] }
+    expect(saved.format).toBe(FLOW_FORMAT)
+    expect(saved.edges.map(e => e.port)).toEqual(["out", "answered", "timeout"])
+  })
+
+  it("is refused when it is from a newer format, saying to update fl0", async () => {
+    const { folder, file, text } = await folderWith({ ...old, format: FLOW_FORMAT + 1 })
+
+    expect(await folder.get("old")).toMatchObject({ ok: false, issues: [{ path: "format", message: expect.stringMatching(/update fl0/) }] })
+    expect(await folder.save("old", { ...old, format: FLOW_FORMAT + 1 })).toMatchObject({ ok: false, reason: "invalid", issues: [{ path: "format" }] })
+    expect(await readFile(file, "utf8")).toBe(text)
   })
 })

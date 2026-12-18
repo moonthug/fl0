@@ -1,8 +1,8 @@
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
-import type { Flow } from "@fl0/graph"
+import { FlowVersions, SqliteEventLog, openDb, schema } from "@fl0/db"
+import { FLOW_FORMAT, type Flow } from "@fl0/graph"
 import { fakeChannel } from "@fl0/adapters/testing"
 import type { Adapter, ChannelDef } from "@fl0/adapters"
 import { Engine, HumanExecutor, SharedFolder, basicExecutors, channelRegistry } from "@fl0/engine"
@@ -212,7 +212,9 @@ describe("human nodes on the server", () => {
   it("takes the timeout edge after a restart when another branch finished after the wait began", async () => {
     const first = boot()
     const runId = await startWaiting(first.app, first.log, askSide.id)
-    expect(nodesRun(first.log, runId)).toEqual(["start", "ask", "side", "side-done"])
+    // The run reads as waiting from ask's node.waiting on, so the side branch may still be on its way to its End.
+    await vi.waitFor(() => expect(nodesRun(first.log, runId)).toEqual(["start", "ask", "side", "side-done"]))
+    await vi.waitFor(() => expect(first.log.read(runId).at(-1)?.kind).toBe("run.waiting"))
     await first.human.close()
 
     const second = boot(() => Date.now() + 31 * 60_000)
@@ -267,5 +269,50 @@ describe("human nodes on the server", () => {
     await vi.waitFor(() => expect(log.read(runId).filter(e => e.kind === "node.waiting")).toHaveLength(2))
     expect(log.read(runId).filter(e => e.kind === "node.waiting").at(-1)).toMatchObject({ asks: [{ channel: "ui" }] })
     expect(log.read(runId).some(e => e.kind === "node.failed")).toBe(false)
+  })
+
+  // A run left waiting on `stored`, the graph the flows table holds for version 1; the file has moved on to version 2.
+  const waitingOnStored = (stored: unknown) => {
+    const db = openDb(join(dir, "versions.db"))
+    const versions = new FlowVersions(db)
+    versions.record(stored as Flow)
+    writeFileSync(join(dir, "ask-flow.json"), JSON.stringify({ ...ask, version: 2 }))
+    const booted = boot(undefined, {}, versions)
+    const runId = "old-run"
+    booted.log.append({ kind: "run.started", runId, flowId: ask.id, flowVersion: 1, trigger: {} })
+    booted.log.append({ kind: "workspace.opened", runId, workspace: { type: "shared", path: dir } })
+    booted.log.append({ kind: "node.started", runId, nodeId: "start" })
+    booted.log.append({ kind: "node.finished", runId, nodeId: "start", output: {}, costUsd: 0 })
+    booted.log.append({ kind: "edge.taken", runId, edgeId: "start-ask", traversal: 1 })
+    booted.log.append({ kind: "node.started", runId, nodeId: "ask" })
+    booted.log.append({ kind: "node.waiting", runId, nodeId: "ask", until: new Date(Date.now() + 60_000).toISOString() })
+    booted.log.append({ kind: "run.waiting", runId, nodeIds: ["ask"] })
+
+    return { ...booted, db, versions, runId }
+  }
+
+  it("resumes a waiting run whose stored Flow version is in format 1, down the answered port to its End", async () => {
+    // `ask` is format 1 as written: no format, a human node's one `channel`, and edges that say `on` rather than a port.
+    const { app, log, human, db, versions, runId } = waitingOnStored(ask)
+    expect(versions.get(ask.id, 1)?.flow).toMatchObject({ format: FLOW_FORMAT, edges: expect.arrayContaining([{ id: "ask-late", from: "ask", to: "late", port: "timeout" }]) })
+
+    await human.resume()
+    expect((await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "yes" })).status).toBe(202)
+
+    await vi.waitFor(() => expect(log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
+    expect(nodesRun(log, runId)).toEqual(["start", "ask", "next", "answered"])
+    // Reading migrated it; the row is as it was saved.
+    expect(db.select().from(schema.flows).all().map(r => r.graph)).toEqual([ask])
+  })
+
+  it("leaves a waiting run whose stored Flow version is in a newer format, saying to update fl0", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    const { log, human, runId } = waitingOnStored({ ...ask, format: FLOW_FORMAT + 1 })
+
+    await human.resume()
+
+    expect(errors.mock.calls.flat().join("\n")).toMatch(new RegExp(`run ${runId} can't go on: .*format ${FLOW_FORMAT + 1}.*update fl0`))
+    expect(log.runs().find(r => r.id === runId)?.status).toBe("waiting")
+    errors.mockRestore()
   })
 })

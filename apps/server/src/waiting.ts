@@ -284,8 +284,16 @@ export class HumanWaits {
 
       return false
     }
+    try {
+      this.deps.engine.adopt(flow, runId)
+    } catch (err) {
+      // A Flow from a newer format can't be run by this fl0; the run stays as it is for one that can.
+      if (!this.missing.has(runId)) console.error(`run ${runId} can't go on: ${(err as Error).message}`)
+      this.missing.add(runId)
+
+      return false
+    }
     this.missing.delete(runId)
-    this.deps.engine.adopt(flow, runId)
     this.deps.follow?.(runId)
 
     return true

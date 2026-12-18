@@ -26,6 +26,10 @@ _Avoid_: Link, connection, transition
 One of the fixed ways out of a **Node**, set by its type; the first is the default. A gate has `pass` and `fail`, a decision `yes` and `no`, a human Node `answered` and `timeout`, an **End** none, and every other type `out`. A decision in `judge` mode takes the `yes` or `no` a small model chose against its rubric. No Node has an error Port: the run has the only one, `error`.
 _Avoid_: Handle, outlet
 
+**Format**:
+The number that says which shape a **Flow**'s file is written in, apart from its version, which counts saves. A Flow without one is format 1; fl0 migrates an older format when it reads the Flow and refuses a newer one.
+_Avoid_: Schema version, file version
+
 **Run**:
 One execution of a **Flow**, started by its trigger and recorded as a sequence of **Events**.
 _Avoid_: Job, execution, instance

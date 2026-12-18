@@ -2,7 +2,7 @@ import { tmpdir } from "node:os"
 import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import type { SkillInfo } from "@fl0/engine"
 import {
-  FLOW_SUGGEST_LIMITS, FlowFields, FlowSuggestRequest, PORTS, RUN_FIELDS, RUN_SOURCE, validateFlow,
+  FLOW_FORMAT, FLOW_SUGGEST_LIMITS, FlowFields, FlowSuggestRequest, PORTS, RUN_FIELDS, RUN_SOURCE, validateFlow,
   type AdapterCatalog, type Flow, type FlowSuggestEvent, type Issue, type JsonSchema, type OutputCatalog,
 } from "@fl0/graph"
 import { z } from "zod"
@@ -152,6 +152,7 @@ const RULES = [
   "- A Flow has at least one trigger, and nothing leads into a trigger.",
   "- Every branch ends in an End node: every node but an End has at least one edge out. An End has no edges out; set `outcome` and, when it fails, a `reason`.",
   "- An edge leaves on one of its source's ports (below); set `port` on every edge that leaves a gate, decision or human node. No node has an error port.",
+  "- The port alone routes an edge. Give an edge a `when` only for a further condition, never one that restates its port, such as `output = true` on a decision's yes edge: a judge's output never passes it.",
   `- The run has one error edge, \`{ "from": "${RUN_SOURCE}", "port": "error" }\`, taken when a node fails after its retries or the run is stopped. Use it at most once, usually to a failed End. Give a flaky node a \`retry\` instead.`,
   "- Every loop needs `maxTraversals` on one of its edges, such as a rework loop back to an agent.",
   "- Node and edge ids are unique, lowercase letters, digits and dashes, starting with a letter. `run` is reserved.",
@@ -173,7 +174,7 @@ const FORMAT = [
   "   {\"kind\": \"question\", \"question\": \"<one short question>\", \"choices\": [\"<answer>\", …]}",
   "   {\"kind\": \"flow\", \"summary\": \"<one or two sentences: what the Flow does>\", \"flow\": { <the whole Flow> }}",
   "Give `choices` (two to five short answers) whenever the question has likely answers.",
-  "The Flow has `id`, `name`, `policy`, `workspace`, `nodes` and `edges`. Leave out `version` and the nodes' `x` and `y`: fl0 sets them.",
+  "The Flow has `id`, `name`, `policy`, `workspace`, `nodes` and `edges`. Leave out `version`, `format` and the nodes' `x` and `y`: fl0 sets them.",
 ].join("\n")
 
 export function flowSystemPrompt(ctx: FlowSuggestContext): string {
@@ -333,11 +334,12 @@ export function layOut(nodes: Positioned[], edges: Linked[]): Map<string, { x: n
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
-// Sets what fl0 owns: the id and version, and positions (kept from the canvas for nodes it already had).
+// Sets what fl0 owns: id, version, positions (kept for nodes the canvas already had) and format, the current one, since that is what the model is asked for.
 export function shapeDraft(raw: Record<string, unknown>, base: Record<string, unknown> | undefined, savedIds: string[]): Record<string, unknown> {
   const id = base && typeof base.id === "string" ? base.id : freeId(String(raw.id ?? raw.name ?? ""), savedIds)
   const version = base && typeof base.version === "number" ? base.version : 0
-  if (!Array.isArray(raw.nodes)) return { ...raw, id, version }
+  const format = FLOW_FORMAT
+  if (!Array.isArray(raw.nodes)) return { ...raw, id, version, format }
 
   const nodes = raw.nodes.filter(isObject)
   const edges = Array.isArray(raw.edges) ? raw.edges.filter(isObject) : []
@@ -351,7 +353,21 @@ export function shapeDraft(raw: Record<string, unknown>, base: Record<string, un
     return { ...n, ...pos }
   })
 
-  return { ...raw, id, version, nodes: placed }
+  return { ...raw, id, version, format, nodes: placed }
+}
+
+// A draft's edges that leave a node with several ports without naming one: the default port would be a silent guess, so Claude is asked.
+export function unportedEdges(draft: Record<string, unknown>): Issue[] {
+  if (!Array.isArray(draft.nodes) || !Array.isArray(draft.edges)) return []
+  const types = new Map(draft.nodes.filter(isObject).map(n => [n.id, n.type]))
+
+  return draft.edges.filter(isObject).flatMap(edge => {
+    const type = types.get(edge.from)
+    const ports = typeof type === "string" && type in PORTS ? PORTS[type as keyof typeof PORTS] : []
+    if (edge.port !== undefined || ports.length < 2) return []
+
+    return [{ path: `edges.${edge.id}.port`, message: `edge ${edge.id} leaves a ${type} without a port: set its port to ${ports.map(p => p.id).join(" or ")}` }]
+  })
 }
 
 // ---- The conversation
@@ -431,14 +447,16 @@ export async function generateFlow(req: FlowRequest, ctx: FlowSuggestContext, cl
         step(callStep.id, callStep.label, "done", roundDetail)
         const checkId = round === 0 ? "check" : `check-${round}`
         step(checkId, "Checking the Flow", "running")
-        draft = shapeDraft(read.answer.flow, base, ctx.savedIds)
-        const result = validateFlow(draft, { skills, adapters: ctx.adapters })
-        if (result.ok) {
+        const shaped = shapeDraft(read.answer.flow, base, ctx.savedIds)
+        draft = shaped
+        const result = validateFlow(shaped, { skills, adapters: ctx.adapters })
+        const unported = unportedEdges(shaped)
+        if (result.ok && unported.length === 0) {
           step(checkId, "Checking the Flow", "done", "valid")
 
           return finish(emit, { flow: result.flow, issues: [], summary: read.answer.summary })
         }
-        issues = result.issues
+        issues = [...(result.ok ? [] : result.issues), ...unported]
         step(checkId, "Checking the Flow", "failed", plural(issues.length, "issue"))
         last = { flow: draft as Record<string, unknown>, issues, summary: read.answer.summary }
       }

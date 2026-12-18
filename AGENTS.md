@@ -16,5 +16,7 @@ fl0 runs **Flows**: graphs drawn on a canvas and executed by an engine. Use the 
 - Tailwind only sees complete class names, so map node types to full class strings (see `apps/web/src/nodes/NodeCard.tsx`), never `border-node-${type}`.
 - The custom daisyUI theme in `apps/web/src/app.css` defines every size, radius and border variable; components render without padding if one is missing.
 - A new dependency with an install script fails `pnpm install` until approved: `pnpm approve-builds <package>`.
+- A change to `packages/graph/src/schema.ts` that would make an existing Flow invalid, or change what it does, needs a migration appended to `packages/graph/src/migrations.ts` ([ADR 0014](docs/adr/0014-a-flow-records-its-format-and-migrates-on-load.md)); adding an optional field doesn't. Never edit a migration that has shipped.
+- A change to a table in `packages/db/src/schema.ts` needs a database migration; `pnpm test` fails without one.
 - Name each migration for what it adds: `pnpm --filter @fl0/db db:generate --name <what_it_adds>`. Without `--name`, drizzle-kit makes up a random one.
 - Comments are one line and say why.

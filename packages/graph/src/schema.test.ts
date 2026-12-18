@@ -74,7 +74,7 @@ describe("examples", () => {
     expect(missing(Edge.shape, ["from", "to", "port", "points"])).toEqual([])
     expect(missing(Policy.shape)).toEqual([])
     expect(missing(Retry.shape, ["on"])).toEqual([])
-    expect(missing(FlowFields.shape, ["version", "nodes", "edges"])).toEqual([])
+    expect(missing(FlowFields.shape, ["version", "format", "nodes", "edges"])).toEqual([])
     expect(missing(Workspace.options[1].shape)).toEqual([])
   })
 

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { Flow, isFailure, isNoEdge, PORTS, portOf, portsOf, RUN_PORTS, upgradeEdges, type FlowEdge } from "./schema.ts"
+import { Flow, isFailure, isNoEdge, PORTS, portOf, portsOf, RUN_PORTS, type FlowEdge } from "./schema.ts"
+import { migrateFlow } from "./migrations.ts"
 import { validateFlow } from "./validate.ts"
 
 const flowsDir = new URL("../../../flows/", import.meta.url)
@@ -257,7 +258,7 @@ describe("a guessed port", () => {
   })
 })
 
-describe("upgradeEdges", () => {
+describe("the migration from format 1, on edges", () => {
   const nodes = [
     { id: "start", type: "trigger" },
     { id: "work", type: "agent" },
@@ -265,7 +266,7 @@ describe("upgradeEdges", () => {
     { id: "check", type: "gate" },
     { id: "ask", type: "human" },
   ]
-  const upgrade = (edge: Record<string, unknown>) => (upgradeEdges({ nodes, edges: [{ id: "e", to: "work", ...edge }] }) as { edges: unknown[] }).edges[0]
+  const upgrade = (edge: Record<string, unknown>) => ((migrateFlow({ nodes, edges: [{ id: "e", to: "work", ...edge }] }) as { flow: { edges: unknown[] } }).flow.edges[0])
 
   it("puts the run's failure edge on its error port", () => {
     expect(upgrade({ from: "run", on: "failure", when: "x" })).toEqual({ id: "e", from: "run", to: "work", port: "error", when: "x" })

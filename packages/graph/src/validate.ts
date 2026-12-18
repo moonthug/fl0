@@ -49,7 +49,7 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
   return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: guessedPorts(flow) }
 }
 
-// A port the upgrade guessed from a `when` that can't say which it means; the Flow still loads.
+// A port the migration from format 1 guessed from a `when` that can't say which it means; the Flow still loads.
 function guessedPorts(flow: Flow): Issue[] {
   return flow.edges.filter(e => e.guessed).map(e => {
     const source = flow.nodes.find(n => n.id === e.from)
