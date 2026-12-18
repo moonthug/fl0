@@ -2,27 +2,81 @@ import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { adapterSettings } from "./declared.ts"
-import { createGithub, githubSettings as gh } from "./github/index.ts"
-import { createItsaplan, itsaplanSettings as plan } from "./itsaplan/index.ts"
-import { createRocketChat, rocketchatSettings as rc } from "./rocketchat/index.ts"
-import { flattenSettings, resolveSettings, settingsFileSchema, whereToSet } from "./settings.ts"
+import { checkGithub, createGithub, githubSettings as gh } from "./github/index.ts"
+import { checkItsaplan, createItsaplan, itsaplanSettings as plan } from "./itsaplan/index.ts"
+import { checkRocketChat, createRocketChat, rocketchatSettings as rc } from "./rocketchat/index.ts"
+import { fakeRocketChat } from "./rocketchat/fake.test-helper.ts"
+import { flattenSettings, redact, resolveSettings, settingsFileSchema, whereToSet } from "./settings.ts"
 
-// Every FL0_ name an adapter's own code mentions; tests, the declaration and FL0_GITHUB_* style wildcards in comments don't count.
-function envNamesRead(dir: string): Set<string> {
-  const names = new Set<string>()
-  for (const file of readdirSync(join(import.meta.dirname, dir))) {
-    if (!file.endsWith(".ts") || file.includes(".test") || file === "settings.ts") continue
-    for (const match of readFileSync(join(import.meta.dirname, dir, file), "utf8").matchAll(/\bFL0_[A-Z0-9_]+(?![A-Z0-9_*])/g)) names.add(match[0])
-  }
+const ADAPTERS = ["github", "itsaplan", "rocketchat"]
 
-  return names
+// Every .ts file of the package's own code under `dir`, however deep; tests and their helpers don't count.
+function sourceFiles(dir = ""): string[] {
+  return readdirSync(join(import.meta.dirname, dir), { recursive: true, encoding: "utf8" })
+    .filter(f => f.endsWith(".ts") && !f.includes(".test"))
+    .map(f => join(dir, f))
 }
 
-describe("each adapter's declared settings", () => {
-  it.each([["github", gh], ["itsaplan", plan], ["rocketchat", rc]] as const)("%s reads exactly the variables it declares", (dir, decl) => {
-    const declared = new Set(decl.settings.flatMap(s => (s.env ? [s.env] : [])))
+const read = (file: string) => readFileSync(join(import.meta.dirname, file), "utf8")
 
-    expect([...envNamesRead(dir)].sort()).toEqual([...declared].sort())
+// Every FL0_ name the files mention; FL0_GITHUB_* style wildcards in comments don't count.
+function envNames(files: string[]): string[] {
+  const names = new Set(files.flatMap(f => [...read(f).matchAll(/\bFL0_[A-Z0-9_]+(?![A-Z0-9_*])/g)].map(m => m[0])))
+
+  return [...names].sort()
+}
+
+// An env that records each name asked of it, for code that builds a name the scan can't see.
+function recordingEnv(values: Record<string, string> = {}) {
+  const asked = new Set<string>()
+  const env = new Proxy(values, { get: (target, key) => (typeof key === "string" && asked.add(key), target[key as string]) })
+
+  return { env: env as Record<string, string | undefined>, asked }
+}
+
+const declaredEnv = (decl: { settings: { env?: string }[] }) => decl.settings.flatMap(s => (s.env ? [s.env] : [])).sort()
+
+describe("each adapter's declared settings", () => {
+  it.each([["github", gh], ["itsaplan", plan], ["rocketchat", rc]] as const)("%s names exactly the variables it declares", (dir, decl) => {
+    expect(envNames(sourceFiles(dir).filter(f => !f.endsWith("settings.ts")))).toEqual(declaredEnv(decl))
+  })
+
+  it("leaves no FL0_ variable to code outside the adapters' own folders", () => {
+    const shared = sourceFiles().filter(f => !ADAPTERS.some(a => f.startsWith(`${a}/`)))
+
+    expect(envNames(shared)).toEqual([])
+  })
+
+  // Any other read would skip fl0.yaml, and could reach a variable no declaration lists.
+  it("reads the environment only to hand it to resolveSettings", () => {
+    const stray = sourceFiles()
+      .filter(f => f !== "settings.ts")
+      .flatMap(f => read(f).split("\n").map((line, i) => ({ at: `${f}:${i + 1}`, code: line.replace(/^\s*\/\/.*$|\s\/\/\s.*$/, "") })))
+      .filter(({ code }) => /\bprocess\s*\.\s*env\b|\bprocess\s*\[/.test(code.replaceAll("options.env ?? process.env", "")))
+
+    expect(stray.map(s => s.at)).toEqual([])
+  })
+
+  it("is all a checked adapter asks of the environment", async () => {
+    const asked = new Set<string>()
+    const ok = { exitCode: 0, stdout: "build-bot\n", stderr: "" }
+    const github = recordingEnv()
+    await checkGithub({ settings: { repo: "acme/widgets" }, env: github.env, gh: async () => ok })
+    await createGithub({ settings: { repo: "acme/widgets" }, env: github.env, gh: async () => ok }).connect()
+    const itsaplan = recordingEnv({ FL0_ITSAPLAN_URL: "https://plan.example.com/mcp" })
+    const connectClient = async () => ({ call: async () => ({ username: "build-bot" }) })
+    await checkItsaplan({ env: itsaplan.env, connectClient })
+    await createItsaplan({ env: itsaplan.env, connectClient }).connect()
+    const fake = fakeRocketChat()
+    const rocketchat = recordingEnv({ FL0_ROCKETCHAT_TOKEN: fake.token })
+    await checkRocketChat({ settings: { url: fake.url, userId: fake.userId }, env: rocketchat.env, fetch: fake.fetch })
+    await createRocketChat({ settings: { url: fake.url, userId: fake.userId }, env: rocketchat.env, fetch: fake.fetch }).connect()
+
+    for (const [recorder, decl] of [[github, gh], [itsaplan, plan], [rocketchat, rc]] as const) {
+      expect([...recorder.asked].filter(k => !declaredEnv(decl).includes(k))).toEqual([])
+      asked.add(decl.id)
+    }
+    expect(asked.size).toBe(3)
   })
 
   it("are on the adapters themselves, and listed by id", () => {
@@ -104,6 +158,23 @@ describe("settingsFileSchema", () => {
     expect(settingsFileSchema(plan).safeParse({ url: "https://plan.example.com/mcp", token: "s3cret-value" }).success).toBe(false)
     expect(settingsFileSchema(gh).safeParse({ app: { keyfile: "~/keys/app.pem" } }).success).toBe(false)
     expect(settingsFileSchema(rc).safeParse({ room: "two words" }).success).toBe(false)
+  })
+})
+
+describe("a url with credentials", () => {
+  it("is refused by every url setting, without repeating them", () => {
+    const withPassword = "https://bot:hunter2pass@chat.example.com"
+    const r = resolveSettings(rc, { url: withPassword, app: { url: withPassword } })
+    const i = resolveSettings(plan, { url: withPassword })
+
+    expect([...r.invalid, ...i.invalid].map(p => p.key)).toEqual(["url", "app.url", "url"])
+    expect(JSON.stringify([r.invalid, i.invalid])).not.toMatch(/hunter2pass|bot:/)
+    expect(settingsFileSchema(rc).safeParse({ url: withPassword }).success).toBe(false)
+  })
+
+  it("has its user and password hidden from any text a check answers with", () => {
+    expect(redact("GET https://bot:hunter2pass@chat.example.com/api failed", [])).toBe("GET https://[redacted]@chat.example.com/api failed")
+    expect(redact("token ghs_abcdefgh1234 and s3cret-value", ["s3cret-value"])).toBe("token [redacted] and [redacted]")
   })
 })
 

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterAll, describe, expect, it } from "vitest"
 import type { CheckResult } from "../settings.ts"
+import { GithubApp } from "./app.ts"
 import { checkGithub } from "./check.ts"
 import type { Gh, GhResult } from "./gh.ts"
 import { createGithub } from "./index.ts"
@@ -61,6 +62,32 @@ describe("checkGithub", () => {
     expect(result).toMatchObject({ ok: true, message: expect.stringContaining("the gh login build-bot") })
     expect(calls.map(c => c.args.join(" "))).toEqual(["auth token --hostname github.com --user build-bot", `repo view ${REPO} --json nameWithOwner`])
     noSecrets(result)
+  })
+
+  it("keeps the App's token out when gh repeats it", async () => {
+    const { gh } = fakeGh({ "repo view": { exitCode: 1, stdout: "", stderr: "HTTP 401: Bad credentials for v1.0123456789abcdef" } })
+    const result = await checkGithub({ settings: { repo: REPO, app }, env: {}, gh, fetch: stubApi(appRoutes({ repo: REPO, tokens: ["v1.0123456789abcdef"] })).fetch })
+
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("Bad credentials") })
+    expect(JSON.stringify(result)).not.toContain("v1.0123456789abcdef")
+  })
+
+  it("keeps an account's token out when gh repeats it, whatever its shape", async () => {
+    const { gh } = fakeGh({ "auth token": ok("personal-token-0042\n"), "repo view": { exitCode: 1, stdout: "", stderr: "HTTP 401: token personal-token-0042 refused" } })
+    const result = await checkGithub({ settings: { repo: REPO, account: "build-bot" }, env: {}, gh })
+
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("refused") })
+    expect(JSON.stringify(result)).not.toContain("personal-token-0042")
+  })
+
+  it("answers as connect would when an App is passed in or turned off", async () => {
+    const env = { FL0_GITHUB_APP_ID: "42", FL0_GITHUB_APP_KEY: keyPath }
+    const off = await checkGithub({ settings: { repo: REPO }, env, app: null, gh: fakeGh({ "api user": ok("build-bot\n"), "repo view": ok("{}") }).gh, fetch: stubApi({}).fetch })
+    const given = GithubApp.fromEnv(env, { fetch: stubApi(appRoutes({ repo: REPO })).fetch })!
+    const passed = await checkGithub({ settings: { repo: REPO }, env: {}, app: given, gh: fakeGh({ "repo view": ok("{}") }).gh })
+
+    expect(off).toMatchObject({ ok: true, message: expect.stringContaining("the gh login build-bot") })
+    expect(passed).toMatchObject({ ok: true, message: expect.stringContaining("the GitHub App fl0-bot[bot]") })
   })
 
   it("says which half of the App is missing, and where to set it", async () => {

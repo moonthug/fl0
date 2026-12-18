@@ -155,8 +155,8 @@ export function fakeRocketChat() {
     if (path === "/api/v1/me" && method === "GET") return json(200, { ...bot, success: true })
 
     if (path === "/api/v1/rooms.info" && method === "GET") {
-      const rid = names[query.roomName ?? ""]
-      return rid ? json(200, { room: { _id: rid, name: query.roomName }, success: true }) : bad("The required \"roomId\" or \"roomName\" param provided does not match any channel", "error-room-not-found")
+      const rid = query.roomId ? Object.values(rooms).find(id => id === query.roomId) : names[query.roomName ?? ""]
+      return rid ? json(200, { room: { _id: rid, name: query.roomName ?? Object.keys(names).find(n => names[n] === rid) }, success: true }) : bad("The required \"roomId\" or \"roomName\" param provided does not match any channel", "error-room-not-found")
     }
 
     if (path === "/api/v1/users.info" && method === "GET") {

@@ -93,8 +93,7 @@ export interface ResolvedSettings {
   unknown: string[]
 }
 
-// Each setting's value, highest first: its environment variable, the settings object (fl0.yaml), its default.
-// Give `env` as .fl0/.env's variables overlaid with the process's, and the precedence of the whole config follows.
+// Each value, highest first: its variable, the settings object (fl0.yaml), its default; pass `env` as .fl0/.env overlaid with the process's.
 export function resolveSettings(decl: AdapterSettings, settings: unknown, env: Env = {}): ResolvedSettings {
   const given = flattenSettings(settings)
   const known = new Set(decl.settings.map(s => s.key))
@@ -140,12 +139,28 @@ export function settingsFileSchema(decl: AdapterSettings): z.ZodType {
   return build(tree)
 }
 
-// Hides every secret value, and anything shaped like a GitHub token, from text bound for a person.
+// Hides every secret value, anything shaped like a GitHub token, and a URL's user and password, from text bound for a person.
 export function redact(text: string, secrets: (string | undefined)[]): string {
   const hidden = secrets.filter((s): s is string => !!s && s.length >= 4).reduce((t, s) => t.split(s).join("[redacted]"), text)
 
-  return hidden.replace(/\bgh[pousr]_[A-Za-z0-9]{8,}/g, "[redacted]")
+  return hidden.replace(/\bgh[pousr]_[A-Za-z0-9]{8,}/g, "[redacted]").replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@]+@/gi, "$1[redacted]@")
 }
+
+// Whether a URL carries a user or password, which would then show in every error that names it.
+export function hasCredentials(url: string): boolean {
+  try {
+    const u = new URL(url)
+
+    return !!(u.username || u.password)
+  } catch {
+    return false
+  }
+}
+
+export const CREDENTIALS_IN_URL = "carries a username or password; take them out and set the token or secret on its own"
+
+// An http(s) address with no credentials in it.
+export const httpUrl = z.url({ protocol: /^https?$/, error: "is not an http(s) URL" }).refine(url => !hasCredentials(url), CREDENTIALS_IN_URL)
 
 // The secrets among resolved settings, for redact.
 export const secretValues = (decl: AdapterSettings, resolved: ResolvedSettings) => decl.settings.filter(s => s.secret).map(s => resolved.values[s.key])
@@ -167,19 +182,26 @@ export async function step<T>(fix: string, run: () => Promise<T> | T): Promise<T
   }
 }
 
-// Turns a check's steps into its answer, with every secret taken out of both the message and the fix.
-export async function answer(secrets: (string | undefined)[], run: () => Promise<string>): Promise<CheckResult> {
+// Turns a check's steps into its answer without a secret; `secrets` is asked last, so it can hold ones learnt on the way.
+export async function answer(secrets: () => (string | undefined)[], run: () => Promise<string>): Promise<CheckResult> {
   try {
-    return { ok: true, message: redact(await run(), secrets) }
+    const message = await run()
+
+    return { ok: true, message: redact(message, secrets()) }
   } catch (error) {
     const fix = error instanceof CheckProblem ? error.fix : "Check the adapter's settings and try again."
 
-    return { ok: false, message: redact((error as Error)?.message ?? String(error), secrets), fix: redact(fix, secrets) }
+    return { ok: false, message: redact((error as Error)?.message ?? String(error), secrets()), fix: redact(fix, secrets()) }
   }
 }
 
-// The settings that are missing or invalid, as one problem, or nothing when all is well.
+// The settings that are missing or invalid, or secrets written in fl0.yaml, as one problem; nothing when all is well.
 export function settingsProblem(decl: AdapterSettings, resolved: ResolvedSettings): CheckProblem | undefined {
+  if (resolved.misplaced.length) {
+    const moves = resolved.misplaced.map(key => decl.settings.find(s => s.key === key)!).map(s => `Move ${s.key} out of fl0.yaml into .fl0/.env as ${s.env}, and replace it on the other side: fl0.yaml is committed.`)
+
+    return new CheckProblem(`${decl.id}: ${resolved.misplaced.join(", ")} is a secret, written in fl0.yaml`, moves.join("\n"))
+  }
   const problems = [...resolved.missing, ...resolved.invalid]
   if (!problems.length) return undefined
   const what = resolved.missing.length ? `${decl.id}: missing ${resolved.missing.map(m => m.key).join(", ")}` : `${decl.id}: ${resolved.invalid.map(i => i.message).join("; ")}`

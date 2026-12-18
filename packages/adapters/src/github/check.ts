@@ -15,19 +15,24 @@ export function checkGithub(options: GithubOptions = {}): Promise<CheckResult> {
   const vars = resolved.env
   const gh = options.gh ?? execaGh
 
-  return answer(secretValues(githubSettings, resolved), async () => {
+  // Tokens the check is handed on the way, by the App or gh, are hidden as well as the declared secrets.
+  const tokens: string[] = []
+
+  return answer(() => [...secretValues(githubSettings, resolved), ...tokens], async () => {
     const problem = settingsProblem(githubSettings, resolved)
     if (problem) throw problem
 
     const repo = options.repo ?? vars.FL0_GITHUB_REPO ?? (await new GithubClient(options).originRepo())
     if (!repo) throw new CheckProblem("github: no repo to work on, and the folder's origin isn't on GitHub", FIX_REPO)
 
-    const app = await step(FIX_KEY, () => GithubApp.fromEnv(vars, { fetch: options.fetch }))
+    // As connect does: an App passed in wins, and null turns the App off.
+    const app = options.app === undefined ? await step(FIX_KEY, () => GithubApp.fromEnv(vars, { fetch: options.fetch })) : (options.app ?? undefined)
     let who: string
     let env: Record<string, string> = {}
     if (app) {
       const { name } = await step(FIX_REFUSED, () => app.identity())
       const token = await step(`Install the GitHub App on ${repo} (the App's page → Install App), or fix app.installation.`, () => app.token(repo))
+      tokens.push(token)
       who = `the GitHub App ${name} (app ${app.appId})`
       env = { GH_TOKEN: token }
     } else {
@@ -40,7 +45,10 @@ export function checkGithub(options: GithubOptions = {}): Promise<CheckResult> {
           : new CheckProblem("github: no GitHub App is set and gh has no login", `${FIX_KEY} Or run gh auth login.`)
       }
       who = `the gh login ${account ?? login.stdout.trim()}, not a GitHub App, so fl0 can't commit or push as itself`
-      if (account) env = { GH_TOKEN: login.stdout.trim() }
+      if (account) {
+        tokens.push(login.stdout.trim())
+        env = { GH_TOKEN: login.stdout.trim() }
+      }
     }
 
     const view = await gh(["repo", "view", repo, "--json", "nameWithOwner"], env)

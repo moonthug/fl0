@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { defineSettings, setting } from "../settings.ts"
+import { defineSettings, httpUrl, setting } from "../settings.ts"
 
 // What the Rocket.Chat adapter reads, under `adapters.rocketchat` in fl0.yaml; the token and App secret live in .fl0/.env.
 export interface RocketChatSettings {
@@ -9,8 +9,6 @@ export interface RocketChatSettings {
   room?: string
   app?: { url?: string; secret?: string }
 }
-
-const httpUrl = z.url({ protocol: /^https?$/, error: "is not an http(s) URL" })
 
 export const rocketchatSettings = defineSettings({
   id: "rocketchat",

@@ -1,5 +1,4 @@
-import { z } from "zod"
-import { defineSettings, setting } from "../settings.ts"
+import { defineSettings, httpUrl, setting } from "../settings.ts"
 
 // What the itsaplan adapter reads, under `adapters.itsaplan` in fl0.yaml; the token lives in .fl0/.env.
 export interface ItsaplanSettings {
@@ -16,7 +15,7 @@ export const itsaplanSettings = defineSettings({
       env: "FL0_ITSAPLAN_URL",
       description: "The itsaplan server's MCP endpoint. Left out, the url of Claude Code's MCP server named by `server`.",
       example: "https://plan.example.com/mcp",
-      schema: z.url({ protocol: /^https?$/, error: "is not an http(s) URL" }),
+      schema: httpUrl,
     }),
     setting({
       key: "token",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { checkRocketChat } from "./check.ts"
+import { resolveRocketChatAppConfig } from "./client.ts"
 import { FAKE_APP_SECRET, FAKE_TOKEN, fakeRocketChat } from "./fake.test-helper.ts"
 import { createRocketChat } from "./index.ts"
 
@@ -54,19 +55,63 @@ describe("checkRocketChat", () => {
     expect(JSON.stringify(result)).not.toContain("stale-token-value")
   })
 
-  it("keeps the token out when the server repeats it", async () => {
-    const { rc, options } = setup()
-    rc.fail(403)
-    const result = await checkRocketChat(options)
+  it("keeps the token out when an error the client doesn't redact carries it", async () => {
+    const { options } = setup()
+    // A body that fails mid-read escapes RocketChatClient's own redaction, so only the check's hiding stands between it and a person.
+    const fetch = (async () => ({ ok: false, status: 502, text: () => Promise.reject(new Error(`stream aborted for x-auth-token ${FAKE_TOKEN}`)) })) as unknown as typeof globalThis.fetch
+    const result = await checkRocketChat({ ...options, fetch })
 
-    expect(result).toMatchObject({ ok: false, fix: expect.stringContaining("refused") })
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("stream aborted") })
     noSecrets(result)
   })
 
-  it("says the room can't be seen", async () => {
-    const result = await checkRocketChat(setup({ room: "#nowhere" }).options)
+  it("says the room can't be seen, by #name or by id, asking the server either way", async () => {
+    const byName = await checkRocketChat(setup({ room: "#nowhere" }).options)
+    const byId = setup({ room: "NoSuchRoomId123" })
+    const result = await checkRocketChat(byId.options)
 
-    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("error-room-not-found"), fix: expect.stringContaining("add fl0 to it") })
+    for (const r of [byName, result]) expect(r).toMatchObject({ ok: false, message: expect.stringContaining("error-room-not-found"), fix: expect.stringContaining("add fl0 to it") })
+    expect(byId.rc.calls.find(c => c.path === "/api/v1/rooms.info")!.query).toEqual({ roomId: "NoSuchRoomId123" })
+  })
+
+  it("finds a room given by its id", async () => {
+    const { rc, options } = setup({ room: fakeRocketChat().rooms.other })
+
+    expect(await checkRocketChat(options)).toMatchObject({ ok: true, message: expect.stringContaining(`in ${rc.rooms.other}`) })
+  })
+
+  it("refuses a url carrying a username or password, without repeating them", async () => {
+    const withPassword = "https://bot:hunter2pass@chat.example.com"
+    const answers = [
+      await checkRocketChat(setup({ url: withPassword }).options),
+      await checkRocketChat(setup({}, { FL0_ROCKETCHAT_TOKEN: FAKE_TOKEN, FL0_ROCKETCHAT_URL: withPassword }).options),
+      await checkRocketChat(setup({ app: { url: `${withPassword}/api/apps/private/a/h` } }, { FL0_ROCKETCHAT_TOKEN: FAKE_TOKEN, FL0_ROCKETCHAT_APP_SECRET: FAKE_APP_SECRET }).options),
+    ]
+    const { rc, options } = setup({}, { FL0_ROCKETCHAT_TOKEN: FAKE_TOKEN, FL0_ROCKETCHAT_URL: withPassword })
+    const connectError = await createRocketChat(options).connect().then(() => "", (e: Error) => e.message)
+
+    for (const result of answers) {
+      expect(result).toMatchObject({ ok: false, message: expect.stringContaining("username or password") })
+      expect(JSON.stringify(result)).not.toMatch(/hunter2pass|bot:/)
+    }
+    expect(connectError).toMatch(/username or password/)
+    expect(connectError).not.toMatch(/hunter2pass|bot:/)
+    expect(rc.calls).toEqual([])
+  })
+
+  it("refuses an App url carrying a username or password where the App is made, without repeating them", () => {
+    const refuse = () => resolveRocketChatAppConfig({ FL0_ROCKETCHAT_APP_URL: "https://bot:hunter2pass@chat.example.com/api/apps/private/a/h", FL0_ROCKETCHAT_APP_SECRET: FAKE_APP_SECRET })
+    const message = (() => { try { refuse() } catch (e) { return (e as Error).message } return "" })()
+
+    expect(message).toMatch(/app\.url carries a username or password/)
+    expect(message).not.toMatch(/hunter2pass|bot:/)
+  })
+
+  it("refuses a token written in fl0.yaml", async () => {
+    const result = await checkRocketChat(setup({ token: FAKE_TOKEN }, {}).options)
+
+    expect(result).toMatchObject({ ok: false, message: "rocketchat: token is a secret, written in fl0.yaml", fix: expect.stringContaining("FL0_ROCKETCHAT_TOKEN") })
+    noSecrets(result)
   })
 
   it("is the adapter's own check, and the adapter logs in with the same settings", async () => {

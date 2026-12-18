@@ -10,11 +10,11 @@ const FIX_UNREACHABLE = "Check url is the Rocket.Chat server's address and that 
 export function checkRocketChat(options: RocketChatOptions = {}): Promise<CheckResult> {
   const resolved = resolveSettings(rocketchatSettings, options.settings, options.env ?? process.env)
 
-  return answer(secretValues(rocketchatSettings, resolved), async () => {
+  return answer(() => secretValues(rocketchatSettings, resolved), async () => {
     const problem = settingsProblem(rocketchatSettings, resolved)
     if (problem) throw problem
 
-    const config = resolveRocketChatConfig(resolved.env)
+    const config = await step(FIX_UNREACHABLE, () => resolveRocketChatConfig(resolved.env))
     const client = new RocketChatClient(config, options.fetch)
     const me = await client.me().catch(error => {
       const refused = error instanceof RocketChatError && (error.status === 401 || error.status === 403)
@@ -22,8 +22,8 @@ export function checkRocketChat(options: RocketChatOptions = {}): Promise<CheckR
     })
 
     const room = resolved.values.room
-    if (room) await step(`Check room is right, and add ${me.username} to it.`, () => client.room(room))
-    const app = resolveRocketChatAppConfig(resolved.env) ? ", asking through the fl0 App (its endpoint isn't checked: it has no call that changes nothing)" : ""
+    if (room) await step(`Check room is right, and add ${me.username} to it.`, () => client.roomInfo(room))
+    const app = (await step("Set app.url to the fl0 App's endpoint base, without a username or password.", () => resolveRocketChatAppConfig(resolved.env))) ? ", asking through the fl0 App (its endpoint isn't checked: it has no call that changes nothing)" : ""
 
     return `Acts on Rocket.Chat as ${me.username}, on ${shownUrl(config.url)}${room ? `, in ${room}` : ""}${app}.`
   })
