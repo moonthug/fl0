@@ -85,6 +85,19 @@ describe("a folder's own fl0", () => {
     expect(await (await fetch(`${instance.url}/api/flows`)).json()).toEqual([])
   }, 180_000)
 
+  it("gives a fl0.yaml folder's new Flows folder the Flow to try, and adds none to Flows already there", () => {
+    const dir = folder()
+    const kept = folder()
+    const fresh = { repo: dir, db: join(kept, "fl0.sqlite"), flows: join(kept, "new-flows"), worktrees: join(kept, "worktrees") }
+    new Project(dir, { shared: fresh }).init()
+    expect(readdirSync(fresh.flows)).toEqual(["agent-smoke.json"])
+
+    const existing = { ...fresh, flows: join(kept, "flows") }
+    mkdirSync(existing.flows)
+    new Project(dir, { shared: existing }).init()
+    expect(readdirSync(existing.flows)).toEqual([])
+  })
+
   it("keeps its own Flows and database in any other folder", () => {
     expect(project().shared).toBeUndefined()
   })
@@ -115,5 +128,27 @@ describe("a folder's own fl0", () => {
 
     expect(await p.down()).toBe(false)
     expect(() => process.kill(process.ppid, 0)).not.toThrow()
+  })
+})
+
+describe("the Claude settings fl0 up reports", () => {
+  const instance: Instance = { url: "http://localhost:1", apiUrl: "http://localhost:2", apiPort: 2, webPort: 1, pids: [1], claude: { configDir: "/team/claude" } }
+  const settings = (env: NodeJS.ProcessEnv, recorded: Instance = instance) => new Project(folder(), { env }).claudeSettings(recorded)
+
+  it("are the ones the running server was started with", () => {
+    expect(settings({ CLAUDE_CONFIG_DIR: "/team/claude" })).toEqual(["Claude settings: /team/claude"])
+  })
+
+  it("say a restart is needed when the folder's settings have since changed", () => {
+    expect(settings({})).toEqual([
+      "Claude settings: /team/claude",
+      "  this folder's settings now say ~/.claude (Claude Code's default); run fl0 down, then fl0 up, to use them",
+    ])
+  })
+
+  it("aren't claimed for a server started before they were recorded", () => {
+    const { claude: _, ...old } = instance
+
+    expect(settings({ CLAUDE_CONFIG_DIR: "/team/claude" }, old)).toEqual(["Claude settings: not recorded by the fl0 that started it; run fl0 down, then fl0 up, to be sure"])
   })
 })

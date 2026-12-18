@@ -150,6 +150,16 @@ describe("Releases", { timeout: 60_000 }, () => {
       expect(vars(repo)).toBe(shared())
     })
 
+    it("leaves a folder with a fl0.yaml to say where its things are, even the shared repo", () => {
+      const project = setUp(join(dir, "configured"))
+      writeFileSync(join(project, "fl0.yaml"), "db: .fl0/fl0.sqlite\n")
+      mkdirSync(join(project, "src"))
+
+      expect(vars(join(project, "src"))).toBe("|||")
+      writeFileSync(join(repo, "fl0.yaml"), "")
+      expect(vars(repo)).toBe("|||")
+    })
+
     it("cuts a release from the shared repo, and lets FL0_REPO win", () => {
       const project = setUp(join(dir, "project"))
 

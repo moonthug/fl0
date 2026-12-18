@@ -1,3 +1,5 @@
+// First, so fl0.yaml and .fl0/.env are in process.env before paths.ts and the adapters read it.
+import { config, startedIn } from "./config/load.ts"
 import { userInfo } from "node:os"
 import { resolve } from "node:path"
 import { FlowVersions, SqliteEventLog, TriggerSeen, openDb } from "@fl0/db"
@@ -6,7 +8,7 @@ import { adapters } from "./adapters.ts"
 import { browse, loadSteps } from "./browse.ts"
 import { makeEngine } from "./engine.ts"
 import { describeFlows, FlowFolder } from "./flows.ts"
-import { dbPath, fl0Home, flowsDir, libraryDir, release, repoRoot, workRepo } from "./paths.ts"
+import { dbPath, fl0Home, flowsDir, libraryDir, release, repoRoot, workRepo, worktreesDir } from "./paths.ts"
 import { currentPinning, needsRelease } from "./pinning.ts"
 import { Project } from "./project.ts"
 import { launcherPath, Releases, toolPaths } from "./releases.ts"
@@ -18,8 +20,7 @@ import { startRun } from "./start-run.ts"
 import { flowLoader, processWaits } from "./waiting.ts"
 import { Watcher, engineRuns, startWatching, stopWatching } from "./watch.ts"
 
-// Where the user ran fl0: pnpm rewrites INIT_CWD under --dir, so the release launcher passes FL0_CWD.
-const cwd = process.env.FL0_CWD ?? process.env.INIT_CWD ?? process.cwd()
+const cwd = startedIn
 const library = new SkillLibrary(libraryDir)
 const folder = new FlowFolder(flowsDir, () => library.names(workRepo), adapters)
 
@@ -111,6 +112,7 @@ async function watch(files: string[]) {
     return [entry.flow]
   })
 
+  console.log(`Claude settings: ${config.claudeConfigDir()}`)
   const { engine, log, telemetry } = makeEngine(library)
   // Each run is printed until it finishes: the ones it starts, and the ones it takes on, as after a restart.
   const follow = (runId: string) => {
@@ -162,9 +164,11 @@ async function up(args: string[]) {
   }
 
   try {
-    const project = new Project(cwd)
+    // In a folder with a fl0.yaml, from anywhere inside it.
+    const project = new Project(config.file ? config.folder! : cwd)
     const { instance, started } = await project.up({ network: args.includes("--host") })
     console.log(`${started ? "fl0 is up" : "fl0 was already up"} for ${project.dir}`)
+    for (const line of project.claudeSettings(instance)) console.log(line)
     console.log(`  canvas  ${instance.url}`)
     for (const url of instance.networkUrls ?? []) console.log(`          ${url}`)
     console.log(`  api     ${instance.apiUrl}`)
@@ -180,10 +184,18 @@ async function up(args: string[]) {
   }
 }
 
+// fl0 config: what is in force for this folder and where each value came from; secrets are masked.
+async function configCommand() {
+  const defaults = { FL0_REPO: workRepo, FL0_DB: dbPath, FL0_FLOWS: flowsDir, FL0_WORKTREES: worktreesDir }
+  for (const line of config.describe(process.env, defaults)) console.log(line)
+
+  return 0
+}
+
 // fl0 down: stops what fl0 up started for this folder, and keeps its Flows, runs and ports.
 async function down() {
   try {
-    const project = new Project(cwd)
+    const project = new Project(config.file ? config.folder! : cwd)
     console.log((await project.down()) ? `stopped fl0 for ${project.dir}` : `fl0 isn't running for ${project.dir}`)
 
     return 0
@@ -299,12 +311,13 @@ function usage(code: number) {
     "       pnpm fl0 stop <runId> [--by name]   stop one run, whichever process drives it",
     "       pnpm fl0 release [<tag>]   tag, install and pin a release; no tag shows the pinned one",
     "       pnpm fl0 browse <steps.mjs> [out-dir]   start the app and run steps({ page, url, shot }) in Chromium",
+    "       pnpm fl0 config   show the settings in force for this folder and where each came from",
   ].join("\n"))
 
   return code
 }
 
-const commands: Record<string, (args: string[]) => Promise<number>> = { up, down, validate, flows, run, runs, watch, stop, release: releaseCommand, browse: browseCommand }
+const commands: Record<string, (args: string[]) => Promise<number>> = { up, down, validate, flows, run, runs, watch, stop, release: releaseCommand, browse: browseCommand, config: configCommand }
 const [command, ...args] = process.argv.slice(2)
 const handler = command ? commands[command] : undefined
 
