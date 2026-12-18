@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { nearest } from "./suggest.ts"
 
 const server = resolve(import.meta.dirname, "../..")
-const COMMANDS = ["up", "down", "validate", "flows", "run", "runs", "watch", "stop", "release", "browse", "config"]
+const COMMANDS = ["up", "down", "validate", "flows", "run", "runs", "replay", "watch", "stop", "release", "browse", "config"]
 
 // A fl0.yaml folder of its own, with its database where fl0 keeps it.
 function newFolder() {
@@ -133,6 +133,80 @@ describe("fl0 run", () => {
     expect(code).toBe(1)
     expect(err.trim()).toBe("error: unknown option '--x=1'")
     expect(log.runs()).toEqual([])
+  }, 30_000)
+})
+
+describe("fl0 replay", () => {
+  // start → check → pass or fail, by what check printed.
+  const flow = (passWhen: string) => ({ id: "t", name: "T", version: 1, policy: { budgetUsd: 1 }, nodes: [
+    { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
+    { type: "script", id: "check", label: "Check", cmd: ["true"], x: 200, y: 0 },
+    { type: "end", id: "pass", label: "Pass", x: 400, y: 0 },
+    { type: "end", id: "fail", label: "Fail", x: 400, y: 200 },
+  ], edges: [
+    { id: "start-check", from: "start", to: "check" },
+    { id: "check-pass", from: "check", to: "pass", when: passWhen },
+    { id: "check-fail", from: "check", to: "fail", when: `$not(${passWhen})` },
+  ] })
+  // Two finished Runs of the Flow as fl0 records them, one that printed ok and one that printed no, and one still running.
+  const recorded = () => {
+    const folder = newFolder()
+    writeFileSync(join(folder.dir, ".fl0/flows/t.json"), JSON.stringify(flow('output.stdout = "ok"')))
+    for (const [runId, stdout, edgeId, end] of [["run-ok", "ok", "check-pass", "pass"], ["run-no", "no", "check-fail", "fail"]] as const) {
+      folder.log.append({ kind: "run.started", runId, flowId: "t", flowVersion: 1, trigger: {} })
+      folder.log.append({ kind: "node.finished", runId, nodeId: "start", output: {}, costUsd: 0, port: "out" })
+      folder.log.append({ kind: "edge.taken", runId, edgeId: "start-check", traversal: 1 })
+      folder.log.append({ kind: "node.finished", runId, nodeId: "check", output: { stdout }, costUsd: 0, port: "out" })
+      folder.log.append({ kind: "edge.taken", runId, edgeId, traversal: 1 })
+      folder.log.append({ kind: "node.finished", runId, nodeId: end, output: { outcome: "succeeded" }, costUsd: 0 })
+      folder.log.append({ kind: "run.finished", runId, status: "succeeded" })
+    }
+    folder.log.append({ kind: "run.started", runId: "run-open", flowId: "t", flowVersion: 1, trigger: {} })
+    // A Flow that passes whatever check printed, so only the Run that printed no changes its path.
+    writeFileSync(join(folder.dir, "lenient.json"), JSON.stringify(flow("true")))
+
+    return folder
+  }
+  const lastLine = (out: string) => out.trimEnd().split("\n").at(-1)
+
+  it("exits 0 and prints the path a Run took when the Flow still takes it", () => {
+    const { code, out } = fl0In(recorded().dir, "replay", "run-ok")
+
+    expect(out).toMatch(/^ {2}edge check-pass #1 +edge check-pass #1$/m)
+    expect(lastLine(out)).toBe("same path")
+    expect(code).toBe(0)
+  }, 30_000)
+
+  it("exits 1 and names the first Edge that differs in the Flow --flow gives", () => {
+    const { code, out } = fl0In(recorded().dir, "replay", "run-no", "--flow", "lenient.json")
+
+    expect(lastLine(out)).toBe("diverged: edge taken differs after check (run 1): recorded check-fail #1, replayed check-pass #1")
+    expect(code).toBe(1)
+  }, 30_000)
+
+  it("replays every finished Run of a Flow with --all, and exits 1 if any diverges", () => {
+    const { dir } = recorded()
+    const same = fl0In(dir, "replay", "--all", "t")
+    const changed = fl0In(dir, "replay", "--all", "t", "--flow", "lenient.json")
+
+    expect(same.out.trim().split("\n")).toEqual(["run-ok same path", "run-no same path"])
+    expect(same.code).toBe(0)
+    expect(changed.out).toContain("run-ok same path\nrun-no diverged: edge taken differs after check (run 1): recorded check-fail #1, replayed check-pass #1\n")
+    expect(changed.out).toMatch(/^≠ edge check-fail #1 +edge check-pass #1$/m)
+    expect(changed.code).toBe(1)
+  }, 30_000)
+
+  it.each([
+    [["replay", "run-open"], "run run-open has not finished"],
+    [["replay", "run-9"], "no run run-9 in"],
+    [["replay"], "give a run id, or --all <flowId>"],
+    [["replay", "run-ok", "--all", "t"], "give a run id, or --all <flowId>"],
+    [["replay", "run-ok", "--flow", "missing.json"], "missing.json is not a valid Flow"],
+  ])("exits 1 without replaying: %j", (args, message) => {
+    const { code, out } = fl0In(recorded().dir, ...args)
+
+    expect(out).toContain(message)
+    expect(code).toBe(1)
   }, 30_000)
 })
 
