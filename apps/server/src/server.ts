@@ -25,7 +25,8 @@ const flows = new FlowFolder(flowsDir, () => library.names(workRepo), adapters)
 const versions = new FlowVersions(openDb(dbPath))
 // The same engine and SQLite event log as `fl0 run`, so runs from either show up in both.
 const runs = makeEngine(library)
-// Runs left waiting on a person that no live fl0 watch holds get their timers back, or time out if they're already due.
+// Runs left waiting on a person that no live fl0 watch holds get their timers back, or time out if they're already due;
+// runs left running by a fl0 that is gone go on from their event logs, the node they were in running again.
 const waits = processWaits("serve", openDb(dbPath), { ...runs, load: flowLoader(versions, flows) })
 await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
@@ -38,7 +39,7 @@ const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, info => {
 })
 injectWebSocket(server)
 
-// On any stop signal its runs are stopped and waited for, their leases given back, and traced runs' last spans sent.
+// On any stop signal its runs are let go, unfinished, for the next fl0 serve, or a live fl0 watch, to resume; their leases are given back, and traced runs' last spans sent.
 let stopping = false
 for (const signal of STOP_SIGNALS) {
   process.on(signal, () => {

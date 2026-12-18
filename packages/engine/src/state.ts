@@ -87,6 +87,19 @@ export class RunState {
     return [...last.values()].flatMap(e => (e.kind === "node.waiting" && e.seq > since ? [{ nodeId: e.nodeId, until: e.until, question: e.question, ...(e.options && { options: e.options }), asks: e.asks ?? [{ channel: "ui", ref: {} }] }] : []))
   }
 
+  // Results with nothing after them: none of the node's edges taken, no failure edge, no finish.
+  // The engine always logs one of those next, so its process ended in between and what follows the result is still owed.
+  unsettled(): Of<"node.finished" | "node.failed" | "node.timed-out" | "node.answered">[] {
+    const last = new Map<string, Stamped>()
+    for (const e of this.events) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
+    const from = new Map(this.flow.edges.map(e => [e.id, e.from]))
+    const settles = (e: Stamped, nodeId: string) => e.kind === "run.finished" || e.kind === "run.failed-over" || (e.kind === "edge.taken" && from.get(e.edgeId) === nodeId)
+
+    return [...last.values()]
+      .filter(e => e.kind === "node.finished" || e.kind === "node.failed" || e.kind === "node.timed-out" || e.kind === "node.answered")
+      .filter(e => !this.events.some(later => later.seq > e.seq && settles(later, e.nodeId)))
+  }
+
   ready(): FlowNode[] {
     return this.flow.nodes.filter(node => this.isReady(node))
   }
@@ -94,7 +107,10 @@ export class RunState {
   private isReady(node: FlowNode): boolean {
     const mine = this.events.filter(e => "nodeId" in e && e.nodeId === node.id && e.kind !== "node.log" && e.kind !== "channel.failed")
     const last = mine.at(-1)
-    if (last?.kind === "node.started" || last?.kind === "node.waiting") return false
+    if (last?.kind === "node.waiting") return false
+    // One engine drives a run, a node at a time, so a node still at its start or backoff was cut off by its engine ending: it runs again.
+    // Not one from before the run's failure edge, though, which drops pending work.
+    if (last?.kind === "node.started" || last?.kind === "node.retrying") return last.seq > (this.failedOver?.seq ?? 0)
 
     if (node.type === "trigger") return mine.length === 0
 

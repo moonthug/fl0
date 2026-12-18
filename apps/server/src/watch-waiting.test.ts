@@ -363,7 +363,7 @@ describe("fl0 watch with runs waiting on a person", () => {
       await vi.waitFor(() => expect(polls.mock.calls.length).toBeGreaterThan(3))
       expect((await b.waits.offer(runId, "ask", "yes")).ok).toBe(false)
 
-      expect(error.mock.calls.map(c => String(c[0]))).toEqual([`run ${runId} waits, but ask-watch v1 can't be found`])
+      expect(error.mock.calls.map(c => String(c[0]))).toEqual([`run ${runId} can't go on: ask-watch v1 can't be found`])
       expect(status(b.log, runId)).toBe("waiting")
     })
   })
