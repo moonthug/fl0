@@ -7,7 +7,11 @@ import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { RunState } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
-export type RunOutcome = { status: RunStatus | "waiting"; reason?: string }
+// "let-go" is a run its engine stopped driving without finishing it: it stays running in the log for the next engine.
+export type RunOutcome = { status: RunStatus | "waiting" | "let-go"; reason?: string }
+
+// The abort reason of a process that stops but leaves its runs to be resumed, as fl0 serve does on a stop signal.
+export class LetGo extends Error {}
 
 // Thrown by answer() when the node isn't waiting for one, so the server can answer 409.
 export class NotWaitingError extends Error {}
@@ -56,7 +60,7 @@ export class Engine {
     return runId
   }
 
-  // Gives a run started by an earlier engine its Flow again, as after a restart, so it can be answered or timed out.
+  // Gives a run started by an earlier engine its Flow again, as after a restart, so it can be answered, timed out or run on.
   adopt(flow: Flow, runId: string) {
     this.flows.set(runId, withPorts(flow))
   }
@@ -188,7 +192,7 @@ export class Engine {
     }
 
     const outcome = (first && (await first())) || (await this.loop(flow, runId, signal))
-    if (outcome.status !== "waiting") await this.close(runId, workspace)
+    if (outcome.status !== "waiting" && outcome.status !== "let-go") await this.close(runId, workspace)
 
     return outcome
   }
@@ -217,6 +221,8 @@ export class Engine {
 
       const over = state.failedOver
 
+      // Let go, the run is left as it is, unfinished, for the engine that resumes it.
+      if (signal.reason instanceof LetGo) return { status: "let-go", reason: signal.reason.message }
       if (signal.aborted) return this.finish(runId, "stopped", typeof signal.reason === "string" ? signal.reason : "aborted")
       if (!node) {
         const waiting = state.waiting()
@@ -267,6 +273,8 @@ export class Engine {
       log.append({ kind: "node.started", runId, nodeId: node.id })
       result = await this.execute(node, attempt === 1 ? state : this.state(flow, runId), signal, resume)
       if (result.kind !== "failed") break
+      // Killed by being let go: nothing is logged, so the node's last event is its start and the next engine runs it again.
+      if (signal.reason instanceof LetGo) return undefined
 
       cause = result.cause ?? Engine.kindOf(node.type)
       const retry = "retry" in node ? node.retry : undefined
@@ -282,6 +290,8 @@ export class Engine {
       const delaySec = Engine.delayOf(retry, attempt)
       log.append({ kind: "node.retrying", runId, nodeId: node.id, attempt, cause, delaySec, reason: result.reason, costUsd: result.costUsd, sessionId: result.sessionId })
       await (this.options.sleep ?? sleep)(delaySec * 1000, signal)
+      // Let go mid-wait: the node stays at node.retrying, which the next engine also runs again.
+      if (signal.reason instanceof LetGo) return undefined
       // Aborted mid-wait: the attempt stays the node's one failure, its cost already counted by node.retrying, and the run loop stops the run.
       if (signal.aborted) {
         log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, skills: result.skills })

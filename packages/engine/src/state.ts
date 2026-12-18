@@ -94,7 +94,10 @@ export class RunState {
   private isReady(node: FlowNode): boolean {
     const mine = this.events.filter(e => "nodeId" in e && e.nodeId === node.id && e.kind !== "node.log" && e.kind !== "channel.failed")
     const last = mine.at(-1)
-    if (last?.kind === "node.started" || last?.kind === "node.waiting") return false
+    if (last?.kind === "node.waiting") return false
+    // One engine drives a run, a node at a time, so a node still at its start or backoff was cut off by its engine ending: it runs again.
+    // Not one from before the run's failure edge, though, which drops pending work.
+    if (last?.kind === "node.started" || last?.kind === "node.retrying") return last.seq > (this.failedOver?.seq ?? 0)
 
     if (node.type === "trigger") return mine.length === 0
 

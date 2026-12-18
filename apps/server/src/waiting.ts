@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { RunAnswers, RunLeases, RunStops, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
-import { NotWaitingError, type AnswerSource, type Engine, type RunOutcome } from "@fl0/engine"
+import { LetGo, NotWaitingError, type AnswerSource, type Engine, type RunOutcome } from "@fl0/engine"
 import type { Flow, HumanAnswer } from "@fl0/graph"
 import { answerProblem } from "./answers.ts"
 import type { FlowFolder } from "./flows.ts"
@@ -34,6 +34,8 @@ export type HumanWaitsDeps = {
   follow?: (runId: string) => void
   // False for fl0 run: it looks after only the runs it tracks, and leaves others' waiting and dead runs to fl0 serve and fl0 watch.
   adopt?: boolean
+  // True for fl0 serve: a running run whose process is gone is run on from its event log, and its own runs are let go, not stopped, when it closes.
+  resumeLost?: boolean
 }
 
 // Where an answer went: applied here, posted for the process that holds the run, or nowhere.
@@ -47,7 +49,7 @@ export type Offered =
 const MAX_DELAY = 2 ** 31 - 1
 
 // Runs waiting on people, for both fl0 serve and fl0 watch: a timer per waiting node calls engine.timeout,
-// answers resume them, and resume() finds them again after a restart. With leases, only the run's owner acts on it.
+// answers resume them, and resume() finds them again after a restart, along with the running runs fl0 serve goes on with. With leases, only the run's owner acts on it.
 export class HumanWaits {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   // A listener on each waiting node's channels, stopped once the node is answered, times out or the run is let go.
@@ -191,12 +193,17 @@ export class HumanWaits {
 
   // Re-arms every run left waiting that no other live process holds; a deadline already past times out at once.
   // A running run is armed only if this engine drives it: another process may still be working on it, and both would run its nodes.
-  // A running run no engine here knows, whose lease has lapsed, lost its process: it is recorded stopped rather than left running.
+  // A running run no engine here knows, whose lease has lapsed, lost its process: with resumeLost it is run on from its event log,
+  // on the Flow version it started on, and the node it was in runs again; otherwise, or if that version is gone, it is recorded stopped.
   async resume(runs = this.deps.log.runs()): Promise<void> {
     for (const run of runs) {
       if (this.deps.adopt === false && !this.driving.has(run.id) && !this.held.has(run.id)) continue
       if (run.status === "running" && !this.deps.engine.knows(run.id)) {
         if (this.deps.leases && !this.held.has(run.id) && this.lost(run, this.deps.leases) && this.hold(run.id)) {
+          if (this.deps.resumeLost && (await this.adopt(run))) {
+            void this.track(run.id, this.deps.engine.run(run.id, this.signal(run.id)))
+            continue
+          }
           this.deps.log.append({ kind: "run.finished", runId: run.id, status: "stopped", reason: "its fl0 process ended without stopping it" })
           this.settle(run.id)
         }
@@ -216,7 +223,8 @@ export class HumanWaits {
   }
 
   // Stops looking after runs and frees their leases at once; they stay waiting in fl0.db for the next process.
-  // Stops the runs it resumed and waits for them to end, so none is left running with nobody driving it.
+  // Stops the runs it resumed and waits for them to end, so none is left running with nobody driving it;
+  // with resumeLost they are let go instead, left running in fl0.db for the next fl0 serve to go on with.
   async close(reason = "aborted"): Promise<void> {
     this.closed = true
     clearInterval(this.ticker)
@@ -225,7 +233,7 @@ export class HumanWaits {
     this.timers.clear()
     this.listening.forEach(stop => stop())
     this.listening.clear()
-    for (const controller of this.controllers.values()) controller.abort(reason)
+    for (const controller of this.controllers.values()) controller.abort(this.deps.resumeLost ? new LetGo(reason) : reason)
     await Promise.allSettled([...this.going])
     for (const runId of this.held) this.deps.leases?.release(runId)
     this.held.clear()
@@ -332,5 +340,5 @@ export class HumanWaits {
 export function processWaits(kind: "serve" | "watch" | "run", db: Db, deps: Omit<HumanWaitsDeps, "leases" | "answers" | "stops" | "adopt">): HumanWaits {
   const leases = new RunLeases(db, `${kind}:${process.pid}:${randomUUID().slice(0, 8)}`)
 
-  return new HumanWaits({ ...deps, leases, answers: new RunAnswers(db), stops: new RunStops(db), adopt: kind !== "run" })
+  return new HumanWaits({ ...deps, leases, answers: new RunAnswers(db), stops: new RunStops(db), adopt: kind !== "run", resumeLost: kind === "serve" })
 }

@@ -5,7 +5,7 @@ import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createItsaplan, createRocketChat, RocketChatClient } from "@fl0/adapters"
 import { fakeChannel, fakePlan, fakeRocketChat, type FakeChannel } from "@fl0/adapters/testing"
-import { Engine, NotWaitingError, portOfResult } from "./engine.ts"
+import { Engine, LetGo, NotWaitingError, portOfResult } from "./engine.ts"
 import { MemoryEventLog } from "./events.ts"
 import type { Executor } from "./executor.ts"
 import { basicExecutors } from "./executors/basic.ts"
@@ -1243,5 +1243,123 @@ describe("channelRegistry", () => {
     const fake = fakePlan()
     const registry = channelRegistry({ itsaplan: createItsaplan({ client: async () => fake.client }) })
     expect(Object.keys(registry).sort()).toEqual(["itsaplan", "ui"])
+  })
+})
+
+describe("a run resumed by another engine", () => {
+  const steps = [
+    { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+    { id: "a", type: "script", label: "A", cmd: node("0"), ...at },
+    { id: "b", type: "script", label: "B", cmd: node("0"), ...at },
+    { id: "c", type: "script", label: "C", cmd: node("0"), ...at },
+  ]
+  const calls: string[] = []
+  let log: MemoryEventLog
+  let workspaces: SharedFolder
+  // Called on b's first start, to stand in for the process dying or being told to stop there.
+  let midB: () => void
+  let died: boolean
+
+  // Counts every script call; b's first call hangs until its signal aborts, as a killed child would.
+  const script: Executor<"script"> = {
+    run: async (n, _ctx, signal) => {
+      calls.push(n.id)
+      if (n.id === "b" && !died) {
+        died = true
+        midB()
+        if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }))
+
+        return { kind: "failed", reason: "killed" }
+      }
+
+      return { kind: "finished", output: { exitCode: 0 } }
+    },
+  }
+  const engineOn = () => new Engine({ log, executors: { ...basicExecutors, script }, workspaces })
+  const started = (runId: string, nodeId: string) => log.read(runId).filter(e => e.kind === "node.started" && e.nodeId === nodeId).length
+
+  beforeEach(() => {
+    calls.length = 0
+    died = false
+    log = new MemoryEventLog()
+    workspaces = new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-engine-")))
+  })
+
+  it("runs the interrupted node again and no other, when its engine died mid-node", async () => {
+    const f = flow(steps, [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }])
+    const first = engineOn()
+    const runId = first.start(f, {})
+    // The dead engine's promise never settles; what it left in the log is all the next one has.
+    const reached = new Promise<void>(resolve => (midB = resolve))
+    void first.run(runId, new AbortController().signal)
+    await reached
+    expect(log.read(runId).at(-1)).toMatchObject({ kind: "node.started", nodeId: "b" })
+    const opened = vi.spyOn(workspaces, "open")
+
+    const second = engineOn()
+    second.adopt(f, runId)
+
+    expect(await second.run(runId)).toEqual({ status: "succeeded", reason: undefined })
+    expect(calls).toEqual(["a", "b", "b", "c"])
+    expect([started(runId, "start"), started(runId, "a"), started(runId, "b"), started(runId, "c")]).toEqual([1, 1, 2, 1])
+    expect(opened).not.toHaveBeenCalled()
+  })
+
+  it("does not count an edge taken before the interruption twice", async () => {
+    const f = flow(steps, [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b", maxTraversals: 1 }, { id: "b-c", from: "b", to: "c" }])
+    const first = engineOn()
+    const runId = first.start(f, {})
+    const reached = new Promise<void>(resolve => (midB = resolve))
+    void first.run(runId, new AbortController().signal)
+    await reached
+
+    const second = engineOn()
+    second.adopt(f, runId)
+
+    expect(await second.run(runId)).toMatchObject({ status: "succeeded" })
+    expect(log.read(runId).filter(e => e.kind === "edge.taken" && e.edgeId === "a-b")).toHaveLength(1)
+  })
+
+  it("runs a node again that was waiting out a retry's backoff", async () => {
+    const f = flow(
+      [steps[0], { ...steps[1], retry: { on: ["script"], maxAttempts: 3, intervalSec: 60, backoffRate: 1, maxDelaySec: 60 } }],
+      [{ id: "s-a", from: "start", to: "a" }],
+    )
+    let fail = true
+    const failing: Executor<"script"> = { run: async n => (calls.push(n.id), fail ? { kind: "failed", reason: "flaky" } : { kind: "finished", output: { exitCode: 0 } }) }
+    const backoff = new Promise<void>(resolve => (midB = resolve))
+    // The first engine dies in its backoff: the sleep never returns.
+    const first = new Engine({ log, executors: { ...basicExecutors, script: failing }, workspaces, sleep: () => (midB(), new Promise(() => {})) })
+    const runId = first.start(f, {})
+    void first.run(runId)
+    await backoff
+    expect(log.read(runId).at(-1)).toMatchObject({ kind: "node.retrying", nodeId: "a" })
+
+    fail = false
+    const second = new Engine({ log, executors: { ...basicExecutors, script: failing }, workspaces })
+    second.adopt(f, runId)
+
+    expect(await second.run(runId)).toMatchObject({ status: "succeeded" })
+    expect(calls).toEqual(["a", "a"])
+  })
+
+  it("lets go of a run without finishing it, so the next engine goes on from the node it was in", async () => {
+    const f = flow(steps, [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }])
+    const first = engineOn()
+    const runId = first.start(f, {})
+    const controller = new AbortController()
+    midB = () => controller.abort(new LetGo("fl0 serve stopped"))
+    const closed = vi.spyOn(workspaces, "close")
+
+    expect(await first.run(runId, controller.signal)).toEqual({ status: "let-go", reason: "fl0 serve stopped" })
+    expect(log.read(runId).at(-1)).toMatchObject({ kind: "node.started", nodeId: "b" })
+    expect(closed).not.toHaveBeenCalled()
+
+    const second = engineOn()
+    second.adopt(f, runId)
+
+    expect(await second.run(runId)).toMatchObject({ status: "succeeded" })
+    expect(calls).toEqual(["a", "b", "b", "c"])
+    expect(log.read(runId).filter(e => e.kind === "run.finished")).toHaveLength(1)
   })
 })
