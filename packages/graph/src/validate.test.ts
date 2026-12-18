@@ -565,3 +565,30 @@ describe("a dead end", () => {
     expect(validateAsIs(flow([{ id: "w-d", from: "work", to: "done" }]))).toMatchObject({ ok: true, warnings: [] })
   })
 })
+
+describe("subflow input references", () => {
+  const withSub = (sub: Record<string, unknown>) => ended({
+    id: "t", name: "T", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+      { id: "sub", type: "subflow", label: "Sub", flow: "run-checks", x: 0, y: 0, ...sub },
+    ],
+    edges: [{ id: "a", from: "start", to: "sub" }],
+  })
+  const issues = (f: unknown) => {
+    const result = validateFlow(f)
+
+    return result.ok ? [] : result.issues
+  }
+
+  it("lets input read the item and its index when the node has each", () => {
+    expect(issues(withSub({ each: "trigger.files", input: { path: "{{item.path}}", at: "{{index}}", by: "{{trigger.user}}" } }))).toEqual([])
+  })
+
+  it("reports an unknown reference in input, and an item without each", () => {
+    expect(issues(withSub({ input: { path: "{{item.path}}", from: "{{nodes.nope.output}}" } }))).toEqual([
+      { path: "nodes.sub.input.path", message: "unknown reference {{item.path}}" },
+      { path: "nodes.sub.input.from", message: "unknown reference {{nodes.nope.output}}" },
+    ])
+  })
+})

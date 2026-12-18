@@ -1,5 +1,5 @@
-import { asc, desc, eq, inArray, max } from "drizzle-orm"
-import { Listeners, type EventLog, type Listener, type RunEvent, type RunStatus, type Stamped } from "@fl0/engine"
+import { and, asc, desc, eq, inArray, max, sql } from "drizzle-orm"
+import { Listeners, type EventLog, type Listener, type RunEvent, type RunParent, type RunStatus, type Stamped } from "@fl0/engine"
 import type { Db } from "./client.ts"
 import { runSubject } from "./run-subject.ts"
 import { events } from "./schema.ts"
@@ -15,6 +15,8 @@ export type RunSummary = {
   overspentUsd?: number
   // What the run is about, from its trigger: a ticket, a pull request or a schedule.
   subject?: string
+  // The Run and subflow node that started this one as a child Run.
+  parent?: RunParent
 }
 
 type Started = Extract<RunEvent, { kind: "run.started" }>
@@ -49,6 +51,16 @@ export class SqliteEventLog implements EventLog {
       .map(row => ({ ...(row.payload as RunEvent), seq: row.seq, at: row.at }))
   }
 
+  children(runId: string): Stamped<Started>[] {
+    return this.db
+      .select()
+      .from(events)
+      .where(and(eq(events.kind, "run.started"), sql`json_extract(${events.payload}, '$.parent.runId') = ${runId}`))
+      .orderBy(asc(events.seq))
+      .all()
+      .map(row => ({ ...(row.payload as Started), seq: row.seq, at: row.at }))
+  }
+
   // Built from events, since the engine writes nothing else; newest run first.
   runs(): RunSummary[] {
     // Three queries in all, however many runs: their starts, their finishes, and each run's last event.
@@ -58,9 +70,9 @@ export class SqliteEventLog implements EventLog {
     const last = new Map(this.db.select({ runId: events.runId, kind: events.kind }).from(events).where(inArray(events.seq, lastSeqs)).all().map(row => [row.runId, row.kind]))
 
     return started.map(row => {
-      const { runId, flowId, flowVersion, trigger } = row.payload as Started
+      const { runId, flowId, flowVersion, trigger, parent } = row.payload as Started
       const subject = runSubject(trigger)
-      const summary = { id: runId, flowId, flowVersion, startedAt: row.at, ...(subject && { subject }) }
+      const summary = { id: runId, flowId, flowVersion, startedAt: row.at, ...(subject && { subject }), ...(parent && { parent }) }
       const end = finished.get(runId)
       if (end) {
         const { status, overspentUsd } = end.payload as Finished

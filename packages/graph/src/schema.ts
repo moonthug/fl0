@@ -260,11 +260,22 @@ export const SubflowNode = Base.extend({
   type: z.literal("subflow"),
   flow: z.string().meta(fieldHelp([
     "The id of the Flow this node runs, such as `run-checks`.",
-    "No executor runs subflow nodes yet, so a run that reaches one fails.",
+    "It runs as a child Run, and its result is this node's output: each of the child's nodes' outputs, such as `{{nodes.checks.output.output.lint.stdout}}`.",
+    "A child Run that doesn't succeed fails this node with cause `subflow`.",
+    "The child Flow can't wait on a person: a child Run that reaches a human Node is stopped and fails this node.",
+    "Child Runs spend this Run's budget: each gets no more than this Run has left, and once that is spent no more start and the node fails with cause `run:budget`.",
   ], ["run-checks"])),
   each: z.string().optional().meta(fieldHelp([
-    "A list to run the Flow once for each item of, such as `nodes.list.output.issues`. Subflow nodes don't run yet.",
+    "A list to run the Flow once for each item of, such as `nodes.list.output.issues`, one child Run at a time and in order.",
+    "`input` reads the item as `{{item}}` and its place in the list as `{{index}}`. The node's output is then the list of the child Runs' results.",
   ], ["nodes.list.output.issues"])),
+  input: z.record(z.string(), z.string()).optional().meta(fieldHelp([
+    "What the child Run is triggered with, each value given as text that takes `{{…}}` templates. The child reads it as `{{trigger.…}}`.",
+    "A value that is one whole template keeps its type, so `{{item}}` passes a number or an object on as it is.",
+    "Left out, the child gets the item, or without `each` this Run's own trigger.",
+    "",
+    "`path` = `{{item.path}}`, `branch` = `{{run.branch}}`",
+  ], [{ path: "{{item.path}}" }])),
 })
 
 // Closes its branch with an outcome; a run finishes failed if any End it reached failed. `reason` may hold {{...}} templates.

@@ -4,8 +4,12 @@ import type { Workspace } from "./workspaces.ts"
 
 export type RunStatus = "succeeded" | "failed" | "stuck" | "stopped"
 
+// index is the child's place among the node's child Runs, and visit how many times the node had run before, so a Run let go and run again finds its own.
+export type RunParent = { runId: string; nodeId: string; index?: number; visit?: number }
+
 export type RunEvent =
-  | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; trigger: unknown }
+  // parent is the Run and subflow node that started this one as a child; a Run started any other way has none.
+  | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; trigger: unknown; parent?: RunParent }
   | { kind: "node.started"; runId: string; nodeId: string }
   // One line of what a node did as it ran, for people to read back; it changes no state.
   | { kind: "node.log"; runId: string; nodeId: string; entry: NodeLogEntry }
@@ -39,6 +43,8 @@ export type Listener = (event: Stamped) => void
 export interface EventLog {
   append(event: RunEvent): Stamped
   read(runId: string): Stamped[]
+  // The run.started of every child Run a Run's subflow nodes started, oldest first.
+  children(runId: string): Stamped<Extract<RunEvent, { kind: "run.started" }>>[]
   subscribe(runId: string, listener: Listener): () => void
 }
 
@@ -73,6 +79,10 @@ export class MemoryEventLog implements EventLog {
 
   read(runId: string): Stamped[] {
     return this.events.filter(e => e.runId === runId)
+  }
+
+  children(runId: string) {
+    return this.events.filter((e): e is Stamped<Extract<RunEvent, { kind: "run.started" }>> => e.kind === "run.started" && e.parent?.runId === runId)
   }
 
   subscribe(runId: string, listener: Listener): () => void {
