@@ -1,6 +1,6 @@
 import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
-import type { TriggerDef } from "../adapter.ts"
+import type { TriggerDef, TriggerMemory } from "../adapter.ts"
 import type { GithubClient } from "./client.ts"
 import { poll, type PollOptions, type Sighting } from "./poll.ts"
 
@@ -63,7 +63,8 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
     ...(base ? ["--base", base] : []), "--json", PR_FIELDS,
   ])
 
-  const watch = <P>(look: () => Promise<Sighting<P>[]>, fire: (payload: P) => void) => poll(look, fire, pollOptions)
+  const watch = <P>(look: () => Promise<Sighting<P>[]>, fire: (payload: P) => Promise<unknown> | undefined, memory?: TriggerMemory) =>
+    poll(look, fire, pollOptions, memory)
 
   return {
     "issue.labelled": trigger({
@@ -73,7 +74,7 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
         label: z.string(),
         actor: z.string(),
       }),
-      watch: (config, fire) => watch(async () => {
+      watch: (config, fire, memory) => watch(async () => {
         const events = await client.json<{
           id: number; event: string; label?: { name: string }; actor: { login: string } | null
           issue: { number: number; title: string; html_url: string; pull_request?: unknown }
@@ -89,7 +90,7 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
               actor: e.actor?.login ?? "",
             },
           }))
-      }, fire),
+      }, fire, memory),
     }),
 
     "issue.opened": trigger({
@@ -105,7 +106,7 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
         labels: z.array(z.string()).describe("The labels it was opened with."),
       }),
       // The label is checked as it fires, not in the look, so an issue first seen without it never fires on getting it.
-      watch: (config, fire) => watch(async () => {
+      watch: (config, fire, memory) => watch(async () => {
         const repo = await client.repo(config.repo)
         const issues = await client.json<{
           number: number; title: string; html_url: string; body: string | null; user: { login: string } | null
@@ -137,9 +138,9 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
         draft: z.boolean().describe("Whether it is still a draft."),
       }),
       // A skipped draft was never seen, so it fires once it is marked ready.
-      watch: (config, fire) => watch(async () => (await prs(await client.repo(config.repo), "open", config.base))
+      watch: (config, fire, memory) => watch(async () => (await prs(await client.repo(config.repo), "open", config.base))
         .filter(pr => config.drafts || !pr.isDraft)
-        .map(pr => ({ key: String(pr.number), payload: { ...prPayload(pr), sha: pr.headRefOid, draft: pr.isDraft } })), fire),
+        .map(pr => ({ key: String(pr.number), payload: { ...prPayload(pr), sha: pr.headRefOid, draft: pr.isDraft } })), fire, memory),
     }),
 
     "pr.merged": trigger({
@@ -149,17 +150,17 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
         sha: z.string().describe("The commit the merge made on the base branch."),
         mergedBy: z.string().describe("Who merged it, by GitHub login."),
       }),
-      watch: (config, fire) => watch(async () => (await prs(await client.repo(config.repo), "merged", config.base))
-        .map(pr => ({ key: String(pr.number), payload: { ...prPayload(pr), sha: pr.mergeCommit?.oid ?? "", mergedBy: pr.mergedBy?.login ?? "" } })), fire),
+      watch: (config, fire, memory) => watch(async () => (await prs(await client.repo(config.repo), "merged", config.base))
+        .map(pr => ({ key: String(pr.number), payload: { ...prPayload(pr), sha: pr.mergeCommit?.oid ?? "", mergedBy: pr.mergedBy?.login ?? "" } })), fire, memory),
     }),
 
     "pr.closed": trigger({
       config: z.object({ repo: Repo, base: Base }),
       payload: z.object({ ...PrPayload, sha: z.string().describe("The head commit when it was closed.") }),
       // Closed without merging; a merge is pr.merged.
-      watch: (config, fire) => watch(async () => (await prs(await client.repo(config.repo), "closed", config.base))
+      watch: (config, fire, memory) => watch(async () => (await prs(await client.repo(config.repo), "closed", config.base))
         .filter(pr => pr.state === "CLOSED")
-        .map(pr => ({ key: String(pr.number), payload: { ...prPayload(pr), sha: pr.headRefOid } })), fire),
+        .map(pr => ({ key: String(pr.number), payload: { ...prPayload(pr), sha: pr.headRefOid } })), fire, memory),
     }),
 
     "pr.comment": trigger({
@@ -177,7 +178,7 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
         text: z.string(),
         url: z.string(),
       }),
-      watch: (config, fire) => {
+      watch: (config, fire, memory) => {
         const since = new Date().toISOString()
 
         return watch(async () => {
@@ -204,7 +205,7 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
               },
             }]
           })
-        }, fire)
+        }, fire, memory)
       },
     }),
 
@@ -220,7 +221,7 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
         // The commit the review was given on, so a Flow can tell an approval of an older push.
         commit: z.string(),
       }),
-      watch: (config, fire) => watch(async () => (await openPrs(await client.repo(config.repo))).flatMap(pr => pr.reviews
+      watch: (config, fire, memory) => watch(async () => (await openPrs(await client.repo(config.repo))).flatMap(pr => pr.reviews
         .filter(r => !config.states || (config.states as string[]).includes(r.state))
         .map(r => ({
           key: r.id,
@@ -228,7 +229,7 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
             number: pr.number, url: pr.url, head: pr.headRefName, reviewId: r.id, state: r.state, author: r.author?.login ?? "", body: r.body,
             commit: r.commit?.oid ?? "",
           },
-        }))), fire),
+        }))), fire, memory),
     }),
 
     "checks.failed": trigger({
@@ -238,7 +239,7 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
         failed: z.array(z.object({ name: z.string(), link: z.string() })),
       }),
       // Fires once per PR head commit, however many of its checks fail.
-      watch: (config, fire) => watch(async () => (await openPrs(await client.repo(config.repo))).flatMap(pr => {
+      watch: (config, fire, memory) => watch(async () => (await openPrs(await client.repo(config.repo))).flatMap(pr => {
         const failed = pr.statusCheckRollup
           .filter(c => FAILED.has(c.conclusion ?? c.state ?? ""))
           .map(c => ({ name: c.name ?? c.context ?? "", link: c.detailsUrl ?? c.targetUrl ?? "" }))
@@ -246,20 +247,20 @@ export function githubTriggers(client: GithubClient, pollOptions: PollOptions) {
         return failed.length
           ? [{ key: `${pr.number}:${pr.headRefOid}`, payload: { number: pr.number, url: pr.url, head: pr.headRefName, sha: pr.headRefOid, failed } }]
           : []
-      }), fire),
+      }), fire, memory),
     }),
 
     "main.pushed": trigger({
       config: z.object({ repo: Repo, branch: z.string().min(1).default("main").meta(fieldHelp(["A run starts each time this branch gets a new commit. Defaults to `main`."])) }),
       payload: z.object({ branch: z.string(), sha: z.string(), message: z.string(), url: z.string() }),
-      watch: (config, fire) => watch(async () => {
+      watch: (config, fire, memory) => watch(async () => {
         const repo = await client.repo(config.repo)
         const branch = config.branch ?? "main"
         const tip = await client.json<{ commit: { sha: string; html_url: string; commit: { message: string } } }>(
           ["api", `repos/${repo}/branches/${encodeURIComponent(branch)}`])
 
         return [{ key: tip.commit.sha, payload: { branch, sha: tip.commit.sha, message: tip.commit.commit.message, url: tip.commit.html_url } }]
-      }, fire),
+      }, fire, memory),
     }),
   }
 }

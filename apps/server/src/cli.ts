@@ -1,6 +1,6 @@
 import { userInfo } from "node:os"
 import { resolve } from "node:path"
-import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
+import { FlowVersions, SqliteEventLog, TriggerSeen, openDb } from "@fl0/db"
 import { SkillLibrary } from "@fl0/engine"
 import { adapters } from "./adapters.ts"
 import { browse, loadSteps } from "./browse.ts"
@@ -123,7 +123,9 @@ async function watch(files: string[]) {
   // Runs this watcher leaves waiting on a person stay its own while it runs, and are picked up again after a restart.
   const versions = new FlowVersions(openDb(dbPath))
   const waits = processWaits("watch", openDb(dbPath), { engine, log, load: flowLoader(versions, folder), follow })
-  const watcher = new Watcher({ flows, adapters, start: engineRuns(engine, waits, versions, follow) })
+  // What each trigger has fired for is kept in fl0.db, so what arrived while nothing watched fires now.
+  const seenDb = openDb(dbPath)
+  const watcher = new Watcher({ flows, adapters, start: engineRuns(engine, waits, versions, follow), memory: scope => new TriggerSeen(seenDb, scope) })
 
   let count: number
   try {

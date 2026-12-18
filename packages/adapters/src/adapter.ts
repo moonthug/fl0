@@ -1,11 +1,43 @@
 import type { HumanAnswer, HumanOptions } from "@fl0/graph"
 import type { z } from "zod"
 
+// What a Run's end resolves to when it was accepted but never started, as when the watcher stops with it still queued.
+export const NOT_STARTED = Symbol("fl0.notStarted")
+
+// What a trigger has already fired for, kept by the watcher so a restart fires only for what arrived meanwhile.
+export interface TriggerMemory {
+  // Whether the trigger has taken its baseline, in this process or an earlier one.
+  primed(): boolean
+  has(key: string): boolean
+  // Remembers the keys, and that the baseline is taken.
+  add(keys: string[]): void
+  forget(keys: string[]): void
+  keys(): string[]
+}
+
+// A memory that lasts as long as the process: what a trigger gets when the watcher keeps none.
+export function processMemory(): TriggerMemory {
+  const seen = new Set<string>()
+  let primed = false
+
+  return {
+    primed: () => primed,
+    has: key => seen.has(key),
+    add: keys => {
+      primed = true
+      for (const key of keys) seen.add(key)
+    },
+    forget: keys => keys.forEach(key => seen.delete(key)),
+    keys: () => [...seen],
+  }
+}
+
 export interface TriggerDef<C extends z.ZodType = z.ZodType, P extends z.ZodType = z.ZodType> {
   config: C
   payload: P
   // `fire` gives the Run's end, or undefined when no Run started (its ticket is busy, or the watcher is stopping).
-  watch(config: z.infer<C>, fire: (payload: z.infer<P>) => Promise<unknown> | undefined): () => void
+  // `memory` is this trigger's own; a trigger that keeps nothing between looks ignores it.
+  watch(config: z.infer<C>, fire: (payload: z.infer<P>) => Promise<unknown> | undefined, memory?: TriggerMemory): () => void
 }
 
 export interface OpDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {

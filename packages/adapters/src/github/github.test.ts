@@ -674,6 +674,9 @@ describe("trigger config", () => {
 })
 
 describe("triggers", () => {
+  // A fire that started a Run, which is what makes a sighting count as seen.
+  const started = (_: unknown) => Promise.resolve()
+
   beforeEach(() => vi.useFakeTimers())
   afterEach(() => vi.useRealTimers())
 
@@ -681,7 +684,7 @@ describe("triggers", () => {
   async function twoPolls(github: ReturnType<typeof createGithub>, name: string, config: Record<string, unknown>) {
     const fired: unknown[] = []
     const t = github.triggers[name]!
-    const stop = t.watch(t.config.parse(config), p => void fired.push(t.payload.parse(p)))
+    const stop = t.watch(t.config.parse(config), p => started(fired.push(t.payload.parse(p))))
     await vi.advanceTimersByTimeAsync(0)
     const afterPrime = fired.length
     await vi.advanceTimersByTimeAsync(60_000)
@@ -741,7 +744,7 @@ describe("triggers", () => {
 
     const fired: unknown[] = []
     const t = github.triggers["pr.opened"]!
-    const stop = t.watch(t.config.parse({ base: "main" }), p => void fired.push(p))
+    const stop = t.watch(t.config.parse({ base: "main" }), p => started(fired.push(p)))
     await vi.advanceTimersByTimeAsync(120_000)
     stop()
 
@@ -757,7 +760,7 @@ describe("triggers", () => {
 
     const fired: unknown[] = []
     const t = github.triggers["pr.opened"]!
-    const stop = t.watch(t.config.parse({ drafts: "true" }), p => void fired.push(p))
+    const stop = t.watch(t.config.parse({ drafts: "true" }), p => started(fired.push(p)))
     await vi.advanceTimersByTimeAsync(120_000)
     stop()
 
