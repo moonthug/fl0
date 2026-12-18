@@ -27,6 +27,7 @@ pnpm fl0 validate        # check every flow in flows/
 pnpm fl0 flows           # list every flow with its triggers
 pnpm fl0 run self-check  # run a flow: here, fl0 typechecks and tests itself
 pnpm fl0 stop <runId>    # stop one run, whichever fl0 process drives it
+pnpm fl0 replay <runId>  # run a past run's recorded outputs through the flow as it stands; --all <flowId> checks every finished run
 pnpm fl0 --help          # every command; pnpm fl0 <command> --help for its arguments
 pnpm typecheck && pnpm test
 ```
