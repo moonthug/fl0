@@ -13,6 +13,20 @@ describe("SqliteEventLog", () => {
     expect(log.read("r1")[1]).toMatchObject({ output: { ok: true }, costUsd: 0.5 })
   })
 
+  it("finds a Run's child Runs, oldest first, and lists each with its parent", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    const start = (runId: string, parent?: { runId: string; nodeId: string; index: number; visit: number }) => log.append({ kind: "run.started", runId, flowId: "f", flowVersion: 1, trigger: {}, ...(parent && { parent }) })
+    start("p")
+    start("c1", { runId: "p", nodeId: "sub", index: 0, visit: 0 })
+    start("other")
+    start("c2", { runId: "p", nodeId: "sub", index: 1, visit: 0 })
+    start("elsewhere", { runId: "other", nodeId: "sub", index: 0, visit: 0 })
+
+    expect(log.children("p").map(c => [c.runId, c.parent?.index, c.seq])).toEqual([["c1", 0, 2], ["c2", 1, 4]])
+    expect(log.children("c1")).toEqual([])
+    expect(log.runs().map(r => [r.id, r.parent?.runId])).toEqual([["elsewhere", "other"], ["c2", "p"], ["other", undefined], ["c1", "p"], ["p", undefined]])
+  })
+
   it("tells subscribers about new events of their run only", () => {
     const log = new SqliteEventLog(openDb(":memory:"))
     const seen: string[] = []

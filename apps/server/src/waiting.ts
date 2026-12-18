@@ -201,8 +201,11 @@ export class HumanWaits {
     for (const run of runs) {
       if (this.deps.adopt === false && !this.driving.has(run.id) && !this.held.has(run.id)) continue
       if (run.status === "running" && !this.deps.engine.knows(run.id)) {
+        // A child Run is its parent's to go on with: run on here too, its work would be done twice. Once the parent has finished, nothing will, so it is recorded stopped.
+        const parent = run.parent && runs.find(r => r.id === run.parent!.runId)
+        if (parent?.status === "running" || parent?.status === "waiting") continue
         if (this.deps.leases && !this.held.has(run.id) && this.lost(run, this.deps.leases) && this.hold(run.id)) {
-          if (this.deps.resumeLost && (await this.adopt(run))) {
+          if (this.deps.resumeLost && !run.parent && (await this.adopt(run))) {
             void this.track(run.id, this.deps.engine.run(run.id, this.signal(run.id)))
             continue
           }

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it } from "vitest"
-import { Engine } from "../engine.ts"
+import { Engine, LetGo } from "../engine.ts"
 import { MemoryEventLog, type Stamped } from "../events.ts"
 import { SharedFolder } from "../workspaces.ts"
 import { basicExecutors } from "./basic.ts"
@@ -12,8 +12,8 @@ import { SubflowExecutor } from "./subflow.ts"
 const at = { x: 0, y: 0 }
 const start = { id: "start", type: "trigger", label: "Start", source: "manual", ...at }
 
-function flow(id: string, nodes: unknown[], edges: unknown[]) {
-  return Flow.parse({ id, name: id, version: 1, policy: { budgetUsd: 5 }, nodes: [start, ...nodes], edges })
+function flow(id: string, nodes: unknown[], edges: unknown[], policy: Record<string, unknown> = { budgetUsd: 5 }) {
+  return Flow.parse({ id, name: id, version: 1, policy, nodes: [start, ...nodes], edges })
 }
 
 // Doubles the number it is triggered with.
@@ -21,11 +21,12 @@ const double = flow("double", [{ id: "twice", type: "decision", label: "Twice", 
 const refuse = flow("refuse", [{ id: "no", type: "end", label: "No", outcome: "failed", reason: "not {{trigger.n}}", ...at }], [{ id: "s-n", from: "start", to: "no" }])
 const ask = flow("ask", [{ id: "who", type: "human", label: "Who", channels: [{ type: "ui" }], question: "?", timeoutMin: 1, ...at }], [{ id: "s-w", from: "start", to: "who" }])
 
-function parent(sub: Record<string, unknown>, id = "parent", more: { nodes?: unknown[]; edges?: unknown[] } = {}) {
+function parent(sub: Record<string, unknown>, id = "parent", more: { nodes?: unknown[]; edges?: unknown[]; policy?: Record<string, unknown> } = {}) {
   return flow(
     id,
     [{ id: "sub", type: "subflow", label: "Sub", ...at, ...sub }, { id: "done", type: "end", label: "Done", ...at }, ...(more.nodes ?? [])],
     [{ id: "s-sub", from: "start", to: "sub" }, { id: "sub-done", from: "sub", to: "done" }, ...(more.edges ?? [])],
+    more.policy,
   )
 }
 
@@ -168,5 +169,103 @@ describe("SubflowExecutor", () => {
     expect(started().map(s => s.flowId)).toEqual(["outer", "inner"])
     expect(failure(started()[1]!.runId)).toMatchObject({ cause: "subflow", reason: 'Flow "outer" would run inside itself' })
     expect(failure(runId)?.cause).toBe("subflow")
+  })
+  describe("within the parent's budget", () => {
+    // Two paid steps in a row, each costing $0.25.
+    const spend = flow("spend", [{ id: "pay", type: "script", label: "Pay", cmd: ["true"], ...at }, { id: "more", type: "script", label: "More", cmd: ["true"], ...at }], [{ id: "s-p", from: "start", to: "pay" }, { id: "p-m", from: "pay", to: "more" }])
+
+    beforeEach(() => {
+      flows.spend = spend
+      const subflow = new SubflowExecutor({ flows: id => flows[id], engine: () => engine, log })
+      engine = new Engine({ log, executors: { ...basicExecutors, subflow, script: { run: async () => ({ kind: "finished", output: null, costUsd: 0.25 }) } }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-subflow-"))) })
+    })
+
+    it("starts no more child Runs once they have spent what the parent has left", async () => {
+      const { runId, outcome } = await run(parent({ flow: "spend", each: "trigger.items" }, "parent", { policy: { budgetUsd: 1, reserveUsd: 0 } }), { items: [1, 2, 3] })
+
+      expect(started().slice(1)).toHaveLength(2)
+      expect(failure(runId)).toMatchObject({ cause: "run:budget", reason: "child run 3 of 3 not started: its child Runs have spent the $1.00 this node had left of the run budget", costUsd: 1 })
+      expect(outcome.status).toBe("failed")
+    })
+
+    it("gives a child Run no more budget than the parent has left", async () => {
+      const { runId } = await run(parent({ flow: "spend" }, "parent", { policy: { budgetUsd: 0.25, reserveUsd: 0 } }), {})
+
+      const child = started()[1]!
+      expect(of(child.runId, "node.started").map(e => e.nodeId)).toEqual(["start", "pay"])
+      expect(of(child.runId, "run.finished")[0]).toMatchObject({ status: "stopped", reason: "run budget of $0.25 spent" })
+      expect(failure(runId)).toMatchObject({ cause: "subflow", costUsd: 0.25 })
+    })
+  })
+
+  describe("a parent let go mid-child and run again", () => {
+    let calls: unknown[]
+    let hang: boolean
+    let reached: Promise<void>
+    const work = flow("work", [{ id: "do", type: "script", label: "Do", cmd: ["true"], ...at }], [{ id: "s-d", from: "start", to: "do" }])
+
+    // A new engine on the same log, as after a restart; the script hangs on item 2 until it is let go.
+    const restart = () => {
+      let arrive: () => void
+      reached = new Promise(resolve => (arrive = resolve))
+      const subflow = new SubflowExecutor({ flows: id => flows[id], engine: () => engine, log })
+      const script = {
+        run: async (_n: unknown, ctx: { data: { trigger: unknown } }, signal: AbortSignal) => {
+          calls.push(ctx.data.trigger)
+          if (hang && ctx.data.trigger === 2) {
+            arrive()
+            await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }))
+
+            return { kind: "failed" as const, reason: "killed" }
+          }
+
+          return { kind: "finished" as const, output: ctx.data.trigger }
+        },
+      }
+      engine = new Engine({ log, executors: { ...basicExecutors, subflow, script }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-subflow-"))) })
+    }
+
+    beforeEach(() => {
+      flows.work = work
+      calls = []
+      hang = true
+      restart()
+    })
+
+    it("goes on with the child Run it left, and reuses the ones that finished", async () => {
+      const f = parent({ flow: "work", each: "trigger.items" })
+      flows.parent = f
+      const runId = engine.start(f, { items: [1, 2, 3] })
+      const stop = new AbortController()
+      const first = engine.run(runId, stop.signal)
+      await reached
+      stop.abort(new LetGo("fl0 serve stopped"))
+
+      expect((await first).status).toBe("let-go")
+      const left = started().slice(1)
+      expect(left.map(c => c.parent)).toEqual([{ runId, nodeId: "sub", index: 0, visit: 0 }, { runId, nodeId: "sub", index: 1, visit: 0 }])
+      expect(of(left[1]!.runId, "run.finished")).toEqual([])
+
+      hang = false
+      restart()
+      engine.adopt(f, runId)
+      const outcome = await engine.run(runId)
+
+      expect(outcome.status).toBe("succeeded")
+      const children = started().slice(1)
+      expect(children.map(c => c.trigger)).toEqual([1, 2, 3])
+      expect(children.slice(0, 2)).toEqual(left)
+      expect(calls).toEqual([1, 2, 2, 3])
+      expect(of(runId, "node.finished").find(e => e.nodeId === "sub")?.output).toEqual(children.map((c, i) => ({ runId: c.runId, status: "succeeded", output: { start: i + 1, do: i + 1 } })))
+      expect(children.map(c => of(c.runId, "run.finished").length)).toEqual([1, 1, 1])
+    })
+
+    it("starts new child Runs each time the node runs again", async () => {
+      hang = false
+      const again = { edges: [{ id: "back", from: "sub", to: "sub", maxTraversals: 1 }] }
+      const { runId } = await run(parent({ flow: "work", input: { n: "{{edges.back.traversals}}" } }, "parent", again), {})
+
+      expect(started().slice(1).map(c => c.parent)).toEqual([{ runId, nodeId: "sub", index: 0, visit: 0 }, { runId, nodeId: "sub", index: 0, visit: 1 }])
+    })
   })
 })

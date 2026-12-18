@@ -262,6 +262,8 @@ export const SubflowNode = Base.extend({
     "The id of the Flow this node runs, such as `run-checks`.",
     "It runs as a child Run, and its result is this node's output: each of the child's nodes' outputs, such as `{{nodes.checks.output.output.lint.stdout}}`.",
     "A child Run that doesn't succeed fails this node with cause `subflow`.",
+    "The child Flow can't wait on a person: a child Run that reaches a human Node is stopped and fails this node.",
+    "Child Runs spend this Run's budget: each gets no more than this Run has left, and once that is spent no more start and the node fails with cause `run:budget`.",
   ], ["run-checks"])),
   each: z.string().optional().meta(fieldHelp([
     "A list to run the Flow once for each item of, such as `nodes.list.output.issues`, one child Run at a time and in order.",
