@@ -1,9 +1,10 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 13,
+  "version": 14,
   "policy": {
     "budgetUsd": 13,
+    "minNodeUsd": 1,
     "guard": [
       "git push\\b.*\\bmain\\b",
       "--force",
@@ -26,7 +27,7 @@
       "id": "ready",
       "label": "Next ticket in Todo",
       "x": 0,
-      "y": 180,
+      "y": 688,
       "join": "any",
       "type": "trigger",
       "source": "adapter",
@@ -41,8 +42,8 @@
     {
       "id": "board-start",
       "label": "Ticket to In Progress",
-      "x": 300,
-      "y": -20,
+      "x": 352,
+      "y": 848,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -55,8 +56,8 @@
     {
       "id": "install",
       "label": "Install",
-      "x": 300,
-      "y": 180,
+      "x": 352,
+      "y": 688,
       "join": "any",
       "type": "script",
       "cmd": [
@@ -69,8 +70,8 @@
     {
       "id": "triage",
       "label": "Triage",
-      "x": 600,
-      "y": 180,
+      "x": 688,
+      "y": 688,
       "join": "any",
       "type": "agent",
       "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first, and change nothing.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first: {{trigger.issue.comments}}\n\nIf you asked a question about this ticket earlier in this session, the answer: {{nodes.ask.output.answer}} (from {{nodes.ask.output.by}}, on {{nodes.ask.output.channel}})\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Plan only the rework it asks for, keeping the rest of the change; if what it asks is unclear, that is your question.\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. An answer, in the comments or above, settles the question it answers, so never ask that question again. If the ticket still does not say enough, write the one question whose answer would unblock it.",
@@ -107,8 +108,8 @@
     {
       "id": "clear",
       "label": "Clear enough?",
-      "x": 900,
-      "y": 180,
+      "x": 1024,
+      "y": 96,
       "join": "any",
       "type": "decision",
       "mode": "expr",
@@ -117,8 +118,8 @@
     {
       "id": "board-blocked",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 1200,
-      "y": 620,
+      "x": 2064,
+      "y": 560,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -132,8 +133,8 @@
     {
       "id": "prs",
       "label": "The ticket's open PR",
-      "x": 1200,
-      "y": 840,
+      "x": 2400,
+      "y": 576,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -146,8 +147,8 @@
     {
       "id": "onpr",
       "label": "Has a PR?",
-      "x": 1200,
-      "y": 1060,
+      "x": 2752,
+      "y": 544,
       "join": "any",
       "type": "decision",
       "mode": "expr",
@@ -156,8 +157,8 @@
     {
       "id": "pr-question",
       "label": "Ask on the PR too",
-      "x": 1500,
-      "y": 1060,
+      "x": 3120,
+      "y": 576,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -170,8 +171,8 @@
     {
       "id": "ask",
       "label": "Ask on Rocket.Chat and the ticket",
-      "x": 1500,
-      "y": 620,
+      "x": 3456,
+      "y": 576,
       "join": "any",
       "type": "human",
       "channels": [
@@ -190,8 +191,8 @@
     {
       "id": "board-answered",
       "label": "Ticket back to In Progress",
-      "x": 1500,
-      "y": 840,
+      "x": 3808,
+      "y": 576,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -204,8 +205,8 @@
     {
       "id": "no-answer",
       "label": "Say no one answered",
-      "x": 1800,
-      "y": 620,
+      "x": 3808,
+      "y": 432,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -218,8 +219,8 @@
     {
       "id": "give-up-note",
       "label": "Say three questions weren't enough",
-      "x": 1500,
-      "y": 400,
+      "x": 2064,
+      "y": 352,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -232,8 +233,8 @@
     {
       "id": "give-up-board",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 1800,
-      "y": 400,
+      "x": 2400,
+      "y": 352,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -247,8 +248,8 @@
     {
       "id": "build",
       "label": "Build test-first",
-      "x": 1200,
-      "y": 180,
+      "x": 1392,
+      "y": 112,
       "join": "any",
       "type": "agent",
       "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nIf triage asked a question, the last answer: {{nodes.ask.output.answer}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Rework it as the review asks, on top of what is already there.\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{nodes.post-review.output.findings}}\nCode and tests: {{nodes.post-code.output.findings}}\nIn the browser: {{nodes.post-browser.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}\n\nIn `fixed`, list the id of every finding above, or in a comment on the ticket, that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
@@ -297,8 +298,8 @@
     {
       "id": "gates",
       "label": "Typecheck, test, validate",
-      "x": 1500,
-      "y": 180,
+      "x": 1712,
+      "y": 128,
       "join": "any",
       "type": "gate",
       "cmd": [
@@ -311,8 +312,8 @@
     {
       "id": "score",
       "label": "Score the complexity",
-      "x": 3300,
-      "y": 180,
+      "x": 3808,
+      "y": 144,
       "join": "any",
       "type": "agent",
       "prompt": "You are scoring how complex a change to fl0 is, the repo in your working directory, for ticket {{trigger.issue.key}}. The score picks the model that reviews it. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/main)`, which shows the whole branch, earlier rounds included; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\nScore it from 1 to 5:\n1. Trivial: a typo, a copy change, a config value or a one-line fix.\n2. Small: one module, an obvious approach and straightforward tests.\n3. Moderate: several files in one package, or a new behaviour with edge cases to test.\n4. Involved: across packages, or changes to the engine, the graph schema, an adapter's protocol, concurrency or persistence.\n5. Hard: a subtle design call, many interacting parts, security or data-loss risk, or something hard to undo.\n\nJudge the risk and how much reasoning a reviewer needs, not the line count: a long mechanical change can be a 2. In `why`, give the reason in one sentence.",
@@ -353,8 +354,8 @@
     {
       "id": "model",
       "label": "Pick the model: 1 Haiku, 2 Sonnet, 3-4 Opus, 5 Fable",
-      "x": 3600,
-      "y": 180,
+      "x": 4176,
+      "y": 128,
       "join": "any",
       "type": "script",
       "cmd": [
@@ -369,8 +370,8 @@
     {
       "id": "review",
       "label": "Review against the ticket",
-      "x": 3900,
-      "y": 180,
+      "x": 4528,
+      "y": 128,
       "join": "any",
       "type": "agent",
       "prompt": "You are reviewing a change to fl0, the repo in your working directory, on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/main)`, which shows the whole branch, earlier rounds included; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; a review of its PR there (headed **Review of PR #…**) adds to what the ticket asks, and the change must do what the latest one asks: {{trigger.issue.comments}}\n\nCheck the change against the ticket line by line: every behaviour the description asks for, the exact output or format it names, and each point of its \"Done when\". Also check that the tests cover what the ticket asks for. A \"Done when\" point that asks for a check in the browser is not yours: a browser review runs after the code review and does it, so don't list it as a gap. Approve only if all the rest is met. Otherwise list each gap as a finding the builder can act on. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can, and it is shown there. Leave both out when it isn't about one.",
@@ -381,6 +382,7 @@
         "Grep",
         "Bash"
       ],
+      "model": "{{nodes.model.output.stdout}}",
       "output": {
         "type": "object",
         "required": [
@@ -419,14 +421,13 @@
       },
       "maxTurns": 60,
       "budgetUsd": 1,
-      "session": "fresh",
-      "model": "{{nodes.model.output.stdout}}"
+      "session": "fresh"
     },
     {
       "id": "post-review",
       "label": "Post the ticket review",
-      "x": 4200,
-      "y": 180,
+      "x": 4864,
+      "y": 144,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -455,8 +456,8 @@
     {
       "id": "code-review",
       "label": "Review code and tests",
-      "x": 4500,
-      "y": 180,
+      "x": 5200,
+      "y": 144,
       "join": "any",
       "type": "agent",
       "prompt": "You are reviewing the code of a change to fl0, the repo in your working directory, on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md and GLOSSARY.md first. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/main)`, which shows the whole branch, earlier rounds included; change nothing in the repo yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nAnother reviewer has checked that it does what the ticket asks. You check how it does it: correctness and edge cases, whether it fits the code around it and the conventions in AGENTS.md, and the words in GLOSSARY.md. Check that the tests prove the change: each would fail if the change were broken or reverted. Run the tests of the packages it touches with `pnpm --filter <package> test`.\n\nApprove when nothing needs fixing before a person reviews it. Otherwise list each thing to fix as a finding the builder can act on. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can, and it is shown there. Leave both out when it isn't about one. Put nits in the summary, not in the findings.",
@@ -467,6 +468,7 @@
         "Grep",
         "Bash"
       ],
+      "model": "{{nodes.model.output.stdout}}",
       "output": {
         "type": "object",
         "required": [
@@ -505,14 +507,13 @@
       },
       "maxTurns": 80,
       "budgetUsd": 1.5,
-      "session": "fresh",
-      "model": "{{nodes.model.output.stdout}}"
+      "session": "fresh"
     },
     {
       "id": "post-code",
       "label": "Post the code review",
-      "x": 4800,
-      "y": 180,
+      "x": 5520,
+      "y": 144,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -541,8 +542,8 @@
     {
       "id": "scope",
       "label": "List changed files",
-      "x": 5100,
-      "y": 180,
+      "x": 5856,
+      "y": 144,
       "join": "any",
       "type": "script",
       "cmd": [
@@ -555,8 +556,8 @@
     {
       "id": "web",
       "label": "Touches the canvas?",
-      "x": 5400,
-      "y": 180,
+      "x": 6192,
+      "y": 96,
       "join": "any",
       "type": "decision",
       "mode": "expr",
@@ -565,8 +566,8 @@
     {
       "id": "browser-review",
       "label": "Review in the browser",
-      "x": 5700,
-      "y": -20,
+      "x": 6544,
+      "y": 144,
       "join": "any",
       "type": "agent",
       "prompt": "You are checking a change to fl0's canvas in a real browser on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/main)`, which shows the whole branch, earlier rounds included; change nothing in the repo yourself, apart from `.fl0/review/`.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nDrive the app with `pnpm fl0 browse <steps.mjs> <out-dir>`. It starts this checkout's app on free ports with a scratch copy of flows/, so saving can't touch the repo, runs the steps file's default export `async ({ page, url, shot, mark }) => {}` (page is a Playwright Page already on the app; `await shot(\"name\")` saves a screenshot; `await mark(target, \"note\")` draws a numbered box and note around a Playwright locator, CSS selector or {x, y, width, height} box, for the next shot only), then prints each screenshot's path and any page errors. Keep the steps file and screenshots in `.fl0/review/` in this checkout. Git ignores `.fl0`, so nothing there reaches the commit, and you can't write outside this checkout. Every screenshot directly in `.fl0/review/` is shown in your review on the pull request, under the finding that names its file, so save them there, not in a subfolder. Leave earlier rounds' screenshots in place, and start this round's names with the next round number (r1-, r2-, …), so a reviewer sees what you marked before and how it looks now.\n\nDo what the ticket's \"Done when\" describes as a user would: click, type, drag, save. Take a screenshot after each step and look at every one with Read. Check that the change works, reads clearly and looks at home in the app, and that the page shows no errors.\n\nApprove when it does. Otherwise list each problem as a finding the builder can act on, saying what you did and what you saw. Show every problem: reproduce it, `mark` the element it is about with a short note, and `shot` it; look at the marked screenshot to check the mark sits on the right thing. Start each finding's `body` with its mark's number and name its screenshot there, and list the marked screenshots' paths in `screenshots`. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can, and it is shown there. Leave both out when it isn't about one.",
@@ -578,6 +579,7 @@
         "Grep",
         "Bash"
       ],
+      "model": "{{nodes.model.output.stdout}}",
       "output": {
         "type": "object",
         "required": [
@@ -623,14 +625,13 @@
       },
       "maxTurns": 80,
       "budgetUsd": 1.5,
-      "session": "fresh",
-      "model": "{{nodes.model.output.stdout}}"
+      "session": "fresh"
     },
     {
       "id": "shots",
       "label": "Upload the screenshots",
-      "x": 6000,
-      "y": -20,
+      "x": 6864,
+      "y": 144,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -643,8 +644,8 @@
     {
       "id": "post-browser",
       "label": "Post the browser review",
-      "x": 6300,
-      "y": -20,
+      "x": 7200,
+      "y": 144,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -675,8 +676,8 @@
     {
       "id": "committer",
       "label": "fl0's GitHub App identity",
-      "x": 1800,
-      "y": 180,
+      "x": 2064,
+      "y": 144,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -686,8 +687,8 @@
     {
       "id": "publish",
       "label": "Commit as fl0's GitHub App",
-      "x": 2100,
-      "y": 180,
+      "x": 2400,
+      "y": 128,
       "join": "any",
       "type": "script",
       "cmd": [
@@ -705,8 +706,8 @@
     {
       "id": "push",
       "label": "Push as fl0's GitHub App",
-      "x": 2400,
-      "y": 180,
+      "x": 2768,
+      "y": 128,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -719,8 +720,8 @@
     {
       "id": "pr",
       "label": "Open draft PR, or put it back to draft",
-      "x": 2700,
-      "y": 180,
+      "x": 3120,
+      "y": 128,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -745,8 +746,8 @@
     {
       "id": "reply-fixed",
       "label": "Reply to what was fixed",
-      "x": 3000,
-      "y": 180,
+      "x": 3472,
+      "y": 144,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -769,8 +770,8 @@
     {
       "id": "ready-pr",
       "label": "Mark the PR ready",
-      "x": 6600,
-      "y": 180,
+      "x": 7536,
+      "y": 272,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -791,8 +792,8 @@
     {
       "id": "ask-review",
       "label": "Ask moonthug to review",
-      "x": 6900,
-      "y": -40,
+      "x": 7888,
+      "y": 192,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -814,8 +815,8 @@
     {
       "id": "board-pr",
       "label": "Link PR on ticket",
-      "x": 6900,
-      "y": 180,
+      "x": 7888,
+      "y": 352,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -828,8 +829,8 @@
     {
       "id": "board-review",
       "label": "Ticket to In Review",
-      "x": 7200,
-      "y": 180,
+      "x": 8224,
+      "y": 352,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -842,8 +843,8 @@
     {
       "id": "open",
       "label": "What is still open?",
-      "x": 6600,
-      "y": 620,
+      "x": 7536,
+      "y": 0,
       "join": "any",
       "type": "decision",
       "mode": "expr",
@@ -852,8 +853,8 @@
     {
       "id": "tell-pr",
       "label": "Say on the PR it stays a draft",
-      "x": 6900,
-      "y": 620,
+      "x": 7888,
+      "y": 32,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -866,8 +867,8 @@
     {
       "id": "tell-ticket",
       "label": "Say on the ticket too",
-      "x": 7200,
-      "y": 620,
+      "x": 8224,
+      "y": 32,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -880,8 +881,8 @@
     {
       "id": "board-open",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 7500,
-      "y": 620,
+      "x": 8576,
+      "y": 32,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -895,8 +896,8 @@
     {
       "id": "end-open",
       "label": "Still a draft",
-      "x": 7800,
-      "y": 620,
+      "x": 8912,
+      "y": 32,
       "join": "any",
       "type": "end",
       "outcome": "failed",
@@ -905,8 +906,8 @@
     {
       "id": "asked",
       "label": "Count the questions",
-      "x": 900,
-      "y": 400,
+      "x": 1392,
+      "y": 368,
       "join": "any",
       "type": "script",
       "cmd": [
@@ -921,8 +922,8 @@
     {
       "id": "too-many",
       "label": "A 4th question?",
-      "x": 1200,
-      "y": 400,
+      "x": 1712,
+      "y": 352,
       "join": "any",
       "type": "decision",
       "mode": "expr",
@@ -931,8 +932,8 @@
     {
       "id": "end-gave-up",
       "label": "Gave up",
-      "x": 2100,
-      "y": 400,
+      "x": 2736,
+      "y": 336,
       "join": "any",
       "type": "end",
       "outcome": "failed",
@@ -941,8 +942,8 @@
     {
       "id": "end-no-answer",
       "label": "No answer yet",
-      "x": 2100,
-      "y": 620,
+      "x": 4144,
+      "y": 400,
       "join": "any",
       "type": "end",
       "outcome": "succeeded",
@@ -951,8 +952,8 @@
     {
       "id": "end-started",
       "label": "Ticket started",
-      "x": 600,
-      "y": -20,
+      "x": 688,
+      "y": 832,
       "join": "any",
       "type": "end",
       "outcome": "succeeded"
@@ -960,8 +961,8 @@
     {
       "id": "end-asked",
       "label": "Review asked for",
-      "x": 7200,
-      "y": -40,
+      "x": 8208,
+      "y": 192,
       "join": "any",
       "type": "end",
       "outcome": "succeeded"
@@ -969,8 +970,8 @@
     {
       "id": "end-in-review",
       "label": "In Review",
-      "x": 7500,
-      "y": 180,
+      "x": 8560,
+      "y": 352,
       "join": "any",
       "type": "end",
       "outcome": "succeeded"
@@ -1005,8 +1006,8 @@
       "id": "clear-yes",
       "from": "clear",
       "to": "build",
-      "label": "yes",
-      "port": "yes"
+      "port": "yes",
+      "label": "yes"
     },
     {
       "id": "clear-no",
@@ -1031,15 +1032,15 @@
       "id": "onpr-yes",
       "from": "onpr",
       "to": "pr-question",
-      "label": "yes",
-      "port": "yes"
+      "port": "yes",
+      "label": "yes"
     },
     {
       "id": "onpr-no",
       "from": "onpr",
       "to": "ask",
-      "label": "no",
-      "port": "no"
+      "port": "no",
+      "label": "no"
     },
     {
       "id": "pr-question-ask",
@@ -1081,16 +1082,16 @@
       "id": "gates-fail",
       "from": "gates",
       "to": "build",
+      "port": "fail",
       "maxTraversals": 3,
-      "label": "fail",
-      "port": "fail"
+      "label": "fail"
     },
     {
       "id": "gates-committer",
       "from": "gates",
       "to": "committer",
-      "label": "pass",
-      "port": "pass"
+      "port": "pass",
+      "label": "pass"
     },
     {
       "id": "pr-reply",
@@ -1114,26 +1115,26 @@
       "id": "review-pass",
       "from": "post-review",
       "to": "code-review",
+      "port": "out",
       "when": "output.approved = true",
-      "label": "approved",
-      "port": "out"
+      "label": "approved"
     },
     {
       "id": "review-fail",
       "from": "post-review",
       "to": "build",
+      "port": "out",
       "when": "output.approved = false and edges.`review-fail`.traversals < 2",
       "maxTraversals": 2,
-      "label": "changes",
-      "port": "out"
+      "label": "changes"
     },
     {
       "id": "review-out",
       "from": "post-review",
       "to": "open",
+      "port": "out",
       "when": "output.approved = false and edges.`review-fail`.traversals >= 2",
-      "label": "out of tries",
-      "port": "out"
+      "label": "out of tries"
     },
     {
       "id": "code-post",
@@ -1145,33 +1146,33 @@
       "id": "code-pass",
       "from": "post-code",
       "to": "scope",
+      "port": "out",
       "when": "output.approved = true",
-      "label": "approved",
-      "port": "out"
+      "label": "approved"
     },
     {
       "id": "code-fail",
       "from": "post-code",
       "to": "build",
+      "port": "out",
       "when": "output.approved = false and edges.`code-fail`.traversals < 2",
       "maxTraversals": 2,
-      "label": "changes",
-      "port": "out"
+      "label": "changes"
     },
     {
       "id": "code-out",
       "from": "post-code",
       "to": "open",
+      "port": "out",
       "when": "output.approved = false and edges.`code-fail`.traversals >= 2",
-      "label": "out of tries",
-      "port": "out"
+      "label": "out of tries"
     },
     {
       "id": "web-no",
       "from": "web",
       "to": "ready-pr",
-      "label": "no",
-      "port": "no"
+      "port": "no",
+      "label": "no"
     },
     {
       "id": "browser-shots",
@@ -1189,26 +1190,26 @@
       "id": "browser-pass",
       "from": "post-browser",
       "to": "ready-pr",
+      "port": "out",
       "when": "output.approved = true",
-      "label": "approved",
-      "port": "out"
+      "label": "approved"
     },
     {
       "id": "browser-fail",
       "from": "post-browser",
       "to": "build",
+      "port": "out",
       "when": "output.approved = false and edges.`browser-fail`.traversals < 2",
       "maxTraversals": 2,
-      "label": "changes",
-      "port": "out"
+      "label": "changes"
     },
     {
       "id": "browser-out",
       "from": "post-browser",
       "to": "open",
+      "port": "out",
       "when": "output.approved = false and edges.`browser-fail`.traversals >= 2",
-      "label": "out of tries",
-      "port": "out"
+      "label": "out of tries"
     },
     {
       "id": "ready-board-pr",
@@ -1226,9 +1227,9 @@
       "id": "run-open",
       "from": "run",
       "to": "open",
+      "port": "error",
       "when": "$exists(nodes.pr.output.number)",
-      "label": "once the PR is open",
-      "port": "error"
+      "label": "once the PR is open"
     },
     {
       "id": "open-tell",
@@ -1276,8 +1277,8 @@
       "id": "web-yes",
       "from": "web",
       "to": "browser-review",
-      "label": "yes",
-      "port": "yes"
+      "port": "yes",
+      "label": "yes"
     },
     {
       "id": "committer-publish",
@@ -1313,16 +1314,16 @@
       "id": "too-many-yes",
       "from": "too-many",
       "to": "give-up-note",
-      "label": "give up",
-      "port": "yes"
+      "port": "yes",
+      "label": "give up"
     },
     {
       "id": "too-many-no",
       "from": "too-many",
       "to": "board-blocked",
-      "label": "ask",
+      "port": "no",
       "maxTraversals": 3,
-      "port": "no"
+      "label": "ask"
     },
     {
       "id": "give-up-board-end-gave-up",
