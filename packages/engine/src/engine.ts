@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
 import { isFailure, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
-import type { EventLog, RunStatus } from "./events.ts"
+import type { EventLog, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { RunState } from "./state.ts"
@@ -56,10 +56,11 @@ export class Engine {
 
   constructor(private readonly options: EngineOptions) {}
 
-  start(flow: Flow, trigger: unknown): string {
+  // `parent` is set for a child Run, by the subflow node that starts it.
+  start(flow: Flow, trigger: unknown, parent?: RunParent): string {
     const runId = randomUUID()
     this.flows.set(runId, current(flow))
-    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, trigger })
+    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, trigger, ...(parent && { parent }) })
 
     return runId
   }

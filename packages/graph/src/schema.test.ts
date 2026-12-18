@@ -93,3 +93,13 @@ describe("examples", () => {
     expect(unbalanced).toEqual([])
   })
 })
+
+describe("SubflowNode", () => {
+  const sub = { id: "sub", type: "subflow", label: "Sub", x: 0, y: 0, flow: "run-checks" }
+
+  it("takes an input of templated text by key, and none at all", () => {
+    expect(Node.parse({ ...sub, each: "trigger.files", input: { path: "{{item.path}}" } })).toMatchObject({ each: "trigger.files", input: { path: "{{item.path}}" } })
+    expect(Node.parse(sub)).not.toHaveProperty("input")
+    expect(Node.safeParse({ ...sub, input: { path: 1 } }).success).toBe(false)
+  })
+})

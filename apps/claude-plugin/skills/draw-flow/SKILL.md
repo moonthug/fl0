@@ -38,7 +38,7 @@ Every Node has `type`, `id` (the same rule as the Flow's id, and never `run`), `
 | `decision` | Chooses one of two ways | `mode`: `expr` with `expr`, a JSONata expression; or `judge` with `rubric`, a question for Claude to judge | `yes` when the result is truthy, `no` otherwise |
 | `store` | Reads from or writes to another system | `adapter`, `op`, and `args`, an object of strings | `out` |
 | `human` | Asks a person and waits for the answer | `channels`, `question`, `timeoutMin`; `options` to limit the answer | `answered`, and `timeout` when no answer came in time |
-| `subflow` | Runs another Flow | `flow`: that Flow's id | `out` |
+| `subflow` | Runs another Flow as a child Run, and outputs its result | `flow`: that Flow's id; `input`: what the child is triggered with; `each`: a list to run it once per item of, read in `input` as `{{item}}` | `out` |
 | `end` | Closes its branch | Nothing; `outcome` is `succeeded` unless set to `failed`, and `reason` says why | None |
 
 - **"ask me"**, "check with me" or "get approval" in a description means a human Node. Use `"channels": [{ "type": "ui" }]`, which asks on the canvas, unless the user names another Channel. Without `options` the answer is free text; `{ "kind": "choice", "choices": ["ship", "hold"] }` offers choices. Its output is `{ "answer": … }`.

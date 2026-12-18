@@ -304,12 +304,19 @@ function checkTemplates({ nodes }: Flow): Issue[] {
   for (const node of nodes) {
     for (const [field, text] of templatedFields(node)) {
       for (const ref of templateRefs(text)) {
-        if (!isKnownRef(ref, ids)) issues.push({ path: `nodes.${node.id}.${field}`, message: `unknown reference {{${ref}}}` })
+        if (!isKnownRef(ref, ids) && !isItemRef(node, ref)) issues.push({ path: `nodes.${node.id}.${field}`, message: `unknown reference {{${ref}}}` })
       }
     }
   }
 
   return issues
+}
+
+// A subflow node with `each` gives its input the item and its place in the list.
+function isItemRef(node: FlowNode, ref: string): boolean {
+  const root = ref.split(".")[0]
+
+  return node.type === "subflow" && node.each !== undefined && (root === "item" || ref === "index")
 }
 
 // The branch is named before any node runs, so it can read only the trigger and the run id.
@@ -334,6 +341,7 @@ function templatedFields(node: FlowNode): [string, string][] {
     case "agent": return [["prompt", node.prompt], ...(node.model === undefined ? [] : [["model", node.model] as [string, string]])]
     case "human": return [["question", node.question], ...node.channels.flatMap((c, i) => Object.entries(c).filter(([k]) => k !== "type").map(([k, v]): [string, string] => [`channels.${i}.${k}`, v])), ...optionFields(node.options)]
     case "store": return Object.entries(node.args).map(([k, v]) => [`args.${k}`, v])
+    case "subflow": return Object.entries(node.input ?? {}).map(([k, v]) => [`input.${k}`, v])
     case "script":
     case "gate": return node.cmd.map((part, i) => [`cmd.${i}`, part])
     case "end": return node.reason === undefined ? [] : [["reason", node.reason]]

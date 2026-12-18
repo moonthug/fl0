@@ -4,8 +4,11 @@ import type { Workspace } from "./workspaces.ts"
 
 export type RunStatus = "succeeded" | "failed" | "stuck" | "stopped"
 
+export type RunParent = { runId: string; nodeId: string }
+
 export type RunEvent =
-  | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; trigger: unknown }
+  // parent is the Run and subflow node that started this one as a child; a Run started any other way has none.
+  | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; trigger: unknown; parent?: RunParent }
   | { kind: "node.started"; runId: string; nodeId: string }
   // One line of what a node did as it ran, for people to read back; it changes no state.
   | { kind: "node.log"; runId: string; nodeId: string; entry: NodeLogEntry }
