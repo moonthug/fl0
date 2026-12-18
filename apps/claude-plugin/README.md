@@ -38,6 +38,20 @@ A folder's server runs Flows when asked. Only `fl0 watch` starts them from their
 
 All five are one command, `commands/fl0.md`, which reads its first argument as the subcommand. If another command in the session is also named `fl0`, type it in full: `/fl0:fl0 run …`.
 
+## Skills
+
+| Skill | What it does |
+|---|---|
+| `draw-flow` | Draws a new Flow from a description in words: writes its graph, saves it with `save_flow`, fixes the issues the server finds, and gives the link that opens it on the canvas |
+
+Claude uses it by itself when asked to draw a Flow, and `/fl0:draw-flow` asks for it by name:
+
+```
+draw a flow that triages new bugs and asks me when unclear
+```
+
+The skill is `skills/draw-flow/SKILL.md`. It holds a short reference of the Flow contract and one worked example; the tests check both against `@fl0/graph`, so a change to the contract that the skill misses fails them.
+
 ## Tools
 
 The MCP server `fl0` (`src/server.ts`, over stdio) has seven tools. `up` and `down` run the fl0 CLI beside the plugin; the rest each call the fl0 API:
@@ -51,7 +65,3 @@ The MCP server `fl0` (`src/server.ts`, over stdio) has seven tools. `up` and `do
 | `save_flow` | `PUT /api/flows/:id` | The Flow's new version, or the issues to fix |
 
 When the API refuses a call, the tool's result is an error carrying the API's own message.
-
-## Still planned
-
-- A `draw-flow` skill: describe a Flow in words, and Claude writes and validates the graph (FL0-43).

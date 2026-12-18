@@ -1,0 +1,110 @@
+---
+name: draw-flow
+description: Draw a new fl0 Flow from a description in words. Use when the user describes what a Flow should do ("a flow that triages new bugs and asks me when unclear") and wants it drawn, created or saved so it opens on the fl0 canvas.
+---
+
+Turn the user's description into a fl0 Flow, save it through the fl0 MCP server's tools, and give back the link that opens it on the canvas.
+
+## Steps
+
+1. Call the `up` tool and keep the canvas's address it returns. It is safe when fl0 is already up.
+2. Call the `list_flows` tool. Pick an id for the new Flow that none of them has: short, lowercase letters, digits and dashes, starting with a letter.
+3. Write the whole Flow as JSON, following the contract and the example below. Set `"version": 0`, which is what a Flow that was never saved has.
+4. Call the `save_flow` tool with it.
+5. If it returns an error, the Flow was not saved. Each line `- <path>: <message>` is one issue: `nodes.<id>…` and `edges.<id>…` name the Node or Edge at fault, and a number in a path is an index into a list. Fix exactly those parts, keep `"version": 0` and save again. Many messages list what is allowed, such as the adapters or Channels this server knows: choose from that list. After four saves that fail, stop and show the issues that remain rather than guess on.
+6. When it saves, reply with the Flow's id, one line that outlines its Nodes in order, and the link `<canvas address>#/flows/<id>`.
+
+Draw only what was described. Where the description leaves a choice open, take the simplest one and say in the reply what you chose, rather than ask first.
+
+## The Flow
+
+```
+{ "id", "name", "version": 0, "policy": { "budgetUsd": 5 }, "nodes": [...], "edges": [...] }
+```
+
+- `policy.budgetUsd` is the most a Run may spend. An agent Node may spend $2 unless its own `budgetUsd` says otherwise, so allow for every agent Node the Run can reach.
+- `workspace` is optional. Leave it out to work in the folder fl0 runs in; `{ "type": "worktree", "branch": "fix/{{run.id}}" }` gives each Run its own git worktree, and the branch may only use `{{trigger.…}}` and `{{run.id}}`.
+
+## Nodes
+
+Every Node has `type`, `id` (the same rule as the Flow's id, and never `run`), `label` (a few words, shown on the canvas), and `x` and `y`. Lay the Nodes out left to right in the order a Run reaches them, 260 apart in `x`; put the branches of one Node 160 apart in `y`, so nothing overlaps when it opens.
+
+| Type | What it does | Needs | Ports |
+|---|---|---|---|
+| `trigger` | Starts a Run; a Flow needs at least one, and no Edge may enter it | `source`: `manual`, `cron` (with `cron`, such as `"0 9 * * 1-5"`) or `adapter` (with `adapter`, `event` and `config`, an object of strings) | `out` |
+| `agent` | Claude does a piece of work | `prompt`, and `output`: a JSON Schema of what it must finish with | `out` |
+| `script` | Runs a command | `cmd`: a list of strings, the program then its arguments | `out` |
+| `gate` | Runs a command as a check | `cmd`, as for a script | `pass` when it exits 0, `fail` otherwise |
+| `decision` | Chooses one of two ways | `mode`: `expr` with `expr`, a JSONata expression; or `judge` with `rubric`, a question for Claude to judge | `yes` when the result is truthy, `no` otherwise |
+| `store` | Reads from or writes to another system | `adapter`, `op`, and `args`, an object of strings | `out` |
+| `human` | Asks a person and waits for the answer | `channels`, `question`, `timeoutMin`; `options` to limit the answer | `answered`, and `timeout` when no answer came in time |
+| `subflow` | Runs another Flow | `flow`: that Flow's id | `out` |
+| `end` | Closes its branch | Nothing; `outcome` is `succeeded` unless set to `failed`, and `reason` says why | None |
+
+- **"ask me"**, "check with me" or "get approval" in a description means a human Node. Use `"channels": [{ "type": "ui" }]`, which asks on the canvas, unless the user names another Channel. Without `options` the answer is free text; `{ "kind": "choice", "choices": ["ship", "hold"] }` offers choices. Its output is `{ "answer": … }`.
+- A trigger with source `manual` starts when someone asks, with whatever data they give. Use it unless the description says when the Flow should start by itself.
+- Give an agent Node's `output` schema a property for everything a later Node reads, and list them in `required`. An agent Node may pin `skills`, but only ones the server knows: leave them out unless the user names one.
+- An agent, script, gate or store Node may take `"retry": { "maxAttempts": 3 }` to try again when it fails.
+
+## Edges
+
+An Edge is `{ "id", "from", "port", "to" }`: `from` and `to` are Node ids, and `port` is the Port of the `from` Node it leaves on.
+
+- Every Node but an End needs an Edge out, and every branch closes on an End. Give each Port of a gate, decision and human Node an Edge, so no outcome is left without a way on.
+- No Node has an error Port. When a Node fails after its retries, or the Run's budget is spent, the Run takes its one error Edge: `{ "id": "on-error", "from": "run", "port": "error", "to": "failed" }`, where `run` is a reserved source and not a Node. Add it, to an End with outcome `failed`.
+- An Edge that goes back to an earlier Node makes a loop, and needs `"maxTraversals": 3` (or another limit) so the loop ends.
+- `when` is optional: a JSONata condition on top of the Port, reading the `from` Node's result as `output`.
+
+## Reading earlier results
+
+Text fields (an agent's `prompt`, a human's `question`, a script's `cmd` parts, a store's `args`, an End's `reason`) may hold `{{…}}` templates: `{{trigger.<field>}}` for the data the Run started with, `{{nodes.<id>.output.<field>}}` for what an earlier Node finished with, `{{run.id}}`, and `{{run.failure.reason}}` after the error Edge. A decision's `expr` reads the same data without the braces: `nodes.triage.output.clear`.
+
+## Example
+
+"A flow that triages new bugs and asks me when unclear" is this Flow:
+
+```json
+{
+  "id": "bug-triage",
+  "name": "Bug triage",
+  "version": 0,
+  "policy": { "budgetUsd": 5 },
+  "nodes": [
+    { "type": "trigger", "id": "new-bug", "label": "New bug", "source": "manual", "x": 0, "y": 0 },
+    {
+      "type": "agent",
+      "id": "triage",
+      "label": "Triage the bug",
+      "prompt": "Triage this bug report.\n\nTitle: {{trigger.title}}\n\n{{trigger.body}}\n\nSay how severe it is and which part of the product it is in. If the report does not say enough to decide, set clear to false and write the one question whose answer would settle it.",
+      "output": {
+        "type": "object",
+        "properties": {
+          "clear": { "type": "boolean", "description": "whether the report says enough to triage" },
+          "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+          "area": { "type": "string" },
+          "question": { "type": "string", "description": "what to ask when the report is unclear" }
+        },
+        "required": ["clear", "severity", "area", "question"]
+      },
+      "x": 260,
+      "y": 0
+    },
+    { "type": "decision", "id": "is-clear", "label": "Clear?", "mode": "expr", "expr": "nodes.triage.output.clear", "x": 520, "y": 0 },
+    { "type": "human", "id": "ask", "label": "Ask me", "channels": [{ "type": "ui" }], "question": "{{nodes.triage.output.question}}", "timeoutMin": 1440, "x": 780, "y": 160 },
+    { "type": "end", "id": "triaged", "label": "Triaged", "reason": "{{nodes.triage.output.severity}} severity, in {{nodes.triage.output.area}}", "x": 1040, "y": 0 },
+    { "type": "end", "id": "unanswered", "label": "No answer", "outcome": "failed", "reason": "nobody answered: {{nodes.triage.output.question}}", "x": 1040, "y": 160 },
+    { "type": "end", "id": "failed", "label": "Failed", "outcome": "failed", "reason": "{{run.failure.reason}}", "x": 1040, "y": 320 }
+  ],
+  "edges": [
+    { "id": "new-bug-triage", "from": "new-bug", "port": "out", "to": "triage" },
+    { "id": "triage-is-clear", "from": "triage", "port": "out", "to": "is-clear" },
+    { "id": "is-clear-yes", "from": "is-clear", "port": "yes", "to": "triaged" },
+    { "id": "is-clear-no", "from": "is-clear", "port": "no", "to": "ask" },
+    { "id": "ask-answered", "from": "ask", "port": "answered", "to": "triaged" },
+    { "id": "ask-timeout", "from": "ask", "port": "timeout", "to": "unanswered" },
+    { "id": "on-error", "from": "run", "port": "error", "to": "failed" }
+  ]
+}
+```
+
+The reply for it: `bug-triage` saved: New bug → Triage the bug → Clear? → (no) Ask me → Triaged, with the link `<canvas address>#/flows/bug-triage`.
