@@ -1,3 +1,5 @@
+// First, so the folder's fl0.yaml and .fl0/.env are in process.env before paths.ts and the adapters read it.
+import "./config/load.ts"
 import { homedir } from "node:os"
 import { serve } from "@hono/node-server"
 import { FlowVersions, openDb } from "@fl0/db"

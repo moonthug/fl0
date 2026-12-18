@@ -49,7 +49,13 @@ export class Project {
     // The shared repo keeps its Flows and worktrees where the watcher has them; .fl0 only holds this server's record and log.
     mkdirSync(this.home, { recursive: true })
     if (!existsSync(join(this.home, ".gitignore"))) writeFileSync(join(this.home, ".gitignore"), GITIGNORE)
-    if (this.shared) return
+    if (this.shared) {
+      // A fl0.yaml folder's own Flows and worktrees may not exist yet.
+      mkdirSync(this.shared.flows, { recursive: true })
+      mkdirSync(this.shared.worktrees, { recursive: true })
+
+      return
+    }
 
     const flows = join(this.home, "flows")
     const isNew = !existsSync(flows)
@@ -140,6 +146,8 @@ export class Project {
 
     return {
       ...inherited,
+      // The server loads this folder's fl0.yaml and .fl0/.env, not those above the checkout it runs from.
+      FL0_CWD: this.dir,
       FL0_HOST: "127.0.0.1",
       FL0_PORT: String(apiPort),
       FL0_REPO: this.dir,

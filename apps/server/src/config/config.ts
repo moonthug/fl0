@@ -1,0 +1,238 @@
+import { existsSync, readFileSync } from "node:fs"
+import { homedir } from "node:os"
+import { dirname, isAbsolute, join, resolve } from "node:path"
+import { parseDocument } from "yaml"
+import { z } from "zod"
+import { parseDotenv } from "./dotenv.ts"
+import { ConfigError } from "./errors.ts"
+
+export const CONFIG_FILE = "fl0.yaml"
+export const ENV_FILE = ".fl0/.env"
+
+const pathSetting = z.string().min(1)
+
+export const fl0YamlSchema = z.strictObject({
+  claude: z.strictObject({ configDir: pathSetting.optional() }).optional(),
+  db: pathSetting.optional(),
+  flows: pathSetting.optional(),
+  worktrees: pathSetting.optional(),
+  // Opaque until adapters declare their settings (FL0-146); each value is mapped onto the FL0_* variable it reads.
+  adapters: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+})
+
+export type Fl0Yaml = z.infer<typeof fl0YamlSchema>
+
+// Where a value in force came from, highest precedence first.
+export type Source = "env" | ".env" | "fl0.yaml" | "default"
+
+// One environment variable fl0 sets or reads, and the fl0.yaml key it came from, if any.
+export type Setting = { name: string; value: string; source: Source; key?: string }
+
+export type LoadOptions = { cwd: string; env?: NodeJS.ProcessEnv; home?: string }
+
+// The variables fl0.yaml's own keys set; everything fl0 reads is still an environment variable underneath.
+export const CLAUDE_CONFIG_DIR = "CLAUDE_CONFIG_DIR"
+const CORE = [CLAUDE_CONFIG_DIR, "FL0_REPO", "FL0_DB", "FL0_FLOWS", "FL0_WORKTREES"]
+
+// Names whose values are never printed, wherever they came from.
+const SECRET = /TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY|CREDENTIAL/
+
+// Adapter keys whose variable doesn't follow FL0_<ADAPTER>_<KEY>.
+const ALIASES: Record<string, string> = { FL0_GITHUB_APP_KEY_FILE: "FL0_GITHUB_APP_KEY" }
+
+// A folder's fl0: its fl0.yaml and .fl0/.env, resolved against the environment it was started in.
+export class Fl0Config {
+  private constructor(
+    // The nearest folder up from cwd with a fl0.yaml or a .fl0/.env.
+    readonly folder: string | undefined,
+    readonly file: string | undefined,
+    readonly envFile: string | undefined,
+    readonly settings: Setting[],
+  ) {}
+
+  static load({ cwd, env = process.env, home = homedir() }: LoadOptions): Fl0Config {
+    const folder = findFolder(cwd)
+    const file = folder && existsSync(join(folder, CONFIG_FILE)) ? join(folder, CONFIG_FILE) : undefined
+    const envFile = folder && existsSync(join(folder, ENV_FILE)) ? join(folder, ENV_FILE) : undefined
+
+    const fromYaml = file ? yamlSettings(readYaml(file), folder!, home) : []
+    const fromDotenv = envFile ? parseDotenv(readFileSync(envFile, "utf8"), ENV_FILE) : {}
+
+    // Precedence: an environment variable, .fl0/.env, fl0.yaml, the default.
+    const names = [...new Set([...fromYaml.map(s => s.name), ...Object.keys(fromDotenv)])]
+    const settings = names.map((name): Setting => {
+      const yaml = fromYaml.find(s => s.name === name)
+      if (env[name] !== undefined) return { name, value: env[name]!, source: "env", key: yaml?.key }
+      if (fromDotenv[name] !== undefined) return { name, value: fromDotenv[name]!, source: ".env", key: yaml?.key }
+
+      return yaml!
+    })
+
+    return new Fl0Config(folder, file, envFile, settings)
+  }
+
+  // Sets what the environment doesn't already have, so paths.ts, the adapters and every Agent SDK call read it as before.
+  apply(env: NodeJS.ProcessEnv = process.env): void {
+    for (const setting of this.settings) if (setting.source !== "env") env[setting.name] = setting.value
+  }
+
+  // The Claude Code settings folder agents, judges and suggestions run with.
+  claudeConfigDir(env: NodeJS.ProcessEnv = process.env): string {
+    const setting = this.settings.find(s => s.name === CLAUDE_CONFIG_DIR)
+    const value = env[CLAUDE_CONFIG_DIR]
+    if (!value) return "~/.claude (Claude Code's default)"
+
+    return `${value} (${setting ? describeSource(setting) : "env"})`
+  }
+
+  // What `fl0 config` prints: each value in force and where it came from, secrets masked.
+  // defaults: what paths.ts falls back to for a core variable nothing here sets.
+  describe(env: NodeJS.ProcessEnv, defaults: Record<string, string>): string[] {
+    const rows: [string, string, string][] = []
+    const seen = new Set<string>()
+    const add = (setting: Setting) => {
+      seen.add(setting.name)
+      rows.push([setting.name, mask(setting), describeSource(setting)])
+    }
+
+    for (const name of CORE) {
+      const fromEnv: Setting | undefined = env[name] === undefined ? undefined : { name, value: env[name]!, source: "env" }
+      add(this.settings.find(s => s.name === name) ?? fromEnv ?? { name, value: defaults[name] ?? "(Claude Code's default)", source: "default" })
+    }
+    for (const setting of this.settings) if (!seen.has(setting.name)) add(setting)
+    for (const name of Object.keys(env).filter(n => n.startsWith("FL0_")).sort()) {
+      if (!seen.has(name)) add({ name, value: env[name]!, source: "env" })
+    }
+
+    const width = Math.max(...rows.map(([name]) => name.length))
+    const valueWidth = Math.max(...rows.map(([, value]) => value.length))
+    const header = [
+      `fl0.yaml   ${this.file ?? "none found"}`,
+      `.env       ${this.envFile ?? "none found"}`,
+      "",
+    ]
+
+    return [...header, ...rows.map(([name, value, source]) => `${name.padEnd(width)}  ${value.padEnd(valueWidth)}  ${source}`)]
+  }
+}
+
+export function isSecret(name: string): boolean {
+  return SECRET.test(name)
+}
+
+function mask(setting: Setting): string {
+  // .env is where secrets live, so nothing from it is shown, whatever its name.
+  return setting.source === ".env" || isSecret(setting.name) ? "****" : setting.value
+}
+
+function describeSource(setting: Setting): string {
+  return setting.key && setting.source === "fl0.yaml" ? `fl0.yaml ${setting.key}` : setting.source
+}
+
+// Walks up from cwd to the first folder with a fl0.yaml, or a .fl0/.env for a folder that only keeps secrets.
+export function findFolder(cwd: string): string | undefined {
+  let at = resolve(cwd)
+
+  while (true) {
+    if (existsSync(join(at, CONFIG_FILE)) || existsSync(join(at, ENV_FILE))) return at
+    const up = dirname(at)
+    if (up === at) return undefined
+    at = up
+  }
+}
+
+export function readYaml(file: string): Fl0Yaml {
+  const doc = parseDocument(readFileSync(file, "utf8"))
+  if (doc.errors.length) throw new ConfigError(`${CONFIG_FILE}: ${doc.errors[0]!.message}`)
+
+  const parsed = fl0YamlSchema.safeParse(doc.toJS() ?? {})
+  if (!parsed.success) throw new ConfigError(parsed.error.issues.map(formatIssue).join("\n"))
+
+  return parsed.data
+}
+
+function formatIssue(issue: z.core.$ZodIssue): string {
+  const at = issue.path.map(String)
+  const where = (path: string[]) => `${CONFIG_FILE}: ${path.join(".") || "(root)"}`
+
+  if (issue.code === "unrecognized_keys") {
+    const known = knownKeys(at)
+
+    return issue.keys.map(key => `${where([...at, key])}: unknown key; expected ${known.length ? `one of ${known.join(", ")}` : "none here"}`).join("\n")
+  }
+  if (issue.code === "invalid_type") return `${where(at)}: expected ${issue.expected}`
+
+  return `${where(at)}: ${issue.message}`
+}
+
+// The keys fl0.yaml allows at a path, for an unknown key's message.
+function knownKeys(path: string[]): string[] {
+  let schema: z.ZodType = fl0YamlSchema
+  for (const key of path) {
+    const shape = objectShape(schema)
+    if (!shape?.[key]) return []
+    schema = shape[key]
+  }
+
+  return Object.keys(objectShape(schema) ?? {})
+}
+
+function objectShape(schema: z.ZodType): Record<string, z.ZodType> | undefined {
+  const inner = schema instanceof z.ZodOptional ? (schema.unwrap() as z.ZodType) : schema
+
+  return inner instanceof z.ZodObject ? (inner.shape as Record<string, z.ZodType>) : undefined
+}
+
+function yamlSettings(yaml: Fl0Yaml, folder: string, home: string): Setting[] {
+  const path = (value: string) => expandPath(value, folder, home)
+  const set = (name: string, value: string, key?: string): Setting => ({ name, value, source: key ? "fl0.yaml" : "default", key })
+  const settings: Setting[] = [
+    // The folder is the repo its Flows work on, as `fl0 up` already has it.
+    set("FL0_REPO", folder),
+    yaml.db ? set("FL0_DB", path(yaml.db), "db") : set("FL0_DB", defaultDb(folder)),
+    yaml.flows ? set("FL0_FLOWS", path(yaml.flows), "flows") : set("FL0_FLOWS", join(folder, ".fl0/flows")),
+    yaml.worktrees ? set("FL0_WORKTREES", path(yaml.worktrees), "worktrees") : set("FL0_WORKTREES", join(folder, ".fl0/worktrees")),
+  ]
+  // Left out, Claude Code picks its own folder.
+  if (yaml.claude?.configDir) settings.push(set(CLAUDE_CONFIG_DIR, path(yaml.claude.configDir), "claude.configDir"))
+
+  for (const [id, values] of Object.entries(yaml.adapters ?? {})) settings.push(...adapterSettings(id, values, path))
+
+  return settings
+}
+
+// A folder whose Runs are already in .fl0/fl0.db keeps them there.
+function defaultDb(folder: string): string {
+  const legacy = join(folder, ".fl0/fl0.db")
+  const current = join(folder, ".fl0/fl0.sqlite")
+
+  return existsSync(legacy) && !existsSync(current) ? legacy : current
+}
+
+// adapters.github.app.id becomes FL0_GITHUB_APP_ID, the variable the adapter reads today.
+function adapterSettings(id: string, values: Record<string, unknown>, path: (value: string) => string, keys: string[] = []): Setting[] {
+  return Object.entries(values).flatMap(([key, value]): Setting[] => {
+    const at = [...keys, key]
+    const dotted = ["adapters", id, ...at].join(".")
+    if (value && typeof value === "object" && !Array.isArray(value)) return adapterSettings(id, value as Record<string, unknown>, path, at)
+    if (!["string", "number", "boolean"].includes(typeof value)) throw new ConfigError(`${CONFIG_FILE}: ${dotted}: expected a string, number or boolean`)
+
+    const raw = `FL0_${[id, ...at].map(snake).join("_")}`
+    const name = ALIASES[raw] ?? raw
+    if (isSecret(name)) throw new ConfigError(`${CONFIG_FILE}: ${dotted}: a secret belongs in ${ENV_FILE} as ${name}, not in ${CONFIG_FILE}`)
+
+    const text = String(value)
+
+    return [{ name, value: /(File|Dir)$/.test(key) ? path(text) : text, source: "fl0.yaml", key: dotted }]
+  })
+}
+
+const snake = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[^A-Za-z0-9]+/g, "_").toUpperCase()
+
+// ~ is the home folder, and a relative path is the folder's, wherever fl0 was started.
+export function expandPath(value: string, folder: string, home: string): string {
+  if (value === "~") return home
+  if (value.startsWith("~/")) return join(home, value.slice(2))
+
+  return isAbsolute(value) ? value : resolve(folder, value)
+}
