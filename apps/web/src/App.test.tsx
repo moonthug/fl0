@@ -2,6 +2,7 @@
 import { act, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Folder } from "./lib/folder.ts"
 import type { RunSummary } from "./lib/runLog.ts"
 import { App } from "./App.tsx"
 
@@ -11,10 +12,12 @@ import { App } from "./App.tsx"
 const run = (id: string, status: string): RunSummary => ({ id, flowId: "f", flowVersion: 1, status, startedAt: "2026-12-17T10:00:00.000Z" })
 
 let runs: RunSummary[] = []
+let folder: Folder | undefined
 let editor: { flowId?: string; onFlow(id: string | undefined): void } | undefined
 let runsPage: { runId?: string; onSelect(id: string | undefined): void } | undefined
 
 vi.mock("./lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
+vi.mock("./lib/useFolder.ts", () => ({ useFolder: () => folder }))
 vi.mock("./components/HumanQuestions.tsx", () => ({ HumanQuestions: () => <i data-questions /> }))
 vi.mock("./pages/EditorPage.tsx", () => ({
   EditorPage: (props: { flowId?: string; onFlow(id: string | undefined): void; nav: ReactNode }) => {
@@ -48,6 +51,7 @@ describe("App", () => {
   beforeEach(() => {
     host = document.createElement("div")
     runs = []
+    folder = undefined
     editor = runsPage = undefined
   })
   afterEach(() => unmount())
@@ -75,6 +79,18 @@ describe("App", () => {
 
     mount("#/runs")
     expect(host.querySelector("[data-questions]")).not.toBeNull()
+  })
+
+  it("shows the server's folder before the tabs on both pages", () => {
+    folder = { name: "widgets", path: "~/widgets" }
+    for (const hash of ["#/flows", "#/runs"]) {
+      mount(hash)
+      const badge = host.querySelector("[data-tip]")!
+      expect(badge.getAttribute("data-tip")).toBe("~/widgets")
+      expect(badge.textContent).toBe("widgets")
+      expect(badge.nextElementSibling?.getAttribute("role")).toBe("tablist")
+      unmount()
+    }
   })
 
   it("badges the Runs tab with the Runs running or waiting", () => {

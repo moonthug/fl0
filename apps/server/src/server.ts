@@ -1,3 +1,4 @@
+import { homedir } from "node:os"
 import { serve } from "@hono/node-server"
 import { FlowVersions, openDb } from "@fl0/db"
 import { SkillLibrary, channelRegistry } from "@fl0/engine"
@@ -28,7 +29,7 @@ await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()
 
-const { app, injectWebSocket } = createServer({ dir: workRepo, flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters } })
+const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters } })
 
 const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, info => {
   console.log(`fl0 server on http://localhost:${info.port}`)
