@@ -34,8 +34,15 @@ export type LoadOptions = { cwd: string; env?: NodeJS.ProcessEnv; home?: string 
 export const CLAUDE_CONFIG_DIR = "CLAUDE_CONFIG_DIR"
 const CORE = [CLAUDE_CONFIG_DIR, "FL0_REPO", "FL0_DB", "FL0_FLOWS", "FL0_WORKTREES"]
 
-// Names whose values are never printed, wherever they came from.
+// Names fl0.yaml refuses, since a committed file is no place for a secret.
 const SECRET = /TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY|CREDENTIAL/
+
+// The only environment variables fl0 config shows the value of: paths, URLs and ids. Any other name could hold a secret.
+const SHOWN = new Set([
+  ...["FL0_HOME", "FL0_CWD", "FL0_PORT", "FL0_HOST", "FL0_URL", "FL0_UNPINNED", "FL0_CHROMIUM"],
+  ...["FL0_GITHUB_REPO", "FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION", "FL0_GITHUB_SIGN_COMMITS"],
+  ...["FL0_ITSAPLAN_URL", "FL0_ITSAPLAN_SERVER", "FL0_ROCKETCHAT_URL", "FL0_ROCKETCHAT_APP_URL"],
+])
 
 // Adapter keys whose variable doesn't follow FL0_<ADAPTER>_<KEY>.
 const ALIASES: Record<string, string> = { FL0_GITHUB_APP_KEY_FILE: "FL0_GITHUB_APP_KEY" }
@@ -85,8 +92,7 @@ export class Fl0Config {
     return `${value} (${setting ? describeSource(setting) : "env"})`
   }
 
-  // What `fl0 config` prints: each value in force and where it came from, secrets masked.
-  // defaults: what paths.ts falls back to for a core variable nothing here sets.
+  // What `fl0 config` prints, secrets masked; defaults are what paths.ts falls back to for a core variable nothing sets.
   describe(env: NodeJS.ProcessEnv, defaults: Record<string, string>): string[] {
     const rows: [string, string, string][] = []
     const seen = new Set<string>()
@@ -120,30 +126,34 @@ export function isSecret(name: string): boolean {
   return SECRET.test(name)
 }
 
+// Shown only for a name known to be safe, and never from .env, where secrets live.
 function mask(setting: Setting): string {
-  // .env is where secrets live, so nothing from it is shown, whatever its name.
-  return setting.source === ".env" || isSecret(setting.name) ? "****" : setting.value
+  const safe = CORE.includes(setting.name) || setting.key !== undefined || SHOWN.has(setting.name)
+
+  return safe && setting.source !== ".env" ? setting.value : "****"
 }
 
 function describeSource(setting: Setting): string {
   return setting.key && setting.source === "fl0.yaml" ? `fl0.yaml ${setting.key}` : setting.source
 }
 
-// Walks up from cwd to the first folder with a fl0.yaml, or a .fl0/.env for a folder that only keeps secrets.
+// The nearest folder up from cwd with a fl0.yaml, as the launcher finds it; only without one, the nearest with a .fl0/.env.
 export function findFolder(cwd: string): string | undefined {
-  let at = resolve(cwd)
+  return nearest(cwd, CONFIG_FILE) ?? nearest(cwd, ENV_FILE)
+}
 
-  while (true) {
-    if (existsSync(join(at, CONFIG_FILE)) || existsSync(join(at, ENV_FILE))) return at
-    const up = dirname(at)
-    if (up === at) return undefined
-    at = up
+function nearest(cwd: string, file: string): string | undefined {
+  for (let at = resolve(cwd); ; at = dirname(at)) {
+    if (existsSync(join(at, file))) return at
+    if (dirname(at) === at) return undefined
   }
 }
 
 export function readYaml(file: string): Fl0Yaml {
   const doc = parseDocument(readFileSync(file, "utf8"))
-  if (doc.errors.length) throw new ConfigError(`${CONFIG_FILE}: ${doc.errors[0]!.message}`)
+  // The parser's own message quotes the broken line, which may hold a secret, so only its line and code are given.
+  const [error] = doc.errors
+  if (error) throw new ConfigError(`${CONFIG_FILE} line ${error.linePos?.[0].line ?? "?"}: not valid YAML (${error.code})`)
 
   const parsed = fl0YamlSchema.safeParse(doc.toJS() ?? {})
   if (!parsed.success) throw new ConfigError(parsed.error.issues.map(formatIssue).join("\n"))

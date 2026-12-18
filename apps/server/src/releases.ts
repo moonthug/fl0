@@ -110,21 +110,19 @@ export class Releases {
 
 export const launcherPath = (home: string) => join(home, "bin", "fl0")
 
-// Runs the pinned release. In a folder with a fl0.yaml, or below one, fl0 reads where things are from it. In a folder
-// `fl0 up` has set up, or below one, it works on that folder with its own .fl0;
-// anywhere else the work repo, event log and worktrees are the shared ones.
+// Runs the pinned release on the nearest folder up with a fl0.yaml or a .fl0/server.json, or else on the shared repo.
 export function launcherScript(home: string, repo: string, { pnpm, node, gh }: ToolPaths): string {
   return `#!/bin/sh
 # Runs the pinned fl0 release (ADR 0001). Written by \`pnpm fl0 release\`; reinstalling rewrites it.
 [ -n "$FL0_HOME" ] || FL0_HOME=${quote(home)}
 # The nearest folder up from here with a .fl0/server.json. The shared repo keeps the shared database, which its watcher
 # uses, and a release is always cut from the shared repo.
-# A folder with a fl0.yaml says where its things are itself, so nothing here is set for it.
 configured=
 if [ -z "$FL0_REPO$FL0_DB" ] && [ "$1" != release ]; then
   at=$(pwd -P)
   while [ "$at" != / ]; do
     if [ -f "$at/fl0.yaml" ]; then
+      # A folder with a fl0.yaml says where its things are itself, so nothing here is set for it.
       configured=1
       break
     fi

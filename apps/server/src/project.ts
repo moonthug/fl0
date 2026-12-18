@@ -3,11 +3,13 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync,
 import { createServer } from "node:net"
 import { networkInterfaces } from "node:os"
 import { join, resolve } from "node:path"
+import { ignoreLocalFiles } from "./config/gitignore.ts"
 import { dbPath, fl0Home, flowsDir, repoRoot, workRepo, worktreesDir } from "./paths.ts"
 
 // What .fl0/server.json holds: where this folder's server and web app are, and the processes to stop.
 // network: the canvas also listens on every interface, at networkUrls; the server stays on this machine either way.
-export type Instance = { url: string; apiUrl: string; apiPort: number; webPort: number; pids: number[]; network?: boolean; networkUrls?: string[] }
+// claude: the Claude Code settings folder the server was started with, absent from a record made before it was kept.
+export type Instance = { url: string; apiUrl: string; apiPort: number; webPort: number; pids: number[]; network?: boolean; networkUrls?: string[]; claude?: { configDir?: string } }
 
 export type UpOptions = { network?: boolean }
 
@@ -16,8 +18,6 @@ export type Shared = { repo: string; db: string; flows: string; worktrees: strin
 
 export type ProjectOptions = { root?: string; home?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; shared?: Shared }
 
-// Flows are worth committing; the rest belongs to this machine.
-const GITIGNORE = "*\n!.gitignore\n!flows/\n!flows/**\n"
 
 // Set by the Claude Code session fl0 was started from: they'd make the server's own agents look like part of it.
 const SESSION_ENV = /^(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_SESSION_ID|CLAUDE_PROJECT_DIR|CLAUDE_PLUGIN_ROOT|CLAUDE_PLUGIN_DATA|INIT_CWD|FL0_CWD|FL0_URL)$/
@@ -46,23 +46,27 @@ export class Project {
 
   // Creates what is missing and touches nothing that is there. A new folder gets one small Flow to try.
   init(): void {
-    // The shared repo keeps its Flows and worktrees where the watcher has them; .fl0 only holds this server's record and log.
-    mkdirSync(this.home, { recursive: true })
-    if (!existsSync(join(this.home, ".gitignore"))) writeFileSync(join(this.home, ".gitignore"), GITIGNORE)
-    if (this.shared) {
-      // A fl0.yaml folder's own Flows and worktrees may not exist yet.
-      mkdirSync(this.shared.flows, { recursive: true })
-      mkdirSync(this.shared.worktrees, { recursive: true })
+    ignoreLocalFiles(this.dir)
 
-      return
-    }
-
-    const flows = join(this.home, "flows")
+    // The shared repo keeps its Flows and worktrees where the watcher, or its fl0.yaml, has them.
+    const flows = this.shared?.flows ?? join(this.home, "flows")
     const isNew = !existsSync(flows)
 
     mkdirSync(flows, { recursive: true })
-    mkdirSync(join(this.home, "worktrees"), { recursive: true })
+    mkdirSync(this.shared?.worktrees ?? join(this.home, "worktrees"), { recursive: true })
     if (isNew) copyFileSync(join(this.root, "flows/agent-smoke.json"), join(flows, "agent-smoke.json"))
+  }
+
+  // Which Claude settings folder the running server uses: one already up keeps the folder it was started with.
+  claudeSettings(instance: Instance): string[] {
+    const named = (dir?: string) => dir ?? "~/.claude (Claude Code's default)"
+    const now = this.env.CLAUDE_CONFIG_DIR
+    if (!instance.claude) return ["Claude settings: not recorded by the fl0 that started it; run fl0 down, then fl0 up, to be sure"]
+
+    const line = `Claude settings: ${named(instance.claude.configDir)}`
+    if (instance.claude.configDir === now) return [line]
+
+    return [line, `  this folder's settings now say ${named(now)}; run fl0 down, then fl0 up, to use them`]
   }
 
   async up({ network = false }: UpOptions = {}): Promise<{ instance: Instance; started: boolean }> {
@@ -80,7 +84,7 @@ export class Project {
       this.launch("apps/server", "tsx", ["src/server.ts"], env),
       this.launch("apps/web", "vite", ["--port", String(webPort), "--strictPort", "--bypass-lock", ...(network ? ["--host", "0.0.0.0"] : [])], env),
     ]
-    const local: Instance = { url: `http://localhost:${webPort}`, apiUrl: `http://localhost:${apiPort}`, apiPort, webPort, pids }
+    const local: Instance = { url: `http://localhost:${webPort}`, apiUrl: `http://localhost:${apiPort}`, apiPort, webPort, pids, claude: { configDir: env.CLAUDE_CONFIG_DIR } }
     const instance = network ? { ...local, network, networkUrls: addresses().map(a => `http://${a}:${webPort}`) } : local
     writeFileSync(this.file, `${JSON.stringify(instance, null, 2)}\n`)
 

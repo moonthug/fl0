@@ -20,7 +20,8 @@ export function parseDotenv(text: string, file: string): Record<string, string> 
 }
 
 function unquote(value: string): string {
-  const quoted = /^(["'])(.*)\1$/.exec(value)
+  // A quoted value may be followed by a comment, which is not part of it.
+  const quoted = /^(["'])(.*?)\1(?:\s+#.*)?$/.exec(value)
   if (quoted) return quoted[1] === '"' ? quoted[2]!.replace(/\\n/g, "\n") : quoted[2]!
 
   // An unquoted value ends at a comment, as in a shell.

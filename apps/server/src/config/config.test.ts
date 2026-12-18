@@ -23,12 +23,12 @@ const value = (config: Fl0Config, name: string) => config.settings.find(s => s.n
 
 describe("fl0.yaml", () => {
   it("is found from anywhere inside its folder, and its paths are the folder's", () => {
-    const dir = folder({ yaml: "claude:\n  configDir: ~/.claude-work\ndb: data/runs.sqlite\n" })
+    const dir = folder({ yaml: "claude:\n  configDir: ~/.claude-team\ndb: data/runs.sqlite\n" })
     mkdirSync(join(dir, "src/lib"), { recursive: true })
     const config = load(join(dir, "src/lib"))
 
     expect(config.folder).toBe(dir)
-    expect(value(config, "CLAUDE_CONFIG_DIR")).toEqual({ name: "CLAUDE_CONFIG_DIR", value: `${home}/.claude-work`, source: "fl0.yaml", key: "claude.configDir" })
+    expect(value(config, "CLAUDE_CONFIG_DIR")).toEqual({ name: "CLAUDE_CONFIG_DIR", value: `${home}/.claude-team`, source: "fl0.yaml", key: "claude.configDir" })
     expect(value(config, "FL0_DB")?.value).toBe(join(dir, "data/runs.sqlite"))
     expect(value(config, "FL0_REPO")?.value).toBe(dir)
   })
@@ -78,10 +78,35 @@ describe("fl0.yaml", () => {
   })
 
   it("stops on an unknown key or a wrong type, naming the key and what was expected", () => {
-    expect(() => load(folder({ yaml: "claude:\n  confgDir: ~/.claude-work\n" }))).toThrow(new ConfigError("fl0.yaml: claude.confgDir: unknown key; expected one of configDir"))
+    expect(() => load(folder({ yaml: "claude:\n  confgDir: ~/.claude-team\n" }))).toThrow(new ConfigError("fl0.yaml: claude.confgDir: unknown key; expected one of configDir"))
     expect(() => load(folder({ yaml: "db: 3\n" }))).toThrow("fl0.yaml: db: expected string")
     expect(() => load(folder({ yaml: "dbs: x\n" }))).toThrow(/fl0\.yaml: dbs: unknown key; expected one of claude, db, flows, worktrees, adapters/)
-    expect(() => load(folder({ yaml: "db: [unclosed\n" }))).toThrow(/^fl0\.yaml: /)
+  })
+
+  it("names a YAML syntax error by its line and code, not by the line's text", () => {
+    const run = () => load(folder({ yaml: 'db: .fl0/fl0.sqlite\nadapters:\n  itsaplan: { token: "fake-SECRET\n' }))
+
+    expect(run).toThrow(/^fl0\.yaml line \d+: not valid YAML \([A-Z_]+\)$/)
+    expect(run).not.toThrow(/fake-SECRET/)
+  })
+
+  it("is found above a nearer .fl0/.env, which then isn't read, as the launcher finds it", () => {
+    const dir = folder({ yaml: "db: runs.sqlite\n" })
+    mkdirSync(join(dir, "sub/.fl0"), { recursive: true })
+    writeFileSync(join(dir, "sub/.fl0/.env"), "FL0_ITSAPLAN_URL=https://plan.example.com\n")
+    const config = load(join(dir, "sub"))
+
+    expect(config).toMatchObject({ folder: dir, file: join(dir, "fl0.yaml"), envFile: undefined })
+    expect(value(config, "FL0_DB")?.value).toBe(join(dir, "runs.sqlite"))
+    expect(value(config, "FL0_ITSAPLAN_URL")).toBeUndefined()
+  })
+
+  it("is not needed for a folder that only keeps secrets in .fl0/.env", () => {
+    const dir = folder({ dotenv: "FL0_ITSAPLAN_TOKEN=abc\n" })
+    const config = load(dir)
+
+    expect(config).toMatchObject({ folder: dir, file: undefined })
+    expect(config.settings).toEqual([{ name: "FL0_ITSAPLAN_TOKEN", value: "abc", source: ".env" }])
   })
 
   it("refuses a secret in fl0.yaml, without repeating it", () => {
@@ -94,18 +119,28 @@ describe("fl0.yaml", () => {
 
 describe("fl0 config", () => {
   it("shows each value and where it came from, and masks secrets wherever they came from", () => {
-    const dir = folder({ yaml: "claude: { configDir: ~/.claude-work }\n", dotenv: "FL0_ROCKETCHAT_USER_ID=bot-id\n" })
+    const dir = folder({ yaml: "claude: { configDir: ~/.claude-team }\n", dotenv: "FL0_ROCKETCHAT_USER_ID=bot-id\n" })
     const env: NodeJS.ProcessEnv = { FL0_GITHUB_APP_INSTALLATION: "42", FL0_ROCKETCHAT_TOKEN: "from-shell" }
     const config = load(dir, env)
     config.apply(env)
     const out = config.describe(env, {}).join("\n")
 
-    expect(out).toMatch(new RegExp(`CLAUDE_CONFIG_DIR\\s+${home}/.claude-work\\s+fl0.yaml claude.configDir`))
+    expect(out).toMatch(new RegExp(`CLAUDE_CONFIG_DIR\\s+${home}/.claude-team\\s+fl0.yaml claude.configDir`))
     expect(out).toMatch(/FL0_DB\s+\S+fl0\.sqlite\s+default/)
     expect(out).toMatch(/FL0_ROCKETCHAT_USER_ID\s+\*\*\*\*\s+\.env/)
     expect(out).toMatch(/FL0_ROCKETCHAT_TOKEN\s+\*\*\*\*\s+env/)
     expect(out).toMatch(/FL0_GITHUB_APP_INSTALLATION\s+42\s+env/)
     expect(out).not.toMatch(/bot-id|from-shell/)
+  })
+
+  it("shows an environment variable's value only for a name known to be safe", () => {
+    const env: NodeJS.ProcessEnv = { FL0_OPENAI_KEY: "fake-1", FL0_GH_PAT: "fake-2", FL0_AUTH: "fake-3", FL0_WEBHOOK_SIGNING: "fake-4", FL0_GITHUB_REPO: "acme/widgets", FL0_ROCKETCHAT_URL: "https://chat.example.com" }
+    const out = load(folder({ yaml: "" }), env).describe(env, {}).join("\n")
+
+    for (const name of ["FL0_OPENAI_KEY", "FL0_GH_PAT", "FL0_AUTH", "FL0_WEBHOOK_SIGNING"]) expect(out).toMatch(new RegExp(`${name}\\s+\\*\\*\\*\\*\\s+env`))
+    expect(out).not.toMatch(/fake-/)
+    expect(out).toMatch(/FL0_GITHUB_REPO\s+acme\/widgets\s+env/)
+    expect(out).toMatch(/FL0_ROCKETCHAT_URL\s+https:\/\/chat\.example\.com\s+env/)
   })
 
   it("says Claude Code's own folder is used when nothing sets one", () => {
@@ -118,6 +153,10 @@ describe("fl0 config", () => {
 describe(".fl0/.env", () => {
   it("reads NAME=value lines, with comments, export and quotes", () => {
     expect(parseDotenv('# tokens\nexport A=1\nB = "two words"\nC=\'x#y\'\nD=plain # note\n\n', ".fl0/.env")).toEqual({ A: "1", B: "two words", C: "x#y", D: "plain" })
+  })
+
+  it("drops a comment after a quoted value, and keeps the quotes off the value", () => {
+    expect(parseDotenv("A='x' # note\nB=\"y z\"   # another\n", ".fl0/.env")).toEqual({ A: "x", B: "y z" })
   })
 
   it("names a bad line by its number, not its text", () => {

@@ -65,7 +65,7 @@ A `fl0.yaml` at the top of a folder says how its fl0 runs; every command reads i
 
 ```yaml
 claude:
-  configDir: ~/.claude-work     # the Claude Code settings folder agents, judges and suggestions run with
+  configDir: ~/.claude-team     # the Claude Code settings folder agents, judges and suggestions run with
 db: .fl0/fl0.sqlite             # relative to this folder; an existing .fl0/fl0.db is kept when this is left out
 flows: .fl0/flows
 worktrees: .fl0/worktrees

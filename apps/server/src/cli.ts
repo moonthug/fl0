@@ -166,9 +166,9 @@ async function up(args: string[]) {
   try {
     // In a folder with a fl0.yaml, from anywhere inside it.
     const project = new Project(config.file ? config.folder! : cwd)
-    console.log(`Claude settings: ${config.claudeConfigDir()}`)
     const { instance, started } = await project.up({ network: args.includes("--host") })
     console.log(`${started ? "fl0 is up" : "fl0 was already up"} for ${project.dir}`)
+    for (const line of project.claudeSettings(instance)) console.log(line)
     console.log(`  canvas  ${instance.url}`)
     for (const url of instance.networkUrls ?? []) console.log(`          ${url}`)
     console.log(`  api     ${instance.apiUrl}`)
