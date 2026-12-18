@@ -167,6 +167,7 @@ async function up(args: string[]) {
     for (const url of instance.networkUrls ?? []) console.log(`          ${url}`)
     console.log(`  api     ${instance.apiUrl}`)
     console.log(`  files   ${project.home}`)
+    if (project.shared) console.log(`  shares  ${project.shared.db} and ${project.shared.flows} with fl0 watch`)
     if (instance.network) console.log("anyone who can reach these addresses can use this fl0, and start Runs on this machine")
 
     return 0

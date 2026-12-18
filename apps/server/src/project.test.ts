@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
@@ -68,6 +68,26 @@ describe("a folder's own fl0", () => {
 
     expect((await a.up()).instance).toMatchObject({ url: first.instance.url, apiUrl: first.instance.apiUrl })
   }, 180_000)
+
+  it("shows the watcher's Flows and Runs, not a set of its own, in the repo the watcher works on", async () => {
+    const dir = folder()
+    const kept = folder()
+    const shared = { repo: dir, db: join(kept, "fl0.db"), flows: join(kept, "flows"), worktrees: join(kept, "worktrees") }
+    mkdirSync(shared.flows)
+    const p = new Project(dir, { shared })
+    started.push(p)
+
+    const { instance } = await p.up()
+
+    expect(p.shared).toEqual(shared)
+    expect(existsSync(shared.db)).toBe(true)
+    expect(readdirSync(p.home).sort()).toEqual([".gitignore", "server.json", "server.log"])
+    expect(await (await fetch(`${instance.url}/api/flows`)).json()).toEqual([])
+  }, 180_000)
+
+  it("keeps its own Flows and database in any other folder", () => {
+    expect(project().shared).toBeUndefined()
+  })
 
   it("opens the canvas to the network when asked, and closes it again when not", async () => {
     const p = project()
