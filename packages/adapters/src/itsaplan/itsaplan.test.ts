@@ -328,6 +328,23 @@ describe("triggers", () => {
     expect((await tick()).map(p => p.issue.title)).toEqual(["not handed over yet"])
   })
 
+  it("issue.ready with a type fires only for tickets of that type", async () => {
+    const { fake, plan } = setup()
+    const tick = tickers["issue.ready"](plan, { project: "TST", state: "unstarted", type: "bug" })
+    expect(await tick()).toEqual([])
+    fake.add({ title: "a feature", typeId: 300 })
+    fake.add({ title: "a bug", typeId: 301 })
+    fake.add({ title: "no type" })
+
+    expect((await tick()).map(p => p.issue.title)).toEqual(["a bug"])
+  })
+
+  it("issue.ready fails on a type the project doesn't have", async () => {
+    const { plan } = setup()
+
+    await expect(tickers["issue.ready"](plan, { project: "TST", state: "unstarted", type: "Bgu" })()).rejects.toThrow("Bgu")
+  })
+
   it("issue.created fires once for a ticket created after the first poll, not for an older one edited", async () => {
     const { fake, plan } = setup()
     fake.syncClock()

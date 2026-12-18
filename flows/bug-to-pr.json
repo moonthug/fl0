@@ -1,7 +1,7 @@
 {
   "id": "bug-to-pr",
   "name": "Bug to PR",
-  "version": 4,
+  "version": 5,
   "policy": {
     "budgetUsd": 5,
     "guard": [
@@ -33,7 +33,8 @@
       "adapter": "itsaplan",
       "event": "issue.ready",
       "config": {
-        "project": "FL0"
+        "project": "FL0",
+        "type": "Bug"
       }
     },
     {

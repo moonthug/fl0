@@ -42,7 +42,7 @@ describe("outputCatalog", () => {
     // Input side, so a key with a default is optional and a flag takes its string form.
     expect((catalog.github!.opInputs!.openPullRequest as { required?: string[] }).required).toEqual(["head", "title"])
     expect(properties(catalog.github!.opInputs!.openPullRequest)).toEqual(["repo", "head", "base", "title", "body", "draft", "update"])
-    expect(properties(catalog.itsaplan!.triggerConfigs!["issue.queue"])).toEqual(["project", "intervalSec", "state", "delegate", "concurrency"])
+    expect(properties(catalog.itsaplan!.triggerConfigs!["issue.queue"])).toEqual(["project", "intervalSec", "state", "delegate", "type", "concurrency"])
   })
 
   it.each(["github", "itsaplan", "rocketchat"])("gives every key of every %s op input and trigger config a description", id => {
