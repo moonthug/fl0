@@ -39,7 +39,7 @@ const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, info => {
 })
 injectWebSocket(server)
 
-// On any stop signal its runs are let go, unfinished, for the next fl0 serve to resume; their leases are given back, and traced runs' last spans sent.
+// On any stop signal its runs are let go, unfinished, for the next fl0 serve, or a live fl0 watch, to resume; their leases are given back, and traced runs' last spans sent.
 let stopping = false
 for (const signal of STOP_SIGNALS) {
   process.on(signal, () => {

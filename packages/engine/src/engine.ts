@@ -87,16 +87,12 @@ export class Engine {
     return this.serial(runId, async () => {
       const waiting = this.state(flow, runId).waiting().find(w => w.nodeId === nodeId)
       if (!waiting) throw new NotWaitingError(`${nodeId} is not waiting in run ${runId}`)
-      const node = flow.nodes.find(n => n.id === nodeId)!
-      const output = { answer, channel, by }
 
       return this.drive(flow, runId, signal, async () => {
         this.options.log.append({ kind: "node.answered", runId, nodeId, answer, channel, by })
-        const port = await portOfResult(node, output)
-        this.options.log.append({ kind: "node.finished", runId, nodeId, output, costUsd: 0, port })
         this.closeAsks(runId, nodeId, waiting.asks.filter(a => a.channel !== channel), `Answered on ${channel} by ${by}: ${typeof answer === "string" ? answer : JSON.stringify(answer)}`)
 
-        return this.follow(flow, runId, node, output, port)
+        return this.answered(flow, runId, nodeId, { answer, channel, by })
       })
     })
   }
@@ -110,22 +106,45 @@ export class Engine {
       if (!waiting) return undefined
       const node = flow.nodes.find(n => n.id === nodeId)!
       const reason = `no answer within ${node.type === "human" ? node.timeoutMin : "?"} min`
-      const output = { reason, kind: "timeout" }
 
       return this.drive(flow, runId, signal, async () => {
-        const { log } = this.options
-        log.append({ kind: "node.timed-out", runId, nodeId, reason, port: "timeout" })
+        this.options.log.append({ kind: "node.timed-out", runId, nodeId, reason, port: "timeout" })
         this.closeAsks(runId, nodeId, waiting.asks, "No answer in time")
-        const { taken, exhausted } = await this.take(flow, runId, edgesOn(flow, nodeId, "timeout"), output)
-        if (taken > 0) return undefined
-        // Out of timeout edges is a limit reached, as in follow(), not a plain timeout.
-        if (exhausted.length) return this.failOver(flow, runId, "stuck", [`${nodeId}: ${reason}`, ...exhausted].join("; "), "run:max_traversals")
 
-        log.append({ kind: "node.failed", runId, nodeId, reason, cause: "timeout" })
-
-        return this.fail(flow, runId, `${nodeId}: ${reason}`, "timeout")
+        return this.timedOut(flow, runId, nodeId, reason)
       })
     })
+  }
+
+  // What follows node.answered: the node finishes with the answer as its output, and its edges are taken.
+  private async answered(flow: Flow, runId: string, nodeId: string, output: { answer: HumanAnswer; channel?: string; by?: string }): Promise<RunOutcome | undefined> {
+    const node = flow.nodes.find(n => n.id === nodeId)!
+    const port = await portOfResult(node, output)
+    this.options.log.append({ kind: "node.finished", runId, nodeId, output, costUsd: 0, port })
+
+    return this.follow(flow, runId, node, output, port)
+  }
+
+  // What follows node.timed-out: the timeout port's edges, or else the node's failure.
+  private async timedOut(flow: Flow, runId: string, nodeId: string, reason: string): Promise<RunOutcome | undefined> {
+    const { taken, exhausted } = await this.take(flow, runId, edgesOn(flow, nodeId, "timeout"), { reason, kind: "timeout" })
+    if (taken > 0) return undefined
+    // Out of timeout edges is a limit reached, as in follow(), not a plain timeout.
+    if (exhausted.length) return this.failOver(flow, runId, "stuck", [`${nodeId}: ${reason}`, ...exhausted].join("; "), "run:max_traversals")
+
+    this.options.log.append({ kind: "node.failed", runId, nodeId, reason, cause: "timeout" })
+
+    return this.fail(flow, runId, `${nodeId}: ${reason}`, "timeout")
+  }
+
+  // Does what a node's logged result still owes, for a run whose engine ended between the two.
+  private settle(flow: Flow, runId: string, owed: ReturnType<RunState["unsettled"]>[number]): Promise<RunOutcome | undefined> {
+    const node = flow.nodes.find(n => n.id === owed.nodeId)!
+    if (owed.kind === "node.finished") return this.follow(flow, runId, node, owed.output, owed.port)
+    if (owed.kind === "node.answered") return this.answered(flow, runId, node.id, { answer: owed.answer, channel: owed.channel, by: owed.by })
+    if (owed.kind === "node.timed-out") return this.timedOut(flow, runId, node.id, owed.reason)
+
+    return this.fail(flow, runId, `${node.id}: ${owed.reason}`, owed.cause ?? Engine.kindOf(node.type))
   }
 
   // Stops a run no loop is driving, as one waiting on people: its questions close, it finishes stopped and its workspace closes. Does nothing once it has finished.
@@ -224,6 +243,13 @@ export class Engine {
       // Let go, the run is left as it is, unfinished, for the engine that resumes it.
       if (signal.reason instanceof LetGo) return { status: "let-go", reason: signal.reason.message }
       if (signal.aborted) return this.finish(runId, "stopped", typeof signal.reason === "string" ? signal.reason : "aborted")
+      // A finished node with no edges on its port owes nothing: its branch ends there.
+      const owed = state.unsettled().find(e => e.kind !== "node.finished" || (e.port !== undefined && edgesOn(flow, e.nodeId, e.port).length > 0))
+      if (owed) {
+        const outcome = await this.settle(flow, runId, owed)
+        if (outcome) return outcome
+        continue
+      }
       if (!node) {
         const waiting = state.waiting()
         if (waiting.length) {
@@ -376,7 +402,7 @@ export class Engine {
     const state = this.state(flow, runId)
     const data = { ...state.data(), output }
     const exhausted: string[] = []
-    let taken = 0
+    const taken: { edgeId: string; traversal: number }[] = []
 
     for (const edge of edges) {
       if (edge.when && !(await jsonata(edge.when).evaluate(data))) continue
@@ -387,11 +413,12 @@ export class Engine {
         continue
       }
 
-      this.options.log.append({ kind: "edge.taken", runId, edgeId: edge.id, traversal })
-      taken++
+      taken.push({ edgeId: edge.id, traversal })
     }
+    // Logged together once all are decided, with no await between, so a run isn't left with only some of a node's edges taken.
+    for (const edge of taken) this.options.log.append({ kind: "edge.taken", runId, ...edge })
 
-    return { taken, exhausted }
+    return { taken: taken.length, exhausted }
   }
 
   // A run resumed after waiting keeps the workspace it opened first.

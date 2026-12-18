@@ -152,7 +152,7 @@ describe("fl0 serve resuming runs after a restart", () => {
   it("lets go of its runs when it stops, and the next one finishes them", async () => {
     const engine = engineOn()
     const runId = startRun(engine, versions, steps, {})
-    const waits = new HumanWaits({ engine, log, load, leases: leasesOf("serve:first"), resumeLost: true })
+    const waits = new HumanWaits({ engine, log, load, leases: leasesOf("serve:first"), resumeLost: true, letGo: true })
     void waits.track(runId, engine.run(runId, waits.signal(runId)))
     await reached
 
@@ -183,20 +183,62 @@ describe("fl0 serve resuming runs after a restart", () => {
     expect(log.read(runId).find(e => e.kind === "run.finished")).toMatchObject({ status: "stopped", reason: "stopped by alice" })
   })
 
-  it("is what fl0 serve does, and fl0 watch does not", async () => {
-    const forServe = await killedMidB()
-    const watch = processWaits("watch", openDb(dbPath), { engine: engineOn(), log, load })
+  it("is finished by a live fl0 watch that ticks after fl0 serve let it go, not recorded stopped", async () => {
+    const engine = engineOn()
+    const runId = startRun(engine, versions, steps, {})
+    const serve = processWaits("serve", openDb(dbPath), { engine, log, load })
+    void serve.track(runId, engine.run(runId, serve.signal(runId)))
+    await reached
+    await serve.close("fl0 serve stopped")
+    expect(status(runId)).toBe("running")
+
+    // To the watcher the run is older than a lease, and nobody holds it.
+    const later = () => Date.now() + TTL + 1
+    const watch = processWaits("watch", openDb(dbPath), { engine: engineOn(), log, load, now: later })
     closers.push(() => watch.close())
-    await watch.resume()
-    expect(log.read(forServe).find(e => e.kind === "run.finished")).toMatchObject({ status: "stopped" })
+    await watch.tick()
+
+    await vi.waitFor(() => expect(status(runId)).toBe("succeeded"))
+    expect(starts(runId)).toEqual(["start", "a", "b", "b", "c"])
+
+    // The next fl0 serve finds it finished, and runs nothing again.
+    const next = processWaits("serve", openDb(dbPath), { engine: engineOn(), log, load, now: later })
+    closers.push(() => next.close())
+    await next.resume()
+    expect(calls).toEqual(["a", "b", "b", "c"])
+  })
+
+  it("is what fl0 serve and fl0 watch both do for a run whose process died, and fl0 run does not", async () => {
+    for (const kind of ["serve", "watch"] as const) {
+      calls = []
+      died = false
+      reached = new Promise(resolve => (midB = resolve))
+      const runId = await killedMidB()
+      const waits = processWaits(kind, openDb(dbPath), { engine: engineOn(), log, load })
+      closers.push(() => waits.close())
+      await waits.resume()
+
+      await vi.waitFor(() => expect(status(runId)).toBe("succeeded"))
+      expect(calls).toEqual(["a", "b", "b", "c"])
+    }
 
     died = false
     reached = new Promise(resolve => (midB = resolve))
-    const second = await killedMidB()
-    const serve = processWaits("serve", openDb(dbPath), { engine: engineOn(), log, load })
-    closers.push(() => serve.close())
-    await serve.resume()
+    const runId = await killedMidB()
+    const run = processWaits("run", openDb(dbPath), { engine: engineOn(), log, load })
+    closers.push(() => run.close())
+    await run.resume()
 
-    await vi.waitFor(() => expect(status(second)).toBe("succeeded"))
+    expect(status(runId)).toBe("running")
+  })
+
+  it("names the run and the Flow version when a lost run can't go on", async () => {
+    const runId = await killedMidB()
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+
+    await waitsOn({ load: async () => undefined }).resume()
+
+    expect(error.mock.calls.map(c => String(c[0]))).toEqual([`run ${runId} can't go on: steps v1 can't be found`])
+    error.mockRestore()
   })
 })

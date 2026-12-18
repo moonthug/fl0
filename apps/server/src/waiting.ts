@@ -34,8 +34,10 @@ export type HumanWaitsDeps = {
   follow?: (runId: string) => void
   // False for fl0 run: it looks after only the runs it tracks, and leaves others' waiting and dead runs to fl0 serve and fl0 watch.
   adopt?: boolean
-  // True for fl0 serve: a running run whose process is gone is run on from its event log, and its own runs are let go, not stopped, when it closes.
+  // True for fl0 serve and fl0 watch: a running run whose process is gone is run on from its event log, by whichever finds it first.
   resumeLost?: boolean
+  // True for fl0 serve: when it closes, its runs are let go, still running in fl0.db for the next process, not stopped.
+  letGo?: boolean
 }
 
 // Where an answer went: applied here, posted for the process that holds the run, or nowhere.
@@ -49,7 +51,7 @@ export type Offered =
 const MAX_DELAY = 2 ** 31 - 1
 
 // Runs waiting on people, for both fl0 serve and fl0 watch: a timer per waiting node calls engine.timeout,
-// answers resume them, and resume() finds them again after a restart, along with the running runs fl0 serve goes on with. With leases, only the run's owner acts on it.
+// answers resume them, and resume() finds them again after a restart, along with the running runs a process left behind. With leases, only the run's owner acts on it.
 export class HumanWaits {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   // A listener on each waiting node's channels, stopped once the node is answered, times out or the run is let go.
@@ -224,7 +226,7 @@ export class HumanWaits {
 
   // Stops looking after runs and frees their leases at once; they stay waiting in fl0.db for the next process.
   // Stops the runs it resumed and waits for them to end, so none is left running with nobody driving it;
-  // with resumeLost they are let go instead, left running in fl0.db for the next fl0 serve to go on with.
+  // with letGo they are let go instead, left running in fl0.db for the next fl0 serve or a live fl0 watch to go on with.
   async close(reason = "aborted"): Promise<void> {
     this.closed = true
     clearInterval(this.ticker)
@@ -233,7 +235,7 @@ export class HumanWaits {
     this.timers.clear()
     this.listening.forEach(stop => stop())
     this.listening.clear()
-    for (const controller of this.controllers.values()) controller.abort(this.deps.resumeLost ? new LetGo(reason) : reason)
+    for (const controller of this.controllers.values()) controller.abort(this.deps.letGo ? new LetGo(reason) : reason)
     await Promise.allSettled([...this.going])
     for (const runId of this.held) this.deps.leases?.release(runId)
     this.held.clear()
@@ -277,7 +279,7 @@ export class HumanWaits {
 
     const flow = await this.deps.load(run.flowId, run.flowVersion, runId)
     if (!flow) {
-      if (!this.missing.has(runId)) console.error(`run ${runId} waits, but ${run.flowId} v${run.flowVersion} can't be found`)
+      if (!this.missing.has(runId)) console.error(`run ${runId} can't go on: ${run.flowId} v${run.flowVersion} can't be found`)
       this.missing.add(runId)
 
       return false
@@ -340,5 +342,5 @@ export class HumanWaits {
 export function processWaits(kind: "serve" | "watch" | "run", db: Db, deps: Omit<HumanWaitsDeps, "leases" | "answers" | "stops" | "adopt">): HumanWaits {
   const leases = new RunLeases(db, `${kind}:${process.pid}:${randomUUID().slice(0, 8)}`)
 
-  return new HumanWaits({ ...deps, leases, answers: new RunAnswers(db), stops: new RunStops(db), adopt: kind !== "run", resumeLost: kind === "serve" })
+  return new HumanWaits({ ...deps, leases, answers: new RunAnswers(db), stops: new RunStops(db), adopt: kind !== "run", resumeLost: kind !== "run", letGo: kind === "serve" })
 }

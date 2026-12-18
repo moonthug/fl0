@@ -1362,4 +1362,93 @@ describe("a run resumed by another engine", () => {
     expect(calls).toEqual(["a", "b", "b", "c"])
     expect(log.read(runId).filter(e => e.kind === "run.finished")).toHaveLength(1)
   })
+
+  describe("when its engine died between a node's result and what follows it", () => {
+    const ask = { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, ...at }
+    const asking = () => flow([steps[0], ask, steps[2], steps[3]], [{ id: "s-ask", from: "start", to: "ask" }, { id: "ask-c", from: "ask", to: "c" }, { id: "ask-b", from: "ask", to: "b", port: "timeout" }])
+
+    // The run's log as a kill just after its first event of that kind would leave it, and nothing called yet.
+    const cutAfter = (runId: string, kind: string, nodeId: string) => {
+      const events = log.read(runId)
+      const cut = new MemoryEventLog()
+      for (const e of events.slice(0, events.findIndex(e => e.kind === kind && "nodeId" in e && e.nodeId === nodeId) + 1)) cut.append(e)
+      log = cut
+      calls.length = 0
+    }
+    const resumed = (f: Flow, runId: string, executors = {}) => {
+      const engine = new Engine({ log, executors: { ...basicExecutors, script, ...executors }, workspaces })
+      engine.adopt(f, runId)
+
+      return engine.run(runId)
+    }
+
+    beforeEach(() => {
+      // b never hangs here: each run is played to its end first, then its log is cut.
+      died = true
+    })
+
+    it("takes a finished node's edges, rather than calling the run done", async () => {
+      const f = flow(steps, [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }])
+      const first = engineOn()
+      const runId = first.start(f, {})
+      await first.run(runId)
+      cutAfter(runId, "node.finished", "a")
+      expect(log.read(runId).at(-1)).toMatchObject({ kind: "node.finished", nodeId: "a" })
+
+      expect(await resumed(f, runId)).toMatchObject({ status: "succeeded" })
+      expect(calls).toEqual(["b", "c"])
+      expect(log.read(runId).filter(e => e.kind === "edge.taken" && e.edgeId === "a-b")).toHaveLength(1)
+    })
+
+    it("leaves a finished node alone once its edges were taken", async () => {
+      const f = flow(steps, [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }])
+      const first = engineOn()
+      const runId = first.start(f, {})
+      // Killed mid-b, a's edge long taken.
+      died = false
+      const reached = new Promise<void>(resolve => (midB = resolve))
+      void first.run(runId)
+      await reached
+
+      expect(await resumed(f, runId)).toMatchObject({ status: "succeeded" })
+      expect(log.read(runId).filter(e => e.kind === "edge.taken" && e.edgeId === "a-b")).toHaveLength(1)
+    })
+
+    it("fails the run for a node that had failed, rather than calling it succeeded", async () => {
+      const f = flow(steps.slice(0, 2), [{ id: "s-a", from: "start", to: "a" }])
+      const failing: Executor<"script"> = { run: async () => ({ kind: "failed", reason: "nope" }) }
+      const first = new Engine({ log, executors: { ...basicExecutors, script: failing }, workspaces })
+      const runId = first.start(f, {})
+      await first.run(runId)
+      cutAfter(runId, "node.failed", "a")
+
+      expect(await resumed(f, runId, { script: failing })).toEqual({ status: "failed", reason: "a: nope" })
+      expect(log.read(runId).filter(e => e.kind === "node.started" && e.nodeId === "a")).toHaveLength(1)
+    })
+
+    it("takes a timed-out node's timeout edges", async () => {
+      const f = asking()
+      const first = engineOn()
+      const runId = first.start(f, {})
+      await first.run(runId)
+      await first.timeout(runId, "ask")
+      cutAfter(runId, "node.timed-out", "ask")
+
+      expect(await resumed(f, runId)).toMatchObject({ status: "succeeded" })
+      expect(calls).toEqual(["b"])
+    })
+
+    it("finishes an answered node and goes on from it", async () => {
+      const f = asking()
+      const first = engineOn()
+      const runId = first.start(f, {})
+      await first.run(runId)
+      await first.answer(runId, "ask", "yes", undefined, { channel: "ui", by: "alice" })
+      cutAfter(runId, "node.answered", "ask")
+
+      expect(await resumed(f, runId)).toMatchObject({ status: "succeeded" })
+      expect(calls).toEqual(["c"])
+      expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "yes", channel: "ui", by: "alice" } })
+    })
+  })
 })
