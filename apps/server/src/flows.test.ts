@@ -1,4 +1,6 @@
 import { readdir } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { Flow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { adapters } from "./adapters.ts"
@@ -15,6 +17,10 @@ describe("flows/", () => {
     const entries = await new FlowFolder(flowsDir, undefined, adapters).list()
 
     expect(entries.flatMap(e => (e.ok ? [] : e.issues.map(i => `${e.id} ${i.path}: ${i.message}`)))).toEqual([])
+  })
+
+  it("has no Flows yet when its folder doesn't exist", async () => {
+    expect(await new FlowFolder(join(tmpdir(), "fl0-no-such-flows-folder")).list()).toEqual([])
   })
 
   it("describeFlows lists every flow in the folder, none invalid", async () => {
