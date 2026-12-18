@@ -33,6 +33,10 @@ export type AnswerSource = { channel?: string; by?: string }
 
 export type NodeScope = <T>(fn: () => T) => T
 
+// What a Node's result does to the whole run, finishing it or taking its error edge. The loop applies it once the Nodes running beside it have stopped.
+// One that is `sparing` lets those Nodes finish first, as a run out of budget does.
+type Ending = (() => Promise<RunOutcome | undefined>) & { sparing?: true }
+
 // Resolves after ms, or as soon as the signal aborts, so a stopped run doesn't sit out its backoff.
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>(resolve => {
@@ -122,7 +126,7 @@ export class Engine {
     const port = await portOfResult(node, output)
     this.options.log.append({ kind: "node.finished", runId, nodeId, output, costUsd: 0, port })
 
-    return this.follow(flow, runId, node, output, port)
+    return (await this.follow(flow, runId, node, output, port))?.()
   }
 
   // What follows node.timed-out: the timeout port's edges, or else the node's failure.
@@ -138,9 +142,9 @@ export class Engine {
   }
 
   // Does what a node's logged result still owes, for a run whose engine ended between the two.
-  private settle(flow: Flow, runId: string, owed: ReturnType<RunState["unsettled"]>[number]): Promise<RunOutcome | undefined> {
+  private async settle(flow: Flow, runId: string, owed: ReturnType<RunState["unsettled"]>[number]): Promise<RunOutcome | undefined> {
     const node = flow.nodes.find(n => n.id === owed.nodeId)!
-    if (owed.kind === "node.finished") return this.follow(flow, runId, node, owed.output, owed.port)
+    if (owed.kind === "node.finished") return (await this.follow(flow, runId, node, owed.output, owed.port))?.()
     if (owed.kind === "node.answered") return this.answered(flow, runId, node.id, { answer: owed.answer, channel: owed.channel, by: owed.by })
     if (owed.kind === "node.timed-out") return this.timedOut(flow, runId, node.id, owed.reason)
 
@@ -233,24 +237,62 @@ export class Engine {
     return flow
   }
 
+  // Starts every ready Node and waits for whichever settles first, so branches run side by side (ADR 0013).
   private async loop(flow: Flow, runId: string, signal: AbortSignal): Promise<RunOutcome> {
-    for (;;) {
-      const state = this.state(flow, runId)
-      const node = state.ready()[0]
+    const running = new Map<string, Promise<{ nodeId: string; ending?: Ending }>>()
+    let siblings = new AbortController()
+    // Waits for the running Nodes' last events, stopping them first if given why, so nothing is logged after what ends the run.
+    const drain = async (why?: string) => {
+      if (why) siblings.abort(why)
+      await Promise.all(running.values())
+      running.clear()
+      siblings = new AbortController()
+    }
 
+    for (;;) {
+      // The caller's signal has stopped the running Nodes already; their events come before the run's.
+      if (signal.aborted) await drain()
+      const state = this.state(flow, runId)
       const over = state.failedOver
 
       // Let go, the run is left as it is, unfinished, for the engine that resumes it.
       if (signal.reason instanceof LetGo) return { status: "let-go", reason: signal.reason.message }
       if (signal.aborted) return this.finish(runId, "stopped", typeof signal.reason === "string" ? signal.reason : "aborted")
-      // A finished node with no edges on its port owes nothing: its branch ends there.
-      const owed = state.unsettled().find(e => e.kind !== "node.finished" || (e.port !== undefined && edgesOn(flow, e.nodeId, e.port).length > 0))
+      // A finished node with no edges on its port owes nothing: its branch ends there. A running Node settles its own result.
+      const owed = state.unsettled().find(e => !running.has(e.nodeId) && (e.kind !== "node.finished" || (e.port !== undefined && edgesOn(flow, e.nodeId, e.port).length > 0)))
       if (owed) {
+        await drain()
         const outcome = await this.settle(flow, runId, owed)
         if (outcome) return outcome
         continue
       }
-      if (!node) {
+
+      // A Node this loop is running has node.started as its last event, which reads as ready.
+      const ready = state.ready().filter(n => !running.has(n.id))
+      // The fallback path runs past the budget, so what stopped the run can't also stop its fallback.
+      let short = !over && ready.length > 0 && state.spentUsd >= flow.policy.budgetUsd ? `run budget of $${flow.policy.budgetUsd} spent` : undefined
+      let agents = [...running.keys()].filter(id => flow.nodes.find(n => n.id === id)?.type === "agent").length
+      const all = AbortSignal.any([signal, siblings.signal])
+
+      // Nodes started together are each offered the same remainder; the reserve is there for the overshoot.
+      for (const node of short ? [] : ready) {
+        short = over ? undefined : Engine.tooLittleFor(node, state)
+        if (short) break
+        // A stored version from before maxAgents reaches the engine unparsed, so the default is given here too.
+        if (node.type === "agent" && agents++ >= (flow.policy.maxAgents ?? 2)) continue
+
+        const ended = (ending?: Ending) => ({ nodeId: node.id, ending })
+        running.set(node.id, this.step(flow, state, node, all).then(ended, (err: unknown) => ended(() => Promise.reject(err))))
+      }
+
+      if (running.size === 0) {
+        // Out of budget stops the run only once the Nodes already running have finished.
+        if (short) {
+          const outcome = await this.failOver(flow, runId, "stopped", short, "run:budget")
+          if (outcome) return outcome
+          continue
+        }
+
         const waiting = state.waiting()
         if (waiting.length) {
           this.options.log.append({ kind: "run.waiting", runId, nodeIds: waiting.map(w => w.nodeId) })
@@ -263,25 +305,22 @@ export class Engine {
 
         return failed ? this.finish(runId, "failed", failed.reason ?? `${failed.nodeId} ended failed`) : this.finish(runId, "succeeded")
       }
-      // The fallback path runs past the budget, so what stopped the run can't also stop its fallback.
-      if (!over && state.spentUsd >= flow.policy.budgetUsd) {
-        const outcome = await this.failOver(flow, runId, "stopped", `run budget of $${flow.policy.budgetUsd} spent`, "run:budget")
-        if (outcome) return outcome
-        continue
-      }
-      const short = over ? undefined : Engine.tooLittleFor(node, state)
-      if (short) {
-        const outcome = await this.failOver(flow, runId, "stopped", short, "run:budget")
-        if (outcome) return outcome
-        continue
-      }
 
-      const outcome = await this.step(flow, state, node, signal)
+      const { nodeId, ending } = await Promise.race(running.values())
+      running.delete(nodeId)
+      if (!ending) continue
+
+      // The first Node to end the run decides how; what its siblings would have done to the run is dropped with their work.
+      await drain(ending.sparing ? undefined : `${nodeId} ended the run`)
+      // Stopped or let go meanwhile: the top of the loop says so, and a result left unsettled is the next engine's.
+      if (signal.aborted) continue
+      const outcome = await ending()
       if (outcome) return outcome
     }
   }
 
-  private async step(flow: Flow, state: RunState, node: FlowNode, signal: AbortSignal): Promise<RunOutcome | undefined> {
+  // Runs one Node to its result and takes its edges. What the result means for the whole run comes back as an Ending, for the loop to apply.
+  private async step(flow: Flow, state: RunState, node: FlowNode, signal: AbortSignal): Promise<Ending | undefined> {
     const { log } = this.options
     const runId = state.runId
     // An End needs no executor: it records how its branch went and takes no edge, so the branch closes.
@@ -310,7 +349,7 @@ export class Engine {
       const short = now.failedOver ? undefined : Engine.tooLittleFor(node, now, result.costUsd ?? 0)
       if (short) {
         log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills })
-        return this.failOver(flow, runId, "stopped", short, "run:budget")
+        return Object.assign(() => this.failOver(flow, runId, "stopped", short, "run:budget"), { sparing: true as const })
       }
 
       const delaySec = Engine.delayOf(retry, attempt)
@@ -333,7 +372,9 @@ export class Engine {
       // Killed because the run was stopped: the run loop records it stopped, with whoever stopped it.
       if (signal.aborted) return undefined
 
-      return this.fail(flow, runId, `${node.id}: ${result.reason}`, cause)
+      const reason = `${node.id}: ${result.reason}`
+
+      return () => this.fail(flow, runId, reason, cause)
     }
 
     // The loop goes on with other branches, and returns "waiting" when only waiting nodes are left.
@@ -367,15 +408,15 @@ export class Engine {
 
   // Takes the edges on the port the node's result chose whose `when` holds and whose limit isn't reached.
   // A port with no edges, or a node with no port, ends the branch; one whose edges all miss leaves the run stuck.
-  private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown, port: string | undefined): Promise<RunOutcome | undefined> {
+  private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown, port: string | undefined): Promise<Ending | undefined> {
     if (port === undefined) return undefined
     const outgoing = edgesOn(flow, node.id, port)
     const { taken, exhausted } = await this.take(flow, runId, outgoing, output)
 
     if (taken > 0 || outgoing.length === 0) return undefined
-    if (exhausted.length) return this.failOver(flow, runId, "stuck", exhausted.join("; "), "run:max_traversals")
+    if (exhausted.length) return () => this.failOver(flow, runId, "stuck", exhausted.join("; "), "run:max_traversals")
 
-    return this.finish(runId, "stuck", `no edge out of ${node.id} matched`)
+    return async () => this.finish(runId, "stuck", `no edge out of ${node.id} matched`)
   }
 
   // Node failure edges are gone (ADR 0009 supersedes ADR 0002's): a failed node has retried already, so it takes the run's error port, with its cause as the kind.

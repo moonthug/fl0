@@ -160,7 +160,7 @@ const flow: Flow = {
   id: "f",
   name: "F",
   version: 1,
-  policy: { budgetUsd: 1, minNodeUsd: 1, guard: [], protect: [] },
+  policy: { budgetUsd: 1, minNodeUsd: 1, maxAgents: 2, guard: [], protect: [] },
   workspace: { type: "shared" },
   nodes: [
     { id: "start", label: "Start", x: 0, y: 0, join: "any", type: "trigger", source: "manual", config: {} },
@@ -206,11 +206,20 @@ group("flowFields", () => {
       ["flow", "id", "text"],
       ["flow", "name", "text"],
       ["policy", "budgetUsd", "number"],
+      ["policy", "maxAgents", "number"],
       ["policy", "maxRuns", "number"],
       ["policy", "guard", "list"],
       ["policy", "protect", "list"],
       ["workspace", "workspace", "enum"],
     ])
+  })
+
+  it("offers the agent cap as Agents at once, with its help, and refuses less than one", () => {
+    const cap = field(flowFields({ type: "shared" }), "maxAgents")
+    expect(labelOf(cap.key)).toBe("Agents at once")
+    expect(cap.description).toContain("agent nodes a run has going at once")
+    expect(readField(cap, "3")).toEqual({ ok: true, value: 3 })
+    expect(readField(cap, "0")).toMatchObject({ ok: false })
   })
 
   it("adds the branch for a worktree", () => {

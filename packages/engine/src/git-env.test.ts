@@ -35,7 +35,7 @@ describe("a run's commands", () => {
       execFileSync("git", ["init", "-q", repo])
       execFileSync("git", ["-C", repo, "config", "commit.gpgsign", "true"])
       execFileSync("git", ["-C", repo, "config", "tag.gpgsign", "true"])
-      const ctx = { runId: "r1", data: { run: { id: "r1" }, trigger: {}, nodes: {} }, workspace: repo, policy: { budgetUsd: 1, minNodeUsd: 1, guard: [], protect: [] }, remainingUsd: 1 }
+      const ctx = { runId: "r1", data: { run: { id: "r1" }, trigger: {}, nodes: {} }, workspace: repo, policy: { budgetUsd: 1, minNodeUsd: 1, maxAgents: 2, guard: [], protect: [] }, remainingUsd: 1 }
       const get = (key: string) => runCommand(["git", "config", "--get", key], 10, ctx, new AbortController().signal)
 
       expect((await get("commit.gpgsign")).stdout.trim()).toBe("false")

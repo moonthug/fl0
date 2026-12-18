@@ -6,7 +6,7 @@ import type { NodeLogEntry } from "../executor.ts"
 import { runCommand } from "./command.ts"
 import { MAX_ENTRY_CHARS } from "./transcript.ts"
 
-const ctx = { runId: "r1", data: { run: { id: "r1" }, trigger: {}, nodes: {} }, workspace: tmpdir(), policy: { budgetUsd: 1, minNodeUsd: 1, guard: [], protect: [] }, remainingUsd: 1 }
+const ctx = { runId: "r1", data: { run: { id: "r1" }, trigger: {}, nodes: {} }, workspace: tmpdir(), policy: { budgetUsd: 1, minNodeUsd: 1, maxAgents: 2, guard: [], protect: [] }, remainingUsd: 1 }
 
 describe("runCommand", () => {
   // The canvas suggests {{nodes.<script>.output.…}} from COMMAND_OUTPUT, so it must name exactly what a command returns.
