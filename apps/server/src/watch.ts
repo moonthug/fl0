@@ -1,4 +1,5 @@
-import type { Adapter } from "@fl0/adapters"
+import { createHash } from "node:crypto"
+import { NOT_STARTED, type Adapter, type TriggerMemory } from "@fl0/adapters"
 import type { FlowVersions } from "@fl0/db"
 import type { Engine } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
@@ -51,6 +52,27 @@ export interface WatchOptions {
   start: StartRun
   print?: (line: string) => void
   schedule?: Schedule
+  // Each trigger's memory, by its scope; without it a trigger remembers only while the process lives.
+  memory?: (scope: string) => TriggerMemory
+}
+
+// Names a trigger's memory: its place in the Flow and what it watches, so a changed config starts from a new baseline.
+export function memoryScope(flowId: string, nodeId: string, adapter: string, event: string, config: unknown): string {
+  const sorted = (value: unknown): unknown =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, sorted(v)]))
+      : value
+  const hash = createHash("sha256").update(JSON.stringify(sorted(config))).digest("hex").slice(0, 12)
+
+  return `${flowId}/${nodeId}/${adapter}/${event}/${hash}`
+}
+
+// A Run its Flow had no room for yet: started, oldest first, as the Flow's Runs end.
+interface QueuedRun {
+  flow: Flow
+  payload: unknown
+  subject?: string
+  settle: (end: unknown) => void
 }
 
 interface ActiveRun {
@@ -71,6 +93,9 @@ export class Watcher {
   private readonly unkeyed = new Set<Promise<unknown>>()
   // Each run's own, which stop() aborts; fl0 stop reaches a single run through HumanWaits instead.
   private readonly controllers = new Map<string, AbortController>()
+  // How many Runs of each Flow are going, and the ones waiting for room under its policy.maxRuns.
+  private readonly going = new Map<string, number>()
+  private readonly queued = new Map<string, QueuedRun[]>()
   private stopping = false
   private readonly print: (line: string) => void
 
@@ -90,14 +115,16 @@ export class Watcher {
         if (!trigger) throw new Error(`${where}: adapter ${adapter.id} has no trigger "${node.event ?? ""}"`)
         const config = trigger.config.safeParse(node.config)
         if (!config.success) throw new Error(`${where}: bad config for ${adapter.id} ${node.event}: ${config.error.message}`)
-        return [{ flow, adapter, trigger, config: config.data, label: `${where} (${adapter.id} ${node.event})` }]
+        const scope = memoryScope(flow.id, node.id, adapter.id, node.event!, config.data)
+
+        return [{ flow, adapter, trigger, config: config.data, scope, label: `${where} (${adapter.id} ${node.event})` }]
       }),
     )
 
     for (const adapter of new Set(watches.map(w => w.adapter))) await adapter.connect()
 
     for (const w of watches) {
-      this.stops.push(w.trigger.watch(w.config, payload => this.fire(w.flow, payload)))
+      this.stops.push(w.trigger.watch(w.config, payload => this.fire(w.flow, payload), this.options.memory?.(w.scope)))
       this.print(`watching ${w.label}`)
     }
 
@@ -123,7 +150,8 @@ export class Watcher {
     return count
   }
 
-  // The Run's end, or undefined when none started, so a trigger can wait for its Runs.
+  // The Run's end, or undefined when none was taken on, so a trigger can wait for its Runs.
+  // A Run past its Flow's maxRuns is taken on and queued; its end is NOT_STARTED if the watcher stops first.
   private fire(flow: Flow, payload: unknown, subject = subjectOf(payload)): Promise<unknown> | undefined {
     if (this.stopping) return
     const busy = subject ? this.active.get(subject) : undefined
@@ -131,27 +159,65 @@ export class Watcher {
       this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is still going, so ${flow.id} does not start`)
       return
     }
+    if (subject && this.waiting(subject)) return
 
+    const limit = flow.policy.maxRuns
+    if (limit === undefined || (this.going.get(flow.id) ?? 0) < limit) return this.begin(flow, payload, subject)
+
+    const line = this.queued.get(flow.id) ?? []
+    const done = new Promise<unknown>(settle => line.push({ flow, payload, subject, settle }))
+    this.queued.set(flow.id, line)
+    this.print(`${flow.id}: ${limit} of ${limit} runs going, so ${subject ? `the run for ${subject}` : "a run"} waits (${line.length} waiting)`)
+
+    return done
+  }
+
+  private waiting(subject: string): boolean {
+    return [...this.queued.values()].some(line => line.some(q => q.subject === subject))
+  }
+
+  // Starts the Run now. A Run that can't start is reported once and counts as over, so its trigger doesn't offer it again.
+  private begin(flow: Flow, payload: unknown, subject?: string): Promise<unknown> {
     let started: { runId: string; done: Promise<unknown> }
     const controller = new AbortController()
     try {
       started = this.options.start(flow, payload, controller.signal)
     } catch (err) {
       this.print(`${flow.id}: could not start a run: ${(err as Error).message}`)
-      return
+
+      return Promise.resolve()
     }
+    this.going.set(flow.id, (this.going.get(flow.id) ?? 0) + 1)
     const done = started.done
       .catch(err => this.print(`${flow.id}: run ${started.runId} failed: ${(err as Error).message}`))
       .finally(() => {
         if (subject && this.active.get(subject)?.runId === started.runId) this.active.delete(subject)
         this.unkeyed.delete(done)
         this.controllers.delete(started.runId)
+        this.going.set(flow.id, (this.going.get(flow.id) ?? 1) - 1)
+        this.next(flow.id)
       })
     this.controllers.set(started.runId, controller)
     if (subject) this.active.set(subject, { runId: started.runId, flowId: flow.id, done })
     else this.unkeyed.add(done)
     this.print(`${flow.id}: started run ${started.runId}${subject ? ` for ${subject}` : ""}`)
+
     return done
+  }
+
+  // Gives the room a Run left to the Flow's oldest waiting one, skipping any whose ticket another Flow has since taken up.
+  private next(flowId: string) {
+    const line = this.queued.get(flowId)
+    while (!this.stopping && line?.length) {
+      const q = line.shift()!
+      if (q.subject && this.active.has(q.subject)) {
+        q.settle(NOT_STARTED)
+        continue
+      }
+      void this.begin(q.flow, q.payload, q.subject).then(q.settle)
+
+      return
+    }
   }
 
   running(): { subject: string; runId: string; flowId: string }[] {
@@ -162,6 +228,8 @@ export class Watcher {
   async stop(): Promise<void> {
     this.stopping = true
     for (const stop of this.stops.splice(0)) stop()
+    // What never got its turn is handed back, so a trigger with a memory offers it again on the next start.
+    for (const line of this.queued.values()) for (const q of line.splice(0)) q.settle(NOT_STARTED)
     for (const controller of this.controllers.values()) controller.abort("fl0 watch stopped")
     await Promise.allSettled([...[...this.active.values()].map(r => r.done), ...this.unkeyed])
   }

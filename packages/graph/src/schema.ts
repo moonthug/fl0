@@ -347,6 +347,11 @@ export const Policy = z.object({
     "Dollars held back from what each agent is offered, since an agent can overspend its cap by a turn.",
     "Must be less than the budget; left out, it is 10% of it.",
   ], [0.5])),
+  // Counted by the watcher, over the Runs its triggers start; a Run waiting on a person doesn't count.
+  maxRuns: z.number().int().positive().optional().meta(fieldHelp([
+    "The most runs of this Flow its triggers may have going at once. Further ones wait their turn, oldest first.",
+    "Left out, there is no limit. A run started by hand isn't counted or held back.",
+  ], [2])),
   guard: z.array(z.string()).default([]).meta(fieldHelp([
     "Regular expressions that a Bash command an agent runs may never match, anywhere in the command. Defaults to none.",
     "`git push\\b.*\\bmain\\b`: no push to main.",

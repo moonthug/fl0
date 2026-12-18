@@ -1,6 +1,6 @@
 import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
-import type { TriggerDef } from "../adapter.ts"
+import { processMemory, type TriggerDef, type TriggerMemory } from "../adapter.ts"
 import { Issue, StateType, type IssueComment, type Plan, type Project, type RawIssue } from "./plan.ts"
 
 // One poll of a trigger: what to fire this time. Triggers poll until FL0-52 brings webhooks.
@@ -56,13 +56,17 @@ export interface RawActivity {
   replyToId: number | null
 }
 
-// Fires for what joins a set between polls; the first poll only records the baseline.
-function arrivals<T>(list: () => Promise<T[]>, id: (item: T) => string | number): Tick<T> {
-  let seen: Set<string | number> | undefined
+// Fires for what joins a set between polls; the first poll ever only records the baseline.
+// The set is kept in the trigger's memory, so what joined while nothing watched fires on the next start.
+function arrivals<T>(list: () => Promise<T[]>, id: (item: T) => string | number, memory: TriggerMemory = processMemory()): Tick<T> {
   return async () => {
     const items = await list()
-    const fresh = seen ? items.filter(i => !seen!.has(id(i))) : []
-    seen = new Set(items.map(id))
+    const present = new Set(items.map(i => String(id(i))))
+    const fresh = memory.primed() ? items.filter(i => !memory.has(String(id(i)))) : []
+    // What has left is forgotten, so its return counts as an arrival.
+    memory.forget(memory.keys().filter(key => !present.has(key)))
+    memory.add([...present])
+
     return fresh
   }
 }
@@ -105,15 +109,15 @@ function changes<V>(plan: Plan, projectKey: string, value: (raw: RawIssue, proje
 }
 
 export const tickers = {
-  "issue.ready": (plan: Plan, c: z.infer<typeof ReadyConfig>): Tick<{ issue: Issue }> =>
-    arrivals(async () => (await plan.ready(c.project, c.state, c.delegate)).map(issue => ({ issue })), p => p.issue.id),
+  "issue.ready": (plan: Plan, c: z.infer<typeof ReadyConfig>, memory?: TriggerMemory): Tick<{ issue: Issue }> =>
+    arrivals(async () => (await plan.ready(c.project, c.state, c.delegate)).map(issue => ({ issue })), p => p.issue.id, memory),
 
-  "issue.labelled": (plan: Plan, c: z.infer<typeof LabelledConfig>): Tick<{ issue: Issue; label: string }> =>
+  "issue.labelled": (plan: Plan, c: z.infer<typeof LabelledConfig>, memory?: TriggerMemory): Tick<{ issue: Issue; label: string }> =>
     arrivals(async () => {
       const project = await plan.project(c.project)
       const issues = await plan.list(c.project, { labelIds: String(project.labelId(c.label)) })
       return issues.map(raw => ({ issue: project.toIssue(raw), label: c.label }))
-    }, p => p.issue.id),
+    }, p => p.issue.id, memory),
 
   "issue.commented": (plan: Plan, c: z.infer<typeof Base>): Tick<{ issue: Issue; comment: z.infer<typeof Comment> }> => {
     let since: string | undefined
@@ -194,7 +198,7 @@ export const tickers = {
     const head = (await plan.ready(c.project, c.state, c.delegate))[0]
     return head ? [{ issue: head }] : []
   },
-} satisfies Record<string, (plan: Plan, config: never) => Tick<unknown>>
+} satisfies Record<string, (plan: Plan, config: never, memory?: TriggerMemory) => Tick<unknown>>
 
 // Enough of a thread to hold a question and its answer without swamping an agent's prompt.
 const MAX_COMMENTS = 30
@@ -231,14 +235,14 @@ function poll<C extends z.ZodType, P extends z.ZodType>(
   name: string,
   config: C,
   payload: P,
-  make: (plan: Plan, config: z.infer<C>) => Tick<z.infer<P>>,
+  make: (plan: Plan, config: z.infer<C>, memory?: TriggerMemory) => Tick<z.infer<P>>,
   plan: () => Promise<Plan>,
   options: PollOptions,
 ): TriggerDef<C, P> {
   return {
     config,
     payload,
-    watch(raw, fire) {
+    watch(raw, fire, memory) {
       const cfg = config.parse(raw) as z.infer<C> & { intervalSec?: number }
       let tick: Tick<z.infer<P>> | undefined
       let planned: Plan | undefined
@@ -250,7 +254,7 @@ function poll<C extends z.ZodType, P extends z.ZodType>(
         busy = true
         try {
           planned ??= await plan()
-          tick ??= make(planned, cfg)
+          tick ??= make(planned, cfg, memory)
           for (const p of await tick()) {
             const whole = await detailed(planned, p)
             if (!stopped) fire(payload.parse(whole))

@@ -206,6 +206,7 @@ group("flowFields", () => {
       ["flow", "id", "text"],
       ["flow", "name", "text"],
       ["policy", "budgetUsd", "number"],
+      ["policy", "maxRuns", "number"],
       ["policy", "guard", "list"],
       ["policy", "protect", "list"],
       ["workspace", "workspace", "enum"],

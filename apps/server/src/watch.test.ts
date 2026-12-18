@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { defineAdapter, type Adapter } from "@fl0/adapters"
+import { NOT_STARTED, defineAdapter, processMemory, type Adapter, type TriggerMemory } from "@fl0/adapters"
 import { Flow } from "@fl0/graph"
-import { Watcher, subjectOf, type StartRun } from "./watch.ts"
+import { Watcher, memoryScope, subjectOf, type StartRun } from "./watch.ts"
 
 const at = { x: 0, y: 0 }
 
@@ -19,13 +19,13 @@ function flow(id: string, event = "issue.ready", config: Record<string, string> 
 
 // An adapter whose triggers fire only when the test says so.
 function stubAdapter() {
-  const watchers: { event: string; config: unknown; fire: (p: unknown) => Promise<unknown> | undefined; stopped: boolean }[] = []
+  const watchers: { event: string; config: unknown; fire: (p: unknown) => Promise<unknown> | undefined; memory?: TriggerMemory; stopped: boolean }[] = []
   let connects = 0
   const trigger = (event: string) => ({
     config: z.object({ project: z.string(), intervalSec: z.coerce.number().optional() }),
     payload: z.unknown(),
-    watch(config: unknown, fire: (p: unknown) => Promise<unknown> | undefined) {
-      const w = { event, config, fire, stopped: false }
+    watch(config: unknown, fire: (p: unknown) => Promise<unknown> | undefined, memory?: TriggerMemory) {
+      const w = { event, config, fire, memory, stopped: false }
       watchers.push(w)
       return () => void (w.stopped = true)
     },
@@ -244,5 +244,102 @@ describe("fl0 watch", () => {
       jobs[0]!.tick()
       expect(runs).toEqual([])
     })
+  })
+})
+
+describe("a Flow's maxRuns", () => {
+  const limited = (max: number) => Flow.parse({ ...flow("a"), policy: { budgetUsd: 1, maxRuns: max } })
+
+  it("starts up to the limit, then starts each waiting run, oldest first, as one ends", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [limited(2)], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    for (const key of ["TST-1", "TST-2", "TST-3", "TST-4"]) stub.fire("issue.ready", ready(key))
+    expect(runs.map(r => r.trigger)).toEqual([ready("TST-1"), ready("TST-2")])
+
+    runs[0]!.finish()
+    await settle()
+    expect(runs.map(r => r.trigger)).toEqual([ready("TST-1"), ready("TST-2"), ready("TST-3")])
+
+    runs[1]!.finish()
+    runs[2]!.finish()
+    await settle()
+    expect(runs).toHaveLength(4)
+    await watcher.stop()
+  })
+
+  it("gives a waiting run's end when it has run, and doesn't queue the same ticket twice", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [limited(1)], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    const fire = stub.watchers[0]!.fire
+
+    fire(ready("TST-1"))
+    let ended = false
+    const waiting = fire(ready("TST-2"))!.then(() => void (ended = true))
+    expect(fire(ready("TST-2"))).toBeUndefined()
+
+    runs[0]!.finish()
+    await settle()
+    expect(ended).toBe(false)
+    runs[1]!.finish()
+    await waiting
+    expect(ended).toBe(true)
+    await watcher.stop()
+  })
+
+  it("hands back the runs still waiting when the watcher stops", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [limited(1)], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    stub.watchers[0]!.fire(ready("TST-1"))
+    const waiting = stub.watchers[0]!.fire(ready("TST-2"))
+
+    await watcher.stop()
+
+    expect(await waiting).toBe(NOT_STARTED)
+    expect(runs).toHaveLength(1)
+  })
+
+  it("counts each Flow's runs on their own, and leaves a Flow without a limit alone", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [limited(1), flow("b", "issue.labelled")], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    stub.fire("issue.ready", ready("TST-1"))
+    stub.fire("issue.ready", ready("TST-2"))
+    for (const key of ["TST-3", "TST-4", "TST-5"]) stub.fire("issue.labelled", ready(key))
+
+    expect(runs.map(r => r.flowId)).toEqual(["a", "b", "b", "b"])
+    await watcher.stop()
+  })
+})
+
+describe("a trigger's memory", () => {
+  it("is handed to each trigger under its own scope", async () => {
+    const stub = stubAdapter()
+    const scopes: string[] = []
+    const watcher = new Watcher({
+      flows: [flow("a"), flow("b")], adapters: { stub: stub.adapter }, start: stubRuns().start, print: () => {},
+      memory: scope => (scopes.push(scope), processMemory()),
+    })
+    await watcher.start()
+
+    expect(stub.watchers.every(w => w.memory)).toBe(true)
+    expect(new Set(scopes).size).toBe(2)
+    expect(scopes[0]).toMatch(/^a\/start\/stub\/issue\.ready\//)
+    await watcher.stop()
+  })
+
+  it("has a new scope when the trigger's config changes, whatever order its keys are in", () => {
+    const scope = (config: unknown) => memoryScope("a", "start", "github", "pr.review", config)
+
+    expect(scope({ repo: "acme/widgets", states: ["APPROVED"] })).toBe(scope({ states: ["APPROVED"], repo: "acme/widgets" }))
+    expect(scope({ repo: "acme/widgets" })).not.toBe(scope({ repo: "acme/gadgets" }))
   })
 })

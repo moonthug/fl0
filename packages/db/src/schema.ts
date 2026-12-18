@@ -1,4 +1,4 @@
-import { integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 export const flows = sqliteTable("flows", {
   id: text("id").notNull(),
@@ -55,3 +55,11 @@ export const runStops = sqliteTable("run_stops", {
   at: text("at").notNull(),
   takenAt: text("taken_at"),
 })
+
+// What each watched trigger has already fired for, so a restart fires only for what arrived while nothing watched.
+// The row with an empty key marks the trigger's baseline as taken, even when it saw nothing.
+export const triggerSeen = sqliteTable("trigger_seen", {
+  scope: text("scope").notNull(),
+  key: text("key").notNull(),
+  seenAt: text("seen_at").notNull(),
+}, table => [primaryKey({ columns: [table.scope, table.key] })])

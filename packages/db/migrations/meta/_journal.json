@@ -29,6 +29,13 @@
       "when": 1797583280938,
       "tag": "0003_unique_flow_versions_and_run_flows",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797615136739,
+      "tag": "0004_trigger_seen",
+      "breakpoints": true
     }
   ]
 }
