@@ -2,11 +2,13 @@ import { Hono } from "hono"
 import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
 import type { FlowVersions, SqliteEventLog } from "@fl0/db"
 import { channelRegistry, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
-import type { OutputCatalog } from "@fl0/graph"
+import { SuggestRequest, type AdapterCatalog, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
 import { channelCatalog } from "./catalog.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
+import { checkFlowRequest, generateFlow, type FlowSuggestFn } from "./suggest-flow.ts"
+import { SuggestError, kindOf, parseSuggestion, systemPrompt, userPrompt, type SuggestFn } from "./suggest.ts"
 import { HumanWaits, flowLoader } from "./waiting.ts"
 
 // skills is read on each request, so a skill added to the repo shows up without a restart.
@@ -23,10 +25,14 @@ export type AppDeps = {
   // pinning says where fl0 runs from, for the ADR 0001 check; tests pass their own.
   // waits times out and resumes human nodes; the server passes its own so it can resume them at startup.
   runs?: { engine: Engine; log: SqliteEventLog; pinning?: () => Pinning; waits?: HumanWaits }
+  // Asks Claude for a field's value; left out, /api/suggest answers that suggestions aren't set up, so no test reaches the real API.
+  suggest?: SuggestFn
+  // Asks Claude for a whole Flow; left out, /api/suggest/flow answers that it isn't set up. adapters check the draft as a save would.
+  suggestFlow?: { claude: FlowSuggestFn; adapters?: AdapterCatalog }
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
-export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, runs }: AppDeps): Hono {
+export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, runs, suggest, suggestFlow }: AppDeps): Hono {
   const app = new Hono()
 
   app.get("/api/health", c => c.json({ ok: true, ...(dir && { dir }) }))
@@ -68,6 +74,63 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     if (result.reason === "invalid") return c.json({ ok: false, error: "not a valid flow", issues: result.issues }, 422)
 
     return c.json({ ok: false, error: `flow "${id}" was saved as version ${result.version} since this draft was loaded`, version: result.version }, 409)
+  })
+
+  // Nothing is written: the canvas shows the suggestion, and only the person's Accept puts it in the draft.
+  app.post("/api/suggest", async c => {
+    const body = await c.req.json().catch(() => undefined)
+    if (body === undefined) return c.json({ error: "the body is not JSON" }, 400)
+    const parsed = SuggestRequest.safeParse(body)
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]!
+
+      return c.json({ error: issue.path.length ? `${issue.path.join(".")}: ${issue.message}` : issue.message }, 400)
+    }
+    if (!suggest) return c.json({ error: "suggestions aren't set up on this server" }, 503)
+
+    const req = parsed.data
+    const kind = kindOf(req.field)
+    let text: string
+    try {
+      text = await suggest({ system: systemPrompt(kind), prompt: userPrompt(req), model: req.model, signal: c.req.raw.signal })
+    } catch (err) {
+      return c.json({ error: err instanceof SuggestError ? err.message : "Claude couldn't be reached" }, 502)
+    }
+    const suggestion = parseSuggestion(kind, text, req.context)
+
+    return suggestion.ok ? c.json({ suggestion: suggestion.value }) : c.json({ error: `${suggestion.error}; try again` }, 502)
+  })
+
+  // Streams what Claude does as NDJSON; like /api/suggest it writes nothing, and the person's Accept puts the Flow in the draft.
+  app.post("/api/suggest/flow", async c => {
+    const body = await c.req.json().catch(() => undefined)
+    if (body === undefined) return c.json({ error: "the body is not JSON" }, 400)
+    const checked = checkFlowRequest(body)
+    if (!checked.ok) return c.json({ error: checked.error }, 400)
+    if (!suggestFlow) return c.json({ error: "generating a Flow isn't set up on this server" }, 503)
+
+    const ctx = { catalog, channels: channelCatalog(channels), skills: skills(), adapters: suggestFlow.adapters, savedIds: (await flows.list()).map(e => e.id) }
+    // A client that goes away, by closing the connection or cancelling the stream, stops Claude.
+    const stop = new AbortController()
+    const gone = () => stop.abort()
+    c.req.raw.signal.addEventListener("abort", gone, { once: true })
+    const encoder = new TextEncoder()
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const emit = (event: FlowSuggestEvent) => {
+          if (!stop.signal.aborted) controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`))
+        }
+        try {
+          await generateFlow(checked.req, ctx, suggestFlow.claude, stop.signal, emit)
+        } finally {
+          c.req.raw.signal.removeEventListener("abort", gone)
+          if (!stop.signal.aborted) controller.close()
+        }
+      },
+      cancel: gone,
+    })
+
+    return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-cache" } })
   })
 
   if (runs) {

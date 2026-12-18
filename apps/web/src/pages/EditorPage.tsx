@@ -1,18 +1,21 @@
 import {
-  Background, BackgroundVariant, Controls, MarkerType, MiniMap, ReactFlow, useReactFlow,
+  Background, BackgroundVariant, Controls, MiniMap, ReactFlow, useReactFlow,
   type Connection, type Dimensions, type EdgeChangeset, type NodeChangeset, type OnDelete,
 } from "@xyflow/react"
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react"
+import { Eye, Sparkles } from "lucide-react"
 import { RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
+import { FlowSuggestPanel, type SuggestTarget } from "../components/FlowSuggestPanel.tsx"
 import { Inspector, type Selection } from "../components/Inspector.tsx"
 import { NODE_DRAG_TYPE, Palette } from "../components/Palette.tsx"
 import { SaveButton } from "../components/SaveButton.tsx"
 import { api, type FlowEntry, type FlowSummary } from "../lib/api.ts"
-import { emptyFlow, newEdge, newNode, placeNodes, useFlowDraft } from "../lib/draft.ts"
+import { emptyFlow, newEdge, newNode, placeNodes, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
 import { issueTargets, markedIssues, resolveTarget } from "../lib/issues.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "../lib/grid.ts"
 import { estimatedSize, layoutFlow } from "../lib/layout.ts"
-import { toFlow, type CanvasNode } from "../lib/toFlow.ts"
+import { PRIMARY_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
+import { useFlowSuggest } from "../lib/useFlowSuggest.ts"
 import { BendEdge, EdgeEditingContext, SmoothBendableEdge, type EdgeEditing } from "../edges/BendEdge.tsx"
 import { LoopEdge } from "../edges/LoopEdge.tsx"
 import { NodeCard } from "../nodes/NodeCard.tsx"
@@ -22,8 +25,6 @@ const nodeTypes = { step: NodeCard, run: RunMarker }
 // smoothstep replaces React Flow's own, drawn the same, so a selected edge offers a ◦ to add its first bend.
 const edgeTypes = { loop: LoopEdge, bend: BendEdge, smoothstep: SmoothBendableEdge }
 
-// The theme's --color-primary: a marker's colour goes into its element id, so it can't be a CSS variable.
-const SELECTED_MARKER = { type: MarkerType.ArrowClosed, color: "#8592ff" }
 
 // Half a NodeCard, so a dropped node lands centred on the pointer.
 const DROP_OFFSET = { x: 96, y: 36 }
@@ -56,6 +57,79 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   const [tidying, setTidying] = useState(false)
   // Set by Tidy; the fit waits for the effect after the new positions render, as fitting sooner frames the old layout.
   const fitAfterTidy = useRef(false)
+
+  // The ✨ panel, and whether what it makes replaces the open Flow or starts a new one.
+  const [suggesting, setSuggesting] = useState(false)
+  const [target, setTarget] = useState<SuggestTarget>("new")
+  // Changing is offered for a saved Flow, or a new one with something drawn on it.
+  const canChange = currentId !== undefined || draft.flow.nodes.length > 0
+  const suggestTarget = canChange ? target : "new"
+  const suggest = useFlowSuggest(suggesting && suggestTarget === "change" ? draft.flow : undefined)
+  const proposal = suggest.state.proposal
+  // The proposal tidied, as the canvas previews it and as Accept puts it in the draft.
+  const [preview, setPreview] = useState<Flow>()
+  // Sizes the preview's nodes drew at, so a second layout leaves room for long labels and outcomes.
+  const [previewSizes, setPreviewSizes] = useState<Map<string, Dimensions>>(new Map())
+  const fitPreview = useRef(false)
+  // A proposal accepted as a new Flow, put in the draft once the new draft has started from its empty base.
+  const acceptInto = useRef<{ base: Flow; flow: Flow }>(undefined)
+
+  useEffect(() => setPreviewSizes(new Map()), [proposal])
+
+  useEffect(() => {
+    if (!proposal) return setPreview(undefined)
+    let gone = false
+    layoutFlow(proposal.flow, n => previewSizes.get(n.id) ?? estimatedSize(n))
+      .then(positions => {
+        if (gone) return
+        fitPreview.current = true
+        setPreview(placeNodes(proposal.flow, positions))
+      })
+      // A Flow ELK can't lay out still previews where Claude put it.
+      .catch(() => { if (!gone) setPreview(proposal.flow) })
+
+    return () => { gone = true }
+  }, [proposal, previewSizes])
+
+  useEffect(() => {
+    if (!fitPreview.current) return
+    fitPreview.current = false
+    void fitView()
+  }, [preview, fitView])
+
+  function onPreviewChange(changes: NodeChangeset<CanvasNode>) {
+    const sized = changes.toArray().flatMap(c => (c.type === "dimensions" && c.dimensions ? [[c.id, c.dimensions] as const] : []))
+    // Only a size that changed lays the preview out again, so the layout settles after one more pass.
+    const changed = sized.filter(([id, d]) => previewSizes.get(id)?.width !== d.width || previewSizes.get(id)?.height !== d.height)
+    if (changed.length) setPreviewSizes(m => new Map([...m, ...changed]))
+  }
+
+  useEffect(() => {
+    const pending = acceptInto.current
+    if (!pending || pending.base !== base) return
+    acceptInto.current = undefined
+    replaceDraft(draft, pending.flow)
+  }, [base])
+
+  function acceptProposal() {
+    const flow = preview ?? proposal?.flow
+    if (!flow) return
+    suggest.clearProposal()
+    // The draft's canvas comes back with the accepted Flow, framed as after Tidy.
+    fitAfterTidy.current = true
+    // Saved again, the Flow keeps the file it came from, so a change is never saved as a copy.
+    if (suggestTarget === "change") return replaceDraft(draft, { ...flow, id: draft.flow.id, version: draft.flow.version })
+    const fresh = newFlow()
+    acceptInto.current = { base: fresh, flow: { ...flow, id: uniqueId(flow.id, list.map(f => f.id)), version: 0 } }
+    // What comes next refines the Flow just accepted.
+    setTarget("change")
+  }
+
+  function closeSuggest() {
+    suggest.stop()
+    suggest.clearProposal()
+    setSuggesting(false)
+  }
 
   useEffect(() => {
     if (!fitAfterTidy.current) return
@@ -123,17 +197,22 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   }
 
   function start(flow: Flow) {
+    // A proposal made against the Flow that was open is dropped with it.
+    suggest.clearProposal()
     setBase(flow)
     setSelection(undefined)
     setPicked({ nodes: new Set(), edges: new Set() })
   }
 
   function newFlow() {
+    const flow = emptyFlow(list.map(f => f.id))
     show(undefined)
     setEntry(undefined)
-    start(emptyFlow(list.map(f => f.id)))
+    start(flow)
     // fitView has nothing to fit on an empty Flow, so the last Flow's zoom would carry over.
     void setViewport({ x: 0, y: 0, zoom: 1 })
+
+    return flow
   }
 
   const editing = useMemo<EdgeEditing>(
@@ -146,9 +225,16 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
 
     return {
       nodes: nodes.map((n): CanvasNode => ({ ...n, selected: picked.nodes.has(n.id), measured: measured.get(n.id) })),
-      edges: edges.map(e => (picked.edges.has(e.id) ? { ...e, selected: true, markerEnd: SELECTED_MARKER } : e)),
+      edges: edges.map(e => (picked.edges.has(e.id) ? { ...e, selected: true, markerEnd: PRIMARY_ARROW } : e)),
     }
   }, [draft.flow, marked, picked, measured])
+
+  const previewView = useMemo(() => {
+    if (!preview || !proposal) return undefined
+    const { nodes, edges } = toFlow(preview, issueTargets(preview, proposal.issues), n => previewSizes.get(n.id) ?? estimatedSize(n))
+
+    return { nodes: nodes.map((n): CanvasNode => ({ ...n, measured: previewSizes.get(n.id) })), edges }
+  }, [preview, proposal, previewSizes])
 
   function onNodesChange(changes: NodeChangeset<CanvasNode>) {
     const select: [string, boolean][] = []
@@ -239,7 +325,16 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
           {!currentId && <option value="" disabled>{draft.flow.name}</option>}
           {list.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
-        <button type="button" className="btn btn-sm btn-primary" onClick={newFlow}>New Flow</button>
+        <button type="button" className="btn btn-sm btn-primary" onClick={() => newFlow()}>New Flow</button>
+        <button
+          type="button"
+          className={`btn btn-sm ${suggesting ? "btn-soft btn-primary" : "btn-ghost"}`}
+          onClick={() => (suggesting ? closeSuggest() : setSuggesting(true))}
+          aria-pressed={suggesting}
+          title="Generate a Flow"
+        >
+          <Sparkles size={14} aria-hidden />Generate
+        </button>
         <SaveButton flow={draft.flow} dirty={draft.dirty} issues={issues.length} onSaved={onSaved} />
         <div className="join">
           <button type="button" className="btn btn-sm btn-ghost join-item" onClick={draft.undo} disabled={!draft.canUndo} title="Undo (⌘Z)" aria-label="Undo">↶</button>
@@ -303,7 +398,30 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
       <main className="drawer min-h-0 flex-1 lg:drawer-open">
         <input id="palette" type="checkbox" className="drawer-toggle" />
         <div className="drawer-content flex min-h-0">
-          {base && (
+          {base && previewView && (
+            <div className="relative flex-1 outline-2 -outline-offset-2 outline-dashed outline-primary/60" aria-label="Preview of the generated Flow">
+              <ReactFlow
+                key={`preview:${preview!.id}:${preview!.nodes.length}`}
+                nodes={previewView.nodes}
+                edges={previewView.edges}
+                onNodesChange={onPreviewChange}
+                nodeTypes={nodeTypes}
+                edgeTypes={edgeTypes}
+                nodesDraggable={false}
+                nodesConnectable={false}
+                elementsSelectable={false}
+                forceColorMode="dark"
+                fitView
+                minZoom={0.2}
+              >
+                <Controls showInteractive={false} />
+              </ReactFlow>
+              <span className="badge badge-primary pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 gap-1 shadow">
+                <Eye size={12} aria-hidden />Preview
+              </span>
+            </div>
+          )}
+          {base && !previewView && (
             <div ref={canvas} className="relative flex-1" onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = "move" }} onDrop={onDrop}>
               <EdgeEditingContext.Provider value={editing}>
               <ReactFlow
@@ -345,9 +463,20 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
             </div>
           )}
           {/* A field losing focus ends its undo step, so the next edit there is a step of its own. */}
-          {base && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection} flowIds={list.map(f => f.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} /></div>}
+          {suggesting && (
+            <FlowSuggestPanel
+              suggest={suggest}
+              target={suggestTarget}
+              onTarget={canChange ? setTarget : undefined}
+              current={draft.flow.name}
+              onAccept={acceptProposal}
+              onDiscard={suggest.clearProposal}
+              onClose={closeSuggest}
+            />
+          )}
+          {base && !suggesting && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection} flowIds={list.map(f => f.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} /></div>}
           {showJson && (
-            <aside className="w-96 shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
+            <aside className="w-[28rem] shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
               {!validation.ok && (
                 <ul className="mb-3 text-xs text-error">
                   {validation.issues.map(i => <li key={i.path + i.message}><code>{i.path || "(root)"}</code> {i.message}</li>)}
@@ -364,6 +493,14 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
       </main>
     </div>
   )
+}
+
+// The whole Flow in one undo step. The draft has no op for this, so updateFlow carries nodes and edges with the Flow's own fields,
+// and endGroup keeps a later edit from joining the step.
+function replaceDraft(draft: FlowDraft, flow: Flow) {
+  const { id, name, policy, workspace, nodes, edges } = flow
+  draft.updateFlow({ id, name, policy, workspace, nodes, edges } as FlowPatch)
+  draft.endGroup()
 }
 
 // A stable empty Flow for before anything loads, so the draft isn't restarted every render.

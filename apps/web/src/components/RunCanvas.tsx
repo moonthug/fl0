@@ -155,7 +155,7 @@ function NodeRunLog({ nodeId, node, status, attempts, onClose }: LogProps) {
   const index = Math.min(pickedAttempt ?? attempts.length - 1, attempts.length - 1)
 
   return (
-    <aside className="flex w-96 shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Node log">
+    <aside className="flex w-[28rem] shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Node log">
       <div className="flex items-center gap-2 p-4 pb-2">
         {node && <NodeIcon node={node} catalog={catalog} className="shrink-0" />}
         <h2 className="min-w-0 flex-1 truncate font-bold">{node?.label || nodeId}</h2>

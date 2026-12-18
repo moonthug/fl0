@@ -1,15 +1,17 @@
 import type { Flow, HumanChannel } from "@fl0/graph"
 import { useCatalog } from "../lib/catalog.ts"
 import { channelTypes, toggleChannel, useChannels } from "../lib/channels.ts"
+import { placeholderOfKey } from "../lib/adapterForm.ts"
 import { channelConfigField } from "../lib/schemaForm.ts"
 import { FieldEditor } from "./FieldEditor.tsx"
+import { FieldLegend } from "./FieldLegend.tsx"
 
-type Props = { flow: Flow; nodeId: string; channels: HumanChannel[]; onChange(next: HumanChannel[]): void; issues?: string[] }
+type Props = { flow: Flow; nodeId: string; channels: HumanChannel[]; onChange(next: HumanChannel[]): void; issues?: string[]; description?: string }
 
-type ConfigSchema = { properties?: Record<string, unknown>; required?: string[] }
+type ConfigSchema = { properties?: Record<string, { description?: unknown; examples?: unknown; default?: unknown }>; required?: string[] }
 
 // A tick box per channel type the server knows; a ticked channel shows its config fields, which take {{...}} templates.
-export function ChannelPicker({ flow, nodeId, channels, onChange, issues = [] }: Props) {
+export function ChannelPicker({ flow, nodeId, channels, onChange, issues = [], description }: Props) {
   const catalog = useChannels()
   const outputs = useCatalog()
   const setConfig = (type: string, key: string, value: unknown) =>
@@ -22,8 +24,7 @@ export function ChannelPicker({ flow, nodeId, channels, onChange, issues = [] }:
 
   return (
     <fieldset className="fieldset">
-      <legend className="fieldset-legend">Channels</legend>
-      <p className="label whitespace-normal">The question goes to every ticked channel; the first answer wins.</p>
+      <FieldLegend label="Channels" description={description} />
       <ul className="flex flex-col gap-1" aria-label="Channels">
         {channelTypes(catalog, channels).map(type => {
           const channel = channels.find(c => c.type === type)
@@ -40,7 +41,7 @@ export function ChannelPicker({ flow, nodeId, channels, onChange, issues = [] }:
               {channel && Object.keys(schema.properties ?? {}).map(key => (
                 <FieldEditor
                   key={key}
-                  field={channelConfigField(key, !schema.required?.includes(key))}
+                  field={channelConfigField(key, !schema.required?.includes(key), descriptionAt(schema, key), placeholderOfKey(schema.properties?.[key]))}
                   value={channel[key]}
                   onCommit={value => setConfig(type, key, value)}
                   templates={{ flow, nodeId, catalog: outputs }}
@@ -53,4 +54,10 @@ export function ChannelPicker({ flow, nodeId, channels, onChange, issues = [] }:
       {issues.map(m => <p key={m} className="label whitespace-normal text-error" role="alert">{m}</p>)}
     </fieldset>
   )
+}
+
+function descriptionAt(schema: ConfigSchema, key: string): string | undefined {
+  const text = schema.properties?.[key]?.description
+
+  return typeof text === "string" ? text : undefined
 }

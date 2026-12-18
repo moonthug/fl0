@@ -413,11 +413,11 @@ describe("comment, react, requestReviewer, listPullRequests", () => {
 
   it("lists pull requests in a flat shape", async () => {
     const { github, calls } = adapter([["pr list", ok([
-      { number: 1, title: "A", url: "u", headRefName: "h", baseRefName: "main", state: "OPEN", isDraft: true, author: { login: "ann" } },
+      { number: 1, title: "A", body: "Why", url: "u", headRefName: "h", baseRefName: "main", state: "OPEN", isDraft: true, author: { login: "ann" } },
     ])]])
 
     expect(await runOp(github, "listPullRequests", { label: "fl0" })).toEqual({
-      pullRequests: [{ number: 1, title: "A", url: "u", head: "h", base: "main", state: "OPEN", draft: true, author: "ann" }],
+      pullRequests: [{ number: 1, title: "A", body: "Why", url: "u", head: "h", base: "main", state: "OPEN", draft: true, author: "ann" }],
     })
     expect(calls.at(-1)!.args).toContain("--label")
   })
@@ -425,7 +425,7 @@ describe("comment, react, requestReviewer, listPullRequests", () => {
 
 describe("readPullRequest, mergePullRequest, permission", () => {
   const pr = (mergeable: boolean | null, extra: Record<string, unknown> = {}) => ({
-    number: 7, title: "FL0-9 Do it", html_url: "https://x/pull/7", state: "open", merged: false, mergeable,
+    number: 7, title: "FL0-9 Do it", body: null, html_url: "https://x/pull/7", state: "open", merged: false, mergeable,
     user: { login: "fl0-app[bot]" }, head: { ref: "fl0/fl0-9", sha: "abc" }, base: { ref: "main" }, ...extra,
   })
 
@@ -433,7 +433,7 @@ describe("readPullRequest, mergePullRequest, permission", () => {
     const { github, calls, sleeps } = adapter([["api repos/acme/widgets/pulls/7", [ok(pr(null)), ok(pr(null)), ok(pr(false))]]])
 
     expect(await runOp(github, "readPullRequest", { number: "7" })).toEqual({
-      number: 7, title: "FL0-9 Do it", url: "https://x/pull/7", author: "fl0-app[bot]", open: true, merged: false,
+      number: 7, title: "FL0-9 Do it", body: "", url: "https://x/pull/7", author: "fl0-app[bot]", open: true, merged: false,
       head: "fl0/fl0-9", headSha: "abc", base: "main", mergeable: "conflicting",
     })
     expect(calls.at(-1)!.args).toEqual(["api", `repos/${REPO}/pulls/7`])
@@ -669,6 +669,7 @@ describe("trigger config", () => {
     expect(github.triggers["pr.comment"]!.config.parse({ commandsOnly: "false" })).toEqual({ commandsOnly: false })
     expect(github.triggers["pr.review"]!.config.parse({ states: "APPROVED, CHANGES_REQUESTED" })).toEqual({ states: ["APPROVED", "CHANGES_REQUESTED"] })
     expect(() => github.triggers["pr.review"]!.config.parse({ states: "LGTM" })).toThrow()
+    expect(github.triggers["pr.opened"]!.config.parse({ drafts: "true", base: "main" })).toEqual({ drafts: true, base: "main" })
   })
 })
 
@@ -703,6 +704,84 @@ describe("triggers", () => {
 
     expect(afterPrime).toBe(0)
     expect(fired).toEqual([{ issue: { number: 2, title: "Issue 2", url: "https://x/issues/2", isPullRequest: false }, label: "fl0", actor: "ann" }])
+  })
+
+  it("issue.opened fires for new issues, not pull requests, and with a label only for those opened with it", async () => {
+    const issue = (n: number, labels: string[] = [], pr = false) => ({
+      number: n, title: `Issue ${n}`, html_url: `https://x/issues/${n}`, body: `b${n}`, user: { login: "ann" },
+      labels: labels.map(name => ({ name })), ...(pr && { pull_request: {} }),
+    })
+    const polls = [
+      ok([issue(1), issue(2)]),
+      ok([issue(4, [], true), issue(3, ["fl0"]), issue(2, ["fl0"]), issue(1)]),
+      ok([issue(4, [], true), issue(3, ["fl0"]), issue(2, ["fl0"]), issue(1)]),
+    ]
+    const { github } = adapter([["api repos/acme/widgets/issues?state=open", polls]])
+    const { github: filtered } = adapter([["api repos/acme/widgets/issues?state=open", polls]])
+
+    const { fired, afterPrime } = await twoPolls(github, "issue.opened", {})
+    const labelled = await twoPolls(filtered, "issue.opened", { label: "fl0" })
+
+    expect(afterPrime).toBe(0)
+    expect(fired).toEqual([{ issue: { number: 3, title: "Issue 3", url: "https://x/issues/3", isPullRequest: false }, actor: "ann", body: "b3", labels: ["fl0"] }])
+    expect(labelled.fired).toEqual([expect.objectContaining({ issue: expect.objectContaining({ number: 3 }) })])
+  })
+
+  const pull = (number: number, extra: Record<string, unknown> = {}) => ({
+    number, url: `https://x/pull/${number}`, title: `PR ${number}`, body: `Why ${number}`, headRefName: `h${number}`, baseRefName: "main", headRefOid: `s${number}`,
+    isDraft: false, state: "OPEN", author: { login: "ann" }, mergeCommit: null, mergedBy: null, ...extra,
+  })
+
+  it("pr.opened fires once for a new pull request, and for a draft only once it is ready unless drafts is true", async () => {
+    const { github, calls } = adapter([["pr list", [
+      ok([pull(1)]),
+      ok([pull(1), pull(2), pull(3, { isDraft: true })]),
+      ok([pull(1), pull(2), pull(3)]),
+    ]]])
+
+    const fired: unknown[] = []
+    const t = github.triggers["pr.opened"]!
+    const stop = t.watch(t.config.parse({ base: "main" }), p => void fired.push(p))
+    await vi.advanceTimersByTimeAsync(120_000)
+    stop()
+
+    expect(fired).toEqual([
+      { number: 2, url: "https://x/pull/2", title: "PR 2", body: "Why 2", head: "h2", base: "main", author: "ann", sha: "s2", draft: false },
+      expect.objectContaining({ number: 3, draft: false }),
+    ])
+    expect(calls.at(-1)!.args).toEqual(expect.arrayContaining(["--state", "open", "--base", "main"]))
+  })
+
+  it("pr.opened with drafts fires for a new draft, and not again when it is marked ready", async () => {
+    const { github } = adapter([["pr list", [ok([]), ok([pull(3, { isDraft: true })]), ok([pull(3)])]]])
+
+    const fired: unknown[] = []
+    const t = github.triggers["pr.opened"]!
+    const stop = t.watch(t.config.parse({ drafts: "true" }), p => void fired.push(p))
+    await vi.advanceTimersByTimeAsync(120_000)
+    stop()
+
+    expect(fired).toEqual([expect.objectContaining({ number: 3, draft: true })])
+  })
+
+  it("pr.merged fires once per newly merged pull request, with the merge commit", async () => {
+    const merged = (n: number) => pull(n, { state: "MERGED", mergeCommit: { oid: `m${n}` }, mergedBy: { login: "bob" } })
+    const { github } = adapter([["pr list", [ok([merged(1)]), ok([merged(2), merged(1)])]]])
+
+    const { fired } = await twoPolls(github, "pr.merged", {})
+
+    expect(fired).toEqual([{ number: 2, url: "https://x/pull/2", title: "PR 2", body: "Why 2", head: "h2", base: "main", author: "ann", sha: "m2", mergedBy: "bob" }])
+  })
+
+  it("pr.closed fires for a pull request closed without merging, not a merged one", async () => {
+    const { github } = adapter([["pr list", [
+      ok([pull(1, { state: "CLOSED" })]),
+      ok([pull(3, { state: "MERGED" }), pull(2, { state: "CLOSED" }), pull(1, { state: "CLOSED" })]),
+    ]]])
+
+    const { fired } = await twoPolls(github, "pr.closed", {})
+
+    expect(fired).toEqual([{ number: 2, url: "https://x/pull/2", title: "PR 2", body: "Why 2", head: "h2", base: "main", author: "ann", sha: "s2" }])
   })
 
   it("pr.comment fires for command comments on PRs, from the conversation and the diff", async () => {

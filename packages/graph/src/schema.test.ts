@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Policy } from "./schema.ts"
+import { Edge, FlowFields, Node, Policy, Retry, Workspace } from "./schema.ts"
 
 describe("Policy", () => {
   it("defaults minNodeUsd to $1 and leaves reserveUsd for the engine to work out", () => {
@@ -16,5 +16,74 @@ describe("Policy", () => {
       expect(parsed.success).toBe(false)
       expect(parsed.error?.issues).toEqual([expect.objectContaining({ path: ["reserveUsd"], message: `reserveUsd ($${reserveUsd}) must be less than budgetUsd ($10)` })])
     }
+  })
+})
+
+// The canvas shows each field's description beside its input, so a field added without one would show none.
+describe("descriptions", () => {
+  const undescribed = (shape: Record<string, { description?: string }>, skip: string[] = []) =>
+    Object.entries(shape).filter(([key, field]) => !skip.includes(key) && !field.description?.trim()).map(([key]) => key)
+
+  it.each(Node.options.map(o => [o.shape.type.value, o] as const))("describes every field of the %s node", (_, schema) => {
+    expect(undescribed(schema.shape, ["type"])).toEqual([])
+  })
+
+  it("describes every field of an edge a person edits", () => {
+    expect(undescribed(Edge.shape, ["port", "on", "guessed", "points"])).toEqual([])
+  })
+
+  it("describes every field of a policy and a retry", () => {
+    expect(undescribed(Policy.shape)).toEqual([])
+    expect(undescribed(Retry.shape)).toEqual([])
+  })
+
+  it("describes a Flow's id and name and a worktree's branch", () => {
+    expect(undescribed(FlowFields.shape, ["version", "policy", "workspace", "nodes", "edges"])).toEqual([])
+    expect(undescribed(Workspace.options[1].shape, ["type"])).toEqual([])
+  })
+})
+
+// An empty input shows a field's first example as its placeholder, so a field typed as free text needs one.
+describe("examples", () => {
+  type Def = { type: string; innerType?: Def; element?: { def: Def }; valueType?: { def: Def } }
+  type Field = { def: Def; meta(): { examples?: unknown[] } | undefined }
+  const unwrap = (field: Field): Field => (field.def.type === "optional" || field.def.type === "default" ? unwrap(field.def.innerType as unknown as Field) : field)
+  const examplesOf = (field: Field): unknown[] | undefined => field.meta()?.examples ?? (unwrap(field) !== field ? unwrap(field).meta()?.examples : undefined)
+  // Text, numbers, lists of text and records of text are typed by hand; enums, pickers and tick boxes are chosen from.
+  const typed = (field: Field) => {
+    const d = unwrap(field).def
+    if (d.type === "string" || d.type === "number") return true
+    if (d.type === "array") return d.element!.def.type === "string"
+
+    return d.type === "record"
+  }
+  const missing = (shape: Record<string, unknown>, skip: string[] = []) =>
+    Object.entries(shape as Record<string, Field>).filter(([key, f]) => !skip.includes(key) && typed(f) && !examplesOf(f)?.length).map(([key]) => key)
+
+  it.each(Node.options.map(o => [o.shape.type.value, o] as const))("gives every free-text field of the %s node an example", (_, schema) => {
+    expect(missing(schema.shape, ["skills", "tools"])).toEqual([])
+  })
+
+  it("gives every free-text field of an edge, policy, retry, Flow and worktree an example", () => {
+    expect(missing(Edge.shape, ["from", "to", "port", "points"])).toEqual([])
+    expect(missing(Policy.shape)).toEqual([])
+    expect(missing(Retry.shape, ["on"])).toEqual([])
+    expect(missing(FlowFields.shape, ["version", "nodes", "edges"])).toEqual([])
+    expect(missing(Workspace.options[1].shape)).toEqual([])
+  })
+
+  it("shows the default as the example where there is one", () => {
+    const shape = Node.options.find(o => o.shape.type.value === "agent")!.shape as unknown as Record<string, Field>
+
+    expect(examplesOf(shape.maxTurns!)).toEqual([60])
+    expect(examplesOf(shape.budgetUsd!)).toEqual([2])
+  })
+
+  it("writes code in descriptions between backticks, closing every one", () => {
+    const all = [...Node.options.flatMap(o => Object.values(o.shape)), ...Object.values(Edge.shape), ...Object.values(Policy.shape), ...Object.values(Retry.shape)]
+    // An odd number of single backticks outside a double-backtick span would leave one shown literally.
+    const unbalanced = all.map(f => (f as { description?: string }).description ?? "").filter(d => d.replace(/``.*?``/g, "").split("`").length % 2 === 0)
+
+    expect(unbalanced).toEqual([])
   })
 })

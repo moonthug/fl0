@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react"
 import { api } from "../lib/api.ts"
 import { setPinned, skillRows, type SkillInfo, type SkillRow } from "../lib/skills.ts"
+import { FieldLegend } from "./FieldLegend.tsx"
 
-type Props = { pinned: string[]; onChange(next: string[]): void; issues?: string[] }
+type Props = { pinned: string[]; onChange(next: string[]): void; issues?: string[]; description?: string }
 
 // Full class strings, so Tailwind sees each one.
 const SOURCE_BADGE = { repo: "badge badge-sm badge-soft badge-info", library: "badge badge-sm badge-outline" }
 
 // Lists what the server can resolve now, so it is fetched each time an agent node is opened rather than cached.
-export function SkillPicker({ pinned, onChange, issues = [] }: Props) {
+export function SkillPicker({ pinned, onChange, issues = [], description }: Props) {
   const [available, setAvailable] = useState<SkillInfo[]>()
   const [error, setError] = useState<string>()
 
@@ -24,7 +25,7 @@ export function SkillPicker({ pinned, onChange, issues = [] }: Props) {
 
   return (
     <fieldset className="fieldset">
-      <legend className="fieldset-legend">Skills<span className="font-normal opacity-50">optional</span></legend>
+      <FieldLegend label="Skills" optional description={description} />
       {error && <p className="label whitespace-normal text-error" role="alert">Couldn't list skills: {error}</p>}
       {!available && !error && <span className="loading loading-dots loading-sm" aria-label="Loading skills" />}
       {available && rows.length === 0 && <p className="label">No skills in this repo's .claude/skills or the fl0 library.</p>}

@@ -14,12 +14,17 @@ export type CanvasNode = StepNode | RunNode
 // How far below the lowest node's top the run marker sits: past a node's height and the retry loops drawn under it.
 const RUN_GAP = 160
 
-// SVG markers take a colour, not a class, so this is the theme's --color-error written out.
-const INVALID_MARKER = { type: MarkerType.ArrowClosed, color: "#ff6b4e" }
+// In canvas pixels, so the head stays the same on a selected edge's thicker line; React Flow's head fills a quarter of the marker, so 30 draws it 7.5px long.
+// SVG markers take a colour, not a class, so this is --xy-edge-stroke from app.css written out.
+export const ARROW = { type: MarkerType.ArrowClosed, width: 30, height: 30, markerUnits: "userSpaceOnUse", color: "#7f7f8a" }
+// The theme's --color-primary, for an edge that is selected or that a Run took.
+export const PRIMARY_ARROW = { ...ARROW, color: "#8592ff" }
+// And this the theme's --color-error.
+const INVALID_MARKER = { ...ARROW, color: "#ff6b4e" }
 // A failure edge is drawn dashed in the same error colour; see .edge-failure in app.css.
 const FAILURE_MARKER = INVALID_MARKER
 // A timeout edge is drawn in the theme's --color-warning, with a clock-tick dash; see .edge-timeout in app.css.
-const TIMEOUT_MARKER = { type: MarkerType.ArrowClosed, color: "#f7e463" }
+const TIMEOUT_MARKER = { ...ARROW, color: "#f7e463" }
 
 // `sizeOf` gives the drawn size where the canvas knows it, so a decision's no port faces its target's true centre.
 export function toFlow(
@@ -82,7 +87,7 @@ export function toFlow(
     type: edge.points?.length ? "bend" : edge.from === edge.to ? "loop" : "smoothstep",
     ...(edge.points?.length && { data: { points: edge.points } }),
     label: [edge.label, edge.maxTraversals && `max ${edge.maxTraversals}`].filter(Boolean).join(" · ") || undefined,
-    markerEnd: { type: MarkerType.ArrowClosed },
+    markerEnd: ARROW,
     ...(kindOf(edge) === "failure" && { className: "edge-failure", markerEnd: FAILURE_MARKER }),
     ...(kindOf(edge) === "timeout" && { className: "edge-timeout", markerEnd: TIMEOUT_MARKER }),
     ...(invalid?.edges.has(edge.id) && { className: `${kindClass(kindOf(edge))}edge-invalid`, markerEnd: INVALID_MARKER }),

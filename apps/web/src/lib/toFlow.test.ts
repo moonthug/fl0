@@ -59,7 +59,8 @@ describe("toFlow with issues", () => {
     expect(bad.className).toBe("edge-invalid")
     expect(bad.markerEnd).toMatchObject({ color: "#ff6b4e" })
     expect(good.className).toBeUndefined()
-    expect(good.markerEnd).not.toHaveProperty("color")
+    // The edge stroke, so the head matches its line.
+    expect(good.markerEnd).toMatchObject({ color: "#7f7f8a" })
   })
 })
 

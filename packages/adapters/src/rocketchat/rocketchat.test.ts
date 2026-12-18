@@ -21,9 +21,9 @@ function setup(rc = fakeRocketChat()) {
 }
 
 // Starts watching and returns what fired, once the listener has subscribed.
-async function watching(s: ReturnType<typeof setup>, config: Record<string, string>) {
+async function watching(s: ReturnType<typeof setup>, config: Record<string, string>, trigger = "message.received") {
   const fired: any[] = []
-  const stop = s.adapter.triggers["message.received"]!.watch(config, p => void fired.push(p))
+  const stop = s.adapter.triggers[trigger]!.watch(config, p => void fired.push(p))
   await s.settle()
   return { fired, stop }
 }
@@ -313,6 +313,97 @@ describe("message.received", () => {
     s.rc.postAs("ann", "late")
     await s.settle()
     expect(w.fired).toEqual([])
+  })
+})
+
+describe("message.edited", () => {
+  it("fires once with the new text when someone edits a message, not for the original or a later reaction", async () => {
+    const s = setup()
+    const w = await watching(s, { room: "#fl0" }, "message.edited")
+    const id = s.rc.postAs("ann", "!fl0 biuld")
+    await s.settle()
+    s.rc.edit(id, "!fl0 build")
+    await s.settle()
+    s.rc.reactAs("sam", id, ":+1:")
+    s.rc.replyInThread("sam", id, "ok")
+    await s.settle()
+    expect(w.fired).toEqual([{ room: s.rc.rooms.plain, sender: "ann", body: "!fl0 build", msgId: id, editedAt: expect.any(String) }])
+    w.stop()
+  })
+
+  it("fires for each edit, skips the bot's own and other rooms, and applies the same filters as message.received", async () => {
+    const s = setup()
+    const w = await watching(s, { room: "#fl0", prefix: "!fl0" }, "message.edited")
+    const id = s.rc.postAs("ann", "!fl0 one")
+    const plain = s.rc.postAs("ann", "chat")
+    const elsewhere = s.rc.postAs("ann", "!fl0 there", s.rc.rooms.other)
+    const { msgId: mine } = await s.run("sendMessage", { room: "#fl0", text: "!fl0 from fl0" })
+    s.rc.edit(id, "!fl0 two")
+    s.rc.edit(id, "!fl0 three")
+    s.rc.edit(plain, "still chat")
+    s.rc.edit(elsewhere, "!fl0 still there")
+    s.rc.edit(mine, "!fl0 edited by fl0")
+    await s.settle()
+    expect(w.fired.map(f => f.body)).toEqual(["!fl0 two", "!fl0 three"])
+    w.stop()
+  })
+
+  it("doesn't fire for a message edited before the watch began, when it changes again", async () => {
+    const s = setup()
+    const id = s.rc.postAs("ann", "before")
+    s.rc.edit(id, "edited before")
+    const w = await watching(s, { room: "#fl0" }, "message.edited")
+    s.rc.reactAs("sam", id, ":eyes:")
+    await s.settle()
+    expect(w.fired).toEqual([])
+    w.stop()
+  })
+})
+
+describe("reaction.added", () => {
+  it("fires once for each new reaction, with who reacted and the message", async () => {
+    const s = setup()
+    const w = await watching(s, { room: "#fl0" }, "reaction.added")
+    const id = s.rc.postAs("ann", "ship it?")
+    await s.settle()
+    s.rc.reactAs("sam", id, ":+1:")
+    await s.settle()
+    s.rc.reactAs("sam", id, ":+1:")
+    s.rc.replyInThread("bob", id, "agreed")
+    await s.settle()
+    expect(w.fired).toEqual([{ room: s.rc.rooms.plain, sender: "sam", emoji: ":+1:", author: "ann", body: "ship it?", msgId: id }])
+    w.stop()
+  })
+
+  it("doesn't fire for reactions already on a message when the watch began, nor fl0's own", async () => {
+    const s = setup()
+    const id = s.rc.postAs("ann", "old")
+    s.rc.reactAs("sam", id, ":+1:")
+    const w = await watching(s, { room: "#fl0" }, "reaction.added")
+    s.rc.reactAs("bob", id, ":eyes:")
+    await s.settle()
+    s.rc.reactAs("kim", id, ":tada:")
+    await s.run("react", { room: "#fl0", msgId: id, emoji: "rocket" })
+    await s.settle()
+    expect(w.fired.map(f => `${f.sender} ${f.emoji}`)).toEqual(["kim :tada:"])
+    w.stop()
+  })
+
+  it("emoji picks one reaction, with or without colons, and mineOnly only reactions to fl0's messages", async () => {
+    const s = setup()
+    const one = await watching(s, { room: "#fl0", emoji: "white_check_mark" }, "reaction.added")
+    const mine = await watching(s, { room: "#fl0", mineOnly: "true" }, "reaction.added")
+    const theirs = s.rc.postAs("ann", "theirs")
+    const { msgId: ours } = await s.run("sendMessage", { room: "#fl0", text: "approve?" })
+    await s.settle()
+    s.rc.reactAs("sam", theirs, ":white_check_mark:")
+    s.rc.reactAs("sam", theirs, ":x:")
+    s.rc.reactAs("sam", ours, ":x:")
+    await s.settle()
+    expect(one.fired.map(f => `${f.msgId} ${f.emoji}`)).toEqual([`${theirs} :white_check_mark:`])
+    expect(mine.fired.map(f => `${f.msgId} ${f.emoji}`)).toEqual([`${ours} :x:`])
+    one.stop()
+    mine.stop()
   })
 })
 

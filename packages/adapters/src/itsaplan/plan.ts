@@ -28,7 +28,7 @@ export const Issue = z.object({
   // The issue type's name and the parent's key, when the board has them: enough to tell a milestone or a subtask from a list.
   type: z.string().optional(),
   parent: z.string().optional(),
-  // The agent the issue is handed to, by username (else name), so a Flow can tell fl0-bot's tickets from a person's.
+  // The agent the issue is handed to, by username (else name), so a Flow can tell a bot's tickets from a person's.
   delegate: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -71,7 +71,7 @@ const PRIORITY_RANK: Record<string, number> = { urgent: 0, high: 1, medium: 2, l
 
 export function parseKey(key: string): { project: string; number: number } {
   const match = /^(.+)-(\d+)$/.exec(key.trim())
-  if (!match) throw new Error(`itsaplan: "${key}" is not an issue key like FL0-22`)
+  if (!match) throw new Error(`itsaplan: "${key}" is not an issue key like PROJ-22`)
   return { project: match[1]!, number: Number(match[2]) }
 }
 
@@ -118,6 +118,13 @@ export class Project {
     return member.userId
   }
 
+  // A member by username, else name, as Issue.delegate gives them.
+  memberName(userId: string): string | undefined {
+    const member = this.raw.assignees?.find(m => m.userId === userId)
+
+    return member ? (member.username ?? member.name) : undefined
+  }
+
   typeId(name: string): number {
     const type = this.raw.issueTypes.find(t => t.name.toLowerCase() === name.trim().toLowerCase())
     if (!type) throw new Error(`itsaplan: project ${this.key} has no issue type "${name}"`)
@@ -130,7 +137,7 @@ export class Project {
     const labels = this.raw.labels.filter(l => raw.labelIds.includes(l.id)).map(l => l.name)
     const priority = Priority.safeParse(raw.priority)
     const type = this.raw.issueTypes.find(t => t.id === raw.typeId)?.name
-    const delegate = this.raw.assignees?.find(m => m.userId === raw.delegateUserId)
+    const delegate = raw.delegateUserId ? this.memberName(raw.delegateUserId) : undefined
     return {
       id: raw.id,
       key: raw.identifier,
@@ -144,7 +151,7 @@ export class Project {
       labels,
       ...(type ? { type } : {}),
       ...(raw.parent ? { parent: raw.parent.identifier } : {}),
-      ...(delegate ? { delegate: delegate.username ?? delegate.name } : {}),
+      ...(delegate ? { delegate } : {}),
       createdAt: raw.createdAt,
       updatedAt: raw.updatedAt,
     }

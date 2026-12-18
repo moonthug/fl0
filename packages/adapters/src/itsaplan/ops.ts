@@ -1,3 +1,4 @@
+import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
 import { Issue, Priority, StateType, type Plan, type RawIssue } from "./plan.ts"
@@ -9,15 +10,16 @@ const csv = z
   .union([z.string(), z.array(z.string())])
   .transform(v => (Array.isArray(v) ? v : v.split(",")).map(s => s.trim()).filter(Boolean))
 
-const IssueRef = z.object({ key: z.string().min(1) })
+const IssueRef = z.object({ key: z.string().min(1).meta(fieldHelp(["The ticket's key, such as `PROJ-42` or `{{trigger.issue.key}}`."], ["{{trigger.issue.key}}"])) })
+const Project = z.string().min(1).meta(fieldHelp(["The project's key, such as `PROJ`."], ["PROJ"]))
 
 const NewIssue = z.object({
-  title: z.string().min(1),
-  description: z.string().optional(),
-  type: z.string().optional(),
-  labels: csv.default([]),
-  priority: Priority.optional(),
-  parent: z.string().optional(),
+  title: z.string().min(1).meta(fieldHelp(["The new ticket's title."], ["Flaky login test"])),
+  description: z.string().optional().meta(fieldHelp(["The new ticket's description, in Markdown."], ["{{nodes.build.output.summary}}"])),
+  type: z.string().optional().meta(fieldHelp(["The name of the ticket's type in the project, such as `Bug`."], ["Bug"])),
+  labels: csv.default([]).meta(fieldHelp(["Label names to give it, separated by commas, such as `bug,ui`. Defaults to none."], ["bug,ui"])),
+  priority: Priority.optional().meta(fieldHelp(["The ticket's priority: `urgent`, `high`, `medium` or `low`."])),
+  parent: z.string().optional().meta(fieldHelp(["The key of the ticket it belongs under, such as `PROJ-40`."], ["PROJ-40"])),
 })
 type NewIssue = z.infer<typeof NewIssue>
 
@@ -61,7 +63,11 @@ function clip(description: string | null | undefined): string | undefined {
 export function itsaplanOps(plan: () => Promise<Plan>) {
   return {
     nextIssue: op({
-      input: z.object({ project: z.string().min(1), state: StateType.default("unstarted"), delegate: z.string().min(1).optional() }),
+      input: z.object({
+        project: Project,
+        state: StateType.default("unstarted").meta(fieldHelp(["The kind of column to take the next ticket from. Defaults to `unstarted`."])),
+        delegate: z.string().min(1).optional().meta(fieldHelp(["Only tickets delegated to this member, by username, such as `build-bot`. Left out, any ticket."], ["build-bot"])),
+      }),
       output: z.object({ issue: Issue.nullable() }),
       run: async ({ project, state, delegate }) => ({ issue: (await (await plan()).ready(project, state, delegate))[0] ?? null }),
     }),
@@ -69,10 +75,10 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
     // The head of the queue in any state, read whole without comments, so a picker can judge each ticket by what it asks for.
     readyIssues: op({
       input: z.object({
-        project: z.string().min(1),
-        state: StateType.default("backlog"),
-        delegate: z.string().min(1).optional(),
-        limit: z.coerce.number().int().positive().default(15),
+        project: Project,
+        state: StateType.default("backlog").meta(fieldHelp(["The kind of column to read the queue of. Defaults to `backlog`."])),
+        delegate: z.string().min(1).optional().meta(fieldHelp(["Only tickets delegated to this member, by username, such as `build-bot`. Left out, any ticket."], ["build-bot"])),
+        limit: z.coerce.number().int().positive().default(15).meta(fieldHelp(["The most tickets to read, from the head of the queue. Defaults to `15`."])),
       }),
       output: z.object({ issues: z.array(Issue) }),
       run: async ({ project, state, delegate, limit }) => {
@@ -102,10 +108,10 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       // column names one column, for when several share a stateType, such as In Progress and In Review; assignee hands the issue to a member as it moves.
       // from moves it only while it sits in that column, so a late answer can't pull back a ticket that is already being built.
       input: IssueRef.extend({
-        state: StateType.optional(),
-        column: z.string().min(1).optional(),
-        assignee: z.string().min(1).optional(),
-        from: z.string().min(1).optional(),
+        state: StateType.optional().meta(fieldHelp(["The kind of column to move it to, such as `started` or `completed`. Give this or column."])),
+        column: z.string().min(1).optional().meta(fieldHelp(["The name of the column to move it to, for when several share a kind, such as `In Review`. Give this or state."], ["In Review"])),
+        assignee: z.string().min(1).optional().meta(fieldHelp(["A member to assign it to as it moves, by username, such as `jdoe`."], ["jdoe"])),
+        from: z.string().min(1).optional().meta(fieldHelp(["Moves it only while it is in the column of this name, such as `Backlog`, so a late answer can't pull back a ticket already moved on."], ["Backlog"])),
       }),
       output: z.object({ issue: Issue, moved: z.boolean() }),
       run: async ({ key, state, column, assignee, from }) => {
@@ -129,7 +135,10 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
     }),
 
     comment: op({
-      input: IssueRef.extend({ body: z.string().min(1), replyTo: z.coerce.number().int().optional() }),
+      input: IssueRef.extend({
+        body: z.string().min(1).meta(fieldHelp(["The comment, in Markdown, filled in from `{{…}}` templates.", "`Pull request: {{nodes.pr.output.url}}`"], ["Pull request: {{nodes.pr.output.url}}"])),
+        replyTo: z.coerce.number().int().optional().meta(fieldHelp(["The id of the comment this one answers, so it shows in that thread."], ["1234"])),
+      }),
       output: z.object({ commentId: z.number(), key: z.string() }),
       run: async ({ key, body, replyTo }) => {
         const p = await plan()
@@ -144,7 +153,10 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
     }),
 
     label: op({
-      input: IssueRef.extend({ add: csv.default([]), remove: csv.default([]) }),
+      input: IssueRef.extend({
+        add: csv.default([]).meta(fieldHelp(["Label names to add, separated by commas, such as `needs-info`. Defaults to none."], ["needs-info"])),
+        remove: csv.default([]).meta(fieldHelp(["Label names to take off, separated by commas, such as `needs-info,stale`. Defaults to none."], ["needs-info"])),
+      }),
       output: z.object({ issue: Issue }),
       run: async ({ key, add, remove }) => {
         const p = await plan()
@@ -157,7 +169,7 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
     }),
 
     listIssues: op({
-      input: z.object({ project: z.string().min(1), state: StateType.optional() }),
+      input: z.object({ project: Project, state: StateType.optional().meta(fieldHelp(["Only tickets in columns of this kind, such as `backlog`. Left out, every ticket not archived."])) }),
       output: z.object({ issues: z.array(Issue) }),
       // Titles, states and labels only: list_issues leaves out descriptions, and a list is for seeing what exists.
       run: async ({ project, state }) => {
@@ -173,9 +185,9 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
 
     createIssue: op({
       input: NewIssue.extend({
-        project: z.string().min(1),
+        project: Project,
         // Backlog by default so a new issue does not enter the queue until someone readies it.
-        state: StateType.default("backlog"),
+        state: StateType.default("backlog").meta(fieldHelp(["The kind of column it starts in. Defaults to `backlog`."])),
       }),
       output: z.object({ issue: Issue }),
       run: async ({ project, state, ...input }) => ({ issue: await create(await plan(), project, state, input) }),
@@ -183,11 +195,10 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
 
     createIssues: op({
       input: z.object({
-        project: z.string().min(1),
-        issues: NewIssues,
-        // Added to every issue in the list, on top of its own.
-        labels: csv.default([]),
-        state: StateType.default("backlog"),
+        project: Project,
+        issues: NewIssues.meta(fieldHelp(["The tickets to make, as a JSON list of `{ title, description, type, labels, priority, parent }`, such as an agent's output. Made in the order given.", "`{{nodes.plan.output.tickets}}`", "`[{ \"title\": \"Flaky login test\", \"labels\": \"bug\" }]`"], ["{{nodes.plan.output.tickets}}"])),
+        labels: csv.default([]).meta(fieldHelp(["Label names added to every ticket in the list, on top of its own, separated by commas, such as `idea`. Defaults to none."], ["idea"])),
+        state: StateType.default("backlog").meta(fieldHelp(["The kind of column they start in. Defaults to `backlog`."])),
       }),
       output: z.object({ issues: z.array(Issue) }),
       run: async ({ project, issues, labels, state }) => {

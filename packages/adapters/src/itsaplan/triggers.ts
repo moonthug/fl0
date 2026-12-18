@@ -1,6 +1,7 @@
+import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import type { TriggerDef } from "../adapter.ts"
-import { Issue, StateType, type IssueComment, type Plan } from "./plan.ts"
+import { Issue, StateType, type IssueComment, type Plan, type Project, type RawIssue } from "./plan.ts"
 
 // One poll of a trigger: what to fire this time. Triggers poll until FL0-52 brings webhooks.
 export type Tick<P> = () => Promise<P[]>
@@ -12,16 +13,31 @@ export interface PollOptions {
 }
 
 const Base = z.object({
-  project: z.string().min(1),
-  intervalSec: z.coerce.number().positive().optional(),
+  project: z.string().min(1).meta(fieldHelp(["The key of the project to watch, such as `PROJ`."], ["PROJ"])),
+  intervalSec: z.coerce.number().positive().optional().meta(fieldHelp(["Seconds between looks at the project. Left out, the server's poll interval, `30` unless set."], [30])),
 })
 
-const ReadyConfig = Base.extend({ state: StateType.default("unstarted"), delegate: z.string().min(1).optional() })
-const QueueConfig = ReadyConfig.extend({
-  concurrency: z.coerce.number().int().positive().default(1),
-  intervalSec: z.coerce.number().positive().default(60),
+const ReadyConfig = Base.extend({
+  state: StateType.default("unstarted").meta(fieldHelp(["The kind of column a ticket must be in to count as ready. Defaults to `unstarted`."])),
+  delegate: z.string().min(1).optional().meta(fieldHelp(["Only tickets delegated to this member, by username, such as the bot user fl0 acts as: `build-bot`. Left out, any ticket."], ["build-bot"])),
 })
-const LabelledConfig = Base.extend({ label: z.string().min(1) })
+const QueueConfig = ReadyConfig.extend({
+  concurrency: z.coerce.number().int().positive().default(1).meta(fieldHelp(["How many runs may work the queue at once, each on its own ticket. Defaults to `1`."])),
+  intervalSec: z.coerce.number().positive().default(60).meta(fieldHelp(["Seconds between looks at an idle queue; a run ending looks at once. Defaults to `60`."])),
+})
+const LabelledConfig = Base.extend({ label: z.string().min(1).meta(fieldHelp(["A run starts each time a ticket gets this label, such as `ready`."], ["ready"])) })
+const CreatedConfig = Base.extend({
+  label: z.string().min(1).optional().meta(fieldHelp(["Only tickets created with this label, such as `bug`. Left out, every new ticket."], ["bug"])),
+})
+const MovedConfig = Base.extend({
+  state: StateType.optional().meta(fieldHelp(["A run starts each time a ticket enters a column of this kind, such as `completed`. Give this or column."])),
+  column: z.string().min(1).optional().meta(fieldHelp(["A run starts each time a ticket enters this column, by name, such as `In Review`. Give this or state."], ["In Review"])),
+}).refine(c => Boolean(c.state) !== Boolean(c.column), "give state or column, not both")
+const Role = z.enum(["assignee", "delegate"])
+const AssignedConfig = Base.extend({
+  role: Role.default("assignee").meta(fieldHelp(["`assignee` (the default) for the person a ticket is assigned to; `delegate` for the agent it is handed to."])),
+  to: z.string().min(1).optional().meta(fieldHelp(["Only when it goes to this member, by username or name, such as `build-bot`. Left out, anyone."], ["build-bot"])),
+})
 
 const Comment = z.object({
   id: z.number(),
@@ -48,6 +64,43 @@ function arrivals<T>(list: () => Promise<T[]>, id: (item: T) => string | number)
     const fresh = seen ? items.filter(i => !seen!.has(id(i))) : []
     seen = new Set(items.map(id))
     return fresh
+  }
+}
+
+// A ticket's state for a trigger that fires on a change to it: undefined before it is known.
+type Watched<V> = { raw: RawIssue; before: V | undefined; after: V; isNew: boolean }
+
+// Reads the whole project once for a baseline, then only the tickets updated since the last look, and hands over each one whose value changed.
+// A ticket missing from the baseline counts as new only if it was created after the watch began, so a project past one page doesn't fire old tickets.
+function changes<V>(plan: Plan, projectKey: string, value: (raw: RawIssue, project: Project) => V): () => Promise<{ project: Project; changed: Watched<V>[] }> {
+  const known = new Map<number, V>()
+  let since: string | undefined
+
+  return async () => {
+    const now = new Date().toISOString()
+    const project = await plan.project(projectKey)
+    if (!since) {
+      for (const raw of await plan.list(projectKey, {})) known.set(raw.id, value(raw, project))
+      since = now
+
+      return { project, changed: [] }
+    }
+    // The minute of overlap absorbs clock skew; an unchanged value is not a change, so repeats fire nothing.
+    const from = new Date(Date.parse(since) - 60_000).toISOString()
+    const started = since
+    const changed: Watched<V>[] = []
+    for (const raw of await plan.list(projectKey, { updatedFrom: from })) {
+      if (raw.archived) continue
+      const after = value(raw, project)
+      const before = known.get(raw.id)
+      known.set(raw.id, after)
+      const isNew = before === undefined && raw.createdAt >= started
+      if (before === undefined && !isNew) continue
+      if (before !== after) changed.push({ raw, before, after, isNew })
+    }
+    since = now
+
+    return { project, changed: changed.sort((a, b) => a.raw.updatedAt.localeCompare(b.raw.updatedAt)) }
   }
 }
 
@@ -91,6 +144,48 @@ export const tickers = {
       }
       since = now
       return fired.sort((a, b) => a.comment.createdAt.localeCompare(b.comment.createdAt))
+    }
+  },
+
+  "issue.created": (plan: Plan, c: z.infer<typeof CreatedConfig>): Tick<{ issue: Issue }> => {
+    const look = changes(plan, c.project, () => true)
+
+    return async () => {
+      const { project, changed } = await look()
+      const labelId = c.label ? project.labelId(c.label) : undefined
+
+      return changed
+        .filter(w => w.isNew && (labelId === undefined || w.raw.labelIds.includes(labelId)))
+        .map(w => ({ issue: project.toIssue(w.raw) }))
+    }
+  },
+
+  "issue.moved": (plan: Plan, c: z.infer<typeof MovedConfig>): Tick<{ issue: Issue }> => {
+    let target: Set<number> | undefined
+    const look = changes(plan, c.project, (raw, project) => {
+      target ??= new Set(c.column ? [project.columnNamed(c.column).id] : project.columnsOf(c.state!))
+
+      return target.has(raw.columnId)
+    })
+
+    return async () => {
+      const { project, changed } = await look()
+
+      return changed.filter(w => w.after).map(w => ({ issue: project.toIssue(w.raw) }))
+    }
+  },
+
+  "issue.assigned": (plan: Plan, c: z.infer<typeof AssignedConfig>): Tick<{ issue: Issue; member: string; role: z.infer<typeof Role> }> => {
+    const field = c.role === "delegate" ? "delegateUserId" : "assigneeUserId"
+    const look = changes(plan, c.project, raw => raw[field] ?? null)
+
+    return async () => {
+      const { project, changed } = await look()
+      const wanted = c.to ? project.memberId(c.to) : undefined
+
+      return changed
+        .filter(w => w.after !== null && (wanted === undefined || w.after === wanted))
+        .map(w => ({ issue: project.toIssue(w.raw), member: project.memberName(w.after!) ?? w.after!, role: c.role }))
     }
   },
 
@@ -177,6 +272,8 @@ function poll<C extends z.ZodType, P extends z.ZodType>(
 }
 
 const QueuePayload = z.object({ issue: Issue })
+const TicketRead = Issue.describe("The ticket, read whole with its newest comments, as the other issue triggers give it.")
+const IssuePayload = z.object({ issue: TicketRead })
 
 // Keeps up to `concurrency` Runs going on the queue's next ready tickets; a Run's end, or the interval when idle, starts the next look.
 function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<typeof QueueConfig, typeof QueuePayload> {
@@ -264,6 +361,17 @@ export function itsaplanTriggers(plan: () => Promise<Plan>, options: PollOptions
     ),
     "issue.commented": poll(
       "issue.commented", Base, z.object({ issue: Issue, comment: Comment }), tickers["issue.commented"], plan, options,
+    ),
+    "issue.created": poll("issue.created", CreatedConfig, IssuePayload, tickers["issue.created"], plan, options),
+    "issue.moved": poll("issue.moved", MovedConfig, IssuePayload, tickers["issue.moved"], plan, options),
+    "issue.assigned": poll(
+      "issue.assigned", AssignedConfig,
+      z.object({
+        issue: TicketRead,
+        member: z.string().describe("Who it went to, by username, else name."),
+        role: Role.describe("Whether they are its assignee or its delegate."),
+      }),
+      tickers["issue.assigned"], plan, options,
     ),
     "issue.queue": queue(plan, options),
     "queue.poll": poll("queue.poll", ReadyConfig, z.object({ issue: Issue }), tickers["queue.poll"], plan, options),

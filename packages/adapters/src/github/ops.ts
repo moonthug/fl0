@@ -1,3 +1,4 @@
+import { fieldHelp } from "@fl0/graph"
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -12,6 +13,8 @@ import { diffLines, Finding, fixedReplies, IMAGE, listFindings, ReviewDraft, Rev
 const Num = z.coerce.number().int().positive()
 const Flag = z.union([z.boolean(), z.stringbool()])
 const Repo = z.string().regex(/^[\w.-]+\/[\w.-]+$/).optional()
+  .meta(fieldHelp(["The GitHub repo, as owner/name, such as `acme/widgets`.", "Left out, the server's own: `FL0_GITHUB_REPO`, or the origin remote of the folder fl0 runs in."], ["acme/widgets"]))
+const PrNumber = Num.meta(fieldHelp(["The pull request's number, such as `42` or `{{nodes.pr.output.number}}`."], ["{{nodes.pr.output.number}}"]))
 // A template renders a list as JSON, so a store node's list of objects arrives as that text.
 const JsonList = <T extends z.ZodType>(item: T) => z.preprocess(v => (typeof v === "string" ? JSON.parse(v) : v), z.array(item))
 const List = z.union([z.array(z.string()), z.string().transform(s => s.split(",").map(x => x.trim()).filter(Boolean))])
@@ -132,6 +135,7 @@ const PullRequestRef = z.object({ number: z.number().int(), url: z.string() })
 export const PullRequest = z.object({
   number: z.number().int(),
   title: z.string(),
+  body: z.string().describe("The pull request's description, as Markdown; empty when it has none."),
   url: z.string(),
   head: z.string(),
   base: z.string(),
@@ -150,7 +154,7 @@ export const Check = z.object({
 
 type GhPullRequest = {
   number: number; title: string; url: string; headRefName: string; baseRefName: string
-  state: string; isDraft: boolean; author: { login: string } | null
+  state: string; isDraft: boolean; author: { login: string } | null; body?: string | null
 }
 
 type GhReview = {
@@ -163,22 +167,23 @@ const REVIEW_QUERY = `query($id: ID!) { node(id: $id) { ... on PullRequestReview
   comments(first: 100) { nodes { path line originalLine body } }
 } } }`
 
-const PR_FIELDS = "number,title,url,headRefName,baseRefName,state,isDraft,author"
+const PR_FIELDS = "number,title,url,body,headRefName,baseRefName,state,isDraft,author"
 
 const toPullRequest = (pr: GhPullRequest): z.infer<typeof PullRequest> => ({
-  number: pr.number, title: pr.title, url: pr.url, head: pr.headRefName, base: pr.baseRefName,
+  number: pr.number, title: pr.title, body: pr.body ?? "", url: pr.url, head: pr.headRefName, base: pr.baseRefName,
   state: pr.state, draft: pr.isDraft, author: pr.author?.login ?? "",
 })
 
 // mergeable is null while GitHub is still working it out, and stays null for a closed PR.
 type GhPullRequestRest = {
-  number: number; title: string; html_url: string; state: string; merged: boolean; mergeable: boolean | null
+  number: number; title: string; body?: string | null; html_url: string; state: string; merged: boolean; mergeable: boolean | null
   user: { login: string } | null; head: { ref: string; sha: string }; base: { ref: string }
 }
 
 export const PullRequestState = z.object({
   number: z.number().int(),
   title: z.string(),
+  body: z.string().describe("The pull request's description, as Markdown; empty when it has none."),
   url: z.string(),
   author: z.string(),
   open: z.boolean(),
@@ -190,7 +195,7 @@ export const PullRequestState = z.object({
 })
 
 const toPullRequestState = (pr: GhPullRequestRest): z.infer<typeof PullRequestState> => ({
-  number: pr.number, title: pr.title, url: pr.html_url, author: pr.user?.login ?? "",
+  number: pr.number, title: pr.title, body: pr.body ?? "", url: pr.html_url, author: pr.user?.login ?? "",
   open: pr.state === "open", merged: pr.merged, head: pr.head.ref, headSha: pr.head.sha, base: pr.base.ref,
   mergeable: pr.mergeable === null ? "unknown" : pr.mergeable ? "mergeable" : "conflicting",
 })
@@ -221,14 +226,12 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     openPullRequest: op({
       input: z.object({
         repo: Repo,
-        head: z.string().min(1),
-        base: z.string().min(1).default("main"),
-        title: z.string().min(1),
-        body: z.string().default(""),
-        // A PR already open is put back to draft too.
-        draft: Flag.default(false),
-        // Gives a PR already open this title and body.
-        update: Flag.default(false),
+        head: z.string().min(1).meta(fieldHelp(["The branch with the changes, already pushed, such as `{{run.branch}}`.", "A PR already open from it to base is reused, not opened twice."], ["{{run.branch}}"])),
+        base: z.string().min(1).default("main").meta(fieldHelp(["The branch the changes are to be merged into. Defaults to `main`."])),
+        title: z.string().min(1).meta(fieldHelp(["The pull request's title.", "`{{trigger.issue.key}} {{trigger.issue.title}}`"], ["{{trigger.issue.key}} {{trigger.issue.title}}"])),
+        body: z.string().default("").meta(fieldHelp(["The pull request's description, in Markdown. Defaults to empty.", "`{{nodes.build.output.summary}}`"], ["{{nodes.build.output.summary}}"])),
+        draft: Flag.default(false).meta(fieldHelp(["`true` opens it as a draft, and puts a PR already open back to draft too. Defaults to `false`."])),
+        update: Flag.default(false).meta(fieldHelp(["`true` gives a PR already open this title and body. Defaults to `false`, leaving it as it is."])),
       }),
       output: PullRequestRef.extend({ created: z.boolean() }),
       run: async input => {
@@ -254,7 +257,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     }),
 
     readyPullRequest: op({
-      input: z.object({ repo: Repo, number: Num }),
+      input: z.object({ repo: Repo, number: Num.meta(fieldHelp(["The number of the draft pull request to mark ready for review, such as `{{nodes.pr.output.number}}`."], ["{{nodes.pr.output.number}}"])) }),
       output: z.object({ number: z.number().int() }),
       run: async input => {
         await client.run(["pr", "ready", String(input.number), "--repo", await client.repo(input.repo)])
@@ -267,21 +270,18 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     postReview: op({
       input: z.object({
         repo: Repo,
-        number: Num,
-        // The commit that was reviewed.
-        commit: z.string().min(1),
-        // Which review it is, such as "Code and tests".
-        name: z.string().min(1),
-        approved: Flag,
-        summary: z.string().default(""),
-        findings: JsonList(Finding).default([]),
-        model: z.string().optional(),
+        number: PrNumber,
+        commit: z.string().min(1).meta(fieldHelp(["The sha of the commit that was reviewed; line comments are placed on it.", "`{{nodes.push.output.sha}}`"], ["{{nodes.push.output.sha}}"])),
+        name: z.string().min(1).meta(fieldHelp(["Which review this is, shown as its heading, such as `Code and tests`."], ["Code and tests"])),
+        approved: Flag.meta(fieldHelp(["`true` if the review passed, `false` if it asks for changes, such as `{{nodes.review.output.approved}}`.", "It is posted as a comment either way, as GitHub lets no one approve their own PR."], ["{{nodes.review.output.approved}}"])),
+        summary: z.string().default("").meta(fieldHelp(["The review's summary, in Markdown. Defaults to empty.", "`{{nodes.review.output.summary}}`"], ["{{nodes.review.output.summary}}"])),
+        findings: JsonList(Finding).default([]).meta(fieldHelp(["The findings, as a JSON list of `{ file, line, body }`, such as an agent's output; one on a changed line becomes a comment on it. Defaults to none.", "`{{nodes.review.output.findings}}`", "`[{ \"file\": \"src/app.ts\", \"line\": 12, \"body\": \"Handle the empty list.\" }]`"], ["{{nodes.review.output.findings}}"])),
+        model: z.string().optional().meta(fieldHelp(["The model that reviewed, shown in the review, such as `claude-sonnet-5-5`."], ["claude-sonnet-5-5"])),
         // How complex the change was scored, which picked the model, and why.
-        score: z.string().optional(),
-        why: z.string().optional(),
-        // publishImages' images: each shows under the finding that names it.
-        images: JsonList(ReviewImage).default([]),
-        uploaded: Flag.default(true),
+        score: z.string().optional().meta(fieldHelp(["How complex the change was scored, which picked the model, shown in the review, such as `3`."], ["3"])),
+        why: z.string().optional().meta(fieldHelp(["Why the change got that score, shown in the review."], ["{{nodes.review.output.why}}"])),
+        images: JsonList(ReviewImage).default([]).meta(fieldHelp(["Screenshots from publishImages, as a JSON list; each shows under the finding that names it. Defaults to none.", "`{{nodes.screenshots.output.images}}`"], ["{{nodes.screenshots.output.images}}"])),
+        uploaded: Flag.default(true).meta(fieldHelp(["publishImages' `uploaded`: `false` says in the review that its screenshots couldn't be uploaded. Defaults to `true`."])),
       }),
       output: z.object({
         id: z.number().int(),
@@ -323,7 +323,12 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
     // Answers each fixed finding with the commit that fixed it, once, however often it is told.
     replyFixed: op({
-      input: z.object({ repo: Repo, number: Num, commit: z.string().min(1), fixed: JsonList(z.string()).default([]) }),
+      input: z.object({
+        repo: Repo,
+        number: PrNumber,
+        commit: z.string().min(1).meta(fieldHelp(["The sha of the commit that fixed the findings, named in each reply, such as `{{nodes.push.output.sha}}`."], ["{{nodes.push.output.sha}}"])),
+        fixed: JsonList(z.string()).default([]).meta(fieldHelp(["The ids of the fixed findings, from postReview's output, as a JSON list. Each is answered once, however often it is given. Defaults to none.", "`{{nodes.build.output.fixed}}`"], ["{{nodes.build.output.fixed}}"])),
+      }),
       output: z.object({ replied: z.array(z.string()) }),
       run: async input => {
         if (!input.fixed.length) return { replied: [] }
@@ -345,7 +350,11 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     }),
 
     comment: op({
-      input: z.object({ repo: Repo, number: Num, body: z.string().min(1) }),
+      input: z.object({
+        repo: Repo,
+        number: Num.meta(fieldHelp(["The number of the issue or pull request to comment on, such as `{{trigger.number}}`."], ["{{trigger.number}}"])),
+        body: z.string().min(1).meta(fieldHelp(["The comment, in Markdown, filled in from `{{…}}` templates.", "`Pull request: {{nodes.pr.output.url}}`"], ["Pull request: {{nodes.pr.output.url}}"])),
+      }),
       output: z.object({ id: z.number().int(), url: z.string() }),
       run: async input => {
         const repo = await client.repo(input.repo)
@@ -359,10 +368,9 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     react: op({
       input: z.object({
         repo: Repo,
-        commentId: Num,
-        // A PR's conversation comments are issue comments; comments on its diff are review comments.
-        kind: z.enum(["issue", "review"]).default("issue"),
-        content: z.enum(["+1", "-1", "laugh", "confused", "heart", "hooray", "rocket", "eyes"]),
+        commentId: Num.meta(fieldHelp(["The id of the comment to react to, such as pr.comment's `{{trigger.commentId}}`."], ["{{trigger.commentId}}"])),
+        kind: z.enum(["issue", "review"]).default("issue").meta(fieldHelp(["`issue` (the default) for a comment in a PR's conversation, `review` for one on its diff."])),
+        content: z.enum(["+1", "-1", "laugh", "confused", "heart", "hooray", "rocket", "eyes"]).meta(fieldHelp(["The reaction to add, such as `+1` or `eyes`."])),
       }),
       output: z.object({ id: z.number().int(), content: z.string() }),
       run: async input => {
@@ -376,7 +384,11 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     }),
 
     requestReviewer: op({
-      input: z.object({ repo: Repo, number: Num, reviewers: List.pipe(z.array(z.string().min(1)).min(1)) }),
+      input: z.object({
+        repo: Repo,
+        number: PrNumber,
+        reviewers: List.pipe(z.array(z.string().min(1)).min(1)).meta(fieldHelp(["The GitHub logins or org/team names to ask for a review, separated by commas.", "`octocat`, `octocat,acme/reviewers`"], ["octocat"])),
+      }),
       output: z.object({ number: z.number().int(), reviewers: z.array(z.string()) }),
       run: async input => {
         await client.run(["pr", "edit", String(input.number), "--repo", await client.repo(input.repo), "--add-reviewer", input.reviewers.join(",")])
@@ -388,12 +400,11 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     readChecks: op({
       input: z.object({
         repo: Repo,
-        number: Num,
-        // How long to wait for every check to finish; the result says "pending" if they haven't.
-        timeoutSec: z.coerce.number().nonnegative().default(1800),
-        intervalSec: z.coerce.number().positive().default(15),
+        number: PrNumber,
+        timeoutSec: z.coerce.number().nonnegative().default(1800).meta(fieldHelp(["Seconds to wait for every check to finish; past it the state is `pending`. Defaults to `1800`."])),
+        intervalSec: z.coerce.number().positive().default(15).meta(fieldHelp(["Seconds between looks at the checks. Defaults to `15`."])),
         // CI can take a while to report its first check after a push.
-        graceSec: z.coerce.number().nonnegative().default(120),
+        graceSec: z.coerce.number().nonnegative().default(120).meta(fieldHelp(["Seconds to keep looking while no check has reported yet, before the state is `none`. Defaults to `120`."])),
       }),
       output: z.object({ state: z.enum(["pass", "fail", "pending", "none"]), checks: z.array(Check) }),
       run: async input => {
@@ -415,9 +426,9 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     readPullRequest: op({
       input: z.object({
         repo: Repo,
-        number: Num,
-        timeoutSec: z.coerce.number().nonnegative().default(60),
-        intervalSec: z.coerce.number().positive().default(3),
+        number: PrNumber,
+        timeoutSec: z.coerce.number().nonnegative().default(60).meta(fieldHelp(["Seconds to wait for GitHub to work out whether the PR merges; past it `mergeable` is `unknown`. Defaults to `60`."])),
+        intervalSec: z.coerce.number().positive().default(3).meta(fieldHelp(["Seconds between looks. Defaults to `3`."])),
       }),
       output: PullRequestState,
       run: async input => {
@@ -437,10 +448,10 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     mergePullRequest: op({
       input: z.object({
         repo: Repo,
-        number: Num,
-        method: z.enum(["squash", "merge", "rebase"]).default("squash"),
-        sha: z.string().regex(/^[0-9a-f]{4,40}$/).optional(),
-        title: z.string().min(1).optional(),
+        number: PrNumber,
+        method: z.enum(["squash", "merge", "rebase"]).default("squash").meta(fieldHelp(["How to merge: `squash` (the default), `merge` or `rebase`."])),
+        sha: z.string().regex(/^[0-9a-f]{4,40}$/).optional().meta(fieldHelp(["The head commit that was approved or tested, such as `{{trigger.commit}}`.", "GitHub refuses the merge if the PR's head has moved since. Left out, any head is merged."], ["{{trigger.commit}}"])),
+        title: z.string().min(1).optional().meta(fieldHelp(["The merge commit's title. Left out, GitHub's default.", "`{{nodes.pr.output.title}} (#{{trigger.number}})`"], ["{{nodes.pr.output.title}} (#{{trigger.number}})"])),
       }),
       output: z.object({ sha: z.string(), merged: z.boolean() }),
       run: async input => {
@@ -456,7 +467,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
     // A user's permission on the repo: admin, write, read or none; GitHub answers 404 for someone it doesn't know.
     permission: op({
-      input: z.object({ repo: Repo, user: z.string().regex(/^[A-Za-z0-9-]+(\[bot\])?$/) }),
+      input: z.object({ repo: Repo, user: z.string().regex(/^[A-Za-z0-9-]+(\[bot\])?$/).meta(fieldHelp(["The GitHub login to look up, such as a comment's author: `{{trigger.author}}`.", "Someone GitHub doesn't know has permission `none`."], ["{{trigger.author}}"])) }),
       output: z.object({ user: z.string(), permission: z.string() }),
       run: async input => {
         const repo = await client.repo(input.repo)
@@ -483,11 +494,10 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     push: op({
       input: z.object({
         repo: Repo,
-        // The workspace whose HEAD is pushed.
-        path: z.string().min(1),
+        path: z.string().min(1).meta(fieldHelp(["The folder whose HEAD is pushed, such as `{{run.workspace}}`."], ["{{run.workspace}}"])),
         // No refspec syntax, so a branch can't name a second destination or a forced update.
-        branch: z.string().regex(/^(?![-+])[^\s:^~?*[\\]+$/),
-        force: Flag.default(false),
+        branch: z.string().regex(/^(?![-+])[^\s:^~?*[\\]+$/).meta(fieldHelp(["The branch to push to, such as `{{run.branch}}`.", "Never `main`, `master` or the repo's default branch."], ["{{run.branch}}"])),
+        force: Flag.default(false).meta(fieldHelp(["`true` replaces whatever the branch holds on GitHub, even commits the workspace doesn't have. Defaults to `false`."])),
       }),
       output: z.object({
         branch: z.string(),
@@ -568,10 +578,9 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     publishImages: op({
       input: z.object({
         repo: Repo,
-        // The folder the images are read from, on this machine.
-        dir: z.string().min(1),
-        // Prefixed to each file name, "/" turned to "-", so runs and rework rounds never overwrite each other.
-        folder: Folder,
+        dir: z.string().min(1).meta(fieldHelp(["The folder on this machine the images (png, jpg, gif, webp) are read from.", "`{{run.workspace}}/screenshots`"], ["{{run.workspace}}/screenshots"])),
+        // Prefixed to each file name so runs and rework rounds never overwrite each other.
+        folder: Folder.meta(fieldHelp(["A prefix for each image's name, with `/` turned to `-`, so runs never overwrite each other's.", "No leading `/` and no `.` or `..` parts.", "`{{run.id}}/round-1`"], ["{{run.id}}/round-1"])),
       }),
       output: z.object({
         images: z.array(ReviewImage),
@@ -608,7 +617,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
     // A review's summary and its line comments, as one Markdown text a builder can act on.
     readReview: op({
-      input: z.object({ reviewId: z.string().min(1) }),
+      input: z.object({ reviewId: z.string().min(1).meta(fieldHelp(["The review's id, such as pr.review's `{{trigger.reviewId}}`."], ["{{trigger.reviewId}}"])) }),
       output: z.object({
         state: z.string(), author: z.string(), url: z.string(), body: z.string(),
         comments: z.array(z.object({ path: z.string(), line: z.number().int().nullable(), body: z.string() })),
@@ -629,11 +638,11 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     listPullRequests: op({
       input: z.object({
         repo: Repo,
-        state: z.enum(["open", "closed", "merged", "all"]).default("open"),
-        head: z.string().optional(),
-        base: z.string().optional(),
-        label: z.string().optional(),
-        limit: z.coerce.number().int().positive().max(200).default(30),
+        state: z.enum(["open", "closed", "merged", "all"]).default("open").meta(fieldHelp(["Which pull requests to list: `open` (the default), `closed`, `merged` or `all`."])),
+        head: z.string().optional().meta(fieldHelp(["Only those from this branch, such as `{{run.branch}}`. Left out, any."], ["{{run.branch}}"])),
+        base: z.string().optional().meta(fieldHelp(["Only those into this branch, such as `main`. Left out, any."], ["main"])),
+        label: z.string().optional().meta(fieldHelp(["Only those with this label, such as `ready`. Left out, any."], ["ready"])),
+        limit: z.coerce.number().int().positive().max(200).default(30).meta(fieldHelp(["The most to list, up to `200`. Defaults to `30`."])),
       }),
       output: z.object({ pullRequests: z.array(PullRequest) }),
       run: async input => {

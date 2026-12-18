@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Flow, type OutputCatalog } from "@fl0/graph"
-import { fieldsAt, openTemplate, suggest } from "./templateSuggest.ts"
+import { closesBraces, emptyTemplate, fieldsAt, openTemplate, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
 
 const at = { x: 0, y: 0 }
 
@@ -13,7 +13,7 @@ const flow = Flow.parse({
   nodes: [
     { id: "start", type: "trigger", label: "Ticket ready", source: "adapter", adapter: "itsaplan", event: "issueReady", ...at },
     {
-      id: "plan", type: "agent", label: "Plan", prompt: "", ...at,
+      id: "plan", type: "agent", label: "Plan", prompt: "", skills: ["tdd", "fl0-done"], ...at,
       output: { type: "object", properties: { summary: { type: "string", description: "one line" }, steps: { type: "object", properties: { first: { type: "string" } } } } },
     },
     { id: "fix", type: "agent", label: "Fix", prompt: "", output: {}, ...at },
@@ -66,6 +66,10 @@ describe("suggest", () => {
     expect(suggest({ flow, nodeId: "plan" }, "nodes.st").from).toBe(6)
   })
 
+  it("tells each node's label and type", () => {
+    expect(suggest({ flow, nodeId: "plan" }, "nodes.").options).toEqual([{ label: "start", detail: "trigger", info: "Ticket ready · trigger node", more: true }])
+  })
+
   it("offers later nodes of a loop, and the node itself when it loops", () => {
     expect(labels("fix", "nodes.")).toEqual(["start", "plan", "fix", "test"])
   })
@@ -78,8 +82,8 @@ describe("suggest", () => {
   it("offers output under a node, then the agent's output schema fields", () => {
     expect(labels("fix", "nodes.plan.")).toEqual(["output"])
     expect(suggest({ flow, nodeId: "fix", catalog }, "nodes.plan.output.").options).toEqual([
-      { label: "summary", detail: "string", info: "one line", more: false },
-      { label: "steps", detail: "object", info: undefined, more: true },
+      { label: "summary", detail: "string", info: "string · one line", more: false },
+      { label: "steps", detail: "object", info: "object", more: true },
     ])
     expect(labels("fix", "nodes.plan.output.steps.")).toEqual(["first"])
   })
@@ -116,5 +120,45 @@ describe("fieldsAt", () => {
     expect(fieldsAt(undefined, [])).toEqual([])
     expect(fieldsAt({ type: "string" }, [])).toEqual([])
     expect(fieldsAt({ type: "object", properties: {} }, ["missing"])).toEqual([])
+  })
+})
+
+describe("closesBraces", () => {
+  it("closes the second {", () => {
+    expect(closesBraces("Fix {", "")).toBe(true)
+    expect(closesBraces("{", " and more")).toBe(true)
+  })
+
+  it.each([["Fix ", ""], ["{{", ""], ["{", "}"], ["{", "}}"]])("leaves %j|%j alone", (before, after) => {
+    expect(closesBraces(before, after)).toBe(false)
+  })
+})
+
+describe("emptyTemplate", () => {
+  it("removes an empty {{}} or {{ }} around the cursor", () => {
+    expect(emptyTemplate("Fix {{", "}} now")).toEqual({ back: 2, ahead: 2 })
+    expect(emptyTemplate("Fix {{ ", " }}")).toEqual({ back: 3, ahead: 3 })
+  })
+
+  it.each([["{{run", "}}"], ["{{", "run}}"], ["{", "}"], ["{{", ""]])("leaves %j|%j to Backspace", (before, after) => {
+    expect(emptyTemplate(before, after)).toBeUndefined()
+  })
+})
+
+describe("skills", () => {
+  it("reads a /name at the start of a line or after a space", () => {
+    expect(skillQuery("/td")).toEqual({ from: 0, name: "td" })
+    expect(skillQuery("Use /")).toEqual({ from: 4, name: "" })
+    expect(skillQuery("a\n/fl0:tdd")).toEqual({ from: 2, name: "fl0:tdd" })
+  })
+
+  it("ignores a slash inside a word or path", () => {
+    expect(skillQuery("src/lib")).toBeUndefined()
+    expect(skillQuery("/td x")).toBeUndefined()
+  })
+
+  it("lists an agent node's pinned skills, and none for other nodes", () => {
+    expect(pinnedSkills({ flow, nodeId: "plan" })).toEqual(["tdd", "fl0-done"])
+    expect(pinnedSkills({ flow, nodeId: "test" })).toEqual([])
   })
 })

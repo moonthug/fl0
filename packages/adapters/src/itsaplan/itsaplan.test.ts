@@ -328,6 +328,93 @@ describe("triggers", () => {
     expect((await tick()).map(p => p.issue.title)).toEqual(["not handed over yet"])
   })
 
+  it("issue.created fires once for a ticket created after the first poll, not for an older one edited", async () => {
+    const { fake, plan } = setup()
+    fake.syncClock()
+    const old = fake.add({ title: "old" })
+    const tick = tickers["issue.created"](plan, { project: "TST" })
+    expect(await tick()).toEqual([])
+    fake.add({ title: "new" })
+    await plan.client.call("update_issue", { issueId: old.id, columnId: 102 })
+    expect((await tick()).map(p => p.issue.title)).toEqual(["new"])
+    expect(await tick()).toEqual([])
+  })
+
+  it("issue.created with a label fires only for a ticket created with it", async () => {
+    const { fake, plan } = setup()
+    fake.syncClock()
+    const tick = tickers["issue.created"](plan, { project: "TST", label: "engine" })
+    expect(await tick()).toEqual([])
+    fake.add({ title: "with", labelIds: [200] })
+    const without = fake.add({ title: "without" })
+    expect((await tick()).map(p => p.issue.title)).toEqual(["with"])
+    await plan.client.call("update_issue", { issueId: without.id, labelIds: [200] })
+    expect(await tick()).toEqual([])
+  })
+
+  it("issue.moved fires when a ticket enters the column, again after it leaves and comes back, and not for one already there", async () => {
+    const { fake, plan } = setup()
+    fake.syncClock()
+    const there = fake.add({ title: "there", columnId: 105 })
+    const moving = fake.add({ title: "moving", columnId: 102 })
+    const tick = tickers["issue.moved"](plan, { project: "TST", column: "in review" })
+    expect(await tick()).toEqual([])
+    await plan.client.call("update_issue", { issueId: there.id, labelIds: [200] })
+    await plan.client.call("update_issue", { issueId: moving.id, columnId: 105 })
+    expect(await tick()).toMatchObject([{ issue: { title: "moving", column: "In Review", state: "started" } }])
+    expect(await tick()).toEqual([])
+    await plan.client.call("update_issue", { issueId: moving.id, columnId: 102 })
+    expect(await tick()).toEqual([])
+    await plan.client.call("update_issue", { issueId: moving.id, columnId: 105 })
+    expect((await tick()).map(p => p.issue.title)).toEqual(["moving"])
+  })
+
+  it("issue.moved by state counts any column of that kind, and a new ticket created straight into one", async () => {
+    const { fake, plan } = setup()
+    fake.syncClock()
+    const a = fake.add({ title: "a" })
+    const tick = tickers["issue.moved"](plan, { project: "TST", state: "canceled" })
+    expect(await tick()).toEqual([])
+    await plan.client.call("update_issue", { issueId: a.id, columnId: 103 })
+    fake.add({ title: "dropped at once", columnId: 104 })
+    expect((await tick()).map(p => p.issue.title)).toEqual(["dropped at once"])
+  })
+
+  it("issue.moved takes state or column, not both or neither", () => {
+    const { adapter } = setup()
+    const config = adapter.triggers["issue.moved"]!.config
+    expect(() => config.parse({ project: "TST" })).toThrow(/state or column/)
+    expect(() => config.parse({ project: "TST", state: "completed", column: "Shipped" })).toThrow(/state or column/)
+    expect(config.parse({ project: "TST", state: "completed" })).toEqual({ project: "TST", state: "completed" })
+  })
+
+  it("issue.assigned fires when a ticket is assigned to the member, once, and not for one assigned before", async () => {
+    const { fake, plan } = setup()
+    fake.syncClock()
+    fake.add({ title: "before", assigneeUserId: "u-person" })
+    const a = fake.add({ title: "a" })
+    const b = fake.add({ title: "b" })
+    const tick = tickers["issue.assigned"](plan, { project: "TST", role: "assignee", to: "alex" })
+    expect(await tick()).toEqual([])
+    await plan.client.call("update_issue", { issueId: a.id, assigneeUserId: "u-person" })
+    await plan.client.call("update_issue", { issueId: b.id, assigneeUserId: "u-bot" })
+    expect(await tick()).toMatchObject([{ issue: { title: "a" }, member: "alex", role: "assignee" }])
+    await plan.client.call("update_issue", { issueId: a.id, labelIds: [200] })
+    expect(await tick()).toEqual([])
+  })
+
+  it("issue.assigned as delegate watches who a ticket is handed to, and to anyone when to is left out", async () => {
+    const { fake, plan } = setup()
+    fake.syncClock()
+    const a = fake.add({ title: "a" })
+    const tick = tickers["issue.assigned"](plan, { project: "TST", role: "delegate" })
+    expect(await tick()).toEqual([])
+    await plan.client.call("update_issue", { issueId: a.id, assigneeUserId: "u-person" })
+    expect(await tick()).toEqual([])
+    await plan.client.call("update_issue", { issueId: a.id, delegateUserId: "u-bot" })
+    expect(await tick()).toMatchObject([{ issue: { title: "a", delegate: "fl0-bot" }, member: "fl0-bot", role: "delegate" }])
+  })
+
   it("queue.poll offers the head of the queue every poll", async () => {
     const { fake, plan } = setup()
     const tick = tickers["queue.poll"](plan, { project: "TST", state: "unstarted" })

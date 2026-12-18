@@ -1,17 +1,21 @@
 import { useEffect, useState } from "react"
-import { portOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { Edge, portOf, RUN_SOURCE, suggestKindOf, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import type { FlowPatch } from "../lib/draft.ts"
 import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type NodeLog, type RunSummary } from "../lib/runLog.ts"
 import {
-  checkFlowId, checkId, DEFAULT_BRANCH, edgeFields, flowFields, flowIssues, issuesFor, nodeFields, type Field, type FlowField,
+  checkFlowId, checkId, DEFAULT_BRANCH, descriptionOf, edgeFields, flowFields, flowIssues, issuesFor, labelOf, nodeFields, shownFields, type Field, type FlowField,
 } from "../lib/schemaForm.ts"
 import { useRunHistory } from "../lib/useRunHistory.ts"
+import { AdapterFields } from "./AdapterFields.tsx"
 import { FieldEditor } from "./FieldEditor.tsx"
 import { ChannelPicker } from "./ChannelPicker.tsx"
+import { InfoTip } from "./InfoTip.tsx"
 import { NodeLogView } from "./NodeLogView.tsx"
 import { RunHistoryChart } from "./RunHistoryChart.tsx"
+import { FieldLegend } from "./FieldLegend.tsx"
 import { SkillPicker } from "./SkillPicker.tsx"
 import { NodeIcon } from "../nodes/icons.tsx"
 
@@ -48,11 +52,12 @@ export function Inspector({ flow, issues, selection, flowIds, updateFlow, update
   const shown = tabs.some(([t]) => t === tab) ? tab : "config"
 
   return (
-    <aside className="flex w-96 shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Inspector">
+    <aside className="flex w-[28rem] shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Inspector">
       <div className="flex items-center justify-between p-4 pb-2">
         <div className="min-w-0">
-          <span className="badge badge-outline badge-sm">{selection.kind === "node" ? (list[index] as FlowNode).type : "edge"}</span>
-          <h2 className="mt-1 flex min-w-0 items-center gap-2 text-lg font-bold">
+          {/* A node's icon already says its type; an edge has no icon, so it keeps the badge. */}
+          {selection.kind === "edge" && <span className="badge badge-outline badge-sm">edge</span>}
+          <h2 className={`flex min-w-0 items-center gap-2 text-lg font-bold ${selection.kind === "edge" ? "mt-1" : ""}`}>
             {selection.kind === "node" && <NodeIcon node={list[index] as FlowNode} catalog={catalog} className="shrink-0" />}
             <span className="min-w-0 truncate">{list[index]!.label || selection.id}</span>
           </h2>
@@ -69,7 +74,7 @@ export function Inspector({ flow, issues, selection, flowIds, updateFlow, update
       {/* Keyed by id so typed-but-invalid text belongs to the item it was typed into. */}
       <div key={`${selection.kind}:${selection.id}`} className="flex-1 overflow-y-auto p-4 pt-2">
         {selection.kind === "node"
-          ? <NodeForm tab={shown} flow={flow} node={list[index] as FlowNode} issues={issuesFor(issues, "nodes", list[index]!, index)} update={updateNode} onSelect={onSelect} />
+          ? <NodeForm tab={shown} flow={flow} flowIds={flowIds} node={list[index] as FlowNode} issues={issuesFor(issues, "nodes", list[index]!, index)} update={updateNode} onSelect={onSelect} />
           : <EdgeForm tab={shown} flow={flow} edge={list[index] as FlowEdge} issues={issuesFor(issues, "edges", list[index]!, index)} update={updateEdge} onSelect={onSelect} />}
       </div>
     </aside>
@@ -89,7 +94,7 @@ function FlowInspector({ tab, setTab, ...settings }: FlowProps & { tab: "config"
   const saved = flow.version > 0
 
   return (
-    <aside className="flex w-96 shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Inspector">
+    <aside className="flex w-[28rem] shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Inspector">
       <div className="p-4 pb-2">
         <span className="badge badge-outline badge-sm">flow</span>
         <h2 className="mt-1 truncate text-lg font-bold">{flow.name || flow.id}</h2>
@@ -174,11 +179,20 @@ type FormProps<T> = {
   onSelect(selection: Selection): void
 }
 
-function NodeForm({ tab, flow, node, issues, update, onSelect }: FormProps<FlowNode> & { node: FlowNode }) {
-  const fields = nodeFields(node.type)
+// Fields whose text the engine renders with {{…}} before it is used, so their editors suggest references.
+const TEMPLATED = new Set(["template", "model"])
+
+function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormProps<FlowNode> & { node: FlowNode; flowIds: string[] }) {
   const catalog = useCatalog()
+  // Keys with a list to pick from, such as an adapter's events, become selects.
+  const fields = nodeFields(node.type).map(f => {
+    const options = choicesFor(node, f.key, catalog, flowIds)
+
+    return options ? { ...f, kind: "enum" as const, options } : f
+  })
+  const templates = { flow, nodeId: node.id, catalog }
   const commit = (key: string) => (value: unknown) => {
-    update(node.id, { [key]: value } as Partial<FlowNode>)
+    update(node.id, (key === "adapter" ? adapterPatch(node, value as string | undefined, catalog) : { [key]: value }) as Partial<FlowNode>)
     if (key === "id") onSelect({ kind: "node", id: value as string })
   }
   const editor = (field: Field, tall?: boolean) => (
@@ -190,9 +204,30 @@ function NodeForm({ tab, flow, node, issues, update, onSelect }: FormProps<FlowN
       check={field.key === "id" ? v => checkId("node", v as string, node.id, flow) : undefined}
       issues={issues.get(field.key)}
       tall={tall}
-      templates={field.kind === "template" ? { flow, nodeId: node.id, catalog } : undefined}
+      // A decision's expression and rubric aren't templated, but take the node for their ✨ suggestion.
+      templates={TEMPLATED.has(field.kind) || field.key === "cmd" || suggestKindOf(node.type, field.key) ? templates : undefined}
     />
   )
+  // A trigger's config and a store's args get a field per key once the catalog says what the adapter takes.
+  const adapterInput = (field: Field) => {
+    const trigger = node.type === "trigger"
+    const schema = trigger ? inputSchemaOf(catalog, node.adapter, node.event, "triggers") : node.type === "store" ? inputSchemaOf(catalog, node.adapter, node.op, "ops") : undefined
+    if (!schema) return editor(field)
+
+    return (
+      <fieldset key={field.key} className="fieldset">
+        <FieldLegendFor field={field} />
+        <AdapterFields
+          field={field}
+          value={(node as { config?: Record<string, string>; args?: Record<string, string> })[field.key as "config" | "args"]}
+          schema={schema}
+          templates={trigger ? undefined : templates}
+          issues={issues.get(field.key)}
+          onCommit={commit(field.key)}
+        />
+      </fieldset>
+    )
+  }
 
   if (tab === "run") return <NodeRun flowId={flow.id} nodeId={node.id} />
   if (tab === "output") {
@@ -202,18 +237,25 @@ function NodeForm({ tab, flow, node, issues, update, onSelect }: FormProps<FlowN
       : <Empty title="No output schema">Only agent nodes declare an output schema.</Empty>
   }
 
+  const shown = shownFields(node, fields, issues).filter(f => f.key !== "output")
+
   return (
     <>
       <ItemIssues messages={issues.get("")} />
-      {fields.filter(f => f.key !== "output").map(f => {
-        if (f.key === "skills") return <SkillPicker key={f.key} pinned={node.type === "agent" ? node.skills : []} onChange={commit("skills")} issues={issues.get("skills")} />
-        if (f.kind === "channels" && node.type === "human") return <ChannelPicker key={f.key} flow={flow} nodeId={node.id} channels={node.channels} onChange={commit("channels")} issues={issues.get("channels")} />
+      {shown.filter(f => !POSITION.has(f.key)).map(f => {
+        if (f.key === "skills") return <SkillPicker key={f.key} pinned={node.type === "agent" ? node.skills : []} onChange={commit("skills")} issues={issues.get("skills")} description={f.description} />
+        if (f.kind === "channels" && node.type === "human") return <ChannelPicker key={f.key} flow={flow} nodeId={node.id} channels={node.channels} onChange={commit("channels")} issues={issues.get("channels")} description={f.description} />
+        if ((node.type === "trigger" && f.key === "config") || (node.type === "store" && f.key === "args")) return adapterInput(f)
 
         return editor(f)
       })}
+      {/* A node's position is one thing, so x and y share a line. */}
+      <div className="grid grid-cols-2 gap-3">{shown.filter(f => POSITION.has(f.key)).map(f => editor(f))}</div>
     </>
   )
 }
+
+const POSITION = new Set(["x", "y"])
 
 function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowEdge> & { edge: FlowEdge }) {
   if (tab === "run") return <LastRun />
@@ -232,7 +274,10 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
     <>
       <ItemIssues messages={issues.get("")} />
       {/* The port is the handle the edge was drawn from, so it changes, and a guessed one settles, by redrawing the edge. */}
-      <p className="text-sm">leaves from: <code>{portOf(edge, flow) ?? "?"}</code>{edge.guessed && " (guessed)"}</p>
+      <p className="flex items-center gap-1 text-sm">
+        <span>leaves from: <code>{portOf(edge, flow) ?? "?"}</code>{edge.guessed && " (guessed)"}</span>
+        <InfoTip label="Leaves from" text={edge.from === RUN_SOURCE ? RUN_EDGE : descriptionOf(Edge.shape.port)} />
+      </p>
       <ItemIssues messages={issues.get("port")} />
       {/* `on` is no longer a field, but validation still refuses a node's old failure edge there. */}
       <ItemIssues messages={issues.get("on")} />
@@ -246,16 +291,20 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
           issues={issues.get(field.key)}
         />
       ))}
-      {edge.from === RUN_SOURCE && (
-        <p className="label whitespace-normal">
-          {/* One span, so the label's flex layout keeps the sentence on one line rather than a column per part. */}
-          <span>
-            Taken once, when the run is stopped or a node fails after its retries; <code>output</code> is its reason and kind.
-          </span>
-        </p>
-      )}
     </>
   )
+}
+
+// What the run's error port means, which no schema field describes since `run` is not a node.
+const RUN_EDGE = [
+  "Taken once, when the run's budget runs out, a loop reaches its limit, or a node fails after its retries.",
+  "Its `output` is `{ reason, kind }`; `kind` is the node's cause, such as `script` or `adapter`, or `run:budget` or `run:max_traversals`.",
+  "Later nodes read `{{run.failure.reason}}`. A `when` such as `$exists(nodes.pr.output.number)` takes it only once that node has finished.",
+].join("\n")
+
+// The legend of a field drawn by a widget of its own rather than FieldEditor.
+function FieldLegendFor({ field }: { field: Field }) {
+  return <FieldLegend label={labelOf(field.key)} optional={field.optional} description={field.description} />
 }
 
 function ItemIssues({ messages }: { messages?: string[] }) {

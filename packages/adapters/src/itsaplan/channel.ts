@@ -1,4 +1,4 @@
-import { HumanOptions, readReply } from "@fl0/graph"
+import { HumanOptions, readReply, fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import type { AskRef, ChannelDef } from "../adapter.ts"
 import { couldNotRead, optionsText } from "../channels/options.ts"
@@ -10,7 +10,7 @@ export interface ChannelOptions {
   onError: (source: string, error: unknown) => void
 }
 
-const Config = z.object({ key: z.string().min(1) })
+const Config = z.object({ key: z.string().min(1).meta(fieldHelp(["The ticket to ask on as a comment, such as `{{trigger.issue.key}}` or `PROJ-42`. A reply on the ticket answers."], ["{{trigger.issue.key}}"])) })
 
 // Refs come back from the run's events as plain JSON, so they are parsed rather than trusted.
 // `by` is fl0's own user on the board, so listening needn't find the question among the newest comments.

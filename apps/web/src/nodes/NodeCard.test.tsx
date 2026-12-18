@@ -62,19 +62,38 @@ describe("a handle's label", () => {
     expect(tag).toContain('<span class="handle-label">fail</span>')
   })
 
-  it("is hidden until its handle is hovered", () => {
-    expect(rule(".react-flow__handle .handle-label")).toMatch(/opacity:\s*0;/)
-    expect(rule(".react-flow__handle:hover .handle-label")).toMatch(/opacity:\s*1;/)
+  it("is left off a node's only port", () => {
+    for (const type of NODE_TYPES) {
+      const html = renderToStaticMarkup(<ReactFlowProvider><NodeCard {...({ id: type, data: { node: draftNode(type), invalid: false }, selected: false } as unknown as NodeProps<StepNode>)} /></ReactFlowProvider>)
+      expect(html.includes("handle-label")).toBe(PORTS[type].length > 1)
+    }
+  })
+
+  it("always shows, with no hover needed", () => {
+    expect(rule(".react-flow__handle .handle-label")).not.toMatch(/opacity:\s*0;/)
+    expect(css).not.toContain(".react-flow__handle:hover .handle-label")
+  })
+
+  it("leaves a loop handle and the no port's spare side undrawn while no edge uses them", () => {
+    expect(rule(".react-flow__handle.handle-unseen")).toMatch(/opacity:\s*0;/)
+    for (const type of NODE_TYPES) {
+      for (const h of handles(type)) expect(h.tag.includes("handle-unseen")).toBe(h.id.startsWith("loop-") || h.id === "no-top")
+    }
+  })
+
+  it("sits inside the node: left of a right handle, under a top one, over a bottom one", () => {
+    expect(rule(".react-flow__handle-right .handle-label")).toMatch(/right:\s*calc\(100% \+ 3px\)/)
+    expect(rule(".react-flow__handle-top .handle-label")).toMatch(/top:\s*calc\(100% \+ 2px\)/)
+    expect(rule(".react-flow__handle-bottom .handle-label")).toMatch(/bottom:\s*calc\(100% \+ 2px\)/)
   })
 })
 
-describe("a bottom handle's label", () => {
-  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8")
-
-  it("sits below the handle, outside the node", () => {
-    const at = css.indexOf(".react-flow__handle-bottom .handle-label {")
-    expect(at).toBeGreaterThan(-1)
-    expect(css.slice(at, css.indexOf("}", at))).toMatch(/top:\s*calc\(100% \+ 4px\)/)
+describe("an input handle", () => {
+  it("is drawn on every node that has one", () => {
+    for (const type of NODE_TYPES) {
+      const input = handles(type).find(h => h.id === "in")
+      if (input) expect(input.tag).toContain("handle-in")
+    }
   })
 })
 
