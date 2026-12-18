@@ -173,7 +173,7 @@ const FORMAT = [
   "   {\"kind\": \"question\", \"question\": \"<one short question>\", \"choices\": [\"<answer>\", …]}",
   "   {\"kind\": \"flow\", \"summary\": \"<one or two sentences: what the Flow does>\", \"flow\": { <the whole Flow> }}",
   "Give `choices` (two to five short answers) whenever the question has likely answers.",
-  "The Flow has `id`, `name`, `policy`, `workspace`, `nodes` and `edges`. Leave out `version` and the nodes' `x` and `y`: fl0 sets them.",
+  "The Flow has `id`, `name`, `policy`, `workspace`, `nodes` and `edges`. Leave out `version`, `format` and the nodes' `x` and `y`: fl0 sets them.",
 ].join("\n")
 
 export function flowSystemPrompt(ctx: FlowSuggestContext): string {
@@ -334,7 +334,8 @@ export function layOut(nodes: Positioned[], edges: Linked[]): Map<string, { x: n
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
 // Sets what fl0 owns: the id and version, and positions (kept from the canvas for nodes it already had).
-export function shapeDraft(raw: Record<string, unknown>, base: Record<string, unknown> | undefined, savedIds: string[]): Record<string, unknown> {
+// A `format` the model copied is dropped, so every draft is migrated from format 1 and an edge drafted without a port gets one.
+export function shapeDraft({ format: _, ...raw }: Record<string, unknown>, base: Record<string, unknown> | undefined, savedIds: string[]): Record<string, unknown> {
   const id = base && typeof base.id === "string" ? base.id : freeId(String(raw.id ?? raw.name ?? ""), savedIds)
   const version = base && typeof base.version === "number" ? base.version : 0
   if (!Array.isArray(raw.nodes)) return { ...raw, id, version }

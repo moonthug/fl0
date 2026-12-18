@@ -9,7 +9,7 @@ import { z } from "zod"
 import { createApp } from "./app.ts"
 import { FlowFolder } from "./flows.ts"
 import { SuggestError } from "./suggest.ts"
-import { FLOW_REPAIR_ROUNDS, GRID_X, claudeFlowSuggest, layOut, parseFlowAnswer, type FlowCall, type FlowSuggestFn } from "./suggest-flow.ts"
+import { FLOW_REPAIR_ROUNDS, GRID_X, claudeFlowSuggest, layOut, parseFlowAnswer, shapeDraft, type FlowCall, type FlowSuggestFn } from "./suggest-flow.ts"
 
 const adapters = { github: { ops: { comment: { input: z.object({ repo: z.string(), number: z.string(), body: z.string() }) } }, triggers: { "pr.opened": { config: z.object({}) } } } }
 
@@ -279,6 +279,37 @@ describe("laying a draft out", () => {
     )
 
     expect([...at.entries()].map(([id, p]) => `${id}:${p.x / GRID_X}`)).toEqual(["start:0", "build:1", "check:2", "done:3", "oops:3"])
+  })
+})
+
+describe("shaping a draft", () => {
+  const at = { x: 0, y: 0 }
+  // A decision edge drafted the format 1 way: no port, and a `when` that says which way it goes.
+  const drafted = (format?: number) => ({
+    ...(format !== undefined && { format }),
+    id: "sort",
+    name: "Sort",
+    policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Go", source: "manual" },
+      { id: "ok", type: "decision", label: "Ok?", mode: "expr", expr: "trigger.ok" },
+      { id: "good", type: "end", label: "Good" },
+      { id: "bad", type: "end", label: "Bad" },
+    ],
+    edges: [{ id: "s-ok", from: "start", to: "ok" }, { id: "ok-good", from: "ok", to: "good", when: "output = true" }, { id: "ok-bad", from: "ok", to: "bad", when: "output = false" }],
+  })
+
+  it.each([undefined, 2, 99])("drops a format of %s the model gave, so the draft is migrated from format 1", format => {
+    const base = { id: "sort", version: 3, format: 2, nodes: [{ id: "start", ...at }] }
+    const shaped = shapeDraft(drafted(format), base, [])
+
+    expect(shaped).not.toHaveProperty("format")
+    const result = validateFlow(shaped)
+    expect(result.ok && result.flow.edges.map(e => e.port)).toEqual(["out", "yes", "no"])
+  })
+
+  it("drops it from a draft with no nodes too", () => {
+    expect(shapeDraft({ name: "Empty", format: 2 }, undefined, [])).not.toHaveProperty("format")
   })
 })
 
