@@ -300,7 +300,10 @@ describe("Engine", () => {
     )
     await engine.run(engine.start(f, {}))
 
-    expect(readFileSync(join(workspace, "seen"), "utf8").trim()).toBe("a b join")
+    // a and b run side by side, so only the join's place is fixed.
+    const seen = readFileSync(join(workspace, "seen"), "utf8").trim().split(" ")
+    expect(seen.slice(0, 2).sort()).toEqual(["a", "b"])
+    expect(seen.slice(2)).toEqual(["join"])
   })
 
   it("records why a stopped run was stopped, from the abort reason", async () => {

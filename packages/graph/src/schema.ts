@@ -348,6 +348,11 @@ export const Policy = z.object({
     "Must be less than the budget; left out, it is 10% of it.",
   ], [0.5])),
   // Counted by the watcher, over the Runs its triggers start; a Run waiting on a person doesn't count.
+  // Each agent Node starts a Claude Code process, so a wide fan-out is held to this many at a time.
+  maxAgents: z.number().int().positive().default(2).meta(fieldHelp([
+    "The most agent nodes a run has going at once, since each starts a Claude Code process. Defaults to `2`.",
+    "Further ones wait for a slot, in the Flow's order. Other nodes that are ready all run side by side.",
+  ], [2])),
   maxRuns: z.number().int().positive().optional().meta(fieldHelp([
     "The most runs of this Flow its triggers may have going at once. Further ones wait their turn, oldest first.",
     "Left out, there is no limit. A run started by hand isn't counted or held back.",

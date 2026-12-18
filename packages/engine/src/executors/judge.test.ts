@@ -30,7 +30,7 @@ function context(extra: Partial<RunContext> = {}): RunContext {
     runId: "r1",
     data: { run: { id: "r1" }, trigger: { title: "FL0-41" }, nodes: { plan: { output: { files: 3 } } } },
     workspace: tmpdir(),
-    policy: { budgetUsd: 5, minNodeUsd: 1, guard: [], protect: [] },
+    policy: { budgetUsd: 5, minNodeUsd: 1, maxAgents: 2, guard: [], protect: [] },
     remainingUsd: 4,
     edges: [edge("yes"), edge("no")],
     ...extra,

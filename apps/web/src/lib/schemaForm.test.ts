@@ -160,7 +160,7 @@ const flow: Flow = {
   id: "f",
   name: "F",
   version: 1,
-  policy: { budgetUsd: 1, minNodeUsd: 1, guard: [], protect: [] },
+  policy: { budgetUsd: 1, minNodeUsd: 1, maxAgents: 2, guard: [], protect: [] },
   workspace: { type: "shared" },
   nodes: [
     { id: "start", label: "Start", x: 0, y: 0, join: "any", type: "trigger", source: "manual", config: {} },

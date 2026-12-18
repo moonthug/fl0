@@ -3,7 +3,13 @@ import { Edge, FlowFields, Node, Policy, Retry, Workspace } from "./schema.ts"
 
 describe("Policy", () => {
   it("defaults minNodeUsd to $1 and leaves reserveUsd for the engine to work out", () => {
-    expect(Policy.parse({ budgetUsd: 10 })).toEqual({ budgetUsd: 10, minNodeUsd: 1, guard: [], protect: [] })
+    expect(Policy.parse({ budgetUsd: 10 })).toEqual({ budgetUsd: 10, minNodeUsd: 1, maxAgents: 2, guard: [], protect: [] })
+  })
+
+  it("runs at most two agent Nodes at once unless maxAgents says otherwise, and refuses a cap below one", () => {
+    expect(Policy.parse({ budgetUsd: 10 }).maxAgents).toBe(2)
+    expect(Policy.parse({ budgetUsd: 10, maxAgents: 4 }).maxAgents).toBe(4)
+    for (const maxAgents of [0, 1.5]) expect(Policy.safeParse({ budgetUsd: 10, maxAgents }).success).toBe(false)
   })
 
   it("keeps a reserve and minimum it is given", () => {

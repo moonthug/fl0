@@ -62,7 +62,7 @@ describe("describeTrigger", () => {
 
 describe("describeFlows", () => {
   const flow = (nodes: Trigger[]): Flow =>
-    ({ id: "two", name: "Two", version: 1, policy: { budgetUsd: 1, minNodeUsd: 1, guard: [], protect: [] }, workspace: { type: "shared" }, nodes, edges: [] })
+    ({ id: "two", name: "Two", version: 1, policy: { budgetUsd: 1, minNodeUsd: 1, maxAgents: 2, guard: [], protect: [] }, workspace: { type: "shared" }, nodes, edges: [] })
 
   it("puts one indented line under a flow for each trigger", () => {
     const entries: FlowEntry[] = [
