@@ -20,6 +20,7 @@ const Base = z.object({
 const ReadyConfig = Base.extend({
   state: StateType.default("unstarted").meta(fieldHelp(["The kind of column a ticket must be in to count as ready. Defaults to `unstarted`."])),
   delegate: z.string().min(1).optional().meta(fieldHelp(["Only tickets delegated to this member, by username, such as the bot user fl0 acts as: `build-bot`. Left out, any ticket."], ["build-bot"])),
+  type: z.string().min(1).optional().meta(fieldHelp(["Only tickets of this type, by name, such as `Bug`. Left out, every type."], ["Bug"])),
 })
 const QueueConfig = ReadyConfig.extend({
   concurrency: z.coerce.number().int().positive().default(1).meta(fieldHelp(["How many runs may work the queue at once, each on its own ticket. Defaults to `1`."])),
@@ -110,7 +111,7 @@ function changes<V>(plan: Plan, projectKey: string, value: (raw: RawIssue, proje
 
 export const tickers = {
   "issue.ready": (plan: Plan, c: z.infer<typeof ReadyConfig>, memory?: TriggerMemory): Tick<{ issue: Issue }> =>
-    arrivals(async () => (await plan.ready(c.project, c.state, c.delegate)).map(issue => ({ issue })), p => p.issue.id, memory),
+    arrivals(async () => (await plan.ready(c.project, c.state, c.delegate, c.type)).map(issue => ({ issue })), p => p.issue.id, memory),
 
   "issue.labelled": (plan: Plan, c: z.infer<typeof LabelledConfig>, memory?: TriggerMemory): Tick<{ issue: Issue; label: string }> =>
     arrivals(async () => {
@@ -195,7 +196,7 @@ export const tickers = {
 
   // Offers the head of the queue on every poll; the Run it starts is expected to move it on.
   "queue.poll": (plan: Plan, c: z.infer<typeof ReadyConfig>): Tick<{ issue: Issue }> => async () => {
-    const head = (await plan.ready(c.project, c.state, c.delegate))[0]
+    const head = (await plan.ready(c.project, c.state, c.delegate, c.type))[0]
     return head ? [{ issue: head }] : []
   },
 } satisfies Record<string, (plan: Plan, config: never, memory?: TriggerMemory) => Tick<unknown>>
@@ -310,7 +311,7 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
         let failed = false
         try {
           const planned = await plan()
-          const ready = await planned.ready(cfg.project, cfg.state, cfg.delegate)
+          const ready = await planned.ready(cfg.project, cfg.state, cfg.delegate, cfg.type)
           // A ticket out of the ready list has left the queue, so its return is new work; a blocked or parked one counts as left too.
           const present = new Set(ready.map(i => i.key))
           for (const key of worked) {

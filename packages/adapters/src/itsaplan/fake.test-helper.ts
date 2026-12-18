@@ -22,7 +22,7 @@ export function fakePlan() {
       { id: 204, name: "canvas" },
       { id: 205, name: "proposed" },
     ],
-    issueTypes: [{ id: 300, name: "Feature", isDefault: true }],
+    issueTypes: [{ id: 300, name: "Feature", isDefault: true }, { id: 301, name: "Bug", isDefault: false }],
     assignees: [
       { userId: "u-person", name: "alex", username: "alex" },
       { userId: "u-bot", name: "fl0 Bot", username: "fl0-bot" },

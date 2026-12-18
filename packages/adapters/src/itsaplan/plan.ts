@@ -189,7 +189,7 @@ export class Plan {
   }
 
   // Issues in a column of this stateType that nothing open blocks and no hold label parks; with a delegate, only the ones handed to that agent.
-  async ready(projectKey: string, state: StateType, delegate?: string): Promise<Issue[]> {
+  async ready(projectKey: string, state: StateType, delegate?: string, type?: string): Promise<Issue[]> {
     const project = await this.project(projectKey)
     const handedTo = delegate ? { delegateUserId: project.memberId(delegate) } : {}
     const [columns, blocked] = await Promise.all([
@@ -198,9 +198,13 @@ export class Plan {
     ])
     const blockedIds = new Set(blocked.map(i => i.id))
     const hold = project.holdLabelIds()
+    // A type that isn't the project's fails here, so a misspelt one doesn't quietly match nothing.
+    const typeId = type ? project.typeId(type) : undefined
+
     return columns
       .flat()
       .filter(i => !i.archived && !blockedIds.has(i.id) && !i.labelIds.some(l => hold.has(l)))
+      .filter(i => typeId === undefined || i.typeId === typeId)
       .map(i => project.toIssue(i))
       .sort(byQueueOrder)
   }
