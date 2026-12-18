@@ -17,8 +17,8 @@ export interface PlanConfig {
 
 // Env wins so CI and pinned runs need no Claude Code config; the token is never stored in the repo.
 export async function resolvePlanConfig(
-  env: NodeJS.ProcessEnv = process.env,
-  claudeConfigPath = join(homedir(), ".claude.json"),
+  env: Record<string, string | undefined> = process.env,
+  claudeConfigPath: string = join(homedir(), ".claude.json"),
 ): Promise<PlanConfig> {
   if (env.FL0_ITSAPLAN_URL) {
     const headers: Record<string, string> = {}
@@ -30,7 +30,7 @@ export async function resolvePlanConfig(
   try {
     parsed = JSON.parse(await readFile(claudeConfigPath, "utf8"))
   } catch {
-    throw new Error(`itsaplan: set FL0_ITSAPLAN_URL, or add an MCP server "${server}" to ${claudeConfigPath}`)
+    throw new Error(`itsaplan: set adapters.itsaplan.url in fl0.yaml or FL0_ITSAPLAN_URL, or add an MCP server "${server}" to ${claudeConfigPath}`)
   }
   const entry = parsed.mcpServers?.[server]
   if (!entry?.url) throw new Error(`itsaplan: no MCP server "${server}" with a url in ${claudeConfigPath}`)

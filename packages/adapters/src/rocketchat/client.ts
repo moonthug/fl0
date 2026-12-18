@@ -18,7 +18,7 @@ export function resolveRocketChatConfig(env: Record<string, string | undefined> 
   const missing = [!url && "FL0_ROCKETCHAT_URL", !userId && "FL0_ROCKETCHAT_USER_ID", !token && "FL0_ROCKETCHAT_TOKEN"].filter(Boolean) as string[]
   if (missing.length) {
     const names = missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}` : missing[0]
-    throw new Error(`the rocketchat adapter needs ${names} set in the environment`)
+    throw new Error(`the rocketchat adapter needs ${names} set in the environment, or adapters.rocketchat in fl0.yaml`)
   }
   return { url: url!.replace(/\/+$/, ""), userId: userId!, token: token! }
 }

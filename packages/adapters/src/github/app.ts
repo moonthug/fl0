@@ -1,5 +1,6 @@
 import { createPrivateKey, sign, type KeyObject } from "node:crypto"
 import { readFileSync } from "node:fs"
+import { expandHome } from "../settings.ts"
 
 export interface GithubAppDeps {
   fetch?: typeof fetch
@@ -28,7 +29,7 @@ export class GithubApp {
     this.now = deps.now ?? Date.now
   }
 
-  static fromEnv(env: NodeJS.ProcessEnv, deps: GithubAppDeps = {}): GithubApp | undefined {
+  static fromEnv(env: Record<string, string | undefined>, deps: GithubAppDeps = {}): GithubApp | undefined {
     const id = env.FL0_GITHUB_APP_ID
     const keyPath = env.FL0_GITHUB_APP_KEY
     if (!id && !keyPath) return undefined
@@ -37,7 +38,7 @@ export class GithubApp {
 
     let pem: string
     try {
-      pem = (deps.readFile ?? (p => readFileSync(p, "utf8")))(keyPath)
+      pem = (deps.readFile ?? (p => readFileSync(p, "utf8")))(expandHome(keyPath))
     } catch {
       throw new Error(`github: FL0_GITHUB_APP_KEY points at ${keyPath}, which can't be read`)
     }
