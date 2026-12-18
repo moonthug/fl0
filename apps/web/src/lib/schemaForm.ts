@@ -194,7 +194,7 @@ export function flowFields(workspace: Flow["workspace"]): FlowField[] {
 
   return [
     ...of("flow", FlowFields.shape, ["id", "name"]),
-    ...of("policy", Policy.shape, ["budgetUsd", "maxRuns", "guard", "protect"]),
+    ...of("policy", Policy.shape, ["budgetUsd", "maxAgents", "maxRuns", "guard", "protect"]),
     { ...workspaceType, group: "workspace" },
     ...(workspace.type === "worktree" ? of("workspace", worktree.shape, ["branch"]) : []),
   ]
@@ -332,6 +332,7 @@ const LABELS: Record<string, string> = {
   join: "Join incoming edges",
   when: "When (JSONata)",
   budgetUsd: "Budget (USD)",
+  maxAgents: "Agents at once",
   maxRuns: "Runs at once",
   timeoutSec: "Timeout (seconds)",
   timeoutMin: "Timeout (minutes)",
