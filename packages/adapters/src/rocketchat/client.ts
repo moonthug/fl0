@@ -1,5 +1,6 @@
 import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
+import { CREDENTIALS_IN_URL, hasCredentials } from "../settings.ts"
 
 // A #name is looked up on the server; anything else is taken as a room id.
 export const RoomRef = z.string().regex(/^(#[^\s#]+|[A-Za-z0-9]+)$/, "a room #name or a room id").meta(fieldHelp(["The room, as `#name` or its id, such as `#builds`."], ["#builds"]))
@@ -11,15 +12,18 @@ export interface RocketChatConfig {
 }
 
 // Read on connect, never at import, so validate and tests run without the env vars.
-export function resolveRocketChatConfig(env: Record<string, string | undefined> = process.env): RocketChatConfig {
+export function resolveRocketChatConfig(env: Record<string, string | undefined>): RocketChatConfig {
   const url = env.FL0_ROCKETCHAT_URL?.trim()
   const userId = env.FL0_ROCKETCHAT_USER_ID?.trim()
   const token = env.FL0_ROCKETCHAT_TOKEN?.trim()
   const missing = [!url && "FL0_ROCKETCHAT_URL", !userId && "FL0_ROCKETCHAT_USER_ID", !token && "FL0_ROCKETCHAT_TOKEN"].filter(Boolean) as string[]
   if (missing.length) {
     const names = missing.length > 1 ? `${missing.slice(0, -1).join(", ")} and ${missing.at(-1)}` : missing[0]
-    throw new Error(`the rocketchat adapter needs ${names} set in the environment`)
+    throw new Error(`the rocketchat adapter needs ${names} set in the environment, or adapters.rocketchat in fl0.yaml`)
   }
+  // The url shows in every request's error, so a password in it would too; it is refused without being repeated.
+  if (hasCredentials(url!)) throw new Error(`the rocketchat adapter's url ${CREDENTIALS_IN_URL}`)
+
   return { url: url!.replace(/\/+$/, ""), userId: userId!, token: token! }
 }
 
@@ -30,11 +34,13 @@ export interface RocketChatAppConfig {
 }
 
 // The fl0 App is optional: unset means plain-text questions, half set is a mistake worth stopping on.
-export function resolveRocketChatAppConfig(env: Record<string, string | undefined> = process.env): RocketChatAppConfig | undefined {
+export function resolveRocketChatAppConfig(env: Record<string, string | undefined>): RocketChatAppConfig | undefined {
   const url = env.FL0_ROCKETCHAT_APP_URL?.trim()
   const secret = env.FL0_ROCKETCHAT_APP_SECRET?.trim()
   if (!url && !secret) return undefined
   if (!url || !secret) throw new Error(`the rocketchat adapter needs ${url ? "FL0_ROCKETCHAT_APP_SECRET" : "FL0_ROCKETCHAT_APP_URL"} set too, or neither, to use the fl0 App`)
+  if (hasCredentials(url)) throw new Error(`the rocketchat adapter's app.url ${CREDENTIALS_IN_URL}`)
+
   return { url: url.replace(/\/+$/, ""), secret }
 }
 
@@ -153,6 +159,13 @@ export class RocketChatClient {
       id.catch(() => this.rooms.delete(ref))
     }
     return id
+  }
+
+  // Asks the server about the room, by #name or by id, so an id is checked too; room() takes an id on trust.
+  async roomInfo(ref: string): Promise<{ _id: string }> {
+    const query: Record<string, string> = ref.startsWith("#") ? { roomName: ref.slice(1) } : { roomId: ref }
+
+    return (await this.request<{ room: { _id: string } }>("GET", "rooms.info", { query })).room
   }
 
   async send(rid: string, msg: string, tmid?: string): Promise<Message> {

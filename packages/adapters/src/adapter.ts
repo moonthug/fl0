@@ -1,5 +1,6 @@
 import type { HumanAnswer, HumanOptions } from "@fl0/graph"
 import type { z } from "zod"
+import type { AdapterSettings, CheckResult } from "./settings.ts"
 
 // What a Run's end resolves to when it was accepted but never started, as when the watcher stops with it still queued.
 export const NOT_STARTED = Symbol("fl0.notStarted")
@@ -66,7 +67,11 @@ export interface Adapter {
   id: string
   // Without one the canvas draws a generic plug.
   icon?: AdapterIcon
+  // What it reads under `adapters.<id>` in fl0.yaml, and how to set it up; without one it needs nothing.
+  settings?: AdapterSettings
   connect(): Promise<void>
+  // Connects with its settings and says, in plain words and without a secret, who it acts as or what to fix.
+  check?(): Promise<CheckResult>
   triggers: Record<string, TriggerDef>
   ops: Record<string, OpDef>
   // Places a human node can ask, by type name.

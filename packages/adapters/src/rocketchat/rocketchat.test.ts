@@ -477,9 +477,9 @@ describe("secrets and config", () => {
     await expect(adapter.connect()).rejects.toThrow(/FL0_ROCKETCHAT_URL, FL0_ROCKETCHAT_USER_ID and FL0_ROCKETCHAT_TOKEN/)
     vi.stubEnv("FL0_ROCKETCHAT_URL", "https://chat.example/")
     vi.stubEnv("FL0_ROCKETCHAT_USER_ID", "u1")
-    expect(() => resolveRocketChatConfig()).toThrow(/needs FL0_ROCKETCHAT_TOKEN set/)
+    expect(() => resolveRocketChatConfig(process.env)).toThrow(/needs FL0_ROCKETCHAT_TOKEN set/)
     vi.stubEnv("FL0_ROCKETCHAT_TOKEN", "t")
-    expect(resolveRocketChatConfig()).toEqual({ url: "https://chat.example", userId: "u1", token: "t" })
+    expect(resolveRocketChatConfig(process.env)).toEqual({ url: "https://chat.example", userId: "u1", token: "t" })
   })
 
   it("connect() checks the token with me, and retries after a failure", async () => {

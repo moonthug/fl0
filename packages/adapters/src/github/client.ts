@@ -2,8 +2,14 @@ import { execa } from "execa"
 import { GithubApp, type Identity } from "./app.ts"
 import { execaGh, type Gh, GH_MISSING, GhError, ghMissing, repoFromRemote } from "./gh.ts"
 import { pushEnv } from "./ops.ts"
+import { githubSettings, type GithubSettings } from "./settings.ts"
+import { type Env, resolveSettings } from "../settings.ts"
 
 export interface GithubOptions {
+  // `adapters.github` from fl0.yaml; each FL0_GITHUB_* variable that is set wins over it.
+  settings?: GithubSettings
+  // Where FL0_GITHUB_* is read from, process.env unless a test or the config loader passes its own.
+  env?: Env
   // owner/repo; else FL0_GITHUB_REPO, else read from the cwd's origin remote.
   repo?: string
   // A gh account to act as when it isn't gh's active one; else FL0_GITHUB_ACCOUNT.
@@ -25,6 +31,8 @@ export interface GithubOptions {
   now?: () => number
   onError?: (err: Error) => void
 }
+
+const NO_REPO = "github: no repo; set adapters.github.repo in fl0.yaml or FL0_GITHUB_REPO, or run fl0 in a folder whose origin is on GitHub"
 
 export type SignCommits = "off" | "github"
 const SIGN_MODES: readonly string[] = ["off", "github"]
@@ -53,10 +61,15 @@ export class GithubClient {
 
   // Read when asked, so it is right before connect() too; never needs a signing key on this machine, only the App's token.
   get signCommits(): SignCommits {
-    const sign = this.options.signCommits ?? (process.env.FL0_GITHUB_SIGN_COMMITS || "off")
+    const sign = this.options.signCommits ?? (this.vars().FL0_GITHUB_SIGN_COMMITS || "off")
     if (!SIGN_MODES.includes(sign)) throw new Error(`github: FL0_GITHUB_SIGN_COMMITS is ${sign}; use off or github`)
 
     return sign as SignCommits
+  }
+
+  // The settings as FL0_GITHUB_* variables, read when asked so a changed environment is seen.
+  vars(): Record<string, string> {
+    return resolveSettings(githubSettings, this.options.settings, this.options.env ?? process.env).env
   }
 
   get gitBase(): string {
@@ -76,7 +89,7 @@ export class GithubClient {
     if (override) return override
     await this.connect()
     const repo = this.defaultRepo
-    if (!repo) throw new Error("github: no repo; set FL0_GITHUB_REPO or pass repo")
+    if (!repo) throw new Error(NO_REPO)
 
     return repo
   }
@@ -148,11 +161,12 @@ export class GithubClient {
   private async resolve() {
     // An unknown mode fails connect, not only the first push.
     void this.signCommits
-    this.defaultRepo = this.options.repo ?? process.env.FL0_GITHUB_REPO ?? (await this.originRepo())
-    if (!this.defaultRepo) throw new Error("github: no repo; set FL0_GITHUB_REPO or pass repo")
+    const vars = this.vars()
+    this.defaultRepo = this.options.repo ?? vars.FL0_GITHUB_REPO ?? (await this.originRepo())
+    if (!this.defaultRepo) throw new Error(NO_REPO)
 
-    this.app = this.options.app === undefined ? GithubApp.fromEnv(process.env, { fetch: this.options.fetch }) : (this.options.app ?? undefined)
-    const account = this.options.account ?? process.env.FL0_GITHUB_ACCOUNT
+    this.app = this.options.app === undefined ? GithubApp.fromEnv(vars, { fetch: this.options.fetch }) : (this.options.app ?? undefined)
+    const account = this.options.account ?? vars.FL0_GITHUB_ACCOUNT
     if (this.app) {
       this.env = { GH_TOKEN: await this.app.token(this.defaultRepo) }
     } else if (account) {
@@ -167,7 +181,7 @@ export class GithubClient {
     if (check.exitCode !== 0) throw new GhError(["repo", "view"], check)
   }
 
-  private async originRepo(): Promise<string | undefined> {
+  async originRepo(): Promise<string | undefined> {
     const remote = await execa("git", ["remote", "get-url", "origin"], { cwd: this.options.cwd, reject: false })
 
     return remote.exitCode === 0 ? repoFromRemote(remote.stdout) : undefined

@@ -3,6 +3,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
+import { CREDENTIALS_IN_URL, hasCredentials } from "../settings.ts"
 
 // The seam tests stub: one itsaplan MCP tool call in, its unwrapped `data` out.
 export interface PlanClient {
@@ -17,24 +18,31 @@ export interface PlanConfig {
 
 // Env wins so CI and pinned runs need no Claude Code config; the token is never stored in the repo.
 export async function resolvePlanConfig(
-  env: NodeJS.ProcessEnv = process.env,
-  claudeConfigPath = join(homedir(), ".claude.json"),
+  env: Record<string, string | undefined>,
+  claudeConfigPath: string = join(homedir(), ".claude.json"),
 ): Promise<PlanConfig> {
   if (env.FL0_ITSAPLAN_URL) {
     const headers: Record<string, string> = {}
     if (env.FL0_ITSAPLAN_TOKEN) headers.Authorization = `Bearer ${env.FL0_ITSAPLAN_TOKEN}`
-    return { url: env.FL0_ITSAPLAN_URL, headers }
+    return withoutCredentials({ url: env.FL0_ITSAPLAN_URL, headers }, "url")
   }
   const server = env.FL0_ITSAPLAN_SERVER ?? "plan"
   let parsed: { mcpServers?: Record<string, { url?: string; headers?: Record<string, string> }> }
   try {
     parsed = JSON.parse(await readFile(claudeConfigPath, "utf8"))
   } catch {
-    throw new Error(`itsaplan: set FL0_ITSAPLAN_URL, or add an MCP server "${server}" to ${claudeConfigPath}`)
+    throw new Error(`itsaplan: set adapters.itsaplan.url in fl0.yaml or FL0_ITSAPLAN_URL, or add an MCP server "${server}" to ${claudeConfigPath}`)
   }
   const entry = parsed.mcpServers?.[server]
   if (!entry?.url) throw new Error(`itsaplan: no MCP server "${server}" with a url in ${claudeConfigPath}`)
-  return { url: entry.url, headers: entry.headers ?? {} }
+  return withoutCredentials({ url: entry.url, headers: entry.headers ?? {} }, `MCP server "${server}"'s url in ${claudeConfigPath}`)
+}
+
+// A password in the url would show in every error that names it, so it is refused without being repeated.
+function withoutCredentials(config: PlanConfig, what: string): PlanConfig {
+  if (hasCredentials(config.url)) throw new Error(`itsaplan: ${what} ${CREDENTIALS_IN_URL}`)
+
+  return config
 }
 
 // Itsaplan tools answer with {ok, status, data} as JSON text; errors never echo request headers.
