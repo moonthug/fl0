@@ -1,7 +1,8 @@
+import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 
 // A #name is looked up on the server; anything else is taken as a room id.
-export const RoomRef = z.string().regex(/^(#[^\s#]+|[A-Za-z0-9]+)$/, "a room #name or a room id")
+export const RoomRef = z.string().regex(/^(#[^\s#]+|[A-Za-z0-9]+)$/, "a room #name or a room id").meta(fieldHelp(["The room, as `#name` or its id, such as `#builds`."], ["#builds"]))
 
 export interface RocketChatConfig {
   url: string
@@ -57,6 +58,8 @@ export interface Message {
   ts?: unknown
   _updatedAt?: unknown
   mentions?: { _id?: string; username?: string }[]
+  // By emoji, such as ":+1:", the usernames that reacted with it.
+  reactions?: Record<string, { usernames: string[] }>
   // UIKit blocks; the fl0 App carries a click's answer in one of these.
   blocks?: { blockId?: unknown }[]
 }

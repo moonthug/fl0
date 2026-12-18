@@ -75,10 +75,10 @@ describe("NodeIcon", () => {
     ["lucide", { type: "script", cmd: ["true"] }],
     ["brand", { type: "agent", prompt: "", output: {} }],
     ["adapter", { type: "store", adapter: "itsaplan", op: "x" }],
-  ])("draws a %s icon at 16px, hidden from assistive tech", (_, fields) => {
+  ])("draws a %s icon at 20px, hidden from assistive tech", (_, fields) => {
     const svg = render(fields)
     expect(svg).toMatch(/^<svg[^>]*aria-hidden="true"/)
-    expect(svg).toMatch(/^<svg[^>]*width="16"[^>]*height="16"|^<svg[^>]*height="16"[^>]*width="16"/)
+    expect(svg).toMatch(/^<svg[^>]*width="20"[^>]*height="20"|^<svg[^>]*height="20"[^>]*width="20"/)
   })
 
   it("draws an adapter's own markup in its own viewBox, in the theme colour", () => {

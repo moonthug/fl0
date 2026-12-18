@@ -1,6 +1,8 @@
 import { describe as group, expect, it } from "vitest"
 import { Node, validateFlow, type Flow } from "@fl0/graph"
-import { checkFlowId, checkId, edgeFields, flowFields, flowIssues, issuesFor, labelOf, nodeFields, readField, sameRaw, toRaw, type Field } from "./schemaForm.ts"
+import {
+  checkFlowId, checkId, CLAUDE_MODELS, describe, descriptionOf, type Schema, edgeFields, flowFields, flowIssues, issuesFor, labelOf, newRetry, nodeFields, readField, RETRY_KINDS, sameRaw, shapeOf, shownFields, toRaw, type Field,
+} from "./schemaForm.ts"
 
 const field = <F extends Field>(fields: F[], key: string) => fields.find(f => f.key === key)!
 const agent = nodeFields("agent")
@@ -26,8 +28,8 @@ group("nodeFields", () => {
     expect(field(agent, "label").kind).toBe("text")
     expect(field(agent, "skills").kind).toBe("list")
     expect(field(agent, "output").kind).toBe("json")
-    expect(field(agent, "retry")).toMatchObject({ kind: "json", optional: true })
-    for (const type of ["script", "gate", "store"] as const) expect(field(nodeFields(type), "retry").kind).toBe("json")
+    expect(field(agent, "retry")).toMatchObject({ kind: "retry", optional: true })
+    for (const type of ["script", "gate", "store"] as const) expect(field(nodeFields(type), "retry").kind).toBe("retry")
     expect(nodeFields("decision").some(f => f.key === "retry")).toBe(false)
   })
 
@@ -39,26 +41,30 @@ group("nodeFields", () => {
     expect(readField(options, '{"kind":"choice","choices":[]}').ok).toBe(false)
   })
 
-  it("shows retry's keys and defaults, and the failure kinds each node type can retry on", () => {
-    const retry = field(agent, "retry")
-    expect(JSON.parse(retry.placeholder!)).toEqual({ maxAttempts: 3, intervalSec: 5, backoffRate: 2, maxDelaySec: 300, on: ["agent:error_during_execution"] })
-    expect(readField(retry, retry.placeholder!)).toMatchObject({ ok: true })
-    expect(retry.help).toMatch(/counts the first/)
-    expect(retry.help).toContain("agent:error_during_execution")
-    expect(retry.help).toContain("agent:error_max_turns")
-    expect(field(nodeFields("script"), "retry").help).toContain("script")
-    expect(field(nodeFields("gate"), "retry").help).toContain("script")
-    expect(field(nodeFields("store"), "retry").help).toContain("adapter")
-    expect(field(nodeFields("store"), "retry").help).toContain("Kinds here: adapter.")
-    expect(retry.help).toContain("multiplied by backoffRate")
-    // Each type's example retries a kind that type can fail with.
-    expect(JSON.parse(field(nodeFields("script"), "retry").placeholder!).on).toEqual(["script"])
-    expect(JSON.parse(field(nodeFields("gate"), "retry").placeholder!).on).toEqual(["script"])
-    expect(JSON.parse(field(nodeFields("store"), "retry").placeholder!).on).toEqual(["adapter"])
+  it("offers each node type's failure kinds to retry on, and a new retry that its schema accepts", () => {
+    expect(field(agent, "retry").options).toEqual(["agent:error_during_execution", "agent:error_max_turns", "agent:error_max_budget_usd"])
+    expect(field(nodeFields("script"), "retry").options).toEqual(["script"])
+    expect(field(nodeFields("gate"), "retry").options).toEqual(["script"])
+    expect(field(nodeFields("store"), "retry").options).toEqual(["adapter"])
+    for (const type of ["agent", "script", "gate", "store"] as const) {
+      const retry = field(nodeFields(type), "retry")
+      expect(readField(retry, JSON.stringify(newRetry(RETRY_KINDS[type]!)))).toMatchObject({ ok: true, value: { maxAttempts: 3, on: RETRY_KINDS[type] } })
+    }
+    expect(Object.keys(shapeOf(field(agent, "retry").schema))).toEqual(["maxAttempts", "intervalSec", "backoffRate", "maxDelaySec", "on"])
+  })
+
+  it("picks the model from the current Claude models and the tools from tick boxes", () => {
+    expect(field(agent, "model")).toMatchObject({ kind: "model", optional: true, options: CLAUDE_MODELS })
+    expect(field(agent, "tools").kind).toBe("tools")
+    expect(field(agent, "tools").options).toEqual(expect.arrayContaining(["Read", "Edit", "Write", "Bash", "Skill", "WebFetch", "Agent"]))
+    expect(readField(field(agent, "model"), "{{trigger.model}}")).toEqual({ ok: true, value: "{{trigger.model}}" })
+    expect(readField(field(agent, "tools"), toRaw(field(agent, "tools"), ["Read", "mcp__x__y"]))).toEqual({ ok: true, value: ["Read", "mcp__x__y"] })
+  })
+
+  it("picks the rest of the widgets from the schema", () => {
     expect(field(agent, "session")).toMatchObject({ kind: "enum", options: ["fresh", "resume"], optional: false })
     expect(field(agent, "maxTurns")).toMatchObject({ kind: "number", integer: true })
     expect(field(agent, "budgetUsd")).toMatchObject({ kind: "number", integer: false })
-    expect(field(agent, "model")).toMatchObject({ kind: "text", optional: true })
     expect(field(nodeFields("trigger"), "config").kind).toBe("map")
     expect(field(nodeFields("store"), "args").kind).toBe("map")
     expect(field(nodeFields("decision"), "rubric").kind).toBe("textarea")
@@ -210,7 +216,7 @@ group("flowFields", () => {
     const branch = field(flowFields({ type: "worktree", branch: "x" }), "branch")
     expect(branch.group).toBe("workspace")
     expect(readField(branch, "")).toMatchObject({ ok: false })
-    expect(readField(branch, "fl0/{{run.id}}")).toEqual({ ok: true, value: "fl0/{{run.id}}" })
+    expect(readField(branch, "run/{{run.id}}")).toEqual({ ok: true, value: "run/{{run.id}}" })
   })
 
   it("flags a bad id and a non-positive budget as they are typed", () => {
@@ -242,5 +248,48 @@ group("flowIssues", () => {
     const issues = flowIssues(result.ok ? [] : result.issues)
     expect(issues.get("guard")?.[0]).toMatch(/not a valid regex/)
     expect(issues.get("branch")?.[0]).toMatch(/a branch can only use/)
+  })
+})
+
+group("descriptions", () => {
+  // Shaped as zod's schemas are where describe() reads them, since the web app doesn't depend on zod.
+  const ok = () => ({ success: true as const })
+  const leaf = (type: string, description?: string): Schema => ({ def: { type }, description, safeParse: ok }) as Schema
+  const wrap = (type: "optional" | "default", inner: Schema, description?: string): Schema => ({ def: { type, innerType: inner }, description, safeParse: ok }) as Schema
+
+  it("reads .describe() off the outermost schema, falling back to the ones inside", () => {
+    expect(descriptionOf(wrap("optional", leaf("string"), "outer"))).toBe("outer")
+    expect(descriptionOf(wrap("optional", leaf("string", "inner")))).toBe("inner")
+    expect(descriptionOf(wrap("optional", leaf("string", "inner"), "outer"))).toBe("outer")
+    expect(descriptionOf(wrap("default", leaf("number", "n")))).toBe("n")
+    expect(descriptionOf(leaf("string"))).toBeUndefined()
+    expect(describe("x", wrap("optional", leaf("string", "what x is")))).toMatchObject({ kind: "text", optional: true, description: "what x is" })
+  })
+})
+
+group("shownFields", () => {
+  const keys = (node: Flow["nodes"][number], issues = new Map<string, string[]>()) => shownFields(node, nodeFields(node.type), issues).map(f => f.key)
+  const trigger = (source: "manual" | "cron" | "adapter") =>
+    ({ id: "t", label: "T", x: 0, y: 0, join: "any", type: "trigger", source, cron: "0 * * * *", adapter: "github", event: "pr.comment", config: {} }) as Flow["nodes"][number]
+
+  it("shows a trigger's cron only for a cron source, and its adapter, event and config only for an adapter source", () => {
+    expect(keys(trigger("cron"))).toContain("cron")
+    expect(keys(trigger("cron"))).not.toContain("adapter")
+    expect(keys(trigger("adapter"))).toEqual(expect.arrayContaining(["adapter", "event", "config"]))
+    expect(keys(trigger("adapter"))).not.toContain("cron")
+    expect(keys(trigger("manual"))).not.toEqual(expect.arrayContaining(["cron"]))
+    expect(keys(trigger("manual")).filter(k => ["cron", "adapter", "event", "config"].includes(k))).toEqual([])
+  })
+
+  it("shows a decision's expression in expr mode and its rubric in judge mode", () => {
+    const decision = (mode: "expr" | "judge") => ({ id: "d", label: "D", x: 0, y: 0, join: "any", type: "decision", mode }) as Flow["nodes"][number]
+    expect(keys(decision("expr"))).toContain("expr")
+    expect(keys(decision("expr"))).not.toContain("rubric")
+    expect(keys(decision("judge"))).toContain("rubric")
+    expect(keys(decision("judge"))).not.toContain("expr")
+  })
+
+  it("still shows a hidden field that validation flags, so its issue can be fixed", () => {
+    expect(keys(trigger("manual"), new Map([["cron", ["bad cron"]]]))).toContain("cron")
   })
 })

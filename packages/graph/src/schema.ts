@@ -3,12 +3,26 @@ import { z } from "zod"
 // One rule for every id, so an issue path such as edges.<id>.when splits on dots cleanly and a number in it is always an array index.
 export const Id = z.string().regex(/^[a-z][a-z0-9-]*$/, "must be lowercase letters, digits and dashes, starting with a letter")
 
+// A field's help: its description, one short line each, and examples, the first of which an empty input shows as its placeholder.
+export const fieldHelp = (lines: string[], examples?: unknown[]) => ({ description: lines.join("\n"), ...(examples && { examples }) })
+
 const Base = z.object({
-  id: Id,
-  label: z.string(),
-  x: z.number(),
-  y: z.number(),
-  join: z.enum(["any", "all"]).default("any"),
+  id: Id.meta(fieldHelp([
+    "The node's id, unique in the Flow: lowercase letters, digits and dashes, starting with a letter.",
+    "Templates read its output as `{{nodes.build.output.summary}}`.",
+    "JSONata reads it as `nodes.build.output`; an id with a dash needs backticks there: ``nodes.`run-tests`.output``.",
+  ], ["build"])),
+  label: z.string().meta(fieldHelp([
+    "The name shown on the node's card on the canvas.",
+    "Plain text: it isn't templated, and the engine ignores it.",
+  ], ["Build the change"])),
+  x: z.number().meta(fieldHelp(["Where the node sits on the canvas, across, in pixels. The engine ignores it."], [240])),
+  y: z.number().meta(fieldHelp(["Where the node sits on the canvas, down, in pixels. The engine ignores it."], [120])),
+  join: z.enum(["any", "all"]).default("any").meta(fieldHelp([
+    "When a node with several incoming edges starts.",
+    "`any` (the default): as soon as one of them is taken, as where a rework loop comes back to `build`.",
+    "`all`: only once every one has been, to wait for branches that run side by side.",
+  ])),
 })
 
 const JsonSchema = z.record(z.string(), z.unknown())
@@ -16,63 +30,177 @@ const JsonSchema = z.record(z.string(), z.unknown())
 // Retries a failed node whose cause is in `on`, before any failure edge: the delay before retry n is min(intervalSec * backoffRate^(n-1), maxDelaySec).
 // maxAttempts counts the first attempt too, so 1 means no retry.
 export const Retry = z.object({
-  maxAttempts: z.number().int().min(1),
-  intervalSec: z.number().min(0).default(5),
-  backoffRate: z.number().min(1).default(2),
-  maxDelaySec: z.number().min(0).default(300),
-  on: z.array(z.string()).default(["agent:error_during_execution", "adapter"]),
+  maxAttempts: z.number().int().min(1).meta(fieldHelp([
+    "How many times the node is tried in all, the first attempt included.",
+    "`1` means no retry; `3` means the first try and up to two more.",
+  ], [3])),
+  intervalSec: z.number().min(0).default(5).meta(fieldHelp([
+    "Seconds to wait before the first retry. Defaults to `5`.",
+    "Raise it for a service that needs time to recover, such as a rate-limited API.",
+  ], [5])),
+  backoffRate: z.number().min(1).default(2).meta(fieldHelp([
+    "What each wait is multiplied by for the next retry, at least `1`. Defaults to `2`.",
+    "With an interval of `10`: waits of 10, 20, 40… seconds. `1` keeps every wait the same.",
+  ], [2])),
+  maxDelaySec: z.number().min(0).default(300).meta(fieldHelp([
+    "The longest wait between two attempts, in seconds, however far the backoff has grown. Defaults to `300`.",
+    "The wait before retry n is `min(intervalSec × backoffRate^(n-1), maxDelaySec)`.",
+  ], [300])),
+  on: z.array(z.string()).default(["agent:error_during_execution", "adapter"]).meta(fieldHelp([
+    "The failure causes that are retried; any other failure goes straight to the run's error port.",
+    "An agent fails with `agent:error_during_execution`, `agent:error_max_turns` or `agent:error_max_budget_usd`, a script or gate with `script` (a non-zero exit or its timeout), a store with `adapter`.",
+    "Defaults to `agent:error_during_execution` and `adapter`.",
+  ])),
 })
+
+const retry = Retry.optional().meta(fieldHelp([
+  "Tries the node again when it fails with one of the listed causes, before the run's error port takes over.",
+  "Left out, a failure isn't retried. A flaky API call is a typical case: 3 attempts on `adapter`, 10 seconds apart.",
+]))
 
 export const TriggerNode = Base.extend({
   type: z.literal("trigger"),
-  source: z.enum(["manual", "cron", "adapter"]),
-  cron: z.string().optional(),
-  adapter: z.string().optional(),
-  event: z.string().optional(),
+  source: z.enum(["manual", "cron", "adapter"]).meta(fieldHelp([
+    "What starts a run.",
+    "`manual`: someone starts it, from the canvas or `fl0 run`.",
+    "`cron`: a schedule, such as every 15 minutes.",
+    "`adapter`: an event an outside system reports, such as a ticket made ready or a PR approved.",
+  ])),
+  cron: z.string().optional().meta(fieldHelp([
+    "For a cron trigger, the schedule as a cron expression in the server's local time: minute, hour, day of month, month, day of week.",
+    "`0 12 * * *`: noon every day.",
+    "`*/15 * * * *`: every 15 minutes.",
+    "`0 9 * * 1-5`: 9:00 on weekdays.",
+  ], ["0 12 * * *"])),
+  adapter: z.string().optional().meta(fieldHelp([
+    "For an adapter trigger, the adapter to watch, such as `github`, `itsaplan` or `rocketchat`.",
+  ], ["itsaplan"])),
+  event: z.string().optional().meta(fieldHelp([
+    "For an adapter trigger, which of the adapter's events starts a run, such as `issue.queue` or `pr.review`.",
+    "Every node reads the event's payload as `{{trigger.…}}`, such as `{{trigger.issue.key}}`.",
+  ], ["issue.queue"])),
   // Strings like store args, so the canvas edits them as text; the adapter's trigger schema parses them at watch time.
-  config: z.record(z.string(), z.string()).default({}),
+  config: z.record(z.string(), z.string()).default({}).meta(fieldHelp([
+    "Settings for the adapter's event, such as the project or repo to watch, each given as text.",
+    "Not templated: they are read once, when the server starts watching.",
+    "`project` = `PROJ`, `delegate` = `build-bot`",
+  ], [{ project: "PROJ" }])),
 })
 
 export const AgentNode = Base.extend({
   type: z.literal("agent"),
-  prompt: z.string(),
-  skills: z.array(z.string()).default([]),
-  tools: z.array(z.string()).default(["Read", "Edit", "Bash", "Skill"]),
-  model: z.string().optional(),
-  output: JsonSchema,
-  maxTurns: z.number().int().positive().default(60),
-  budgetUsd: z.number().positive().default(2),
-  session: z.enum(["fresh", "resume"]).default("fresh"),
-  retry: Retry.optional(),
+  prompt: z.string().meta(fieldHelp([
+    "What the agent is asked to do, filled in from `{{…}}` templates when the node starts.",
+    "",
+    "`Build ticket {{trigger.issue.key}}: {{trigger.issue.title}}, test first.`",
+    "`Fix what the review found: {{nodes.review.output.findings}}`",
+  ], ["Build ticket {{trigger.issue.key}}: {{trigger.issue.title}}, test first."])),
+  skills: z.array(z.string()).default([]).meta(fieldHelp([
+    "Skills the agent loads, by name, looked for in the worked repo's `.claude/skills` first, then fl0's Skill library.",
+    "The node fails if one isn't found. Defaults to none. A name such as `tdd` pins the skill of that name.",
+  ])),
+  tools: z.array(z.string()).default(["Read", "Edit", "Bash", "Skill"]).meta(fieldHelp([
+    "The Claude Code tools the agent may use. Defaults to `Read`, `Edit`, `Bash` and `Skill`.",
+    "A reviewer that only reads: `Read`, `Glob`, `Grep`. An MCP tool goes by its full name, such as `mcp__server__tool`.",
+  ])),
+  model: z.string().optional().meta(fieldHelp([
+    "The Claude model the agent runs on, such as `claude-sonnet-5-5`. Left out, the default model is used.",
+    "Takes `{{…}}` templates, so an earlier node can pick it: `{{nodes.pick-model.output.stdout}}`. A model that renders empty falls back to the default.",
+  ], ["{{nodes.pick-model.output.stdout}}"])),
+  output: JsonSchema.meta(fieldHelp([
+    "A JSON Schema for what the agent must return. Its answer is checked against it and becomes the node's output.",
+    "With a `summary` property, later nodes read `{{nodes.build.output.summary}}`, and an edge's `when` reads `output.summary`.",
+  ], [{ type: "object", properties: { summary: { type: "string" }, approved: { type: "boolean" } }, required: ["summary", "approved"] }])),
+  maxTurns: z.number().int().positive().default(60).meta(fieldHelp([
+    "The most turns the agent may take before it is stopped, failing with `agent:error_max_turns`. Defaults to `60`.",
+    "A quick check may need `10`; a large build `120`.",
+  ], [60])),
+  budgetUsd: z.number().positive().default(2).meta(fieldHelp([
+    "The most this agent may spend, in US dollars, capped by what is left of the run's budget. Defaults to `2`.",
+    "Spending it all fails the node with `agent:error_max_budget_usd`.",
+  ], [2])),
+  session: z.enum(["fresh", "resume"]).default("fresh").meta(fieldHelp([
+    "`fresh` (the default): a new conversation each time the node runs.",
+    "`resume`: carries on this node's last conversation in the run, as for a build step that a failed gate or review sends work back to.",
+  ])),
+  retry,
 })
 
 export const ScriptNode = Base.extend({
   type: z.literal("script"),
-  cmd: z.array(z.string()).min(1),
-  timeoutSec: z.number().int().positive().default(600),
-  retry: Retry.optional(),
+  cmd: z.array(z.string()).min(1).meta(fieldHelp([
+    "The command to run in the run's workspace: the program, then one argument per box. Each part takes `{{…}}` templates.",
+    "It runs without a shell, so a value from a template stays one argument. For pipes, `&&` or `$VARS`, run `sh` with `-c` and a script; the boxes after the script are its `$0`, `$1`…:",
+    "",
+    "`sh`",
+    "`-c`",
+    "`grep -c \"$1\" CHANGELOG.md`",
+    "`count`",
+    "`{{trigger.issue.key}}`",
+  ], [["make", "test"]])),
+  timeoutSec: z.number().int().positive().default(600).meta(fieldHelp([
+    "Seconds the command may run before it is stopped. Defaults to `600`.",
+    "A non-zero exit, or running out of time, fails the node with cause `script`.",
+    "Its output is `{ exitCode, stdout, durationMs }`; `stdout` holds the tail of stdout and stderr together, as `{{nodes.<id>.output.stdout}}`.",
+  ], [600])),
+  retry,
 })
 
 export const GateNode = Base.extend({
   type: z.literal("gate"),
-  cmd: z.array(z.string()).min(1),
-  timeoutSec: z.number().int().positive().default(1800),
-  retry: Retry.optional(),
+  cmd: z.array(z.string()).min(1).meta(fieldHelp([
+    "The command to run in the run's workspace: the program, then one argument per box. Each part takes `{{…}}` templates.",
+    "It runs without a shell, so a value from a template stays one argument. For pipes, `&&` or `$VARS`, run `sh` with `-c` and a script; the boxes after the script are its `$0`, `$1`…:",
+    "",
+    "`sh`",
+    "`-c`",
+    "`grep -c \"$1\" CHANGELOG.md`",
+    "`count`",
+    "`{{trigger.issue.key}}`",
+  ], [["sh", "-c", "npm test && npm run lint"]])),
+  timeoutSec: z.number().int().positive().default(1800).meta(fieldHelp([
+    "Seconds the command may run before it is stopped. Defaults to `1800`.",
+    "Exit code `0` leaves on the pass port; any other, a timeout included, on fail. A gate never fails its node.",
+    "Its output is `{ exitCode, stdout, durationMs }`, so a fail edge can pass `{{nodes.<id>.output.stdout}}` back to an agent.",
+  ], [1800])),
+  retry,
 })
 
 export const DecisionNode = Base.extend({
   type: z.literal("decision"),
-  mode: z.enum(["expr", "judge"]),
-  expr: z.string().optional(),
-  rubric: z.string().optional(),
+  mode: z.enum(["expr", "judge"]).meta(fieldHelp([
+    "How the decision is made.",
+    "`expr`: evaluates a JSONata expression.",
+    "`judge`: would have an agent weigh a rubric, but no executor runs judge decisions yet, so the node fails.",
+  ])),
+  expr: z.string().optional().meta(fieldHelp([
+    "For expr mode, a JSONata expression over the run: `trigger`, `nodes.<id>.output`, `edges.<id>.traversals` and `run`. JSONata, not `{{…}}` templates.",
+    "A truthy result leaves on yes, anything else on no. The result is the node's output too.",
+    "",
+    "`nodes.review.output.approved`",
+    "`$count(nodes.list.output.issues) > 0`",
+    "`trigger.state = \"APPROVED\"`",
+  ], ["nodes.review.output.approved"])),
+  rubric: z.string().optional().meta(fieldHelp([
+    "For judge mode, what the judge would weigh to answer yes or no. Judge decisions don't run yet.",
+  ], ["Does the change do what the ticket asks, and nothing more?"])),
 })
 
 export const StoreNode = Base.extend({
   type: z.literal("store"),
-  adapter: z.string(),
-  op: z.string(),
-  args: z.record(z.string(), z.string()).default({}),
-  retry: Retry.optional(),
+  adapter: z.string().meta(fieldHelp([
+    "The adapter whose operation this node runs, such as `github`, `itsaplan` or `rocketchat`.",
+  ], ["github"])),
+  op: z.string().meta(fieldHelp([
+    "Which of the adapter's operations to run, such as `openPullRequest` or `moveIssue`.",
+    "Its result is the node's output: after `openPullRequest`, `{{nodes.pr.output.url}}`.",
+    "A failure has cause `adapter`, for a retry to match.",
+  ], ["openPullRequest"])),
+  args: z.record(z.string(), z.string()).default({}).meta(fieldHelp([
+    "The operation's inputs, each given as text that takes `{{…}}` templates; the adapter checks and converts them when the node runs.",
+    "`key` = `{{trigger.issue.key}}`, `column` = `In Progress`",
+  ], [{ key: "{{trigger.issue.key}}" }])),
+  retry,
 })
 
 // Where a human node asks: a channel type an adapter provides, or the built-in "ui", with config strings that may hold {{...}} templates.
@@ -107,23 +235,50 @@ export const HumanNode = Base.extend({
     channels.forEach((c, i) => {
       if (channels.findIndex(o => o.type === c.type) < i) ctx.addIssue({ code: "custom", path: [i, "type"], message: `channel type "${c.type}" is listed twice` })
     })
-  }),
-  question: z.string(),
-  options: HumanOptions.optional(),
-  timeoutMin: z.number().positive(),
+  }).meta(fieldHelp([
+    "Where the question is asked: the canvas (`ui`), a Rocket.Chat room, a ticket, or several at once.",
+    "The first answer on any of them counts. Their settings take `{{…}}` templates, such as a room `#builds` or a ticket `{{trigger.issue.key}}`.",
+  ])),
+  question: z.string().meta(fieldHelp([
+    "What the person is asked, filled in from `{{…}}` templates.",
+    "Their answer is the node's output: `{{nodes.ask.output.answer}}`, and who gave it `{{nodes.ask.output.by}}`.",
+  ], ["Can {{trigger.issue.key}} ship as it is? {{nodes.review.output.summary}}"])),
+  options: HumanOptions.optional().meta(fieldHelp([
+    "How the question may be answered. Left out, any text answers it. Choices and field labels take `{{…}}` templates.",
+    "",
+    "`{ \"kind\": \"choice\", \"choices\": [\"yes\", \"no\"] }`",
+    "`{ \"kind\": \"form\", \"fields\": [{ \"name\": \"reason\", \"label\": \"Why?\" }] }`",
+  ], [{ kind: "choice", choices: ["yes", "no"] }])),
+  timeoutMin: z.number().positive().meta(fieldHelp([
+    "Minutes to wait for an answer, after which the node leaves on its timeout port, or fails with cause `timeout` if no edge leaves there.",
+    "`30` for a quick check; `1440` is a day, `4320` three days.",
+  ], [1440])),
 })
 
 export const SubflowNode = Base.extend({
   type: z.literal("subflow"),
-  flow: z.string(),
-  each: z.string().optional(),
+  flow: z.string().meta(fieldHelp([
+    "The id of the Flow this node runs, such as `run-checks`.",
+    "No executor runs subflow nodes yet, so a run that reaches one fails.",
+  ], ["run-checks"])),
+  each: z.string().optional().meta(fieldHelp([
+    "A list to run the Flow once for each item of, such as `nodes.list.output.issues`. Subflow nodes don't run yet.",
+  ], ["nodes.list.output.issues"])),
 })
 
 // Closes its branch with an outcome; a run finishes failed if any End it reached failed. `reason` may hold {{...}} templates.
 export const EndNode = Base.extend({
   type: z.literal("end"),
-  outcome: z.enum(["succeeded", "failed"]).default("succeeded"),
-  reason: z.string().optional(),
+  outcome: z.enum(["succeeded", "failed"]).default("succeeded").meta(fieldHelp([
+    "How this branch of the run ends: `succeeded` (the default) or `failed`.",
+    "A run finishes failed if any End it reached failed.",
+  ])),
+  reason: z.string().optional().meta(fieldHelp([
+    "Why the branch ended this way, recorded on the run and filled in from `{{…}}` templates.",
+    "",
+    "`no reviewer answered within a day`",
+    "`{{run.failure.reason}}`",
+  ], ["{{nodes.tests.output.stdout}}"])),
 })
 
 export const Node = z.discriminatedUnion("type", [
@@ -143,30 +298,65 @@ export function upgradeNode(input: unknown): unknown {
 // `edges.<id>.traversals` counts how often each edge was taken, so a loop can branch off before its maxTraversals fails the run.
 // `port` is the one the edge leaves from; parsing fills it in for a Flow saved before ports.
 export const Edge = z.object({
-  id: Id,
-  from: z.string(),
-  to: z.string(),
-  port: z.string().optional(),
+  id: Id.meta(fieldHelp([
+    "The edge's id, unique in the Flow: lowercase letters, digits and dashes, starting with a letter.",
+    "A `when` reads how often it was taken as ``edges.`retry-build`.traversals``; backticks, since JSONata reads a dash as minus.",
+  ], ["retry-build"])),
+  from: z.string().meta(fieldHelp([
+    "The id of the node the edge leaves, or `run` for the run's error edge.",
+  ])),
+  to: z.string().meta(fieldHelp(["The id of the node the edge leads to."])),
+  port: z.string().optional().meta(fieldHelp([
+    "Which of its source's ways out the edge leaves on, set by the handle it was drawn from: a gate's `pass` or `fail`, a decision's `yes` or `no`, a human node's `answered` or `timeout`, or `out`.",
+    "To move it, draw the edge again from the other handle.",
+  ])),
   // Kept only on a node's old failure edge, so validation can refuse it by name: no node has an error port.
   on: z.literal("failure").optional(),
   // Saved, so a guessed port stays warned of until someone sets it by hand.
   guessed: z.boolean().optional(),
-  when: z.string().optional(),
-  maxTraversals: z.number().int().positive().optional(),
-  label: z.string().optional(),
+  when: z.string().optional().meta(fieldHelp([
+    "An extra condition: a JSONata expression over the run plus `output`, the source node's output. The edge is taken only when it is truthy.",
+    "JSONata, not `{{…}}` templates. Left out, the edge is always taken from its port.",
+    "",
+    "`output.approved = true`",
+    "``output.approved = false and edges.`retry-build`.traversals < 2``",
+    "`$contains(output.stdout, \"conflicts\")`",
+  ], ["output.approved = true"])),
+  maxTraversals: z.number().int().positive().optional().meta(fieldHelp([
+    "The most times a run may take this edge, such as a rework loop's limit. Left out, there is no limit.",
+    "Needing it once more stops the run as stuck, taking its error edge if it has one.",
+    "A loop needs one edge with a limit; `3` lets a failed gate send work back three times.",
+  ], [3])),
+  label: z.string().optional().meta(fieldHelp(["Text shown on the edge on the canvas. The engine ignores it."], ["changes asked"])),
   // Canvas-only bend points; the engine ignores them.
   points: z.array(z.object({ x: z.number(), y: z.number() })).optional(),
 })
 
 // `guard`: regexes a Bash command may not match. `protect`: globs, relative to the workspace, that agents may not change.
 export const Policy = z.object({
-  budgetUsd: z.number().positive(),
+  budgetUsd: z.number().positive().meta(fieldHelp([
+    "The most a run may spend in all, in US dollars. Once it is spent the run stops, taking its error edge if it has one.",
+    "Each agent's own budget is capped by what is left of this.",
+  ], [5])),
   // A node that spends money isn't started with less than this (or its own budget, if lower) left: a turn or two can't finish its work.
-  minNodeUsd: z.number().nonnegative().default(1),
+  minNodeUsd: z.number().nonnegative().default(1).meta(fieldHelp([
+    "An agent isn't started with less than this left of the run's budget, in US dollars (or its own budget, if lower). Defaults to `1`.",
+  ], [1])),
   // Held back from what a node is offered, since the SDK's cap can overshoot by a turn; unset is 10% of budgetUsd.
-  reserveUsd: z.number().nonnegative().optional(),
-  guard: z.array(z.string()).default([]),
-  protect: z.array(z.string()).default([]),
+  reserveUsd: z.number().nonnegative().optional().meta(fieldHelp([
+    "Dollars held back from what each agent is offered, since an agent can overspend its cap by a turn.",
+    "Must be less than the budget; left out, it is 10% of it.",
+  ], [0.5])),
+  guard: z.array(z.string()).default([]).meta(fieldHelp([
+    "Regular expressions that a Bash command an agent runs may never match, anywhere in the command. Defaults to none.",
+    "`git push\\b.*\\bmain\\b`: no push to main.",
+    "`--force`, `gh pr merge`, `gh release`",
+  ], ["git push\\b.*\\bmain\\b", "--force", "gh pr merge"])),
+  protect: z.array(z.string()).default([]).meta(fieldHelp([
+    "Glob patterns, relative to the workspace, for files agents may never change. Defaults to none.",
+    "A Bash command that names the part before the first wildcard is refused too.",
+    "`.github/**`, `flows/**`, `package-lock.json`",
+  ], ["flows/**", ".github/**"])),
 }).superRefine((p, ctx) => {
   // A reserve of the whole budget would keep every agent from starting, so say so at validate time, not on the first run.
   if (p.reserveUsd !== undefined && p.reserveUsd >= p.budgetUsd) {
@@ -177,15 +367,22 @@ export const Policy = z.object({
 // Where a run's nodes work: the folder fl0 runs in, or a git worktree of its own on a branch named from the trigger.
 export const Workspace = z.discriminatedUnion("type", [
   z.object({ type: z.literal("shared") }),
-  z.object({ type: z.literal("worktree"), branch: z.string().min(1) }),
+  z.object({ type: z.literal("worktree"), branch: z.string().min(1).meta(fieldHelp([
+    "The branch the run's own git worktree is made on; nodes read it as `{{run.branch}}`.",
+    "Takes `{{trigger.…}}` and `{{run.id}}` templates only, as it is named before any node runs.",
+    "`run/{{trigger.issue.key}}`, `run/review-{{trigger.number}}`, `run/{{run.id}}` (the default)",
+  ], ["run/{{trigger.issue.key}}"])) }),
 ])
 
 export const NO_ERROR_PORT = "a node has no error port; give it a retry policy, or handle failures on the run's error port"
 
 // A Flow's fields before edges are upgraded and refined, for forms that read the shape.
 export const FlowFields = z.object({
-  id: Id,
-  name: z.string(),
+  id: Id.meta(fieldHelp([
+    "The Flow's id, used in file names and links: lowercase letters, digits and dashes, starting with a letter.",
+    "A saved Flow keeps its id.",
+  ], ["ticket-to-pr"])),
+  name: z.string().meta(fieldHelp(["The Flow's name, as people see it in lists and on the canvas."], ["Ticket to PR"])),
   version: z.number().int().nonnegative(),
   policy: Policy,
   workspace: Workspace.default({ type: "shared" }),

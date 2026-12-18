@@ -7,9 +7,9 @@ import { lid, SHAPES, type ShapeKind } from "../nodes/shapes.ts"
 
 export const NODE_DRAG_TYPE = "application/x-fl0-node"
 
-// One size for every type keeps the rows level; at 48×32 a 14px icon clears even the diamond's and terminator's outlines.
-export const SHAPE = { width: 48, height: 32 }
-export const ICON = 14
+// One size for every type keeps the rows level; at 62×42 an 18px icon clears even the diamond's and terminator's outlines.
+export const SHAPE = { width: 62, height: 42 }
+export const ICON = 18
 export const STROKE = 1.5
 
 // Where the icon sits in the shape: centred, but a cylinder's drops by its lid depth to clear the lid's near rim.

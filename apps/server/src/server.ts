@@ -7,6 +7,8 @@ import { outputCatalog } from "./catalog.ts"
 import { makeEngine } from "./engine.ts"
 import { FlowFolder } from "./flows.ts"
 import { STOP_SIGNALS } from "./signals.ts"
+import { claudeSuggest } from "./suggest.ts"
+import { claudeFlowSuggest } from "./suggest-flow.ts"
 import { flowLoader, processWaits } from "./waiting.ts"
 import { dbPath, flowsDir, libraryDir, workRepo } from "./paths.ts"
 
@@ -26,7 +28,7 @@ await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()
 
-const { app, injectWebSocket } = createServer({ dir: workRepo, flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits } })
+const { app, injectWebSocket } = createServer({ dir: workRepo, flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters } })
 
 const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, info => {
   console.log(`fl0 server on http://localhost:${info.port}`)

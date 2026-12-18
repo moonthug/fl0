@@ -3,6 +3,8 @@ import type { Message, RocketChatClient } from "./client.ts"
 export interface Subscriber {
   // Gets each new message once, in any room the bot is in.
   onMessage(message: Message): void | Promise<void>
+  // Gets a message the server sent again because it changed: an edit, a reaction, a reply in its thread.
+  onChange?(message: Message): void | Promise<void>
   // Gets a dropped connection, a failed reconnect, or a throw from the other handlers.
   onError(error: unknown): void
   // Called once the stream is live: on subscribing, and again after every reconnect, so a subscriber can read what it missed.
@@ -15,7 +17,7 @@ export interface StreamHub {
 }
 
 // The realtime API sends dates as EJSON ({ $date }), REST as ISO strings.
-const time = (v: unknown) => (v && typeof v === "object" && "$date" in v ? Number(v.$date) : typeof v === "string" ? Date.parse(v) : undefined)
+export const time = (v: unknown) => (v && typeof v === "object" && "$date" in v ? Number(v.$date) : typeof v === "string" ? Date.parse(v) : undefined)
 
 // How long after ts the server may stamp _updatedAt on insert; both come from the server's clock, so host clock skew doesn't matter.
 const INSERT_SLACK_MS = 1000
@@ -26,6 +28,14 @@ const isNew = (m: Message) => {
   const ts = time(m.ts)
   const updated = time(m._updatedAt)
   return ts === undefined || updated === undefined || Number.isNaN(ts) || Number.isNaN(updated) || updated - ts < INSERT_SLACK_MS
+}
+
+// Sent again because of an edit, not because of a reaction or a reply to an older edit: the edit stamped both at once.
+export const justEdited = (m: Message) => {
+  const edited = time(m.editedAt)
+  const updated = time(m._updatedAt)
+
+  return edited !== undefined && updated !== undefined && !Number.isNaN(edited) && Math.abs(updated - edited) < INSERT_SLACK_MS
 }
 
 const backoffMs = (attempt: number) => Math.min(1000 * 2 ** attempt, 30_000)
@@ -80,7 +90,13 @@ export function streamHub(client: () => Promise<RocketChatClient>): StreamHub {
         for (const s of subscribers) each(s, () => s.onReconnect())
       },
       message: message => {
-        if (gen !== generation || !isNew(message) || seen.has(message._id)) return
+        if (gen !== generation) return
+        if (!isNew(message)) {
+          for (const s of subscribers) if (s.onChange) each(s, () => s.onChange!(message))
+
+          return
+        }
+        if (seen.has(message._id)) return
         seen.add(message._id)
         if (seen.size > SEEN) seen.delete(seen.values().next().value!)
         for (const s of subscribers) each(s, () => s.onMessage(message))

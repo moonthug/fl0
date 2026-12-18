@@ -39,13 +39,26 @@ export function iconFor(node: FlowNode, catalog?: OutputCatalog): IconDescriptor
   }
 }
 
-const ICON_SIZE = 16
+const ICON_SIZE = 20
 
 type Props = { node: FlowNode; catalog?: OutputCatalog; className?: string; size?: number; style?: CSSProperties }
 
 // Hidden from assistive tech because the node's label or type name nearby is the accessible name; drawn in currentColor.
-export function NodeIcon({ node, catalog, className, size = ICON_SIZE, style }: Props) {
-  const icon = iconFor(node, catalog)
+export function NodeIcon({ node, catalog, ...rest }: Props) {
+  return <Glyph icon={iconFor(node, catalog)} {...rest} />
+}
+
+// An adapter's icon by its name, for where there is no node to draw it for, such as a list of adapters.
+export function AdapterGlyph({ adapter, catalog, ...rest }: Omit<Props, "node"> & { adapter: string }) {
+  return <Glyph icon={adapterIcon(adapter, catalog)} {...rest} />
+}
+
+// The icon a trigger with this source is drawn with; "adapter" is the plug, as no adapter is named yet.
+export function SourceGlyph({ source, ...rest }: Omit<Props, "node" | "catalog"> & { source: string }) {
+  return <Glyph icon={lucide(source === "cron" ? "Clock" : source === "manual" ? "Play" : "Plug")} {...rest} />
+}
+
+function Glyph({ icon, className, size = ICON_SIZE, style }: Omit<Props, "node" | "catalog"> & { icon: IconDescriptor }) {
   if (icon.kind === "lucide") {
     const Icon = LUCIDE[icon.name]
     return <Icon size={size} aria-hidden="true" className={className} style={style} />

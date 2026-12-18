@@ -1,4 +1,5 @@
-import type { Flow, HumanAnswer, Issue, OutputCatalog } from "@fl0/graph"
+import type { Flow, FlowSuggestEvent, FlowSuggestRequest, HumanAnswer, Issue, OutputCatalog, SuggestRequest } from "@fl0/graph"
+import { readNdjson } from "./flowSuggest.ts"
 import type { RunDetail, RunSummary } from "./runLog.ts"
 import type { SkillInfo } from "./skills.ts"
 
@@ -49,6 +50,40 @@ async function postAnswer(runId: string, nodeId: string, answer: HumanAnswer): P
   return { ok: false, error: body.error ?? `answer failed: ${res.status}` }
 }
 
+export type SuggestResult = { ok: true; suggestion: string | string[] } | { ok: false; error: string }
+
+// Asks Claude, through the server, for a field's value; nothing is saved. Aborting the signal cancels the request.
+async function postSuggest(req: SuggestRequest, signal?: AbortSignal): Promise<SuggestResult> {
+  const res = await fetch("/api/suggest", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(req),
+    signal,
+  })
+  const body = (await res.json().catch(() => ({}))) as { suggestion?: string | string[]; error?: string }
+  if (res.ok && body.suggestion !== undefined) return { ok: true, suggestion: body.suggestion }
+
+  return { ok: false, error: body.error ?? `the suggestion failed: ${res.status}` }
+}
+
+// Asks Claude, through the server, for a whole Flow, yielding what it does as it goes; a refusal comes as one error event.
+// Aborting the signal ends the request, and the loop over it throws an AbortError.
+async function* postSuggestFlow(req: FlowSuggestRequest, signal?: AbortSignal): AsyncGenerator<FlowSuggestEvent> {
+  const res = await fetch("/api/suggest/flow", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(req),
+    signal,
+  })
+  if (!res.ok || !res.body) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+
+    return void (yield { type: "error", message: body.error ?? `the Flow suggestion failed: ${res.status}` })
+  }
+
+  for await (const event of readNdjson(res.body)) yield event as FlowSuggestEvent
+}
+
 // A Run's Event stream: it replays the Run's Events, then sends each new one until run.finished.
 export const socketUrl = (runId: string) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/runs/${encodeURIComponent(runId)}`
 
@@ -63,4 +98,6 @@ export const api = {
   run: (id: string) => getJson<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
   runFlow: (id: string) => getJson<RunFlow>(`/api/runs/${encodeURIComponent(id)}/flow`),
   answer: postAnswer,
+  suggest: postSuggest,
+  suggestFlow: postSuggestFlow,
 }

@@ -22,12 +22,15 @@ export const CONTENT_WIDTH: Record<ShapeKind, number> = {
   preparation: 160,
   decision: 110,
   cylinder: 168,
-  manual: 150,
+  manual: 140,
   predefined: 156,
 }
 
 const PAD_X = 12
-const PAD_Y = 10
+// Room above and below the content for the name of a port on the top or bottom side.
+const PAD_Y = 16
+// Room beside the content for the name of the port on the right side.
+const GUTTER = 26
 const BAR = 10
 
 type Size = { width: number; height: number }
@@ -47,20 +50,27 @@ export function frame(kind: ShapeKind, content: Size): Size & { contentY: number
   const h = ch + 2 * PAD_Y
   switch (kind) {
     case "process":
-      return { width: cw + 2 * PAD_X, height: h, contentY: PAD_Y }
+      return { width: cw + 2 * GUTTER, height: h, contentY: PAD_Y }
     case "predefined":
-      return { width: cw + 2 * (BAR + PAD_X), height: h, contentY: PAD_Y }
-    case "terminator":
-      return { width: cw + h, height: h, contentY: PAD_Y }
-    case "preparation":
+      return { width: cw + 2 * (BAR + GUTTER), height: h, contentY: PAD_Y }
+    case "terminator": {
+      // Its only port is on the right, in the round end, so it needs no room above or below.
+      const slim = ch + 20
+
+      return { width: cw + slim, height: slim, contentY: 10 }
+    }
     case "manual":
-      return { width: cw + 2 * slant(h) + 8, height: h, contentY: PAD_Y }
+      // A human's answered port has the longest name, so it gets the most room.
+      return { width: cw + 2 * slant(h) + 2 * GUTTER + 8, height: h, contentY: PAD_Y }
+    case "preparation":
+      // The slant already keeps the content off the sides, so the port's name needs less room than in a box.
+      return { width: cw + 2 * slant(h) + 2 * GUTTER - 12, height: h, contentY: PAD_Y }
     case "decision":
       // A box of half the diamond's width and height fits inside it; the padding keeps the corners off the edges.
       return { width: 2 * cw + 2 * PAD_X, height: 2 * ch + 2 * PAD_Y, contentY: ch / 2 + PAD_Y }
     case "cylinder":
       // The lid's far rim and near rim sit above the content, its bottom curve below.
-      return { width: cw + 2 * PAD_X, height: ch + PAD_Y + 3 * LID, contentY: 2 * LID + PAD_Y / 2 }
+      return { width: cw + 2 * GUTTER, height: ch + PAD_Y + 3 * LID, contentY: 2 * LID + PAD_Y / 2 }
   }
 }
 

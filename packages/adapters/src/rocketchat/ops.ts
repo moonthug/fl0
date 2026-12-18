@@ -1,3 +1,4 @@
+import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
 import { RoomRef, type RocketChatClient } from "./client.ts"
@@ -12,7 +13,7 @@ const Emoji = z.string().regex(/^:?[\w+-]+:?$/, "an emoji shortcode, such as whi
 export function rocketChatOps(client: () => Promise<RocketChatClient>) {
   return {
     sendMessage: op({
-      input: z.object({ room: RoomRef, text: z.string().min(1) }),
+      input: z.object({ room: RoomRef, text: z.string().min(1).meta(fieldHelp(["The message, in Markdown, filled in from `{{…}}` templates.", "`Build of {{trigger.issue.key}} is ready: {{nodes.pr.output.url}}`"], ["Build of {{trigger.issue.key}} is ready: {{nodes.pr.output.url}}"])) }),
       output: Sent,
       async run({ room, text }) {
         const c = await client()
@@ -22,7 +23,11 @@ export function rocketChatOps(client: () => Promise<RocketChatClient>) {
 
     // Posts in the message's thread, or starts one on it, so a Run's messages stay together.
     reply: op({
-      input: z.object({ room: RoomRef, msgId: z.string().min(1), text: z.string().min(1) }),
+      input: z.object({
+        room: RoomRef,
+        msgId: z.string().min(1).meta(fieldHelp(["The id of the message to reply to, such as message.received's `{{trigger.msgId}}`.", "A message already in a thread is answered in that thread."], ["{{trigger.msgId}}"])),
+        text: z.string().min(1).meta(fieldHelp(["The reply, in Markdown, filled in from `{{…}}` templates."], ["On it: {{nodes.pr.output.url}}"])),
+      }),
       output: Sent,
       async run({ room, msgId, text }) {
         const c = await client()
@@ -35,7 +40,7 @@ export function rocketChatOps(client: () => Promise<RocketChatClient>) {
 
     // Lets a Flow read a thread's first message, e.g. to find the ticket a question was about; mine says the bot sent it.
     readMessage: op({
-      input: z.object({ room: RoomRef, msgId: z.string().min(1) }),
+      input: z.object({ room: RoomRef, msgId: z.string().min(1).meta(fieldHelp(["The id of the message to read, such as message.received's `{{trigger.threadRoot}}`."], ["{{trigger.threadRoot}}"])) }),
       output: z.object({ sender: z.string(), body: z.string(), mine: z.boolean(), threadRoot: z.string().optional() }),
       async run({ room, msgId }) {
         const c = await client()
@@ -47,7 +52,11 @@ export function rocketChatOps(client: () => Promise<RocketChatClient>) {
 
     // Returns the id of the message reacted to, as chat.react gives none of its own.
     react: op({
-      input: z.object({ room: RoomRef, msgId: z.string().min(1), emoji: Emoji }),
+      input: z.object({
+        room: RoomRef,
+        msgId: z.string().min(1).meta(fieldHelp(["The id of the message to react to, such as `{{trigger.msgId}}`."], ["{{trigger.msgId}}"])),
+        emoji: Emoji.meta(fieldHelp(["The emoji's shortcode, with or without colons, such as `white_check_mark` or `:eyes:`."], ["white_check_mark"])),
+      }),
       output: Sent,
       async run({ room, msgId, emoji }) {
         const c = await client()

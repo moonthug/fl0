@@ -1,11 +1,11 @@
-import { HumanOptions, readReply } from "@fl0/graph"
+import { HumanOptions, readReply, fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import type { AskRef, ChannelDef } from "../adapter.ts"
 import { couldNotRead, optionsText } from "../channels/options.ts"
 import { RoomRef, type Message, type RocketChatAppClient, type RocketChatClient } from "./client.ts"
 import type { StreamHub } from "./stream.ts"
 
-const Config = z.object({ room: RoomRef })
+const Config = z.object({ room: RoomRef.meta(fieldHelp(["The room to ask in, as `#name` or its id, such as `#builds`. A reply in the question's thread answers."], ["#builds"])) })
 
 // Kept on the run, so it must stay plain JSON; options come along so a reply can be read against them.
 const Ref = z.object({ roomId: z.string(), msgId: z.string(), options: HumanOptions.optional(), app: z.literal(true).optional() })

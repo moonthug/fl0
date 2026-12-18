@@ -17,11 +17,45 @@ export function openTemplate(before: string): string | undefined {
   return /^[\w.-]*$/.test(path) ? path : undefined
 }
 
-const ROOTS: Suggestion[] = [
+export const ROOTS: Suggestion[] = [
   { label: "trigger", detail: "payload", info: "What started this Run", more: true },
   { label: "nodes", detail: "upstream", info: "The output of a node that ran before this one", more: true },
   { label: "run", detail: "run", info: "This Run's id and branch", more: true },
 ]
+
+// Typing the second "{" of "{{" closes the template, unless a "}" already follows.
+export function closesBraces(before: string, after: string): boolean {
+  return before.endsWith("{") && !before.endsWith("{{") && !after.startsWith("}")
+}
+
+// How many characters before and after the cursor Backspace removes when it sits in an empty {{ }}; undefined otherwise.
+export function emptyTemplate(before: string, after: string): { back: number; ahead: number } | undefined {
+  const open = /\{\{\s*$/.exec(before)
+  const close = /^\s*\}\}/.exec(after)
+  if (!open || !close) return undefined
+
+  return { back: open[0].length, ahead: close[0].length }
+}
+
+// The "/name" being typed at the start of a line or after a space, for the skills pinned on an agent node.
+export function skillQuery(before: string): { from: number; name: string } | undefined {
+  const m = /(^|\s)\/([\w:-]*)$/.exec(before)
+  if (!m) return undefined
+
+  return { from: m.index + m[1]!.length, name: m[2]! }
+}
+
+// The skills pinned on the node being edited: only an agent node has any.
+export function pinnedSkills({ flow, nodeId }: TemplateContext): string[] {
+  const node = flow.nodes.find(n => n.id === nodeId)
+
+  return node?.type === "agent" ? node.skills : []
+}
+
+// A suggestion's side panel: its type, then what it is.
+export function infoOf(type: string | undefined, about: string | undefined): string | undefined {
+  return [type, about].filter(Boolean).join(" · ") || undefined
+}
 
 // What may follow `path` (everything up to its last dot) for the node being edited.
 export function suggest({ flow, nodeId, catalog = {} }: TemplateContext, path: string): Suggestions {
@@ -38,13 +72,13 @@ export function suggest({ flow, nodeId, catalog = {} }: TemplateContext, path: s
 
     const [id, key, ...inside] = rest
     if (id === undefined) {
-      return upstreamOf(flow, nodeId).map(n => ({ label: n.id, detail: n.type, info: n.label, more: true }))
+      return upstreamOf(flow, nodeId).map(n => ({ label: n.id, detail: n.type, info: `${n.label || n.id} · ${n.type} node`, more: true }))
     }
 
     const node = flow.nodes.find(n => n.id === id)
     if (!node) return []
     const schema = outputSchemaOf(node, catalog)
-    if (key === undefined) return [{ label: "output", detail: typeOf(schema), info: `What ${node.label || node.id} finished with`, more: hasFields(schema) }]
+    if (key === undefined) return [{ label: "output", detail: typeOf(schema), info: infoOf(typeOf(schema), `What ${node.label || node.id} finished with`), more: hasFields(schema) }]
 
     return key === "output" ? fieldsAt(schema, inside) : []
   }
@@ -65,7 +99,7 @@ export function fieldsAt(schema: JsonSchema | undefined, path: string[]): Sugges
   return Object.entries(propertiesOf(at)).map(([label, s]) => ({
     label,
     detail: typeOf(s),
-    info: typeof s.description === "string" ? s.description : undefined,
+    info: infoOf(typeOf(s), typeof s.description === "string" ? s.description : undefined),
     more: hasFields(s),
   }))
 }

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from "react"
 import type { CSSProperties } from "react"
-import { Handle, Position, type NodeProps } from "@xyflow/react"
+import { Handle, Position, useNodeConnections, type NodeProps } from "@xyflow/react"
 import { PORTS, type FlowNode, type Port } from "@fl0/graph"
 import { handleClass, NO_TOP } from "../lib/ports.ts"
 import type { NodeRunState } from "../lib/runOverlay.ts"
@@ -16,7 +16,16 @@ const STROKE = 2
 const LOOP_OUT_ON_DIAMOND = { left: "25%", top: "75%", bottom: "auto", transform: "translate(-50%, -50%)" }
 const LOOP_IN_ON_DIAMOND = { ...LOOP_OUT_ON_DIAMOND, left: "75%" }
 
-export function NodeCard({ data: { node, invalid, run }, selected }: NodeProps<StepNode>) {
+// A loop handle, or the no port's spare side, is drawn only while an edge uses it; it still takes a drag.
+const UNSEEN = "handle-unseen"
+
+export function NodeCard({ id, data: { node, invalid, run }, selected }: NodeProps<StepNode>) {
+  // The no port has a handle at the top and one at the bottom; only the one its edge uses is drawn.
+  const noAtTop = useNodeConnections({ id, handleType: "source", handleId: NO_TOP }).length > 0
+  const loopsOut = useNodeConnections({ id, handleType: "source", handleId: "loop-out" }).length > 0
+  const loopsIn = useNodeConnections({ id, handleType: "target", handleId: "loop-in" }).length > 0
+  const loopOut = loopsOut ? undefined : UNSEEN
+  const loopIn = loopsIn ? "handle-in" : UNSEEN
   const skills = node.type === "agent" ? node.skills : []
   const sub = subtitle(node)
   const catalog = useCatalog()
@@ -31,14 +40,14 @@ export function NodeCard({ data: { node, invalid, run }, selected }: NodeProps<S
     <div className="relative" style={{ width: box.width, height: box.height }}>
       <NodeShape type={node.type} width={box.width} height={box.height} stroke={STROKE} selected={selected} invalid={invalid} failed={node.type === "end" && node.outcome === "failed"} className="absolute inset-0" />
 
-      {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} />}
+      {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} className="handle-in" />}
 
       <div
         ref={setContent}
-        className="absolute flex flex-col items-center gap-1 text-center"
+        className="absolute flex flex-col items-center gap-2 text-center"
         style={{ top: box.contentY, left: (box.width - contentWidth) / 2, width: contentWidth }}
       >
-        <span className="inline-flex items-center gap-1 text-xs">
+        <span className="inline-flex items-center gap-2 text-xs">
           <NodeIcon node={node} catalog={catalog} />
           <span className="opacity-60">{node.type}</span>
         </span>
@@ -57,18 +66,18 @@ export function NodeCard({ data: { node, invalid, run }, selected }: NodeProps<S
       {node.type === "end" ? null : node.type === "decision" ? (
         <>
           {/* The loop handles sit on the diamond's lower edges, so they stay clear of the no port at its bottom point. */}
-          <Handle id="loop-out" type="source" position={Position.Bottom} style={LOOP_OUT_ON_DIAMOND} />
-          <Handle id="loop-in" type="target" position={Position.Bottom} style={LOOP_IN_ON_DIAMOND} />
+          <Handle id="loop-out" type="source" position={Position.Bottom} style={LOOP_OUT_ON_DIAMOND} className={loopOut} />
+          <Handle id="loop-in" type="target" position={Position.Bottom} style={LOOP_IN_ON_DIAMOND} className={loopIn} />
         </>
       ) : (
         <>
-          <Handle id="loop-out" type="source" position={Position.Bottom} />
-          <Handle id="loop-in" type="target" position={Position.Bottom} />
+          <Handle id="loop-out" type="source" position={Position.Bottom} className={loopOut} />
+          <Handle id="loop-in" type="target" position={Position.Bottom} className={loopIn} />
         </>
       )}
-      {PORTS[node.type].map((port, i) => <PortHandle key={port.id} port={port} {...placement(node, port, i, inset)} />)}
+      {PORTS[node.type].map((port, i) => <PortHandle key={port.id} port={port} unseen={noAtTop && node.type === "decision" && port.id === "no"} onPoint={onPoint(node, i)} named={PORTS[node.type].length > 1} {...placement(node, port, i, inset)} />)}
       {/* The no port faces its target, so it has a second handle at the top; toFlow picks between them. */}
-      {node.type === "decision" && <PortHandle id={NO_TOP} port={PORTS.decision[1]!} position={Position.Top} />}
+      {node.type === "decision" && <PortHandle id={NO_TOP} port={PORTS.decision[1]!} position={Position.Top} unseen={!noAtTop} onPoint />}
     </div>
   )
 }
@@ -94,6 +103,9 @@ function RunBadge({ run: { status, passes } }: { run: NodeRunState }) {
   )
 }
 
+// A diamond's ports are all on its points, and a hexagon's first on its right one, where the shape is too narrow for a name.
+const onPoint = (node: FlowNode, index: number) => node.type === "decision" || (node.type === "gate" && index === 0)
+
 type Placement = { position: Position; style?: CSSProperties }
 
 // The first port leaves right, as the Flow reads; a branch's other way goes down, a timeout up.
@@ -104,10 +116,15 @@ function placement(node: FlowNode, port: Port, index: number, inset: number): Pl
   return { position: Position.Bottom, style: node.type === "decision" ? undefined : { left: "75%" } }
 }
 
-function PortHandle({ port, id = port.id, position, style }: Placement & { port: Port; id?: string }) {
+// `named` is false for a node's only port: with one way out, "out" says nothing.
+type PortHandleProps = Placement & { port: Port; id?: string; unseen?: boolean; onPoint?: boolean; named?: boolean }
+
+function PortHandle({ port, id = port.id, position, style, unseen = false, onPoint = false, named = true }: PortHandleProps) {
+  const classes = [handleClass(port.kind), unseen && UNSEEN, onPoint && "handle-on-point"].filter(Boolean).join(" ")
+
   return (
-    <Handle id={id} type="source" position={position} style={style} className={handleClass(port.kind)}>
-      <span className="handle-label">{port.label}</span>
+    <Handle id={id} type="source" position={position} style={style} className={classes}>
+      {named && <span className="handle-label">{port.label}</span>}
     </Handle>
   )
 }

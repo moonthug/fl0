@@ -1,13 +1,17 @@
-import { Edge, Node, FlowFields, Policy, Workspace, type Flow, type FlowEdge, type FlowNode, type Issue, type NodeType } from "@fl0/graph"
+import { CLAUDE_MODELS as GRAPH_CLAUDE_MODELS, Edge, Node, FlowFields, Policy, Workspace, type Flow, type FlowEdge, type FlowNode, type Issue, type NodeType } from "@fl0/graph"
 
 // The parts of a Zod schema this module reads, so the web app needn't depend on zod itself.
-type Schema = {
-  safeParse(value: unknown): { success: true } | { success: false; error: { issues: { message: string; path?: PropertyKey[] }[] } }
+export type Schema = {
+  safeParse(value: unknown): { success: true; data?: unknown } | { success: false; error: { issues: { message: string; path?: PropertyKey[] }[] } }
+  // What .describe() or .meta() set, on the schema it was called on.
+  description?: string
+  // Zod's metadata, where .meta({ examples }) keeps a field's examples.
+  meta?(): Record<string, unknown> | undefined
 }
-type Def = { type: string; innerType?: Schema; element?: Schema; valueType?: Schema; entries?: Record<string, string> }
+type Def = { type: string; innerType?: Schema; element?: Schema; valueType?: Schema; entries?: Record<string, string>; shape?: Record<string, Schema> }
 const def = (s: Schema) => (s as unknown as { def: Def }).def
 
-export type FieldKind = "text" | "textarea" | "template" | "number" | "enum" | "toggle" | "list" | "map" | "json" | "channels"
+export type FieldKind = "text" | "textarea" | "template" | "number" | "enum" | "toggle" | "list" | "map" | "json" | "channels" | "retry" | "model" | "tools"
 
 export type Field = {
   key: string
@@ -16,10 +20,12 @@ export type Field = {
   integer: boolean
   options: string[]
   schema: Schema
-  // An example to start from, shown while the field is empty.
+  // The schema's first example, which a list or map editor spreads over its rows.
+  example?: unknown
+  // An example to start from, shown while the field is empty: the schema's first example, or its default.
   placeholder?: string
-  // One line under the field on what it takes.
-  help?: string
+  // What the field does, from the schema's .describe(); shown in the field's info popover.
+  description?: string
 }
 
 // What a widget holds while it is being edited: text for inputs, rows for lists and maps.
@@ -35,22 +41,64 @@ const TEMPLATE_TEXT = new Set(["prompt", "question", "reason"])
 const FIRST = ["label", "id"]
 const LAST = ["join", "x", "y"]
 
+const isWrapper = (s: Schema) => def(s).type === "optional" || def(s).type === "default"
+
+// The schema under its optional and default wrappers.
+function unwrap(schema: Schema): Schema {
+  let inner = schema
+  while (isWrapper(inner)) inner = def(inner).innerType!
+
+  return inner
+}
+
+// .describe() may sit outside or inside .optional(), so the outermost text wins and the inner ones are fallbacks.
+export function descriptionOf(schema: Schema): string | undefined {
+  for (let s: Schema | undefined = schema; s; s = isWrapper(s) ? def(s).innerType : undefined) {
+    if (s.description) return s.description
+  }
+
+  return undefined
+}
+
+// The first of the examples .meta() gave, read through the wrappers like the description.
+export function exampleOf(schema: Schema): unknown {
+  for (let s: Schema | undefined = schema; s; s = isWrapper(s) ? def(s).innerType : undefined) {
+    const examples = s.meta?.()?.examples
+    if (Array.isArray(examples) && examples.length) return examples[0]
+  }
+
+  return undefined
+}
+
+// An example as an input's placeholder: text as it is, anything else as the JSON it would be typed as.
+export function placeholderOf(example: unknown): string | undefined {
+  if (example === undefined) return undefined
+
+  return typeof example === "string" ? example : typeof example === "object" ? JSON.stringify(example, null, 2) : String(example)
+}
+
+// The keys of an object schema such as Retry, under its wrappers.
+export function shapeOf(schema: Schema): Record<string, Schema> {
+  return def(unwrap(schema)).shape ?? {}
+}
+
 export function describe(key: string, schema: Schema): Field | undefined {
   let inner = schema
   let optional = false
-  while (def(inner).type === "optional" || def(inner).type === "default") {
+  while (isWrapper(inner)) {
     optional ||= def(inner).type === "optional"
     inner = def(inner).innerType!
   }
 
   const d = def(inner)
-  const base = { key, optional, integer: false, options: [] as string[], schema }
+  const example = exampleOf(schema)
+  const base = { key, optional, integer: false, options: [] as string[], schema, description: descriptionOf(schema), example, placeholder: placeholderOf(example) }
   switch (d.type) {
     case "string": return { ...base, kind: TEMPLATE_TEXT.has(key) ? "template" : LONG_TEXT.has(key) ? "textarea" : "text" }
     case "number": return { ...base, kind: "number", integer: (inner as { format?: string | null }).format === "safeint" }
     case "boolean": return { ...base, kind: "toggle" }
-    // Nested settings such as `retry` are edited as JSON and checked against their schema.
-    case "object": return { ...base, kind: "json" }
+    // A retry gets a form of its own; other nested settings are edited as JSON and checked against their schema.
+    case "object": return { ...base, kind: key === "retry" ? "retry" : "json" }
     // So is a union of shapes, such as a human node's answer options.
     case "union": return { ...base, kind: "json" }
     case "enum": return { ...base, kind: "enum", options: Object.values(d.entries!).map(String) }
@@ -72,33 +120,50 @@ function fieldsOf(shape: Record<string, Schema>): Field[] {
 const nodeSchemas = new Map(Node.options.map(o => [o.shape.type.value as NodeType, o]))
 
 export function nodeFields(type: NodeType): Field[] {
-  return fieldsOf(nodeSchemas.get(type)!.shape).map(f => (f.key === "retry" ? { ...f, ...retryHints(type) } : f.key === "options" && type === "human" ? { ...f, ...OPTIONS_HINTS } : f))
+  return fieldsOf(nodeSchemas.get(type)!.shape).map(f => {
+    if (f.key === "retry") return { ...f, options: RETRY_KINDS[type] ?? [] }
+    if (type === "agent" && f.key === "model") return { ...f, kind: "model", options: CLAUDE_MODELS }
+    if (type === "agent" && f.key === "tools") return { ...f, kind: "tools", options: CLAUDE_TOOLS }
+
+    return f
+  })
 }
 
-// options is a JSON union, so show both shapes rather than an empty box.
-const OPTIONS_HINTS: Pick<Field, "placeholder" | "help"> = {
-  placeholder: JSON.stringify({ kind: "choice", choices: ["yes", "no"] }, null, 2),
-  help: 'How it may be answered: {"kind":"choice","choices":[…]} for buttons, or {"kind":"form","fields":[{"name","label","choices"?}]} for a form, whose answer is an object by field name. Left out, free text. Choices and labels may hold {{…}}.',
+// The current Claude models an agent node is offered, from @fl0/graph so suggestions offer the same; any other id, or a {{…}} template, is typed as a custom model.
+export const CLAUDE_MODELS: string[] = [...GRAPH_CLAUDE_MODELS]
+
+// Claude Code's built-in tools, which the engine passes as allowedTools; an MCP tool is added by name.
+export const CLAUDE_TOOLS = ["Read", "Edit", "Write", "Bash", "Glob", "Grep", "Skill", "WebFetch", "WebSearch", "Agent", "NotebookEdit", "TodoWrite"]
+
+// The fields a node shows: those its source or mode doesn't rule out, and any the Flow's validation flags, so a hidden value's issue can still be fixed.
+export function shownFields(node: FlowNode, fields: Field[], issues: Map<string, string[]>): Field[] {
+  return fields.filter(f => issues.has(f.key) || applies(node, f.key))
+}
+
+function applies(node: FlowNode, key: string): boolean {
+  if (node.type === "trigger") {
+    if (key === "cron") return node.source === "cron"
+    if (key === "adapter" || key === "event" || key === "config") return node.source === "adapter"
+  }
+  if (node.type === "decision") {
+    if (key === "expr") return node.mode === "expr"
+    if (key === "rubric") return node.mode === "judge"
+  }
+
+  return true
 }
 
 // The failure kinds each node type can fail with, which a retry's `on` matches.
-const RETRY_KINDS: Partial<Record<NodeType, string[]>> = {
+export const RETRY_KINDS: Partial<Record<NodeType, string[]>> = {
   agent: ["agent:error_during_execution", "agent:error_max_turns", "agent:error_max_budget_usd"],
   script: ["script"],
   gate: ["script"],
   store: ["adapter"],
 }
 
-// retry is a JSON object, so show its keys and defaults rather than an empty box.
-function retryHints(type: NodeType): Pick<Field, "placeholder" | "help"> {
-  const kinds = RETRY_KINDS[type] ?? []
-  // The example retries a kind this node type can fail with, so it works as pasted.
-  const example = { maxAttempts: 3, intervalSec: 5, backoffRate: 2, maxDelaySec: 300, on: kinds.slice(0, 1) }
-
-  return {
-    placeholder: JSON.stringify(example, null, 2),
-    help: `Runs the node again on a failure whose kind is in "on", before the run's error edge takes over. maxAttempts counts the first attempt; each wait is multiplied by backoffRate, up to maxDelaySec. Kinds here: ${kinds.join(", ")}. Leaving out "on" retries agent:error_during_execution and adapter only.`,
-  }
+// A retry switched on starts here, retrying every kind this node type can fail with, so it works as it stands.
+export function newRetry(kinds: string[]): Record<string, unknown> {
+  return { maxAttempts: 3, intervalSec: 5, backoffRate: 2, maxDelaySec: 300, on: kinds }
 }
 
 // `on` survives only for validation to refuse; the port is the handle it was drawn from, shown read-only.
@@ -136,7 +201,7 @@ export function flowFields(workspace: Flow["workspace"]): FlowField[] {
 }
 
 // A new worktree needs a branch; the run id is the one template every trigger can fill.
-export const DEFAULT_BRANCH = "fl0/{{run.id}}"
+export const DEFAULT_BRANCH = "run/{{run.id}}"
 
 // Saving under another Flow's id would overwrite it, so the id must be one the server doesn't list.
 export function checkFlowId(id: string, current: string, saved: boolean, flowIds: string[]): string | undefined {
@@ -172,7 +237,9 @@ export function toRaw(field: Field, value: unknown): Raw {
     case "toggle": return value === true
     case "list": return [...(value as string[] | undefined ?? [])]
     case "map": return Object.entries(value as Record<string, string> | undefined ?? {})
+    case "tools": return [...(value as string[] | undefined ?? [])]
     case "channels":
+    case "retry":
     case "json": return value === undefined ? "" : JSON.stringify(value, null, 2)
     default: return value === undefined ? "" : String(value)
   }
@@ -211,6 +278,7 @@ function parseRaw(field: Field, raw: Raw): Read {
       return { ok: true, value: Object.fromEntries(rows.map(([k, v]) => [k.trim(), v])) }
     }
     case "channels":
+    case "retry":
     case "json": {
       if ((raw as string).trim() === "") return { ok: true, value: undefined }
       try {
@@ -223,6 +291,7 @@ function parseRaw(field: Field, raw: Raw): Read {
     case "textarea":
     case "template":
     case "enum":
+    case "model":
       // An empty optional string means the field is unset, so it drops out of the saved Flow.
       return { ok: true, value: raw === "" && field.optional ? undefined : raw }
     default: return { ok: true, value: raw }
@@ -265,6 +334,9 @@ const LABELS: Record<string, string> = {
   budgetUsd: "Budget (USD)",
   timeoutSec: "Timeout (seconds)",
   timeoutMin: "Timeout (minutes)",
+  intervalSec: "Interval (seconds)",
+  maxDelaySec: "Max delay (seconds)",
+  on: "Retry on",
   output: "Output schema (JSON Schema)",
 }
 
@@ -276,6 +348,6 @@ export function labelOf(key: string): string {
 }
 
 // A text field for one key of a channel's config: a template, checked by the server since the browser has only its JSON Schema.
-export function channelConfigField(key: string, optional: boolean): Field {
-  return { key, kind: "template", optional, integer: false, options: [], schema: { safeParse: () => ({ success: true }) } }
+export function channelConfigField(key: string, optional: boolean, description?: string, placeholder?: string): Field {
+  return { key, kind: "template", optional, integer: false, options: [], schema: { safeParse: () => ({ success: true }) }, description, placeholder }
 }

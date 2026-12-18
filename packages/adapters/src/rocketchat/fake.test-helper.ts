@@ -88,6 +88,12 @@ export function fakeRocketChat() {
     for (const s of live()) s.push({ msg: "changed", collection: "stream-room-messages", id: "id", fields: { eventName: "__my_messages__", args: [structuredClone(m)] } })
   }
 
+  // Like the real server, a change stamps _updatedAt and sends the whole message again.
+  const changed = (m: FakeMessage) => {
+    m._updatedAt = new Date(++seq * 1000).toISOString()
+    broadcast(m)
+  }
+
   const append = (rid: string, userId: string, msg: string, extra: Partial<FakeMessage> = {}) => {
     const ts = new Date(++seq * 1000).toISOString()
     // A real server stamps _updatedAt on insert, a few ms after ts.
@@ -183,6 +189,7 @@ export function fakeRocketChat() {
         reactions[emoji].usernames = reactions[emoji].usernames.filter(u => u !== bot.username)
         if (!reactions[emoji].usernames.length) delete reactions[emoji]
       }
+      changed(m)
       return json(200, { success: true })
     }
 
@@ -234,6 +241,15 @@ export function fakeRocketChat() {
       m.msg = msg
       m.editedAt = m._updatedAt = new Date(++seq * 1000).toISOString()
       broadcast(m)
+    },
+    // Someone else's reaction, emoji with colons, as the server stores it.
+    reactAs: (userId: string, msgId: string, emoji: string) => {
+      if (!usernames.has(userId)) usernames.set(userId, userId.toLowerCase())
+      const m = messages.find(x => x._id === msgId)!
+      const username = usernames.get(userId)!
+      const reactions = (m.reactions ??= {})
+      reactions[emoji] = { usernames: [...new Set([...(reactions[emoji]?.usernames ?? []), username])] }
+      changed(m)
     },
     setName: (userId: string, name: string) => void realNames.set(userId, name),
     setUsername: (userId: string, username: string) => void usernames.set(userId, username),
