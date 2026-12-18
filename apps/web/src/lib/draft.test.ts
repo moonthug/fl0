@@ -109,7 +109,7 @@ describe("newEdge", () => {
     expect(validateFlow(connect(flow, edge)).ok).toBe(true)
   })
 
-  // The engine still routes on `when`, so a branch drawn by port carries the test for that port, in the form the upgrade reads back as it.
+  // The engine still routes on `when`, so a branch drawn by port carries the test for that port, in the form the migration from format 1 reads back as it.
   it.each([
     ["gate", "pass", "output.exitCode = 0"], ["gate", "fail", "output.exitCode != 0"],
     ["decision", "yes", "output = true"], ["decision", "no", "output = false"], ["decision", "no-top", "output = false"],
@@ -121,8 +121,8 @@ describe("newEdge", () => {
 
     expect(edge).toMatchObject({ when, label: edge.port })
     expect(edge).not.toHaveProperty("guessed")
-    // Read back through the upgrade, the edge keeps its port and is not a guess.
-    const check = validateFlow(connect(flow, { ...edge, port: undefined }))
+    // Read back as format 1, through the migration, the edge keeps its port and is not a guess.
+    const check = validateFlow({ ...connect(flow, { ...edge, port: undefined }), format: undefined })
     expect(check.ok && check.flow.edges.find(e => e.id === edge.id)).toMatchObject({ port: edge.port })
     expect(check.ok && check.flow.edges.find(e => e.id === edge.id)!.guessed).toBeFalsy()
   })

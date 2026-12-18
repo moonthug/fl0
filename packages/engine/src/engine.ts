@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, portOf, PORTS, renderTemplate, RUN_SOURCE, upgradeEdges, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
+import { isFailure, portOf, PORTS, renderTemplate, RUN_SOURCE, migrateFlow, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
@@ -58,7 +58,7 @@ export class Engine {
 
   start(flow: Flow, trigger: unknown): string {
     const runId = randomUUID()
-    this.flows.set(runId, withPorts(flow))
+    this.flows.set(runId, current(flow))
     this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, trigger })
 
     return runId
@@ -66,7 +66,7 @@ export class Engine {
 
   // Gives a run started by an earlier engine its Flow again, as after a restart, so it can be answered, timed out or run on.
   adopt(flow: Flow, runId: string) {
-    this.flows.set(runId, withPorts(flow))
+    this.flows.set(runId, current(flow))
   }
 
   knows(runId: string): boolean {
@@ -554,7 +554,7 @@ export async function portOfResult(node: { type: NodeType; mode?: "expr" | "judg
   return PORTS[node.type][0]?.id
 }
 
-// A node's edges on a port; an old node failure edge, which only an unparsed version still has, is on none.
+// A node's edges on a port; an old node failure edge, which only a version that no longer validates still has, is on none.
 const edgesOn = (flow: Flow, nodeId: string, port: string): FlowEdge[] =>
   flow.edges.filter(e => e.from === nodeId && e.on !== "failure" && portOf(e, flow) === port)
 
@@ -562,5 +562,10 @@ const edgesOn = (flow: Flow, nodeId: string, port: string): FlowEdge[] =>
 const edgesOut = (flow: Flow, nodeId: string): FlowEdge[] =>
   flow.edges.filter(e => e.from === nodeId && e.on !== "failure").map(e => ({ ...e, port: portOf(e, flow) }))
 
-// A version stored before ports reaches the engine unparsed, so its edges are given ports here as parsing would.
-const withPorts = (flow: Flow): Flow => upgradeEdges(flow) as Flow
+// A version stored in an older format can reach the engine unparsed, so it is migrated here as parsing would; a newer one can't be run.
+const current = (flow: Flow): Flow => {
+  const migrated = migrateFlow(flow)
+  if (!migrated.ok) throw new Error(migrated.message)
+
+  return migrated.flow as Flow
+}

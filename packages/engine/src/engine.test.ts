@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Flow } from "@fl0/graph"
+import { FLOW_FORMAT, Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createItsaplan, createRocketChat, RocketChatClient } from "@fl0/adapters"
 import { fakeChannel, fakePlan, fakeRocketChat, type FakeChannel } from "@fl0/adapters/testing"
@@ -646,7 +646,7 @@ describe("Engine", () => {
       const f = Flow.parse({
         ...loop,
         nodes: [...loop.nodes, { id: "again", type: "gate", label: "Again", cmd: node("process.exit(1)"), ...at }],
-        edges: [...loop.edges, { id: "run-again", from: "run", to: "again", port: "error" }, { id: "again-self", from: "again", to: "again", when: "output.exitCode != 0", maxTraversals: 1 }],
+        edges: [...loop.edges, { id: "run-again", from: "run", to: "again", port: "error" }, { id: "again-self", from: "again", to: "again", port: "fail", maxTraversals: 1 }],
       })
       const runId = engine.start(f, {})
 
@@ -822,9 +822,10 @@ describe("Engine", () => {
     // A stored version that no longer parses (a node failure edge) reaches the engine as stored, without ports.
     it("takes an unparsed version's old timeout edge only on a timeout, and its node failure edge never on success", async () => {
       const ok = { id: "ok", type: "script", label: "Ok", cmd: node("0"), ...at }
-      // Nodes as parsed, so they have their defaults; edges as stored, so they have no ports.
+      // Nodes as parsed, so they have their defaults; edges as stored in format 1, so they have no ports.
       const stored = {
         ...flow([trigger, ask, ok, record("next", "x"), record("late", "x"), record("tell", "x")], [toAsk]),
+        format: undefined,
         edges: [
           toAsk,
           { id: "a-next", from: "ask", to: "next" },
@@ -845,6 +846,13 @@ describe("Engine", () => {
       await engine.run(timedOut)
       expect((await engine.timeout(timedOut, "ask"))?.status).toBe("succeeded")
       expect(path(timedOut).sort()).toEqual(["ask", "late", "ok", "start"])
+    })
+
+    it("refuses to start or adopt a Flow from a newer format than it knows", () => {
+      const newer = { ...flow([trigger, ask], [toAsk]), format: FLOW_FORMAT + 1 }
+
+      expect(() => engine.start(newer, {})).toThrow(/update fl0/)
+      expect(() => engine.adopt(newer, "some-run")).toThrow(/update fl0/)
     })
 
     describe("on several channels", () => {

@@ -46,8 +46,8 @@ export class FlowVersions {
   }
 }
 
-// Parsed on the way out, so a version saved in an older shape, such as a human node's one `channel`, reads in today's.
-// One that no longer parses is returned as stored rather than lost from the history.
+// Parsed on the way out, which migrates it, so a version saved in an older format reads in today's; the row is never rewritten.
+// One that doesn't parse, such as one from a newer format, is returned as stored rather than lost from the history.
 const parsed = (graph: unknown): Flow => {
   const result = Flow.safeParse(graph)
 

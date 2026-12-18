@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { Node, PORTS, RUN_SOURCE, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
+import { FLOW_FORMAT, Node, PORTS, RUN_SOURCE, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
 import { portOfHandle } from "./ports.ts"
 
 // The fields each type needs beyond id, label and position; the schema fills in its own defaults.
@@ -21,6 +21,7 @@ export function emptyFlow(taken: Iterable<string> = []): Flow {
     id: uniqueId("new-flow", taken),
     name: "New Flow",
     version: 0,
+    format: FLOW_FORMAT,
     policy: { budgetUsd: 5, minNodeUsd: 1, maxAgents: 2, guard: [], protect: [] },
     workspace: { type: "shared" },
     nodes: [],
