@@ -55,7 +55,9 @@ export class FlowFolder {
   ) {}
 
   async list(): Promise<FlowEntry[]> {
-    const files = (await readdir(this.dir)).filter(f => f.endsWith(".json")).sort()
+    // A fl0.yaml folder has no Flows folder until fl0 up makes one, and that is no Flows yet, not an error.
+    const names = await readdir(this.dir).catch((err: NodeJS.ErrnoException) => (err.code === "ENOENT" ? [] : Promise.reject(err)))
+    const files = names.filter(f => f.endsWith(".json")).sort()
 
     return Promise.all(files.map(f => this.load(join(this.dir, f))))
   }
