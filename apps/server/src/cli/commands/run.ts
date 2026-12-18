@@ -73,6 +73,6 @@ export const runCommand: CliCommand = {
   register: program => program.command("run")
     .description("start one Run of a Flow and follow it to the end")
     .argument("<flow>", "the Flow's id, or its .json file")
-    .argument("[pairs...]", "trigger data as key=value; dotted keys nest, so issue.key=PROJ-1 gives { issue: { key } }")
+    .argument("[pairs...]", "trigger data as key=value; dotted keys nest, so issue.key=PROJ-1 gives { issue: { key } }; a key starting with - goes after --, as in -- --dry=1")
     .action(exits(run)),
 }
