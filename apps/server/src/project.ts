@@ -3,7 +3,7 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync,
 import { createServer } from "node:net"
 import { networkInterfaces } from "node:os"
 import { join, resolve } from "node:path"
-import { fl0Home, repoRoot } from "./paths.ts"
+import { dbPath, fl0Home, flowsDir, repoRoot, workRepo, worktreesDir } from "./paths.ts"
 
 // What .fl0/server.json holds: where this folder's server and web app are, and the processes to stop.
 // network: the canvas also listens on every interface, at networkUrls; the server stays on this machine either way.
@@ -11,7 +11,10 @@ export type Instance = { url: string; apiUrl: string; apiPort: number; webPort: 
 
 export type UpOptions = { network?: boolean }
 
-export type ProjectOptions = { root?: string; home?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }
+// Where fl0's own commands (watch, run, runs) already keep things for the repo they work on.
+export type Shared = { repo: string; db: string; flows: string; worktrees: string }
+
+export type ProjectOptions = { root?: string; home?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; shared?: Shared }
 
 // Flows are worth committing; the rest belongs to this machine.
 const GITIGNORE = "*\n!.gitignore\n!flows/\n!flows/**\n"
@@ -26,10 +29,13 @@ export class Project {
   private readonly root: string
   private readonly env: NodeJS.ProcessEnv
   private readonly timeoutMs: number
+  // Set when this folder is the repo fl0's watcher works on: its canvas then shows the watcher's Flows and Runs, not a set of its own.
+  readonly shared?: Shared
 
-  constructor(dir: string, { root = repoRoot, home = fl0Home, env = process.env, timeoutMs = 90_000 }: ProjectOptions = {}) {
+  constructor(dir: string, { root = repoRoot, home = fl0Home, env = process.env, timeoutMs = 90_000, shared = SHARED }: ProjectOptions = {}) {
     this.dir = realpathSync(dir)
     this.home = join(this.dir, ".fl0")
+    if (existsSync(shared.repo) && realpathSync(shared.repo) === this.dir) this.shared = shared
     this.root = root
     this.env = env
     this.timeoutMs = timeoutMs
@@ -40,12 +46,16 @@ export class Project {
 
   // Creates what is missing and touches nothing that is there. A new folder gets one small Flow to try.
   init(): void {
+    // The shared repo keeps its Flows and worktrees where the watcher has them; .fl0 only holds this server's record and log.
+    mkdirSync(this.home, { recursive: true })
+    if (!existsSync(join(this.home, ".gitignore"))) writeFileSync(join(this.home, ".gitignore"), GITIGNORE)
+    if (this.shared) return
+
     const flows = join(this.home, "flows")
     const isNew = !existsSync(flows)
 
     mkdirSync(flows, { recursive: true })
     mkdirSync(join(this.home, "worktrees"), { recursive: true })
-    if (!existsSync(join(this.home, ".gitignore"))) writeFileSync(join(this.home, ".gitignore"), GITIGNORE)
     if (isNew) copyFileSync(join(this.root, "flows/agent-smoke.json"), join(flows, "agent-smoke.json"))
   }
 
@@ -133,9 +143,9 @@ export class Project {
       FL0_HOST: "127.0.0.1",
       FL0_PORT: String(apiPort),
       FL0_REPO: this.dir,
-      FL0_FLOWS: join(this.home, "flows"),
-      FL0_DB: join(this.home, "fl0.db"),
-      FL0_WORKTREES: join(this.home, "worktrees"),
+      FL0_FLOWS: this.shared?.flows ?? join(this.home, "flows"),
+      FL0_DB: this.shared?.db ?? join(this.home, "fl0.db"),
+      FL0_WORKTREES: this.shared?.worktrees ?? join(this.home, "worktrees"),
     }
   }
 
@@ -161,6 +171,8 @@ export class Project {
     }
   }
 }
+
+const SHARED: Shared = { repo: workRepo, db: dbPath, flows: flowsDir, worktrees: worktreesDir }
 
 // This machine's IPv4 addresses that other machines can reach it at, such as its LAN or VPN ones.
 function addresses(): string[] {
