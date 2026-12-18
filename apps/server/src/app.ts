@@ -7,6 +7,7 @@ import { readAnswer } from "./answers.ts"
 import { channelCatalog } from "./catalog.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
+import { startRun } from "./start-run.ts"
 import { checkFlowRequest, generateFlow, type FlowSuggestFn } from "./suggest-flow.ts"
 import { SuggestError, kindOf, parseSuggestion, systemPrompt, userPrompt, type SuggestFn } from "./suggest.ts"
 import { HumanWaits, flowLoader } from "./waiting.ts"
@@ -156,7 +157,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
         return c.json({ error: "the body is not JSON" }, 400)
       }
 
-      const runId = engine.start(entry.flow, trigger)
+      const runId = startRun(engine, versions, entry.flow, trigger)
       // The run outlives the request; its progress is read from the log.
       void waits.track(runId, engine.run(runId, waits.signal(runId)))
 
@@ -195,8 +196,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       const summary = log.runs().find(r => r.id === id)
       if (!summary) return c.json({ error: "not found" }, 404)
 
-      const version = versions.get(summary.flowId, summary.flowVersion)
-      if (version) return c.json({ flow: version.flow, exact: true })
+      const flow = versions.forRun(id) ?? versions.get(summary.flowId, summary.flowVersion)?.flow
+      if (flow) return c.json({ flow, exact: true })
 
       const entry = await flows.get(summary.flowId)
       if (!entry?.ok) return c.json({ error: `no flow "${summary.flowId}" for run ${id}` }, 404)

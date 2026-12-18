@@ -196,6 +196,22 @@ describe("runs", () => {
   const finished = (runId: string) =>
     vi.waitFor(() => expect(log.read(runId).at(-1)?.kind).toBe("run.finished"))
 
+  it("records the Flow a run starts on in the version history, once, and shows a run the graph it started on", async () => {
+    const post = () => start("demo")
+    const first = ((await (await post()).json()) as { runId: string }).runId
+    await post()
+    expect(versions.list("demo").map(v => v.version)).toEqual([1])
+
+    // The file is edited without raising its version: the history keeps its graph, the new run its own.
+    writeFileSync(join(dir, "demo.json"), JSON.stringify({ ...handWritten, name: "Edited" }))
+    const edited = ((await (await post()).json()) as { runId: string }).runId
+
+    expect(versions.list("demo").map(v => v.flow.name)).toEqual([handWritten.name])
+    const shown = async (runId: string) => (await (await app.request(`/api/runs/${runId}/flow`)).json()) as { flow: Flow; exact: boolean }
+    expect(await shown(first)).toMatchObject({ flow: { name: handWritten.name }, exact: true })
+    expect(await shown(edited)).toMatchObject({ flow: { name: "Edited" }, exact: true })
+  })
+
   it("refuses with 409 a worktree flow on the server's own repo unless fl0 is pinned (ADR 0001)", async () => {
     app = make({ pinning: () => ({ ownRepo: true, unpinned: false }) })
 
@@ -348,8 +364,9 @@ describe("runs", () => {
     })
 
     it("serves the flow's file as it is now when the run's version was never recorded", async () => {
-      const { runId } = (await (await start("demo")).json()) as { runId: string }
-      await finished(runId)
+      // A run from before run starts recorded their Flow.
+      const runId = "older"
+      log.append({ kind: "run.started", runId, flowId: "demo", flowVersion: 1, trigger: {} })
       writeFileSync(join(dir, "demo.json"), JSON.stringify({ ...handWritten, name: "Edited", version: 2 }))
 
       const res = await runFlow(runId)

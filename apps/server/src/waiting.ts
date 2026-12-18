@@ -5,12 +5,12 @@ import type { Flow, HumanAnswer } from "@fl0/graph"
 import { answerProblem } from "./answers.ts"
 import type { FlowFolder } from "./flows.ts"
 
-// Finds the Flow a run started on: its recorded version, or the file when that is still the same version.
-export type FlowLoader = (flowId: string, version: number) => Promise<Flow | undefined>
+// Finds the Flow a run started on: the run's own graph, its recorded version, or the file when that is still the same version.
+export type FlowLoader = (flowId: string, version: number, runId: string) => Promise<Flow | undefined>
 
 export function flowLoader(versions: FlowVersions, flows: FlowFolder): FlowLoader {
-  return async (flowId, version) => {
-    const recorded = versions.get(flowId, version)?.flow
+  return async (flowId, version, runId) => {
+    const recorded = versions.forRun(runId) ?? versions.get(flowId, version)?.flow
     if (recorded) return recorded
     const entry = await flows.get(flowId)
 
@@ -62,6 +62,8 @@ export class HumanWaits {
   // How many engine calls are driving each run here: such a run keeps its lease and controller until they end.
   private readonly driving = new Map<string, number>()
   private closed = false
+  // Runs whose Flow version couldn't be found, so each is reported once rather than on every poll.
+  private readonly missing = new Set<string>()
 
   constructor(private readonly deps: HumanWaitsDeps) {
     this.now = deps.now ?? Date.now
@@ -265,12 +267,14 @@ export class HumanWaits {
     const runId = run.id
     if (this.deps.engine.knows(runId)) return true
 
-    const flow = await this.deps.load(run.flowId, run.flowVersion)
+    const flow = await this.deps.load(run.flowId, run.flowVersion, runId)
     if (!flow) {
-      console.error(`run ${runId} waits, but ${run.flowId} v${run.flowVersion} can't be found`)
+      if (!this.missing.has(runId)) console.error(`run ${runId} waits, but ${run.flowId} v${run.flowVersion} can't be found`)
+      this.missing.add(runId)
 
       return false
     }
+    this.missing.delete(runId)
     this.deps.engine.adopt(flow, runId)
     this.deps.follow?.(runId)
 

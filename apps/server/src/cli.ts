@@ -14,6 +14,7 @@ import { printEvent } from "./run-printer.ts"
 import { describeRuns } from "./runs-list.ts"
 import { stopSignal } from "./signals.ts"
 import { stopRun } from "./stop.ts"
+import { startRun } from "./start-run.ts"
 import { flowLoader, processWaits } from "./waiting.ts"
 import { Watcher, engineRuns, startWatching, stopWatching } from "./watch.ts"
 
@@ -71,13 +72,14 @@ async function run([target, ...pairs]: string[]) {
 
   console.log(release ? `fl0 ${release} (pinned) working on ${workRepo}` : `fl0 from ${repoRoot} working on ${workRepo}`)
   const { engine, log, telemetry } = makeEngine(library)
-  const runId = engine.start(entry.flow, triggerFrom(pairs))
+  const versions = new FlowVersions(openDb(dbPath))
+  const runId = startRun(engine, versions, entry.flow, triggerFrom(pairs))
 
   for (const e of log.read(runId)) printEvent(e)
   log.subscribe(runId, printEvent)
 
   // The run holds a lease, so fl0 stop can reach it and no other process takes it for dead.
-  const waits = processWaits("run", openDb(dbPath), { engine, log, load: flowLoader(new FlowVersions(openDb(dbPath)), folder) })
+  const waits = processWaits("run", openDb(dbPath), { engine, log, load: flowLoader(versions, folder) })
   const controller = new AbortController()
   const done = waits.track(runId, engine.run(runId, AbortSignal.any([controller.signal, waits.signal(runId)])))
   waits.start()
@@ -119,8 +121,9 @@ async function watch(files: string[]) {
     for (const e of log.read(runId)) printEvent(e)
   }
   // Runs this watcher leaves waiting on a person stay its own while it runs, and are picked up again after a restart.
-  const waits = processWaits("watch", openDb(dbPath), { engine, log, load: flowLoader(new FlowVersions(openDb(dbPath)), folder), follow })
-  const watcher = new Watcher({ flows, adapters, start: engineRuns(engine, waits, follow) })
+  const versions = new FlowVersions(openDb(dbPath))
+  const waits = processWaits("watch", openDb(dbPath), { engine, log, load: flowLoader(versions, folder), follow })
+  const watcher = new Watcher({ flows, adapters, start: engineRuns(engine, waits, versions, follow) })
 
   let count: number
   try {

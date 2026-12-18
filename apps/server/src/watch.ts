@@ -1,7 +1,9 @@
 import type { Adapter } from "@fl0/adapters"
+import type { FlowVersions } from "@fl0/db"
 import type { Engine } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { Cron } from "croner"
+import { startRun } from "./start-run.ts"
 import type { HumanWaits } from "./waiting.ts"
 
 // Starts one Run and settles when it ends; the signal asks it to stop.
@@ -10,9 +12,9 @@ export type StartRun = (flow: Flow, trigger: unknown, signal: AbortSignal) => { 
 // Runs started on the engine and looked after by waits: done settles when the run ends or waits on a person,
 // so a waiting run frees its ticket and outlives the watcher in fl0.db.
 // follow is called before the run goes, to watch its events. waits can stop the run on its own too, as fl0 stop asks.
-export function engineRuns(engine: Engine, waits: HumanWaits, follow: (runId: string) => void = () => {}): StartRun {
+export function engineRuns(engine: Engine, waits: HumanWaits, versions: FlowVersions, follow: (runId: string) => void = () => {}): StartRun {
   return (flow, trigger, signal) => {
-    const runId = engine.start(flow, trigger)
+    const runId = startRun(engine, versions, flow, trigger)
     follow(runId)
 
     return { runId, done: waits.track(runId, engine.run(runId, AbortSignal.any([signal, waits.signal(runId)]))) }
