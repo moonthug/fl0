@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url"
 type Env = Record<string, string | undefined>
 
 export interface Project {
-  up(): Promise<string>
+  up(network?: boolean): Promise<string>
   down(): Promise<string>
 }
 
@@ -26,12 +26,12 @@ export function projectUrl(dir: string): string | undefined {
 
 // Runs the fl0 CLI beside this plugin in the same checkout, for the session's folder.
 export function createProject(dir: string, server = fileURLToPath(new URL("../../server", import.meta.url))): Project {
-  const fl0 = (command: string) => new Promise<string>((done, fail) => {
-    execFile(join(server, "node_modules/.bin/tsx"), [join(server, "src/cli.ts"), command], { cwd: dir, env: { ...process.env, FL0_CWD: dir } }, (err, stdout, stderr) => {
+  const fl0 = (...args: string[]) => new Promise<string>((done, fail) => {
+    execFile(join(server, "node_modules/.bin/tsx"), [join(server, "src/cli.ts"), ...args], { cwd: dir, env: { ...process.env, FL0_CWD: dir } }, (err, stdout, stderr) => {
       if (err) fail(new Error(stdout.trim() || stderr.trim() || err.message))
       else done(stdout.trim())
     })
   })
 
-  return { up: () => fl0("up"), down: () => fl0("down") }
+  return { up: network => fl0("up", ...(network ? ["--host"] : [])), down: () => fl0("down") }
 }

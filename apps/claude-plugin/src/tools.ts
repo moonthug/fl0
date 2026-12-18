@@ -66,8 +66,10 @@ export function createTools(client: Client, project: Project): Tool[] {
     {
       name: "up",
       description: "Start fl0's server and canvas for this session's folder, creating its .fl0 folder if needed. Safe to call when it is already up. Returns the canvas's address.",
-      inputSchema: {},
-      handler: safely(() => project.up()),
+      inputSchema: {
+        network: z.boolean().optional().describe("Open the canvas to other machines on the network, such as over a VPN; anyone who can reach it can start Runs. Leave out for this machine only"),
+      },
+      handler: safely(({ network }: { network?: boolean }) => project.up(network)),
     },
     {
       name: "down",
