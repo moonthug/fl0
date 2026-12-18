@@ -29,7 +29,7 @@ const edgeTypes = { loop: LoopEdge, bend: BendEdge, smoothstep: SmoothBendableEd
 // Half a NodeCard, so a dropped node lands centred on the pointer.
 const DROP_OFFSET = { x: 96, y: 36 }
 
-// The editor: one Flow's draft on the canvas, with the palette and the inspector. nav is the header's tabs, which the app shell owns.
+// The editor: one Flow's draft on the canvas, with the palette and the inspector. nav is the header's folder badge and tabs, which the app shell owns.
 export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(flowId: string | undefined): void; nav: ReactNode }) {
   const [list, setList] = useState<FlowSummary[]>([])
   const [currentId, setCurrentId] = useState<string>()
@@ -321,7 +321,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
         <label htmlFor="palette" className="btn btn-ghost btn-sm btn-square lg:hidden" aria-label="Show node palette">☰</label>
         <span className="text-xl font-extrabold tracking-tight">fl0</span>
         {nav}
-        <select className="select select-sm w-56" value={currentId ?? ""} onChange={e => load(e.target.value)} aria-label="Flow">
+        <select className="select select-sm w-56 min-w-24 shrink" value={currentId ?? ""} onChange={e => load(e.target.value)} aria-label="Flow">
           {!currentId && <option value="" disabled>{draft.flow.name}</option>}
           {list.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>

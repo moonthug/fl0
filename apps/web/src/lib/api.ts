@@ -3,6 +3,9 @@ import { readNdjson } from "./flowSuggest.ts"
 import type { RunDetail, RunSummary } from "./runLog.ts"
 import type { SkillInfo } from "./skills.ts"
 
+// dir is the folder this fl0 works on and home the user's home folder; an older server may send neither.
+export type Health = { ok: boolean; dir?: string; home?: string }
+
 export type FlowSummary = { id: string; name: string; ok: boolean }
 
 // The Flow a Run ran on. exact is false when that version was never recorded, and the Flow's current file stands in.
@@ -88,6 +91,7 @@ async function* postSuggestFlow(req: FlowSuggestRequest, signal?: AbortSignal): 
 export const socketUrl = (runId: string) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/runs/${encodeURIComponent(runId)}`
 
 export const api = {
+  health: () => getJson<Health>("/api/health"),
   flows: () => getJson<FlowSummary[]>("/api/flows"),
   flow: (id: string) => getJson<FlowEntry>(`/api/flows/${id}`),
   save: putFlow,

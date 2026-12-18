@@ -6,7 +6,7 @@ import { api, type FlowSummary } from "../lib/api.ts"
 import { useRuns } from "../lib/useRuns.ts"
 
 // The Runs page: the list of Runs on the left, the picked Run on its Flow's canvas on the right.
-// nav is the header's Flows and Runs tabs, which the app shell owns.
+// nav is the header's folder badge and its Flows and Runs tabs, which the app shell owns.
 export function RunsPage({ runId, onSelect, nav }: { runId?: string; onSelect(runId: string | undefined): void; nav: ReactNode }) {
   const { runs, loading, error } = useRuns()
   const [flows, setFlows] = useState<FlowSummary[]>([])

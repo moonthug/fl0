@@ -34,6 +34,24 @@ const answer = async (res: Response) => (await res.json()) as Answer
 const git = (dir: string, ...args: string[]) =>
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, encoding: "utf8" })
 
+describe("GET /api/health", () => {
+  const health = async (deps: { dir?: string; home?: string }) => {
+    const app = createApp({ flows: new FlowFolder(mkdtempSync(join(tmpdir(), "fl0-flows-")), () => []), versions: new FlowVersions(openDb(":memory:")), skills: () => [], ...deps })
+
+    return (await app.request("/api/health")).json()
+  }
+
+  it("names the folder and the home it is shown against", async () => {
+    expect(await health({ dir: "/home/sam/widgets", home: "/home/sam" })).toEqual({ ok: true, dir: "/home/sam/widgets", home: "/home/sam" })
+  })
+
+  it("leaves out what it wasn't given, and home without a folder", async () => {
+    expect(await health({})).toEqual({ ok: true })
+    expect(await health({ home: "/home/sam" })).toEqual({ ok: true })
+    expect(await health({ dir: "/srv/widgets" })).toEqual({ ok: true, dir: "/srv/widgets" })
+  })
+})
+
 describe("PUT /api/flows/:id", () => {
   let dir: string
   let folder: FlowFolder

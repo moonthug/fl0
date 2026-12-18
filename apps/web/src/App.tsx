@@ -1,8 +1,10 @@
 import { ReactFlowProvider } from "@xyflow/react"
 import { useRef } from "react"
+import { FolderBadge } from "./components/FolderBadge.tsx"
 import { HumanQuestions } from "./components/HumanQuestions.tsx"
 import { NavTabs } from "./components/NavTabs.tsx"
 import { useRoute, type Route } from "./lib/route.ts"
+import { useFolder } from "./lib/useFolder.ts"
 import { useRuns } from "./lib/useRuns.ts"
 import { EditorPage } from "./pages/EditorPage.tsx"
 import { RunsPage } from "./pages/RunsPage.tsx"
@@ -15,6 +17,7 @@ const IN_PROGRESS = new Set(["running", "waiting"])
 export function App() {
   const [route, go] = useRoute()
   const { runs } = useRuns()
+  const folder = useFolder()
   // The Flow and the Run last shown, so a tab comes back to where it was left.
   const last = useRef<{ flowId?: string; runId?: string }>({})
 
@@ -25,7 +28,13 @@ export function App() {
     go(page === "flows" ? { page, flowId: last.current.flowId } : { page, runId: last.current.runId })
   }
 
-  const nav = <NavTabs page={route.page} active={runs.filter(r => IN_PROGRESS.has(r.status)).length} onGo={onGo} />
+  // The folder comes first, beside the brand, so two canvases side by side can be told apart at a glance.
+  const nav = (
+    <>
+      <FolderBadge folder={folder} />
+      <NavTabs page={route.page} active={runs.filter(r => IN_PROGRESS.has(r.status)).length} onGo={onGo} />
+    </>
+  )
 
   return (
     <ReactFlowProvider>

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { Project, type Instance } from "./project.ts"
@@ -53,8 +53,8 @@ describe("a folder's own fl0", () => {
     const second = await b.up()
 
     expect(first.started).toBe(true)
-    expect(await health(first.instance.url)).toEqual({ ok: true, dir: a.dir })
-    expect(await health(second.instance.url)).toEqual({ ok: true, dir: b.dir })
+    expect(await health(first.instance.url)).toEqual({ ok: true, dir: a.dir, home: homedir() })
+    expect(await health(second.instance.url)).toEqual({ ok: true, dir: b.dir, home: homedir() })
     expect(existsSync(join(a.home, "fl0.db")) && existsSync(join(b.home, "fl0.db"))).toBe(true)
 
     rmSync(join(a.home, "flows/agent-smoke.json"))
@@ -64,7 +64,7 @@ describe("a folder's own fl0", () => {
     expect(await a.up()).toEqual({ instance: first.instance, started: false })
     expect(await a.down()).toBe(true)
     await expect(health(first.instance.apiUrl)).rejects.toThrow()
-    expect(await health(second.instance.url)).toEqual({ ok: true, dir: b.dir })
+    expect(await health(second.instance.url)).toEqual({ ok: true, dir: b.dir, home: homedir() })
 
     expect((await a.up()).instance).toMatchObject({ url: first.instance.url, apiUrl: first.instance.apiUrl })
   }, 180_000)
@@ -96,7 +96,7 @@ describe("a folder's own fl0", () => {
 
     expect(open.instance.network).toBe(true)
     // A machine with no network has no address to try.
-    if (ip) expect(await health(ip)).toEqual({ ok: true, dir: p.dir })
+    if (ip) expect(await health(ip)).toEqual({ ok: true, dir: p.dir, home: homedir() })
     // The server itself never leaves this machine.
     if (ip) await expect(fetch(ip.replace(`:${open.instance.webPort}`, `:${open.instance.apiPort}`) + "/api/health")).rejects.toThrow()
 
