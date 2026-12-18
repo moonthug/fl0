@@ -34,7 +34,8 @@ export type AnswerSource = { channel?: string; by?: string }
 export type NodeScope = <T>(fn: () => T) => T
 
 // What a Node's result does to the whole run, finishing it or taking its error edge. The loop applies it once the Nodes running beside it have stopped.
-type Ending = () => Promise<RunOutcome | undefined>
+// One that is `sparing` lets those Nodes finish first, as a run out of budget does.
+type Ending = (() => Promise<RunOutcome | undefined>) & { sparing?: true }
 
 // Resolves after ms, or as soon as the signal aborts, so a stopped run doesn't sit out its backoff.
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -310,7 +311,7 @@ export class Engine {
       if (!ending) continue
 
       // The first Node to end the run decides how; what its siblings would have done to the run is dropped with their work.
-      await drain(`${nodeId} ended the run`)
+      await drain(ending.sparing ? undefined : `${nodeId} ended the run`)
       // Stopped or let go meanwhile: the top of the loop says so, and a result left unsettled is the next engine's.
       if (signal.aborted) continue
       const outcome = await ending()
@@ -348,7 +349,7 @@ export class Engine {
       const short = now.failedOver ? undefined : Engine.tooLittleFor(node, now, result.costUsd ?? 0)
       if (short) {
         log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills })
-        return () => this.failOver(flow, runId, "stopped", short, "run:budget")
+        return Object.assign(() => this.failOver(flow, runId, "stopped", short, "run:budget"), { sparing: true as const })
       }
 
       const delaySec = Engine.delayOf(retry, attempt)

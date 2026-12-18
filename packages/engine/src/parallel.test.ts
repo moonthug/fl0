@@ -27,14 +27,16 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 5))
 function held() {
   const started: string[] = []
   const finished: string[] = []
+  const offers: number[] = []
   const releases = new Map<string, (result: NodeResult) => void>()
   let now = 0
   let peak = 0
 
   const executor = {
-    run: (node: FlowNode, _ctx: unknown, signal: AbortSignal) =>
+    run: (node: FlowNode, ctx: { remainingUsd: number }, signal: AbortSignal) =>
       new Promise<NodeResult>(resolve => {
         started.push(node.id)
+        offers.push(ctx.remainingUsd)
         peak = Math.max(peak, ++now)
         const done = (result: NodeResult) => {
           now--
@@ -48,7 +50,7 @@ function held() {
   }
   const release = (id: string, result: NodeResult = { kind: "finished", output: id }) => releases.get(id)!(result)
 
-  return { executor, started, finished, release, peak: () => peak }
+  return { executor, started, finished, offers, release, peak: () => peak }
 }
 
 describe("Engine running ready Nodes in parallel", () => {
@@ -233,6 +235,86 @@ describe("Engine running ready Nodes in parallel", () => {
     await settle()
     again.release("join")
     expect((await resumed).status).toBe("succeeded")
+  })
+
+  it("offers Nodes started together the same remainder of the budget, less the reserve", async () => {
+    const h = held()
+    const engine = engineWith(h)
+    const outcome = engine.run(engine.start(flow([start, agent("r1"), agent("r2")], [edge("start", "r1"), edge("start", "r2")]), {}))
+
+    await settle()
+    expect(h.offers).toEqual([45, 45])
+
+    for (const id of ["r1", "r2"]) h.release(id)
+    expect((await outcome).status).toBe("succeeded")
+  })
+
+  it("lets a running Node finish once the budget is spent, then stops the run once", async () => {
+    const h = held()
+    const engine = engineWith(h)
+    const f = flow([start, script("a"), script("b"), script("next"), script("last")], [edge("start", "a"), edge("start", "b"), edge("a", "next"), edge("b", "last")])
+    const runId = engine.start(f, {})
+    const outcome = engine.run(runId)
+
+    await settle()
+    h.release("a", { kind: "finished", output: "a", costUsd: 50 })
+    await settle()
+    expect(h.started).toEqual(["a", "b"])
+    expect(h.finished).toEqual(["a"])
+
+    h.release("b")
+    expect(await outcome).toEqual({ status: "stopped", reason: "run budget of $50 spent" })
+    expect(h.started).toEqual(["a", "b"])
+    expect(kinds(runId).slice(-3)).toEqual(["node.finished b", "edge.taken", "run.finished"])
+    expect(kinds(runId).filter(k => k === "run.finished")).toHaveLength(1)
+    expect(kinds(runId)).not.toContain("node.failed b")
+  })
+
+  it("takes the error edge for a spent budget once, after the Node still running has finished", async () => {
+    const h = held()
+    const engine = engineWith(h)
+    const f = flow(
+      [start, script("a"), script("b"), script("next"), script("tell")],
+      [edge("start", "a"), edge("start", "b"), edge("a", "next"), { id: "run-tell", from: "run", to: "tell", on: "failure" }],
+    )
+    const runId = engine.start(f, {})
+    const outcome = engine.run(runId)
+
+    await settle()
+    h.release("a", { kind: "finished", output: "a", costUsd: 50 })
+    await settle()
+    expect(h.started).toEqual(["a", "b"])
+
+    h.release("b")
+    await settle()
+    expect(h.started).toEqual(["a", "b", "tell"])
+    h.release("tell")
+
+    expect(await outcome).toEqual({ status: "stopped", reason: "run budget of $50 spent" })
+    const events = kinds(runId)
+    expect(events.filter(k => k === "run.failed-over")).toHaveLength(1)
+    expect(events.indexOf("node.finished b")).toBeLessThan(events.indexOf("run.failed-over"))
+    expect(log.read(runId).find(e => e.kind === "run.failed-over")).toMatchObject({ cause: "run:budget" })
+  })
+
+  it("lets a sibling finish when a retry finds too little budget left, then stops the run", async () => {
+    const h = held()
+    const engine = new Engine({ log, workspaces, sleep: async () => {}, executors: { ...basicExecutors, agent: h.executor as Executor<"agent"> } })
+    const retry = { maxAttempts: 2, intervalSec: 0, on: ["agent"] }
+    const runId = engine.start(flow([start, agent("r1", { retry }), agent("r2")], [edge("start", "r1"), edge("start", "r2")]), {})
+    const outcome = engine.run(runId)
+
+    await settle()
+    h.release("r1", { kind: "failed", reason: "broke", costUsd: 49.5 })
+    await settle()
+    expect(h.finished).toEqual(["r1"])
+    expect(h.started).toEqual(["r1", "r2"])
+
+    h.release("r2")
+    const { status, reason } = await outcome
+    expect(status).toBe("stopped")
+    expect(reason).toContain("r1 not started: $0.50 left of the $50 run budget")
+    expect(kinds(runId).slice(-3)).toEqual(["node.failed r1", "node.finished r2", "run.finished"])
   })
 
   it("waits on a person only once the branch running beside the question has finished", async () => {

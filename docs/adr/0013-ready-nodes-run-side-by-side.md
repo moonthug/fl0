@@ -9,7 +9,7 @@ The engine ran one node at a time: each pass of its loop took the first ready no
 - **A node's result that ends the run waits for its siblings.** A failure, or a result no edge matches, is not applied to the run at once. The engine first stops the nodes running beside it and waits for their last events, then finishes the run or takes its `error` edge. So nothing is logged after `run.finished`, and everything the siblings logged comes before `run.failed-over`, which drops it as pending work. The first node to end the run decides how; what a sibling's result would have done to the run is dropped.
 - **Stop and let-go wait for the running nodes too.** A stopped run records each running node's failure before it finishes. A run let go logs nothing for them, so each is still at `node.started` and the next engine runs it again.
 - **A run waits on a person only when nothing is running.** A question asked beside a running branch leaves the run going until that branch is done.
-- **Nodes started together are offered the same remainder of the budget.** The reserve covers the overshoot, as it does an agent's last turn. A run out of budget lets what is running finish before it stops.
+- **Nodes started together are offered the same remainder of the budget.** The reserve covers the overshoot, as it does an agent's last turn. A run out of budget lets what is running finish before it stops, whether a ready node or a node's retry is what found too little left; it starts nothing new meanwhile.
 
 ## Considered Options
 
