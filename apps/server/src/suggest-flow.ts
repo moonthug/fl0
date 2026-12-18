@@ -2,7 +2,7 @@ import { tmpdir } from "node:os"
 import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import type { SkillInfo } from "@fl0/engine"
 import {
-  FLOW_SUGGEST_LIMITS, FlowFields, FlowSuggestRequest, PORTS, RUN_FIELDS, RUN_SOURCE, validateFlow,
+  FLOW_FORMAT, FLOW_SUGGEST_LIMITS, FlowFields, FlowSuggestRequest, PORTS, RUN_FIELDS, RUN_SOURCE, validateFlow,
   type AdapterCatalog, type Flow, type FlowSuggestEvent, type Issue, type JsonSchema, type OutputCatalog,
 } from "@fl0/graph"
 import { z } from "zod"
@@ -333,12 +333,13 @@ export function layOut(nodes: Positioned[], edges: Linked[]): Map<string, { x: n
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v)
 
-// Sets what fl0 owns: the id and version, and positions (kept from the canvas for nodes it already had).
-// A `format` the model copied is dropped, so every draft is migrated from format 1 and an edge drafted without a port gets one.
-export function shapeDraft({ format: _, ...raw }: Record<string, unknown>, base: Record<string, unknown> | undefined, savedIds: string[]): Record<string, unknown> {
+// Sets what fl0 owns: the id, version and format, and positions (kept from the canvas for nodes it already had).
+// The model is asked for a current Flow, so the draft says it is one whatever `format` it carried, and no migration runs on it.
+export function shapeDraft(raw: Record<string, unknown>, base: Record<string, unknown> | undefined, savedIds: string[]): Record<string, unknown> {
   const id = base && typeof base.id === "string" ? base.id : freeId(String(raw.id ?? raw.name ?? ""), savedIds)
   const version = base && typeof base.version === "number" ? base.version : 0
-  if (!Array.isArray(raw.nodes)) return { ...raw, id, version }
+  const format = FLOW_FORMAT
+  if (!Array.isArray(raw.nodes)) return { ...raw, id, version, format }
 
   const nodes = raw.nodes.filter(isObject)
   const edges = Array.isArray(raw.edges) ? raw.edges.filter(isObject) : []
@@ -352,7 +353,21 @@ export function shapeDraft({ format: _, ...raw }: Record<string, unknown>, base:
     return { ...n, ...pos }
   })
 
-  return { ...raw, id, version, nodes: placed }
+  return { ...raw, id, version, format, nodes: placed }
+}
+
+// A draft's edges that leave a node with several ports without naming one: the default port would be a silent guess, so Claude is asked.
+export function unportedEdges(draft: Record<string, unknown>): Issue[] {
+  if (!Array.isArray(draft.nodes) || !Array.isArray(draft.edges)) return []
+  const types = new Map(draft.nodes.filter(isObject).map(n => [n.id, n.type]))
+
+  return draft.edges.filter(isObject).flatMap(edge => {
+    const type = types.get(edge.from)
+    const ports = typeof type === "string" && type in PORTS ? PORTS[type as keyof typeof PORTS] : []
+    if (edge.port !== undefined || ports.length < 2) return []
+
+    return [{ path: `edges.${edge.id}.port`, message: `edge ${edge.id} leaves a ${type} without a port: set its port to ${ports.map(p => p.id).join(" or ")}` }]
+  })
 }
 
 // ---- The conversation
@@ -432,14 +447,16 @@ export async function generateFlow(req: FlowRequest, ctx: FlowSuggestContext, cl
         step(callStep.id, callStep.label, "done", roundDetail)
         const checkId = round === 0 ? "check" : `check-${round}`
         step(checkId, "Checking the Flow", "running")
-        draft = shapeDraft(read.answer.flow, base, ctx.savedIds)
-        const result = validateFlow(draft, { skills, adapters: ctx.adapters })
-        if (result.ok) {
+        const shaped = shapeDraft(read.answer.flow, base, ctx.savedIds)
+        draft = shaped
+        const result = validateFlow(shaped, { skills, adapters: ctx.adapters })
+        const unported = unportedEdges(shaped)
+        if (result.ok && unported.length === 0) {
           step(checkId, "Checking the Flow", "done", "valid")
 
           return finish(emit, { flow: result.flow, issues: [], summary: read.answer.summary })
         }
-        issues = result.issues
+        issues = [...(result.ok ? [] : result.issues), ...unported]
         step(checkId, "Checking the Flow", "failed", plural(issues.length, "issue"))
         last = { flow: draft as Record<string, unknown>, issues, summary: read.answer.summary }
       }

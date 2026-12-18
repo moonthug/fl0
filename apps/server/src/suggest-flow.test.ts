@@ -3,13 +3,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { FlowVersions, openDb } from "@fl0/db"
-import { validateFlow, type FlowSuggestEvent } from "@fl0/graph"
+import { FLOW_FORMAT, validateFlow, type FlowSuggestEvent } from "@fl0/graph"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { createApp } from "./app.ts"
 import { FlowFolder } from "./flows.ts"
 import { SuggestError } from "./suggest.ts"
-import { FLOW_REPAIR_ROUNDS, GRID_X, claudeFlowSuggest, layOut, parseFlowAnswer, shapeDraft, type FlowCall, type FlowSuggestFn } from "./suggest-flow.ts"
+import { FLOW_REPAIR_ROUNDS, GRID_X, claudeFlowSuggest, layOut, parseFlowAnswer, shapeDraft, unportedEdges, type FlowCall, type FlowSuggestFn } from "./suggest-flow.ts"
 
 const adapters = { github: { ops: { comment: { input: z.object({ repo: z.string(), number: z.string(), body: z.string() }) } }, triggers: { "pr.opened": { config: z.object({}) } } } }
 
@@ -129,6 +129,19 @@ describe("POST /api/suggest/flow", () => {
     expect(only(list, "flow")[0]!.issues).toEqual([])
     expect(claude.mock.calls[0]![0].prompt).toContain("Don't ask anything more")
     expect(claude.mock.calls[1]![0].prompt).toContain("you may not ask anything more")
+  })
+
+  it("sends a draft back when an edge leaves a gate without a port, rather than guessing it", async () => {
+    const broken = draft()
+    const unported = broken.edges.find(e => e.from === "tests" && (e as { port?: string }).port === "fail")!
+    broken.edges = broken.edges.map(e => (e === unported ? { ...e, port: undefined, when: "output.exitCode != 0" } : e)) as typeof broken.edges
+    const claude = scripted(flowAnswer({ ...broken, format: 1 }), flowAnswer(draft()))
+    const { app } = setup(claude)
+    const list = await events(await post(app, request))
+
+    expect(claude).toHaveBeenCalledTimes(2)
+    expect(claude.mock.calls[1]![0].prompt).toContain(`edge ${unported.id} leaves a gate without a port: set its port to pass or fail`)
+    expect(only(list, "flow")[0]).toMatchObject({ issues: [], flow: { format: FLOW_FORMAT } })
   })
 
   it("sends an invalid draft back to Claude with its issues, and returns the repaired Flow", async () => {
@@ -299,17 +312,38 @@ describe("shaping a draft", () => {
     edges: [{ id: "s-ok", from: "start", to: "ok" }, { id: "ok-good", from: "ok", to: "good", when: "output = true" }, { id: "ok-bad", from: "ok", to: "bad", when: "output = false" }],
   })
 
-  it.each([undefined, 2, 99])("drops a format of %s the model gave, so the draft is migrated from format 1", format => {
+  it.each([undefined, 1, 2, 99])("sets the current format over a format of %s the model gave, so the draft is not migrated", format => {
     const base = { id: "sort", version: 3, format: 2, nodes: [{ id: "start", ...at }] }
     const shaped = shapeDraft(drafted(format), base, [])
 
-    expect(shaped).not.toHaveProperty("format")
+    expect(shaped.format).toBe(FLOW_FORMAT)
+    // No migration ran: the edges are as the model drafted them.
     const result = validateFlow(shaped)
-    expect(result.ok && result.flow.edges.map(e => e.port)).toEqual(["out", "yes", "no"])
+    expect(result.ok && result.flow.edges.map(e => e.port)).toEqual([undefined, undefined, undefined])
   })
 
-  it("drops it from a draft with no nodes too", () => {
-    expect(shapeDraft({ name: "Empty", format: 2 }, undefined, [])).not.toHaveProperty("format")
+  it("sets it on a draft with no nodes too", () => {
+    expect(shapeDraft({ name: "Empty", format: 1 }, undefined, []).format).toBe(FLOW_FORMAT)
+  })
+})
+
+describe("a draft's edges without a port", () => {
+  const nodes = [
+    { id: "start", type: "trigger" }, { id: "ok", type: "decision" }, { id: "check", type: "gate" }, { id: "ask", type: "human" }, { id: "work", type: "agent" }, { id: "done", type: "end" },
+  ]
+  const issues = (edges: unknown[]) => unportedEdges({ nodes, edges })
+
+  it("are issues when they leave a gate, decision or human node, naming the ports to choose from", () => {
+    expect(issues([{ id: "ok-done", from: "ok", to: "done", when: "output = false" }, { id: "check-done", from: "check", to: "done" }, { id: "ask-done", from: "ask", to: "done" }])).toEqual([
+      { path: "edges.ok-done.port", message: "edge ok-done leaves a decision without a port: set its port to yes or no" },
+      { path: "edges.check-done.port", message: "edge check-done leaves a gate without a port: set its port to pass or fail" },
+      { path: "edges.ask-done.port", message: "edge ask-done leaves a human without a port: set its port to answered or timeout" },
+    ])
+  })
+
+  it("are fine from a node with one port, from the run, and once they name a port", () => {
+    expect(issues([{ id: "a", from: "start", to: "ok" }, { id: "b", from: "work", to: "done" }, { id: "c", from: "run", to: "done" }, { id: "d", from: "ok", to: "done", port: "no" }, { id: "e", from: "nowhere", to: "done" }])).toEqual([])
+    expect(unportedEdges({ name: "Empty" })).toEqual([])
   })
 })
 
