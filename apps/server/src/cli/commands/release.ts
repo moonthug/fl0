@@ -40,7 +40,7 @@ export const releaseCommand: CliCommand = {
   name: "release",
   similar: ["pin", "install", "tag"],
   register: program => program.command("release")
-    .description("install and pin a release, or show the pinned one")
+    .description("install and pin a release, or show the pin")
     .argument("[tag]", "the version to tag, install and pin, such as v1.2.0")
     .action(exits(release)),
 }

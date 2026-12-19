@@ -1,5 +1,5 @@
-import type { Flow, FlowNode, HumanOptions } from "@fl0/graph"
-import type { Stamped, RunEvent } from "./events.ts"
+import { RETRY_TYPES, Retry, type Flow, type FlowNode, type HumanOptions, type RetryPolicy } from "@fl0/graph"
+import type { NodeLimits, Stamped, RunEvent } from "./events.ts"
 import type { Ask, TemplateData } from "./executor.ts"
 import type { Workspace } from "./workspaces.ts"
 
@@ -31,6 +31,38 @@ export class RunState {
     const failed = [...this.ofKind("node.failed"), ...this.ofKind("node.retrying")].reduce((sum, e) => sum + (e.costUsd ?? 0), 0)
 
     return finished + failed
+  }
+
+  // The Run budget in force: the Flow's, unless a run.limits event set another.
+  get budgetUsd(): number {
+    return this.ofKind("run.limits").reduce((usd, e) => e.budgetUsd ?? usd, this.flow.policy.budgetUsd)
+  }
+
+  // reserveUsd stays as the Flow has it, so an unset one is 10% of the budget in force.
+  get policyInForce(): Flow["policy"] {
+    return { ...this.flow.policy, budgetUsd: this.budgetUsd }
+  }
+
+  nodeBudgetUsd(node: FlowNode): number | undefined {
+    return this.overridden(node.id).budgetUsd ?? (node.type === "agent" ? node.budgetUsd : undefined)
+  }
+
+  maxAttemptsOf(node: FlowNode): number | undefined {
+    return this.overridden(node.id).maxAttempts ?? ("retry" in node ? node.retry?.maxAttempts : undefined)
+  }
+
+  // A copy of the Node with its limits in force, for its executor to read as it would the Flow's.
+  nodeInForce(node: FlowNode): FlowNode {
+    const { budgetUsd, maxAttempts } = this.overridden(node.id)
+    const copy = { ...node } as FlowNode & { budgetUsd?: number; retry?: RetryPolicy }
+    if (budgetUsd !== undefined && node.type === "agent") copy.budgetUsd = budgetUsd
+    if (maxAttempts !== undefined && RETRY_TYPES.includes(node.type)) copy.retry = copy.retry ? { ...copy.retry, maxAttempts } : Retry.parse({ maxAttempts })
+
+    return copy
+  }
+
+  private overridden(nodeId: string): NodeLimits {
+    return this.ofKind("run.limits").reduce<NodeLimits>((set, e) => ({ ...set, ...defined(e.nodes?.[nodeId]) }), {})
   }
 
   // Set once the run has taken its failure edge from "run", which it does at most once.
@@ -130,3 +162,5 @@ export class RunState {
     return this.events.filter((e): e is Of<K> => e.kind === kind)
   }
 }
+
+const defined = (limits: NodeLimits | undefined): NodeLimits => Object.fromEntries(Object.entries(limits ?? {}).filter(([, v]) => v !== undefined))

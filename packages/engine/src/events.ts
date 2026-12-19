@@ -7,9 +7,13 @@ export type RunStatus = "succeeded" | "failed" | "stuck" | "stopped"
 // index is the child's place among the node's child Runs, and visit how many times the node had run before, so a Run let go and run again finds its own.
 export type RunParent = { runId: string; nodeId: string; index?: number; visit?: number }
 
+export type NodeLimits = { budgetUsd?: number; maxAttempts?: number }
+
 export type RunEvent =
   // parent is the Run and subflow node that started this one as a child; a Run started any other way has none.
   | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; trigger: unknown; parent?: RunParent }
+  // Limits for this Run alone, over the Flow's; each one set wins over earlier ones, field by field. by is who set them.
+  | { kind: "run.limits"; runId: string; budgetUsd?: number; nodes?: Record<string, NodeLimits>; by: string }
   | { kind: "node.started"; runId: string; nodeId: string }
   // One line of what a node did as it ran, for people to read back; it changes no state.
   | { kind: "node.log"; runId: string; nodeId: string; entry: NodeLogEntry }
@@ -30,7 +34,7 @@ export type RunEvent =
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
   // The run was stopped, or a node failed uncaught, and it took its failure edge from "run"; it finishes with this status once that path is done.
   | { kind: "run.failed-over"; runId: string; status: RunStatus; reason: string; cause: string }
-  // overspentUsd: how far the run's spend went past policy.budgetUsd, set only when it did.
+  // overspentUsd: how far the run's spend went past the budget in force, set only when it did.
   | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string; overspentUsd?: number }
   | { kind: "workspace.opened"; runId: string; workspace: Workspace }
   | { kind: "workspace.removed"; runId: string; path: string }

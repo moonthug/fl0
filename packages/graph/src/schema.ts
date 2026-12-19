@@ -431,6 +431,8 @@ export type HumanChannel = z.infer<typeof HumanChannel>
 export type FlowWorkspace = z.infer<typeof Workspace>
 export type NodeType = FlowNode["type"]
 export const NODE_TYPES = Node.options.map(o => o.shape.type.value) as NodeType[]
+// The node types that take a retry policy.
+export const RETRY_TYPES = Node.options.filter(o => "retry" in o.shape).map(o => o.shape.type.value) as NodeType[]
 
 // The reserved source of the run's error edge, which a run takes when it is stopped (its budget spent or a loop used up) or a node fails after its retries.
 export const RUN_SOURCE = "run"
