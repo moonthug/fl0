@@ -85,6 +85,17 @@ describe("fl0 init", () => {
     expect(initFolder(dir, { home }).offer).toBe(join(dir, ".fl0/fl0.db"))
   })
 
+  it("still offers the old database once a command has made the folder's own, until that has Runs", () => {
+    const home = temp()
+    const dir = temp()
+    oldDb(join(dir, ".fl0/fl0.db"), "mine")
+    openDb(join(dir, ".fl0/fl0.sqlite"), { folder: dir }).$client.close()
+
+    expect(initFolder(dir, { home }).offer).toBe(join(dir, ".fl0/fl0.db"))
+    expect(initFolder(dir, { home, move: true }).moved?.runs).toBe(1)
+    expect(initFolder(dir, { home }).offer).toBeUndefined()
+  })
+
   it("offers nothing from the shared database when no launcher says whose it was", () => {
     const home = temp()
     oldDb(join(home, "fl0.db"), "dogfood")

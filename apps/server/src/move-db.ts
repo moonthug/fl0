@@ -1,26 +1,30 @@
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
-import { openDb, openSqlite, schema, setDbOwner, type Sqlite } from "@fl0/db"
+import { dbOwner, openDb, openSqlite, schema, setDbOwner, type Sqlite } from "@fl0/db"
 
 // The move won't go ahead, and nothing was changed.
 export class MoveRefused extends Error {}
 
-export type MoveOptions = { from: string; to: string; folder: string; force?: boolean; now?: () => Date }
-export type Moved = { runs: number; to: string; stale?: string }
+export type MoveOptions = { from: string; to: string; folder: string; force?: boolean; now?: () => Date; lsof?: string }
+export type Moved = { runs: number; to: string; stale?: string; claimed?: true }
 
 // Copies an old database, the shared ~/.fl0/fl0.db above all, into a folder's own (ADR 0015); the source is left as it was.
-export function moveDb({ from, to, folder, force = false, now = () => new Date() }: MoveOptions): Moved {
+export function moveDb({ from, to, folder, force = false, now = () => new Date(), lsof = "lsof" }: MoveOptions): Moved {
   if (!existsSync(from)) throw new MoveRefused(`there is no database at ${from} to move`)
-  if (existsSync(to) && real(from) === real(to)) throw new MoveRefused(`${from} is already this folder's database`)
+  const inPlace = existsSync(to) && real(from) === real(to)
 
-  const pids = holders(from)
+  const pids = holders(from, lsof, force)
   if (pids.length) throw new MoveRefused(`${from} is still open in process ${pids.join(", ")}; stop the fl0 watch or server using it, an old release's too, and try again`)
+  // A server or watcher holding the destination would go on writing to the file the move takes away.
+  const here = inPlace ? [] : holders(to, lsof, force)
+  if (here.length) throw new MoveRefused(`${to} is open in process ${here.join(", ")}; stop this folder's fl0 server and watcher, and try again`)
 
   const source = openSqlite(from, { readonly: true, fileMustExist: true })
   try {
     const leases = liveLeases(source, now().getTime())
     if (leases.length) throw new MoveRefused(`${from} is still in use: ${[...new Set(leases)].join(", ")} looks after a waiting Run in it; stop it and try again`)
+    if (inPlace) return claimInPlace(to, folder)
 
     const stale = clear(to, force, now())
     mkdirSync(dirname(to), { recursive: true })
@@ -39,7 +43,33 @@ export function moveDb({ from, to, folder, force = false, now = () => new Date()
   }
 }
 
-export type OldDatabase = { from?: string; reason?: string }
+// A folder copied or restored from another carries a database that still names the other; only the owner changes.
+function claimInPlace(to: string, folder: string): Moved {
+  if (dbOwner(to) === real(folder)) throw new MoveRefused(`${to} is already this folder's database`)
+
+  const db = openDb(to)
+  try {
+    setDbOwner(db, folder)
+
+    return { runs: db.select().from(schema.runs).all().length, to, claimed: true }
+  } finally {
+    db.$client.close()
+  }
+}
+
+// How many Runs the database at path holds; none when it has no runs table yet.
+export function runsIn(path: string): number {
+  const db = openSqlite(path)
+  try {
+    return (db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'runs'").get() as { n: number }).n
+      ? (db.prepare("SELECT count(*) AS n FROM runs").get() as { n: number }).n
+      : 0
+  } finally {
+    db.close()
+  }
+}
+
+export type OldDatabase ={ from?: string; reason?: string }
 
 // Where a folder's Runs lived before ADR 0015: ~/.fl0/fl0.db for the one repo the old launcher sent there, else the folder's own .fl0/fl0.db.
 export function oldDatabase(folder: string, home: string): OldDatabase {
@@ -67,12 +97,8 @@ function launcherRepo(home: string): string | undefined {
 function clear(to: string, force: boolean, at: Date): string | undefined {
   if (!existsSync(to)) return undefined
 
-  // Closing the last connection folds the WAL into the file, so renaming the file keeps everything.
-  const existing = openSqlite(to)
-  const runs = (existing.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'runs'").get() as { n: number }).n
-    ? (existing.prepare("SELECT count(*) AS n FROM runs").get() as { n: number }).n
-    : 0
-  existing.close()
+  // Nothing else has it open by now, so closing this connection folds the WAL into the file and a rename keeps everything.
+  const runs = runsIn(to)
 
   if (runs && !force) throw new MoveRefused(`${to} already has ${runs} Run${runs === 1 ? "" : "s"}; to keep it aside as a .stale file and move over it, use --force`)
   if (!runs) {
@@ -97,11 +123,15 @@ function liveLeases(db: Sqlite, now: number): string[] {
 }
 
 // Other processes with the database or its WAL open, as lsof sees them on macOS and Linux.
-function holders(path: string): number[] {
+function holders(path: string, lsof: string, force: boolean): number[] {
   const files = [path, `${path}-wal`, `${path}-shm`].filter(file => existsSync(file))
-  const out = spawnSync("lsof", ["-t", ...files], { encoding: "utf8" }).stdout ?? ""
+  if (!files.length) return []
 
-  return [...new Set(out.split("\n").filter(Boolean).map(Number))].filter(pid => pid !== process.pid)
+  const { error, stdout } = spawnSync(lsof, ["-t", ...files], { encoding: "utf8" })
+  // Without lsof an idle watcher or server would pass unseen, so only the user can say nothing is running.
+  if (error && !force) throw new MoveRefused(`fl0 can't tell whether ${path} is in use, because it couldn't run ${lsof}; stop every fl0 server and watcher using it, then pass --force`)
+
+  return [...new Set((stdout ?? "").split("\n").filter(Boolean).map(Number))].filter(pid => pid !== process.pid)
 }
 
 function real(path: string): string {

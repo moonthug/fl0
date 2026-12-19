@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync } from "node:fs"
+import { existsSync, mkdirSync, realpathSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import Database from "better-sqlite3"
 import { eq } from "drizzle-orm"
@@ -11,7 +11,7 @@ const migrationsFolder = resolve(import.meta.dirname, "../migrations")
 // Refused: the database belongs to another folder's fl0.
 export class DbOwnedElsewhere extends Error {
   constructor(readonly path: string, readonly owner: string, readonly folder: string) {
-    super(`${path} belongs to the fl0 in ${owner}; this one is ${folder}`)
+    super(`${path} belongs to the fl0 in ${owner}; this one is ${folder}. If this folder is a copy of that one, claim it with: fl0 move-db --from ${path}`)
   }
 }
 
@@ -52,6 +52,8 @@ export function setDbOwner(db: Db, folder: string) {
 function claim(db: Db, path: string, folder: string) {
   db.insert(schema.instance).values({ id: 1, folder, createdAt: new Date().toISOString() }).onConflictDoNothing().run()
   const owner = db.select().from(schema.instance).where(eq(schema.instance.id, 1)).get()!.folder
+  // A renamed or moved folder leaves its old path behind as owner, and no fl0 can be running there.
+  if (owner !== folder && !existsSync(owner)) return setDbOwner(db, folder)
   if (owner !== folder) {
     db.$client.close()
     throw new DbOwnedElsewhere(path, owner, folder)

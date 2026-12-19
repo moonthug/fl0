@@ -2,7 +2,7 @@ import { existsSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { CONFIG_FILE, DEFAULT_DB, Fl0Config } from "./config/config.ts"
 import { ignoreLocalFiles } from "./config/gitignore.ts"
-import { moveDb, oldDatabase, type Moved } from "./move-db.ts"
+import { moveDb, oldDatabase, runsIn, type Moved } from "./move-db.ts"
 
 export const FL0_YAML = `# How this folder's fl0 runs. Hosts, ids and secrets live in .fl0/.env, which git ignores.
 
@@ -25,7 +25,8 @@ export function initFolder(dir: string, { home, move = false }: { home: string; 
   }
 
   const to = databaseOf(dir)
-  const offer = existsSync(to) ? undefined : oldDatabase(dir, home).from
+  // Any command that opens the database makes it, so an empty one is still waiting for its old Runs.
+  const offer = existsSync(to) && runsIn(to) ? undefined : oldDatabase(dir, home).from
   if (offer && move) return { created, moved: moveDb({ from: offer, to, folder: dir }) }
 
   return { created, ...(offer && { offer }) }

@@ -60,6 +60,45 @@ describe("fl0 move-db", () => {
     expect(existsSync(join(folder, ".fl0/fl0.sqlite"))).toBe(false)
   })
 
+  it("refuses while another process has the folder's own database open, and leaves it there", async () => {
+    const from = join(temp(), "fl0.db")
+    const folder = temp()
+    const to = join(folder, ".fl0/fl0.sqlite")
+    seed(from)
+    openDb(to, { folder }).$client.close()
+    const child = spawn("sh", ["-c", `exec 3<"$1"; echo open; exec sleep 30`, "sh", to])
+    children.push(child)
+    await new Promise(done => child.stdout!.once("data", done))
+
+    expect(() => moveDb({ from, to, folder })).toThrow(MoveRefused)
+    expect(() => moveDb({ from, to, folder, force: true })).toThrow(new RegExp(`${child.pid}.*stop this folder's`))
+    expect(openDb(to, { folder }).select().from(schema.runs).all()).toEqual([])
+  })
+
+  it("refuses when it can't tell whether a database is in use, unless forced", () => {
+    const from = join(temp(), "fl0.db")
+    const folder = temp()
+    const to = join(folder, ".fl0/fl0.sqlite")
+    seed(from)
+
+    expect(() => moveDb({ from, to, folder, lsof: "no-such-lsof" })).toThrow(MoveRefused)
+    expect(() => moveDb({ from, to, folder, lsof: "no-such-lsof" })).toThrow(/can't tell whether .* is in use.*--force/)
+    expect(existsSync(to)).toBe(false)
+    expect(moveDb({ from, to, folder, lsof: "no-such-lsof", force: true }).runs).toBe(2)
+  })
+
+  it("claims the folder's own database in place when the folder was copied from the one that owns it", () => {
+    const [was, folder] = [temp(), temp()]
+    const to = join(folder, ".fl0/fl0.sqlite")
+    mkdirSync(join(folder, ".fl0"))
+    seed(to)
+    openDb(to, { folder: was }).$client.close()
+
+    expect(moveDb({ from: to, to, folder })).toMatchObject({ runs: 2, to, claimed: true })
+    expect(dbOwner(to)).toBe(folder)
+    expect(openDb(to, { folder }).select().from(schema.runs).all().map(r => r.id)).toEqual(["done", "asking"])
+  })
+
   it("refuses while a watcher or server still holds a live lease in the source", () => {
     const from = join(temp(), "fl0.db")
     const folder = temp()
