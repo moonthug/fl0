@@ -43,6 +43,19 @@ describe("runRoute", () => {
     expect(route.riseX).toBe(850 - RUN_CLEAR)
   })
 
+  it("drops beside the marker when nothing stands under it, leaving the column to the marker's handle", () => {
+    expect(runRoute(marker, target, [box(0, 0), target]).dropX).toBeUndefined()
+  })
+
+  it("steps its drop right of a Node standing under the marker, so the drop doesn't cut through it", () => {
+    const under = box(0, 200)
+    const route = runRoute(marker, target, [box(0, 0), under, target])
+    const { path } = runPath({ x: 80, y: 142 }, { x: 1100, y: 100 }, route, 0)
+
+    expect(route.dropX).toBe(200 + RUN_CLEAR)
+    expect(path).toBe(`M 80 142 L ${200 + RUN_CLEAR} 142 L ${200 + RUN_CLEAR} ${300 + RUN_CLEAR} L 1100 ${300 + RUN_CLEAR} L 1100 100`)
+  })
+
   // The hop runs at hopY from the rise to the target's middle, so a Node there would be crossed.
   const hopCrosses = (route: ReturnType<typeof runRoute>, nodes: ReturnType<typeof box>[]) =>
     nodes.some(n => {

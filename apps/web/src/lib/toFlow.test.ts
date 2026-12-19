@@ -227,6 +227,32 @@ describe("toFlow with the run's error edge", () => {
     expect(markerOf({ ...failing, nodes: [...failing.nodes, left] }).position).toEqual({ x: -200, y: 300 + estimatedSize(left).height + 32 })
   })
 
+  it("docks under the lower of two triggers stacked at the same x, and its failure edge crosses neither", () => {
+    const upper = { ...trigger, id: "t1", x: -300, y: 0 }
+    const lower = { ...trigger, id: "t2", x: -300, y: estimatedSize(trigger).height + 70 }
+    const stacked: Flow = { ...failing, nodes: [upper, ...failing.nodes, lower] }
+    const { nodes, edges } = toFlow(stacked)
+    const marker = nodes.find(n => n.id === "run")!
+    const b = stacked.nodes.find(n => n.id === "b")!
+    const { path } = runPath(
+      { x: marker.position.x + 80, y: marker.position.y + 10 },
+      { x: b.x + estimatedSize(b).width / 2, y: b.y + estimatedSize(b).height },
+      (edges.find(e => e.id === "run-b")!.data as { route: RunRoute }).route,
+      0,
+    )
+    const points = [...path.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(m => ({ x: Number(m[1]), y: Number(m[2]) }))
+    const crosses = (n: Flow["nodes"][number]) => {
+      const { width, height } = estimatedSize(n)
+      return points.slice(1).some((p, i) => {
+        const a = points[i]!
+        return Math.max(a.x, p.x) > n.x && Math.min(a.x, p.x) < n.x + width && Math.max(a.y, p.y) > n.y && Math.min(a.y, p.y) < n.y + height
+      })
+    }
+
+    expect(marker.position).toEqual({ x: -300, y: lower.y + estimatedSize(lower).height + 32 })
+    expect([upper, lower].filter(crosses).map(n => n.id)).toEqual([])
+  })
+
   it("keeps the run marker by its trigger however low another node sits, so nothing trails below the Flow", () => {
     const low = { ...flow.nodes[0]!, id: "low", x: -500, y: 900 }
 

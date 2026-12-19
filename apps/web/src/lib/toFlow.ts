@@ -154,7 +154,8 @@ function kindClass(kind: PortKind | "failure" | undefined): string {
 // Docked under the leftmost trigger, where a Run starts, so it never floats below the Flow; a Flow without one takes its leftmost node.
 function runMarker(flow: Flow, sizeOf: (node: FlowNode) => Size): RunNode {
   const triggers = flow.nodes.filter(n => n.type === "trigger")
-  const dock = (triggers.length ? triggers : flow.nodes).reduce((a, b) => (b.x < a.x ? b : a))
+  // The lowest of the leftmost, so a trigger stacked under the dock never sits in the failure Edge's drop.
+  const dock = (triggers.length ? triggers : flow.nodes).reduce((a, b) => (b.x < a.x || (b.x === a.x && b.y > a.y) ? b : a))
 
   return { id: RUN_SOURCE, type: "run", position: { x: dock.x, y: dock.y + sizeOf(dock).height + RUN_GAP }, data: {}, draggable: false, selectable: false, deletable: false }
 }

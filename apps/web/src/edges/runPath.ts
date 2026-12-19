@@ -5,13 +5,16 @@ import { LOOP_DROP } from "./loopPath.ts"
 export type Box = { x: number; y: number; width: number; height: number; loop?: boolean }
 
 // How low the failure Edge runs, under the Flow's lowest Node, and the column and height it goes round by when a Node sits under its target.
-export type RunRoute = { below: number; riseX?: number; hopY?: number }
+// `dropX` only when a Node stands in the column beside the marker, so the drop steps right of it.
+export type RunRoute = { below: number; dropX?: number; riseX?: number; hopY?: number }
 
 // How far right of the run marker the Edge drops, and how far it keeps under the Nodes it passes (and their self-loops).
 export const RUN_REACH = 16
 export const RUN_CLEAR = 24
 // The marker's drawn height, near enough to keep the Edge's run below it.
 const MARKER_HEIGHT = 24
+// The marker's drawn width, near enough to find the column its Edge drops down.
+const MARKER_WIDTH = 80
 
 // Along the bottom of the whole Flow, so the Edge crosses none of its Nodes and never threads between its rows.
 export function runRoute(marker: Point, target: Box, nodes: readonly Box[]): RunRoute {
@@ -22,8 +25,14 @@ export function runRoute(marker: Point, target: Box, nodes: readonly Box[]): Run
   // The Nodes a rise up column `x` from the run below to `top` would cross, or brush past.
   const inColumn = (x: number, top: number) => others.filter(n => x > n.x - pad && x < n.x + n.width + pad && n.y < below && n.y + n.height > top)
 
+  // The drop beside the marker steps right of each Node between the marker and the run below.
+  const inDrop = (x: number) => nodes.filter(n => x > n.x - pad && x < n.x + n.width + pad && n.y + n.height > marker.y && n.y < below)
+  let dropX = marker.x + MARKER_WIDTH + RUN_REACH
+  for (let i = 0, blockers = inDrop(dropX); blockers.length && i <= nodes.length; i++, blockers = inDrop(dropX)) dropX = Math.max(...blockers.map(n => n.x + n.width)) + RUN_CLEAR
+  const drop = dropX === marker.x + MARKER_WIDTH + RUN_REACH ? {} : { dropX }
+
   const middle = target.x + target.width / 2
-  if (!inColumn(middle, target.y + target.height).length) return { below }
+  if (!inColumn(middle, target.y + target.height).length) return { below, ...drop }
 
   // The Nodes the hop from column `x` across to the target's middle would cross, or brush past.
   const inHop = (x: number) =>
@@ -46,14 +55,15 @@ export function runRoute(marker: Point, target: Box, nodes: readonly Box[]): Run
   // Left first, as the run comes from the left; right when a Node blocks the hop there; left anyway when both are blocked.
   const riseX = side(-1) ?? side(1) ?? target.x - RUN_CLEAR
 
-  return { below, riseX, hopY }
+  return { below, ...drop, riseX, hopY }
 }
 
 export type RunPath = { path: string; labelX: number; labelY: number }
 
 // Out of the marker, straight down beside it, along under the Flow's lowest Node and up into the target from beneath.
 export function runPath(source: Point, target: Point, route: RunRoute, radius = BEND_RADIUS): RunPath {
-  const dropX = source.x + RUN_REACH
+  // Never left of the marker's handle, whatever runRoute took the marker's width to be.
+  const dropX = Math.max(source.x + RUN_REACH, route.dropX ?? -Infinity)
   const { below, riseX, hopY } = route
   const round = riseX !== undefined && hopY !== undefined
   const rise = round ? [{ x: riseX, y: below }, { x: riseX, y: hopY }, { x: target.x, y: hopY }] : [{ x: target.x, y: below }]
