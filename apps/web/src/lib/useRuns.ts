@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { api } from "./api.ts"
 import { mergeRuns } from "./runList.ts"
 import type { RunSummary } from "./runLog.ts"
@@ -8,8 +8,10 @@ const POLL_MS = 3000
 type State = { runs: RunSummary[]; loading: boolean; error?: string }
 
 // Every Run, polled so a new one or a change of status shows without a reload. error is set while the server can't be read.
-export function useRuns(): { runs: RunSummary[]; loading: boolean; error?: string } {
+// refresh reads the list now, for a change the page knows of before the next poll.
+export function useRuns(): { runs: RunSummary[]; loading: boolean; error?: string; refresh(): void } {
   const [state, setState] = useState<State>({ runs: [], loading: true })
+  const read = useRef(() => {})
 
   useEffect(() => {
     let stopped = false
@@ -31,6 +33,7 @@ export function useRuns(): { runs: RunSummary[]; loading: boolean; error?: strin
           setState(s => (s.error === error && !s.loading ? s : { runs: s.runs, loading: false, error }))
         })
 
+    read.current = () => void poll()
     void poll()
     const timer = setInterval(poll, POLL_MS)
 
@@ -40,5 +43,7 @@ export function useRuns(): { runs: RunSummary[]; loading: boolean; error?: strin
     }
   }, [])
 
-  return state
+  const refresh = useCallback(() => read.current(), [])
+
+  return { ...state, refresh }
 }

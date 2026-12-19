@@ -53,6 +53,19 @@ async function postAnswer(runId: string, nodeId: string, answer: HumanAnswer): P
   return { ok: false, error: body.error ?? `answer failed: ${res.status}` }
 }
 
+// What a stop answers: the Run's owner was asked or it was recorded stopped, it had finished already, or why the server refused.
+export type StopResult = { ok: true; asked: boolean; owner?: string } | { ok: false; finished: string } | { ok: false; error: string }
+
+// Stops a Run that is going; no name is sent, so the server names its own login.
+async function postStop(runId: string): Promise<StopResult> {
+  const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/stop`, { method: "POST" })
+  const body = (await res.json().catch(() => ({}))) as { asked?: boolean; owner?: string; status?: string; error?: string }
+  if (res.ok) return { ok: true, asked: body.asked === true, ...(body.owner && { owner: body.owner }) }
+  if (res.status === 409 && body.status) return { ok: false, finished: body.status }
+
+  return { ok: false, error: body.error ?? `stop failed: ${res.status}` }
+}
+
 export type SuggestResult = { ok: true; suggestion: string | string[] } | { ok: false; error: string }
 
 // Asks Claude, through the server, for a field's value; nothing is saved. Aborting the signal cancels the request.
@@ -102,6 +115,7 @@ export const api = {
   run: (id: string) => getJson<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
   runFlow: (id: string) => getJson<RunFlow>(`/api/runs/${encodeURIComponent(id)}/flow`),
   answer: postAnswer,
+  stop: postStop,
   suggest: postSuggest,
   suggestFlow: postSuggestFlow,
 }

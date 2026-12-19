@@ -53,6 +53,35 @@ describe("api.answer", () => {
   })
 })
 
+describe("api.stop", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("POSTs to the Run's stop with no name, and says whether its owner was asked", async () => {
+    const fetch = answer(202, { runId: "a/b", asked: true, owner: "watch:1:x" })
+
+    expect(await api.stop("a/b")).toEqual({ ok: true, asked: true, owner: "watch:1:x" })
+    expect(fetch).toHaveBeenCalledWith("/api/runs/a%2Fb/stop", { method: "POST" })
+  })
+
+  it("takes a Run recorded as stopped as done", async () => {
+    answer(200, { runId: "r1", status: "stopped" })
+
+    expect(await api.stop("r1")).toEqual({ ok: true, asked: false })
+  })
+
+  it("gives the status a Run had already finished with", async () => {
+    answer(409, { error: "run r1 already succeeded", status: "succeeded" })
+
+    expect(await api.stop("r1")).toEqual({ ok: false, finished: "succeeded" })
+  })
+
+  it("passes on why the server refused", async () => {
+    answer(404, { error: "not found" })
+
+    expect(await api.stop("r1")).toEqual({ ok: false, error: "not found" })
+  })
+})
+
 describe("api.runs and api.run", () => {
   afterEach(() => vi.unstubAllGlobals())
 

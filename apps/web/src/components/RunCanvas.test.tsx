@@ -88,6 +88,23 @@ const log = () => host.querySelector<HTMLElement>('aside[aria-label="Node log"]'
 const click = (el: Element) => act(() => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })) })
 
 describe("RunCanvas", () => {
+  it("has a Stop button beside the Run's status while it goes, naming the Flow, and none once it has finished", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount()
+    replay()
+    const stop = () => host.querySelector('aside[aria-label="Run"] button[aria-label="Stop"]')
+
+    await click(stop()!)
+    expect(host.querySelector("dialog")!.textContent).toContain(`Stop this Run of ${flow.name}?`)
+    expect(host.querySelector("dialog")!.textContent).toContain("It has spent $0.50")
+
+    act(() => {
+      FakeSocket.all[0]!.send({ kind: "run.finished", status: "succeeded" })
+      vi.advanceTimersByTime(20)
+    })
+    expect(stop()).toBeNull()
+  })
+
   it("shows a spinner while the Flow loads, then one line if it can't be loaded", async () => {
     let fail = (_: Error) => {}
     runFlow.mockReturnValue(new Promise((_, reject) => { fail = reject }))

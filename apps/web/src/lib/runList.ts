@@ -45,7 +45,7 @@ export function flowsOf(runs: RunSummary[], flowNames: Record<string, string>): 
 
 const sameRun = (a: RunSummary, b: RunSummary) =>
   a.id === b.id && a.flowId === b.flowId && a.flowVersion === b.flowVersion && a.status === b.status &&
-  a.startedAt === b.startedAt && a.finishedAt === b.finishedAt && a.subject === b.subject
+  a.startedAt === b.startedAt && a.finishedAt === b.finishedAt && a.subject === b.subject && a.reason === b.reason
 
 // next, keeping prev's objects where a Run is unchanged, and prev itself when nothing changed, so a poll doesn't re-render the list.
 export function mergeRuns(prev: RunSummary[], next: RunSummary[]): RunSummary[] {

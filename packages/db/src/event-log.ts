@@ -11,6 +11,8 @@ export type RunSummary = {
   status: RunStatus | "running" | "waiting"
   startedAt: string
   finishedAt?: string
+  // Why the run ended as it did, such as who stopped it.
+  reason?: string
   // Set when the run spent past its budget, so the list shows the overrun.
   overspentUsd?: number
   // What the run is about, from its trigger: a ticket, a pull request or a schedule.
@@ -75,9 +77,9 @@ export class SqliteEventLog implements EventLog {
       const summary = { id: runId, flowId, flowVersion, startedAt: row.at, ...(subject && { subject }), ...(parent && { parent }) }
       const end = finished.get(runId)
       if (end) {
-        const { status, overspentUsd } = end.payload as Finished
+        const { status, overspentUsd, reason } = end.payload as Finished
 
-        return { ...summary, status, finishedAt: end.at, ...(overspentUsd !== undefined && { overspentUsd }) }
+        return { ...summary, status, finishedAt: end.at, ...(reason && { reason }), ...(overspentUsd !== undefined && { overspentUsd }) }
       }
 
       const parked = last.get(runId) === "run.waiting" || last.get(runId) === "node.waiting"

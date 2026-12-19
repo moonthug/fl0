@@ -8,7 +8,7 @@ import { useRuns } from "../lib/useRuns.ts"
 // The Runs page: the list of Runs on the left, the picked Run on its Flow's canvas on the right.
 // nav is the header's folder badge and its Flows and Runs tabs, which the app shell owns.
 export function RunsPage({ runId, onSelect, nav }: { runId?: string; onSelect(runId: string | undefined): void; nav: ReactNode }) {
-  const { runs, loading, error } = useRuns()
+  const { runs, loading, error, refresh } = useRuns()
   const [flows, setFlows] = useState<FlowSummary[]>([])
 
   useEffect(() => {
@@ -31,7 +31,7 @@ export function RunsPage({ runId, onSelect, nav }: { runId?: string; onSelect(ru
       <main className="flex min-h-0 flex-1">
         {loading
           ? <aside className="grid w-80 shrink-0 place-items-center border-r border-base-300 bg-base-200" aria-label="Runs"><span className="loading loading-spinner" /></aside>
-          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} />}
+          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} />}
         <section className="flex min-w-0 flex-1">
           {run && <RunCanvas key={run.id} run={run} />}
           {!run && !loading && (

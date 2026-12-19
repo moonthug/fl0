@@ -45,16 +45,17 @@ async function mount() {
 }
 
 const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(3000) })
+const refresh = expect.any(Function)
 
 describe("useRuns", () => {
   it("is loading until the first answer", async () => {
     let answer = (_: RunSummary[]) => {}
     runs.mockReturnValue(new Promise(resolve => { answer = resolve }))
     await mount()
-    expect(seen).toEqual({ runs: [], loading: true })
+    expect(seen).toEqual({ runs: [], loading: true, refresh })
 
     await act(async () => answer([run("r1")]))
-    expect(seen).toEqual({ runs: [run("r1")], loading: false })
+    expect(seen).toEqual({ runs: [run("r1")], loading: false, refresh })
   })
 
   it("reads the Runs again every 3 seconds", async () => {
@@ -66,6 +67,17 @@ describe("useRuns", () => {
 
     expect(runs).toHaveBeenCalledTimes(2)
     expect(seen.runs.map(r => [r.id, r.status])).toEqual([["r2", "running"], ["r1", "succeeded"]])
+  })
+
+  it("reads the Runs at once when asked to, without waiting for the next poll", async () => {
+    runs.mockResolvedValue([run("r1")])
+    await mount()
+
+    runs.mockResolvedValue([run("r1", "stopped")])
+    await act(async () => seen.refresh())
+
+    expect(runs).toHaveBeenCalledTimes(2)
+    expect(seen.runs[0]!.status).toBe("stopped")
   })
 
   it("keeps the same list, so nothing given it renders again, when a poll changes nothing", async () => {
@@ -86,7 +98,7 @@ describe("useRuns", () => {
 
     runs.mockRejectedValue(new Error("/api/runs: 500"))
     await poll()
-    expect(seen).toEqual({ runs: [run("r1")], loading: false, error: "/api/runs: 500" })
+    expect(seen).toEqual({ runs: [run("r1")], loading: false, error: "/api/runs: 500", refresh })
 
     runs.mockResolvedValue([run("r1")])
     await poll()
@@ -98,7 +110,7 @@ describe("useRuns", () => {
     runs.mockRejectedValue(new Error("down"))
     await mount()
 
-    expect(seen).toEqual({ runs: [], loading: false, error: "down" })
+    expect(seen).toEqual({ runs: [], loading: false, error: "down", refresh })
   })
 
   it("stops polling on unmount", async () => {

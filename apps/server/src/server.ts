@@ -39,12 +39,13 @@ const versions = new FlowVersions(openOwn())
 const runs = makeEngine(library)
 // Runs left waiting on a person that no live fl0 watch holds get their timers back, or time out if they're already due;
 // runs left running by a fl0 that is gone go on from their event logs, the node they were in running again.
-const waits = processWaits("serve", openOwn(), { ...runs, load: flowLoader(versions, flows) })
+const db = openOwn()
+const waits = processWaits("serve", db, { ...runs, load: flowLoader(versions, flows) })
 await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()
 
-const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters } })
+const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters } })
 
 const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, info => {
   console.log(`fl0 server on http://localhost:${info.port}`)

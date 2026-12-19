@@ -87,6 +87,12 @@ describe("mergeRuns", () => {
     expect(merged[1]).toBe(prev[1])
   })
 
+  it("takes a Run whose reason is new", () => {
+    const next = [{ ...prev[0]! }, { ...prev[1]!, reason: "stopped by alice" }]
+
+    expect(mergeRuns(prev, next)[1]).toBe(next[1])
+  })
+
   it("takes a new Run and drops one that is gone", () => {
     const fresh = run("c", "running", "2026-12-17T09:30:00Z")
 

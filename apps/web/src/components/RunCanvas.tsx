@@ -17,6 +17,7 @@ import { NodeCard } from "../nodes/NodeCard.tsx"
 import { RunMarker } from "../nodes/RunMarker.tsx"
 import { NodeLogView } from "./NodeLogView.tsx"
 import { RunPanel } from "./RunPanel.tsx"
+import { StopRunButton } from "./StopRunButton.tsx"
 
 // The editor's own, so a Run is drawn as its Flow is; with no EdgeEditingContext here, the edges offer no bend handles.
 const nodeTypes = { step: NodeCard, run: RunMarker }
@@ -115,7 +116,14 @@ function RunView({ run }: { run: RunSummary }) {
           </span>
         )}
       </div>
-      <RunPanel overlay={overlay} labelOf={id => nodeOf(id)?.label ?? id} subject={run.subject} picked={picked} onPick={setPicked} />
+      <RunPanel
+        overlay={overlay}
+        labelOf={id => nodeOf(id)?.label ?? id}
+        subject={run.subject}
+        picked={picked}
+        onPick={setPicked}
+        actions={<StopRunButton run={run} flowName={loaded.flow.name || run.flowId} overlay={overlay} />}
+      />
       {picked && (
         <NodeRunLog
           key={picked}
