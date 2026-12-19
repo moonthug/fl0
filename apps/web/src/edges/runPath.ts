@@ -18,20 +18,33 @@ export function runRoute(marker: Point, target: Box, nodes: readonly Box[]): Run
   const below = Math.max(marker.y + MARKER_HEIGHT, ...nodes.map(n => n.y + n.height + (n.loop ? LOOP_DROP : 0))) + RUN_CLEAR
   const hopY = target.y + target.height + RUN_CLEAR / 2
   const others = nodes.filter(n => n !== target)
+  const pad = RUN_CLEAR / 2
   // The Nodes a rise up column `x` from the run below to `top` would cross, or brush past.
-  const inColumn = (x: number, top: number) =>
-    others.filter(n => x > n.x - RUN_CLEAR / 2 && x < n.x + n.width + RUN_CLEAR / 2 && n.y < below && n.y + n.height > top)
+  const inColumn = (x: number, top: number) => others.filter(n => x > n.x - pad && x < n.x + n.width + pad && n.y < below && n.y + n.height > top)
 
-  let blockers = inColumn(target.x + target.width / 2, target.y + target.height)
-  if (!blockers.length) return { below }
+  const middle = target.x + target.width / 2
+  if (!inColumn(middle, target.y + target.height).length) return { below }
 
-  let riseX = Math.min(target.x, ...blockers.map(n => n.x)) - RUN_CLEAR
-  // Each pass moves left of what stood in the way, so it ends within one pass a Node.
-  for (let i = 0; i < nodes.length; i++) {
-    blockers = inColumn(riseX, hopY)
-    if (!blockers.length) break
-    riseX = Math.min(...blockers.map(n => n.x)) - RUN_CLEAR
+  // The Nodes the hop from column `x` across to the target's middle would cross, or brush past.
+  const inHop = (x: number) =>
+    others.filter(n => n.x - pad < Math.max(x, middle) && n.x + n.width + pad > Math.min(x, middle) && n.y - pad < hopY && n.y + n.height + pad > hopY)
+
+  // A clear column on one side: each pass steps past what stood in the way, giving up once the hop itself is blocked.
+  const side = (dir: -1 | 1) => {
+    const edge = (n: Box) => (dir < 0 ? n.x - RUN_CLEAR : n.x + n.width + RUN_CLEAR)
+    const pick = (ns: Box[]) => (dir < 0 ? Math.min(...ns.map(edge)) : Math.max(...ns.map(edge)))
+    let x = pick([target, ...inColumn(middle, target.y + target.height)])
+    for (let i = 0; i <= nodes.length; i++) {
+      if (inHop(x).length) return undefined
+      const blockers = inColumn(x, hopY)
+      if (!blockers.length) return x
+      x = pick(blockers)
+    }
+    return undefined
   }
+
+  // Left first, as the run comes from the left; right when a Node blocks the hop there; left anyway when both are blocked.
+  const riseX = side(-1) ?? side(1) ?? target.x - RUN_CLEAR
 
   return { below, riseX, hopY }
 }

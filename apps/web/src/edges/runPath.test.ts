@@ -42,6 +42,30 @@ describe("runRoute", () => {
 
     expect(route.riseX).toBe(850 - RUN_CLEAR)
   })
+
+  // The hop runs at hopY from the rise to the target's middle, so a Node there would be crossed.
+  const hopCrosses = (route: ReturnType<typeof runRoute>, nodes: ReturnType<typeof box>[]) =>
+    nodes.some(n => {
+      const [x0, x1] = [Math.min(route.riseX!, 1100), Math.max(route.riseX!, 1100)]
+      return n.x < x1 && n.x + n.width > x0 && n.y < route.hopY! && n.y + n.height > route.hopY!
+    })
+
+  it("rises right of the target when a Node beside it on the left stands where the hop would run", () => {
+    const beside = { ...box(900, 50), width: 80 }
+    const route = runRoute(marker, target, [box(0, 0), box(1000, 250), beside, target])
+
+    expect(hopCrosses(route, [beside])).toBe(false)
+    expect(route.riseX).toBeGreaterThan(target.x + target.width)
+  })
+
+  it("moves further right while a Node stands in the column it would rise through on that side", () => {
+    const beside = { ...box(900, 50), width: 80 }
+    const right = box(1210, 300)
+    const route = runRoute(marker, target, [box(0, 0), box(1000, 250), beside, right, target])
+
+    expect(hopCrosses(route, [beside, right])).toBe(false)
+    expect(route.riseX).toBe(1410 + RUN_CLEAR)
+  })
 })
 
 describe("the failure Edge on a Flow laid out like fl0-ticket-to-pr", () => {
