@@ -1,14 +1,16 @@
 import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { adapterSettings, flattenSettings, type CheckResult, type Env, type Setting } from "@fl0/adapters"
-import { isScalar, parseDocument } from "yaml"
-import { expandPath, isSecret } from "../config/config.ts"
+import { isMap, isScalar, parseDocument } from "yaml"
+import { expandPath, Fl0Config, isSecret } from "../config/config.ts"
+import { ConfigError } from "../config/errors.ts"
 import { parseDotenv } from "../config/dotenv.ts"
 import { applyPlan } from "./apply.ts"
 import { claudeDirs, hasLogin, IGNORE_FL0, ignoreFl0, missingTools, originRepo, previousDb, tilde, trackedSecretWarning, yamlScalar, type Git, type InitPlan } from "./plan.ts"
 import { Interrupted, NoAnswer, type Prompter } from "./prompter.ts"
 
-export type CheckInput = { folder: string; settings: unknown; env: Env; claudeDir?: string }
+// What fl0 up will run with: the folder, and every variable the loader resolves from the shell, .fl0/.env and fl0.yaml.
+export type CheckInput = { folder: string; env: Env }
 
 // What init reads of the machine, passed in so tests can stand in for it.
 export interface InitDeps {
@@ -89,6 +91,25 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
     if (!warnings.includes(warning)) warnings.push(warning)
   }
 
+  // Takes a key out of fl0.yaml, with its section once that would be empty; comments above it move to the key after it.
+  function removeYaml(path: string[]): void {
+    if (!doc.hasIn(path)) return
+    const parent = path.length > 1 ? doc.getIn(path.slice(0, -1), true) : undefined
+    const at = isMap(parent) && parent.items.length === 1 ? path.slice(0, -1) : path
+    const container = at.length === 1 ? doc.contents : doc.getIn(at.slice(0, -1), true)
+    if (isMap(container)) {
+      const i = container.items.findIndex(pair => isScalar(pair.key) && pair.key.value === at.at(-1))
+      const key = container.items[i]?.key
+      const next = container.items[i + 1]?.key
+      const comment = isScalar(key) ? key.commentBefore : undefined
+      if (comment && isScalar(next)) next.commentBefore = [comment, next.commentBefore].filter(Boolean).join("\n")
+      else if (comment) doc.comment = [doc.comment, comment].filter(Boolean).join("\n")
+    }
+    doc.deleteIn(at)
+    plan.structural = true
+    plan.yamlChanged = true
+  }
+
   async function chooseClaudeDir(): Promise<void> {
     const dirs = claudeDirs(home, env)
     const written = yamlJs().claude?.configDir
@@ -99,7 +120,9 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
 
     let [chosen = fallback] = await prompter.choose("Claude settings folder", options, { defaults: [fallback] })
     if (chosen === "other") chosen = tilde(expandPath(await prompter.ask("Claude settings folder path", { required: true }), folder, home), home)
-    setYaml(["claude", "configDir"], chosen)
+    // Claude Code's own default stays unwritten: CLAUDE_CONFIG_DIR=~/.claude points it at another account file and Keychain entry.
+    if (expandPath(chosen, folder, home) === join(home, ".claude") && !env.CLAUDE_CONFIG_DIR) removeYaml(["claude", "configDir"])
+    else setYaml(["claude", "configDir"], chosen)
     if (env.CLAUDE_CONFIG_DIR && resolve(env.CLAUDE_CONFIG_DIR) !== expandPath(chosen, folder, home)) shellWins("CLAUDE_CONFIG_DIR", "fl0.yaml", chosen)
     if (!hasLogin(expandPath(chosen, folder, home), home)) warnings.push(`${chosen} has no login: run CLAUDE_CONFIG_DIR=${chosen} claude, then /login`)
   }
@@ -216,15 +239,18 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
   }
 
   async function check(id: string): Promise<boolean> {
-    const configDir = yamlJs().claude?.configDir
-    const claudeDir = configDir ? expandPath(configDir, folder, home) : env.CLAUDE_CONFIG_DIR
-    const result = await deps.check(id, {
-      folder,
-      settings: yamlJs().adapters?.[id] ?? {},
-      // The shell wins over .fl0/.env, as when fl0 runs.
-      env: { ...dotenv, ...(claudeDir && { CLAUDE_CONFIG_DIR: claudeDir }), ...env },
-      claudeDir,
-    })
+    let loaded: Fl0Config
+    try {
+      loaded = Fl0Config.load({ cwd: folder, env, home })
+    } catch (err) {
+      if (!(err instanceof ConfigError)) throw err
+      say(`✗ ${id}: ${err.message}`)
+      say("  Fix fl0.yaml or .fl0/.env as it says, then go round again.")
+
+      return false
+    }
+    // Resolved as fl0 up resolves them: relative paths against the folder, the shell over .fl0/.env over fl0.yaml.
+    const result = await deps.check(id, { folder, env: { ...env, ...Object.fromEntries(loaded.settings.map(s => [s.name, s.value])) } })
     if (!result) say(`- ${id}: nothing to check`)
     else if (result.ok) say(`✓ ${id}: ${result.message}`)
     else {

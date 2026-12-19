@@ -7,7 +7,7 @@ import { SqliteEventLog, openDb } from "@fl0/db"
 import { describe, expect, it } from "vitest"
 import { Fl0Config } from "../config/config.ts"
 import { defaultsPrompter, INTERRUPT, scriptedPrompter, type Answer } from "./prompter.ts"
-import { runInit, type InitDeps } from "./run.ts"
+import { runInit, type CheckInput, type InitDeps } from "./run.ts"
 
 const smokeFlow = resolve(import.meta.dirname, "../../../../flows/agent-smoke.json")
 const SMOKE_IN_FOLDER = join(".fl0", "flows", "agent-smoke.json")
@@ -96,7 +96,8 @@ describe("fl0 init in an empty folder", () => {
     expect(statSync(join(dir, ".fl0/.env")).mode & 0o777).toBe(0o600)
     expect(read(dir, ".fl0/.env")).toContain(`FL0_ITSAPLAN_TOKEN=${SECRET}`)
     const yaml = read(dir, "fl0.yaml")
-    expect(yaml).toContain("configDir: ~/.claude")
+    // Claude Code's own default: written, CLAUDE_CONFIG_DIR would send agents to another login.
+    expect(yaml).not.toContain("configDir")
     expect(yaml).toContain("repo: acme/widgets")
     expect(yaml).toContain("url: https://plan.example.com/mcp")
     expect(yaml).not.toContain(SECRET)
@@ -137,7 +138,7 @@ describe("fl0 init in an empty folder", () => {
     expect(value("FL0_FLOWS")?.value).toBe(join(dir, ".fl0/flows"))
     expect(value("FL0_ITSAPLAN_URL")).toMatchObject({ value: "https://plan.example.com/mcp", source: "fl0.yaml" })
     expect(value("FL0_ITSAPLAN_TOKEN")).toMatchObject({ value: SECRET, source: ".env" })
-    expect(value("CLAUDE_CONFIG_DIR")?.value).toBe(join(home, ".claude"))
+    expect(value("CLAUDE_CONFIG_DIR")).toBeUndefined()
   })
 
   it("asks a bad answer again", async () => {
@@ -157,7 +158,7 @@ describe("fl0 init in a folder already set up", () => {
   const yaml = [
     "# fl0 for widgets",
     "claude:",
-    "  configDir: ~/.claude   # the team login",
+    "  configDir: ~/.claude-work   # the team login",
     "",
     "adapters:",
     "  # where the code lives",
@@ -410,5 +411,52 @@ describe("fl0 init finds a database from before", () => {
     await init(dir, deps(home), [["Adapters", []], ["Copy the Runs", false]])
 
     expect(existsSync(join(dir, ".fl0/fl0.sqlite"))).toBe(false)
+  })
+})
+
+describe("fl0 init and Claude Code's default settings folder", () => {
+  it("removes a written ~/.claude when the shell sets no CLAUDE_CONFIG_DIR", async () => {
+    const { dir, home } = setup()
+    writeFileSync(join(dir, "fl0.yaml"), "# mine\nclaude:\n  configDir: ~/.claude\ndb: runs.sqlite\n")
+
+    await init(dir, deps(home), [["Adapters", []]])
+
+    expect(read(dir, "fl0.yaml")).toBe("# mine\ndb: runs.sqlite\n")
+  })
+
+  it("writes ~/.claude when the shell sets it, so fl0 runs with the same one anywhere", async () => {
+    const { dir, home } = setup()
+    await init(dir, deps(home, { env: { CLAUDE_CONFIG_DIR: join(home, ".claude") } }), [["Adapters", []]])
+
+    expect(read(dir, "fl0.yaml")).toContain("configDir: ~/.claude\n")
+  })
+})
+
+describe("fl0 init checks what fl0 up will use", () => {
+  it("resolves a relative key file against the folder, as the loader does", async () => {
+    const { dir, home } = setup()
+    const seen: CheckInput[] = []
+    const check = async (_id: string, input: CheckInput) => {
+      seen.push(input)
+      return { ok: true as const, message: "acts as fl0-app[bot]" }
+    }
+
+    await init(dir, deps(home, { check }), [
+      ["Adapters", ["github"]],
+      ["github app.id", "123456"],
+      ["github app.keyFile", "keys/app.pem"],
+    ])
+
+    expect(seen[0]!.env.FL0_GITHUB_APP_KEY).toBe(join(dir, "keys/app.pem"))
+    expect(seen[0]!.env.FL0_GITHUB_REPO).toBe("acme/widgets")
+  })
+
+  it("reports a fl0.yaml the loader refuses as the check's failure", async () => {
+    const { dir, home } = setup()
+    writeFileSync(join(dir, "fl0.yaml"), "bogus: 1\n")
+
+    const { out } = await init(dir, deps(home), [["Adapters", ["github"]], ["Go round github again", false]])
+
+    expect(out).toMatch(/✗ github: fl0\.yaml: bogus: unknown key/)
   })
 })

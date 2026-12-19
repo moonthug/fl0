@@ -1,19 +1,12 @@
 import { spawnSync } from "node:child_process"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { createGithub, createItsaplan, createRocketChat, type Adapter } from "@fl0/adapters"
 import { shellEnv, startedIn } from "../../config/load.ts"
 import { defaultsPrompter, ttyPrompter } from "../../init/prompter.ts"
-import { runInit, type CheckInput, type InitDeps } from "../../init/run.ts"
+import { checkAdapter } from "../../init/check.ts"
+import { runInit, type InitDeps } from "../../init/run.ts"
 import { fl0Home, repoRoot } from "../../paths.ts"
 import { exits, type CliCommand } from "../command.ts"
-
-// Each adapter as fl0 builds it, from the settings init just wrote rather than from process.env.
-const builders: Record<string, (input: CheckInput) => Adapter> = {
-  github: ({ folder, settings, env }) => createGithub({ cwd: folder, settings: settings as never, env }),
-  itsaplan: ({ settings, env, claudeDir }) => createItsaplan({ settings: settings as never, env, ...(claudeDir && { claudeConfigPath: join(claudeDir, ".claude.json") }) }),
-  rocketchat: ({ settings, env }) => createRocketChat({ settings: settings as never, env }),
-}
 
 function machine(): InitDeps {
   const env = shellEnv
@@ -27,7 +20,7 @@ function machine(): InitDeps {
 
       return result.status === 0 ? result.stdout : undefined
     },
-    check: async (id, input) => builders[id]?.(input).check?.(),
+    check: checkAdapter,
     fl0Home,
     // The launcher sets FL0_REPO to the repo the release was cut from, whose Runs are in ~/.fl0/fl0.db.
     builtFrom: env.FL0_REPO ?? repoRoot,
