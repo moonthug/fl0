@@ -1,6 +1,9 @@
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, SmoothStepEdge, useReactFlow, type EdgeProps } from "@xyflow/react"
 import { createContext, useContext, type PointerEvent as ReactPointerEvent } from "react"
 import { BEND_RADIUS, bendPath, type Point } from "./bendPath.ts"
+import type { EdgeData } from "../lib/toFlow.ts"
+import { chipAt } from "./limitChip.ts"
+import { LimitChip } from "./LimitChip.tsx"
 import { dragPosition, pointDrag, removePoint } from "./pointDrag.ts"
 
 // A context, not edge data, so toggling snap doesn't rebuild every edge.
@@ -79,7 +82,8 @@ export function BendHandles({ id, points, midpoints }: { id: string; points: rea
 
 // An edge routed by hand: straight segments through its bend points, rounded at each corner.
 export function BendEdge(props: EdgeProps) {
-  const points = (props.data?.points ?? []) as Point[]
+  const data = props.data as EdgeData | undefined
+  const points = data?.points ?? []
   const { path, labelX, labelY, midpoints } = bendPath({ x: props.sourceX, y: props.sourceY }, { x: props.targetX, y: props.targetY }, points, BEND_RADIUS)
 
   return (
@@ -100,6 +104,7 @@ export function BendEdge(props: EdgeProps) {
         markerStart={props.markerStart}
         interactionWidth={props.interactionWidth}
       />
+      {data?.limit && <LimitChip at={chipAt({ x: props.sourceX, y: props.sourceY }, props.sourcePosition, points[0])} limit={data.limit} kind={data.kind} />}
       {props.selected && <BendHandles id={props.id} points={points} midpoints={midpoints.map((m, i) => ({ ...m, insertAt: i }))} />}
     </>
   )
@@ -108,10 +113,12 @@ export function BendEdge(props: EdgeProps) {
 // React Flow's own smoothstep, drawn exactly as before, with a ◦ at its middle once selected so its first bend can be added.
 export function SmoothBendableEdge(props: EdgeProps) {
   const [, x, y] = getSmoothStepPath(props)
+  const data = props.data as EdgeData | undefined
 
   return (
     <>
       <SmoothStepEdge {...props} />
+      {data?.limit && <LimitChip at={chipAt({ x: props.sourceX, y: props.sourceY }, props.sourcePosition)} limit={data.limit} kind={data.kind} />}
       {props.selected && <BendHandles id={props.id} points={[]} midpoints={[{ x, y, insertAt: 0 }]} />}
     </>
   )

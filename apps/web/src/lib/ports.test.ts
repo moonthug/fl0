@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { drawnPort, handleClass, NO_TOP, noSide, portOfHandle } from "./ports.ts"
+import { drawnPort, handleClass, NO_TOP, noSide, portOfHandle, usedPorts } from "./ports.ts"
 
 describe("noSide", () => {
   it("uses the top when the target's centre is above", () => {
@@ -54,4 +54,17 @@ describe("drawnPort", () => {
   it("fills in the default for an edge with no port", () => {
     expect(drawnPort({ from: "g" }, flow)).toBe("pass")
   })
+})
+
+describe("usedPorts", () => {
+  it("counts the no port used from either of its handles", () => {
+    expect(usedPorts("decision", [NO_TOP])).toEqual(new Set(["no"]))
+    expect(usedPorts("decision", ["no", "yes"])).toEqual(new Set(["no", "yes"]))
+  })
+
+  it("counts a back edge leaving underneath as using the first port", () => {
+    expect(usedPorts("gate", ["loop-out"])).toEqual(new Set(["pass"]))
+  })
+
+  it("is empty with no edges", () => expect(usedPorts("human", [])).toEqual(new Set()))
 })

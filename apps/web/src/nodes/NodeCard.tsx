@@ -1,7 +1,7 @@
 import type { CSSProperties } from "react"
 import { Handle, Position, useNodeConnections, type NodeProps } from "@xyflow/react"
 import { PORTS, type FlowNode, type NodeType, type Port } from "@fl0/graph"
-import { handleClass, NO_TOP } from "../lib/ports.ts"
+import { handleClass, NO_TOP, usedPorts } from "../lib/ports.ts"
 import type { NodeRunState } from "../lib/runOverlay.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
@@ -33,9 +33,10 @@ const TYPE_WORD: Record<NodeType, string> = {
 // A loop handle, or the no port's spare side, is drawn only while an edge uses it; it still takes a drag.
 const UNSEEN = "handle-unseen"
 
-export function NodeCard({ id, data: { node, invalid, run }, selected }: NodeProps<StepNode>) {
+export function NodeCard({ id, data: { node, invalid, run, limited = [] }, selected }: NodeProps<StepNode>) {
   // The no port has a handle at the top and one at the bottom; only the one its edge uses is drawn.
   const noAtTop = useNodeConnections({ id, handleType: "source", handleId: NO_TOP }).length > 0
+  const used = usedPorts(node.type, useNodeConnections({ id, handleType: "source" }).map(c => c.sourceHandle))
   const loopsOut = useNodeConnections({ id, handleType: "source", handleId: "loop-out" }).length > 0
   const loopsIn = useNodeConnections({ id, handleType: "target", handleId: "loop-in" }).length > 0
   const loopOut = loopsOut ? undefined : UNSEEN
@@ -87,9 +88,9 @@ export function NodeCard({ id, data: { node, invalid, run }, selected }: NodePro
           <Handle id="loop-in" type="target" position={Position.Bottom} className={loopIn} />
         </>
       )}
-      {PORTS[node.type].map((port, i) => <PortHandle key={port.id} port={port} unseen={noAtTop && node.type === "decision" && port.id === "no"} onPoint={onPoint(node, i)} named={PORTS[node.type].length > 1} {...placement(node, port, i, inset)} />)}
-      {/* The no port faces its target, so it has a second handle at the top; toFlow picks between them. */}
-      {node.type === "decision" && <PortHandle id={NO_TOP} port={PORTS.decision[1]!} position={Position.Top} unseen={!noAtTop} onPoint />}
+      {PORTS[node.type].map((port, i) => <PortHandle key={port.id} port={port} unseen={noAtTop && node.type === "decision" && port.id === "no"} unused={!used.has(port.id)} limited={limited.includes(port.id)} named={PORTS[node.type].length > 1} {...placement(node, port, i, inset)} />)}
+      {/* The no port faces its target, so it has a second handle at the top; toFlow picks between them, and the name goes with the one drawn. */}
+      {node.type === "decision" && <PortHandle id={NO_TOP} port={PORTS.decision[1]!} position={Position.Top} unseen={!noAtTop} unused={!used.has("no")} limited={limited.includes(NO_TOP)} />}
     </div>
   )
 }
@@ -116,9 +117,6 @@ function RunBadge({ run: { status, passes } }: { run: NodeRunState }) {
   )
 }
 
-// A diamond's ports are all on its points, and a hexagon's first on its right one, where the shape is too narrow for a name.
-const onPoint = (node: FlowNode, index: number) => node.type === "decision" || (node.type === "gate" && index === 0)
-
 type Placement = { position: Position; style?: CSSProperties }
 
 // The first port leaves right, as the Flow reads; a branch's other way goes down, a timeout up.
@@ -130,11 +128,11 @@ function placement(node: FlowNode, port: Port, index: number, inset: number): Pl
   return { position: Position.Bottom, style: node.type === "decision" ? undefined : { left: "75%" } }
 }
 
-// `named` is false for a node's only port: with one way out, "out" says nothing.
-type PortHandleProps = Placement & { port: Port; id?: string; unseen?: boolean; onPoint?: boolean; named?: boolean }
+// `named` is false for a node's only port: with one way out, "out" says nothing. Names sit outside the shape, by the handle (app.css).
+type PortHandleProps = Placement & { port: Port; id?: string; unseen?: boolean; unused?: boolean; limited?: boolean; named?: boolean }
 
-function PortHandle({ port, id = port.id, position, style, unseen = false, onPoint = false, named = true }: PortHandleProps) {
-  const classes = [handleClass(port.kind), unseen && UNSEEN, onPoint && "handle-on-point"].filter(Boolean).join(" ")
+function PortHandle({ port, id = port.id, position, style, unseen = false, unused = false, limited = false, named = true }: PortHandleProps) {
+  const classes = [handleClass(port.kind), unseen && UNSEEN, unused && "handle-unused", limited && "handle-limited"].filter(Boolean).join(" ")
 
   return (
     <Handle id={id} type="source" position={position} style={style} className={classes}>
