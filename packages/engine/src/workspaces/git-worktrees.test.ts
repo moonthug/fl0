@@ -418,6 +418,49 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
     expect(stdout(second)).toBe(`FL0-9\n${tip}`)
   })
 
+  it("carries on in the worktree an earlier run kept for its unpushed commits, and removes it once pushed", async () => {
+    const e = engine()
+    const first = e.start(flow(commit), ticket("FL0-30"))
+    expect((await e.run(first)).status).toBe("succeeded")
+    const kept = opened(first).path
+    const tip = git(repo, "rev-parse", "fl0/fl0-30")
+
+    const second = e.start(flow(`cat ticket.txt && git rev-parse HEAD && ${push}`), ticket("FL0-30"))
+
+    expect(await e.run(second)).toMatchObject({ status: "succeeded" })
+    expect(opened(second)).toMatchObject({ path: kept, branch: "fl0/fl0-30", base: tip })
+    expect(stdout(second)).toBe(`FL0-30\n${tip}`)
+    expect(ofKind(second, "workspace.removed")).toHaveLength(1)
+    expect(worktrees()).toEqual([`worktree ${repo}`])
+  })
+
+  it.each([
+    ["only uncommitted changes", "echo draft > notes.txt"],
+    ["pushed commits and uncommitted changes", `${commit} && ${push} && echo draft > notes.txt`],
+  ])("carries on in the worktree an earlier run kept with %s", async (_, script) => {
+    const e = engine()
+    const first = e.start(flow(script), ticket("FL0-31"))
+    expect((await e.run(first)).status).toBe("succeeded")
+
+    const second = e.start(flow("cat notes.txt"), ticket("FL0-31"))
+
+    expect(await e.run(second)).toMatchObject({ status: "succeeded" })
+    expect(opened(second).path).toBe(opened(first).path)
+    expect(stdout(second)).toBe("draft")
+  })
+
+  it("leaves a worktree alone while the run that opened it still has it", async () => {
+    const worktrees = new GitWorktrees({ repo, root, install: false })
+    const f = flow("true")
+    const held = await worktrees.open({ runId: "aaaaaaaa-1", flow: f, trigger: ticket("FL0-32") })
+    writeFileSync(join(held.path, "notes.txt"), "draft\n")
+
+    await expect(worktrees.open({ runId: "bbbbbbbb-2", flow: f, trigger: ticket("FL0-32") })).rejects.toThrow(/fl0\/fl0-32/)
+
+    expect(await worktrees.close(held)).toMatchObject({ removed: false })
+    expect(await worktrees.open({ runId: "cccccccc-3", flow: f, trigger: ticket("FL0-32") })).toMatchObject({ path: held.path })
+  })
+
   it("fails the run when the trigger lacks what the branch is named from", async () => {
     const e = engine()
     const runId = e.start(flow("true"), {})

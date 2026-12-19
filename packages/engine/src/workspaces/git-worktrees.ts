@@ -36,21 +36,29 @@ export class GitWorktrees implements Workspaces {
     const fetched = this.fetching.then(() => this.fetchBase(branch))
     this.fetching = fetched.catch(() => undefined)
     const { ref: baseRef, commit: base, fetchError, pushed } = await fetched
-    const path = join(root, `${branch.replaceAll("/", "-")}-${runId.slice(0, 8)}`)
+    // An earlier run's kept worktree still holds the branch and its unsaved work, so this run carries on in it.
+    const kept = await keptWorktree(repo, branch)
+    const path = kept ?? join(root, `${branch.replaceAll("/", "-")}-${runId.slice(0, 8)}`)
     const existed = (await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], false)).exitCode === 0
 
     // The branch as pushed wins when the local one has nothing it lacks: a PR's branch may have moved on GitHub, by a person or a rebase.
     const fromRemote = pushed !== undefined && (await count(repo, [pushed, "--not", base])) > 0 && (!existed || (await count(repo, [branch, "--not", pushed])) === 0)
     // A branch with commits carries on from earlier runs; an empty one moves to the current base. Git refuses either while another run has it.
     const carryOn = !fromRemote && existed && (await ownCommits(repo, branch, base)) > 0
-    await git(repo, fromRemote
-      ? ["worktree", "add", existed ? "-B" : "-b", branch, path, pushed]
-      : carryOn ? ["worktree", "add", path, branch] : ["worktree", "add", existed ? "-B" : "-b", branch, path, base])
+    // The lock marks the worktree as a live run's, across restarts too; taking it fails if another run got there first.
+    const add = ["worktree", "add", "--lock"]
+    await git(repo, kept
+      ? ["worktree", "lock", path]
+      : fromRemote
+        ? [...add, existed ? "-B" : "-b", branch, path, pushed]
+        : carryOn ? [...add, path, branch] : [...add, existed ? "-B" : "-b", branch, path, base])
 
     try {
       await this.install(path)
     } catch (err) {
-      await git(repo, ["worktree", "remove", "--force", path])
+      await git(repo, ["worktree", "unlock", path])
+      // A kept worktree outlives a failed install: the work in it is why it was kept.
+      if (!kept) await git(repo, ["worktree", "remove", "--force", path])
       if (!existed) await git(repo, ["branch", "-D", branch])
       throw err
     }
@@ -101,6 +109,9 @@ export class GitWorktrees implements Workspaces {
 
     const { path, branch, base } = workspace
     if (!existsSync(path)) return { removed: true }
+
+    // The run is done with it either way; a worktree opened before runs took locks has none to release.
+    await git(this.options.repo, ["worktree", "unlock", path], false)
 
     const changes = (await git(path, ["status", "--porcelain"])).stdout
     if (changes) return { removed: false, reason: `uncommitted changes in ${path}` }
@@ -163,6 +174,15 @@ async function ownCommits(repo: string, branch: string, base: string): Promise<n
   const remote = (await git(repo, ["for-each-ref", "--format=%(refname)", `refs/remotes/*/${branch}`])).stdout.split("\n").filter(Boolean)
 
   return Number((await git(repo, ["rev-list", "--count", branch, ...remote, "--not", base, `--exclude=*/${branch}`, "--remotes"])).stdout)
+}
+
+// The worktree that has the branch checked out and no live run's lock on it, if any.
+async function keptWorktree(repo: string, branch: string): Promise<string | undefined> {
+  const listed = (await git(repo, ["worktree", "list", "--porcelain"])).stdout.split("\n\n").map(entry => entry.split("\n"))
+  const holder = listed.find(lines => lines.includes(`branch refs/heads/${branch}`))
+  if (!holder || holder.some(line => line === "locked" || line.startsWith("locked "))) return undefined
+
+  return holder[0]!.slice("worktree ".length)
 }
 
 async function count(repo: string, revs: string[]): Promise<number> {
