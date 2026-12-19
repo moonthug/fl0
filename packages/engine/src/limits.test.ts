@@ -96,6 +96,17 @@ describe("a Run's limits", () => {
     expect(started(runId)).toHaveLength(2)
   })
 
+  it("retries a Node with no retry policy on its own failures when an override gives it attempts", async () => {
+    // The executor names no cause, so the failure gets the Node type's own: script.
+    const e = engine({ script: { run: async (): Promise<NodeResult> => ({ kind: "failed", reason: "flaky" }) } })
+    const runId = e.start(flow([{ id: "check", type: "script", label: "Check", cmd: ["false"], ...at }], [{ id: "s-c", from: "start", to: "check" }]), {})
+    log.append(limits(runId, { nodes: { check: { maxAttempts: 3 } } }))
+
+    await e.run(runId)
+
+    expect(started(runId)).toHaveLength(3)
+  })
+
   describe("handed to the agent executor", () => {
     const build = { id: "build", type: "agent", label: "Build", prompt: "go", output: schema, budgetUsd: 1, ...at }
     const agentFlow = flow([build], [{ id: "s-b", from: "start", to: "build" }], { budgetUsd: 5 })

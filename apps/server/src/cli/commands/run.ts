@@ -11,7 +11,7 @@ import { startRun } from "../../start-run.ts"
 import { flowLoader, processWaits } from "../../waiting.ts"
 import { exits, type CliCommand } from "../command.ts"
 import { cwd, folder, library } from "../context.ts"
-import { collect, limitsFrom, type LimitOptions } from "../limits.ts"
+import { collect, limitsFrom, runArgs, type LimitOptions } from "../limits.ts"
 import { validate } from "./validate.ts"
 
 // fl0 run <flow id or file> [key=value ...]; dotted keys nest, so issue.key=FL0-1 gives { issue: { key } }.
@@ -33,7 +33,7 @@ async function run(target: string, pairs: string[], options: LimitOptions = {}):
 
   if (needsRelease(entry.flow, currentPinning())) {
     console.log(`${entry.id} works on this checkout's own repo, so run it from a pinned release:`)
-    console.log(`  ${launcherPath(fl0Home)} run ${[target, ...pairs].join(" ")}`)
+    console.log(`  ${launcherPath(fl0Home)} run ${runArgs(target, pairs, options).join(" ")}`)
     console.log("Install one with `pnpm fl0 release <tag>`, or set FL0_UNPINNED=1 to run it from here anyway.")
 
     return 1

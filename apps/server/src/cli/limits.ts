@@ -48,6 +48,18 @@ export function limitsFrom(flow: Flow, options: LimitOptions): { limits?: Limits
   return Object.keys(limits).length ? { limits } : {}
 }
 
+// fl0 run's arguments, rebuilt so a command printed for someone to run elsewhere asks for the same limits.
+export function runArgs(target: string, pairs: string[], options: LimitOptions): string[] {
+  const limits = [
+    ...(options.budget !== undefined ? ["--budget", options.budget] : []),
+    ...(options.nodeBudget ?? []).flatMap(pair => ["--node-budget", pair]),
+    ...(options.attempts ?? []).flatMap(pair => ["--attempts", pair]),
+  ]
+  const dashed = pairs.some(pair => pair.startsWith("-"))
+
+  return [target, ...limits, ...(dashed ? ["--"] : []), ...pairs]
+}
+
 const positive = (text: string) => {
   const n = Number(text)
 

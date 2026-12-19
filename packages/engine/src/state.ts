@@ -1,4 +1,4 @@
-import { RETRY_TYPES, Retry, type Flow, type FlowNode, type HumanOptions, type RetryPolicy } from "@fl0/graph"
+import { RETRY_TYPES, Retry, type Flow, type FlowNode, type HumanOptions, type NodeType, type RetryPolicy } from "@fl0/graph"
 import type { NodeLimits, Stamped, RunEvent } from "./events.ts"
 import type { Ask, TemplateData } from "./executor.ts"
 import type { Workspace } from "./workspaces.ts"
@@ -56,7 +56,7 @@ export class RunState {
     const { budgetUsd, maxAttempts } = this.overridden(node.id)
     const copy = { ...node } as FlowNode & { budgetUsd?: number; retry?: RetryPolicy }
     if (budgetUsd !== undefined && node.type === "agent") copy.budgetUsd = budgetUsd
-    if (maxAttempts !== undefined && RETRY_TYPES.includes(node.type)) copy.retry = copy.retry ? { ...copy.retry, maxAttempts } : Retry.parse({ maxAttempts })
+    if (maxAttempts !== undefined && RETRY_TYPES.includes(node.type)) copy.retry = copy.retry ? { ...copy.retry, maxAttempts } : madeUpRetry(node.type, maxAttempts)
 
     return copy
   }
@@ -161,6 +161,20 @@ export class RunState {
   private ofKind<K extends RunEvent["kind"]>(kind: K): Of<K>[] {
     return this.events.filter((e): e is Of<K> => e.kind === kind)
   }
+}
+
+// The kind a failure gets when its executor didn't name one, as when it threw.
+export function failureKindOf(type: NodeType): string {
+  if (type === "script" || type === "gate") return "script"
+
+  return type === "store" ? "adapter" : type
+}
+
+// For attempts given to a Node with no retry policy: the default causes would skip a script's or gate's own failures, so those are added.
+function madeUpRetry(type: NodeType, maxAttempts: number): RetryPolicy {
+  const policy = Retry.parse({ maxAttempts })
+
+  return { ...policy, on: [...new Set([...policy.on, failureKindOf(type)])] }
 }
 
 const defined = (limits: NodeLimits | undefined): NodeLimits => Object.fromEntries(Object.entries(limits ?? {}).filter(([, v]) => v !== undefined))

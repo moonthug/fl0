@@ -4,7 +4,7 @@ import { isFailure, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, type
 import type { EventLog, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
-import { RunState } from "./state.ts"
+import { RunState, failureKindOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
 // "let-go" is a run its engine stopped driving without finishing it: it stays running in the log for the next engine.
@@ -149,7 +149,7 @@ export class Engine {
     if (owed.kind === "node.answered") return this.answered(flow, runId, node.id, { answer: owed.answer, channel: owed.channel, by: owed.by })
     if (owed.kind === "node.timed-out") return this.timedOut(flow, runId, node.id, owed.reason)
 
-    return this.fail(flow, runId, `${node.id}: ${owed.reason}`, owed.cause ?? Engine.kindOf(node.type))
+    return this.fail(flow, runId, `${node.id}: ${owed.reason}`, owed.cause ?? failureKindOf(node.type))
   }
 
   // Stops a run no loop is driving, as one waiting on people: its questions close, it finishes stopped and its workspace closes. Does nothing once it has finished.
@@ -342,7 +342,7 @@ export class Engine {
       // Killed by being let go: nothing is logged, so the node's last event is its start and the next engine runs it again.
       if (signal.reason instanceof LetGo) return undefined
 
-      cause = result.cause ?? Engine.kindOf(node.type)
+      cause = result.cause ?? failureKindOf(node.type)
       // The limits in force, read again since the attempt started.
       const inForce = this.state(flow, runId).nodeInForce(node)
       const retry = "retry" in inForce ? inForce.retry : undefined
@@ -396,7 +396,7 @@ export class Engine {
 
   private async execute(node: FlowNode, state: RunState, signal: AbortSignal, resumeSession?: string): Promise<NodeResult> {
     const executor = this.options.executors[node.type] as { run: (...args: unknown[]) => Promise<NodeResult> } | undefined
-    if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet`, cause: Engine.kindOf(node.type) }
+    if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet`, cause: failureKindOf(node.type) }
 
     // The executor reads limits off the Node and the policy, so it is handed both with the limits in force.
     const handed = state.nodeInForce(node)
@@ -407,7 +407,7 @@ export class Engine {
 
       return await (scope ? scope(() => executor.run(handed, ctx, signal)) : executor.run(handed, ctx, signal))
     } catch (err) {
-      return { kind: "failed", reason: (err as Error).message, cause: Engine.kindOf(node.type) }
+      return { kind: "failed", reason: (err as Error).message, cause: failureKindOf(node.type) }
     }
   }
 
@@ -528,13 +528,6 @@ export class Engine {
 
   private static delayOf(retry: RetryPolicy, attempt: number): number {
     return Math.min(retry.intervalSec * retry.backoffRate ** (attempt - 1), retry.maxDelaySec)
-  }
-
-  // The kind a failure gets when its executor didn't name one, as when it threw.
-  private static kindOf(type: NodeType): string {
-    if (type === "script" || type === "gate") return "script"
-
-    return type === "store" ? "adapter" : type
   }
 
   private state(flow: Flow, runId: string): RunState {
