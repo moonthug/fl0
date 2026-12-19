@@ -102,6 +102,7 @@
 .react-flow__edge.edge-taken .react-flow__edge-path {
   stroke: var(--edge-taken);
   stroke-width: 2;
+  stroke-dasharray: none;
 }
 /* A handle's look follows its port's kind: out filled, a branch hollow, a timeout amber; a way out is 8px, a way in 7px. */
 .react-flow__handle.handle-out {

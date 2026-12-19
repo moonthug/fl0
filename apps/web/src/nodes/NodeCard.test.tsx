@@ -240,7 +240,7 @@ describe("the canvas's colours", () => {
   })
 
   it("dashes only the failure and timeout Edges", () => {
-    const dashed = [...canvas.matchAll(/([^{}]+)\{[^}]*stroke-dasharray[^}]*\}/g)].map(m => m[1]!.replace(/\/\*[\s\S]*?\*\//g, "").trim())
+    const dashed = [...canvas.matchAll(/([^{}]+)\{[^}]*stroke-dasharray: (?!none)[^}]*\}/g)].map(m => m[1]!.replace(/\/\*[\s\S]*?\*\//g, "").trim())
     expect(dashed).toEqual([".react-flow__edge.edge-failure .react-flow__edge-path", ".react-flow__edge.edge-timeout .react-flow__edge-path"])
     expect(rule(".react-flow__edge.edge-failure .react-flow__edge-path")).toContain("stroke: var(--state-fail)")
     expect(rule(".react-flow__edge.edge-timeout .react-flow__edge-path")).toContain("stroke: var(--state-wait)")
@@ -249,6 +249,8 @@ describe("the canvas's colours", () => {
   it("draws a taken Edge in its own colour and a selected one in the select ring, 3px, without a glow", () => {
     expect(rule(".react-flow__edge.edge-taken .react-flow__edge-path")).toContain("stroke: var(--edge-taken)")
     expect(rule(".react-flow__edge.edge-taken .react-flow__edge-path")).toContain("stroke-width: 2;")
+    // Solid even on a failure or timeout Edge the Run took.
+    expect(rule(".react-flow__edge.edge-taken .react-flow__edge-path")).toContain("stroke-dasharray: none;")
     expect(rule(".react-flow")).toContain("--xy-edge-stroke-width: 1.5;")
     expect(rule(".react-flow")).toContain("--xy-edge-stroke: var(--edge);")
     expect(rule(".react-flow")).toContain("--xy-edge-stroke-selected: var(--select-ring);")
