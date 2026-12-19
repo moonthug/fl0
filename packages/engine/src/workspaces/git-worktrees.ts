@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { renderTemplate, templateRefs } from "@fl0/graph"
 import { execa } from "execa"
@@ -20,6 +20,9 @@ export interface GitWorktreesOptions {
   // How long asking the remote may take, 30 s when left out: a stalled remote would otherwise hold up this run and every run queued behind it.
   fetchTimeoutMs?: number
 }
+
+// The lock reason close() leaves on a worktree it is removing, so a removal cut short is finished, never taken for kept work.
+export const REMOVING = "fl0: removing"
 
 // Gives each run a git worktree of the repo on a branch named from its trigger.
 export class GitWorktrees implements Workspaces {
@@ -119,8 +122,10 @@ export class GitWorktrees implements Workspaces {
     const unpushed = Number((await git(path, ["rev-list", "--count", branch, "--not", base, "--remotes"])).stdout)
     if (unpushed > 0) return { removed: false, reason: `${unpushed} commit(s) on ${branch} not pushed; kept ${path}` }
 
-    // --force only for ignored files such as node_modules; the checks above found nothing else.
-    await git(this.options.repo, ["worktree", "remove", "--force", path])
+    // Marked before git deletes anything, so a removal cut short is finished by the next run rather than carried on in.
+    await git(this.options.repo, ["worktree", "lock", "--reason", REMOVING, path])
+    // --force for ignored files such as node_modules, the checks above found nothing else; given twice for the lock just taken.
+    await git(this.options.repo, ["worktree", "remove", "--force", "--force", path])
 
     return { removed: true }
   }
@@ -176,13 +181,25 @@ async function ownCommits(repo: string, branch: string, base: string): Promise<n
   return Number((await git(repo, ["rev-list", "--count", branch, ...remote, "--not", base, `--exclude=*/${branch}`, "--remotes"])).stdout)
 }
 
-// The worktree that has the branch checked out and no live run's lock on it, if any.
+// The worktree that has the branch checked out and no live run's lock on it, if any; a removal cut short is finished first.
 async function keptWorktree(repo: string, branch: string): Promise<string | undefined> {
   const listed = (await git(repo, ["worktree", "list", "--porcelain"])).stdout.split("\n\n").map(entry => entry.split("\n"))
   const holder = listed.find(lines => lines.includes(`branch refs/heads/${branch}`))
-  if (!holder || holder.some(line => line === "locked" || line.startsWith("locked "))) return undefined
+  if (!holder) return undefined
 
-  return holder[0]!.slice("worktree ".length)
+  const path = holder[0]!.slice("worktree ".length)
+  const lock = holder.find(line => line === "locked" || line.startsWith("locked "))
+  // close() found nothing to lose before marking it; a folder already gone has nothing left to keep.
+  if (lock === `locked ${REMOVING}` || (!lock && !existsSync(path))) {
+    await git(repo, ["worktree", "unlock", path], false)
+    // Without its .git file git won't remove it, but the mark says it is fl0's to delete.
+    if ((await git(repo, ["worktree", "remove", "--force", path], false)).exitCode !== 0) rmSync(path, { recursive: true, force: true })
+    await git(repo, ["worktree", "prune"])
+
+    return undefined
+  }
+
+  return lock ? undefined : path
 }
 
 async function count(repo: string, revs: string[]): Promise<number> {
