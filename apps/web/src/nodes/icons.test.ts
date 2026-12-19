@@ -4,7 +4,7 @@ import { Node, NODE_TYPES, validateFlow, type FlowNode, type OutputCatalog } fro
 import { ended } from "@fl0/graph/testing"
 import { describe, expect, it } from "vitest"
 import { draftNode } from "../lib/draft.ts"
-import { iconFor, NodeIcon } from "./icons.tsx"
+import { iconFor, NodeChip, NodeIcon } from "./icons.tsx"
 
 const icon = (body: string) => ({ viewBox: "0 0 24 24", body })
 const catalog: OutputCatalog = {
@@ -86,6 +86,42 @@ describe("NodeIcon", () => {
     expect(svg).toContain('viewBox="0 0 32 32"')
     expect(svg).toContain('fill="currentColor"')
     expect(svg).toContain('<circle r="6"/>')
+  })
+})
+
+describe("NodeChip", () => {
+  const chip = (n: FlowNode, props: Record<string, unknown> = {}) => renderToStaticMarkup(createElement(NodeChip, { node: n, catalog, ...props }))
+
+  it.each(NODE_TYPES)("fills a %s's chip with its type's hue and draws its icon in the canvas colour", type => {
+    const html = chip(draftNode(type))
+    expect(html).toMatch(new RegExp(`^<span class="[^"]*\\bbg-node-${type}\\b[^"]*\\btext-\\[#111113\\]`))
+    expect(html).toContain("width:26px;height:26px;border-radius:7px")
+    expect(html).toMatch(/<svg[^>]*width="16"/)
+  })
+
+  it("fills a failed End's chip with the failure colour", () => {
+    const html = chip({ ...draftNode("end"), outcome: "failed" } as FlowNode)
+    expect(html).toContain("bg-[#ff6b4e]")
+    expect(html).not.toContain("bg-node-end")
+  })
+
+  it("draws a Lucide icon with a 2.3 stroke, so it reads dark on the hue", () => {
+    expect(chip(node({ type: "script", cmd: ["true"] }))).toContain('stroke-width="2.3"')
+    expect(renderToStaticMarkup(createElement(NodeIcon, { node: node({ type: "script", cmd: ["true"] }) }))).toContain('stroke-width="2"')
+  })
+
+  it.each([
+    ["brand", { type: "agent", prompt: "", output: {} }],
+    ["adapter", { type: "store", adapter: "itsaplan", op: "x" }],
+  ])("fills a %s icon with the chip's dark colour", (_, fields) => {
+    expect(chip(node(fields))).toMatch(/<svg[^>]*fill="currentColor"/)
+  })
+
+  it("takes the palette's smaller size, icon and radius, and a place", () => {
+    const html = chip(draftNode("gate"), { size: 20, icon: 13, radius: 5.5, style: { left: 21, top: 11 }, className: "absolute" })
+    expect(html).toContain("width:20px;height:20px;border-radius:5.5px;left:21px;top:11px")
+    expect(html).toMatch(/<svg[^>]*width="13"/)
+    expect(html).toMatch(/^<span class="[^"]*\babsolute\b/)
   })
 })
 

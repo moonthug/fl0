@@ -1,14 +1,13 @@
-import { useLayoutEffect, useState } from "react"
 import type { CSSProperties } from "react"
 import { Handle, Position, useNodeConnections, type NodeProps } from "@xyflow/react"
-import { PORTS, type FlowNode, type Port } from "@fl0/graph"
+import { PORTS, type FlowNode, type NodeType, type Port } from "@fl0/graph"
 import { handleClass, NO_TOP } from "../lib/ports.ts"
 import type { NodeRunState } from "../lib/runOverlay.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
-import { NodeIcon } from "./icons.tsx"
+import { NodeChip } from "./icons.tsx"
 import { NodeShape } from "./NodeShape.tsx"
-import { CONTENT_WIDTH, CORNER, SHAPES, frame, sideInset } from "./shapes.ts"
+import { CORNER, SHAPES, SIZE, face, sideInset } from "./shapes.ts"
 import { subtitle } from "./subtitle.ts"
 
 const STROKE = 1.5
@@ -17,6 +16,19 @@ const END_STROKE = 3
 // A quarter of the way in from a corner, the diamond's lower edge is three quarters of the way down.
 const LOOP_OUT_ON_DIAMOND = { left: "25%", top: "75%", bottom: "auto", transform: "translate(-50%, -50%)" }
 const LOOP_IN_ON_DIAMOND = { ...LOOP_OUT_ON_DIAMOND, left: "75%" }
+
+// The type word's hue, as full class strings, so Tailwind sees them whole.
+const TYPE_WORD: Record<NodeType, string> = {
+  trigger: "text-[11px] leading-[14px] font-medium text-node-trigger",
+  agent: "text-[11px] leading-[14px] font-medium text-node-agent",
+  script: "text-[11px] leading-[14px] font-medium text-node-script",
+  gate: "text-[11px] leading-[14px] font-medium text-node-gate",
+  decision: "text-[11px] leading-[14px] font-medium text-node-decision",
+  store: "text-[11px] leading-[14px] font-medium text-node-store",
+  human: "text-[11px] leading-[14px] font-medium text-node-human",
+  subflow: "text-[11px] leading-[14px] font-medium text-node-subflow",
+  end: "text-[11px] leading-[14px] font-medium text-node-end",
+}
 
 // A loop handle, or the no port's spare side, is drawn only while an edge uses it; it still takes a drag.
 const UNSEEN = "handle-unseen"
@@ -32,10 +44,8 @@ export function NodeCard({ id, data: { node, invalid, run }, selected }: NodePro
   const sub = subtitle(node)
   const catalog = useCatalog()
   const { kind } = SHAPES[node.type]
-  const [content, setContent] = useState<HTMLDivElement | null>(null)
-  const contentHeight = useHeight(content)
-  const contentWidth = CONTENT_WIDTH[kind]
-  const box = frame(kind, { width: contentWidth, height: contentHeight })
+  const box = SIZE[kind]
+  const { chip, text, centred } = face(kind)
   const inset = sideInset(kind, box)
 
   return (
@@ -44,25 +54,25 @@ export function NodeCard({ id, data: { node, invalid, run }, selected }: NodePro
 
       {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} className="handle-in" />}
 
-      <div
-        ref={setContent}
-        className="absolute flex flex-col items-center gap-2 text-center"
-        style={{ top: box.contentY, left: (box.width - contentWidth) / 2, width: contentWidth }}
-      >
-        <span className="inline-flex items-center gap-2 text-xs">
-          <NodeIcon node={node} catalog={catalog} />
-          <span className="opacity-60">{node.type}</span>
-        </span>
-        {run && <RunBadge run={run} />}
-        <h3 className="text-sm leading-tight font-semibold text-balance break-words">{node.label}</h3>
-        {/* An End's reason is prose, so it wraps between words; other subtitles are ids and events, which may break anywhere. */}
-        {sub && <span className={node.type === "end" ? "font-mono text-xs opacity-70 break-words" : "font-mono text-xs opacity-70 break-all"}>{sub}</span>}
-        {skills.length > 0 && (
-          <div className="flex flex-wrap justify-center gap-1">
-            {skills.map(s => <span key={s} className="inline-flex h-[14px] items-center rounded-[4px] bg-[#2a2a32] px-1 text-[10px] text-[#cfd2ff]">{s}</span>)}
-          </div>
+      <NodeChip node={node} catalog={catalog} size={chip.size} icon={chip.icon} radius={chip.radius} className="absolute" style={{ left: chip.left, top: chip.top }} data-testid="node-chip" />
+      <div data-testid="node-text" className="absolute flex flex-col justify-center" style={text}>
+        {centred ? (
+          // A diamond can't hold left-aligned text, so its name is one centred line and its type is left to its shape.
+          <h3 title={node.label} className="truncate text-center text-[13px] leading-[16px] font-semibold text-base-content">{node.label}</h3>
+        ) : (
+          <>
+            <h3 title={node.label} className="line-clamp-2 text-[13px] leading-[15px] font-semibold break-words text-base-content">{node.label}</h3>
+            {sub ? <span className="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]">{sub}</span> : (
+              <div className="flex items-center gap-1 overflow-hidden whitespace-nowrap">
+                <span className={TYPE_WORD[node.type]}>{node.type}</span>
+                {skills.map(s => <span key={s} className="inline-flex h-[14px] items-center rounded-[4px] bg-[#2a2a32] px-1 text-[10px] text-[#cfd2ff]">{s}</span>)}
+              </div>
+            )}
+          </>
         )}
       </div>
+      {/* Over the corner and out of the text, so a Node is the same size before and during a Run. */}
+      {run && <span className="absolute top-0 right-0 z-10 -translate-y-1/2"><RunBadge run={run} /></span>}
 
       {/* An End has no way out, so no loop either. */}
       {node.type === "end" ? null : node.type === "decision" ? (
@@ -113,7 +123,8 @@ type Placement = { position: Position; style?: CSSProperties }
 // The first port leaves right, as the Flow reads; a branch's other way goes down, a timeout up.
 function placement(node: FlowNode, port: Port, index: number, inset: number): Placement {
   if (index === 0) return { position: Position.Right, style: { right: inset } }
-  if (port.kind === "timeout") return { position: Position.Top }
+  // Off the top centre, where its name would sit on the Node's own.
+  if (port.kind === "timeout") return { position: Position.Top, style: { left: "75%" } }
   // Off the bottom centre, where a non-diamond node's loop-out handle sits.
   return { position: Position.Bottom, style: node.type === "decision" ? undefined : { left: "75%" } }
 }
@@ -129,19 +140,4 @@ function PortHandle({ port, id = port.id, position, style, unseen = false, onPoi
       {named && <span className="handle-label">{port.label}</span>}
     </Handle>
   )
-}
-
-// The shape is sized from its content, which wraps to a height only the browser knows.
-function useHeight(el: HTMLElement | null): number {
-  const [height, setHeight] = useState(0)
-
-  useLayoutEffect(() => {
-    if (!el) return
-    setHeight(el.offsetHeight)
-    const observer = new ResizeObserver(() => setHeight(el.offsetHeight))
-    observer.observe(el)
-    return () => observer.disconnect()
-  }, [el])
-
-  return height
 }

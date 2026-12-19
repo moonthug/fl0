@@ -26,8 +26,9 @@ describe("subtitle", () => {
 describe("an End's subtitle", () => {
   const end = (fields: Record<string, unknown>) => ({ id: "done", label: "Done", x: 0, y: 0, join: "any", type: "end", outcome: "succeeded", ...fields }) as unknown as Node
 
-  it("is its outcome, with its reason when it has one", () => {
+  it("is its reason alone when it has one, as its chip already says how it ended, else its outcome", () => {
     expect(subtitle(end({}))).toBe("succeeded")
-    expect(subtitle(end({ outcome: "failed", reason: "{{nodes.ci.output.stdout}}" }))).toBe("failed: {{nodes.ci.output.stdout}}")
+    expect(subtitle(end({ outcome: "failed" }))).toBe("failed")
+    expect(subtitle(end({ outcome: "failed", reason: "{{nodes.ci.output.stdout}}" }))).toBe("{{nodes.ci.output.stdout}}")
   })
 })

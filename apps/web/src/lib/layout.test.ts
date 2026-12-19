@@ -4,6 +4,7 @@ import bugToPr from "../../../../flows/bug-to-pr.json"
 import prMerge from "../../../../flows/fl0-pr-merge.json"
 import ticketToPr from "../../../../flows/fl0-ticket-to-pr.json"
 import { LOOP_DROP } from "../edges/loopPath.ts"
+import { SHAPES, SIZE } from "../nodes/shapes.ts"
 import { placeNodes } from "./draft.ts"
 import { backEdges, elkGraph, estimatedSize, layoutFlow, type Positions } from "./layout.ts"
 import { NO_TOP } from "./ports.ts"
@@ -19,6 +20,13 @@ const overlap = (a: { x: number; y: number; width: number; height: number }, b: 
   a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
 
 const box = (x1: number, y1: number, x2: number, y2: number) => ({ x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1) || 1, height: Math.abs(y2 - y1) || 1 })
+
+describe("estimatedSize", () => {
+  it("is the fixed size of the node's shape", () => {
+    for (const n of flow.nodes) expect(estimatedSize(n), n.id).toEqual(SIZE[SHAPES[n.type].kind])
+    expect(estimatedSize(flow.nodes.find(n => n.type === "agent")!)).toEqual({ width: 188, height: 60 })
+  })
+})
 
 describe("backEdges", () => {
   it("finds bug-to-pr's retry loop and nothing else", () => {

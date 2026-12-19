@@ -1,23 +1,19 @@
 import ELK, { type ElkNode } from "elkjs/lib/elk.bundled.js"
 import { PORTS, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type NodeType } from "@fl0/graph"
 import { LOOP_DROP } from "../edges/loopPath.ts"
-import { CONTENT_WIDTH, SHAPES, frame } from "../nodes/shapes.ts"
+import { SHAPES, SIZE, type Size } from "../nodes/shapes.ts"
 import { snap } from "./grid.ts"
 import { drawnPort } from "./ports.ts"
 
-export type Size = { width: number; height: number }
+export type { Size }
 export type Positions = Map<string, { x: number; y: number }>
 
-// A node's label wraps to a height only the browser knows; before it has drawn, assume two lines of text.
-const CONTENT_HEIGHT = 40
 // Room for a self-loop's label under the loop's bottom run.
 const LOOP_LABEL = 20
 
+// A Node's size is its shape's, so Tidy knows it before the browser has drawn anything.
 export function estimatedSize(node: FlowNode): Size {
-  const { kind } = SHAPES[node.type]
-  const { width, height } = frame(kind, { width: CONTENT_WIDTH[kind], height: CONTENT_HEIGHT })
-
-  return { width, height }
+  return SIZE[SHAPES[node.type].kind]
 }
 
 // Edges that run back to a node already on the path from a trigger (retry loops), found depth-first in the Flow's own order.

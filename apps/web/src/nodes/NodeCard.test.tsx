@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { draftNode } from "../lib/draft.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { NodeCard } from "./NodeCard.tsx"
-import { SHAPES } from "./shapes.ts"
+import { face, SHAPES, SIZE } from "./shapes.ts"
 
 type HandleTag = { id: string; type: string; tag: string }
 
@@ -81,10 +81,10 @@ describe("a handle's label", () => {
     }
   })
 
-  it("sits inside the node: left of a right handle, under a top one, over a bottom one", () => {
+  it("sits inside the node: left of a right handle, just under the top edge, just over the bottom one", () => {
     expect(rule(".react-flow__handle-right .handle-label")).toMatch(/right:\s*calc\(100% \+ 3px\)/)
-    expect(rule(".react-flow__handle-top .handle-label")).toMatch(/top:\s*calc\(100% \+ 2px\)/)
-    expect(rule(".react-flow__handle-bottom .handle-label")).toMatch(/bottom:\s*calc\(100% \+ 2px\)/)
+    expect(rule(".react-flow__handle-top .handle-label")).toMatch(/top:\s*calc\(50% \+ 2px\)/)
+    expect(rule(".react-flow__handle-bottom .handle-label")).toMatch(/bottom:\s*calc\(50% \+ 2px\)/)
   })
 })
 
@@ -216,11 +216,12 @@ describe("an End", () => {
     expect(shape.tag).toContain('stroke-width="3"')
   })
 
-  it("wraps its reason between words, as it is prose", () => {
+  it("shows its reason alone on one clamped line, without the outcome its chip already shows", () => {
     const html = card({ ...draftNode("end"), outcome: "failed", reason: "Gave up after three questions were left unanswered" } as FlowNode)
-    const sub = html.match(/<span class="([^"]*)">failed: Gave up/)
-    expect(sub?.[1]).toContain("break-words")
-    expect(sub?.[1]).not.toContain("break-all")
+    const sub = html.match(/<span class="([^"]*)">Gave up after three questions were left unanswered<\/span>/)
+    expect(sub?.[1]).toBe("truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]")
+    expect(html).not.toContain("failed:")
+    expect(html).toContain("bg-[#ff6b4e]")
   })
 
   it("has an in handle and no way out, not even a loop", () => {
@@ -249,4 +250,96 @@ describe("a node in a live Run", () => {
   })
 
   it("shows no badge outside a Run", () => expect(card()).not.toContain("badge-sm"))
+
+  it("lays the badge over the shape's top-right corner, outside the text, so the Node keeps its size", () => {
+    const html = card({ status: { kind: "running" }, passes: 1 })
+    expect(html).toMatch(/<span class="absolute top-0 right-0 z-10 -translate-y-1\/2"><span class="badge badge-sm/)
+    const text = html.slice(html.indexOf('data-testid="node-text"'), html.indexOf("</h3>"))
+    expect(text).not.toContain("badge-sm")
+    expect(html.match(/^<div class="relative" style="([^"]*)"/)?.[1]).toBe("width:188px;height:60px")
+    expect(card().match(/^<div class="relative" style="([^"]*)"/)?.[1]).toBe("width:188px;height:60px")
+  })
+})
+
+describe("a Node's face", () => {
+  const LONG = "Read the ticket and decide whether it is ready to be built"
+  const card = (node: FlowNode, run?: unknown) =>
+    renderToStaticMarkup(<ReactFlowProvider><NodeCard {...({ id: node.id, data: { node, invalid: false, run }, selected: false } as unknown as NodeProps<StepNode>)} /></ReactFlowProvider>)
+  const size = (html: string) => html.match(/^<div class="relative" style="([^"]*)"/)?.[1]
+  // The base content colour is #ececf1; a style prop of the element with this test id.
+  const px = (html: string, testid: string, prop: string) => {
+    const tag = html.match(new RegExp(`<[^>]*data-testid="${testid}"[^>]*>`))?.[0] ?? ""
+    return Number(tag.match(new RegExp(`[";]${prop}:([\\d.]+)px`))?.[1])
+  }
+
+  it.each(NODE_TYPES)("draws a %s at its shape's size, whatever its label and whether or not a Run is live", type => {
+    const { width, height } = SIZE[SHAPES[type].kind]
+    const node = draftNode(type)
+    expect(LONG.length).toBeGreaterThanOrEqual(58)
+    for (const html of [card(node), card({ ...node, label: `${LONG}!!` }), card(node, { status: { kind: "running" }, passes: 2 })]) {
+      expect(size(html)).toBe(`width:${width}px;height:${height}px`)
+      expect(html).not.toContain("badge-sm\"></span><h3")
+    }
+  })
+
+  it.each(NODE_TYPES.filter(t => t !== "decision"))("puts a %s's name 36px right of its chip's left edge, clamped to two lines, with the whole label on hover", type => {
+    const html = card({ ...draftNode(type), label: LONG })
+    expect(px(html, "node-text", "left") - px(html, "node-chip", "left")).toBe(36)
+    expect(px(html, "node-chip", "width")).toBe(26)
+    expect(html).toContain(`<h3 title="${LONG}" class="line-clamp-2 text-[13px] leading-[15px] font-semibold break-words text-base-content">${LONG}</h3>`)
+  })
+
+  it("names every type in the same place from its chip, and places chip and text where face() says", () => {
+    for (const type of NODE_TYPES) {
+      const html = card(draftNode(type))
+      const { chip, text } = face(SHAPES[type].kind)
+      expect([px(html, "node-chip", "left"), px(html, "node-chip", "top")], type).toEqual([chip.left, chip.top])
+      expect([px(html, "node-text", "left"), px(html, "node-text", "top"), px(html, "node-text", "width")], type).toEqual([text.left, text.top, text.width])
+    }
+  })
+
+  it.each(["script", "gate", "store", "human", "subflow"] as const)("shows a %s's type word in its hue as its detail line", type => {
+    expect(card(draftNode(type))).toContain(`<span class="text-[11px] leading-[14px] font-medium text-node-${type}">${type}</span>`)
+  })
+
+  it("follows an agent's type word with its skills, on one line that never wraps", () => {
+    const html = card({ ...draftNode("agent"), skills: ["tdd", "review"] } as FlowNode)
+    expect(html).toMatch(/<div class="flex items-center gap-1 overflow-hidden whitespace-nowrap"><span class="[^"]*text-node-agent">agent<\/span><span class="inline-flex h-\[14px\][^>]*>tdd<\/span><span[^>]*>review<\/span><\/div>/)
+  })
+
+  it("shows a trigger's event instead of its type word", () => {
+    const html = card({ ...draftNode("trigger"), source: "adapter", adapter: "tracker", event: "issue.ready", config: {} } as FlowNode)
+    expect(html).toContain('<span class="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]">issue.ready</span>')
+    expect(html).not.toContain(">trigger</span>")
+  })
+
+  it("centres a decision's smaller chip and its one-line name, with no detail line", () => {
+    const html = card({ ...draftNode("decision"), label: LONG })
+    expect(px(html, "node-chip", "width")).toBe(24)
+    expect(html).toContain(`<h3 title="${LONG}" class="truncate text-center text-[13px] leading-[16px] font-semibold text-base-content">${LONG}</h3>`)
+    expect(html).not.toContain(">decision</span>")
+    expect(html).not.toContain("line-clamp-2")
+  })
+})
+
+describe("a port's name and the Node's text", () => {
+  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8")
+  const rule = (selector: string) => {
+    const at = css.indexOf(`${selector} {`)
+    return at < 0 ? "" : css.slice(at, css.indexOf("}", at))
+  }
+
+  it("puts a human's timeout at three quarters of its width, past the name", () => {
+    expect(handles("human").find(h => h.id === "timeout")!.tag).toContain("left:75%")
+  })
+
+  it("sits a top or bottom port's name beside its handle, just inside the shape, clear of the text", () => {
+    expect(rule(".react-flow__handle-top .handle-label")).toMatch(/left:\s*calc\(100% \+ 3px\)/)
+    expect(rule(".react-flow__handle-bottom .handle-label")).toMatch(/left:\s*calc\(100% \+ 3px\)/)
+  })
+
+  it("keeps the no port's name under a diamond's bottom point, and beside its top point, clear of the chip", () => {
+    expect(rule(".react-flow__handle-bottom.handle-on-point .handle-label")).toMatch(/left:\s*50%/)
+    expect(rule(".react-flow__handle-top.handle-on-point .handle-label")).toMatch(/left:\s*calc\(100% \+ 8px\)/)
+  })
 })

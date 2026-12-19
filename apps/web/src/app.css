@@ -141,25 +141,30 @@
   top: 50%;
   transform: translateY(-50%);
 }
+/* Beside a top or bottom handle, tucked just inside the edge, so it clears the Node's own text. */
 .react-flow__handle-top .handle-label {
-  top: calc(100% + 2px);
-  left: 50%;
-  transform: translateX(-50%);
+  top: calc(50% + 2px);
+  left: calc(100% + 3px);
 }
 .react-flow__handle-bottom .handle-label {
-  bottom: calc(100% + 2px);
-  left: 50%;
-  transform: translateX(-50%);
+  bottom: calc(50% + 2px);
+  left: calc(100% + 3px);
 }
 /* On a shape's point the name moves further in, to where the shape is wide enough to hold it. */
 .react-flow__handle-right.handle-on-point .handle-label {
   right: calc(100% + 12px);
 }
+/* A diamond's chip fills its top point, so the name sits beside the point, in the box's empty corner. */
 .react-flow__handle-top.handle-on-point .handle-label {
-  top: calc(100% + 8px);
+  top: auto;
+  bottom: 0;
+  left: calc(100% + 8px);
 }
+/* Under the diamond's name, which ends 21px above the point. */
 .react-flow__handle-bottom.handle-on-point .handle-label {
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
 }
 /* A selected edge takes the select ring's colour, as a selected node does, and stands out by width too. */
 .react-flow__edge.selected .react-flow__edge-path {

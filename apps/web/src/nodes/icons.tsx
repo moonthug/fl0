@@ -1,7 +1,7 @@
 import { CircleCheck, CircleX, Clock, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow } from "lucide-react"
 import { siClaude, siTelegram } from "simple-icons"
 import type { CSSProperties } from "react"
-import type { FlowNode, OutputCatalog } from "@fl0/graph"
+import type { FlowNode, NodeType, OutputCatalog } from "@fl0/graph"
 
 export type AdapterIcon = NonNullable<OutputCatalog[string]["icon"]>
 
@@ -41,11 +41,40 @@ export function iconFor(node: FlowNode, catalog?: OutputCatalog): IconDescriptor
 
 const ICON_SIZE = 20
 
-type Props = { node: FlowNode; catalog?: OutputCatalog; className?: string; size?: number; style?: CSSProperties }
+type Props = { node: FlowNode; catalog?: OutputCatalog; className?: string; size?: number; style?: CSSProperties; strokeWidth?: number }
 
 // Hidden from assistive tech because the node's label or type name nearby is the accessible name; drawn in currentColor.
 export function NodeIcon({ node, catalog, ...rest }: Props) {
   return <Glyph icon={iconFor(node, catalog)} {...rest} />
+}
+
+// Full class strings, so Tailwind sees them whole.
+const CHIP_FILL: Record<NodeType, string> = {
+  trigger: "bg-node-trigger",
+  agent: "bg-node-agent",
+  script: "bg-node-script",
+  gate: "bg-node-gate",
+  decision: "bg-node-decision",
+  store: "bg-node-store",
+  human: "bg-node-human",
+  subflow: "bg-node-subflow",
+  end: "bg-node-end",
+}
+// A line heavy enough to read dark on the hue at 16px.
+const CHIP_STROKE = 2.3
+
+type ChipProps = Pick<Props, "node" | "catalog" | "className" | "style"> & { size?: number; icon?: number; radius?: number; "data-testid"?: string }
+
+// The Node's icon in the canvas colour on a square of its type's hue; a failed End's is the failure colour.
+export function NodeChip({ node, catalog, size = 26, icon = 16, radius = 7, className, style, ...rest }: ChipProps) {
+  const fill = node.type === "end" && node.outcome === "failed" ? "bg-[#ff6b4e]" : CHIP_FILL[node.type]
+  const classes = [fill, "flex items-center justify-center text-[#111113]", className].filter(Boolean).join(" ")
+
+  return (
+    <span className={classes} style={{ width: size, height: size, borderRadius: radius, ...style }} {...rest}>
+      <Glyph icon={iconFor(node, catalog)} size={icon} strokeWidth={CHIP_STROKE} />
+    </span>
+  )
 }
 
 // An adapter's icon by its name, for where there is no node to draw it for, such as a list of adapters.
@@ -58,10 +87,10 @@ export function SourceGlyph({ source, ...rest }: Omit<Props, "node" | "catalog">
   return <Glyph icon={lucide(source === "cron" ? "Clock" : source === "manual" ? "Play" : "Plug")} {...rest} />
 }
 
-function Glyph({ icon, className, size = ICON_SIZE, style }: Omit<Props, "node" | "catalog"> & { icon: IconDescriptor }) {
+function Glyph({ icon, className, size = ICON_SIZE, style, strokeWidth }: Omit<Props, "node" | "catalog"> & { icon: IconDescriptor }) {
   if (icon.kind === "lucide") {
     const Icon = LUCIDE[icon.name]
-    return <Icon size={size} aria-hidden="true" className={className} style={style} />
+    return <Icon size={size} strokeWidth={strokeWidth} aria-hidden="true" className={className} style={style} />
   }
   const { viewBox, body } = icon.kind === "brand" ? { viewBox: "0 0 24 24", body: `<path d="${BRANDS[icon.name].path}"/>` } : icon.icon
 
