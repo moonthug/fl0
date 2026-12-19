@@ -155,6 +155,9 @@ describe("RunCanvas", () => {
     click(node("build"))
     expect(log()?.querySelector("h2")?.textContent).toBe("Build it")
     expect(log()?.querySelector("h2 + .badge")?.textContent).toBe("running")
+    // Running is the pip's dark grey, not the agent's blue.
+    expect(log()?.querySelector("h2 + .badge")?.className).toContain("badge-neutral")
+    expect(log()?.querySelector("h2 + .badge")?.className).not.toContain("badge-info")
     expect(log()?.textContent).toContain("second try")
     expect(log()?.textContent).not.toContain("first try")
     expect(node("build").classList.contains("selected")).toBe(true)

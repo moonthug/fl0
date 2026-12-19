@@ -195,3 +195,17 @@ export function contains(kind: ShapeKind, size: Size, p: Point, radius = 0): boo
     }
   }
 }
+
+// Where a Run's pip is centred: on the shape's top-right corner, where the shape still is.
+export function pipAt(kind: ShapeKind, { width: w, height: h }: Size): Point {
+  switch (kind) {
+    case "terminator":
+      return { x: w - (h / 2 - 6), y: 0 }
+    case "preparation":
+      return { x: w - slant(h) - 2, y: 0 }
+    case "decision":
+      return { x: 0.75 * w + 6, y: 0.25 * h - 6 }
+    default:
+      return { x: w - 8, y: 0 }
+  }
+}
