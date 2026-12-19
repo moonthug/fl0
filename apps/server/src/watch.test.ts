@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import { NOT_STARTED, defineAdapter, processMemory, type Adapter, type TriggerMemory } from "@fl0/adapters"
+import { TriggerSeen, openDb } from "@fl0/db"
 import { Flow } from "@fl0/graph"
-import { Watcher, memoryScope, subjectOf, type StartRun } from "./watch.ts"
+import { Watcher, lastTick, memoryScope, subjectOf, type StartRun } from "./watch.ts"
 
 const at = { x: 0, y: 0 }
 
@@ -243,6 +244,171 @@ describe("fl0 watch", () => {
       expect(jobs[0]!.stopped).toBe(true)
       jobs[0]!.tick()
       expect(runs).toEqual([])
+    })
+
+    describe("catching up a missed tick", () => {
+      const catchup = (catchupMin?: number, cron = "0 12 * * *") => Flow.parse({
+        id: "daily", name: "daily", version: 1, policy: { budgetUsd: 1 },
+        nodes: [{ id: "noon", type: "trigger", label: "Noon", source: "cron", cron, ...(catchupMin ? { catchupMin } : {}), ...at }],
+        edges: [],
+      })
+      // Local time, as the schedule reads its expression.
+      const day = (d: number, hour: number, min = 0) => new Date(2026, 11, d, hour, min)
+
+      // Watchers that share one memory, as restarts of fl0 watch share fl0.db, each started at a time the test gives.
+      function restarts(flow: Flow, memory: (scope: string) => TriggerMemory = shared()) {
+        const { runs, start } = stubRuns()
+        const lines: string[] = []
+        const clock = { now: day(1, 0) }
+        const boot = async (now: Date) => {
+          const { jobs, schedule } = stubSchedule()
+          clock.now = now
+          const watcher = new Watcher({ flows: [flow], adapters: {}, start, schedule, memory, now: () => clock.now, print: l => lines.push(l) })
+          await watcher.start()
+
+          return { watcher, jobs }
+        }
+
+        return { runs, lines, clock, boot }
+      }
+
+      function shared() {
+        const memories = new Map<string, TriggerMemory>()
+
+        return (scope: string) => memories.get(scope) ?? memories.set(scope, processMemory()).get(scope)!
+      }
+
+      it("starts one run for a tick missed within catchupMin", async () => {
+        const { runs, lines, boot } = restarts(catchup(120))
+
+        await (await boot(day(1, 11))).watcher.stop()
+        expect(runs).toEqual([])
+
+        await boot(day(2, 13))
+        expect(runs).toHaveLength(1)
+        expect(runs[0]!.trigger).toEqual({ firedAt: day(2, 13).toISOString(), cron: "0 12 * * *", tick: day(2, 12).toISOString(), catchup: true })
+        expect(lines).toContain(`daily/noon: catching up the tick missed at ${day(2, 12).toLocaleString()}`)
+      })
+
+      it("does not catch the same tick up again on the next restart", async () => {
+        const { runs, boot } = restarts(catchup(120))
+        await (await boot(day(1, 11))).watcher.stop()
+        const second = await boot(day(2, 13))
+        runs[0]!.finish()
+        await second.watcher.stop()
+
+        await boot(day(2, 13, 5))
+        expect(runs).toHaveLength(1)
+      })
+
+      it("starts none without catchupMin, nor when the field is added after the tick has passed", async () => {
+        const memory = shared()
+        const { runs, boot } = restarts(catchup(), memory)
+        await (await boot(day(1, 11))).watcher.stop()
+        await (await boot(day(2, 13))).watcher.stop()
+        expect(runs).toEqual([])
+
+        const later = restarts(catchup(120), memory)
+        await later.boot(day(2, 13, 5))
+        expect(later.runs).toEqual([])
+      })
+
+      it("starts none for a tick missed longer ago than catchupMin", async () => {
+        const { runs, boot } = restarts(catchup(120))
+        await (await boot(day(1, 11))).watcher.stop()
+
+        await boot(day(2, 15))
+        expect(runs).toEqual([])
+      })
+
+      it("catches up only the most recent of several missed ticks", async () => {
+        const { runs, boot } = restarts(catchup(120, "0 * * * *"))
+        await (await boot(day(1, 11, 30))).watcher.stop()
+
+        await boot(day(1, 15, 10))
+        expect(runs.map(r => r.trigger)).toMatchObject([{ tick: day(1, 15).toISOString() }])
+      })
+
+      it("takes a silent baseline on a trigger's first start, just after a tick", async () => {
+        const { runs, boot } = restarts(catchup(120))
+
+        await boot(day(2, 12, 1))
+        expect(runs).toEqual([])
+      })
+
+      it("does not catch up a tick that fired while watching", async () => {
+        const { runs, clock, boot } = restarts(catchup(120))
+        const first = await boot(day(1, 11))
+        clock.now = day(1, 12)
+        first.jobs[0]!.tick()
+        expect(runs).toHaveLength(1)
+        runs[0]!.finish()
+        await first.watcher.stop()
+
+        await boot(day(1, 12, 30))
+        expect(runs).toHaveLength(1)
+      })
+
+      it("catches up a tick that was skipped because the last run was still going", async () => {
+        const { runs, clock, boot } = restarts(catchup(120, "0 * * * *"))
+        const first = await boot(day(1, 11, 30))
+        clock.now = day(1, 12)
+        first.jobs[0]!.tick()
+        clock.now = day(1, 13)
+        first.jobs[0]!.tick()
+        expect(runs).toHaveLength(1)
+        await first.watcher.stop()
+
+        await boot(day(1, 13, 20))
+        expect(runs.map(r => r.trigger)).toMatchObject([{}, { tick: day(1, 13).toISOString(), catchup: true }])
+      })
+
+      it("offers the tick again when the watcher stopped before its run got room", async () => {
+        const flow = Flow.parse({
+          id: "daily", name: "daily", version: 1, policy: { budgetUsd: 1, maxRuns: 1 },
+          nodes: [
+            { id: "noon", type: "trigger", label: "Noon", source: "cron", cron: "0 12 * * *", catchupMin: 120, ...at },
+            { id: "one", type: "trigger", label: "One", source: "cron", cron: "0 13 * * *", ...at },
+          ],
+          edges: [],
+        })
+        const { runs, clock, boot } = restarts(flow)
+        await (await boot(day(1, 11))).watcher.stop()
+        const second = await boot(day(2, 11))
+        clock.now = day(2, 11, 30)
+        second.jobs[1]!.tick()
+        clock.now = day(2, 12)
+        second.jobs[0]!.tick()
+        expect(runs).toHaveLength(1)
+        await second.watcher.stop()
+        await settle()
+
+        await boot(day(2, 12, 30))
+        expect(runs.map(r => r.trigger)).toMatchObject([{ cron: "0 13 * * *" }, { tick: day(2, 12).toISOString(), catchup: true }])
+      })
+
+      it("keeps the last fired tick in the run database, one row per trigger", async () => {
+        const db = openDb(":memory:")
+        const scopes: string[] = []
+        const { runs, boot } = restarts(catchup(120), scope => (scopes.push(scope), new TriggerSeen(db, scope)))
+        await (await boot(day(1, 11))).watcher.stop()
+        const second = await boot(day(2, 13))
+        expect(runs).toHaveLength(1)
+        runs[0]!.finish()
+        await second.watcher.stop()
+
+        await boot(day(2, 13, 5))
+        expect(runs).toHaveLength(1)
+        expect(new TriggerSeen(db, scopes[0]!).keys()).toEqual([day(2, 12).toISOString()])
+      })
+    })
+  })
+
+  describe("lastTick", () => {
+    it("is the schedule's most recent tick at or before a time", () => {
+      expect(lastTick("0 12 * * *", new Date(2026, 11, 2, 13))).toEqual(new Date(2026, 11, 2, 12))
+      expect(lastTick("0 12 * * *", new Date(2026, 11, 2, 12))).toEqual(new Date(2026, 11, 2, 12))
+      expect(lastTick("0 12 * * *", new Date(2026, 11, 2, 11, 59))).toEqual(new Date(2026, 11, 1, 12))
     })
   })
 })

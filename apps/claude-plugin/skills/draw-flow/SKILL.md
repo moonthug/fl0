@@ -31,7 +31,7 @@ Every Node has `type`, `id` (the same rule as the Flow's id, and never `run`), `
 
 | Type | What it does | Needs | Ports |
 |---|---|---|---|
-| `trigger` | Starts a Run; a Flow needs at least one, and no Edge may enter it | `source`: `manual`, `cron` (with `cron`, such as `"0 9 * * 1-5"`) or `adapter` (with `adapter`, `event` and `config`, an object of strings) | `out` |
+| `trigger` | Starts a Run; a Flow needs at least one, and no Edge may enter it | `source`: `manual`, `cron` (with `cron`, such as `"0 9 * * 1-5"`, and optionally `catchupMin`, the minutes back a tick missed while `fl0 watch` was down is still made up) or `adapter` (with `adapter`, `event` and `config`, an object of strings) | `out` |
 | `agent` | Claude does a piece of work | `prompt`, and `output`: a JSON Schema of what it must finish with | `out` |
 | `script` | Runs a command | `cmd`: a list of strings, the program then its arguments | `out` |
 | `gate` | Runs a command as a check | `cmd`, as for a script | `pass` when it exits 0, `fail` otherwise |
