@@ -18,6 +18,8 @@ export interface InitPlan {
   structural: boolean
   // By variable name; only what changes.
   env: Record<string, string>
+  // Variables taken out of .fl0/.env, as an adapter no longer wanted leaves.
+  envRemove: string[]
   // The new .gitignore text, when it changes.
   gitignore?: string
   // A database from before, copied to the one fl0 will use.
@@ -114,12 +116,14 @@ export function trackedSecretWarning(folder: string, git: Git): string | undefin
   return undefined
 }
 
-// .env text with each given variable set: a line that sets it is replaced in place, a new one goes at the end.
-export function editDotenv(text: string, changes: Record<string, string>): string {
+// .env text with each given variable set, and each removed one gone: a line that sets it is replaced in place, a new one goes at the end.
+export function editDotenv(text: string, changes: Record<string, string>, remove: string[] = []): string {
   const left = new Map(Object.entries(changes))
   const lines = text ? text.replace(/\n$/, "").split("\n") : []
-  const edited = lines.map(line => {
-    const name = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line.trim())?.[1]
+  const named = (line: string) => /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(line.trim())?.[1]
+  const gone = new Set(remove.filter(name => !left.has(name)))
+  const edited = lines.filter(line => !gone.has(named(line) ?? "")).map(line => {
+    const name = named(line)
     if (!name || !left.has(name)) return line
     const value = left.get(name)!
     left.delete(name)

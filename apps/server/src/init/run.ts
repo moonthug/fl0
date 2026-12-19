@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { adapterSettings, flattenSettings, type CheckResult, type Env, type Setting } from "@fl0/adapters"
 import { isMap, isScalar, parseDocument } from "yaml"
-import { expandPath, Fl0Config, isSecret } from "../config/config.ts"
+import { expandPath, findFolder, Fl0Config, isSecret } from "../config/config.ts"
 import { ConfigError } from "../config/errors.ts"
 import { parseDotenv } from "../config/dotenv.ts"
 import { applyPlan } from "./apply.ts"
@@ -44,8 +44,15 @@ const WHY: Record<string, string> = {
 
 // fl0 init: from an empty folder to a working fl0 by questions; nothing is written until every one is answered.
 export async function runInit({ cwd, prompter, deps, adapter, print = console.log }: InitOptions): Promise<number> {
-  const folder = resolve(cwd)
   const { env, home, git } = deps
+  let folder: string
+  try {
+    folder = await chooseFolder(resolve(cwd), prompter)
+  } catch (err) {
+    if (!(err instanceof Interrupted)) throw err
+    print("\nstopped: nothing was changed")
+    return 130
+  }
   const yamlFile = join(folder, "fl0.yaml")
   const envFile = join(folder, ".fl0/.env")
   const yamlExists = existsSync(yamlFile)
@@ -68,7 +75,7 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
   const say = (line: string) => print([...secrets].filter(s => s.length >= 4).reduce((text, s) => text.split(s).join("****"), line))
   for (const [name, value] of Object.entries({ ...dotenv, ...env })) if (value && isSecret(name)) secrets.add(value)
 
-  const plan: InitPlan = { folder, yaml: doc, yamlExists, yamlChanged: false, yamlSource: source, splices: [], structural: false, env: {} }
+  const plan: InitPlan = { folder, yaml: doc, yamlExists, yamlChanged: false, yamlSource: source, splices: [], structural: false, env: {}, envRemove: [] }
   const warnings = missingTools(deps.which).map(tool => `${tool} is not on PATH: ${WHY[tool]}`)
   const origin = originRepo(folder, git)
   const yamlJs = () => (doc.toJS() ?? {}) as { claude?: { configDir?: string }; db?: string; flows?: string; adapters?: Record<string, unknown> }
@@ -125,6 +132,20 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
     else setYaml(["claude", "configDir"], chosen)
     if (env.CLAUDE_CONFIG_DIR && resolve(env.CLAUDE_CONFIG_DIR) !== expandPath(chosen, folder, home)) shellWins("CLAUDE_CONFIG_DIR", "fl0.yaml", chosen)
     if (!hasLogin(expandPath(chosen, folder, home), home)) warnings.push(`${chosen} has no login: run CLAUDE_CONFIG_DIR=${chosen} claude, then /login`)
+  }
+
+  // An adapter that was set up and is no longer picked goes, or fl0 up would keep using it and the next init pick it again.
+  async function removeUnpicked(chosen: string[]): Promise<void> {
+    for (const id of Object.keys(adapterSettings)) {
+      if (chosen.includes(id)) continue
+      const names = adapterSettings[id]!.settings.flatMap(s => (s.env ? [s.env] : []))
+      const inFile = names.filter(name => dotenv[name] !== undefined)
+      if (!doc.hasIn(["adapters", id]) && !inFile.length) continue
+      if (!(await prompter.confirm(`Remove ${id}'s settings`, true))) continue
+      removeYaml(["adapters", id])
+      plan.envRemove.push(...inFile)
+      for (const name of names.filter(n => env[n])) warnings.push(`${name} is set in the shell: unset it, or fl0 keeps using ${id} with it`)
+    }
   }
 
   async function chooseAdapters(): Promise<string[]> {
@@ -235,7 +256,7 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
     dotenv = readDotenv(envFile)
     const text = readFileSync(yamlFile, "utf8")
     doc = parseDocument(text)
-    Object.assign(plan, { yaml: doc, yamlSource: text, splices: [], structural: false, yamlExists: true, yamlChanged: false, env: {}, gitignore: undefined, copyDb: undefined, smokeFlow: undefined })
+    Object.assign(plan, { yaml: doc, yamlSource: text, splices: [], structural: false, yamlExists: true, yamlChanged: false, env: {}, envRemove: [], gitignore: undefined, copyDb: undefined, smokeFlow: undefined })
   }
 
   async function check(id: string): Promise<boolean> {
@@ -265,6 +286,7 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
   try {
     if (!adapter) await chooseClaudeDir()
     const ids = adapter ? [adapter] : await chooseAdapters()
+    if (!adapter) await removeUnpicked(ids)
     for (const id of ids) await askAdapter(id)
     if (!adapter) await extras()
     const smoke = plan.smokeFlow
@@ -306,6 +328,19 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
     }
     throw err
   }
+}
+
+// The folder every other command would use from here: the nearest one up with a fl0.yaml, unless this one is chosen.
+async function chooseFolder(cwd: string, prompter: Prompter): Promise<string> {
+  const above = findFolder(cwd)
+  if (!above || above === cwd || !existsSync(join(above, "fl0.yaml"))) return cwd
+  const options = [
+    { value: above, label: `${above} (has a fl0.yaml)` },
+    { value: cwd, label: `${cwd} (here; its fl0.yaml would be used in place of that one, for commands run inside it)` },
+  ]
+  const [chosen = above] = await prompter.choose("Folder to set up", options, { defaults: [above] })
+
+  return chosen === cwd ? cwd : above
 }
 
 // Declared order, with the keys a setting needs straight after it.

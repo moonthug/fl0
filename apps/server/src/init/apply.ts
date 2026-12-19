@@ -14,7 +14,7 @@ export function applyPlan(plan: InitPlan): void {
 
   const envFile = join(folder, ".fl0/.env")
   const env = existsSync(envFile) ? readFileSync(envFile, "utf8") : ""
-  if (!existsSync(envFile) || Object.keys(plan.env).length) writeWhole(envFile, editDotenv(env, plan.env), 0o600)
+  if (!existsSync(envFile) || Object.keys(plan.env).length || plan.envRemove.length) writeWhole(envFile, editDotenv(env, plan.env, plan.envRemove), 0o600)
   // An existing .env may be readable by others; it holds secrets.
   chmodSync(envFile, 0o600)
 

@@ -207,6 +207,73 @@ describe("fl0 init in a folder already set up", () => {
     expect(asked.map(a => a.question).filter(q => !q.startsWith("github "))).toEqual([])
     expect(asked.map(a => a.question)).toContain("github repo")
   })
+
+  it("removes an adapter unpicked, its settings from fl0.yaml and its variables from .env", async () => {
+    const { dir, home } = configured()
+    const { code, asked } = await init(dir, deps(home), [["Adapters", ["github"]]])
+
+    expect(code).toBe(0)
+    expect(asked.find(a => a.question === "Remove itsaplan's settings")?.default).toBe("true")
+    expect(asked.map(a => a.question).filter(q => q.startsWith("itsaplan "))).toEqual([])
+    const after = read(dir, "fl0.yaml")
+    expect(after).not.toContain("itsaplan")
+    expect(after).toContain("# fl0 for widgets")
+    expect(after).toContain("# where the code lives")
+    expect(after).toContain("repo: acme/widgets")
+    expect(read(dir, ".fl0/.env")).toBe("# mine\nOTHER=1\n")
+
+    const again = await init(dir, deps(home))
+    expect(again.asked.find(a => a.question === "Adapters")?.defaults).toEqual(["github"])
+  })
+
+  it("keeps an adapter unpicked when its removal is declined", async () => {
+    const { dir, home } = configured()
+    await init(dir, deps(home), [["Adapters", ["github"]], ["Remove itsaplan's settings", false]])
+
+    expect(read(dir, "fl0.yaml")).toBe(yaml)
+    expect(read(dir, ".fl0/.env")).toBe(env)
+  })
+
+  it("says the shell still sets an adapter removed, without showing the value", async () => {
+    const { dir, home } = configured()
+    const { out } = await init(dir, deps(home, { env: { FL0_ITSAPLAN_TOKEN: SECRET } }), [["Adapters", ["github"]]])
+
+    expect(out).toMatch(/! FL0_ITSAPLAN_TOKEN is set in the shell/)
+    expect(out).not.toContain(SECRET)
+  })
+
+  it("started in a subfolder, sets up the folder above that has the fl0.yaml", async () => {
+    const { dir, home } = configured()
+    const sub = join(dir, "src/deep")
+    mkdirSync(sub, { recursive: true })
+
+    const { code, asked } = await init(sub, deps(home), [["github repo", "acme/gadgets"]])
+
+    expect(code).toBe(0)
+    expect(asked.find(a => a.question === "Folder to set up")).toMatchObject({ defaults: [dir] })
+    expect(asked.find(a => a.question === "github repo")?.default).toBe("acme/widgets")
+    expect(read(dir, "fl0.yaml")).toBe(yaml.replace("acme/widgets", "acme/gadgets"))
+    expect(existsSync(join(sub, "fl0.yaml"))).toBe(false)
+    expect(existsSync(join(sub, ".fl0"))).toBe(false)
+  })
+
+  it("started in a subfolder, sets the subfolder up when that is chosen", async () => {
+    const { dir, home } = configured()
+    const sub = join(dir, "src")
+    mkdirSync(sub)
+
+    await init(sub, deps(home), [["Folder to set up", [sub]], ["Adapters", []]])
+
+    expect(existsSync(join(sub, "fl0.yaml"))).toBe(true)
+    expect(read(dir, "fl0.yaml")).toBe(yaml)
+  })
+
+  it("asks no folder when started in the folder that has the fl0.yaml", async () => {
+    const { dir, home } = configured()
+    const { asked } = await init(dir, deps(home))
+
+    expect(asked.map(a => a.question)).not.toContain("Folder to set up")
+  })
 })
 
 describe("fl0 init --yes", () => {
