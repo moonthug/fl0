@@ -21,7 +21,7 @@ const RING = "fill-none stroke-[color:var(--select-ring)]"
 const BODY = "fill-[#1a1a1f]"
 // --state-fail
 const FAIL_LINE = "stroke-[#ff6b4e]"
-// A failed End is drawn in the failure colour, so how a branch ends shows at a glance.
+// A failed Node, or a failed End, is drawn in the failure colour at 2px, so a failure shows at a glance.
 const FAILED = { fill: "fill-[#ff6b4e]/13", line: FAIL_LINE }
 
 // The shadow that lifts a Node's body off the canvas.
@@ -29,14 +29,20 @@ const LIFT = { filter: "drop-shadow(0 3px 5px rgb(0 0 0 / .55))" }
 // A selected Node's ring is 2.25px wide and sits 3px clear of the Node's line, whatever the line's weight.
 const RING_GAP = 3
 const RING_WIDTH = 2.25
+const FAILED_STROKE = 2
+// A running Node's own line dashes and marches; app.css moves it and stills it under reduced motion.
+const MARCH = { dash: { strokeDasharray: "7 4" }, className: "run-march" }
 
-type Props = { type: NodeType; width: number; height: number; stroke: number; radius?: number; selected?: boolean; invalid?: boolean; failed?: boolean; className?: string }
+type Props = { type: NodeType; width: number; height: number; stroke: number; radius?: number; selected?: boolean; invalid?: boolean; failed?: boolean; running?: boolean; className?: string }
 
 // A node type's flowchart symbol in its colour; the selection ring follows the shape, not a box around it.
-export function NodeShape({ type, width, height, stroke, radius = 0, selected = false, invalid = false, failed = false, className = "" }: Props) {
+export function NodeShape({ type, width, height, stroke, radius = 0, selected = false, invalid = false, failed = false, running = false, className = "" }: Props) {
   const { outline: path, details } = outline(SHAPES[type].kind, { width, height }, stroke, radius)
   const colour = failed ? FAILED : tone[type]
-  const line = invalid ? FAIL_LINE : colour.line
+  const line = [invalid ? FAIL_LINE : colour.line, running && MARCH.className].filter(Boolean).join(" ")
+  // An End stays heavier than 2px when it fails, so it still differs from a trigger.
+  const lineWidth = failed ? Math.max(stroke, FAILED_STROKE) : stroke
+  const dash = running ? MARCH.dash : {}
   // A stroke straddles the path, so the ring is a wide line with a narrower one in the canvas colour over it.
   const gap = stroke + 2 * RING_GAP
 
@@ -45,9 +51,9 @@ export function NodeShape({ type, width, height, stroke, radius = 0, selected = 
       {selected && <path d={path} className={RING} strokeWidth={gap + 2 * RING_WIDTH} strokeLinejoin="round" />}
       {selected && <path d={path} className="fill-none stroke-base-100" strokeWidth={gap} strokeLinejoin="round" />}
       <path d={path} className={BODY} style={LIFT} />
-      <path d={path} className={`${colour.fill} ${line}`} strokeWidth={stroke} strokeLinejoin="round" />
+      <path d={path} className={`${colour.fill} ${line}`} strokeWidth={lineWidth} {...dash} strokeLinejoin="round" />
       {details.map(d => (
-        <path key={d} d={d} className={`fill-none ${line}`} strokeWidth={stroke} />
+        <path key={d} d={d} className={`fill-none ${line}`} strokeWidth={lineWidth} {...dash} />
       ))}
     </svg>
   )

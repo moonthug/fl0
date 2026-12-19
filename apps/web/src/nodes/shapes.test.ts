@@ -1,6 +1,6 @@
 import { NODE_TYPES } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
-import { CORNER, SHAPES, SIZE, contains, face, lid, outline, sideInset, type ShapeKind } from "./shapes.ts"
+import { CORNER, SHAPES, SIZE, contains, face, lid, outline, pipAt, sideInset, type ShapeKind } from "./shapes.ts"
 
 const KINDS = Object.keys(SIZE) as ShapeKind[]
 
@@ -177,5 +177,16 @@ describe.each(["process", "predefined"] as const)("a rounded %s", kind => {
     for (const inside of [{ x: 50, y: 30 }, { x: 0, y: 30 }, { x: 100, y: 30 }, { x: 50, y: 0 }, { x: 50, y: 60 }, { x: 5, y: 5 }]) {
       expect(contains(kind, size, inside, 14), JSON.stringify(inside)).toBe(true)
     }
+  })
+})
+
+describe("pipAt", () => {
+  it("sits a Run's pip on each shape's top-right corner", () => {
+    expect(pipAt("process", SIZE.process)).toEqual({ x: 180, y: 0 })
+    expect(pipAt("cylinder", SIZE.cylinder)).toEqual({ x: 180, y: 0 })
+    // On the round end, inside the point, on the upper-right edge.
+    expect(pipAt("terminator", SIZE.terminator)).toEqual({ x: 168, y: 0 })
+    expect(pipAt("preparation", SIZE.preparation)).toEqual({ x: 176, y: 0 })
+    expect(pipAt("decision", SIZE.decision)).toEqual({ x: 138, y: 16 })
   })
 })

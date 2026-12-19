@@ -7,7 +7,7 @@ import type { StepNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { NodeChip } from "./icons.tsx"
 import { NodeShape } from "./NodeShape.tsx"
-import { CORNER, SHAPES, SIZE, face, sideInset } from "./shapes.ts"
+import { CORNER, SHAPES, SIZE, face, pipAt, sideInset, type Size, type ShapeKind } from "./shapes.ts"
 import { subtitle } from "./subtitle.ts"
 
 const STROKE = 1.5
@@ -33,7 +33,7 @@ const TYPE_WORD: Record<NodeType, string> = {
 // A loop handle, or the no port's spare side, is drawn only while an edge uses it; it still takes a drag.
 const UNSEEN = "handle-unseen"
 
-export function NodeCard({ id, data: { node, invalid, run }, selected }: NodeProps<StepNode>) {
+export function NodeCard({ id, data: { node, invalid, run, untouched = false }, selected }: NodeProps<StepNode>) {
   // The no port has a handle at the top and one at the bottom; only the one its edge uses is drawn.
   const noAtTop = useNodeConnections({ id, handleType: "source", handleId: NO_TOP }).length > 0
   const loopsOut = useNodeConnections({ id, handleType: "source", handleId: "loop-out" }).length > 0
@@ -41,7 +41,10 @@ export function NodeCard({ id, data: { node, invalid, run }, selected }: NodePro
   const loopOut = loopsOut ? undefined : UNSEEN
   const loopIn = loopsIn ? "handle-in" : UNSEEN
   const skills = node.type === "agent" ? node.skills : []
-  const sub = subtitle(node)
+  // An End the Run never reached has no outcome yet, so it shows its type word, not a design-time result.
+  const sub = node.type === "end" && untouched ? undefined : subtitle(node)
+  const shown = run && runState(node, run)
+  const failed = shown ? shown.status.kind === "failed" : !untouched && node.type === "end" && node.outcome === "failed"
   const catalog = useCatalog()
   const { kind } = SHAPES[node.type]
   const box = SIZE[kind]
@@ -50,7 +53,7 @@ export function NodeCard({ id, data: { node, invalid, run }, selected }: NodePro
 
   return (
     <div className="relative" style={{ width: box.width, height: box.height }}>
-      <NodeShape type={node.type} width={box.width} height={box.height} stroke={node.type === "end" ? END_STROKE : STROKE} radius={CORNER[node.type]} selected={selected} invalid={invalid} failed={node.type === "end" && node.outcome === "failed"} className="absolute inset-0" />
+      <NodeShape type={node.type} width={box.width} height={box.height} stroke={node.type === "end" ? END_STROKE : STROKE} radius={CORNER[node.type]} selected={selected} invalid={invalid} failed={failed} running={shown?.status.kind === "running"} className="absolute inset-0" />
 
       {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} className="handle-in" />}
 
@@ -72,7 +75,7 @@ export function NodeCard({ id, data: { node, invalid, run }, selected }: NodePro
         )}
       </div>
       {/* Over the corner and out of the text, so a Node is the same size before and during a Run. */}
-      {run && <span className="absolute top-0 right-0 z-10 -translate-y-1/2"><RunBadge run={run} /></span>}
+      {shown && <RunPip run={shown} kind={kind} box={box} />}
 
       {/* An End has no way out, so no loop either. */}
       {node.type === "end" ? null : node.type === "decision" ? (
@@ -94,25 +97,85 @@ export function NodeCard({ id, data: { node, invalid, run }, selected }: NodePro
   )
 }
 
-// Full class strings, so Tailwind sees them whole.
-const BADGE: Record<NodeRunState["status"]["kind"], string> = {
-  running: "badge badge-sm badge-neutral gap-1",
-  finished: "badge badge-sm badge-success gap-1",
-  waiting: "badge badge-sm badge-warning gap-1",
-  failed: "badge badge-sm badge-error gap-1",
-  "timed-out": "badge badge-sm badge-neutral gap-1",
-  stopped: "badge badge-sm badge-neutral gap-1",
+// A reached End shows its outcome once its own step has finished: a failed End is never green.
+function runState(node: FlowNode, run: NodeRunState): NodeRunState {
+  if (node.type !== "end" || run.status.kind !== "finished" || node.outcome !== "failed") return run
+  return { ...run, status: { kind: "failed", reason: node.reason || "failed" } }
 }
 
-function RunBadge({ run: { status, passes } }: { run: NodeRunState }) {
-  const title = status.kind === "failed" || status.kind === "timed-out" ? status.reason : status.kind === "waiting" ? `until ${status.until}` : undefined
+const PIP = 18
+const R = PIP / 2
+// Dark glyphs on light pips and light on dark, so each status still reads in greyscale.
+const INK = "#111113"
+// The base content colour, through currentColor, so the light ink follows the theme.
+const LIGHT = "currentColor"
+const GLYPH = { fill: "none", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round" } as const
+// Three quarters of a 5px circle's 31.4px.
+const ARC = "23.56 31.42"
+
+function Clock({ ink }: { ink: string }) {
+  return (
+    <>
+      <circle cx={R} cy={R} r={4.5} stroke={ink} {...GLYPH} strokeWidth={1.6} />
+      <path d="M9 6.6 V9 L10.7 10.2" stroke={ink} {...GLYPH} strokeWidth={1.6} />
+    </>
+  )
+}
+
+const PIPS: Record<NodeRunState["status"]["kind"], () => React.JSX.Element> = {
+  finished: () => (
+    <>
+      <circle cx={R} cy={R} r={R} fill="#7be0a6" />
+      <path d="M5.6 9.3 L8 11.6 L12.4 6.8" stroke={INK} {...GLYPH} />
+    </>
+  ),
+  failed: () => (
+    <>
+      <circle cx={R} cy={R} r={R} fill="#ff6b4e" />
+      <path d="M6.2 6.2 L11.8 11.8 M11.8 6.2 L6.2 11.8" stroke={INK} {...GLYPH} />
+    </>
+  ),
+  running: () => (
+    <>
+      <circle cx={R} cy={R} r={R - 0.5} fill="#24242a" stroke="#3a3a42" strokeWidth={1} />
+      <circle cx={R} cy={R} r={5} stroke={LIGHT} {...GLYPH} strokeDasharray={ARC} className="run-spin" />
+    </>
+  ),
+  waiting: () => (
+    <>
+      <circle cx={R} cy={R} r={R} fill="#f7e463" />
+      <Clock ink={INK} />
+    </>
+  ),
+  "timed-out": () => (
+    <>
+      <circle cx={R} cy={R} r={R} fill="#3a3a42" />
+      <Clock ink={LIGHT} />
+    </>
+  ),
+  stopped: () => (
+    <>
+      <circle cx={R} cy={R} r={R} fill="#3a3a42" />
+      <rect x={6} y={6} width={6} height={6} rx={1} fill={LIGHT} />
+    </>
+  ),
+}
+
+// A circle on the shape's corner, half outside it, with the status as its title; absolute, so the Node keeps its size.
+function RunPip({ run: { status, passes }, kind, box }: { run: NodeRunState; kind: ShapeKind; box: Size }) {
+  const title = status.kind === "failed" || status.kind === "timed-out" ? status.reason : status.kind === "waiting" ? `until ${status.until}` : status.kind
+  const at = pipAt(kind, box)
+  const Glyph = PIPS[status.kind]
 
   return (
-    <span className={BADGE[status.kind]} title={title}>
-      {status.kind === "running" && <span className="loading loading-spinner loading-xs" />}
-      {status.kind === "timed-out" ? "timed out" : status.kind}
-      {passes > 1 && <span className="font-mono">×{passes}</span>}
-    </span>
+    <>
+      <span data-testid="run-pip" data-status={status.kind} title={title} className="pointer-events-auto absolute z-10 block text-base-content" style={{ left: at.x - R, top: at.y - R, width: PIP, height: PIP }}>
+        <svg width={PIP} height={PIP} viewBox={`0 0 ${PIP} ${PIP}`} className="block"><title>{title}</title><Glyph /></svg>
+      </span>
+      {passes > 1 && (
+        <span data-testid="run-passes" className="absolute z-10 flex items-center justify-center rounded-[7px] bg-[#24242a] text-[10px] leading-none font-semibold text-base-content" style={{ left: at.x + 7, top: at.y - 7, width: 24, height: 14 }}>×{passes}</span>
+      )}
+    </>
   )
 }
 

@@ -207,6 +207,23 @@ describe("withRun", () => {
     expect(withRun({ nodes, edges }, o).edges[0]!.animated ?? false).toBe(false)
   })
 
+  it("marks the step Nodes the Run never reached, and the Edges that touch them, but not the run marker", () => {
+    const more = [
+      ...nodes,
+      { id: "b", type: "step", position: { x: 0, y: 0 }, className: "picked", data: { node: { id: "b" }, invalid: false } },
+      { id: "marker", type: "run", position: { x: 0, y: 0 }, data: {} },
+    ] as unknown as CanvasNode[]
+    const o = overlayOf("r1", [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "edge.taken", edgeId: "a-a", traversal: 1 })])
+    const view = withRun({ nodes: more, edges }, o)
+
+    expect(view.nodes[0]!.className).toBeUndefined()
+    expect((view.nodes[0]!.data as { untouched?: boolean }).untouched).toBeUndefined()
+    expect(view.nodes[1]).toMatchObject({ className: "picked run-untouched", data: { untouched: true } })
+    expect(view.nodes[2]).toBe(more[2])
+    expect(view.edges[0]!.className).toBe("edge-timeout edge-taken")
+    expect(view.edges[1]!.className).toBe("run-untouched")
+  })
+
   it("leaves the canvas untouched without a Run", () => {
     const view = { nodes, edges }
     expect(withRun(view, undefined)).toBe(view)

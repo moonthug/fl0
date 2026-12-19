@@ -34,8 +34,9 @@ describe("what is drawn on the canvas", () => {
     expect(sources.map(s => s.name)).toEqual(expect.arrayContaining(["RunMarker.tsx", "NodeShape.tsx", "NodeCard.tsx", "BendEdge.tsx"]))
   })
 
-  it.each(sources)("$name dashes nothing", ({ text }) => {
-    expect(text).not.toMatch(/border-dashed|outline-dashed|strokeDasharray|stroke-dasharray|\banimated\b/)
+  it.each(sources)("$name dashes nothing but a running Node's march and spinner", ({ text }) => {
+    const still = text.split("\n").filter(l => !/run-(march|spin)/.test(l)).join("\n")
+    expect(still).not.toMatch(/border-dashed|outline-dashed|strokeDasharray|stroke-dasharray|\banimated\b/)
   })
 
   it.each(sources)("$name reads the select ring from its token, so it changes with a selected Edge", ({ text }) => {
