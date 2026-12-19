@@ -4,7 +4,7 @@ import { isFailure, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, type
 import type { EventLog, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
-import { RunState } from "./state.ts"
+import { RunState, failureKindOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
 // "let-go" is a run its engine stopped driving without finishing it: it stays running in the log for the next engine.
@@ -149,7 +149,7 @@ export class Engine {
     if (owed.kind === "node.answered") return this.answered(flow, runId, node.id, { answer: owed.answer, channel: owed.channel, by: owed.by })
     if (owed.kind === "node.timed-out") return this.timedOut(flow, runId, node.id, owed.reason)
 
-    return this.fail(flow, runId, `${node.id}: ${owed.reason}`, owed.cause ?? Engine.kindOf(node.type))
+    return this.fail(flow, runId, `${node.id}: ${owed.reason}`, owed.cause ?? failureKindOf(node.type))
   }
 
   // Stops a run no loop is driving, as one waiting on people: its questions close, it finishes stopped and its workspace closes. Does nothing once it has finished.
@@ -271,7 +271,7 @@ export class Engine {
       // A Node this loop is running has node.started as its last event, which reads as ready.
       const ready = state.ready().filter(n => !running.has(n.id))
       // The fallback path runs past the budget, so what stopped the run can't also stop its fallback.
-      let short = !over && ready.length > 0 && state.spentUsd >= flow.policy.budgetUsd ? `run budget of $${flow.policy.budgetUsd} spent` : undefined
+      let short = !over && ready.length > 0 && state.spentUsd >= state.budgetUsd ? `run budget of $${state.budgetUsd} spent` : undefined
       let agents = [...running.keys()].filter(id => flow.nodes.find(n => n.id === id)?.type === "agent").length
       const all = AbortSignal.any([signal, siblings.signal])
 
@@ -342,8 +342,10 @@ export class Engine {
       // Killed by being let go: nothing is logged, so the node's last event is its start and the next engine runs it again.
       if (signal.reason instanceof LetGo) return undefined
 
-      cause = result.cause ?? Engine.kindOf(node.type)
-      const retry = "retry" in node ? node.retry : undefined
+      cause = result.cause ?? failureKindOf(node.type)
+      // The limits in force, read again since the attempt started.
+      const inForce = this.state(flow, runId).nodeInForce(node)
+      const retry = "retry" in inForce ? inForce.retry : undefined
       if (!retry || !this.retries(flow, runId, retry, attempt, cause, result.costUsd, signal)) break
       // A retry is a new start, so it needs what a first attempt does, except on the fallback path; the failed attempt's cost isn't logged yet.
       const now = this.state(flow, runId)
@@ -394,16 +396,18 @@ export class Engine {
 
   private async execute(node: FlowNode, state: RunState, signal: AbortSignal, resumeSession?: string): Promise<NodeResult> {
     const executor = this.options.executors[node.type] as { run: (...args: unknown[]) => Promise<NodeResult> } | undefined
-    if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet`, cause: Engine.kindOf(node.type) }
+    if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet`, cause: failureKindOf(node.type) }
 
+    // The executor reads limits off the Node and the policy, so it is handed both with the limits in force.
+    const handed = state.nodeInForce(node)
     try {
-      const ctx = { runId: state.runId, data: state.data(), edges: edgesOut(state.flow, node.id), workspace: state.workspace!.path, policy: state.flow.policy, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
+      const ctx = { runId: state.runId, data: state.data(), edges: edgesOut(state.flow, node.id), workspace: state.workspace!.path, policy: state.policyInForce, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
 
       const scope = this.options.nodeScope?.(state.runId, node.id)
 
-      return await (scope ? scope(() => executor.run(node, ctx, signal)) : executor.run(node, ctx, signal))
+      return await (scope ? scope(() => executor.run(handed, ctx, signal)) : executor.run(handed, ctx, signal))
     } catch (err) {
-      return { kind: "failed", reason: (err as Error).message, cause: Engine.kindOf(node.type) }
+      return { kind: "failed", reason: (err as Error).message, cause: failureKindOf(node.type) }
     }
   }
 
@@ -488,7 +492,9 @@ export class Engine {
     if (!retry.on.includes(cause) || attempt >= retry.maxAttempts || signal.aborted) return false
 
     // The failed attempt's cost isn't logged yet, so count it here.
-    return this.state(flow, runId).spentUsd + (costUsd ?? 0) < flow.policy.budgetUsd
+    const state = this.state(flow, runId)
+
+    return state.spentUsd + (costUsd ?? 0) < state.budgetUsd
   }
 
   // Why a node that spends money can't start, or undefined if it can. What is left is weighed against minNodeUsd, so a
@@ -496,9 +502,9 @@ export class Engine {
   private static tooLittleFor(node: FlowNode, state: RunState, unloggedUsd = 0): string | undefined {
     if (!(node.type === "agent" || (node.type === "decision" && node.mode === "judge"))) return undefined
 
-    const { budgetUsd, minNodeUsd = 1, reserveUsd = budgetUsd * 0.1 } = state.flow.policy
+    const { budgetUsd, minNodeUsd = 1, reserveUsd = budgetUsd * 0.1 } = state.policyInForce
     const leftUsd = budgetUsd - state.spentUsd - unloggedUsd
-    const neededUsd = Math.min(node.type === "agent" ? node.budgetUsd : minNodeUsd, minNodeUsd)
+    const neededUsd = Math.min(state.nodeBudgetUsd(node) ?? minNodeUsd, minNodeUsd)
     const left = `${node.id} not started: $${leftUsd.toFixed(2)} left of the $${budgetUsd} run budget`
 
     if (leftUsd < neededUsd) return `${left}, below $${neededUsd}`
@@ -514,7 +520,7 @@ export class Engine {
   // So a node is offered what is left less a reserve, and an overshooting turn spends the reserve, not money past the budget.
   // The fallback path gets the reserve back: it runs once the budget is spent, and the reserve is there for it to use.
   private static offerOf(state: RunState, unloggedUsd = 0): number {
-    const { budgetUsd, reserveUsd = budgetUsd * 0.1 } = state.flow.policy
+    const { budgetUsd, reserveUsd = budgetUsd * 0.1 } = state.policyInForce
     const leftUsd = budgetUsd - state.spentUsd - unloggedUsd
 
     return Math.max(0, state.failedOver ? leftUsd : leftUsd - reserveUsd)
@@ -524,13 +530,6 @@ export class Engine {
     return Math.min(retry.intervalSec * retry.backoffRate ** (attempt - 1), retry.maxDelaySec)
   }
 
-  // The kind a failure gets when its executor didn't name one, as when it threw.
-  private static kindOf(type: NodeType): string {
-    if (type === "script" || type === "gate") return "script"
-
-    return type === "store" ? "adapter" : type
-  }
-
   private state(flow: Flow, runId: string): RunState {
     return new RunState(flow, runId, this.options.log.read(runId))
   }
@@ -538,7 +537,8 @@ export class Engine {
   private finish(runId: string, status: RunStatus, reason?: string): RunOutcome {
     const flow = this.flowOf(runId)
     // Rounded to cents, so float sums don't report a stray fraction.
-    const overspentUsd = Math.round((this.state(flow, runId).spentUsd - flow.policy.budgetUsd) * 100) / 100
+    const state = this.state(flow, runId)
+    const overspentUsd = Math.round((state.spentUsd - state.budgetUsd) * 100) / 100
     this.options.log.append({ kind: "run.finished", runId, status, reason, ...(overspentUsd > 0 && { overspentUsd }) })
 
     return { status, reason }

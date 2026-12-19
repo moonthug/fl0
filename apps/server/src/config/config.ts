@@ -57,6 +57,11 @@ export class Fl0Config {
     readonly settings: Setting[],
   ) {}
 
+  // No folder and nothing set, for a command that reads the folder itself.
+  static none(): Fl0Config {
+    return new Fl0Config(undefined, undefined, undefined, [])
+  }
+
   static load({ cwd, env = process.env, home = homedir() }: LoadOptions): Fl0Config {
     const folder = findFolder(cwd)
     const file = folder && existsSync(join(folder, CONFIG_FILE)) ? join(folder, CONFIG_FILE) : undefined

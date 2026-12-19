@@ -15,6 +15,6 @@ export const runsCommand: CliCommand = {
   name: "runs",
   similar: ["logs", "log", "history", "ps", "status"],
   register: program => program.command("runs")
-    .description("list Runs, newest first, marking any over budget")
+    .description("list Runs, newest first, marking overruns")
     .action(exits(runs)),
 }

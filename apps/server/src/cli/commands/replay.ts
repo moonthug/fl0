@@ -64,7 +64,7 @@ export const replayCommand: CliCommand = {
   name: "replay",
   similar: ["rerun", "regress", "check"],
   register: program => program.command("replay")
-    .description("replay a past Run and say where its path changes")
+    .description("replay a Run and say where its path changes")
     .argument("[runId]", "the Run to replay, as fl0 runs lists it")
     .option("--flow <path>", "the Flow file to replay through; the Run's own Flow in the Flows folder when left out")
     .option("--all <flowId>", "replay every finished Run of this Flow")

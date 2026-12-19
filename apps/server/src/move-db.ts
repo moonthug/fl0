@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
-import { dbOwner, openDb, openSqlite, schema, setDbOwner, type Sqlite } from "@fl0/db"
+import { dbOwner, openDb, openSqlite, setDbOwner, type Sqlite } from "@fl0/db"
 
 // The move won't go ahead, and nothing was changed.
 export class MoveRefused extends Error {}
@@ -33,11 +33,11 @@ export function moveDb({ from, to, folder, force = false, now = () => new Date()
     const db = openDb(to)
     try {
       setDbOwner(db, folder)
-
-      return { runs: db.select().from(schema.runs).all().length, to, ...(stale && { stale }) }
     } finally {
       db.$client.close()
     }
+
+    return { runs: runsIn(to), to, ...(stale && { stale }) }
   } finally {
     source.close()
   }
@@ -50,19 +50,19 @@ function claimInPlace(to: string, folder: string): Moved {
   const db = openDb(to)
   try {
     setDbOwner(db, folder)
-
-    return { runs: db.select().from(schema.runs).all().length, to, claimed: true }
   } finally {
     db.$client.close()
   }
+
+  return { runs: runsIn(to), to, claimed: true }
 }
 
-// How many Runs the database at path holds; none when it has no runs table yet.
+// How many Runs the database at path holds. Counted from the event log, the only place the engine writes a Run; none when there is no log yet.
 export function runsIn(path: string): number {
   const db = openSqlite(path)
   try {
-    return (db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'runs'").get() as { n: number }).n
-      ? (db.prepare("SELECT count(*) AS n FROM runs").get() as { n: number }).n
+    return (db.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name = 'events'").get() as { n: number }).n
+      ? (db.prepare("SELECT count(DISTINCT run_id) AS n FROM events WHERE kind = 'run.started'").get() as { n: number }).n
       : 0
   } finally {
     db.close()

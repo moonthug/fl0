@@ -53,11 +53,14 @@ A run's local commits are never signed: they are drafts, and `FL0_GITHUB_SIGN_CO
 Put the launcher on your `PATH` once, for example with `ln -s ~/.fl0/bin/fl0 ~/.local/bin/fl0`. Then, in any folder:
 
 ```bash
+fl0 init             # set the folder up by questions: fl0.yaml, .fl0/ and the adapters you want
 fl0 up               # start the server and canvas, with everything in this folder's own .fl0/; --host opens the canvas to the network
 fl0 run agent-smoke  # run, flows, runs, stop and watch use that .fl0 too, from anywhere inside the folder
 fl0 watch            # start its Flows from their cron and adapter triggers
 fl0 down             # stop the server and canvas
 ```
+
+`fl0 init` asks which Claude settings folder to use and which adapters you want, then walks through each adapter's settings with its description, example and default: secrets go to `.fl0/.env`, the rest to `fl0.yaml`. It checks each adapter and shows who it acts as, or what to fix. It offers what is already in the environment (`FL0_*`) and the folder's GitHub `origin` as defaults, and run again it changes only what you answer differently, comments in `fl0.yaml` and all. Unpick an adapter and it offers to remove its settings, from `fl0.yaml` and `.fl0/.env`. Started in a subfolder of a set-up folder, it sets up that folder unless you choose the subfolder. `fl0 init --yes` takes every default without asking, for scripts; `fl0 init --adapter github` goes straight to one adapter. Stopped before the last question, it writes nothing, and it never leaves a file half-written.
 
 Each folder's fl0 is its own: its database, Flows and worktrees stay in it, and a database that belongs to another folder is refused, naming whose it is ([ADR 0015](docs/adr/0015-each-fl0-is-local-to-its-folder.md)). Outside any folder with a `fl0.yaml` or a `.fl0/server.json`, the folder is the git checkout you are in, or else the current one. `fl0 init` writes a `fl0.yaml` and offers to copy the Runs, waiting questions and trigger memory of the folder's old database into its own: `~/.fl0/fl0.db` in the repo the old launcher sent there, `.fl0/fl0.db` in any other folder. `fl0 move-db` does the same at any time (`--from` names another database), and refuses while a watcher or server still has the old one open. [The Claude Code plugin](apps/claude-plugin/README.md) does the same with `/fl0 up`.
 

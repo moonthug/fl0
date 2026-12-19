@@ -2,22 +2,25 @@ import { spawn, type ChildProcess } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { RunLeases, dbOwner, openDb, schema } from "@fl0/db"
+import { RunLeases, SqliteEventLog, dbOwner, openDb, schema } from "@fl0/db"
 import { afterEach, describe, expect, it } from "vitest"
 import { MoveRefused, moveDb, oldDatabase } from "./move-db.ts"
 import { launcherScript } from "./releases.ts"
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), "fl0-move-")))
 const at = "2026-12-01T00:00:00.000Z"
+// The Runs a database holds as fl0 lists them, oldest first.
+const runsOf = (db: ReturnType<typeof openDb>) => new SqliteEventLog(db).runs().map(r => [r.id, r.status]).reverse()
 
 // The old shared database: a finished Run, one waiting on a question, and what a trigger has fired for.
 function seed(path: string) {
   const db = openDb(path)
-  db.insert(schema.runs).values([
-    { id: "done", flowId: "f", flowVersion: 1, status: "succeeded", startedAt: at, finishedAt: at },
-    { id: "asking", flowId: "f", flowVersion: 1, status: "waiting", startedAt: at },
-  ]).run()
-  db.insert(schema.events).values({ runId: "asking", kind: "node.waiting", nodeId: "ask", payload: { question: "Ship it?" }, at }).run()
+  // As the engine leaves them: a Run is its events, and the `runs` table stays empty.
+  const log = new SqliteEventLog(db)
+  log.append({ kind: "run.started", runId: "done", flowId: "f", flowVersion: 1, trigger: {} })
+  log.append({ kind: "run.finished", runId: "done", status: "succeeded" })
+  log.append({ kind: "run.started", runId: "asking", flowId: "f", flowVersion: 1, trigger: {} })
+  log.append({ kind: "node.waiting", runId: "asking", nodeId: "ask", until: at, question: "Ship it?" })
   db.insert(schema.runAnswers).values({ runId: "asking", nodeId: "ask", answer: "\"yes\"", at }).run()
   db.insert(schema.triggerSeen).values({ scope: "watch:github", key: "pr-1", seenAt: at }).run()
   db.$client.close()
@@ -38,8 +41,8 @@ describe("fl0 move-db", () => {
     expect(moveDb({ from, to, folder })).toMatchObject({ runs: 2, to })
 
     const db = openDb(to, { folder })
-    expect(db.select().from(schema.runs).all().map(r => [r.id, r.status])).toEqual([["done", "succeeded"], ["asking", "waiting"]])
-    expect(db.select().from(schema.events).all()).toMatchObject([{ runId: "asking", kind: "node.waiting", payload: { question: "Ship it?" } }])
+    expect(runsOf(db)).toEqual([["done", "succeeded"], ["asking", "waiting"]])
+    expect(db.select().from(schema.events).all().filter(e => e.kind === "node.waiting")).toMatchObject([{ runId: "asking", payload: { question: "Ship it?" } }])
     expect(db.select().from(schema.runAnswers).all()).toMatchObject([{ runId: "asking", nodeId: "ask" }])
     expect(db.select().from(schema.triggerSeen).all()).toMatchObject([{ scope: "watch:github", key: "pr-1" }])
     expect(dbOwner(to)).toBe(folder)
@@ -72,7 +75,7 @@ describe("fl0 move-db", () => {
 
     expect(() => moveDb({ from, to, folder })).toThrow(MoveRefused)
     expect(() => moveDb({ from, to, folder, force: true })).toThrow(new RegExp(`${child.pid}.*stop this folder's`))
-    expect(openDb(to, { folder }).select().from(schema.runs).all()).toEqual([])
+    expect(runsOf(openDb(to, { folder }))).toEqual([])
   })
 
   it("refuses when it can't tell whether a database is in use, unless forced", () => {
@@ -96,7 +99,7 @@ describe("fl0 move-db", () => {
 
     expect(moveDb({ from: to, to, folder })).toMatchObject({ runs: 2, to, claimed: true })
     expect(dbOwner(to)).toBe(folder)
-    expect(openDb(to, { folder }).select().from(schema.runs).all().map(r => r.id)).toEqual(["done", "asking"])
+    expect(runsOf(openDb(to, { folder })).map(r => r[0])).toEqual(["done", "asking"])
   })
 
   it("refuses while a watcher or server still holds a live lease in the source", () => {
@@ -116,7 +119,8 @@ describe("fl0 move-db", () => {
     const to = join(folder, ".fl0/fl0.sqlite")
     seed(from)
     const existing = openDb(to, { folder })
-    existing.insert(schema.runs).values({ id: "mine", flowId: "g", flowVersion: 1, status: "succeeded", startedAt: at }).run()
+    // A Run as the engine writes it, in the event log alone: the move must count it, or it would delete this database.
+    new SqliteEventLog(existing).append({ kind: "run.started", runId: "mine", flowId: "g", flowVersion: 1, trigger: {} })
     existing.$client.close()
 
     expect(() => moveDb({ from, to, folder })).toThrow(/already has 1 Run.*--force/)
@@ -124,7 +128,8 @@ describe("fl0 move-db", () => {
     const moved = moveDb({ from, to, folder, force: true, now: () => new Date(at) })
     expect(moved.stale).toBe(`${to}.stale-20261201T000000Z`)
     expect(readdirSync(join(folder, ".fl0")).sort()).toContain("fl0.sqlite.stale-20261201T000000Z")
-    expect(openDb(to, { folder }).select().from(schema.runs).all().map(r => r.id)).toEqual(["done", "asking"])
+    expect(runsOf(openDb(to, { folder })).map(r => r[0])).toEqual(["done", "asking"])
+    expect(runsOf(openDb(moved.stale!)).map(r => r[0])).toEqual(["mine"])
   })
 
   describe("with no --from", () => {

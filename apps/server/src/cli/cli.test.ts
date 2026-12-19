@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
 import { SqliteEventLog, openDb } from "@fl0/db"
@@ -84,6 +84,29 @@ describe("fl0 on the command line", () => {
   }, 30_000)
 })
 
+describe("fl0 init", () => {
+  it("takes --yes and --adapter", () => {
+    const { code, out } = fl0("init", "--help")
+
+    expect(code).toBe(0)
+    expect(out).toMatch(/^ {2}-y, --yes +/m)
+    expect(out).toMatch(/^ {2}--adapter <id> +/m)
+  }, 30_000)
+
+  it("sets up a folder whose fl0.yaml the loader refuses, keeping what is in it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-cli-init-"))
+    mkdirSync(join(dir, "home"))
+    writeFileSync(join(dir, "fl0.yaml"), "# mine\nbogus: 1\n")
+
+    const { code, out } = fl0In(dir, "init", "--yes")
+
+    expect(code).toBe(0)
+    expect(out).toMatch(/fl0 up/)
+    expect(readFileSync(join(dir, "fl0.yaml"), "utf8")).toMatch(/^# mine\nbogus: 1\n/)
+    expect(statSync(join(dir, ".fl0/.env")).mode & 0o777).toBe(0o600)
+  }, 30_000)
+})
+
 describe("fl0 stop", () => {
   // A Run nobody drives, so stopping it records who did.
   const running = () => {
@@ -147,6 +170,87 @@ describe("fl0 run", () => {
     expect(err.trim()).toBe("error: unknown option '--x=1'")
     expect(log.runs()).toEqual([])
   }, 30_000)
+
+  describe("limits", () => {
+    // start → check → done, with an agent reached only when the trigger asks for it, so no Run here calls a model.
+    const limited = { id: "l", name: "L", version: 1, policy: { budgetUsd: 1 }, nodes: [
+      { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
+      { type: "agent", id: "build", label: "Build", prompt: "go", output: { type: "object" }, x: 200, y: 100 },
+      { type: "script", id: "check", label: "Check", cmd: ["true"], x: 200, y: 0 },
+      { type: "end", id: "done", label: "Done", x: 400, y: 0 },
+    ], edges: [
+      { id: "start-check", from: "start", to: "check" },
+      { id: "start-build", from: "start", to: "build", when: "trigger.build = 'yes'" },
+      { id: "check-done", from: "check", to: "done" },
+      { id: "build-done", from: "build", to: "done" },
+    ] }
+    const folderWithLimited = () => {
+      const folder = newFolder()
+      writeFileSync(join(folder.dir, ".fl0/flows/l.json"), JSON.stringify(limited))
+
+      return folder
+    }
+
+    it("documents --budget, --node-budget and --attempts", () => {
+      const { code, out } = fl0("run", "--help")
+
+      expect(code).toBe(0)
+      expect(out).toMatch(/^ {2}--budget <usd> +.+/m)
+      expect(out).toMatch(/^ {2}--node-budget <node=usd> +.+/m)
+      expect(out).toMatch(/^ {2}--attempts <node=n> +.+/m)
+    }, 30_000)
+
+    it("logs --budget in a run.limits event straight after run.started, by the login name", () => {
+      const { dir, log } = folderWithLimited()
+      const { code } = fl0In(dir, "run", "l", "--budget", "40")
+
+      expect(code).toBe(0)
+      const events = log.read(log.runs()[0]!.id)
+      expect(events[0]!.kind).toBe("run.started")
+      expect(events[1]).toEqual(expect.objectContaining({ kind: "run.limits", budgetUsd: 40, by: userInfo().username }))
+      expect(events[1]).not.toHaveProperty("nodes")
+    }, 30_000)
+
+    it("logs every --node-budget and --attempts, which can each be given more than once", () => {
+      const { dir, log } = folderWithLimited()
+      const { code } = fl0In(dir, "run", "l", "--node-budget", "build=8", "--attempts", "build=5", "--attempts", "check=3")
+
+      expect(code).toBe(0)
+      const events = log.read(log.runs()[0]!.id)
+      expect(events[1]).toEqual(expect.objectContaining({ kind: "run.limits", nodes: { build: { budgetUsd: 8, maxAttempts: 5 }, check: { maxAttempts: 3 } } }))
+      expect(events[1]).not.toHaveProperty("budgetUsd")
+    }, 30_000)
+
+    it("logs no run.limits event without the options", () => {
+      const { dir, log } = folderWithLimited()
+      const { code } = fl0In(dir, "run", "l")
+
+      expect(code).toBe(0)
+
+      expect(log.read(log.runs()[0]!.id).some(e => e.kind === "run.limits")).toBe(false)
+    }, 30_000)
+
+    it.each([
+      [["--node-budget", "nope=2"], `no node "nope" in l`],
+      [["--attempts", "nope=2"], `no node "nope" in l`],
+      [["--budget", "0"], `--budget 0: a budget must be a positive number of dollars`],
+      [["--budget", "-1"], `--budget -1: a budget must be a positive number of dollars`],
+      [["--budget", "abc"], `--budget abc: a budget must be a positive number of dollars`],
+      [["--node-budget", "build=0"], `--node-budget build=0: a budget must be a positive number of dollars`],
+      [["--node-budget", "build"], `--node-budget build: give it as node=value`],
+      [["--attempts", "build=0"], `--attempts build=0: attempts must be a whole number of 1 or more`],
+      [["--attempts", "build=1.5"], `--attempts build=1.5: attempts must be a whole number of 1 or more`],
+      [["--node-budget", "check=2"], `--node-budget check=2: check is a script node, and only an agent node has a budget`],
+      [["--attempts", "done=2"], `--attempts done=2: done is an end node, which has no retry`],
+    ])("refuses %j before the Run starts", (args, message) => {
+      const { dir, log } = folderWithLimited()
+      const { code, out } = fl0In(dir, "run", "l", ...args)
+
+      expect(code).toBe(1)
+      expect(out).toContain(message)
+      expect(log.runs()).toEqual([])
+    }, 30_000)
+  })
 })
 
 describe("fl0 replay", () => {

@@ -1,3 +1,4 @@
+import { userInfo } from "node:os"
 import { resolve } from "node:path"
 import { FlowVersions, openDb } from "@fl0/db"
 import { makeEngine } from "../../engine.ts"
@@ -10,10 +11,11 @@ import { startRun } from "../../start-run.ts"
 import { flowLoader, processWaits } from "../../waiting.ts"
 import { exits, type CliCommand } from "../command.ts"
 import { cwd, folder, library } from "../context.ts"
+import { collect, limitsFrom, runArgs, type LimitOptions } from "../limits.ts"
 import { validate } from "./validate.ts"
 
 // fl0 run <flow id or file> [key=value ...]; dotted keys nest, so issue.key=FL0-1 gives { issue: { key } }.
-async function run(target: string, pairs: string[]): Promise<number> {
+async function run(target: string, pairs: string[], options: LimitOptions = {}): Promise<number> {
   const entry = target.endsWith(".json") ? await folder.load(resolve(cwd, target)) : await folder.get(target)
   if (!entry) {
     console.log(`no flow "${target}" in flows/`)
@@ -22,9 +24,16 @@ async function run(target: string, pairs: string[]): Promise<number> {
   }
   if (!entry.ok) return validate([entry.file])
 
+  const limits = limitsFrom(entry.flow, options)
+  if ("error" in limits) {
+    console.log(limits.error)
+
+    return 1
+  }
+
   if (needsRelease(entry.flow, currentPinning())) {
     console.log(`${entry.id} works on this checkout's own repo, so run it from a pinned release:`)
-    console.log(`  ${launcherPath(fl0Home)} run ${[target, ...pairs].join(" ")}`)
+    console.log(`  ${launcherPath(fl0Home)} run ${runArgs(target, pairs, options).join(" ")}`)
     console.log("Install one with `pnpm fl0 release <tag>`, or set FL0_UNPINNED=1 to run it from here anyway.")
 
     return 1
@@ -34,6 +43,8 @@ async function run(target: string, pairs: string[]): Promise<number> {
   const { engine, log, telemetry } = makeEngine(library)
   const versions = new FlowVersions(openDb(dbPath, dbOptions))
   const runId = startRun(engine, versions, entry.flow, triggerFrom(pairs))
+  // Logged before the engine first reads the Run, so its first step is already under them. userInfo() is looked up only now, as fl0 stop does.
+  if (limits.limits) log.append({ kind: "run.limits", runId, ...limits.limits, by: userInfo().username })
 
   for (const e of log.read(runId)) printEvent(e)
   log.subscribe(runId, printEvent)
@@ -71,8 +82,11 @@ export const runCommand: CliCommand = {
   name: "run",
   similar: ["exec", "trigger"],
   register: program => program.command("run")
-    .description("start one Run of a Flow and follow it to the end")
+    .description("start a Run of a Flow and follow it through")
     .argument("<flow>", "the Flow's id, or its .json file")
     .argument("[pairs...]", "trigger data as key=value; dotted keys nest, so issue.key=PROJ-1 gives { issue: { key } }; a key starting with - goes after --, as in -- --dry=1")
+    .option("--budget <usd>", "this Run's budget in dollars, in place of the Flow's policy.budgetUsd")
+    .option("--node-budget <node=usd>", "an agent Node's budget in dollars for this Run, as build=8; give it once per Node", collect)
+    .option("--attempts <node=n>", "how many times this Run may try a Node with a retry policy, the first try included, as build=5; give it once per Node", collect)
     .action(exits(run)),
 }
