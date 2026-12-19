@@ -25,7 +25,7 @@ export function RunEdge(props: EdgeProps) {
         markerStart={props.markerStart}
         interactionWidth={props.interactionWidth}
       />
-      {/* The ◦ sits on the longest step, where its label is, so its first bend can be added. */}
+      {/* The ◦ sits on the run under the Flow, where its label is, so its first bend can be added. */}
       {props.selected && <BendHandles id={props.id} points={[]} midpoints={[{ x: labelX, y: labelY, insertAt: 0 }]} />}
     </>
   )

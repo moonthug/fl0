@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import type { Flow } from "@fl0/graph"
 import ticketToPr from "../../../../flows/fl0-ticket-to-pr.json"
 import { LOOP_DROP } from "../edges/loopPath.ts"
-import { RUN_CLEAR, RUN_MERGE, runPath, type RunRoute } from "../edges/runPath.ts"
+import { runPath, type RunRoute } from "../edges/runPath.ts"
 import { emptyFlow } from "./draft.ts"
 import { estimatedSize } from "./layout.ts"
 import { ARROW, SELECTED_ARROW, TAKEN_ARROW, toFlow } from "./toFlow.ts"
@@ -207,12 +207,10 @@ describe("toFlow with the run's error edge", () => {
 
   it("routes the run's failure edge under the Nodes it passes, not straight across them from the marker", () => {
     const edge = toFlow(failing).edges.find(e => e.id === "run-b")!
-    const { steps } = (edge.data as { route: RunRoute }).route
-    const b = failing.nodes.find(n => n.id === "b")!
-    const underB = steps.find(s => s.x0 <= b.x + 100 && s.x1 >= b.x + 100)!
+    const lowest = Math.max(...failing.nodes.map(n => n.y + estimatedSize(n).height))
 
     expect(edge.type).toBe("run")
-    expect(underB.y).toBeGreaterThan(b.y + estimatedSize(b).height)
+    expect((edge.data as { route: { below: number } }).route.below).toBeGreaterThan(lowest)
     expect(edge).not.toHaveProperty("pathOptions")
   })
 
@@ -364,18 +362,17 @@ describe("toFlow's failure edge on fl0-ticket-to-pr", () => {
     expect(crossed.map(b => b.id)).toEqual([])
   })
 
-  it("runs under every self-loop's drop it passes, and follows the bottoms of the Nodes it passes", () => {
-    const looped = new Set(real.edges.filter(e => e.from === e.to).map(e => e.from))
-    const runs = segments.filter(([a, c]) => a.y === c.y && a.y > marker.position.y)
-
-    for (const [a, c] of runs) {
-      const passed = boxes.filter(b => b.x + b.width > Math.min(a.x, c.x) && b.x < Math.max(a.x, c.x) && b.y < a.y)
-      for (const b of passed.filter(b => looped.has(b.id))) expect(a.y).toBeGreaterThan(b.y + b.height + LOOP_DROP)
-      if (passed.length) expect(a.y - Math.max(...passed.map(b => b.y + b.height))).toBeLessThanOrEqual(LOOP_DROP + RUN_CLEAR + RUN_MERGE)
-    }
+  it("runs along below every Node of the Flow", () => {
+    expect((failure.data as { route: RunRoute }).route.below).toBeGreaterThan(Math.max(...boxes.map(b => b.y + b.height)))
   })
 
-  it("is not one rule at a single height under the whole Flow", () => {
-    expect(new Set((failure.data as { route: RunRoute }).route.steps.map(s => s.y)).size).toBeGreaterThan(1)
+  it("runs under every self-loop's drop it passes, and stays close under the Nodes it passes", () => {
+    const run = segments.find(([a, c]) => a.y === c.y && Math.abs(c.x - a.x) > 200)!
+    const y = run[0].y
+    const passed = boxes.filter(b => b.x + b.width > Math.min(run[0].x, run[1].x) && b.x < Math.max(run[0].x, run[1].x))
+    const looped = new Set(real.edges.filter(e => e.from === e.to).map(e => e.from))
+
+    for (const b of passed.filter(b => looped.has(b.id))) expect(y).toBeGreaterThan(b.y + b.height + LOOP_DROP)
+    expect(y - Math.max(...passed.map(b => b.y + b.height))).toBeLessThanOrEqual(LOOP_DROP + 16)
   })
 })
