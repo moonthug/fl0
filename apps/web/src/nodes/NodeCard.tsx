@@ -91,6 +91,7 @@ const BADGE: Record<NodeRunState["status"]["kind"], string> = {
   waiting: "badge badge-sm badge-warning gap-1",
   failed: "badge badge-sm badge-error gap-1",
   "timed-out": "badge badge-sm badge-neutral gap-1",
+  stopped: "badge badge-sm badge-neutral gap-1",
 }
 
 function RunBadge({ run: { status, passes } }: { run: NodeRunState }) {

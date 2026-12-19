@@ -8,6 +8,7 @@ const STEP: Record<RunNodeStatus["kind"], string> = {
   waiting: "step step-warning",
   failed: "step step-error",
   "timed-out": "step step-neutral",
+  stopped: "step step-neutral",
 }
 
 const ROW = "cursor-pointer text-start hover:text-primary"
