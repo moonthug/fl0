@@ -159,12 +159,12 @@ export class Watcher {
         const cron = node.cron
         const where = `${flow.id}/${node.id}`
         const memory = this.options.memory?.(memoryScope(flow.id, node.id, "cron", "tick", { cron }))
-        // Fires for a tick and, once a Run is taken on for it, remembers it as the trigger's last; a Run that never started is offered again.
+        // Remembers a tick as the trigger's last once it is run or skipped for a Run still going; one the stopping watcher never ran is offered again.
         const fire = (tick: Date | undefined, payload: object) => {
           const done = this.fire(flow, { firedAt: now().toISOString(), cron, ...payload }, `cron ${where}`)
-          if (!done || !memory || !tick) return
+          if (!memory || !tick || (!done && this.stopping)) return
           lastFired(memory, tick)
-          void done.then(end => end === NOT_STARTED && memory.forget([tick.toISOString()]))
+          void done?.then(end => end === NOT_STARTED && memory.forget([tick.toISOString()]))
         }
 
         if (memory) this.catchUp(memory, cron, node.catchupMin, now(), where, fire)

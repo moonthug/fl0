@@ -349,7 +349,7 @@ describe("fl0 watch", () => {
         expect(runs).toHaveLength(1)
       })
 
-      it("catches up a tick that was skipped because the last run was still going", async () => {
+      it("does not catch up a tick it skipped because the last run was still going", async () => {
         const { runs, clock, boot } = restarts(catchup(120, "0 * * * *"))
         const first = await boot(day(1, 11, 30))
         clock.now = day(1, 12)
@@ -360,7 +360,20 @@ describe("fl0 watch", () => {
         await first.watcher.stop()
 
         await boot(day(1, 13, 20))
-        expect(runs.map(r => r.trigger)).toMatchObject([{}, { tick: day(1, 13).toISOString(), catchup: true }])
+        expect(runs).toHaveLength(1)
+      })
+
+      it("catches up a tick that came while the watcher was stopping", async () => {
+        const { runs, clock, boot } = restarts(catchup(120))
+        const first = await boot(day(1, 11))
+        const stopped = first.watcher.stop()
+        clock.now = day(1, 12)
+        first.jobs[0]!.tick()
+        await stopped
+        expect(runs).toEqual([])
+
+        await boot(day(1, 12, 20))
+        expect(runs.map(r => r.trigger)).toMatchObject([{ tick: day(1, 12).toISOString(), catchup: true }])
       })
 
       it("offers the tick again when the watcher stopped before its run got room", async () => {
