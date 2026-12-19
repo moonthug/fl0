@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { isLive, runDurationMs, type RunNodeStatus, type RunOverlay } from "../lib/runOverlay.ts"
 
 // Full class strings, so Tailwind sees them whole.
@@ -24,13 +24,15 @@ type Props = {
   subject?: string
   picked?: string
   onPick?: (nodeId: string) => void
+  // What can be done to the Run, beside its status: Stop while it goes.
+  actions?: ReactNode
 }
 
 // The live Run beside the canvas: each Node it started, in order, and what it has cost and taken so far.
 // A column of its own, not over the canvas, so it never hides the Nodes whose badges are changing.
 // `now` pins the clock for tests; otherwise it ticks each second while the Run is live.
 // With onPick each row is a button that picks its Node, and `picked` marks the rows of the Node whose log is open.
-export function RunPanel({ overlay, labelOf, now, onClose, subject, picked, onPick }: Props) {
+export function RunPanel({ overlay, labelOf, now, onClose, subject, picked, onPick, actions }: Props) {
   const clock = useClock(now === undefined && isLive(overlay))
   const duration = runDurationMs(overlay, now ?? clock)
   const last = useRef<HTMLLIElement>(null)
@@ -51,7 +53,7 @@ export function RunPanel({ overlay, labelOf, now, onClose, subject, picked, onPi
       <div className="stats stats-vertical shrink-0 bg-base-100">
         <div className="stat py-2">
           <div className="stat-title">Status</div>
-          <div className={`stat-value text-lg ${STATUS_TEXT[overlay.status] ?? ""}`}>{overlay.status}</div>
+          <div className={`stat-value flex items-center justify-between gap-2 text-lg ${STATUS_TEXT[overlay.status] ?? ""}`}>{overlay.status}{actions}</div>
         </div>
         <div className="stat py-2">
           <div className="stat-title">Cost</div>

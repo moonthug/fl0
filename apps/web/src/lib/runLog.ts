@@ -6,6 +6,8 @@ export type RunSummary = {
   status: string
   startedAt: string
   finishedAt?: string
+  // Why the Run ended as it did, such as who stopped it.
+  reason?: string
   overspentUsd?: number
   // What the Run is about, from its trigger: a ticket key and title, a pull request, a schedule.
   subject?: string

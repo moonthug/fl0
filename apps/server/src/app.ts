@@ -1,6 +1,7 @@
+import { userInfo } from "node:os"
 import { Hono } from "hono"
 import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
-import type { FlowVersions, SqliteEventLog } from "@fl0/db"
+import type { Db, FlowVersions, SqliteEventLog } from "@fl0/db"
 import { channelRegistry, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
 import { SuggestRequest, type AdapterCatalog, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
@@ -8,6 +9,7 @@ import { channelCatalog } from "./catalog.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
 import { startRun } from "./start-run.ts"
+import { stopRun } from "./stop.ts"
 import { checkFlowRequest, generateFlow, type FlowSuggestFn } from "./suggest-flow.ts"
 import { SuggestError, kindOf, parseSuggestion, systemPrompt, userPrompt, type SuggestFn } from "./suggest.ts"
 import { HumanWaits, flowLoader } from "./waiting.ts"
@@ -27,11 +29,21 @@ export type AppDeps = {
   // The engine and the log it writes to; without them the server only edits flows.
   // pinning says where fl0 runs from, for the ADR 0001 check; tests pass their own.
   // waits times out and resumes human nodes; the server passes its own so it can resume them at startup.
-  runs?: { engine: Engine; log: SqliteEventLog; pinning?: () => Pinning; waits?: HumanWaits }
+  // db is fl0.db, so a stop reaches whichever process drives the Run.
+  runs?: { engine: Engine; log: SqliteEventLog; pinning?: () => Pinning; waits?: HumanWaits; db?: Db }
   // Asks Claude for a field's value; left out, /api/suggest answers that suggestions aren't set up, so no test reaches the real API.
   suggest?: SuggestFn
   // Asks Claude for a whole Flow; left out, /api/suggest/flow answers that it isn't set up. adapters check the draft as a save would.
   suggestFlow?: { claude: FlowSuggestFn; adapters?: AdapterCatalog }
+}
+
+// Who stopped a Run when the canvas gives no name; userInfo throws for a uid with no passwd entry, as in some containers.
+function loginName(): string {
+  try {
+    return userInfo().username
+  } catch {
+    return "canvas"
+  }
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
@@ -181,6 +193,19 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       if (offered.queued) return c.json({ runId, queued: true, owner: offered.owner }, 202)
 
       return c.json({ runId }, 202)
+    })
+
+    // Stops a Run as `fl0 stop` does; one another process drives stops when that process next looks.
+    app.post("/api/runs/:id/stop", async c => {
+      const runId = c.req.param("id")
+      if (!runs.db) return c.json({ error: "stopping a Run isn't set up on this server" }, 501)
+      const body = (await c.req.json().catch(() => undefined)) as { by?: unknown } | undefined
+      const stopped = stopRun(runs.db, log, runId, typeof body?.by === "string" && body.by ? body.by : loginName())
+      if (stopped.kind === "unknown") return c.json({ error: "not found" }, 404)
+      if (stopped.kind === "finished") return c.json({ error: `run ${runId} already ${stopped.status}`, status: stopped.status }, 409)
+      if (stopped.kind === "asked") return c.json({ runId, asked: true, owner: stopped.owner }, 202)
+
+      return c.json({ runId, status: "stopped" })
     })
 
     app.get("/api/runs", c => c.json(log.runs()))

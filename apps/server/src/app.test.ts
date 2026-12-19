@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
-import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
+import { FlowVersions, RunLeases, RunStops, SqliteEventLog, openDb } from "@fl0/db"
 import { Engine, MemoryEventLog, SharedFolder, SkillLibrary, basicExecutors, type Executor } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -271,6 +271,93 @@ describe("runs", () => {
     await vi.waitFor(() => expect(log.runs().find(r => r.id === b)?.status).toBe("succeeded"), { timeout: 5_000 })
     await waits.close()
   }, 10_000)
+
+  describe("POST /api/runs/:id/stop", () => {
+    let db: ReturnType<typeof openDb>
+    // A Run in the log that no process drives, as one left by a fl0 that is gone.
+    const going = (runId: string) => (log.append({ kind: "run.started", runId, flowId: "demo", flowVersion: 1, trigger: {} }), runId)
+    const stop = (runId: string, body?: unknown) =>
+      app.request(`/api/runs/${runId}/stop`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }) })
+
+    beforeEach(() => {
+      db = openDb(join(dir, "db/fl0.db"))
+      app = make({ db })
+    })
+
+    it("answers 404 for an unknown Run", async () => {
+      const res = await stop("nope")
+
+      expect(res.status).toBe(404)
+      expect(await res.json()).toEqual({ error: "not found" })
+    })
+
+    it("answers 409 with the status a finished Run ended with", async () => {
+      const runId = going("r-done")
+      log.append({ kind: "run.finished", runId, status: "succeeded" })
+
+      const res = await stop(runId, { by: "alice" })
+
+      expect(res.status).toBe(409)
+      expect(await res.json()).toEqual({ error: "run r-done already succeeded", status: "succeeded" })
+      expect(log.read(runId).filter(e => e.kind === "run.finished")).toHaveLength(1)
+    })
+
+    it("records a Run nobody drives as stopped, by the name given, with 200", async () => {
+      const runId = going("r-lost")
+
+      const res = await stop(runId, { by: "alice" })
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ runId, status: "stopped" })
+      expect(log.read(runId).at(-1)).toMatchObject({ kind: "run.finished", status: "stopped", reason: "stopped by alice" })
+      expect(log.runs().find(r => r.id === runId)).toMatchObject({ status: "stopped", reason: "stopped by alice" })
+    })
+
+    it("names the server's login when the canvas gives no name", async () => {
+      const runId = going("r-anon")
+
+      expect((await stop(runId)).status).toBe(200)
+      expect(log.read(runId).at(-1)).toMatchObject({ reason: `stopped by ${userInfo().username}` })
+    })
+
+    it("asks the other process driving a Run to stop it, with 202 and that owner", async () => {
+      const runId = going("r-held")
+      const owner = new RunLeases(db, "watch:1:test")
+      expect(owner.acquire(runId)).toBe(true)
+
+      const res = await stop(runId, { by: "alice" })
+
+      expect(res.status).toBe(202)
+      expect(await res.json()).toEqual({ runId, asked: true, owner: "watch:1:test" })
+      expect(new RunStops(db).take(runId)).toMatchObject({ by: "alice" })
+      expect(log.read(runId).some(e => e.kind === "run.finished")).toBe(false)
+      owner.release(runId)
+    })
+
+    it("stops a Run the server itself drives", async () => {
+      writeFileSync(join(dir, "slow.json"), JSON.stringify({ ...handWritten, id: "slow", nodes: [handWritten.nodes[0], { ...handWritten.nodes[1], cmd: ["node", "-e", "setTimeout(() => {}, 1500)"] }, handWritten.nodes[2]] }))
+      const waits = processWaits("serve", db, { engine, log, load: async () => undefined, pollMs: 20 })
+      app = make({ waits, db })
+      waits.start()
+      const { runId } = (await (await start("slow")).json()) as { runId: string }
+
+      const res = await stop(runId, { by: "alice" })
+
+      expect(res.status).toBe(202)
+      expect(await res.json()).toMatchObject({ asked: true, owner: expect.stringMatching(/^serve:/) })
+      await finished(runId)
+      expect(log.read(runId).at(-1)).toMatchObject({ status: "stopped", reason: "stopped by alice" })
+      await waits.close()
+    }, 10_000)
+
+    it("answers 501 without fl0.db, and stops nothing", async () => {
+      app = make()
+      const runId = going("r-nodb")
+
+      expect((await stop(runId)).status).toBe(501)
+      expect(log.read(runId).some(e => e.kind === "run.finished")).toBe(false)
+    })
+  })
 
   it("refuses to start an unknown flow with 404 and an invalid one with 422", async () => {
     expect((await start("nope")).status).toBe(404)

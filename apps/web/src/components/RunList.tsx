@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { flowsOf, groupRuns, runDurationMs, timeAgo } from "../lib/runList.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { formatDuration } from "./RunPanel.tsx"
+import { StopRunButton } from "./StopRunButton.tsx"
 
 export type RunListProps = {
   runs: RunSummary[]
@@ -10,12 +11,14 @@ export type RunListProps = {
   flowNames: Record<string, string>
   selected?: string
   onSelect(runId: string): void
+  // A Run was stopped from its row, so the page can read the list again at once.
+  onStopped?: () => void
 }
 
 const PAGE = 50
 
 // The Runs page's left column: in progress first, then ended.
-export function RunList({ runs, flowNames, selected, onSelect }: RunListProps) {
+export function RunList({ runs, flowNames, selected, onSelect, onStopped }: RunListProps) {
   const [flowId, setFlowId] = useState("")
   const [limit, setLimit] = useState(PAGE)
   const flows = useMemo(() => flowsOf(runs, flowNames), [runs, flowNames])
@@ -27,7 +30,7 @@ export function RunList({ runs, flowNames, selected, onSelect }: RunListProps) {
 
   const row = (run: RunSummary) => (
     <li key={run.id}>
-      <RunRow run={run} flowName={flowNames[run.flowId] ?? run.flowId} selected={run.id === selected} now={now} onSelect={onSelect} />
+      <RunRow run={run} flowName={flowNames[run.flowId] ?? run.flowId} selected={run.id === selected} now={now} onSelect={onSelect} onStopped={onStopped} />
     </li>
   )
 
@@ -85,7 +88,7 @@ function Section({ title, count, children }: { title: string; count: number; chi
   )
 }
 
-function RunRow({ run, flowName, selected, now, onSelect }: { run: RunSummary; flowName: string; selected: boolean; now: number; onSelect(runId: string): void }) {
+function RunRow({ run, flowName, selected, now, onSelect, onStopped }: { run: RunSummary; flowName: string; selected: boolean; now: number; onSelect(runId: string): void; onStopped?: () => void }) {
   const title = run.subject ?? flowName
   const duration = runDurationMs(run, now)
   const details = [
@@ -93,24 +96,33 @@ function RunRow({ run, flowName, selected, now, onSelect }: { run: RunSummary; f
     `v${run.flowVersion}`,
     timeAgo(run.startedAt, now),
     duration === undefined ? undefined : formatDuration(duration),
+    // Who stopped it; other reasons are long, and the Run's own view shows them.
+    run.status === "stopped" ? run.reason : undefined,
   ].filter(Boolean)
 
   return (
-    <button
-      type="button"
+    // A div, not one button: the Stop button sits beside the one that selects the Run, as a button can't hold another.
+    <div
       // The selected Run keeps a primary edge, so it stands out from a hovered one.
       className={selected
-        ? "flex w-full items-start gap-2 border-l-2 border-primary bg-base-300 px-3 py-2 text-left"
-        : "flex w-full items-start gap-2 border-l-2 border-transparent px-3 py-2 text-left hover:bg-base-300/60"}
-      aria-current={selected ? "true" : undefined}
-      onClick={() => onSelect(run.id)}
+        ? "flex items-center gap-1 border-l-2 border-primary bg-base-300 pr-2"
+        : "flex items-center gap-1 border-l-2 border-transparent pr-2 hover:bg-base-300/60"}
     >
-      <StatusMark status={run.status} />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm" title={title}>{title}</span>
-        <span className="block truncate text-xs text-base-content/50" title={new Date(run.startedAt).toLocaleString()}>{details.join(" · ")}</span>
-      </span>
-    </button>
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-start gap-2 py-2 pl-3 text-left"
+        data-run={run.id}
+        aria-current={selected ? "true" : undefined}
+        onClick={() => onSelect(run.id)}
+      >
+        <StatusMark status={run.status} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm" title={title}>{title}</span>
+          <span className="block truncate text-xs text-base-content/50" title={new Date(run.startedAt).toLocaleString()}>{details.join(" · ")}</span>
+        </span>
+      </button>
+      <StopRunButton run={run} flowName={flowName} onStopped={onStopped} />
+    </div>
   )
 }
 

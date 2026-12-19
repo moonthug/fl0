@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { RunSummary } from "../lib/runLog.ts"
 import { RunList } from "./RunList.tsx"
 
+vi.mock("../lib/api.ts", () => ({ api: { run: () => new Promise(() => {}), stop: vi.fn() }, socketUrl: (id: string) => `ws://test/ws/runs/${id}` }))
+
 // So act() flushes React's work in this test environment.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -43,7 +45,7 @@ function render(list: RunSummary[], selected?: string) {
 }
 
 const section = (name: string) => host.querySelector(`section[aria-label="${name}"]`)!
-const rows = (name: string) => [...section(name).querySelectorAll("button[aria-current], li > button")]
+const rows = (name: string) => [...section(name).querySelectorAll("li button[data-run]")]
 const lines = (name: string) => rows(name).map(b => [...b.querySelectorAll("span.block")].map(s => s.textContent))
 const count = (name: string) => section(name).querySelector(".badge")?.textContent
 const click = (el: Element) => act(() => el.dispatchEvent(new MouseEvent("click", { bubbles: true })))
@@ -90,6 +92,27 @@ describe("RunList", () => {
 
     click(rows("Ended")[1]!)
     expect(onSelect).toHaveBeenCalledWith("broke")
+  })
+
+  it("has a Stop button on each Run in progress and on none that ended", () => {
+    render(runs)
+
+    expect(section("In progress").querySelectorAll('button[aria-label="Stop"]')).toHaveLength(2)
+    expect(section("Ended").querySelectorAll('button[aria-label="Stop"]')).toHaveLength(0)
+  })
+
+  it("asks about stopping a Run, naming its Flow, without selecting its row", () => {
+    render(runs)
+    click(section("In progress").querySelectorAll('button[aria-label="Stop"]')[1]!)
+
+    expect(onSelect).not.toHaveBeenCalled()
+    expect(host.querySelector("dialog")!.textContent).toContain("Stop this Run of Review?")
+  })
+
+  it("says who stopped a stopped Run", () => {
+    render([run("halted", "stopped", "2026-12-17T09:00:00Z", { finishedAt: "2026-12-17T09:01:00Z", reason: "stopped by alice" })])
+
+    expect(lines("Ended")).toEqual([["Ticket to PR", "v3 · 1h ago · 1m 0s · stopped by alice"]])
   })
 
   it("counts a running Run's duration up each second", () => {
