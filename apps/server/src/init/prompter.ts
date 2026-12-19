@@ -93,7 +93,12 @@ export function scriptedPrompter(answers: [string | RegExp, Answer][]): Prompter
 }
 
 // A terminal: readline, with a secret's typing hidden and Ctrl-C turned into Interrupted.
-export function ttyPrompter(input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout): Prompter {
+export function ttyPrompter(
+  input: NodeJS.ReadableStream = process.stdin,
+  output: NodeJS.WritableStream = process.stdout,
+  // Ctrl-C between questions, as while an adapter check runs: readline holds the terminal raw, so no SIGINT reaches the process.
+  onStop: () => void = () => process.exit(130),
+): Prompter {
   let muted = false
   const shown = new Writable({
     write(chunk, encoding, done) {
@@ -114,7 +119,9 @@ export function ttyPrompter(input: NodeJS.ReadableStream = process.stdin, output
   rl.on("line", line => (waiting ? deliver(line) : lines.push(line)))
   rl.on("SIGINT", () => {
     stopped = true
-    deliver(undefined)
+    if (waiting) return deliver(undefined)
+    output.write("\nstopped\n")
+    onStop()
   })
   rl.on("close", () => {
     stopped = true

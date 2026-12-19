@@ -1,14 +1,19 @@
+import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import type { CheckResult } from "@fl0/adapters"
+import { SqliteEventLog, openDb } from "@fl0/db"
 import { describe, expect, it } from "vitest"
 import { Fl0Config } from "../config/config.ts"
 import { defaultsPrompter, INTERRUPT, scriptedPrompter, type Answer } from "./prompter.ts"
 import { runInit, type InitDeps } from "./run.ts"
 
 const smokeFlow = resolve(import.meta.dirname, "../../../../flows/agent-smoke.json")
+const SMOKE_IN_FOLDER = join(".fl0", "flows", "agent-smoke.json")
 const SECRET = "tok-SECRET-123"
+// What init adds to a .gitignore: .fl0 is this machine's, but its Flows are worth committing.
+const IGNORED = "/.fl0/*\n!/.fl0/flows/\n"
 
 // A folder to set up and a home with two Claude settings folders, one logged in.
 function setup() {
@@ -97,7 +102,7 @@ describe("fl0 init in an empty folder", () => {
     expect(yaml).not.toContain(SECRET)
     expect(out).not.toContain(SECRET)
     expect(asked.find(a => a.question === "github repo")?.default).toBe("acme/widgets")
-    expect(read(dir, ".gitignore")).toBe("node_modules\n.fl0/\n")
+    expect(read(dir, ".gitignore")).toBe(`node_modules\n${IGNORED}`)
     expect(out).toContain("acts as build-bot")
     expect(out).toMatch(/fl0 up/)
     expect(out).toMatch(/fl0 watch/)
@@ -298,36 +303,109 @@ describe("fl0 init warns", () => {
     const { dir, home } = setup()
     await init(dir, deps(home, { git: fakeGit({}, dir) }), [["Adapters", []], ["Create a .gitignore", true]])
 
-    expect(read(dir, ".gitignore")).toBe(".fl0/\n")
+    expect(read(dir, ".gitignore")).toBe(IGNORED)
   })
 })
 
-describe("fl0 init finds a database from before", () => {
-  it("copies the one in ~/.fl0 for the repo fl0 was built in, when asked to", async () => {
+describe("fl0 init in a real git repo", () => {
+  it("keeps .fl0/.env out of git and the folder's Flows committable", async () => {
     const { dir, home } = setup()
-    mkdirSync(join(home, ".fl0"))
-    writeFileSync(join(home, ".fl0/fl0.db"), "past runs")
+    execFileSync("git", ["init", "-q"], { cwd: dir })
+    writeFileSync(join(dir, ".gitignore"), "node_modules\n")
+    const git = (args: string[], cwd: string) => {
+      try {
+        return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+      } catch {
+        return undefined
+      }
+    }
+
+    await init(dir, deps(home, { git }), [["Adapters", ["itsaplan"]], ["itsaplan token", SECRET]])
+
+    expect(git(["check-ignore", "-q", ".fl0/.env"], dir)).toBeDefined()
+    expect(git(["check-ignore", "-q", ".fl0/fl0.sqlite"], dir)).toBeDefined()
+    expect(git(["check-ignore", "-q", SMOKE_IN_FOLDER], dir)).toBeUndefined()
+    expect(git(["check-ignore", "-q", "fl0.yaml"], dir)).toBeUndefined()
+  })
+})
+
+describe("fl0 init and the shell's own FL0_* variables", () => {
+  it("says a shell variable wins over a value init writes that differs from it, without showing either", async () => {
+    const { dir, home } = setup()
+    const env = { FL0_ITSAPLAN_TOKEN: "stale-shell-token", FL0_GITHUB_REPO: "acme/old" }
+
+    const { out } = await init(dir, deps(home, { env }), [
+      ["Adapters", ["github", "itsaplan"]],
+      ["github repo", "acme/new"],
+      ["itsaplan token", SECRET],
+    ])
+
+    expect(out).toMatch(/FL0_ITSAPLAN_TOKEN is set in the shell and wins over \.fl0\/\.env: unset it/)
+    expect(out).toMatch(/FL0_GITHUB_REPO is set in the shell and wins over fl0\.yaml: unset it/)
+    expect(out).not.toContain(SECRET)
+    expect(out).not.toContain("stale-shell-token")
+  })
+
+  it("says nothing when the value written is the shell's", async () => {
+    const { dir, home } = setup()
+    const { out } = await init(dir, deps(home, { env: { FL0_GITHUB_REPO: "acme/widgets" } }), [["Adapters", ["github"]]])
+
+    expect(out).not.toMatch(/set in the shell/)
+  })
+})
+
+// A database with one Run in it, its connection left open as a running server's would be, so the Run is still in the write-ahead log.
+function pastRuns(path: string) {
+  new SqliteEventLog(openDb(path)).append({ kind: "run.started", runId: "run-1", flowId: "t", flowVersion: 1, trigger: {} })
+}
+const runsIn = (path: string) => new SqliteEventLog(openDb(path)).read("run-1").length
+
+describe("fl0 init finds a database from before", () => {
+  it("copies the one in ~/.fl0 for the repo fl0 was built in, through SQLite, when asked to", async () => {
+    const { dir, home } = setup()
+    pastRuns(join(home, ".fl0/fl0.db"))
 
     const { asked } = await init(dir, deps(home, { builtFrom: dir }), [["Adapters", []], ["Copy the Runs", true]])
 
     expect(asked.map(a => a.question)).toContain(`Copy the Runs from ${join(home, ".fl0/fl0.db")}`)
-    expect(read(dir, ".fl0/fl0.sqlite")).toBe("past runs")
+    expect(existsSync(join(dir, ".fl0/fl0.sqlite-shm"))).toBe(false)
+    expect(runsIn(join(dir, ".fl0/fl0.sqlite"))).toBe(1)
   })
 
   it("copies the folder's own .fl0/fl0.db when asked to", async () => {
     const { dir, home } = setup()
-    mkdirSync(join(dir, ".fl0"))
-    writeFileSync(join(dir, ".fl0/fl0.db"), "past runs")
+    pastRuns(join(dir, ".fl0/fl0.db"))
 
     await init(dir, deps(home), [["Adapters", []], ["Copy the Runs", true]])
 
-    expect(read(dir, ".fl0/fl0.sqlite")).toBe("past runs")
+    expect(runsIn(join(dir, ".fl0/fl0.sqlite"))).toBe(1)
+  })
+
+  it("copies to the database fl0.yaml names", async () => {
+    const { dir, home } = setup()
+    writeFileSync(join(dir, "fl0.yaml"), "db: runs/fl0.sqlite\n")
+    pastRuns(join(dir, ".fl0/fl0.db"))
+
+    await init(dir, deps(home), [["Adapters", []], ["Copy the Runs", true]])
+
+    expect(runsIn(join(dir, "runs/fl0.sqlite"))).toBe(1)
+    expect(existsSync(join(dir, ".fl0/fl0.sqlite"))).toBe(false)
+  })
+
+  it("doesn't offer it once the database fl0.yaml names is there", async () => {
+    const { dir, home } = setup()
+    writeFileSync(join(dir, "fl0.yaml"), "db: runs/fl0.sqlite\n")
+    pastRuns(join(dir, ".fl0/fl0.db"))
+    pastRuns(join(dir, "runs/fl0.sqlite"))
+
+    const { asked } = await init(dir, deps(home), [["Adapters", []]])
+
+    expect(asked.map(a => a.question).filter(q => q.startsWith("Copy the Runs"))).toEqual([])
   })
 
   it("leaves it when declined", async () => {
     const { dir, home } = setup()
-    mkdirSync(join(dir, ".fl0"))
-    writeFileSync(join(dir, ".fl0/fl0.db"), "past runs")
+    pastRuns(join(dir, ".fl0/fl0.db"))
 
     await init(dir, deps(home), [["Adapters", []], ["Copy the Runs", false]])
 

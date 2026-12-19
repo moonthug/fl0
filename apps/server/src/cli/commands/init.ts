@@ -37,7 +37,7 @@ function machine(): InitDeps {
 
 async function init(options: { yes?: boolean; adapter?: string }): Promise<number> {
   const prompter = options.yes ? defaultsPrompter() : ttyPrompter()
-  // Ctrl-C outside a question, while a check runs: each file is already whole.
+  // Ctrl-C under --yes or with piped input, where no raw terminal catches it; files are written whole, so none is left half-written.
   process.once("SIGINT", () => {
     console.log("\nstopped")
     process.exit(130)

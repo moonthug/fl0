@@ -20,8 +20,8 @@ export interface InitPlan {
   env: Record<string, string>
   // The new .gitignore text, when it changes.
   gitignore?: string
-  // A database from before, copied to .fl0/fl0.sqlite.
-  copyDb?: string
+  // A database from before, copied to the one fl0 will use.
+  copyDb?: { from: string; to: string }
   // A Flow to try, copied into the folder's Flows.
   smokeFlow?: { from: string; to: string }
 }
@@ -69,10 +69,11 @@ export function originRepo(folder: string, git: Git): string | undefined {
   return match ? `${match[1]}/${match[2]}` : undefined
 }
 
-// Runs from before: the folder's own .fl0/fl0.db, or ~/.fl0/fl0.db when this is the repo fl0 was built in; none once .fl0/fl0.sqlite is there.
-export function previousDb(folder: string, fl0Home: string, builtFrom: string): string | undefined {
-  if (existsSync(join(folder, ".fl0/fl0.sqlite"))) return undefined
-  if (existsSync(join(folder, ".fl0/fl0.db"))) return join(folder, ".fl0/fl0.db")
+// Runs from before: the folder's own .fl0/fl0.db, or ~/.fl0/fl0.db when this is the repo fl0 was built in; none once the database fl0 will use is there.
+export function previousDb(folder: string, target: string, fl0Home: string, builtFrom: string): string | undefined {
+  if (existsSync(target)) return undefined
+  const legacy = join(folder, ".fl0/fl0.db")
+  if (existsSync(legacy)) return legacy
   const home = join(fl0Home, "fl0.db")
 
   return existsSync(home) && same(folder, builtFrom) ? home : undefined
@@ -91,18 +92,24 @@ export function missingTools(which: (tool: string) => boolean): string[] {
   return ["gh", "git", "claude"].filter(tool => !which(tool))
 }
 
-// .fl0/ added to a .gitignore's text, unless it already ignores it.
-export function ignoreFl0(text: string): string | undefined {
-  if (text.split(/\r?\n/).some(line => /^\/?\.fl0\/?(\*\*?)?$/.test(line.trim()))) return undefined
+// Everything in .fl0 but its Flows, which are worth committing; ignoring .fl0/ itself would stop git looking inside for them.
+export const IGNORE_FL0 = "/.fl0/*\n!/.fl0/flows/\n"
 
-  return `${text}${text && !text.endsWith("\n") ? "\n" : ""}.fl0/\n`
+// A .gitignore's text with IGNORE_FL0 in it: a line ignoring all of .fl0 is replaced, and one already there is left.
+export function ignoreFl0(text: string): string | undefined {
+  const lines = text.split("\n")
+  if (lines.some(line => line.trim() === "/.fl0/*")) return undefined
+  const whole = lines.findIndex(line => /^\/?\.fl0\/?$/.test(line.trim()))
+  if (whole >= 0) return [...lines.slice(0, whole), IGNORE_FL0.trimEnd(), ...lines.slice(whole + 1)].join("\n")
+
+  return `${text}${text && !text.endsWith("\n") ? "\n" : ""}${IGNORE_FL0}`
 }
 
 // Why git would take .fl0/.env, with its secrets, into a commit; nothing when it won't.
 export function trackedSecretWarning(folder: string, git: Git): string | undefined {
   if (git(["rev-parse", "--show-toplevel"], folder) === undefined) return undefined
   if (git(["ls-files", "--error-unmatch", ".fl0/.env"], folder) !== undefined) return ".fl0/.env is tracked by git, and holds secrets: git rm --cached .fl0/.env"
-  if (git(["check-ignore", "-q", ".fl0/.env"], folder) === undefined) return ".fl0/.env isn't ignored by git, and holds secrets: add .fl0/ to .gitignore"
+  if (git(["check-ignore", "-q", ".fl0/.env"], folder) === undefined) return ".fl0/.env isn't ignored by git, and holds secrets: add /.fl0/* and !/.fl0/flows/ to .gitignore"
 
   return undefined
 }

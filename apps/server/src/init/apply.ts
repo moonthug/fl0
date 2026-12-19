@@ -1,5 +1,6 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
+import { copyDatabase } from "@fl0/db"
 import { ignoreLocalFiles } from "../config/gitignore.ts"
 import { editDotenv, renderYaml, type InitPlan } from "./plan.ts"
 
@@ -19,10 +20,16 @@ export function applyPlan(plan: InitPlan): void {
 
   if (plan.gitignore !== undefined) writeWhole(join(folder, ".gitignore"), plan.gitignore)
   if (plan.copyDb) {
-    const to = join(folder, ".fl0/fl0.sqlite")
-    // The write-ahead log holds Runs not yet in the file itself.
-    for (const suffix of ["-wal", "-shm"]) if (existsSync(plan.copyDb + suffix)) copyWhole(plan.copyDb + suffix, to + suffix)
-    copyWhole(plan.copyDb, to)
+    const { from, to } = plan.copyDb
+    const temp = tempFor(to)
+    mkdirSync(dirname(to), { recursive: true })
+    rmSync(temp, { force: true })
+    try {
+      copyDatabase(from, temp)
+      renameSync(temp, to)
+    } finally {
+      rmSync(temp, { force: true })
+    }
   }
   if (plan.smokeFlow) {
     mkdirSync(dirname(plan.smokeFlow.to), { recursive: true })

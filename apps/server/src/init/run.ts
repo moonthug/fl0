@@ -5,7 +5,7 @@ import { isScalar, parseDocument } from "yaml"
 import { expandPath, isSecret } from "../config/config.ts"
 import { parseDotenv } from "../config/dotenv.ts"
 import { applyPlan } from "./apply.ts"
-import { claudeDirs, hasLogin, ignoreFl0, missingTools, originRepo, previousDb, tilde, trackedSecretWarning, yamlScalar, type Git, type InitPlan } from "./plan.ts"
+import { claudeDirs, hasLogin, IGNORE_FL0, ignoreFl0, missingTools, originRepo, previousDb, tilde, trackedSecretWarning, yamlScalar, type Git, type InitPlan } from "./plan.ts"
 import { Interrupted, NoAnswer, type Prompter } from "./prompter.ts"
 
 export type CheckInput = { folder: string; settings: unknown; env: Env; claudeDir?: string }
@@ -69,7 +69,7 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
   const plan: InitPlan = { folder, yaml: doc, yamlExists, yamlChanged: false, yamlSource: source, splices: [], structural: false, env: {} }
   const warnings = missingTools(deps.which).map(tool => `${tool} is not on PATH: ${WHY[tool]}`)
   const origin = originRepo(folder, git)
-  const yamlJs = () => (doc.toJS() ?? {}) as { claude?: { configDir?: string }; flows?: string; adapters?: Record<string, unknown> }
+  const yamlJs = () => (doc.toJS() ?? {}) as { claude?: { configDir?: string }; db?: string; flows?: string; adapters?: Record<string, unknown> }
   const setYaml = (path: string[], value: unknown) => {
     const current = doc.getIn(path)
     if (current !== undefined && typeof current !== "object" && String(current) === String(value)) return
@@ -78,6 +78,15 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
     else plan.structural = true
     doc.setIn(path, value)
     plan.yamlChanged = true
+  }
+
+  // A variable set in the shell wins over what init writes, at check time and whenever fl0 runs from that shell.
+  function shellWins(name: string, where: string, written: string): void {
+    const value = env[name]
+    if (value === undefined || value === written) return
+    const warning = `${name} is set in the shell and wins over ${where}: unset it, or fl0 keeps using the shell's value`
+    say(`  ${warning}`)
+    if (!warnings.includes(warning)) warnings.push(warning)
   }
 
   async function chooseClaudeDir(): Promise<void> {
@@ -91,6 +100,7 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
     let [chosen = fallback] = await prompter.choose("Claude settings folder", options, { defaults: [fallback] })
     if (chosen === "other") chosen = tilde(expandPath(await prompter.ask("Claude settings folder path", { required: true }), folder, home), home)
     setYaml(["claude", "configDir"], chosen)
+    if (env.CLAUDE_CONFIG_DIR && resolve(env.CLAUDE_CONFIG_DIR) !== expandPath(chosen, folder, home)) shellWins("CLAUDE_CONFIG_DIR", "fl0.yaml", chosen)
     if (!hasLogin(expandPath(chosen, folder, home), home)) warnings.push(`${chosen} has no login: run CLAUDE_CONFIG_DIR=${chosen} claude, then /login`)
   }
 
@@ -141,7 +151,10 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
         continue
       }
       // A default nobody wrote down stays unwritten.
-      if (!(written === undefined && answer === s.default)) setYaml(["adapters", id, ...s.key.split(".")], answer)
+      if (!(written === undefined && answer === s.default)) {
+        setYaml(["adapters", id, ...s.key.split(".")], answer)
+        if (s.env) shellWins(s.env, "fl0.yaml", answer)
+      }
 
       return answer
     }
@@ -162,6 +175,7 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
           continue
         }
         plan.env[name] = answer
+        shellWins(name, ".fl0/.env", answer)
 
         return answer
       }
@@ -180,10 +194,13 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
   async function extras(): Promise<void> {
     const gitignore = join(folder, ".gitignore")
     if (existsSync(gitignore)) plan.gitignore = ignoreFl0(readFileSync(gitignore, "utf8"))
-    else if (git(["rev-parse", "--show-toplevel"], folder) !== undefined && (await prompter.confirm("Create a .gitignore that ignores .fl0/", true))) plan.gitignore = ".fl0/\n"
+    else if (git(["rev-parse", "--show-toplevel"], folder) !== undefined && (await prompter.confirm("Create a .gitignore that keeps .fl0/ out of git, but for its Flows", true))) plan.gitignore = IGNORE_FL0
 
-    const db = previousDb(folder, deps.fl0Home, deps.builtFrom)
-    if (db && (await prompter.confirm(`Copy the Runs from ${db}`, true))) plan.copyDb = db
+    // Where fl0 will keep its Runs: fl0.yaml's db, or the loader's default.
+    const written = yamlJs().db
+    const target = written ? expandPath(written, folder, home) : join(folder, ".fl0/fl0.sqlite")
+    const db = previousDb(folder, target, deps.fl0Home, deps.builtFrom)
+    if (db && (await prompter.confirm(`Copy the Runs from ${db}`, true))) plan.copyDb = { from: db, to: target }
 
     const to = join(expandPath(yamlJs().flows ?? ".fl0/flows", folder, home), "agent-smoke.json")
     if (!existsSync(to) && existsSync(deps.smokeFlow) && (await prompter.confirm("Add the agent-smoke Flow, a small one to try", true))) plan.smokeFlow = { from: deps.smokeFlow, to }
