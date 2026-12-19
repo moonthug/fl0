@@ -2,7 +2,7 @@ import type { Edge } from "@xyflow/react"
 import { describe, expect, it } from "vitest"
 import type { RunEventView } from "./runLog.ts"
 import { TAKEN_ARROW, type CanvasNode } from "./toFlow.ts"
-import { applyEvent, emptyOverlay, overlayOf, runDurationMs, withRun } from "./runOverlay.ts"
+import { applyEvent, emptyOverlay, isLive, overlayOf, runDurationMs, withRun } from "./runOverlay.ts"
 
 let seq = 0
 const ev = (e: Record<string, unknown>, at = "2026-12-17T10:00:00.000Z") => ({ runId: "r1", seq: seq++, at, ...e }) as RunEventView
@@ -129,6 +129,55 @@ describe("applyEvent", () => {
     expect(done.status).toBe("succeeded")
     expect(runDurationMs(done, Date.parse("2026-12-17T11:00:00.000Z"))).toBe(90_000)
     expect(runDurationMs(start, Date.parse("2026-12-17T10:00:05.000Z"))).toBe(5_000)
+  })
+
+  it("settles the Nodes a finished Run left waiting or running", () => {
+    const open = overlayOf("r1", [
+      ev({ kind: "run.started" }),
+      ev({ kind: "node.started", nodeId: "done" }),
+      ev({ kind: "node.finished", nodeId: "done", costUsd: 0 }),
+      ev({ kind: "node.started", nodeId: "tests" }),
+      ev({ kind: "node.failed", nodeId: "tests", reason: "tests red" }),
+      ev({ kind: "node.started", nodeId: "nudge" }),
+      ev({ kind: "node.waiting", nodeId: "nudge", until: "2026-12-18T00:00:00.000Z" }),
+      ev({ kind: "node.timed-out", nodeId: "nudge", reason: "no answer" }),
+      ev({ kind: "node.started", nodeId: "build" }),
+      ev({ kind: "node.finished", nodeId: "build", costUsd: 0 }),
+      ev({ kind: "node.started", nodeId: "build" }),
+      ev({ kind: "node.started", nodeId: "approve" }),
+      ev({ kind: "node.waiting", nodeId: "approve", until: "2026-12-18T00:00:00.000Z" }),
+    ])
+    const o = applyEvent(open, ev({ kind: "run.finished", status: "failed" }, "2026-12-17T10:05:00.000Z"))
+
+    expect(o.nodes.approve).toEqual({ status: { kind: "stopped" }, passes: 1 })
+    expect(o.nodes.build).toEqual({ status: { kind: "stopped" }, passes: 2 })
+    expect(o.nodes.done).toEqual({ status: { kind: "finished" }, passes: 1 })
+    expect(o.nodes.tests).toEqual({ status: { kind: "failed", reason: "tests red" }, passes: 1 })
+    expect(o.nodes.nudge).toEqual({ status: { kind: "timed-out", reason: "no answer" }, passes: 1 })
+    expect(o.steps).toEqual([
+      { nodeId: "done", status: { kind: "finished" } },
+      { nodeId: "tests", status: { kind: "failed", reason: "tests red" } },
+      { nodeId: "nudge", status: { kind: "timed-out", reason: "no answer" } },
+      { nodeId: "build", status: { kind: "finished" } },
+      { nodeId: "build", status: { kind: "stopped" } },
+      { nodeId: "approve", status: { kind: "stopped" } },
+    ])
+    expect(o.status).toBe("failed")
+    expect(o.finishedAt).toBe("2026-12-17T10:05:00.000Z")
+    expect(isLive(o)).toBe(false)
+    expect(open.nodes.approve?.status.kind).toBe("waiting")
+    expect(open.steps.at(-1)?.status.kind).toBe("waiting")
+  })
+
+  it("leaves a retried attempt's failed step alone when the Run ends before the retry", () => {
+    const o = overlayOf("r1", [
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.retrying", nodeId: "a", reason: "rate limited" }),
+      ev({ kind: "run.finished", status: "stopped" }),
+    ])
+
+    expect(o.nodes.a).toEqual({ status: { kind: "stopped" }, passes: 1 })
+    expect(o.steps).toEqual([{ nodeId: "a", status: { kind: "failed", reason: "rate limited" } }])
   })
 
   it("leaves the overlay it was given alone", () => {

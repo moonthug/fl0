@@ -25,14 +25,19 @@ const labels = { plan: "Plan it", build: "Build it", ask: "Ask Alex", nudge: "Nu
 describe("RunPanel", () => {
   const html = renderToStaticMarkup(<RunPanel overlay={overlay} labelOf={id => labels[id as keyof typeof labels] ?? id} now={0} onClose={() => {}} />)
 
-  it("lists each Node the Run reached in order, classed by how it went", () => {
+  it("lists each Node the Run reached in order, classed by how it went, with the one left waiting as stopped", () => {
     const steps = [...html.matchAll(/<li class="(step[^"]*)"[^>]*>([^<]*)/g)].map(m => [m[1], m[2]])
     expect(steps).toEqual([
       ["step step-success text-start", "Plan it"],
       ["step step-error text-start", "Build it"],
-      ["step step-warning text-start", "Ask Alex"],
+      ["step step-neutral text-start", "Ask Alex"],
       ["step step-neutral text-start", "Nudge"],
     ])
+  })
+
+  it("shows a Node still waiting as waiting while the Run goes", () => {
+    const live = overlayOf("r1", [ev({ kind: "node.started", nodeId: "ask" }), ev({ kind: "node.waiting", nodeId: "ask", until: "2026-12-18T00:00:00.000Z" })])
+    expect(renderToStaticMarkup(<RunPanel overlay={live} labelOf={id => id} now={0} />)).toContain('<li class="step step-warning text-start"')
   })
 
   it("scrolls only the steps, so the header and stats stay in view", () => {

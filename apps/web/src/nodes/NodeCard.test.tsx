@@ -243,6 +243,13 @@ describe("a node in a live Run", () => {
     expect(card({ status: { kind: "timed-out", reason: "no answer" }, passes: 1 })).toMatch(/badge badge-sm badge-neutral[^>]*title="no answer"[^>]*>.*timed out/)
   })
 
+  it("shows a Node the Run ended on as stopped, without a spinner, and keeps its passes", () => {
+    const html = card({ status: { kind: "stopped" }, passes: 2 })
+    expect(html).toMatch(/badge badge-sm badge-neutral[^>]*>.*stopped/)
+    expect(html).not.toContain("loading-spinner")
+    expect(html).toContain("×2")
+  })
+
   it("counts passes only once a loop sends the Run back", () => {
     expect(card({ status: { kind: "finished" }, passes: 1 })).not.toContain("×")
     expect(card({ status: { kind: "running" }, passes: 3 })).toContain("×3")

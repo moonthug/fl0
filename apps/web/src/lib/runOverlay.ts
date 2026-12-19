@@ -3,7 +3,8 @@ import type { NodeStatus, RunEventView } from "./runLog.ts"
 import { TAKEN_ARROW, type CanvasNode } from "./toFlow.ts"
 
 // A wait nobody answered ends in node.timed-out and nothing else, so the overlay needs a status of its own for it.
-export type RunNodeStatus = NodeStatus | { kind: "timed-out"; reason: string }
+// A Node still open when the Run ended gets no Event of its own either, so run.finished marks it stopped.
+export type RunNodeStatus = NodeStatus | { kind: "timed-out"; reason: string } | { kind: "stopped" }
 
 // A Node's place in the live Run: its latest status, and how many times a loop has sent the Run through it; retries are not passes.
 export type NodeRunState = { status: RunNodeStatus; passes: number }
@@ -52,7 +53,7 @@ export function applyEvent(o: RunOverlay, e: RunEventView): RunOverlay {
     case "run.waiting":
       return { ...o, status: "waiting" }
     case "run.finished":
-      return { ...o, status: (e as Of<"run.finished">).status, finishedAt: e.at }
+      return { ...settle(o), status: (e as Of<"run.finished">).status, finishedAt: e.at }
     case "edge.taken": {
       const { edgeId, traversal } = e as Of<"edge.taken">
       return { ...o, edges: { ...o.edges, [edgeId]: traversal } }
@@ -110,6 +111,21 @@ export function withRun<V extends { nodes: CanvasNode[]; edges: Edge[] }>(view: 
       return { ...e, label, className: [e.className, "edge-taken"].filter(Boolean).join(" "), markerEnd: TAKEN_ARROW }
     }),
   }
+}
+
+const isOpen = (s: RunNodeStatus) => s.kind === "waiting" || s.kind === "running"
+
+// Nothing closes a Node the Run ended on, so it and its open step would say waiting or running for ever.
+function settle(o: RunOverlay): RunOverlay {
+  const settled = Object.keys(o.nodes).filter(id => isOpen(o.nodes[id]!.status))
+  if (!settled.length) return o
+  const nodes = { ...o.nodes }
+  for (const id of settled) nodes[id] = { status: { kind: "stopped" }, passes: o.nodes[id]!.passes }
+  // Only a Node's last step can be open, and a retried attempt's is already closed as failed.
+  const last = new Set(settled.map(id => o.steps.findLastIndex(s => s.nodeId === id)))
+  const steps = o.steps.map((s, i): RunStep => (last.has(i) && isOpen(s.status) ? { nodeId: s.nodeId, status: { kind: "stopped" } } : s))
+
+  return { ...o, nodes, steps }
 }
 
 function updateLastStep(steps: RunStep[], nodeId: string, status: RunNodeStatus): RunStep[] {

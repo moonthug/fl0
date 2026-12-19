@@ -145,6 +145,7 @@ const BADGE: Record<RunNodeStatus["kind"], string> = {
   waiting: "badge badge-sm badge-warning shrink-0",
   failed: "badge badge-sm badge-error shrink-0",
   "timed-out": "badge badge-sm badge-neutral shrink-0",
+  stopped: "badge badge-sm badge-neutral shrink-0",
 }
 
 type LogProps = {
