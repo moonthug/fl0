@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest"
-import { bendPath } from "./bendPath.ts"
+import { BEND_RADIUS, bendPath } from "./bendPath.ts"
 
 const source = { x: 0, y: 0 }
 const target = { x: 200, y: 100 }
 
 describe("bendPath", () => {
+  it("rounds a corner at 10px by default, as a smoothstep Edge's are", () => {
+    expect(BEND_RADIUS).toBe(10)
+  })
+
   it("runs straight through the points when corners aren't rounded", () => {
     const { path } = bendPath(source, target, [{ x: 100, y: 0 }, { x: 100, y: 100 }], 0)
 
@@ -24,18 +28,18 @@ describe("bendPath", () => {
   })
 
   it("puts the label on the middle segment", () => {
-    expect(bendPath(source, target, [{ x: 100, y: 0 }, { x: 100, y: 100 }], 8)).toMatchObject({ labelX: 100, labelY: 50 })
+    expect(bendPath(source, target, [{ x: 100, y: 0 }, { x: 100, y: 100 }], BEND_RADIUS)).toMatchObject({ labelX: 100, labelY: 50 })
     // Two segments: the one after halfway.
-    expect(bendPath(source, { x: 100, y: 100 }, [{ x: 100, y: 0 }], 8)).toMatchObject({ labelX: 100, labelY: 50 })
+    expect(bendPath(source, { x: 100, y: 100 }, [{ x: 100, y: 0 }], BEND_RADIUS)).toMatchObject({ labelX: 100, labelY: 50 })
   })
 
   it("gives the centre of each segment as a midpoint", () => {
-    const { midpoints } = bendPath(source, target, [{ x: 100, y: 0 }, { x: 100, y: 100 }], 8)
+    const { midpoints } = bendPath(source, target, [{ x: 100, y: 0 }, { x: 100, y: 100 }], BEND_RADIUS)
 
     expect(midpoints).toEqual([{ x: 50, y: 0 }, { x: 100, y: 50 }, { x: 150, y: 100 }])
   })
 
   it("draws a straight line with one midpoint when there are no points", () => {
-    expect(bendPath(source, target, [], 8)).toEqual({ path: "M 0 0 L 200 100", labelX: 100, labelY: 50, midpoints: [{ x: 100, y: 50 }] })
+    expect(bendPath(source, target, [], BEND_RADIUS)).toEqual({ path: "M 0 0 L 200 100", labelX: 100, labelY: 50, midpoints: [{ x: 100, y: 50 }] })
   })
 })

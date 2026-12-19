@@ -59,7 +59,7 @@
   --state-fail: #ff6b4e;
   /* Waiting on a person, and the timeout Edge and handle. */
   --state-wait: #f7e463;
-  --edge: #7f7f8a;
+  --edge: #5a5a64;
   /* An Edge a Run took. */
   --edge-taken: #c3c7ff;
   /* A Node's body, under its tint. */
@@ -69,7 +69,7 @@
   --xy-background-color: var(--color-base-100);
   --xy-edge-stroke: var(--edge);
   --xy-edge-stroke-selected: var(--select-ring);
-  --xy-edge-stroke-width: 2;
+  --xy-edge-stroke-width: 1.5;
   --xy-edge-label-background-color: var(--color-base-100);
   --xy-edge-label-color: var(--color-base-content);
   --xy-controls-button-background-color: var(--color-base-200);
@@ -101,7 +101,8 @@
 /* An edge a Run took; after the kind rules, so a taken failure or timeout edge lights too. */
 .react-flow__edge.edge-taken .react-flow__edge-path {
   stroke: var(--edge-taken);
-  stroke-width: 3.5;
+  stroke-width: 2;
+  stroke-dasharray: none;
 }
 /* A handle's look follows its port's kind: out filled, a branch hollow, a timeout amber; a way out is 8px, a way in 7px. */
 .react-flow__handle.handle-out {

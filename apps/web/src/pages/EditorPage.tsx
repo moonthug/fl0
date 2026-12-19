@@ -18,12 +18,13 @@ import { SELECTED_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
 import { useFlowSuggest } from "../lib/useFlowSuggest.ts"
 import { BendEdge, EdgeEditingContext, SmoothBendableEdge, type EdgeEditing } from "../edges/BendEdge.tsx"
 import { LoopEdge } from "../edges/LoopEdge.tsx"
+import { RunEdge } from "../edges/RunEdge.tsx"
 import { NodeCard } from "../nodes/NodeCard.tsx"
 import { RunMarker } from "../nodes/RunMarker.tsx"
 
 const nodeTypes = { step: NodeCard, run: RunMarker }
 // smoothstep replaces React Flow's own, drawn the same, so a selected edge offers a ◦ to add its first bend.
-const edgeTypes = { loop: LoopEdge, bend: BendEdge, smoothstep: SmoothBendableEdge }
+const edgeTypes = { loop: LoopEdge, bend: BendEdge, run: RunEdge, smoothstep: SmoothBendableEdge }
 
 
 // Half a NodeCard, so a dropped node lands centred on the pointer.

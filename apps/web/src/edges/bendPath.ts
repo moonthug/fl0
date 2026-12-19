@@ -2,8 +2,8 @@ export type Point = { x: number; y: number }
 
 export type BendPath = { path: string; labelX: number; labelY: number; midpoints: Point[] }
 
-// How round a bend's corner is drawn, before short segments cap it.
-export const BEND_RADIUS = 8
+// How round every Edge's corner is drawn, before short segments cap it; a smoothstep Edge's borderRadius matches it.
+export const BEND_RADIUS = 10
 
 // Two decimals keep the path short without moving it by a visible amount.
 const num = (v: number) => String(Math.round(v * 100) / 100 || 0)
