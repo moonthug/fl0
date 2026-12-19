@@ -14,6 +14,6 @@ export const configCommand: CliCommand = {
   name: "config",
   similar: ["settings", "env"],
   register: program => program.command("config")
-    .description("show each setting in force and where it came from")
+    .description("show each setting and where it came from")
     .action(exits(showConfig)),
 }

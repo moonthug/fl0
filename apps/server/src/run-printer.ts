@@ -11,6 +11,11 @@ export function printEvent(e: Stamped) {
   switch (e.kind) {
     case "run.started":
       return console.log(`run ${e.runId} · ${e.flowId} v${e.flowVersion}`)
+    case "run.limits": {
+      const nodes = Object.entries(e.nodes ?? {}).map(([id, n]) => `${id} ${[n.budgetUsd !== undefined && `budget $${n.budgetUsd}`, n.maxAttempts !== undefined && `${n.maxAttempts} attempts`].filter(Boolean).join(", ")}`)
+      const parts = [...(e.budgetUsd !== undefined ? [`run budget $${e.budgetUsd}`] : []), ...nodes]
+      return console.log(`  limits by ${e.by}: ${parts.join("; ")}`)
+    }
     case "node.started": {
       const attempt = attempts.get(e.nodeId)
       attempts.delete(e.nodeId)

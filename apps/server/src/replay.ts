@@ -1,4 +1,4 @@
-import { Engine, type Executor, type Executors, MemoryEventLog, type NodeResult, type RunStatus, type Stamped, type Workspace, type Workspaces } from "@fl0/engine"
+import { Engine, type Executor, type Executors, MemoryEventLog, type NodeResult, type RunEvent, type RunStatus, type Stamped, type Workspace, type Workspaces } from "@fl0/engine"
 import { PORTS, type Flow } from "@fl0/graph"
 
 // Both paths as lines in the order they happened: `node <id>`, `edge <id> #<traversal>`, `run failed over`, and last `finished <status>`.
@@ -11,11 +11,18 @@ type Recorded = (NodeResult | { kind: "timed-out" } | { kind: "stopped" }) & { s
 // One run of a node with the Edges taken from it, which the engine logs right after its result; "run" is the Run taking its failure Edge.
 type Step = { nodeId: string; run: number; edges: string[] }
 
-type Folded = { steps: Step[]; results: Map<string, Recorded[]>; trigger?: unknown; workspace?: Workspace; status?: RunStatus; reason?: string }
+type Folded = { steps: Step[]; results: Map<string, Recorded[]>; trigger?: unknown; limits: RunEvent[]; workspace?: Workspace; status?: RunStatus; reason?: string }
+
+// A run.limits event without its attempts: a recorded failure is a node's last attempt, so attempts would make the replay retry it.
+function withoutAttempts({ seq: _seq, at: _at, ...e }: Stamped<Extract<RunEvent, { kind: "run.limits" }>>): RunEvent {
+  const nodes = e.nodes && Object.fromEntries(Object.entries(e.nodes).map(([id, { maxAttempts: _max, ...rest }]) => [id, rest]))
+
+  return { ...e, ...(nodes && { nodes }) }
+}
 
 // Reduces a Run's events to its steps, and to each node's results in the order it had them.
 function fold(events: Stamped[]): Folded {
-  const folded: Folded = { steps: [], results: new Map() }
+  const folded: Folded = { steps: [], results: new Map(), limits: [] }
   const runs = new Map<string, number>()
   const retriedUsd = new Map<string, number>()
   const unfinished = new Set<string>()
@@ -41,6 +48,7 @@ function fold(events: Stamped[]): Folded {
   for (const e of events) {
     if (e.kind === "run.started") folded.trigger = e.trigger
     if (e.kind === "workspace.opened") folded.workspace = e.workspace
+    if (e.kind === "run.limits") folded.limits.push(withoutAttempts(e))
     if (e.kind === "node.started" || e.kind === "node.waiting") unfinished.add(e.nodeId)
     if (e.kind === "node.retrying") retriedUsd.set(e.nodeId, cost(e.nodeId, e.costUsd))
     if (e.kind === "node.finished") result(e.nodeId, { kind: "finished", output: e.output, costUsd: cost(e.nodeId, e.costUsd), sessionId: e.sessionId })
@@ -126,6 +134,8 @@ export async function replayRun(flow: Flow, events: Stamped[]): Promise<ReplayRe
   const log = new MemoryEventLog()
   const engine = new Engine({ log, executors, workspaces, sleep: async () => {} })
   const runId = engine.start(once, recorded.trigger)
+  // The recorded Run's limits, so a budget it was given stops the replay where it stopped the Run.
+  for (const limits of recorded.limits) log.append({ ...limits, runId })
   let outcome = await engine.run(runId, stop.signal)
   while (outcome.status === "waiting") {
     const next = engine.waiting(runId).find(w => timingOut.delete(w.nodeId))

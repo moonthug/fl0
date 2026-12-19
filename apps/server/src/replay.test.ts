@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs"
-import { Engine, type Executor, type Executors, MemoryEventLog, type NodeResult, type Stamped, type Workspaces, basicExecutors } from "@fl0/engine"
+import { Engine, type Executor, type Executors, MemoryEventLog, type NodeResult, type RunEvent, type Stamped, type Workspaces, basicExecutors } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { describeReplay, replayRun } from "./replay.ts"
@@ -12,7 +12,8 @@ const workspaces: Workspaces = { open: async () => ({ type: "shared", path: "" }
 type Script = Record<string, NodeResult[]>
 
 // A Run recorded by a real engine whose executors answer from the script; triggers, decisions and Ends run as they do in fl0.
-async function record(flow: Flow, script: Script = {}, trigger: unknown = {}) {
+// limits, when given, is logged as a run.limits event straight after the Run starts, as fl0 run does.
+async function record(flow: Flow, script: Script = {}, trigger: unknown = {}, limits?: Omit<Extract<RunEvent, { kind: "run.limits" }>, "kind" | "runId" | "by">) {
   const calls = new Map<string, number>()
   const scripted: Executor = {
     run: async node => {
@@ -27,6 +28,7 @@ async function record(flow: Flow, script: Script = {}, trigger: unknown = {}) {
   const executors = { agent: scripted, script: scripted, gate: scripted, store: scripted, human: scripted, trigger: basicExecutors.trigger, decision: basicExecutors.decision } as Executors
   const engine = new Engine({ log, workspaces, executors, sleep: async () => {} })
   const runId = engine.start(flow, trigger)
+  if (limits) log.append({ kind: "run.limits", runId, ...limits, by: "alex" })
   let outcome = await engine.run(runId)
   // Nobody answers a waiting node here, so each times out.
   while (outcome.status === "waiting") outcome = (await engine.timeout(runId, engine.waiting(runId)[0]!.nodeId))!
@@ -160,6 +162,27 @@ describe("replaying a Run", () => {
 
     expect(report.divergence).toBeUndefined()
     expect(report.replayed.at(-1)).toBe("finished stopped")
+  })
+
+  it("replays a Run under the limits it was given, so spend past the Flow's budget doesn't stop it", async () => {
+    const { events, outcome } = await record(line(), { a: [out({}, 3)], b: [out({}, 3)] }, {}, { budgetUsd: 40 })
+    expect(outcome.status).toBe("succeeded")
+
+    const report = await replayRun(line(), events)
+
+    expect(report.divergence).toBeUndefined()
+    expect(report.replayed.at(-1)).toBe("finished succeeded")
+  })
+
+  it("replays a recorded failure once, whatever attempts the Run's limits gave the node", async () => {
+    const guarded = flow([start, script("a"), script("b"), end("done"), end("failed")], [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-done", from: "b", to: "done" }, { id: "run-failed", from: "run", to: "failed" }])
+    const { events, outcome } = await record(guarded, { a: [{ kind: "failed", reason: "boom", cause: "script" }] }, {}, { budgetUsd: 40, nodes: { a: { maxAttempts: 3 } } })
+    expect(events.filter(e => e.kind === "node.retrying")).toHaveLength(2)
+
+    const report = await replayRun(guarded, events)
+
+    expect(report.divergence).toBeUndefined()
+    expect(report.replayed).toEqual(["node start", "edge s-a #1", "node a", "run failed over", "edge run-failed #1", "node failed", `finished ${outcome.status}`])
   })
 
   it("takes the timeout Edge of a node recorded as timed out", async () => {

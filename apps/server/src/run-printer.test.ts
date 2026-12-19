@@ -21,6 +21,16 @@ describe("printEvent", () => {
     expect(lines).toEqual(["succeeded, over budget by $3.00"])
   })
 
+  it("says what limits a Run was given, and who gave them", () => {
+    printEvent(at({ kind: "run.limits", runId: "r", budgetUsd: 40, nodes: { build: { budgetUsd: 8, maxAttempts: 5 }, check: { maxAttempts: 3 } }, by: "alex" }, 0))
+    printEvent(at({ kind: "run.limits", runId: "r", nodes: { build: { budgetUsd: 2.5 } }, by: "sam" }, 1))
+
+    expect(lines).toEqual([
+      "  limits by alex: run budget $40; build budget $8, 5 attempts; check 3 attempts",
+      "  limits by sam: build budget $2.5",
+    ])
+  })
+
   it("says why a node is retried, and times the node from its first attempt", () => {
     const runId = "r"
     printEvent(at({ kind: "node.started", runId, nodeId: "build" }, 0))
