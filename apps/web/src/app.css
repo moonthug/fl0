@@ -103,68 +103,90 @@
   stroke: var(--edge-taken);
   stroke-width: 3.5;
 }
-/* A handle's look follows its port's kind: out filled, a branch hollow, a timeout amber. */
+/* A handle's look follows its port's kind: out filled, a branch hollow, a timeout amber; a way out is 8px, a way in 7px. */
 .react-flow__handle.handle-out {
+  width: 8px;
+  height: 8px;
   background: var(--select-ring);
   border-color: var(--select-ring);
 }
 .react-flow__handle.handle-branch {
+  width: 8px;
+  height: 8px;
   background: var(--color-base-100);
   border: 1.6px solid var(--select-ring);
 }
 .react-flow__handle.handle-timeout {
+  width: 8px;
+  height: 8px;
   background: var(--state-wait);
   border-color: var(--state-wait);
 }
 /* An input: a hollow ring in the neutral line, so it reads as where an edge lands rather than a way out. */
 .react-flow__handle.handle-in {
+  width: 7px;
+  height: 7px;
   background: var(--color-base-100);
   border: 1.5px solid var(--node-line);
+}
+/* An invisible square target on every handle, 22px not 20px: a 20px box's right and bottom edge, exactly 10px off, don't take the press. */
+.react-flow__handle::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%);
+  background: transparent;
+}
+/* A port no edge uses yet is hollow, keeping its ring, and its name is dimmer. */
+.react-flow__handle.handle-unused {
+  background: var(--color-base-100);
+}
+.react-flow__handle.handle-unused .handle-label {
+  color: #9a9aa6;
 }
 /* A loop handle no edge uses, or the no port's spare side, is where an edge may attach but isn't drawn. */
 .react-flow__handle.handle-unseen {
   opacity: 0;
 }
-/* The port's name always shows, inside the node beside its handle, so a branch reads without hovering and never sits on an edge. */
+/* The port's name always shows, outside the shape beside its handle, so a branch reads without hovering and never sits on an edge. */
 .react-flow__handle .handle-label {
+  /* How far an 11px line's baseline sits above its box's bottom, so the offsets below measure to the baseline. */
+  --label-descent: 2px;
   position: absolute;
-  color: var(--color-base-content);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 9px;
-  line-height: 10px;
+  color: #c9c9d2;
+  font-family: var(--font-sans, ui-sans-serif, system-ui, sans-serif);
+  font-size: 11px;
+  line-height: 11px;
+  font-weight: 500;
   white-space: nowrap;
   pointer-events: none;
-  opacity: 0.75;
 }
+/* Above the edge leaving a right handle. */
 .react-flow__handle-right .handle-label {
-  right: calc(100% + 3px);
-  top: 50%;
-  transform: translateY(-50%);
+  left: calc(50% + 9px);
+  bottom: calc(50% + 7px - var(--label-descent));
 }
-/* Beside a top or bottom handle, tucked just inside the edge, so it clears the Node's own text. */
-.react-flow__handle-top .handle-label {
-  top: calc(50% + 2px);
-  left: calc(100% + 3px);
-}
+/* Below a bottom handle, and above a top one, beside the edge. */
 .react-flow__handle-bottom .handle-label {
-  bottom: calc(50% + 2px);
-  left: calc(100% + 3px);
+  left: calc(50% + 8px);
+  bottom: calc(50% - 15px - var(--label-descent));
 }
-/* On a shape's point the name moves further in, to where the shape is wide enough to hold it. */
-.react-flow__handle-right.handle-on-point .handle-label {
-  right: calc(100% + 12px);
+.react-flow__handle-top .handle-label {
+  left: calc(50% + 8px);
+  bottom: calc(50% + 8px - var(--label-descent));
 }
-/* A diamond's chip fills its top point, so the name sits beside the point, in the box's empty corner. */
-.react-flow__handle-top.handle-on-point .handle-label {
-  top: auto;
-  bottom: 0;
-  left: calc(100% + 8px);
+/* The limit's chip, 44x20, sits 14px along a limited edge, so the name moves clear of it: above it off a right handle, past it beside a top or bottom one. */
+.react-flow__handle-right.handle-limited .handle-label {
+  bottom: calc(50% + 12px - var(--label-descent));
 }
-/* Under the diamond's name, which ends 21px above the point. */
-.react-flow__handle-bottom.handle-on-point .handle-label {
-  bottom: calc(100% + 6px);
-  left: 50%;
-  transform: translateX(-50%);
+.react-flow__handle-bottom.handle-limited .handle-label {
+  left: calc(50% + 27px);
+}
+.react-flow__handle-top.handle-limited .handle-label {
+  left: calc(50% + 27px);
 }
 /* A selected edge takes the select ring's colour, as a selected node does, and stands out by width too. */
 .react-flow__edge.selected .react-flow__edge-path {

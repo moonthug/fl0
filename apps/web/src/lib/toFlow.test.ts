@@ -38,18 +38,41 @@ describe("toFlow", () => {
     const bent = { ...flow, edges: [{ ...flow.edges[0]!, points }, { ...flow.edges[1]!, points }] }
     const edges = toFlow(bent).edges
 
-    expect(edges.map(e => [e.type, e.data])).toEqual([["bend", { points }], ["bend", { points }]])
+    expect(edges.map(e => [e.type, e.data])).toEqual([["bend", { points }], ["bend", { points, limit: 1, kind: "out" }]])
   })
 
   it("draws an edge with no points, or an empty list, as before", () => {
     const empty = { ...flow, edges: flow.edges.map(e => ({ ...e, points: [] })) }
 
     expect(toFlow(empty).edges).toEqual(toFlow(flow).edges)
-    expect(toFlow(flow).edges.map(e => e.data)).toEqual([undefined, undefined])
+    expect(toFlow(flow).edges.map(e => e.data)).toEqual([undefined, { limit: 1, kind: "out" }])
   })
 
-  it("labels a self-loop with its label and limit", () => {
-    expect(toFlow(flow).edges.find(e => e.id === "b-b")?.label).toBe("again · max 1")
+  it("labels a self-loop with its label alone, and carries its limit in data for the chip", () => {
+    const edge = toFlow(flow).edges.find(e => e.id === "b-b")
+
+    expect(edge?.label).toBe("again")
+    expect(edge?.data).toMatchObject({ limit: 1 })
+  })
+
+  it("leaves off a label that only repeats its port's name, whatever its case", () => {
+    const gated: Flow = {
+      ...flow,
+      nodes: [...flow.nodes, { id: "g", type: "gate", label: "G", cmd: ["true"], x: 0, y: 200 }] as Flow["nodes"],
+      edges: [
+        { id: "g-a", from: "g", to: "a", port: "fail", label: "Fail", maxTraversals: 3 },
+        { id: "g-b", from: "g", to: "b", port: "pass", label: "retry" },
+        { id: "a-b", from: "a", to: "b", label: "out" },
+      ],
+    }
+    const labels = Object.fromEntries(toFlow(gated).edges.map(e => [e.id, e.label]))
+
+    expect(labels).toEqual({ "g-a": undefined, "g-b": "retry", "a-b": undefined })
+    // So the gate moves its fail name clear of the limit's chip.
+    const gate = toFlow(gated).nodes.find(n => n.id === "g")!
+    expect(gate.type === "step" && gate.data.limited).toEqual(["fail"])
+    expect(toFlow(gated).nodes.find(n => n.id === "a")!.data).not.toHaveProperty("limited")
+    expect(toFlow(gated).edges[0]!.data).toMatchObject({ limit: 3, kind: "branch" })
   })
 })
 

@@ -207,6 +207,14 @@ describe("withRun", () => {
     expect(withRun({ nodes, edges }, o).edges[0]!.animated ?? false).toBe(false)
   })
 
+  it("counts a taken edge whose port-name label was dropped, and joins the count to any other label", () => {
+    const plain: Edge[] = [{ id: "p", source: "a", target: "b" }, { id: "r", source: "a", target: "b", label: "retry" }]
+    const o = overlayOf("r1", [ev({ kind: "edge.taken", edgeId: "p", traversal: 2 }), ev({ kind: "edge.taken", edgeId: "r", traversal: 2 })])
+    const view = withRun({ nodes, edges: plain }, o)
+
+    expect(view.edges.map(e => e.label)).toEqual(["×2", "retry · ×2"])
+  })
+
   it("leaves the canvas untouched without a Run", () => {
     const view = { nodes, edges }
     expect(withRun(view, undefined)).toBe(view)
