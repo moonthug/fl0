@@ -2,7 +2,7 @@
 import "./config/load.ts"
 import { homedir } from "node:os"
 import { serve } from "@hono/node-server"
-import { FlowVersions, openDb } from "@fl0/db"
+import { DbOwnedElsewhere, FlowVersions, openDb } from "@fl0/db"
 import { SkillLibrary, channelRegistry } from "@fl0/engine"
 import { adapters } from "./adapters.ts"
 import { createServer } from "./app.ts"
@@ -22,12 +22,24 @@ const HOST = process.env.FL0_HOST || undefined
 const library = new SkillLibrary(libraryDir)
 // The same skills and adapters as `pnpm fl0 validate`, so the server accepts exactly what the CLI does.
 const flows = new FlowFolder(flowsDir, () => library.names(workRepo), adapters)
-const versions = new FlowVersions(openDb(dbPath, dbOptions))
+// A database another folder's fl0 owns ends the server with that one line, which is what `fl0 up` then shows.
+function openOwn() {
+  try {
+    return openDb(dbPath, dbOptions)
+  } catch (err) {
+    if (!(err instanceof DbOwnedElsewhere)) throw err
+
+    console.error(err.message)
+    process.exit(1)
+  }
+}
+
+const versions = new FlowVersions(openOwn())
 // The same engine and SQLite event log as `fl0 run`, so runs from either show up in both.
 const runs = makeEngine(library)
 // Runs left waiting on a person that no live fl0 watch holds get their timers back, or time out if they're already due;
 // runs left running by a fl0 that is gone go on from their event logs, the node they were in running again.
-const waits = processWaits("serve", openDb(dbPath, dbOptions), { ...runs, load: flowLoader(versions, flows) })
+const waits = processWaits("serve", openOwn(), { ...runs, load: flowLoader(versions, flows) })
 await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()

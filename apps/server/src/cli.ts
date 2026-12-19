@@ -1,5 +1,6 @@
 // First, so fl0.yaml and .fl0/.env are in process.env before paths.ts and the adapters read it.
 import "./config/load.ts"
+import { DbOwnedElsewhere } from "@fl0/db"
 import { browseCommand } from "./cli/commands/browse.ts"
 import { configCommand } from "./cli/commands/config.ts"
 import { downCommand } from "./cli/commands/down.ts"
@@ -23,4 +24,12 @@ const program = buildProgram(commands, release ?? "dev")
 
 // With no command, the help is the answer, and not an error.
 if (process.argv.length <= 2) program.help()
-await program.parseAsync(process.argv)
+try {
+  await program.parseAsync(process.argv)
+} catch (err) {
+  // A database another folder's fl0 owns is a refusal to read, not a crash to trace.
+  if (!(err instanceof DbOwnedElsewhere)) throw err
+
+  console.log(err.message)
+  process.exit(1)
+}

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
 import { SqliteEventLog, openDb } from "@fl0/db"
@@ -33,6 +33,19 @@ function fl0In(dir: string, ...args: string[]) {
 }
 
 describe("fl0 on the command line", () => {
+  it.each([["runs"], ["stop", "run-1"], ["replay", "run-1"]])("refuses a database another folder's fl0 owns in one line, with no stack trace: %s", (...args) => {
+    const [mine, theirs] = [newFolder(), newFolder()]
+    // This folder's fl0.yaml points at the other folder's database, which that folder has claimed.
+    openDb(join(theirs.dir, ".fl0/fl0.sqlite"), { folder: theirs.dir }).$client.close()
+    writeFileSync(join(mine.dir, "fl0.yaml"), `db: ${join(theirs.dir, ".fl0/fl0.sqlite")}\n`)
+    const { code, out, err } = fl0In(mine.dir, ...args)
+
+    expect(code).toBe(1)
+    expect(out).toContain(`belongs to the fl0 in ${realpathSync(theirs.dir)}`)
+    expect(out.trim().split("\n")).toHaveLength(1)
+    expect(err).not.toMatch(/\n\s+at /)
+  }, 30_000)
+
   it("lists every command with one line each", () => {
     const { code, out } = fl0("--help")
     const listed = out.split("Commands:\n")[1]!.trimEnd().split("\n")

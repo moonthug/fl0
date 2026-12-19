@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { RunLeases, dbOwner, openDb, schema } from "@fl0/db"
@@ -140,6 +140,18 @@ describe("fl0 move-db", () => {
       launcher(home, repo)
 
       expect(oldDatabase(repo, home)).toEqual({ from: join(home, "fl0.db") })
+    })
+
+    // The launcher on disk when the move runs is the one from before ADR 0015: the first release after it still writes that one.
+    it("reads the repo out of the launcher as it was written before each fl0 had its own database", () => {
+      const [home, repo, other] = [temp(), temp(), temp()]
+      const before = readFileSync(join(import.meta.dirname, "launcher-before-adr-0015.fixture.sh"), "utf8")
+      seed(join(home, "fl0.db"))
+      mkdirSync(join(home, "bin"), { recursive: true })
+      writeFileSync(join(home, "bin/fl0"), before.replaceAll("__HOME__", home).replaceAll("__REPO__", repo))
+
+      expect(oldDatabase(repo, home)).toEqual({ from: join(home, "fl0.db") })
+      expect(oldDatabase(other, home).reason).toContain(`belonged to the fl0 in ${repo}`)
     })
 
     it("copies any other folder's own .fl0/fl0.db, and asks for --from when there is none to take", () => {
