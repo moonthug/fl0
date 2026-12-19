@@ -140,11 +140,13 @@ describe("a handle's size", () => {
     expect(rule(".react-flow__handle.handle-in")).toMatch(/width:\s*7px;[\s\S]*height:\s*7px;/)
   })
 
-  it("takes a grab from a 20px square centred on it, without looking bigger", () => {
+  it("takes a grab from 10px off its centre in any direction, diagonals too, without looking bigger", () => {
     const hit = rule(".react-flow__handle::before")
     expect(hit).toMatch(/content:\s*"";/)
-    expect(hit).toMatch(/width:\s*20px;/)
-    expect(hit).toMatch(/height:\s*20px;/)
+    // A 24px square: 10px off, even diagonally, lands 2px inside its edge rather than on a circle's rim.
+    expect(hit).toMatch(/width:\s*24px;/)
+    expect(hit).toMatch(/height:\s*24px;/)
+    expect(hit).not.toContain("border-radius")
     expect(hit).toMatch(/translate\(-50%, -50%\)/)
     expect(hit).toMatch(/background:\s*transparent;/)
     expect(hit).not.toContain("pointer-events: none")

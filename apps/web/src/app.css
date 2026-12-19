@@ -129,16 +129,15 @@
   background: var(--color-base-100);
   border: 1.5px solid var(--node-line);
 }
-/* A 20px target round every handle, so it is easy to grab without looking bigger. */
+/* A 24px square target on every handle, so a press 10px off its centre, even diagonally, still grabs it without it looking bigger. */
 .react-flow__handle::before {
   content: "";
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   transform: translate(-50%, -50%);
-  border-radius: 50%;
   background: transparent;
 }
 /* A port no edge uses yet is hollow, keeping its ring, and its name is dimmer. */
