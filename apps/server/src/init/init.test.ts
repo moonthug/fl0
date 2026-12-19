@@ -208,6 +208,30 @@ describe("fl0 init in a folder already set up", () => {
     expect(asked.map(a => a.question)).toContain("github repo")
   })
 
+  it("moves a setting .fl0/.env holds to fl0.yaml, so a new answer isn't lost under the old line", async () => {
+    const { dir, home } = setup()
+    mkdirSync(join(dir, ".fl0"))
+    writeFileSync(join(dir, ".fl0/.env"), "# mine\nFL0_GITHUB_REPO=acme/old\nFL0_ITSAPLAN_TOKEN=old-token\n")
+
+    const { asked } = await init(dir, deps(home), [["Adapters", ["github"]], ["github repo", "acme/new"], ["Remove itsaplan's settings", false]])
+
+    expect(asked.find(a => a.question === "github repo")?.default).toBe("acme/old")
+    expect(read(dir, ".fl0/.env")).toBe("# mine\nFL0_ITSAPLAN_TOKEN=old-token\n")
+    const repo = Fl0Config.load({ cwd: dir, env: {}, home }).settings.find(s => s.name === "FL0_GITHUB_REPO")
+    expect(repo).toMatchObject({ value: "acme/new", source: "fl0.yaml" })
+  })
+
+  it("moves a setting .fl0/.env holds to fl0.yaml when the answer is the one offered", async () => {
+    const { dir, home } = setup()
+    mkdirSync(join(dir, ".fl0"))
+    writeFileSync(join(dir, ".fl0/.env"), "FL0_GITHUB_REPO=acme/old\n")
+
+    await init(dir, deps(home), [["Adapters", ["github"]]])
+
+    expect(read(dir, ".fl0/.env")).toBe("")
+    expect(read(dir, "fl0.yaml")).toContain("repo: acme/old")
+  })
+
   it("removes an adapter unpicked, its settings from fl0.yaml and its variables from .env", async () => {
     const { dir, home } = configured()
     const { code, asked } = await init(dir, deps(home), [["Adapters", ["github"]]])

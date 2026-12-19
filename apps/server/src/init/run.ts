@@ -194,8 +194,11 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
         say(`  ${problem}`)
         continue
       }
+      // .fl0/.env wins over fl0.yaml, so a line there would hide the answer: the value moves to fl0.yaml.
+      const inFile = s.env !== undefined && dotenv[s.env] !== undefined
+      if (inFile && !plan.envRemove.includes(s.env!)) plan.envRemove.push(s.env!)
       // A default nobody wrote down stays unwritten.
-      if (!(written === undefined && answer === s.default)) {
+      if (!(written === undefined && answer === s.default && !inFile)) {
         setYaml(["adapters", id, ...s.key.split(".")], answer)
         if (s.env) shellWins(s.env, "fl0.yaml", answer)
       }
