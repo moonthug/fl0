@@ -110,14 +110,15 @@ export class Project {
     const last = this.read()
     if (!last) return false
 
-    // After a reboot the ids may belong to other programs, so only processes this fl0 started are stopped.
-    const ours = last.pids.filter(pid => isAlive(pid) && this.owns(pid))
+    // After a reboot the ids may belong to other programs, so only this folder's fl0 processes are stopped.
+    const ours = last.pids.filter(pid => this.owns(pid))
     for (const pid of ours) signal(pid, "SIGTERM")
 
     const deadline = Date.now() + 15_000
     while (ours.some(isAlive) && Date.now() < deadline) await pause(100)
     for (const pid of ours.filter(isAlive)) signal(pid, "SIGKILL")
-    writeFileSync(this.file, `${JSON.stringify({ ...last, pids: [] }, null, 2)}\n`)
+    // One still running stays on record, so a later down can try it again.
+    writeFileSync(this.file, `${JSON.stringify({ ...last, pids: last.pids.filter(isAlive) }, null, 2)}\n`)
 
     return ours.length > 0
   }
@@ -140,7 +141,8 @@ export class Project {
 
   // Asked through the web app, so it covers both; and it must name this folder, since another fl0 may have taken the port.
   private async isReady({ url, pids }: Instance): Promise<boolean> {
-    if (!pids.length) return false
+    // A server left by another start may answer for this folder, so the recorded processes must be its own and running.
+    if (!pids.length || !pids.every(pid => this.owns(pid))) return false
 
     try {
       const res = await fetch(`${url}/api/health`, { signal: AbortSignal.timeout(3000) })
@@ -178,9 +180,11 @@ export class Project {
     return child.pid
   }
 
+  // Told by the folder in its environment, not its path: another release or checkout of fl0 may have started it.
   private owns(pid: number): boolean {
     try {
-      return execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).includes(join(this.root, "apps/"))
+      // The whole value, so a folder whose path starts with this one's isn't taken for it.
+      return `${execFileSync("ps", ["eww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).trim()} `.includes(` FL0_CWD=${this.dir} `)
     } catch {
       return false
     }
@@ -224,7 +228,8 @@ function listenOn(port: number): Promise<number> {
   return new Promise((done, fail) => {
     const probe = createServer()
     probe.once("error", fail)
-    probe.listen(port, () => {
+    // The address the server binds: the wildcard one can look free while 127.0.0.1 is taken.
+    probe.listen(port, "127.0.0.1", () => {
       const found = (probe.address() as { port: number }).port
       probe.close(() => done(found))
     })
