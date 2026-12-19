@@ -1,7 +1,7 @@
 import type { RunSummary } from "@fl0/db"
 import type { RunEvent, RunStatus, Stamped } from "@fl0/engine"
 import { describe, expect, it } from "vitest"
-import { buildScorecard, finishedRunsOf, formatScorecard, parsePrUrl, scoreRun, type PrOutcome, type ScoredRun } from "./scorecard.ts"
+import { buildScorecard, finishedRunsOf, formatScorecard, parsePrUrl, prStateFrom, scoreRun, type PrOutcome, type ScoredRun } from "./scorecard.ts"
 
 // Omit over a union keeps only the keys every member has, so each node event is taken apart on its own.
 type Step = Extract<RunEvent, { kind: `node.${string}` }> extends infer E ? (E extends unknown ? Omit<E, "runId"> : never) : never
@@ -78,6 +78,44 @@ describe("parsePrUrl", () => {
   it("reads the repo and number", () => {
     expect(parsePrUrl(pr(42))).toEqual({ repo: "acme/widgets", number: 42 })
     expect(parsePrUrl("https://example.com/x")).toBeUndefined()
+  })
+})
+
+describe("prStateFrom", () => {
+  // A readPullRequest that answers from a table by PR number and records what it was asked.
+  const stubbed = (states: Record<number, { open: boolean; merged: boolean }>) => {
+    const asked: unknown[] = []
+    const op = {
+      input: { parse: (input: unknown) => ({ ...(input as object), intervalSec: 3 }) },
+      run: async (input: unknown) => {
+        asked.push(input)
+        return { title: "t", ...states[(input as { number: number }).number]! }
+      },
+    }
+
+    return { op, asked }
+  }
+
+  it("reads merged, closed and open from what the GitHub op says of the PR", async () => {
+    const { op } = stubbed({ 1: { open: false, merged: true }, 2: { open: false, merged: false }, 3: { open: true, merged: false } })
+    const prState = prStateFrom(op)
+
+    expect(await Promise.all([prState(pr(1)), prState(pr(2)), prState(pr(3))])).toEqual(["merged", "closed", "open"])
+  })
+
+  it("asks for the URL's repo and number, without waiting for GitHub to work out whether the PR merges", async () => {
+    const { op, asked } = stubbed({ 42: { open: true, merged: false } })
+    await prStateFrom(op)(pr(42))
+
+    expect(asked).toEqual([{ repo: "acme/widgets", number: 42, timeoutSec: 0, intervalSec: 3 }])
+  })
+
+  it("reads nothing for a URL that isn't a PR's, or when the adapter has no such op", async () => {
+    const { op, asked } = stubbed({})
+
+    expect(await prStateFrom(op)("https://example.com/x")).toBeUndefined()
+    expect(await prStateFrom(undefined)(pr(1))).toBeUndefined()
+    expect(asked).toEqual([])
   })
 })
 
