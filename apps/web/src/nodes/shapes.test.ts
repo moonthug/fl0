@@ -1,10 +1,8 @@
 import { NODE_TYPES } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
-import { CONTENT_WIDTH, CORNER, SHAPES, contains, frame, outline, sideInset, type ShapeKind } from "./shapes.ts"
+import { CORNER, SHAPES, SIZE, contains, face, lid, outline, sideInset, type ShapeKind } from "./shapes.ts"
 
-const KINDS = Object.keys(CONTENT_WIDTH) as ShapeKind[]
-// A one-line label, a two-line label, and a label with skills under it.
-const HEIGHTS = [36, 54, 80]
+const KINDS = Object.keys(SIZE) as ShapeKind[]
 
 describe("SHAPES", () => {
   it("gives every node type its flowchart symbol", () => {
@@ -29,39 +27,106 @@ describe("SHAPES", () => {
   })
 })
 
+describe("SIZE", () => {
+  it("gives each shape one size, whatever its content", () => {
+    expect(SIZE).toEqual({
+      terminator: { width: 188, height: 52 },
+      process: { width: 188, height: 60 },
+      preparation: { width: 196, height: 60 },
+      decision: { width: 176, height: 88 },
+      cylinder: { width: 188, height: 70 },
+      manual: { width: 200, height: 60 },
+      predefined: { width: 196, height: 60 },
+    })
+  })
+
+  it("steps a hexagon's points in 18px and a trapezoid's corners 18px, and gives a cylinder a 7px lid", () => {
+    expect(outline("preparation", SIZE.preparation, 0).outline).toContain("M 18 0 L 178 0 L 196 30")
+    expect(outline("manual", SIZE.manual, 0).outline).toBe("M 0 0 L 200 0 L 182 60 L 18 60 Z")
+    expect(sideInset("manual", SIZE.manual)).toBe(9)
+    expect(lid(SIZE.cylinder.height)).toBe(7)
+  })
+})
+
+const corners = (b: { left: number; top: number; width: number; height: number }) => [
+  { x: b.left, y: b.top },
+  { x: b.left + b.width, y: b.top },
+  { x: b.left, y: b.top + b.height },
+  { x: b.left + b.width, y: b.top + b.height },
+]
+// The tightest corner a box of each kind is drawn with.
+const RADIUS: Partial<Record<ShapeKind, number>> = { process: 14, predefined: 5 }
+
+describe("face", () => {
+  it.each(KINDS)("puts the %s's chip inside the shape", kind => {
+    const { chip } = face(kind)
+    for (const c of corners({ ...chip, width: chip.size, height: chip.size })) expect(contains(kind, SIZE[kind], c, RADIUS[kind]), JSON.stringify(c)).toBe(true)
+  })
+
+  it.each(KINDS.filter(k => k !== "decision"))("puts the %s's text box inside the shape, 36px right of the chip's left edge and centred on it", kind => {
+    const { chip, text } = face(kind)
+    for (const c of corners(text)) expect(contains(kind, SIZE[kind], c, RADIUS[kind]), JSON.stringify(c)).toBe(true)
+    expect(text.left).toBe(chip.left + 36)
+    expect(text.top + text.height / 2).toBe(chip.top + chip.size / 2)
+    // Two lines of name and a detail line.
+    expect(text.height).toBe(44)
+    expect(text.width).toBeGreaterThanOrEqual(78)
+  })
+
+  it("puts a 26px chip 13px in from the shape's side at mid-height, past a point, a slant or a bar", () => {
+    const left = Object.fromEntries(KINDS.filter(k => k !== "decision").map(k => [k, face(k).chip.left]))
+    expect(left).toEqual({ terminator: 13, process: 13, preparation: 31, cylinder: 13, manual: 22, predefined: 23 })
+    for (const kind of KINDS.filter(k => k !== "decision")) {
+      expect(face(kind).chip).toMatchObject({ size: 26, radius: 7, icon: 16 })
+      expect(face(kind).chip.top).toBe((SIZE[kind].height - 26) / 2 + (kind === "cylinder" ? 4 : 0))
+    }
+  })
+
+  it("centres a diamond's smaller chip above the middle and its one-line name 15px below, at most 112px wide", () => {
+    const { chip, text, centred } = face("decision")
+    expect(centred).toBe(true)
+    expect(chip).toMatchObject({ size: 24, radius: 6.5, icon: 15 })
+    expect(chip.left + chip.size / 2).toBe(88)
+    expect(chip.top + chip.size).toBeLessThan(text.top)
+    expect(text.width).toBe(112)
+    expect(text.left + text.width / 2).toBe(88)
+    const mid = text.top + text.height / 2
+    expect(mid).toBe(44 + 15)
+    // The diamond is wide enough for the name along its middle line.
+    expect(contains("decision", SIZE.decision, { x: text.left, y: mid })).toBe(true)
+    expect(contains("decision", SIZE.decision, { x: text.left + text.width, y: mid })).toBe(true)
+  })
+
+  it("keeps the text clear of the port names drawn inside the shape", () => {
+    // 9px mono is 5.4px a letter; a side handle is 6px wide and its name 3px from it, 12px on a point.
+    const named = { preparation: SIZE.preparation.width - 3 - 12 - 4 * 5.4, manual: SIZE.manual.width - 9 - 3 - 3 - 8 * 5.4 }
+    expect(face("preparation").text.left + face("preparation").text.width).toBeLessThanOrEqual(named.preparation)
+    expect(face("manual").text.left + face("manual").text.width).toBeLessThanOrEqual(named.manual)
+    // A gate's fail and a human's timeout sit at three quarters of the width, their names beside them.
+    expect(face("preparation").text.left + face("preparation").text.width).toBeLessThanOrEqual(0.75 * SIZE.preparation.width + 3)
+    expect(face("manual").text.left + face("manual").text.width).toBeLessThanOrEqual(0.75 * SIZE.manual.width + 3)
+  })
+})
+
 describe.each(KINDS)("%s", kind => {
-  describe.each(HEIGHTS)("with content %dpx tall", height => {
-    const content = { width: CONTENT_WIDTH[kind], height }
-    const box = frame(kind, content)
-    const left = (box.width - content.width) / 2
+  const box = SIZE[kind]
 
-    it("fits the content inside the shape", () => {
-      const corners = [
-        { x: left, y: box.contentY },
-        { x: left + content.width, y: box.contentY },
-        { x: left, y: box.contentY + height },
-        { x: left + content.width, y: box.contentY + height },
-      ]
-      for (const corner of corners) expect(contains(kind, box, corner), JSON.stringify(corner)).toBe(true)
-    })
+  it("puts the side handles on the shape's edge at mid-height", () => {
+    const inset = sideInset(kind, box)
+    const y = box.height / 2
+    expect(contains(kind, box, { x: inset, y })).toBe(true)
+    expect(contains(kind, box, { x: inset - 1, y })).toBe(false)
+    expect(contains(kind, box, { x: box.width - inset, y })).toBe(true)
+    expect(contains(kind, box, { x: box.width - inset + 1, y })).toBe(false)
+  })
 
-    it("puts the side handles on the shape's edge at mid-height", () => {
-      const inset = sideInset(kind, box)
-      const y = box.height / 2
-      expect(contains(kind, box, { x: inset, y })).toBe(true)
-      expect(contains(kind, box, { x: inset - 1, y })).toBe(false)
-      expect(contains(kind, box, { x: box.width - inset, y })).toBe(true)
-      expect(contains(kind, box, { x: box.width - inset + 1, y })).toBe(false)
-    })
+  it("puts the bottom handles on the shape's edge", () => {
+    expect(contains(kind, box, { x: box.width / 2, y: box.height })).toBe(true)
+    expect(contains(kind, box, { x: box.width / 2, y: box.height + 1 })).toBe(false)
+  })
 
-    it("puts the bottom handles on the shape's edge", () => {
-      expect(contains(kind, box, { x: box.width / 2, y: box.height })).toBe(true)
-      expect(contains(kind, box, { x: box.width / 2, y: box.height + 1 })).toBe(false)
-    })
-
-    it("leaves room for edges between nodes on the 300px grid", () => {
-      expect(box.width).toBeLessThanOrEqual(250)
-    })
+  it("leaves at least 100px between nodes on the 300px grid", () => {
+    expect(box.width).toBeLessThanOrEqual(200)
   })
 
   it("draws a closed outline with real numbers, at node and icon size", () => {

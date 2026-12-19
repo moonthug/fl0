@@ -18,25 +18,21 @@ export const SHAPES: Record<NodeType, { kind: ShapeKind }> = {
 // A box's corner radius at node size, so an agent and a script, both a process, differ without colour.
 export const CORNER: Partial<Record<NodeType, number>> = { agent: 14, script: 3, subflow: 5 }
 
-// Width given to a node's label; narrow shapes get less so the whole node stays within the 300px grid of flows/.
-export const CONTENT_WIDTH: Record<ShapeKind, number> = {
-  terminator: 150,
-  process: 168,
-  preparation: 160,
-  decision: 110,
-  cylinder: 168,
-  manual: 140,
-  predefined: 156,
+export type Size = { width: number; height: number }
+
+// One size per shape, whatever the Node says, so Nodes line up and none is wider than 200px on the shipped Flows' 300px grid.
+export const SIZE: Record<ShapeKind, Size> = {
+  terminator: { width: 188, height: 52 },
+  process: { width: 188, height: 60 },
+  preparation: { width: 196, height: 60 },
+  decision: { width: 176, height: 88 },
+  cylinder: { width: 188, height: 70 },
+  manual: { width: 200, height: 60 },
+  predefined: { width: 196, height: 60 },
 }
 
-const PAD_X = 12
-// Room above and below the content for the name of a port on the top or bottom side.
-const PAD_Y = 16
-// Room beside the content for the name of the port on the right side.
-const GUTTER = 26
 const BAR = 10
 
-type Size = { width: number; height: number }
 type Point = { x: number; y: number }
 
 // How far a hexagon's points or a trapezoid's bottom corners step in, kept modest on tall nodes.
@@ -47,34 +43,49 @@ export const bar = (width: number) => Math.min(width * 0.12, BAR)
 const LID = 7
 export const lid = (height: number) => Math.min(height * 0.15, LID)
 
-// The node's outer size for content of this size, and where the content's top sits, so the content fits inside the shape.
-export function frame(kind: ShapeKind, content: Size): Size & { contentY: number } {
-  const { width: cw, height: ch } = content
-  const h = ch + 2 * PAD_Y
-  switch (kind) {
-    case "process":
-      return { width: cw + 2 * GUTTER, height: h, contentY: PAD_Y }
-    case "predefined":
-      return { width: cw + 2 * (BAR + GUTTER), height: h, contentY: PAD_Y }
-    case "terminator": {
-      // Its only port is on the right, in the round end, so it needs no room above or below.
-      const slim = ch + 20
+type Box = { left: number; top: number; width: number; height: number }
+export type Face = { chip: { left: number; top: number; size: number; radius: number; icon: number }; text: Box; centred: boolean }
 
-      return { width: cw + slim, height: slim, contentY: 10 }
-    }
-    case "manual":
-      // A human's answered port has the longest name, so it gets the most room.
-      return { width: cw + 2 * slant(h) + 2 * GUTTER + 8, height: h, contentY: PAD_Y }
-    case "preparation":
-      // The slant already keeps the content off the sides, so the port's name needs less room than in a box.
-      return { width: cw + 2 * slant(h) + 2 * GUTTER - 12, height: h, contentY: PAD_Y }
-    case "decision":
-      // A box of half the diamond's width and height fits inside it; the padding keeps the corners off the edges.
-      return { width: 2 * cw + 2 * PAD_X, height: 2 * ch + 2 * PAD_Y, contentY: ch / 2 + PAD_Y }
-    case "cylinder":
-      // The lid's far rim and near rim sit above the content, its bottom curve below.
-      return { width: cw + 2 * GUTTER, height: ch + PAD_Y + 3 * LID, contentY: 2 * LID + PAD_Y / 2 }
+const CHIP = { size: 26, radius: 7, icon: 16 }
+const DIAMOND_CHIP = { size: 24, radius: 6.5, icon: 15 }
+// From the shape's side at mid-height to the chip, and from the chip's left edge to the name.
+const CHIP_INSET = 13
+const NAME_OFFSET = 36
+// Two 15px lines of name over a 14px detail line.
+const TEXT_HEIGHT = 44
+// A 30px rise would push the chip's corners through the diamond's line; 24px keeps them inside it.
+const DIAMOND_CHIP_RISE = 24
+const DIAMOND_NAME = { drop: 15, width: 112, height: 16 }
+
+// Where the text stops on the right: short of the round end, the side, a bar, or a port's name inside the shape.
+const TEXT_RIGHT: Record<Exclude<ShapeKind, "decision">, number> = {
+  terminator: 26,
+  process: CHIP_INSET,
+  cylinder: CHIP_INSET,
+  predefined: BAR + CHIP_INSET,
+  // A gate's pass is named 12px in from its point, and its fail beside the handle at three quarters of its width.
+  preparation: 46,
+  // A human's answered is the longest name, and its timeout sits at three quarters of its width.
+  manual: 64,
+}
+
+// Where a Node's chip and text sit in its shape: the one geometry NodeCard draws and the tests check.
+export function face(kind: ShapeKind): Face {
+  const { width, height } = SIZE[kind]
+  if (kind === "decision") {
+    const chip = { left: (width - DIAMOND_CHIP.size) / 2, top: height / 2 - DIAMOND_CHIP_RISE - DIAMOND_CHIP.size / 2, ...DIAMOND_CHIP }
+    const text = { left: (width - DIAMOND_NAME.width) / 2, top: height / 2 + DIAMOND_NAME.drop - DIAMOND_NAME.height / 2, width: DIAMOND_NAME.width, height: DIAMOND_NAME.height }
+
+    return { chip, text, centred: true }
   }
+  // Past a hexagon's point, a trapezoid's slant at mid-height, or a subflow's bar.
+  const past = kind === "preparation" ? slant(height) : kind === "manual" ? slant(height) / 2 : kind === "predefined" ? BAR : 0
+  // A cylinder's face sits lower, under its lid.
+  const drop = kind === "cylinder" ? 4 : 0
+  const chip = { left: CHIP_INSET + past, top: (height - CHIP.size) / 2 + drop, ...CHIP }
+  const left = chip.left + NAME_OFFSET
+
+  return { chip, text: { left, top: (height - TEXT_HEIGHT) / 2 + drop, width: width - TEXT_RIGHT[kind] - left, height: TEXT_HEIGHT }, centred: false }
 }
 
 // How far in from the box's left and right sides the shape's edge is at mid-height, where the side handles sit.

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { NODE_TYPES } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { bar, contains, lid, SHAPES } from "../nodes/shapes.ts"
-import { ICON, iconBox, MINI_CORNER, Palette, SHAPE, STROKE, strokeOf } from "./Palette.tsx"
+import { CHIP, chipBox, MINI_CORNER, Palette, SHAPE, STROKE, strokeOf } from "./Palette.tsx"
 
 const markup = renderToStaticMarkup(createElement(Palette, { onAdd: () => {} }))
 
@@ -23,23 +23,26 @@ function shapeWrapper(html: string): { open: string; inner: string } {
   return { open: html.slice(tagStart, tagEnd), inner: html.slice(tagEnd, html.indexOf("</span>", tagEnd)) }
 }
 
-describe("Palette icon geometry", () => {
-  // The icon's box grown by the stroke and 1px, so the icon clears each line's drawn edge.
-  const grown = (type: (typeof NODE_TYPES)[number]) => {
-    const margin = strokeOf(type) + 1
-    const { left, top } = iconBox(SHAPES[type].kind)
-    return { left: left - margin, top: top - margin, right: left + ICON + margin, bottom: top + ICON + margin }
+describe("Palette chip geometry", () => {
+  const box = (type: (typeof NODE_TYPES)[number]) => {
+    const { left, top } = chipBox(SHAPES[type].kind)
+    return { left, top, right: left + CHIP.size, bottom: top + CHIP.size }
   }
 
-  it.each(NODE_TYPES)("%s icon sits clear inside its outline", type => {
-    const { left, top, right, bottom } = grown(type)
-    const corners = [{ x: left, y: top }, { x: right, y: top }, { x: right, y: bottom }, { x: left, y: bottom }]
+  it("is a 20px chip with a 13px icon", () => expect(CHIP).toEqual({ size: 20, radius: 5.5, icon: 13 }))
+
+  it.each(NODE_TYPES)("%s chip sits inside its outline, clear of the line", type => {
+    const margin = strokeOf(type)
+    const { left, top, right, bottom } = box(type)
+    const corners = [{ x: left - margin, y: top - margin }, { x: right + margin, y: top - margin }, { x: right + margin, y: bottom + margin }, { x: left - margin, y: bottom + margin }]
     for (const corner of corners) expect(contains(SHAPES[type].kind, SHAPE, corner, MINI_CORNER[type]), JSON.stringify(corner)).toBe(true)
   })
 
-  it.each(NODE_TYPES)("%s icon clears the shape's inner lines", type => {
-    const { left, top, right } = grown(type)
+  it.each(NODE_TYPES)("%s chip is centred, a cylinder's 3px lower, under its lid", type => {
+    const { left, top, right } = box(type)
     const kind = SHAPES[type].kind
+    expect(left).toBe(21)
+    expect(top).toBe(kind === "cylinder" ? 14 : 11)
     // The lid's near rim is lowest mid-width, at the top inset plus the lid's full depth.
     if (kind === "cylinder") expect(top).toBeGreaterThanOrEqual(strokeOf(type) / 2 + 2 * lid(SHAPE.height))
     if (kind === "predefined") {
@@ -50,14 +53,14 @@ describe("Palette icon geometry", () => {
 })
 
 describe("Palette rows", () => {
-  it.each(NODE_TYPES)("%s draws its icon inside the shape, not beside the name", type => {
+  it.each(NODE_TYPES)("%s draws its icon in a chip of its hue inside the shape, not beside the name", type => {
     const html = row(type)
     const { inner } = shapeWrapper(html)
-    // The NodeShape svg and the icon svg, both inside the wrapper.
-    expect(inner.match(/<svg/g)).toHaveLength(2)
-    expect(inner).toContain(`width="${ICON}"`)
-    const { left, top } = iconBox(SHAPES[type].kind)
-    expect(inner).toContain(`style="left:${left}px;top:${top}px"`)
+    const { left, top } = chipBox(SHAPES[type].kind)
+    expect(inner).toMatch(new RegExp(`<span class="[^"]*\\bbg-node-${type}\\b[^"]*"`))
+    expect(inner).toContain(`style="width:20px;height:20px;border-radius:5.5px;left:${left}px;top:${top}px"`)
+    expect(inner).toMatch(/<svg[^>]*width="13"/)
+    // The NodeShape svg and the chip's icon.
     expect(html.match(/<svg/g)).toHaveLength(2)
 
     const name = html.match(/<span class="[^"]*font-semibold[^"]*">([\s\S]*?)<\/span>/)
