@@ -48,11 +48,11 @@ export function BendHandles({ id, points, midpoints }: { id: string; points: rea
 
   return (
     <EdgeLabelRenderer>
-      {/* Bend handles are drawn in --select-ring from app.css, #ececf1, as their edge is while selected. */}
+      {/* Bend handles take the select ring's colour, as their edge does while selected. */}
       {midpoints.map(m => (
         <div
           key={`mid-${m.insertAt}`}
-          className="nodrag nopan pointer-events-auto absolute left-0 top-0 size-2.5 cursor-copy rounded-full border border-[#ececf1] bg-base-100 hover:bg-[#ececf1]"
+          className="nodrag nopan pointer-events-auto absolute left-0 top-0 size-2.5 cursor-copy rounded-full border border-[color:var(--select-ring)] bg-base-100 hover:bg-[color:var(--select-ring)]"
           style={place(m)}
           onPointerDown={e => drag(e, m.insertAt, true)}
           title="Drag to add a bend point"
@@ -62,7 +62,7 @@ export function BendHandles({ id, points, midpoints }: { id: string; points: rea
       {points.map((p, i) => (
         <div
           key={`point-${i}`}
-          className="nodrag nopan pointer-events-auto absolute left-0 top-0 size-3.5 cursor-move rounded-full border-2 border-base-100 bg-[#ececf1]"
+          className="nodrag nopan pointer-events-auto absolute left-0 top-0 size-3.5 cursor-move rounded-full border-2 border-base-100 bg-[color:var(--select-ring)]"
           style={place(p)}
           onPointerDown={e => drag(e, i, false)}
           onDoubleClick={e => {

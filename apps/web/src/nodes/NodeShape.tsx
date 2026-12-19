@@ -14,11 +14,11 @@ const tone: Record<NodeType, { fill: string; line: string }> = {
   end: { fill: "fill-node-end/6", line: "stroke-node-end/85" },
 }
 
+// Only a Node on the canvas is ever selected, so the ring reads its token.
+const RING = "fill-none stroke-[color:var(--select-ring)]"
 // The palette draws these outside .react-flow, where the canvas's tokens aren't set, so each restates its token from app.css.
 // --node-fill
 const BODY = "fill-[#1a1a1f]"
-// --select-ring
-const RING = "fill-none stroke-[#ececf1]"
 // --state-fail
 const FAIL_LINE = "stroke-[#ff6b4e]"
 // A failed End is drawn in the failure colour, so how a branch ends shows at a glance.

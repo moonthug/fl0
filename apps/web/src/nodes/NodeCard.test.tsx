@@ -132,12 +132,12 @@ describe("a Node's drawing", () => {
 
   it("rings a selected Node in white along its shape, 3px clear of its line", () => {
     const [ring, gap, body, shape] = paths(card("agent", { selected: true }))
-    expect(ring!.cls).toBe("fill-none stroke-[#ececf1]")
+    expect(ring!.cls).toBe("fill-none stroke-[color:var(--select-ring)]")
     expect(ring!.tag).toContain('stroke-width="12"')
     expect(gap!.cls).toBe("fill-none stroke-base-100")
     expect(gap!.tag).toContain('stroke-width="7.5"')
     expect(new Set([ring!.d, gap!.d, body!.d, shape!.d]).size).toBe(1)
-    expect(card("agent")).not.toContain("stroke-[#ececf1]")
+    expect(card("agent")).not.toContain("--select-ring")
   })
 
   it("keeps a selected End's ring 3px clear of its heavier line", () => {

@@ -38,6 +38,16 @@ describe("what is drawn on the canvas", () => {
     expect(text).not.toMatch(/border-dashed|outline-dashed|strokeDasharray|stroke-dasharray|\banimated\b/)
   })
 
+  it.each(sources)("$name reads the select ring from its token, so it changes with a selected Edge", ({ text }) => {
+    expect(text).not.toMatch(/#ececf1/i)
+  })
+
+  it("draws a selected Edge's bend handles in the select ring", () => {
+    const bend = sources.find(s => s.name === "BendEdge.tsx")!.text
+    expect(bend).toContain("border-[color:var(--select-ring)] bg-base-100 hover:bg-[color:var(--select-ring)]")
+    expect(bend).toContain("border-base-100 bg-[color:var(--select-ring)]")
+  })
+
   it.each(sources)("$name keeps the theme's primary, the agent's indigo, off the canvas", ({ text }) => {
     expect(text).not.toMatch(/\b(border|bg|text|fill|stroke|outline|badge)-primary\b|#8592ff/)
   })
