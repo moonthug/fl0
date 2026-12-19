@@ -145,7 +145,8 @@ export function findFolder(cwd: string): string | undefined {
 function nearest(cwd: string, file: string): string | undefined {
   for (let at = resolve(cwd); ; at = dirname(at)) {
     if (existsSync(join(at, file))) return at
-    if (dirname(at) === at) return undefined
+    // A git checkout's or worktree's top ends the search, so a Run's worktree inside a folder never loads that folder's fl0.
+    if (existsSync(join(at, ".git")) || dirname(at) === at) return undefined
   }
 }
 
@@ -199,7 +200,7 @@ function yamlSettings(yaml: Fl0Yaml, folder: string, home: string): Setting[] {
   const settings: Setting[] = [
     // The folder is the repo its Flows work on, as `fl0 up` already has it.
     set("FL0_REPO", folder),
-    yaml.db ? set("FL0_DB", path(yaml.db), "db") : set("FL0_DB", defaultDb(folder)),
+    yaml.db ? set("FL0_DB", path(yaml.db), "db") : set("FL0_DB", join(folder, DEFAULT_DB)),
     yaml.flows ? set("FL0_FLOWS", path(yaml.flows), "flows") : set("FL0_FLOWS", join(folder, ".fl0/flows")),
     yaml.worktrees ? set("FL0_WORKTREES", path(yaml.worktrees), "worktrees") : set("FL0_WORKTREES", join(folder, ".fl0/worktrees")),
   ]
@@ -211,13 +212,8 @@ function yamlSettings(yaml: Fl0Yaml, folder: string, home: string): Setting[] {
   return settings
 }
 
-// A folder whose Runs are already in .fl0/fl0.db keeps them there.
-function defaultDb(folder: string): string {
-  const legacy = join(folder, ".fl0/fl0.db")
-  const current = join(folder, ".fl0/fl0.sqlite")
-
-  return existsSync(legacy) && !existsSync(current) ? legacy : current
-}
+// An old .fl0/fl0.db is never picked, since it may be stale; fl0 move-db copies the live one here.
+export const DEFAULT_DB = ".fl0/fl0.sqlite"
 
 // adapters.github.app.id becomes FL0_GITHUB_APP_ID, the variable the adapter reads today.
 function adapterSettings(id: string, values: Record<string, unknown>, path: (value: string) => string, keys: string[] = []): Setting[] {

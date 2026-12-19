@@ -16,7 +16,7 @@ claude --plugin-dir <fl0 repo>/apps/claude-plugin   # a session with the plugin 
 | Path | What it is |
 |---|---|
 | `.fl0/flows/` | The folder's Flows; a new folder starts with `agent-smoke`. The only part git doesn't ignore |
-| `.fl0/fl0.db` | Its Runs |
+| `.fl0/fl0.sqlite` | Its Runs, which no other folder's fl0 opens |
 | `.fl0/worktrees/` | Its Runs' worktrees |
 | `.fl0/server.json`, `.fl0/server.log` | Where the server and canvas are, and what they printed |
 

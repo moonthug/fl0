@@ -5,16 +5,17 @@ import { dirname, resolve } from "node:path"
 
 export const repoRoot = resolve(import.meta.dirname, "../../..")
 export const libraryDir = resolve(repoRoot, "library")
-// FL0_FLOWS points the server at another folder, so a trial save never touches the repo's own flows/.
-export const flowsDir = process.env.FL0_FLOWS ?? resolve(repoRoot, "flows")
-// fl0's own folder: releases, the pinned link, the launcher and run worktrees.
+// fl0's own folder: releases, the pinned link and the launcher, and nothing a Run writes (ADR 0015).
 export const fl0Home = process.env.FL0_HOME ?? resolve(homedir(), ".fl0")
 export const releasesDir = resolve(fl0Home, "releases")
-// The repo flows work on; the launcher points a pinned release back at the fl0 checkout it was cut from.
+// The folder this fl0 is local to, and the repo its Flows work on; fl0.yaml or the launcher sets it.
 export const workRepo = process.env.FL0_REPO ?? repoRoot
-// Run worktrees live outside the checkout, so its own typecheck and tests never pick them up.
-export const worktreesDir = process.env.FL0_WORKTREES ?? resolve(fl0Home, "worktrees")
-export const dbPath = process.env.FL0_DB ?? resolve(repoRoot, ".fl0/fl0.db")
+// All the folder's own, so two folders' fl0s never share a file; this checkout keeps its Flows in flows/.
+export const flowsDir = process.env.FL0_FLOWS ?? (workRepo === repoRoot ? resolve(repoRoot, "flows") : resolve(workRepo, ".fl0/flows"))
+export const worktreesDir = process.env.FL0_WORKTREES ?? resolve(workRepo, ".fl0/worktrees")
+export const dbPath = process.env.FL0_DB ?? resolve(workRepo, ".fl0/fl0.sqlite")
+// Every opener claims the database for this folder, and is refused one another folder owns.
+export const dbOptions = { folder: workRepo }
 
 const real = (path: string) => {
   try {

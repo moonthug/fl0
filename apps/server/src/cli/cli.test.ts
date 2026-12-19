@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { nearest } from "./suggest.ts"
 
 const server = resolve(import.meta.dirname, "../..")
-const COMMANDS = ["up", "down", "validate", "flows", "run", "runs", "replay", "watch", "stop", "release", "browse", "config"]
+const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "watch", "stop", "move-db", "release", "browse", "config"]
 
 // A fl0.yaml folder of its own, with its database where fl0 keeps it.
 function newFolder() {

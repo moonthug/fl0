@@ -2,7 +2,7 @@ import { FlowVersions, TriggerSeen, openDb } from "@fl0/db"
 import { adapters } from "../../adapters.ts"
 import { config } from "../../config/load.ts"
 import { makeEngine } from "../../engine.ts"
-import { dbPath, release, repoRoot, workRepo } from "../../paths.ts"
+import { dbOptions, dbPath, release, repoRoot, workRepo } from "../../paths.ts"
 import { currentPinning, needsRelease } from "../../pinning.ts"
 import { printEvent } from "../../run-printer.ts"
 import { stopSignal } from "../../signals.ts"
@@ -40,10 +40,10 @@ async function watch(files: string[]): Promise<number> {
     for (const e of log.read(runId)) printEvent(e)
   }
   // Runs this watcher leaves waiting on a person stay its own while it runs, and are picked up again after a restart.
-  const versions = new FlowVersions(openDb(dbPath))
-  const waits = processWaits("watch", openDb(dbPath), { engine, log, load: flowLoader(versions, folder), follow })
-  // What each trigger has fired for is kept in fl0.db, so what arrived while nothing watched fires now.
-  const seenDb = openDb(dbPath)
+  const versions = new FlowVersions(openDb(dbPath, dbOptions))
+  const waits = processWaits("watch", openDb(dbPath, dbOptions), { engine, log, load: flowLoader(versions, folder), follow })
+  // What each trigger has fired for is kept in this folder's database, so what arrived while nothing watched fires now.
+  const seenDb = openDb(dbPath, dbOptions)
   const watcher = new Watcher({ flows, adapters, start: engineRuns(engine, waits, versions, follow), memory: scope => new TriggerSeen(seenDb, scope) })
 
   let count: number

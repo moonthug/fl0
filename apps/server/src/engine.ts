@@ -3,14 +3,14 @@ import { AgentExecutor, Engine, JudgeExecutor, FlowWorkspaces, GitWorktrees, Hum
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
 import { adapters, github } from "./adapters.ts"
 import { FlowFolder } from "./flows.ts"
-import { dbPath, flowsDir, libraryDir, workRepo, worktreesDir } from "./paths.ts"
+import { dbOptions, dbPath, flowsDir, libraryDir, workRepo, worktreesDir } from "./paths.ts"
 import { type Telemetry, startTelemetry, tracedEngine, tracedQuery } from "./telemetry/index.ts"
 import { flowLoader } from "./waiting.ts"
 
 // The engine as `fl0 run` and `fl0 watch` both use it: one event log, every executor, every adapter.
 // With an OTLP endpoint set, every Run it starts is also exported as a trace.
 export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = startTelemetry()): { engine: Engine; log: SqliteEventLog; telemetry?: Telemetry } {
-  const db = openDb(dbPath)
+  const db = openDb(dbPath, dbOptions)
   const log = new SqliteEventLog(db)
   const versions = new FlowVersions(db)
   const workspaces = new FlowWorkspaces({

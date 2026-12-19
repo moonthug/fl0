@@ -34,7 +34,7 @@ pnpm typecheck && pnpm test
 
 ### Run fl0 on fl0 from a pinned release
 
-A flow that edits fl0 itself, such as `bug-to-pr`, runs from a tagged release in its own checkout, never from the checkout it works on ([ADR 0001](docs/adr/0001-dogfood-fl0.md)). Its runs work in worktrees of this repo.
+A flow that edits fl0 itself, such as `bug-to-pr`, runs from a tagged release in its own checkout, never from the checkout it works on ([ADR 0001](docs/adr/0001-dogfood-fl0.md)). Its runs work in worktrees of this repo, in its own `.fl0/worktrees`: the release brings only the code, and the Flows, database and worktrees are this folder's ([ADR 0015](docs/adr/0015-each-fl0-is-local-to-its-folder.md)).
 
 ```bash
 pnpm fl0 release v0.1                     # tag HEAD locally, install it in ~/.fl0/releases/v0.1, check it and pin it
@@ -42,7 +42,7 @@ pnpm fl0 release v0.1                     # tag HEAD locally, install it in ~/.f
 pnpm fl0 release                          # show the pinned release
 ```
 
-The tag stays local until you push it. `FL0_HOME` moves `~/.fl0`; `FL0_UNPINNED=1` runs such a flow from a development checkout anyway.
+The tag stays local until you push it. `~/.fl0` holds releases, the pinned link and the launcher, and nothing a Run writes; `FL0_HOME` moves it; `FL0_UNPINNED=1` runs such a flow from a development checkout anyway.
 
 The GitHub Adapter acts as fl0's GitHub App when `FL0_GITHUB_APP_ID` and `FL0_GITHUB_APP_KEY` (the path to its private key) are set, and `FL0_GITHUB_APP_INSTALLATION` can name the installation. Its `identity` and `push` ops work only as the App, so a Flow that commits and pushes through them needs these. Start `~/.fl0/bin/fl0` with them in its env, and leave `FL0_GITHUB_ACCOUNT` unset: the App wins over it anyway, but the account is what it falls back to if the App settings go missing.
 
@@ -59,7 +59,7 @@ fl0 watch            # start its Flows from their cron and adapter triggers
 fl0 down             # stop the server and canvas
 ```
 
-In a folder that has never had `fl0 up`, they work on the repo the release was cut from. [The Claude Code plugin](apps/claude-plugin/README.md) does the same with `/fl0 up`.
+Each folder's fl0 is its own: its database, Flows and worktrees stay in it, and a database that belongs to another folder is refused, naming whose it is ([ADR 0015](docs/adr/0015-each-fl0-is-local-to-its-folder.md)). Outside any folder with a `fl0.yaml` or a `.fl0/server.json`, the folder is the git checkout you are in, or else the current one. `fl0 init` writes a `fl0.yaml` and offers to copy the Runs, waiting questions and trigger memory of an old shared `~/.fl0/fl0.db` into the folder; `fl0 move-db` does the same at any time (`--from` names another database), and refuses while a watcher or server still has the old one open. [The Claude Code plugin](apps/claude-plugin/README.md) does the same with `/fl0 up`.
 
 ### Configure a folder with fl0.yaml
 
@@ -68,7 +68,7 @@ A `fl0.yaml` at the top of a folder says how its fl0 runs; every command reads i
 ```yaml
 claude:
   configDir: ~/.claude-team     # the Claude Code settings folder agents, judges and suggestions run with
-db: .fl0/fl0.sqlite             # relative to this folder; an existing .fl0/fl0.db is kept when this is left out
+db: .fl0/fl0.sqlite             # relative to this folder; an old .fl0/fl0.db is never picked, so bring it over with fl0 move-db
 flows: .fl0/flows
 worktrees: .fl0/worktrees
 adapters:

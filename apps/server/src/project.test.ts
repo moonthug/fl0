@@ -24,9 +24,9 @@ describe("a folder's own fl0", () => {
     const p = project()
     execFileSync("git", ["init", "-q"], { cwd: p.dir })
     p.init()
-    writeFileSync(join(p.home, "fl0.db"), "")
+    writeFileSync(join(p.home, "fl0.sqlite"), "")
 
-    expect(readdirSync(p.home).sort()).toEqual([".gitignore", "fl0.db", "flows", "worktrees"])
+    expect(readdirSync(p.home).sort()).toEqual([".gitignore", "fl0.sqlite", "flows", "worktrees"])
     expect(execFileSync("git", ["ls-files", "--others", "--exclude-standard"], { cwd: p.dir, encoding: "utf8" }).trim().split("\n")).toEqual([".fl0/.gitignore", ".fl0/flows/agent-smoke.json"])
   })
 
@@ -55,7 +55,7 @@ describe("a folder's own fl0", () => {
     expect(first.started).toBe(true)
     expect(await health(first.instance.url)).toEqual({ ok: true, dir: a.dir, home: homedir() })
     expect(await health(second.instance.url)).toEqual({ ok: true, dir: b.dir, home: homedir() })
-    expect(existsSync(join(a.home, "fl0.db")) && existsSync(join(b.home, "fl0.db"))).toBe(true)
+    expect(existsSync(join(a.home, "fl0.sqlite")) && existsSync(join(b.home, "fl0.sqlite"))).toBe(true)
 
     rmSync(join(a.home, "flows/agent-smoke.json"))
     expect(await (await fetch(`${first.instance.url}/api/flows`)).json()).toEqual([])
@@ -69,37 +69,29 @@ describe("a folder's own fl0", () => {
     expect((await a.up()).instance).toMatchObject({ url: first.instance.url, apiUrl: first.instance.apiUrl })
   }, 180_000)
 
-  it("shows the watcher's Flows and Runs, not a set of its own, in the repo the watcher works on", async () => {
+  it("leaves the database, Flows and worktrees to the folder's own config, whatever the caller's environment says", async () => {
     const dir = folder()
-    const kept = folder()
-    const shared = { repo: dir, db: join(kept, "fl0.db"), flows: join(kept, "flows"), worktrees: join(kept, "worktrees") }
-    mkdirSync(shared.flows)
-    const p = new Project(dir, { shared })
+    const elsewhere = folder()
+    writeFileSync(join(dir, "fl0.yaml"), "db: data/runs.sqlite\nflows: flows\n")
+    const env = { ...process.env, FL0_DB: join(elsewhere, "fl0.db"), FL0_FLOWS: join(elsewhere, "flows"), FL0_WORKTREES: join(elsewhere, "worktrees") }
+    const p = new Project(dir, { env })
     started.push(p)
 
     const { instance } = await p.up()
 
-    expect(p.shared).toEqual(shared)
-    expect(existsSync(shared.db)).toBe(true)
-    expect(readdirSync(p.home).sort()).toEqual([".gitignore", "server.json", "server.log"])
-    expect(await (await fetch(`${instance.url}/api/flows`)).json()).toEqual([])
+    expect(existsSync(join(p.dir, "data/runs.sqlite"))).toBe(true)
+    expect(readdirSync(join(p.dir, "flows"))).toEqual(["agent-smoke.json"])
+    expect(readdirSync(elsewhere)).toEqual([])
+    expect(await (await fetch(`${instance.url}/api/flows`)).json()).toHaveLength(1)
   }, 180_000)
 
-  it("gives a fl0.yaml folder's new Flows folder the Flow to try, and adds none to Flows already there", () => {
+  it("adds no Flow to try to a fl0.yaml folder's Flows already there", () => {
     const dir = folder()
-    const kept = folder()
-    const fresh = { repo: dir, db: join(kept, "fl0.sqlite"), flows: join(kept, "new-flows"), worktrees: join(kept, "worktrees") }
-    new Project(dir, { shared: fresh }).init()
-    expect(readdirSync(fresh.flows)).toEqual(["agent-smoke.json"])
+    writeFileSync(join(dir, "fl0.yaml"), "flows: flows\n")
+    mkdirSync(join(dir, "flows"))
+    new Project(dir).init()
 
-    const existing = { ...fresh, flows: join(kept, "flows") }
-    mkdirSync(existing.flows)
-    new Project(dir, { shared: existing }).init()
-    expect(readdirSync(existing.flows)).toEqual([])
-  })
-
-  it("keeps its own Flows and database in any other folder", () => {
-    expect(project().shared).toBeUndefined()
+    expect(readdirSync(join(dir, "flows"))).toEqual([])
   })
 
   it("opens the canvas to the network when asked, and closes it again when not", async () => {

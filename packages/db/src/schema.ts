@@ -63,3 +63,10 @@ export const triggerSeen = sqliteTable("trigger_seen", {
   key: text("key").notNull(),
   seenAt: text("seen_at").notNull(),
 }, table => [primaryKey({ columns: [table.scope, table.key] })])
+
+// The folder whose fl0 this database is: one row, set by the first opener that names its folder.
+export const instance = sqliteTable("instance", {
+  id: integer("id").primaryKey(),
+  folder: text("folder").notNull(),
+  createdAt: text("created_at").notNull(),
+})

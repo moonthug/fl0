@@ -1,7 +1,7 @@
 import { resolve } from "node:path"
 import { FlowVersions, openDb } from "@fl0/db"
 import { makeEngine } from "../../engine.ts"
-import { dbPath, fl0Home, release, repoRoot, workRepo } from "../../paths.ts"
+import { dbOptions, dbPath, fl0Home, release, repoRoot, workRepo } from "../../paths.ts"
 import { currentPinning, needsRelease } from "../../pinning.ts"
 import { launcherPath } from "../../releases.ts"
 import { printEvent } from "../../run-printer.ts"
@@ -32,14 +32,14 @@ async function run(target: string, pairs: string[]): Promise<number> {
 
   console.log(release ? `fl0 ${release} (pinned) working on ${workRepo}` : `fl0 from ${repoRoot} working on ${workRepo}`)
   const { engine, log, telemetry } = makeEngine(library)
-  const versions = new FlowVersions(openDb(dbPath))
+  const versions = new FlowVersions(openDb(dbPath, dbOptions))
   const runId = startRun(engine, versions, entry.flow, triggerFrom(pairs))
 
   for (const e of log.read(runId)) printEvent(e)
   log.subscribe(runId, printEvent)
 
   // The run holds a lease, so fl0 stop can reach it and no other process takes it for dead.
-  const waits = processWaits("run", openDb(dbPath), { engine, log, load: flowLoader(versions, folder) })
+  const waits = processWaits("run", openDb(dbPath, dbOptions), { engine, log, load: flowLoader(versions, folder) })
   const controller = new AbortController()
   const done = waits.track(runId, engine.run(runId, AbortSignal.any([controller.signal, waits.signal(runId)])))
   waits.start()

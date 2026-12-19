@@ -110,39 +110,32 @@ export class Releases {
 
 export const launcherPath = (home: string) => join(home, "bin", "fl0")
 
-// Runs the pinned release on the nearest folder up with a fl0.yaml or a .fl0/server.json, or else on the shared repo.
+// Runs the pinned release on the folder it is started in: the nearest one up with a fl0.yaml or a .fl0/server.json.
 export function launcherScript(home: string, repo: string, { pnpm, node, gh }: ToolPaths): string {
   return `#!/bin/sh
 # Runs the pinned fl0 release (ADR 0001). Written by \`pnpm fl0 release\`; reinstalling rewrites it.
 [ -n "$FL0_HOME" ] || FL0_HOME=${quote(home)}
-# The nearest folder up from here with a .fl0/server.json. The shared repo keeps the shared database, which its watcher
-# uses, and a release is always cut from the shared repo.
-configured=
-if [ -z "$FL0_REPO$FL0_DB" ] && [ "$1" != release ]; then
+# Only finds the folder this fl0 is local to and hands it over; the folder keeps its own database (ADR 0015).
+if [ "$1" = release ]; then
+  # A release is always cut from the repo fl0 is built in.
+  [ -n "$FL0_REPO" ] || FL0_REPO=${quote(repo)}
+elif [ -z "$FL0_REPO" ]; then
+  # The nearest folder up with a fl0.yaml, which then says the rest itself, or a .fl0/server.json; a git top ends the search.
   at=$(pwd -P)
-  while [ "$at" != / ]; do
-    if [ -f "$at/fl0.yaml" ]; then
-      # A folder with a fl0.yaml says where its things are itself, so nothing here is set for it.
-      configured=1
+  while :; do
+    [ -f "$at/fl0.yaml" ] && break
+    if [ -f "$at/.fl0/server.json" ] || [ -e "$at/.git" ]; then
+      FL0_REPO="$at"
       break
     fi
-    [ "$at" -ef ${quote(repo)} ] && break
-    if [ -f "$at/.fl0/server.json" ]; then
-      FL0_REPO="$at"
-      FL0_DB="$at/.fl0/fl0.db"
-      FL0_FLOWS="$at/.fl0/flows"
-      FL0_WORKTREES="$at/.fl0/worktrees"
-      export FL0_FLOWS FL0_WORKTREES
+    if [ "$at" = / ]; then
+      FL0_REPO=$(pwd -P)
       break
     fi
     at=$(/usr/bin/dirname "$at")
   done
 fi
-if [ -z "$configured" ]; then
-  [ -n "$FL0_REPO" ] || FL0_REPO=${quote(repo)}
-  [ -n "$FL0_DB" ] || FL0_DB=${quote(join(home, "fl0.db"))}
-  export FL0_REPO FL0_DB
-fi
+[ -z "$FL0_REPO" ] || export FL0_REPO
 FL0_CWD="$PWD"
 export FL0_HOME FL0_CWD
 # A pnpm script and tsx find node, and the GitHub Adapter gh, through PATH; /usr/bin:/bin keeps git and sh under \`env -i\`.

@@ -112,7 +112,8 @@ describe("Releases", { timeout: 60_000 }, () => {
     const [args, vars, path] = out.trim().split("\n")
 
     expect(args).toBe(`--silent --dir ${join(home, "current")} fl0 run bug-to-pr issue.key=FL0-14`)
-    expect(vars).toBe(`${repo}|${join(home, "fl0.db")}|${elsewhere}`)
+    // No folder of its own up from here, so this one is the folder; the launcher never names a database.
+    expect(vars).toBe(`${elsewhere}||${elsewhere}`)
     // The shell may fill in its own default PATH after these, so only the front is fixed.
     expect(path!.split(":").slice(0, 2)).toEqual([dirname(node), dirname(pnpm())])
   })
@@ -131,40 +132,52 @@ describe("Releases", { timeout: 60_000 }, () => {
 
       return folder
     }
-    const shared = () => `${repo}|${join(home, "fl0.db")}||`
-
-    it("works on that folder with its own .fl0, from anywhere inside it", () => {
+    it("works on that folder, from anywhere inside it, and leaves its database, Flows and worktrees to it", () => {
       const project = setUp(join(dir, "my project"))
       mkdirSync(join(project, "src/lib"), { recursive: true })
-      const own = `${project}|${project}/.fl0/fl0.db|${project}/.fl0/flows|${project}/.fl0/worktrees`
 
-      expect(vars(project)).toBe(own)
-      expect(vars(join(project, "src/lib"))).toBe(own)
+      expect(vars(project)).toBe(`${project}|||`)
+      expect(vars(join(project, "src/lib"))).toBe(`${project}|||`)
     })
 
-    it("keeps the shared database in the shared repo, so its watcher never moves to another one", () => {
+    it("treats the repo fl0 is built in like any other folder", () => {
       // Released first: a release refuses a repo with uncommitted files.
       releases().release("v0.1")
       setUp(repo)
 
-      expect(vars(repo)).toBe(shared())
+      expect(vars(repo)).toBe(`${repo}|||`)
     })
 
-    it("leaves a folder with a fl0.yaml to say where its things are, even the shared repo", () => {
+    it("leaves a folder with a fl0.yaml to say where its things are", () => {
       const project = setUp(join(dir, "configured"))
       writeFileSync(join(project, "fl0.yaml"), "db: .fl0/fl0.sqlite\n")
       mkdirSync(join(project, "src"))
 
       expect(vars(join(project, "src"))).toBe("|||")
-      writeFileSync(join(repo, "fl0.yaml"), "")
-      expect(vars(repo)).toBe("|||")
     })
 
-    it("cuts a release from the shared repo, and lets FL0_REPO win", () => {
+    it("stops looking upward at a git worktree's top, so a Run's worktree is never taken for the folder around it", () => {
+      const project = setUp(join(dir, "outer"))
+      writeFileSync(join(project, "fl0.yaml"), "")
+      const worktree = join(project, ".fl0/worktrees/run-1")
+      mkdirSync(join(worktree, "src"), { recursive: true })
+      writeFileSync(join(worktree, ".git"), "gitdir: elsewhere\n")
+
+      expect(vars(join(worktree, "src"))).toBe(`${worktree}|||`)
+    })
+
+    it("cuts a release from the repo it was cut from, and lets FL0_REPO win", () => {
       const project = setUp(join(dir, "project"))
 
-      expect(vars(project, ["release"])).toBe(shared())
-      expect(vars(project, ["runs"], { FL0_REPO: "/elsewhere" })).toBe(`/elsewhere|${join(home, "fl0.db")}||`)
+      expect(vars(project, ["release"])).toBe(`${repo}|||`)
+      expect(vars(project, ["runs"], { FL0_REPO: "/elsewhere" })).toBe("/elsewhere|||")
+    })
+
+    it("never points a Run at fl0's own folder", () => {
+      releases().release("v0.1")
+      const script = readFileSync(join(home, "bin/fl0"), "utf8")
+
+      expect(script).not.toMatch(/FL0_DB|FL0_FLOWS|FL0_WORKTREES|fl0\.db/)
     })
   })
 

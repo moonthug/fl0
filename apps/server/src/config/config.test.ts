@@ -43,11 +43,21 @@ describe("fl0.yaml", () => {
     expect(value(config, "CLAUDE_CONFIG_DIR")).toBeUndefined()
   })
 
-  it("keeps a folder's existing .fl0/fl0.db when db isn't set, so its Runs stay", () => {
+  it("doesn't pick an old .fl0/fl0.db, which may be stale; fl0 move-db brings its Runs over", () => {
     const dir = folder({ yaml: "", dotenv: "" })
     writeFileSync(join(dir, ".fl0/fl0.db"), "")
 
-    expect(value(load(dir), "FL0_DB")?.value).toBe(join(dir, ".fl0/fl0.db"))
+    expect(value(load(dir), "FL0_DB")?.value).toBe(join(dir, ".fl0/fl0.sqlite"))
+  })
+
+  it("stops looking upward at a git worktree's top, so a Run's worktree inside the folder never loads the folder's fl0", () => {
+    const dir = folder({ yaml: "", dotenv: "FL0_GITHUB_TOKEN=real\n" })
+    const worktree = join(dir, ".fl0/worktrees/run-1")
+    mkdirSync(join(worktree, "src"), { recursive: true })
+    writeFileSync(join(worktree, ".git"), "gitdir: elsewhere\n")
+
+    expect(load(join(worktree, "src")).folder).toBeUndefined()
+    expect(load(join(dir, ".fl0")).folder).toBe(dir)
   })
 
   it("lets an environment variable win over .fl0/.env, and .fl0/.env over fl0.yaml", () => {
