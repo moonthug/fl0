@@ -153,6 +153,42 @@ const shipped = Object.entries(import.meta.glob<{ default: unknown }>("../../../
 describe("Tidy on every shipped Flow", () => {
   it("finds the Flows", () => expect(shipped.length).toBeGreaterThan(3))
 
+  it.each(shipped)("%s keeps its Nodes apart at their fixed sizes", async (_, mod) => {
+    const f = Flow.parse(mod.default)
+    const all = boxes(f, await layoutFlow(f))
+    for (const n of f.nodes) expect(estimatedSize(n), n.id).toEqual(SIZE[SHAPES[n.type].kind])
+    for (const a of all) for (const b of all) if (a !== b) expect(overlap(a, b), `${a.id} / ${b.id}`).toBe(false)
+  })
+
+  // Tidy draws an Edge that skips columns straight along its source's row, at any Node size; these two are the ones that do.
+  const KNOWN_CROSSINGS: Record<string, string[]> = {
+    "fl0-ticket-to-pr": ["review-out crosses code-review, post-code, scope, web", "code-out crosses scope, web, browser-review"],
+  }
+
+  it.each(shipped)("%s leaves every forward edge out of a right handle clear of the nodes it doesn't join", async (_, mod) => {
+    const f = Flow.parse(mod.default)
+    const all = boxes(f, await layoutFlow(f))
+    const at = new Map(all.map(b => [b.id, b]))
+    const type = new Map(f.nodes.map(n => [n.id, n.type]))
+    const crossings: string[] = []
+    let checked = 0
+    for (const e of f.edges) {
+      if (e.from === RUN_SOURCE || e.from === e.to) continue
+      const [a, b] = [at.get(e.from)!, at.get(e.to)!]
+      // A back edge routes underneath from the loop handle, and a branch's other way leaves from the top or bottom.
+      if (b.x <= a.x || portOf(e, f) !== PORTS[type.get(e.from)!][0]!.id) continue
+      const [x1, y1, x2, y2] = [a.x + a.width, a.y + a.height / 2, b.x, b.y + b.height / 2]
+      const mid = (x1 + x2) / 2
+      // Out of the right handle, across to halfway, up or down, then across into the left handle.
+      const runs = [box(x1, y1, mid, y1), box(mid, Math.min(y1, y2), mid, Math.max(y1, y2)), box(mid, y2, x2, y2)]
+      const crossed = all.filter(other => other !== a && other !== b && runs.some(run => overlap(run, other))).map(other => other.id)
+      if (crossed.length > 0) crossings.push(`${e.id} crosses ${crossed.join(", ")}`)
+      checked++
+    }
+    expect(checked).toBeGreaterThan(0)
+    expect(crossings).toEqual(KNOWN_CROSSINGS[f.id] ?? [])
+  })
+
   it.each(shipped)("%s keeps every edge on its port's handle", async (_, mod) => {
     const f = Flow.parse(mod.default)
     expect(f.edges.filter(e => e.guessed).map(e => e.id), "guessed ports").toEqual([])
