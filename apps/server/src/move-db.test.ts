@@ -1,10 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process"
-import { existsSync, mkdtempSync, readdirSync, realpathSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { RunLeases, dbOwner, openDb, schema } from "@fl0/db"
 import { afterEach, describe, expect, it } from "vitest"
-import { MoveRefused, moveDb } from "./move-db.ts"
+import { MoveRefused, moveDb, oldDatabase } from "./move-db.ts"
+import { launcherScript } from "./releases.ts"
 
 const temp = () => realpathSync(mkdtempSync(join(tmpdir(), "fl0-move-")))
 const at = "2026-12-01T00:00:00.000Z"
@@ -85,5 +86,39 @@ describe("fl0 move-db", () => {
     expect(moved.stale).toBe(`${to}.stale-20261201T000000Z`)
     expect(readdirSync(join(folder, ".fl0")).sort()).toContain("fl0.sqlite.stale-20261201T000000Z")
     expect(openDb(to, { folder }).select().from(schema.runs).all().map(r => r.id)).toEqual(["done", "asking"])
+  })
+
+  describe("with no --from", () => {
+    const tools = { pnpm: "/bin/pnpm", node: "/bin/node", gh: "/bin/gh" }
+    const launcher = (home: string, repo: string) => {
+      mkdirSync(join(home, "bin"), { recursive: true })
+      writeFileSync(join(home, "bin/fl0"), launcherScript(home, repo, tools))
+    }
+
+    it("copies the shared ~/.fl0/fl0.db only into the repo the launcher was written for", () => {
+      const [home, repo] = [temp(), temp()]
+      seed(join(home, "fl0.db"))
+      launcher(home, repo)
+
+      expect(oldDatabase(repo, home)).toEqual({ from: join(home, "fl0.db") })
+    })
+
+    it("copies any other folder's own .fl0/fl0.db, and asks for --from when there is none to take", () => {
+      const [home, repo, other] = [temp(), temp(), temp()]
+      seed(join(home, "fl0.db"))
+      launcher(home, repo)
+
+      expect(oldDatabase(other, home).from).toBeUndefined()
+      expect(oldDatabase(other, home).reason).toMatch(/--from/)
+      seed(join(other, ".fl0/fl0.db"))
+      expect(oldDatabase(other, home)).toEqual({ from: join(other, ".fl0/fl0.db") })
+    })
+
+    it("asks for --from when no launcher says whose the shared database was", () => {
+      const [home, folder] = [temp(), temp()]
+      seed(join(home, "fl0.db"))
+
+      expect(oldDatabase(folder, home)).toEqual({ reason: expect.stringMatching(/--from/) })
+    })
   })
 })

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, realpathSync, renameSync, rmSync } from "node:fs"
-import { dirname, resolve } from "node:path"
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync } from "node:fs"
+import { dirname, join, resolve } from "node:path"
 import { openDb, openSqlite, schema, setDbOwner, type Sqlite } from "@fl0/db"
 
 // The move won't go ahead, and nothing was changed.
@@ -37,6 +37,30 @@ export function moveDb({ from, to, folder, force = false, now = () => new Date()
   } finally {
     source.close()
   }
+}
+
+export type OldDatabase = { from?: string; reason?: string }
+
+// Where a folder's Runs lived before ADR 0015: ~/.fl0/fl0.db for the one repo the old launcher sent there, else the folder's own .fl0/fl0.db.
+export function oldDatabase(folder: string, home: string): OldDatabase {
+  const shared = join(home, "fl0.db")
+  const own = join(folder, ".fl0/fl0.db")
+  const repo = launcherRepo(home)
+  if (repo !== undefined && real(repo) === real(folder) && existsSync(shared)) return { from: shared }
+  if (existsSync(own)) return { from: own }
+  if (!existsSync(shared)) return { reason: `there is no old database for ${folder}: neither ${own} nor ${shared}` }
+  if (repo === undefined) return { reason: `no launcher in ${home} says which folder ${shared} belonged to; if it was this one, pass --from ${shared}` }
+
+  return { reason: `${shared} belonged to the fl0 in ${repo}, not this folder, and ${own} isn't there; name another database with --from` }
+}
+
+// The repo the launcher hands the shared database, or a release, to; old and new launchers both quote it after FL0_REPO=.
+function launcherRepo(home: string): string | undefined {
+  const launcher = join(home, "bin/fl0")
+  if (!existsSync(launcher)) return undefined
+  const quoted = /FL0_REPO=('(?:[^']|'\\'')*')/.exec(readFileSync(launcher, "utf8"))?.[1]
+
+  return quoted?.slice(1, -1).replaceAll(`'\\''`, "'")
 }
 
 // Makes room at the destination: an empty database goes, one with Runs is kept aside, and only when forced.

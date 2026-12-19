@@ -59,7 +59,7 @@ fl0 watch            # start its Flows from their cron and adapter triggers
 fl0 down             # stop the server and canvas
 ```
 
-Each folder's fl0 is its own: its database, Flows and worktrees stay in it, and a database that belongs to another folder is refused, naming whose it is ([ADR 0015](docs/adr/0015-each-fl0-is-local-to-its-folder.md)). Outside any folder with a `fl0.yaml` or a `.fl0/server.json`, the folder is the git checkout you are in, or else the current one. `fl0 init` writes a `fl0.yaml` and offers to copy the Runs, waiting questions and trigger memory of an old shared `~/.fl0/fl0.db` into the folder; `fl0 move-db` does the same at any time (`--from` names another database), and refuses while a watcher or server still has the old one open. [The Claude Code plugin](apps/claude-plugin/README.md) does the same with `/fl0 up`.
+Each folder's fl0 is its own: its database, Flows and worktrees stay in it, and a database that belongs to another folder is refused, naming whose it is ([ADR 0015](docs/adr/0015-each-fl0-is-local-to-its-folder.md)). Outside any folder with a `fl0.yaml` or a `.fl0/server.json`, the folder is the git checkout you are in, or else the current one. `fl0 init` writes a `fl0.yaml` and offers to copy the Runs, waiting questions and trigger memory of the folder's old database into its own: `~/.fl0/fl0.db` in the repo the old launcher sent there, `.fl0/fl0.db` in any other folder. `fl0 move-db` does the same at any time (`--from` names another database), and refuses while a watcher or server still has the old one open. [The Claude Code plugin](apps/claude-plugin/README.md) does the same with `/fl0 up`.
 
 ### Configure a folder with fl0.yaml
 
