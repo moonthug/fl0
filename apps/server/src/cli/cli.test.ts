@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { nearest } from "./suggest.ts"
 
 const server = resolve(import.meta.dirname, "../..")
-const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "watch", "stop", "move-db", "release", "browse", "config"]
+const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "scorecard", "watch", "stop", "move-db", "release", "browse", "config"]
 
 // A fl0.yaml folder of its own, with its database where fl0 keeps it.
 function newFolder() {
@@ -323,6 +323,53 @@ describe("fl0 replay", () => {
     const { code, out } = fl0In(recorded().dir, ...args)
 
     expect(out).toContain(message)
+    expect(code).toBe(1)
+  }, 30_000)
+})
+
+describe("fl0 scorecard", () => {
+  // Three finished Runs of Flow t over two versions, none with a PR, so GitHub is never asked.
+  const recorded = () => {
+    const folder = newFolder()
+    for (const [runId, flowVersion, status] of [["run-1", 1, "succeeded"], ["run-2", 1, "failed"], ["run-3", 2, "failed"]] as const) {
+      folder.log.append({ kind: "run.started", runId, flowId: "t", flowVersion, trigger: {} })
+      if (status === "failed") folder.log.append({ kind: "node.failed", runId, nodeId: "build", reason: "boom", costUsd: 1.5 })
+      folder.log.append({ kind: "run.finished", runId, status })
+    }
+    folder.log.append({ kind: "run.started", runId: "run-open", flowId: "t", flowVersion: 2, trigger: {} })
+
+    return folder
+  }
+  const rows = (out: string) => out.trimEnd().split("\n").map(line => line.split(/\s{2,}/).slice(0, 7))
+
+  it("prints one row per Flow version that has finished Runs", () => {
+    const { code, out } = fl0In(recorded().dir, "scorecard", "t")
+
+    expect(rows(out)).toEqual([
+      ["version", "runs", "succeeded", "failed", "stuck", "stopped", "ended at"],
+      ["v1", "2", "1/2", "1/2", "0/2", "0/2", "build (1)"],
+      ["v2", "1", "0/1", "1/1", "0/1", "0/1", "build (1)"],
+    ])
+    expect(code).toBe(0)
+  }, 30_000)
+
+  it("scores only the newest N Runs with --last", () => {
+    const { out } = fl0In(recorded().dir, "scorecard", "t", "--last", "1")
+
+    expect(rows(out).slice(1)).toEqual([["v2", "1", "0/1", "1/1", "0/1", "0/1", "build (1)"]])
+  }, 30_000)
+
+  it("says so when the Flow has no finished Runs", () => {
+    const { code, out } = fl0In(recorded().dir, "scorecard", "other")
+
+    expect(out).toBe("no finished runs of other\n")
+    expect(code).toBe(0)
+  }, 30_000)
+
+  it.each([["0"], ["two"], ["1.5"]])("exits 1 when --last is not a positive whole number: %s", last => {
+    const { code, out } = fl0In(recorded().dir, "scorecard", "t", "--last", last)
+
+    expect(out).toContain("--last takes a positive whole number")
     expect(code).toBe(1)
   }, 30_000)
 })
