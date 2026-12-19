@@ -100,18 +100,28 @@ export function runDurationMs(o: RunOverlay, now: number): number {
 export function withRun<V extends { nodes: CanvasNode[]; edges: Edge[] }>(view: V, o: RunOverlay | undefined): V {
   if (!o) return view
 
+  // A step Node the Run never reached is dimmed with its Edges, so a design-time outcome doesn't read like a result.
+  const untouched = new Set(view.nodes.filter(n => n.type === "step" && !o.nodes[n.id]).map(n => n.id))
+  const withClass = (className: string | undefined, add: string) => [className, add].filter(Boolean).join(" ")
+
   return {
     ...view,
-    nodes: view.nodes.map(n => (n.type === "step" && o.nodes[n.id] ? { ...n, data: { ...n.data, run: o.nodes[n.id] } } : n)),
+    nodes: view.nodes.map(n => {
+      if (n.type !== "step") return n
+      if (untouched.has(n.id)) return { ...n, className: withClass(n.className, "run-untouched"), data: { ...n.data, untouched: true } }
+      return { ...n, data: { ...n.data, run: o.nodes[n.id] } }
+    }),
     edges: view.edges.map(e => {
       const count = o.edges[e.id]
+      const dim = untouched.has(e.source) || untouched.has(e.target)
       // An untaken failure Edge's line is noise on a Run; its marker stays, to show the Flow has a failure path.
-      if (!count) return e.source === RUN_SOURCE ? { ...e, hidden: true } : e
+      if (!count) return e.source === RUN_SOURCE ? { ...e, hidden: true } : dim ? { ...e, className: withClass(e.className, "run-untouched") } : e
       // Once is the happy path, so only a loop's count is worth reading.
       const label = count > 1 ? [e.label, `×${count}`].filter(Boolean).join(" · ") : e.label
+      const className = withClass(withClass(e.className, "edge-taken"), dim ? "run-untouched" : "")
 
       // A taken edge's line takes the taken colour whatever its kind, so its head does too; it is solid and still.
-      return { ...e, label, className: [e.className, "edge-taken"].filter(Boolean).join(" "), markerEnd: TAKEN_ARROW }
+      return { ...e, label, className, markerEnd: TAKEN_ARROW }
     }),
   }
 }

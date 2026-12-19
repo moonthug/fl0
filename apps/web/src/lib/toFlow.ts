@@ -9,7 +9,7 @@ import type { NodeRunState } from "./runOverlay.ts"
 
 // `run` is the live Run's state for the node, laid on by withRun (runOverlay.ts) and never saved.
 // `limited` names the handles whose edge has a limit, so the port's name moves clear of the limit's chip.
-export type StepNode = Node<{ node: FlowNode; invalid: boolean; run?: NodeRunState; limited?: string[] }, "step">
+export type StepNode = Node<{ node: FlowNode; invalid: boolean; run?: NodeRunState; limited?: string[]; untouched?: boolean }, "step">
 // The marker the run's failure edge leaves from: not a node of the Flow, so it can't be moved, selected or deleted.
 export type RunNode = Node<Record<string, never>, "run">
 export type CanvasNode = StepNode | RunNode
