@@ -190,12 +190,7 @@ describe("pipAt", () => {
     expect(pipAt("decision", SIZE.decision)).toEqual({ x: 138, y: 16 })
   })
 
-  it("lifts a human's pip above its corner, clear of the timeout port's name tucked inside the top edge", () => {
-    const { x, y } = pipAt("manual", SIZE.manual)
-    expect(x).toBe(SIZE.manual.width - 8)
-    // The 18px pip ends above the top edge; the name starts 2px below it.
-    expect(y + 9).toBeLessThanOrEqual(-2)
-    // Right of the timeout handle, which sits at three quarters of the width.
-    expect(x - 9).toBeGreaterThan(0.75 * SIZE.manual.width + 4)
+  it("puts a human's pip on its corner like a box's, where the ticket puts it", () => {
+    expect(pipAt("manual", SIZE.manual)).toEqual({ x: SIZE.manual.width - 8, y: 0 })
   })
 })

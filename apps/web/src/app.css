@@ -150,6 +150,11 @@
   bottom: calc(50% + 2px);
   left: calc(100% + 3px);
 }
+/* A human's timeout handle is at three quarters of its width, so its name reads leftward, clear of the corner a Run's pip takes. */
+.react-flow__handle-top.handle-timeout .handle-label {
+  left: auto;
+  right: calc(100% + 3px);
+}
 /* On a shape's point the name moves further in, to where the shape is wide enough to hold it. */
 .react-flow__handle-right.handle-on-point .handle-label {
   right: calc(100% + 12px);

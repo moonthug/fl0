@@ -458,6 +458,12 @@ describe("a port's name and the Node's text", () => {
     expect(rule(".react-flow__handle-bottom .handle-label")).toMatch(/left:\s*calc\(100% \+ 3px\)/)
   })
 
+  it("puts a human's timeout name left of its handle, out of the corner where a Run's pip sits", () => {
+    const label = rule(".react-flow__handle-top.handle-timeout .handle-label")
+    expect(label).toMatch(/right:\s*calc\(100% \+ 3px\)/)
+    expect(label).toMatch(/left:\s*auto/)
+  })
+
   it("keeps the no port's name under a diamond's bottom point, and beside its top point, clear of the chip", () => {
     expect(rule(".react-flow__handle-bottom.handle-on-point .handle-label")).toMatch(/left:\s*50%/)
     expect(rule(".react-flow__handle-top.handle-on-point .handle-label")).toMatch(/left:\s*calc\(100% \+ 8px\)/)

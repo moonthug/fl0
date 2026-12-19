@@ -205,9 +205,6 @@ export function pipAt(kind: ShapeKind, { width: w, height: h }: Size): Point {
       return { x: w - slant(h) - 2, y: 0 }
     case "decision":
       return { x: 0.75 * w + 6, y: 0.25 * h - 6 }
-    // A human's timeout name runs from three quarters of the way along its top edge to the corner, so the pip sits above it.
-    case "manual":
-      return { x: w - 8, y: -11 }
     default:
       return { x: w - 8, y: 0 }
   }
