@@ -1,0 +1,553 @@
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import type { CheckResult } from "@fl0/adapters"
+import { SqliteEventLog, openDb } from "@fl0/db"
+import { describe, expect, it } from "vitest"
+import { Fl0Config } from "../config/config.ts"
+import { defaultsPrompter, INTERRUPT, scriptedPrompter, type Answer } from "./prompter.ts"
+import { runInit, type CheckInput, type InitDeps } from "./run.ts"
+
+const smokeFlow = resolve(import.meta.dirname, "../../../../flows/agent-smoke.json")
+const SMOKE_IN_FOLDER = join(".fl0", "flows", "agent-smoke.json")
+const SECRET = "tok-SECRET-123"
+// What init adds to a .gitignore: .fl0 is this machine's, but its Flows are worth committing.
+const IGNORED = "/.fl0/*\n!/.fl0/flows/\n"
+
+// A folder to set up and a home with two Claude settings folders, one logged in.
+function setup() {
+  const root = mkdtempSync(join(tmpdir(), "fl0-init-"))
+  const dir = join(root, "widgets")
+  const home = join(root, "home")
+  mkdirSync(dir)
+  mkdirSync(join(home, ".claude"), { recursive: true })
+  writeFileSync(join(home, ".claude/.credentials.json"), "{}")
+  mkdirSync(join(home, ".claude-work"))
+
+  return { dir, home }
+}
+
+// git as the folder's repo answers it: an origin on GitHub, .fl0/.env ignored and untracked.
+function fakeGit(over: Record<string, string | undefined> = {}, dir = "") {
+  const answers: Record<string, string | undefined> = {
+    "remote get-url origin": "git@github.com:acme/widgets.git\n",
+    "rev-parse --show-toplevel": dir,
+    "check-ignore -q .fl0/.env": "",
+    ...over,
+  }
+
+  return (args: string[]) => answers[args.join(" ")]
+}
+
+function deps(home: string, over: Partial<InitDeps> = {}): InitDeps {
+  return {
+    env: {},
+    home,
+    which: () => true,
+    git: fakeGit(),
+    check: async () => ({ ok: true, message: "acts as build-bot on acme/widgets" }),
+    fl0Home: join(home, ".fl0"),
+    builtFrom: join(home, "elsewhere"),
+    smokeFlow,
+    ...over,
+  }
+}
+
+async function init(dir: string, d: InitDeps, answers: [string | RegExp, Answer][] = [], adapter?: string) {
+  const prompter = scriptedPrompter(answers)
+  const lines: string[] = []
+  const code = await runInit({ cwd: dir, prompter, deps: d, adapter, print: line => lines.push(line) })
+
+  return { code, out: lines.join("\n"), asked: prompter.asked }
+}
+
+const read = (dir: string, file: string) => readFileSync(join(dir, file), "utf8")
+
+// Every file under dir with its bytes, to show nothing changed.
+function snapshot(dir: string): Record<string, string> {
+  const files: Record<string, string> = {}
+  const walk = (at: string) => {
+    for (const entry of readdirSync(at, { withFileTypes: true })) {
+      const path = join(at, entry.name)
+      if (entry.isDirectory()) walk(path)
+      else files[path.slice(dir.length)] = readFileSync(path, "utf8")
+    }
+  }
+  walk(dir)
+
+  return files
+}
+
+describe("fl0 init in an empty folder", () => {
+  it("creates fl0.yaml and .fl0 with its .env, and keeps secrets out of fl0.yaml and the output", async () => {
+    const { dir, home } = setup()
+    writeFileSync(join(dir, ".gitignore"), "node_modules\n")
+
+    const { code, out, asked } = await init(dir, deps(home, { git: fakeGit({}, dir) }), [
+      ["Claude settings folder", ["~/.claude"]],
+      ["Adapters", ["github", "itsaplan"]],
+      ["itsaplan url", "https://plan.example.com/mcp"],
+      ["itsaplan token", SECRET],
+    ])
+
+    expect(code).toBe(0)
+    expect(existsSync(join(dir, ".fl0/flows"))).toBe(true)
+    expect(statSync(join(dir, ".fl0/.env")).mode & 0o777).toBe(0o600)
+    expect(read(dir, ".fl0/.env")).toContain(`FL0_ITSAPLAN_TOKEN=${SECRET}`)
+    const yaml = read(dir, "fl0.yaml")
+    // Claude Code's own default: written, CLAUDE_CONFIG_DIR would send agents to another login.
+    expect(yaml).not.toContain("configDir")
+    expect(yaml).toContain("repo: acme/widgets")
+    expect(yaml).toContain("url: https://plan.example.com/mcp")
+    expect(yaml).not.toContain(SECRET)
+    expect(out).not.toContain(SECRET)
+    expect(asked.find(a => a.question === "github repo")?.default).toBe("acme/widgets")
+    expect(read(dir, ".gitignore")).toBe(`node_modules\n${IGNORED}`)
+    expect(out).toContain("acts as build-bot")
+    expect(out).toMatch(/fl0 up/)
+    expect(out).toMatch(/fl0 watch/)
+    expect(out).toMatch(/fl0 run agent-smoke/)
+    expect(existsSync(join(dir, ".fl0/flows/agent-smoke.json"))).toBe(true)
+    expect(readdirSync(dir).filter(f => f.includes(".tmp"))).toEqual([])
+  })
+
+  it("lists the Claude settings folders, marking the one in this shell and any without a login", async () => {
+    const { dir, home } = setup()
+    const { asked } = await init(dir, deps(home, { env: { CLAUDE_CONFIG_DIR: join(home, ".claude-work") } }), [["Adapters", []]])
+
+    const options = asked.find(a => a.question === "Claude settings folder")!.options!
+    expect(options.map(o => o.value)).toEqual(["~/.claude", "~/.claude-work", "other"])
+    expect(options[1]!.label).toMatch(/in this shell/)
+    expect(options[1]!.label).toMatch(/no login/)
+    expect(options[0]!.label).not.toMatch(/no login/)
+  })
+
+  it("leaves a folder fl0 up and fl0 watch can run in with no FL0_* variable set", async () => {
+    const { dir, home } = setup()
+    await init(dir, deps(home), [
+      ["Adapters", ["itsaplan"]],
+      ["itsaplan url", "https://plan.example.com/mcp"],
+      ["itsaplan token", SECRET],
+    ])
+
+    const config = Fl0Config.load({ cwd: dir, env: {}, home })
+    const value = (name: string) => config.settings.find(s => s.name === name)
+
+    expect(value("FL0_DB")?.value).toBe(join(dir, ".fl0/fl0.sqlite"))
+    expect(value("FL0_FLOWS")?.value).toBe(join(dir, ".fl0/flows"))
+    expect(value("FL0_ITSAPLAN_URL")).toMatchObject({ value: "https://plan.example.com/mcp", source: "fl0.yaml" })
+    expect(value("FL0_ITSAPLAN_TOKEN")).toMatchObject({ value: SECRET, source: ".env" })
+    expect(value("CLAUDE_CONFIG_DIR")).toBeUndefined()
+  })
+
+  it("asks a bad answer again", async () => {
+    const { dir, home } = setup()
+    const { out } = await init(dir, deps(home), [
+      ["Adapters", ["github"]],
+      ["github repo", "not a repo"],
+      ["github repo", "acme/gadgets"],
+    ])
+
+    expect(out).toMatch(/repo is not owner\/name/)
+    expect(read(dir, "fl0.yaml")).toContain("repo: acme/gadgets")
+  })
+})
+
+describe("fl0 init in a folder already set up", () => {
+  const yaml = [
+    "# fl0 for widgets",
+    "claude:",
+    "  configDir: ~/.claude-work   # the team login",
+    "",
+    "adapters:",
+    "  # where the code lives",
+    "  github:",
+    "    repo: acme/widgets",
+    "  itsaplan:",
+    "    url: https://plan.example.com/mcp # tickets",
+    "",
+  ].join("\n")
+  const env = "# mine\nFL0_ITSAPLAN_TOKEN=old-token\nOTHER=1\n"
+
+  function configured() {
+    const { dir, home } = setup()
+    writeFileSync(join(dir, "fl0.yaml"), yaml)
+    mkdirSync(join(dir, ".fl0/flows"), { recursive: true })
+    writeFileSync(join(dir, ".fl0/.env"), env, { mode: 0o644 })
+    writeFileSync(join(dir, ".fl0/flows/agent-smoke.json"), "{}")
+
+    return { dir, home }
+  }
+
+  it("offers what is there and changes only the answer that differs, comments and all", async () => {
+    const { dir, home } = configured()
+    const { code, asked } = await init(dir, deps(home), [["github repo", "acme/gadgets"]])
+
+    expect(code).toBe(0)
+    expect(asked.find(a => a.question === "itsaplan url")?.default).toBe("https://plan.example.com/mcp")
+    expect(asked.find(a => a.question === "Adapters")?.defaults).toEqual(["github", "itsaplan"])
+    expect(asked.find(a => a.question === "itsaplan token")).toMatchObject({ hasValue: true })
+    expect(read(dir, "fl0.yaml")).toBe(yaml.replace("acme/widgets", "acme/gadgets"))
+    expect(read(dir, ".fl0/.env")).toBe(env)
+    expect(statSync(join(dir, ".fl0/.env")).mode & 0o777).toBe(0o600)
+  })
+
+  it("replaces a secret given anew, keeping every other line of .env", async () => {
+    const { dir, home } = configured()
+    await init(dir, deps(home), [["itsaplan token", SECRET]])
+
+    expect(read(dir, ".fl0/.env")).toBe(`# mine\nFL0_ITSAPLAN_TOKEN=${SECRET}\nOTHER=1\n`)
+  })
+
+  it("with --adapter, asks only that adapter's settings", async () => {
+    const { dir, home } = configured()
+    const { asked } = await init(dir, deps(home), [], "github")
+
+    expect(asked.map(a => a.question).filter(q => !q.startsWith("github "))).toEqual([])
+    expect(asked.map(a => a.question)).toContain("github repo")
+  })
+
+  it("moves a setting .fl0/.env holds to fl0.yaml, so a new answer isn't lost under the old line", async () => {
+    const { dir, home } = setup()
+    mkdirSync(join(dir, ".fl0"))
+    writeFileSync(join(dir, ".fl0/.env"), "# mine\nFL0_GITHUB_REPO=acme/old\nFL0_ITSAPLAN_TOKEN=old-token\n")
+
+    const { asked } = await init(dir, deps(home), [["Adapters", ["github"]], ["github repo", "acme/new"], ["Remove itsaplan's settings", false]])
+
+    expect(asked.find(a => a.question === "github repo")?.default).toBe("acme/old")
+    expect(read(dir, ".fl0/.env")).toBe("# mine\nFL0_ITSAPLAN_TOKEN=old-token\n")
+    const repo = Fl0Config.load({ cwd: dir, env: {}, home }).settings.find(s => s.name === "FL0_GITHUB_REPO")
+    expect(repo).toMatchObject({ value: "acme/new", source: "fl0.yaml" })
+  })
+
+  it("moves a setting .fl0/.env holds to fl0.yaml when the answer is the one offered", async () => {
+    const { dir, home } = setup()
+    mkdirSync(join(dir, ".fl0"))
+    writeFileSync(join(dir, ".fl0/.env"), "FL0_GITHUB_REPO=acme/old\n")
+
+    await init(dir, deps(home), [["Adapters", ["github"]]])
+
+    expect(read(dir, ".fl0/.env")).toBe("")
+    expect(read(dir, "fl0.yaml")).toContain("repo: acme/old")
+  })
+
+  it("removes an adapter unpicked, its settings from fl0.yaml and its variables from .env", async () => {
+    const { dir, home } = configured()
+    const { code, asked } = await init(dir, deps(home), [["Adapters", ["github"]]])
+
+    expect(code).toBe(0)
+    expect(asked.find(a => a.question === "Remove itsaplan's settings")?.default).toBe("true")
+    expect(asked.map(a => a.question).filter(q => q.startsWith("itsaplan "))).toEqual([])
+    const after = read(dir, "fl0.yaml")
+    expect(after).not.toContain("itsaplan")
+    expect(after).toContain("# fl0 for widgets")
+    expect(after).toContain("# where the code lives")
+    expect(after).toContain("repo: acme/widgets")
+    expect(read(dir, ".fl0/.env")).toBe("# mine\nOTHER=1\n")
+
+    const again = await init(dir, deps(home))
+    expect(again.asked.find(a => a.question === "Adapters")?.defaults).toEqual(["github"])
+  })
+
+  it("keeps an adapter unpicked when its removal is declined", async () => {
+    const { dir, home } = configured()
+    await init(dir, deps(home), [["Adapters", ["github"]], ["Remove itsaplan's settings", false]])
+
+    expect(read(dir, "fl0.yaml")).toBe(yaml)
+    expect(read(dir, ".fl0/.env")).toBe(env)
+  })
+
+  it("says the shell still sets an adapter removed, without showing the value", async () => {
+    const { dir, home } = configured()
+    const { out } = await init(dir, deps(home, { env: { FL0_ITSAPLAN_TOKEN: SECRET } }), [["Adapters", ["github"]]])
+
+    expect(out).toMatch(/! FL0_ITSAPLAN_TOKEN is set in the shell/)
+    expect(out).not.toContain(SECRET)
+  })
+
+  it("started in a subfolder, sets up the folder above that has the fl0.yaml", async () => {
+    const { dir, home } = configured()
+    const sub = join(dir, "src/deep")
+    mkdirSync(sub, { recursive: true })
+
+    const { code, asked } = await init(sub, deps(home), [["github repo", "acme/gadgets"]])
+
+    expect(code).toBe(0)
+    expect(asked.find(a => a.question === "Folder to set up")).toMatchObject({ defaults: [dir] })
+    expect(asked.find(a => a.question === "github repo")?.default).toBe("acme/widgets")
+    expect(read(dir, "fl0.yaml")).toBe(yaml.replace("acme/widgets", "acme/gadgets"))
+    expect(existsSync(join(sub, "fl0.yaml"))).toBe(false)
+    expect(existsSync(join(sub, ".fl0"))).toBe(false)
+  })
+
+  it("started in a subfolder, sets the subfolder up when that is chosen", async () => {
+    const { dir, home } = configured()
+    const sub = join(dir, "src")
+    mkdirSync(sub)
+
+    await init(sub, deps(home), [["Folder to set up", [sub]], ["Adapters", []]])
+
+    expect(existsSync(join(sub, "fl0.yaml"))).toBe(true)
+    expect(read(dir, "fl0.yaml")).toBe(yaml)
+  })
+
+  it("asks no folder when started in the folder that has the fl0.yaml", async () => {
+    const { dir, home } = configured()
+    const { asked } = await init(dir, deps(home))
+
+    expect(asked.map(a => a.question)).not.toContain("Folder to set up")
+  })
+})
+
+describe("fl0 init --yes", () => {
+  it("takes every default without asking: the environment's FL0_* values and the origin repo", async () => {
+    const { dir, home } = setup()
+    const env = { FL0_GITHUB_ACCOUNT: "build-bot", FL0_ITSAPLAN_URL: "https://plan.example.com/mcp", FL0_ITSAPLAN_TOKEN: SECRET }
+    const lines: string[] = []
+
+    const code = await runInit({ cwd: dir, prompter: defaultsPrompter(), deps: deps(home, { env }), print: line => lines.push(line) })
+
+    expect(code).toBe(0)
+    const yaml = read(dir, "fl0.yaml")
+    expect(yaml).toContain("repo: acme/widgets")
+    expect(yaml).toContain("account: build-bot")
+    expect(yaml).toContain("url: https://plan.example.com/mcp")
+    expect(yaml).not.toContain(SECRET)
+    expect(read(dir, ".fl0/.env")).toContain(`FL0_ITSAPLAN_TOKEN=${SECRET}`)
+    expect(lines.join("\n")).not.toContain(SECRET)
+  })
+
+  it("fails clearly when a setting it needs has no default", async () => {
+    const { dir, home } = setup()
+    const lines: string[] = []
+    const code = await runInit({ cwd: dir, prompter: defaultsPrompter(), deps: deps(home, { env: { FL0_ROCKETCHAT_URL: "https://chat.example.com" } }), print: line => lines.push(line) })
+
+    expect(code).toBe(1)
+    expect(lines.join("\n")).toMatch(/rocketchat \S+ needs a value/)
+    expect(existsSync(join(dir, "fl0.yaml"))).toBe(false)
+  })
+})
+
+describe("fl0 init checks each adapter", () => {
+  it("shows what to fix when a check fails, and goes round again", async () => {
+    const { dir, home } = setup()
+    const results: CheckResult[] = [
+      { ok: false, message: "github: gh is not logged in", fix: "Run gh auth login." },
+      { ok: true, message: "acts as build-bot on acme/gadgets" },
+    ]
+    const check = async () => results.shift()!
+
+    const { code, out, asked } = await init(dir, deps(home, { check }), [
+      ["Adapters", ["github"]],
+      ["Go round github again", true],
+      ["github repo", "acme/gadgets"],
+    ])
+
+    expect(code).toBe(0)
+    expect(out).toContain("gh is not logged in")
+    expect(out).toContain("Run gh auth login.")
+    expect(asked.filter(a => a.question === "github repo")).toHaveLength(2)
+    expect(out).toContain("acts as build-bot on acme/gadgets")
+    expect(read(dir, "fl0.yaml")).toContain("repo: acme/gadgets")
+  })
+})
+
+describe("fl0 init stopped part-way", () => {
+  it("leaves the folder as it was and exits 130", async () => {
+    const { dir, home } = setup()
+    writeFileSync(join(dir, "fl0.yaml"), "# mine\nflows: flows\n")
+    writeFileSync(join(dir, ".gitignore"), "node_modules\n")
+    const before = snapshot(dir)
+
+    const { code, out } = await init(dir, deps(home), [
+      ["Adapters", ["itsaplan"]],
+      ["itsaplan url", "https://plan.example.com/mcp"],
+      ["itsaplan token", INTERRUPT],
+    ])
+
+    expect(code).toBe(130)
+    expect(out).toContain("nothing was changed")
+    expect(snapshot(dir)).toEqual(before)
+  })
+})
+
+describe("fl0 init warns", () => {
+  it("of missing tools, a Claude settings folder with no login, and a secret git would track", async () => {
+    const { dir, home } = setup()
+    const which = (tool: string) => tool === "git"
+    const git = fakeGit({ "ls-files --error-unmatch .fl0/.env": ".fl0/.env\n" }, dir)
+
+    const { out } = await init(dir, deps(home, { which, git }), [
+      ["Claude settings folder", ["~/.claude-work"]],
+      ["Adapters", ["itsaplan"]],
+      ["itsaplan token", SECRET],
+    ])
+
+    expect(out).toMatch(/gh is not on PATH/)
+    expect(out).toMatch(/claude is not on PATH/)
+    expect(out).not.toMatch(/git is not on PATH/)
+    expect(out).toMatch(/~\/.claude-work has no login/)
+    expect(out).toMatch(/\.fl0\/\.env is tracked by git/)
+  })
+
+  it("offers to create a .gitignore in a git repo without one, and never ignores fl0.yaml", async () => {
+    const { dir, home } = setup()
+    await init(dir, deps(home, { git: fakeGit({}, dir) }), [["Adapters", []], ["Create a .gitignore", true]])
+
+    expect(read(dir, ".gitignore")).toBe(IGNORED)
+  })
+})
+
+describe("fl0 init in a real git repo", () => {
+  it("keeps .fl0/.env out of git and the folder's Flows committable", async () => {
+    const { dir, home } = setup()
+    execFileSync("git", ["init", "-q"], { cwd: dir })
+    writeFileSync(join(dir, ".gitignore"), "node_modules\n")
+    const git = (args: string[], cwd: string) => {
+      try {
+        return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })
+      } catch {
+        return undefined
+      }
+    }
+
+    await init(dir, deps(home, { git }), [["Adapters", ["itsaplan"]], ["itsaplan token", SECRET]])
+
+    expect(git(["check-ignore", "-q", ".fl0/.env"], dir)).toBeDefined()
+    expect(git(["check-ignore", "-q", ".fl0/fl0.sqlite"], dir)).toBeDefined()
+    expect(git(["check-ignore", "-q", SMOKE_IN_FOLDER], dir)).toBeUndefined()
+    expect(git(["check-ignore", "-q", "fl0.yaml"], dir)).toBeUndefined()
+  })
+})
+
+describe("fl0 init and the shell's own FL0_* variables", () => {
+  it("says a shell variable wins over a value init writes that differs from it, without showing either", async () => {
+    const { dir, home } = setup()
+    const env = { FL0_ITSAPLAN_TOKEN: "stale-shell-token", FL0_GITHUB_REPO: "acme/old" }
+
+    const { out } = await init(dir, deps(home, { env }), [
+      ["Adapters", ["github", "itsaplan"]],
+      ["github repo", "acme/new"],
+      ["itsaplan token", SECRET],
+    ])
+
+    expect(out).toMatch(/FL0_ITSAPLAN_TOKEN is set in the shell and wins over \.fl0\/\.env: unset it/)
+    expect(out).toMatch(/FL0_GITHUB_REPO is set in the shell and wins over fl0\.yaml: unset it/)
+    expect(out).not.toContain(SECRET)
+    expect(out).not.toContain("stale-shell-token")
+  })
+
+  it("says nothing when the value written is the shell's", async () => {
+    const { dir, home } = setup()
+    const { out } = await init(dir, deps(home, { env: { FL0_GITHUB_REPO: "acme/widgets" } }), [["Adapters", ["github"]]])
+
+    expect(out).not.toMatch(/set in the shell/)
+  })
+})
+
+// A database with one Run in it, its connection left open as a running server's would be, so the Run is still in the write-ahead log.
+function pastRuns(path: string) {
+  new SqliteEventLog(openDb(path)).append({ kind: "run.started", runId: "run-1", flowId: "t", flowVersion: 1, trigger: {} })
+}
+const runsIn = (path: string) => new SqliteEventLog(openDb(path)).read("run-1").length
+
+describe("fl0 init finds a database from before", () => {
+  it("copies the one in ~/.fl0 for the repo fl0 was built in, through SQLite, when asked to", async () => {
+    const { dir, home } = setup()
+    pastRuns(join(home, ".fl0/fl0.db"))
+
+    const { asked } = await init(dir, deps(home, { builtFrom: dir }), [["Adapters", []], ["Copy the Runs", true]])
+
+    expect(asked.map(a => a.question)).toContain(`Copy the Runs from ${join(home, ".fl0/fl0.db")}`)
+    expect(existsSync(join(dir, ".fl0/fl0.sqlite-shm"))).toBe(false)
+    expect(runsIn(join(dir, ".fl0/fl0.sqlite"))).toBe(1)
+  })
+
+  it("copies the folder's own .fl0/fl0.db when asked to", async () => {
+    const { dir, home } = setup()
+    pastRuns(join(dir, ".fl0/fl0.db"))
+
+    await init(dir, deps(home), [["Adapters", []], ["Copy the Runs", true]])
+
+    expect(runsIn(join(dir, ".fl0/fl0.sqlite"))).toBe(1)
+  })
+
+  it("copies to the database fl0.yaml names", async () => {
+    const { dir, home } = setup()
+    writeFileSync(join(dir, "fl0.yaml"), "db: runs/fl0.sqlite\n")
+    pastRuns(join(dir, ".fl0/fl0.db"))
+
+    await init(dir, deps(home), [["Adapters", []], ["Copy the Runs", true]])
+
+    expect(runsIn(join(dir, "runs/fl0.sqlite"))).toBe(1)
+    expect(existsSync(join(dir, ".fl0/fl0.sqlite"))).toBe(false)
+  })
+
+  it("doesn't offer it once the database fl0.yaml names is there", async () => {
+    const { dir, home } = setup()
+    writeFileSync(join(dir, "fl0.yaml"), "db: runs/fl0.sqlite\n")
+    pastRuns(join(dir, ".fl0/fl0.db"))
+    pastRuns(join(dir, "runs/fl0.sqlite"))
+
+    const { asked } = await init(dir, deps(home), [["Adapters", []]])
+
+    expect(asked.map(a => a.question).filter(q => q.startsWith("Copy the Runs"))).toEqual([])
+  })
+
+  it("leaves it when declined", async () => {
+    const { dir, home } = setup()
+    pastRuns(join(dir, ".fl0/fl0.db"))
+
+    await init(dir, deps(home), [["Adapters", []], ["Copy the Runs", false]])
+
+    expect(existsSync(join(dir, ".fl0/fl0.sqlite"))).toBe(false)
+  })
+})
+
+describe("fl0 init and Claude Code's default settings folder", () => {
+  it("removes a written ~/.claude when the shell sets no CLAUDE_CONFIG_DIR", async () => {
+    const { dir, home } = setup()
+    writeFileSync(join(dir, "fl0.yaml"), "# mine\nclaude:\n  configDir: ~/.claude\ndb: runs.sqlite\n")
+
+    await init(dir, deps(home), [["Adapters", []]])
+
+    expect(read(dir, "fl0.yaml")).toBe("# mine\ndb: runs.sqlite\n")
+  })
+
+  it("writes ~/.claude when the shell sets it, so fl0 runs with the same one anywhere", async () => {
+    const { dir, home } = setup()
+    await init(dir, deps(home, { env: { CLAUDE_CONFIG_DIR: join(home, ".claude") } }), [["Adapters", []]])
+
+    expect(read(dir, "fl0.yaml")).toContain("configDir: ~/.claude\n")
+  })
+})
+
+describe("fl0 init checks what fl0 up will use", () => {
+  it("resolves a relative key file against the folder, as the loader does", async () => {
+    const { dir, home } = setup()
+    const seen: CheckInput[] = []
+    const check = async (_id: string, input: CheckInput) => {
+      seen.push(input)
+      return { ok: true as const, message: "acts as fl0-app[bot]" }
+    }
+
+    await init(dir, deps(home, { check }), [
+      ["Adapters", ["github"]],
+      ["github app.id", "123456"],
+      ["github app.keyFile", "keys/app.pem"],
+    ])
+
+    expect(seen[0]!.env.FL0_GITHUB_APP_KEY).toBe(join(dir, "keys/app.pem"))
+    expect(seen[0]!.env.FL0_GITHUB_REPO).toBe("acme/widgets")
+  })
+
+  it("reports a fl0.yaml the loader refuses as the check's failure", async () => {
+    const { dir, home } = setup()
+    writeFileSync(join(dir, "fl0.yaml"), "bogus: 1\n")
+
+    const { out } = await init(dir, deps(home), [["Adapters", ["github"]], ["Go round github again", false]])
+
+    expect(out).toMatch(/✗ github: fl0\.yaml: bogus: unknown key/)
+  })
+})

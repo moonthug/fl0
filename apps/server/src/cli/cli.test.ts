@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
 import { SqliteEventLog, openDb } from "@fl0/db"
@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { nearest } from "./suggest.ts"
 
 const server = resolve(import.meta.dirname, "../..")
-const COMMANDS = ["up", "down", "validate", "flows", "run", "runs", "replay", "watch", "stop", "release", "browse", "config"]
+const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "watch", "stop", "release", "browse", "config"]
 
 // A fl0.yaml folder of its own, with its database where fl0 keeps it.
 function newFolder() {
@@ -68,6 +68,29 @@ describe("fl0 on the command line", () => {
 
     expect(code).toBe(1)
     expect(out.trim()).toBe(`no run run-1 in ${join(dir, ".fl0/fl0.sqlite")}`)
+  }, 30_000)
+})
+
+describe("fl0 init", () => {
+  it("takes --yes and --adapter", () => {
+    const { code, out } = fl0("init", "--help")
+
+    expect(code).toBe(0)
+    expect(out).toMatch(/^ {2}-y, --yes +/m)
+    expect(out).toMatch(/^ {2}--adapter <id> +/m)
+  }, 30_000)
+
+  it("sets up a folder whose fl0.yaml the loader refuses, keeping what is in it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-cli-init-"))
+    mkdirSync(join(dir, "home"))
+    writeFileSync(join(dir, "fl0.yaml"), "# mine\nbogus: 1\n")
+
+    const { code, out } = fl0In(dir, "init", "--yes")
+
+    expect(code).toBe(0)
+    expect(out).toMatch(/fl0 up/)
+    expect(readFileSync(join(dir, "fl0.yaml"), "utf8")).toMatch(/^# mine\nbogus: 1\n/)
+    expect(statSync(join(dir, ".fl0/.env")).mode & 0o777).toBe(0o600)
   }, 30_000)
 })
 
