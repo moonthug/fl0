@@ -1,7 +1,7 @@
 {
   "id": "bug-to-pr",
   "name": "Bug to PR",
-  "version": 5,
+  "version": 6,
   "policy": {
     "budgetUsd": 5,
     "guard": [
@@ -167,9 +167,53 @@
       "timeoutSec": 1800
     },
     {
+      "id": "committer",
+      "label": "fl0's GitHub App identity",
+      "x": 1500,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "identity",
+      "args": {}
+    },
+    {
+      "id": "publish",
+      "label": "Commit as fl0's GitHub App",
+      "x": 1800,
+      "y": 180,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "sh",
+        "-c",
+        "git add -A && (git diff --cached --quiet || git -c user.name=\"$3\" -c user.email=\"$4\" commit -q -m \"$1\" -m \"$2\")",
+        "publish",
+        "{{trigger.issue.key}} {{trigger.issue.title}}",
+        "{{nodes.fix.output.summary}}",
+        "{{nodes.committer.output.name}}",
+        "{{nodes.committer.output.email}}"
+      ],
+      "timeoutSec": 120
+    },
+    {
+      "id": "push",
+      "label": "Push as fl0's GitHub App",
+      "x": 2100,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "push",
+      "args": {
+        "path": "{{run.workspace}}",
+        "branch": "{{run.branch}}"
+      }
+    },
+    {
       "id": "pr",
       "label": "Open PR",
-      "x": 1500,
+      "x": 2400,
       "y": 180,
       "join": "any",
       "type": "store",
@@ -177,13 +221,23 @@
       "op": "openPullRequest",
       "args": {
         "head": "{{run.branch}}",
-        "title": "{{trigger.issue.key}}: {{nodes.fix.output.summary}}"
+        "title": "{{trigger.issue.key}} {{trigger.issue.title}}",
+        "body": "{{nodes.fix.output.summary}}\n\nOpened by the bug-to-pr Flow for {{trigger.issue.key}}."
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
       }
     },
     {
       "id": "ask-review",
       "label": "Ask moonthug to review",
-      "x": 1800,
+      "x": 2700,
       "y": 180,
       "join": "any",
       "type": "store",
@@ -206,7 +260,7 @@
     {
       "id": "board-review",
       "label": "Link PR on ticket",
-      "x": 1500,
+      "x": 2400,
       "y": -20,
       "join": "any",
       "type": "store",
@@ -229,7 +283,7 @@
     {
       "id": "end-asked",
       "label": "Review asked for",
-      "x": 2100,
+      "x": 3000,
       "y": 180,
       "join": "any",
       "type": "end",
@@ -238,7 +292,7 @@
     {
       "id": "end-linked",
       "label": "PR linked",
-      "x": 1800,
+      "x": 2700,
       "y": -20,
       "join": "any",
       "type": "end",
@@ -303,9 +357,27 @@
     {
       "id": "gates-pass",
       "from": "gates",
-      "to": "pr",
+      "to": "committer",
       "label": "pass",
       "port": "pass"
+    },
+    {
+      "id": "committer-publish",
+      "from": "committer",
+      "to": "publish",
+      "port": "out"
+    },
+    {
+      "id": "publish-push",
+      "from": "publish",
+      "to": "push",
+      "port": "out"
+    },
+    {
+      "id": "push-pr",
+      "from": "push",
+      "to": "pr",
+      "port": "out"
     },
     {
       "id": "pr-board",
