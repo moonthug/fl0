@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { openDb, schema } from "@fl0/db"
@@ -62,6 +62,27 @@ describe("fl0 init", () => {
     expect(initFolder(dir, { home }).offer).toBe(join(dir, ".fl0/fl0.db"))
     initFolder(dir, { home, move: true })
     expect(openDb(join(dir, ".fl0/fl0.sqlite"), { folder: dir }).select().from(schema.runs).all().map(r => r.id)).toEqual(["mine"])
+  })
+
+  it("moves nothing and claims nothing in another folder that has no old database of its own", () => {
+    const home = temp()
+    const [shared, dir] = [temp(), temp()]
+    oldDb(join(home, "fl0.db"), "dogfood")
+    oldLauncher(home, shared)
+
+    const result = initFolder(dir, { home, move: true })
+    expect(result.moved).toBeUndefined()
+    expect(result.offer).toBeUndefined()
+    expect(existsSync(join(dir, ".fl0/fl0.sqlite"))).toBe(false)
+  })
+
+  it("offers the launcher's repo its own .fl0/fl0.db when the shared database is gone", () => {
+    const home = temp()
+    const dir = temp()
+    oldDb(join(dir, ".fl0/fl0.db"), "mine")
+    oldLauncher(home, dir)
+
+    expect(initFolder(dir, { home }).offer).toBe(join(dir, ".fl0/fl0.db"))
   })
 
   it("offers nothing from the shared database when no launcher says whose it was", () => {
