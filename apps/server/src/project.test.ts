@@ -1,8 +1,10 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { repoRoot } from "./paths.ts"
 import { Project, type Instance } from "./project.ts"
 
 const folder = () => mkdtempSync(join(tmpdir(), "fl0-project-"))
@@ -110,6 +112,48 @@ describe("a folder's own fl0", () => {
     expect(closed.instance).not.toHaveProperty("network")
     expect(closed.instance.url).toBe(open.instance.url)
     if (ip) await expect(fetch(`${ip}/api/health`, { signal: AbortSignal.timeout(3000) })).rejects.toThrow()
+  }, 180_000)
+
+  it("stops the folder's server when another release of fl0 started it", async () => {
+    const older = project()
+    const { instance } = await older.up()
+    const release = join(folder(), "release")
+    symlinkSync(repoRoot, release)
+    const newer = new Project(older.dir, { root: release })
+
+    expect(await newer.down()).toBe(true)
+    await expect(health(instance.apiUrl)).rejects.toThrow()
+  }, 180_000)
+
+  it("keeps the process ids it could not stop", async () => {
+    const p = project()
+    p.init()
+    const instance: Instance = { url: "http://localhost:1", apiUrl: "http://localhost:1", apiPort: 1, webPort: 1, pids: [process.ppid] }
+    writeFileSync(join(p.home, "server.json"), JSON.stringify(instance))
+    await p.down()
+
+    expect(JSON.parse(readFileSync(join(p.home, "server.json"), "utf8")).pids).toEqual([process.ppid])
+  })
+
+  it("starts its own server on free ports when another process answers for the folder on the recorded one", async () => {
+    const p = project()
+    p.init()
+    const other = createServer((_, res) => res.end(JSON.stringify({ ok: true, dir: p.dir })))
+    await new Promise<void>(done => other.listen(0, "127.0.0.1", done))
+    const port = (other.address() as { port: number }).port
+    const url = `http://127.0.0.1:${port}`
+    const recorded: Instance = { url, apiUrl: url, apiPort: port, webPort: port, pids: [process.pid] }
+    writeFileSync(join(p.home, "server.json"), JSON.stringify(recorded))
+
+    try {
+      const { instance, started } = await p.up()
+
+      expect(started).toBe(true)
+      expect([instance.apiPort, instance.webPort]).not.toContain(port)
+      expect(await health(instance.url)).toEqual({ ok: true, dir: p.dir, home: homedir() })
+    } finally {
+      other.close()
+    }
   }, 180_000)
 
   it("doesn't stop a program that has since been given a recorded process id", async () => {
