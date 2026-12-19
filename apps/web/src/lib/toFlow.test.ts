@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest"
 import type { Flow } from "@fl0/graph"
+import ticketToPr from "../../../../flows/fl0-ticket-to-pr.json"
+import { LOOP_DROP } from "../edges/loopPath.ts"
+import { runPath, type RunRoute } from "../edges/runPath.ts"
 import { emptyFlow } from "./draft.ts"
+import { estimatedSize } from "./layout.ts"
 import { ARROW, SELECTED_ARROW, TAKEN_ARROW, toFlow } from "./toFlow.ts"
 
 const flow: Flow = {
@@ -21,7 +25,9 @@ describe("toFlow", () => {
   })
 
   it("restates the canvas's tokens for arrowheads, which take a colour and not a class", () => {
-    expect(ARROW.color).toBe("#7f7f8a")
+    expect(ARROW.color).toBe("#5a5a64")
+    // React Flow's closed arrow fills a quarter of its marker, so 32 draws an 8px head.
+    expect(ARROW).toMatchObject({ width: 32, height: 32, markerUnits: "userSpaceOnUse" })
     expect(TAKEN_ARROW).toEqual({ ...ARROW, color: "#c3c7ff" })
     expect(SELECTED_ARROW).toEqual({ ...ARROW, color: "#ececf1" })
     expect(toFlow(flow).edges[0]!.markerEnd).toBe(ARROW)
@@ -31,6 +37,15 @@ describe("toFlow", () => {
     const types = Object.fromEntries(toFlow(flow).edges.map(e => [e.id, e.type]))
 
     expect(types).toEqual({ "a-b": "smoothstep", "b-b": "loop" })
+  })
+
+  it("rounds a smoothstep edge's corners at 10px; loop and bend edges round their own", () => {
+    const bent = { ...flow, edges: [...flow.edges, { id: "bent", from: "a", to: "b", points: [{ x: 150, y: 80 }] }] }
+    const edges = Object.fromEntries(toFlow(bent).edges.map(e => [e.id, e as { pathOptions?: unknown }]))
+
+    expect(edges["a-b"]!.pathOptions).toEqual({ borderRadius: 10 })
+    expect(edges["b-b"]).not.toHaveProperty("pathOptions")
+    expect(edges["bent"]).not.toHaveProperty("pathOptions")
   })
 
   it("draws an edge with points as a bend edge carrying them", () => {
@@ -94,7 +109,7 @@ describe("toFlow with issues", () => {
     expect(bad.markerEnd).toMatchObject({ color: "#ff6b4e" })
     expect(good.className).toBeUndefined()
     // The edge stroke, so the head matches its line.
-    expect(good.markerEnd).toMatchObject({ color: "#7f7f8a" })
+    expect(good.markerEnd).toMatchObject({ color: "#5a5a64" })
   })
 })
 
@@ -163,10 +178,13 @@ describe("toFlow on a decision", () => {
 })
 
 describe("toFlow with the run's error edge", () => {
+  const trigger = { id: "t", type: "trigger", label: "T", source: "manual", x: 40, y: 20 } as Flow["nodes"][number]
   const failing: Flow = {
     ...flow,
+    nodes: [...flow.nodes, trigger],
     edges: [...flow.edges, { id: "run-b", from: "run", to: "b", port: "error" }],
   }
+  const markerOf = (f: Flow) => toFlow(f).nodes.find(n => n.id === "run")!
 
   it("draws the error edge dashed in the error colour", () => {
     const edge = toFlow(failing).edges.find(e => e.id === "run-b")!
@@ -176,14 +194,53 @@ describe("toFlow with the run's error edge", () => {
     expect(toFlow(failing).edges.find(e => e.id === "a-b")!.className).toBeUndefined()
   })
 
-  it("draws the run's failure edge from a fixed run marker under the Flow, into its target from below so it crosses no node", () => {
+  it("draws the run's failure edge from a fixed run marker under the trigger, into its target from below so it crosses no node", () => {
     const { nodes, edges } = toFlow(failing)
     const marker = nodes.find(n => n.id === "run")!
 
     expect(marker).toMatchObject({ type: "run", draggable: false, selectable: false, deletable: false })
-    expect(marker.position).toEqual({ x: 0, y: 160 })
+    // Left edges aligned, 32px under the trigger's bottom.
+    expect(marker.position).toEqual({ x: 40, y: 20 + estimatedSize(trigger).height + 32 })
     expect(edges.find(e => e.id === "run-b")).toMatchObject({ source: "run", target: "b", targetHandle: "loop-in", className: "edge-failure" })
     expect(edges.find(e => e.id === "run-b")).not.toHaveProperty("sourceHandle")
+  })
+
+  it("routes the run's failure edge under the Nodes it passes, not straight across them from the marker", () => {
+    const edge = toFlow(failing).edges.find(e => e.id === "run-b")!
+    const lowest = Math.max(...failing.nodes.map(n => n.y + estimatedSize(n).height))
+
+    expect(edge.type).toBe("run")
+    expect((edge.data as { route: { below: number } }).route.below).toBeGreaterThan(lowest)
+    expect(edge).not.toHaveProperty("pathOptions")
+  })
+
+  it("sends the failure edge round a Node that sits under its target", () => {
+    const under = { ...flow.nodes[1]!, id: "under", y: 300 }
+    const edge = toFlow({ ...failing, nodes: [...failing.nodes, under] }).edges.find(e => e.id === "run-b")!
+
+    expect((edge.data as { route: { riseX?: number } }).route.riseX).toBeLessThan(300)
+  })
+
+  it("docks the run marker under the leftmost of several triggers", () => {
+    const left = { ...trigger, id: "t2", x: -200, y: 300 }
+
+    expect(markerOf({ ...failing, nodes: [...failing.nodes, left] }).position).toEqual({ x: -200, y: 300 + estimatedSize(left).height + 32 })
+  })
+
+  it("keeps the run marker by its trigger however low another node sits, so nothing trails below the Flow", () => {
+    const low = { ...flow.nodes[0]!, id: "low", x: -500, y: 900 }
+
+    expect(markerOf({ ...failing, nodes: [...failing.nodes, low] }).position).toEqual(markerOf(failing).position)
+  })
+
+  it("puts the run marker under the trigger's drawn height where the canvas knows it", () => {
+    const { nodes } = toFlow(failing, undefined, () => ({ width: 100, height: 50 }))
+
+    expect(nodes.find(n => n.id === "run")!.position).toEqual({ x: 40, y: 20 + 50 + 32 })
+  })
+
+  it("docks the run marker under the leftmost node of a Flow with no trigger", () => {
+    expect(markerOf(flow).position).toEqual({ x: 0, y: estimatedSize(flow.nodes[0]!).height + 32 })
   })
 
   it("offers the run marker on any Flow with nodes, so a run failure edge can be drawn from it", () => {
@@ -276,5 +333,42 @@ describe("toFlow with a port its source doesn't have", () => {
 
   it("draws it from the source's default port", () => {
     expect(toFlow(moved).edges[0]).toMatchObject({ sourceHandle: "out", targetHandle: "in" })
+  })
+})
+
+describe("toFlow's failure edge on fl0-ticket-to-pr", () => {
+  const real = ticketToPr as Flow
+  const { nodes, edges } = toFlow(real)
+  const marker = nodes.find(n => n.id === "run")!
+  const boxes = real.nodes.map(n => ({ id: n.id, x: n.x, y: n.y, ...estimatedSize(n) }))
+  const failure = edges.find(e => e.source === "run")!
+  const target = boxes.find(b => b.id === failure.target)!
+  // The pill's right handle, near enough, and the target's loop-in handle under its middle.
+  const source = { x: marker.position.x + 80, y: marker.position.y + 10 }
+  const end = { x: target.x + target.width / 2, y: target.y + target.height }
+  const { path } = runPath(source, end, (failure.data as { route: RunRoute }).route, 0)
+  const points = [...path.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(m => ({ x: Number(m[1]), y: Number(m[2]) }))
+  const segments = points.slice(1).map((p, i) => [points[i]!, p] as const)
+
+  it("is drawn as a run edge", () => {
+    expect(failure.type).toBe("run")
+  })
+
+  it("crosses none of the Flow's Nodes", () => {
+    const crossed = boxes.filter(b =>
+      segments.some(([a, c]) => Math.max(a.x, c.x) > b.x && Math.min(a.x, c.x) < b.x + b.width && Math.max(a.y, c.y) > b.y && Math.min(a.y, c.y) < b.y + b.height - (b === target ? 1 : 0)),
+    )
+
+    expect(crossed.map(b => b.id)).toEqual([])
+  })
+
+  it("runs under every self-loop's drop it passes, and stays close under the Nodes it passes", () => {
+    const run = segments.find(([a, c]) => a.y === c.y && Math.abs(c.x - a.x) > 200)!
+    const y = run[0].y
+    const passed = boxes.filter(b => b.x + b.width > Math.min(run[0].x, run[1].x) && b.x < Math.max(run[0].x, run[1].x))
+    const looped = new Set(real.edges.filter(e => e.from === e.to).map(e => e.from))
+
+    for (const b of passed.filter(b => looped.has(b.id))) expect(y).toBeGreaterThan(b.y + b.height + LOOP_DROP)
+    expect(y - Math.max(...passed.map(b => b.y + b.height))).toBeLessThanOrEqual(LOOP_DROP + 16)
   })
 })

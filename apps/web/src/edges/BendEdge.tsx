@@ -110,7 +110,7 @@ export function BendEdge(props: EdgeProps) {
   )
 }
 
-// React Flow's own smoothstep, drawn exactly as before, with a ◦ at its middle once selected so its first bend can be added.
+// React Flow's own smoothstep, its corners rounded by the pathOptions toFlow gives it, with a ◦ at its middle once selected so its first bend can be added.
 export function SmoothBendableEdge(props: EdgeProps) {
   const [, x, y] = getSmoothStepPath(props)
   const data = props.data as EdgeData | undefined

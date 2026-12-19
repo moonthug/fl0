@@ -203,7 +203,7 @@ describe("withRun", () => {
 
   it("stops a finished Run's edges moving", () => {
     const o = overlayOf("r1", [ev({ kind: "edge.taken", edgeId: "a-a", traversal: 1 }), ev({ kind: "run.finished", status: "failed" })])
-    expect(withRun({ nodes, edges }, o).edges[0]).toMatchObject({ label: "max 3 · ×1" })
+    expect(withRun({ nodes, edges }, o).edges[0]).toMatchObject({ label: "max 3", className: "edge-timeout edge-taken", markerEnd: TAKEN_ARROW })
     expect(withRun({ nodes, edges }, o).edges[0]!.animated ?? false).toBe(false)
   })
 
@@ -213,6 +213,39 @@ describe("withRun", () => {
     const view = withRun({ nodes, edges: plain }, o)
 
     expect(view.edges.map(e => e.label)).toEqual(["×2", "retry · ×2"])
+  })
+
+  it("counts a taken edge only above once, so the happy path carries no ×1", () => {
+    const o = overlayOf("r1", [ev({ kind: "edge.taken", edgeId: "x", traversal: 1 })])
+    const taken = withRun({ nodes, edges }, o).edges[1]!
+
+    expect(taken.label).toBeUndefined()
+    expect(taken).toMatchObject({ className: "edge-taken", markerEnd: TAKEN_ARROW })
+  })
+
+  describe("the run's failure edge", () => {
+    const failure: Edge = { id: "run-a", source: "run", target: "a", className: "edge-failure" }
+    const marker = { id: "run", type: "run", position: { x: 0, y: 0 }, data: {} } as CanvasNode
+    const view = { nodes: [...nodes, marker], edges: [...edges, failure] }
+
+    it("is hidden on a Run that didn't take it, and its marker stays", () => {
+      const on = withRun(view, overlayOf("r1", [ev({ kind: "node.started", nodeId: "a" })]))
+
+      expect(on.edges[2]).toMatchObject({ id: "run-a", hidden: true })
+      expect(on.nodes[1]).toBe(marker)
+      expect(on.edges[1]!.hidden ?? false).toBe(false)
+    })
+
+    it("is drawn and lit on a Run that took it", () => {
+      const on = withRun(view, overlayOf("r1", [ev({ kind: "edge.taken", edgeId: "run-a", traversal: 1 })]))
+
+      expect(on.edges[2]!.hidden ?? false).toBe(false)
+      expect(on.edges[2]).toMatchObject({ className: "edge-failure edge-taken", markerEnd: TAKEN_ARROW })
+    })
+
+    it("is always drawn without a Run, as in the editor", () => {
+      expect(withRun(view, undefined).edges[2]).toBe(failure)
+    })
   })
 
   it("leaves the canvas untouched without a Run", () => {

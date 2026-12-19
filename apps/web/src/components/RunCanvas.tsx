@@ -12,6 +12,7 @@ import { useRefitOnPanel } from "../lib/useRefitOnPanel.ts"
 import { useRun } from "../lib/useRun.ts"
 import { BendEdge, SmoothBendableEdge } from "../edges/BendEdge.tsx"
 import { LoopEdge } from "../edges/LoopEdge.tsx"
+import { RunEdge } from "../edges/RunEdge.tsx"
 import { NodeIcon } from "../nodes/icons.tsx"
 import { NodeCard } from "../nodes/NodeCard.tsx"
 import { RunMarker } from "../nodes/RunMarker.tsx"
@@ -21,7 +22,7 @@ import { StopRunButton } from "./StopRunButton.tsx"
 
 // The editor's own, so a Run is drawn as its Flow is; with no EdgeEditingContext here, the edges offer no bend handles.
 const nodeTypes = { step: NodeCard, run: RunMarker }
-const edgeTypes = { loop: LoopEdge, bend: BendEdge, smoothstep: SmoothBendableEdge }
+const edgeTypes = { loop: LoopEdge, bend: BendEdge, run: RunEdge, smoothstep: SmoothBendableEdge }
 
 type Loaded = { state: "loading" } | { state: "error"; message: string } | ({ state: "flow" } & RunFlow)
 

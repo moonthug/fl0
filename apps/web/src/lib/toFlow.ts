@@ -1,5 +1,7 @@
 import { MarkerType, type Edge, type Node } from "@xyflow/react"
 import { PORTS, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type PortKind } from "@fl0/graph"
+import { BEND_RADIUS } from "../edges/bendPath.ts"
+import { runRoute, type RunRoute } from "../edges/runPath.ts"
 import type { IssueTargets } from "./issues.ts"
 import { estimatedSize, type Size } from "./layout.ts"
 import { drawnPort, NO_TOP, noSide } from "./ports.ts"
@@ -11,15 +13,15 @@ export type StepNode = Node<{ node: FlowNode; invalid: boolean; run?: NodeRunSta
 // The marker the run's failure edge leaves from: not a node of the Flow, so it can't be moved, selected or deleted.
 export type RunNode = Node<Record<string, never>, "run">
 export type CanvasNode = StepNode | RunNode
-// What an edge component reads: its bend points, and its limit with the kind that colours the limit's chip.
-export type EdgeData = { points?: { x: number; y: number }[]; limit?: number; kind?: PortKind | "failure" }
+// What an edge component reads: its bend points, its limit with the kind that colours the limit's chip, and a run edge's route.
+export type EdgeData = { points?: { x: number; y: number }[]; limit?: number; kind?: PortKind | "failure"; route?: RunRoute }
 
-// How far below the lowest node's top the run marker sits: past a node's height and the retry loops drawn under it.
-const RUN_GAP = 160
+// How far below its trigger's bottom the run marker sits.
+const RUN_GAP = 32
 
-// In canvas pixels, so the head stays the same on a selected edge's thicker line; React Flow's head fills a quarter of the marker, so 30 draws it 7.5px long.
+// In canvas pixels, so the head stays the same on a selected edge's thicker line; React Flow's head fills a quarter of the marker, so 32 draws it 8px long.
 // SVG markers take a colour, not a class, so each of these restates a token from app.css: this one --edge.
-export const ARROW = { type: MarkerType.ArrowClosed, width: 30, height: 30, markerUnits: "userSpaceOnUse", color: "#7f7f8a" }
+export const ARROW = { type: MarkerType.ArrowClosed, width: 32, height: 32, markerUnits: "userSpaceOnUse", color: "#5a5a64" }
 // --edge-taken, for an edge a Run took.
 export const TAKEN_ARROW = { ...ARROW, color: "#c3c7ff" }
 // --select-ring, for a selected edge.
@@ -38,13 +40,13 @@ export function toFlow(
   sizeOf: (node: FlowNode) => Size = estimatedSize,
 ): { nodes: CanvasNode[]; edges: Edge[] } {
   const byId = new Map(flow.nodes.map(n => [n.id, n]))
-  // The run marker sits under the leftmost node, so its edge never runs back.
+  // The run marker is no node of the Flow, so its edge never runs back.
   const runsBack = (from: string, to: string) => from !== RUN_SOURCE && (byId.get(to)?.x ?? 0) < (byId.get(from)?.x ?? 0)
   const centreY = (n: FlowNode) => n.y + sizeOf(n).height / 2
 
   // Worked out from positions on every draw, so the no port follows its target as nodes move.
   const handles = (edge: FlowEdge): Pick<Edge, "sourceHandle" | "targetHandle"> => {
-    // The run's edge comes up from under the Flow, so it crosses no node and shares no path with another edge.
+    // The run's edge comes up from under its target (see RunEdge), so it shares no path with the edges entering from the left.
     if (edge.from === RUN_SOURCE) return { targetHandle: "loop-in" }
     const from = byId.get(edge.from)
     const port = drawnPort(edge, flow)
@@ -77,7 +79,18 @@ export function toFlow(
     position: { x: node.x, y: node.y },
     data: { node, invalid: invalid?.nodes.has(node.id) ?? false, ...(limited.has(node.id) && { limited: limited.get(node.id) }) },
   }))
-  const nodes: CanvasNode[] = flow.nodes.length ? [...steps, runMarker(flow)] : steps
+  const marker = flow.nodes.length ? runMarker(flow, sizeOf) : undefined
+  const nodes: CanvasNode[] = marker ? [...steps, marker] : steps
+
+  // Under the Nodes it passes, as a line straight from the marker would cut through the ones beside the trigger.
+  const routeOf = (edge: FlowEdge): RunRoute | undefined => {
+    const to = byId.get(edge.to)
+    if (edge.from !== RUN_SOURCE || !marker || !to) return undefined
+    const looped = new Set(flow.edges.filter(e => e.from === e.to).map(e => e.from))
+    const boxes = new Map(flow.nodes.map(n => [n.id, { x: n.x, y: n.y, ...sizeOf(n), loop: looped.has(n.id) }]))
+
+    return runRoute(marker.position, boxes.get(to.id)!, [...boxes.values()])
+  }
 
   // The run's one port is out by kind, but its edge is the failure path; every other edge is styled by its port's kind.
   const kindOf = (edge: FlowEdge): PortKind | "failure" | undefined => {
@@ -99,26 +112,34 @@ export function toFlow(
   }
 
   // A limit is drawn as a chip by the source (see LimitChip), in the edge's colour, so it needs the kind too.
-  const edgeData = (edge: FlowEdge): EdgeData => ({
+  const edgeData = (edge: FlowEdge, route: RunRoute | undefined): EdgeData => ({
     ...(edge.points?.length && { points: edge.points }),
     ...(edge.maxTraversals && { limit: edge.maxTraversals, kind: kindOf(edge) ?? "out" }),
+    ...(route && { route }),
   })
 
-  const edges: Edge[] = flow.edges.map(edge => ({
-    id: edge.id,
-    source: edge.from,
-    target: edge.to,
-    // Backward edges (retry loops) leave and enter underneath, so they don't sit on top of the forward edge.
-    ...handles(edge),
-    // Bend points win over both; a self-loop routes under its node (see LoopEdge), so its label clears the node's title.
-    type: edge.points?.length ? "bend" : edge.from === edge.to ? "loop" : "smoothstep",
-    ...(edge.points?.length || edge.maxTraversals ? { data: edgeData(edge) } : {}),
-    label: repeatsPort(edge) ? undefined : edge.label || undefined,
-    markerEnd: ARROW,
-    ...(kindOf(edge) === "failure" && { className: "edge-failure", markerEnd: FAILURE_MARKER }),
-    ...(kindOf(edge) === "timeout" && { className: "edge-timeout", markerEnd: TIMEOUT_MARKER }),
-    ...(invalid?.edges.has(edge.id) && { className: `${kindClass(kindOf(edge))}edge-invalid`, markerEnd: INVALID_MARKER }),
-  }))
+  const edges: Edge[] = flow.edges.map((edge): Edge => {
+    const route = edge.points?.length ? undefined : routeOf(edge)
+    // Bend points win over all; a self-loop routes under its node (see LoopEdge), so its label clears the node's title.
+    const type = edge.points?.length ? "bend" : route ? "run" : edge.from === edge.to ? "loop" : "smoothstep"
+
+    return {
+      id: edge.id,
+      source: edge.from,
+      target: edge.to,
+      // Backward edges (retry loops) leave and enter underneath, so they don't sit on top of the forward edge.
+      ...handles(edge),
+      type,
+      // Loop, bend and run edges round their own corners, by the same radius.
+      ...(type === "smoothstep" && { pathOptions: { borderRadius: BEND_RADIUS } }),
+      ...(edge.points?.length || edge.maxTraversals || route ? { data: edgeData(edge, route) } : {}),
+      label: repeatsPort(edge) ? undefined : edge.label || undefined,
+      markerEnd: ARROW,
+      ...(kindOf(edge) === "failure" && { className: "edge-failure", markerEnd: FAILURE_MARKER }),
+      ...(kindOf(edge) === "timeout" && { className: "edge-timeout", markerEnd: TIMEOUT_MARKER }),
+      ...(invalid?.edges.has(edge.id) && { className: `${kindClass(kindOf(edge))}edge-invalid`, markerEnd: INVALID_MARKER }),
+    }
+  })
 
   return { nodes, edges }
 }
@@ -130,10 +151,10 @@ function kindClass(kind: PortKind | "failure" | undefined): string {
   return kind === "timeout" ? "edge-timeout " : ""
 }
 
-// Under the Flow's bottom-left corner, so its edge runs below every node and enters its target from beneath.
-function runMarker(flow: Flow): RunNode {
-  const left = Math.min(...flow.nodes.map(n => n.x))
-  const bottom = Math.max(...flow.nodes.map(n => n.y))
+// Docked under the leftmost trigger, where a Run starts, so it never floats below the Flow; a Flow without one takes its leftmost node.
+function runMarker(flow: Flow, sizeOf: (node: FlowNode) => Size): RunNode {
+  const triggers = flow.nodes.filter(n => n.type === "trigger")
+  const dock = (triggers.length ? triggers : flow.nodes).reduce((a, b) => (b.x < a.x ? b : a))
 
-  return { id: RUN_SOURCE, type: "run", position: { x: left, y: bottom + RUN_GAP }, data: {}, draggable: false, selectable: false, deletable: false }
+  return { id: RUN_SOURCE, type: "run", position: { x: dock.x, y: dock.y + sizeOf(dock).height + RUN_GAP }, data: {}, draggable: false, selectable: false, deletable: false }
 }

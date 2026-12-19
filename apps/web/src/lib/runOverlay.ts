@@ -1,5 +1,6 @@
 import type { Edge } from "@xyflow/react"
 import type { NodeStatus, RunEventView } from "./runLog.ts"
+import { RUN_SOURCE } from "@fl0/graph"
 import { TAKEN_ARROW, type CanvasNode } from "./toFlow.ts"
 
 // A wait nobody answered ends in node.timed-out and nothing else, so the overlay needs a status of its own for it.
@@ -104,8 +105,10 @@ export function withRun<V extends { nodes: CanvasNode[]; edges: Edge[] }>(view: 
     nodes: view.nodes.map(n => (n.type === "step" && o.nodes[n.id] ? { ...n, data: { ...n.data, run: o.nodes[n.id] } } : n)),
     edges: view.edges.map(e => {
       const count = o.edges[e.id]
-      if (!count) return e
-      const label = [e.label, `×${count}`].filter(Boolean).join(" · ")
+      // An untaken failure Edge's line is noise on a Run; its marker stays, to show the Flow has a failure path.
+      if (!count) return e.source === RUN_SOURCE ? { ...e, hidden: true } : e
+      // Once is the happy path, so only a loop's count is worth reading.
+      const label = count > 1 ? [e.label, `×${count}`].filter(Boolean).join(" · ") : e.label
 
       // A taken edge's line takes the taken colour whatever its kind, so its head does too; it is solid and still.
       return { ...e, label, className: [e.className, "edge-taken"].filter(Boolean).join(" "), markerEnd: TAKEN_ARROW }
