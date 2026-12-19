@@ -3,17 +3,20 @@ import type { NodeType } from "@fl0/graph"
 // The standard flowchart symbol for each Node type, so a Flow reads as a flow diagram.
 export type ShapeKind = "terminator" | "process" | "preparation" | "decision" | "cylinder" | "manual" | "predefined"
 
-export const SHAPES: Record<NodeType, { kind: ShapeKind; dashed: boolean }> = {
-  trigger: { kind: "terminator", dashed: false },
-  agent: { kind: "process", dashed: false },
-  script: { kind: "process", dashed: false },
-  gate: { kind: "preparation", dashed: false },
-  decision: { kind: "decision", dashed: false },
-  store: { kind: "cylinder", dashed: false },
-  human: { kind: "manual", dashed: true },
-  subflow: { kind: "predefined", dashed: true },
-  end: { kind: "terminator", dashed: false },
+export const SHAPES: Record<NodeType, { kind: ShapeKind }> = {
+  trigger: { kind: "terminator" },
+  agent: { kind: "process" },
+  script: { kind: "process" },
+  gate: { kind: "preparation" },
+  decision: { kind: "decision" },
+  store: { kind: "cylinder" },
+  human: { kind: "manual" },
+  subflow: { kind: "predefined" },
+  end: { kind: "terminator" },
 }
+
+// A box's corner radius at node size, so an agent and a script, both a process, differ without colour.
+export const CORNER: Partial<Record<NodeType, number>> = { agent: 14, script: 3, subflow: 5 }
 
 // Width given to a node's label; narrow shapes get less so the whole node stays within the 300px grid of flows/.
 export const CONTENT_WIDTH: Record<ShapeKind, number> = {
@@ -82,8 +85,20 @@ export function sideInset(kind: ShapeKind, size: Size): number {
 const f = (n: number) => +n.toFixed(2)
 const poly = (points: Point[]) => `M ${points.map(p => `${f(p.x)} ${f(p.y)}`).join(" L ")} Z`
 
-// The shape's outline, and any inner lines, drawn inset by half the stroke so it isn't clipped by the box.
-export function outline(kind: ShapeKind, size: Size, stroke: number): { outline: string; details: string[] } {
+// A corner can round no further than half the box's shorter side.
+const clamp = (radius: number, w: number, h: number) => Math.max(0, Math.min(radius, w / 2, h / 2))
+
+// A box with its corners rounded to a radius; square corners stay a plain polygon.
+function box(l: number, t: number, r: number, b: number, radius: number): string {
+  const c = clamp(radius, r - l, b - t)
+  if (c === 0) return poly([{ x: l, y: t }, { x: r, y: t }, { x: r, y: b }, { x: l, y: b }])
+  const arc = (x: number, y: number) => `A ${f(c)} ${f(c)} 0 0 1 ${f(x)} ${f(y)}`
+
+  return `M ${f(l + c)} ${f(t)} H ${f(r - c)} ${arc(r, t + c)} V ${f(b - c)} ${arc(r - c, b)} H ${f(l + c)} ${arc(l, b - c)} V ${f(t + c)} ${arc(l + c, t)} Z`
+}
+
+// The shape's outline, and any inner lines, drawn inset by half the stroke so it isn't clipped by the box; the radius rounds a box's corners.
+export function outline(kind: ShapeKind, size: Size, stroke: number, radius = 0): { outline: string; details: string[] } {
   const i = stroke / 2
   const [l, t, r, b] = [i, i, size.width - i, size.height - i]
   const w = r - l
@@ -93,10 +108,10 @@ export function outline(kind: ShapeKind, size: Size, stroke: number): { outline:
 
   switch (kind) {
     case "process":
-      return { outline: poly([{ x: l, y: t }, { x: r, y: t }, { x: r, y: b }, { x: l, y: b }]), details: [] }
+      return { outline: box(l, t, r, b, radius), details: [] }
     case "predefined":
       return {
-        outline: poly([{ x: l, y: t }, { x: r, y: t }, { x: r, y: b }, { x: l, y: b }]),
+        outline: box(l, t, r, b, radius),
         details: [`M ${f(bar(size.width))} ${f(t)} V ${f(b)}`, `M ${f(size.width - bar(size.width))} ${f(t)} V ${f(b)}`],
       }
     case "terminator": {
@@ -133,15 +148,20 @@ export function outline(kind: ShapeKind, size: Size, stroke: number): { outline:
 }
 
 // Whether a point lies inside the shape drawn in a box of this size: the definition the outline draws.
-export function contains(kind: ShapeKind, size: Size, p: Point): boolean {
+export function contains(kind: ShapeKind, size: Size, p: Point, radius = 0): boolean {
   const { width: w, height: h } = size
   if (p.x < 0 || p.x > w || p.y < 0 || p.y > h) return false
   const dy = Math.abs(p.y - h / 2)
 
   switch (kind) {
     case "process":
-    case "predefined":
-      return true
+    case "predefined": {
+      // In a corner's square, the point must lie within the corner's arc.
+      const c = clamp(radius, w, h)
+      const dx = Math.max(c - p.x, p.x - (w - c), 0)
+      const dyc = Math.max(c - p.y, p.y - (h - c), 0)
+      return dx === 0 || dyc === 0 || Math.hypot(dx, dyc) <= c
+    }
     case "terminator": {
       const rad = h / 2
       const cx = Math.min(Math.max(p.x, rad), w - rad)

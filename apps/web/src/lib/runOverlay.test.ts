@@ -1,7 +1,7 @@
 import type { Edge } from "@xyflow/react"
 import { describe, expect, it } from "vitest"
 import type { RunEventView } from "./runLog.ts"
-import type { CanvasNode } from "./toFlow.ts"
+import { TAKEN_ARROW, type CanvasNode } from "./toFlow.ts"
 import { applyEvent, emptyOverlay, overlayOf, runDurationMs, withRun } from "./runOverlay.ts"
 
 let seq = 0
@@ -147,13 +147,15 @@ describe("withRun", () => {
     const view = withRun({ nodes, edges }, o)
 
     expect((view.nodes[0]!.data as { run?: unknown }).run).toEqual({ status: { kind: "running" }, passes: 1 })
-    expect(view.edges[0]).toMatchObject({ label: "max 3 · ×2", className: "edge-timeout edge-taken", animated: true })
+    expect(view.edges[0]).toMatchObject({ label: "max 3 · ×2", className: "edge-timeout edge-taken", markerEnd: TAKEN_ARROW })
+    expect(view.edges[0]!.animated ?? false).toBe(false)
     expect(view.edges[1]).toBe(edges[1])
   })
 
   it("stops a finished Run's edges moving", () => {
     const o = overlayOf("r1", [ev({ kind: "edge.taken", edgeId: "a-a", traversal: 1 }), ev({ kind: "run.finished", status: "failed" })])
-    expect(withRun({ nodes, edges }, o).edges[0]).toMatchObject({ animated: false, label: "max 3 · ×1" })
+    expect(withRun({ nodes, edges }, o).edges[0]).toMatchObject({ label: "max 3 · ×1" })
+    expect(withRun({ nodes, edges }, o).edges[0]!.animated ?? false).toBe(false)
   })
 
   it("leaves the canvas untouched without a Run", () => {

@@ -1,38 +1,53 @@
 import type { NodeType } from "@fl0/graph"
 import { SHAPES, outline } from "./shapes.ts"
 
-// Full class names, so Tailwind can see them.
+// Full class names, so Tailwind can see them: the type's hue as a 6% tint over the body and an 85% line.
 const tone: Record<NodeType, { fill: string; line: string }> = {
-  trigger: { fill: "fill-node-trigger/10", line: "stroke-node-trigger" },
-  agent: { fill: "fill-node-agent/15", line: "stroke-node-agent" },
-  script: { fill: "fill-node-script/15", line: "stroke-node-script" },
-  gate: { fill: "fill-node-gate/15", line: "stroke-node-gate" },
-  decision: { fill: "fill-node-decision/15", line: "stroke-node-decision" },
-  store: { fill: "fill-node-store/15", line: "stroke-node-store" },
-  human: { fill: "fill-node-human/15", line: "stroke-node-human" },
-  subflow: { fill: "fill-node-subflow/10", line: "stroke-node-subflow" },
-  end: { fill: "fill-node-end/10", line: "stroke-node-end" },
+  trigger: { fill: "fill-node-trigger/6", line: "stroke-node-trigger/85" },
+  agent: { fill: "fill-node-agent/6", line: "stroke-node-agent/85" },
+  script: { fill: "fill-node-script/6", line: "stroke-node-script/85" },
+  gate: { fill: "fill-node-gate/6", line: "stroke-node-gate/85" },
+  decision: { fill: "fill-node-decision/6", line: "stroke-node-decision/85" },
+  store: { fill: "fill-node-store/6", line: "stroke-node-store/85" },
+  human: { fill: "fill-node-human/6", line: "stroke-node-human/85" },
+  subflow: { fill: "fill-node-subflow/6", line: "stroke-node-subflow/85" },
+  end: { fill: "fill-node-end/6", line: "stroke-node-end/85" },
 }
 
-// A failed End is drawn in the error colour, so how a branch ends shows at a glance.
-const FAILED = { fill: "fill-error/15", line: "stroke-error" }
+// The palette draws these outside .react-flow, where the canvas's tokens aren't set, so each restates its token from app.css.
+// --node-fill
+const BODY = "fill-[#1a1a1f]"
+// --select-ring
+const RING = "fill-none stroke-[#ececf1]"
+// --state-fail
+const FAIL_LINE = "stroke-[#ff6b4e]"
+// A failed End is drawn in the failure colour, so how a branch ends shows at a glance.
+const FAILED = { fill: "fill-[#ff6b4e]/13", line: FAIL_LINE }
 
-type Props = { type: NodeType; width: number; height: number; stroke: number; selected?: boolean; invalid?: boolean; failed?: boolean; className?: string }
+// The shadow that lifts a Node's body off the canvas.
+const LIFT = { filter: "drop-shadow(0 3px 5px rgb(0 0 0 / .55))" }
+// A selected Node's ring is 2.25px wide and sits 3px clear of the Node's line, whatever the line's weight.
+const RING_GAP = 3
+const RING_WIDTH = 2.25
 
-// A node type's flowchart symbol in its colour; the selection outline follows the shape, not a box around it.
-export function NodeShape({ type, width, height, stroke, selected = false, invalid = false, failed = false, className = "" }: Props) {
-  const { kind, dashed } = SHAPES[type]
-  const { outline: path, details } = outline(kind, { width, height }, stroke)
+type Props = { type: NodeType; width: number; height: number; stroke: number; radius?: number; selected?: boolean; invalid?: boolean; failed?: boolean; className?: string }
+
+// A node type's flowchart symbol in its colour; the selection ring follows the shape, not a box around it.
+export function NodeShape({ type, width, height, stroke, radius = 0, selected = false, invalid = false, failed = false, className = "" }: Props) {
+  const { outline: path, details } = outline(SHAPES[type].kind, { width, height }, stroke, radius)
   const colour = failed ? FAILED : tone[type]
-  const line = invalid ? "stroke-error" : colour.line
-  const dash = dashed ? `${stroke * 3} ${stroke * 2}` : undefined
+  const line = invalid ? FAIL_LINE : colour.line
+  // A stroke straddles the path, so the ring is a wide line with a narrower one in the canvas colour over it.
+  const gap = stroke + 2 * RING_GAP
 
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} overflow="visible" aria-hidden className={className}>
-      {selected && <path d={path} className="fill-none stroke-primary" strokeWidth={stroke + 4} strokeLinejoin="round" />}
-      <path d={path} className={`${colour.fill} ${line}`} strokeWidth={stroke} strokeDasharray={dash} strokeLinejoin="round" />
+      {selected && <path d={path} className={RING} strokeWidth={gap + 2 * RING_WIDTH} strokeLinejoin="round" />}
+      {selected && <path d={path} className="fill-none stroke-base-100" strokeWidth={gap} strokeLinejoin="round" />}
+      <path d={path} className={BODY} style={LIFT} />
+      <path d={path} className={`${colour.fill} ${line}`} strokeWidth={stroke} strokeLinejoin="round" />
       {details.map(d => (
-        <path key={d} d={d} className={`fill-none ${line}`} strokeWidth={stroke} strokeDasharray={dash} />
+        <path key={d} d={d} className={`fill-none ${line}`} strokeWidth={stroke} />
       ))}
     </svg>
   )

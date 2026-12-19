@@ -97,22 +97,123 @@ describe("an input handle", () => {
   })
 })
 
+const paths = (html: string) => [...html.matchAll(/<path d="([^"]*)" class="([^"]*)"[^>]*>/g)].map(m => ({ d: m[1]!, cls: m[2]!, tag: m[0] }))
+// The path that carries the type's tint and line, over the body.
+const line = (html: string) => paths(html).find(p => /\bstroke-/.test(p.cls) && /\bfill-(?!none)/.test(p.cls))!
+
+describe("a Node's drawing", () => {
+  const card = (type: NodeType, props: { selected?: boolean; invalid?: boolean } = {}) => {
+    const node = type === "agent" ? { ...draftNode(type), skills: ["tdd"] } : draftNode(type)
+    const all = { id: type, data: { node, invalid: props.invalid ?? false }, selected: props.selected ?? false } as unknown as NodeProps<StepNode>
+    return renderToStaticMarkup(<ReactFlowProvider><NodeCard {...all} /></ReactFlowProvider>)
+  }
+
+  it.each(NODE_TYPES)("draws a %s as a lifted body under a 6% tint and an 85% line of its hue", type => {
+    const [body, shape] = paths(card(type))
+    expect(body!.cls).toBe("fill-[#1a1a1f]")
+    expect(body!.tag).toContain("drop-shadow(0 3px 5px rgb(0 0 0 / .55))")
+    expect(shape!.d).toBe(body!.d)
+    expect(shape!.cls).toBe(`fill-node-${type}/6 stroke-node-${type}/85`)
+    expect(shape!.tag).toContain('stroke-linejoin="round"')
+    expect(shape!.tag).toContain(`stroke-width="${type === "end" ? 3 : 1.5}"`)
+  })
+
+  it.each(NODE_TYPES)("dashes no %s", type => expect(card(type, { invalid: true })).not.toContain("stroke-dasharray"))
+
+  it("rounds an agent's corners more than a script's, and a subflow's between", () => {
+    expect(line(card("agent")).d).toContain("A 14 14 ")
+    expect(line(card("script")).d).toContain("A 3 3 ")
+    expect(line(card("subflow")).d).toContain("A 5 5 ")
+  })
+
+  it("draws an invalid Node's line solid in the failure colour, over its own tint", () => {
+    expect(line(card("human", { invalid: true })).cls).toBe("fill-node-human/6 stroke-[#ff6b4e]")
+  })
+
+  it("rings a selected Node in white along its shape, 3px clear of its line", () => {
+    const [ring, gap, body, shape] = paths(card("agent", { selected: true }))
+    expect(ring!.cls).toBe("fill-none stroke-[#ececf1]")
+    expect(ring!.tag).toContain('stroke-width="12"')
+    expect(gap!.cls).toBe("fill-none stroke-base-100")
+    expect(gap!.tag).toContain('stroke-width="7.5"')
+    expect(new Set([ring!.d, gap!.d, body!.d, shape!.d]).size).toBe(1)
+    expect(card("agent")).not.toContain("stroke-[#ececf1]")
+  })
+
+  it("keeps a selected End's ring 3px clear of its heavier line", () => {
+    const [ring, gap] = paths(card("end", { selected: true }))
+    expect(ring!.tag).toContain('stroke-width="13.5"')
+    expect(gap!.tag).toContain('stroke-width="9"')
+  })
+
+  it("draws an agent's skills as quiet chips, not in the theme's primary", () => {
+    const html = card("agent")
+    expect(html).toContain('<span class="inline-flex h-[14px] items-center rounded-[4px] bg-[#2a2a32] px-1 text-[10px] text-[#cfd2ff]">tdd</span>')
+    expect(html).not.toContain("primary")
+  })
+})
+
+describe("the canvas's colours", () => {
+  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8")
+  const canvas = css.slice(css.indexOf(".react-flow {"))
+  const rule = (selector: string) => canvas.slice(canvas.indexOf(`${selector} {`), canvas.indexOf("}", canvas.indexOf(`${selector} {`)))
+
+  it("names each colour's one job as a token on the canvas", () => {
+    const tokens = { "select-ring": "#ececf1", "state-run": "#ececf1", "state-ok": "#7be0a6", "state-fail": "#ff6b4e", "state-wait": "#f7e463", edge: "#7f7f8a", "edge-taken": "#c3c7ff", "node-fill": "#1a1a1f", "node-line": "#7a7a85" }
+    for (const [name, value] of Object.entries(tokens)) expect(rule(".react-flow")).toContain(`--${name}: ${value};`)
+  })
+
+  it("keeps the theme's primary, the agent's indigo, off the canvas", () => {
+    expect(canvas).not.toMatch(/primary|#8592ff|--color-(error|warning|info)/)
+  })
+
+  it("draws handles in the select ring and the neutral line", () => {
+    expect(rule(".react-flow__handle.handle-out")).toContain("background: var(--select-ring)")
+    expect(rule(".react-flow__handle.handle-branch")).toContain("border: 1.6px solid var(--select-ring)")
+    expect(rule(".react-flow__handle.handle-in")).toContain("border: 1.5px solid var(--node-line)")
+    expect(rule(".react-flow__handle.handle-timeout")).toContain("background: var(--state-wait)")
+  })
+
+  it("dashes only the failure and timeout Edges", () => {
+    const dashed = [...canvas.matchAll(/([^{}]+)\{[^}]*stroke-dasharray[^}]*\}/g)].map(m => m[1]!.replace(/\/\*[\s\S]*?\*\//g, "").trim())
+    expect(dashed).toEqual([".react-flow__edge.edge-failure .react-flow__edge-path", ".react-flow__edge.edge-timeout .react-flow__edge-path"])
+    expect(rule(".react-flow__edge.edge-failure .react-flow__edge-path")).toContain("stroke: var(--state-fail)")
+    expect(rule(".react-flow__edge.edge-timeout .react-flow__edge-path")).toContain("stroke: var(--state-wait)")
+  })
+
+  it("draws a taken Edge in its own colour and a selected one in the select ring, 3px, without a glow", () => {
+    expect(rule(".react-flow__edge.edge-taken .react-flow__edge-path")).toContain("stroke: var(--edge-taken)")
+    expect(rule(".react-flow")).toContain("--xy-edge-stroke: var(--edge);")
+    expect(rule(".react-flow")).toContain("--xy-edge-stroke-selected: var(--select-ring);")
+    const selected = rule(".react-flow__edge.selected .react-flow__edge-path")
+    expect(selected).toContain("stroke-width: 3;")
+    expect(selected).not.toContain("filter")
+    expect(rule(".react-flow__edge.selected .react-flow__edge-text")).toContain("fill: var(--select-ring)")
+  })
+})
+
 describe("an End", () => {
   const card = (node: FlowNode) =>
     renderToStaticMarkup(<ReactFlowProvider><NodeCard {...({ id: node.id, data: { node, invalid: false }, selected: false } as unknown as NodeProps<StepNode>)} /></ReactFlowProvider>)
-  const paths = (html: string) => [...html.matchAll(/<path d="([^"]*)" class="([^"]*)"/g)].map(m => ({ d: m[1]!, cls: m[2]! }))
 
   it("is drawn as a terminator, the trigger's shape, in its own colour", () => {
-    const [shape] = paths(card(draftNode("end")))
+    const shape = line(card(draftNode("end")))
     expect(SHAPES.end).toEqual(SHAPES.trigger)
-    expect(shape!.d).toMatch(/^M [\d.]+ [\d.]+ H [\d.]+ A /)
-    expect(shape!.cls).toContain("stroke-node-end")
+    expect(shape.d).toMatch(/^M [\d.]+ [\d.]+ H [\d.]+ A /)
+    expect(shape.cls).toContain("stroke-node-end/85")
+    expect(shape.cls).toContain("fill-node-end/6")
   })
 
-  it("is drawn in the error colour when its outcome is failed", () => {
-    const [shape] = paths(card({ ...draftNode("end"), outcome: "failed" } as FlowNode))
-    expect(shape!.cls).toContain("stroke-error")
-    expect(shape!.cls).toContain("fill-error/15")
+  it("has a line twice a trigger's, so the two pills differ without colour", () => {
+    expect(line(card(draftNode("end"))).tag).toContain('stroke-width="3"')
+    expect(line(card(draftNode("trigger"))).tag).toContain('stroke-width="1.5"')
+  })
+
+  it("is drawn in the failure colour when its outcome is failed", () => {
+    const shape = line(card({ ...draftNode("end"), outcome: "failed" } as FlowNode))
+    expect(shape.cls).toContain("stroke-[#ff6b4e]")
+    expect(shape.cls).toContain("fill-[#ff6b4e]/13")
+    expect(shape.tag).toContain('stroke-width="3"')
   })
 
   it("wraps its reason between words, as it is prose", () => {
@@ -135,7 +236,7 @@ describe("a node in a live Run", () => {
   }
 
   it("shows a badge for each status, with a failure's reason in its title", () => {
-    expect(card({ status: { kind: "running" }, passes: 1 })).toMatch(/badge badge-sm badge-info[^>]*>.*running/)
+    expect(card({ status: { kind: "running" }, passes: 1 })).toMatch(/badge badge-sm badge-neutral[^>]*>.*running/)
     expect(card({ status: { kind: "finished" }, passes: 1 })).toMatch(/badge badge-sm badge-success[^>]*>.*finished/)
     expect(card({ status: { kind: "waiting", until: "2026-12-18T00:00:00.000Z" }, passes: 1 })).toMatch(/badge badge-sm badge-warning[^>]*>.*waiting/)
     expect(card({ status: { kind: "failed", reason: "tests red" }, passes: 1 })).toMatch(/badge badge-sm badge-error[^>]*title="tests red"[^>]*>.*failed/)
