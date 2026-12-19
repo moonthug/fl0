@@ -27,7 +27,8 @@ export function StopRunButton({ run, flowName, overlay, onStopped }: Props) {
 
   const confirm = async () => {
     setPhase({ kind: "asking", sending: true })
-    const result = await api.stop(run.id)
+    // A server that can't be reached is a refusal like any other, so the dialog says why and Stop can be pressed again.
+    const result = await api.stop(run.id).catch((err: unknown) => ({ ok: false as const, error: err instanceof Error ? err.message : String(err) }))
     if (result.ok) return setPhase({ kind: "stopping" })
     if ("finished" in result) {
       setPhase({ kind: "finished", status: result.finished })

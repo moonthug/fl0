@@ -165,6 +165,20 @@ describe("StopRunButton", () => {
     expect(named("Stop")).toBeDefined()
   })
 
+  it("says so when the server can't be reached, and can be tried again", async () => {
+    stop.mockRejectedValueOnce(new Error("Failed to fetch"))
+    render("running")
+    await click(button("Stop")!)
+    await click(named("Stop"))
+
+    expect(dialog()!.querySelector("[role=alert]")!.textContent).toBe("Failed to fetch")
+    expect((named("Stop") as HTMLButtonElement).disabled).toBe(false)
+
+    await click(named("Stop"))
+    expect(stop).toHaveBeenCalledTimes(2)
+    expect(button("Stopping")).not.toBeNull()
+  })
+
   it("still asks when what the Run has spent can't be read", async () => {
     detail.mockRejectedValue(new Error("/api/runs/r1: 500"))
     render("running")
