@@ -1,0 +1,291 @@
+import { existsSync, readFileSync } from "node:fs"
+import { join, resolve } from "node:path"
+import { adapterSettings, flattenSettings, type CheckResult, type Env, type Setting } from "@fl0/adapters"
+import { isScalar, parseDocument } from "yaml"
+import { expandPath, isSecret } from "../config/config.ts"
+import { parseDotenv } from "../config/dotenv.ts"
+import { applyPlan } from "./apply.ts"
+import { claudeDirs, hasLogin, ignoreFl0, missingTools, originRepo, previousDb, tilde, trackedSecretWarning, yamlScalar, type Git, type InitPlan } from "./plan.ts"
+import { Interrupted, NoAnswer, type Prompter } from "./prompter.ts"
+
+export type CheckInput = { folder: string; settings: unknown; env: Env; claudeDir?: string }
+
+// What init reads of the machine, passed in so tests can stand in for it.
+export interface InitDeps {
+  // The shell's environment, before any fl0.yaml or .fl0/.env is applied.
+  env: Env
+  home: string
+  which(tool: string): boolean
+  git: Git
+  // The adapter built from the new settings, checked; undefined when it has no check.
+  check(id: string, input: CheckInput): Promise<CheckResult | undefined>
+  fl0Home: string
+  // The repo fl0 was built in, whose Runs are in ~/.fl0/fl0.db.
+  builtFrom: string
+  smokeFlow: string
+}
+
+export interface InitOptions {
+  cwd: string
+  prompter: Prompter
+  deps: InitDeps
+  // Straight to one adapter's settings.
+  adapter?: string
+  print?: (line: string) => void
+}
+
+const WHY: Record<string, string> = {
+  gh: "the GitHub adapter runs it for every call; install GitHub's CLI",
+  git: "every Run works in a git worktree; install git",
+  claude: "agent nodes run Claude Code; install it",
+}
+
+// fl0 init: from an empty folder to a working fl0 by questions; nothing is written until every one is answered.
+export async function runInit({ cwd, prompter, deps, adapter, print = console.log }: InitOptions): Promise<number> {
+  const folder = resolve(cwd)
+  const { env, home, git } = deps
+  const yamlFile = join(folder, "fl0.yaml")
+  const envFile = join(folder, ".fl0/.env")
+  const yamlExists = existsSync(yamlFile)
+  const source = yamlExists ? readFileSync(yamlFile, "utf8") : ""
+  let doc = parseDocument(source)
+  const [error] = doc.errors
+  if (error) {
+    // The parser's own message quotes the line, which may hold a secret.
+    print(`fl0.yaml line ${error.linePos?.[0].line ?? "?"}: not valid YAML (${error.code}); fix it, then run fl0 init again`)
+    return 1
+  }
+  if (adapter && !adapterSettings[adapter]) {
+    print(`no adapter ${adapter}; there are ${Object.keys(adapterSettings).join(", ")}`)
+    return 1
+  }
+
+  let dotenv = readDotenv(envFile)
+  const secrets = new Set<string>()
+  // Every line goes through here, with any secret seen so far masked.
+  const say = (line: string) => print([...secrets].filter(s => s.length >= 4).reduce((text, s) => text.split(s).join("****"), line))
+  for (const [name, value] of Object.entries({ ...dotenv, ...env })) if (value && isSecret(name)) secrets.add(value)
+
+  const plan: InitPlan = { folder, yaml: doc, yamlExists, yamlChanged: false, yamlSource: source, splices: [], structural: false, env: {} }
+  const warnings = missingTools(deps.which).map(tool => `${tool} is not on PATH: ${WHY[tool]}`)
+  const origin = originRepo(folder, git)
+  const yamlJs = () => (doc.toJS() ?? {}) as { claude?: { configDir?: string }; flows?: string; adapters?: Record<string, unknown> }
+  const setYaml = (path: string[], value: unknown) => {
+    const current = doc.getIn(path)
+    if (current !== undefined && typeof current !== "object" && String(current) === String(value)) return
+    const node = doc.getIn(path, true)
+    if (isScalar(node) && node.range && typeof value !== "object") plan.splices.push({ start: node.range[0], end: node.range[1], text: yamlScalar(value) })
+    else plan.structural = true
+    doc.setIn(path, value)
+    plan.yamlChanged = true
+  }
+
+  async function chooseClaudeDir(): Promise<void> {
+    const dirs = claudeDirs(home, env)
+    const written = yamlJs().claude?.configDir
+    const fallback = written ?? dirs.find(d => d.current)?.shown ?? "~/.claude"
+    const options = dirs.map(d => ({ value: d.shown, label: `${d.shown}${d.current ? " (in this shell)" : ""}${d.login ? "" : " (no login)"}` }))
+    if (!options.some(o => o.value === fallback)) options.push({ value: fallback, label: `${fallback} (in fl0.yaml)` })
+    options.push({ value: "other", label: "another folder" })
+
+    let [chosen = fallback] = await prompter.choose("Claude settings folder", options, { defaults: [fallback] })
+    if (chosen === "other") chosen = tilde(expandPath(await prompter.ask("Claude settings folder path", { required: true }), folder, home), home)
+    setYaml(["claude", "configDir"], chosen)
+    if (!hasLogin(expandPath(chosen, folder, home), home)) warnings.push(`${chosen} has no login: run CLAUDE_CONFIG_DIR=${chosen} claude, then /login`)
+  }
+
+  async function chooseAdapters(): Promise<string[]> {
+    const ids = Object.keys(adapterSettings)
+    const written = Object.keys(yamlJs().adapters ?? {})
+    // An adapter already set up, in fl0.yaml or by FL0_* variables, is chosen unless unpicked.
+    const defaults = ids.filter(id => written.includes(id) || adapterSettings[id]!.settings.some(s => s.env && (env[s.env] || dotenv[s.env])))
+    const options = ids.map(id => ({ value: id, label: `${id}: ${adapterSettings[id]!.guide.summary}` }))
+
+    return (await prompter.choose("Adapters", options, { multi: true, defaults })).filter(id => adapterSettings[id])
+  }
+
+  async function askAdapter(id: string): Promise<void> {
+    const decl = adapterSettings[id]!
+    const current = flattenSettings(yamlJs().adapters?.[id])
+    say("")
+    say(`${id}: ${decl.guide.summary}`)
+    decl.guide.steps.forEach((step, i) => say(`  ${i + 1}. ${step.do}`))
+
+    const values: Record<string, string> = {}
+    for (const s of ordered(decl.settings)) {
+      const required = s.required || decl.settings.some(other => other.with?.includes(s.key) && values[other.key] !== undefined)
+      const value = s.secret ? await askSecret(id, s, required) : await askValue(id, s, current[s.key], required)
+      if (value !== undefined) values[s.key] = value
+    }
+    // Chosen with nothing to set, it still shows as chosen next time.
+    if (doc.getIn(["adapters", id]) == null) setYaml(["adapters", id], doc.createNode({}))
+  }
+
+  async function askValue(id: string, s: Setting, written: string | undefined, required: boolean): Promise<string | undefined> {
+    const fromEnv = s.env ? env[s.env] || dotenv[s.env] : undefined
+    const fallback = written ?? fromEnv ?? (id === "github" && s.key === "repo" ? origin : undefined) ?? s.default
+    const question = `${id} ${s.key}`
+    for (;;) {
+      const answer = await prompter.ask(question, { default: fallback, help: [s.description, `e.g. ${s.example}`], required })
+      if (!answer) {
+        if (!required) return undefined
+        if (!prompter.interactive) throw new NoAnswer(`${question} needs a value and has no default; run fl0 init without --yes`)
+        say(`  ${s.key} needs a value`)
+        continue
+      }
+      const parsed = s.schema.safeParse(answer)
+      if (!parsed.success) {
+        const problem = `${s.key} ${parsed.error.issues[0]?.message ?? "is not valid"}`
+        if (!prompter.interactive) throw new NoAnswer(`${question}: ${problem}; run fl0 init without --yes`)
+        say(`  ${problem}`)
+        continue
+      }
+      // A default nobody wrote down stays unwritten.
+      if (!(written === undefined && answer === s.default)) setYaml(["adapters", id, ...s.key.split(".")], answer)
+
+      return answer
+    }
+  }
+
+  async function askSecret(id: string, s: Setting, required: boolean): Promise<string | undefined> {
+    const name = s.env!
+    const inFile = plan.env[name] ?? dotenv[name]
+    const inShell = env[name]
+    const question = `${id} ${s.key}`
+    for (;;) {
+      const answer = await prompter.secret(question, { hasValue: !!(inFile || inShell), help: [s.description, `e.g. ${s.example}`], required })
+      if (answer) {
+        secrets.add(answer)
+        const parsed = s.schema.safeParse(answer)
+        if (!parsed.success) {
+          say(`  ${s.key} ${parsed.error.issues[0]?.message ?? "is not valid"}`)
+          continue
+        }
+        plan.env[name] = answer
+
+        return answer
+      }
+      if (inFile) return inFile
+      // From the shell into .fl0/.env, so fl0 works without it.
+      if (inShell) {
+        plan.env[name] = inShell
+        return inShell
+      }
+      if (!required) return undefined
+      if (!prompter.interactive) throw new NoAnswer(`${question} needs a value and has no default; run fl0 init without --yes`)
+      say(`  ${s.key} needs a value`)
+    }
+  }
+
+  async function extras(): Promise<void> {
+    const gitignore = join(folder, ".gitignore")
+    if (existsSync(gitignore)) plan.gitignore = ignoreFl0(readFileSync(gitignore, "utf8"))
+    else if (git(["rev-parse", "--show-toplevel"], folder) !== undefined && (await prompter.confirm("Create a .gitignore that ignores .fl0/", true))) plan.gitignore = ".fl0/\n"
+
+    const db = previousDb(folder, deps.fl0Home, deps.builtFrom)
+    if (db && (await prompter.confirm(`Copy the Runs from ${db}`, true))) plan.copyDb = db
+
+    const to = join(expandPath(yamlJs().flows ?? ".fl0/flows", folder, home), "agent-smoke.json")
+    if (!existsSync(to) && existsSync(deps.smokeFlow) && (await prompter.confirm("Add the agent-smoke Flow, a small one to try", true))) plan.smokeFlow = { from: deps.smokeFlow, to }
+  }
+
+  // Writes what the plan holds, then starts the next plan from what is now on disk.
+  function write(): void {
+    applyPlan(plan)
+    dotenv = readDotenv(envFile)
+    const text = readFileSync(yamlFile, "utf8")
+    doc = parseDocument(text)
+    Object.assign(plan, { yaml: doc, yamlSource: text, splices: [], structural: false, yamlExists: true, yamlChanged: false, env: {}, gitignore: undefined, copyDb: undefined, smokeFlow: undefined })
+  }
+
+  async function check(id: string): Promise<boolean> {
+    const configDir = yamlJs().claude?.configDir
+    const claudeDir = configDir ? expandPath(configDir, folder, home) : env.CLAUDE_CONFIG_DIR
+    const result = await deps.check(id, {
+      folder,
+      settings: yamlJs().adapters?.[id] ?? {},
+      // The shell wins over .fl0/.env, as when fl0 runs.
+      env: { ...dotenv, ...(claudeDir && { CLAUDE_CONFIG_DIR: claudeDir }), ...env },
+      claudeDir,
+    })
+    if (!result) say(`- ${id}: nothing to check`)
+    else if (result.ok) say(`✓ ${id}: ${result.message}`)
+    else {
+      say(`✗ ${id}: ${result.message}`)
+      say(`  ${result.fix}`)
+    }
+
+    return result?.ok ?? true
+  }
+
+  let written = false
+  try {
+    if (!adapter) await chooseClaudeDir()
+    const ids = adapter ? [adapter] : await chooseAdapters()
+    for (const id of ids) await askAdapter(id)
+    if (!adapter) await extras()
+    const smoke = plan.smokeFlow
+
+    write()
+    written = true
+
+    say("")
+    for (const id of ids) {
+      while (!(await check(id)) && (await prompter.confirm(`Go round ${id} again`, prompter.interactive))) {
+        await askAdapter(id)
+        write()
+      }
+    }
+
+    const warning = Object.keys(dotenv).some(isSecret) ? trackedSecretWarning(folder, git) : undefined
+    if (warning) warnings.push(warning)
+    if (warnings.length) {
+      say("")
+      for (const w of warnings) say(`! ${w}`)
+    }
+
+    say("")
+    say(`fl0 is set up in ${folder}. Next:`)
+    say("  fl0 up      start the server and canvas for this folder")
+    say("  fl0 watch   start its Flows from their cron and adapter triggers")
+    say("  fl0 config  see each setting in force and where it came from")
+    if (smoke || existsSync(join(expandPath(yamlJs().flows ?? ".fl0/flows", folder, home), "agent-smoke.json"))) say("  fl0 run agent-smoke   try a small Flow")
+
+    return 0
+  } catch (err) {
+    if (err instanceof Interrupted) {
+      say(written ? "\nstopped; what was written before stays as it was written" : "\nstopped: nothing was changed")
+      return 130
+    }
+    if (err instanceof NoAnswer) {
+      say(err.message)
+      return 1
+    }
+    throw err
+  }
+}
+
+// Declared order, with the keys a setting needs straight after it.
+function ordered(settings: Setting[]): Setting[] {
+  const out: Setting[] = []
+  const place = (s: Setting) => {
+    if (out.includes(s)) return
+    out.push(s)
+    for (const key of s.with ?? []) {
+      const other = settings.find(x => x.key === key)
+      if (other) place(other)
+    }
+  }
+  settings.forEach(place)
+
+  return out
+}
+
+// A broken .env is the loader's to report; init only needs what it can read of it.
+function readDotenv(file: string): Record<string, string> {
+  try {
+    return existsSync(file) ? parseDotenv(readFileSync(file, "utf8"), ".fl0/.env") : {}
+  } catch {
+    return {}
+  }
+}

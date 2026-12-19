@@ -53,11 +53,14 @@ A run's local commits are never signed: they are drafts, and `FL0_GITHUB_SIGN_CO
 Put the launcher on your `PATH` once, for example with `ln -s ~/.fl0/bin/fl0 ~/.local/bin/fl0`. Then, in any folder:
 
 ```bash
+fl0 init             # set the folder up by questions: fl0.yaml, .fl0/ and the adapters you want
 fl0 up               # start the server and canvas, with everything in this folder's own .fl0/; --host opens the canvas to the network
 fl0 run agent-smoke  # run, flows, runs, stop and watch use that .fl0 too, from anywhere inside the folder
 fl0 watch            # start its Flows from their cron and adapter triggers
 fl0 down             # stop the server and canvas
 ```
+
+`fl0 init` asks which Claude settings folder to use and which adapters you want, then walks through each adapter's settings with its description, example and default: secrets go to `.fl0/.env`, the rest to `fl0.yaml`. It checks each adapter and shows who it acts as, or what to fix. It offers what is already in the environment (`FL0_*`) and the folder's GitHub `origin` as defaults, and run again it changes only what you answer differently, comments in `fl0.yaml` and all. `fl0 init --yes` takes every default without asking, for scripts; `fl0 init --adapter github` goes straight to one adapter. Stopped part-way, it writes nothing.
 
 In a folder that has never had `fl0 up`, they work on the repo the release was cut from. [The Claude Code plugin](apps/claude-plugin/README.md) does the same with `/fl0 up`.
 
