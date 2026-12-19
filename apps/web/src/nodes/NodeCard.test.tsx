@@ -81,10 +81,73 @@ describe("a handle's label", () => {
     }
   })
 
-  it("sits inside the node: left of a right handle, just under the top edge, just over the bottom one", () => {
-    expect(rule(".react-flow__handle-right .handle-label")).toMatch(/right:\s*calc\(100% \+ 3px\)/)
-    expect(rule(".react-flow__handle-top .handle-label")).toMatch(/top:\s*calc\(50% \+ 2px\)/)
-    expect(rule(".react-flow__handle-bottom .handle-label")).toMatch(/bottom:\s*calc\(50% \+ 2px\)/)
+  it("sits outside the shape: 9px right of a right handle and 7px up, 8px right of a bottom one and 15px down, 8px right of a top one and 8px up", () => {
+    const right = rule(".react-flow__handle-right .handle-label")
+    expect(right).toMatch(/left:\s*calc\(50% \+ 9px\)/)
+    expect(right).toMatch(/bottom:\s*calc\(50% \+ 7px - var\(--label-descent\)\)/)
+    expect(right).not.toMatch(/(^|[^-])right:/)
+    const bottom = rule(".react-flow__handle-bottom .handle-label")
+    expect(bottom).toMatch(/left:\s*calc\(50% \+ 8px\)/)
+    expect(bottom).toMatch(/bottom:\s*calc\(50% - 15px - var\(--label-descent\)\)/)
+    const top = rule(".react-flow__handle-top .handle-label")
+    expect(top).toMatch(/left:\s*calc\(50% \+ 8px\)/)
+    expect(top).toMatch(/bottom:\s*calc\(50% \+ 8px - var\(--label-descent\)\)/)
+  })
+
+  it("is 11px sans at weight 500 in a light grey, with no background", () => {
+    const label = rule(".react-flow__handle .handle-label")
+    expect(label).toMatch(/font-size:\s*11px;/)
+    expect(label).toMatch(/line-height:\s*11px;/)
+    expect(label).toMatch(/font-weight:\s*500;/)
+    expect(label).toMatch(/color:\s*#c9c9d2;/)
+    expect(label).not.toContain("mono")
+    expect(label).not.toContain("background")
+  })
+
+  it("moves clear of the limit chip on an edge it starts: up off a right handle, past the chip beside a top or bottom one", () => {
+    expect(rule(".react-flow__handle-right.handle-limited .handle-label")).toMatch(/bottom:\s*calc\(50% \+ 12px - var\(--label-descent\)\)/)
+    expect(rule(".react-flow__handle-bottom.handle-limited .handle-label")).toMatch(/left:\s*calc\(50% \+ 27px\)/)
+    expect(rule(".react-flow__handle-top.handle-limited .handle-label")).toMatch(/left:\s*calc\(50% \+ 27px\)/)
+    const props = { id: "g", data: { node: draftNode("gate"), invalid: false, limited: ["fail"] }, selected: false } as unknown as NodeProps<StepNode>
+    const html = renderToStaticMarkup(<ReactFlowProvider><NodeCard {...props} /></ReactFlowProvider>)
+    expect(html).toMatch(/data-handleid="fail"[^>]*handle-limited|handle-limited[^>]*data-handleid="fail"/)
+    expect(html.match(/handle-limited/g)).toHaveLength(1)
+  })
+
+  it("keeps no room for names inside the shape", () => {
+    expect(css).not.toContain("handle-on-point")
+    for (const type of NODE_TYPES) for (const h of handles(type)) expect(h.tag).not.toContain("handle-on-point")
+  })
+
+  it("draws a port no edge uses hollow, with its name dimmed", () => {
+    for (const type of NODE_TYPES) {
+      for (const port of PORTS[type]) expect(handles(type).find(h => h.id === port.id)!.tag).toContain("handle-unused")
+    }
+    expect(rule(".react-flow__handle.handle-unused")).toMatch(/background:\s*var\(--color-base-100\)/)
+    expect(rule(".react-flow__handle.handle-unused .handle-label")).toMatch(/color:\s*#9a9aa6;/)
+  })
+})
+
+describe("a handle's size", () => {
+  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8")
+  const rule = (selector: string) => {
+    const at = css.indexOf(`${selector} {`)
+    return at < 0 ? "" : css.slice(at, css.indexOf("}", at))
+  }
+
+  it("is 8px for a way out and 7px for a way in", () => {
+    for (const kind of ["out", "branch", "timeout"]) expect(rule(`.react-flow__handle.handle-${kind}`)).toMatch(/width:\s*8px;[\s\S]*height:\s*8px;/)
+    expect(rule(".react-flow__handle.handle-in")).toMatch(/width:\s*7px;[\s\S]*height:\s*7px;/)
+  })
+
+  it("takes a grab from a 20px square centred on it, without looking bigger", () => {
+    const hit = rule(".react-flow__handle::before")
+    expect(hit).toMatch(/content:\s*"";/)
+    expect(hit).toMatch(/width:\s*20px;/)
+    expect(hit).toMatch(/height:\s*20px;/)
+    expect(hit).toMatch(/translate\(-50%, -50%\)/)
+    expect(hit).toMatch(/background:\s*transparent;/)
+    expect(hit).not.toContain("pointer-events: none")
   })
 })
 
@@ -340,13 +403,4 @@ describe("a port's name and the Node's text", () => {
     expect(handles("human").find(h => h.id === "timeout")!.tag).toContain("left:75%")
   })
 
-  it("sits a top or bottom port's name beside its handle, just inside the shape, clear of the text", () => {
-    expect(rule(".react-flow__handle-top .handle-label")).toMatch(/left:\s*calc\(100% \+ 3px\)/)
-    expect(rule(".react-flow__handle-bottom .handle-label")).toMatch(/left:\s*calc\(100% \+ 3px\)/)
-  })
-
-  it("keeps the no port's name under a diamond's bottom point, and beside its top point, clear of the chip", () => {
-    expect(rule(".react-flow__handle-bottom.handle-on-point .handle-label")).toMatch(/left:\s*50%/)
-    expect(rule(".react-flow__handle-top.handle-on-point .handle-label")).toMatch(/left:\s*calc\(100% \+ 8px\)/)
-  })
 })

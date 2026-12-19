@@ -6,10 +6,13 @@ import { drawnPort, NO_TOP, noSide } from "./ports.ts"
 import type { NodeRunState } from "./runOverlay.ts"
 
 // `run` is the live Run's state for the node, laid on by withRun (runOverlay.ts) and never saved.
-export type StepNode = Node<{ node: FlowNode; invalid: boolean; run?: NodeRunState }, "step">
+// `limited` names the handles whose edge has a limit, so the port's name moves clear of the limit's chip.
+export type StepNode = Node<{ node: FlowNode; invalid: boolean; run?: NodeRunState; limited?: string[] }, "step">
 // The marker the run's failure edge leaves from: not a node of the Flow, so it can't be moved, selected or deleted.
 export type RunNode = Node<Record<string, never>, "run">
 export type CanvasNode = StepNode | RunNode
+// What an edge component reads: its bend points, and its limit with the kind that colours the limit's chip.
+export type EdgeData = { points?: { x: number; y: number }[]; limit?: number; kind?: PortKind | "failure" }
 
 // How far below the lowest node's top the run marker sits: past a node's height and the retry loops drawn under it.
 const RUN_GAP = 160
@@ -62,11 +65,17 @@ export function toFlow(
     return { sourceHandle, targetHandle }
   }
 
+  const limited = new Map<string, string[]>()
+  for (const edge of flow.edges) {
+    const handle = edge.maxTraversals ? handles(edge).sourceHandle : undefined
+    if (handle) limited.set(edge.from, [...(limited.get(edge.from) ?? []), handle])
+  }
+
   const steps: StepNode[] = flow.nodes.map(node => ({
     id: node.id,
     type: "step",
     position: { x: node.x, y: node.y },
-    data: { node, invalid: invalid?.nodes.has(node.id) ?? false },
+    data: { node, invalid: invalid?.nodes.has(node.id) ?? false, ...(limited.has(node.id) && { limited: limited.get(node.id) }) },
   }))
   const nodes: CanvasNode[] = flow.nodes.length ? [...steps, runMarker(flow)] : steps
 
@@ -79,6 +88,22 @@ export function toFlow(
     return type && PORTS[type].find(p => p.id === port)?.kind
   }
 
+  // The port's name sits by its handle, so an edge label saying it again is left off.
+  const repeatsPort = (edge: FlowEdge): boolean => {
+    const type = byId.get(edge.from)?.type
+    const port = drawnPort(edge, flow)
+    const name = type && PORTS[type].find(p => p.id === port)?.label
+    const label = edge.label?.toLowerCase()
+
+    return label !== undefined && (label === name?.toLowerCase() || label === port?.toLowerCase())
+  }
+
+  // A limit is drawn as a chip by the source (see LimitChip), in the edge's colour, so it needs the kind too.
+  const edgeData = (edge: FlowEdge): EdgeData => ({
+    ...(edge.points?.length && { points: edge.points }),
+    ...(edge.maxTraversals && { limit: edge.maxTraversals, kind: kindOf(edge) ?? "out" }),
+  })
+
   const edges: Edge[] = flow.edges.map(edge => ({
     id: edge.id,
     source: edge.from,
@@ -87,8 +112,8 @@ export function toFlow(
     ...handles(edge),
     // Bend points win over both; a self-loop routes under its node (see LoopEdge), so its label clears the node's title.
     type: edge.points?.length ? "bend" : edge.from === edge.to ? "loop" : "smoothstep",
-    ...(edge.points?.length && { data: { points: edge.points } }),
-    label: [edge.label, edge.maxTraversals && `max ${edge.maxTraversals}`].filter(Boolean).join(" · ") || undefined,
+    ...(edge.points?.length || edge.maxTraversals ? { data: edgeData(edge) } : {}),
+    label: repeatsPort(edge) ? undefined : edge.label || undefined,
     markerEnd: ARROW,
     ...(kindOf(edge) === "failure" && { className: "edge-failure", markerEnd: FAILURE_MARKER }),
     ...(kindOf(edge) === "timeout" && { className: "edge-timeout", markerEnd: TIMEOUT_MARKER }),
