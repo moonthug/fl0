@@ -8,10 +8,12 @@ import type { StepNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { NodeIcon } from "./icons.tsx"
 import { NodeShape } from "./NodeShape.tsx"
-import { CONTENT_WIDTH, SHAPES, frame, sideInset } from "./shapes.ts"
+import { CONTENT_WIDTH, CORNER, SHAPES, frame, sideInset } from "./shapes.ts"
 import { subtitle } from "./subtitle.ts"
 
-const STROKE = 2
+const STROKE = 1.5
+// An End's line is twice as heavy, so it and a trigger, the same pill, differ without colour.
+const END_STROKE = 3
 // A quarter of the way in from a corner, the diamond's lower edge is three quarters of the way down.
 const LOOP_OUT_ON_DIAMOND = { left: "25%", top: "75%", bottom: "auto", transform: "translate(-50%, -50%)" }
 const LOOP_IN_ON_DIAMOND = { ...LOOP_OUT_ON_DIAMOND, left: "75%" }
@@ -38,7 +40,7 @@ export function NodeCard({ id, data: { node, invalid, run }, selected }: NodePro
 
   return (
     <div className="relative" style={{ width: box.width, height: box.height }}>
-      <NodeShape type={node.type} width={box.width} height={box.height} stroke={STROKE} selected={selected} invalid={invalid} failed={node.type === "end" && node.outcome === "failed"} className="absolute inset-0" />
+      <NodeShape type={node.type} width={box.width} height={box.height} stroke={node.type === "end" ? END_STROKE : STROKE} radius={CORNER[node.type]} selected={selected} invalid={invalid} failed={node.type === "end" && node.outcome === "failed"} className="absolute inset-0" />
 
       {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} className="handle-in" />}
 
@@ -57,7 +59,7 @@ export function NodeCard({ id, data: { node, invalid, run }, selected }: NodePro
         {sub && <span className={node.type === "end" ? "font-mono text-xs opacity-70 break-words" : "font-mono text-xs opacity-70 break-all"}>{sub}</span>}
         {skills.length > 0 && (
           <div className="flex flex-wrap justify-center gap-1">
-            {skills.map(s => <span key={s} className="badge badge-xs badge-outline badge-primary">{s}</span>)}
+            {skills.map(s => <span key={s} className="inline-flex h-[14px] items-center rounded-[4px] bg-[#2a2a32] px-1 text-[10px] text-[#cfd2ff]">{s}</span>)}
           </div>
         )}
       </div>
@@ -84,7 +86,7 @@ export function NodeCard({ id, data: { node, invalid, run }, selected }: NodePro
 
 // Full class strings, so Tailwind sees them whole.
 const BADGE: Record<NodeRunState["status"]["kind"], string> = {
-  running: "badge badge-sm badge-info gap-1",
+  running: "badge badge-sm badge-neutral gap-1",
   finished: "badge badge-sm badge-success gap-1",
   waiting: "badge badge-sm badge-warning gap-1",
   failed: "badge badge-sm badge-error gap-1",

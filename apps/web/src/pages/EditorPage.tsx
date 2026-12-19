@@ -14,7 +14,7 @@ import { emptyFlow, newEdge, newNode, placeNodes, uniqueId, useFlowDraft, type F
 import { issueTargets, markedIssues, resolveTarget } from "../lib/issues.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "../lib/grid.ts"
 import { estimatedSize, layoutFlow } from "../lib/layout.ts"
-import { PRIMARY_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
+import { SELECTED_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
 import { useFlowSuggest } from "../lib/useFlowSuggest.ts"
 import { BendEdge, EdgeEditingContext, SmoothBendableEdge, type EdgeEditing } from "../edges/BendEdge.tsx"
 import { LoopEdge } from "../edges/LoopEdge.tsx"
@@ -225,7 +225,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
 
     return {
       nodes: nodes.map((n): CanvasNode => ({ ...n, selected: picked.nodes.has(n.id), measured: measured.get(n.id) })),
-      edges: edges.map(e => (picked.edges.has(e.id) ? { ...e, selected: true, markerEnd: PRIMARY_ARROW } : e)),
+      edges: edges.map(e => (picked.edges.has(e.id) ? { ...e, selected: true, markerEnd: SELECTED_ARROW } : e)),
     }
   }, [draft.flow, marked, picked, measured])
 

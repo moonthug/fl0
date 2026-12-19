@@ -1,6 +1,6 @@
 import type { Edge } from "@xyflow/react"
 import type { NodeStatus, RunEventView } from "./runLog.ts"
-import { PRIMARY_ARROW, type CanvasNode } from "./toFlow.ts"
+import { TAKEN_ARROW, type CanvasNode } from "./toFlow.ts"
 
 // A wait nobody answered ends in node.timed-out and nothing else, so the overlay needs a status of its own for it.
 export type RunNodeStatus = NodeStatus | { kind: "timed-out"; reason: string }
@@ -97,7 +97,6 @@ export function runDurationMs(o: RunOverlay, now: number): number {
 // A copy of the canvas with the Run on it; the draft Flow is never touched, so saving ignores the overlay.
 export function withRun<V extends { nodes: CanvasNode[]; edges: Edge[] }>(view: V, o: RunOverlay | undefined): V {
   if (!o) return view
-  const live = isLive(o)
 
   return {
     ...view,
@@ -107,8 +106,8 @@ export function withRun<V extends { nodes: CanvasNode[]; edges: Edge[] }>(view: 
       if (!count) return e
       const label = [e.label, `×${count}`].filter(Boolean).join(" · ")
 
-      // A taken edge's line turns primary whatever its kind, so its head does too.
-      return { ...e, label, className: [e.className, "edge-taken"].filter(Boolean).join(" "), animated: live, markerEnd: PRIMARY_ARROW }
+      // A taken edge's line takes the taken colour whatever its kind, so its head does too; it is solid and still.
+      return { ...e, label, className: [e.className, "edge-taken"].filter(Boolean).join(" "), markerEnd: TAKEN_ARROW }
     }),
   }
 }

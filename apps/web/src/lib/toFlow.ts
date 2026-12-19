@@ -15,15 +15,17 @@ export type CanvasNode = StepNode | RunNode
 const RUN_GAP = 160
 
 // In canvas pixels, so the head stays the same on a selected edge's thicker line; React Flow's head fills a quarter of the marker, so 30 draws it 7.5px long.
-// SVG markers take a colour, not a class, so this is --xy-edge-stroke from app.css written out.
+// SVG markers take a colour, not a class, so each of these restates a token from app.css: this one --edge.
 export const ARROW = { type: MarkerType.ArrowClosed, width: 30, height: 30, markerUnits: "userSpaceOnUse", color: "#7f7f8a" }
-// The theme's --color-primary, for an edge that is selected or that a Run took.
-export const PRIMARY_ARROW = { ...ARROW, color: "#8592ff" }
-// And this the theme's --color-error.
+// --edge-taken, for an edge a Run took.
+export const TAKEN_ARROW = { ...ARROW, color: "#c3c7ff" }
+// --select-ring, for a selected edge.
+export const SELECTED_ARROW = { ...ARROW, color: "#ececf1" }
+// --state-fail, for an invalid edge.
 const INVALID_MARKER = { ...ARROW, color: "#ff6b4e" }
-// A failure edge is drawn dashed in the same error colour; see .edge-failure in app.css.
+// --state-fail, for the failure edge, which is also dashed; see .edge-failure in app.css.
 const FAILURE_MARKER = INVALID_MARKER
-// A timeout edge is drawn in the theme's --color-warning, with a clock-tick dash; see .edge-timeout in app.css.
+// --state-wait, for a timeout edge, which has a clock-tick dash; see .edge-timeout in app.css.
 const TIMEOUT_MARKER = { ...ARROW, color: "#f7e463" }
 
 // `sizeOf` gives the drawn size where the canvas knows it, so a decision's no port faces its target's true centre.
@@ -91,7 +93,6 @@ export function toFlow(
     ...(kindOf(edge) === "failure" && { className: "edge-failure", markerEnd: FAILURE_MARKER }),
     ...(kindOf(edge) === "timeout" && { className: "edge-timeout", markerEnd: TIMEOUT_MARKER }),
     ...(invalid?.edges.has(edge.id) && { className: `${kindClass(kindOf(edge))}edge-invalid`, markerEnd: INVALID_MARKER }),
-    animated: edge.maxTraversals !== undefined,
   }))
 
   return { nodes, edges }

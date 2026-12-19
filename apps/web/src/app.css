@@ -48,9 +48,27 @@
   --color-node-end: #8fd49a;
 }
 
+/* Each colour on the canvas has one job; a type's hue (--color-node-*) is only ever that Node's own line and tint. */
 .react-flow {
+  /* Selection: a selected Node's ring, a selected Edge and its bend handles; also an out handle. */
+  --select-ring: #ececf1;
+  /* Running: neutral, never the agent's indigo. */
+  --state-run: #ececf1;
+  --state-ok: #7be0a6;
+  /* Failed, invalid, and the run's failure Edge. */
+  --state-fail: #ff6b4e;
+  /* Waiting on a person, and the timeout Edge and handle. */
+  --state-wait: #f7e463;
+  --edge: #7f7f8a;
+  /* An Edge a Run took. */
+  --edge-taken: #c3c7ff;
+  /* A Node's body, under its tint. */
+  --node-fill: #1a1a1f;
+  /* Neutral rings: an in handle. */
+  --node-line: #7a7a85;
   --xy-background-color: var(--color-base-100);
-  --xy-edge-stroke: #7f7f8a;
+  --xy-edge-stroke: var(--edge);
+  --xy-edge-stroke-selected: var(--select-ring);
   --xy-edge-stroke-width: 2;
   --xy-edge-label-background-color: var(--color-base-100);
   --xy-edge-label-color: var(--color-base-content);
@@ -66,46 +84,42 @@
   scrollbar-color: var(--color-base-300) transparent;
 }
 
-/* A selected edge takes the same primary colour as a selected node's ring, and stands out by width too. */
-.react-flow {
-  --xy-edge-stroke-selected: var(--color-primary);
-}
 .react-flow__edge.edge-invalid path {
-  stroke: var(--color-error);
+  stroke: var(--state-fail);
 }
-/* The run's error edge: the path a run takes when it fails or is stopped. */
+/* The run's error edge: the path a run takes when it fails or is stopped. Only it and the timeout edge are dashed. */
 .react-flow__edge.edge-failure .react-flow__edge-path {
-  stroke: var(--color-error);
+  stroke: var(--state-fail);
   stroke-dasharray: 6 4;
 }
-/* A clock-tick dash in the warning colour, so a timeout edge never reads as a failure edge. */
+/* A clock-tick dash in the waiting colour, so a timeout edge never reads as a failure edge. */
 .react-flow__edge.edge-timeout .react-flow__edge-path {
-  stroke: var(--color-warning);
+  stroke: var(--state-wait);
   stroke-dasharray: 1 4 8 4;
   stroke-linecap: round;
 }
-/* An edge the live Run took; after the kind rules, so a taken failure or timeout edge lights too. */
+/* An edge a Run took; after the kind rules, so a taken failure or timeout edge lights too. */
 .react-flow__edge.edge-taken .react-flow__edge-path {
-  stroke: var(--color-primary);
+  stroke: var(--edge-taken);
   stroke-width: 3.5;
 }
 /* A handle's look follows its port's kind: out filled, a branch hollow, a timeout amber. */
 .react-flow__handle.handle-out {
-  background: var(--color-primary);
-  border-color: var(--color-primary);
+  background: var(--select-ring);
+  border-color: var(--select-ring);
 }
 .react-flow__handle.handle-branch {
   background: var(--color-base-100);
-  border: 2px solid var(--color-primary);
+  border: 1.6px solid var(--select-ring);
 }
 .react-flow__handle.handle-timeout {
-  background: var(--color-warning);
-  border-color: var(--color-warning);
+  background: var(--state-wait);
+  border-color: var(--state-wait);
 }
-/* An input: a hollow ring in the edge colour, so it reads as where an edge lands rather than a way out. */
+/* An input: a hollow ring in the neutral line, so it reads as where an edge lands rather than a way out. */
 .react-flow__handle.handle-in {
   background: var(--color-base-100);
-  border: 2px solid var(--xy-edge-stroke);
+  border: 1.5px solid var(--node-line);
 }
 /* A loop handle no edge uses, or the no port's spare side, is where an edge may attach but isn't drawn. */
 .react-flow__handle.handle-unseen {
@@ -147,12 +161,12 @@
 .react-flow__handle-bottom.handle-on-point .handle-label {
   bottom: calc(100% + 8px);
 }
+/* A selected edge takes the select ring's colour, as a selected node does, and stands out by width too. */
 .react-flow__edge.selected .react-flow__edge-path {
-  stroke-width: 4;
-  filter: drop-shadow(0 0 3px var(--color-primary));
+  stroke-width: 3;
 }
 .react-flow__edge.selected .react-flow__edge-text {
-  fill: var(--color-primary);
+  fill: var(--select-ring);
   font-weight: 700;
 }
 /* On a Run's canvas nothing connects, so a handle is only a mark, and a Node is clicked for its log. */

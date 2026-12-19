@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { Flow } from "@fl0/graph"
 import { emptyFlow } from "./draft.ts"
-import { toFlow } from "./toFlow.ts"
+import { ARROW, SELECTED_ARROW, TAKEN_ARROW, toFlow } from "./toFlow.ts"
 
 const flow: Flow = {
   ...emptyFlow(),
@@ -16,6 +16,17 @@ const flow: Flow = {
 }
 
 describe("toFlow", () => {
+  it("keeps a limited edge still, as only its label says it is limited", () => {
+    for (const edge of toFlow(flow).edges) expect(edge.animated ?? false).toBe(false)
+  })
+
+  it("restates the canvas's tokens for arrowheads, which take a colour and not a class", () => {
+    expect(ARROW.color).toBe("#7f7f8a")
+    expect(TAKEN_ARROW).toEqual({ ...ARROW, color: "#c3c7ff" })
+    expect(SELECTED_ARROW).toEqual({ ...ARROW, color: "#ececf1" })
+    expect(toFlow(flow).edges[0]!.markerEnd).toBe(ARROW)
+  })
+
   it("draws a self-loop as a loop edge, and others as smoothstep", () => {
     const types = Object.fromEntries(toFlow(flow).edges.map(e => [e.id, e.type]))
 
