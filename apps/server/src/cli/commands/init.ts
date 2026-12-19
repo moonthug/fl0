@@ -22,8 +22,6 @@ function machine(): InitDeps {
     },
     check: checkAdapter,
     fl0Home,
-    // The launcher sets FL0_REPO to the repo the release was cut from, whose Runs are in ~/.fl0/fl0.db.
-    builtFrom: env.FL0_REPO ?? repoRoot,
     smokeFlow: join(repoRoot, "flows", "agent-smoke.json"),
   }
 }

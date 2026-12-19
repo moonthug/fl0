@@ -5,6 +5,7 @@ import { isMap, isScalar, parseDocument } from "yaml"
 import { expandPath, findFolder, Fl0Config, isSecret } from "../config/config.ts"
 import { ConfigError } from "../config/errors.ts"
 import { parseDotenv } from "../config/dotenv.ts"
+import { MoveRefused } from "../move-db.ts"
 import { applyPlan } from "./apply.ts"
 import { claudeDirs, hasLogin, IGNORE_FL0, ignoreFl0, missingTools, originRepo, previousDb, tilde, trackedSecretWarning, yamlScalar, type Git, type InitPlan } from "./plan.ts"
 import { Interrupted, NoAnswer, type Prompter } from "./prompter.ts"
@@ -22,8 +23,6 @@ export interface InitDeps {
   // The adapter built from the new settings, checked; undefined when it has no check.
   check(id: string, input: CheckInput): Promise<CheckResult | undefined>
   fl0Home: string
-  // The repo fl0 was built in, whose Runs are in ~/.fl0/fl0.db.
-  builtFrom: string
   smokeFlow: string
 }
 
@@ -246,7 +245,7 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
     // Where fl0 will keep its Runs: fl0.yaml's db, or the loader's default.
     const written = yamlJs().db
     const target = written ? expandPath(written, folder, home) : join(folder, ".fl0/fl0.sqlite")
-    const db = previousDb(folder, target, deps.fl0Home, deps.builtFrom)
+    const db = previousDb(folder, target, deps.fl0Home)
     if (db && (await prompter.confirm(`Copy the Runs from ${db}`, true))) plan.copyDb = { from: db, to: target }
 
     const to = join(expandPath(yamlJs().flows ?? ".fl0/flows", folder, home), "agent-smoke.json")
@@ -255,7 +254,14 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
 
   // Writes what the plan holds, then starts the next plan from what is now on disk.
   function write(): void {
-    applyPlan(plan)
+    try {
+      applyPlan(plan)
+    } catch (err) {
+      // The files are written by now; only the old Runs are left behind, for when their database is free.
+      if (!(err instanceof MoveRefused)) throw err
+      say(`✗ ${err.message}`)
+      say("  The rest is set up. When it is free, bring the Runs over with: fl0 move-db")
+    }
     dotenv = readDotenv(envFile)
     const text = readFileSync(yamlFile, "utf8")
     doc = parseDocument(text)

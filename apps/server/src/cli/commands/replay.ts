@@ -1,7 +1,7 @@
 import { resolve } from "node:path"
 import { SqliteEventLog, openDb } from "@fl0/db"
 import type { Flow } from "@fl0/graph"
-import { dbPath } from "../../paths.ts"
+import { dbOptions, dbPath } from "../../paths.ts"
 import { describeReplay, replayRun } from "../../replay.ts"
 import { exits, type CliCommand } from "../command.ts"
 import { cwd, folder } from "../context.ts"
@@ -21,7 +21,7 @@ async function replay(runId: string | undefined, options: { flow?: string; all?:
     console.log("give a run id, or --all <flowId>, and not both")
     return 1
   }
-  const log = new SqliteEventLog(openDb(dbPath))
+  const log = new SqliteEventLog(openDb(dbPath, dbOptions))
 
   if (runId !== undefined) {
     const events = log.read(runId)

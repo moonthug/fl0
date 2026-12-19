@@ -6,5 +6,5 @@ db: .fl0/fl0.sqlite
 # This repo's own Flows; a change is live as soon as it is saved or pulled here.
 flows: flows
 
-# Outside the checkout: a worktree in here would find this file and run its tests on the real database.
-worktrees: ~/.fl0/worktrees
+# Inside the folder: a worktree's own .git stops the search for fl0.yaml, and a Node's environment names no database, so neither leads back to this folder's.
+worktrees: .fl0/worktrees

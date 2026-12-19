@@ -4,7 +4,8 @@ import { createServer } from "node:net"
 import { networkInterfaces } from "node:os"
 import { join, resolve } from "node:path"
 import { ignoreLocalFiles } from "./config/gitignore.ts"
-import { dbPath, fl0Home, flowsDir, repoRoot, workRepo, worktreesDir } from "./paths.ts"
+import { Fl0Config } from "./config/config.ts"
+import { fl0Home, repoRoot } from "./paths.ts"
 
 // What .fl0/server.json holds: where this folder's server and web app are, and the processes to stop.
 // network: the canvas also listens on every interface, at networkUrls; the server stays on this machine either way.
@@ -13,14 +14,14 @@ export type Instance = { url: string; apiUrl: string; apiPort: number; webPort: 
 
 export type UpOptions = { network?: boolean }
 
-// Where fl0's own commands (watch, run, runs) already keep things for the repo they work on.
-export type Shared = { repo: string; db: string; flows: string; worktrees: string }
-
-export type ProjectOptions = { root?: string; home?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number; shared?: Shared }
+export type ProjectOptions = { root?: string; home?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }
 
 
 // Set by the Claude Code session fl0 was started from: they'd make the server's own agents look like part of it.
 const SESSION_ENV = /^(CLAUDECODE|CLAUDE_CODE_ENTRYPOINT|CLAUDE_CODE_SESSION_ID|CLAUDE_PROJECT_DIR|CLAUDE_PLUGIN_ROOT|CLAUDE_PLUGIN_DATA|INIT_CWD|FL0_CWD|FL0_URL)$/
+
+// The caller's own paths: the server resolves them from this folder's config, as its watcher does, so both see one database.
+const FOLDER_ENV = /^(FL0_DB|FL0_FLOWS|FL0_WORKTREES)$/
 
 // One folder's own fl0: its Flows, database, worktrees, server and web app, so several folders can each run one at once.
 export class Project {
@@ -29,13 +30,10 @@ export class Project {
   private readonly root: string
   private readonly env: NodeJS.ProcessEnv
   private readonly timeoutMs: number
-  // Set when this folder is the repo fl0's watcher works on: its canvas then shows the watcher's Flows and Runs, not a set of its own.
-  readonly shared?: Shared
 
-  constructor(dir: string, { root = repoRoot, home = fl0Home, env = process.env, timeoutMs = 90_000, shared = SHARED }: ProjectOptions = {}) {
+  constructor(dir: string, { root = repoRoot, home = fl0Home, env = process.env, timeoutMs = 90_000 }: ProjectOptions = {}) {
     this.dir = realpathSync(dir)
     this.home = join(this.dir, ".fl0")
-    if (existsSync(shared.repo) && realpathSync(shared.repo) === this.dir) this.shared = shared
     this.root = root
     this.env = env
     this.timeoutMs = timeoutMs
@@ -48,13 +46,21 @@ export class Project {
   init(): void {
     ignoreLocalFiles(this.dir)
 
-    // The shared repo keeps its Flows and worktrees where the watcher, or its fl0.yaml, has them.
-    const flows = this.shared?.flows ?? join(this.home, "flows")
+    // Where this folder's own config keeps its Flows and worktrees, as the server and watcher read it.
+    const { flows, worktrees } = this.paths()
     const isNew = !existsSync(flows)
 
     mkdirSync(flows, { recursive: true })
-    mkdirSync(this.shared?.worktrees ?? join(this.home, "worktrees"), { recursive: true })
+    mkdirSync(worktrees, { recursive: true })
     if (isNew) copyFileSync(join(this.root, "flows/agent-smoke.json"), join(flows, "agent-smoke.json"))
+  }
+
+  // The Flows and worktrees folders this folder's fl0.yaml names, or the ones in its .fl0.
+  private paths(): { flows: string; worktrees: string } {
+    const config = Fl0Config.load({ cwd: this.dir, env: {} })
+    const setting = (name: string) => (config.folder === this.dir ? config.settings.find(s => s.name === name)?.value : undefined)
+
+    return { flows: setting("FL0_FLOWS") ?? join(this.home, "flows"), worktrees: setting("FL0_WORKTREES") ?? join(this.home, "worktrees") }
   }
 
   // Which Claude settings folder the running server uses: one already up keeps the folder it was started with.
@@ -146,7 +152,7 @@ export class Project {
   }
 
   private serverEnv(apiPort: number): NodeJS.ProcessEnv {
-    const inherited = Object.fromEntries(Object.entries(this.env).filter(([name]) => !SESSION_ENV.test(name)))
+    const inherited = Object.fromEntries(Object.entries(this.env).filter(([name]) => !SESSION_ENV.test(name) && !FOLDER_ENV.test(name)))
 
     return {
       ...inherited,
@@ -155,9 +161,6 @@ export class Project {
       FL0_HOST: "127.0.0.1",
       FL0_PORT: String(apiPort),
       FL0_REPO: this.dir,
-      FL0_FLOWS: this.shared?.flows ?? join(this.home, "flows"),
-      FL0_DB: this.shared?.db ?? join(this.home, "fl0.db"),
-      FL0_WORKTREES: this.shared?.worktrees ?? join(this.home, "worktrees"),
     }
   }
 
@@ -183,8 +186,6 @@ export class Project {
     }
   }
 }
-
-const SHARED: Shared = { repo: workRepo, db: dbPath, flows: flowsDir, worktrees: worktreesDir }
 
 // This machine's IPv4 addresses that other machines can reach it at, such as its LAN or VPN ones.
 function addresses(): string[] {

@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import type { CheckResult } from "@fl0/adapters"
-import { SqliteEventLog, openDb } from "@fl0/db"
+import { SqliteEventLog, dbOwner, openDb } from "@fl0/db"
 import { describe, expect, it } from "vitest"
 import { Fl0Config } from "../config/config.ts"
 import { defaultsPrompter, INTERRUPT, scriptedPrompter, type Answer } from "./prompter.ts"
@@ -48,7 +48,6 @@ function deps(home: string, over: Partial<InitDeps> = {}): InitDeps {
     git: fakeGit(),
     check: async () => ({ ok: true, message: "acts as build-bot on acme/widgets" }),
     fl0Home: join(home, ".fl0"),
-    builtFrom: join(home, "elsewhere"),
     smokeFlow,
     ...over,
   }
@@ -447,8 +446,11 @@ describe("fl0 init and the shell's own FL0_* variables", () => {
 })
 
 // A database with one Run in it, its connection left open as a running server's would be, so the Run is still in the write-ahead log.
+// Closed again, as the move refuses a database some process still has open.
 function pastRuns(path: string) {
-  new SqliteEventLog(openDb(path)).append({ kind: "run.started", runId: "run-1", flowId: "t", flowVersion: 1, trigger: {} })
+  const db = openDb(path)
+  new SqliteEventLog(db).append({ kind: "run.started", runId: "run-1", flowId: "t", flowVersion: 1, trigger: {} })
+  db.$client.close()
 }
 const runsIn = (path: string) => new SqliteEventLog(openDb(path)).read("run-1").length
 
@@ -457,7 +459,11 @@ describe("fl0 init finds a database from before", () => {
     const { dir, home } = setup()
     pastRuns(join(home, ".fl0/fl0.db"))
 
-    const { asked } = await init(dir, deps(home, { builtFrom: dir }), [["Adapters", []], ["Copy the Runs", true]])
+    // The launcher on disk says which repo the shared database belonged to.
+    mkdirSync(join(home, ".fl0/bin"), { recursive: true })
+    writeFileSync(join(home, ".fl0/bin/fl0"), `FL0_REPO='${dir}'\n`)
+
+    const { asked } = await init(dir, deps(home), [["Adapters", []], ["Copy the Runs", true]])
 
     expect(asked.map(a => a.question)).toContain(`Copy the Runs from ${join(home, ".fl0/fl0.db")}`)
     expect(existsSync(join(dir, ".fl0/fl0.sqlite-shm"))).toBe(false)
@@ -493,6 +499,36 @@ describe("fl0 init finds a database from before", () => {
     const { asked } = await init(dir, deps(home), [["Adapters", []]])
 
     expect(asked.map(a => a.question).filter(q => q.startsWith("Copy the Runs"))).toEqual([])
+  })
+
+  it("doesn't offer ~/.fl0's to a folder the launcher wasn't written for", async () => {
+    const { dir, home } = setup()
+    pastRuns(join(home, ".fl0/fl0.db"))
+    mkdirSync(join(home, ".fl0/bin"), { recursive: true })
+    writeFileSync(join(home, ".fl0/bin/fl0"), `FL0_REPO='${join(home, "elsewhere")}'\n`)
+
+    const { asked } = await init(dir, deps(home), [["Adapters", []]])
+
+    expect(asked.map(a => a.question).filter(q => q.startsWith("Copy the Runs"))).toEqual([])
+  })
+
+  it("still offers it when the database fl0 will use is there but holds no Runs", async () => {
+    const { dir, home } = setup()
+    pastRuns(join(dir, ".fl0/fl0.db"))
+    openDb(join(dir, ".fl0/fl0.sqlite")).$client.close()
+
+    await init(dir, deps(home), [["Adapters", []], ["Copy the Runs", true]])
+
+    expect(runsIn(join(dir, ".fl0/fl0.sqlite"))).toBe(1)
+  })
+
+  it("claims the copied database for this folder", async () => {
+    const { dir, home } = setup()
+    pastRuns(join(dir, ".fl0/fl0.db"))
+
+    await init(dir, deps(home), [["Adapters", []], ["Copy the Runs", true]])
+
+    expect(dbOwner(join(dir, ".fl0/fl0.sqlite"))).toBe(realpathSync(dir))
   })
 
   it("leaves it when declined", async () => {

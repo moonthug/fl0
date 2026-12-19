@@ -1,7 +1,7 @@
 import { InvalidArgumentError } from "commander"
 import { userInfo } from "node:os"
 import { SqliteEventLog, openDb } from "@fl0/db"
-import { dbPath } from "../../paths.ts"
+import { dbOptions, dbPath } from "../../paths.ts"
 import { stopRun } from "../../stop.ts"
 import { exits, type CliCommand } from "../command.ts"
 
@@ -9,7 +9,7 @@ import { exits, type CliCommand } from "../command.ts"
 async function stop(runId: string, options: { by?: string }): Promise<number> {
   // Looked up only now: userInfo() throws for a user ID with no passwd entry, as in some containers.
   const by = options.by ?? userInfo().username
-  const db = openDb(dbPath)
+  const db = openDb(dbPath, dbOptions)
   const stopped = stopRun(db, new SqliteEventLog(db), runId, by)
   switch (stopped.kind) {
     case "unknown":

@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { stringify, type Document } from "yaml"
+import { oldDatabase, runsIn } from "../move-db.ts"
 
 // git in a folder: its output, or undefined when it fails.
 export type Git = (args: string[], cwd: string) => string | undefined
@@ -71,22 +72,12 @@ export function originRepo(folder: string, git: Git): string | undefined {
   return match ? `${match[1]}/${match[2]}` : undefined
 }
 
-// Runs from before: the folder's own .fl0/fl0.db, or ~/.fl0/fl0.db when this is the repo fl0 was built in; none once the database fl0 will use is there.
-export function previousDb(folder: string, target: string, fl0Home: string, builtFrom: string): string | undefined {
-  if (existsSync(target)) return undefined
-  const legacy = join(folder, ".fl0/fl0.db")
-  if (existsSync(legacy)) return legacy
-  const home = join(fl0Home, "fl0.db")
+// Runs from before each fl0 had its own database (ADR 0015), wherever they really lived; none once the database fl0 will use holds Runs.
+export function previousDb(folder: string, target: string, fl0Home: string): string | undefined {
+  // Any command that opens the database makes it, so an empty one is still waiting for its old Runs.
+  if (existsSync(target) && runsIn(target)) return undefined
 
-  return existsSync(home) && same(folder, builtFrom) ? home : undefined
-}
-
-const same = (a: string, b: string) => {
-  try {
-    return realpathSync(a) === realpathSync(b)
-  } catch {
-    return false
-  }
+  return oldDatabase(folder, fl0Home).from
 }
 
 // The tools fl0 runs that aren't on PATH.

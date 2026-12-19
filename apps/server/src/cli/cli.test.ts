@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
 import { SqliteEventLog, openDb } from "@fl0/db"
@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { nearest } from "./suggest.ts"
 
 const server = resolve(import.meta.dirname, "../..")
-const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "watch", "stop", "release", "browse", "config"]
+const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "watch", "stop", "move-db", "release", "browse", "config"]
 
 // A fl0.yaml folder of its own, with its database where fl0 keeps it.
 function newFolder() {
@@ -33,6 +33,19 @@ function fl0In(dir: string, ...args: string[]) {
 }
 
 describe("fl0 on the command line", () => {
+  it.each([["runs"], ["stop", "run-1"], ["replay", "run-1"]])("refuses a database another folder's fl0 owns in one line, with no stack trace: %s", (...args) => {
+    const [mine, theirs] = [newFolder(), newFolder()]
+    // This folder's fl0.yaml points at the other folder's database, which that folder has claimed.
+    openDb(join(theirs.dir, ".fl0/fl0.sqlite"), { folder: theirs.dir }).$client.close()
+    writeFileSync(join(mine.dir, "fl0.yaml"), `db: ${join(theirs.dir, ".fl0/fl0.sqlite")}\n`)
+    const { code, out, err } = fl0In(mine.dir, ...args)
+
+    expect(code).toBe(1)
+    expect(out).toContain(`belongs to the fl0 in ${realpathSync(theirs.dir)}`)
+    expect(out.trim().split("\n")).toHaveLength(1)
+    expect(err).not.toMatch(/\n\s+at /)
+  }, 30_000)
+
   it("lists every command with one line each", () => {
     const { code, out } = fl0("--help")
     const listed = out.split("Commands:\n")[1]!.trimEnd().split("\n")
