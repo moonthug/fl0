@@ -143,9 +143,9 @@ describe("a handle's size", () => {
   it("takes a grab from 10px off its centre in any direction, diagonals too, without looking bigger", () => {
     const hit = rule(".react-flow__handle::before")
     expect(hit).toMatch(/content:\s*"";/)
-    // A 24px square: 10px off, even diagonally, lands 2px inside its edge rather than on a circle's rim.
-    expect(hit).toMatch(/width:\s*24px;/)
-    expect(hit).toMatch(/height:\s*24px;/)
+    // A square 1px past 10px on each side: a 20px box misses a press exactly 10px right or below, and a circle misses diagonals.
+    expect(hit).toMatch(/width:\s*22px;/)
+    expect(hit).toMatch(/height:\s*22px;/)
     expect(hit).not.toContain("border-radius")
     expect(hit).toMatch(/translate\(-50%, -50%\)/)
     expect(hit).toMatch(/background:\s*transparent;/)

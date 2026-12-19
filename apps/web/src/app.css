@@ -129,14 +129,14 @@
   background: var(--color-base-100);
   border: 1.5px solid var(--node-line);
 }
-/* A 24px square target on every handle, so a press 10px off its centre, even diagonally, still grabs it without it looking bigger. */
+/* An invisible square target on every handle, 22px not 20px: a 20px box's right and bottom edge, exactly 10px off, don't take the press. */
 .react-flow__handle::before {
   content: "";
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   transform: translate(-50%, -50%);
   background: transparent;
 }
