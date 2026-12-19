@@ -159,7 +159,7 @@ describe("the canvas's colours", () => {
   const rule = (selector: string) => canvas.slice(canvas.indexOf(`${selector} {`), canvas.indexOf("}", canvas.indexOf(`${selector} {`)))
 
   it("names each colour's one job as a token on the canvas", () => {
-    const tokens = { "select-ring": "#ececf1", "state-run": "#ececf1", "state-ok": "#7be0a6", "state-fail": "#ff6b4e", "state-wait": "#f7e463", edge: "#7f7f8a", "edge-taken": "#c3c7ff", "node-fill": "#1a1a1f", "node-line": "#7a7a85" }
+    const tokens = { "select-ring": "#ececf1", "state-run": "#ececf1", "state-ok": "#7be0a6", "state-fail": "#ff6b4e", "state-wait": "#f7e463", edge: "#5a5a64", "edge-taken": "#c3c7ff", "node-fill": "#1a1a1f", "node-line": "#7a7a85" }
     for (const [name, value] of Object.entries(tokens)) expect(rule(".react-flow")).toContain(`--${name}: ${value};`)
   })
 
@@ -183,6 +183,8 @@ describe("the canvas's colours", () => {
 
   it("draws a taken Edge in its own colour and a selected one in the select ring, 3px, without a glow", () => {
     expect(rule(".react-flow__edge.edge-taken .react-flow__edge-path")).toContain("stroke: var(--edge-taken)")
+    expect(rule(".react-flow__edge.edge-taken .react-flow__edge-path")).toContain("stroke-width: 2;")
+    expect(rule(".react-flow")).toContain("--xy-edge-stroke-width: 1.5;")
     expect(rule(".react-flow")).toContain("--xy-edge-stroke: var(--edge);")
     expect(rule(".react-flow")).toContain("--xy-edge-stroke-selected: var(--select-ring);")
     const selected = rule(".react-flow__edge.selected .react-flow__edge-path")

@@ -15,6 +15,11 @@ describe("the Run marker", () => {
     expect(html).not.toMatch(/dashed|dasharray/)
   })
 
+  it("is a small pill on the canvas colour: a 1px line and 11px text", () => {
+    expect(box.split(" ")).toEqual(expect.arrayContaining(["rounded-full", "border", "bg-base-100", "text-[11px]"]))
+    expect(box).not.toMatch(/border-2|rounded-box|text-xs/)
+  })
+
   it("is drawn in the failure colour's token, not the theme's error", () => {
     expect(box).toContain("border-[color:var(--state-fail)]")
     expect(box).toContain("text-[color:var(--state-fail)]")
