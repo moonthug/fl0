@@ -8,7 +8,7 @@ import { Engine } from "../engine.ts"
 import { MemoryEventLog, type Stamped } from "../events.ts"
 import { basicExecutors } from "../executors/basic.ts"
 import { FlowWorkspaces, SharedFolder } from "../workspaces.ts"
-import { GitWorktrees, type GitWorktreesOptions, slugBranch } from "./git-worktrees.ts"
+import { GitWorktrees, type GitWorktreesOptions, REMOVING, slugBranch } from "./git-worktrees.ts"
 
 const at = { x: 0, y: 0 }
 const sh = (script: string) => ["sh", "-c", script]
@@ -165,6 +165,34 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
 
     expect(outcomes.map(o => o.status).sort()).toEqual(["failed", "succeeded"])
     expect(outcomes.find(o => o.status === "failed")?.reason).toMatch(/no workspace/)
+    expect(worktrees()).toEqual([`worktree ${repo}`])
+  })
+
+  // A removal cut short leaves git listing the worktree after some or all of its files are gone (FL0-181).
+  it.each([
+    { damage: "some files gone", marked: true, cut: (path: string) => rmSync(join(path, "README.md")) },
+    { damage: "the folder gone", marked: true, cut: (path: string) => rmSync(path, { recursive: true }) },
+    { damage: "the folder gone, from before removals were marked", marked: false, cut: (path: string) => rmSync(path, { recursive: true }) },
+  ])("finishes removing a worktree whose removal was cut short with $damage, and starts the next run fresh", async ({ marked, cut }) => {
+    // The pushed work carries over; a damaged copy would show in git status.
+    const f = flow(`test -f work.txt && git status --porcelain && ${report}`)
+    const first = await new GitWorktrees({ repo, root, install: false }).open({ runId: "run-one-0000", flow: f, trigger: ticket("FL0-181") })
+    commitOn(first.path, "work.txt")
+    git(first.path, "push", "-q", "origin", "HEAD")
+    // Where close() has got to when git starts deleting files.
+    git(repo, "worktree", "unlock", first.path)
+    if (marked) git(repo, "worktree", "lock", "--reason", REMOVING, first.path)
+    cut(first.path)
+
+    const e = engine()
+    const runId = e.start(f, ticket("FL0-181"))
+
+    expect((await e.run(runId)).status).toBe("succeeded")
+    const { path } = opened(runId)
+    expect(path).not.toBe(first.path)
+    expect(stdout(runId)).toBe(`${path}\nfl0/fl0-181\nbranch=fl0/fl0-181`)
+    expect(ofKind(runId, "workspace.removed")).toHaveLength(1)
+    expect(existsSync(first.path)).toBe(false)
     expect(worktrees()).toEqual([`worktree ${repo}`])
   })
 
