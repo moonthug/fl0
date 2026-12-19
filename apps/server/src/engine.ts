@@ -1,5 +1,5 @@
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
-import { AgentExecutor, Engine, JudgeExecutor, FlowWorkspaces, GitWorktrees, HumanExecutor, SharedFolder, SkillLibrary, StoreExecutor, SubflowExecutor, basicExecutors, channelRegistry } from "@fl0/engine"
+import { AgentExecutor, Engine, JudgeExecutor, FlowWorkspaces, GitWorktrees, HumanExecutor, SharedFolder, SkillLibrary, StoreExecutor, SubflowExecutor, basicExecutors, channelRegistry, nodeQuery } from "@fl0/engine"
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
 import { adapters, github } from "./adapters.ts"
 import { FlowFolder } from "./flows.ts"
@@ -18,10 +18,12 @@ export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = s
     // Each run fetches origin's default branch as the App and starts there, whatever the checkout has out.
     worktree: new GitWorktrees({ repo: workRepo, root: worktreesDir, fetchEnv: github.fetchEnv }),
   })
-  const query = telemetry && { query: tracedQuery(sdkQuery) }
+  // Agents and judges run without this fl0's paths and secrets, with telemetry or not.
+  const sdk = nodeQuery(sdkQuery)
+  const query = telemetry && { query: tracedQuery(sdk) }
   const agent = new AgentExecutor({ library, ...query })
   // After basicExecutors, so judge decisions reach a model; expr ones are still evaluated in place.
-  const decision = new JudgeExecutor({ ...query })
+  const decision = new JudgeExecutor({ query: telemetry ? tracedQuery(sdk) : sdk })
   const channels = channelRegistry(adapters)
   const folder = new FlowFolder(flowsDir, () => library.names(workRepo), adapters)
   // A subflow node's child Flow is read when the node runs, and recorded as startRun does, so the child Run's graph is in the history; one that isn't valid counts as missing.

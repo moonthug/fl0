@@ -2,6 +2,7 @@ import { renderTemplate } from "@fl0/graph"
 import { execa } from "execa"
 import type { RunContext } from "../executor.ts"
 import { draftCommitEnv } from "../git-env.ts"
+import { nodeEnv } from "../node-env.ts"
 import { cut } from "./transcript.ts"
 
 const TAIL = 4000
@@ -31,7 +32,9 @@ export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunCont
     reject: false,
     timeout: timeoutSec * 1000,
     cancelSignal: signal,
-    env: { ...draftCommitEnv(), FL0_RUN_ID: ctx.runId, FORCE_COLOR: "0" },
+    // The parent's environment goes in filtered, not whole.
+    extendEnv: false,
+    env: { ...nodeEnv(), ...draftCommitEnv(), FL0_RUN_ID: ctx.runId, FORCE_COLOR: "0" },
     ...(log ? { stdout: report("stdout"), stderr: report("stderr") } : {}),
   })
 

@@ -1,4 +1,5 @@
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
+import { nodeQuery } from "./node-env.ts"
 import { AgentExecutor as SdkAgentExecutor, type AgentExecutorOptions, type QueryFn } from "./executors/agent.ts"
 
 // Run commits are drafts and the github adapter decides how they reach GitHub, so nothing in a run waits on a signing prompt.
@@ -28,6 +29,6 @@ export const draftCommitQuery = (query: QueryFn, { inheritEnv = false } = {}): Q
 // The engine's AgentExecutor: every agent in a run gets signing off, whatever query it is given.
 export class AgentExecutor extends SdkAgentExecutor {
   constructor(options: AgentExecutorOptions) {
-    super({ ...options, query: options.query ? draftCommitQuery(options.query) : draftCommitQuery(sdkQuery, { inheritEnv: true }) })
+    super({ ...options, query: options.query ? draftCommitQuery(options.query) : draftCommitQuery(nodeQuery(sdkQuery), { inheritEnv: true }) })
   }
 }
