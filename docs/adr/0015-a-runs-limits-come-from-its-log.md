@@ -10,6 +10,7 @@ The engine read a Run's spend and retry limits straight from its Flow: `policy.b
 - **Attempts given to a Node with no retry policy get a default one.** It has the schema's defaults and also retries the Node type's own failure kind, such as `script` for a script or gate. Without that, a script's failures wouldn't match the default causes and the attempts would do nothing.
 - **The executor is handed the Node and the policy with the limits in force.** It reads `node.budgetUsd` and `ctx.policy.budgetUsd` as before and doesn't know an override exists, so the agent executor didn't change.
 - **`fl0 run` sets them with `--budget`, `--node-budget node=usd` and `--attempts node=n`.** It logs one `run.limits` event straight after `run.started`, before the engine first reads the Run. It refuses, before the Run starts, a Node the Flow doesn't have, a budget that isn't a positive number, attempts that aren't a whole number of 1 or more, a budget on a Node that isn't an agent, and attempts on a Node type with no retry.
+- **`fl0 replay` replays a Run under the limits it was given.** It copies the recorded `run.limits` events into the replay's log, so a budget the Run was given stops the replay where it stopped the Run. It leaves out each Node's `maxAttempts`: a recorded failure is the Node's last attempt, so a retry would use up the Node's next recorded result.
 - **No ceiling on the values.** The person starting the Run decides what it may spend.
 
 ## Why this is hard to reverse
