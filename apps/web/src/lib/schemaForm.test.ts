@@ -282,8 +282,11 @@ group("shownFields", () => {
   const trigger = (source: "manual" | "cron" | "adapter") =>
     ({ id: "t", label: "T", x: 0, y: 0, join: "any", type: "trigger", source, cron: "0 * * * *", adapter: "github", event: "pr.comment", config: {} }) as Flow["nodes"][number]
 
-  it("shows a trigger's cron only for a cron source, and its adapter, event and config only for an adapter source", () => {
+  it("shows a trigger's cron and catchupMin only for a cron source, and its adapter, event and config only for an adapter source", () => {
     expect(keys(trigger("cron"))).toContain("cron")
+    expect(keys(trigger("cron"))).toContain("catchupMin")
+    expect(keys(trigger("adapter"))).not.toContain("catchupMin")
+    expect(keys(trigger("manual"))).not.toContain("catchupMin")
     expect(keys(trigger("cron"))).not.toContain("adapter")
     expect(keys(trigger("adapter"))).toEqual(expect.arrayContaining(["adapter", "event", "config"]))
     expect(keys(trigger("adapter"))).not.toContain("cron")

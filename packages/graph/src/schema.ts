@@ -73,6 +73,10 @@ export const TriggerNode = Base.extend({
     "`*/15 * * * *`: every 15 minutes.",
     "`0 9 * * 1-5`: 9:00 on weekdays.",
   ], ["0 12 * * *"])),
+  catchupMin: z.number().positive().optional().meta(fieldHelp([
+    "For a cron trigger, how many minutes back a tick missed while `fl0 watch` was down is still made up, once, on its next start.",
+    "Without it a missed tick is never made up.",
+  ], ["120"])),
   adapter: z.string().optional().meta(fieldHelp([
     "For an adapter trigger, the adapter to watch, such as `github`, `itsaplan` or `rocketchat`.",
   ], ["itsaplan"])),

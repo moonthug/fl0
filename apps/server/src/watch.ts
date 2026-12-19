@@ -46,6 +46,12 @@ export const cronSchedule: Schedule = (cron, tick) => {
   return { stop: () => job.stop(), next: () => job.nextRun() }
 }
 
+// The schedule's most recent tick at or before a time, in local time like the schedule itself.
+export function lastTick(cron: string, now: Date): Date | undefined {
+  // croner leaves out a tick exactly at its reference, so look from just after.
+  return new Cron(cron, { paused: true }).previousRuns(1, new Date(now.getTime() + 1))[0]
+}
+
 export interface WatchOptions {
   flows: Flow[]
   adapters: Record<string, Adapter>
@@ -54,6 +60,8 @@ export interface WatchOptions {
   schedule?: Schedule
   // Each trigger's memory, by its scope; without it a trigger remembers only while the process lives.
   memory?: (scope: string) => TriggerMemory
+  // The clock cron triggers read, so tests can set it.
+  now?: () => Date
 }
 
 // Names a trigger's memory: its place in the Flow and what it watches, so a changed config starts from a new baseline.
@@ -65,6 +73,14 @@ export function memoryScope(flowId: string, nodeId: string, adapter: string, eve
   const hash = createHash("sha256").update(JSON.stringify(sorted(config))).digest("hex").slice(0, 12)
 
   return `${flowId}/${nodeId}/${adapter}/${event}/${hash}`
+}
+
+// Keeps one key per cron trigger: the tick it last fired for.
+function lastFired(memory: TriggerMemory, tick: Date) {
+  const key = tick.toISOString()
+  const older = memory.keys().filter(k => k !== key)
+  memory.add([key])
+  memory.forget(older)
 }
 
 // A Run its Flow had no room for yet: started, oldest first, as the Flow's Runs end.
@@ -131,23 +147,51 @@ export class Watcher {
     return watches.length + this.startSchedules()
   }
 
-  // A tick while the trigger's last run is still going is skipped, and a tick missed while not watching is never made up.
+  // A tick while the trigger's last run is still going is skipped; one missed while not watching is made up only within the trigger's catchupMin.
   private startSchedules(): number {
     const schedule = this.options.schedule ?? cronSchedule
+    const now = this.options.now ?? (() => new Date())
     let count = 0
 
     for (const flow of this.options.flows) {
       for (const node of flow.nodes) {
         if (node.type !== "trigger" || node.source !== "cron" || !node.cron) continue
+        const cron = node.cron
         const where = `${flow.id}/${node.id}`
-        const job = schedule(node.cron, () => void this.fire(flow, { firedAt: new Date().toISOString(), cron: node.cron }, `cron ${where}`))
+        const memory = this.options.memory?.(memoryScope(flow.id, node.id, "cron", "tick", { cron }))
+        // Remembers a tick as the trigger's last once it is run or skipped for a Run still going; one the stopping watcher never ran is offered again.
+        const fire = (tick: Date | undefined, payload: object) => {
+          const done = this.fire(flow, { firedAt: now().toISOString(), cron, ...payload }, `cron ${where}`)
+          if (!memory || !tick || (!done && this.stopping)) return
+          lastFired(memory, tick)
+          void done?.then(end => end === NOT_STARTED && memory.forget([tick.toISOString()]))
+        }
+
+        if (memory) this.catchUp(memory, cron, node.catchupMin, now(), where, fire)
+        const job = schedule(cron, () => fire(lastTick(cron, now()), {}))
         this.stops.push(job.stop)
-        this.print(`watching ${where} (cron ${node.cron}, next ${job.next()?.toLocaleString() ?? "never"})`)
+        this.print(`watching ${where} (cron ${cron}, next ${job.next()?.toLocaleString() ?? "never"})`)
         count++
       }
     }
 
     return count
+  }
+
+  // Only the latest missed tick is made up, and a trigger's first start makes up none: nothing shows it missed one.
+  private catchUp(memory: TriggerMemory, cron: string, catchupMin: number | undefined, now: Date, where: string, fire: (tick: Date, payload: object) => void) {
+    const tick = lastTick(cron, now)
+    const fired = memory.keys().sort().at(-1)
+    const due = memory.primed() && catchupMin !== undefined && tick && (!fired || tick.toISOString() > fired) && now.getTime() - tick.getTime() <= catchupMin * 60_000
+    if (!tick || !due) {
+      // Moving on keeps a tick already passed from being made up when catchupMin is added later.
+      if (!tick) memory.add([])
+      else if (!fired || tick.toISOString() > fired) lastFired(memory, tick)
+
+      return
+    }
+    this.print(`${where}: catching up the tick missed at ${tick.toLocaleString()}`)
+    fire(tick, { tick: tick.toISOString(), catchup: true })
   }
 
   // The Run's end, or undefined when none was taken on, so a trigger can wait for its Runs.

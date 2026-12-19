@@ -142,7 +142,7 @@ export function shownFields(node: FlowNode, fields: Field[], issues: Map<string,
 
 function applies(node: FlowNode, key: string): boolean {
   if (node.type === "trigger") {
-    if (key === "cron") return node.source === "cron"
+    if (key === "cron" || key === "catchupMin") return node.source === "cron"
     if (key === "adapter" || key === "event" || key === "config") return node.source === "adapter"
   }
   if (node.type === "decision") {

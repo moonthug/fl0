@@ -122,6 +122,16 @@ describe("validateFlow", () => {
     expect(validateFlow(f).ok).toBe(true)
   })
 
+  it("accepts a cron trigger with a catch-up window, but not one of zero minutes", () => {
+    const f = clone()
+    f.nodes.push({ id: "daily", type: "trigger", label: "Daily", source: "cron", cron: "0 12 * * *", catchupMin: 120, x: 0, y: 0 })
+    f.edges.push({ id: "daily-fix", from: "daily", to: "fix" })
+    expect(validateFlow(f)).toMatchObject({ ok: true, flow: { nodes: expect.arrayContaining([expect.objectContaining({ id: "daily", catchupMin: 120 })]) } })
+
+    f.nodes.at(-1)!.catchupMin = 0
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: `nodes.${f.nodes.length - 1}.catchupMin` }] })
+  })
+
   it("rejects an edge to an unknown node", () => {
     const f = clone()
     f.edges.push({ id: "bad", from: "fix", to: "nowhere" })
