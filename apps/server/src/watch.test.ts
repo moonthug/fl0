@@ -666,6 +666,28 @@ describe("a trigger's overlap", () => {
     await watcher.stop()
   })
 
+  it("with cancelRunning, never stops another Flow's run on the ticket, and keeps the event for after it instead", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    const stopped: string[] = []
+    const builder = flow("build")
+    const other = Flow.parse({ ...flow("b", "issue.labelled"), nodes: flow("b", "issue.labelled").nodes.map(n => (n.id === "start" ? { ...n, overlap: "cancelRunning" } : n)) })
+    const watcher = new Watcher({ flows: [builder, other], adapters: { stub: stub.adapter }, start, stop: async id => void stopped.push(id), print: l => lines.push(l) })
+    await watcher.start()
+
+    stub.fire("issue.ready", event("TST-1", 1))
+    stub.fire("issue.labelled", event("TST-1", 2))
+    expect(stopped).toEqual([])
+    expect(runs[0]!.signal.aborted).toBe(false)
+    expect(lines.at(-1)).toBe("TST-1: run run-1 (build) is another Flow's, so b runs next from the newest event rather than stopping it")
+
+    runs[0]!.finish()
+    await settle()
+    expect(runs.map(r => [r.flowId, r.trigger])).toEqual([["build", event("TST-1", 1)], ["b", event("TST-1", 2)]])
+    await watcher.stop()
+  })
+
   it("with cancelRunning and no stop given, aborts the run's own signal", async () => {
     const stub = stubAdapter()
     const { runs, start } = stubRuns()

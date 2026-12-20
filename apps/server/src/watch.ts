@@ -251,6 +251,8 @@ export class Watcher {
 
     if (!busy) this.print(`${subject}: ${flow.id} runs from the newest event when it has room${instead}`)
     else if (overlap === "queueLatest") this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is still going, so ${flow.id} runs next from the newest event${instead}`)
+    // A trigger's overlap governs its own Flow's runs only; another Flow's run on the ticket is left to finish.
+    else if (busy.flowId !== flow.id) this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is another Flow's, so ${flow.id} runs next from the newest event rather than stopping it${instead}`)
     else if (this.replacing.has(busy.runId)) this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is stopping, so ${flow.id} starts from the newest event${instead}`)
     else {
       this.print(`${subject}: stopping run ${busy.runId} (${busy.flowId}) so ${flow.id} starts from the new event`)
