@@ -14,7 +14,7 @@ import { COMPACT_FIT, RunCanvas } from "./RunCanvas.tsx"
 
 const runFlow = vi.fn<(id: string) => Promise<RunFlow>>()
 vi.mock("../lib/api.ts", () => ({
-  api: { runFlow: (id: string) => runFlow(id), catalog: () => new Promise(() => {}) },
+  api: { runFlow: (id: string) => runFlow(id), catalog: () => new Promise(() => {}), limits: () => new Promise(() => {}) },
   socketUrl: (id: string) => `ws://test/ws/runs/${id}`,
 }))
 

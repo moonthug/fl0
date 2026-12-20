@@ -6,10 +6,12 @@ import { api, type RunFlow } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { estimatedSize } from "../lib/layout.ts"
 import { nodeAttempts, type NodeLog, type RunSummary } from "../lib/runLog.ts"
-import { withRun, type RunNodeStatus } from "../lib/runOverlay.ts"
+import { isLive, withRun, type RunNodeStatus } from "../lib/runOverlay.ts"
 import { toFlow, type CanvasNode } from "../lib/toFlow.ts"
 import { useRefitOnPanel } from "../lib/useRefitOnPanel.ts"
 import { useRun } from "../lib/useRun.ts"
+import { limitsVersion, nodeSpentUsd, useLimits } from "../lib/useLimits.ts"
+import type { LimitsInForce } from "../lib/api.ts"
 import { runColor } from "../lib/minimap.ts"
 import { useZoomBand } from "../lib/zoom.ts"
 import { BendEdge, SmoothBendableEdge } from "../edges/BendEdge.tsx"
@@ -18,6 +20,7 @@ import { RunEdge } from "../edges/RunEdge.tsx"
 import { NodeIcon } from "../nodes/icons.tsx"
 import { NodeCard } from "../nodes/NodeCard.tsx"
 import { RunMarker } from "../nodes/RunMarker.tsx"
+import { NodeLimits } from "./NodeLimits.tsx"
 import { NodeLogView } from "./NodeLogView.tsx"
 import { RunPanel } from "./RunPanel.tsx"
 import { StopRunButton } from "./StopRunButton.tsx"
@@ -50,6 +53,7 @@ function RunView({ run, compact = false, viewport, onViewportChange }: RunCanvas
   const [picked, setPicked] = useState<string>()
   const [measured, setMeasured] = useState<Map<string, Dimensions>>(new Map())
   const { overlay, events } = useRun(run.id)
+  const { limits, refresh } = useLimits(run.id, limitsVersion(events))
   const { fitView } = useReactFlow()
   const flow = loaded.state === "flow" ? loaded.flow : undefined
 
@@ -157,6 +161,8 @@ function RunView({ run, compact = false, viewport, onViewportChange }: RunCanvas
         picked={picked}
         onPick={setPicked}
         actions={<StopRunButton run={run} flowName={loaded.flow.name || run.flowId} overlay={overlay} />}
+        limits={limits}
+        onLimitsChanged={refresh}
       />}
       {picked && (
         <NodeRunLog
@@ -165,6 +171,10 @@ function RunView({ run, compact = false, viewport, onViewportChange }: RunCanvas
           node={nodeOf(picked)}
           status={overlay.nodes[picked]?.status}
           attempts={nodeAttempts(events, picked)}
+          limits={limits?.nodes[picked] && limits}
+          spentUsd={nodeSpentUsd(events, picked)}
+          finished={!isLive(overlay)}
+          onLimitsChanged={refresh}
           onClose={() => setPicked(undefined)}
         />
       )}
@@ -188,11 +198,16 @@ type LogProps = {
   node?: FlowNode
   status?: RunNodeStatus
   attempts: NodeLog[]
+  // The Run's limits, when the Node has one of its own.
+  limits?: LimitsInForce
+  spentUsd: number
+  finished: boolean
+  onLimitsChanged(): void
   onClose(): void
 }
 
 // What the picked Node did in this Run: the newest attempt unless another is picked.
-function NodeRunLog({ nodeId, node, status, attempts, onClose }: LogProps) {
+function NodeRunLog({ nodeId, node, status, attempts, limits, spentUsd, finished, onLimitsChanged, onClose }: LogProps) {
   const catalog = useCatalog()
   const [pickedAttempt, setPickedAttempt] = useState<number>()
   const index = Math.min(pickedAttempt ?? attempts.length - 1, attempts.length - 1)
@@ -206,6 +221,9 @@ function NodeRunLog({ nodeId, node, status, attempts, onClose }: LogProps) {
         <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Close"><X size={16} /></button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pt-2">
+        {limits?.nodes[nodeId] && (
+          <NodeLimits runId={limits.runId} nodeId={nodeId} limits={limits.nodes[nodeId]} spentUsd={spentUsd} attemptsUsed={attempts.length} finished={finished} onChanged={onLimitsChanged} />
+        )}
         {attempts.length > 1 && (
           <div role="group" aria-label="Attempt" className="join">
             {attempts.map((attempt, i) => (

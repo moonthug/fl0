@@ -15,6 +15,7 @@ const runs = vi.fn<() => Promise<RunSummary[]>>()
 vi.mock("../lib/api.ts", () => ({
   api: {
     runs: () => runs(),
+    limits: () => new Promise(() => {}),
     run: async (id: string): Promise<RunDetail> => ({
       ...run(id), events: [{ runId: id, seq: 1, at: "2026-12-17T09:00:00Z", kind: "node.finished", nodeId: "s", costUsd: 0.42 }],
     }),

@@ -67,3 +67,37 @@ describe("RunPanel on the Runs page", () => {
     expect(rows).toEqual([["Plan it", "false"], ["Build it", "true"], ["Ask Alex", "false"], ["Nudge", "false"]])
   })
 })
+
+describe("RunPanel's spend against its limit", () => {
+  const live = overlayOf("r1", [ev({ kind: "run.started" }), ev({ kind: "node.started", nodeId: "plan" })])
+  const at = new Date(2026, 11, 20, 21, 14).toISOString()
+  const own = { runId: "r1", spentUsd: 11.2, budget: { usd: 13, flowUsd: 13 }, nodes: {} }
+  const raised = { ...own, budget: { usd: 25, flowUsd: 13, by: "sam", at } }
+  const panel = (o: typeof overlay, limits: typeof own) => renderToStaticMarkup(<RunPanel overlay={o} labelOf={id => id} now={0} limits={limits} />)
+
+  it("shows what is spent of the limit in force, with no badge, mark or who when the Flow's own holds", () => {
+    const html = panel(live, own)
+    expect(html).toMatch(/Spent.*\$11\.20.*of \$13/)
+    expect(html).not.toContain("this Run")
+    expect(html).not.toContain("Flow&#x27;s own")
+    expect(html).not.toContain("Raised")
+  })
+
+  it("shows the badge, the Flow's mark and who raised it when the limit was changed for this Run", () => {
+    const html = panel(live, raised)
+    expect(html).toMatch(/Spent.*\$11\.20.*of \$25/)
+    expect(html).toContain("this Run")
+    expect(html).toContain("Flow&#x27;s own $13")
+    expect(html).toContain("Raised to $25 by sam at 21:14")
+  })
+
+  it("says lowered when the limit went below the Flow's", () => {
+    expect(panel(live, { ...raised, budget: { ...raised.budget, usd: 12 } })).toContain("Lowered to $12 by sam at 21:14")
+  })
+
+  it("offers Limit while the Run goes, and not once it has finished", () => {
+    expect(panel(live, own)).toContain('aria-label="Limit"')
+    expect(panel(overlay, own)).not.toContain('aria-label="Limit"')
+    expect(panel(overlay, own)).toMatch(/Spent/)
+  })
+})

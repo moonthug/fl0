@@ -5,7 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { RunSummary } from "../lib/runLog.ts"
 import { RunList } from "./RunList.tsx"
 
-vi.mock("../lib/api.ts", () => ({ api: { run: () => new Promise(() => {}), stop: vi.fn() }, socketUrl: (id: string) => `ws://test/ws/runs/${id}` }))
+vi.mock("../lib/api.ts", () => ({
+  api: {
+    run: () => new Promise(() => {}),
+    stop: vi.fn(),
+    // Only the Run going has limits to read; the rest never answer, so they show no meter.
+    limits: (id: string) => id === "going" ? Promise.resolve({ runId: id, spentUsd: 11.2, budget: { usd: 25, flowUsd: 13, by: "sam" }, nodes: {} }) : new Promise(() => {}),
+  },
+  socketUrl: (id: string) => `ws://test/ws/runs/${id}`,
+}))
 
 // So act() flushes React's work in this test environment.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -172,6 +180,16 @@ describe("RunList", () => {
     render(runs.filter(r => r.flowId === "ticket"))
 
     expect(host.querySelector("select")).toBeNull()
+  })
+
+  it("shows each Run's spend against the limit in force, with a thin meter", async () => {
+    render(runs)
+    await act(async () => {})
+
+    const going = host.querySelector('[data-run="going"]')!
+    expect(going.textContent).toContain("$11.20 / $25")
+    expect(going.querySelector('[role="meter"]')?.getAttribute("aria-valuenow")).toBe("11.2")
+    expect(host.querySelector('[data-run="done"] [role="meter"]')).toBeNull()
   })
 })
 

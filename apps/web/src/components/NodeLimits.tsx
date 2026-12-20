@@ -1,0 +1,160 @@
+import { CircleAlert } from "lucide-react"
+import { useEffect, useState } from "react"
+import { api, type NodeLimitValues, type NodeLimitsInForce } from "../lib/api.ts"
+import { nodeAttempts, type RunEventView } from "../lib/runLog.ts"
+import { limitsVersion, nodeSpentUsd, usd, useLimits } from "../lib/useLimits.ts"
+import { SpendMeter } from "./SpendMeter.tsx"
+
+type Props = {
+  runId: string
+  nodeId: string
+  limits: NodeLimitsInForce
+  // What the Node has spent and how many attempts it has made in this Run, from the Run's events.
+  spentUsd: number
+  attemptsUsed: number
+  // A finished Run shows its limits but can't change them; that is part of Retry.
+  finished: boolean
+  onChanged(): void
+}
+
+const QUEUED = "waiting for the process driving the Run"
+
+// Why the Node's new limits can't be applied, checked before anything is posted.
+function problemOf(budget: number | undefined, attempts: number | undefined, spentUsd: number, attemptsUsed: number): string | undefined {
+  if (budget !== undefined && (!Number.isFinite(budget) || budget <= 0)) return "Give the budget as a positive number of dollars"
+  if (budget !== undefined && budget < spentUsd) return `Can't be below the ${usd(spentUsd)} already spent`
+  if (attempts !== undefined && (!Number.isInteger(attempts) || attempts < 1)) return "Give attempts as a whole number of 1 or more"
+  if (attempts !== undefined && attempts < attemptsUsed) return `Can't be below the ${attemptsUsed} attempts already made`
+}
+
+const matches = (limits: NodeLimitValues, want: NodeLimitValues) =>
+  (want.budgetUsd === undefined || limits.budgetUsd === want.budgetUsd) && (want.maxAttempts === undefined || limits.maxAttempts === want.maxAttempts)
+
+// A picked Node's budget and attempts in this Run, each editable while the Run goes, with the Flow's value struck through when overridden.
+export function NodeLimits({ runId, nodeId, limits, spentUsd, attemptsUsed, finished, onChanged }: Props) {
+  const [budgetText, setBudgetText] = useState(limits.budgetUsd === undefined ? "" : String(limits.budgetUsd))
+  const [attemptsText, setAttemptsText] = useState(limits.maxAttempts === undefined ? "" : String(limits.maxAttempts))
+  const [pending, setPending] = useState<NodeLimitValues>()
+  const [sending, setSending] = useState(false)
+  const [refused, setRefused] = useState<string>()
+
+  // The limits read again replace what is typed, once nothing is waiting to show.
+  useEffect(() => {
+    if (pending && !matches(limits, pending)) return
+    setPending(undefined)
+    setBudgetText(limits.budgetUsd === undefined ? "" : String(limits.budgetUsd))
+    setAttemptsText(limits.maxAttempts === undefined ? "" : String(limits.maxAttempts))
+  }, [limits.budgetUsd, limits.maxAttempts])
+
+  const hasBudget = limits.budgetUsd !== undefined
+  const hasAttempts = limits.maxAttempts !== undefined
+  const budget = hasBudget ? Number(budgetText) : undefined
+  const attempts = hasAttempts ? Number(attemptsText) : undefined
+  // Only a value being changed is checked: one already below what is spent is why a person raises it.
+  const problem = problemOf(budget === limits.budgetUsd ? undefined : budget, attempts === limits.maxAttempts ? undefined : attempts, spentUsd, attemptsUsed)
+  const reason = problem ?? refused
+  const change: NodeLimitValues = {
+    ...(budget !== undefined && budget !== limits.budgetUsd && { budgetUsd: budget }),
+    ...(attempts !== undefined && attempts !== limits.maxAttempts && { maxAttempts: attempts }),
+  }
+  const budgetChanged = hasBudget && limits.budgetUsd !== limits.flow.budgetUsd
+  const attemptsChanged = hasAttempts && limits.maxAttempts !== limits.flow.maxAttempts
+  const overridden = budgetChanged || attemptsChanged
+
+  const apply = async (values: NodeLimitValues) => {
+    setSending(true)
+    setRefused(undefined)
+    const result = await api.setLimits(runId, { nodes: { [nodeId]: values } }).catch((err: unknown) => ({ kind: "refused" as const, reason: err instanceof Error ? err.message : String(err) }))
+    setSending(false)
+    if (result.kind === "refused") return setRefused(result.reason)
+    if (result.kind === "queued") setPending(values)
+    onChanged()
+  }
+  const toFlow: NodeLimitValues = {
+    ...(budgetChanged && limits.flow.budgetUsd !== undefined && { budgetUsd: limits.flow.budgetUsd }),
+    ...(attemptsChanged && limits.flow.maxAttempts !== undefined && { maxAttempts: limits.flow.maxAttempts }),
+  }
+
+  if (!hasBudget && !hasAttempts) return null
+
+  return (
+    <section className="flex flex-col gap-3 rounded-box border border-base-300 bg-base-100 p-4 text-sm" aria-label="Limits">
+      <div className="flex items-center gap-2">
+        <h3 className="font-semibold">Limits</h3>
+        {overridden && <span className="badge badge-primary badge-soft badge-sm">this Run</span>}
+        {pending && (
+          <span role="status" className="ml-auto flex items-center gap-1 text-xs text-warning">
+            <span className="loading loading-spinner loading-xs" aria-hidden />{QUEUED}
+          </span>
+        )}
+      </div>
+
+      {hasBudget && (
+        <div className="flex flex-col gap-1">
+          <span className="font-medium">Node budget</span>
+          <div className="flex items-center gap-2">
+            {finished
+              ? <span className="flex-1">{usd(limits.budgetUsd!)} <FlowValue shown={budgetChanged} value={limits.flow.budgetUsd === undefined ? "none" : usd(limits.flow.budgetUsd)} /></span>
+              : (
+                <label className={problem?.includes("spent") ? "input input-sm input-error flex-1" : "input input-sm flex-1"}>
+                  <span className="opacity-60">$</span>
+                  <input type="number" min={0} step="0.01" className="grow" aria-label="Node budget" value={budgetText} onChange={e => { setBudgetText(e.target.value); setRefused(undefined) }} />
+                  <FlowValue shown={budgetChanged} value={limits.flow.budgetUsd === undefined ? "none" : usd(limits.flow.budgetUsd)} />
+                </label>
+              )}
+            <span className="shrink-0 font-mono text-xs"><b>{usd(spentUsd)}</b> spent</span>
+          </div>
+          <SpendMeter spentUsd={spentUsd} limitUsd={limits.budgetUsd!} flowUsd={budgetChanged ? limits.flow.budgetUsd : undefined} size="row" />
+        </div>
+      )}
+
+      {hasAttempts && (
+        <div className="flex flex-col gap-1">
+          <span className="font-medium">Attempts</span>
+          <div className="flex items-center gap-2">
+            {finished
+              ? <span className="flex-1">{limits.maxAttempts} <FlowValue shown={attemptsChanged} value={String(limits.flow.maxAttempts ?? "none")} /></span>
+              : (
+                <label className="input input-sm flex-1">
+                  <input type="number" min={1} step="1" className="grow" aria-label="Attempts" value={attemptsText} onChange={e => { setAttemptsText(e.target.value); setRefused(undefined) }} />
+                  <FlowValue shown={attemptsChanged} value={String(limits.flow.maxAttempts ?? "none")} />
+                </label>
+              )}
+            <span className="shrink-0 font-mono text-xs">attempt {attemptsUsed} of {limits.maxAttempts}</span>
+          </div>
+          <div className="flex gap-1" aria-hidden>
+            {Array.from({ length: limits.maxAttempts! }, (_, i) => (
+              <span key={i} className={i < attemptsUsed - 1 ? "h-1 w-4 rounded-full bg-error" : i === attemptsUsed - 1 ? "h-1 w-4 rounded-full bg-base-content" : "h-1 w-4 rounded-full bg-base-300"} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {reason && <p role="alert" className="flex items-center gap-1 text-xs text-error"><CircleAlert size={12} aria-hidden />{reason}</p>}
+
+      {!finished && (
+        <div className="flex items-center gap-2">
+          <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(problem) || sending || !Object.keys(change).length} onClick={() => void apply(change)}>Apply to this Run</button>
+          {overridden && Object.keys(toFlow).length > 0 && <button type="button" className="btn btn-ghost btn-sm" disabled={sending} onClick={() => void apply(toFlow)}>Reset to Flow</button>}
+        </div>
+      )}
+      {pending && <p className="text-xs opacity-70">Queued: the process driving this Run applies it when it next looks. It shows here once the Run's events have it.</p>}
+    </section>
+  )
+}
+
+// The Flow's own value, struck through, beside one changed for this Run.
+function FlowValue({ shown, value }: { shown: boolean; value: string }) {
+  if (!shown) return null
+
+  return <span className="flex shrink-0 items-center gap-1 text-xs opacity-60"><s className="line-through">{value}</s>Flow</span>
+}
+
+// A Node's limits in a Run it reads for itself, for a view that doesn't already hold them.
+export function NodeRunLimits({ runId, nodeId, events, finished }: { runId: string; nodeId: string; events: RunEventView[]; finished: boolean }) {
+  const { limits, refresh } = useLimits(runId, limitsVersion(events))
+  const mine = limits?.nodes[nodeId]
+  if (!mine) return null
+
+  return <NodeLimits runId={runId} nodeId={nodeId} limits={mine} spentUsd={nodeSpentUsd(events, nodeId)} attemptsUsed={nodeAttempts(events, nodeId).length} finished={finished} onChanged={refresh} />
+}
