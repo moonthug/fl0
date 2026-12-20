@@ -11,6 +11,7 @@ import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
 import { startRun } from "./start-run.ts"
 import { stopRun } from "./stop.ts"
 import { limitChangeOf, limitRun, readLimits } from "./limits.ts"
+import { formatRetry, readRetryable, retryAskOf, retryRun } from "./retry.ts"
 import { checkFlowRequest, generateFlow, type FlowSuggestFn } from "./suggest-flow.ts"
 import { SuggestError, kindOf, parseSuggestion, systemPrompt, userPrompt, type SuggestFn } from "./suggest.ts"
 import { HumanWaits, flowLoader } from "./waiting.ts"
@@ -273,6 +274,34 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       if (found.kind === "ambiguous") return c.json({ error: `${c.req.param("id")} names more than one Run`, matches: found.matches }, 400)
 
       return c.json({ error: found.kind === "refused" ? found.reason : "not found" }, 409)
+    })
+
+    // Retries a Run that didn't succeed, as `fl0 retry` does; the server drives it on after the response.
+    app.post("/api/runs/:id/retry", async c => {
+      const body = (await c.req.json().catch(() => undefined)) as { from?: unknown; budgetUsd?: unknown; nodes?: unknown; by?: unknown } | undefined
+      const ask = retryAskOf(body, typeof body?.by === "string" && body.by ? body.by : loginName())
+      if (typeof ask === "string") return c.json({ error: ask }, 400)
+      const retried = await retryRun(log, waits, load, c.req.param("id"), ask)
+      switch (retried.kind) {
+        case "unknown": return c.json({ error: "not found" }, 404)
+        case "ambiguous": return c.json({ error: `${c.req.param("id")} names more than one Run`, matches: retried.matches }, 400)
+        case "refused": return c.json({ error: retried.reason }, 409)
+        case "retrying": {
+          const { done: _, ...summary } = retried
+
+          return c.json({ ...summary, summary: formatRetry(retried) }, 202)
+        }
+      }
+    })
+
+    app.get("/api/runs/:id/retry", async c => {
+      const found = await readRetryable(log, load, c.req.param("id"))
+      if (found.kind === "unknown") return c.json({ error: "not found" }, 404)
+      if (found.kind === "ambiguous") return c.json({ error: `${c.req.param("id")} names more than one Run`, matches: found.matches }, 400)
+      if (found.kind !== "found") return c.json({ retryable: false, reason: found.kind === "refused" ? found.reason : "" })
+      const { ok, ...rest } = found.retryable
+
+      return c.json({ runId: found.runId, retryable: ok, ...rest })
     })
 
     app.get("/api/runs", c => c.json(log.runs()))

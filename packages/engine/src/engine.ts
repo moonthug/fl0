@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
 import { isFailure, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
-import type { EventLog, RunParent, RunStatus } from "./events.ts"
+import type { EventLog, NodeLimits, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { RunState, failureKindOf } from "./state.ts"
@@ -12,6 +12,16 @@ export type RunOutcome = { status: RunStatus | "waiting" | "let-go"; reason?: st
 
 // The abort reason of a process that stops but leaves its runs to be resumed, as fl0 serve does on a stop signal.
 export class LetGo extends Error {}
+
+export type RetryRequest = { from?: string; by: string; limits?: { budgetUsd?: number; nodes?: Record<string, NodeLimits> } }
+
+// Whether a finished Run can be retried, from which Node by default, and how many Nodes it keeps; `needs` is what it lacks, as more budget.
+export type Retryable = { ok: true; from: string; kept: number } | { ok: false; reason: string; from?: string; kept?: number; needs?: "budget" }
+
+// A retry going on, `done` once the Run ends again; or why it was refused, with nothing logged.
+export type Retried =
+  | { kind: "retrying"; runId: string; from: string; kept: number; budget: { before: number; after: number }; spentUsd: number; done: Promise<RunOutcome> }
+  | { kind: "refused"; reason: string }
 
 // Thrown by answer() when the node isn't waiting for one, so the server can answer 409.
 export class NotWaitingError extends Error {}
@@ -78,6 +88,42 @@ export class Engine {
     const flow = this.flowOf(runId)
 
     return this.serial(runId, () => this.drive(flow, runId, signal))
+  }
+
+  // Whether the Run can be retried as it stands, or with the limits given.
+  retryable(runId: string, { from, limits }: Omit<RetryRequest, "by"> = {}): Retryable {
+    const flow = this.flows.get(runId)
+    if (!flow) return { ok: false, reason: `run ${short(runId)}: the Flow version it started on can't be found` }
+
+    return retryableOf(this.state(flow, runId), { from, limits })
+  }
+
+  // Reopens a finished Run that didn't succeed and drives it on from `from` (ADR 0015): its limits first, then run.retried.
+  // A removed workspace is opened again before anything else is logged, so a retry that can't have one is refused, not left half done.
+  async retry(runId: string, request: RetryRequest, signal: AbortSignal = new AbortController().signal): Promise<Retried> {
+    type Begun = Exclude<Retried, { kind: "retrying" }> | Omit<Extract<Retried, { kind: "retrying" }>, "done">
+    const begun = await this.serial(runId, async (): Promise<Begun> => {
+      const can = this.retryable(runId, request)
+      if (!can.ok) return { kind: "refused", reason: can.reason }
+      const flow = this.flowOf(runId)
+      const before = this.state(flow, runId)
+      if (!before.workspace) {
+        try {
+          await this.open(flow, runId)
+        } catch (err) {
+          return { kind: "refused", reason: `run ${short(runId)}: its workspace can't be opened again: ${(err as Error).message}` }
+        }
+      }
+
+      const { limits, by } = request
+      if (limits && (limits.budgetUsd !== undefined || Object.keys(limits.nodes ?? {}).length)) this.options.log.append({ kind: "run.limits", runId, ...limits, by })
+      this.options.log.append({ kind: "run.retried", runId, from: can.from, by })
+
+      return { kind: "retrying", runId, from: can.from, kept: can.kept, budget: { before: before.budgetUsd, after: this.state(flow, runId).budgetUsd }, spentUsd: before.spentUsd }
+    })
+    if (begun.kind === "refused") return begun
+
+    return { ...begun, done: this.run(runId, signal) }
   }
 
   waiting(runId: string): ReturnType<RunState["waiting"]> {
@@ -571,3 +617,24 @@ const current = (flow: Flow): Flow => {
 
   return migrated.flow as Flow
 }
+
+// Whether a Run, as its state stands, can be retried, or with the limits given; refusals use the words fl0 retry prints.
+export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest, "by"> = {}): Retryable {
+  const id = short(state.runId)
+  const ended = state.events.findLast(e => e.kind === "run.finished")
+  if (!state.finished || ended?.kind !== "run.finished") return { ok: false, reason: `run ${id} is still ${state.waiting().length ? "waiting" : "running"}; there is nothing to retry yet` }
+  if (ended.status === "succeeded") return { ok: false, reason: `run ${id} succeeded; there is nothing to retry` }
+
+  const node = from ?? state.stoppedAt()
+  if (!node) return { ok: false, reason: `run ${id} stopped before any Node started; give --from` }
+  // The Node that was next when the budget ran out never started, and is where the Run goes on; one named has to have run.
+  if (from !== undefined && !state.startedNodes().has(node)) return { ok: false, reason: `${node} never started in this Run, so it can't be retried from` }
+  const kept = state.keptCount(node)
+  const budgetUsd = limits?.budgetUsd ?? state.budgetUsd
+  if (state.spentUsd >= budgetUsd) return { ok: false, reason: `run ${id} stopped on its budget (${usd(state.spentUsd)} of ${usd(budgetUsd)} spent); add --budget to give it more`, from: node, kept, needs: "budget" }
+
+  return { ok: true, from: node, kept }
+}
+
+const short = (runId: string) => runId.slice(0, 8)
+const usd = (n: number) => `$${Math.round(n * 100) / 100}`

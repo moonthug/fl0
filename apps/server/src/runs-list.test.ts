@@ -18,6 +18,26 @@ describe("describeRuns", () => {
     expect(lines[1]).toMatch(/^aaaaaaaa-1111 {2}ticket-to-pr v3 {2}succeeded, over budget by \$3\.00 {2}\S/)
   })
 
+  it("lists a retried Run once, going again and then as it ended, with what all its attempts cost", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    const runId = "cccccccc-3333"
+    log.append({ kind: "run.started", runId, flowId: "ticket-to-pr", flowVersion: 2, trigger: {} })
+    log.append({ kind: "node.finished", runId, nodeId: "a", output: {}, costUsd: 1.5 })
+    log.append({ kind: "node.failed", runId, nodeId: "b", reason: "broke", costUsd: 2 })
+    log.append({ kind: "run.finished", runId, status: "failed" })
+    log.append({ kind: "run.retried", runId, from: "b", by: "alex" })
+
+    expect(log.runs()).toMatchObject([{ id: runId, status: "running" }])
+
+    log.append({ kind: "node.retrying", runId, nodeId: "b", attempt: 1, cause: "script", delaySec: 0, reason: "again", costUsd: 0.25 })
+    log.append({ kind: "node.finished", runId, nodeId: "b", output: {}, costUsd: 1 })
+    log.append({ kind: "run.finished", runId, status: "succeeded" })
+
+    const lines = describeRuns(log.runs())
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toMatch(/^cccccccc-3333 {2}ticket-to-pr v2 {2}succeeded {2}\$4\.75 {2}\S/)
+  })
+
   it("says so when there are no runs", () => {
     expect(describeRuns([])).toEqual(["no runs yet"])
   })

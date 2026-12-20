@@ -1,0 +1,213 @@
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { Flow, type FlowNode } from "@fl0/graph"
+import { beforeEach, describe, expect, it } from "vitest"
+import { Engine } from "./engine.ts"
+import { MemoryEventLog } from "./events.ts"
+import type { Executors, NodeResult } from "./executor.ts"
+import { basicExecutors } from "./executors/basic.ts"
+import { RunState } from "./state.ts"
+import { SharedFolder, type Workspaces } from "./workspaces.ts"
+
+const at = { x: 0, y: 0 }
+const trigger = { id: "start", type: "trigger", label: "Start", source: "manual", ...at }
+const script = (id: string, extra: Record<string, unknown> = {}) => ({ id, type: "script", label: id, cmd: ["true"], ...at, ...extra })
+
+function flow(nodes: unknown[], edges: unknown[], policy: Record<string, unknown> = { budgetUsd: 5 }) {
+  return Flow.parse({ id: "test", name: "Test", version: 1, policy, nodes: [trigger, ...nodes], edges })
+}
+
+// start → a → b → c
+const abc = (extraEdges: unknown[] = [], ab: Record<string, unknown> = {}, extraNodes: unknown[] = []) =>
+  flow([script("a"), script("b"), script("c"), ...extraNodes], [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b", ...ab }, { id: "b-c", from: "b", to: "c" }, ...extraEdges])
+
+describe("retrying a Run that didn't succeed", () => {
+  let log: MemoryEventLog
+  let calls: string[]
+
+  beforeEach(() => {
+    log = new MemoryEventLog()
+    calls = []
+  })
+
+  // Each script fails while fails[id] is above zero, and costs costUsd.
+  function engine(fails: Record<string, number>, costUsd = 0, workspaces: Workspaces = new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-retry-run-")))) {
+    const executors: Executors = {
+      ...basicExecutors,
+      script: {
+        run: async (node: FlowNode): Promise<NodeResult> => {
+          calls.push(node.id)
+          if ((fails[node.id] ?? 0) > 0) {
+            fails[node.id]! -= 1
+            return { kind: "failed", reason: `${node.id} broke`, cause: "script", costUsd }
+          }
+
+          return { kind: "finished", output: { from: node.id }, costUsd }
+        },
+      },
+    }
+
+    return new Engine({ log, executors, workspaces, sleep: async () => {} })
+  }
+
+  const kinds = (runId: string, kind: string) => log.read(runId).filter(e => e.kind === kind)
+  const finished = (runId: string) => kinds(runId, "run.finished").at(-1)
+
+  it("carries on from the Node that failed, keeping the ones before it", async () => {
+    const e = engine({ b: 1 })
+    const runId = e.start(abc(), {})
+    expect((await e.run(runId)).status).toBe("failed")
+
+    const retried = await e.retry(runId, { by: "alex" })
+    if (retried.kind !== "retrying") throw new Error(retried.reason)
+    expect(retried).toMatchObject({ from: "b", kept: 2 })
+
+    expect(await retried.done).toMatchObject({ status: "succeeded" })
+    expect(calls).toEqual(["a", "b", "b", "c"])
+    expect(kinds(runId, "run.started")).toHaveLength(1)
+    expect(kinds(runId, "run.retried")).toMatchObject([{ from: "b", by: "alex" }])
+    expect(new RunState(abc(), runId, log.read(runId)).finished).toBe(true)
+  })
+
+  it("runs from an earlier Node again, taking its edges again within their limits", async () => {
+    const f = abc([], { maxTraversals: 1 })
+    const e = engine({ b: 1 })
+    const runId = e.start(f, {})
+    await e.run(runId)
+
+    const retried = await e.retry(runId, { from: "a", by: "alex" })
+    if (retried.kind !== "retrying") throw new Error(retried.reason)
+
+    expect(await retried.done).toMatchObject({ status: "succeeded" })
+    expect(calls).toEqual(["a", "b", "a", "b", "c"])
+    expect(new RunState(f, runId, log.read(runId)).traversals("a-b")).toBe(1)
+  })
+
+  it("takes the failure edge again when the retried Run fails again", async () => {
+    const f = abc([{ id: "run-tell", from: "run", to: "tell", port: "error" }], {}, [script("tell")])
+    const e = engine({ b: 2 })
+    const runId = e.start(f, {})
+    expect((await e.run(runId)).status).toBe("failed")
+
+    const retried = await e.retry(runId, { by: "alex" })
+    if (retried.kind !== "retrying") throw new Error(retried.reason)
+    expect(retried.from).toBe("b")
+
+    expect(await retried.done).toMatchObject({ status: "failed" })
+    expect(kinds(runId, "run.failed-over")).toHaveLength(2)
+    expect(calls).toEqual(["a", "b", "tell", "b", "tell"])
+  })
+
+  it("refuses a Run stopped on its budget until it is given more, then carries on from the Node that was next", async () => {
+    const f = flow([script("a"), script("b"), script("c")], [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }], { budgetUsd: 2 })
+    const e = engine({}, 1)
+    const runId = e.start(f, {})
+    expect((await e.run(runId)).status).toBe("stopped")
+    expect(new RunState(f, runId, log.read(runId)).stoppedAt()).toBe("c")
+
+    const refused = await e.retry(runId, { by: "alex" })
+    expect(refused).toEqual({ kind: "refused", reason: `run ${runId.slice(0, 8)} stopped on its budget ($2 of $2 spent); add --budget to give it more` })
+    expect(kinds(runId, "run.retried")).toHaveLength(0)
+    expect(e.retryable(runId)).toMatchObject({ ok: false, from: "c", kept: 3, needs: "budget" })
+
+    const retried = await e.retry(runId, { by: "alex", limits: { budgetUsd: 3 } })
+    if (retried.kind !== "retrying") throw new Error(retried.reason)
+    expect(retried).toMatchObject({ from: "c", budget: { before: 2, after: 3 } })
+
+    expect(await retried.done).toMatchObject({ status: "succeeded" })
+    expect(calls).toEqual(["a", "b", "c"])
+    expect(log.read(runId).findIndex(ev => ev.kind === "run.limits")).toBeLessThan(log.read(runId).findIndex(ev => ev.kind === "run.retried"))
+  })
+
+  it("still counts what the attempts it set aside cost", async () => {
+    const e = engine({ b: 1 }, 1)
+    const runId = e.start(abc(), {})
+    await e.run(runId)
+    const retried = await e.retry(runId, { by: "alex" })
+    if (retried.kind !== "retrying") throw new Error(retried.reason)
+    await retried.done
+
+    expect(new RunState(abc(), runId, log.read(runId)).spentUsd).toBe(4)
+  })
+
+  describe("refuses", () => {
+    it("a Run that succeeded", async () => {
+      const e = engine({})
+      const runId = e.start(abc(), {})
+      await e.run(runId)
+
+      expect(await e.retry(runId, { by: "alex" })).toEqual({ kind: "refused", reason: `run ${runId.slice(0, 8)} succeeded; there is nothing to retry` })
+      expect(e.retryable(runId)).toMatchObject({ ok: false })
+    })
+
+    it("a Run still going", async () => {
+      const e = engine({})
+      const runId = e.start(abc(), {})
+
+      expect(await e.retry(runId, { by: "alex" })).toEqual({ kind: "refused", reason: `run ${runId.slice(0, 8)} is still running; there is nothing to retry yet` })
+    })
+
+    it("a Node that never started in this Run", async () => {
+      const e = engine({ a: 1 })
+      const runId = e.start(abc(), {})
+      await e.run(runId)
+
+      expect(await e.retry(runId, { from: "c", by: "alex" })).toEqual({ kind: "refused", reason: "c never started in this Run, so it can't be retried from" })
+      expect(await e.retry(runId, { from: "nope", by: "alex" })).toMatchObject({ kind: "refused" })
+      expect(kinds(runId, "run.retried")).toHaveLength(0)
+    })
+
+    it("a Run whose Flow version can't be found", async () => {
+      const e = engine({})
+
+      expect(await e.retry("4eb6a602-unknown", { by: "alex" })).toEqual({ kind: "refused", reason: "run 4eb6a602: the Flow version it started on can't be found" })
+    })
+
+    it("a Run whose workspace can't be opened again, saying why", async () => {
+      let opens = 0
+      const workspaces: Workspaces = {
+        open: async () => {
+          if (opens++ > 0) throw new Error("the branch is gone")
+          return { type: "shared", path: "/tmp" }
+        },
+        close: async () => ({ removed: true }),
+      }
+      const e = engine({ b: 1 }, 0, workspaces)
+      const runId = e.start(abc(), {})
+      await e.run(runId)
+
+      expect(await e.retry(runId, { by: "alex" })).toEqual({ kind: "refused", reason: `run ${runId.slice(0, 8)}: its workspace can't be opened again: the branch is gone` })
+      expect(kinds(runId, "run.retried")).toHaveLength(0)
+    })
+  })
+})
+
+describe("RunState after run.retried", () => {
+  const f = abc()
+  const ev = (kind: string, fields: Record<string, unknown> = {}) => ({ kind, runId: "r", ...fields })
+  const stamp = (events: Record<string, unknown>[]) => events.map((e, i) => ({ ...e, seq: i + 1, at: "" })) as never
+
+  const failed = [
+    ev("run.started", { flowId: "test", flowVersion: 1, trigger: {} }),
+    ev("node.started", { nodeId: "start" }), ev("node.finished", { nodeId: "start", output: {}, costUsd: 0 }), ev("edge.taken", { edgeId: "s-a", traversal: 1 }),
+    ev("node.started", { nodeId: "a" }), ev("node.finished", { nodeId: "a", output: {}, costUsd: 1 }), ev("edge.taken", { edgeId: "a-b", traversal: 1 }),
+    ev("node.started", { nodeId: "b" }), ev("node.failed", { nodeId: "b", reason: "broke", cause: "script", costUsd: 2 }),
+    ev("run.finished", { status: "failed", reason: "b: broke" }),
+  ]
+
+  it("stops at the Node that failed", () => {
+    expect(new RunState(f, "r", stamp(failed)).stoppedAt()).toBe("b")
+  })
+
+  it("sets aside the Node retried from and keeps the traversals before it", () => {
+    const state = new RunState(f, "r", stamp([...failed, ev("run.retried", { from: "b", by: "alex" })]))
+
+    expect(state.finished).toBe(false)
+    expect(state.ready().map(n => n.id)).toEqual(["b"])
+    expect(state.traversals("a-b")).toBe(1)
+    expect(state.data().nodes.b).toBeUndefined()
+    expect(state.spentUsd).toBe(3)
+    expect(state.startedNodes()).toEqual(new Set(["start", "a", "b"]))
+  })
+})

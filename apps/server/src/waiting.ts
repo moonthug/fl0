@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { RunAnswers, RunChanges, RunLeases, RunStops, flowHash, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
-import { LetGo, NotWaitingError, RunState, type AnswerSource, type Engine, type RunOutcome, type SubflowExecutorOptions } from "@fl0/engine"
+import { LetGo, NotWaitingError, RunState, type AnswerSource, type Engine, type Retried, type RetryRequest, type RunOutcome, type SubflowExecutorOptions } from "@fl0/engine"
 import type { Flow, HumanAnswer } from "@fl0/graph"
 import { answerProblem } from "./answers.ts"
 import type { FlowFolder } from "./flows.ts"
@@ -191,6 +191,21 @@ export class HumanWaits {
     this.clear(runId, nodeId)
 
     return this.track(runId, this.deps.engine.answer(runId, nodeId, answer, this.signal(runId), from))
+  }
+
+  // Retries a finished Run here: nobody holds a finished Run, so this process takes its lease and drives it to its end (ADR 0015).
+  // `done` settles once the Run ends again or waits.
+  async retry(run: RunSummary, request: RetryRequest): Promise<Exclude<Retried, { kind: "retrying" }> | (Omit<Extract<Retried, { kind: "retrying" }>, "done"> & { done: Promise<void> })> {
+    if (!(await this.adopt(run))) return { kind: "refused", reason: `run ${run.id.slice(0, 8)}: ${run.flowId} v${run.flowVersion}, the Flow version it started on, can't be found` }
+    if (!this.hold(run.id)) return { kind: "refused", reason: `run ${run.id.slice(0, 8)} is held by ${this.deps.leases?.holder(run.id) ?? "another process"}; it is still going` }
+    const retried = await this.deps.engine.retry(run.id, request, this.signal(run.id))
+    if (retried.kind === "refused") {
+      this.settle(run.id)
+
+      return retried
+    }
+
+    return { ...retried, done: this.track(run.id, retried.done) }
   }
 
   // The run's own stop signal, for every engine call that drives it in this process.

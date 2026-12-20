@@ -12,7 +12,7 @@ import { nearest } from "./suggest.ts"
 const side = (v: 17 | 18): Side => ({ label: `v${v} (${shortHash(bugFix(v))})`, flow: bugFix(v) })
 
 const server = resolve(import.meta.dirname, "../..")
-const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "scorecard", "watch", "stop", "limit", "move-db", "release", "browse", "config"]
+const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "scorecard", "watch", "stop", "limit", "retry", "move-db", "release", "browse", "config"]
 
 // A fl0.yaml folder of its own, with its database where fl0 keeps it.
 function newFolder() {
@@ -180,6 +180,62 @@ describe("fl0 limit", () => {
 
     expect(code).toBe(1)
     expect(err).toContain("below the $11.20 the Run has spent")
+  }, 30_000)
+})
+
+describe("fl0 retry", () => {
+  const at = { x: 0, y: 0 }
+  const flow = Flow.parse({
+    id: "t", name: "T", version: 1, policy: { budgetUsd: 13 },
+    nodes: [{ type: "trigger", id: "start", label: "Go", source: "manual", ...at }, { type: "script", id: "build", label: "Build", cmd: ["true"], ...at }],
+    edges: [{ id: "s-b", from: "start", to: "build" }],
+  })
+  const runId = "4eb6a602-0000-4000-8000-000000000000"
+  // A finished Run on a Flow version fl0.db recorded, whose build failed after spending `spent`, in a shared workspace.
+  const ended = (status: "failed" | "succeeded", spent: number) => {
+    const folder = newFolder()
+    new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite"))).record(flow)
+    folder.log.append({ kind: "run.started", runId, flowId: "t", flowVersion: 1, trigger: {} })
+    folder.log.append({ kind: "workspace.opened", runId, workspace: { type: "shared", path: folder.dir } })
+    folder.log.append({ kind: "node.started", runId, nodeId: "start" })
+    folder.log.append({ kind: "node.finished", runId, nodeId: "start", output: {}, costUsd: 0 })
+    folder.log.append({ kind: "edge.taken", runId, edgeId: "s-b", traversal: 1 })
+    folder.log.append({ kind: "node.started", runId, nodeId: "build" })
+    folder.log.append({ kind: status === "failed" ? "node.failed" : "node.finished", runId, nodeId: "build", reason: "broke", output: {}, costUsd: spent } as never)
+    folder.log.append({ kind: "run.finished", runId, status, ...(status === "failed" && { reason: "build: broke" }) })
+
+    return folder
+  }
+
+  it("carries a failed Run on from the Node that failed, and follows it to its end", () => {
+    const run = ended("failed", 2)
+    const { code, out } = fl0In(run.dir, "retry", "4eb6a602", "--budget", "20", "--by", "sam")
+
+    expect(code).toBe(0)
+    expect(out).toContain("run 4eb6a602: retrying from build · budget $13 → $20 · 1 Node kept\nNot undone:")
+    expect(run.log.runs()).toMatchObject([{ id: runId, status: "succeeded", costUsd: 2 }])
+    expect(run.log.read(runId).filter(e => e.kind === "run.started")).toHaveLength(1)
+  }, 30_000)
+
+  it("refuses a Run that succeeded, with exit 1", () => {
+    const { code, err } = fl0In(ended("succeeded", 1).dir, "retry", "4eb6a602")
+
+    expect(code).toBe(1)
+    expect(err).toBe("run 4eb6a602 succeeded; there is nothing to retry\n")
+  }, 30_000)
+
+  it("refuses a Run stopped on its budget until given more", () => {
+    const { code, err } = fl0In(ended("failed", 13).dir, "retry", "4eb6a602")
+
+    expect(code).toBe(1)
+    expect(err).toBe("run 4eb6a602 stopped on its budget ($13 of $13 spent); add --budget to give it more\n")
+  }, 30_000)
+
+  it("refuses --from a Node that never started", () => {
+    const { code, err } = fl0In(ended("failed", 1).dir, "retry", "4eb6a602", "--from", "nope")
+
+    expect(code).toBe(1)
+    expect(err).toContain("nope never started in this Run")
   }, 30_000)
 })
 

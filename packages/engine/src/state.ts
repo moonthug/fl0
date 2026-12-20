@@ -1,4 +1,4 @@
-import { RETRY_TYPES, Retry, type Flow, type FlowNode, type HumanOptions, type NodeType, type RetryPolicy } from "@fl0/graph"
+import { RETRY_TYPES, RUN_SOURCE, Retry, type Flow, type FlowNode, type HumanOptions, type NodeType, type RetryPolicy } from "@fl0/graph"
 import type { NodeLimits, Stamped, RunEvent } from "./events.ts"
 import type { Ask, TemplateData } from "./executor.ts"
 import type { Workspace } from "./workspaces.ts"
@@ -6,19 +6,27 @@ import type { Workspace } from "./workspaces.ts"
 type Of<K extends RunEvent["kind"]> = Stamped<Extract<RunEvent, { kind: K }>>
 
 // A run's state, folded from its events. Rebuilt after every step, so a restart resumes the same way.
+// `events` is the whole log; `view` is the log with each run.retried applied, which decides what runs next (ADR 0015).
 export class RunState {
+  private readonly view: Stamped[]
+
   constructor(
     readonly flow: Flow,
     readonly runId: string,
     readonly events: Stamped[],
-  ) {}
+  ) {
+    this.view = events.reduce<Stamped[]>((view, e) => (e.kind === "run.retried" ? retried(flow, view, e.from) : [...view, e]), [])
+  }
 
   get trigger(): unknown {
     return this.ofKind("run.started")[0]?.trigger
   }
 
+  // None once it was removed, so a retried Run opens it again on its branch; a kept one is taken up as it is.
   get workspace(): Workspace | undefined {
-    return this.ofKind("workspace.opened").at(-1)?.workspace
+    const last = this.events.filter(e => e.kind === "workspace.opened" || e.kind === "workspace.removed").at(-1)
+
+    return last?.kind === "workspace.opened" ? last.workspace : undefined
   }
 
   get finished(): boolean {
@@ -26,9 +34,10 @@ export class RunState {
   }
 
   get spentUsd(): number {
-    const finished = this.ofKind("node.finished").reduce((sum, e) => sum + e.costUsd, 0)
+    // Every attempt paid for counts, those a retry set aside too.
+    const finished = this.ofKind("node.finished", this.events).reduce((sum, e) => sum + e.costUsd, 0)
 
-    const failed = [...this.ofKind("node.failed"), ...this.ofKind("node.retrying")].reduce((sum, e) => sum + (e.costUsd ?? 0), 0)
+    const failed = [...this.ofKind("node.failed", this.events), ...this.ofKind("node.retrying", this.events)].reduce((sum, e) => sum + (e.costUsd ?? 0), 0)
 
     return finished + failed
   }
@@ -72,7 +81,7 @@ export class RunState {
 
   data(): TemplateData {
     const nodes: TemplateData["nodes"] = {}
-    for (const e of this.events) {
+    for (const e of this.view) {
       if (e.kind === "node.finished") nodes[e.nodeId] = { output: e.output }
       if (e.kind === "node.failed") nodes[e.nodeId] = { output: { reason: e.reason, kind: e.cause } }
       if (e.kind === "node.timed-out") nodes[e.nodeId] = { output: { reason: e.reason, kind: "timeout" } }
@@ -113,7 +122,7 @@ export class RunState {
   waiting(): { nodeId: string; until: string; question?: string; options?: HumanOptions; asks: Ask[] }[] {
     if (this.finished) return []
     const last = new Map<string, Stamped>()
-    for (const e of this.events) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
+    for (const e of this.view) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
     const since = this.failedOver?.seq ?? 0
 
     return [...last.values()].flatMap(e => (e.kind === "node.waiting" && e.seq > since ? [{ nodeId: e.nodeId, until: e.until, question: e.question, ...(e.options && { options: e.options }), asks: e.asks ?? [{ channel: "ui", ref: {} }] }] : []))
@@ -123,13 +132,13 @@ export class RunState {
   // The engine always logs one of those next, so its process ended in between and what follows the result is still owed.
   unsettled(): Of<"node.finished" | "node.failed" | "node.timed-out" | "node.answered">[] {
     const last = new Map<string, Stamped>()
-    for (const e of this.events) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
+    for (const e of this.view) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
     const from = new Map(this.flow.edges.map(e => [e.id, e.from]))
     const settles = (e: Stamped, nodeId: string) => e.kind === "run.finished" || e.kind === "run.failed-over" || (e.kind === "edge.taken" && from.get(e.edgeId) === nodeId)
 
     return [...last.values()]
       .filter(e => e.kind === "node.finished" || e.kind === "node.failed" || e.kind === "node.timed-out" || e.kind === "node.answered")
-      .filter(e => !this.events.some(later => later.seq > e.seq && settles(later, e.nodeId)))
+      .filter(e => !this.view.some(later => later.seq > e.seq && settles(later, e.nodeId)))
   }
 
   ready(): FlowNode[] {
@@ -137,7 +146,7 @@ export class RunState {
   }
 
   private isReady(node: FlowNode): boolean {
-    const mine = this.events.filter(e => "nodeId" in e && e.nodeId === node.id && e.kind !== "node.log" && e.kind !== "channel.failed")
+    const mine = this.view.filter(e => "nodeId" in e && e.nodeId === node.id && e.kind !== "node.log" && e.kind !== "channel.failed")
     const last = mine.at(-1)
     if (last?.kind === "node.waiting") return false
     // One engine drives a run and passes over the nodes it is running itself, so to any other a node still at its start or backoff was cut off: it runs again.
@@ -158,8 +167,36 @@ export class RunState {
     return node.join === "all" ? incoming.every(e => pending.has(e.id)) : pending.size > 0
   }
 
-  private ofKind<K extends RunEvent["kind"]>(kind: K): Of<K>[] {
-    return this.events.filter((e): e is Of<K> => e.kind === kind)
+  // The Nodes that have started in this Run, before any retry too, as `--from` may name.
+  startedNodes(): Set<string> {
+    return new Set(this.ofKind("node.started", this.events).map(e => e.nodeId))
+  }
+
+  // Where the Run stopped, for a retry to carry on from: the Node whose failure ended it, else the one that was next when its
+  // budget ran out, else the last one that started, as for a Run that got stuck.
+  stoppedAt(): string | undefined {
+    const stop = this.ofKind("run.failed-over")[0] ?? this.ofKind("run.finished").at(-1)
+    if (!stop) return undefined
+    const before = new RunState(this.flow, this.runId, this.view.filter(e => e.seq < stop.seq))
+    const failures = before.view.filter(e => e.kind === "node.failed" || e.kind === "node.timed-out") as Of<"node.failed" | "node.timed-out">[]
+    // Siblings stopped beside a failing Node fail too, after it; the reason names the one that ended the Run.
+    const named = failures.findLast(e => stop.reason?.startsWith(`${e.nodeId}: `))
+    if (named) return named.nodeId
+    const next = before.ready().find(n => n.type !== "trigger")
+    if (next) return next.id
+
+    return failures.at(-1)?.nodeId ?? before.ofKind("node.started").at(-1)?.nodeId
+  }
+
+  // The Nodes a retry from `from` keeps: those that finished and aren't run again.
+  keptCount(from: string): number {
+    const reset = resetSet(this.flow, this.view, from)
+
+    return new Set(this.ofKind("node.finished").map(e => e.nodeId).filter(id => !reset.has(id))).size
+  }
+
+  private ofKind<K extends RunEvent["kind"]>(kind: K, events: Stamped[] = this.view): Of<K>[] {
+    return events.filter((e): e is Of<K> => e.kind === kind)
   }
 }
 
@@ -175,6 +212,39 @@ function madeUpRetry(type: NodeType, maxAttempts: number): RetryPolicy {
   const policy = Retry.parse({ maxAttempts })
 
   return { ...policy, on: [...new Set([...policy.on, failureKindOf(type)])] }
+}
+
+// The Nodes a retry from `from` runs again: it, every Node that started at or after its first start, and any left unfinished,
+// as a sibling stopped beside a failure.
+function resetSet(flow: Flow, view: Stamped[], from: string): Set<string> {
+  const first = view.find(e => e.kind === "node.started" && e.nodeId === from)?.seq ?? Infinity
+  const last = new Map<string, Stamped>()
+  for (const e of view) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
+  const unfinished = [...last.values()].filter(e => e.kind === "node.started" || e.kind === "node.retrying" || e.kind === "node.failed" || e.kind === "node.waiting")
+
+  return new Set([
+    from,
+    ...view.flatMap(e => (e.kind === "node.started" && e.seq >= first ? [e.nodeId] : [])),
+    ...unfinished.map(e => (e as Stamped & { nodeId: string }).nodeId).filter(id => flow.nodes.find(n => n.id === id)?.type !== "trigger"),
+  ])
+}
+
+// The view after a run.retried: the Run is going again, its failure edge can be taken again, and the reset Nodes are as if never run,
+// edges out of them too. Traversals before `from` stand.
+function retried(flow: Flow, view: Stamped[], from: string): Stamped[] {
+  const reset = resetSet(flow, view, from)
+  const source = new Map(flow.edges.map(e => [e.id, e.from]))
+
+  return view.filter(e => {
+    if (e.kind === "run.finished" || e.kind === "run.failed-over" || e.kind === "run.waiting") return false
+    if ("nodeId" in e && reset.has(e.nodeId)) return false
+    if (e.kind === "edge.taken") {
+      const out = source.get(e.edgeId)
+      return out !== RUN_SOURCE && !(out !== undefined && reset.has(out))
+    }
+
+    return true
+  })
 }
 
 const defined = (limits: NodeLimits | undefined): NodeLimits => Object.fromEntries(Object.entries(limits ?? {}).filter(([, v]) => v !== undefined))
