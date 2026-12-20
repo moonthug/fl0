@@ -3,6 +3,8 @@ export type RunSummary = {
   id: string
   flowId: string
   flowVersion: number
+  // Which file the Run ran; differs from another Run's on one version when the Flow was edited in place.
+  flowHash?: string
   status: string
   startedAt: string
   finishedAt?: string

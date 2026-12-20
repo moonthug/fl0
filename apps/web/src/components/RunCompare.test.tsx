@@ -189,6 +189,20 @@ describe("RunCompare", () => {
     expect(panel.querySelector("[data-output=a] [data-line=same]")!.textContent).toContain("Reviewed.")
   })
 
+  it("won't compare Runs of two different Flows", async () => {
+    details.set("c3d4e5f6", { ...details.get("c3d4e5f6")!, flowId: "other" })
+    await mount()
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("different Flows")
+    expect(host.querySelector("table")).toBeNull()
+  })
+
+  it("labels the version badge by hash when the version numbers match", async () => {
+    details.set("a1b2c3d4", { ...details.get("a1b2c3d4")!, flowVersion: 1, flowHash: "a1b2c3aaaa" })
+    details.set("c3d4e5f6", { ...details.get("c3d4e5f6")!, flowVersion: 1, flowHash: "d4e5f6bbbb" })
+    await mount()
+    expect(host.querySelector("[data-versions]")!.textContent).toContain("v1 · a1b2c3 ≠ d4e5f6")
+  })
+
   it("says why a Run can't be compared", async () => {
     await mount(["a1b2c3d4", "gone"])
 

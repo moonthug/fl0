@@ -1,6 +1,6 @@
 import type { RunDetail, RunEventView, RunSummary } from "./runLog.ts"
 
-export type NodeCompareStatus = "finished" | "failed" | "waiting" | "running" | "not reached"
+export type NodeCompareStatus = "finished" | "failed" | "waiting" | "running" | "stopped" | "not reached"
 
 // What one Node did across one Run's visits.
 export type NodeStats = {
@@ -55,6 +55,15 @@ export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
   let retrying = false
 
   for (const e of events) {
+    // run.finished has no nodeId; a Node still open then was stopped, as runOverlay settles it.
+    if (e.kind === "run.finished") {
+      if (stats.status === "running" || stats.status === "waiting") {
+        if (started !== undefined) stats.timeMs += Date.parse(e.at) - started
+        started = undefined
+        stats.status = "stopped"
+      }
+      continue
+    }
     if (e.nodeId !== nodeId) continue
     const ended = e as Ended
     const close = () => {
@@ -109,6 +118,11 @@ export function nodeVisits(events: RunEventView[], nodeId: string): VisitView[] 
   let retrying = false
 
   for (const e of events) {
+    if (e.kind === "run.finished") {
+      const last = visits.at(-1)
+      if (last && (last.status === "running" || last.status === "waiting")) last.status = "stopped"
+      continue
+    }
     if (e.nodeId !== nodeId) continue
     const ended = e as Ended & { entry?: { kind: string; text?: string } }
     if (e.kind === "node.started") {
@@ -204,11 +218,19 @@ export function deltaTone(d: NodeDelta): DeltaTone {
   return formatDelta(d).length ? "warn" : "none"
 }
 
-export function versionsDiffer(a: RunSummary & { flowHash?: string }, b: RunSummary & { flowHash?: string }): boolean {
+export function versionsDiffer(a: RunSummary, b: RunSummary): boolean {
   if (a.flowId !== b.flowId) return true
   if (a.flowHash && b.flowHash) return a.flowHash !== b.flowHash
 
   return a.flowVersion !== b.flowVersion
+}
+
+// An edit in place keeps the version number, so then only the hashes tell the two apart.
+export function versionsLabel(a: RunSummary, b: RunSummary): string {
+  if (a.flowVersion === b.flowVersion && a.flowHash && b.flowHash && a.flowHash !== b.flowHash)
+    return `v${a.flowVersion} · ${a.flowHash.slice(0, 6)} ≠ ${b.flowHash.slice(0, 6)}`
+
+  return `v${a.flowVersion} ≠ v${b.flowVersion}`
 }
 
 // Where the badge sends a person to compare two versions; the Flow until FL0-178 gives versions a route of their own.

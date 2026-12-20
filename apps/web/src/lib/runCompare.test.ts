@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compareRuns, deltaTone, formatDelta, lineDiff, nodeStats, nodeVisits, outputText, versionsCompareHref, versionsDiffer } from "./runCompare.ts"
+import { compareRuns, deltaTone, formatDelta, lineDiff, nodeStats, nodeVisits, outputText, versionsCompareHref, versionsDiffer, versionsLabel } from "./runCompare.ts"
 import type { RunDetail, RunEventView } from "./runLog.ts"
 
 let seq = 0
@@ -63,6 +63,31 @@ describe("nodeStats", () => {
 
   it("says a Node no visit reached is not reached", () => {
     expect(nodeStats(b.events, "pr")).toMatchObject({ status: "not reached", visits: 0, costUsd: 0 })
+  })
+})
+
+describe("a Run that finished with a Node still open", () => {
+  const open = [
+    ev(0, { kind: "node.started", nodeId: "build" }),
+    ev(0, { kind: "node.started", nodeId: "ask" }),
+    ev(5, { kind: "node.waiting", nodeId: "ask", until: at(600) }),
+    ...visit("lint", 10, 20, 0.1),
+    ev(30, { kind: "run.finished", status: "stopped" }),
+  ]
+
+  it("marks a running Node stopped, with its time up to the end", () => {
+    expect(nodeStats(open, "build")).toMatchObject({ status: "stopped", visits: 1, timeMs: 30_000 })
+    expect(nodeVisits(open, "build").at(-1)!.status).toBe("stopped")
+  })
+
+  it("marks a waiting Node stopped", () => {
+    expect(nodeStats(open, "ask").status).toBe("stopped")
+    expect(nodeVisits(open, "ask").at(-1)!.status).toBe("stopped")
+  })
+
+  it("leaves a Node that finished before the end alone", () => {
+    expect(nodeStats(open, "lint")).toMatchObject({ status: "finished", timeMs: 10_000 })
+    expect(nodeVisits(open, "lint").at(-1)!.status).toBe("finished")
   })
 })
 
@@ -176,6 +201,17 @@ describe("versionsDiffer", () => {
   it("is true for two versions and false for one", () => {
     expect(versionsDiffer(a, b)).toBe(true)
     expect(versionsDiffer(a, { ...b, flowVersion: 17 })).toBe(false)
+  })
+
+  it("goes by the hash when both Runs have one", () => {
+    expect(versionsDiffer({ ...a, flowHash: "a1b2c3aaaa" }, { ...a, flowHash: "d4e5f6bbbb" })).toBe(true)
+    expect(versionsDiffer({ ...a, flowHash: "a1b2c3aaaa" }, { ...b, flowHash: "a1b2c3aaaa" })).toBe(false)
+    expect(versionsDiffer({ ...a, flowHash: "a1b2c3aaaa" }, b)).toBe(true)
+  })
+
+  it("labels by hash when the version numbers match", () => {
+    expect(versionsLabel({ ...a, flowVersion: 1, flowHash: "a1b2c3aaaa" }, { ...a, flowVersion: 1, flowHash: "d4e5f6bbbb" })).toBe("v1 · a1b2c3 ≠ d4e5f6")
+    expect(versionsLabel(a, b)).toBe("v17 ≠ v18")
   })
 
   it("links to the Flow's versions", () => {

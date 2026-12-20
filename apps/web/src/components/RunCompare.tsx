@@ -1,9 +1,9 @@
 import { ReactFlowProvider, type Viewport } from "@xyflow/react"
-import { ArrowLeft, ArrowRight, CircleCheck, CircleUser, CircleX, Link2, Loader, Minus, TriangleAlert, X } from "lucide-react"
+import { ArrowLeft, ArrowRight, CircleCheck, CircleStop, CircleUser, CircleX, Link2, Loader, Minus, TriangleAlert, X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { api, type RunFlow } from "../lib/api.ts"
 import {
-  compareRuns, deltaTone, nodeVisits, formatDelta, lineDiff, outputText, shortDuration, versionsCompareHref, versionsDiffer,
+  compareRuns, deltaTone, nodeVisits, formatDelta, lineDiff, outputText, shortDuration, versionsCompareHref, versionsDiffer, versionsLabel,
   type CompareRow, type DeltaTone, type DiffLine, type NodeCompareStatus, type NodeStats, type Side, type VisitView,
 } from "../lib/runCompare.ts"
 import { runDurationMs } from "../lib/runList.ts"
@@ -40,7 +40,8 @@ export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose():
   useEffect(() => {
     let live = true
     Promise.all(ids.map(load))
-      .then(([a, b]): State => ({ state: "ready", a: a!, b: b! }))
+      // Rows match Nodes by id, which means nothing across two Flows.
+      .then(([a, b]): State => (a!.run.flowId !== b!.run.flowId ? { state: "error", message: "these Runs are of two different Flows" } : { state: "ready", a: a!, b: b! }))
       .catch((err: Error): State => ({ state: "error", message: err.message }))
       .then(next => live && setLoaded(next))
 
@@ -72,7 +73,7 @@ export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose():
         {versionsDiffer(a.run, b.run) && (
           <span className="badge badge-warning badge-outline gap-2" data-versions>
             <TriangleAlert size={12} aria-hidden />
-            {a.run.flowId === b.run.flowId ? `v${a.run.flowVersion} ≠ v${b.run.flowVersion}` : "different Flows"}
+            {versionsLabel(a.run, b.run)}
             <a className="link link-info no-underline" href={versionsCompareHref(a.run.flowId, a.run.flowVersion, b.run.flowVersion)}>
               compare versions<ArrowRight size={12} className="inline" aria-hidden />
             </a>
@@ -158,6 +159,7 @@ function NodeMark({ status }: { status: NodeCompareStatus }) {
     case "failed": return <CircleX className={`${NODE_MARK} text-error`} {...label} />
     case "waiting": return <CircleUser className={`${NODE_MARK} text-warning`} {...label} />
     case "running": return <Loader className={`${NODE_MARK} text-info`} {...label} />
+    case "stopped": return <CircleStop className={`${NODE_MARK} text-warning`} {...label} />
     default: return <Minus className={`${NODE_MARK} text-base-content/40`} {...label} />
   }
 }
@@ -166,6 +168,7 @@ const VISITS: Record<NodeCompareStatus, string> = {
   finished: "w-8 text-base-content/60",
   running: "w-8 text-base-content/60",
   waiting: "w-8 text-base-content/60",
+  stopped: "w-8 text-warning",
   failed: "w-8 text-error",
   "not reached": "w-8",
 }
@@ -248,6 +251,7 @@ const OUTCOME: Record<NodeCompareStatus, string> = {
   failed: "badge badge-sm badge-error badge-outline",
   waiting: "badge badge-sm badge-warning badge-outline",
   running: "badge badge-sm badge-info badge-outline",
+  stopped: "badge badge-sm badge-warning badge-outline",
   "not reached": "badge badge-sm badge-ghost",
 }
 
