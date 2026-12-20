@@ -100,7 +100,8 @@ export class FlowVersions {
     let hash = row.hash
     if (hash === null && result.success) {
       hash = flowHash(result.data)
-      this.db.update(flows).set({ hash }).where(and(sql`rowid = ${row.rowid}`, isNull(flows.hash))).run()
+      // OR IGNORE: if a hashed row already holds this (id, version, hash), this one keeps its null and is hashed on read.
+      this.db.run(sql`UPDATE OR IGNORE ${flows} SET hash = ${hash} WHERE rowid = ${row.rowid} AND hash IS NULL`)
     }
 
     return { id: row.id, version: row.version, flow, hash, savedAt: row.savedAt, source: row.source, by: row.by, note: row.note, parentVersion: row.parentVersion, parentHash: row.parentHash }
