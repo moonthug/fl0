@@ -23,7 +23,7 @@ const card = (flowVersion: number, flowHash: string | undefined, statuses: Parti
   }
 }
 const scorecard = vi.fn<(id: string, opts: { last: number; merged: boolean }) => Promise<Scorecard>>()
-const card17 = card(17, "17aaaaaaaaaa", { succeeded: 3, failed: 1 }, { costUsd: { median: 4.1, p90: 5 }, endings: [{ nodeId: "tests", runs: 1, statuses: { failed: 1 } }], prs: { runs: 3, merged: 2, closed: 1, open: 0, unknown: 0 } })
+const card17 = card(17, "17aaaaaaaaaa", { succeeded: 3, failed: 1 }, { costUsd: { median: 4.1, p90: 5 }, endings: [{ nodeId: "tests", runs: 1, statuses: { failed: 1 } }], prs: { runs: 3, merged: 2, closed: 0, open: 0, unknown: 1 } })
 
 const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString()
 const row = (v: number, hash: string, rest: Partial<VersionSummary> = {}): VersionSummary => ({
@@ -210,18 +210,29 @@ describe("VersionsView outcomes", () => {
     expect(lines[0]).toContain("3/4")
     expect(lines[0]).not.toContain("%")
     expect(lines[0]).toContain("2/3 merged")
+    expect(lines[0]).toContain("1 unread")
     expect(lines[0]).toContain("⛔ tests ×1")
     expect(lines[1]).toContain("v18")
     expect(lines[1]).toContain("83%")
-    expect(lines[1]).toContain("🔁 review ×1")
+    // A Node in the graph is named as the canvas names it; one that isn't keeps its id.
+    expect(lines[1]).toContain("🔁 Review ×1")
     expect(strip()!.querySelector("[title]")?.getAttribute("title")).toContain("Evidence, not proof")
   })
 
-  it("keeps the strip above the canvas when comparing on it", async () => {
+  it("heads the strip's columns and keys its colours on the Versions tab", async () => {
+    await mount()
+    const heads = [...strip()!.querySelectorAll('[role="columnheader"]')].map(el => el.textContent)
+
+    expect(heads).toEqual(["version", "status", "✓", "median $", "PRs merged", "ended at (not ✓)"])
+    expect(strip()!.querySelector("[data-legend]")?.textContent).toBe("succeededfailedstopped")
+  })
+
+  it("keeps the strip above the canvas when comparing on it, without the headings", async () => {
     await mount()
     click([...host.querySelectorAll("button")].find(b => b.textContent?.includes("Compare on canvas"))!)
 
     expect(strip()?.querySelectorAll("[data-outcome]")).toHaveLength(2)
+    expect(strip()?.querySelector('[role="columnheader"]')).toBeNull()
   })
 
   it("asks the server to fold versions with the same graph when ≡ is switched on, and shows its row on each", async () => {

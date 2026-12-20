@@ -46,7 +46,11 @@ export function VersionsView({ flowId }: { flowId: string }) {
     </select>
   )
   const outcome = (ref: VersionRef) => card && rowFor(card.rows, ref)
-  const strip = (p: Pair) => card && <OutcomesStrip smallSample={card.smallSample} rows={[p.before, p.after].map(ref => ({ label: label(ref), row: outcome(ref) }))} />
+  // The newer graph's name wins for a Node in both, as the compare canvas draws it.
+  const labelsOf = (flows: Flow[]) => Object.fromEntries(flows.flatMap(f => f.nodes.map(n => [n.id, n.label || n.id] as const)))
+  const strip = (p: Pair, flows: Flow[], headed = false) => card && (
+    <OutcomesStrip smallSample={card.smallSample} labels={labelsOf(flows)} headed={headed} rows={[p.before, p.after].map(ref => ({ label: label(ref), row: outcome(ref) }))} />
+  )
   const note = pair && rows.find(r => r.version === pair.after.version && r.hash === pair.after.hash)?.note
 
   if (onCanvas && pair && drawn) {
@@ -60,7 +64,7 @@ export function VersionsView({ flowId }: { flowId: string }) {
             : !graphs && <span className="loading loading-spinner loading-xs" aria-label="Loading the two versions" />}
         </div>
         {/* Gone with the canvas when the picked pair fails, so the old pair's outcomes aren't read as the new one's. */}
-        {card && !graphError && <div className="border-b border-base-300 p-2">{strip(drawn.pair)}</div>}
+        {card && !graphError && <div className="border-b border-base-300 p-2">{strip(drawn.pair, [drawn.before, drawn.after])}</div>}
         {/* Hidden, not unmounted, when the picked pair fails, so the old pair isn't read as it and the toggles survive the next pick. */}
         <div data-compare aria-busy={!graphs} className={graphError ? "hidden" : graphs ? "flex min-h-0 flex-1" : "flex min-h-0 flex-1 opacity-50"}>
           <CompareCanvas diff={drawn.diff} before={drawn.before} after={drawn.after} beforeLabel={label(drawn.pair.before)} afterLabel={label(drawn.pair.after)}
@@ -83,7 +87,7 @@ export function VersionsView({ flowId }: { flowId: string }) {
               <button type="button" className="btn btn-primary btn-sm ml-auto" disabled={!graphs} onClick={() => setOnCanvas(true)}><Layers size={14} aria-hidden />Compare on canvas</button>
             </div>
             {cardError && <p role="alert" className="text-sm text-error">Could not load how Runs ended: {cardError}</p>}
-            {strip(pair)}
+            {strip(pair, graphs ? [graphs.before, graphs.after] : [], true)}
             {graphError
               ? <p role="alert" className="text-sm text-error">Could not load these two versions: {graphError}</p>
               : graphs && diff

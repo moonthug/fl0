@@ -355,3 +355,12 @@ describe("nameGraphs", () => {
     expect(rows.map(r => [r.flowVersion, r.flowHash, r.runs])).toEqual([[1, "aaaaaaaaaaaa", 2], [2, undefined, 1], [2, "bbbbbbbbbbbb", 1]])
   })
 })
+
+describe("foldEquivalent when a Run's own version stored no graph", () => {
+  it("keeps the Run's version among the row's versions, so that version still finds it", async () => {
+    const graphs = [{ version: 1, hash: "aaaaaaaaaaaa" }]
+    const rows = await buildScorecard(foldEquivalent([scored(2, "succeeded", 1, [], "t", "aaaaaaaaaaaa")], graphs), async () => undefined)
+
+    expect(rows.map(r => [r.flowVersion, r.versions, r.runs])).toEqual([[1, [1, 2], 1]])
+  })
+})

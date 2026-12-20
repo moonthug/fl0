@@ -175,7 +175,7 @@ export function foldEquivalent(runs: ScoredRun[], graphs: { version: number; has
     const same = hash ? graphs.filter(g => g.hash === hash).map(g => g.version) : []
     if (!hash || !same.length) return run
 
-    return { ...run, flowVersion: Math.min(...same), flowHash: hash, versions: [...new Set(same)].toSorted((a, b) => a - b) }
+    return { ...run, flowVersion: Math.min(...same), flowHash: hash, versions: [...new Set([...same, run.flowVersion])].toSorted((a, b) => a - b) }
   })
 }
 
@@ -194,7 +194,9 @@ export async function buildScorecard(runs: ScoredRun[], prState: (url: string) =
     const statuses: Record<RunStatus, number> = { succeeded: 0, failed: 0, stuck: 0, stopped: 0 }
     const endings = new Map<string, Partial<Record<RunStatus, number>>>()
     const prs = { runs: 0, merged: 0, closed: 0, open: 0, unknown: 0 }
-    const versions = versionRuns.find(run => run.versions)?.versions
+    // Each Run brings its own version, so every version folded in finds the row.
+    const folded = versionRuns.flatMap(run => run.versions ?? [])
+    const versions = folded.length ? [...new Set(folded)].toSorted((a, b) => a - b) : undefined
     for (const run of versionRuns) {
       statuses[run.status]++
       if (run.endedAt !== undefined) {
