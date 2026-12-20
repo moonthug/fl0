@@ -72,6 +72,8 @@ A `fl0.yaml` at the top of a folder says how its fl0 runs; every command reads i
 ```yaml
 claude:
   configDir: ~/.claude-team     # the Claude Code settings folder agents, judges and suggestions run with
+chatgpt:
+  configDir: ~/.codex-team      # the Codex folder agent Nodes with provider: chatgpt run with
 db: .fl0/fl0.sqlite             # relative to this folder; an old .fl0/fl0.db is never picked, so bring it over with fl0 move-db
 flows: .fl0/flows
 worktrees: .fl0/worktrees
@@ -81,6 +83,24 @@ adapters:
 ```
 
 Secrets go in `.fl0/.env`, as `NAME=value` lines such as `FL0_ITSAPLAN_TOKEN=…`; git ignores it. An environment variable wins over `.fl0/.env`, which wins over `fl0.yaml`. `fl0 config` shows each value in force and where it came from, with secrets masked ([ADR 0012](docs/adr/0012-a-folder-is-configured-by-fl0-yaml.md)).
+
+### Run an agent Node on ChatGPT
+
+An agent Node runs on Claude unless it names another **provider**. `"provider": "chatgpt"` runs it on OpenAI's Codex CLI instead ([ADR 0016](docs/adr/0016-agent-nodes-name-their-provider.md)):
+
+```json
+{ "type": "agent", "provider": "chatgpt", "model": "gpt-6.2-sol", "tools": ["Read", "Glob", "Grep"], "prompt": "Review the diff …" }
+```
+
+To set it up:
+
+1. Install Codex where fl0 runs: `npm install -g @openai/codex`, or point `FL0_CODEX_BIN` at it.
+2. Sign it in, one of two ways:
+   - **A ChatGPT plan:** `CODEX_HOME=~/.codex-team codex login`, then `chatgpt: { configDir: ~/.codex-team }` in `fl0.yaml`. Left out, Codex's own `~/.codex` is used. A Node on a plan costs $0 in fl0, so budgets don't limit it.
+   - **An API key:** `OPENAI_API_KEY=…` in `.fl0/.env`. fl0 prices each Node from the tokens it used.
+3. `fl0 config` shows `CODEX_HOME` and `OPENAI_API_KEY` (masked), or `OPENAI_API_KEY missing` when neither is set. A ChatGPT Node that isn't set up fails, saying what to set.
+
+`tools` keeps Claude Code's names. With only `Read`, `Glob` and `Grep`, Codex runs in its read-only sandbox, and the Node stops at its first write or at a command that isn't reading. `Edit` or `Write` let it write in the worktree; `Bash` lets it run any command. MCP tools aren't available on ChatGPT, and `fl0 validate` says so. A Skill's text goes into the prompt.
 
 ### Export Runs as OpenTelemetry traces
 

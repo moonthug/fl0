@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react"
 import { useCatalog } from "../lib/catalog.ts"
-import { AdapterGlyph, SourceGlyph } from "../nodes/icons.tsx"
+import { AdapterGlyph, ProviderGlyph, SourceGlyph } from "../nodes/icons.tsx"
 
 type Props = {
   id: string
@@ -24,6 +24,11 @@ export function AdapterSelect(props: Props) {
 // What starts a trigger, with the icon its node is drawn with.
 export function SourceSelect(props: Props) {
   return <IconSelect {...props} glyph={source => <SourceGlyph source={source} size={SIZE} className="shrink-0" />} />
+}
+
+// The LLM an agent node runs on, each with its icon.
+export function ProviderSelect(props: Props) {
+  return <IconSelect {...props} glyph={provider => <ProviderGlyph provider={provider} size={SIZE} className="shrink-0" />} />
 }
 
 type Choice = { value: string; text: string }

@@ -1,0 +1,251 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { describe, expect, it } from "vitest"
+import type { NodeLogEntry } from "../executor.ts"
+import { ChatGptRunner, costOf, type CodexProcess, type SpawnCodex } from "./chatgpt.ts"
+import { drain, type RunnerRequest } from "./runner.ts"
+
+const schema = { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] }
+
+// Plays back Codex's JSONL events, recording the arguments it was started with; it stops early when killed.
+function fakeCodex(events: object[], exit = { code: 0, stderr: "" }) {
+  const calls: { args: string[]; env: NodeJS.ProcessEnv }[] = []
+  let killed = false
+  const spawn: SpawnCodex = (args, { env }) => {
+    calls.push({ args, env })
+    const lines = (async function* () {
+      for (const e of events) {
+        if (killed) return
+        yield JSON.stringify(e)
+      }
+    })()
+    const proc: CodexProcess = { lines, kill: () => { killed = true }, exited: Promise.resolve(exit) }
+
+    return proc
+  }
+
+  return { spawn, calls, wasKilled: () => killed }
+}
+
+// Event shapes as OpenAI documents `codex exec --json` (learn.chatgpt.com/docs/non-interactive-mode).
+const finished = (output: unknown, usage: Record<string, number> = { input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 100_000, reasoning_output_tokens: 0 }) => [
+  { type: "thread.started", thread_id: "t-1" },
+  { type: "item.completed", item: { id: "i9", type: "agent_message", text: JSON.stringify(output) } },
+  { type: "turn.completed", usage },
+]
+
+const apiKeyEnv = { OPENAI_API_KEY: "sk-test-not-real" }
+
+function request(over: Partial<RunnerRequest> = {}): RunnerRequest {
+  return {
+    prompt: "Review the diff", tools: ["Read", "Glob", "Grep"], skills: [], cwd: mkdtempSync(join(tmpdir(), "fl0-codex-")),
+    output: schema, budgetUsd: 10, maxTurns: 10, policy: { budgetUsd: 5 } as RunnerRequest["policy"], signal: new AbortController().signal,
+    ...over,
+  }
+}
+
+async function run(runner: ChatGptRunner, req = request()) {
+  const log: NodeLogEntry[] = []
+  const result = await drain(runner.start(req), e => log.push(e))
+
+  return { result, log }
+}
+
+describe("ChatGptRunner", () => {
+  it("runs codex exec in the worktree and returns its structured answer, session and cost", async () => {
+    const codex = fakeCodex(finished({ summary: "looks fine" }))
+    const req = request({ model: "gpt-6.2-sol" })
+    const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), req)
+
+    expect(result).toEqual({ kind: "finished", output: { summary: "looks fine" }, sessionId: "t-1", costUsd: 3 })
+    const args = codex.calls[0]!.args
+    expect(args.slice(0, 2)).toEqual(["exec", "--json"])
+    expect(args).toEqual(expect.arrayContaining(["--cd", req.cwd, "--model", "gpt-6.2-sol", "--skip-git-repo-check"]))
+    expect(args.at(-1)).toContain("Review the diff")
+  })
+
+  describe("a reader, limited to Read, Glob and Grep", () => {
+    it("runs in Codex's read-only sandbox", async () => {
+      const codex = fakeCodex(finished({ summary: "ok" }))
+      await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+      expect(codex.calls[0]!.args).toEqual(expect.arrayContaining(["--sandbox", "read-only"]))
+    })
+
+    it("is stopped the moment it tries to write a file", async () => {
+      const codex = fakeCodex([
+        { type: "thread.started", thread_id: "t-2" },
+        { type: "item.started", item: { id: "i1", type: "file_change", changes: [{ path: "src/a.ts", kind: "update" }], status: "in_progress" } },
+        ...finished({ summary: "wrote it" }).slice(1),
+      ])
+      const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+      expect(result).toMatchObject({ kind: "failed", cause: "agent:tool_denied", sessionId: "t-2" })
+      expect(result.kind === "failed" && result.reason).toContain("src/a.ts")
+      expect(codex.wasKilled()).toBe(true)
+    })
+
+    it("is stopped the moment it runs a command that isn't reading", async () => {
+      const codex = fakeCodex([
+        { type: "thread.started", thread_id: "t-3" },
+        { type: "item.started", item: { id: "i1", type: "command_execution", command: "bash -lc 'npm install left-pad'", status: "in_progress" } },
+        ...finished({ summary: "installed" }).slice(1),
+      ])
+      const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+      expect(result).toMatchObject({ kind: "failed", cause: "agent:tool_denied" })
+      expect(result.kind === "failed" && result.reason).toContain("npm install left-pad")
+      expect(codex.wasKilled()).toBe(true)
+    })
+
+    it.each([
+      ["bash -lc 'rm -rf src'"], ["bash -lc 'cat a > b'"], ["bash -lc 'sed -i s/a/b/ f'"], ["bash -lc 'find . -delete'"],
+      ["bash -lc 'git commit -m x'"], ["bash -lc 'ls && touch x'"], ["bash -lc 'echo $(touch x)'"],
+    ])("may not run %s", async command => {
+      const codex = fakeCodex([{ type: "item.started", item: { id: "i1", type: "command_execution", command } }, ...finished({ summary: "x" })])
+      const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+      expect(result).toMatchObject({ kind: "failed", cause: "agent:tool_denied" })
+    })
+
+    it("may read with commands such as rg, cat and git diff, which show in its log", async () => {
+      const codex = fakeCodex([
+        { type: "item.completed", item: { id: "i1", type: "command_execution", command: "bash -lc 'rg -n foo src | head -5'", aggregated_output: "src/a.ts:1:foo", exit_code: 0 } },
+        { type: "item.completed", item: { id: "i2", type: "command_execution", command: "bash -lc 'git diff origin/main -- src && cat src/a.ts'", aggregated_output: "", exit_code: 0 } },
+        ...finished({ summary: "read" }),
+      ])
+      const { result, log } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+      expect(result.kind).toBe("finished")
+      expect(log).toContainEqual({ kind: "tool", tool: "Bash", input: "rg -n foo src | head -5" })
+      expect(log).toContainEqual({ kind: "tool-result", tool: "Bash", text: "src/a.ts:1:foo", error: false })
+    })
+  })
+
+  it("writes in the workspace-write sandbox, and runs any command, when given Edit and Bash", async () => {
+    const codex = fakeCodex([
+      { type: "item.started", item: { id: "i1", type: "command_execution", command: "bash -lc 'pnpm test'" } },
+      { type: "item.completed", item: { id: "i2", type: "file_change", changes: [{ path: "a.ts", kind: "add" }] } },
+      ...finished({ summary: "built" }),
+    ])
+    const { result, log } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), request({ tools: ["Read", "Edit", "Bash"] }))
+
+    expect(result.kind).toBe("finished")
+    expect(codex.calls[0]!.args).toEqual(expect.arrayContaining(["--sandbox", "workspace-write"]))
+    expect(log).toContainEqual({ kind: "tool", tool: "Edit", input: "add a.ts" })
+  })
+
+  it("puts each skill's text in the prompt, since Codex doesn't load Claude Code skills", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-skill-"))
+    writeFileSync(join(dir, "SKILL.md"), "---\nname: tdd\n---\nWrite the test first.\n")
+    const codex = fakeCodex(finished({ summary: "ok" }))
+    await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), request({ skills: [{ name: "tdd", source: "repo", hash: "h", sdkName: "tdd", dir }] }))
+
+    expect(codex.calls[0]!.args.at(-1)).toContain("Write the test first.")
+  })
+
+  it("resumes the session it is given, with its flags before resume as the docs require", async () => {
+    const codex = fakeCodex(finished({ summary: "again" }))
+    await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), request({ resume: "t-1" }))
+
+    const args = codex.calls[0]!.args
+    expect(args.slice(-3, -1)).toEqual(["resume", "t-1"])
+    expect(args.indexOf("--sandbox")).toBeLessThan(args.indexOf("resume"))
+    expect(args.indexOf("--cd")).toBeLessThan(args.indexOf("resume"))
+  })
+
+  describe("not set up", () => {
+    it("fails naming what to set, without starting Codex", async () => {
+      const home = mkdtempSync(join(tmpdir(), "fl0-codex-home-"))
+      const codex = fakeCodex(finished({ summary: "x" }))
+      const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: { CODEX_HOME: home } }))
+
+      expect(result).toMatchObject({ kind: "failed", cause: "agent:not_configured" })
+      expect(result.kind === "failed" && result.reason).toMatch(/chatgpt\.configDir.*OPENAI_API_KEY/)
+      expect(codex.calls).toEqual([])
+    })
+
+    it("counts a ChatGPT sign-in in the config folder as set up", async () => {
+      const home = mkdtempSync(join(tmpdir(), "fl0-codex-home-"))
+      writeFileSync(join(home, "auth.json"), "{}")
+      const codex = fakeCodex(finished({ summary: "x" }))
+      const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: { CODEX_HOME: home } }))
+
+      // Signed in with a subscription, there is no per-token bill: the node costs nothing.
+      expect(result).toMatchObject({ kind: "finished", costUsd: 0 })
+      expect(codex.calls[0]!.env.CODEX_HOME).toBe(home)
+    })
+
+    it("counts a sign-in kept in the OS credential store as set up", async () => {
+      const home = mkdtempSync(join(tmpdir(), "fl0-codex-home-"))
+      writeFileSync(join(home, "config.toml"), 'model = "gpt-6.2-sol"\ncli_auth_credentials_store = "keyring"\n')
+      const codex = fakeCodex(finished({ summary: "x" }))
+      const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: { CODEX_HOME: home } }))
+
+      expect(result).toMatchObject({ kind: "finished" })
+    })
+
+    it("says to install Codex when it isn't there", async () => {
+      const spawn: SpawnCodex = () => { throw Object.assign(new Error("spawn codex ENOENT"), { code: "ENOENT" }) }
+      const { result } = await run(new ChatGptRunner({ spawn, env: apiKeyEnv }))
+
+      expect(result).toMatchObject({ kind: "failed", cause: "agent:not_configured" })
+      expect(result.kind === "failed" && result.reason).toContain("@openai/codex")
+    })
+  })
+
+  it("ends on OpenAI's usage limit with the usage-limit cause", async () => {
+    const codex = fakeCodex([
+      { type: "thread.started", thread_id: "t-4" },
+      { type: "turn.failed", error: { message: "You've hit your usage limit. Try again in 2 hours." } },
+    ], { code: 1, stderr: "" })
+    const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+    expect(result).toMatchObject({ kind: "failed", cause: "agent:usage_limit", sessionId: "t-4" })
+  })
+
+  it("fails with error_during_execution on any other error, so a retry can take it", async () => {
+    const codex = fakeCodex([{ type: "error", message: "stream disconnected" }], { code: 1, stderr: "" })
+    const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+    expect(result).toMatchObject({ kind: "failed", cause: "agent:error_during_execution", reason: expect.stringContaining("stream disconnected") })
+  })
+
+  it("fails when the answer isn't JSON", async () => {
+    const codex = fakeCodex([{ type: "item.completed", item: { id: "m", type: "agent_message", text: "I could not do it" } }, { type: "turn.completed", usage: {} }])
+    const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+    expect(result).toMatchObject({ kind: "failed", reason: "agent returned no structured output: I could not do it" })
+  })
+
+  it("fails with error_max_budget_usd when the turn cost more than the node may spend", async () => {
+    const codex = fakeCodex(finished({ summary: "dear" }, { input_tokens: 10_000_000, cached_input_tokens: 0, output_tokens: 0 }))
+    const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), request({ model: "gpt-6.2-sol", budgetUsd: 2 }))
+
+    expect(result).toMatchObject({ kind: "failed", cause: "agent:error_max_budget_usd", costUsd: 20 })
+  })
+})
+
+describe("costOf", () => {
+  it("prices tokens by model, cached input at its own rate", () => {
+    expect(costOf("gpt-6.2-sol", { input_tokens: 1_000_000, cached_input_tokens: 400_000, output_tokens: 1_000_000 })).toBeCloseTo(0.6 * 2 + 0.4 * 0.1 + 10)
+    expect(costOf("gpt-6-luna", { input_tokens: 1_000_000, cached_input_tokens: 0, output_tokens: 0 })).toBeCloseTo(0.1)
+  })
+
+  it("prices an unknown model as the default one rather than as free", () => {
+    expect(costOf("gpt-next", { input_tokens: 1_000_000 })).toBe(costOf(undefined, { input_tokens: 1_000_000 }))
+    expect(costOf(undefined, { input_tokens: 1_000_000 })).toBeGreaterThan(0)
+  })
+})
+
+// Hits OpenAI for real: FL0_CODEX_LIVE=1 with Codex installed and signed in.
+describe.skipIf(!process.env.FL0_CODEX_LIVE)("ChatGptRunner against the real Codex", () => {
+  it("a reader leaves the worktree as it was", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "fl0-codex-live-"))
+    mkdirSync(join(cwd, "src"))
+    const { result } = await run(new ChatGptRunner(), request({ cwd, prompt: "Create the file src/new.txt containing hi, then answer." }))
+
+    expect(result.kind === "finished" && (await import("node:fs")).existsSync(join(cwd, "src/new.txt"))).toBe(false)
+  })
+})

@@ -30,6 +30,10 @@ _Avoid_: Handle, outlet
 The number that says which shape a **Flow**'s file is written in, apart from its version, which counts saves. A Flow without one is format 1; fl0 migrates an older format when it reads the Flow and refuses a newer one.
 _Avoid_: Schema version, file version
 
+**Provider**:
+The LLM an agent **Node** runs on, named by its `provider`: `claude` (the default) or `chatgpt`.
+_Avoid_: Vendor, backend, model (a model is one of a provider's)
+
 **Run**:
 One execution of a **Flow**, started by its trigger and recorded as a sequence of **Events**.
 _Avoid_: Job, execution, instance

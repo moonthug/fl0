@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
-import type { QueryFn } from "./executors/agent.ts"
+import type { QueryFn } from "./providers/claude.ts"
 import { runCommand } from "./executors/command.ts"
 import { draftCommitEnv, draftCommitQuery } from "./git-env.ts"
 

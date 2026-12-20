@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Edge, portOf, RUN_SOURCE, suggestKindOf, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { Edge, portOf, RUN_SOURCE, providerOf, suggestKindOf, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
 import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
@@ -187,6 +187,9 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
   // Keys with a list to pick from, such as an adapter's events, become selects.
   const fields = nodeFields(node.type).map(f => {
     const options = choicesFor(node, f.key, catalog, flowIds)
+
+    // The model box suggests the models of the provider the node runs on.
+    if (node.type === "agent" && f.key === "model") return { ...f, options: [...providerOf(node).models] }
 
     return options ? { ...f, kind: "enum" as const, options } : f
   })

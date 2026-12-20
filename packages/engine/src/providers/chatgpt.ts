@@ -1,0 +1,252 @@
+import { spawn as nodeSpawn } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { homedir, tmpdir } from "node:os"
+import { join } from "node:path"
+import { createInterface } from "node:readline"
+import type { NodeLogEntry } from "../executor.ts"
+import { cut } from "../executors/transcript.ts"
+import { notConfigured, type AgentRunner, type RunnerRequest, type RunnerResult } from "./runner.ts"
+
+// One running `codex exec --json`: its stdout as lines of JSON, and how it ended.
+export type CodexProcess = { lines: AsyncIterable<string>; kill(): void; exited: Promise<{ code: number | null; stderr: string }> }
+export type SpawnCodex = (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => CodexProcess
+
+// env is read when a node starts, so fl0.yaml's settings applied after construction still count; extraEnv goes on top.
+export type ChatGptRunnerOptions = { spawn?: SpawnCodex; env?: NodeJS.ProcessEnv; extraEnv?: Record<string, string> }
+
+export type Usage = { input_tokens?: number; cached_input_tokens?: number; output_tokens?: number; reasoning_output_tokens?: number }
+
+// US dollars per million tokens: OpenAI's Standard short-context API prices, read December 2026; a model not listed is priced as the default.
+const PRICES: Record<string, { input: number; cached: number; output: number }> = {
+  "gpt-6.3-astra": { input: 8, cached: 0.4, output: 40 },
+  "gpt-6.2-sol": { input: 2, cached: 0.1, output: 10 },
+  "gpt-6.1-terra": { input: 1, cached: 0.05, output: 5 },
+  "gpt-6-luna": { input: 0.1, cached: 0.01, output: 0.5 },
+}
+const DEFAULT_MODEL = "gpt-6.2-sol"
+
+export function costOf(model: string | undefined, usage: Usage): number {
+  const price = PRICES[model ?? DEFAULT_MODEL] ?? PRICES[DEFAULT_MODEL]!
+  const cached = usage.cached_input_tokens ?? 0
+  const fresh = Math.max(0, (usage.input_tokens ?? 0) - cached)
+
+  return (fresh * price.input + cached * price.cached + (usage.output_tokens ?? 0) * price.output) / 1_000_000
+}
+
+const SETUP = "set chatgpt.configDir in fl0.yaml to a folder signed in with `codex login`, or OPENAI_API_KEY in .fl0/.env"
+
+// Codex keeps a login in auth.json, or in the OS credential store when config.toml says keyring or auto.
+function signedIn(home: string): boolean {
+  if (existsSync(join(home, "auth.json"))) return true
+  const config = join(home, "config.toml")
+
+  return existsSync(config) && /^\s*cli_auth_credentials_store\s*=\s*["'](keyring|auto)["']/m.test(readFileSync(config, "utf8"))
+}
+
+const notInstalled = notConfigured("the Codex CLI isn't installed: `npm install -g @openai/codex`, or set FL0_CODEX_BIN to it")
+const isMissing = (err: unknown) => (err as NodeJS.ErrnoException)?.code === "ENOENT"
+
+// An agent node on ChatGPT, through OpenAI's Codex CLI, which edits files and runs commands in the worktree as Claude Code does.
+export class ChatGptRunner implements AgentRunner {
+  private readonly spawn: SpawnCodex
+
+  constructor(private readonly options: ChatGptRunnerOptions = {}) {
+    this.spawn = options.spawn ?? spawnCodex
+  }
+
+  private get env(): NodeJS.ProcessEnv {
+    return { ...(this.options.env ?? process.env), ...this.options.extraEnv }
+  }
+
+  async *start(req: RunnerRequest): AsyncGenerator<NodeLogEntry, RunnerResult> {
+    const apiKey = this.env.OPENAI_API_KEY || this.env.CODEX_API_KEY
+    const home = this.env.CODEX_HOME || join(homedir(), ".codex")
+    if (!apiKey && !signedIn(home)) return notConfigured(`ChatGPT isn't set up: ${SETUP}`)
+
+    const tools = new Set(req.tools)
+    const writes = tools.has("Edit") || tools.has("Write")
+    const env: NodeJS.ProcessEnv = { ...this.env, CODEX_HOME: home, ...(apiKey ? { CODEX_API_KEY: apiKey } : {}) }
+
+    let proc: CodexProcess
+    try {
+      proc = this.spawn(this.args(req, writes), { cwd: req.cwd, env })
+    } catch (err) {
+      if (isMissing(err)) return notInstalled
+      throw err
+    }
+    const stop = () => proc.kill()
+    req.signal.addEventListener("abort", stop, { once: true })
+
+    let sessionId = req.resume
+    let answer: string | undefined
+    let usage: Usage | undefined
+    let error: string | undefined
+    try {
+      for await (const line of proc.lines) {
+        const event = parse(line)
+        if (!event) continue
+        if (event.type === "thread.started") sessionId = event.thread_id
+        if (event.type === "turn.completed") usage = event.usage ?? {}
+        if (event.type === "turn.failed") error = event.error?.message ?? "the turn failed"
+        if (event.type === "error") error = event.message ?? "Codex reported an error"
+
+        const item = event.item
+        if (!item) continue
+        // Enforced on the event as well as by the sandbox, so a reader stops at its first attempt rather than finishing a run it shouldn't have.
+        const denied = this.denied(item, tools, writes)
+        if (denied) {
+          proc.kill()
+
+          return { kind: "failed", reason: `agent stopped: ${denied}`, cause: "agent:tool_denied", sessionId }
+        }
+        if (event.type === "item.completed" && item.type === "agent_message") answer = item.text
+        yield* entries(event.type, item)
+      }
+    } catch (err) {
+      if (isMissing(err)) return notInstalled
+      throw err
+    } finally {
+      req.signal.removeEventListener("abort", stop)
+    }
+    const { code, stderr } = await proc.exited
+
+    // Signed in with a ChatGPT plan rather than a key, there is no per-token bill, so the node costs nothing.
+    const costUsd = usage && apiKey ? costOf(req.model, usage) : 0
+    const base = { costUsd, sessionId }
+    if (req.signal.aborted) return { kind: "failed", reason: "agent stopped: cancelled", cause: "agent:error_during_execution", ...base }
+    error ??= code ? stderr.trim().slice(0, 300) || `codex exited with code ${code}` : undefined
+    if (error) {
+      const cause = /usage limit|rate limit|quota|\b429\b/i.test(error) ? "agent:usage_limit" : "agent:error_during_execution"
+
+      return { kind: "failed", reason: `agent stopped: ${error}`, cause, ...base }
+    }
+    // Codex has no spending cap of its own, so the budget is checked once the turn has said what it cost.
+    if (costUsd > req.budgetUsd) return { kind: "failed", reason: `agent stopped: it cost $${costUsd.toFixed(2)}, over its $${req.budgetUsd.toFixed(2)}`, cause: "agent:error_max_budget_usd", ...base }
+
+    try {
+      return { kind: "finished", output: JSON.parse(answer ?? ""), ...base }
+    } catch {
+      const said = answer?.trim().slice(0, 300)
+
+      return { kind: "failed", reason: said ? `agent returned no structured output: ${said}` : "agent returned no structured output", cause: "agent", ...base }
+    }
+  }
+
+  private args(req: RunnerRequest, writes: boolean): string[] {
+    const schemaFile = join(mkdtempSync(join(tmpdir(), "fl0-codex-")), "output.json")
+    writeFileSync(schemaFile, JSON.stringify(req.output))
+
+    return [
+      "exec", "--json",
+      "--cd", req.cwd,
+      "--skip-git-repo-check",
+      // Flags go before resume, which keeps the session's own sandbox and folder otherwise.
+      // The OS sandbox is the hard limit: a reader can't write a byte, nor reach the network.
+      "--sandbox", writes ? "workspace-write" : "read-only",
+      "--output-schema", schemaFile,
+      ...(req.model ? ["--model", req.model] : []),
+      ...(req.resume ? ["resume", req.resume] : []),
+      withSkills(req),
+    ]
+  }
+
+  private denied(item: Item, tools: Set<string>, writes: boolean): string | undefined {
+    if (item.type === "file_change" && !writes) return `it may not write files, and tried to change ${(item.changes ?? []).map(c => c.path).join(", ")}`
+    if (item.type === "command_execution" && !tools.has("Bash")) {
+      const command = unwrap(item.command ?? "")
+      if (!isReadOnly(command)) return `it may only run commands that read, and tried \`${command}\``
+    }
+    if (item.type === "mcp_tool_call") return `it may not use MCP tools, and tried ${item.server ?? "?"}.${item.tool ?? "?"}`
+
+    return undefined
+  }
+}
+
+type Item = {
+  id?: string
+  type: string
+  text?: string
+  command?: string
+  aggregated_output?: string
+  exit_code?: number | null
+  changes?: { path: string; kind: string }[]
+  server?: string
+  tool?: string
+  query?: string
+}
+type Event = { type: string; thread_id?: string; usage?: Usage; error?: { message?: string }; message?: string; item?: Item }
+
+function parse(line: string): Event | undefined {
+  try {
+    const event = JSON.parse(line)
+
+    return event && typeof event.type === "string" ? event : undefined
+  } catch {
+    return undefined
+  }
+}
+
+// Codex's items as the same log entries a Claude agent writes, under fl0's tool names.
+function entries(type: string, item: Item): NodeLogEntry[] {
+  if (type === "item.completed" && item.type === "agent_message" && item.text?.trim()) return [{ kind: "text", text: cut(item.text) }]
+  if (type === "item.completed" && item.type === "reasoning" && item.text?.trim()) return [{ kind: "text", text: cut(item.text) }]
+  if (item.type === "command_execution") {
+    const input: NodeLogEntry = { kind: "tool", tool: "Bash", input: cut(unwrap(item.command ?? "")) }
+    if (type === "item.started") return [input]
+    if (type === "item.completed") return [input, { kind: "tool-result", tool: "Bash", text: cut(item.aggregated_output ?? ""), error: (item.exit_code ?? 0) !== 0 }]
+  }
+  if (type === "item.completed" && item.type === "file_change") return (item.changes ?? []).map(c => ({ kind: "tool", tool: "Edit", input: `${c.kind} ${c.path}` }))
+  if (type === "item.completed" && item.type === "web_search") return [{ kind: "tool", tool: "WebSearch", input: cut(item.query ?? "") }]
+
+  return []
+}
+
+// Codex runs each command as `bash -lc '<command>'`; the log and the checks want the command itself.
+function unwrap(command: string): string {
+  const match = command.match(/^(?:\/\S*\/)?(?:ba|z)?sh -l?c (['"])([\s\S]*)\1$/)
+
+  return match ? match[2]! : command
+}
+
+const READERS = new Set(["cat", "ls", "rg", "grep", "head", "tail", "wc", "nl", "pwd", "find", "sed", "tree", "file", "stat", "echo"])
+const GIT_READERS = new Set(["log", "diff", "show", "status", "blame", "grep", "ls-files", "rev-parse"])
+
+// A command a reader may run: each part a known reader with no redirect, substitution or flag that writes.
+export function isReadOnly(command: string): boolean {
+  if (/[>`]|\$\(|<\(/.test(command)) return false
+
+  return command.split(/&&|\|\||[|;\n]/).every(part => {
+    const [name, ...args] = part.trim().split(/\s+/)
+    if (!name) return true
+    if (name === "git") return GIT_READERS.has(args[0] ?? "")
+    if (name === "sed") return !args.some(a => a.startsWith("-i") || a === "--in-place")
+    if (name === "find") return !args.some(a => /^-(exec|execdir|ok|okdir|delete|fprint\w*|fls)$/.test(a))
+
+    return READERS.has(name)
+  })
+}
+
+// Codex doesn't load Claude Code skills, so each one's text goes before the task.
+function withSkills(req: RunnerRequest): string {
+  const texts = req.skills.flatMap(s => (s.dir ? [`<skill name="${s.name}">\n${readFileSync(join(s.dir, "SKILL.md"), "utf8").trim()}\n</skill>`] : []))
+  if (!texts.length) return req.prompt
+
+  return `Follow these skills where they apply.\n\n${texts.join("\n\n")}\n\n${req.prompt}`
+}
+
+function spawnCodex(args: string[], { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }): CodexProcess {
+  const child = nodeSpawn(env.FL0_CODEX_BIN || "codex", args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] })
+  let stderr = ""
+  child.stderr.on("data", chunk => { stderr += chunk })
+  const spawned = new Promise<void>((resolve, reject) => {
+    child.once("spawn", resolve)
+    child.once("error", reject)
+  })
+  const exited = new Promise<{ code: number | null; stderr: string }>(resolve => child.once("close", code => resolve({ code, stderr })))
+  const lines = (async function* () {
+    await spawned
+    yield* createInterface({ input: child.stdout })
+  })()
+
+  return { lines, kill: () => child.kill(), exited }
+}

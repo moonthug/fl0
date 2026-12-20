@@ -11,6 +11,8 @@ export type ResolvedSkill = {
   hash: string
   // The name the Agent SDK knows it by: library skills are namespaced by the library plugin.
   sdkName: string
+  // Where its SKILL.md is, for a provider that reads the text itself rather than loading the skill.
+  dir?: string
 }
 
 export type Resolution = { skills: ResolvedSkill[]; missing: string[] }
@@ -59,8 +61,8 @@ export class SkillLibrary {
       const repoDir = join(repoSkills(workspace), name)
       const libraryDir = join(this.dir, "skills", name)
 
-      if (isSkill(repoDir)) skills.push({ name, source: "repo", hash: hashDir(repoDir), sdkName: name })
-      else if (isSkill(libraryDir)) skills.push({ name, source: "library", hash: hashDir(libraryDir), sdkName: `${this.plugin}:${name}` })
+      if (isSkill(repoDir)) skills.push({ name, source: "repo", hash: hashDir(repoDir), sdkName: name, dir: repoDir })
+      else if (isSkill(libraryDir)) skills.push({ name, source: "library", hash: hashDir(libraryDir), sdkName: `${this.plugin}:${name}`, dir: libraryDir })
       else missing.push(name)
     }
 

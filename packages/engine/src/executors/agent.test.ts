@@ -1,32 +1,29 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it } from "vitest"
 import { Engine } from "../engine.ts"
 import { MemoryEventLog } from "../events.ts"
-import { AgentExecutor, type QueryFn } from "./agent.ts"
+import { FakeRunner, fakeFinished } from "../providers/fake.ts"
+import type { Runners } from "../providers/runner.ts"
 import { SkillLibrary } from "../skills.ts"
-import { basicExecutors } from "./basic.ts"
 import { SharedFolder } from "../workspaces.ts"
+import { AgentExecutor } from "./agent.ts"
+import { basicExecutors } from "./basic.ts"
 
+// What the agent executor does whichever provider runs the node, checked against the test double so a new provider needs no change here.
 const at = { x: 0, y: 0 }
 const schema = { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] }
 
-type Call = { prompt: string; options?: Options }
+function agentFlow(agents: Record<string, unknown>[], policy: Record<string, unknown> = { budgetUsd: 5 }) {
+  const nodes = [
+    { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+    ...agents.map((a, i) => ({ id: `a${i + 1}`, type: "agent", label: "Agent", prompt: "go", output: schema, ...at, ...a })),
+  ]
+  const edges = nodes.slice(1).map((n, i) => ({ id: `e${i}`, from: nodes[i]!.id, to: n.id }))
 
-// Plays back one result message per call and records what each call was given.
-// The init message reports the skills asked for, unless `loads` says otherwise.
-function stubQuery(results: Record<string, unknown>[], loads?: string[]): { query: QueryFn; calls: Call[] } {
-  const calls: Call[] = []
-  const query: QueryFn = async function* (params) {
-    calls.push(params)
-    yield { type: "system", subtype: "init", skills: loads ?? params.options?.skills ?? [] } as SDKMessage
-    yield { type: "result", session_id: `s${calls.length}`, total_cost_usd: 0.25, ...results[calls.length - 1] } as SDKMessage
-  }
-
-  return { query, calls }
+  return Flow.parse({ id: "test", name: "Test", version: 1, policy, nodes, edges })
 }
 
 function writeSkill(dir: string, name: string, body = "Do it.") {
@@ -34,303 +31,213 @@ function writeSkill(dir: string, name: string, body = "Do it.") {
   writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\n---\n${body}\n`)
 }
 
-// A worked repo with skills `shared` and `repo-only`, and a library with `shared` and `lib-only`.
-function skillsFixture() {
-  const root = mkdtempSync(join(tmpdir(), "fl0-skills-"))
-  const workspace = join(root, "repo")
-  const libraryDir = join(root, "library")
-
-  mkdirSync(join(libraryDir, ".claude-plugin"), { recursive: true })
-  writeFileSync(join(libraryDir, ".claude-plugin/plugin.json"), JSON.stringify({ name: "fl0" }))
-  for (const name of ["shared", "repo-only"]) writeSkill(join(workspace, ".claude/skills"), name)
-  for (const name of ["shared", "lib-only"]) writeSkill(join(libraryDir, "skills"), name, "Library version.")
-
-  return { workspace, library: new SkillLibrary(libraryDir) }
-}
-
-const success = (output: unknown) => ({ subtype: "success", structured_output: output })
-
-function agentFlow(...agents: Record<string, unknown>[]) {
-  const nodes = [
-    { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
-    ...agents.map((a, i) => ({ id: `a${i + 1}`, type: "agent", label: "Agent", output: schema, ...at, ...a })),
-  ]
-  const edges = nodes.slice(1).map((n, i) => ({ id: `e${i}`, from: nodes[i]!.id, to: n.id }))
-
-  return Flow.parse({ id: "test", name: "Test", version: 1, policy: { budgetUsd: 5 }, nodes, edges })
-}
-
-describe("AgentExecutor", () => {
+describe("AgentExecutor, whichever provider runs it", () => {
   let log: MemoryEventLog
-  let fixture: ReturnType<typeof skillsFixture>
+  let workspace: string
+  let library: SkillLibrary
 
   beforeEach(() => {
     log = new MemoryEventLog()
-    fixture = skillsFixture()
+    const root = mkdtempSync(join(tmpdir(), "fl0-runner-"))
+    workspace = join(root, "repo")
+    mkdirSync(join(root, "library/.claude-plugin"), { recursive: true })
+    writeFileSync(join(root, "library/.claude-plugin/plugin.json"), JSON.stringify({ name: "fl0" }))
+    // The repo has skills shared and repo-only; the library has shared and lib-only.
+    for (const name of ["shared", "repo-only"]) writeSkill(join(workspace, ".claude/skills"), name)
+    for (const name of ["shared", "lib-only"]) writeSkill(join(root, "library", "skills"), name, "Library version.")
+    library = new SkillLibrary(join(root, "library"))
   })
 
-  function engine(query: QueryFn) {
-    const agent = new AgentExecutor({ library: fixture.library, query })
+  function engine(runners: Runners) {
+    const agent = new AgentExecutor({ library, runners })
 
-    return new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(fixture.workspace) })
+    return new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace) })
   }
 
-  it("renders the prompt, passes the node's limits and records output and cost", async () => {
-    const { query, calls } = stubQuery([success({ summary: "fixed" })])
-    const flow = agentFlow({ prompt: "Fix {{trigger.key}}", skills: ["repo-only"], model: "sonnet", maxTurns: 9, budgetUsd: 1.5 })
-    const e = engine(query)
-    const runId = e.start(flow, { key: "FL0-1" })
+  const events = (runId: string, kind: string) => log.read(runId).filter(e => e.kind === kind)
 
-    expect(await e.run(runId)).toEqual({ status: "succeeded", reason: undefined })
-    expect(calls[0]!.prompt).toBe("Fix FL0-1")
-    expect(calls[0]!.options).toMatchObject({
-      cwd: fixture.workspace,
-      model: "sonnet",
-      maxTurns: 9,
-      maxBudgetUsd: 1.5,
-      permissionMode: "dontAsk",
-      skills: ["repo-only"],
-      plugins: [],
-      outputFormat: { type: "json_schema", schema },
-    })
-    expect(calls[0]!.options?.hooks?.PreToolUse).toHaveLength(1)
-    expect(log.read(runId).find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).toMatchObject({
-      output: { summary: "fixed" },
-      costUsd: 0.25,
-      sessionId: "s1",
-    })
+  it("picks the node's provider, Claude when it names none", async () => {
+    const claude = new FakeRunner([{ result: fakeFinished({ summary: "c" }) }])
+    const chatgpt = new FakeRunner([{ result: fakeFinished({ summary: "g" }) }])
+    const e = engine({ claude, chatgpt })
+    const runId = e.start(agentFlow([{}, { provider: "chatgpt" }]), {})
+
+    expect(await e.run(runId)).toMatchObject({ status: "succeeded" })
+    expect(claude.requests).toHaveLength(1)
+    expect(chatgpt.requests).toHaveLength(1)
   })
 
-  it("renders a templated model, and leaves the default model when it renders empty", async () => {
-    const { query, calls } = stubQuery([success({ summary: "1" }), success({ summary: "2" })])
-    const flow = agentFlow({ prompt: "go", model: " {{trigger.model}}\n" }, { prompt: "go", model: "{{trigger.missing}}" })
-    const e = engine(query)
-    const runId = e.start(flow, { model: "claude-haiku-5-5" })
-
-    expect(await e.run(runId)).toEqual({ status: "succeeded", reason: undefined })
-    expect(calls[0]!.options?.model).toBe("claude-haiku-5-5")
-    expect(calls[1]!.options?.model).toBeUndefined()
-  })
-
-  it("resumes the node's own earlier session when it runs again", async () => {
-    const { query, calls } = stubQuery([success({ summary: "1" }), success({ summary: "2" })])
-    const flow = Flow.parse({
-      ...agentFlow({ prompt: "go", session: "resume" }),
-      edges: [
-        { id: "e0", from: "start", to: "a1" },
-        { id: "again", from: "a1", to: "a1", when: "output.summary = '1'", maxTraversals: 1 },
-      ],
-    })
-    const e = engine(query)
-
-    await e.run(e.start(flow, {}))
-
-    expect(calls[0]!.options?.resume).toBeUndefined()
-    expect(calls[1]!.options?.resume).toBe("s1")
-  })
-
-  it("turns off background tasks, so nothing an agent leaves running can answer its session's next resume", async () => {
-    const { query, calls } = stubQuery([success({ summary: "done" })])
-    const e = engine(query)
-
-    await e.run(e.start(Flow.parse(agentFlow({ prompt: "go" })), {}))
-
-    expect(calls[0]!.options?.settings).toEqual({ env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" } })
-    expect(calls[0]!.options?.env).toBeUndefined()
-  })
-
-  it("starts fresh sessions by default", async () => {
-    const { query, calls } = stubQuery([success({ summary: "1" }), success({ summary: "2" })])
-    const e = engine(query)
-
-    await e.run(e.start(agentFlow({ prompt: "one" }, { prompt: "two" }), {}))
-
-    expect(calls.map(c => c.options?.resume)).toEqual([undefined, undefined])
-  })
-
-  it("fails the run when the agent stops early, and still counts its cost", async () => {
-    const { query } = stubQuery([{ subtype: "error_max_turns" }])
-    const e = engine(query)
-    const runId = e.start(agentFlow({ prompt: "go" }), {})
-
-    expect(await e.run(runId)).toEqual({ status: "failed", reason: "a1: agent stopped: error_max_turns" })
-    expect(log.read(runId).find(ev => ev.kind === "node.failed")).toMatchObject({ costUsd: 0.25 })
-  })
-
-  it("fails when the agent gives no structured output", async () => {
-    const { query } = stubQuery([{ subtype: "success" }])
-    const e = engine(query)
-
-    expect(await e.run(e.start(agentFlow({ prompt: "go" }), {}))).toMatchObject({ status: "failed" })
-  })
-
-  it("says what the agent said when it gives text but no structured output", async () => {
-    const { query } = stubQuery([{ subtype: "success", result: "Not logged in · Please run /login" }])
-    const e = engine(query)
-    const runId = e.start(agentFlow({ prompt: "go" }), {})
+  it("hands the provider the rendered prompt and model, the worktree, the node's limits and its tools", async () => {
+    const runner = new FakeRunner([{ result: fakeFinished({ summary: "ok" }) }])
+    const e = engine({ chatgpt: runner })
+    const runId = e.start(agentFlow([{ provider: "chatgpt", prompt: "Fix {{trigger.key}}", model: " {{trigger.model}} ", tools: ["Read", "Grep"], budgetUsd: 1.5, maxTurns: 9 }]), { key: "T-1", model: "m-1" })
     await e.run(runId)
 
-    expect(log.read(runId).find(ev => ev.kind === "node.failed")).toMatchObject({
-      reason: "agent returned no structured output: Not logged in · Please run /login",
+    expect(runner.requests[0]).toMatchObject({ prompt: "Fix T-1", model: "m-1", cwd: workspace, tools: ["Read", "Grep"], budgetUsd: 1.5, maxTurns: 9, output: schema })
+  })
+
+  // No reserve, so these see the executor's own capping; engine.test.ts covers the reserve.
+  it("caps a call at the node's budget while the run has more left, and at what the run has left when that is less", async () => {
+    const runner = new FakeRunner([{ result: fakeFinished({ summary: "ok" }, 0.25) }])
+    const e = engine({ claude: runner })
+    await e.run(e.start(agentFlow([{ budgetUsd: 2 }, { budgetUsd: 2 }], { budgetUsd: 2.1, reserveUsd: 0 }), {}))
+
+    expect(runner.requests.map(r => r.budgetUsd)).toEqual([2, expect.closeTo(1.85)])
+  })
+
+  it("fails naming the run budget when the run's cap stops the agent", async () => {
+    const runner = new FakeRunner([
+      { result: fakeFinished({ summary: "ok" }, 0.25) },
+      { result: { kind: "failed", reason: "agent stopped: error_max_budget_usd", cause: "agent:error_max_budget_usd", costUsd: 1.85 } },
+    ])
+    const e = engine({ chatgpt: runner })
+    const outcome = await e.run(e.start(agentFlow([{ provider: "chatgpt", budgetUsd: 2 }, { provider: "chatgpt", budgetUsd: 2 }], { budgetUsd: 2.1, reserveUsd: 0 }), {}))
+
+    expect(outcome).toEqual({ status: "failed", reason: "a2: agent stopped: the run budget of $2.1 ran out ($1.85 was left when it started)" })
+  })
+
+  it("fails the run when the agent stops early, keeping its cause and counting its cost", async () => {
+    const runner = new FakeRunner([{ result: { kind: "failed", reason: "agent stopped: error_max_turns", cause: "agent:error_max_turns", costUsd: 0.25 } }])
+    const e = engine({ claude: runner })
+    const runId = e.start(agentFlow([{}]), {})
+
+    expect(await e.run(runId)).toEqual({ status: "failed", reason: "a1: agent stopped: error_max_turns" })
+    expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "agent:error_max_turns", costUsd: 0.25 })
+  })
+
+  it("records each provider's log, output, session and cost the same way", async () => {
+    const runner = new FakeRunner([{ log: [{ kind: "text", text: "thinking" }, { kind: "tool", tool: "Bash", input: "ls" }], result: fakeFinished({ summary: "done" }, 0.4, "sess-9") }])
+    const e = engine({ chatgpt: runner })
+    const runId = e.start(agentFlow([{ provider: "chatgpt" }]), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.log").map(ev => ev.kind === "node.log" && ev.entry)).toEqual([{ kind: "text", text: "thinking" }, { kind: "tool", tool: "Bash", input: "ls" }])
+    expect(events(runId, "node.finished").find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).toMatchObject({ output: { summary: "done" }, costUsd: 0.4, sessionId: "sess-9" })
+  })
+
+  it("explains a provider stopped by the run's budget rather than the node's", async () => {
+    const runner = new FakeRunner([{ result: { kind: "failed", reason: "agent stopped: error_max_budget_usd", cause: "agent:error_max_budget_usd", costUsd: 1 } }])
+    const e = engine({ chatgpt: runner })
+    const runId = e.start(agentFlow([{ provider: "chatgpt", budgetUsd: 4 }], { budgetUsd: 1 }), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "agent:error_max_budget_usd", reason: expect.stringContaining("the run budget of $1 ran out") })
+  })
+
+  it("retries a provider's failure, resuming the session it left", async () => {
+    const runner = new FakeRunner([
+      { result: { kind: "failed", reason: "boom", cause: "agent:error_during_execution", costUsd: 0.1, sessionId: "s-1" } },
+      { result: fakeFinished({ summary: "second time" }) },
+    ])
+    const e = engine({ chatgpt: runner })
+    const runId = e.start(agentFlow([{ provider: "chatgpt", retry: { maxAttempts: 2, intervalSec: 0 } }]), {})
+
+    expect(await e.run(runId)).toMatchObject({ status: "succeeded" })
+    expect(runner.requests[1]!.resume).toBe("s-1")
+  })
+
+  it("fails a node whose provider isn't available, saying so", async () => {
+    const e = engine({ claude: new FakeRunner([{ result: fakeFinished({}) }]) })
+    const runId = e.start(agentFlow([{ provider: "chatgpt" }]), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "agent:not_configured", reason: expect.stringContaining("chatgpt") })
+  })
+
+  it("fails on a skill that isn't found, before any provider starts", async () => {
+    const runner = new FakeRunner([{ result: fakeFinished({}) }])
+    const e = engine({ chatgpt: runner })
+    const runId = e.start(agentFlow([{ provider: "chatgpt", skills: ["nowhere"] }]), {})
+    await e.run(runId)
+
+    expect(runner.requests).toEqual([])
+    expect(events(runId, "node.failed")[0]).toMatchObject({ reason: "unknown skills: nowhere" })
+  })
+
+  it("runs a Claude node and a ChatGPT node in the same worktree, both writing, both logging, the run's cost the sum of both", async () => {
+    const writes = (file: string) => (req: { cwd: string }) => writeFileSync(join(req.cwd, file), file)
+    const claude = new FakeRunner([{ log: [{ kind: "text", text: "building" }], act: writes("built.txt"), result: fakeFinished({ summary: "built" }, 0.75) }])
+    const chatgpt = new FakeRunner([{ log: [{ kind: "text", text: "reviewing" }], act: writes("reviewed.txt"), result: fakeFinished({ summary: "reviewed" }, 0.5) }])
+    const e = engine({ claude, chatgpt })
+    const runId = e.start(agentFlow([{}, { provider: "chatgpt" }]), {})
+
+    expect(await e.run(runId)).toMatchObject({ status: "succeeded" })
+    expect(chatgpt.requests[0]!.cwd).toBe(claude.requests[0]!.cwd)
+    expect(existsSync(join(workspace, "built.txt")) && existsSync(join(workspace, "reviewed.txt"))).toBe(true)
+    expect(events(runId, "node.log").map(ev => ev.kind === "node.log" && [ev.nodeId, ev.entry])).toEqual([["a1", { kind: "text", text: "building" }], ["a2", { kind: "text", text: "reviewing" }]])
+    const spent = events(runId, "node.finished").reduce((sum, ev) => sum + (ev.kind === "node.finished" ? ev.costUsd : 0), 0)
+    expect(spent).toBeCloseTo(1.25)
+  })
+
+  it("leaves the model to the provider when a templated one renders empty", async () => {
+    const runner = new FakeRunner([{ result: fakeFinished({ summary: "ok" }) }])
+    const e = engine({ claude: runner })
+    await e.run(e.start(agentFlow([{ model: "{{trigger.missing}}" }]), {}))
+
+    expect(runner.requests[0]!.model).toBeUndefined()
+  })
+
+  it("starts fresh by default, and resumes the node's own earlier session with session: resume", async () => {
+    const runner = new FakeRunner([{ result: fakeFinished({ summary: "1" }, 0.1, "s1") }, { result: fakeFinished({ summary: "2" }, 0.1, "s2") }])
+    const flow = Flow.parse({
+      ...agentFlow([{ session: "resume" }]),
+      edges: [{ id: "e0", from: "start", to: "a1" }, { id: "again", from: "a1", to: "a1", when: "output.summary = '1'", maxTraversals: 1 }],
+    })
+    const e = engine({ claude: runner })
+    await e.run(e.start(flow, {}))
+
+    expect(runner.requests.map(r => r.resume)).toEqual([undefined, "s1"])
+  })
+
+  it("resumes the session the engine asks for, even on a fresh node, and leaves it fresh otherwise", async () => {
+    const runner = new FakeRunner([{ result: fakeFinished({ summary: "ok" }) }])
+    const agent = new AgentExecutor({ library, runners: { claude: runner } })
+    const node = agentFlow([{ session: "fresh" }]).nodes[1] as Parameters<AgentExecutor["run"]>[0]
+    const ctx = { runId: "r", data: { run: { id: "r" }, trigger: {}, nodes: {} }, workspace, policy: agentFlow([]).policy, remainingUsd: 5, session: "s-old" }
+    await agent.run(node, { ...ctx, resumeSession: "s-failed" }, new AbortController().signal)
+    await agent.run(node, ctx, new AbortController().signal)
+
+    expect(runner.requests.map(r => r.resume)).toEqual(["s-failed", undefined])
+  })
+
+  it("keeps a provider's own message when the node's budget, not the run's, stopped it", async () => {
+    const runner = new FakeRunner([{ result: { kind: "failed", reason: "agent stopped: error_max_budget_usd", cause: "agent:error_max_budget_usd" } }])
+    const e = engine({ claude: runner })
+
+    expect(await e.run(e.start(agentFlow([{ budgetUsd: 2 }]), {}))).toEqual({ status: "failed", reason: "a1: agent stopped: error_max_budget_usd" })
+  })
+
+  it("records the skills a node was given, and hands them to the provider", async () => {
+    mkdirSync(join(workspace, ".claude/skills/review"), { recursive: true })
+    writeFileSync(join(workspace, ".claude/skills/review/SKILL.md"), "---\nname: review\n---\nRead it all.\n")
+    const runner = new FakeRunner([{ result: fakeFinished({ summary: "ok" }) }])
+    const e = engine({ chatgpt: runner })
+    const runId = e.start(agentFlow([{ provider: "chatgpt", skills: ["review"] }]), {})
+    await e.run(runId)
+
+    expect(runner.requests[0]!.skills.map(s => s.name)).toEqual(["review"])
+    expect(events(runId, "node.finished").find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).toMatchObject({
+      skills: [{ name: "review", source: "repo", hash: expect.stringMatching(/^[0-9a-f]{12}$/) }],
     })
   })
 
-  describe("run budget", () => {
-    const withBudget = (budgetUsd: number, ...agents: Record<string, unknown>[]) => {
-      const f = agentFlow(...agents)
-      f.policy.budgetUsd = budgetUsd
-      // No reserve, so these see the executor's own capping; engine.test.ts covers the reserve.
-      f.policy.reserveUsd = 0
+  it("prefers the repo's skill over the library's, and records where each came from", async () => {
+    const runner = new FakeRunner([{ result: fakeFinished({ summary: "ok" }) }])
+    const e = engine({ claude: runner })
+    const runId = e.start(agentFlow([{ skills: ["shared", "lib-only"] }]), {})
 
-      return f
-    }
-
-    it("caps a call at the node's budget while the run has more left", async () => {
-      const { query, calls } = stubQuery([success({ summary: "ok" })])
-      const e = engine(query)
-      await e.run(e.start(withBudget(5, { prompt: "go", budgetUsd: 2 }), {}))
-
-      expect(calls[0]!.options?.maxBudgetUsd).toBe(2)
-    })
-
-    it("caps a call at what is left of the run budget when that is less", async () => {
-      const { query, calls } = stubQuery([success({ summary: "ok" }), success({ summary: "ok" })])
-      const e = engine(query)
-      await e.run(e.start(withBudget(2.1, { prompt: "one", budgetUsd: 2 }, { prompt: "two", budgetUsd: 2 }), {}))
-
-      expect(calls[0]!.options?.maxBudgetUsd).toBe(2)
-      expect(calls[1]!.options?.maxBudgetUsd).toBeCloseTo(1.85)
-    })
-
-    it("fails naming the run budget when the run's cap stops the agent", async () => {
-      const { query } = stubQuery([success({ summary: "ok" }), { subtype: "error_max_budget_usd", total_cost_usd: 1.85 }])
-      const e = engine(query)
-      const outcome = await e.run(e.start(withBudget(2.1, { prompt: "one", budgetUsd: 2 }, { prompt: "two", budgetUsd: 2 }), {}))
-
-      expect(outcome).toEqual({ status: "failed", reason: "a2: agent stopped: the run budget of $2.1 ran out ($1.85 was left when it started)" })
-    })
-
-    it("keeps the node's own message when the node's cap stops the agent", async () => {
-      const { query } = stubQuery([{ subtype: "error_max_budget_usd" }])
-      const e = engine(query)
-
-      expect(await e.run(e.start(withBudget(5, { prompt: "go", budgetUsd: 2 }), {}))).toEqual({ status: "failed", reason: "a1: agent stopped: error_max_budget_usd" })
+    expect(await e.run(runId)).toMatchObject({ status: "succeeded" })
+    expect(runner.requests[0]!.skills.map(s => [s.name, s.source, s.sdkName])).toEqual([["shared", "repo", "shared"], ["lib-only", "library", "fl0:lib-only"]])
+    expect(events(runId, "node.finished").find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).toMatchObject({
+      skills: [{ name: "shared", source: "repo" }, { name: "lib-only", source: "library" }],
     })
   })
 
-  describe("failure cause", () => {
-    // The executor on its own; engine.test.ts covers the engine passing the cause on as a failure edge's output.kind.
-    async function failWith(results: Record<string, unknown>[], node: Record<string, unknown> = {}, remainingUsd = 5, extra: Record<string, string> = {}) {
-      const { query, calls } = stubQuery(results)
-      lastCalls = calls
-      const agent = new AgentExecutor({ library: fixture.library, query })
-      const flow = agentFlow({ prompt: "go", budgetUsd: 2, ...node })
-      const ctx = { runId: "r", data: { run: { id: "r" }, trigger: {}, nodes: {} }, workspace: fixture.workspace, policy: flow.policy, remainingUsd, ...extra }
+  it("lists every skill the repo and library offer, and changes a skill's hash when its files change", () => {
+    expect(library.names(workspace)).toEqual(["lib-only", "repo-only", "shared"])
+    const before = library.resolve(["shared"], workspace).skills[0]!.hash
+    writeSkill(join(workspace, ".claude/skills"), "shared", "Edited.")
 
-      return agent.run(flow.nodes[1] as Parameters<AgentExecutor["run"]>[0], ctx, new AbortController().signal)
-    }
-    let lastCalls: Call[] = []
-
-    it("hands back the session a failed attempt left, so a retry can resume it", async () => {
-      expect(await failWith([{ subtype: "error_during_execution" }])).toMatchObject({ kind: "failed", sessionId: "s1" })
-      expect(await failWith([{ subtype: "success" }])).toMatchObject({ kind: "failed", sessionId: "s1" })
-    })
-
-    it("resumes the session the engine asks for, even on a fresh node", async () => {
-      await failWith([{ subtype: "error_max_turns" }], { session: "fresh" }, 5, { resumeSession: "s-failed", session: "s-old" })
-
-      expect(lastCalls[0]!.options?.resume).toBe("s-failed")
-    })
-
-    it("reports what the agent does as it goes, through the run's log", async () => {
-      const entries: unknown[] = []
-      const query: QueryFn = async function* (params) {
-        yield { type: "system", subtype: "init", skills: params.options?.skills ?? [] } as SDKMessage
-        yield { type: "assistant", message: { content: [{ type: "text", text: "On it." }] } } as SDKMessage
-        yield { type: "result", subtype: "success", session_id: "s1", total_cost_usd: 0.1, structured_output: {} } as SDKMessage
-      }
-      const agent = new AgentExecutor({ library: fixture.library, query })
-      const flow = agentFlow({ prompt: "go", budgetUsd: 2 })
-      const ctx = { runId: "r", data: { run: { id: "r" }, trigger: {}, nodes: {} }, workspace: fixture.workspace, policy: flow.policy, remainingUsd: 5, log: (e: unknown) => entries.push(e) }
-
-      await agent.run(flow.nodes[1] as Parameters<AgentExecutor["run"]>[0], ctx, new AbortController().signal)
-
-      expect(entries).toEqual([{ kind: "text", text: "On it." }])
-    })
-
-    it("leaves a fresh node fresh when nothing asks for a resume", async () => {
-      await failWith([{ subtype: "error_max_turns" }], { session: "fresh" }, 5, { session: "s-old" })
-
-      expect(lastCalls[0]!.options?.resume).toBeUndefined()
-    })
-
-    it("names the SDK's stop reason", async () => {
-      expect(await failWith([{ subtype: "error_max_turns" }])).toMatchObject({ kind: "failed", cause: "agent:error_max_turns" })
-      expect(await failWith([{ subtype: "error_during_execution" }])).toMatchObject({ cause: "agent:error_during_execution" })
-    })
-
-    it("keeps the stop reason when the run budget stops the agent", async () => {
-      expect(await failWith([{ subtype: "error_max_budget_usd" }], {}, 1)).toMatchObject({
-        cause: "agent:error_max_budget_usd",
-        reason: expect.stringContaining("run budget"),
-      })
-    })
-
-    it("says plain agent for a failure the SDK gives no reason for", async () => {
-      expect(await failWith([{ subtype: "success" }])).toMatchObject({ cause: "agent", reason: expect.stringContaining("no structured output") })
-      expect(await failWith([], { skills: ["ghost"] })).toMatchObject({ cause: "agent", reason: "unknown skills: ghost" })
-    })
-  })
-
-  describe("skills", () => {
-    it("prefers the repo's skill and loads library skills through the library plugin", async () => {
-      const { query, calls } = stubQuery([success({ summary: "ok" })])
-      const e = engine(query)
-      const runId = e.start(agentFlow({ prompt: "go", skills: ["shared", "lib-only"] }), {})
-
-      expect(await e.run(runId)).toMatchObject({ status: "succeeded" })
-      expect(calls[0]!.options?.skills).toEqual(["shared", "fl0:lib-only"])
-      expect(calls[0]!.options?.plugins).toEqual([{ type: "local", path: fixture.library.dir }])
-
-      const finished = log.read(runId).find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")
-      expect(finished).toMatchObject({
-        skills: [
-          { name: "shared", source: "repo", hash: expect.stringMatching(/^[0-9a-f]{12}$/) },
-          { name: "lib-only", source: "library", hash: expect.stringMatching(/^[0-9a-f]{12}$/) },
-        ],
-      })
-    })
-
-    it("fails the node without starting an agent when a skill is unknown", async () => {
-      const { query, calls } = stubQuery([success({ summary: "ok" })])
-      const e = engine(query)
-
-      expect(await e.run(e.start(agentFlow({ prompt: "go", skills: ["nope"] }), {}))).toEqual({
-        status: "failed",
-        reason: "a1: unknown skills: nope",
-      })
-      expect(calls).toHaveLength(0)
-    })
-
-    it("fails when the agent's session didn't load a pinned skill", async () => {
-      const { query } = stubQuery([success({ summary: "ok" })], ["repo-only"])
-      const e = engine(query)
-
-      expect(await e.run(e.start(agentFlow({ prompt: "go", skills: ["repo-only", "lib-only"] }), {}))).toEqual({
-        status: "failed",
-        reason: "a1: skills did not load: lib-only",
-      })
-    })
-
-    it("lists every skill the repo and library offer", () => {
-      expect(fixture.library.names(fixture.workspace)).toEqual(["lib-only", "repo-only", "shared"])
-    })
-
-    it("changes a skill's hash when its files change", () => {
-      const before = fixture.library.resolve(["shared"], fixture.workspace).skills[0]!.hash
-      writeSkill(join(fixture.workspace, ".claude/skills"), "shared", "Edited.")
-
-      expect(fixture.library.resolve(["shared"], fixture.workspace).skills[0]!.hash).not.toBe(before)
-    })
+    expect(library.resolve(["shared"], workspace).skills[0]!.hash).not.toBe(before)
   })
 })

@@ -4,6 +4,7 @@ import { z } from "zod"
 import { Flow, isFailure, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode, type HumanOptions } from "./schema.ts"
 import { isKnownRef } from "./references.ts"
 import { templateRefs } from "./templates.ts"
+import { providerOf } from "./providers.ts"
 
 export type Issue = { path: string; message: string }
 
@@ -41,6 +42,7 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkTemplates(flow),
     ...checkBranch(flow),
     ...checkSkills(flow, context.skills),
+    ...checkProviderTools(flow),
     ...checkAdapters(flow, context.adapters),
     ...checkChannels(flow, context.adapters),
     ...checkGuard(flow),
@@ -83,6 +85,17 @@ export function deadEnds({ nodes, edges }: Pick<Flow, "nodes" | "edges">): Issue
   return nodes
     .filter(n => n.type !== "end" && !edges.some(e => e.from === n.id))
     .map(n => ({ path: `nodes.${n.id}`, message: `${n.id} has nowhere to go; add an End` }))
+}
+
+// A tool the provider can't honour would be quietly dropped, so a reader limited to reading must say only what it can enforce.
+function checkProviderTools({ nodes }: Flow): Issue[] {
+  return nodes.flatMap(node => {
+    if (node.type !== "agent") return []
+    const { id, tools } = providerOf(node)
+    if (tools === "any") return []
+
+    return node.tools.filter(t => !tools.includes(t)).map(t => ({ path: `nodes.${node.id}.tools`, message: `${id} can't use tool "${t}"; it takes ${tools.join(", ")}` }))
+  })
 }
 
 function checkSkills({ nodes }: Flow, known?: readonly string[]): Issue[] {

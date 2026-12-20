@@ -3,7 +3,7 @@ import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import type { FlowEdge } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import type { NodeLogEntry, RunContext } from "../executor.ts"
-import type { QueryFn } from "./agent.ts"
+import type { QueryFn } from "../providers/claude.ts"
 import { JUDGE_MODEL, JudgeExecutor } from "./judge.ts"
 
 type Call = { prompt: string; options?: Options }

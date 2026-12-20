@@ -90,7 +90,7 @@ describe("fl0.yaml", () => {
   it("stops on an unknown key or a wrong type, naming the key and what was expected", () => {
     expect(() => load(folder({ yaml: "claude:\n  confgDir: ~/.claude-team\n" }))).toThrow(new ConfigError("fl0.yaml: claude.confgDir: unknown key; expected one of configDir"))
     expect(() => load(folder({ yaml: "db: 3\n" }))).toThrow("fl0.yaml: db: expected string")
-    expect(() => load(folder({ yaml: "dbs: x\n" }))).toThrow(/fl0\.yaml: dbs: unknown key; expected one of claude, db, flows, worktrees, adapters/)
+    expect(() => load(folder({ yaml: "dbs: x\n" }))).toThrow(/fl0\.yaml: dbs: unknown key; expected one of claude, chatgpt, db, flows, worktrees, adapters/)
   })
 
   it("names a YAML syntax error by its line and code, not by the line's text", () => {
@@ -151,6 +151,23 @@ describe("fl0 config", () => {
     expect(out).not.toMatch(/fake-/)
     expect(out).toMatch(/FL0_GITHUB_REPO\s+acme\/widgets\s+env/)
     expect(out).toMatch(/FL0_ROCKETCHAT_URL\s+https:\/\/chat\.example\.com\s+env/)
+  })
+
+  it("shows ChatGPT's folder from chatgpt.configDir, and its API key masked", () => {
+    const dir = folder({ yaml: "chatgpt: { configDir: ~/.codex-team }\n", dotenv: "OPENAI_API_KEY=sk-fake-key\n" })
+    const config = load(dir)
+    const out = config.describe({}, {}).join("\n")
+
+    expect(value(config, "CODEX_HOME")).toEqual({ name: "CODEX_HOME", value: `${home}/.codex-team`, source: "fl0.yaml", key: "chatgpt.configDir" })
+    expect(out).toMatch(new RegExp(`CODEX_HOME\\s+${home}/.codex-team\\s+fl0.yaml chatgpt.configDir`))
+    expect(out).toMatch(/OPENAI_API_KEY\s+\*\*\*\*\s+\.env/)
+    expect(out).not.toMatch(/sk-fake-key/)
+  })
+
+  it("shows ChatGPT as missing when neither its folder nor a key is set", () => {
+    const out = load(folder({ yaml: "" })).describe({}, {}).join("\n")
+
+    expect(out).toMatch(/OPENAI_API_KEY\s+missing\s+for ChatGPT, set chatgpt\.configDir in fl0\.yaml or OPENAI_API_KEY in \.fl0\/\.env/)
   })
 
   it("says Claude Code's own folder is used when nothing sets one", () => {
