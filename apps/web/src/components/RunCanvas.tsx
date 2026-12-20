@@ -1,6 +1,6 @@
-import { Controls, MiniMap, ReactFlow, useReactFlow, type Dimensions, type NodeChangeset } from "@xyflow/react"
+import { Controls, MiniMap, ReactFlow, useReactFlow, type Dimensions, type NodeChangeset, type Viewport } from "@xyflow/react"
 import { TriangleAlert, X } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { Flow, FlowNode } from "@fl0/graph"
 import { api, type RunFlow } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
@@ -29,12 +29,23 @@ const edgeTypes = { loop: LoopEdge, bend: BendEdge, run: RunEdge, smoothstep: Sm
 type Loaded = { state: "loading" } | { state: "error"; message: string } | ({ state: "flow" } & RunFlow)
 
 // One Run on the Flow it ran on: a canvas nothing can be changed on, the Run's steps beside it, and a Node's log when one is picked.
-export function RunCanvas({ run }: { run: RunSummary }) {
-  // Keyed, so another Run starts with nothing picked, measured or loaded.
-  return <RunView key={run.id} run={run} />
+// compact shows the canvas alone, for two side by side; viewport and onViewportChange let them pan and zoom together.
+export type RunCanvasProps = {
+  run: RunSummary
+  compact?: boolean
+  viewport?: Viewport
+  onViewportChange?: (viewport: Viewport) => void
 }
 
-function RunView({ run }: { run: RunSummary }) {
+// A side-by-side pane is narrow, so the compact fit leaves room for every Node; xyflow reads a bare number as pixels.
+export const COMPACT_FIT = { padding: "10%" } as const
+
+export function RunCanvas(props: RunCanvasProps) {
+  // Keyed, so another Run starts with nothing picked, measured or loaded.
+  return <RunView key={props.run.id} {...props} />
+}
+
+function RunView({ run, compact = false, viewport, onViewportChange }: RunCanvasProps) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" })
   const [picked, setPicked] = useState<string>()
   const [measured, setMeasured] = useState<Map<string, Dimensions>>(new Map())
@@ -62,6 +73,18 @@ function RunView({ run }: { run: RunSummary }) {
   useEffect(() => {
     if (picked) frame(picked)
   }, [picked])
+
+  // A shared viewport is set by the first fit, made from estimated sizes; once the Nodes are measured, fit again.
+  const fitted = useRef(false)
+  useEffect(() => {
+    if (!compact || fitted.current || !flow || !measured.size) return
+    const timer = setTimeout(() => {
+      fitted.current = true
+      void fitView(COMPACT_FIT)
+    }, 250)
+
+    return () => clearTimeout(timer)
+  }, [compact, flow, measured])
 
   const view = useMemo(() => {
     if (!flow) return { nodes: [], edges: [] }
@@ -97,6 +120,7 @@ function RunView({ run }: { run: RunSummary }) {
           ref={zoom.ref}
           onInit={zoom.onInit}
           onMove={zoom.onMove}
+          {...(viewport && onViewportChange ? { viewport, onViewportChange } : {})}
           nodesDraggable={false}
           nodesConnectable={false}
           nodesFocusable={false}
@@ -107,13 +131,15 @@ function RunView({ run }: { run: RunSummary }) {
           deleteKeyCode={null}
           forceColorMode="dark"
           fitView
+          {...(compact ? { fitViewOptions: COMPACT_FIT } : {})}
           // Lower than the editor's: the whole of a long Flow has to fit beside two side columns.
-          minZoom={0.1}
-          onNodeClick={(_, n) => n.type === "step" && setPicked(n.id)}
+          // Half the width again in a side-by-side compare, so a long Flow can still be seen whole.
+          minZoom={compact ? 0.03 : 0.1}
+          onNodeClick={(_, n) => !compact && n.type === "step" && setPicked(n.id)}
           onPaneClick={() => setPicked(undefined)}
         >
           <Controls showInteractive={false} />
-          <MiniMap pannable zoomable nodeColor={runColor} nodeStrokeWidth={0} nodeBorderRadius={4} />
+          {!compact && <MiniMap pannable zoomable nodeColor={runColor} nodeStrokeWidth={0} nodeBorderRadius={4} />}
         </ReactFlow>
         {!loaded.exact && (
           <span
@@ -124,14 +150,14 @@ function RunView({ run }: { run: RunSummary }) {
           </span>
         )}
       </div>
-      <RunPanel
+      {!compact && <RunPanel
         overlay={overlay}
         labelOf={id => nodeOf(id)?.label ?? id}
         subject={run.subject}
         picked={picked}
         onPick={setPicked}
         actions={<StopRunButton run={run} flowName={loaded.flow.name || run.flowId} overlay={overlay} />}
-      />
+      />}
       {picked && (
         <NodeRunLog
           key={picked}

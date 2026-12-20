@@ -7,7 +7,7 @@ import type { Flow } from "@fl0/graph"
 import type { RunFlow } from "../lib/api.ts"
 import { emptyFlow } from "../lib/draft.ts"
 import type { RunSummary } from "../lib/runLog.ts"
-import { RunCanvas } from "./RunCanvas.tsx"
+import { COMPACT_FIT, RunCanvas } from "./RunCanvas.tsx"
 
 // So act() flushes React's work in this test environment.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -57,11 +57,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mount() {
+async function mount(props: Partial<Parameters<typeof RunCanvas>[0]> = {}) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
-  await act(async () => root.render(<ReactFlowProvider><RunCanvas run={run} /></ReactFlowProvider>))
+  await act(async () => root.render(<ReactFlowProvider><RunCanvas run={run} {...props} /></ReactFlowProvider>))
   unmount = () => { act(() => root.unmount()); host.remove() }
 }
 
@@ -198,5 +198,21 @@ describe("RunCanvas", () => {
     await mount()
 
     expect(host.querySelector(".badge-warning.absolute")?.textContent).toBe("v3 not kept · showing the current Flow")
+  })
+
+  it("follows a viewport it is given and, compact, shows only the canvas", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount({ compact: true, viewport: { x: 10, y: 20, zoom: 0.5 }, onViewportChange: () => {} })
+    await act(async () => {})
+
+    expect(host.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform).toBe("translate(10px,20px) scale(0.5)")
+    expect(host.querySelector("aside")).toBeNull()
+    expect(host.querySelector(".react-flow__minimap")).toBeNull()
+  })
+
+  it("fits a compact canvas with room around the Flow, so no Node touches a pane's edge", () => {
+    // xyflow reads a bare number as pixels, floored, so 0.15 would be no room at all.
+    expect(COMPACT_FIT.padding).toMatch(/^\d+%$/)
+    expect(parseFloat(COMPACT_FIT.padding)).toBeGreaterThanOrEqual(8)
   })
 })

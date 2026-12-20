@@ -174,3 +174,30 @@ describe("RunList", () => {
     expect(host.querySelector("select")).toBeNull()
   })
 })
+
+describe("RunList ticking", () => {
+  it("ticks a Run from its checkbox without selecting it, and labels the two ticked A and B", () => {
+    const onTick = vi.fn()
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    act(() => root.render(<RunList runs={runs} flowNames={flowNames} onSelect={onSelect} ticked={["broke", "done"]} onTick={onTick} />))
+
+    const box = (id: string) => host.querySelector<HTMLInputElement>(`input[type=checkbox][data-tick="${id}"]`)!
+    expect(box("done").checked).toBe(true)
+    expect(box("going").checked).toBe(false)
+    expect(host.querySelector(`[data-tick-label="broke"]`)?.textContent).toBe("A")
+    expect(host.querySelector(`[data-tick-label="done"]`)?.textContent).toBe("B")
+
+    click(box("going"))
+    expect(onTick).toHaveBeenCalledWith("going")
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it("shows no checkboxes when ticking isn't offered", () => {
+    render(runs)
+
+    expect(host.querySelector("input[type=checkbox]")).toBeNull()
+  })
+})

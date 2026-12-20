@@ -22,7 +22,8 @@ export function App() {
   const last = useRef<{ flowId?: string; runId?: string }>({})
 
   if (route.page === "flows" && route.flowId) last.current.flowId = route.flowId
-  if (route.page === "runs") last.current.runId = route.runId
+  // A compare shows no one Run, so the Run open before it stays the one to come back to.
+  if (route.page === "runs" && !route.compare) last.current.runId = route.runId
 
   function onGo(page: Route["page"]) {
     go(page === "flows" ? { page, flowId: last.current.flowId } : { page, runId: last.current.runId })
@@ -41,7 +42,15 @@ export function App() {
       {route.page === "flows"
         // A URL without a Flow is one the editor fills in itself, so back doesn't land on it again.
         ? <EditorPage flowId={route.flowId} onFlow={flowId => go({ page: "flows", flowId }, !route.flowId)} nav={nav} />
-        : <RunsPage runId={route.runId} onSelect={runId => go({ page: "runs", runId })} nav={nav} />}
+        : (
+          <RunsPage
+            runId={route.runId}
+            compare={route.compare}
+            onSelect={runId => go({ page: "runs", runId })}
+            onCompare={compare => go(compare ? { page: "runs", compare } : { page: "runs", runId: last.current.runId })}
+            nav={nav}
+          />
+        )}
       {/* Questions come from any run, whichever page shows. */}
       <HumanQuestions />
     </ReactFlowProvider>

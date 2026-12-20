@@ -26,12 +26,17 @@ vi.mock("../components/RunCanvas.tsx", async () => {
   }
 })
 
+vi.mock("../components/RunCompare.tsx", () => ({
+  RunCompare: ({ ids }: { ids: [string, string] }) => <div data-testid="compare">{ids.join(" vs ")}</div>,
+}))
+
 const run = (id: string, status: string, startedAt: string): RunSummary => ({ id, flowId: "ticket", flowVersion: 2, status, startedAt })
 const list = [run("r1", "running", "2026-12-17T09:50:00Z"), run("r2", "succeeded", "2026-12-17T09:00:00Z")]
 
 let host: HTMLDivElement
 let unmount = () => {}
 const onSelect = vi.fn()
+const onCompare = vi.fn()
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -39,6 +44,7 @@ beforeEach(() => {
   runs.mockReset().mockResolvedValue(list)
   flows.mockReset().mockResolvedValue([{ id: "ticket", name: "Ticket to PR", ok: true }])
   onSelect.mockReset()
+  onCompare.mockReset()
   mounted.length = 0
 })
 afterEach(() => {
@@ -48,12 +54,12 @@ afterEach(() => {
 })
 
 let rerender: (runId?: string) => Promise<void>
-async function mount(runId?: string) {
+async function mount(runId?: string, compare?: [string, string]) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
   unmount = () => { act(() => root.unmount()); host.remove() }
-  rerender = id => act(async () => root.render(<RunsPage runId={id} onSelect={onSelect} nav={<nav>tabs</nav>} />))
+  rerender = id => act(async () => root.render(<RunsPage runId={id} compare={compare} onSelect={onSelect} onCompare={onCompare} nav={<nav>tabs</nav>} />))
   await rerender(runId)
 }
 
@@ -133,5 +139,42 @@ describe("RunsPage", () => {
     await mount()
 
     expect(host.querySelector("aside")!.textContent).toContain("ticket")
+  })
+
+  it("compares two ticked Runs, the oldest tick giving way to a third", async () => {
+    const third = run("r3", "failed", "2026-12-17T08:00:00Z")
+    runs.mockResolvedValue([...list, third])
+    await mount()
+    const compare = () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Compare"))!
+    const tick = (id: string) => act(() => host.querySelector(`input[data-tick="${id}"]`)!.dispatchEvent(new MouseEvent("click", { bubbles: true })))
+
+    expect(compare()).toBeUndefined()
+    await tick("r2")
+    expect(compare().disabled).toBe(true)
+    await tick("r1")
+    await tick("r3")
+    act(() => compare().click())
+
+    expect(onCompare).toHaveBeenCalledWith(["r1", "r3"])
+    expect(onSelect).not.toHaveBeenCalled()
+  })
+
+  it("won't compare Runs of two different Flows, and says why", async () => {
+    runs.mockResolvedValue([...list, { ...run("r9", "succeeded", "2026-12-17T07:00:00Z"), flowId: "review" }])
+    await mount()
+    const compare = () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Compare"))!
+    const tick = (id: string) => act(() => host.querySelector(`input[data-tick="${id}"]`)!.dispatchEvent(new MouseEvent("click", { bubbles: true })))
+
+    await tick("r2")
+    await tick("r9")
+    expect(compare().disabled).toBe(true)
+    expect(host.querySelector("[data-different-flows]")?.getAttribute("title")).toContain("same Flow")
+  })
+
+  it("shows the compare view for two Runs in the URL", async () => {
+    await mount(undefined, ["r1", "r2"])
+
+    expect(host.querySelector("[data-testid=compare]")?.textContent).toBe("r1 vs r2")
+    expect(host.querySelector("aside[aria-label=Runs]")).toBeNull()
   })
 })

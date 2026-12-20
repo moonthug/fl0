@@ -13,12 +13,17 @@ export type RunListProps = {
   onSelect(runId: string): void
   // A Run was stopped from its row, so the page can read the list again at once.
   onStopped?: () => void
+  // Runs ticked to compare, A first; without onTick the rows have no checkbox.
+  ticked?: string[]
+  onTick?: (runId: string) => void
+  // Above the list, such as the Compare bar.
+  header?: ReactNode
 }
 
 const PAGE = 50
 
 // The Runs page's left column: in progress first, then ended.
-export function RunList({ runs, flowNames, selected, onSelect, onStopped }: RunListProps) {
+export function RunList({ runs, flowNames, selected, onSelect, onStopped, ticked = [], onTick, header }: RunListProps) {
   const [flowId, setFlowId] = useState("")
   const [limit, setLimit] = useState(PAGE)
   const flows = useMemo(() => flowsOf(runs, flowNames), [runs, flowNames])
@@ -30,7 +35,7 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped }: RunL
 
   const row = (run: RunSummary) => (
     <li key={run.id}>
-      <RunRow run={run} flowName={flowNames[run.flowId] ?? run.flowId} selected={run.id === selected} now={now} onSelect={onSelect} onStopped={onStopped} />
+      <RunRow run={run} flowName={flowNames[run.flowId] ?? run.flowId} selected={run.id === selected} now={now} onSelect={onSelect} onStopped={onStopped} tick={onTick && { side: ticked.indexOf(run.id), onTick }} />
     </li>
   )
 
@@ -52,6 +57,7 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped }: RunL
           </select>
         </div>
       )}
+      {header}
 
       {runs.length === 0 ? (
         <div className="grid flex-1 place-items-center p-4 text-sm text-base-content/50">
@@ -88,7 +94,12 @@ function Section({ title, count, children }: { title: string; count: number; chi
   )
 }
 
-function RunRow({ run, flowName, selected, now, onSelect, onStopped }: { run: RunSummary; flowName: string; selected: boolean; now: number; onSelect(runId: string): void; onStopped?: () => void }) {
+type Tick = { side: number; onTick(runId: string): void }
+
+// Full class strings, so Tailwind sees them whole; A and B keep the colours the compare view gives them.
+export const SIDE_BADGE = ["badge badge-xs badge-primary font-mono", "badge badge-xs badge-secondary font-mono"] as const
+
+function RunRow({ run, flowName, selected, now, onSelect, onStopped, tick }: { run: RunSummary; flowName: string; selected: boolean; now: number; onSelect(runId: string): void; onStopped?: () => void; tick?: Tick }) {
   const title = run.subject ?? flowName
   const duration = runDurationMs(run, now)
   const details = [
@@ -108,6 +119,16 @@ function RunRow({ run, flowName, selected, now, onSelect, onStopped }: { run: Ru
         ? "flex items-center gap-1 border-l-2 border-primary bg-base-300 pr-2"
         : "flex items-center gap-1 border-l-2 border-transparent pr-2 hover:bg-base-300/60"}
     >
+      {tick && (
+        <input
+          type="checkbox"
+          className="checkbox checkbox-sm checkbox-secondary ml-3"
+          data-tick={run.id}
+          checked={tick.side >= 0}
+          onChange={() => tick.onTick(run.id)}
+          aria-label={`Tick ${run.subject ?? run.id} to compare`}
+        />
+      )}
       <button
         type="button"
         className="flex min-w-0 flex-1 items-start gap-2 py-2 pl-3 text-left"
@@ -118,7 +139,10 @@ function RunRow({ run, flowName, selected, now, onSelect, onStopped }: { run: Ru
         <StatusMark status={run.status} />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm" title={title}>{title}</span>
-          <span className="block truncate text-xs text-base-content/50" title={new Date(run.startedAt).toLocaleString()}>{details.join(" · ")}</span>
+          <span className="flex items-center gap-1 truncate text-xs text-base-content/50" title={new Date(run.startedAt).toLocaleString()}>
+            {tick && tick.side >= 0 && <span className={SIDE_BADGE[tick.side]} data-tick-label={run.id}>{tick.side ? "B" : "A"}</span>}
+            <span className="block truncate">{details.join(" · ")}</span>
+          </span>
         </span>
       </button>
       <StopRunButton run={run} flowName={flowName} onStopped={onStopped} />

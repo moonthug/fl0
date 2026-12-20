@@ -18,6 +18,8 @@ describe("parseRoute", () => {
     ["#/runs/r1", { page: "runs", runId: "r1" }],
     ["#/runs/a%2Fb%20c", { page: "runs", runId: "a/b c" }],
     ["#/runs/100%", { page: "runs", runId: "100%" }],
+    ["#/runs/compare/a1/b%2F2", { page: "runs", compare: ["a1", "b/2"] }],
+    ["#/runs/compare/a1", { page: "runs", runId: "compare" }],
     ["#/settings/x", { page: "flows" }],
   ])("reads %j", (hash, route) => {
     expect(parseRoute(hash)).toEqual(route)
@@ -30,6 +32,7 @@ describe("formatRoute", () => {
     { page: "flows", flowId: "ticket-to-pr" },
     { page: "runs" },
     { page: "runs", runId: "a/b c" },
+    { page: "runs", compare: ["a/1", "b 2"] },
   ])("is read back by parseRoute: %j", route => {
     expect(parseRoute(formatRoute(route))).toEqual(route)
   })
