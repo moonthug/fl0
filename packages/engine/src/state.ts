@@ -10,7 +10,7 @@ export class RunState {
   constructor(
     readonly flow: Flow,
     readonly runId: string,
-    private readonly events: Stamped[],
+    readonly events: Stamped[],
   ) {}
 
   get trigger(): unknown {

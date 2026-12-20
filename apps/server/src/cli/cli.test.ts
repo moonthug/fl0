@@ -2,12 +2,13 @@ import { spawnSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
-import { SqliteEventLog, openDb } from "@fl0/db"
+import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
+import { Flow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { nearest } from "./suggest.ts"
 
 const server = resolve(import.meta.dirname, "../..")
-const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "scorecard", "watch", "stop", "move-db", "release", "browse", "config"]
+const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "scorecard", "watch", "stop", "limit", "move-db", "release", "browse", "config"]
 
 // A fl0.yaml folder of its own, with its database where fl0 keeps it.
 function newFolder() {
@@ -138,6 +139,43 @@ describe("fl0 stop", () => {
     expect(code).toBe(1)
     expect(err).toContain("a name is needed")
     expect(run.reason()).toBeUndefined()
+  }, 30_000)
+})
+
+describe("fl0 limit", () => {
+  const at = { x: 0, y: 0 }
+  const flow = Flow.parse({
+    id: "t", name: "T", version: 1, policy: { budgetUsd: 13 },
+    nodes: [{ type: "trigger", id: "start", label: "Go", source: "manual", ...at }, { type: "script", id: "build", label: "Build", cmd: ["true"], retry: { maxAttempts: 3, on: ["script"] }, ...at }],
+    edges: [{ id: "s-b", from: "start", to: "build" }],
+  })
+  // A Run nobody drives, on a Flow version fl0.db recorded, that has spent $11.20.
+  const going = () => {
+    const folder = newFolder()
+    new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite"))).record(flow)
+    folder.log.append({ kind: "run.started", runId: "4eb6a602-0000-4000-8000-000000000000", flowId: "t", flowVersion: 1, trigger: {} })
+    folder.log.append({ kind: "node.finished", runId: "4eb6a602-0000-4000-8000-000000000000", nodeId: "build", output: {}, costUsd: 11.2 })
+
+    return folder
+  }
+
+  it("raises a Run's budget by its first 8 characters, and shows the limits in force", () => {
+    const run = going()
+
+    const raised = fl0In(run.dir, "limit", "4eb6a602", "--budget", "25", "--attempts", "build=5", "--by", "sam")
+    expect(raised).toMatchObject({ code: 0, out: "run 4eb6a602: budget $13 → $25, build attempts 3 → 5 ($11.20 spent)\n" })
+
+    const shown = fl0In(run.dir, "limit", "4eb6a602")
+    expect(shown.code).toBe(0)
+    expect(shown.out).toMatch(/^budget {3}\$25 {12}\(Flow: \$13, set by sam \d\d:\d\d\)\nbuild {4}5 attempts {5}\(Flow: -, 3\)\n$/)
+  }, 30_000)
+
+  it("refuses a budget below what the Run has spent, on stderr", () => {
+    const run = going()
+    const { code, err } = fl0In(run.dir, "limit", "4eb6a602", "--budget", "5")
+
+    expect(code).toBe(1)
+    expect(err).toContain("below the $11.20 the Run has spent")
   }, 30_000)
 })
 
