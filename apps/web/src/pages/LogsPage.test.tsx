@@ -21,6 +21,7 @@ const entries: LogEntry[] = [
 class FakeSocket {
   static all: FakeSocket[] = []
   onmessage?: (m: { data: string }) => void
+  onclose?: () => void
   closed = false
   constructor(readonly url: string) {
     FakeSocket.all.push(this)
@@ -82,6 +83,37 @@ describe("LogsPage", () => {
     expect(host.querySelector('[data-entry="run:cron1"]')!.textContent).toContain("nothing to do")
   })
 
+  it("shows why a Run failed when its Nodes don't say", async () => {
+    const failed: LogEntry = { kind: "run", at: 5, run: { id: "r-end", flowId: "bug-fix", status: "failed", reason: "could not make a worktree: branch held", startedAt: "2026-12-19T08:20:00Z", costUsd: 0, quiet: false }, nodes: [] }
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.startsWith("/api/flows") ? [] : { entries: [failed] }))))
+    await render({})
+
+    expect(host.querySelector('[data-entry="run:r-end"]')!.textContent).toContain("could not make a worktree: branch held")
+  })
+
+  it("keeps two watcher lines with the same time and message, told apart by their ids", async () => {
+    const line = (id: number): LogEntry => ({ kind: "watcher", at: 9, line: { id, at: 9, level: "info", kind: "watching", message: "watching ticket-to-pr" } })
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.startsWith("/api/flows") ? [] : { entries: [line(1), line(2)] }))))
+    await render({})
+
+    expect(host.querySelectorAll('[data-entry="watcher"]')).toHaveLength(2)
+  })
+
+  it("shows only the answer for the filters in the URL, however the requests finish", async () => {
+    const answers: Record<string, (body: unknown) => void> = {}
+    vi.stubGlobal("fetch", vi.fn((url: string) => url.startsWith("/api/flows")
+      ? Promise.resolve(new Response("[]"))
+      : new Promise<Response>(resolve => (answers[url] = body => resolve(new Response(JSON.stringify(body)))))))
+    await render({ flow: "old" })
+    await render({ flow: "new" })
+    const run = (id: string): LogEntry => ({ kind: "run", at: 1, run: { id, flowId: id, status: "succeeded", startedAt: "2026-12-19T08:00:00Z", costUsd: 1, quiet: false }, nodes: [] })
+
+    await act(async () => answers["/api/logs?flow=new"]!({ entries: [run("new-run")] }))
+    await act(async () => answers["/api/logs?flow=old"]!({ entries: [run("old-run")] }))
+
+    expect([...host.querySelectorAll("[data-entry]")].map(g => g.getAttribute("data-entry"))).toEqual(["run:new-run"])
+  })
+
   it("asks the API for the filters in the URL, and puts a changed filter back in it", async () => {
     await render({ flow: "ticket-to-pr", level: "fail", q: "PROJ" })
 
@@ -128,4 +160,22 @@ describe("LogsPage", () => {
     expect(FakeSocket.all.length).toBe(count + 1)
   })
 
+  it("says when the live stream drops, then reconnects and fetches what it missed", async () => {
+    vi.useFakeTimers()
+    try {
+      await render({})
+      const live = host.querySelector('button[aria-label="Live"]')!
+      const count = FakeSocket.all.length
+      const asked = fetched.filter(u => u.startsWith("/api/logs")).length
+
+      await act(async () => FakeSocket.all.at(-1)!.onclose?.())
+      expect(live.textContent).toContain("reconnecting")
+      await act(async () => void vi.advanceTimersByTime(3000))
+
+      expect(FakeSocket.all.length).toBe(count + 1)
+      expect(fetched.filter(u => u.startsWith("/api/logs")).length).toBe(asked + 1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

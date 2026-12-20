@@ -50,4 +50,15 @@ describe("/ws/logs", () => {
 
     expect(seen.map(e => e.run?.id ?? e.line?.ticket).sort()).toEqual(["PROJ-44", "r1"])
   })
+
+  it("closes the socket, and keeps serving, when a look for new lines fails", async () => {
+    const touched = log.touchedSince.bind(log)
+    log.touchedSince = () => { throw new Error("database is locked") }
+    const ws = new WebSocket(`ws://localhost:${port}/ws/logs`)
+    const closed = new Promise<number>(resolve => (ws.onclose = e => resolve(e.code)))
+
+    expect(await closed).toBe(1011)
+    log.touchedSince = touched
+    expect((await fetch(`http://localhost:${port}/api/health`)).ok).toBe(true)
+  })
 })

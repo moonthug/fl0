@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SqliteEventLog, WatcherLines, openDb } from "@fl0/db"
 import type { RunEvent } from "@fl0/engine"
-import { LogFollower, buildLogs, nodeOutput, parseLogFilter, type LogEntry, type LogSources } from "./logs.ts"
+import { LogFollower, buildLogs, nodeLines, nodeOutput, parseLogFilter, type LogEntry, type LogSources } from "./logs.ts"
 import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
 
@@ -124,6 +124,28 @@ describe("buildLogs", () => {
     expect(ids(buildLogs(s, parseLogFilter({ run: "r-old", limit: "3" })).entries)).toEqual(["started"])
   })
 
+  it("gives no port to an End Node, and the timeout port to an old timeout that named none", () => {
+    const at = "2026-12-19T08:00:00Z"
+    const lines = nodeLines([
+      { kind: "node.started", runId: "r", nodeId: "done", seq: 1, at },
+      { kind: "node.finished", runId: "r", nodeId: "done", output: {}, costUsd: 0, seq: 2, at },
+      { kind: "node.started", runId: "r", nodeId: "wait", seq: 3, at },
+      { kind: "node.timed-out", runId: "r", nodeId: "wait", reason: "no answer", seq: 4, at },
+    ] as never, [{ id: "done", type: "end" }, { id: "wait", type: "human" }])
+
+    expect(lines.find(l => l.nodeId === "done")!.port).toBeUndefined()
+    expect(lines.find(l => l.nodeId === "wait")!.port).toBe("timeout")
+  })
+
+  it("keeps a script's lines apart, as the executor logs one line per event", () => {
+    const events = [
+      { kind: "node.log", runId: "r", nodeId: "s", seq: 1, at: "2026-12-19T08:00:00Z", entry: { kind: "output", stream: "stdout", text: "1 passing" } },
+      { kind: "node.log", runId: "r", nodeId: "s", seq: 2, at: "2026-12-19T08:00:00Z", entry: { kind: "output", stream: "stderr", text: "1 failing" } },
+    ] as never
+
+    expect(nodeOutput(events, "s")).toBe("1 passing\n1 failing")
+  })
+
   it("gives a Node's whole output, masked", () => {
     const out = nodeOutput(sources().log.read("r-bad"), "tests")
 
@@ -181,6 +203,22 @@ describe("masking and search", () => {
     expect(text).not.toContain("hunter2-long")
   })
 
+  it("doesn't find a Run by a secret its subject held, since search sees only what the page shows", () => {
+    const s = { ...sources(), mask: (text: string) => text.replaceAll("hunter2-long", "****") }
+    tick()
+    s.log.append({ kind: "run.started", runId: "r-sub", flowId: "ticket-to-pr", flowVersion: 1, trigger: { issue: { key: "PROJ-13", title: "pw hunter2-long leaked" } } })
+
+    expect(ids(buildLogs(s, parseLogFilter({ q: "hunter2" })).entries)).toEqual([])
+    expect(ids(buildLogs(s, parseLogFilter({ q: "leaked" })).entries)).toEqual(["r-sub"])
+  })
+
+  it("reads a fractional or out-of-range number as none", () => {
+    expect(parseLogFilter({ limit: "2.5", before: "1e300" })).toMatchObject({ limit: 50 })
+    expect(parseLogFilter({ before: "1e300" }).before).toBeUndefined()
+    expect(parseLogFilter({ before: "-5" }).before).toBeUndefined()
+    expect(parseLogFilter({ before: "1797667200000", limit: "20" })).toMatchObject({ before: 1797667200000, limit: 20 })
+  })
+
   it("finds a Run by text that only its failed Node's output holds", () => {
     expect(ids(buildLogs(sources(), parseLogFilter({ q: "github_token" })).entries)).toEqual(["r-bad"])
   })
@@ -214,8 +252,14 @@ describe("maskSecrets", () => {
     expect(maskSecrets("API_KEY=abc123 ok")).toBe("API_KEY=**** ok")
     expect(maskSecrets("token sk-ant-api03-abcdefghijklmnop done")).toBe("token **** done")
     expect(maskSecrets("nothing here")).toBe("nothing here")
+    // Prose that only mentions tokens or credentials is a reason worth reading, not a secret.
+    expect(maskSecrets("input tokens: 182000 of 200000")).toBe("input tokens: 182000 of 200000")
+    expect(maskSecrets("Bad credentials: 401")).toBe("Bad credentials: 401")
+    expect(maskSecrets("GITHUB_TOKEN: abc123")).toBe("GITHUB_TOKEN: ****")
+    expect(maskSecrets(JSON.stringify({ ROCKETCHAT_PASSWORD: "pw-x1" }, null, 2))).not.toContain("pw-x1")
     expect(maskSecrets("pw hunter2-long and hunter2-longer", ["hunter2-long", "hunter2-longer"])).toBe("pw **** and ****")
     expect(maskDeep({ a: ["x hunter2-long"], n: 1, b: { c: "API_KEY=abc" } }, t => maskSecrets(t, ["hunter2-long"]))).toEqual({ a: ["x ****"], n: 1, b: { c: "API_KEY=****" } })
+    expect(maskDeep({ output: { password: "pw-x1", apiToken: "t-1", note: "ok" } }, t => t)).toEqual({ output: { password: "****", apiToken: "****", note: "ok" } })
   })
 })
 

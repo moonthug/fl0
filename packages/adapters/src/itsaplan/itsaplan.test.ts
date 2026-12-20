@@ -637,6 +637,10 @@ describe("issue.queue", () => {
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     expect(fake.calls.filter(c => c.tool === "list_issues").length).toBeGreaterThan(lists)
     expect(lookups()).toBe(first)
+
+    // Read again now and then, so a blocker that closed while another still blocks gives the new reason.
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+    expect(lookups()).toBeGreaterThan(first)
     stop()
   })
 

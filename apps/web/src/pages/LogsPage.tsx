@@ -1,7 +1,7 @@
 import { Asterisk, CircleCheck, CircleDot, CircleUser, CircleX, Database, Eye, GitBranch, Info, Link2, Loader, Plug, Power, Scale, Search, ShieldCheck, SquareTerminal, TriangleAlert, User, Workflow, type LucideIcon } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { api, type FlowSummary } from "../lib/api.ts"
-import { fetchLogs, fetchNodeOutput, formatCost, logsSocketUrl, mergeEntries, type LogEntry, type LogPage, type NodeLine, type RunGroup, type WatcherLine } from "../lib/logs.ts"
+import { entryKey, fetchLogs, fetchNodeOutput, formatCost, logsSocketUrl, mergeEntries, type LogEntry, type LogPage, type NodeLine, type RunGroup, type WatcherLine } from "../lib/logs.ts"
 import { formatRoute, logsHref, type LogsFilter } from "../lib/route.ts"
 import { formatDuration } from "../components/RunPanel.tsx"
 
@@ -44,6 +44,9 @@ const LEVEL_ICON: Record<WatcherLine["level"], { Icon: LucideIcon; className: st
   error: { Icon: CircleX, className: "size-4 shrink-0 text-error" },
 }
 
+// How long the page waits before reconnecting a stream that dropped.
+const RECONNECT_MS = 2000
+
 const clock = (at: number | string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
 
 const duration = (ms?: number) => (ms === undefined ? "" : ms < 10000 ? `${(ms / 1000).toFixed(1)}s` : formatDuration(ms))
@@ -59,14 +62,19 @@ export function LogsPage({ filter, onFilter, nav }: { filter: LogsFilter; onFilt
 
   useEffect(() => void api.flows().then(setFlows, () => {}), [])
 
+  // The filters now shown, so an answer to filters since changed is dropped rather than shown.
+  const current = useRef(key)
+  current.current = key
+
   const refresh = useCallback(async (keep: boolean) => {
     try {
       const page = await fetchLogs(filter)
+      if (current.current !== key) return
       setEntries(old => (keep ? mergeEntries(page.entries, old) : page.entries))
       if (!keep) setNext(page.next)
       setError(undefined)
     } catch (err) {
-      setError((err as Error).message)
+      if (current.current === key) setError((err as Error).message)
     }
     // key stands for filter without the Node it picks, which doesn't change what is fetched.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -74,23 +82,46 @@ export function LogsPage({ filter, onFilter, nav }: { filter: LogsFilter; onFilt
 
   useEffect(() => void refresh(false), [refresh])
 
-  // While live, new lines come over /ws/logs; on resuming, what arrived while paused is fetched first.
+  // While live, new lines come over /ws/logs; on resuming, or reconnecting after the stream dropped, what was missed is fetched first.
   const paused = useRef(false)
+  const [dropped, setDropped] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
-    if (!live) return void (paused.current = true)
+    if (!live) {
+      setDropped(false)
+      return void (paused.current = true)
+    }
     if (paused.current) void refresh(true)
     paused.current = false
     const socket = new WebSocket(logsSocketUrl(filter))
+    let retry: ReturnType<typeof setTimeout> | undefined
+    let done = false
+    // Shown as live again only once the stream is open.
+    socket.onopen = () => setDropped(false)
     socket.onmessage = m => setEntries(old => mergeEntries((JSON.parse(String(m.data)) as LogPage).entries, old))
+    socket.onclose = () => {
+      if (done) return
+      setDropped(true)
+      retry = setTimeout(() => {
+        paused.current = true
+        setAttempt(n => n + 1)
+      }, RECONNECT_MS)
+    }
 
-    return () => socket.close()
+    return () => {
+      done = true
+      clearTimeout(retry)
+      socket.close()
+    }
     // key stands for filter without the Node it picks.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [live, key])
+  }, [live, key, attempt])
 
   async function older() {
     if (next === undefined) return
+    const asked = key
     const page = await fetchLogs(filter, next)
+    if (current.current !== asked) return
     setEntries(old => mergeEntries(old, page.entries))
     setNext(page.next)
   }
@@ -120,7 +151,7 @@ export function LogsPage({ filter, onFilter, nav }: { filter: LogsFilter; onFilt
         <span className="flex-1" />
         <a className="btn btn-ghost btn-xs font-mono" href={logsHref(filter)} title="A link to this view"><Link2 className="size-3.5" aria-hidden />/logs</a>
         <button type="button" aria-label="Live" aria-pressed={live} className={live ? "btn btn-sm btn-success btn-soft" : "btn btn-sm btn-ghost"} onClick={() => setLive(on => !on)} title={live ? "Following new lines; click to pause" : "Paused; click to follow"}>
-          <span className={live ? "status status-success" : "status"} aria-hidden />live
+          <span className={live && !dropped ? "status status-success" : live ? "status status-warning" : "status"} aria-hidden />{live && dropped ? "reconnecting" : "live"}
         </button>
       </div>
       <main className="min-h-0 flex-1 overflow-y-auto">
@@ -128,7 +159,7 @@ export function LogsPage({ filter, onFilter, nav }: { filter: LogsFilter; onFilt
         {!error && !entries.length && <p className="p-8 text-center text-base-content/50">Nothing logged{Object.keys(filter).length ? " for these filters" : " yet"}.</p>}
         {entries.map(entry => entry.kind === "run"
           ? <RunEntry key={`run:${entry.run.id}`} run={entry.run} nodes={entry.nodes} picked={entry.run.id === filter.run || entry.run.id.startsWith(filter.run ?? "\0") ? filter.node : undefined} />
-          : <WatcherEntry key={`w:${entry.at}:${entry.line.message}`} line={entry.line} />)}
+          : <WatcherEntry key={entryKey(entry)} line={entry.line} />)}
         {next !== undefined && <div className="p-4 text-center"><button type="button" className="btn btn-sm btn-ghost" onClick={() => void older()}>Load older</button></div>}
       </main>
     </div>
@@ -184,6 +215,8 @@ function RunEntry({ run, nodes, picked }: { run: RunGroup; nodes: NodeLine[]; pi
         {/* Room for the Stop (FL0-169) and Retry (FL0-165) buttons beside the link. */}
         <a className="link link-hover text-xs font-medium" href={formatRoute({ page: "runs", runId: run.id })}>Open Run →</a>
       </div>
+      {/* Only when no failed Node already says why, as when the Run itself or its End failed. */}
+      {run.reason && run.status !== "succeeded" && !nodes.some(n => n.state === "failed") && <p className="mt-1 ml-[6.5rem] text-sm text-error">{run.reason}</p>}
       <ul className="mt-1 ml-[6.5rem]">
         {nodes.map(node => <NodeRow key={node.nodeId} runId={run.id} node={node} picked={node.nodeId === picked} />)}
       </ul>

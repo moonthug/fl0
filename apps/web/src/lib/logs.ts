@@ -17,7 +17,7 @@ export type NodeLine = {
 
 export type RunGroup = { id: string; flowId: string; status: string; subject?: string; startedAt: string; finishedAt?: string; reason?: string; durationMs?: number; costUsd: number; quiet: boolean }
 
-export type WatcherLine = { at: number; level: "info" | "warn" | "error"; kind: string; flowId?: string; trigger?: string; ticket?: string; runId?: string; message: string }
+export type WatcherLine = { id?: number; at: number; level: "info" | "warn" | "error"; kind: string; flowId?: string; trigger?: string; ticket?: string; runId?: string; message: string }
 
 export type LogEntry = { kind: "run"; at: number; run: RunGroup; nodes: NodeLine[] } | { kind: "watcher"; at: number; line: WatcherLine }
 
@@ -47,9 +47,12 @@ export async function fetchNodeOutput(runId: string, nodeId: string): Promise<st
   return ((await res.json()) as { output: string }).output
 }
 
+// What tells entries apart: a Run by its id, a watcher line by the id the database gave it.
+export const entryKey = (e: LogEntry) => (e.kind === "run" ? `run:${e.run.id}` : `w:${e.line.id ?? `${e.at}:${e.line.message}`}`)
+
 // Each entry once, newest first: a live line can be a newer copy of a Run the page already holds.
 export function mergeEntries(newer: LogEntry[], older: LogEntry[]): LogEntry[] {
-  const key = (e: LogEntry) => (e.kind === "run" ? `run:${e.run.id}` : `w:${e.at}:${e.line.message}`)
+  const key = entryKey
   const seen = new Set(newer.map(key))
 
   return [...newer, ...older.filter(e => !seen.has(key(e)))].sort((a, b) => b.at - a.at)

@@ -47,7 +47,13 @@ const LIMIT_MAX = 500
 
 const LEVELS: Record<LogLevel, WatcherLevel[] | undefined> = { all: undefined, warn: ["warn", "error"], fail: ["error"] }
 
-const num = (value: string | undefined): number | undefined => (value && Number.isFinite(Number(value)) ? Number(value) : undefined)
+// A whole number a Date can hold, so a bad one never reaches SQLite or new Date().
+const MAX_TIME = 8.64e15
+const num = (value: string | undefined): number | undefined => {
+  const n = value ? Number(value) : NaN
+
+  return Number.isSafeInteger(n) && n >= 0 && n <= MAX_TIME ? n : undefined
+}
 
 // The query of GET /api/logs, read leniently: an unknown level is everything, a bad number is none.
 export function parseLogFilter(query: Record<string, string | undefined>): LogFilter {
@@ -66,7 +72,7 @@ export function nodeOutput(events: Stamped[], nodeId: string, mask: (text: strin
   const streams = logs.filter(e => e.kind === "output").map(e => e.text ?? "")
   const said = logs.filter(e => e.kind === "text").at(-1)?.text
   const returned = mine.findLast(e => e.kind === "node.finished")?.output
-  const text = streams.length ? streams.join("") : said ?? (returned && Object.keys(returned).length ? JSON.stringify(returned, null, 2) : "")
+  const text = streams.length ? streams.join("\n") : said ?? (returned && Object.keys(returned).length ? JSON.stringify(returned, null, 2) : "")
 
   return mask(text)
 }
@@ -92,7 +98,9 @@ export function nodeLines(events: Stamped[], nodes: NodeInfo[], mask: (text: str
       line.state = "running"
     } else if (e.kind === "node.finished" || e.kind === "node.timed-out") {
       line.state = "finished"
-      line.port = e.port ?? "out"
+      // An End Node leaves on no port; an old timeout event named none, but the engine always takes the timeout port.
+      const port = e.port ?? (e.kind === "node.timed-out" ? "timeout" : line.type === "end" ? undefined : "out")
+      if (port) line.port = port
       if (e.kind === "node.timed-out") line.reason = mask(e.reason ?? "")
     } else if (e.kind === "node.failed") {
       line.state = "failed"
@@ -126,7 +134,8 @@ function runEntry(sources: LogSources, run: RunSummary, filter: LogFilter): LogE
   if (filter.nodeType && !nodes.length) return undefined
 
   if (filter.q) {
-    const haystack = [run.id, run.flowId, run.subject, run.reason, ...nodes.flatMap(n => [n.label, n.reason, n.output])].join("\n").toLowerCase()
+    // Masked, so whether a Run is found never tells a hidden value.
+    const haystack = [run.id, run.flowId, run.subject && sources.mask(run.subject), run.reason && sources.mask(run.reason), ...nodes.flatMap(n => [n.label, n.reason, n.output])].join("\n").toLowerCase()
     if (!haystack.includes(filter.q)) return undefined
   }
 

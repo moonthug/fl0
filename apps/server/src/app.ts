@@ -430,9 +430,16 @@ export function createServer(deps: AppDeps): { app: Hono; injectWebSocket: NodeW
       onOpen: (_event, ws) => {
         if (!sources) return ws.close(1011, "no engine")
         const follower = new LogFollower(sources, filter)
+        // A failed read would otherwise throw from the timer and end the whole server; it ends only this socket.
         timer = setInterval(() => {
-          const entries = follower.tick()
-          if (entries.length) ws.send(JSON.stringify({ entries }))
+          try {
+            const entries = follower.tick()
+            if (entries.length) ws.send(JSON.stringify({ entries }))
+          } catch (err) {
+            clearInterval(timer)
+            console.error(`/ws/logs: ${(err as Error).message}`)
+            ws.close(1011, "could not read the logs")
+          }
         }, deps.followMs ?? 1000)
       },
       onClose: () => clearInterval(timer),

@@ -172,6 +172,9 @@ export class Project {
 }
 
 // Ids are per project, so every lookup goes through get_project once per project key.
+// How long a blocked ticket's blockers are trusted before they are read again.
+const BLOCKERS_FRESH_MS = 30 * 60_000
+
 export class Plan {
   private projects = new Map<string, Promise<Project>>()
 
@@ -223,7 +226,7 @@ export class Plan {
   }
 
   // Each blocked ticket's reason, read once while it stays blocked, so a poll doesn't call get_issue for every one.
-  private readonly blockers = new Map<number, SkipReason>()
+  private readonly blockers = new Map<number, { reason: SkipReason; at: number }>()
 
   // As ready, and the tickets in those columns it left out, each with why: not delegated, blocked or held by a label.
   async readyWithSkips(projectKey: string, state: StateType, delegate?: string, type?: string): Promise<{ ready: Issue[]; skipped: { issue: Issue; reason: SkipReason }[] }> {
@@ -239,17 +242,18 @@ export class Plan {
     const ready: Issue[] = []
     const skipped: { issue: Issue; reason: SkipReason }[] = []
     // A ticket that left the blocked list is read afresh if it comes back; the rest are looked up together.
-    for (const id of this.blockers.keys()) if (!blockedIds.has(id)) this.blockers.delete(id)
+    const now = Date.now()
+    for (const [id, kept] of this.blockers) if (!blockedIds.has(id) || now - kept.at >= BLOCKERS_FRESH_MS) this.blockers.delete(id)
     const mine = (raw: RawIssue) => !raw.archived && (typeId === undefined || raw.typeId === typeId) && (memberId === undefined || raw.delegateUserId === memberId)
     const unread = columns.flat().filter(raw => mine(raw) && blockedIds.has(raw.id) && !this.blockers.has(raw.id))
-    await Promise.all(unread.map(async raw => this.blockers.set(raw.id, await this.blockedReason(project, raw.id))))
+    await Promise.all(unread.map(async raw => this.blockers.set(raw.id, { reason: await this.blockedReason(project, raw.id), at: now })))
 
     for (const raw of columns.flat()) {
       if (raw.archived || (typeId !== undefined && raw.typeId !== typeId)) continue
       const issue = project.toIssue(raw)
       const label = project.labelName(raw.labelIds.find(l => hold.has(l)))
       const reason: SkipReason | undefined = memberId !== undefined && raw.delegateUserId !== memberId ? { key: "not-delegated", text: `not delegated to ${delegate}` }
-        : blockedIds.has(raw.id) ? this.blockers.get(raw.id)!
+        : blockedIds.has(raw.id) ? this.blockers.get(raw.id)!.reason
           : label ? { key: `label:${label.toLowerCase()}`, text: `held by the label ${label}` }
             : undefined
       if (reason) skipped.push({ issue, reason })

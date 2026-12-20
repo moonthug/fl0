@@ -1,7 +1,8 @@
 // The names fl0 treats as secrets, in fl0 config and in any text the canvas shows.
 export const SECRET = /TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY|CREDENTIAL/
 
-const ASSIGNED = /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY|CREDENTIAL)[A-Za-z0-9_]*)(\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/gi
+// Upper case only, as a variable's name is, so prose such as "input tokens: 182000" is left alone; a JSON key's closing quote is allowed.
+const ASSIGNED = /\b([A-Z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY|CREDENTIAL)[A-Z0-9_]*)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|\S+)/g
 const SHAPES = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g
 const BEARER = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/g
 
@@ -18,7 +19,13 @@ export function maskSecrets(text: string, values: readonly string[] = []): strin
 export function maskDeep<T>(value: T, mask: (text: string) => string): T {
   if (typeof value === "string") return mask(value) as T
   if (Array.isArray(value)) return value.map(v => maskDeep(v, mask)) as T
-  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskDeep(v, mask)])) as T
+  // A field named as a secret, such as an Adapter's password, is hidden whatever its value.
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, typeof v === "string" && SECRET.test(snakeUpper(k)) ? "****" : maskDeep(v, mask)])) as T
+  }
 
   return value
 }
+
+// apiToken and api_token both read as API_TOKEN, so a camelCase key is judged as a variable's name would be.
+const snakeUpper = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toUpperCase()
