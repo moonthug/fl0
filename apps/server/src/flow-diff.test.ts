@@ -67,7 +67,7 @@ describe("resolveSide", () => {
   const setup = () => {
     const dir = mkdtempSync(join(tmpdir(), "fl0-diff-"))
     const versions = new FlowVersions(openDb(":memory:"))
-    versions.record(bugFix(17))
+    versions.record(bugFix(17), { source: "canvas" })
     writeFileSync(join(dir, "bug-fix.json"), JSON.stringify(bugFix(18)))
 
     return { dir, deps: { versions, folder: new FlowFolder(dir, () => []), cwd: dir } }

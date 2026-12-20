@@ -444,8 +444,8 @@ describe("fl0 flows diff", () => {
   const folderWithVersions = () => {
     const folder = newFolder()
     const versions = new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite")))
-    versions.record(bugFix(17))
-    versions.record(bugFix(18))
+    versions.record(bugFix(17), { source: "canvas" })
+    versions.record(bugFix(18), { source: "canvas" })
     writeFileSync(join(folder.dir, ".fl0", "flows", "bug-fix.json"), JSON.stringify(bugFix(18)))
 
     return folder
