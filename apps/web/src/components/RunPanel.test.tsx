@@ -86,7 +86,9 @@ describe("RunPanel's spend against its limit", () => {
   it("shows the badge, the Flow's mark and who raised it when the limit was changed for this Run", () => {
     const html = panel(live, raised)
     expect(html).toMatch(/Spent.*\$11\.20.*of \$25/)
-    expect(html).toContain("this Run")
+    const header = html.match(/<div data-spend-header[^>]*>(.*?)<\/div>/)?.[1] ?? ""
+    expect(header).toMatch(/of \$25<\/span><\/span><span class="badge[^"]*">this Run<\/span>/)
+    expect(html.match(/<p[^>]*>[^<]*Raised[^<]*<\/p>/)?.[0]).not.toContain("badge")
     expect(html).toContain("Flow&#x27;s own $13")
     expect(html).toContain("Raised to $25 by sam at 21:14")
   })

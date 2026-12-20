@@ -101,20 +101,19 @@ function RunSpend({ limits, editable, onChanged }: { limits: LimitsInForce; edit
 
   return (
     <section className="flex shrink-0 flex-col gap-2 rounded-box border border-base-300 bg-base-100 p-3" aria-label="Spend">
-      <div className="flex items-center gap-2">
+      <div data-spend-header="" className="flex items-center gap-2">
         <DollarSign size={14} className={near ? "shrink-0 text-error" : "shrink-0 opacity-60"} aria-hidden />
-        <p className="min-w-0 flex-1 whitespace-nowrap text-sm">
-          Spent <span className={near ? "text-base font-bold text-error" : "text-base font-bold"}>{usd(spentUsd)}</span> <span className="opacity-60">of {usd(budget.usd)}</span>
+        {/* Wraps rather than clips, so the badge stays in this row beside a narrow panel's Limit button. */}
+        <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 text-sm">
+          <span className="whitespace-nowrap">Spent <span className={near ? "text-base font-bold text-error" : "text-base font-bold"}>{usd(spentUsd)}</span> <span className="opacity-60">of {usd(budget.usd)}</span></span>
+          {overridden && <span className="badge badge-primary badge-soft badge-sm">this Run</span>}
         </p>
         {editable && <RunLimitControl limits={limits} onChanged={onChanged} />}
       </div>
       <SpendMeter spentUsd={spentUsd} limitUsd={budget.usd} flowUsd={overridden ? budget.flowUsd : undefined} size="panel" />
       {overridden && (
-        <p className="flex items-start gap-2 text-xs opacity-80">
-          <span className="badge badge-primary badge-soft badge-sm shrink-0">this Run</span>
-          <span>
-            {budget.usd >= budget.flowUsd ? "Raised" : "Lowered"} to {usd(budget.usd)} by {budget.by}{budget.at && ` at ${clockOf(budget.at)}`}
-          </span>
+        <p className="text-xs opacity-80">
+          {budget.usd >= budget.flowUsd ? "Raised" : "Lowered"} to {usd(budget.usd)} by {budget.by}{budget.at && ` at ${clockOf(budget.at)}`}
         </p>
       )}
     </section>
