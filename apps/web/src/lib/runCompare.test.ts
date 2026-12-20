@@ -88,6 +88,24 @@ describe("nodeVisits", () => {
   })
 })
 
+describe("an End that records a failure", () => {
+  const events = [
+    ev(0, { kind: "node.started", nodeId: "stop" }),
+    ev(1, { kind: "node.finished", nodeId: "stop", costUsd: 0, output: { outcome: "failed", reason: "review gave up" } }),
+  ]
+
+  it("counts as failed, with the End's reason, in the table and in its visit", () => {
+    expect(nodeStats(events, "stop")).toMatchObject({ status: "failed", reason: "review gave up", visits: 1 })
+    expect(nodeVisits(events, "stop")).toEqual([{ status: "failed", reason: "review gave up", output: { outcome: "failed", reason: "review gave up" } }])
+  })
+
+  it("still counts an End that succeeded as finished", () => {
+    const ok = [events[0]!, ev(1, { kind: "node.finished", nodeId: "stop", costUsd: 0, output: { outcome: "succeeded" } })]
+    expect(nodeStats(ok, "stop").status).toBe("finished")
+    expect(nodeVisits(ok, "stop")[0]!.status).toBe("finished")
+  })
+})
+
 describe("lineDiff on long outputs", () => {
   it("keeps the lines both share at either end, and marks a middle too long to align as removed then added", () => {
     const middle = (tag: string) => Array.from({ length: 3000 }, (_, i) => `${tag} ${i}`)

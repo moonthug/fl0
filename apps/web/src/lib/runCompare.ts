@@ -40,6 +40,14 @@ type FlowLike = { nodes: { id: string; label?: string }[] }
 
 type Ended = { nodeId: string; at: string; costUsd?: number; output?: unknown; port?: string; reason?: string }
 
+// The engine logs node.finished for every End, so an End whose outcome failed says so only in its output; its reason, or "failed".
+function endFailure(output: unknown): string | undefined {
+  if (typeof output !== "object" || output === null || (output as { outcome?: unknown }).outcome !== "failed") return undefined
+  const reason = (output as { reason?: unknown }).reason
+
+  return typeof reason === "string" && reason ? reason : "failed"
+}
+
 export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
   const stats: NodeStats = { status: "not reached", visits: 0, retries: 0, timeMs: 0, costUsd: 0 }
   let started: number | undefined
@@ -61,12 +69,13 @@ export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
       started = Date.parse(e.at)
     } else if (e.kind === "node.finished") {
       close()
-      stats.status = "finished"
+      const failure = endFailure(ended.output)
+      stats.status = failure === undefined ? "finished" : "failed"
       stats.costUsd += ended.costUsd ?? 0
       stats.output = ended.output
       stats.outputVisit = stats.visits
       stats.port = ended.port
-      stats.reason = undefined
+      stats.reason = failure
     } else if (e.kind === "node.timed-out") {
       // A timeout goes down the Node's timeout port; the engine logs node.failed after it only when there is no such Edge.
       close()
@@ -110,7 +119,10 @@ export function nodeVisits(events: RunEventView[], nodeId: string): VisitView[] 
     const visit = visits.at(-1)
     if (!visit) continue
     if (e.kind === "node.log" && ended.entry?.kind === "text" && ended.entry.text) visit.lastMessage = ended.entry.text
-    else if (e.kind === "node.finished") Object.assign(visit, { status: "finished", output: ended.output, port: ended.port })
+    else if (e.kind === "node.finished") {
+      const failure = endFailure(ended.output)
+      Object.assign(visit, failure === undefined ? { status: "finished", output: ended.output, port: ended.port } : { status: "failed", reason: failure, output: ended.output })
+    }
     else if (e.kind === "node.timed-out") Object.assign(visit, { status: "finished", output: { reason: ended.reason, kind: "timeout" }, port: ended.port ?? "timeout" })
     else if (e.kind === "node.failed") Object.assign(visit, { status: "failed", reason: ended.reason })
     else if (e.kind === "node.waiting") visit.status = "waiting"
