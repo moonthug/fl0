@@ -34,6 +34,15 @@ describe("canonicalFlow", () => {
     expect(canonicalFlow(flow(14, "Fix it properly"))).not.toBe(canonicalFlow(flow(14)))
   })
 
+  it("differs when a Node moves or an Edge bends, since layout is part of the graph as saved", () => {
+    const f = flow(14)
+    const moved = { ...f, nodes: f.nodes.map(n => (n.id === "fix" ? { ...n, x: 240 } : n)) }
+    const bent = { ...f, edges: f.edges.map(e => ({ ...e, points: [{ x: 10, y: 20 }] })) }
+
+    expect(canonicalFlow(moved)).not.toBe(canonicalFlow(f))
+    expect(canonicalFlow(bent)).not.toBe(canonicalFlow(f))
+  })
+
   it("keeps array order, which is part of the graph", () => {
     const f = flow(1)
 
