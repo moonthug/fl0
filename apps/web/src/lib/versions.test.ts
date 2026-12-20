@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { diffFlows } from "@fl0/graph"
+import { diffFlows, type Flow } from "@fl0/graph"
 import type { VersionSummary } from "./api.ts"
 import { bugFix, bugFixNext } from "./versions.fixtures.ts"
-import { collapse, compareView, defaultPair, diffStates, summary, versionRows } from "./versions.ts"
+import { collapse, compareView, defaultPair, diffStates, sideStates, summary, versionRows } from "./versions.ts"
 
 const row = (version: number, hash: string, rest: Partial<VersionSummary> = {}): VersionSummary => ({
   version, hash, savedAt: "2026-12-20T10:00:00.000Z", source: "canvas", by: null, note: null, parentVersion: version - 1 || null, parentHash: null, runs: 0, ...rest,
@@ -90,5 +90,30 @@ describe("compareView", () => {
     expect(view.nodes.map(n => n.id)).toEqual(["triage", "review", "give-up", "lint"])
     expect(view.nodes.find(n => n.id === "lint")).toMatchObject({ x: 300, y: 0 })
     expect(view.edges.map(e => e.id)).toEqual(["triage-review", "review-give-up", "triage-lint", "lint-review"])
+  })
+})
+
+describe("sideStates", () => {
+  // newEdge names an Edge `${from}-${to}`, so moving it to another port keeps its id.
+  const before = bugFix({
+    nodes: [...bugFix().nodes, { id: "approved", type: "decision", label: "Approved?", mode: "expr", expr: "true", x: 900, y: 0 } as Flow["nodes"][number]],
+    edges: [...bugFix().edges, { id: "approved-triage", from: "approved", port: "yes", to: "triage" }],
+  })
+  const after = { ...before, edges: before.edges.map(e => (e.id === "approved-triage" ? { ...e, port: "no" } : e)) }
+
+  it("marks an Edge moved to another port removed on the older canvas and added on the newer, by each one's own id", () => {
+    const { left, right } = sideStates(diffFlows(before, after), false, before, after)
+
+    expect(left.edges).toEqual({ "approved-triage": "removed" })
+    expect(right.edges).toEqual({ "approved-triage": "added" })
+  })
+
+  it("keeps removed things off the newer canvas and added things off the older", () => {
+    const { left, right } = sideStates(diffFlows(bugFix(), bugFixNext()), false, bugFix(), bugFixNext())
+
+    expect(left.nodes).toEqual({ review: "changed", lint: "removed" })
+    expect(right.nodes).toEqual({ review: "changed", "give-up": "added" })
+    expect(Object.values(left.edges)).toEqual(["removed", "removed"])
+    expect(Object.values(right.edges)).toEqual(["added", "added"])
   })
 })

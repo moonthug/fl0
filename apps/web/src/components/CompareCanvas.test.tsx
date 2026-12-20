@@ -91,4 +91,14 @@ describe("CompareCanvas", () => {
 
     expect(host.querySelectorAll(".react-flow")).toHaveLength(2)
   })
+
+  it("marks what went on the older pane and what came on the newer one", async () => {
+    await mount(bugFix(), bugFixNext())
+    click(host.querySelector('button[aria-label="Side by side"]')!)
+    const [older, newer] = [...host.querySelectorAll(".react-flow")]
+    const state = (pane: Element, id: string) => pane.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"] [data-diff]`)?.dataset.diff
+
+    expect([state(older!, "lint"), state(older!, "review")]).toEqual(["removed", "changed"])
+    expect([state(newer!, "give-up"), state(newer!, "review"), state(newer!, "lint")]).toEqual(["added", "changed", undefined])
+  })
 })

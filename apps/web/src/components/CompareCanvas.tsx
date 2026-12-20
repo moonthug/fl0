@@ -3,7 +3,7 @@ import { Columns2, Layers, Move, X } from "lucide-react"
 import { useCallback, useMemo, useState } from "react"
 import { diffFlows, type FieldChange, type Flow } from "@fl0/graph"
 import { useCatalog } from "../lib/catalog.ts"
-import { compareView, diffStates, type DiffState, type DiffStates } from "../lib/versions.ts"
+import { compareView, diffStates, sideStates, type DiffState, type DiffStates } from "../lib/versions.ts"
 import { NodeIcon } from "../nodes/icons.tsx"
 import { ReadOnlyCanvas, type CanvasView } from "./ReadOnlyCanvas.tsx"
 import { TextDiff } from "./TextDiff.tsx"
@@ -44,11 +44,6 @@ export const marked = (states: DiffStates) => (view: CanvasView): CanvasView => 
   }),
 })
 
-const only = (states: DiffStates, keep: DiffState[]): DiffStates => ({
-  nodes: Object.fromEntries(Object.entries(states.nodes).filter(([, s]) => keep.includes(s))),
-  edges: Object.fromEntries(Object.entries(states.edges).filter(([, s]) => keep.includes(s))),
-})
-
 type Props = { before: Flow; after: Flow; beforeLabel: string; afterLabel: string }
 
 // Two versions of a Flow on read-only canvases: the newer with what changed marked, or both side by side.
@@ -61,8 +56,9 @@ export function CompareCanvas({ before, after, beforeLabel, afterLabel }: Props)
   const states = useMemo(() => diffStates(diff, layout, after), [diff, layout, after])
   const merged = useMemo(() => compareView(before, after), [before, after])
   const overlay = useMemo(() => marked(states), [states])
-  const left = useMemo(() => marked(only(states, ["removed", "changed"])), [states])
-  const right = useMemo(() => marked(only(states, ["added", "changed"])), [states])
+  const sides = useMemo(() => sideStates(diff, layout, before, after), [diff, layout, before, after])
+  const left = useMemo(() => marked(sides.left), [sides])
+  const right = useMemo(() => marked(sides.right), [sides])
   const onViewport = useCallback((v: Viewport) => setViewport(v), [])
 
   return (

@@ -85,6 +85,30 @@ export function diffStates(diff: FlowDiff, showLayout: boolean, after?: Flow): D
   return { nodes, edges }
 }
 
+// Each canvas of a side-by-side pair, keyed by its own Flow's ids: the older shows what went and what changed, the newer what came and what changed.
+// A removed Edge keeps its plain id on the older canvas, even when the newer Flow reuses it for the Edge that replaced it.
+export function sideStates(diff: FlowDiff, showLayout: boolean, before: Flow, after: Flow): { left: DiffStates; right: DiffStates } {
+  const newer = diffStates(diff, showLayout, after)
+  const right: DiffStates = {
+    nodes: Object.fromEntries(Object.entries(newer.nodes).filter(([, s]) => s !== "removed")),
+    edges: Object.fromEntries(Object.entries(newer.edges).filter(([, s]) => s !== "removed")),
+  }
+  const ids = edgeIds(before)
+  const left: DiffStates = { nodes: {}, edges: {} }
+  if (showLayout) {
+    for (const moved of diff.layout.moved) {
+      if (!moved.startsWith("edge:")) left.nodes[moved] = "changed"
+      else if (ids.has(moved.slice(5))) left.edges[ids.get(moved.slice(5))!] = "changed"
+    }
+  }
+  for (const { id } of diff.nodes.changed) left.nodes[id] = "changed"
+  for (const { key } of diff.edges.changed) if (ids.has(key)) left.edges[ids.get(key)!] = "changed"
+  for (const n of diff.nodes.removed) left.nodes[n.id] = "removed"
+  for (const e of diff.edges.removed) left.edges[e.id] = "removed"
+
+  return { left, right }
+}
+
 // A removed Edge whose id the newer Flow reuses is drawn under another.
 const removedId = (edge: FlowEdge, after?: Flow) => (after?.edges.some(e => e.id === edge.id) ? `removed:${edge.id}` : edge.id)
 
