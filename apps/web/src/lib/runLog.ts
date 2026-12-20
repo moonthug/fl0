@@ -92,6 +92,22 @@ export function nodeAttempts(events: RunEventView[], nodeId: string): NodeLog[] 
   return logs
 }
 
+// Attempts of the Node's current pass, or of its last if it hasn't started again: the engine counts attempts again on each pass.
+export function passAttempts(events: RunEventView[], nodeId: string): number {
+  let current = 0
+  let last = 0
+  for (const e of events) {
+    if (e.nodeId !== nodeId) continue
+    if (e.kind === "node.started") current++
+    else if (e.kind === "node.finished") {
+      last = current
+      current = 0
+    }
+  }
+
+  return current || last
+}
+
 // The first of runs (newest first) the node ran in, read one at a time: a newer Run may not have reached the node yet.
 export async function newestNodeRun(runs: RunSummary[], nodeId: string, read: (runId: string) => Promise<RunEventView[]>): Promise<NodeRun | undefined> {
   for (const run of runs) {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type RunEventView, type RunSummary } from "./runLog.ts"
+import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, passAttempts, runLabel, type RunEventView, type RunSummary } from "./runLog.ts"
 
 const run = (id: string, flowId: string, startedAt: string): RunSummary => ({ id, flowId, flowVersion: 1, status: "succeeded", startedAt })
 
@@ -38,6 +38,36 @@ describe("flowRuns", () => {
 
   it("is empty when the Flow has no Run", () => {
     expect(flowRuns([run("b", "other", "2026-03-01T00:00:00Z")], "demo")).toEqual([])
+  })
+})
+
+describe("passAttempts", () => {
+  const started = (nodeId = "a") => ev({ kind: "node.started", nodeId })
+  const retrying = (nodeId = "a") => ev({ kind: "node.retrying", nodeId, reason: "exited 1" })
+  const finished = (nodeId = "a") => ev({ kind: "node.finished", nodeId, costUsd: 0 })
+
+  it("counts the attempts of one pass with retries", () => {
+    expect(passAttempts([started(), retrying(), started()], "a")).toBe(2)
+  })
+
+  it("counts only the current pass of a Node a loop sent back", () => {
+    expect(passAttempts([started(), finished(), started()], "a")).toBe(1)
+  })
+
+  it("counts the retries of the second pass", () => {
+    expect(passAttempts([started(), finished(), started(), retrying(), started()], "a")).toBe(2)
+  })
+
+  it("counts the pass that just finished when the Node has not started again", () => {
+    expect(passAttempts([started(), retrying(), started(), finished()], "a")).toBe(2)
+  })
+
+  it("ignores other Nodes' events", () => {
+    expect(passAttempts([started(), started("b"), finished("b"), started("b"), retrying(), started()], "a")).toBe(2)
+  })
+
+  it("is 0 for a Node that did not run", () => {
+    expect(passAttempts([started("b")], "a")).toBe(0)
   })
 })
 

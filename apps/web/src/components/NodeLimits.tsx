@@ -1,7 +1,7 @@
 import { CircleAlert } from "lucide-react"
 import { useEffect, useState } from "react"
 import { api, type NodeLimitValues, type NodeLimitsInForce } from "../lib/api.ts"
-import { nodeAttempts } from "../lib/runLog.ts"
+import { nodeAttempts, passAttempts } from "../lib/runLog.ts"
 import { useRun } from "../lib/useRun.ts"
 import { limitsVersion, usd, useLimits } from "../lib/useLimits.ts"
 import { SpendMeter } from "./SpendMeter.tsx"
@@ -161,5 +161,5 @@ export function NodeRunLimits({ runId, nodeId, finished }: { runId: string; node
 
   const attempts = nodeAttempts(events, nodeId)
 
-  return <NodeLimits key={`${runId}:${nodeId}`} runId={runId} nodeId={nodeId} limits={mine} spentUsd={attempts.at(-1)?.costUsd ?? 0} attemptsUsed={attempts.length} finished={finished} onChanged={refresh} />
+  return <NodeLimits key={`${runId}:${nodeId}`} runId={runId} nodeId={nodeId} limits={mine} spentUsd={attempts.at(-1)?.costUsd ?? 0} attemptsUsed={passAttempts(events, nodeId)} finished={finished} onChanged={refresh} />
 }

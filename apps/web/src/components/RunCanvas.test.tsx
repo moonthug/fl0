@@ -273,6 +273,30 @@ describe("RunCanvas", () => {
       expect(setLimits).toHaveBeenCalledWith("r1", { nodes: { build: { budgetUsd: 3 } } })
     })
 
+    it("counts the attempts of a looped Node's current pass, as the engine counts them again on each pass", async () => {
+      const three = { budgetUsd: 2, maxAttempts: 3, flow: { budgetUsd: 2, maxAttempts: 3 } }
+      limits.mockResolvedValue({ ...inForce, nodes: { build: three, plan: three } })
+      setLimits.mockResolvedValue({ kind: "applied", limits: inForce })
+      runFlow.mockResolvedValue({ flow, exact: true })
+      await mount()
+      const socket = FakeSocket.all[0]!
+      act(() => {
+        socket.send({ kind: "run.started" })
+        socket.send({ kind: "node.started", nodeId: "build" })
+        socket.send({ kind: "node.finished", nodeId: "build", costUsd: 1 })
+        socket.send({ kind: "node.started", nodeId: "build" })
+        vi.advanceTimersByTime(20)
+      })
+      await act(async () => {})
+
+      click(node("build"))
+      expect(log()?.querySelector('[aria-label="Limits"]')?.textContent).toContain("attempt 1 of 3")
+      type(attempts(), "1")
+      expect(log()!.querySelector('[role="alert"]')).toBeNull()
+      await act(async () => { [...log()!.querySelectorAll("button")].find(b => b.textContent === "Apply to this Run")!.click() })
+      expect(setLimits).toHaveBeenCalledWith("r1", { nodes: { build: { maxAttempts: 1 } } })
+    })
+
     it("starts afresh on another Node, so a value typed for one is never posted for the next", async () => {
       limits.mockResolvedValue(inForce)
       runFlow.mockResolvedValue({ flow, exact: true })

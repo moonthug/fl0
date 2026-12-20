@@ -72,4 +72,27 @@ describe("NodeRunLimits in the Inspector", () => {
     expect(host.textContent).not.toContain("waiting for the process driving the Run")
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Attempts"]')!.value).toBe("6")
   })
+
+  it("counts only the attempts of a looped Node's current pass, so attempts can be lowered to it", async () => {
+    limits.mockResolvedValue(inForce(3))
+    setLimits.mockResolvedValue({ kind: "applied", limits: inForce(1) })
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    await act(async () => root.render(<NodeRunLimits runId="r1" nodeId="build" finished={false} />))
+    await send({ kind: "node.started", nodeId: "build" })
+    await send({ kind: "node.finished", nodeId: "build", costUsd: 0 })
+    await send({ kind: "node.started", nodeId: "build" })
+    expect(host.textContent).toContain("attempt 1 of 3")
+
+    const input = host.querySelector<HTMLInputElement>('input[aria-label="Attempts"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "1")
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(host.textContent).not.toContain("Can't be below")
+    await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "Apply to this Run")!.click() })
+    expect(setLimits).toHaveBeenCalledWith("r1", { nodes: { build: { maxAttempts: 1 } } })
+  })
 })

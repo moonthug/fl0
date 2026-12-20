@@ -5,7 +5,7 @@ import type { Flow, FlowNode } from "@fl0/graph"
 import { api, type RunFlow } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { estimatedSize } from "../lib/layout.ts"
-import { nodeAttempts, type NodeLog, type RunSummary } from "../lib/runLog.ts"
+import { nodeAttempts, passAttempts, type NodeLog, type RunSummary } from "../lib/runLog.ts"
 import { isLive, withRun, type RunNodeStatus } from "../lib/runOverlay.ts"
 import { toFlow, type CanvasNode } from "../lib/toFlow.ts"
 import { useRefitOnPanel } from "../lib/useRefitOnPanel.ts"
@@ -171,6 +171,7 @@ function RunView({ run, compact = false, viewport, onViewportChange }: RunCanvas
           node={nodeOf(picked)}
           status={overlay.nodes[picked]?.status}
           attempts={nodeAttempts(events, picked)}
+          attemptsUsed={passAttempts(events, picked)}
           limits={limits?.nodes[picked] && limits}
           finished={!isLive(overlay)}
           onLimitsChanged={refresh}
@@ -197,6 +198,8 @@ type LogProps = {
   node?: FlowNode
   status?: RunNodeStatus
   attempts: NodeLog[]
+  // Attempts of the current pass only, which is what the Node's maxAttempts caps.
+  attemptsUsed: number
   // The Run's limits, when the Node has one of its own.
   limits?: LimitsInForce
   finished: boolean
@@ -205,7 +208,7 @@ type LogProps = {
 }
 
 // What the picked Node did in this Run: the newest attempt unless another is picked.
-function NodeRunLog({ nodeId, node, status, attempts, limits, finished, onLimitsChanged, onClose }: LogProps) {
+function NodeRunLog({ nodeId, node, status, attempts, attemptsUsed, limits, finished, onLimitsChanged, onClose }: LogProps) {
   const catalog = useCatalog()
   const [pickedAttempt, setPickedAttempt] = useState<number>()
   const index = Math.min(pickedAttempt ?? attempts.length - 1, attempts.length - 1)
@@ -220,7 +223,7 @@ function NodeRunLog({ nodeId, node, status, attempts, limits, finished, onLimits
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pt-2">
         {limits?.nodes[nodeId] && (
-          <NodeLimits key={`${limits.runId}:${nodeId}`} runId={limits.runId} nodeId={nodeId} limits={limits.nodes[nodeId]} spentUsd={attempts.at(-1)?.costUsd ?? 0} attemptsUsed={attempts.length} finished={finished} onChanged={onLimitsChanged} />
+          <NodeLimits key={`${limits.runId}:${nodeId}`} runId={limits.runId} nodeId={nodeId} limits={limits.nodes[nodeId]} spentUsd={attempts.at(-1)?.costUsd ?? 0} attemptsUsed={attemptsUsed} finished={finished} onChanged={onLimitsChanged} />
         )}
         {attempts.length > 1 && (
           <div role="group" aria-label="Attempt" className="join">
