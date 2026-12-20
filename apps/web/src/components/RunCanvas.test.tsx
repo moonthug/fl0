@@ -114,7 +114,7 @@ describe("RunCanvas", () => {
     expect(stop()).toBeNull()
   })
 
-  it("links the Run to its Logs, and a failed Node to its line there", async () => {
+  it("links the Run to its Logs, filtered to the Run alone, whatever has failed", async () => {
     runFlow.mockResolvedValue({ flow, exact: true })
     await mount()
     replay()
@@ -125,7 +125,28 @@ describe("RunCanvas", () => {
       FakeSocket.all[0]!.send({ kind: "node.failed", nodeId: "build", reason: "tests red" })
       vi.advanceTimersByTime(20)
     })
-    expect(logs().getAttribute("href")).toBe(`#/logs?run=${run.id}&node=build`)
+    expect(logs().getAttribute("href")).toBe(`#/logs?run=${run.id}`)
+  })
+
+  it("links each failed Node, from its log, to its own line in the Logs page, and no other Node", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount()
+    replay()
+    act(() => {
+      FakeSocket.all[0]!.send({ kind: "node.failed", nodeId: "build", reason: "tests red" })
+      FakeSocket.all[0]!.send({ kind: "node.started", nodeId: "ship" })
+      FakeSocket.all[0]!.send({ kind: "node.failed", nodeId: "ship", reason: "no access" })
+      vi.advanceTimersByTime(20)
+    })
+    const open = () => log()?.querySelector<HTMLAnchorElement>('a[aria-label="Open in Logs"]')
+
+    click(node("ship"))
+    expect(open()?.getAttribute("href")).toBe(`#/logs?run=${run.id}&node=ship`)
+    expect(log()?.textContent).toContain("this Node's line, filtered to this Run")
+    click(node("build"))
+    expect(open()?.getAttribute("href")).toBe(`#/logs?run=${run.id}&node=build`)
+    click(node("plan"))
+    expect(open()).toBeNull()
   })
 
   it("shows a spinner while the Flow loads, then one line if it can't be loaded", async () => {

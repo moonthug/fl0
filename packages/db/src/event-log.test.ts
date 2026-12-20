@@ -117,3 +117,30 @@ describe("touchedSince", () => {
     expect(log.lastSeq()).toBe(3)
   })
 })
+
+describe("runs, narrowed", () => {
+  it("lists only the Runs of a Flow, a Run by id or prefix, or started before a time, newest first", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append({ kind: "run.started", runId: "a1", flowId: "ticket-to-pr", flowVersion: 1, trigger: {} })
+    log.append({ kind: "run.started", runId: "b1", flowId: "pick-next", flowVersion: 1, trigger: {} })
+    log.append({ kind: "run.started", runId: "a2", flowId: "ticket-to-pr", flowVersion: 1, trigger: {} })
+    log.append({ kind: "run.finished", runId: "a2", status: "failed" })
+    const ids = (filter: Parameters<SqliteEventLog["runs"]>[0]) => log.runs(filter).map(r => r.id)
+
+    expect(ids({ flowId: "ticket-to-pr" })).toEqual(["a2", "a1"])
+    expect(ids({ runId: "b1" })).toEqual(["b1"])
+    expect(ids({ runId: "a" })).toEqual(["a2", "a1"])
+    expect(ids({ before: Date.now() + 1000 })).toEqual(["a2", "b1", "a1"])
+    expect(ids({ before: 0 })).toEqual([])
+    expect(log.runs({ runId: "a2" })[0]).toMatchObject({ status: "failed" })
+    expect(ids({})).toEqual(["a2", "b1", "a1"])
+  })
+
+  it("names the Runs with an event of the given kinds", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append({ kind: "node.failed", runId: "r1", nodeId: "a", reason: "x", cause: "error" })
+    log.append({ kind: "node.started", runId: "r2", nodeId: "a" })
+
+    expect([...log.runsWith(["node.failed", "node.retrying"])]).toEqual(["r1"])
+  })
+})

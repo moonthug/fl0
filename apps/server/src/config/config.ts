@@ -102,30 +102,47 @@ export class Fl0Config {
     return `${value} (${setting ? describeSource(setting) : "env"})`
   }
 
-  // What `fl0 config` prints, secrets masked; defaults are what paths.ts falls back to for a core variable nothing sets.
-  describe(env: NodeJS.ProcessEnv, defaults: Record<string, string>): string[] {
-    const rows: [string, string, string][] = []
+  // Every setting `fl0 config` prints, in its order; defaults are what paths.ts falls back to for a core variable nothing sets.
+  private walk(env: NodeJS.ProcessEnv, defaults: Record<string, string>): Setting[] {
+    const rows: Setting[] = []
     const seen = new Set<string>()
     const add = (setting: Setting) => {
       seen.add(setting.name)
-      rows.push([setting.name, mask(setting), describeSource(setting)])
+      rows.push(setting)
     }
 
     for (const name of CORE) {
       const fromEnv: Setting | undefined = env[name] === undefined ? undefined : { name, value: env[name]!, source: "env" }
       add(this.settings.find(s => s.name === name) ?? fromEnv ?? { name, value: defaults[name] ?? "(Claude Code's default)", source: "default" })
     }
-    // ChatGPT is optional, but a Flow that names it needs one of the two, so its absence is shown rather than left out.
-    const chatgpt = [CODEX_HOME, OPENAI_API_KEY, "CODEX_API_KEY"]
-    if (!chatgpt.some(name => env[name] !== undefined || this.settings.some(s => s.name === name))) {
-      seen.add(OPENAI_API_KEY)
-      rows.push([OPENAI_API_KEY, "missing", `for ChatGPT, set chatgpt.configDir in ${CONFIG_FILE} or ${OPENAI_API_KEY} in ${ENV_FILE}`])
-    }
     for (const setting of this.settings) if (!seen.has(setting.name)) add(setting)
     for (const name of [CODEX_HOME, OPENAI_API_KEY]) if (!seen.has(name) && env[name] !== undefined) add({ name, value: env[name]!, source: "env" })
     for (const name of Object.keys(env).filter(n => n.startsWith("FL0_")).sort()) {
       if (!seen.has(name)) add({ name, value: env[name]!, source: "env" })
     }
+
+    return rows
+  }
+
+  // The values `fl0 config` prints as ****, and any variable named as a secret, so the canvas can hide them wherever they appear.
+  secretValues(env: NodeJS.ProcessEnv = process.env): string[] {
+    const named = Object.entries(env).filter(([name]) => isSecret(name)).map(([name, value]): Setting => ({ name, value: value ?? "", source: "env" }))
+    const values = [...this.walk(env, {}), ...named].filter(isMasked).map(s => s.value)
+
+    // A very short value would mask ordinary words.
+    return [...new Set(values.filter(v => v.length >= MIN_SECRET))]
+  }
+
+  // What `fl0 config` prints, secrets masked; defaults are what paths.ts falls back to for a core variable nothing sets.
+  describe(env: NodeJS.ProcessEnv, defaults: Record<string, string>): string[] {
+    const settings = this.walk(env, defaults)
+    const rows: [string, string, string][] = settings.slice(0, CORE.length).map(s => [s.name, mask(s), describeSource(s)])
+    // ChatGPT is optional, but a Flow that names it needs one of the two, so its absence is shown rather than left out.
+    const chatgpt = [CODEX_HOME, OPENAI_API_KEY, "CODEX_API_KEY"]
+    if (!chatgpt.some(name => env[name] !== undefined || this.settings.some(s => s.name === name))) {
+      rows.push([OPENAI_API_KEY, "missing", `for ChatGPT, set chatgpt.configDir in ${CONFIG_FILE} or ${OPENAI_API_KEY} in ${ENV_FILE}`])
+    }
+    rows.push(...settings.slice(CORE.length).map((s): [string, string, string] => [s.name, mask(s), describeSource(s)]))
 
     const width = Math.max(...rows.map(([name]) => name.length))
     const valueWidth = Math.max(...rows.map(([, value]) => value.length))
@@ -143,12 +160,16 @@ export function isSecret(name: string): boolean {
   return SECRET.test(name)
 }
 
+const MIN_SECRET = 8
+
 // Shown only for a name known to be safe, and never from .env, where secrets live.
-function mask(setting: Setting): string {
+function isMasked(setting: Setting): boolean {
   const safe = CORE.includes(setting.name) || setting.key !== undefined || SHOWN.has(setting.name)
 
-  return safe && setting.source !== ".env" ? setting.value : "****"
+  return !safe || setting.source === ".env"
 }
+
+const mask = (setting: Setting): string => (isMasked(setting) ? "****" : setting.value)
 
 function describeSource(setting: Setting): string {
   return setting.key && setting.source === "fl0.yaml" ? `fl0.yaml ${setting.key}` : setting.source

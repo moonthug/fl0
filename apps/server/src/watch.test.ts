@@ -198,7 +198,7 @@ describe("fl0 watch", () => {
     ])
     expect(printed.filter(l => l.includes("failed to poll"))).toHaveLength(2)
 
-    const { entries } = buildLogs({ log: new SqliteEventLog(db), lines, nodesOf: () => [] }, parseLogFilter({ flow: "a", level: "warn" }))
+    const { entries } = buildLogs({ log: new SqliteEventLog(db), lines, nodesOf: () => [], mask: text => text }, parseLogFilter({ flow: "a", level: "warn" }))
     expect(entries.map(e => e.kind === "watcher" && e.line.kind)).toEqual(["poll-failed", "poll-failed"])
   })
 

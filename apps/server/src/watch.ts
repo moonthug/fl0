@@ -67,6 +67,8 @@ export interface WatchOptions {
   stop?: (runId: string, reason: string) => Promise<void>
   // Keeps each line for the Logs page; false means a line with its reason is already kept, so it isn't printed again.
   record?: (line: WatcherLine) => boolean | void
+  // Hides secrets in what it prints and keeps, as fl0 config masks them; without it, only secrets of a known shape.
+  mask?: (text: string) => string
 }
 
 // What a trigger does with an event for a ticket, or a tick, whose last run is still going.
@@ -138,7 +140,8 @@ export class Watcher {
   }
 
   // Prints a line and keeps it for the Logs page; a line already kept for its reason is neither kept nor printed again.
-  private note(level: WatcherLevel, kind: WatcherKind, message: string, about: Partial<WatcherLine> = {}) {
+  private note(level: WatcherLevel, kind: WatcherKind, raw: string, about: Partial<WatcherLine> = {}) {
+    const message = (this.options.mask ?? maskSecrets)(raw)
     const now = this.options.now ?? (() => new Date())
     if (this.options.record?.({ at: now().getTime(), level, kind, message, ...about }) === false) return
     this.print(message)
@@ -147,7 +150,7 @@ export class Watcher {
   // A trigger that failed to poll, kept once per trigger and error so a tracker that is down doesn't fill the log.
   // It is tied to a Flow and trigger when exactly one watched trigger uses that adapter and event.
   pollFailed(adapter: string, source: string, error: unknown) {
-    const text = maskSecrets(error instanceof Error ? error.message : String(error))
+    const text = (this.options.mask ?? maskSecrets)(error instanceof Error ? error.message : String(error))
     const watching = this.options.flows.flatMap(flow => flow.nodes
       .filter(node => node.type === "trigger" && node.source === "adapter" && node.adapter === adapter && node.event === source)
       .map(node => ({ flowId: flow.id, trigger: node.id })))

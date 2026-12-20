@@ -1,5 +1,5 @@
 // First, so the folder's fl0.yaml and .fl0/.env are in process.env before paths.ts and the adapters read it.
-import "./config/load.ts"
+import { config } from "./config/load.ts"
 import { homedir } from "node:os"
 import { serve } from "@hono/node-server"
 import { DbOwnedElsewhere, FlowVersions, WatcherLines, openDb } from "@fl0/db"
@@ -45,7 +45,7 @@ await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()
 
-const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters } })
+const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters }, secrets: () => config.secretValues() })
 
 // Its starting and stopping show on the Logs page beside the watcher's lines.
 const serveLines = new WatcherLines(db)

@@ -7,6 +7,8 @@ import { SuggestRequest, type AdapterCatalog, type FlowSuggestEvent, type Output
 import { readAnswer } from "./answers.ts"
 import { LogFollower, buildLogs, nodeOutput, parseLogFilter, type LogSources, type NodeInfo } from "./logs.ts"
 import { channelCatalog } from "./catalog.ts"
+import { Fl0Config } from "./config/config.ts"
+import { maskDeep, maskSecrets } from "./mask.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
 import { startRun } from "./start-run.ts"
@@ -40,6 +42,8 @@ export type AppDeps = {
   suggestFlow?: { claude: FlowSuggestFn; adapters?: AdapterCatalog }
   // How often /ws/logs looks for new lines, in ms; tests make it short.
   followMs?: number
+  // The values the canvas hides, as fl0 config masks them; left out, those in this process's environment.
+  secrets?: () => string[]
 }
 
 // userInfo throws for a uid with no passwd entry, as in some containers.
@@ -67,7 +71,7 @@ function takeNote(body: unknown): { note: string | undefined | false; rest: unkn
 }
 
 // Where the Logs page reads from; the Flow version each Run ran on gives its Node labels and types, kept per version.
-function logSources(versions: FlowVersions, runs: NonNullable<AppDeps["runs"]>): LogSources {
+function logSources(versions: FlowVersions, runs: NonNullable<AppDeps["runs"]>, mask: (text: string) => string): LogSources {
   const lines = new WatcherLines(runs.db ?? openDb(":memory:"))
   const nodesSeen = new Map<string, NodeInfo[]>()
   const nodesOf = (run: RunSummary): NodeInfo[] => {
@@ -80,11 +84,18 @@ function logSources(versions: FlowVersions, runs: NonNullable<AppDeps["runs"]>):
     return nodesSeen.get(key)!
   }
 
-  return { log: runs.log, lines, nodesOf }
+  return { log: runs.log, lines, nodesOf, mask }
+}
+
+// Read once, since fl0's settings don't change while it runs.
+function masker(secrets: AppDeps["secrets"] = () => Fl0Config.none().secretValues(process.env)): (text: string) => string {
+  const values = secrets()
+
+  return text => maskSecrets(text, values)
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
-export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, home, runs, suggest, suggestFlow }: AppDeps): Hono {
+export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, home, runs, suggest, suggestFlow, secrets }: AppDeps): Hono {
   const app = new Hono()
 
   app.get("/api/health", c => c.json({ ok: true, ...(dir && { dir }), ...(dir && home && { home }) }))
@@ -336,7 +347,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     app.get("/api/runs", async c => c.json(await runsWithSpend(log, load)))
 
     // The Logs page: Runs from their events, and the watcher's own lines, filtered and paged by time.
-    const sources = logSources(versions, runs)
+    const mask = masker(secrets)
+    const sources = logSources(versions, runs, mask)
     app.get("/api/logs", c => c.json(buildLogs(sources, parseLogFilter(c.req.query()))))
 
     // A Node's whole output, masked, behind the Logs page's "show all".
@@ -344,14 +356,14 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       const events = log.read(c.req.param("id"))
       if (!events.length) return c.json({ error: "not found" }, 404)
 
-      return c.json({ output: nodeOutput(events, c.req.param("nodeId")) })
+      return c.json({ output: nodeOutput(events, c.req.param("nodeId"), mask) })
     })
 
     app.get("/api/runs/:id", c => {
       const id = c.req.param("id")
       const summary = log.runs().find(r => r.id === id)
 
-      return summary ? c.json({ ...summary, events: log.read(id) }) : c.json({ error: "not found" }, 404)
+      return summary ? c.json(maskDeep({ ...summary, events: log.read(id) }, mask)) : c.json({ error: "not found" }, 404)
     })
 
     // The Flow as the run ran it; the file as it is now when that version was never recorded.
@@ -378,6 +390,7 @@ export function createServer(deps: AppDeps): { app: Hono; injectWebSocket: NodeW
   const app = createApp(deps)
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app })
   const log = deps.runs?.log
+  const mask = masker(deps.secrets)
 
   app.get("/ws/runs/:id", upgradeWebSocket(c => {
     const runId = c.req.param("id")!
@@ -394,7 +407,7 @@ export function createServer(deps: AppDeps): { app: Hono; injectWebSocket: NodeW
         const end = endOf(past)
         const retried = past.findLast(e => e.kind === "run.retried")?.seq ?? 0
         const send = (e: Stamped) => {
-          ws.send(JSON.stringify(e))
+          ws.send(JSON.stringify(maskDeep(e, mask)))
           if (e.kind === "run.finished" && e.seq > retried) {
             unsubscribe()
             ws.close(1000, "run finished")
@@ -408,7 +421,7 @@ export function createServer(deps: AppDeps): { app: Hono; injectWebSocket: NodeW
   }))
 
   // The Logs page's live lines, filtered as GET /api/logs is: each Run with new events, whole, and each new watcher line, as { entries }.
-  const sources = deps.runs && logSources(deps.versions, deps.runs)
+  const sources = deps.runs && logSources(deps.versions, deps.runs, mask)
   app.get("/ws/logs", upgradeWebSocket(c => {
     const filter = parseLogFilter(c.req.query())
     let timer: ReturnType<typeof setInterval> | undefined

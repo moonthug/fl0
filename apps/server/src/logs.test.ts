@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SqliteEventLog, WatcherLines, openDb } from "@fl0/db"
 import type { RunEvent } from "@fl0/engine"
 import { LogFollower, buildLogs, nodeOutput, parseLogFilter, type LogEntry, type LogSources } from "./logs.ts"
-import { maskSecrets } from "./mask.ts"
+import { Fl0Config } from "./config/config.ts"
+import { maskDeep, maskSecrets } from "./mask.ts"
 
 const NODES = [
   { id: "triage", type: "agent", label: "Triage" },
@@ -42,7 +43,7 @@ function sources(): LogSources & { log: SqliteEventLog } {
   add({ kind: "run.started", runId: "r-cron", flowId: "pick-next", flowVersion: 1, trigger: { cron: "*/15 * * * *" } })
   add({ kind: "run.finished", runId: "r-cron", status: "succeeded" })
 
-  return { log, lines, nodesOf: run => (run.flowId === "ticket-to-pr" ? NODES : []) }
+  return { log, lines, nodesOf: run => (run.flowId === "ticket-to-pr" ? NODES : []), mask: text => maskSecrets(text) }
 }
 
 const runOf = (e: LogEntry | undefined) => {
@@ -119,6 +120,44 @@ describe("buildLogs", () => {
   })
 })
 
+describe("reading only what a filter may show", () => {
+  it("asks the store for the Run filter, and reads only that Run's events", () => {
+    const s = sources()
+    const runs = vi.spyOn(s.log, "runs")
+    const read = vi.spyOn(s.log, "read")
+    buildLogs(s, parseLogFilter({ run: "r-bad", flow: "ticket-to-pr" }))
+
+    expect(runs).toHaveBeenCalledWith(expect.objectContaining({ runId: "r-bad", flowId: "ticket-to-pr" }))
+    expect(read.mock.calls.map(([id]) => id)).toEqual(["r-bad"])
+  })
+
+  it("doesn't read a Run whose Flow has no Node of the chosen type", () => {
+    const s = sources()
+    const read = vi.spyOn(s.log, "read")
+    buildLogs(s, parseLogFilter({ nodeType: "script" }))
+
+    expect(read.mock.calls.map(([id]) => id)).not.toContain("r-cron")
+  })
+
+  it("reads only the Runs that failed or hold a failed Node for failures only", () => {
+    const s = sources()
+    const read = vi.spyOn(s.log, "read")
+
+    expect(ids(buildLogs(s, parseLogFilter({ level: "fail" })).entries)).toEqual(["start-failed", "r-bad"])
+    expect(read.mock.calls.map(([id]) => id)).toEqual(["r-bad"])
+  })
+
+  it("still shows a succeeded Run that holds a failed Node, for failures only", () => {
+    const s = sources()
+    tick()
+    s.log.append({ kind: "run.started", runId: "r-caught", flowId: "ticket-to-pr", flowVersion: 1, trigger: {} })
+    s.log.append({ kind: "node.failed", runId: "r-caught", nodeId: "tests", reason: "flaky", cause: "error" })
+    s.log.append({ kind: "run.finished", runId: "r-caught", status: "succeeded" })
+
+    expect(ids(buildLogs(s, parseLogFilter({ level: "fail" })).entries)).toEqual(["r-caught", "start-failed", "r-bad"])
+  })
+})
+
 describe("LogFollower", () => {
   it("gives only what arrived since it started, as the filters allow: a Run's new events, whole, and new watcher lines", () => {
     const s = sources()
@@ -147,6 +186,8 @@ describe("maskSecrets", () => {
     expect(maskSecrets("API_KEY=abc123 ok")).toBe("API_KEY=**** ok")
     expect(maskSecrets("token sk-ant-api03-abcdefghijklmnop done")).toBe("token **** done")
     expect(maskSecrets("nothing here")).toBe("nothing here")
+    expect(maskSecrets("pw hunter2-long and hunter2-longer", ["hunter2-long", "hunter2-longer"])).toBe("pw **** and ****")
+    expect(maskDeep({ a: ["x hunter2-long"], n: 1, b: { c: "API_KEY=abc" } }, t => maskSecrets(t, ["hunter2-long"]))).toEqual({ a: ["x ****"], n: 1, b: { c: "API_KEY=****" } })
   })
 })
 
@@ -170,5 +211,31 @@ describe("GET /api/logs", () => {
     expect(failed.entries[0]?.nodes[0]?.reason).toBe("exit 1")
     const out = await (await app.request("/api/runs/r1/nodes/tests/output")).json()
     expect(out).toEqual({ output: "API_KEY=**** 1 failing" })
+  })
+
+  it("hides a secret's own value, as fl0 config would, wherever it appears bare", async () => {
+    const { createApp } = await import("./app.ts")
+    const { FlowFolder } = await import("./flows.ts")
+    const { FlowVersions } = await import("@fl0/db")
+    const secret = "rc-pass-Zq81x"
+    const db = openDb(":memory:")
+    const log = new SqliteEventLog(db)
+    log.append({ kind: "run.started", runId: "r1", flowId: "ticket-to-pr", flowVersion: 1, trigger: {} })
+    log.append({ kind: "node.started", runId: "r1", nodeId: "notify" })
+    log.append({ kind: "node.log", runId: "r1", nodeId: "notify", entry: { kind: "output", stream: "stderr", text: `login failed for bot with ${secret}` } })
+    log.append({ kind: "node.failed", runId: "r1", nodeId: "notify", reason: `exit 1: bad password ${secret}`, cause: "error" })
+    log.append({ kind: "run.finished", runId: "r1", status: "failed", reason: `notify failed: ${secret}` })
+    const env = { FL0_ROCKETCHAT_PASSWORD: secret, FL0_GITHUB_REPO: "acme/widgets" }
+    const app = createApp({ flows: new FlowFolder("/nonexistent", () => []), versions: new FlowVersions(db), skills: () => [], runs: { engine: {} as never, log, db }, secrets: () => Fl0Config.none().secretValues(env) })
+
+    const page = await (await app.request("/api/logs?run=r1")).text()
+    expect(page).not.toContain(secret)
+    expect(page).toContain("bad password ****")
+    const out = await (await app.request("/api/runs/r1/nodes/notify/output")).json()
+    expect(out).toEqual({ output: "login failed for bot with ****" })
+    // The Run's own view reads its events, so they are masked there too.
+    const run = await (await app.request("/api/runs/r1")).text()
+    expect(run).not.toContain(secret)
+    expect(JSON.parse(run).events.find((e: { kind: string }) => e.kind === "node.failed").reason).toBe("exit 1: bad password ****")
   })
 })

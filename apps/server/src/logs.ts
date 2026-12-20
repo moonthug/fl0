@@ -1,4 +1,4 @@
-import type { RunSummary, WatcherLevel, WatcherLine, WatcherLines } from "@fl0/db"
+import type { RunFilter, RunSummary, WatcherLevel, WatcherLine, WatcherLines } from "@fl0/db"
 import type { Stamped } from "@fl0/engine"
 import { maskSecrets } from "./mask.ts"
 
@@ -9,10 +9,18 @@ export type LogFilter = { flow?: string; run?: string; level: LogLevel; nodeType
 export type NodeInfo = { id: string; type: string; label?: string }
 
 export type LogSources = {
-  log: { runs(): RunSummary[]; read(runId: string): Stamped[]; touchedSince(seq: number): { runIds: string[]; seq: number }; lastSeq(): number }
+  log: {
+    runs(filter?: RunFilter): RunSummary[]
+    runsWith(kinds: string[]): Set<string>
+    read(runId: string): Stamped[]
+    touchedSince(seq: number): { runIds: string[]; seq: number }
+    lastSeq(): number
+  }
   lines: WatcherLines
   // The Flow's Nodes as the Run ran them, for each line's label and type.
   nodesOf(run: RunSummary): NodeInfo[]
+  // Hides every secret in text the page shows, as fl0 config would.
+  mask(text: string): string
 }
 
 export type NodeLine = {
@@ -52,7 +60,7 @@ export function parseLogFilter(query: Record<string, string | undefined>): LogFi
 type Event = Stamped & { nodeId?: string; costUsd?: number; port?: string; reason?: string; output?: unknown; entry?: { kind: string; text?: string } }
 
 // A Node's output as a person reads it: a script's stdout and stderr, else the agent's last message, else what it returned; masked.
-export function nodeOutput(events: Stamped[], nodeId: string): string {
+export function nodeOutput(events: Stamped[], nodeId: string, mask: (text: string) => string = maskSecrets): string {
   const mine = (events as Event[]).filter(e => e.nodeId === nodeId)
   const logs = mine.filter(e => e.kind === "node.log").map(e => e.entry!)
   const streams = logs.filter(e => e.kind === "output").map(e => e.text ?? "")
@@ -60,11 +68,11 @@ export function nodeOutput(events: Stamped[], nodeId: string): string {
   const returned = mine.findLast(e => e.kind === "node.finished")?.output
   const text = streams.length ? streams.join("") : said ?? (returned && Object.keys(returned).length ? JSON.stringify(returned, null, 2) : "")
 
-  return maskSecrets(text)
+  return mask(text)
 }
 
 // A line for each Node the Run reached, in the order it reached them.
-export function nodeLines(events: Stamped[], nodes: NodeInfo[]): NodeLine[] {
+export function nodeLines(events: Stamped[], nodes: NodeInfo[], mask: (text: string) => string = maskSecrets): NodeLine[] {
   const info = new Map(nodes.map(n => [n.id, n]))
   const lines = new Map<string, NodeLine & { from?: number }>()
 
@@ -85,17 +93,17 @@ export function nodeLines(events: Stamped[], nodes: NodeInfo[]): NodeLine[] {
     } else if (e.kind === "node.finished" || e.kind === "node.timed-out") {
       line.state = "finished"
       line.port = e.port ?? "out"
-      if (e.kind === "node.timed-out") line.reason = e.reason
+      if (e.kind === "node.timed-out") line.reason = mask(e.reason ?? "")
     } else if (e.kind === "node.failed") {
       line.state = "failed"
-      line.reason = maskSecrets(e.reason ?? "")
+      line.reason = mask(e.reason ?? "")
     } else if (e.kind === "node.waiting") line.state = "waiting"
     if (line.from !== undefined && line.state !== "running" && line.state !== "waiting") line.durationMs = at - line.from
   }
 
   return [...lines.values()].map(({ from: _, ...line }) => {
     if (line.state !== "failed") return line
-    const output = nodeOutput(events, line.nodeId)
+    const output = nodeOutput(events, line.nodeId, mask)
 
     return output ? { ...line, output: output.slice(0, OUTPUT_MAX), ...(output.length > OUTPUT_MAX && { truncated: true }) } : line
   })
@@ -110,7 +118,7 @@ function runLevel(run: RunSummary, nodes: NodeLine[], events: Stamped[]): Watche
 
 function runEntry(sources: LogSources, run: RunSummary, filter: LogFilter): LogEntry | undefined {
   const events = sources.log.read(run.id)
-  const all = nodeLines(events, sources.nodesOf(run))
+  const all = nodeLines(events, sources.nodesOf(run), sources.mask)
   const levels = LEVELS[filter.level]
   if (levels && !levels.includes(runLevel(run, all, events))) return undefined
 
@@ -128,16 +136,33 @@ function runEntry(sources: LogSources, run: RunSummary, filter: LogFilter): LogE
   const quiet = run.status === "succeeded" && costUsd === 0 && Boolean(run.subject?.startsWith("cron"))
   const group: RunGroup = {
     id: run.id, flowId: run.flowId, status: run.status, startedAt: run.startedAt, costUsd, quiet,
-    ...(run.subject && { subject: run.subject }), ...(run.finishedAt && { finishedAt: run.finishedAt }), ...(run.reason && { reason: maskSecrets(run.reason) }),
+    ...(run.subject && { subject: run.subject }), ...(run.finishedAt && { finishedAt: run.finishedAt }), ...(run.reason && { reason: sources.mask(run.reason) }),
     ...(end !== undefined && { durationMs: end - at }),
   }
 
   return { kind: "run", at, run: group, nodes }
 }
 
-const runMatches = (run: RunSummary, filter: LogFilter) => (!filter.flow || run.flowId === filter.flow) && (!filter.run || run.id === filter.run || run.id.startsWith(filter.run))
+// The events that make a Run a failure or a warning, besides its status; see runLevel.
+const FAIL_KINDS = ["node.failed"]
+const WARN_KINDS = ["node.failed", "node.retrying", "node.timed-out"]
 
-const watcherEntry = (line: WatcherLine): LogEntry => ({ kind: "watcher", at: line.at, line: { ...line, message: maskSecrets(line.message) } })
+// The Runs that may match, narrowed in the store and then on what needs no events, so only those are read.
+function candidates(sources: LogSources, filter: LogFilter, runFilter: RunFilter, only?: Set<string>): RunSummary[] {
+  let runs = sources.log.runs({ ...runFilter, ...(filter.flow && { flowId: filter.flow }), ...(filter.run && { runId: filter.run }) })
+  if (only) runs = runs.filter(r => only.has(r.id))
+  if (filter.level !== "all") {
+    const flagged = sources.log.runsWith(filter.level === "fail" ? FAIL_KINDS : WARN_KINDS)
+    const loud = filter.level === "fail" ? ["failed"] : ["failed", "stopped"]
+    runs = runs.filter(r => loud.includes(r.status) || flagged.has(r.id))
+  }
+  // A Node missing from its Flow shows as type unknown, so only that filter reads every Run.
+  if (filter.nodeType && filter.nodeType !== "unknown") runs = runs.filter(r => sources.nodesOf(r).some(n => n.type === filter.nodeType))
+
+  return runs
+}
+
+const watcherEntry = (sources: LogSources, line: WatcherLine): LogEntry => ({ kind: "watcher", at: line.at, line: { ...line, message: sources.mask(line.message) } })
 
 // What /ws/logs sends while live: from where it starts, each tick gives the Runs with new events, whole, and the new watcher lines, filtered.
 // It reads the database rather than listening, so it sees what a fl0 watch in another process appends.
@@ -155,20 +180,18 @@ export class LogFollower {
     const touched = sources.log.touchedSince(this.seq)
     this.seq = touched.seq
     const ids = new Set(touched.runIds)
-    const runs = ids.size ? sources.log.runs().filter(r => ids.has(r.id) && runMatches(r, filter)) : []
+    const runs = ids.size ? candidates(sources, filter, {}, ids) : []
     const lines = filter.nodeType ? [] : sources.lines.list({ flowId: filter.flow, runId: filter.run, levels: LEVELS[filter.level], q: filter.q, afterId: this.lineId, limit: LIMIT_MAX })
     this.lineId = Math.max(this.lineId, ...lines.map(l => l.id ?? 0))
 
-    return [...runs.flatMap(r => runEntry(sources, r, filter) ?? []), ...lines.map(watcherEntry)].sort((a, b) => b.at - a.at)
+    return [...runs.flatMap(r => runEntry(sources, r, filter) ?? []), ...lines.map(l => watcherEntry(sources, l))].sort((a, b) => b.at - a.at)
   }
 }
 
 // One page of the Logs page, newest first: each Run with its Node lines, from the events it already logs, and the watcher's own lines.
 // next is the time to pass as before for the page after, when there may be one.
 export function buildLogs(sources: LogSources, filter: LogFilter): { entries: LogEntry[]; next?: number } {
-  const before = filter.before ?? Infinity
-  const runs = sources.log.runs()
-    .filter(r => runMatches(r, filter) && Date.parse(r.startedAt) < before)
+  const runs = candidates(sources, filter, filter.before !== undefined ? { before: filter.before } : {})
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
   // The store does the filtering, so a page is filled from matching lines however old; one more than a page tells whether there are more.
   const lines = filter.nodeType ? [] : sources.lines.list({
@@ -184,7 +207,7 @@ export function buildLogs(sources: LogSources, filter: LogFilter): { entries: Lo
     if (!run && !line) break
     if (line && (!run || line.at > Date.parse(run.startedAt))) {
       l++
-      entries.push(watcherEntry(line))
+      entries.push(watcherEntry(sources, line))
       continue
     }
     r++

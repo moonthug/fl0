@@ -5,7 +5,20 @@ const ASSIGNED = /\b([A-Za-z0-9_]*(?:TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PR
 const SHAPES = /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16})\b/g
 const BEARER = /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{16,}/g
 
-// Text with every secret it holds replaced by ****: a value given to a secret's name, or a token of a known shape.
-export function maskSecrets(text: string): string {
-  return text.replace(ASSIGNED, "$1$2****").replace(BEARER, "$1****").replace(SHAPES, "****")
+// Text with every secret it holds replaced by ****: a value given to a secret's name, a token of a known shape,
+// or one of values, the secrets' own values as Fl0Config.secretValues gives them, wherever they appear bare.
+export function maskSecrets(text: string, values: readonly string[] = []): string {
+  const shaped = text.replace(ASSIGNED, "$1$2****").replace(BEARER, "$1****").replace(SHAPES, "****")
+
+  // Longest first, so a value that holds another is masked whole.
+  return [...values].filter(Boolean).sort((a, b) => b.length - a.length).reduce((out, value) => out.split(value).join("****"), shaped)
+}
+
+// Every string inside a value masked, such as a Run's events, so the JSON it is sent as stays whole.
+export function maskDeep<T>(value: T, mask: (text: string) => string): T {
+  if (typeof value === "string") return mask(value) as T
+  if (Array.isArray(value)) return value.map(v => maskDeep(v, mask)) as T
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskDeep(v, mask)])) as T
+
+  return value
 }
