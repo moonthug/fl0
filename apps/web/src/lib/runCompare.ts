@@ -309,3 +309,15 @@ export function shortDuration(ms: number): string {
 
   return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
 }
+
+// A fetched Run brought up to date with its socket's Events, taking the end from run.finished when one arrives.
+export function withLiveEvents(run: RunDetail, events: RunEventView[]): RunDetail {
+  if (!events.length) return run
+  // The socket replays from the start, so merge by seq: nothing counted twice, nothing lost mid-replay.
+  const bySeq = new Map(run.events.map(e => [e.seq, e]))
+  for (const e of events) bySeq.set(e.seq, e)
+  const merged = [...bySeq.values()].sort((x, y) => x.seq - y.seq)
+  const finished = merged.findLast(e => e.kind === "run.finished") as Extract<RunEventView, { kind: "run.finished" }> | undefined
+
+  return finished ? { ...run, events: merged, status: finished.status, finishedAt: finished.at } : { ...run, events: merged }
+}

@@ -3,11 +3,12 @@ import { ArrowLeft, ArrowRight, CircleCheck, CircleStop, CircleUser, CircleX, Li
 import { useEffect, useMemo, useState } from "react"
 import { api, type RunFlow } from "../lib/api.ts"
 import {
-  compareRuns, deltaTone, nodeVisits, formatDelta, lineDiff, outputText, shortDuration, versionsCompareHref, versionsDiffer, versionsLabel,
+  compareRuns, deltaTone, nodeVisits, formatDelta, lineDiff, outputText, shortDuration, versionsCompareHref, versionsDiffer, versionsLabel, withLiveEvents,
   type CompareRow, type DeltaTone, type DiffLine, type NodeCompareStatus, type NodeStats, type Side, type VisitView,
 } from "../lib/runCompare.ts"
 import { runDurationMs } from "../lib/runList.ts"
 import type { RunDetail } from "../lib/runLog.ts"
+import { useRun } from "../lib/useRun.ts"
 import { RunCanvas } from "./RunCanvas.tsx"
 import { SIDE_BADGE } from "./RunList.tsx"
 
@@ -48,7 +49,12 @@ export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose():
     return () => { live = false }
   }, [ids[0], ids[1]])
 
-  const rows = useMemo(() => (loaded.state === "ready" ? compareRuns(loaded.a.run, loaded.b.run, loaded.a.flow, loaded.b.flow) : []), [loaded])
+  // The canvases follow each Run's socket, so the headers, table and outputs follow the same Events.
+  const liveA = useRun(ids[0]).events
+  const liveB = useRun(ids[1]).events
+  const runA = useMemo(() => (loaded.state === "ready" ? withLiveEvents(loaded.a.run, liveA) : undefined), [loaded, liveA])
+  const runB = useMemo(() => (loaded.state === "ready" ? withLiveEvents(loaded.b.run, liveB) : undefined), [loaded, liveB])
+  const rows = useMemo(() => (loaded.state === "ready" && runA && runB ? compareRuns(runA, runB, loaded.a.flow, loaded.b.flow) : []), [loaded, runA, runB])
 
   if (loaded.state === "loading") return <div className="grid min-h-0 flex-1 place-items-center"><span className="loading loading-spinner" aria-label="Loading the Runs" /></div>
   if (loaded.state === "error") {
@@ -62,7 +68,8 @@ export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose():
     )
   }
 
-  const { a, b } = loaded
+  const a = { ...loaded.a, run: runA! }
+  const b = { ...loaded.b, run: runB! }
   const pickedRow = rows.find(r => r.nodeId === picked)
 
   return (

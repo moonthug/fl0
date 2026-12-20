@@ -16,6 +16,11 @@ vi.mock("../lib/api.ts", () => ({
     runFlow: () => Promise.resolve({ flow, exact: true }),
   },
 }))
+// The Events each Run's socket has sent so far, by Run id; none means the fetched snapshot stands.
+const live = new Map<string, RunEventView[]>()
+vi.mock("../lib/useRun.ts", () => ({
+  useRun: (id: string) => ({ overlay: { runId: id }, events: live.get(id) ?? [] }),
+}))
 type CanvasProps = { run: { id: string }; viewport?: { x: number; y: number; zoom: number }; onViewportChange?(v: { x: number; y: number; zoom: number }): void }
 // The last props each canvas got, by Run id, so a test can pan one and see the other follow.
 const canvases = new Map<string, CanvasProps>()
@@ -42,6 +47,7 @@ const onClose = vi.fn()
 
 beforeEach(() => {
   details.clear()
+  live.clear()
   details.set("a1b2c3d4", detail("a1b2c3d4", 17, "succeeded", [
     ...visit("lint", 0, 0, 0),
     ...visit("build", 0, 360, 1.9),
@@ -68,8 +74,10 @@ async function mount(ids: [string, string] = ["a1b2c3d4", "c3d4e5f6"]) {
   document.body.append(host)
   const root = createRoot(host)
   unmount = () => { act(() => root.unmount()); host.remove() }
-  await act(async () => root.render(<RunCompare ids={ids} onClose={onClose} />))
+  rerender = () => act(async () => root.render(<RunCompare ids={ids} onClose={onClose} />))
+  await rerender()
 }
+let rerender = async () => {}
 
 const row = (label: string) => [...host.querySelectorAll("tbody tr[data-node]")].find(r => r.querySelector("th")?.textContent?.includes(label))!
 const delta = (label: string) => row(label).querySelector("[data-delta]")!
@@ -218,5 +226,22 @@ describe("RunCompare", () => {
     await mount(["a1b2c3d4", "gone"])
 
     expect(host.querySelector("[role=alert]")!.textContent).toContain("no such Run")
+  })
+
+  it("follows a live Run's Events after the compare view opens", async () => {
+    const started = [...visit("lint", 0, 0, 0), ev(0, { kind: "node.started", nodeId: "build" })]
+    details.set("c3d4e5f6", { ...detail("c3d4e5f6", 18, "running", started), finishedAt: undefined })
+    await mount()
+    expect(row("Build").querySelector("[data-side=b] [role=img]")!.getAttribute("aria-label")).toBe("running")
+
+    live.set("c3d4e5f6", [...started, ev(540, { kind: "node.finished", nodeId: "build", costUsd: 3.4, output: "ok" }), ev(541, { kind: "run.finished", status: "succeeded" })])
+    await rerender()
+
+    const b = row("Build").querySelector("[data-side=b]")!
+    expect(b.querySelector("[role=img]")!.getAttribute("aria-label")).toBe("finished")
+    expect(b.textContent).toContain("9m")
+    expect(b.textContent).toContain("$3.40")
+    expect(delta("Build").textContent).toContain("+$1.50")
+    expect(host.querySelector("[data-run-header=b]")!.textContent).toContain("succeeded")
   })
 })

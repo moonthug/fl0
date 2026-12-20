@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compareRuns, deltaTone, formatDelta, lineDiff, nodeStats, nodeVisits, outputText, versionsCompareHref, versionsDiffer, versionsLabel } from "./runCompare.ts"
+import { compareRuns, deltaTone, formatDelta, lineDiff, nodeStats, nodeVisits, outputText, versionsCompareHref, withLiveEvents, versionsDiffer, versionsLabel } from "./runCompare.ts"
 import type { RunDetail, RunEventView } from "./runLog.ts"
 
 let seq = 0
@@ -278,5 +278,42 @@ describe("lineDiff", () => {
   it("shows a non-text output as JSON", () => {
     expect(outputText({ approved: true })).toBe('{\n  "approved": true\n}')
     expect(outputText("plain")).toBe("plain")
+  })
+})
+
+describe("withLiveEvents", () => {
+  const fetched = () => run("a", 1, visit("build", 0, 10, 1), { status: "running", finishedAt: undefined })
+
+  it("keeps the fetched Run while no live Event has come", () => {
+    const r = fetched()
+    expect(withLiveEvents(r, [])).toBe(r)
+  })
+
+  it("takes the live Events, and the status and end from run.finished", () => {
+    const f = fetched()
+    const live = [...f.events, ...visit("pr", 10, 20, 0.5), ev(21, { kind: "run.finished", status: "succeeded" })]
+    const r = withLiveEvents(f, live)
+    expect(r.events.map(e => e.seq)).toEqual(live.map(e => e.seq))
+    expect(r.status).toBe("succeeded")
+    expect(r.finishedAt).toBe(at(21))
+  })
+
+  it("counts an Event the fetch and the socket both hold once", () => {
+    const r = fetched()
+    const more = visit("pr", 10, 20, 0.5)
+    const merged = withLiveEvents(r, [...r.events.map(e => ({ ...e })), ...more])
+    expect(merged.events.map(e => e.seq)).toEqual([...r.events, ...more].map(e => e.seq))
+    expect(nodeStats(merged.events, "build")).toMatchObject({ visits: 1, costUsd: 1 })
+  })
+
+  it("keeps the fetched Events the socket's replay hasn't sent yet", () => {
+    const r = fetched()
+    expect(withLiveEvents(r, r.events.slice(0, 1)).events.map(e => e.seq)).toEqual(r.events.map(e => e.seq))
+  })
+
+  it("keeps the fetched status while the live Run goes on", () => {
+    const f = fetched()
+    const live = [...f.events, ev(11, { kind: "node.started", nodeId: "pr" })]
+    expect(withLiveEvents(f, live).status).toBe("running")
   })
 })
