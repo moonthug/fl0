@@ -499,6 +499,187 @@ describe("a Flow's maxRuns", () => {
   })
 })
 
+describe("a trigger's overlap", () => {
+  const overlapping = (overlap?: string, maxRuns?: number) => {
+    const base = flow("a")
+    return Flow.parse({
+      ...base,
+      policy: { budgetUsd: 1, ...(maxRuns ? { maxRuns } : {}) },
+      nodes: base.nodes.map(n => (n.id === "start" ? { ...n, ...(overlap ? { overlap } : {}) } : n)),
+    })
+  }
+  const event = (key: string, n: number) => ({ issue: { key, title: key }, comment: n })
+
+  it("skips an event for a busy ticket by default and with skip, as before", async () => {
+    for (const overlap of [undefined, "skip"]) {
+      const stub = stubAdapter()
+      const { runs, start } = stubRuns()
+      const lines: string[] = []
+      const watcher = new Watcher({ flows: [overlapping(overlap)], adapters: { stub: stub.adapter }, start, print: l => lines.push(l) })
+      await watcher.start()
+      const fire = stub.watchers[0]!.fire
+      fire(event("TST-1", 1))
+      expect(fire(event("TST-1", 2))).toBeUndefined()
+      expect(lines.at(-1)).toBe("TST-1: run run-1 (a) is still going, so a does not start")
+      runs[0]!.finish()
+      await settle()
+      expect(runs).toHaveLength(1)
+      await watcher.stop()
+    }
+  })
+
+  it("with queueLatest, starts exactly one more run, from the newest event, once the ticket's run ends", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    const watcher = new Watcher({ flows: [overlapping("queueLatest")], adapters: { stub: stub.adapter }, start, print: l => lines.push(l) })
+    await watcher.start()
+    const fire = stub.watchers[0]!.fire
+
+    fire(event("TST-1", 1))
+    const before = lines.length
+    const second = fire(event("TST-1", 2))
+    const third = fire(event("TST-1", 3))
+    expect(second).toBeInstanceOf(Promise)
+    expect(third).toBeInstanceOf(Promise)
+    expect(runs).toHaveLength(1)
+    // The replaced event counts as handled, so its trigger doesn't offer it again.
+    expect(await second).toBeUndefined()
+    expect(lines.slice(before)).toEqual([
+      "TST-1: run run-1 (a) is still going, so a runs next from the newest event",
+      "TST-1: run run-1 (a) is still going, so a runs next from the newest event, in place of an older one",
+    ])
+
+    let ended = false
+    void third!.then(() => (ended = true))
+    runs[0]!.finish()
+    await settle()
+    expect(runs.map(r => r.trigger)).toEqual([event("TST-1", 1), event("TST-1", 3)])
+    expect(ended).toBe(false)
+    runs[1]!.finish()
+    await settle()
+    expect(ended).toBe(true)
+    expect(runs).toHaveLength(2)
+    await watcher.stop()
+  })
+
+  it("with queueLatest, runs a cron trigger once after a long run, however many ticks came", async () => {
+    const jobs: (() => void)[] = []
+    const schedule = (_: string, tick: () => void) => (jobs.push(tick), { stop: () => {}, next: () => null })
+    const { runs, start } = stubRuns()
+    const daily = Flow.parse({
+      id: "daily", name: "daily", version: 1, policy: { budgetUsd: 1 },
+      nodes: [{ id: "noon", type: "trigger", label: "Noon", source: "cron", cron: "0 12 * * *", overlap: "queueLatest", ...at }],
+      edges: [],
+    })
+    const watcher = new Watcher({ flows: [daily], adapters: {}, start, schedule, print: () => {} })
+    await watcher.start()
+    for (let i = 0; i < 4; i++) jobs[0]!()
+    expect(runs).toHaveLength(1)
+    runs[0]!.finish()
+    await settle()
+    expect(runs).toHaveLength(2)
+    runs[1]!.finish()
+    await settle()
+    expect(runs).toHaveLength(2)
+    await watcher.stop()
+  })
+
+  it("with queueLatest, still waits for room under maxRuns once the ticket is free", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [overlapping("queueLatest", 1)], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    const fire = stub.watchers[0]!.fire
+
+    fire(event("TST-1", 1))
+    fire(event("TST-2", 1))
+    fire(event("TST-1", 2))
+    expect(runs).toHaveLength(1)
+
+    runs[0]!.finish()
+    await settle()
+    // TST-2 had waited for room first, so it takes it; TST-1's newer event waits its turn.
+    expect(runs.map(r => r.trigger)).toEqual([event("TST-1", 1), event("TST-2", 1)])
+    runs[1]!.finish()
+    await settle()
+    expect(runs.map(r => r.trigger)).toEqual([event("TST-1", 1), event("TST-2", 1), event("TST-1", 2)])
+    await watcher.stop()
+  })
+
+  it("hands back a queueLatest event still waiting when the watcher stops", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [overlapping("queueLatest")], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    stub.watchers[0]!.fire(event("TST-1", 1))
+    const waiting = stub.watchers[0]!.fire(event("TST-1", 2))
+    await watcher.stop()
+    expect(await waiting).toBe(NOT_STARTED)
+    expect(runs).toHaveLength(1)
+  })
+
+  it("with cancelRunning, stops the ticket's run as fl0 stop does, then starts one from the new event", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    const stopped: { runId: string; reason: string }[] = []
+    let endStopped!: () => void
+    // Like HumanWaits.stop: records the stop, and the run ends a little later.
+    const stop = async (runId: string, reason: string) => {
+      stopped.push({ runId, reason })
+      endStopped = () => runs.find(r => r.runId === runId)!.finish()
+    }
+    const watcher = new Watcher({ flows: [overlapping("cancelRunning")], adapters: { stub: stub.adapter }, start, stop, print: l => lines.push(l) })
+    await watcher.start()
+    const fire = stub.watchers[0]!.fire
+
+    fire(event("TST-1", 1))
+    const before = lines.length
+    const next = fire(event("TST-1", 2))
+    expect(next).toBeInstanceOf(Promise)
+    expect(stopped).toEqual([{ runId: "run-1", reason: "replaced by a newer event (a/start)" }])
+    expect(lines.slice(before)).toEqual(["TST-1: stopping run run-1 (a) so a starts from the new event"])
+    await settle()
+    expect(runs).toHaveLength(1)
+
+    endStopped()
+    await settle()
+    expect(runs.map(r => r.trigger)).toEqual([event("TST-1", 1), event("TST-1", 2)])
+    await watcher.stop()
+  })
+
+  it("with cancelRunning, starts from the newest of several events while the stop is pending, stopping the run once", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const stopped: string[] = []
+    const watcher = new Watcher({ flows: [overlapping("cancelRunning")], adapters: { stub: stub.adapter }, start, stop: async id => void stopped.push(id), print: () => {} })
+    await watcher.start()
+    const fire = stub.watchers[0]!.fire
+    fire(event("TST-1", 1))
+    fire(event("TST-1", 2))
+    fire(event("TST-1", 3))
+    expect(stopped).toEqual(["run-1"])
+    runs[0]!.finish()
+    await settle()
+    expect(runs.map(r => r.trigger)).toEqual([event("TST-1", 1), event("TST-1", 3)])
+    await watcher.stop()
+  })
+
+  it("with cancelRunning and no stop given, aborts the run's own signal", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [overlapping("cancelRunning")], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    stub.watchers[0]!.fire(event("TST-1", 1))
+    stub.watchers[0]!.fire(event("TST-1", 2))
+    expect(runs[0]!.signal.aborted).toBe(true)
+    await settle()
+    expect(runs.map(r => r.trigger)).toEqual([event("TST-1", 1), event("TST-1", 2)])
+    await watcher.stop()
+  })
+})
+
 describe("a trigger's memory", () => {
   it("is handed to each trigger under its own scope", async () => {
     const stub = stubAdapter()

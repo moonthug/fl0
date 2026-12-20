@@ -92,7 +92,7 @@ describe("fl0 watch with runs waiting on a person", () => {
     const p = proc(owner, options)
     const fires: ((payload: unknown) => unknown)[] = []
     const stub = stubAdapter(fires)
-    const watcher = new Watcher({ flows: [options?.flow ?? ask], adapters: { stub }, start: engineRuns(p.engine, p.waits, p.versions), print: () => {} })
+    const watcher = new Watcher({ flows: [options?.flow ?? ask], adapters: { stub }, start: engineRuns(p.engine, p.waits, p.versions), stop: (id, reason) => p.waits.stop(id, reason), print: () => {} })
     await startWatching(watcher, p.waits)
     closers.push(() => stopWatching(watcher, p.waits))
     const fire = (key: string) => fires.forEach(f => f({ issue: { key } }))
@@ -209,6 +209,27 @@ describe("fl0 watch with runs waiting on a person", () => {
     await w.waits.tick()
 
     expect(runs).toHaveBeenCalledTimes(1)
+  })
+
+  it("stops a ticket's run as fl0 stop does when a cancelRunning trigger fires for it, then starts a new one", async () => {
+    const busy = Flow.parse({
+      ...ask,
+      id: "busy",
+      nodes: [
+        { type: "trigger", id: "start", label: "Ready", source: "adapter", adapter: "stub", event: "issue.ready", config: {}, overlap: "cancelRunning", x: 0, y: 0 },
+        { type: "script", id: "work", label: "Work", cmd: ["node", "-e", "setTimeout(() => {}, 3000)"], x: 200, y: 0 },
+      ],
+      edges: [{ id: "start-work", from: "start", to: "work" }],
+    })
+    const w = await watch("watch:w", { flow: busy })
+    w.fire("FL0-1")
+    await vi.waitFor(() => expect(w.log.runs().some(r => nodesRun(w.log, r.id).includes("work"))).toBe(true))
+    const first = w.log.runs()[0]!.id
+    w.fire("FL0-1")
+
+    await vi.waitFor(() => expect(w.log.runs()).toHaveLength(2))
+    expect(status(w.log, first)).toBe("stopped")
+    expect(w.watcher.running().map(r => r.runId)).not.toContain(first)
   })
 
   it("starts a new run for a ticket whose last run is waiting", async () => {

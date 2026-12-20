@@ -132,6 +132,16 @@ describe("validateFlow", () => {
     expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: `nodes.${f.nodes.length - 1}.catchupMin` }] })
   })
 
+  it("accepts a trigger's overlap, but only a known one", () => {
+    const f = clone()
+    f.nodes.push({ id: "daily", type: "trigger", label: "Daily", source: "cron", cron: "0 12 * * *", overlap: "queueLatest", x: 0, y: 0 })
+    f.edges.push({ id: "daily-fix", from: "daily", to: "fix" })
+    expect(validateFlow(f)).toMatchObject({ ok: true, flow: { nodes: expect.arrayContaining([expect.objectContaining({ id: "daily", overlap: "queueLatest" })]) } })
+
+    f.nodes.at(-1)!.overlap = "bogus"
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: `nodes.${f.nodes.length - 1}.overlap` }] })
+  })
+
   it("rejects an edge to an unknown node", () => {
     const f = clone()
     f.edges.push({ id: "bad", from: "fix", to: "nowhere" })

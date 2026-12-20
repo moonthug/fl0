@@ -62,6 +62,15 @@ export interface WatchOptions {
   memory?: (scope: string) => TriggerMemory
   // The clock cron triggers read, so tests can set it.
   now?: () => Date
+  // Stops one run as fl0 stop does, so a cancelRunning trigger's run ends on its error port; without it the run's signal is aborted.
+  stop?: (runId: string, reason: string) => Promise<void>
+}
+
+// What a trigger does with an event for a ticket, or a tick, whose last run is still going.
+type Overlap = "skip" | "queueLatest" | "cancelRunning"
+interface Trigger {
+  id: string
+  overlap?: Overlap
 }
 
 // Names a trigger's memory: its place in the Flow and what it watches, so a changed config starts from a new baseline.
@@ -88,6 +97,8 @@ interface QueuedRun {
   flow: Flow
   payload: unknown
   subject?: string
+  // The ticket whose run it waits to end, rather than for room under maxRuns.
+  after?: string
   settle: (end: unknown) => void
 }
 
@@ -112,6 +123,8 @@ export class Watcher {
   // How many Runs of each Flow are going, and the ones waiting for room under its policy.maxRuns.
   private readonly going = new Map<string, number>()
   private readonly queued = new Map<string, QueuedRun[]>()
+  // Runs a cancelRunning trigger has asked to stop, so a later event doesn't ask again.
+  private readonly replacing = new Set<string>()
   private stopping = false
   private readonly print: (line: string) => void
 
@@ -133,14 +146,14 @@ export class Watcher {
         if (!config.success) throw new Error(`${where}: bad config for ${adapter.id} ${node.event}: ${config.error.message}`)
         const scope = memoryScope(flow.id, node.id, adapter.id, node.event!, config.data)
 
-        return [{ flow, adapter, trigger, config: config.data, scope, label: `${where} (${adapter.id} ${node.event})` }]
+        return [{ flow, node, adapter, trigger, config: config.data, scope, label: `${where} (${adapter.id} ${node.event})` }]
       }),
     )
 
     for (const adapter of new Set(watches.map(w => w.adapter))) await adapter.connect()
 
     for (const w of watches) {
-      this.stops.push(w.trigger.watch(w.config, payload => this.fire(w.flow, payload), this.options.memory?.(w.scope)))
+      this.stops.push(w.trigger.watch(w.config, payload => this.fire(w.flow, w.node, payload), this.options.memory?.(w.scope)))
       this.print(`watching ${w.label}`)
     }
 
@@ -161,7 +174,7 @@ export class Watcher {
         const memory = this.options.memory?.(memoryScope(flow.id, node.id, "cron", "tick", { cron }))
         // Remembers a tick as the trigger's last once it is run or skipped for a Run still going; one the stopping watcher never ran is offered again.
         const fire = (tick: Date | undefined, payload: object) => {
-          const done = this.fire(flow, { firedAt: now().toISOString(), cron, ...payload }, `cron ${where}`)
+          const done = this.fire(flow, node, { firedAt: now().toISOString(), cron, ...payload }, `cron ${where}`)
           if (!memory || !tick || (!done && this.stopping)) return
           lastFired(memory, tick)
           void done?.then(end => end === NOT_STARTED && memory.forget([tick.toISOString()]))
@@ -196,9 +209,12 @@ export class Watcher {
 
   // The Run's end, or undefined when none was taken on, so a trigger can wait for its Runs.
   // A Run past its Flow's maxRuns is taken on and queued; its end is NOT_STARTED if the watcher stops first.
-  private fire(flow: Flow, payload: unknown, subject = subjectOf(payload)): Promise<unknown> | undefined {
+  private fire(flow: Flow, trigger: Trigger, payload: unknown, subject = subjectOf(payload)): Promise<unknown> | undefined {
     if (this.stopping) return
     const busy = subject ? this.active.get(subject) : undefined
+    const older = subject ? this.queued.get(flow.id)?.find(q => q.subject === subject) : undefined
+    const overlap = trigger.overlap ?? "skip"
+    if (subject && overlap !== "skip" && (busy || older)) return this.keepNewest(flow, trigger, overlap, payload, subject, busy, older)
     if (busy) {
       this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is still going, so ${flow.id} does not start`)
       return
@@ -212,6 +228,37 @@ export class Watcher {
     const done = new Promise<unknown>(settle => line.push({ flow, payload, subject, settle }))
     this.queued.set(flow.id, line)
     this.print(`${flow.id}: ${limit} of ${limit} runs going, so ${subject ? `the run for ${subject}` : "a run"} waits (${line.length} waiting)`)
+
+    return done
+  }
+
+  // Keeps one waiting event per ticket and Flow, the newest, to start once the ticket's run ends; cancelRunning also stops that run.
+  private keepNewest(flow: Flow, trigger: Trigger, overlap: Overlap, payload: unknown, subject: string, busy?: ActiveRun, older?: QueuedRun): Promise<unknown> {
+    let settle!: (end: unknown) => void
+    const done = new Promise<unknown>(s => (settle = s))
+    if (older) {
+      // The replaced event counts as handled, so its trigger doesn't offer it again in place of this one.
+      older.settle(undefined)
+      older.payload = payload
+      older.settle = settle
+      if (busy) older.after = subject
+    } else {
+      const line = this.queued.get(flow.id) ?? []
+      line.push({ flow, payload, subject, after: subject, settle })
+      this.queued.set(flow.id, line)
+    }
+    const instead = older ? ", in place of an older one" : ""
+
+    if (!busy) this.print(`${subject}: ${flow.id} runs from the newest event when it has room${instead}`)
+    else if (overlap === "queueLatest") this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is still going, so ${flow.id} runs next from the newest event${instead}`)
+    else if (this.replacing.has(busy.runId)) this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is stopping, so ${flow.id} starts from the newest event${instead}`)
+    else {
+      this.print(`${subject}: stopping run ${busy.runId} (${busy.flowId}) so ${flow.id} starts from the new event`)
+      this.replacing.add(busy.runId)
+      const reason = `replaced by a newer event (${flow.id}/${trigger.id})`
+      if (this.options.stop) void this.options.stop(busy.runId, reason).catch(err => this.print(`${subject}: could not stop run ${busy.runId}: ${(err as Error).message}`))
+      else this.controllers.get(busy.runId)?.abort(reason)
+    }
 
     return done
   }
@@ -238,8 +285,12 @@ export class Watcher {
         if (subject && this.active.get(subject)?.runId === started.runId) this.active.delete(subject)
         this.unkeyed.delete(done)
         this.controllers.delete(started.runId)
+        this.replacing.delete(started.runId)
         this.going.set(flow.id, (this.going.get(flow.id) ?? 1) - 1)
-        this.next(flow.id)
+        // Events kept for this ticket now wait only for room, which the Flow that freed it gives out first, oldest first.
+        const freed = subject && !this.active.has(subject) ? [...this.queued.values()].flat().filter(q => q.after === subject) : []
+        for (const q of freed) q.after = undefined
+        for (const flowId of new Set([flow.id, ...freed.map(q => q.flow.id)])) this.next(flowId)
       })
     this.controllers.set(started.runId, controller)
     if (subject) this.active.set(subject, { runId: started.runId, flowId: flow.id, done })
@@ -249,18 +300,21 @@ export class Watcher {
     return done
   }
 
-  // Gives the room a Run left to the Flow's oldest waiting one, skipping any whose ticket another Flow has since taken up.
+  // Gives the Flow's room to its oldest waiting Runs, skipping any whose ticket another Flow has since taken up.
   private next(flowId: string) {
-    const line = this.queued.get(flowId)
-    while (!this.stopping && line?.length) {
-      const q = line.shift()!
-      if (q.subject && this.active.has(q.subject)) {
-        q.settle(NOT_STARTED)
+    const line = this.queued.get(flowId) ?? []
+    for (let i = 0; !this.stopping && i < line.length;) {
+      const q = line[i]!
+      // One kept for a ticket whose run is going waits for that run, not for room.
+      if (q.after) {
+        i++
         continue
       }
-      void this.begin(q.flow, q.payload, q.subject).then(q.settle)
-
-      return
+      const limit = q.flow.policy.maxRuns
+      if (limit !== undefined && (this.going.get(flowId) ?? 0) >= limit) return
+      line.splice(i, 1)
+      if (q.subject && this.active.has(q.subject)) q.settle(NOT_STARTED)
+      else void this.begin(q.flow, q.payload, q.subject).then(q.settle)
     }
   }
 

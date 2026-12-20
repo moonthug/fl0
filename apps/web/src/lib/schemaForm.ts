@@ -144,6 +144,8 @@ function applies(node: FlowNode, key: string): boolean {
   if (node.type === "trigger") {
     if (key === "cron" || key === "catchupMin") return node.source === "cron"
     if (key === "adapter" || key === "event" || key === "config") return node.source === "adapter"
+    // Only fl0 watch's runs can overlap; a manual start is never turned away.
+    if (key === "overlap") return node.source !== "manual"
   }
   if (node.type === "decision") {
     if (key === "expr") return node.mode === "expr"

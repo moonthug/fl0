@@ -44,7 +44,11 @@ async function watch(files: string[]): Promise<number> {
   const waits = processWaits("watch", openDb(dbPath, dbOptions), { engine, log, load: flowLoader(versions, folder), follow })
   // What each trigger has fired for is kept in this folder's database, so what arrived while nothing watched fires now.
   const seenDb = openDb(dbPath, dbOptions)
-  const watcher = new Watcher({ flows, adapters, start: engineRuns(engine, waits, versions, follow), memory: scope => new TriggerSeen(seenDb, scope) })
+  // A cancelRunning trigger stops a run the way fl0 stop does, so it ends on its error port and is recorded stopped.
+  const watcher = new Watcher({
+    flows, adapters, start: engineRuns(engine, waits, versions, follow), memory: scope => new TriggerSeen(seenDb, scope),
+    stop: (runId, reason) => waits.stop(runId, reason),
+  })
 
   let count: number
   try {
