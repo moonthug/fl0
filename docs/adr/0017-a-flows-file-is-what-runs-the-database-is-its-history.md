@@ -4,7 +4,7 @@ A Flow lives in two places: its JSON file in the folder's `flows/`, and the rows
 
 ## Decision
 
-- **The file is the Flow.** A Run starts on what the file says, and the canvas edits the file. The database is never read to decide what runs next. Three things rest on that:
+- **The file is the Flow.** A new Run starts on what the file says, and the canvas edits the file. The database is read only to resume a Run on the graph it started on, or to show the history. Three things rest on that:
   - **Changes are reviewed in git.** A save is a readable diff of `flows/<id>.json`, and it reaches `main` through a pull request a person approves ([ADR 0004](0004-fl0-acts-on-github-as-its-app.md)). A database row has no review.
   - **The `flows/**` guard protects the files.** A Run may not change the Flows that drive it ([ADR 0001](0001-dogfood-fl0.md)); a Flow kept in the database would sit outside that guard.
   - **A Flow is live once pulled.** Pulling a branch, or checking out a commit, gives every fl0 on that folder the same Flows, without a sync or an import. `fl0.db` is local to its folder ([ADR 0015](0015-each-fl0-is-local-to-its-folder.md)) and isn't shared.
