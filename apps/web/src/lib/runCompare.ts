@@ -1,0 +1,188 @@
+import type { RunDetail, RunEventView, RunSummary } from "./runLog.ts"
+
+export type NodeCompareStatus = "finished" | "failed" | "waiting" | "running" | "not reached"
+
+// What one Node did across one Run's visits.
+export type NodeStats = {
+  status: NodeCompareStatus
+  visits: number
+  timeMs: number
+  costUsd: number
+  // From the last node.finished; undefined when no visit finished.
+  output?: unknown
+  // Which visit the output is from, counting from 1.
+  outputVisit?: number
+  port?: string
+  // Why the last visit failed.
+  reason?: string
+}
+
+export type Side = "a" | "b"
+
+export type NodeDelta = {
+  notReached?: Side
+  // B's visits less A's.
+  extraVisits: number
+  costDeltaUsd: number
+  timeDeltaMs: number
+  statusDiffers: boolean
+  portDiffers: boolean
+}
+
+export type CompareRow = { nodeId: string; label: string; a: NodeStats; b: NodeStats; delta: NodeDelta }
+
+type FlowLike = { nodes: { id: string; label?: string }[] }
+
+type Ended = { nodeId: string; at: string; costUsd?: number; output?: unknown; port?: string; reason?: string }
+
+export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
+  const stats: NodeStats = { status: "not reached", visits: 0, timeMs: 0, costUsd: 0 }
+  let started: number | undefined
+
+  for (const e of events) {
+    if (e.nodeId !== nodeId) continue
+    const ended = e as Ended
+    const close = () => {
+      if (started !== undefined) stats.timeMs += Date.parse(e.at) - started
+      started = undefined
+    }
+    if (e.kind === "node.started") {
+      stats.visits++
+      stats.status = "running"
+      started = Date.parse(e.at)
+    } else if (e.kind === "node.finished") {
+      close()
+      stats.status = "finished"
+      stats.costUsd += ended.costUsd ?? 0
+      stats.output = ended.output
+      stats.outputVisit = stats.visits
+      stats.port = ended.port
+      stats.reason = undefined
+    } else if (e.kind === "node.failed" || e.kind === "node.timed-out") {
+      close()
+      stats.status = "failed"
+      stats.costUsd += ended.costUsd ?? 0
+      stats.reason = ended.reason
+    } else if (e.kind === "node.retrying") stats.costUsd += ended.costUsd ?? 0
+    else if (e.kind === "node.waiting") stats.status = "waiting"
+  }
+
+  return stats
+}
+
+// Nodes in the order a Run first reached them.
+function pathOf(events: RunEventView[]): string[] {
+  const seen = new Set<string>()
+  for (const e of events) if (e.kind === "node.started" && e.nodeId) seen.add(e.nodeId)
+
+  return [...seen]
+}
+
+// One row per Node of either Flow: A's path first, then B's, then Nodes neither reached.
+export function compareRuns(a: RunDetail, b: RunDetail, flowA: FlowLike, flowB: FlowLike): CompareRow[] {
+  const labels = new Map<string, string>()
+  for (const n of [...flowB.nodes, ...flowA.nodes]) labels.set(n.id, n.label || n.id)
+  const order = [...new Set([...pathOf(a.events), ...pathOf(b.events), ...flowA.nodes.map(n => n.id), ...flowB.nodes.map(n => n.id)])]
+
+  return order.map(nodeId => {
+    const sa = nodeStats(a.events, nodeId)
+    const sb = nodeStats(b.events, nodeId)
+
+    return { nodeId, label: labels.get(nodeId) ?? nodeId, a: sa, b: sb, delta: deltaOf(sa, sb) }
+  })
+}
+
+function deltaOf(a: NodeStats, b: NodeStats): NodeDelta {
+  const reachedA = a.visits > 0
+  const reachedB = b.visits > 0
+
+  return {
+    notReached: reachedA && !reachedB ? "b" : reachedB && !reachedA ? "a" : undefined,
+    extraVisits: reachedA && reachedB ? b.visits - a.visits : 0,
+    costDeltaUsd: b.costUsd - a.costUsd,
+    timeDeltaMs: reachedA && reachedB ? b.timeMs - a.timeMs : 0,
+    statusDiffers: reachedA && reachedB && a.status !== b.status,
+    portDiffers: reachedA && reachedB && a.port !== b.port,
+  }
+}
+
+// Small drifts are noise; these are what a person would call different.
+const COST_NOISE_USD = 0.05
+const TIME_NOISE_MS = 10_000
+
+// The Δ cell's parts, empty when nothing much differs.
+export function formatDelta(d: NodeDelta): string[] {
+  if (d.notReached) return [`not reached in ${d.notReached.toUpperCase()}`]
+  const parts: string[] = []
+  if (d.extraVisits) parts.push(d.extraVisits > 0 ? `${d.extraVisits} more visit${d.extraVisits === 1 ? "" : "s"}` : `${-d.extraVisits} fewer visit${d.extraVisits === -1 ? "" : "s"}`)
+  if (d.portDiffers) parts.push("other port")
+  if (Math.abs(d.timeDeltaMs) >= TIME_NOISE_MS) parts.push(`${d.timeDeltaMs > 0 ? "+" : "−"}${shortDuration(Math.abs(d.timeDeltaMs))}`)
+  if (Math.abs(d.costDeltaUsd) >= COST_NOISE_USD) parts.push(`${d.costDeltaUsd > 0 ? "+" : "−"}$${Math.abs(d.costDeltaUsd).toFixed(2)}`)
+
+  return parts
+}
+
+export type DeltaTone = "none" | "info" | "warn" | "bad"
+
+// How loud the Δ cell is: a Node B missed or went round more is the story; dearer is worth a look.
+export function deltaTone(d: NodeDelta): DeltaTone {
+  if (d.extraVisits > 0 || d.statusDiffers) return "bad"
+  if (d.notReached || d.portDiffers) return "info"
+
+  return formatDelta(d).length ? "warn" : "none"
+}
+
+export function versionsDiffer(a: RunSummary & { flowHash?: string }, b: RunSummary & { flowHash?: string }): boolean {
+  if (a.flowId !== b.flowId) return true
+  if (a.flowHash && b.flowHash) return a.flowHash !== b.flowHash
+
+  return a.flowVersion !== b.flowVersion
+}
+
+// Where the badge sends a person to compare two versions; the Flow until FL0-178 gives versions a route of their own.
+export function versionsCompareHref(flowId: string, _a: number, _b: number): string {
+  return `#/flows/${encodeURIComponent(flowId)}`
+}
+
+export function outputText(output: unknown): string {
+  if (output === undefined) return ""
+
+  return typeof output === "string" ? output : JSON.stringify(output, null, 2)
+}
+
+export type DiffLine = { kind: "same" | "added" | "removed"; text: string }
+
+// A line diff by longest common subsequence; outputs are short enough for the quadratic table.
+export function lineDiff(left: string, right: string): DiffLine[] {
+  const l = left.split("\n")
+  const r = right.split("\n")
+  const lcs = Array.from({ length: l.length + 1 }, () => new Array<number>(r.length + 1).fill(0))
+  for (let i = l.length - 1; i >= 0; i--)
+    for (let j = r.length - 1; j >= 0; j--) lcs[i]![j] = l[i] === r[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!)
+
+  const out: DiffLine[] = []
+  let i = 0
+  let j = 0
+  while (i < l.length && j < r.length) {
+    if (l[i] === r[j]) {
+      out.push({ kind: "same", text: l[i]! })
+      i++
+      j++
+    } else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) out.push({ kind: "removed", text: l[i++]! })
+    else out.push({ kind: "added", text: r[j++]! })
+  }
+  while (i < l.length) out.push({ kind: "removed", text: l[i++]! })
+  while (j < r.length) out.push({ kind: "added", text: r[j++]! })
+
+  return out
+}
+
+// "40s", "6m", "1h 5m": a table cell has no room for seconds on a long visit.
+export function shortDuration(ms: number): string {
+  if (ms < 1000) return `${(ms / 1000).toFixed(1)}s`
+  const s = Math.round(ms / 1000)
+  if (s < 60) return `${s}s`
+  const m = Math.round(s / 60)
+
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
+}

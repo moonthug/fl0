@@ -57,11 +57,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mount() {
+async function mount(props: Partial<Parameters<typeof RunCanvas>[0]> = {}) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
-  await act(async () => root.render(<ReactFlowProvider><RunCanvas run={run} /></ReactFlowProvider>))
+  await act(async () => root.render(<ReactFlowProvider><RunCanvas run={run} {...props} /></ReactFlowProvider>))
   unmount = () => { act(() => root.unmount()); host.remove() }
 }
 
@@ -198,5 +198,15 @@ describe("RunCanvas", () => {
     await mount()
 
     expect(host.querySelector(".badge-warning.absolute")?.textContent).toBe("v3 not kept · showing the current Flow")
+  })
+
+  it("follows a viewport it is given and, compact, shows only the canvas", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount({ compact: true, viewport: { x: 10, y: 20, zoom: 0.5 }, onViewportChange: () => {} })
+    await act(async () => {})
+
+    expect(host.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform).toBe("translate(10px,20px) scale(0.5)")
+    expect(host.querySelector("aside")).toBeNull()
+    expect(host.querySelector(".react-flow__minimap")).toBeNull()
   })
 })

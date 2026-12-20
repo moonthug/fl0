@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest"
+import { compareRuns, formatDelta, lineDiff, nodeStats, outputText, versionsCompareHref, versionsDiffer } from "./runCompare.ts"
+import type { RunDetail, RunEventView } from "./runLog.ts"
+
+let seq = 0
+const at = (s: number) => new Date(Date.UTC(2026, 11, 20, 9, 0, s)).toISOString()
+const ev = (s: number, e: Record<string, unknown>) => ({ runId: "r", seq: seq++, at: at(s), ...e }) as RunEventView
+const visit = (nodeId: string, from: number, to: number, costUsd: number, output: unknown = "ok", port?: string) => [
+  ev(from, { kind: "node.started", nodeId }),
+  ev(to, { kind: "node.finished", nodeId, costUsd, output, port }),
+]
+const run = (id: string, flowVersion: number, events: RunEventView[], more: Partial<RunDetail> = {}): RunDetail =>
+  ({ id, flowId: "f", flowVersion, status: "succeeded", startedAt: at(0), events, ...more })
+
+const flow = { nodes: [{ id: "triage", label: "Triage" }, { id: "build", label: "Build" }, { id: "review", label: "Review" }, { id: "pr", label: "PR" }] }
+
+const a = run("a1b2c3d4", 17, [...visit("triage", 0, 40, 0.2), ...visit("build", 40, 400, 1.9), ...visit("review", 400, 460, 0.6, "approved: true"), ...visit("pr", 460, 461, 0)])
+const b = run("c3d4e5f6", 18, [
+  ...visit("triage", 0, 38, 0.21),
+  ...visit("build", 38, 578, 3.4),
+  ...[0, 1, 2].flatMap(i => visit("review", 600 + i * 100, 650 + i * 100, 1)),
+  ev(900, { kind: "node.started", nodeId: "review" }),
+  ev(950, { kind: "node.failed", nodeId: "review", reason: "out of tries", costUsd: 2.9 }),
+], { status: "failed" })
+
+describe("nodeStats", () => {
+  it("counts visits, sums time and cost, keeps the last output", () => {
+    expect(nodeStats(a.events, "build")).toMatchObject({ status: "finished", visits: 1, timeMs: 360_000, costUsd: 1.9, output: "ok" })
+    expect(nodeStats(b.events, "review")).toMatchObject({ status: "failed", visits: 4, timeMs: 200_000, costUsd: 5.9, output: "ok", outputVisit: 3, reason: "out of tries" })
+  })
+
+  it("says a Node no visit reached is not reached", () => {
+    expect(nodeStats(b.events, "pr")).toMatchObject({ status: "not reached", visits: 0, costUsd: 0 })
+  })
+})
+
+describe("compareRuns", () => {
+  const rows = compareRuns(a, b, flow, flow)
+  const row = (id: string) => rows.find(r => r.nodeId === id)!
+
+  it("has one row per Node, in the first Run's path", () => {
+    expect(rows.map(r => r.nodeId)).toEqual(["triage", "build", "review", "pr"])
+    expect(row("review").label).toBe("Review")
+  })
+
+  it("marks a Node one Run reached and the other didn't", () => {
+    expect(row("pr").delta.notReached).toBe("b")
+  })
+
+  it("marks extra visits and the cost difference", () => {
+    expect(row("review").delta.extraVisits).toBe(3)
+    expect(row("build").delta.costDeltaUsd).toBeCloseTo(1.5)
+    expect(formatDelta(row("build").delta)).toContain("+$1.50")
+    expect(formatDelta(row("review").delta)).toContain("3 more visits")
+  })
+
+  it("leaves Δ empty where nothing much differs", () => {
+    expect(formatDelta(row("triage").delta)).toEqual([])
+  })
+})
+
+describe("versionsDiffer", () => {
+  it("is true for two versions and false for one", () => {
+    expect(versionsDiffer(a, b)).toBe(true)
+    expect(versionsDiffer(a, { ...b, flowVersion: 17 })).toBe(false)
+  })
+
+  it("links to the Flow's versions", () => {
+    expect(versionsCompareHref("f", 17, 18)).toBe("#/flows/f")
+  })
+})
+
+describe("lineDiff", () => {
+  it("marks lines kept, removed and added", () => {
+    expect(lineDiff("one\ntwo\nthree", "one\n2\nthree")).toEqual([
+      { kind: "same", text: "one" },
+      { kind: "removed", text: "two" },
+      { kind: "added", text: "2" },
+      { kind: "same", text: "three" },
+    ])
+  })
+
+  it("shows a non-text output as JSON", () => {
+    expect(outputText({ approved: true })).toBe('{\n  "approved": true\n}')
+    expect(outputText("plain")).toBe("plain")
+  })
+})

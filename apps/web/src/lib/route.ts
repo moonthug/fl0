@@ -3,12 +3,13 @@ import { useCallback, useEffect, useState } from "react"
 // Where the app is, kept in the URL's hash so a reload or a shared link lands on the same page.
 export type Route =
   | { page: "flows"; flowId?: string }
-  | { page: "runs"; runId?: string }
+  | { page: "runs"; runId?: string; compare?: [string, string] }
 
 export function parseRoute(hash: string): Route {
-  const [page, id] = hash.replace(/^#?\/?/, "").split("/")
+  const [page, id, ...rest] = hash.replace(/^#?\/?/, "").split("/")
   const named = id ? decoded(id) : undefined
 
+  if (page === "runs" && id === "compare" && rest[0] && rest[1]) return { page, compare: [decoded(rest[0]), decoded(rest[1])] }
   if (page === "runs") return named ? { page, runId: named } : { page }
   if (page === "flows" && named) return { page, flowId: named }
 
@@ -16,6 +17,7 @@ export function parseRoute(hash: string): Route {
 }
 
 export function formatRoute(route: Route): string {
+  if (route.page === "runs" && route.compare) return `#/runs/compare/${route.compare.map(encodeURIComponent).join("/")}`
   const id = route.page === "runs" ? route.runId : route.flowId
 
   return id ? `#/${route.page}/${encodeURIComponent(id)}` : `#/${route.page}`

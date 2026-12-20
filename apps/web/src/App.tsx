@@ -41,7 +41,15 @@ export function App() {
       {route.page === "flows"
         // A URL without a Flow is one the editor fills in itself, so back doesn't land on it again.
         ? <EditorPage flowId={route.flowId} onFlow={flowId => go({ page: "flows", flowId }, !route.flowId)} nav={nav} />
-        : <RunsPage runId={route.runId} onSelect={runId => go({ page: "runs", runId })} nav={nav} />}
+        : (
+          <RunsPage
+            runId={route.runId}
+            compare={route.compare}
+            onSelect={runId => go({ page: "runs", runId })}
+            onCompare={compare => go(compare ? { page: "runs", compare } : { page: "runs", runId: last.current.runId })}
+            nav={nav}
+          />
+        )}
       {/* Questions come from any run, whichever page shows. */}
       <HumanQuestions />
     </ReactFlowProvider>

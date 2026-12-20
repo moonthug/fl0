@@ -1,0 +1,294 @@
+import { ReactFlowProvider, type Viewport } from "@xyflow/react"
+import { ArrowLeft, ArrowRight, CircleCheck, CircleUser, CircleX, Link2, Loader, Minus, TriangleAlert, X } from "lucide-react"
+import { useEffect, useMemo, useState } from "react"
+import { api, type RunFlow } from "../lib/api.ts"
+import {
+  compareRuns, deltaTone, formatDelta, lineDiff, outputText, shortDuration, versionsCompareHref, versionsDiffer,
+  type CompareRow, type DeltaTone, type DiffLine, type NodeCompareStatus, type NodeStats, type Side,
+} from "../lib/runCompare.ts"
+import { runDurationMs } from "../lib/runList.ts"
+import type { RunDetail } from "../lib/runLog.ts"
+import { RunCanvas } from "./RunCanvas.tsx"
+import { SIDE_BADGE } from "./RunList.tsx"
+
+type Loaded = { run: RunDetail } & RunFlow
+type State = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; a: Loaded; b: Loaded }
+
+const SIDES = ["a", "b"] as const
+
+// With a Node's outputs open, the table keeps the picked row and those that cost more or went round more, so the outputs stay in view.
+const OPENED_ROWS = new Set<DeltaTone>(["warn", "bad"])
+
+async function load(id: string): Promise<Loaded> {
+  const [run, flow] = await Promise.all([api.run(id), api.runFlow(id)])
+
+  return { run, ...flow }
+}
+
+// Two Runs side by side: each on its canvas, then what every Node did in each, and what differs.
+export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose(): void }) {
+  const [loaded, setLoaded] = useState<State>({ state: "loading" })
+  const [picked, setPicked] = useState<string>()
+  const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 })
+
+  useEffect(() => {
+    let live = true
+    Promise.all(ids.map(load))
+      .then(([a, b]): State => ({ state: "ready", a: a!, b: b! }))
+      .catch((err: Error): State => ({ state: "error", message: err.message }))
+      .then(next => live && setLoaded(next))
+
+    return () => { live = false }
+  }, [ids[0], ids[1]])
+
+  const rows = useMemo(() => (loaded.state === "ready" ? compareRuns(loaded.a.run, loaded.b.run, loaded.a.flow, loaded.b.flow) : []), [loaded])
+
+  if (loaded.state === "loading") return <div className="grid min-h-0 flex-1 place-items-center"><span className="loading loading-spinner" aria-label="Loading the Runs" /></div>
+  if (loaded.state === "error") {
+    return (
+      <div className="grid min-h-0 flex-1 place-items-center">
+        <p role="alert" className="flex items-center gap-2 text-sm text-error">
+          Could not compare: {loaded.message}
+          <button type="button" className="btn btn-ghost btn-xs" onClick={onClose}><ArrowLeft size={14} />Runs</button>
+        </p>
+      </div>
+    )
+  }
+
+  const { a, b } = loaded
+  const pickedRow = rows.find(r => r.nodeId === picked)
+
+  return (
+    <main className="flex min-h-0 flex-1 flex-col" aria-label="Compare Runs">
+      <div className="flex items-center gap-3 border-b border-base-300 px-4 py-2 text-sm">
+        <button type="button" className="btn btn-ghost btn-sm gap-1" onClick={onClose}><ArrowLeft size={14} aria-hidden />Runs</button>
+        <span className="font-semibold">{a.flow.name || a.run.flowId}</span>
+        {versionsDiffer(a.run, b.run) && (
+          <span className="badge badge-warning badge-outline gap-2" data-versions>
+            <TriangleAlert size={12} aria-hidden />
+            {a.run.flowId === b.run.flowId ? `v${a.run.flowVersion} ≠ v${b.run.flowVersion}` : "different Flows"}
+            <a className="link link-info no-underline" href={versionsCompareHref(a.run.flowId, a.run.flowVersion, b.run.flowVersion)}>
+              compare versions<ArrowRight size={12} className="inline" aria-hidden />
+            </a>
+          </span>
+        )}
+        <span className="flex-1" />
+        <span className="badge badge-ghost gap-1" title="Panning or zooming one canvas moves the other"><Link2 size={12} aria-hidden />pan &amp; zoom linked</span>
+        <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Close"><X size={16} /></button>
+      </div>
+
+      {!pickedRow && (
+        <div className="grid h-[45%] min-h-56 shrink-0 grid-cols-2 divide-x divide-base-300 border-b border-base-300">
+          {SIDES.map(side => {
+            const it = side === "a" ? a : b
+
+            return (
+              <div key={side} className="flex min-h-0 flex-col">
+                <RunHeader side={side} run={it.run} />
+                <div className="flex min-h-0 flex-1">
+                  {/* Each canvas keeps its own store, so fitting one doesn't move the other's Nodes. */}
+                  <ReactFlowProvider>
+                    <RunCanvas run={it.run} compact viewport={viewport} onViewportChange={setViewport} />
+                  </ReactFlowProvider>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
+        <CompareTable rows={pickedRow ? rows.filter(r => r === pickedRow || OPENED_ROWS.has(deltaTone(r.delta))) : rows} a={a.run} b={b.run} picked={picked} onPick={id => setPicked(p => (p === id ? undefined : id))} />
+        {pickedRow && <NodeOutputs row={pickedRow} a={a.run} b={b.run} onClose={() => setPicked(undefined)} />}
+      </div>
+    </main>
+  )
+}
+
+function SideMark({ side }: { side: Side }) {
+  return <span className={SIDE_BADGE[side === "a" ? 0 : 1]}>{side.toUpperCase()}</span>
+}
+
+function RunHeader({ side, run }: { side: Side; run: RunDetail }) {
+  const duration = runDurationMs(run, Date.now())
+  const cost = compareCost(run)
+
+  return (
+    <div className="flex items-center gap-2 px-3 py-2 font-mono text-sm" data-run-header={side}>
+      <SideMark side={side} />
+      <span className="font-semibold">{run.id.slice(0, 8)}</span>
+      <span className="badge badge-sm badge-neutral">v{run.flowVersion}</span>
+      <RunStatus status={run.status} />
+      {duration !== undefined && <span className="text-base-content/60">{shortDuration(duration)}</span>}
+      <span className="text-base-content/60">· ${cost.toFixed(2)}</span>
+      {run.subject && <span className="truncate text-base-content/50" title={run.subject}>{run.subject}</span>}
+    </div>
+  )
+}
+
+function compareCost(run: RunDetail): number {
+  return run.events.reduce((sum, e) => sum + ((e as { costUsd?: number }).costUsd ?? 0), 0)
+}
+
+// Full class strings, so Tailwind sees them whole.
+const RUN_STATUS: Record<string, string> = {
+  succeeded: "flex items-center gap-1 text-success",
+  failed: "flex items-center gap-1 text-error",
+  waiting: "flex items-center gap-1 text-warning",
+  running: "flex items-center gap-1 text-info",
+}
+
+function RunStatus({ status }: { status: string }) {
+  const icon = status === "succeeded" ? <CircleCheck size={14} aria-hidden /> : status === "failed" ? <CircleX size={14} aria-hidden /> : null
+
+  return <span className={RUN_STATUS[status] ?? "flex items-center gap-1 text-base-content/60"}>{icon}{status}</span>
+}
+
+const NODE_MARK = "size-4 shrink-0"
+
+function NodeMark({ status }: { status: NodeCompareStatus }) {
+  const label = { role: "img", "aria-label": status } as const
+  switch (status) {
+    case "finished": return <CircleCheck className={`${NODE_MARK} text-success`} {...label} />
+    case "failed": return <CircleX className={`${NODE_MARK} text-error`} {...label} />
+    case "waiting": return <CircleUser className={`${NODE_MARK} text-warning`} {...label} />
+    case "running": return <Loader className={`${NODE_MARK} text-info`} {...label} />
+    default: return <Minus className={`${NODE_MARK} text-base-content/40`} {...label} />
+  }
+}
+
+const VISITS: Record<NodeCompareStatus, string> = {
+  finished: "w-8 text-base-content/60",
+  running: "w-8 text-base-content/60",
+  waiting: "w-8 text-base-content/60",
+  failed: "w-8 text-error",
+  "not reached": "w-8",
+}
+
+function StatsCell({ side, stats }: { side: Side; stats: NodeStats }) {
+  if (!stats.visits) {
+    return <td data-side={side}><span className="flex items-center gap-2 text-base-content/40"><NodeMark status={stats.status} />not reached</span></td>
+  }
+
+  return (
+    <td data-side={side}>
+      <span className="flex items-center gap-3">
+        <NodeMark status={stats.status} />
+        <span className={VISITS[stats.status]}>×{stats.visits}</span>
+        <span className="w-12">{stats.timeMs ? shortDuration(stats.timeMs) : "—"}</span>
+        <span className="w-14">{stats.costUsd ? `$${stats.costUsd.toFixed(2)}` : "—"}</span>
+        {stats.port && <span className="text-base-content/50">→ {stats.port}</span>}
+      </span>
+    </td>
+  )
+}
+
+const TONE: Record<DeltaTone, string> = {
+  none: "",
+  info: "text-base-content/70",
+  warn: "text-warning",
+  bad: "text-error",
+}
+
+function CompareTable({ rows, a, b, picked, onPick }: { rows: CompareRow[]; a: RunDetail; b: RunDetail; picked?: string; onPick(nodeId: string): void }) {
+  return (
+    <table className="table table-sm font-mono">
+      <thead>
+        <tr>
+          <th className="w-48 font-sans">Node</th>
+          <th><span className="flex items-center gap-1"><SideMark side="a" />{a.id.slice(0, 8)}<span className="badge badge-xs badge-neutral">v{a.flowVersion}</span></span></th>
+          <th><span className="flex items-center gap-1"><SideMark side="b" />{b.id.slice(0, 8)}<span className="badge badge-xs badge-neutral">v{b.flowVersion}</span></span></th>
+          <th>Δ</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map(row => {
+          const tone = deltaTone(row.delta)
+
+          return (
+            <tr
+              key={row.nodeId}
+              data-node={row.nodeId}
+              className={row.nodeId === picked ? "cursor-pointer bg-base-200" : "cursor-pointer hover:bg-base-200/60"}
+              onClick={() => onPick(row.nodeId)}
+              aria-selected={row.nodeId === picked}
+            >
+              <th className="font-sans font-medium">{row.label}</th>
+              <StatsCell side="a" stats={row.a} />
+              <StatsCell side="b" stats={row.b} />
+              <td data-delta className={TONE[tone]}>
+                <span className="flex items-center gap-1">
+                  {row.delta.extraVisits > 0 && <TriangleAlert size={12} aria-hidden />}
+                  {formatDelta(row.delta).join(" · ")}
+                </span>
+              </td>
+            </tr>
+          )
+        })}
+      </tbody>
+    </table>
+  )
+}
+
+// Full class strings, so Tailwind sees them whole.
+const LINE: Record<DiffLine["kind"], string> = {
+  same: "flex",
+  removed: "flex bg-error/20",
+  added: "flex bg-success/20",
+}
+
+const OUTCOME: Record<NodeCompareStatus, string> = {
+  finished: "badge badge-sm badge-success badge-outline",
+  failed: "badge badge-sm badge-error badge-outline",
+  waiting: "badge badge-sm badge-warning badge-outline",
+  running: "badge badge-sm badge-info badge-outline",
+  "not reached": "badge badge-sm badge-ghost",
+}
+
+// The picked Node's last output in each Run, side by side; for text, the lines that differ are lit.
+function NodeOutputs({ row, a, b, onClose }: { row: CompareRow; a: RunDetail; b: RunDetail; onClose(): void }) {
+  const left = outputText(row.a.output)
+  const right = outputText(row.b.output)
+  const diff = lineDiff(left, right)
+  const lines = { a: diff.filter(l => l.kind !== "added"), b: diff.filter(l => l.kind !== "removed") }
+
+  return (
+    <section className="mt-3 flex flex-col gap-2" aria-label="Node outputs">
+      <div className="flex items-center gap-2">
+        <h2 className="font-bold">{row.label}</h2>
+        <span className="text-sm text-base-content/50">output · last visit of each</span>
+        <span className="flex-1" />
+        <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Close outputs"><X size={16} /></button>
+      </div>
+      <div className="grid grid-cols-2 divide-x divide-base-300 rounded-box border border-base-300">
+        {SIDES.map(side => {
+          const stats = row[side]
+          const run = side === "a" ? a : b
+
+          return (
+            <div key={side} data-output={side} className="min-w-0">
+              <div className="flex items-center gap-2 border-b border-base-300 px-3 py-2 text-sm">
+                <SideMark side={side} />
+                <span className="font-mono font-semibold">{run.id.slice(0, 8)}</span>
+                {stats.outputVisit && <span className="text-base-content/60">visit {stats.outputVisit} of {stats.visits}</span>}
+                <span className={OUTCOME[stats.status]} title={stats.reason}>{stats.reason ?? (stats.port ? `→ ${stats.port}` : stats.status)}</span>
+              </div>
+              {stats.outputVisit === undefined
+                ? <p className="p-3 font-mono text-base-content/40">—</p>
+                : (
+                  <pre className="overflow-x-auto py-2 font-mono text-sm">
+                    {lines[side].map((line, i) => (
+                      <div key={i} className={LINE[line.kind]} data-line={line.kind}>
+                        <span className="w-10 shrink-0 select-none pr-3 text-right text-base-content/40">{i + 1}</span>
+                        <span className="whitespace-pre-wrap">{line.text}</span>
+                      </div>
+                    ))}
+                  </pre>
+                )}
+            </div>
+          )
+        })}
+      </div>
+    </section>
+  )
+}
