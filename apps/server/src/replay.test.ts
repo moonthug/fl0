@@ -48,6 +48,7 @@ describe("replaying a fl0-ticket-to-pr Run", () => {
     pr: [out({ number: 7 })],
     "post-review": [out({ approved: false }), out({ approved: true })],
     "post-code": [out({ approved: true })],
+    "post-gpt": [out({ approved: true })],
     scope: [out({ stdout: "apps/server/src/cli.ts" })],
   }
 
