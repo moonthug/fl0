@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, lt, max, or, sql } from "drizzle-orm"
+import { asc, and, desc, eq, gt, inArray, lt, max, or, sql } from "drizzle-orm"
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core"
 import type { Db } from "./client.ts"
 import { watcherLines } from "./schema.ts"
@@ -62,7 +62,8 @@ export class WatcherLines {
       like ? or(...[watcherLines.message, watcherLines.ticket, watcherLines.flowId, watcherLines.trigger].map(column => sql`lower(${column}) like ${like} escape '\\'`)) : undefined,
     )
 
-    return this.db.select().from(watcherLines).where(where).orderBy(desc(watcherLines.at), desc(watcherLines.id)).limit(limit).all()
+    return this.db.select().from(watcherLines).where(where)// A follower takes the oldest new lines first, so a batch cut at the limit leaves the rest for its next look.
+      .orderBy(...(afterId !== undefined ? [asc(watcherLines.id)] : [desc(watcherLines.at), desc(watcherLines.id)])).limit(limit).all()
       .map(row => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)) as WatcherLine)
   }
 }

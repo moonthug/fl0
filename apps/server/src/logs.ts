@@ -1,6 +1,6 @@
 import type { RunFilter, RunSummary, WatcherLevel, WatcherLine, WatcherLines } from "@fl0/db"
 import type { Stamped } from "@fl0/engine"
-import { maskSecrets } from "./mask.ts"
+import { maskDeep, maskSecrets } from "./mask.ts"
 
 export type LogLevel = "all" | "warn" | "fail"
 
@@ -126,7 +126,7 @@ function runEntry(sources: LogSources, run: RunSummary, filter: LogFilter): LogE
   if (filter.nodeType && !nodes.length) return undefined
 
   if (filter.q) {
-    const haystack = [run.id, run.flowId, run.subject, run.reason, ...nodes.flatMap(n => [n.label, n.reason])].join("\n").toLowerCase()
+    const haystack = [run.id, run.flowId, run.subject, run.reason, ...nodes.flatMap(n => [n.label, n.reason, n.output])].join("\n").toLowerCase()
     if (!haystack.includes(filter.q)) return undefined
   }
 
@@ -136,7 +136,7 @@ function runEntry(sources: LogSources, run: RunSummary, filter: LogFilter): LogE
   const quiet = run.status === "succeeded" && costUsd === 0 && Boolean(run.subject?.startsWith("cron"))
   const group: RunGroup = {
     id: run.id, flowId: run.flowId, status: run.status, startedAt: run.startedAt, costUsd, quiet,
-    ...(run.subject && { subject: run.subject }), ...(run.finishedAt && { finishedAt: run.finishedAt }), ...(run.reason && { reason: sources.mask(run.reason) }),
+    ...(run.subject && { subject: sources.mask(run.subject) }), ...(run.finishedAt && { finishedAt: run.finishedAt }), ...(run.reason && { reason: sources.mask(run.reason) }),
     ...(end !== undefined && { durationMs: end - at }),
   }
 
@@ -162,7 +162,8 @@ function candidates(sources: LogSources, filter: LogFilter, runFilter: RunFilter
   return runs
 }
 
-const watcherEntry = (sources: LogSources, line: WatcherLine): LogEntry => ({ kind: "watcher", at: line.at, line: { ...line, message: sources.mask(line.message) } })
+// Every text field masked, since a ticket key or trigger can come from outside as much as a message can.
+const watcherEntry = (sources: LogSources, line: WatcherLine): LogEntry => ({ kind: "watcher", at: line.at, line: maskDeep(line, sources.mask) })
 
 // What /ws/logs sends while live: from where it starts, each tick gives the Runs with new events, whole, and the new watcher lines, filtered.
 // It reads the database rather than listening, so it sees what a fl0 watch in another process appends.
@@ -194,9 +195,8 @@ export function buildLogs(sources: LogSources, filter: LogFilter): { entries: Lo
   const runs = candidates(sources, filter, filter.before !== undefined ? { before: filter.before } : {})
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
   // The store does the filtering, so a page is filled from matching lines however old; one more than a page tells whether there are more.
-  const lines = filter.nodeType ? [] : sources.lines.list({
-    flowId: filter.flow, runId: filter.run, levels: LEVELS[filter.level], q: filter.q, ...(filter.before !== undefined && { before: filter.before }), limit: filter.limit + 1,
-  })
+  const lineFilter = { flowId: filter.flow, runId: filter.run, levels: LEVELS[filter.level], q: filter.q }
+  const lines = filter.nodeType ? [] : sources.lines.list({ ...lineFilter, ...(filter.before !== undefined && { before: filter.before }), limit: filter.limit + 1 })
 
   const entries: LogEntry[] = []
   let r = 0
@@ -214,7 +214,20 @@ export function buildLogs(sources: LogSources, filter: LogFilter): { entries: Lo
     const entry = runEntry(sources, run!, filter)
     if (entry) entries.push(entry)
   }
-  const more = r < runs.length || l < lines.length
+
+  // The next page starts strictly before the last entry's time, so every other entry at that time joins this page.
+  const lastAt = entries.at(-1)?.at
+  if (entries.length >= filter.limit && lastAt !== undefined) {
+    const shown = new Set(entries.flatMap(e => (e.kind === "watcher" ? [e.line.id] : [])))
+    const tied = filter.nodeType ? [] : sources.lines.list({ ...lineFilter, after: lastAt - 1, before: lastAt + 1, limit: LIMIT_MAX })
+    for (const line of tied) if (!shown.has(line.id)) entries.push(watcherEntry(sources, line))
+    for (; runs[r] && Date.parse(runs[r]!.startedAt) === lastAt; r++) {
+      const entry = runEntry(sources, runs[r]!, filter)
+      if (entry) entries.push(entry)
+    }
+    entries.sort((a, b) => b.at - a.at)
+  }
+  const more = r < runs.length || lines.slice(l).some(line => line.at !== lastAt) || lines.length > filter.limit
 
   return { entries, ...(more && entries.length && { next: entries.at(-1)!.at }) }
 }

@@ -71,6 +71,9 @@ export interface WatchOptions {
   mask?: (text: string) => string
 }
 
+// A poll error seen again after this long without it starts a new outage.
+const OUTAGE_GAP_MS = 60 * 60 * 1000
+
 // What a trigger does with an event for a ticket, or a tick, whose last run is still going.
 type Overlap = "skip" | "queueLatest" | "cancelRunning"
 interface Trigger {
@@ -147,17 +150,26 @@ export class Watcher {
     this.print(message)
   }
 
-  // A trigger that failed to poll, kept once per trigger and error so a tracker that is down doesn't fill the log.
+  // Each trigger's last poll error and when it was last seen, so one outage is kept once but a later one is kept again.
+  private readonly pollErrors = new Map<string, { text: string; at: number }>()
+
+  // A trigger that failed to poll, kept once per outage so a tracker that is down doesn't fill the log.
   // It is tied to a Flow and trigger when exactly one watched trigger uses that adapter and event.
   pollFailed(adapter: string, source: string, error: unknown) {
     const text = (this.options.mask ?? maskSecrets)(error instanceof Error ? error.message : String(error))
+    const at = (this.options.now ?? (() => new Date()))().getTime()
+    const key = `${adapter}:${source}`
+    const last = this.pollErrors.get(key)
+    this.pollErrors.set(key, { text, at })
+    if (last?.text === text && at - last.at < OUTAGE_GAP_MS) return
+
     const watching = this.options.flows.flatMap(flow => flow.nodes
       .filter(node => node.type === "trigger" && node.source === "adapter" && node.adapter === adapter && node.event === source)
       .map(node => ({ flowId: flow.id, trigger: node.id })))
     const one = watching.length === 1 ? watching[0]! : undefined
     const where = one ? `${one.flowId}/${one.trigger} (${adapter} ${source})` : `${adapter} ${source}`
 
-    this.note("warn", "poll-failed", `${where} failed to poll: ${text}`, { ...one, reason: `poll:${adapter}:${source}:${text}` })
+    this.note("warn", "poll-failed", `${where} failed to poll: ${text}`, one ?? {})
   }
 
   // The trigger's memory, told too where to report a ticket its queue skipped.

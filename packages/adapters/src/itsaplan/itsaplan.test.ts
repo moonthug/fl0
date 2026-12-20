@@ -619,6 +619,27 @@ describe("issue.queue", () => {
     stop()
   })
 
+  it("reads a blocked ticket's blockers once while it stays blocked, not on every poll", async () => {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, onError: e => { throw e }, log: () => {} })
+    const memory = { ...processMemory(), skipped: () => {} }
+    const blocker = fake.add({ title: "blocker", columnId: 102, delegateUserId: "u-bot" })
+    fake.block(blocker, fake.add({ title: "blocked", delegateUserId: "u-bot" }))
+    const trigger = adapter.triggers["issue.queue"]!
+    const stop = trigger.watch(trigger.config.parse({ project: "TST", delegate: "fl0-bot" }), () => undefined, memory)
+    const lookups = () => fake.calls.filter(c => c.tool === "get_issue").length
+    await vi.advanceTimersByTimeAsync(0)
+    const first = lookups()
+    expect(first).toBeGreaterThan(0)
+    const lists = fake.calls.filter(c => c.tool === "list_issues").length
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(fake.calls.filter(c => c.tool === "list_issues").length).toBeGreaterThan(lists)
+    expect(lookups()).toBe(first)
+    stop()
+  })
+
   it("works tickets already in Todo at start, in priority then age order", async () => {
     const q = queue({ concurrency: "3" })
     q.fake.add({ title: "old low", priority: "low" })

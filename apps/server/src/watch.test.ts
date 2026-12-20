@@ -202,6 +202,31 @@ describe("fl0 watch", () => {
     expect(entries.map(e => e.kind === "watcher" && e.line.kind)).toEqual(["poll-failed", "poll-failed"])
   })
 
+  it("records the same poll error again in a later outage, after a quiet hour or from a new watcher", async () => {
+    const stub = stubAdapter()
+    const lines = new WatcherLines(openDb(":memory:"))
+    let now = new Date("2026-12-19T08:00:00Z")
+    const make = () => new Watcher({ flows: [flow("a")], adapters: { stub: stub.adapter }, start: stubRuns().start, print: () => {}, now: () => now, record: line => lines.append(line) })
+    const watcher = make()
+    await watcher.start()
+    const down = () => new Error("tracker answered 502 Bad Gateway")
+    const count = () => lines.list({ levels: ["warn"] }).length
+
+    watcher.pollFailed("stub", "issue.ready", down())
+    now = new Date("2026-12-19T08:30:00Z")
+    watcher.pollFailed("stub", "issue.ready", down())
+    expect(count()).toBe(1)
+
+    now = new Date("2026-12-26T08:00:00Z")
+    watcher.pollFailed("stub", "issue.ready", down())
+    expect(count()).toBe(2)
+
+    const next = make()
+    await next.start()
+    next.pollFailed("stub", "issue.ready", down())
+    expect(count()).toBe(3)
+  })
+
   it("records a poll error it can't tie to one trigger without a Flow", async () => {
     const lines = new WatcherLines(openDb(":memory:"))
     const watcher = new Watcher({ flows: [], adapters: {}, start: stubRuns().start, print: () => {}, record: line => lines.append(line) })

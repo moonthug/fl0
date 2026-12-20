@@ -103,6 +103,18 @@ describe("buildLogs", () => {
     expect(ids(second.entries)).toEqual(["r-bad", "queue-skip"])
   })
 
+  it("loses nothing when entries share the time a page ends on", () => {
+    const s = sources()
+    const at = Date.now() + 60_000
+    for (const ticket of ["PROJ-60", "PROJ-61", "PROJ-62"]) s.lines.append({ at, level: "info", kind: "started", ticket, message: `started ${ticket}` })
+    const first = buildLogs(s, parseLogFilter({ limit: "2" }))
+    const second = buildLogs(s, parseLogFilter({ limit: "2", before: String(first.next) }))
+    const seen = [...first.entries, ...second.entries].map(e => (e.kind === "run" ? e.run.id : e.line.ticket ?? e.line.kind))
+
+    expect(seen.slice(0, 3).sort()).toEqual(["PROJ-60", "PROJ-61", "PROJ-62"])
+    expect(seen.slice(3)).toEqual(["r-cron", "start-failed"])
+  })
+
   it("finds a watcher line older than a page's worth of others by search and by Run", () => {
     const s = sources()
     for (let i = 0; i < 600; i++) s.lines.append({ at: Date.now() + 10_000 + i, level: "info", kind: "watching", flowId: "bug-fix", message: `watching tick ${i}` })
@@ -155,6 +167,22 @@ describe("reading only what a filter may show", () => {
     s.log.append({ kind: "run.finished", runId: "r-caught", status: "succeeded" })
 
     expect(ids(buildLogs(s, parseLogFilter({ level: "fail" })).entries)).toEqual(["r-caught", "start-failed", "r-bad"])
+  })
+})
+
+describe("masking and search", () => {
+  it("masks a Run's subject and a watcher line's ticket and trigger, not only messages", () => {
+    const s = { ...sources(), mask: (text: string) => text.replaceAll("hunter2-long", "****") }
+    tick()
+    s.log.append({ kind: "run.started", runId: "r-sub", flowId: "ticket-to-pr", flowVersion: 1, trigger: { issue: { key: "PROJ-13", title: "pw hunter2-long leaked" } } })
+    s.lines.append({ at: Date.now(), level: "warn", kind: "queue-skip", flowId: "ticket-to-pr", trigger: "t-hunter2-long", ticket: "hunter2-long", message: "skipped" })
+
+    const text = JSON.stringify(buildLogs(s, parseLogFilter({})).entries)
+    expect(text).not.toContain("hunter2-long")
+  })
+
+  it("finds a Run by text that only its failed Node's output holds", () => {
+    expect(ids(buildLogs(sources(), parseLogFilter({ q: "github_token" })).entries)).toEqual(["r-bad"])
   })
 })
 

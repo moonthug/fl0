@@ -47,6 +47,13 @@ it("lists the lines kept after an id, for a follower, and tells the last id", ()
   expect(lines.list({ afterId: last }).map(l => l.message)).toEqual(["two"])
 })
 
+it("gives the oldest lines after an id first, so a follower that hits the limit misses none", () => {
+  const lines = new WatcherLines(openDb(":memory:"))
+  for (let i = 0; i < 5; i++) lines.append({ at: 100 - i, level: "info", kind: "watching", message: `m${i}` })
+
+  expect(lines.list({ afterId: 0, limit: 2 }).map(l => l.message)).toEqual(["m0", "m1"])
+})
+
 it("keeps a line with a reason once even when it has no ticket, per Flow and trigger", () => {
   const lines = new WatcherLines(openDb(":memory:"))
   const failed = { at: 1, level: "warn" as const, kind: "poll-failed" as const, flowId: "ticket-to-pr", trigger: "tracker", reason: "poll:502", message: "failed to poll" }
