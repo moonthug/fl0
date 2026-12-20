@@ -6,7 +6,7 @@ A Flow's history ([ADR 0017](0017-a-flows-file-is-what-runs-the-database-is-its-
 
 - **A graph is named by its content hash.** The hash is the first 12 hex characters of the sha256 of `canonicalFlow(flow)`, from `@fl0/graph`:
   - It is taken from the parsed Flow, migrated to the current format ([ADR 0014](0014-a-flow-records-its-format-and-migrates-on-load.md)), so one graph stored in two formats has one hash.
-  - Keys are sorted, `undefined` is dropped, array order is kept, and `version` is left out, so a save that changes nothing but the version number has the hash of the version it came from. Layout (`x`, `y`, `points`) is kept, so moving a Node changes the hash.
+  - Keys are sorted, `undefined` is dropped, array order is kept, and `version` is left out, and so is layout (`x` and `y` on Nodes, `points` on Edges), which the engine ignores. A save that moves Nodes or changes nothing but the version number has the hash of the version it came from.
   - `canonicalFlow` is pure and has no `node:` import, so the canvas can compute it too; `@fl0/db` hashes it with `node:crypto`.
 - **The history keeps every graph it sees, once.** A row is unique by `(id, version, hash)`. Two graphs under one version are both kept, as variants. `FlowVersions.see(flow, origin)` records a graph unless that triple is held, and returns the stored row, which keeps its first `saved_at` and `source`. The unique index settles two processes racing, so seeing a graph on every read is safe.
 - **Every graph fl0 reads with a database open is seen:**
@@ -21,6 +21,6 @@ A Flow's history ([ADR 0017](0017-a-flows-file-is-what-runs-the-database-is-its-
 ## Consequences
 
 - A change to `canonicalFlow` that would change existing hashes changes what every stored hash and every `run.started.flowHash` means. It needs the same care as a format migration: a plan for the hashes already written, not just new code.
-- A save that changes nothing but `version` reads as the same graph as the version it came from, which is what lets a view show it as "≡ v15". Layout is part of the graph: moving a Node (`x`, `y`) or bending an Edge (`points`) gives a new hash, so a layout-only save is a new graph. Leaving layout out later would change existing hashes, and needs the care above.
+- A layout-only save under a new version reads as the same graph as the version it came from, which is what lets a view show it as "≡ v15". Under one version, a graph that differs only in layout is not recorded again: the history keeps the layout it saw first, and a Run resumed by hash gets that layout, which changes nothing it does. Putting layout back in the hash later would change existing hashes, and needs the care above.
 - A child Run started by a subflow node runs on its Flow with the budget its node had left. Its `run.started.flowHash` is the hash of the graph the history holds, taken before that budget is applied, so a child started on a variant resumes on that variant, as any Run does.
 - Importing past versions from git, and any view of variants, are left to later work.
