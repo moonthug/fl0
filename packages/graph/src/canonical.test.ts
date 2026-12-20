@@ -34,13 +34,19 @@ describe("canonicalFlow", () => {
     expect(canonicalFlow(flow(14, "Fix it properly"))).not.toBe(canonicalFlow(flow(14)))
   })
 
-  it("differs when a Node moves or an Edge bends, since layout is part of the graph as saved", () => {
+  it("is the same when a Node moves or an Edge bends, so a layout-only save under a new version reads as the version it came from", () => {
     const f = flow(14)
-    const moved = { ...f, nodes: f.nodes.map(n => (n.id === "fix" ? { ...n, x: 240 } : n)) }
-    const bent = { ...f, edges: f.edges.map(e => ({ ...e, points: [{ x: 10, y: 20 }] })) }
+    const moved = { ...flow(15), nodes: f.nodes.map(n => (n.id === "fix" ? { ...n, x: 240, y: 360 } : n)) }
+    const bent = { ...flow(15), edges: f.edges.map(e => ({ ...e, points: [{ x: 10, y: 20 }] })) }
 
-    expect(canonicalFlow(moved)).not.toBe(canonicalFlow(f))
-    expect(canonicalFlow(bent)).not.toBe(canonicalFlow(f))
+    expect(canonicalFlow(moved)).toBe(canonicalFlow(f))
+    expect(canonicalFlow(bent)).toBe(canonicalFlow(f))
+  })
+
+  it("still differs when an Edge's label changes, which is shown but isn't layout", () => {
+    const f = flow(14)
+
+    expect(canonicalFlow({ ...f, edges: f.edges.map(e => ({ ...e, label: "go" })) })).not.toBe(canonicalFlow(f))
   })
 
   it("keeps array order, which is part of the graph", () => {
