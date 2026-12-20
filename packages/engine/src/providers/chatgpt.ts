@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import type { NodeLogEntry } from "../executor.ts"
 import { cut } from "../executors/transcript.ts"
+import { strictSchema, withoutNulls } from "./strict-schema.ts"
 import { notConfigured, type AgentRunner, type RunnerRequest, type RunnerResult } from "./runner.ts"
 
 // One running `codex exec --json`: its stdout as lines of JSON, and how it ended.
@@ -124,7 +125,7 @@ export class ChatGptRunner implements AgentRunner {
     if (costUsd > req.budgetUsd) return { kind: "failed", reason: `agent stopped: it cost $${costUsd.toFixed(2)}, over its $${req.budgetUsd.toFixed(2)}`, cause: "agent:error_max_budget_usd", ...base }
 
     try {
-      return { kind: "finished", output: JSON.parse(answer ?? ""), ...base }
+      return { kind: "finished", output: withoutNulls(JSON.parse(answer ?? ""), req.output), ...base }
     } catch {
       const said = answer?.trim().slice(0, 300)
 
@@ -134,7 +135,7 @@ export class ChatGptRunner implements AgentRunner {
 
   private args(req: RunnerRequest, writes: boolean): string[] {
     const schemaFile = join(mkdtempSync(join(tmpdir(), "fl0-codex-")), "output.json")
-    writeFileSync(schemaFile, JSON.stringify(req.output))
+    writeFileSync(schemaFile, JSON.stringify(strictSchema(req.output)))
 
     return [
       "exec", "--json",
