@@ -99,6 +99,8 @@ interface QueuedRun {
   subject?: string
   // The ticket whose run it waits to end, rather than for room under maxRuns.
   after?: string
+  // Kept by queueLatest or cancelRunning, so it waits for its ticket rather than being turned away when another run takes it.
+  kept?: boolean
   settle: (end: unknown) => void
 }
 
@@ -241,10 +243,11 @@ export class Watcher {
       older.settle(undefined)
       older.payload = payload
       older.settle = settle
+      older.kept = true
       if (busy) older.after = subject
     } else {
       const line = this.queued.get(flow.id) ?? []
-      line.push({ flow, payload, subject, after: subject, settle })
+      line.push({ flow, payload, subject, after: subject, kept: true, settle })
       this.queued.set(flow.id, line)
     }
     const instead = older ? ", in place of an older one" : ""
@@ -314,6 +317,12 @@ export class Watcher {
       }
       const limit = q.flow.policy.maxRuns
       if (limit !== undefined && (this.going.get(flowId) ?? 0) >= limit) return
+      // A kept event whose ticket another run took first waits for that run too.
+      if (q.kept && q.subject && this.active.has(q.subject)) {
+        q.after = q.subject
+        i++
+        continue
+      }
       line.splice(i, 1)
       if (q.subject && this.active.has(q.subject)) q.settle(NOT_STARTED)
       else void this.begin(q.flow, q.payload, q.subject).then(q.settle)

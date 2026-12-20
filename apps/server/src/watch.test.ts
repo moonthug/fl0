@@ -607,6 +607,31 @@ describe("a trigger's overlap", () => {
     await watcher.stop()
   })
 
+  it("with queueLatest on two Flows, runs each one's kept event for the ticket, one after the other", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const keeps = (id: string, ev: string) => {
+      const f = flow(id, ev)
+      return Flow.parse({ ...f, nodes: f.nodes.map(n => (n.id === "start" ? { ...n, overlap: "queueLatest" } : n)) })
+    }
+    const watcher = new Watcher({ flows: [flow("build"), keeps("a", "issue.labelled"), keeps("b", "issue.labelled")], adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    stub.fire("issue.ready", event("TST-1", 1))
+    const kept = stub.watchers.filter(w => w.event === "issue.labelled").map(w => w.fire(event("TST-1", 2)))
+    expect(runs).toHaveLength(1)
+
+    runs[0]!.finish()
+    await settle()
+    expect(runs.map(r => r.flowId)).toEqual(["build", "a"])
+    runs[1]!.finish()
+    await settle()
+    expect(runs.map(r => r.flowId)).toEqual(["build", "a", "b"])
+    runs[2]!.finish()
+    expect(await Promise.all(kept)).not.toContain(NOT_STARTED)
+    await watcher.stop()
+  })
+
   it("hands back a queueLatest event still waiting when the watcher stops", async () => {
     const stub = stubAdapter()
     const { runs, start } = stubRuns()
