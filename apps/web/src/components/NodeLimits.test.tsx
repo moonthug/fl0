@@ -94,6 +94,33 @@ describe("NodeLimits", () => {
     expect(host.textContent).not.toContain("waiting for the process driving the Run")
   })
 
+  it("clears pending when the Run's limits already show the change before the POST answers", async () => {
+    let answer = (_r: SetLimitsResult) => {}
+    setLimits.mockReturnValue(new Promise(resolve => { answer = resolve }))
+    render(own)
+    type("Attempts", "6")
+    await click(named("Apply to this Run"))
+    render({ ...own, maxAttempts: 6, by: "sam" })
+    await act(async () => answer({ kind: "queued" }))
+    expect(host.textContent).not.toContain("waiting for the process driving the Run")
+  })
+
+  it("offers no second change while one is queued, so the pending one is the one shown", async () => {
+    setLimits.mockResolvedValue({ kind: "queued" })
+    render({ ...own, maxAttempts: 6, by: "sam" })
+    type("Attempts", "7")
+    await click(named("Apply to this Run"))
+    type("Attempts", "8")
+    expect(named("Apply to this Run").disabled).toBe(true)
+    expect(named("Reset to Flow").disabled).toBe(true)
+  })
+
+  it("draws a bounded number of attempt marks however many attempts are allowed", () => {
+    render({ ...own, maxAttempts: 1_000_000_000, flow: { ...own.flow, maxAttempts: 1_000_000_000 } })
+    expect(host.textContent).toContain("attempt 2 of 1000000000")
+    expect(host.querySelectorAll('[aria-label="Limits"] .h-1.w-4').length).toBeLessThanOrEqual(20)
+  })
+
   it("shows the limits but no editing once the Run has finished", () => {
     render(own, true)
     expect(host.textContent).toContain("attempt 2 of 5")

@@ -21,6 +21,8 @@ type Props = {
 }
 
 const QUEUED = "waiting for the process driving the Run"
+// Marks drawn for attempts at most: any positive limit is allowed, and the label carries the real count.
+const MARKS = 20
 
 // Why the Node's new limits can't be applied, checked before anything is posted.
 function problemOf(budget: number | undefined, attempts: number | undefined, spentUsd: number, attemptsUsed: number): string | undefined {
@@ -41,13 +43,13 @@ export function NodeLimits({ runId, nodeId, limits, spentUsd, totalUsd, attempts
   const [sending, setSending] = useState(false)
   const [refused, setRefused] = useState<string>()
 
-  // The limits read again replace what is typed, once nothing is waiting to show.
+  // The limits read again replace what is typed, once nothing is waiting to show; pending is a dependency as the limits may show the change before the POST answers.
   useEffect(() => {
     if (pending && !matches(limits, pending)) return
     setPending(undefined)
     setBudgetText(limits.budgetUsd === undefined ? "" : String(limits.budgetUsd))
     setAttemptsText(limits.maxAttempts === undefined ? "" : String(limits.maxAttempts))
-  }, [limits.budgetUsd, limits.maxAttempts])
+  }, [limits.budgetUsd, limits.maxAttempts, pending])
 
   const hasBudget = limits.budgetUsd !== undefined
   const hasAttempts = limits.maxAttempts !== undefined
@@ -126,7 +128,7 @@ export function NodeLimits({ runId, nodeId, limits, spentUsd, totalUsd, attempts
             <span className="shrink-0 font-mono text-xs">attempt {attemptsUsed} of {limits.maxAttempts}</span>
           </div>
           <div className="flex gap-1" aria-hidden>
-            {Array.from({ length: limits.maxAttempts! }, (_, i) => (
+            {Array.from({ length: Math.min(limits.maxAttempts!, MARKS) }, (_, i) => (
               <span key={i} className={i < attemptsUsed - 1 ? "h-1 w-4 rounded-full bg-error" : i === attemptsUsed - 1 ? "h-1 w-4 rounded-full bg-base-content" : "h-1 w-4 rounded-full bg-base-300"} />
             ))}
           </div>
@@ -137,8 +139,8 @@ export function NodeLimits({ runId, nodeId, limits, spentUsd, totalUsd, attempts
 
       {!finished && (
         <div className="flex items-center gap-2">
-          <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(problem) || sending || !Object.keys(change).length} onClick={() => void apply(change)}>Apply to this Run</button>
-          {overridden && Object.keys(toFlow).length > 0 && <button type="button" className="btn btn-ghost btn-sm" disabled={sending} onClick={() => void apply(toFlow)}>Reset to Flow</button>}
+          <button type="button" className="btn btn-primary btn-sm" disabled={Boolean(problem) || sending || Boolean(pending) || !Object.keys(change).length} onClick={() => void apply(change)}>Apply to this Run</button>
+          {overridden && Object.keys(toFlow).length > 0 && <button type="button" className="btn btn-ghost btn-sm" disabled={sending || Boolean(pending)} onClick={() => void apply(toFlow)}>Reset to Flow</button>}
         </div>
       )}
       {pending && <p className="text-xs opacity-70">Queued: the process driving this Run applies it when it next looks. It shows here once the Run's events have it.</p>}
@@ -157,11 +159,13 @@ function FlowValue({ shown, value }: { shown: boolean; value: string }) {
 // so a change queued for the process driving the Run stops showing as pending once that process applies it.
 export function NodeRunLimits({ runId, nodeId, finished }: { runId: string; nodeId: string; finished: boolean }) {
   const { events } = useRun(runId)
+  // The status it was opened with goes stale once the Run finishes while it is open.
+  const ended = finished || events.some(e => e.kind === "run.finished")
   const { limits, refresh } = useLimits(runId, limitsVersion(events))
   const mine = limits?.nodes[nodeId]
   if (!mine) return null
 
   const attempts = nodeAttempts(events, nodeId)
 
-  return <NodeLimits key={`${runId}:${nodeId}`} runId={runId} nodeId={nodeId} limits={mine} spentUsd={attempts.at(-1)?.costUsd ?? 0} totalUsd={nodeSpentUsd(events, nodeId)} attemptsUsed={passAttempts(events, nodeId)} finished={finished} onChanged={refresh} />
+  return <NodeLimits key={`${runId}:${nodeId}`} runId={runId} nodeId={nodeId} limits={mine} spentUsd={attempts.at(-1)?.costUsd ?? 0} totalUsd={nodeSpentUsd(events, nodeId)} attemptsUsed={passAttempts(events, nodeId)} finished={ended} onChanged={refresh} />
 }

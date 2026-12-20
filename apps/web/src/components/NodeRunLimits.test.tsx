@@ -95,4 +95,19 @@ describe("NodeRunLimits in the Inspector", () => {
     await act(async () => { [...host.querySelectorAll("button")].find(b => b.textContent === "Apply to this Run")!.click() })
     expect(setLimits).toHaveBeenCalledWith("r1", { nodes: { build: { maxAttempts: 1 } } })
   })
+
+  it("stops offering edits once the Run finishes while it is open", async () => {
+    limits.mockResolvedValue(inForce(5))
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    await act(async () => root.render(<NodeRunLimits runId="r1" nodeId="build" finished={false} />))
+    await send({ kind: "node.started", nodeId: "build" })
+    expect(host.querySelector('input[aria-label="Attempts"]')).not.toBeNull()
+
+    await send({ kind: "run.finished", status: "succeeded" })
+    expect(host.querySelector('input[aria-label="Attempts"]')).toBeNull()
+    expect([...host.querySelectorAll("button")].find(b => b.textContent === "Apply to this Run")).toBeUndefined()
+  })
 })
