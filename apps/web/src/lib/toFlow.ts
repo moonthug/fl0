@@ -1,3 +1,4 @@
+import type { DiffState } from "./versions.ts"
 import { MarkerType, type Edge, type Node } from "@xyflow/react"
 import { PORTS, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type PortKind } from "@fl0/graph"
 import { BEND_RADIUS } from "../edges/bendPath.ts"
@@ -8,8 +9,9 @@ import { drawnPort, NO_TOP, noSide } from "./ports.ts"
 import type { NodeRunState } from "./runOverlay.ts"
 
 // `run` is the live Run's state for the node, laid on by withRun (runOverlay.ts) and never saved.
+// `diff` is how the Node changed between two versions, laid on by the compare canvas.
 // `limited` names the handles whose edge has a limit, so the port's name moves clear of the limit's chip.
-export type StepNode = Node<{ node: FlowNode; invalid: boolean; run?: NodeRunState; limited?: string[]; untouched?: boolean }, "step">
+export type StepNode = Node<{ node: FlowNode; invalid: boolean; run?: NodeRunState; limited?: string[]; untouched?: boolean; diff?: DiffState }, "step">
 // The marker the run's failure edge leaves from: not a node of the Flow, so it can't be moved, selected or deleted.
 export type RunNode = Node<Record<string, never>, "run">
 export type CanvasNode = StepNode | RunNode

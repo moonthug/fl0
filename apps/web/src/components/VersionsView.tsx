@@ -1,0 +1,72 @@
+import { ArrowLeft, ArrowRight, Layers } from "lucide-react"
+import { useState } from "react"
+import { useVersions, type Pair } from "../lib/useVersions.ts"
+import type { VersionRef, VersionRow } from "../lib/versions.ts"
+import { CompareCanvas } from "./CompareCanvas.tsx"
+import { VersionDiffSummary } from "./VersionDiffSummary.tsx"
+import { VersionsPanel } from "./VersionsPanel.tsx"
+
+const refOf = (r: VersionRow): VersionRef => ({ version: r.version, hash: r.hash })
+const keyOf = (r: VersionRef) => `${r.version}:${r.hash ?? ""}`
+
+// A picked row is compared with B when older than it, and becomes B, with the old B as A, when newer.
+export function repick(pair: Pair, row: VersionRow): Pair {
+  const ref = refOf(row)
+  if (row.version < pair.after.version) return { ...pair, before: ref }
+  if (row.version === pair.after.version && row.hash === pair.after.hash) return pair
+
+  return { before: pair.after, after: ref }
+}
+
+// The open Flow's versions beside what changed between the two picked, as a table or on a canvas.
+export function VersionsView({ flowId }: { flowId: string }) {
+  const { rows, error, pair, setPair, graphs, diff } = useVersions(flowId)
+  const [onCanvas, setOnCanvas] = useState(false)
+
+  if (error) return <div className="grid flex-1 place-items-center"><p role="alert" className="text-sm text-error">Could not load the versions: {error}</p></div>
+  if (!rows) return <div className="grid flex-1 place-items-center"><span className="loading loading-spinner" aria-label="Loading versions" /></div>
+
+  const label = (ref: VersionRef) => rows.find(r => r.version === ref.version && r.hash === ref.hash)?.label ?? `v${ref.version}`
+  const pick = (which: "before" | "after", key: string) => {
+    const row = rows.find(r => keyOf(r) === key)
+    if (row && pair) setPair({ ...pair, [which]: refOf(row) })
+  }
+  const picker = (which: "before" | "after") => pair && (
+    <select aria-label={which === "before" ? "Compare from" : "Compare to"} className="select select-xs w-28 font-mono" value={keyOf(pair[which])} onChange={e => pick(which, e.target.value)}>
+      {rows.map(r => <option key={keyOf(r)} value={keyOf(r)}>{r.label}</option>)}
+    </select>
+  )
+  const note = pair && rows.find(r => r.version === pair.after.version && r.hash === pair.after.hash)?.note
+
+  if (onCanvas && pair && graphs) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex items-center gap-2 border-b border-base-300 bg-base-200 px-4 py-2 text-sm">
+          <button type="button" className="btn btn-ghost btn-xs" onClick={() => setOnCanvas(false)}><ArrowLeft size={12} aria-hidden />Versions</button>
+          {picker("before")}<ArrowRight size={12} aria-hidden />{picker("after")}
+        </div>
+        <CompareCanvas before={graphs.before} after={graphs.after} beforeLabel={label(pair.before)} afterLabel={label(pair.after)} />
+      </div>
+    )
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1">
+      <VersionsPanel rows={rows} before={pair?.before} after={pair?.after} onPick={row => pair && setPair(repick(pair, row))} />
+      <section className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
+        {pair ? (
+          <>
+            <div className="flex items-center gap-2 text-sm">
+              {picker("before")}<ArrowRight size={12} aria-hidden />{picker("after")}
+              {note && <span className="truncate opacity-80">{note}</span>}
+              <button type="button" className="btn btn-primary btn-sm ml-auto" disabled={!graphs} onClick={() => setOnCanvas(true)}><Layers size={14} aria-hidden />Compare on canvas</button>
+            </div>
+            {graphs && diff
+              ? <VersionDiffSummary diff={diff} before={graphs.before} after={graphs.after} beforeLabel={label(pair.before)} afterLabel={label(pair.after)} />
+              : <span className="loading loading-spinner self-center" aria-label="Loading the two versions" />}
+          </>
+        ) : <p className="text-sm opacity-60">Only one version so far: nothing to compare.</p>}
+      </section>
+    </div>
+  )
+}

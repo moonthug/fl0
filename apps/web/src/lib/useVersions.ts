@@ -1,0 +1,48 @@
+import { useEffect, useMemo, useState } from "react"
+import { diffFlows, type Flow, type FlowDiff } from "@fl0/graph"
+import { api } from "./api.ts"
+import { defaultPair, versionRows, type VersionRef, type VersionRow } from "./versions.ts"
+
+export type Pair = { before: VersionRef; after: VersionRef }
+
+type Graphs = { before: Flow; after: Flow }
+
+// A Flow's history, the two versions picked from it, their graphs and the diff between them, worked out here in the browser.
+export function useVersions(flowId: string) {
+  const [rows, setRows] = useState<VersionRow[]>()
+  const [error, setError] = useState<string>()
+  const [pair, setPair] = useState<Pair>()
+  const [graphs, setGraphs] = useState<Graphs & { pair: Pair }>()
+
+  useEffect(() => {
+    let live = true
+    setRows(undefined)
+    setPair(undefined)
+    api.versions(flowId)
+      .then(list => {
+        if (!live) return
+        const next = versionRows(list)
+        setRows(next)
+        setPair(defaultPair(next))
+      })
+      .catch((err: Error) => live && setError(err.message))
+
+    return () => { live = false }
+  }, [flowId])
+
+  useEffect(() => {
+    if (!pair) return
+    let live = true
+    Promise.all([api.version(flowId, pair.before.version, pair.before.hash), api.version(flowId, pair.after.version, pair.after.hash)])
+      .then(([before, after]) => live && setGraphs({ before: before.flow, after: after.flow, pair }))
+      .catch((err: Error) => live && setError(err.message))
+
+    return () => { live = false }
+  }, [flowId, pair])
+
+  // Graphs fetched for an earlier pick are not shown against the current one.
+  const current = graphs && graphs.pair === pair ? graphs : undefined
+  const diff = useMemo<FlowDiff | undefined>(() => current && diffFlows(current.before, current.after), [current])
+
+  return { rows, error, pair, setPair, graphs: current, diff }
+}

@@ -127,7 +127,27 @@ async function* postSuggestFlow(req: FlowSuggestRequest, signal?: AbortSignal): 
 // A Run's Event stream: it replays the Run's Events, then sends each new one until run.finished.
 export const socketUrl = (runId: string) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/runs/${encodeURIComponent(runId)}`
 
+// A version as the history lists it, mirrored from @fl0/db, which the browser can't import, with how many Runs started on it.
+export type VersionSummary = {
+  version: number
+  hash: string | null
+  savedAt: string
+  source: "canvas" | "file" | "git" | "restore" | "run" | null
+  by: string | null
+  note: string | null
+  parentVersion: number | null
+  parentHash: string | null
+  runs: number
+}
+
+export type VersionDetail = Omit<VersionSummary, "runs"> & { flow: Flow }
+
+const versionPath = (id: string, version: number, hash?: string | null) =>
+  `/api/flows/${encodeURIComponent(id)}/versions/${version}${hash ? `?hash=${encodeURIComponent(hash)}` : ""}`
+
 export const api = {
+  versions: (id: string) => getJson<VersionSummary[]>(`/api/flows/${encodeURIComponent(id)}/versions`),
+  version: (id: string, version: number, hash?: string | null) => getJson<VersionDetail>(versionPath(id, version, hash)),
   health: () => getJson<Health>("/api/health"),
   flows: () => getJson<FlowSummary[]>("/api/flows"),
   flow: (id: string) => getJson<FlowEntry>(`/api/flows/${id}`),

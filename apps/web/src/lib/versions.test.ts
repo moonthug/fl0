@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest"
+import { diffFlows } from "@fl0/graph"
+import type { VersionSummary } from "./api.ts"
+import { bugFix, bugFixNext } from "./versions.fixtures.ts"
+import { collapse, compareView, defaultPair, diffStates, summary, versionRows } from "./versions.ts"
+
+const row = (version: number, hash: string, rest: Partial<VersionSummary> = {}): VersionSummary => ({
+  version, hash, savedAt: "2026-12-20T10:00:00.000Z", source: "canvas", by: null, note: null, parentVersion: version - 1 || null, parentHash: null, runs: 0, ...rest,
+})
+
+describe("versionRows", () => {
+  it("labels a version with two graphs by hash, and points a graph seen before at its earliest version", () => {
+    const rows = versionRows([row(16, "aaa"), row(15, "bbb"), row(15, "ccc"), row(14, "aaa")])
+
+    expect(rows.map(r => [r.label, r.twoGraphs, r.equals])).toEqual([
+      ["v16", false, 14],
+      ["v15·bbb", true, undefined],
+      ["v15·ccc", true, undefined],
+      ["v14", false, undefined],
+    ])
+  })
+})
+
+describe("collapse", () => {
+  it("folds all but the newest five versions into one row", () => {
+    const rows = versionRows([7, 6, 5, 4, 3, 2, 1].map(v => row(v, `h${v}`)))
+    const { shown, earlier } = collapse(rows, 5)
+
+    expect(shown.map(r => r.version)).toEqual([7, 6, 5, 4, 3])
+    expect(earlier.map(r => r.version)).toEqual([2, 1])
+  })
+
+  it("counts both graphs of a version as one version", () => {
+    const rows = versionRows([row(3, "a"), row(2, "b"), row(2, "c"), row(1, "d")])
+
+    expect(collapse(rows, 2).shown.map(r => r.label)).toEqual(["v3", "v2·b", "v2·c"])
+  })
+})
+
+describe("defaultPair", () => {
+  it("is the newest version and the parent it was saved from", () => {
+    const rows = versionRows([row(18, "a", { parentVersion: 17, parentHash: "c" }), row(17, "b"), row(17, "c"), row(16, "d")])
+
+    expect(defaultPair(rows)).toEqual({ before: { version: 17, hash: "c" }, after: { version: 18, hash: "a" } })
+  })
+
+  it("falls back to the version below when the newest names no parent", () => {
+    expect(defaultPair(versionRows([row(2, "a", { parentVersion: null }), row(1, "b")]))).toEqual({ before: { version: 1, hash: "b" }, after: { version: 2, hash: "a" } })
+  })
+
+  it("has nothing to compare with one version", () => {
+    expect(defaultPair(versionRows([row(1, "a")]))).toBeUndefined()
+  })
+})
+
+describe("diffStates", () => {
+  const diff = diffFlows(bugFix(), bugFixNext())
+
+  it("marks each Node and Edge added, changed or removed", () => {
+    const states = diffStates(diff, false)
+
+    expect(states.nodes).toEqual({ "give-up": "added", review: "changed", lint: "removed" })
+    expect(Object.values(states.edges).sort()).toEqual(["added", "added", "removed", "removed"])
+  })
+
+  it("marks a moved Node only with layout changes shown", () => {
+    const moved = diffFlows(bugFix(), bugFix({ nodes: bugFix().nodes.map(n => (n.id === "lint" ? { ...n, x: 320 } : n)) }))
+
+    expect(diffStates(moved, false).nodes).toEqual({})
+    expect(diffStates(moved, true).nodes).toEqual({ lint: "changed" })
+  })
+})
+
+describe("summary", () => {
+  it("counts Nodes, Edges, prompt lines and policy changes", () => {
+    const s = summary(diffFlows(bugFix(), bugFixNext()))
+
+    expect(s.nodes).toEqual({ added: 1, removed: 1, changed: 1 })
+    expect(s.edges).toEqual({ added: 2, removed: 2 })
+    expect(s.prompts).toEqual({ changed: 1, added: 2, removed: 1 })
+    const budget = bugFix().policy.budgetUsd
+    expect(s.policy).toEqual([{ path: "budgetUsd", before: budget, after: budget + 1 }])
+  })
+})
+
+describe("compareView", () => {
+  it("draws the newer Flow with removed Nodes and Edges at their old place", () => {
+    const view = compareView(bugFix(), bugFixNext())
+
+    expect(view.nodes.map(n => n.id)).toEqual(["triage", "review", "give-up", "lint"])
+    expect(view.nodes.find(n => n.id === "lint")).toMatchObject({ x: 300, y: 0 })
+    expect(view.edges.map(e => e.id)).toEqual(["triage-review", "review-give-up", "triage-lint", "lint-review"])
+  })
+})

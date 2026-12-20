@@ -1,0 +1,80 @@
+// @vitest-environment happy-dom
+import { ReactFlowProvider } from "@xyflow/react"
+import { act } from "react"
+import { createRoot } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Flow } from "@fl0/graph"
+import { bugFix, bugFixNext } from "../lib/versions.fixtures.ts"
+import { CompareCanvas, marked } from "./CompareCanvas.tsx"
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+vi.mock("../lib/api.ts", () => ({ api: { catalog: () => new Promise(() => {}) } }))
+
+let host: HTMLDivElement
+let unmount = () => {}
+beforeEach(() => vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] }))
+afterEach(() => {
+  unmount()
+  vi.useRealTimers()
+})
+
+async function mount(before: Flow, after: Flow) {
+  host = document.createElement("div")
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<ReactFlowProvider><CompareCanvas before={before} after={after} beforeLabel="v1" afterLabel="v2" /></ReactFlowProvider>))
+  unmount = () => { act(() => root.unmount()); host.remove() }
+}
+
+const mark = (id: string) => host.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"] [data-diff]`)
+const click = (el: Element) => act(() => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })) })
+
+describe("CompareCanvas", () => {
+  it("marks the added, changed and removed Nodes, each in its own colours", async () => {
+    await mount(bugFix(), bugFixNext())
+
+    expect(mark("give-up")?.dataset.diff).toBe("added")
+    expect(mark("give-up")?.className).toContain("border-success")
+    expect(mark("give-up")?.textContent).toBe("＋")
+    expect(mark("review")?.dataset.diff).toBe("changed")
+    expect(mark("review")?.className).toContain("border-warning")
+    expect(mark("review")?.textContent).toBe("～")
+    expect(mark("lint")?.dataset.diff).toBe("removed")
+    expect(mark("lint")?.className).toContain("border-error border-dashed opacity-60")
+    expect(mark("lint")?.textContent).toBe("－")
+    expect(mark("triage")).toBeNull()
+  })
+
+  it("gives the Edges that came and went the stroke of their state", () => {
+    const view = marked({ nodes: {}, edges: { "review-give-up": "added", "triage-lint": "removed" } })({ nodes: [], edges: [{ id: "review-give-up", source: "a", target: "b" }, { id: "triage-lint", source: "a", target: "b" }, { id: "same", source: "a", target: "b" }] })
+
+    expect(view.edges.map(e => e.className)).toEqual(["[--xy-edge-stroke:var(--color-success)]", "[--xy-edge-stroke:var(--color-error)] [&_path]:[stroke-dasharray:6_4] opacity-60", undefined])
+  })
+
+  it("shows a changed Node's field changes when it is clicked", async () => {
+    await mount(bugFix(), bugFixNext())
+    click(host.querySelector('.react-flow__node[data-id="review"]')!)
+    const panel = host.querySelector('aside[aria-label="Changes"]')!
+
+    expect(panel.querySelector("h2")?.textContent).toBe("Review")
+    expect(panel.textContent).toContain("prompt")
+    expect(panel.querySelector('[data-op="add"] mark')?.textContent).toBe("every test.")
+  })
+
+  it("shows a move only once layout changes are switched on", async () => {
+    const moved = bugFix({ nodes: bugFix().nodes.map(n => (n.id === "lint" ? { ...n, x: 340 } : n)) })
+    await mount(bugFix(), moved)
+
+    expect(host.querySelectorAll("[data-diff]")).toHaveLength(0)
+    click(host.querySelector('input[aria-label="Layout changes"]')!)
+    expect(mark("lint")?.dataset.diff).toBe("changed")
+  })
+
+  it("draws the two versions side by side", async () => {
+    await mount(bugFix(), bugFixNext())
+    click(host.querySelector('button[aria-label="Side by side"]')!)
+
+    expect(host.querySelectorAll(".react-flow")).toHaveLength(2)
+  })
+})

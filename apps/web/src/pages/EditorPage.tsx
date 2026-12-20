@@ -8,6 +8,7 @@ import { RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
 import { FlowSuggestPanel, type SuggestTarget } from "../components/FlowSuggestPanel.tsx"
 import { Inspector, type Selection } from "../components/Inspector.tsx"
 import { NODE_DRAG_TYPE, Palette } from "../components/Palette.tsx"
+import { VersionsView } from "../components/VersionsView.tsx"
 import { SaveButton } from "../components/SaveButton.tsx"
 import { api, type FlowEntry, type FlowSummary } from "../lib/api.ts"
 import { emptyFlow, newEdge, newNode, placeNodes, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
@@ -49,6 +50,8 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   const [picked, setPicked] = useState<{ nodes: Set<string>; edges: Set<string> }>({ nodes: new Set(), edges: new Set() })
   const [measured, setMeasured] = useState<Map<string, Dimensions>>(new Map())
   const [showJson, setShowJson] = useState(false)
+  // The open Flow drawn to edit, or its saved versions compared.
+  const [tab, setTab] = useState<"canvas" | "versions">("canvas")
   const [error, setError] = useState<string>()
   const canvas = useRef<HTMLDivElement>(null)
   // Each canvas tells app.css how far out it is zoomed, without re-rendering a Node.
@@ -333,6 +336,10 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
           {!currentId && <option value="" disabled>{draft.flow.name}</option>}
           {list.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
+        <div role="group" aria-label="View" className="join">
+          <button type="button" className={tab === "canvas" ? "join-item btn btn-sm btn-active" : "join-item btn btn-sm btn-ghost"} aria-pressed={tab === "canvas"} onClick={() => setTab("canvas")}>Canvas</button>
+          <button type="button" className={tab === "versions" ? "join-item btn btn-sm btn-active" : "join-item btn btn-sm btn-ghost"} aria-pressed={tab === "versions"} disabled={!currentId} onClick={() => setTab("versions")}>Versions</button>
+        </div>
         <button type="button" className="btn btn-sm btn-primary" onClick={() => newFlow()}>New Flow</button>
         <button
           type="button"
@@ -403,7 +410,8 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
         </div>
       )}
 
-      <main className="drawer min-h-0 flex-1 lg:drawer-open">
+      {tab === "versions" && currentId && <main className="flex min-h-0 flex-1"><VersionsView key={currentId} flowId={currentId} /></main>}
+      <main className={tab === "versions" && currentId ? "hidden" : "drawer min-h-0 flex-1 lg:drawer-open"}>
         <input id="palette" type="checkbox" className="drawer-toggle" />
         <div className="drawer-content flex min-h-0">
           {base && previewView && (
