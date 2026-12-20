@@ -74,8 +74,15 @@ export function nodeStats(events: RunEventView[], nodeId: string, nodeType?: str
       started = undefined
     }
     if (e.kind === "node.started") {
+      // A start with the last one still open is another engine resuming a cut-off Node; when it was cut off isn't logged, so its time restarts.
+      const resumed = !retrying && stats.status === "running"
       if (retrying) stats.retries++
-      else stats.visits++
+      else if (!resumed) {
+        stats.visits++
+        // The port and reason are the last visit's, so a new visit starts with neither.
+        stats.port = undefined
+        stats.reason = undefined
+      }
       retrying = false
       stats.status = "running"
       started = Date.parse(e.at)
@@ -129,7 +136,8 @@ export function nodeVisits(events: RunEventView[], nodeId: string, nodeType?: st
     if (e.nodeId !== nodeId) continue
     const ended = e as Ended & { entry?: { kind: string; text?: string } }
     if (e.kind === "node.started") {
-      if (!retrying || !visits.length) visits.push({ status: "running" })
+      // As in nodeStats, a start with the last visit still running is that visit resumed.
+      if (!visits.length || (!retrying && visits.at(-1)!.status !== "running")) visits.push({ status: "running" })
       retrying = false
       continue
     }

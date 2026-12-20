@@ -91,6 +91,38 @@ describe("a Run that finished with a Node still open", () => {
   })
 })
 
+describe("a Node an engine resumed after being cut off", () => {
+  // The engine logs nothing when cut off, so the next engine's start follows the last with no end between.
+  const resumed = [
+    ev(0, { kind: "node.started", nodeId: "build" }),
+    ev(100, { kind: "node.started", nodeId: "build" }),
+    ev(160, { kind: "node.finished", nodeId: "build", costUsd: 1, output: "ok" }),
+  ]
+
+  it("counts one visit, timed from the start that finished", () => {
+    expect(nodeStats(resumed, "build")).toMatchObject({ status: "finished", visits: 1, retries: 0, timeMs: 60_000 })
+    expect(nodeVisits(resumed, "build")).toHaveLength(1)
+  })
+})
+
+describe("a Node that took a port, then failed on its next visit", () => {
+  const events = [
+    ...visit("review", 0, 10, 0.5, "ok", "approved"),
+    ev(20, { kind: "node.started", nodeId: "review" }),
+    ev(30, { kind: "node.failed", nodeId: "review", reason: "out of tries" }),
+  ]
+
+  it("shows no port, as the last visit took none", () => {
+    expect(nodeStats(events, "review")).toMatchObject({ status: "failed", visits: 2, port: undefined, reason: "out of tries" })
+  })
+
+  it("doesn't call the port different when only one Run's earlier visit took it", () => {
+    const other = [ev(0, { kind: "node.started", nodeId: "review" }), ev(30, { kind: "node.failed", nodeId: "review", reason: "out of tries" })]
+    const rows = compareRuns(run("x", 1, other), run("y", 1, events), { nodes: [{ id: "review" }] }, { nodes: [{ id: "review" }] })
+    expect(rows[0]!.delta.portDiffers).toBe(false)
+  })
+})
+
 describe("nodeVisits", () => {
   it("gives each visit its own status, output, reason and last message, a retry staying in its visit", () => {
     const events = [
