@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
+import { DollarSign } from "lucide-react"
+import type { LimitsInForce } from "../lib/api.ts"
+import { clockOf, usd } from "../lib/useLimits.ts"
+import { RunLimitControl } from "./RunLimitForm.tsx"
+import { SpendMeter } from "./SpendMeter.tsx"
 import { isLive, runDurationMs, type RunNodeStatus, type RunOverlay } from "../lib/runOverlay.ts"
 
 // Full class strings, so Tailwind sees them whole.
@@ -27,13 +32,16 @@ type Props = {
   onPick?: (nodeId: string) => void
   // What can be done to the Run, beside its status: Stop while it goes.
   actions?: ReactNode
+  // What the Run has spent against the limit in force; the spend meter shows only once they are read.
+  limits?: LimitsInForce
+  onLimitsChanged?: () => void
 }
 
 // The live Run beside the canvas: each Node it started, in order, and what it has cost and taken so far.
 // A column of its own, not over the canvas, so it never hides the Nodes whose badges are changing.
 // `now` pins the clock for tests; otherwise it ticks each second while the Run is live.
 // With onPick each row is a button that picks its Node, and `picked` marks the rows of the Node whose log is open.
-export function RunPanel({ overlay, labelOf, now, onClose, subject, picked, onPick, actions }: Props) {
+export function RunPanel({ overlay, labelOf, now, onClose, subject, picked, onPick, actions, limits, onLimitsChanged }: Props) {
   const clock = useClock(now === undefined && isLive(overlay))
   const duration = runDurationMs(overlay, now ?? clock)
   const last = useRef<HTMLLIElement>(null)
@@ -51,15 +59,18 @@ export function RunPanel({ overlay, labelOf, now, onClose, subject, picked, onPi
           : <h2 className="text-sm font-semibold">Run <code className="text-xs opacity-60">{overlay.runId}</code></h2>}
         {onClose && <button type="button" className="btn btn-ghost btn-xs btn-square" onClick={onClose} aria-label="Hide the Run">✕</button>}
       </div>
+      {limits && <RunSpend limits={limits} editable={isLive(overlay)} onChanged={onLimitsChanged ?? (() => {})} />}
       <div className="stats stats-vertical shrink-0 bg-base-100">
         <div className="stat py-2">
           <div className="stat-title">Status</div>
           <div className={`stat-value flex items-center justify-between gap-2 text-lg ${STATUS_TEXT[overlay.status] ?? ""}`}>{overlay.status}{actions}</div>
         </div>
-        <div className="stat py-2">
-          <div className="stat-title">Cost</div>
-          <div className="stat-value text-lg">${overlay.costUsd.toFixed(2)}</div>
-        </div>
+        {!limits && (
+          <div className="stat py-2">
+            <div className="stat-title">Cost</div>
+            <div className="stat-value text-lg">${overlay.costUsd.toFixed(2)}</div>
+          </div>
+        )}
         <div className="stat py-2">
           <div className="stat-title">Duration</div>
           <div className="stat-value text-lg">{formatDuration(duration)}</div>
@@ -79,6 +90,33 @@ export function RunPanel({ overlay, labelOf, now, onClose, subject, picked, onPi
         )}
       </div>
     </aside>
+  )
+}
+
+// Spent of the limit in force, and, when it was changed for this Run, the Flow's own value and who changed it.
+function RunSpend({ limits, editable, onChanged }: { limits: LimitsInForce; editable: boolean; onChanged(): void }) {
+  const { spentUsd, budget } = limits
+  const overridden = budget.usd !== budget.flowUsd
+  const near = budget.usd > 0 && spentUsd / budget.usd >= 0.9
+
+  return (
+    <section className="flex shrink-0 flex-col gap-2 rounded-box border border-base-300 bg-base-100 p-3" aria-label="Spend">
+      <div data-spend-header="" className="flex items-center gap-2">
+        <DollarSign size={14} className={near ? "shrink-0 text-error" : "shrink-0 opacity-60"} aria-hidden />
+        {/* Wraps rather than clips, so the badge stays in this row beside a narrow panel's Limit button. */}
+        <p className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1 text-sm">
+          <span className="whitespace-nowrap">Spent <span className={near ? "text-base font-bold text-error" : "text-base font-bold"}>{usd(spentUsd)}</span> <span className="opacity-60">of {usd(budget.usd)}</span></span>
+          {overridden && <span className="badge badge-primary badge-soft badge-sm">this Run</span>}
+        </p>
+        {editable && <RunLimitControl limits={limits} onChanged={onChanged} />}
+      </div>
+      <SpendMeter spentUsd={spentUsd} limitUsd={budget.usd} flowUsd={overridden ? budget.flowUsd : undefined} size="panel" />
+      {overridden && (
+        <p className="text-xs opacity-80">
+          {budget.usd >= budget.flowUsd ? "Raised" : "Lowered"} to {usd(budget.usd)} by {budget.by}{budget.at && ` at ${clockOf(budget.at)}`}
+        </p>
+      )}
+    </section>
   )
 }
 

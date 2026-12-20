@@ -106,6 +106,26 @@ export class SqliteEventLog implements EventLog {
     })
   }
 
+  // Each Run's spend, as RunState sums it, and the Run budget its latest run.limits set; two queries for every Run.
+  spending(): Map<string, { spentUsd: number; budgetUsd?: number }> {
+    const cost = sql<number>`coalesce(sum(json_extract(${events.payload}, '$.costUsd')), 0)`
+    const spent = this.db
+      .select({ runId: events.runId, spentUsd: cost })
+      .from(events)
+      .where(inArray(events.kind, ["run.started", "node.finished", "node.failed", "node.retrying"]))
+      .groupBy(events.runId)
+      .all()
+    const budget = sql`json_extract(${events.payload}, '$.budgetUsd')`
+    const lastLimits = this.db.select({ seq: max(events.seq) }).from(events).where(and(eq(events.kind, "run.limits"), sql`${budget} is not null`)).groupBy(events.runId)
+    const raised = new Map(this.db.select({ runId: events.runId, budgetUsd: sql<number>`${budget}` }).from(events).where(inArray(events.seq, lastLimits)).all().map(r => [r.runId, r.budgetUsd]))
+
+    return new Map(spent.map(({ runId, spentUsd }) => {
+      const budgetUsd = raised.get(runId)
+      // Rounded, as sums of floats drift.
+      return [runId, { spentUsd: Math.round(spentUsd * 1e6) / 1e6, ...(budgetUsd !== undefined && { budgetUsd }) }]
+    }))
+  }
+
   subscribe(runId: string, listener: Listener): () => void {
     return this.listeners.add(runId, listener)
   }

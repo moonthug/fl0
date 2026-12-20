@@ -110,3 +110,41 @@ describe("socketUrl", () => {
     expect(socketUrl("r1")).toBe("ws://localhost:5173/ws/runs/r1")
   })
 })
+
+describe("api.setLimits", () => {
+  afterEach(() => vi.unstubAllGlobals())
+  const limits = { runId: "r1", spentUsd: 11.2, budget: { usd: 30, flowUsd: 13, by: "sam", at: "2026-12-20T21:14:00Z" }, nodes: {} }
+
+  it("POSTs the change to the Run's limits and returns what was applied", async () => {
+    const fetch = answer(200, { runId: "r1", applied: true, limits })
+
+    expect(await api.setLimits("r1", { budgetUsd: 30 })).toEqual({ kind: "applied", limits })
+    expect(fetch).toHaveBeenCalledWith("/api/runs/r1/limits", expect.objectContaining({ method: "POST", body: JSON.stringify({ budgetUsd: 30 }) }))
+  })
+
+  it("POSTs a Node's limits under nodes", async () => {
+    const fetch = answer(200, { runId: "r1", applied: true, limits })
+
+    await api.setLimits("r1", { nodes: { build: { maxAttempts: 6 } } })
+    expect(fetch).toHaveBeenCalledWith("/api/runs/r1/limits", expect.objectContaining({ body: JSON.stringify({ nodes: { build: { maxAttempts: 6 } } }) }))
+  })
+
+  it("says a 202 is queued for the process driving the Run", async () => {
+    answer(202, { runId: "r1", queued: true, owner: "watch:1" })
+
+    expect(await api.setLimits("r1", { budgetUsd: 30 })).toEqual({ kind: "queued" })
+  })
+
+  it("passes on the server's reason for a refusal", async () => {
+    answer(400, { error: "a budget of $5 is below the $11.20 the Run has spent" })
+
+    expect(await api.setLimits("r1", { budgetUsd: 5 })).toEqual({ kind: "refused", reason: "a budget of $5 is below the $11.20 the Run has spent" })
+  })
+
+  it("GETs the limits in force", async () => {
+    const fetch = answer(200, limits)
+
+    expect(await api.limits("a/b")).toEqual(limits)
+    expect(fetch).toHaveBeenCalledWith("/api/runs/a%2Fb/limits")
+  })
+})

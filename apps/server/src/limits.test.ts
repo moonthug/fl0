@@ -5,7 +5,7 @@ import { RunAnswers, RunChanges, RunLeases, RunStops, SqliteEventLog, openDb } f
 import { Engine, SharedFolder, basicExecutors, type NodeResult } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { formatApplied, formatLimits, limitRun, readLimits } from "./limits.ts"
+import { formatApplied, formatLimits, limitRun, readLimits, runsWithSpend } from "./limits.ts"
 import { HumanWaits } from "./waiting.ts"
 
 const at = { x: 0, y: 0 }
@@ -164,5 +164,44 @@ describe("fl0 limit", () => {
     const lines = formatLimits(limits.limits).split("\n")
     expect(lines[0]).toMatch(/^budget {3}\$25 {12}\(Flow: \$2, set by sam \d\d:\d\d\)$/)
     expect(lines[1]).toBe("n1       5 attempts     (Flow: -, 3)")
+  })
+})
+
+describe("the Runs list's spend", () => {
+  it("gives each Run what it spent, the budget in force and the Flow's own, loading each Flow version once", async () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    const start = (runId: string) => log.append({ kind: "run.started", runId, flowId: "chain", flowVersion: 1, flowHash: "h1", trigger: {} })
+    start("raised")
+    log.append({ kind: "node.finished", runId: "raised", nodeId: "n1", output: {}, costUsd: 1.5 })
+    log.append({ kind: "run.limits", runId: "raised", budgetUsd: 5, by: "sam" })
+    start("own")
+    const loader = vi.fn(load)
+
+    expect(await runsWithSpend(log, loader)).toEqual([
+      expect.objectContaining({ id: "own", spentUsd: 0, budgetUsd: 2, flowBudgetUsd: 2 }),
+      expect.objectContaining({ id: "raised", spentUsd: 1.5, budgetUsd: 5, flowBudgetUsd: 2 }),
+    ])
+    expect(loader).toHaveBeenCalledTimes(1)
+  })
+
+  it("loads the Flow of each Run that has no hash, as each may have recorded a different graph at the same version", async () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append({ kind: "run.started", runId: "a", flowId: "chain", flowVersion: 1, trigger: {} })
+    log.append({ kind: "run.started", runId: "b", flowId: "chain", flowVersion: 1, trigger: {} })
+    const budgets: Record<string, number> = { a: 2, b: 7 }
+    const loader = async (_f: string, _v: number, runId: string) => ({ ...chain, policy: { ...chain.policy, budgetUsd: budgets[runId]! } })
+
+    const runs = await runsWithSpend(log, loader)
+    expect(runs.find(r => r.id === "a")).toMatchObject({ budgetUsd: 2, flowBudgetUsd: 2 })
+    expect(runs.find(r => r.id === "b")).toMatchObject({ budgetUsd: 7, flowBudgetUsd: 7 })
+  })
+
+  it("still lists a Run whose Flow version can't be found, with its spend and no budget", async () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append({ kind: "run.started", runId: "lost", flowId: "gone", flowVersion: 9, trigger: {} })
+
+    const [run] = await runsWithSpend(log, async () => undefined)
+    expect(run).toMatchObject({ id: "lost", spentUsd: 0 })
+    expect(run).not.toHaveProperty("budgetUsd")
   })
 })

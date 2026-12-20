@@ -10,7 +10,7 @@ import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
 import { startRun } from "./start-run.ts"
 import { stopRun } from "./stop.ts"
-import { limitChangeOf, limitRun, readLimits } from "./limits.ts"
+import { limitChangeOf, limitRun, readLimits, runsWithSpend } from "./limits.ts"
 import { formatRetry, readRetryable, retryAskOf, retryRun } from "./retry.ts"
 import { checkFlowRequest, generateFlow, type FlowSuggestFn } from "./suggest-flow.ts"
 import { SuggestError, kindOf, parseSuggestion, systemPrompt, userPrompt, type SuggestFn } from "./suggest.ts"
@@ -304,7 +304,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       return c.json({ runId: found.runId, retryable: ok, ...rest })
     })
 
-    app.get("/api/runs", c => c.json(log.runs()))
+    // With each Run's spend and budget in force, so the Runs list draws its meters without a request per Run.
+    app.get("/api/runs", async c => c.json(await runsWithSpend(log, load)))
 
     app.get("/api/runs/:id", c => {
       const id = c.req.param("id")

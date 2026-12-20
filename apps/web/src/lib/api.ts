@@ -67,6 +67,29 @@ async function postStop(runId: string): Promise<StopResult> {
   return { ok: false, error: body.error ?? `stop failed: ${res.status}` }
 }
 
+// A Run's limits as GET /api/runs/:id/limits gives them; mirrors the server's, which the web does not import.
+export type NodeLimitValues = { budgetUsd?: number; maxAttempts?: number }
+type SetBy = { by?: string; at?: string }
+export type NodeLimitsInForce = NodeLimitValues & SetBy & { flow: NodeLimitValues }
+export type LimitsInForce = { runId: string; spentUsd: number; budget: { usd: number; flowUsd: number } & SetBy; nodes: Record<string, NodeLimitsInForce> }
+export type LimitChange = { budgetUsd?: number; nodes?: Record<string, NodeLimitValues> }
+
+// Applied here, queued for the process driving the Run (a 202), or refused with the server's reason.
+export type SetLimitsResult = { kind: "applied"; limits: LimitsInForce } | { kind: "queued" } | { kind: "refused"; reason: string }
+
+async function postLimits(runId: string, change: LimitChange): Promise<SetLimitsResult> {
+  const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/limits`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(change),
+  })
+  const body = (await res.json().catch(() => ({}))) as { limits?: LimitsInForce; error?: string }
+  if (res.status === 202) return { kind: "queued" }
+  if (res.ok && body.limits) return { kind: "applied", limits: body.limits }
+
+  return { kind: "refused", reason: body.error ?? `changing the limits failed: ${res.status}` }
+}
+
 export type SuggestResult = { ok: true; suggestion: string | string[] } | { ok: false; error: string }
 
 // Asks Claude, through the server, for a field's value; nothing is saved. Aborting the signal cancels the request.
@@ -115,6 +138,8 @@ export const api = {
   runs: () => getJson<RunSummary[]>("/api/runs"),
   run: (id: string) => getJson<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
   runFlow: (id: string) => getJson<RunFlow>(`/api/runs/${encodeURIComponent(id)}/flow`),
+  limits: (id: string) => getJson<LimitsInForce>(`/api/runs/${encodeURIComponent(id)}/limits`),
+  setLimits: postLimits,
   answer: postAnswer,
   stop: postStop,
   suggest: postSuggest,

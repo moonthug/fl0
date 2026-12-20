@@ -5,6 +5,7 @@ import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import type { FlowPatch } from "../lib/draft.ts"
 import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type NodeLog, type RunSummary } from "../lib/runLog.ts"
+import { isActive } from "../lib/runList.ts"
 import {
   checkFlowId, checkId, DEFAULT_BRANCH, descriptionOf, edgeFields, flowFields, flowIssues, issuesFor, labelOf, nodeFields, shownFields, type Field, type FlowField,
 } from "../lib/schemaForm.ts"
@@ -13,6 +14,7 @@ import { AdapterFields } from "./AdapterFields.tsx"
 import { FieldEditor } from "./FieldEditor.tsx"
 import { ChannelPicker } from "./ChannelPicker.tsx"
 import { InfoTip } from "./InfoTip.tsx"
+import { NodeRunLimits } from "./NodeLimits.tsx"
 import { NodeLogView } from "./NodeLogView.tsx"
 import { RunHistoryChart } from "./RunHistoryChart.tsx"
 import { FieldLegend } from "./FieldLegend.tsx"
@@ -383,6 +385,7 @@ function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
         </select>
         <button type="button" className="btn btn-ghost btn-xs" onClick={() => setRefresh(n => n + 1)}>Refresh</button>
       </div>
+      <NodeRunLimits key={`${run.id}:${nodeId}`} runId={run.id} nodeId={nodeId} finished={!isActive(run)} />
       {overrunOf(run) && <p role="status" className="text-xs font-medium text-warning">{overrunOf(run)}</p>}
       {!pickedRun && run.id !== latest.id && (
         <p className="text-xs opacity-60">From an earlier Run: the latest Run (<code>{latest.id.slice(0, 8)}</code>, {latest.status}) has not reached this node.</p>

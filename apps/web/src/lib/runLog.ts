@@ -13,6 +13,10 @@ export type RunSummary = {
   overspentUsd?: number
   // What the Run is about, from its trigger: a ticket key and title, a pull request, a schedule.
   subject?: string
+  // What it spent, the Run budget in force and the Flow's own, for the Runs list's meter; an older server sends none.
+  spentUsd?: number
+  budgetUsd?: number
+  flowBudgetUsd?: number
 }
 
 export type NodeLogEntry =
@@ -81,11 +85,40 @@ export function nodeAttempts(events: RunEventView[], nodeId: string): NodeLog[] 
     } else if (e.kind === "node.failed") {
       const failed = e as Extract<RunEventView, { kind: "node.failed" }>
       log.status = { kind: "failed", reason: failed.reason }
-      log.costUsd = failed.costUsd ?? 0
-    } else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
+      // A failure ending an aborted retry backoff carries no cost; the retry already recorded it.
+      log.costUsd = failed.costUsd ?? log.costUsd
+    } else if (e.kind === "node.retrying") log.costUsd = (e as Extract<RunEventView, { kind: "node.retrying" }>).costUsd ?? 0
+    else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
   }
 
   return logs
+}
+
+// What the Node has spent over every attempt, as RunState sums it, so a retried attempt's cost isn't lost.
+export function nodeSpentUsd(events: RunEventView[], nodeId: string): number {
+  let usd = 0
+  for (const e of events) {
+    if (e.nodeId !== nodeId || !["node.finished", "node.failed", "node.retrying"].includes(e.kind)) continue
+    usd += (e as { costUsd?: number }).costUsd ?? 0
+  }
+
+  return usd
+}
+
+// Attempts of the Node's current pass, or of its last if it hasn't started again: the engine counts attempts again on each pass.
+export function passAttempts(events: RunEventView[], nodeId: string): number {
+  let current = 0
+  let last = 0
+  for (const e of events) {
+    if (e.nodeId !== nodeId) continue
+    if (e.kind === "node.started") current++
+    else if (e.kind === "node.finished") {
+      last = current
+      current = 0
+    }
+  }
+
+  return current || last
 }
 
 // The first of runs (newest first) the node ran in, read one at a time: a newer Run may not have reached the node yet.

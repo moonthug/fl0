@@ -11,7 +11,7 @@ import { RunsPage } from "./RunsPage.tsx"
 
 const runs = vi.fn<() => Promise<RunSummary[]>>()
 const flows = vi.fn<() => Promise<FlowSummary[]>>()
-vi.mock("../lib/api.ts", () => ({ api: { runs: () => runs(), flows: () => flows() } }))
+vi.mock("../lib/api.ts", () => ({ api: { runs: () => runs(), flows: () => flows(), limits: () => new Promise(() => {}) } }))
 
 const mounted: string[] = []
 vi.mock("../components/RunCanvas.tsx", async () => {

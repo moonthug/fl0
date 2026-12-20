@@ -15,12 +15,14 @@ const runs = vi.fn<() => Promise<RunSummary[]>>()
 vi.mock("../lib/api.ts", () => ({
   api: {
     runs: () => runs(),
+    limits: () => new Promise(() => {}),
     run: async (id: string): Promise<RunDetail> => ({
       ...run(id), events: [{ runId: id, seq: 1, at: "2026-12-17T09:00:00Z", kind: "node.finished", nodeId: "s", costUsd: 0.42 }],
     }),
     // The catalog and pickers read these; the Flow's tabs need none of them.
     catalog: async () => ({}), skills: async () => [], channels: async () => [],
   },
+  socketUrl: (id: string) => `ws://test/ws/runs/${id}`,
 }))
 
 const flow: Flow = { ...emptyFlow(), id: "f", version: 1, nodes: [{ id: "s", type: "script", label: "S", cmd: ["true"], x: 0, y: 0 }] as Flow["nodes"] }
@@ -33,6 +35,8 @@ let host: HTMLElement
 let render: (selection?: Selection) => Promise<void>
 let unmount = () => {}
 beforeEach(() => {
+  // A node's Run tab follows the Run's stream for its limits; this one never sends anything.
+  vi.stubGlobal("WebSocket", class { close() {} })
   runs.mockReset()
   forgetRunHistory()
   host = document.createElement("div")

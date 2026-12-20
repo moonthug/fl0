@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type RunEventView, type RunSummary } from "./runLog.ts"
+import { flowRuns, newestNodeRun, nodeAttempts, nodeSpentUsd, overrunOf, passAttempts, runLabel, type RunEventView, type RunSummary } from "./runLog.ts"
 
 const run = (id: string, flowId: string, startedAt: string): RunSummary => ({ id, flowId, flowVersion: 1, status: "succeeded", startedAt })
 
@@ -41,7 +41,63 @@ describe("flowRuns", () => {
   })
 })
 
+describe("passAttempts", () => {
+  const started = (nodeId = "a") => ev({ kind: "node.started", nodeId })
+  const retrying = (nodeId = "a") => ev({ kind: "node.retrying", nodeId, reason: "exited 1" })
+  const finished = (nodeId = "a") => ev({ kind: "node.finished", nodeId, costUsd: 0 })
+
+  it("counts the attempts of one pass with retries", () => {
+    expect(passAttempts([started(), retrying(), started()], "a")).toBe(2)
+  })
+
+  it("counts only the current pass of a Node a loop sent back", () => {
+    expect(passAttempts([started(), finished(), started()], "a")).toBe(1)
+  })
+
+  it("counts the retries of the second pass", () => {
+    expect(passAttempts([started(), finished(), started(), retrying(), started()], "a")).toBe(2)
+  })
+
+  it("counts the pass that just finished when the Node has not started again", () => {
+    expect(passAttempts([started(), retrying(), started(), finished()], "a")).toBe(2)
+  })
+
+  it("ignores other Nodes' events", () => {
+    expect(passAttempts([started(), started("b"), finished("b"), started("b"), retrying(), started()], "a")).toBe(2)
+  })
+
+  it("is 0 for a Node that did not run", () => {
+    expect(passAttempts([started("b")], "a")).toBe(0)
+  })
+})
+
+describe("nodeSpentUsd", () => {
+  it("sums what the Node's attempts cost, a retried one's included, and no other Node's", () => {
+    const events = [
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.retrying", nodeId: "a", reason: "tests red", costUsd: 2 }),
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.failed", nodeId: "a", reason: "exited 1", costUsd: 1.5 }),
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.finished", nodeId: "a", costUsd: 0.5 }),
+      ev({ kind: "node.finished", nodeId: "b", costUsd: 9 }),
+    ]
+    expect(nodeSpentUsd(events, "a")).toBe(4)
+  })
+})
+
 describe("nodeAttempts", () => {
+  it("keeps what a retried attempt cost", () => {
+    const events = [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.retrying", nodeId: "a", reason: "tests red", costUsd: 2 }), ev({ kind: "node.started", nodeId: "a" })]
+    expect(nodeAttempts(events, "a").map(a => a.costUsd)).toEqual([2, 0])
+  })
+
+  it("keeps a retried attempt's cost when an aborted backoff then fails it with none", () => {
+    const events = [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.retrying", nodeId: "a", reason: "tests red", costUsd: 2 }), ev({ kind: "node.failed", nodeId: "a", reason: "stopped" })]
+    expect(nodeAttempts(events, "a").map(a => a.costUsd)).toEqual([2])
+  })
+
+
   it("is empty for a node that did not run", () => {
     expect(nodeAttempts([ev({ kind: "node.started", nodeId: "a" })], "b")).toEqual([])
   })
