@@ -162,7 +162,7 @@ describe("Tidy on every shipped Flow", () => {
 
   // Tidy draws an Edge that skips columns straight along its source's row, at any Node size; these two are the ones that do.
   const KNOWN_CROSSINGS: Record<string, string[]> = {
-    "fl0-ticket-to-pr": ["review-out crosses code-review, post-code, reviews, scope"],
+    "fl0-ticket-to-pr": ["review-out crosses gpt-review, post-gpt"],
   }
 
   it.each(shipped)("%s leaves every forward edge out of a right handle clear of the nodes it doesn't join", async (_, mod) => {

@@ -352,6 +352,69 @@ describe("replyFixed", () => {
   })
 })
 
+describe("openFindings", () => {
+  const PULL = "repos/acme/widgets/pulls/7"
+  const url = (id: number) => `https://github.com/acme/widgets/pull/7#pullrequestreview-${id}`
+  const fl0 = (id: number, at: string, heading: string, body = "") => ({ id, state: "COMMENTED", html_url: url(id), submitted_at: at, user: { login: "fl0-app[bot]" }, body: `${heading}\n\nReviewed by \`claude-opus-5-5\`\n\nSummary.${body}` })
+  const reviews = [
+    fl0(10, "2026-12-20T10:00:00Z", "**Changes needed** · Code and tests", "\n\n**1.** `src/a.ts` line 4: Old body finding"),
+    fl0(11, "2026-12-20T10:01:00Z", "**Changes needed** · Against the ticket", "\n\n**1.** Logs link missing\n\n**2.** `src/b.ts`: Masking differs"),
+    fl0(12, "2026-12-20T11:00:00Z", "**Approved** · Code and tests"),
+    fl0(13, "2026-12-20T11:01:00Z", "**Changes needed** · Second opinion (ChatGPT)"),
+    { id: 14, state: "CHANGES_REQUESTED", html_url: url(14), submitted_at: "2026-12-20T12:00:00Z", user: { login: "sam" }, body: "Rename the flag." },
+    { id: 15, state: "COMMENTED", html_url: url(15), submitted_at: "2026-12-20T12:05:00Z", user: { login: "ana" }, body: "Looks fine to me." },
+  ]
+  const comments = [
+    { id: 900, pull_request_review_id: 10, path: "src/a.ts", line: 2, body: "Old line finding\n\n<!-- fl0:finding 0 -->" },
+    { id: 901, pull_request_review_id: 13, path: "src/c.ts", line: 8, body: "Still open\n\n<!-- fl0:finding 0 -->", html_url: "https://github.com/acme/widgets/pull/7#discussion_r901" },
+    { id: 902, pull_request_review_id: 13, path: "src/c.ts", line: 9, body: "Fixed already\n\n<!-- fl0:finding 1 -->" },
+    { id: 903, pull_request_review_id: 13, body: "Fixed in 1234567.", in_reply_to_id: 902 },
+    { id: 904, pull_request_review_id: 14, path: "src/cli.ts", original_line: 12, body: "Call it --silent" },
+  ]
+  const conversation = [{ body: "Fixed in 1234567:\n\n- finding 2 of [this review](x) <!-- fl0:fixed r11-2 -->" }]
+  const routes = (pages = [comments]): [string, Reply | Reply[]][] => [
+    ["pr list --repo acme/widgets --head fl0/PROJ-12 --state open", ok([{ number: 7, title: "PROJ-12", url: "u", body: "", headRefName: "fl0/PROJ-12", baseRefName: "main", state: "OPEN", isDraft: true, author: { login: "fl0-app[bot]" } }])],
+    [`api --paginate --slurp ${PULL}/reviews`, ok([reviews])],
+    [`api --paginate --slurp ${PULL}/comments`, ok(pages)],
+    ["api --paginate --slurp repos/acme/widgets/issues/7/comments", ok([conversation])],
+  ]
+
+  it("lists what each reviewer's latest review still asks for, each finding with the id replyFixed takes", async () => {
+    const { github } = adapter(routes())
+
+    const out = await runOp(github, "openFindings", { head: "fl0/PROJ-12" })
+
+    expect(out.number).toBe(7)
+    expect(out.reviews.map((r: { name: string; approved: boolean }) => [r.name, r.approved])).toEqual([
+      ["sam", false], ["Second opinion (ChatGPT)", false], ["Code and tests", true], ["Against the ticket", false],
+    ])
+    expect(out.findings.map((f: { id?: string; file?: string; line?: number; body: string; author: string }) => [f.id, f.file, f.line, f.body, f.author])).toEqual([
+      ["c904", "src/cli.ts", 12, "Call it --silent", "sam"],
+      [undefined, undefined, undefined, "Rename the flag.", "sam"],
+      ["c901", "src/c.ts", 8, "Still open", "fl0-app[bot]"],
+      ["r11-1", undefined, undefined, "Logs link missing", "fl0-app[bot]"],
+    ])
+    expect(out.markdown).toContain("**Second opinion (ChatGPT)** asks for changes")
+    expect(out.markdown).toContain("- c901: `src/c.ts` line 8: Still open")
+    expect(out.markdown).not.toContain("Old")
+  })
+
+  it("reads every page of comments", async () => {
+    const { github } = adapter(routes([comments.slice(0, 2), comments.slice(2)]))
+
+    const out = await runOp(github, "openFindings", { number: 7 })
+
+    expect(out.findings.map((f: { id?: string }) => f.id)).toContain("c904")
+  })
+
+  it("has nothing open when the branch has no open pull request", async () => {
+    const { github, calls } = adapter([["pr list", ok([])]])
+
+    expect(await runOp(github, "openFindings", { head: "fl0/PROJ-12" })).toEqual({ number: null, reviews: [], findings: [], markdown: "" })
+    expect(calls.filter(c => c.args[0] === "api")).toEqual([])
+  })
+})
+
 describe("readReview", () => {
   const review = {
     state: "CHANGES_REQUESTED", url: "https://x/pull/3#pullrequestreview-1", body: "Only the reviews should change model.\n", author: { login: "ann" },

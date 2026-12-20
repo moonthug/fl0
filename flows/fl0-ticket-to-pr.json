@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 21,
+  "version": 22,
   "format": 2,
   "policy": {
     "budgetUsd": 50,
@@ -71,13 +71,35 @@
       "timeoutSec": 600
     },
     {
-      "id": "triage",
-      "label": "Triage",
+      "id": "findings",
+      "label": "What the PR still asks for",
       "x": 688,
       "y": 688,
       "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "openFindings",
+      "args": {
+        "head": "{{run.branch}}"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "triage",
+      "label": "Triage",
+      "x": 1024,
+      "y": 688,
+      "join": "any",
       "type": "agent",
-      "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first, and change nothing.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first: {{trigger.issue.comments}}\n\nIf you asked a question about this ticket earlier in this session, the answer: {{nodes.ask.output.answer}} (from {{nodes.ask.output.by}}, on {{nodes.ask.output.channel}})\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Plan only the rework it asks for, keeping the rest of the change; if what it asks is unclear, that is your question.\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. An answer, in the comments or above, settles the question it answers, so never ask that question again. If the ticket still does not say enough, write the one question whose answer would unblock it.",
+      "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first, and change nothing.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first: {{trigger.issue.comments}}\n\nStill open on this ticket's pull request, from earlier Runs and from people, newest first (a comment on the ticket wins where they differ): {{nodes.findings.output.markdown}}\n\nIf you asked a question about this ticket earlier in this session, the answer: {{nodes.ask.output.answer}} (from {{nodes.ask.output.by}}, on {{nodes.ask.output.channel}})\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Plan only the rework it asks for, keeping the rest of the change; if what it asks is unclear, that is your question.\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. An answer, in the comments or above, settles the question it answers, so never ask that question again. If the ticket still does not say enough, write the one question whose answer would unblock it.",
       "skills": [],
       "tools": [
         "Read",
@@ -111,7 +133,7 @@
     {
       "id": "clear",
       "label": "Clear enough?",
-      "x": 1024,
+      "x": 1360,
       "y": 96,
       "join": "any",
       "type": "decision",
@@ -121,7 +143,7 @@
     {
       "id": "board-blocked",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 2064,
+      "x": 2400,
       "y": 560,
       "join": "any",
       "type": "store",
@@ -136,7 +158,7 @@
     {
       "id": "prs",
       "label": "The ticket's open PR",
-      "x": 2400,
+      "x": 2736,
       "y": 576,
       "join": "any",
       "type": "store",
@@ -150,7 +172,7 @@
     {
       "id": "onpr",
       "label": "Has a PR?",
-      "x": 2752,
+      "x": 3088,
       "y": 544,
       "join": "any",
       "type": "decision",
@@ -160,7 +182,7 @@
     {
       "id": "pr-question",
       "label": "Ask on the PR too",
-      "x": 3120,
+      "x": 3456,
       "y": 576,
       "join": "any",
       "type": "store",
@@ -174,7 +196,7 @@
     {
       "id": "ask",
       "label": "Ask on Rocket.Chat and the ticket",
-      "x": 3456,
+      "x": 3792,
       "y": 576,
       "join": "any",
       "type": "human",
@@ -194,7 +216,7 @@
     {
       "id": "board-answered",
       "label": "Ticket back to In Progress",
-      "x": 3808,
+      "x": 4144,
       "y": 576,
       "join": "any",
       "type": "store",
@@ -208,7 +230,7 @@
     {
       "id": "no-answer",
       "label": "Say no one answered",
-      "x": 3808,
+      "x": 4144,
       "y": 432,
       "join": "any",
       "type": "store",
@@ -222,7 +244,7 @@
     {
       "id": "give-up-note",
       "label": "Say three questions weren't enough",
-      "x": 2064,
+      "x": 2400,
       "y": 352,
       "join": "any",
       "type": "store",
@@ -236,7 +258,7 @@
     {
       "id": "give-up-board",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 2400,
+      "x": 2736,
       "y": 352,
       "join": "any",
       "type": "store",
@@ -251,11 +273,11 @@
     {
       "id": "build",
       "label": "Build test-first",
-      "x": 1392,
+      "x": 1728,
       "y": 112,
       "join": "any",
       "type": "agent",
-      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nIf triage asked a question, the last answer: {{nodes.ask.output.answer}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Rework it as the review asks, on top of what is already there.\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{nodes.post-review.output.findings}}\nCode and tests: {{nodes.post-code.output.findings}}\nSecond opinion (ChatGPT), advisory: fix what you agree with, and leave the rest: {{nodes.post-gpt.output.findings}}\nIn the browser: {{nodes.post-browser.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}\n\nIn `fixed`, list the id of every finding above, or in a comment on the ticket, that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
+      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nIf triage asked a question, the last answer: {{nodes.ask.output.answer}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Rework it as the review asks, on top of what is already there.\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nStill open on the pull request from before this Run, each with an `id`; fix them unless the ticket's comments say otherwise, and treat the Second opinion (ChatGPT)'s as advisory:\n{{nodes.findings.output.markdown}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{nodes.post-review.output.findings}}\nCode and tests: {{nodes.post-code.output.findings}}\nSecond opinion (ChatGPT), advisory: fix what you agree with, and leave the rest: {{nodes.post-gpt.output.findings}}\nIn the browser: {{nodes.post-browser.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}\n\nIn `fixed`, list the id of every finding above, or in a comment on the ticket, that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
       "skills": [
         "tdd",
         "fl0-done"
@@ -301,7 +323,7 @@
     {
       "id": "gates",
       "label": "Typecheck, test, validate",
-      "x": 1712,
+      "x": 2048,
       "y": 128,
       "join": "any",
       "type": "gate",
@@ -315,7 +337,7 @@
     {
       "id": "score",
       "label": "Score the complexity",
-      "x": 3808,
+      "x": 4144,
       "y": -96,
       "join": "any",
       "type": "agent",
@@ -357,7 +379,7 @@
     {
       "id": "model",
       "label": "Pick the model: 1 Haiku, 2 Sonnet, 3-4 Opus, 5 Fable",
-      "x": 4176,
+      "x": 4512,
       "y": 128,
       "join": "any",
       "type": "script",
@@ -373,7 +395,7 @@
     {
       "id": "review",
       "label": "Review against the ticket",
-      "x": 4528,
+      "x": 4864,
       "y": 128,
       "join": "any",
       "type": "agent",
@@ -429,7 +451,7 @@
     {
       "id": "post-review",
       "label": "Post the ticket review",
-      "x": 4864,
+      "x": 5200,
       "y": 144,
       "join": "any",
       "type": "store",
@@ -459,7 +481,7 @@
     {
       "id": "code-review",
       "label": "Review code and tests",
-      "x": 5200,
+      "x": 5536,
       "y": 144,
       "join": "any",
       "type": "agent",
@@ -515,7 +537,7 @@
     {
       "id": "post-code",
       "label": "Post the code review",
-      "x": 5520,
+      "x": 5856,
       "y": 144,
       "join": "any",
       "type": "store",
@@ -545,7 +567,7 @@
     {
       "id": "gpt-review",
       "label": "Second opinion from ChatGPT",
-      "x": 5200,
+      "x": 5536,
       "y": 352,
       "join": "any",
       "type": "agent",
@@ -602,7 +624,7 @@
     {
       "id": "post-gpt",
       "label": "Post ChatGPT's review",
-      "x": 5520,
+      "x": 5856,
       "y": 368,
       "join": "any",
       "type": "store",
@@ -632,7 +654,7 @@
     {
       "id": "reviews",
       "label": "Code review approves?",
-      "x": 5856,
+      "x": 6192,
       "y": 144,
       "join": "all",
       "type": "decision",
@@ -642,7 +664,7 @@
     {
       "id": "scope",
       "label": "List changed files",
-      "x": 6192,
+      "x": 6528,
       "y": 144,
       "join": "any",
       "type": "script",
@@ -656,7 +678,7 @@
     {
       "id": "web",
       "label": "Touches the canvas?",
-      "x": 6528,
+      "x": 6864,
       "y": 96,
       "join": "any",
       "type": "decision",
@@ -666,7 +688,7 @@
     {
       "id": "browser-review",
       "label": "Review in the browser",
-      "x": 6880,
+      "x": 7216,
       "y": 144,
       "join": "any",
       "type": "agent",
@@ -730,7 +752,7 @@
     {
       "id": "shots",
       "label": "Upload the screenshots",
-      "x": 7200,
+      "x": 7536,
       "y": 144,
       "join": "any",
       "type": "store",
@@ -744,7 +766,7 @@
     {
       "id": "post-browser",
       "label": "Post the browser review",
-      "x": 7536,
+      "x": 7872,
       "y": 144,
       "join": "any",
       "type": "store",
@@ -776,7 +798,7 @@
     {
       "id": "committer",
       "label": "fl0's GitHub App identity",
-      "x": 2064,
+      "x": 2400,
       "y": 144,
       "join": "any",
       "type": "store",
@@ -787,7 +809,7 @@
     {
       "id": "publish",
       "label": "Commit as fl0's GitHub App",
-      "x": 2400,
+      "x": 2736,
       "y": 128,
       "join": "any",
       "type": "script",
@@ -806,7 +828,7 @@
     {
       "id": "push",
       "label": "Push as fl0's GitHub App",
-      "x": 2768,
+      "x": 3104,
       "y": 128,
       "join": "any",
       "type": "store",
@@ -820,7 +842,7 @@
     {
       "id": "pr",
       "label": "Open draft PR, or put it back to draft",
-      "x": 3120,
+      "x": 3456,
       "y": 128,
       "join": "any",
       "type": "store",
@@ -846,7 +868,7 @@
     {
       "id": "reply-fixed",
       "label": "Reply to what was fixed",
-      "x": 3472,
+      "x": 3808,
       "y": 144,
       "join": "any",
       "type": "store",
@@ -870,7 +892,7 @@
     {
       "id": "ready-pr",
       "label": "Mark the PR ready",
-      "x": 7872,
+      "x": 8208,
       "y": 272,
       "join": "any",
       "type": "store",
@@ -892,7 +914,7 @@
     {
       "id": "ask-review",
       "label": "Ask moonthug to review",
-      "x": 8224,
+      "x": 8560,
       "y": 192,
       "join": "any",
       "type": "store",
@@ -915,7 +937,7 @@
     {
       "id": "board-pr",
       "label": "Link PR on ticket",
-      "x": 8224,
+      "x": 8560,
       "y": 352,
       "join": "any",
       "type": "store",
@@ -929,7 +951,7 @@
     {
       "id": "board-review",
       "label": "Ticket to In Review",
-      "x": 8560,
+      "x": 8896,
       "y": 352,
       "join": "any",
       "type": "store",
@@ -943,7 +965,7 @@
     {
       "id": "open",
       "label": "What is still open?",
-      "x": 7872,
+      "x": 8208,
       "y": 0,
       "join": "any",
       "type": "decision",
@@ -953,7 +975,7 @@
     {
       "id": "tell-pr",
       "label": "Say on the PR it stays a draft",
-      "x": 8224,
+      "x": 8560,
       "y": 32,
       "join": "any",
       "type": "store",
@@ -967,7 +989,7 @@
     {
       "id": "tell-ticket",
       "label": "Say on the ticket too",
-      "x": 8560,
+      "x": 8896,
       "y": 32,
       "join": "any",
       "type": "store",
@@ -981,7 +1003,7 @@
     {
       "id": "board-open",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 8912,
+      "x": 9248,
       "y": 32,
       "join": "any",
       "type": "store",
@@ -996,7 +1018,7 @@
     {
       "id": "end-open",
       "label": "Still a draft",
-      "x": 9248,
+      "x": 9584,
       "y": 32,
       "join": "any",
       "type": "end",
@@ -1006,7 +1028,7 @@
     {
       "id": "asked",
       "label": "Count the questions",
-      "x": 1392,
+      "x": 1728,
       "y": 368,
       "join": "any",
       "type": "script",
@@ -1022,7 +1044,7 @@
     {
       "id": "too-many",
       "label": "A 4th question?",
-      "x": 1712,
+      "x": 2048,
       "y": 352,
       "join": "any",
       "type": "decision",
@@ -1032,7 +1054,7 @@
     {
       "id": "end-gave-up",
       "label": "Gave up",
-      "x": 2736,
+      "x": 3072,
       "y": 336,
       "join": "any",
       "type": "end",
@@ -1042,7 +1064,7 @@
     {
       "id": "end-no-answer",
       "label": "No answer yet",
-      "x": 4144,
+      "x": 4480,
       "y": 400,
       "join": "any",
       "type": "end",
@@ -1052,7 +1074,7 @@
     {
       "id": "end-started",
       "label": "Ticket started",
-      "x": 688,
+      "x": 1024,
       "y": 832,
       "join": "any",
       "type": "end",
@@ -1061,7 +1083,7 @@
     {
       "id": "end-asked",
       "label": "Review asked for",
-      "x": 8544,
+      "x": 8880,
       "y": 192,
       "join": "any",
       "type": "end",
@@ -1070,7 +1092,7 @@
     {
       "id": "end-in-review",
       "label": "In Review",
-      "x": 8896,
+      "x": 9232,
       "y": 352,
       "join": "any",
       "type": "end",
@@ -1091,8 +1113,14 @@
       "port": "out"
     },
     {
-      "id": "install-triage",
+      "id": "install-findings",
       "from": "install",
+      "to": "findings",
+      "port": "out"
+    },
+    {
+      "id": "findings-triage",
+      "from": "findings",
       "to": "triage",
       "port": "out"
     },

@@ -8,7 +8,7 @@ import { hasMarker, withMarker } from "../idempotency.ts"
 import type { GithubClient } from "./client.ts"
 import { pushThroughApi } from "./api-push.ts"
 import { GhError, repoFromRemote } from "./gh.ts"
-import { diffLines, Finding, fixedReplies, IMAGE, listFindings, ReviewDraft, ReviewImage } from "./review.ts"
+import { diffLines, Finding, fixedReplies, IMAGE, listFindings, openFindings, ReviewDraft, ReviewImage } from "./review.ts"
 
 // Store node args arrive as strings, so numbers and flags accept their string forms too.
 const Num = z.coerce.number().int().positive()
@@ -673,6 +673,37 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         if (input.label) args.push("--label", input.label)
 
         return { pullRequests: (await client.json<GhPullRequest[]>(args)).map(toPullRequest) }
+      },
+    }),
+
+    // What a PR's latest reviews still ask for, so a Run that reworks it starts from them.
+    openFindings: op({
+      effect: "read",
+      input: z.object({
+        repo: Repo,
+        number: Num.optional().meta(fieldHelp(["The pull request's number, such as `{{nodes.pr.output.number}}`. Give this or head."], ["{{nodes.pr.output.number}}"])),
+        head: z.string().optional().meta(fieldHelp(["Or the branch of the open pull request to read, such as `{{run.branch}}`. With no open pull request from it, there is nothing open."], ["{{run.branch}}"])),
+      }),
+      output: z.object({
+        number: z.number().int().nullable(),
+        reviews: z.array(z.object({ id: z.number().int(), name: z.string(), author: z.string(), approved: z.boolean(), url: z.string(), submittedAt: z.string() })),
+        findings: z.array(Finding.extend({ id: z.string().optional(), review: z.string(), author: z.string(), url: z.string() })),
+        markdown: z.string(),
+      }),
+      run: async input => {
+        if (!input.number && !input.head) throw new Error("github: openFindings needs number or head")
+        const repo = await client.repo(input.repo)
+        const number = input.number ?? (await client.json<GhPullRequest[]>(["pr", "list", "--repo", repo, "--head", input.head!, "--state", "open", "--json", PR_FIELDS]))[0]?.number
+        if (!number) return { number: null, reviews: [], findings: [], markdown: "" }
+
+        const pull = `repos/${repo}/pulls/${number}`
+        const [reviews, comments, conversation] = await Promise.all([
+          all<Parameters<typeof openFindings>[0]["reviews"][number]>(`${pull}/reviews`),
+          all<Parameters<typeof openFindings>[0]["comments"][number]>(`${pull}/comments`),
+          all<{ body: string }>(`repos/${repo}/issues/${number}/comments`),
+        ])
+
+        return { number, ...openFindings({ reviews, comments, conversation }) }
       },
     }),
   }
