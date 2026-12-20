@@ -1,8 +1,10 @@
-import { FlowVersions, openDb } from "@fl0/db"
+import { FlowVersions, SqliteEventLog, openDb, versionSummary } from "@fl0/db"
 import { diffFlows } from "@fl0/graph"
 import { adapters } from "../../adapters.ts"
 import { formatFlowDiff, resolveSide, type FormatOptions } from "../../flow-diff.ts"
+import { formatHistory, historyOf } from "../../flow-history.ts"
 import { describeFlows } from "../../flows.ts"
+import { importFromGit } from "../../git-history.ts"
 import { dbOptions, dbPath } from "../../paths.ts"
 import { exits, type CliCommand } from "../command.ts"
 import { cwd, flowEntries, folder } from "../context.ts"
@@ -37,6 +39,44 @@ async function diff(id: string, a: string, b: string | undefined, opts: FormatOp
   return 0
 }
 
+// fl0 flows history <id>: the Flow's versions newest first, folded with its Runs; --from-git records the versions only git has.
+async function history(id: string, opts: { all?: boolean; json?: boolean; fromGit?: boolean }): Promise<number> {
+  const db = openDb(dbPath, dbOptions)
+  const versions = new FlowVersions(db)
+
+  if (opts.fromGit) {
+    const entry = await folder.get(id)
+    if (!entry) {
+      console.log(`no Flow ${id} in the folder`)
+
+      return 1
+    }
+    const result = importFromGit(entry.file, versions)
+    if (!result.ok) {
+      console.log(`${cwd} is not a git repo`)
+
+      return 1
+    }
+    const parts = [...(result.known ? [`${result.known} already known`] : []), ...(result.invalid ? [`${result.invalid} not a valid Flow`] : [])]
+    console.log(`imported ${result.imported} version${result.imported === 1 ? "" : "s"}${parts.length ? ` (${parts.join(", ")})` : ""}`)
+
+    return 0
+  }
+
+  const stored = versions.list(id).map(versionSummary)
+  if (stored.length === 0 && !(await folder.get(id))) {
+    console.log(`no Flow ${id} in the folder or its history`)
+
+    return 1
+  }
+  const folded = historyOf(stored, new SqliteEventLog(db).runs().filter(run => run.flowId === id))
+
+  if (opts.json) console.log(JSON.stringify(folded.rows, null, 2))
+  else for (const line of formatHistory(id, folded, { all: opts.all, now: new Date() })) console.log(line)
+
+  return 0
+}
+
 export const flowsCommand: CliCommand = {
   name: "flows",
   similar: ["list", "ls"],
@@ -55,6 +95,14 @@ export const flowsCommand: CliCommand = {
       .option("--layout", "list the Nodes that moved")
       .option("--json", "print the diff as JSON")
       .action(exits(diff))
+
+    command.command("history")
+      .description("list a Flow's versions, newest first, with their Runs")
+      .argument("<id>", "the Flow's id")
+      .option("--all", "list every version, not only the 10 newest")
+      .option("--json", "print the rows as JSON")
+      .option("--from-git", "record the versions of the Flow's file that only git has")
+      .action(exits(history))
 
     return command
   },

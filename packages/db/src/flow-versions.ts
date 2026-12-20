@@ -7,7 +7,8 @@ import { flows, runFlows } from "./schema.ts"
 export type FlowSource = "canvas" | "file" | "git" | "restore" | "run"
 
 // Where a version came from; the rest of the history row is filled from the Flow itself.
-export type VersionOrigin = { source: FlowSource; by?: string; note?: string; parentVersion?: number; parentHash?: string }
+// savedAt defaults to now; a version read from git carries its commit's time and sha.
+export type VersionOrigin = { source: FlowSource; by?: string; note?: string; parentVersion?: number; parentHash?: string; savedAt?: string; commit?: string }
 
 export type FlowVersion = {
   id: string
@@ -21,6 +22,7 @@ export type FlowVersion = {
   note: string | null
   parentVersion: number | null
   parentHash: string | null
+  commit: string | null
 }
 
 // A version as the history lists it, without its graph.
@@ -47,12 +49,13 @@ export class FlowVersions {
         version: flow.version,
         graph: flow,
         hash,
-        savedAt: new Date().toISOString(),
+        savedAt: origin.savedAt ?? new Date().toISOString(),
         source: origin.source,
         by: origin.by ?? null,
         note: origin.note ?? null,
         parentVersion: origin.parentVersion ?? null,
         parentHash: origin.parentHash ?? null,
+        commit: origin.commit ?? null,
       })
       .onConflictDoNothing()
       .run()
@@ -104,11 +107,11 @@ export class FlowVersions {
       this.db.run(sql`UPDATE OR IGNORE ${flows} SET hash = ${hash} WHERE rowid = ${row.rowid} AND hash IS NULL`)
     }
 
-    return { id: row.id, version: row.version, flow, hash, savedAt: row.savedAt, source: row.source, by: row.by, note: row.note, parentVersion: row.parentVersion, parentHash: row.parentHash }
+    return { id: row.id, version: row.version, flow, hash, savedAt: row.savedAt, source: row.source, by: row.by, note: row.note, parentVersion: row.parentVersion, parentHash: row.parentHash, commit: row.commit }
   }
 }
 
-export const versionSummary = ({ version, hash, savedAt, source, by, note, parentVersion, parentHash }: FlowVersion): FlowVersionSummary => ({ version, hash, savedAt, source, by, note, parentVersion, parentHash })
+export const versionSummary = ({ version, hash, savedAt, source, by, note, parentVersion, parentHash, commit }: FlowVersion): FlowVersionSummary => ({ version, hash, savedAt, source, by, note, parentVersion, parentHash, commit })
 
 // Parsed on the way out, which migrates it, so a version saved in an older format reads in today's; the row's graph is never rewritten.
 // One that doesn't parse, such as one from a newer format, is returned as stored rather than lost from the history.

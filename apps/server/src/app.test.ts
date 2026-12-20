@@ -618,10 +618,10 @@ describe("GET /api/flows/:id/versions", () => {
 
     const [v3, v2, v1] = (await history()) as { hash: string }[]
     expect([v3, v2, v1]).toEqual([
-      { version: 3, hash: expect.stringMatching(/^[0-9a-f]{12}$/), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: null, parentVersion: 2, parentHash: v2!.hash },
-      { version: 2, hash: expect.any(String), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: "Review loop gives up after 3 rounds", parentVersion: 1, parentHash: v1!.hash },
+      { version: 3, hash: expect.stringMatching(/^[0-9a-f]{12}$/), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: null, parentVersion: 2, parentHash: v2!.hash, commit: null },
+      { version: 2, hash: expect.any(String), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: "Review loop gives up after 3 rounds", parentVersion: 1, parentHash: v1!.hash, commit: null },
       // The file the first save was drawn from, seen as the parent.
-      { version: 1, hash: expect.any(String), savedAt: expect.any(String), source: "file", by: null, note: null, parentVersion: null, parentHash: null },
+      { version: 1, hash: expect.any(String), savedAt: expect.any(String), source: "file", by: null, note: null, parentVersion: null, parentHash: null, commit: null },
     ])
   })
 

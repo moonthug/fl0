@@ -41,6 +41,15 @@ describe("FlowVersions", () => {
     expect(versions.list("demo")[0]?.flow.nodes[1]).not.toHaveProperty("channel")
   })
 
+  it("stores the time and commit a version was saved at when given them", () => {
+    const versions = new FlowVersions(openDb(":memory:"))
+    const seen = versions.see(flow(1), { source: "git", commit: "a1b2c3d4e5f6", savedAt: "2026-01-02T03:04:05.000Z", note: "Add demo" })
+
+    expect(seen).toMatchObject({ source: "git", commit: "a1b2c3d4e5f6", savedAt: "2026-01-02T03:04:05.000Z", note: "Add demo", by: null })
+    expect(versions.list("demo")[0]?.commit).toBe("a1b2c3d4e5f6")
+    expect(versions.see(flow(2), run).commit).toBeNull()
+  })
+
   it("records a graph once, however often it is seen", () => {
     const versions = new FlowVersions(openDb(":memory:"))
 
