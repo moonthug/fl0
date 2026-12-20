@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
-import { RunAnswers, RunLeases, RunStops, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
-import { LetGo, NotWaitingError, type AnswerSource, type Engine, type RunOutcome } from "@fl0/engine"
+import { RunAnswers, RunChanges, RunLeases, RunStops, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
+import { LetGo, NotWaitingError, RunState, type AnswerSource, type Engine, type RunOutcome } from "@fl0/engine"
 import type { Flow, HumanAnswer } from "@fl0/graph"
 import { answerProblem } from "./answers.ts"
 import type { FlowFolder } from "./flows.ts"
+import { limitProblem } from "./limits.ts"
 
 // Finds the Flow a run started on: the run's own graph, its recorded version, or the file when that is still the same version.
 export type FlowLoader = (flowId: string, version: number, runId: string) => Promise<Flow | undefined>
@@ -28,6 +29,8 @@ export type HumanWaitsDeps = {
   answers?: RunAnswers
   // Stop requests from fl0 stop, taken for the runs this process holds.
   stops?: RunStops
+  // Changes to a Run's limits from fl0 limit, taken for the runs this process holds.
+  changes?: RunChanges
   // How often start() renews leases, takes posted answers and looks for runs to take over.
   pollMs?: number
   // Called when this process takes on a run it didn't start, so fl0 watch can print it.
@@ -96,6 +99,8 @@ export class HumanWaits {
         void this.stop(runId, `stopped by ${stop.by}`)
         continue
       }
+      const changes = this.deps.changes?.take(runId) ?? []
+      if (changes.length) await this.applyLimits(runs.find(r => r.id === runId)!, changes)
       for (const { nodeId, answer } of this.deps.answers?.take(runId) ?? []) void this.answer(runId, nodeId, answer)
     }
     await this.resume(runs)
@@ -191,6 +196,17 @@ export class HumanWaits {
     if (run && (this.deps.engine.knows(runId) || (await this.adopt(run)))) return this.track(runId, this.deps.engine.stop(runId, reason))
     if (run && !this.deps.log.read(runId).some(e => e.kind === "run.finished")) this.deps.log.append({ kind: "run.finished", runId, status: "stopped", reason })
     this.settle(runId)
+  }
+
+  // Appends a run.limits event for each change taken, checked against the Run as it is now: it may have spent more since it was asked.
+  // The engine reads them at its next check; a Node already running keeps the budget it was offered.
+  private async applyLimits(run: RunSummary, changes: ReturnType<RunChanges["take"]>): Promise<void> {
+    const flow = await this.deps.load(run.flowId, run.flowVersion, run.id)
+    for (const { by, ...change } of changes) {
+      const problem = flow ? limitProblem(new RunState(flow, run.id, this.deps.log.read(run.id)), change) : `${run.flowId} v${run.flowVersion} can't be found`
+      if (problem) console.error(`run ${run.id}: limits from ${by} not applied: ${problem}`)
+      else this.deps.log.append({ kind: "run.limits", runId: run.id, ...change, by })
+    }
   }
 
   // Re-arms every run left waiting that no other live process holds; a deadline already past times out at once.
@@ -349,9 +365,9 @@ export class HumanWaits {
   }
 }
 
-// The waits of one fl0 serve, watch or run process, sharing runs with the others on db through leases and the answer and stop mailboxes.
-export function processWaits(kind: "serve" | "watch" | "run", db: Db, deps: Omit<HumanWaitsDeps, "leases" | "answers" | "stops" | "adopt">): HumanWaits {
+// The waits of one fl0 serve, watch or run process, sharing runs with the others on db through leases and the answer, stop and limits mailboxes.
+export function processWaits(kind: "serve" | "watch" | "run", db: Db, deps: Omit<HumanWaitsDeps, "leases" | "answers" | "stops" | "changes" | "adopt">): HumanWaits {
   const leases = new RunLeases(db, `${kind}:${process.pid}:${randomUUID().slice(0, 8)}`)
 
-  return new HumanWaits({ ...deps, leases, answers: new RunAnswers(db), stops: new RunStops(db), adopt: kind !== "run", resumeLost: kind !== "run", letGo: kind === "serve" })
+  return new HumanWaits({ ...deps, leases, answers: new RunAnswers(db), stops: new RunStops(db), changes: new RunChanges(db), adopt: kind !== "run", resumeLost: kind !== "run", letGo: kind === "serve" })
 }

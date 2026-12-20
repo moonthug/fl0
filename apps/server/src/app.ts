@@ -10,6 +10,7 @@ import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
 import { startRun } from "./start-run.ts"
 import { stopRun } from "./stop.ts"
+import { limitChangeOf, limitRun, readLimits } from "./limits.ts"
 import { checkFlowRequest, generateFlow, type FlowSuggestFn } from "./suggest-flow.ts"
 import { SuggestError, kindOf, parseSuggestion, systemPrompt, userPrompt, type SuggestFn } from "./suggest.ts"
 import { HumanWaits, flowLoader } from "./waiting.ts"
@@ -150,7 +151,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
 
   if (runs) {
     const { engine, log, pinning = currentPinning } = runs
-    const waits = runs.waits ?? new HumanWaits({ engine, log, load: flowLoader(versions, flows) })
+    const load = flowLoader(versions, flows)
+    const waits = runs.waits ?? new HumanWaits({ engine, log, load })
 
     app.post("/api/flows/:id/runs", async c => {
       const id = c.req.param("id")
@@ -206,6 +208,33 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       if (stopped.kind === "asked") return c.json({ runId, asked: true, owner: stopped.owner }, 202)
 
       return c.json({ runId, status: "stopped" })
+    })
+
+    // Changes a going Run's limits as `fl0 limit` does; one another process drives takes the change when that process next looks.
+    app.post("/api/runs/:id/limits", async c => {
+      if (!runs.db) return c.json({ error: "changing a Run's limits isn't set up on this server" }, 501)
+      const body = (await c.req.json().catch(() => undefined)) as { budgetUsd?: unknown; nodes?: unknown; by?: unknown } | undefined
+      const change = limitChangeOf(body)
+      if (typeof change === "string") return c.json({ error: change }, 400)
+      const by = typeof body?.by === "string" && body.by ? body.by : loginName()
+      const limited = await limitRun(runs.db, log, load, c.req.param("id"), change, by)
+      switch (limited.kind) {
+        case "unknown": return c.json({ error: "not found" }, 404)
+        case "ambiguous": return c.json({ error: `${c.req.param("id")} names more than one Run`, matches: limited.matches }, 400)
+        case "finished": return c.json({ error: `run ${limited.runId} already ${limited.status}; use fl0 retry to run it again`, status: limited.status }, 409)
+        case "refused": return c.json({ error: limited.reason }, 400)
+        case "queued": return c.json({ runId: limited.runId, queued: true, owner: limited.owner }, 202)
+        case "applied": return c.json({ runId: limited.runId, applied: true, limits: limited.after })
+      }
+    })
+
+    app.get("/api/runs/:id/limits", async c => {
+      const found = await readLimits(log, load, c.req.param("id"))
+      if (found.kind === "found") return c.json(found.limits)
+      if (found.kind === "unknown") return c.json({ error: "not found" }, 404)
+      if (found.kind === "ambiguous") return c.json({ error: `${c.req.param("id")} names more than one Run`, matches: found.matches }, 400)
+
+      return c.json({ error: found.kind === "refused" ? found.reason : "not found" }, 409)
     })
 
     app.get("/api/runs", c => c.json(log.runs()))

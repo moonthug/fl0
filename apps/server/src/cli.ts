@@ -13,6 +13,7 @@ import { scorecardCommand } from "./cli/commands/scorecard.ts"
 import { runCommand } from "./cli/commands/run.ts"
 import { runsCommand } from "./cli/commands/runs.ts"
 import { stopCommand } from "./cli/commands/stop.ts"
+import { limitCommand } from "./cli/commands/limit.ts"
 import { upCommand } from "./cli/commands/up.ts"
 import { validateCommand } from "./cli/commands/validate.ts"
 import { watchCommand } from "./cli/commands/watch.ts"
@@ -20,7 +21,7 @@ import { buildProgram } from "./cli/program.ts"
 import { release } from "./paths.ts"
 
 // In the order fl0 --help lists them.
-const commands = [initCommand, upCommand, downCommand, validateCommand, flowsCommand, runCommand, runsCommand, replayCommand, scorecardCommand, watchCommand, stopCommand, moveDbCommand, releaseCommand, browseCommand, configCommand]
+const commands = [initCommand, upCommand, downCommand, validateCommand, flowsCommand, runCommand, runsCommand, replayCommand, scorecardCommand, watchCommand, stopCommand, limitCommand, moveDbCommand, releaseCommand, browseCommand, configCommand]
 const program = buildProgram(commands, release ?? "dev")
 
 // With no command, the help is the answer, and not an error.

@@ -1,4 +1,4 @@
-import { integer, primaryKey, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 export const flows = sqliteTable("flows", {
   id: text("id").notNull(),
@@ -51,6 +51,17 @@ export const runAnswers = sqliteTable("run_answers", {
 // Requests to stop a run (ADR 0006): fl0 stop records one, the run's lease holder takes it and stops the run.
 export const runStops = sqliteTable("run_stops", {
   runId: text("run_id").primaryKey(),
+  by: text("by").notNull(),
+  at: text("at").notNull(),
+  takenAt: text("taken_at"),
+})
+
+// Changes to a running Run's limits asked by fl0 limit, a row each so two asked before a tick are both applied, in order (ADR 0006).
+export const runChanges = sqliteTable("run_changes", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  runId: text("run_id").notNull(),
+  budgetUsd: real("budget_usd"),
+  nodes: text("nodes", { mode: "json" }),
   by: text("by").notNull(),
   at: text("at").notNull(),
   takenAt: text("taken_at"),

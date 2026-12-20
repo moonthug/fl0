@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
-import { FlowVersions, RunLeases, RunStops, SqliteEventLog, openDb } from "@fl0/db"
+import { FlowVersions, RunChanges, RunLeases, RunStops, SqliteEventLog, openDb } from "@fl0/db"
 import { Engine, MemoryEventLog, SharedFolder, SkillLibrary, basicExecutors, type Executor } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -271,6 +271,68 @@ describe("runs", () => {
     await vi.waitFor(() => expect(log.runs().find(r => r.id === b)?.status).toBe("succeeded"), { timeout: 5_000 })
     await waits.close()
   }, 10_000)
+
+  describe("/api/runs/:id/limits", () => {
+    let db: ReturnType<typeof openDb>
+    const going = (runId: string) => (log.append({ kind: "run.started", runId, flowId: "demo", flowVersion: 1, trigger: {} }), runId)
+    const limit = (runId: string, body: unknown) =>
+      app.request(`/api/runs/${runId}/limits`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
+
+    beforeEach(() => {
+      db = openDb(join(dir, "db/fl0.db"))
+      app = make({ db })
+    })
+
+    it("applies a change to a Run nobody drives, with 200 and the limits now in force", async () => {
+      const runId = going("r-limit-free")
+
+      const res = await limit(runId, { budgetUsd: 5, nodes: { say: { maxAttempts: 3 } }, by: "alice" })
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({ runId, applied: true, limits: { budget: { usd: 5, flowUsd: 1, by: "alice" }, nodes: { say: { maxAttempts: 3 } } } })
+      expect(log.read(runId).at(-1)).toMatchObject({ kind: "run.limits", budgetUsd: 5, nodes: { say: { maxAttempts: 3 } }, by: "alice" })
+    })
+
+    it("posts a change for the process driving a Run, with 202 and that owner", async () => {
+      const runId = going("r-limit-held")
+      const owner = new RunLeases(db, "watch:1:test")
+      expect(owner.acquire(runId)).toBe(true)
+
+      const res = await limit(runId, { budgetUsd: 5, by: "alice" })
+
+      expect(res.status).toBe(202)
+      expect(await res.json()).toEqual({ runId, queued: true, owner: "watch:1:test" })
+      expect(new RunChanges(db).take(runId)).toEqual([{ budgetUsd: 5, by: "alice" }])
+      expect(log.read(runId).some(e => e.kind === "run.limits")).toBe(false)
+      owner.release(runId)
+    })
+
+    it("answers 404 for an unknown Run, 409 for a finished one, and 400 for a change it refuses", async () => {
+      const runId = going("r-limit-bad")
+      log.append({ kind: "node.finished", runId, nodeId: "say", output: {}, costUsd: 0.5 })
+
+      expect((await limit("nope", { budgetUsd: 5 })).status).toBe(404)
+      const below = await limit(runId, { budgetUsd: 0.25 })
+      expect(below.status).toBe(400)
+      expect(await below.json()).toMatchObject({ error: expect.stringContaining("below the $0.50") })
+      expect((await limit(runId, { nodes: { build: { maxAttempts: 2 } } })).status).toBe(400)
+      expect((await limit(runId, { budgetUsd: "lots" })).status).toBe(400)
+      log.append({ kind: "run.finished", runId, status: "failed" })
+      const done = await limit(runId, { budgetUsd: 5 })
+      expect(done.status).toBe(409)
+      expect(await done.json()).toMatchObject({ error: expect.stringContaining("fl0 retry") })
+    })
+
+    it("lists the limits in force, the Flow's, and who set them", async () => {
+      const runId = going("r-limit-get")
+      log.append({ kind: "run.limits", runId, budgetUsd: 3, by: "sam" })
+
+      const res = await app.request(`/api/runs/${runId}/limits`)
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toMatchObject({ runId, spentUsd: 0, budget: { usd: 3, flowUsd: 1, by: "sam", at: expect.any(String) } })
+    })
+  })
 
   describe("POST /api/runs/:id/stop", () => {
     let db: ReturnType<typeof openDb>
