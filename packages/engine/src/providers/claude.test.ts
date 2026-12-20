@@ -1,0 +1,90 @@
+import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk"
+import { Policy } from "@fl0/graph"
+import { describe, expect, it } from "vitest"
+import type { NodeLogEntry } from "../executor.ts"
+import { ClaudeRunner, type QueryFn } from "./claude.ts"
+import { drain, type RunnerRequest } from "./runner.ts"
+
+const schema = { type: "object" }
+
+function stub(messages: object[]) {
+  const calls: { prompt: string; options?: Options }[] = []
+  const query: QueryFn = async function* (params) {
+    calls.push(params)
+    for (const m of messages) yield m as SDKMessage
+  }
+
+  return { query, calls }
+}
+
+const request = (over: Partial<RunnerRequest> = {}): RunnerRequest => ({
+  prompt: "Fix it", model: "sonnet", tools: ["Read", "Edit"], skills: [], cwd: "/work", output: schema, budgetUsd: 1.5, maxTurns: 9,
+  policy: Policy.parse({ budgetUsd: 5 }), signal: new AbortController().signal, ...over,
+})
+
+describe("ClaudeRunner", () => {
+  it("passes the node's settings to the Agent SDK as the executor did, and returns its result", async () => {
+    const { query, calls } = stub([
+      { type: "system", subtype: "init", skills: [] },
+      { type: "assistant", message: { content: [{ type: "text", text: "working" }] } },
+      { type: "result", subtype: "success", structured_output: { summary: "ok" }, total_cost_usd: 0.3, session_id: "s1" },
+    ])
+    const log: NodeLogEntry[] = []
+    const result = await drain(new ClaudeRunner({ query, libraryDir: "/lib" }).start(request({ resume: "s0" })), e => log.push(e))
+
+    expect(result).toEqual({ kind: "finished", output: { summary: "ok" }, costUsd: 0.3, sessionId: "s1" })
+    expect(log).toEqual([{ kind: "text", text: "working" }])
+    expect(calls[0]!.prompt).toBe("Fix it")
+    expect(calls[0]!.options).toMatchObject({
+      cwd: "/work", model: "sonnet", maxTurns: 9, maxBudgetUsd: 1.5, permissionMode: "dontAsk", allowedTools: ["Read", "Edit"],
+      settingSources: ["project"], plugins: [], outputFormat: { type: "json_schema", schema }, resume: "s0",
+    })
+    expect(calls[0]!.options?.hooks?.PreToolUse).toHaveLength(1)
+  })
+
+  it("fails with the SDK's subtype as the cause, keeping cost and session", async () => {
+    const { query } = stub([{ type: "result", subtype: "error_max_turns", total_cost_usd: 0.5, session_id: "s2" }])
+    const result = await drain(new ClaudeRunner({ query }).start(request()))
+
+    expect(result).toEqual({ kind: "failed", reason: "agent stopped: error_max_turns", cause: "agent:error_max_turns", costUsd: 0.5, sessionId: "s2" })
+  })
+
+  it("fails when a skill it was given didn't load", async () => {
+    const { query } = stub([{ type: "system", subtype: "init", skills: [] }])
+    const result = await drain(new ClaudeRunner({ query }).start(request({ skills: [{ name: "tdd", source: "repo", hash: "h", sdkName: "tdd" }] })))
+
+    expect(result).toMatchObject({ kind: "failed", reason: "skills did not load: tdd" })
+  })
+
+  it("turns off background tasks through settings, leaving the query's own env alone", async () => {
+    const { query, calls } = stub([{ type: "result", subtype: "success", structured_output: {}, session_id: "s" }])
+    await drain(new ClaudeRunner({ query }).start(request()))
+
+    expect(calls[0]!.options?.settings).toEqual({ env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" } })
+    expect(calls[0]!.options?.env).toBeUndefined()
+    expect(calls[0]!.options?.resume).toBeUndefined()
+  })
+
+  it("loads a repo skill by name and a library skill through the library plugin", async () => {
+    const { query, calls } = stub([{ type: "system", subtype: "init", skills: ["shared", "fl0:lib-only"] }, { type: "result", subtype: "success", structured_output: {}, session_id: "s" }])
+    const skills = [{ name: "shared", source: "repo" as const, hash: "h1", sdkName: "shared" }, { name: "lib-only", source: "library" as const, hash: "h2", sdkName: "fl0:lib-only" }]
+    const result = await drain(new ClaudeRunner({ query, libraryDir: "/lib" }).start(request({ skills })))
+
+    expect(result.kind).toBe("finished")
+    expect(calls[0]!.options).toMatchObject({ skills: ["shared", "fl0:lib-only"], plugins: [{ type: "local", path: "/lib" }] })
+  })
+
+  it("says what Claude said when it gives text but no structured output, keeping the session for a retry", async () => {
+    const { query } = stub([{ type: "result", subtype: "success", result: "Not logged in · Please run /login", session_id: "s1" }])
+
+    expect(await drain(new ClaudeRunner({ query }).start(request()))).toMatchObject({
+      kind: "failed", cause: "agent", sessionId: "s1", reason: "agent returned no structured output: Not logged in · Please run /login",
+    })
+  })
+
+  it("fails when the SDK ends without a result", async () => {
+    const { query } = stub([])
+
+    expect(await drain(new ClaudeRunner({ query }).start(request()))).toMatchObject({ kind: "failed", reason: "the agent ended without a result" })
+  })
+})

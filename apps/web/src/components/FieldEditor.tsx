@@ -2,7 +2,7 @@ import { useState } from "react"
 import { suggestKindOf } from "@fl0/graph"
 import { labelOf, newRetry, readField, sameRaw, toRaw, type Field, type Raw } from "../lib/schemaForm.ts"
 import type { TemplateContext } from "../lib/templateSuggest.ts"
-import { AdapterSelect, SourceSelect } from "./IconSelect.tsx"
+import { AdapterSelect, ProviderSelect, SourceSelect } from "./IconSelect.tsx"
 import { ChoiceInput } from "./ChoiceInput.tsx"
 import { CommandEditor } from "./CommandEditor.tsx"
 import { FieldLegend } from "./FieldLegend.tsx"
@@ -96,6 +96,7 @@ function Widget({ id, raw, error, change, field, tall, templates }: WidgetProps)
       )
     case "enum":
       if (field.key === "adapter") return <AdapterSelect id={id} value={raw as string} options={field.options} none={field.optional ? "(none)" : undefined} invalid={!!error} onChange={change} />
+      if (field.key === "provider") return <ProviderSelect id={id} value={raw as string} options={field.options} none={field.optional ? "claude (default)" : undefined} invalid={!!error} onChange={change} />
       if (field.key === "source") return <SourceSelect id={id} value={raw as string} options={field.options} invalid={!!error} onChange={change} />
 
       return <ChoiceInput id={id} label={labelOf(field.key)} value={raw as string} options={field.options} none={field.optional ? "(none)" : undefined} invalid={!!error} onChange={change} />

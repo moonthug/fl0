@@ -1,7 +1,7 @@
 import { query as sdkQuery, type Options } from "@anthropic-ai/claude-agent-sdk"
 import { PORTS, renderTemplate } from "@fl0/graph"
 import type { Executor, NodeResult, RunContext } from "../executor.ts"
-import type { QueryFn } from "./agent.ts"
+import type { QueryFn } from "../providers/claude.ts"
 import { decisionExecutor } from "./basic.ts"
 import { Transcript } from "./transcript.ts"
 

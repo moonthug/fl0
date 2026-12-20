@@ -13,6 +13,8 @@ const pathSetting = z.string().min(1)
 
 export const fl0YamlSchema = z.strictObject({
   claude: z.strictObject({ configDir: pathSetting.optional() }).optional(),
+  // Codex's folder, signed in with `codex login`; an API key goes in .fl0/.env instead.
+  chatgpt: z.strictObject({ configDir: pathSetting.optional() }).optional(),
   db: pathSetting.optional(),
   flows: pathSetting.optional(),
   worktrees: pathSetting.optional(),
@@ -32,6 +34,8 @@ export type LoadOptions = { cwd: string; env?: NodeJS.ProcessEnv; home?: string 
 
 // The variables fl0.yaml's own keys set; everything fl0 reads is still an environment variable underneath.
 export const CLAUDE_CONFIG_DIR = "CLAUDE_CONFIG_DIR"
+export const CODEX_HOME = "CODEX_HOME"
+const OPENAI_API_KEY = "OPENAI_API_KEY"
 const CORE = [CLAUDE_CONFIG_DIR, "FL0_REPO", "FL0_DB", "FL0_FLOWS", "FL0_WORKTREES"]
 
 // Names fl0.yaml refuses, since a committed file is no place for a secret.
@@ -39,6 +43,7 @@ const SECRET = /TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY|CREDENTIAL/
 
 // The only environment variables fl0 config shows the value of: paths, URLs and ids. Any other name could hold a secret.
 const SHOWN = new Set([
+  CODEX_HOME,
   ...["FL0_HOME", "FL0_CWD", "FL0_PORT", "FL0_HOST", "FL0_URL", "FL0_UNPINNED", "FL0_CHROMIUM"],
   ...["FL0_GITHUB_REPO", "FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION", "FL0_GITHUB_SIGN_COMMITS"],
   ...["FL0_ITSAPLAN_URL", "FL0_ITSAPLAN_SERVER", "FL0_ROCKETCHAT_URL", "FL0_ROCKETCHAT_APP_URL"],
@@ -110,7 +115,14 @@ export class Fl0Config {
       const fromEnv: Setting | undefined = env[name] === undefined ? undefined : { name, value: env[name]!, source: "env" }
       add(this.settings.find(s => s.name === name) ?? fromEnv ?? { name, value: defaults[name] ?? "(Claude Code's default)", source: "default" })
     }
+    // ChatGPT is optional, but a Flow that names it needs one of the two, so its absence is shown rather than left out.
+    const chatgpt = [CODEX_HOME, OPENAI_API_KEY, "CODEX_API_KEY"]
+    if (!chatgpt.some(name => env[name] !== undefined || this.settings.some(s => s.name === name))) {
+      seen.add(OPENAI_API_KEY)
+      rows.push([OPENAI_API_KEY, "missing", `for ChatGPT, set chatgpt.configDir in ${CONFIG_FILE} or ${OPENAI_API_KEY} in ${ENV_FILE}`])
+    }
     for (const setting of this.settings) if (!seen.has(setting.name)) add(setting)
+    for (const name of [CODEX_HOME, OPENAI_API_KEY]) if (!seen.has(name) && env[name] !== undefined) add({ name, value: env[name]!, source: "env" })
     for (const name of Object.keys(env).filter(n => n.startsWith("FL0_")).sort()) {
       if (!seen.has(name)) add({ name, value: env[name]!, source: "env" })
     }
@@ -211,6 +223,8 @@ function yamlSettings(yaml: Fl0Yaml, folder: string, home: string): Setting[] {
   ]
   // Left out, Claude Code picks its own folder.
   if (yaml.claude?.configDir) settings.push(set(CLAUDE_CONFIG_DIR, path(yaml.claude.configDir), "claude.configDir"))
+  // Left out, Codex uses ~/.codex.
+  if (yaml.chatgpt?.configDir) settings.push(set(CODEX_HOME, path(yaml.chatgpt.configDir), "chatgpt.configDir"))
 
   for (const [id, values] of Object.entries(yaml.adapters ?? {})) settings.push(...adapterSettings(id, values, path))
 

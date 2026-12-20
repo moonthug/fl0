@@ -1,4 +1,5 @@
 export * from "./schema.ts"
+export * from "./providers.ts"
 export * from "./migrations.ts"
 export * from "./templates.ts"
 export * from "./validate.ts"

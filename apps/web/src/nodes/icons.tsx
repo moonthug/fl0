@@ -1,11 +1,11 @@
-import { CircleCheck, CircleX, Clock, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow } from "lucide-react"
+import { CircleCheck, CircleX, Clock, MessageSquare, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow } from "lucide-react"
 import { siClaude, siTelegram } from "simple-icons"
 import type { CSSProperties } from "react"
 import type { FlowNode, NodeType, OutputCatalog } from "@fl0/graph"
 
 export type AdapterIcon = NonNullable<OutputCatalog[string]["icon"]>
 
-const LUCIDE = { CircleCheck, CircleX, Clock, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow }
+const LUCIDE = { CircleCheck, CircleX, Clock, MessageSquare, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow }
 const BRANDS = { claude: siClaude, telegram: siTelegram }
 
 export type IconDescriptor =
@@ -85,6 +85,11 @@ export function AdapterGlyph({ adapter, catalog, ...rest }: Omit<Props, "node"> 
 // The icon a trigger with this source is drawn with; "adapter" is the plug, as no adapter is named yet.
 export function SourceGlyph({ source, ...rest }: Omit<Props, "node" | "catalog"> & { source: string }) {
   return <Glyph icon={lucide(source === "cron" ? "Clock" : source === "manual" ? "Play" : "Plug")} {...rest} />
+}
+
+// The LLM an agent node runs on; simple-icons has no OpenAI mark, so ChatGPT gets a chat bubble.
+export function ProviderGlyph({ provider, ...rest }: Omit<Props, "node" | "catalog"> & { provider: string }) {
+  return <Glyph icon={provider === "chatgpt" ? lucide("MessageSquare") : { kind: "brand", name: "claude" }} {...rest} />
 }
 
 function Glyph({ icon, className, size = ICON_SIZE, style, strokeWidth }: Omit<Props, "node" | "catalog"> & { icon: IconDescriptor }) {

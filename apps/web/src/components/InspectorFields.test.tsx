@@ -213,3 +213,26 @@ describe("placeholders", () => {
     expect(document.querySelector('[role="tooltip"]')!.textContent).not.toContain("`")
   })
 })
+
+describe("an agent node's provider", () => {
+  const agent = (over: Partial<FlowNode> = {}) => ({
+    id: "a", type: "agent", label: "A", x: 0, y: 0, join: "any", prompt: "go", skills: [], tools: ["Read"], output: {}, maxTurns: 60, budgetUsd: 2, session: "fresh", ...over,
+  }) as FlowNode
+
+  it("is picked from a list with each provider's icon, Claude when none is set", async () => {
+    await render(agent())
+    await act(async () => host.querySelector<HTMLElement>("#field-provider")!.click())
+
+    expect([...host.querySelectorAll<HTMLElement>("[role=option]")].map(o => o.dataset.value)).toEqual(["", "claude", "chatgpt"])
+    expect(host.querySelectorAll("[role=option] svg")).toHaveLength(2)
+  })
+
+  it("suggests the models of the provider the node runs on", async () => {
+    await render(agent())
+    expect(options(select("field-model"))).toContain("claude-sonnet-5-5")
+
+    await render(agent({ provider: "chatgpt" } as Partial<FlowNode>))
+    expect(options(select("field-model"))).toContain("gpt-6.2-sol")
+    expect(options(select("field-model"))).not.toContain("claude-sonnet-5-5")
+  })
+})

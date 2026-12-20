@@ -29,6 +29,10 @@ export const draftCommitQuery = (query: QueryFn, { inheritEnv = false } = {}): Q
 // The engine's AgentExecutor: every agent in a run gets signing off, whatever query it is given.
 export class AgentExecutor extends SdkAgentExecutor {
   constructor(options: AgentExecutorOptions) {
-    super({ ...options, query: options.query ? draftCommitQuery(options.query) : draftCommitQuery(nodeQuery(sdkQuery), { inheritEnv: true }) })
+    super({
+      ...options,
+      query: options.query ? draftCommitQuery(options.query) : draftCommitQuery(nodeQuery(sdkQuery), { inheritEnv: true }),
+      chatgpt: { ...options.chatgpt, extraEnv: { ...draftCommitEnv(), ...options.chatgpt?.extraEnv } },
+    })
   }
 }

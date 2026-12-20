@@ -1,0 +1,87 @@
+import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
+import type { NodeLogEntry } from "../executor.ts"
+import { Guard } from "../guard.ts"
+import { Transcript } from "../executors/transcript.ts"
+import type { AgentRunner, RunnerRequest, RunnerResult } from "./runner.ts"
+
+type ResultMessage = Extract<SDKMessage, { type: "result" }>
+
+export type QueryFn = (params: { prompt: string; options?: Options }) => AsyncIterable<SDKMessage>
+
+export type ClaudeRunnerOptions = { query?: QueryFn; libraryDir?: string }
+
+// One Claude Agent SDK query per agent node, on the user's Claude Code login.
+export class ClaudeRunner implements AgentRunner {
+  private readonly query: QueryFn
+
+  constructor(private readonly options: ClaudeRunnerOptions = {}) {
+    this.query = options.query ?? sdkQuery
+  }
+
+  async *start(req: RunnerRequest): AsyncGenerator<NodeLogEntry, RunnerResult> {
+    const abortController = new AbortController()
+    const abort = () => abortController.abort()
+    req.signal.addEventListener("abort", abort, { once: true })
+
+    try {
+      const messages = this.query({ prompt: req.prompt, options: this.sdkOptions(req, abortController) })
+      const transcript = new Transcript()
+      for await (const message of messages) {
+        yield* transcript.entries(message)
+        if (message.type === "system" && message.subtype === "init") {
+          const unloaded = req.skills.filter(s => !message.skills.includes(s.sdkName)).map(s => s.name)
+          if (unloaded.length) {
+            abortController.abort()
+
+            return { kind: "failed", reason: `skills did not load: ${unloaded.join(", ")}`, cause: "agent" }
+          }
+        }
+
+        if (message.type === "result") return result(message)
+      }
+
+      return { kind: "failed", reason: "the agent ended without a result", cause: "agent" }
+    } finally {
+      req.signal.removeEventListener("abort", abort)
+    }
+  }
+
+  private sdkOptions(req: RunnerRequest, abortController: AbortController): Options {
+    const usesLibrary = req.skills.some(s => s.source === "library")
+
+    return {
+      cwd: req.cwd,
+      model: req.model,
+      maxTurns: req.maxTurns,
+      maxBudgetUsd: req.budgetUsd,
+      // Headless: anything outside the node's tools is denied rather than asked about.
+      permissionMode: "dontAsk",
+      allowedTools: req.tools,
+      // Project settings only, so the user's own skills and plugins stay out of the run.
+      settingSources: ["project"],
+      // A background task outlives the agent's turn, and its finish notice would answer the next resume of this session in its place.
+      // Through settings, not env, so a wrapped query's own env (telemetry) stays as it is.
+      settings: { env: { CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" } },
+      skills: req.skills.map(s => s.sdkName),
+      plugins: usesLibrary && this.options.libraryDir ? [{ type: "local", path: this.options.libraryDir }] : [],
+      outputFormat: { type: "json_schema", schema: req.output },
+      hooks: { PreToolUse: [new Guard(req.policy, req.cwd).hook()] },
+      abortController,
+      ...(req.resume ? { resume: req.resume } : {}),
+    }
+  }
+}
+
+function result(message: ResultMessage): RunnerResult {
+  const base = { costUsd: message.total_cost_usd, sessionId: message.session_id }
+
+  if (message.subtype !== "success") return { kind: "failed", reason: `agent stopped: ${message.subtype}`, cause: `agent:${message.subtype}`, ...base }
+  if (message.structured_output === undefined) {
+    // Claude Code reports a refusal such as a missing login as a "success" whose text is the only clue.
+    const said = typeof message.result === "string" ? message.result.trim().slice(0, 300) : ""
+
+    return { kind: "failed", reason: said ? `agent returned no structured output: ${said}` : "agent returned no structured output", cause: "agent", ...base }
+  }
+
+  return { kind: "finished", output: message.structured_output, ...base }
+}

@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { migrateFlow } from "./migrations.ts"
+import { PROVIDER_IDS } from "./providers.ts"
 
 // One rule for every id, so an issue path such as edges.<id>.when splits on dots cleanly and a number in it is always an array index.
 export const Id = z.string().regex(/^[a-z][a-z0-9-]*$/, "must be lowercase letters, digits and dashes, starting with a letter")
@@ -104,12 +105,16 @@ export const AgentNode = Base.extend({
     "Skills the agent loads, by name, looked for in the worked repo's `.claude/skills` first, then fl0's Skill library.",
     "The node fails if one isn't found. Defaults to none. A name such as `tdd` pins the skill of that name.",
   ])),
+  provider: z.enum(PROVIDER_IDS).optional().meta(fieldHelp([
+    "The LLM the agent runs on: `claude` or `chatgpt` (OpenAI's Codex). Left out, `claude`.",
+    "Each provider is set up once per folder; see the README.",
+  ], ["chatgpt"])),
   tools: z.array(z.string()).default(["Read", "Edit", "Bash", "Skill"]).meta(fieldHelp([
-    "The Claude Code tools the agent may use. Defaults to `Read`, `Edit`, `Bash` and `Skill`.",
+    "The tools the agent may use, by their Claude Code names, which every provider maps onto its own. Defaults to `Read`, `Edit`, `Bash` and `Skill`.",
     "A reviewer that only reads: `Read`, `Glob`, `Grep`. An MCP tool goes by its full name, such as `mcp__server__tool`.",
   ])),
   model: z.string().optional().meta(fieldHelp([
-    "The Claude model the agent runs on, such as `claude-sonnet-5-5`. Left out, the default model is used.",
+    "The model the agent runs on, one of its provider's, such as `claude-sonnet-5-5`. Left out, the provider's default model is used.",
     "Takes `{{…}}` templates, so an earlier node can pick it: `{{nodes.pick-model.output.stdout}}`. A model that renders empty falls back to the default.",
   ], ["{{nodes.pick-model.output.stdout}}"])),
   output: JsonSchema.meta(fieldHelp([

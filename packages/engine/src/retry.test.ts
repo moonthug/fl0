@@ -1,14 +1,14 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it } from "vitest"
 import { Engine } from "./engine.ts"
 import { MemoryEventLog } from "./events.ts"
 import type { Executors } from "./executor.ts"
-import { AgentExecutor, type QueryFn } from "./executors/agent.ts"
+import { AgentExecutor } from "./executors/agent.ts"
 import { basicExecutors } from "./executors/basic.ts"
+import { FakeRunner, fakeFinished, type FakeStep } from "./providers/fake.ts"
 import { SkillLibrary } from "./skills.ts"
 import { RunState } from "./state.ts"
 import { SharedFolder } from "./workspaces.ts"
@@ -17,22 +17,14 @@ const at = { x: 0, y: 0 }
 const trigger = { id: "start", type: "trigger", label: "Start", source: "manual", ...at }
 const schema = { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] }
 
-type Call = { prompt: string; options?: Options }
-
-// Plays back one result message per call, each with session id s<n>, and records what each call was given.
-function stubQuery(results: Record<string, unknown>[], costUsd = 0.25): { query: QueryFn; calls: Call[] } {
-  const calls: Call[] = []
-  const query: QueryFn = async function* (params) {
-    calls.push(params)
-    yield { type: "system", subtype: "init", skills: [] } as unknown as SDKMessage
-    yield { type: "result", session_id: `s${calls.length}`, total_cost_usd: costUsd, ...results[calls.length - 1] } as SDKMessage
-  }
-
-  return { query, calls }
+// One result per call, each with session id s<n>: "success", or the stop reason it fails with.
+function stubRunner(results: string[], costUsd = 0.25): FakeRunner {
+  return new FakeRunner(results.map((r, i): FakeStep => ({
+    result: r === "success"
+      ? fakeFinished({ summary: "done" }, costUsd, `s${i + 1}`)
+      : { kind: "failed", reason: `agent stopped: ${r}`, cause: `agent:${r}`, costUsd, sessionId: `s${i + 1}` },
+  })))
 }
-
-const success = { subtype: "success", structured_output: { summary: "done" } }
-const failure = (subtype: string) => ({ subtype, is_error: true, errors: ["boom"] })
 
 function flow(nodes: unknown[], edges: unknown[], budgetUsd = 5) {
   return Flow.parse({ id: "test", name: "Test", version: 1, policy: { budgetUsd }, nodes: [trigger, ...nodes], edges })
@@ -56,32 +48,32 @@ describe("retry policy", () => {
     return new Engine({ log, executors: { ...basicExecutors, ...executors }, workspaces: new SharedFolder(workspace), sleep })
   }
 
-  function agentEngine(query: QueryFn) {
+  function agentEngine(runner: FakeRunner) {
     const library = mkdtempSync(join(tmpdir(), "fl0-lib-"))
     mkdirSync(join(library, ".claude-plugin"))
     writeFileSync(join(library, ".claude-plugin/plugin.json"), JSON.stringify({ name: "fl0" }))
 
-    return engine({ agent: new AgentExecutor({ library: new SkillLibrary(library), query }) })
+    return engine({ agent: new AgentExecutor({ library: new SkillLibrary(library), runners: { claude: runner } }) })
   }
   const kinds = (runId: string) => log.read(runId).filter(e => "nodeId" in e || e.kind === "edge.taken").map(e => ("nodeId" in e ? `${e.kind}:${e.nodeId}` : `${e.kind}:${(e as { edgeId: string }).edgeId}`))
 
   it("retries an agent that errored during execution, resuming its session", async () => {
-    const { query, calls } = stubQuery([failure("error_during_execution"), success])
-    const e = agentEngine(query)
+    const runner = stubRunner(["error_during_execution", "success"])
+    const e = agentEngine(runner)
     const runId = e.start(flow([build({ maxAttempts: 3, intervalSec: 1 })], [{ id: "s-b", from: "start", to: "build" }]), {})
 
     expect((await e.run(runId)).status).toBe("succeeded")
-    expect(calls).toHaveLength(2)
-    expect(calls[0]!.options?.resume).toBeUndefined()
-    expect(calls[1]!.options?.resume).toBe("s1")
+    expect(runner.requests).toHaveLength(2)
+    expect(runner.requests[0]!.resume).toBeUndefined()
+    expect(runner.requests[1]!.resume).toBe("s1")
     expect(log.read(runId).find(ev => ev.kind === "node.retrying")).toMatchObject({ nodeId: "build", attempt: 1, cause: "agent:error_during_execution", delaySec: 1, costUsd: 0.25, sessionId: "s1" })
     expect(log.read(runId).some(ev => ev.kind === "node.failed")).toBe(false)
     expect(slept).toEqual([1000])
   })
 
   it("counts a retried attempt's cost in the run's spend", async () => {
-    const { query } = stubQuery([failure("error_during_execution"), success])
-    const e = agentEngine(query)
+    const runner = stubRunner(["error_during_execution", "success"])
+    const e = agentEngine(runner)
     const f = flow([build({ maxAttempts: 2 })], [{ id: "s-b", from: "start", to: "build" }])
     const runId = e.start(f, {})
     await e.run(runId)
@@ -90,23 +82,23 @@ describe("retry policy", () => {
   })
 
   it("fails at once on a failure kind not in `on`", async () => {
-    const { query, calls } = stubQuery([failure("error_max_turns"), success])
-    const e = agentEngine(query)
+    const runner = stubRunner(["error_max_turns", "success"])
+    const e = agentEngine(runner)
     const runId = e.start(flow([build({ maxAttempts: 3 })], [{ id: "s-b", from: "start", to: "build" }]), {})
 
     expect((await e.run(runId)).status).toBe("failed")
-    expect(calls).toHaveLength(1)
+    expect(runner.requests).toHaveLength(1)
     expect(log.read(runId).some(ev => ev.kind === "node.retrying")).toBe(false)
     expect(log.read(runId).find(ev => ev.kind === "node.failed")).toMatchObject({ cause: "agent:error_max_turns" })
   })
 
   it("does not retry a node without a retry policy", async () => {
-    const { query, calls } = stubQuery([failure("error_during_execution"), success])
-    const e = agentEngine(query)
+    const runner = stubRunner(["error_during_execution", "success"])
+    const e = agentEngine(runner)
     const runId = e.start(flow([build()], [{ id: "s-b", from: "start", to: "build" }]), {})
 
     expect((await e.run(runId)).status).toBe("failed")
-    expect(calls).toHaveLength(1)
+    expect(runner.requests).toHaveLength(1)
   })
 
   it("uses up its retries before taking the run's error edge", async () => {
@@ -145,12 +137,12 @@ describe("retry policy", () => {
   })
 
   it("does not retry once the run budget is spent", async () => {
-    const { query, calls } = stubQuery([failure("error_during_execution"), success], 3)
-    const e = agentEngine(query)
+    const runner = stubRunner(["error_during_execution", "success"], 3)
+    const e = agentEngine(runner)
     const runId = e.start(flow([build({ maxAttempts: 3 })], [{ id: "s-b", from: "start", to: "build" }], 2), {})
 
     expect((await e.run(runId)).status).toBe("failed")
-    expect(calls).toHaveLength(1)
+    expect(runner.requests).toHaveLength(1)
     expect(log.read(runId).some(ev => ev.kind === "node.retrying")).toBe(false)
     expect(log.read(runId).find(ev => ev.kind === "node.failed")).toMatchObject({ cause: "agent:error_during_execution", costUsd: 3 })
   })
