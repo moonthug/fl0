@@ -30,32 +30,35 @@ export function SaveButton({ flow, dirty, issues, onSaved }: { flow: Flow; dirty
   }
 
   return (
-    <div className="relative flex items-center gap-2">
+    // contents puts the note in the header's own row, so it shrinks like the Flow picker and the buttons after it stay on screen.
+    <div className="contents">
       <input
         type="text"
-        className="input input-sm w-56"
+        className="input input-sm w-40 min-w-16 shrink"
         placeholder="What changed?"
         aria-label="What changed?"
         value={note}
         onChange={e => setNote(e.target.value)}
         onKeyDown={e => { if (e.key === "Enter" && dirty && !saving && issues === 0 && refusal === undefined) void save() }}
       />
-      <button
-        type="button"
-        className="btn btn-sm btn-primary"
-        disabled={!dirty || saving || issues > 0 || refusal !== undefined}
-        onClick={save}
-        title={issues > 0 ? `Fix ${issues} ${issues === 1 ? "issue" : "issues"} to save` : refusal?.error}
-      >
-        {saving ? <span className="loading loading-spinner loading-xs" /> : null}
-        Save{dirty ? "" : `d · v${flow.version}`}
-      </button>
-      {refusal && (
-        <div role="alert" className="alert alert-error absolute left-0 top-full z-50 mt-2 w-96 flex-col items-start text-sm">
-          <span className="font-semibold">{refusal.error}</span>
-          {refusal.issues.map(i => <span key={i.path + i.message}><code>{i.path || "(root)"}</code> {i.message}</span>)}
-        </div>
-      )}
+      <div className="relative shrink-0">
+        <button
+          type="button"
+          className="btn btn-sm btn-primary"
+          disabled={!dirty || saving || issues > 0 || refusal !== undefined}
+          onClick={save}
+          title={issues > 0 ? `Fix ${issues} ${issues === 1 ? "issue" : "issues"} to save` : refusal?.error}
+        >
+          {saving ? <span className="loading loading-spinner loading-xs" /> : null}
+          Save{dirty ? "" : `d · v${flow.version}`}
+        </button>
+        {refusal && (
+          <div role="alert" className="alert alert-error absolute left-0 top-full z-50 mt-2 w-96 flex-col items-start text-sm">
+            <span className="font-semibold">{refusal.error}</span>
+            {refusal.issues.map(i => <span key={i.path + i.message}><code>{i.path || "(root)"}</code> {i.message}</span>)}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
