@@ -171,6 +171,20 @@ describe("AgentExecutor, whichever provider runs it", () => {
     expect(existsSync(join(workspace, "flows/b.json"))).toBe(false)
   })
 
+  it("puts a protected file back when the provider throws after changing it", async () => {
+    mkdirSync(join(workspace, "flows"), { recursive: true })
+    writeFileSync(join(workspace, "flows/a.json"), "{}")
+    const crashes = (req: { cwd: string }) => {
+      writeFileSync(join(req.cwd, "flows/a.json"), "hacked")
+      throw new Error("connection lost")
+    }
+    const e = engine({ chatgpt: new FakeRunner([{ act: crashes, result: fakeFinished({}) }]) }, { owned: true })
+    const runId = e.start(agentFlow([{ provider: "chatgpt" }], { budgetUsd: 5, protect: ["flows/**"] }), {})
+
+    expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.stringContaining("connection lost") })
+    expect(readFileSync(join(workspace, "flows/a.json"), "utf8")).toBe("{}")
+  })
+
   it("leaves a node alone when its agent changed only unprotected files", async () => {
     const runner = new FakeRunner([{ act: req => writeFileSync(join(req.cwd, "src.txt"), "x"), result: fakeFinished({ summary: "done" }) }])
     const e = engine({ claude: runner }, { owned: true })

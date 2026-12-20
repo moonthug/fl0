@@ -41,21 +41,28 @@ export class AgentExecutor implements Executor<"agent"> {
 
     // Whatever a provider's own checks miss, no agent node leaves a protected file changed in a folder the run owns.
     const protectedFiles = ProtectedFiles.take(ctx.workspace, ctx.shared ? [] : ctx.policy.protect)
-    const result = await drain(runner.start({
-      prompt: renderTemplate(node.prompt, ctx.data),
-      model: this.model(node, ctx),
-      tools: node.tools,
-      skills,
-      cwd: ctx.workspace,
-      shared: ctx.shared,
-      output: node.output,
-      // The provider caps one call; the run's total is fl0's to enforce, so a node never gets more than the run has left.
-      budgetUsd: Math.min(node.budgetUsd, ctx.remainingUsd),
-      maxTurns: node.maxTurns,
-      resume: ctx.resumeSession ?? (node.session === "resume" ? ctx.session : undefined),
-      policy: ctx.policy,
-      signal,
-    }), ctx.log)
+    let result: RunnerResult
+    try {
+      result = await drain(runner.start({
+        prompt: renderTemplate(node.prompt, ctx.data),
+        model: this.model(node, ctx),
+        tools: node.tools,
+        skills,
+        cwd: ctx.workspace,
+        shared: ctx.shared,
+        output: node.output,
+        // The provider caps one call; the run's total is fl0's to enforce, so a node never gets more than the run has left.
+        budgetUsd: Math.min(node.budgetUsd, ctx.remainingUsd),
+        maxTurns: node.maxTurns,
+        resume: ctx.resumeSession ?? (node.session === "resume" ? ctx.session : undefined),
+        policy: ctx.policy,
+        signal,
+      }), ctx.log)
+    } catch (err) {
+      // A provider that throws, as on a lost connection, may have changed a protected file first.
+      protectedFiles.restore()
+      throw err
+    }
 
     const changed = protectedFiles.restore()
     if (changed.length) return { ...protectedChanged(changed, result), skills: recorded }

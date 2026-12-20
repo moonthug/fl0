@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
@@ -82,6 +82,70 @@ describe("ProtectedFiles", () => {
 
     expect(files.restore()).toEqual(["flows/a.json"])
     expect(read("flows/a.json")).toBe("{}\n")
+  })
+
+  it("puts back a protected file swapped for a symlink, without writing through it", () => {
+    const outside = mkdtempSync(join(tmpdir(), "fl0-outside-"))
+    writeFileSync(join(outside, "target"), "outside\n")
+    const files = ProtectedFiles.take(dir, protect)
+    rmSync(join(dir, "flows/a.json"))
+    symlinkSync(join(outside, "target"), join(dir, "flows/a.json"))
+
+    expect(files.restore()).toEqual(["flows/a.json"])
+    expect(lstatSync(join(dir, "flows/a.json")).isSymbolicLink()).toBe(false)
+    expect(read("flows/a.json")).toBe("{}\n")
+    expect(readFileSync(join(outside, "target"), "utf8")).toBe("outside\n")
+  })
+
+  it("puts back a protected folder swapped for a symlink, leaving what it pointed at alone", () => {
+    const outside = mkdtempSync(join(tmpdir(), "fl0-outside-"))
+    writeFileSync(join(outside, "a.json"), "outside\n")
+    writeFileSync(join(outside, "b.json"), "outside\n")
+    const files = ProtectedFiles.take(dir, protect)
+    rmSync(join(dir, "flows"), { recursive: true })
+    symlinkSync(outside, join(dir, "flows"))
+
+    expect(files.restore()).toContain("flows")
+    expect(lstatSync(join(dir, "flows")).isDirectory()).toBe(true)
+    expect(read("flows/a.json")).toBe("{}\n")
+    expect(existsSync(join(dir, "flows/b.json"))).toBe(false)
+    expect(readFileSync(join(outside, "a.json"), "utf8")).toBe("outside\n")
+    expect(existsSync(join(outside, "b.json"))).toBe(true)
+  })
+
+  it("removes a new symlink in a protected folder, not what it points at", () => {
+    const outside = mkdtempSync(join(tmpdir(), "fl0-outside-"))
+    writeFileSync(join(outside, "keep"), "outside\n")
+    const files = ProtectedFiles.take(dir, protect)
+    symlinkSync(outside, join(dir, "flows/evil"))
+
+    expect(files.restore()).toEqual(["flows/evil"])
+    expect(existsSync(join(dir, "flows/evil"))).toBe(false)
+    expect(existsSync(join(outside, "keep"))).toBe(true)
+  })
+
+  it("puts back a protected file's permissions when only they changed", () => {
+    const mode = statSync(join(dir, "packages/engine/src/guard.ts")).mode & 0o777
+    const files = ProtectedFiles.take(dir, protect)
+    chmodSync(join(dir, "packages/engine/src/guard.ts"), mode ^ 0o111)
+
+    expect(files.restore()).toEqual(["packages/engine/src/guard.ts"])
+    expect(statSync(join(dir, "packages/engine/src/guard.ts")).mode & 0o777).toBe(mode)
+  })
+
+  it("puts back a protected file a folder was put in place of, and the files after it too", () => {
+    const files = ProtectedFiles.take(dir, protect)
+    sh("rm flows/a.json && mkdir -p flows/a.json && echo x > flows/a.json/inside && printf hacked > packages/engine/src/guard.ts")
+
+    expect(files.restore()).toEqual(["flows/a.json", "flows/a.json/inside", "packages/engine/src/guard.ts"])
+    expect(read("flows/a.json")).toBe("{}\n")
+    expect(read("packages/engine/src/guard.ts")).toBe("guard\n")
+  })
+
+  it("refuses to start when git can't read its index, rather than guarding files alone", () => {
+    writeFileSync(join(dir, ".git/index"), "not an index")
+
+    expect(() => ProtectedFiles.take(dir, protect)).toThrow(/index/)
   })
 
   it("does nothing when nothing is protected", () => {
