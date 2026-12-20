@@ -351,6 +351,15 @@ describe("fl0-ticket-to-pr", () => {
     expect(models["browser-review"]).toEqual(["claude-opus-5-5"])
   })
 
+  it("posts the ChatGPT second opinion but doesn't wait on it: a PR it rejects still goes ready on the code review's approval", async () => {
+    const { pull, visits, prompts, done } = setup({ triage: clear, build: built, ...reviewers, "gpt-review": reject })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(visits).toMatchObject({ build: 1, "gpt-review": 1 })
+    expect(pull.history.slice(0, 5)).toEqual(["open draft", "Approved: Against the ticket", "Approved: Code and tests", "Changes needed: Second opinion (ChatGPT)", "ready"])
+    expect(prompts.build![0]).toContain("Second opinion (ChatGPT), advisory")
+  })
+
   it("names the model, the score and why in each review", async () => {
     const { pull, done } = setup({ triage: clear, build: built, ...reviewers, score: scored(3) })
 
