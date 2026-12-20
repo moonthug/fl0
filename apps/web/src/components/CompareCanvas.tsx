@@ -1,8 +1,9 @@
 import { ReactFlowProvider, type Viewport } from "@xyflow/react"
 import { Columns2, Layers, Move, X } from "lucide-react"
 import { useCallback, useMemo, useState } from "react"
-import { diffFlows, type FieldChange, type Flow } from "@fl0/graph"
+import type { FieldChange, Flow, FlowDiff } from "@fl0/graph"
 import { useCatalog } from "../lib/catalog.ts"
+import { GLYPH, STATE_BADGE } from "../lib/diffStyle.ts"
 import { compareView, diffStates, sideStates, type DiffState, type DiffStates } from "../lib/versions.ts"
 import { NodeIcon } from "../nodes/icons.tsx"
 import { ReadOnlyCanvas, type CanvasView } from "./ReadOnlyCanvas.tsx"
@@ -21,12 +22,6 @@ const EDGE_LABEL: Record<DiffState, { fill: string; bg: string }> = {
   removed: { fill: "var(--color-error)", bg: "color-mix(in oklab, var(--color-error) 18%, var(--color-base-100))" },
 }
 const NODE: Record<DiffState, string> = { added: "", changed: "", removed: "opacity-60" }
-export const STATE_BADGE: Record<DiffState, string> = {
-  added: "badge badge-sm badge-soft badge-success",
-  changed: "badge badge-sm badge-soft badge-warning",
-  removed: "badge badge-sm badge-soft badge-error",
-}
-export const GLYPH: Record<DiffState, string> = { added: "＋", changed: "～", removed: "－" }
 
 // Lays each Node's and Edge's state over the drawn Flow.
 export const marked = (states: DiffStates) => (view: CanvasView): CanvasView => ({
@@ -44,15 +39,14 @@ export const marked = (states: DiffStates) => (view: CanvasView): CanvasView => 
   }),
 })
 
-type Props = { before: Flow; after: Flow; beforeLabel: string; afterLabel: string }
+type Props = { diff: FlowDiff; before: Flow; after: Flow; beforeLabel: string; afterLabel: string }
 
 // Two versions of a Flow on read-only canvases: the newer with what changed marked, or both side by side.
-export function CompareCanvas({ before, after, beforeLabel, afterLabel }: Props) {
+export function CompareCanvas({ diff, before, after, beforeLabel, afterLabel }: Props) {
   const [layout, setLayout] = useState(false)
   const [side, setSide] = useState(false)
   const [picked, setPicked] = useState<string>()
   const [viewport, setViewport] = useState<Viewport>()
-  const diff = useMemo(() => diffFlows(before, after), [before, after])
   const states = useMemo(() => diffStates(diff, layout, after), [diff, layout, after])
   const merged = useMemo(() => compareView(diff, after), [diff, after])
   const overlay = useMemo(() => marked(states), [states])

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { diffFlows, edgeKey, type FieldChange } from "./diff.ts"
+import { diffFlows, edgeKey, keyedEdges, type FieldChange } from "./diff.ts"
 import { Flow } from "./schema.ts"
 
 const PROMPT = ["Review the change for {{trigger.issue.key}}.", "Check the tests.", "Check the docs.", "Say whether it is approved.", "Be brief."].join("\n")
@@ -84,6 +84,13 @@ describe("diffFlows", () => {
     expect(diff.edges.added.map(e => edgeKey(e, b))).toEqual(["approved:no→done"])
     expect(diff.edges.removed.map(e => edgeKey(e, a))).toEqual(["approved:no→review"])
     expect(diff.edges.changed).toEqual([])
+  })
+
+  it("keys a repeat Edge with the same source, Port and target as `key#2`", () => {
+    const a = edit(bugFix(), f => { f.edges.push({ ...f.edges[1]!, id: "again" }) })
+    const keys = [...keyedEdges(a)].filter(([, e]) => e.id === a.edges[1]!.id || e.id === "again").map(([k, e]) => [k, e.id])
+
+    expect(keys).toEqual([["review:out→approved", a.edges[1]!.id], ["review:out→approved#2", "again"]])
   })
 
   it("keys an Edge with no Port on its source's default Port, so naming that Port changes nothing", () => {

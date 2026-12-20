@@ -59,7 +59,7 @@ function diffNodes(a: FlowNode[], b: FlowNode[], moved: string[]): FlowDiff["nod
 }
 
 // Keyed Edges; a second Edge with the same key gets `#2`, so neither is lost.
-function keyed(flow: Flow): Map<string, FlowEdge> {
+export function keyedEdges(flow: Flow): Map<string, FlowEdge> {
   const map = new Map<string, FlowEdge>()
   for (const edge of flow.edges) {
     const key = edgeKey(edge, flow)
@@ -72,8 +72,8 @@ function keyed(flow: Flow): Map<string, FlowEdge> {
 }
 
 function diffEdges(a: Flow, b: Flow, moved: string[]): FlowDiff["edges"] {
-  const before = keyed(a)
-  const after = keyed(b)
+  const before = keyedEdges(a)
+  const after = keyedEdges(b)
   const result: FlowDiff["edges"] = { added: [], removed: [...before].filter(([k]) => !after.has(k)).map(([, e]) => e), changed: [] }
   // The Port is part of the key, and `guessed` only says how it was set, so neither is a change.
   const fieldsOf = ({ points: _p, guessed: _g, port: _port, ...rest }: FlowEdge) => rest

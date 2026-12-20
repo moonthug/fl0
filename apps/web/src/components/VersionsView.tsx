@@ -38,14 +38,14 @@ export function VersionsView({ flowId }: { flowId: string }) {
   )
   const note = pair && rows.find(r => r.version === pair.after.version && r.hash === pair.after.hash)?.note
 
-  if (onCanvas && pair && graphs) {
+  if (onCanvas && pair && graphs && diff) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center gap-2 border-b border-base-300 bg-base-200 px-4 py-2 text-sm">
           <button type="button" className="btn btn-ghost btn-xs" onClick={() => setOnCanvas(false)}><ArrowLeft size={12} aria-hidden />Versions</button>
           {picker("before")}<ArrowRight size={12} aria-hidden />{picker("after")}
         </div>
-        <CompareCanvas before={graphs.before} after={graphs.after} beforeLabel={label(pair.before)} afterLabel={label(pair.after)} />
+        <CompareCanvas diff={diff} before={graphs.before} after={graphs.after} beforeLabel={label(pair.before)} afterLabel={label(pair.after)} />
       </div>
     )
   }

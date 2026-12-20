@@ -3,7 +3,7 @@ import { ReactFlowProvider } from "@xyflow/react"
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { Flow } from "@fl0/graph"
+import { diffFlows, type Flow } from "@fl0/graph"
 import { bugFix, bugFixNext } from "../lib/versions.fixtures.ts"
 import { CompareCanvas, marked } from "./CompareCanvas.tsx"
 
@@ -23,7 +23,7 @@ async function mount(before: Flow, after: Flow) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
-  await act(async () => root.render(<ReactFlowProvider><CompareCanvas before={before} after={after} beforeLabel="v1" afterLabel="v2" /></ReactFlowProvider>))
+  await act(async () => root.render(<ReactFlowProvider><CompareCanvas diff={diffFlows(before, after)} before={before} after={after} beforeLabel="v1" afterLabel="v2" /></ReactFlowProvider>))
   unmount = () => { act(() => root.unmount()); host.remove() }
 }
 

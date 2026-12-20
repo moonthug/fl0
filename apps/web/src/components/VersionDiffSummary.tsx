@@ -1,10 +1,11 @@
 import { FileDiff, Move } from "lucide-react"
 import { Fragment, useState } from "react"
-import { edgeKey, type FieldChange, type Flow, type FlowDiff, type FlowEdge, type FlowNode } from "@fl0/graph"
+import { keyedEdges, type FieldChange, type Flow, type FlowDiff, type FlowEdge, type FlowNode } from "@fl0/graph"
 import { useCatalog } from "../lib/catalog.ts"
 import { summary } from "../lib/versions.ts"
 import { NodeIcon } from "../nodes/icons.tsx"
-import { GLYPH, STATE_BADGE, shown } from "./CompareCanvas.tsx"
+import { GLYPH, STATE_BADGE } from "../lib/diffStyle.ts"
+import { shown } from "./CompareCanvas.tsx"
 import { TextDiff } from "./TextDiff.tsx"
 
 type Props = { diff: FlowDiff; before: Flow; after: Flow; beforeLabel: string; afterLabel: string }
@@ -55,7 +56,7 @@ function ChangeTable({ diff, before, after, beforeLabel, afterLabel }: Props) {
   const label = (id: string) => after.nodes.find(n => n.id === id)?.label ?? before.nodes.find(n => n.id === id)?.label ?? id
   const node = (n: FlowNode) => <span className="flex items-center gap-1"><NodeIcon node={n} catalog={catalog} className="size-4 shrink-0" /><b>{n.label}</b><span className="opacity-60">{n.type}</span></span>
   const edge = (e: FlowEdge) => <span>{label(e.from)}{e.port ? ` ${e.port}` : ""} → {label(e.to)}</span>
-  const edgeByKey = new Map(after.edges.map(e => [edgeKey(e, after), e]))
+  const edgeByKey = keyedEdges(after)
 
   const rows: Row[] = [
     ...diff.nodes.added.map((n): Row => ({ id: `n+${n.id}`, state: "added", subject: node(n), field: "—", after: n.type })),

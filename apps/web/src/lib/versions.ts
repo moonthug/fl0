@@ -1,4 +1,4 @@
-import { edgeKey, type FieldChange, type Flow, type FlowDiff, type FlowEdge } from "@fl0/graph"
+import { keyedEdges, type FieldChange, type Flow, type FlowDiff, type FlowEdge } from "@fl0/graph"
 import type { VersionSummary } from "./api.ts"
 
 export type VersionRow = VersionSummary & {
@@ -50,24 +50,11 @@ export function defaultPair(rows: VersionRow[]): { before: VersionRef; after: Ve
   return parent && { before: ref(parent), after: ref(newest) }
 }
 
-// Edge ids by the key diffFlows matched them on, with the same `#2` for a repeat.
-function edgeIds(flow: Flow): Map<string, string> {
-  const ids = new Map<string, string>()
-  for (const edge of flow.edges) {
-    const key = edgeKey(edge, flow)
-    let unique = key
-    for (let n = 2; ids.has(unique); n++) unique = `${key}#${n}`
-    ids.set(unique, edge.id)
-  }
-
-  return ids
-}
-
 // Node and Edge ids by state; a move alone counts only when layout changes are shown.
 export function diffStates(diff: FlowDiff, showLayout: boolean, after?: Flow): DiffStates {
   const nodes: Record<string, DiffState> = {}
   const edges: Record<string, DiffState> = {}
-  const ids = after ? edgeIds(after) : new Map<string, string>()
+  const ids = new Map(after ? [...keyedEdges(after)].map(([k, e]) => [k, e.id]) : [])
 
   if (showLayout) {
     for (const moved of diff.layout.moved) {
@@ -93,7 +80,7 @@ export function sideStates(diff: FlowDiff, showLayout: boolean, before: Flow, af
     nodes: Object.fromEntries(Object.entries(newer.nodes).filter(([, s]) => s !== "removed")),
     edges: Object.fromEntries(Object.entries(newer.edges).filter(([, s]) => s !== "removed")),
   }
-  const ids = edgeIds(before)
+  const ids = new Map([...keyedEdges(before)].map(([k, e]) => [k, e.id]))
   const left: DiffStates = { nodes: {}, edges: {} }
   if (showLayout) {
     for (const moved of diff.layout.moved) {
