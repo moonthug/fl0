@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Flow versions, compare and restore (design)</title>
+<style>
+:root{--b1:#111113;--b2:#18181b;--b3:#2a2a2f;--bc:#ececf1;--dim:#9a9aa6;--faint:#6b6b76;--pri:#8592ff;--sec:#4fc1c6;--ok:#7be0a6;--warn:#f7e463;--err:#ff6b4e;--neutral:#202024;
+--n-trigger:#dfe4ff;--n-agent:#8592ff;--n-script:#4fc1c6;--n-gate:#f5a24b;--n-decision:#f7e463;--n-store:#56a8f5;--n-human:#e58fd0;--n-subflow:#aab3d8;--n-end:#8fd49a;
+--edge:#5a5a64;--taken:#c3c7ff;--fill:#1a1a1f;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;scrollbar-color:var(--b3) transparent}
+html,body{background:#060607;color:var(--bc);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.4}
+.doc{padding:24px 0 60px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.doc>h1{font-size:18px;width:1440px}.doc>p.lead{width:1440px;color:var(--dim);margin-bottom:12px}
+.doc>h2{width:1440px;font-size:14px;color:var(--dim);font-weight:600;margin-top:28px}
+.doc>h2 code{color:var(--bc)}
+.screen{width:1440px;height:900px;background:var(--b1);position:relative;overflow:hidden;display:flex;flex-direction:column;border:0}
+.mono{font-family:var(--mono)}.dim{color:var(--dim)}.faint{color:var(--faint)}.ok{color:var(--ok)}.err{color:var(--err)}.warn{color:var(--warn)}.pri{color:var(--pri)}
+.sm{font-size:12px}.xs{font-size:11px}.b{font-weight:600}.row{display:flex;align-items:center;gap:8px}.col{display:flex;flex-direction:column}.grow{flex:1;min-width:0}.trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0;vertical-align:-3px}
+/* nav */
+.nav{height:64px;flex-shrink:0;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--b3);background:var(--b1)}
+.logo{font-weight:800;font-size:21px;letter-spacing:-.5px;margin-right:4px}
+.folder{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:12px;padding:3px 8px;border-radius:6px;background:var(--b2);color:var(--bc)}
+.tab{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:6px;color:var(--dim);font-size:14px}
+.tab.on{background:var(--b2);color:var(--bc)}
+.cnt{font-size:11px;background:var(--pri);color:var(--b1);border-radius:5px;padding:0 6px;line-height:16px}
+.sp{flex:1}
+/* controls */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:6px;font-size:13px;font-weight:600;border:1px solid var(--b3);background:var(--b2);color:var(--bc);white-space:nowrap}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:var(--b1)}
+.btn.ghost{background:transparent;border-color:transparent}
+.btn.soft{background:var(--neutral);border-color:var(--neutral)}
+.btn.okb{background:var(--ok);border-color:var(--ok);color:var(--b1)}
+.btn.errout{border-color:color-mix(in oklab,var(--err) 55%,transparent);color:var(--err);background:color-mix(in oklab,var(--err) 8%,transparent)}
+.btn.dis{opacity:.4}
+.btn.sm{height:28px;padding:0 10px;font-size:12px}.btn.xs{height:24px;padding:0 8px;font-size:12px;font-weight:500}
+.btn.sq{width:28px;padding:0}
+.seg{display:inline-flex;border:1px solid var(--b3);border-radius:6px;overflow:hidden}.seg span{padding:0 10px;height:30px;display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--dim)}.seg span.on{background:var(--b3);color:var(--bc)}
+.seg.sm span{height:24px;font-size:12px;padding:0 8px}
+.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:6px;font-size:12px;border:1px solid var(--b3);color:var(--bc);white-space:nowrap;font-weight:500}
+.badge.sm{height:18px;font-size:11px;padding:0 6px}
+.badge.ok{background:var(--ok);border-color:var(--ok);color:var(--b1)}.badge.err{background:var(--err);border-color:var(--err);color:var(--b1)}.badge.warn{background:var(--warn);border-color:var(--warn);color:var(--b1)}.badge.pri{background:var(--pri);border-color:var(--pri);color:var(--b1)}
+.badge.okl{color:var(--ok);border-color:color-mix(in oklab,var(--ok) 45%,transparent);background:color-mix(in oklab,var(--ok) 10%,transparent)}
+.badge.errl{color:var(--err);border-color:color-mix(in oklab,var(--err) 45%,transparent);background:color-mix(in oklab,var(--err) 10%,transparent)}
+.badge.warnl{color:var(--warn);border-color:color-mix(in oklab,var(--warn) 45%,transparent);background:color-mix(in oklab,var(--warn) 10%,transparent)}
+.badge.pril{color:#b9c0ff;border-color:color-mix(in oklab,var(--pri) 50%,transparent);background:color-mix(in oklab,var(--pri) 12%,transparent)}
+.badge.ghost{background:var(--b3);border-color:var(--b3)}
+.input,.select{height:36px;border:1px solid var(--b3);background:var(--b1);border-radius:6px;padding:0 12px;display:flex;align-items:center;gap:8px;font-size:14px;color:var(--bc)}
+.input.sm,.select.sm{height:30px;font-size:13px;padding:0 10px}
+.input.bad{border-color:var(--err)}.input.focus{border-color:var(--pri);box-shadow:0 0 0 2px color-mix(in oklab,var(--pri) 30%,transparent)}
+.select::after{content:"";margin-left:auto;border:4px solid transparent;border-top:5px solid var(--bc);transform:translateY(2px)}
+.label{font-size:13px;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:6px}
+.hint{font-size:12px;color:var(--dim);margin-top:5px}.hint.err{color:var(--err)}
+.chk{width:16px;height:16px;border:1.5px solid var(--faint);border-radius:4px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.chk.on{background:var(--pri);border-color:var(--pri);color:var(--b1)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}
+.card{background:var(--b2);border:1px solid var(--b3);border-radius:8px}
+.tip{position:absolute;background:#2f2f36;color:var(--bc);font-size:12px;padding:6px 9px;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.5);z-index:30;max-width:300px}
+.tip::before{content:"";position:absolute;left:var(--ax,16px);top:-5px;border:5px solid transparent;border-top:0;border-bottom-color:#2f2f36}
+.modal-back{position:absolute;inset:64px 0 0 0;background:rgba(0,0,0,.55);z-index:20}
+.modal{position:absolute;z-index:21;background:var(--b2);border:1px solid var(--b3);border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.6);padding:20px}
+.modal h3{font-size:16px;margin-bottom:14px;display:flex;align-items:center;gap:8px}
+.pop{position:absolute;z-index:21;background:var(--b2);border:1px solid #3a3a42;border-radius:8px;box-shadow:0 14px 40px rgba(0,0,0,.6);padding:14px}
+.alert{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:6px;font-size:12.5px;border:1px solid var(--b3);background:var(--b1)}
+.alert.err{border-color:color-mix(in oklab,var(--err) 45%,transparent);background:color-mix(in oklab,var(--err) 8%,var(--b1));color:#ffb4a5}
+.alert.warn{border-color:color-mix(in oklab,var(--warn) 40%,transparent);background:color-mix(in oklab,var(--warn) 6%,var(--b1));color:#f3eaa6}
+.alert.info{border-color:color-mix(in oklab,var(--pri) 40%,transparent);background:color-mix(in oklab,var(--pri) 7%,var(--b1));color:#c9ceff}
+.strike{text-decoration:line-through;color:var(--faint)}
+/* layout */
+.body{flex:1;display:flex;min-height:0}
+.side{background:var(--b2);border-right:1px solid var(--b3);display:flex;flex-direction:column;min-height:0;flex-shrink:0}
+.rpanel{width:288px;flex-shrink:0;background:var(--b2);border-left:1px solid var(--b3);padding:16px;display:flex;flex-direction:column;gap:12px;position:relative}
+.insp{width:448px;flex-shrink:0;background:var(--b1);border-left:1px solid var(--b3);padding:20px 16px;display:flex;flex-direction:column;gap:12px;position:relative}
+.itabs{display:flex;gap:18px;border-bottom:1px solid var(--b3);margin:2px 0 4px}.itabs span{padding:6px 4px 8px;color:var(--dim);font-size:14px}.itabs span.on{color:var(--bc);border-bottom:2px solid var(--bc)}
+.sechd{position:relative;display:flex;justify-content:space-between;align-items:center;padding:8px 12px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:color-mix(in oklab,var(--bc) 60%,transparent)}
+.rrow{display:flex;gap:8px;padding:8px 12px;align-items:flex-start;position:relative}
+.rrow.sel{background:var(--b3);box-shadow:inset 3px 0 0 var(--pri)}
+.rrow .t{font-size:14px}.rrow .m{font-size:12px;color:color-mix(in oklab,var(--bc) 50%,transparent)}
+.stats{background:var(--b1);border-radius:8px}.stat{padding:8px 24px;border-bottom:1px solid var(--b3)}.stat:last-child{border:0}
+.stat .st{font-size:12px;color:color-mix(in oklab,var(--bc) 60%,transparent)}.stat .sv{font-size:18px;font-weight:800}
+.steps{list-style:none;display:flex;flex-direction:column}
+.steps li{display:flex;align-items:center;gap:12px;height:56px;position:relative;font-size:14px}
+.steps li::before{content:"";position:absolute;left:15px;top:-28px;height:56px;width:8px;background:var(--ok);z-index:0}
+.steps li:first-child::before{display:none}
+.steps li .dot{width:32px;height:32px;border-radius:50%;background:var(--ok);color:var(--b1);display:flex;align-items:center;justify-content:center;font-size:13px;z-index:1;flex-shrink:0;margin-left:3px}
+.steps li.fail .dot{background:var(--err)}.steps li.run .dot{background:var(--b3);color:var(--bc)}.steps li.todo .dot{background:var(--b3);color:var(--dim)}
+.steps li.run::before,.steps li.todo::before{background:var(--b3)}
+.steps li.pick span.l{color:var(--pri);font-weight:600}
+/* meter */
+.meter{height:8px;border-radius:4px;background:var(--b3);position:relative;overflow:visible}
+.meter>i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--ok)}
+.meter.hot>i{background:var(--err)}
+.meter>b{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--pri);border-radius:1px}
+.meter.thin{height:4px}.meter.thin>b{top:-3px;bottom:-3px}
+/* canvas */
+.cv{flex:1;position:relative;overflow:hidden;background:var(--b1);min-width:0}
+.cv.dots{background-image:radial-gradient(#26262c 1px,transparent 1px);background-size:20px 20px}
+.vp{position:absolute;left:0;top:0;transform-origin:0 0}
+.node{position:absolute}
+.node svg.shape{position:absolute;inset:0;overflow:visible}
+.node .chip{position:absolute;display:flex;align-items:center;justify-content:center;color:#111113}
+.node .chip svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round}
+.node .tx{position:absolute;display:flex;flex-direction:column;justify-content:center}
+.node h3{font-size:13px;line-height:15px;font-weight:600;color:var(--bc);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.node .ty{font-size:11px;line-height:14px;font-weight:500}
+.node .pip{position:absolute;width:18px;height:18px}
+.node.un{opacity:.38}
+.node .dbadge{position:absolute;top:-9px;right:-9px;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:var(--b1)}
+.node .cnt-badge{position:absolute;bottom:-9px;right:14px;font-size:11px;font-weight:700;padding:0 6px;border-radius:9px;line-height:17px;background:var(--err);color:var(--b1)}
+.ctrls{position:absolute;left:16px;bottom:16px;display:flex;flex-direction:column;background:var(--b2);border:1px solid var(--b3);border-radius:4px}
+.ctrls span{width:26px;height:26px;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--b3);color:var(--bc)}.ctrls span:last-child{border:0}
+.minimap{position:absolute;right:16px;bottom:16px;width:200px;height:130px;background:var(--b2);border-radius:4px}
+.elabel{position:absolute;font-size:11px;padding:0 5px;border-radius:4px;background:var(--b1);color:var(--bc);white-space:nowrap;transform:translate(-50%,-50%);line-height:16px}
+table.t{width:100%;border-collapse:collapse;font-size:13px}
+table.t th{text-align:left;font-weight:600;color:var(--dim);font-size:12px;padding:7px 10px;border-bottom:1px solid var(--b3)}
+table.t td{padding:8px 10px;border-bottom:1px solid #222227;vertical-align:middle}
+table.t tr.sel td{background:#1f1f25}
+.old{color:#ff9d88;background:color-mix(in oklab,var(--err) 14%,transparent);border-radius:4px;padding:0 4px;font-family:var(--mono);font-size:12px}
+.new{color:#a6f0c4;background:color-mix(in oklab,var(--ok) 14%,transparent);border-radius:4px;padding:0 4px;font-family:var(--mono);font-size:12px}
+.code{font-family:var(--mono);font-size:12px;background:var(--b1);border:1px solid var(--b3);border-radius:6px;padding:10px 12px;white-space:pre;line-height:1.55;color:#d6d6de;overflow:hidden}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--pri);border-right-color:transparent;flex-shrink:0;display:inline-block}
+.rrow>.lead{margin-top:2px;flex-shrink:0}
+.rmeter{display:flex;align-items:center;gap:8px;margin-top:6px}.rmeter .meter{flex:1}
+.pending{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--warn)}
+.pending::before{content:"";width:10px;height:10px;border-radius:50%;border:1.5px solid var(--warn);border-right-color:transparent}
+.input.bad.focus{border-color:var(--err)}
+.input,.select{white-space:nowrap;overflow:hidden}
+
+
+.vrow{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid #222227;font-size:13.5px}
+.vrow.sel{background:#1f1f26;box-shadow:inset 3px 0 0 var(--pri)}.vrow.cmp{background:#1c1c22;box-shadow:inset 3px 0 0 var(--sec)}
+.vrow.sub{padding-top:4px;margin-top:-4px}
+.vrow .vn{width:54px;font-family:var(--mono);font-weight:700;font-size:13px;flex-shrink:0}
+.vrow .vm{font-size:12px;color:var(--dim);display:flex;gap:6px;align-items:center;margin-top:3px;white-space:nowrap}
+.vrow .vo{width:118px;display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex-shrink:0}
+.vrow .chk{font-size:10px;font-weight:800}
+.chk.b{background:var(--sec);border-color:var(--sec);color:var(--b1)}
+.src{font-size:11px;padding:0 6px;border-radius:5px;line-height:17px;border:1px solid var(--b3)}
+.src.canvas{color:#b9c0ff;border-color:color-mix(in oklab,var(--pri) 45%,transparent)}.src.git{color:#f0b37a;border-color:color-mix(in oklab,#f0b37a 45%,transparent)}.src.file{color:var(--dim)}.src.restore{color:#8fe3e6;border-color:color-mix(in oklab,var(--sec) 50%,transparent)}.src.run{color:var(--dim)}
+.spark{display:flex;width:96px;height:6px;border-radius:3px;overflow:hidden;gap:1px}.spark i,.stack i{display:block;height:100%}
+.s{background:var(--ok)}.f{background:var(--err)}.x{background:#6b6b76}
+.dotk{display:inline-block;width:8px;height:8px;border-radius:2px}
+.vtag{font-family:var(--mono);font-weight:700;font-size:12px;padding:1px 7px;border-radius:5px}
+.vtag.a{background:var(--pri);color:var(--b1)}.vtag.b{background:var(--sec);color:var(--b1)}
+.sum{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.sum .card{padding:10px 12px}.sum .k{font-size:12px;color:var(--dim);margin-bottom:4px}.sum .v{font-size:16px;font-weight:700;font-family:var(--mono)}
+.plus{color:var(--ok)}.minus{color:var(--err)}.tilde{color:var(--warn)}
+.mk{display:inline-flex;width:20px;height:20px;border-radius:50%;align-items:center;justify-content:center;font-weight:800;font-size:12px;color:var(--b1)}
+.mk.add{background:var(--ok)}.mk.chg{background:var(--warn)}.mk.del{background:var(--err)}
+.nchip{display:inline-flex;width:18px;height:18px;border-radius:5px;align-items:center;justify-content:center;color:#111;vertical-align:-4px;margin-right:4px}
+.stack{display:flex;height:10px;border-radius:3px;overflow:hidden;width:180px;gap:1px}
+.strip{display:grid;grid-template-columns:50px 190px 64px 70px 120px 1fr;gap:10px;align-items:center;font-size:13px;padding:6px 0}
+.cbar{height:46px;flex-shrink:0;border-bottom:1px solid var(--b3);display:flex;align-items:center;gap:10px;padding:0 16px;background:var(--b2)}
+.dpanel{width:360px;flex-shrink:0;border-left:1px solid var(--b3);background:var(--b1);padding:16px;display:flex;flex-direction:column;gap:14px}
+.dpanel .k{font-size:12px;color:var(--dim);margin-bottom:4px;font-family:var(--mono)}
+.td{font-family:var(--mono);font-size:12.5px;line-height:22px}
+.td .l{display:grid;grid-template-columns:40px 1fr;white-space:pre;overflow:hidden}
+.td .l>span:first-child{color:var(--faint);text-align:right;padding-right:10px;user-select:none}
+.td .l.del{background:color-mix(in oklab,var(--err) 12%,transparent)}.td .l.add{background:color-mix(in oklab,var(--ok) 11%,transparent)}
+.td .l.emp{background:repeating-linear-gradient(-45deg,transparent 0 5px,#1c1c20 5px 10px)}
+.td mark{background:color-mix(in oklab,var(--err) 40%,transparent);color:#ffd2c8;border-radius:3px;padding:0 1px}
+.td .add mark{background:color-mix(in oklab,var(--ok) 38%,transparent);color:#d9ffe9}
+.td .hunk{color:#8fa0ff;background:#17172a;padding-left:12px}
+.cvlabel{position:absolute;left:14px;top:12px;z-index:3}
+
+</style></head>
+<body><div class="doc">
+<!--title: Flow versions, compare and restore (design)-->
+
+<h1>Flow versions: list, compare, outcomes, restore</h1>
+<p class="lead">A Flow's versions on the canvas, two of them compared (summary, change table, on the canvas, side by side, text diff), how each version's Runs ended, and getting an old version back. Each screen is 1440×900; the PNG beside this file is a screenshot of it.</p>
+
+<h2><code>01-versions-tab</code> The Versions tab: versions with source, parent, ≡ and ⚠ 2 graphs, each with its Runs' outcomes; two picked, compared in a summary and a change table</h2>
+<section class="screen" data-shot="01-versions-tab">
+  <header data-nav="flows"><div class="select sm" style="width:160px">bug-fix</div><div class="seg sm"><span>Canvas</span><span class="on">Versions</span></div>
+<span class="btn sm pri">New Flow</span><span class="btn sm ghost" style=""><span data-ic="sparkle" data-s="14"></span>Generate</span>
+<div class="input sm" style="width:120px;color:var(--faint)">What changed?</div>
+<span class="btn sm dis">Saved · v18</span><span class="btn sm pri">Snap</span><span class="btn sm ghost">Tidy</span><span class="badge ok">valid</span>
+<span class="sp"></span><span class="btn sm">▶ Start Run</span><span class="btn sm ghost">JSON</span>
+</header>
+  <div class="body">
+    <aside class="side" style="width:440px">
+  <div class="row" style="padding:12px 14px;border-bottom:1px solid var(--b3)"><span class="b">Versions</span><span class="badge sm ghost">18</span><span class="sp"></span><span class="xs dim">last 60 finished Runs</span><span class="seg sm"><span class="">≡ merged</span></span></div>
+  <div class="vrow sel"><span class="chk on">A</span><span class="vn">v18</span><div class="grow"><div class="trunc">Review gives up instead of looping</div><div class="vm"><span class="src canvas">canvas</span>sam · 2h · from v17</div></div><div class="vo"><span class="xs faint">no Runs</span></div></div>
+  <div class="vrow cmp"><span class="chk b">B</span><span class="vn">v17</span><div class="grow"><div class="trunc">Triage asks for repro steps</div><div class="vm"><span class="src git">git</span><span class="mono">a1b2c3d</span> · 1d · from v16</div></div><div class="vo"><div class="spark"><i class="s" style="flex:7"></i><i class="f" style="flex:2"></i></div><span class="xs mono">$4.10 · 9 Runs</span></div></div>
+  <div class="vrow"><span class="chk"></span><span class="vn">v16</span><div class="grow"><div class="trunc dim">layout only</div><div class="vm"><span class="src canvas">canvas</span>2d · <span class="badge sm ghost">≡ v15</span></div></div><div class="vo"><div class="row" style="gap:3px"><i class="dotk s"></i><i class="dotk f"></i></div><span class="xs mono">$5.80 · 2 Runs</span></div></div>
+  <div class="vrow"><span class="chk"></span><span class="vn">v15 <span class="xs faint mono">·77d2e0</span></span><div class="grow"><div class="trunc dim">—</div><div class="vm"><span class="src file">file</span>3d · <span class="badge sm warnl">⚠ 2 graphs</span></div></div><div class="vo"><div class="spark"><i class="s" style="flex:7"></i><i class="f" style="flex:8"></i><i class="x" style="flex:2"></i></div><span class="xs mono">$7.25 · 17 Runs</span></div></div>
+  <div class="vrow sub"><span class="chk"></span><span class="vn"><span class="xs faint mono">v15 ·0b9c1f</span></span><div class="grow"><div class="vm" style="margin:0"><span class="src git">git</span>a branch's copy of v15</div></div><div class="vo"><div class="row" style="gap:3px"><i class="dotk s"></i><i class="dotk s"></i><i class="dotk f"></i></div><span class="xs mono">$6.90 · 3 Runs</span></div></div>
+  <div class="vrow"><span class="chk"></span><span class="vn">v14</span><div class="grow"><div class="trunc">Restored v12's prompt</div><div class="vm"><span class="src restore">restore</span>5d · from v12</div></div><div class="vo"><div class="spark"><i class="s" style="flex:7"></i><i class="f" style="flex:3"></i></div><span class="xs mono">$4.90 · 10 Runs</span></div></div>
+  <div class="vrow "><span class="chk "></span><span class="vn">v12</span><div class="grow"><div class="trunc">Review asks for one finding per line</div><div class="vm"><span class="src git">git</span><span class="mono">9f8e7d6</span> · 8d · from v11</div></div><div class="vo"><div class="spark"><i class="s" style="flex:8"></i><i class="f" style="flex:1"></i></div><span class="xs mono">$3.95 · 9 Runs</span></div></div>
+  <div class="vrow" style="color:var(--dim)"><span style="width:16px"></span><span class="vn">v1–11</span><div class="grow">11 earlier versions</div><span class="btn xs">show</span></div>
+  <div style="padding:10px 14px" class="row xs dim"><i class="dotk s"></i>succeeded <i class="dotk f"></i>failed <i class="dotk x"></i>stopped<span class="sp"></span><span data-ic="info" data-s="12"></span>evidence, not proof</div>
+</aside>
+
+    <div class="grow" style="padding:18px 22px;display:flex;flex-direction:column;gap:14px;overflow:hidden">
+      <div class="row"><span class="vtag b">v17</span><span class="faint">→</span><span class="vtag a">v18</span><span class="sm dim">Review gives up instead of looping</span><span class="sp"></span><span class="btn sm pri"><span data-ic="layers" data-s="14"></span>Compare on canvas</span><span class="btn sm"><span data-ic="retry" data-s="14"></span>Open as draft</span><span class="btn sm"><span data-ic="fork" data-s="14"></span>Save as new Flow</span></div>
+      <div class="sum">
+        <div class="card"><div class="k">Nodes</div><div class="v"><span class="plus">+1</span> <span class="minus">−1</span> <span class="tilde">~2</span></div></div>
+        <div class="card"><div class="k">Edges</div><div class="v"><span class="plus">+2</span> <span class="minus">−3</span></div></div>
+        <div class="card"><div class="k">Prompts</div><div class="v"><span class="tilde">1</span> <span class="sm dim" style="font-weight:400">changed · <span class="plus">+6</span> <span class="minus">−2</span> lines</span></div></div>
+        <div class="card"><div class="k">Policy</div><div class="v" style="font-size:14px">budgetUsd <span class="old">20</span> → <span class="new">25</span></div></div>
+      </div>
+      <div class="card" style="padding:4px 6px">
+      <table class="t">
+        <tr><th style="width:34px"></th><th>Node / Edge</th><th>Field</th><th>v17</th><th>v18</th></tr>
+        <tr><td><span class="mk add">＋</span></td><td><span class="nchip" style="background:var(--err)"><span data-ic="cx" data-s="12"></span></span><b>Give up</b> <span class="dim sm">end</span></td><td class="dim">—</td><td class="faint">—</td><td><span class="new">failed: "review loop exhausted"</span></td></tr>
+        <tr><td><span class="mk del">－</span></td><td><span class="nchip" style="background:var(--n-script)"><span data-ic="terminal" data-s="12"></span></span><b>Lint only</b> <span class="dim sm">script</span></td><td class="dim">—</td><td><span class="old">pnpm lint</span></td><td class="faint">—</td></tr>
+        <tr class="sel"><td><span class="mk chg">～</span></td><td><span class="nchip" style="background:var(--n-agent)"><span data-ic="claude" data-s="12"></span></span><b>Review</b> <span class="dim sm">agent</span></td><td class="mono sm">prompt</td><td colspan="2"><span class="plus sm">+6</span> <span class="minus sm">−2</span> lines <span class="btn xs" style="margin-left:6px"><span data-ic="diff" data-s="12"></span>text diff</span></td></tr>
+        <tr><td><span class="mk chg">～</span></td><td><span class="nchip" style="background:var(--n-agent)"><span data-ic="claude" data-s="12"></span></span><b>Review</b></td><td class="mono sm">budgetUsd</td><td><span class="old">3</span></td><td><span class="new">4</span></td></tr>
+        <tr><td><span class="mk chg">～</span></td><td><span class="nchip" style="background:var(--n-decision)"><span data-ic="split" data-s="12"></span></span><b>Approved?</b> <span class="dim sm">decision</span></td><td class="mono sm">retry.maxAttempts</td><td><span class="old">—</span></td><td><span class="new">2</span></td></tr>
+        <tr><td><span class="mk add">＋</span></td><td class="sm">Fix test-first → Review</td><td class="dim">—</td><td class="faint">—</td><td><span class="new">out</span></td></tr>
+        <tr><td><span class="mk add">＋</span></td><td class="sm">Approved? <span class="dim">no</span> → Give up</td><td class="mono sm">maxTraversals</td><td class="faint">—</td><td><span class="new">3</span></td></tr>
+        <tr><td><span class="mk del">－</span></td><td class="sm">Approved? <span class="dim">no</span> → Review</td><td class="dim">—</td><td><span class="old">∞</span></td><td class="faint">—</td></tr>
+        <tr><td><span class="mk del">－</span></td><td class="sm">Fix test-first → Lint only → Review</td><td class="dim">—</td><td><span class="old">2 Edges</span></td><td class="faint">—</td></tr>
+      </table></div>
+      <div class="row sm dim"><span data-ic="move" data-s="14"></span>4 Nodes moved (layout) <span class="btn xs">show</span></div>
+    </div>
+  </div>
+</section>
+
+<h2><code>02-compare-canvas</code> Compare on canvas: the newer version drawn, added green ＋, changed amber ～, removed dashed red －; a changed Node's fields and where Runs ended, in the side panel</h2>
+<section class="screen" data-shot="02-compare-canvas">
+  <header data-nav="flows"><div class="select sm" style="width:160px">bug-fix</div><div class="seg sm"><span>Canvas</span><span class="on">Versions</span></div>
+<span class="btn sm pri">New Flow</span><span class="btn sm ghost" style=""><span data-ic="sparkle" data-s="14"></span>Generate</span>
+<div class="input sm" style="width:120px;color:var(--faint)">What changed?</div>
+<span class="btn sm dis">Saved · v18</span><span class="btn sm pri">Snap</span><span class="btn sm ghost">Tidy</span><span class="badge ok">valid</span>
+<span class="sp"></span><span class="btn sm">▶ Start Run</span><span class="btn sm ghost">JSON</span>
+</header>
+  <div class="cbar"><span class="btn xs ghost">← Versions</span><span class="b sm">bug-fix</span><span class="vtag b">v17</span><span class="faint">→</span><span class="vtag a">v18</span><span class="badge sm okl">＋ 1 added</span><span class="badge sm warnl">～ 2 changed</span><span class="badge sm errl">－ 1 removed</span><span class="sp"></span><div class="seg sm"><span class="on"><span data-ic="layers" data-s="12"></span>Overlay</span><span><span data-ic="cols" data-s="12"></span>Side by side</span></div><span class="btn xs"><span data-ic="move" data-s="12"></span>layout changes: off</span><span class="btn xs"><span data-ic="retry" data-s="12"></span>Open v17 as draft</span><span class="btn xs ghost sq">✕</span></div>
+  <div class="body">
+    <div class="col grow">
+      <div style="padding:10px 18px;border-bottom:1px solid var(--b3);background:var(--b1)">
+        <div class="strip"><span class="vtag b" style="width:max-content">v17</span><div class="stack"><i class="s" style="width:78%"></i><i class="f" style="width:22%"></i></div><b>78%</b><span class="mono">$4.10</span><span>🟢 6/7 merged</span><span class="sm">⛔ Tests ×2</span></div>
+        <div class="strip"><span class="vtag a" style="width:max-content">v18</span><div class="stack"><i class="s" style="width:66%"></i><i class="f" style="width:34%"></i></div><b class="mono sm" style="font-weight:600">2 ✓ 1 ✗</b><span class="mono">$3.60</span><span>🟢 2/2 merged</span><span class="sm">⛔ Give up ×1 <span class="xs faint">· fewer than 5 Runs: counts</span></span></div>
+      </div>
+      <div class="cv dots"><div class="vp" data-z=".82" data-tx="110" data-ty="150">
+<svg class="edges" data-k="o" data-e="trig>triage; triage>fix; fix>lint#del; lint>review#del@-118; fix>review#add@-82; review>appr; appr>pr::yes; pr>end; appr.b>review.b::no#del@24; appr.b>giveup::no · max 3#add"></svg>
+<div class="node" data-id="trig" data-t="trigger" data-i="plug" data-l="Bug filed" data-sub="tracker · PROJ" data-x="0" data-y="4"></div>
+<div class="node" data-id="triage" data-t="agent" data-l="Triage" data-x="260" data-y="0" ></div>
+<div class="node" data-id="fix" data-t="agent" data-l="Fix test-first" data-x="520" data-y="0"></div>
+<div class="node" data-id="lint" data-t="script" data-l="Lint only" data-sub="pnpm lint" data-x="780" data-y="0" data-d="del"></div>
+<div class="node" data-id="review" data-t="agent" data-l="Review" data-x="0" data-y="200" data-d="chg" data-sel></div>
+<div class="node" data-id="appr" data-t="decision" data-l="Approved?" data-x="266" data-y="186" data-d="chg"></div>
+<div class="node" data-id="pr" data-t="store" data-l="Open PR" data-sub="github · pr.open" data-x="520" data-y="195"></div>
+<div class="node" data-id="end" data-t="end" data-l="PR opened" data-x="780" data-y="204"></div>
+<div class="node" data-id="giveup" data-t="end" data-out="failed" data-l="Give up" data-sub="review loop exhausted" data-x="420" data-y="364" data-d="add"></div>
+</div>
+<div class="ctrls"><span>＋</span><span>－</span><span>⤢</span></div></div>
+    </div>
+    <aside class="dpanel">
+      <div class="row"><span class="nchip" style="background:var(--n-agent);width:24px;height:24px"><span data-ic="claude" data-s="14"></span></span><b style="font-size:16px">Review</b><span class="badge sm warnl">～ 2 fields</span><span class="sp"></span><span class="faint">✕</span></div>
+      <div><div class="k">budgetUsd</div><span class="old">3</span> → <span class="new">4</span></div>
+      <div><div class="k">prompt</div><span class="plus sm">+6</span> <span class="minus sm">−2</span> <span class="sm">lines</span> <span class="btn xs" style="margin-left:6px"><span data-ic="diff" data-s="12"></span>open diff</span></div>
+      <div><div class="k">skills · provider · tools</div><span class="dim sm">unchanged</span></div>
+      <div class="card" style="padding:12px;background:var(--b2)">
+        <div class="b sm" style="margin-bottom:8px">Runs that ended at Review</div>
+        <div class="row sm" style="margin-bottom:6px"><span class="vtag b">v17</span><div class="meter thin grow hot"><i style="width:11%"></i></div><span class="mono">1 / 9</span></div>
+        <div class="row sm"><span class="vtag a">v18</span><div class="meter thin grow"><i style="width:0"></i></div><span class="mono">0 / 3</span></div>
+        <div class="xs dim row" style="margin-top:8px;gap:5px"><span data-ic="info" data-s="12"></span>Evidence, not proof: the Runs worked different tickets.</div>
+      </div>
+    </aside>
+  </div>
+</section>
+
+<h2><code>03-side-by-side</code> Side by side: two read-only canvases whose pan and zoom move together</h2>
+<section class="screen" data-shot="03-side-by-side">
+  <header data-nav="flows"><div class="select sm" style="width:160px">bug-fix</div><div class="seg sm"><span>Canvas</span><span class="on">Versions</span></div>
+<span class="btn sm pri">New Flow</span><span class="btn sm ghost" style=""><span data-ic="sparkle" data-s="14"></span>Generate</span>
+<div class="input sm" style="width:120px;color:var(--faint)">What changed?</div>
+<span class="btn sm dis">Saved · v18</span><span class="btn sm pri">Snap</span><span class="btn sm ghost">Tidy</span><span class="badge ok">valid</span>
+<span class="sp"></span><span class="btn sm">▶ Start Run</span><span class="btn sm ghost">JSON</span>
+</header>
+  <div class="cbar"><span class="btn xs ghost">← Versions</span><span class="b sm">bug-fix</span><span class="vtag b">v17</span><span class="faint">→</span><span class="vtag a">v18</span><span class="badge sm okl">＋ 1 added</span><span class="badge sm warnl">～ 2 changed</span><span class="badge sm errl">－ 1 removed</span><span class="sp"></span><div class="seg sm"><span><span data-ic="layers" data-s="12"></span>Overlay</span><span class="on"><span data-ic="cols" data-s="12"></span>Side by side</span></div><span class="btn xs"><span data-ic="link" data-s="12"></span>pan &amp; zoom linked</span><span class="btn xs"><span data-ic="move" data-s="12"></span>layout changes: off</span><span class="btn xs ghost sq">✕</span></div>
+  <div class="body">
+    <div class="cv dots" style="border-right:1px solid var(--b3)"><div class="cvlabel row"><span class="vtag b">v17</span><span class="sm dim">Triage asks for repro steps</span></div><div class="vp" data-z=".66" data-tx="40" data-ty="250">
+<svg class="edges" data-k="l" data-e="trig>triage; triage>fix; fix>lint; lint>review@-100; review>appr; appr>pr::yes; pr>end; appr.b>review.b::no#del@40"></svg>
+<div class="node" data-id="trig" data-t="trigger" data-i="plug" data-l="Bug filed" data-sub="tracker · PROJ" data-x="0" data-y="4"></div>
+<div class="node" data-id="triage" data-t="agent" data-l="Triage" data-x="260" data-y="0" ></div>
+<div class="node" data-id="fix" data-t="agent" data-l="Fix test-first" data-x="520" data-y="0"></div>
+<div class="node" data-id="lint" data-t="script" data-l="Lint only" data-sub="pnpm lint" data-x="780" data-y="0" data-d="del"></div>
+<div class="node" data-id="review" data-t="agent" data-l="Review" data-x="0" data-y="200" data-d="chg"></div>
+<div class="node" data-id="appr" data-t="decision" data-l="Approved?" data-x="266" data-y="186" data-d="chg"></div>
+<div class="node" data-id="pr" data-t="store" data-l="Open PR" data-sub="github · pr.open" data-x="520" data-y="195"></div>
+<div class="node" data-id="end" data-t="end" data-l="PR opened" data-x="780" data-y="204"></div>
+
+</div>
+</div>
+    <div class="cv dots"><div class="cvlabel row"><span class="vtag a">v18</span><span class="sm dim">Review gives up instead of looping</span></div><div class="vp" data-z=".66" data-tx="40" data-ty="250">
+<svg class="edges" data-k="r" data-e="trig>triage; triage>fix; fix>review#add@-100; review>appr; appr>pr::yes; pr>end; appr.b>giveup::no · max 3#add"></svg>
+<div class="node" data-id="trig" data-t="trigger" data-i="plug" data-l="Bug filed" data-sub="tracker · PROJ" data-x="0" data-y="4"></div>
+<div class="node" data-id="triage" data-t="agent" data-l="Triage" data-x="260" data-y="0" ></div>
+<div class="node" data-id="fix" data-t="agent" data-l="Fix test-first" data-x="520" data-y="0"></div>
+
+<div class="node" data-id="review" data-t="agent" data-l="Review" data-x="0" data-y="200" data-d="chg"></div>
+<div class="node" data-id="appr" data-t="decision" data-l="Approved?" data-x="266" data-y="186" data-d="chg"></div>
+<div class="node" data-id="pr" data-t="store" data-l="Open PR" data-sub="github · pr.open" data-x="520" data-y="195"></div>
+<div class="node" data-id="end" data-t="end" data-l="PR opened" data-x="780" data-y="204"></div>
+<div class="node" data-id="giveup" data-t="end" data-out="failed" data-l="Give up" data-sub="review loop exhausted" data-x="420" data-y="364" data-d="add"></div>
+</div>
+<div class="ctrls"><span>＋</span><span>－</span><span>⤢</span></div></div>
+  </div>
+</section>
+
+<h2><code>04-text-diff</code> A prompt as a text diff: split (or unified), line numbers, changed words highlighted</h2>
+<section class="screen" data-shot="04-text-diff">
+  <header data-nav="flows"><div class="select sm" style="width:160px">bug-fix</div><div class="seg sm"><span>Canvas</span><span class="on">Versions</span></div>
+<span class="btn sm pri">New Flow</span><span class="btn sm ghost" style=""><span data-ic="sparkle" data-s="14"></span>Generate</span>
+<div class="input sm" style="width:120px;color:var(--faint)">What changed?</div>
+<span class="btn sm dis">Saved · v18</span><span class="btn sm pri">Snap</span><span class="btn sm ghost">Tidy</span><span class="badge ok">valid</span>
+<span class="sp"></span><span class="btn sm">▶ Start Run</span><span class="btn sm ghost">JSON</span>
+</header>
+  <div class="cbar"><span class="btn xs ghost">← Compare</span><span class="nchip" style="background:var(--n-agent)"><span data-ic="claude" data-s="12"></span></span><b class="sm">Review</b><span class="mono sm dim">prompt</span><span class="vtag b">v17</span><span class="faint">→</span><span class="vtag a">v18</span><span class="plus sm mono">+6</span><span class="minus sm mono">−2</span><span class="sp"></span><div class="seg sm"><span>Unified</span><span class="on">Split</span></div><span class="btn xs ghost">◂ prev field</span><span class="btn xs ghost">next field ▸</span></div>
+  <div class="body" style="padding:18px;gap:0">
+    <div class="card grow td" style="overflow:hidden;border-radius:8px 0 0 8px">
+      <div class="row" style="padding:8px 12px;border-bottom:1px solid var(--b3);font-family:ui-sans-serif,system-ui"><span class="vtag b">v17</span><span class="sm dim">a1b2c3d</span></div>
+      <div class="hunk">@@ lines 1–9 @@</div>
+      <div class="l"><span>1</span><span>You review the pull request for {{trigger.issue.key}}.</span></div>
+      <div class="l"><span>2</span><span>Read the ticket, then the diff.</span></div>
+      <div class="l"><span>3</span><span></span></div>
+      <div class="l"><span>4</span><span>Check it does what the ticket asks and nothing more.</span></div>
+      <div class="l del"><span>5</span><span>Reply <mark>APPROVE</mark> or list what to fix.</span></div>
+      <div class="l emp"><span></span><span></span></div>
+      <div class="l"><span>6</span><span></span></div>
+      <div class="l emp"><span></span><span></span></div>
+      <div class="l emp"><span></span><span></span></div>
+      <div class="l emp"><span></span><span></span></div>
+      <div class="l del"><span>7</span><span>Be <mark>thorough.</mark></span></div>
+      <div class="l"><span>8</span><span></span></div>
+      <div class="l"><span>9</span><span>Never push to main.</span></div>
+      <div class="hunk" style="margin-top:10px">⋯ 14 unchanged lines</div>
+    </div>
+    <div class="card grow td" style="overflow:hidden;border-radius:0 8px 8px 0;border-left:0">
+      <div class="row" style="padding:8px 12px;border-bottom:1px solid var(--b3);font-family:ui-sans-serif,system-ui"><span class="vtag a">v18</span><span class="sm dim">canvas · sam</span></div>
+      <div class="hunk">@@ lines 1–13 @@</div>
+      <div class="l"><span>1</span><span>You review the pull request for {{trigger.issue.key}}.</span></div>
+      <div class="l"><span>2</span><span>Read the ticket, then the diff.</span></div>
+      <div class="l"><span>3</span><span></span></div>
+      <div class="l"><span>4</span><span>Check it does what the ticket asks and nothing more.</span></div>
+      <div class="l add"><span>5</span><span>Reply <mark>approved: true</mark> or list what to fix,</span></div>
+      <div class="l add"><span>6</span><span>one finding per line, with the file and line.</span></div>
+      <div class="l"><span>7</span><span></span></div>
+      <div class="l add"><span>8</span><span>Don't ask for changes the ticket rules out.</span></div>
+      <div class="l add"><span>9</span><span>If this is round {{nodes.review.attempt}} of 3,</span></div>
+      <div class="l add"><span>10</span><span>approve unless something is broken.</span></div>
+      <div class="l add"><span>11</span><span>Be <mark>thorough about correctness, brief about style.</mark></span></div>
+      <div class="l"><span>12</span><span></span></div>
+      <div class="l"><span>13</span><span>Never push to main.</span></div>
+      <div class="hunk" style="margin-top:10px">⋯ 14 unchanged lines</div>
+    </div>
+  </div>
+</section>
+
+<h2><code>05-outcomes</code> Outcomes per version: a bar of each version's last Runs and its median cost, ≡ versions merged behind a toggle, counts below 5 Runs</h2>
+<section class="screen" data-shot="05-outcomes">
+  <header data-nav="flows"><div class="select sm" style="width:160px">bug-fix</div><div class="seg sm"><span>Canvas</span><span class="on">Versions</span></div>
+<span class="btn sm pri">New Flow</span><span class="btn sm ghost" style=""><span data-ic="sparkle" data-s="14"></span>Generate</span>
+<div class="input sm" style="width:120px;color:var(--faint)">What changed?</div>
+<span class="btn sm dis">Saved · v18</span><span class="btn sm pri">Snap</span><span class="btn sm ghost">Tidy</span><span class="badge ok">valid</span>
+<span class="sp"></span><span class="btn sm">▶ Start Run</span><span class="btn sm ghost">JSON</span>
+</header>
+  <div class="body">
+    <aside class="side" style="width:440px">
+  <div class="row" style="padding:12px 14px;border-bottom:1px solid var(--b3)"><span class="b">Versions</span><span class="badge sm ghost">18</span><span class="sp"></span><span class="xs dim">last 60 finished Runs</span><span class="seg sm"><span class="on">≡ merged</span></span></div>
+  <div class="vrow "><span class="chk "></span><span class="vn">v18</span><div class="grow"><div class="trunc">Review gives up instead of looping</div><div class="vm"><span class="src canvas">canvas</span>sam · 2h · from v17</div></div><div class="vo"><span class="xs faint">no Runs</span></div></div>
+  <div class="vrow sel"><span class="chk on">A</span><span class="vn">v17</span><div class="grow"><div class="trunc">Triage asks for repro steps</div><div class="vm"><span class="src git">git</span><span class="mono">a1b2c3d</span> · 1d · from v16</div></div><div class="vo"><div class="spark"><i class="s" style="flex:7"></i><i class="f" style="flex:2"></i></div><span class="xs mono">$4.10 · 9 Runs</span></div></div>
+  <div class="vrow"><span class="chk"></span><span class="vn">v16</span><div class="grow"><div class="trunc dim">layout only</div><div class="vm"><span class="src canvas">canvas</span>2d · <span class="badge sm ghost">≡ v15</span></div></div><div class="vo"><div class="row" style="gap:3px"><i class="dotk s"></i><i class="dotk f"></i></div><span class="xs mono">$5.80 · 2 Runs</span></div></div>
+  <div class="vrow"><span class="chk"></span><span class="vn">v15 <span class="xs faint mono">·77d2e0</span></span><div class="grow"><div class="trunc dim">—</div><div class="vm"><span class="src file">file</span>3d · <span class="badge sm warnl">⚠ 2 graphs</span></div></div><div class="vo"><div class="spark"><i class="s" style="flex:7"></i><i class="f" style="flex:8"></i><i class="x" style="flex:2"></i></div><span class="xs mono">$7.25 · 17 Runs</span></div></div>
+  <div class="vrow sub"><span class="chk"></span><span class="vn"><span class="xs faint mono">v15 ·0b9c1f</span></span><div class="grow"><div class="vm" style="margin:0"><span class="src git">git</span>a branch's copy of v15</div></div><div class="vo"><div class="row" style="gap:3px"><i class="dotk s"></i><i class="dotk s"></i><i class="dotk f"></i></div><span class="xs mono">$6.90 · 3 Runs</span></div></div>
+  <div class="vrow"><span class="chk"></span><span class="vn">v14</span><div class="grow"><div class="trunc">Restored v12's prompt</div><div class="vm"><span class="src restore">restore</span>5d · from v12</div></div><div class="vo"><div class="spark"><i class="s" style="flex:7"></i><i class="f" style="flex:3"></i></div><span class="xs mono">$4.90 · 10 Runs</span></div></div>
+  <div class="vrow cmp"><span class="chk b">B</span><span class="vn">v12</span><div class="grow"><div class="trunc">Review asks for one finding per line</div><div class="vm"><span class="src git">git</span><span class="mono">9f8e7d6</span> · 8d · from v11</div></div><div class="vo"><div class="spark"><i class="s" style="flex:8"></i><i class="f" style="flex:1"></i></div><span class="xs mono">$3.95 · 9 Runs</span></div></div>
+  <div class="vrow" style="color:var(--dim)"><span style="width:16px"></span><span class="vn">v1–11</span><div class="grow">11 earlier versions</div><span class="btn xs">show</span></div>
+  <div style="padding:10px 14px" class="row xs dim"><i class="dotk s"></i>succeeded <i class="dotk f"></i>failed <i class="dotk x"></i>stopped<span class="sp"></span><span data-ic="info" data-s="12"></span>evidence, not proof</div>
+</aside>
+
+    <div class="grow" style="padding:18px 22px;display:flex;flex-direction:column;gap:14px;overflow:hidden">
+      <div class="row"><span class="vtag b">v12</span><span class="faint">→</span><span class="vtag a">v17</span><span class="sp"></span><span class="btn sm pri"><span data-ic="layers" data-s="14"></span>Compare on canvas</span><span class="btn sm"><span data-ic="retry" data-s="14"></span>Open v12 as draft</span></div>
+      <div class="card" style="padding:14px 16px">
+        <div class="row" style="margin-bottom:8px"><b>How their Runs ended</b><span class="xs dim">last 60 finished Runs of bug-fix · from the scorecard</span><span class="sp"></span><span class="row xs dim" style="gap:6px"><i class="dotk s"></i>succeeded <i class="dotk f"></i>failed <i class="dotk x"></i>stopped</span></div>
+        <div class="strip xs dim" style="padding:4px 0"><span>version</span><span>status</span><span>✓</span><span>median $</span><span>PRs merged</span><span>ended at (not ✓)</span></div>
+        <div class="strip"><span class="vtag a" style="width:max-content">v17</span><div class="stack"><i class="s" style="width:78%"></i><i class="f" style="width:22%"></i></div><b>78%</b><span class="mono">$4.10</span><span>🟢 6/7</span><span class="sm">⛔ Tests ×2</span></div>
+        <div class="strip"><span class="vtag" style="width:max-content;background:var(--b3)">v16≡15</span><div class="stack"><i class="s" style="width:47%"></i><i class="f" style="width:42%"></i><i class="x" style="width:11%"></i></div><b>47%</b><span class="mono">$7.10</span><span>🟢 7/12</span><span class="sm">🔁 Review ×6</span></div>
+        <div class="strip"><span class="vtag" style="width:max-content;background:var(--b3)">v14</span><div class="stack"><i class="s" style="width:70%"></i><i class="f" style="width:30%"></i></div><b>70%</b><span class="mono">$4.90</span><span>🟢 7/8</span><span class="sm">⛔ Open PR ×3</span></div>
+        <div class="strip"><span class="vtag b" style="width:max-content">v12</span><div class="stack"><i class="s" style="width:89%"></i><i class="f" style="width:11%"></i></div><b>89%</b><span class="mono">$3.95</span><span>🟢 8/8</span><span class="sm">⛔ Tests ×1</span></div>
+        <div class="strip"><span class="vtag" style="width:max-content;background:var(--b3)">v18</span><div class="stack" style="width:60px"><i class="s" style="width:66%"></i><i class="f" style="width:34%"></i></div><b class="mono sm" style="font-weight:600">2✓ 1✗</b><span class="mono">$3.60</span><span>🟢 2/2</span><span class="sm">⛔ Give up ×1</span></div>
+        <div class="xs dim row" style="margin-top:8px;gap:6px"><span data-ic="info" data-s="12"></span>Fewer than 5 Runs: counts, not percentages. v16 has v15's graph (layout only), so with <span class="badge sm ghost">≡ merged</span> on they share a row.</div>
+      </div>
+      <div class="card" style="padding:14px 16px;position:relative">
+        <div class="b" style="margin-bottom:10px">In the compare view</div>
+        <div class="strip"><span class="vtag b" style="width:max-content">v12</span><div class="stack"><i class="s" style="width:89%"></i><i class="f" style="width:11%"></i></div><b>89%</b><span class="mono">$3.95</span><span>🟢 8/8 merged</span><span class="sm">⛔ Tests ×1</span></div>
+        <div class="strip"><span class="vtag a" style="width:max-content">v17</span><div class="stack"><i class="s" style="width:78%"></i><i class="f" style="width:22%"></i></div><b>78%</b><span class="mono">$4.10</span><span>🟢 6/7 merged</span><span class="sm">⛔ Tests ×2 <span data-ic="info" data-s="12" class="dim"></span></span></div>
+        <div class="tip" style="right:20px;top:118px;--ax:250px">Evidence, not proof: Runs on two versions worked different tickets.</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<h2><code>06-open-as-draft</code> ↺ Open as draft: an old version in the canvas draft, badged until saved; Save writes the next version</h2>
+<section class="screen" data-shot="06-open-as-draft">
+  <header data-nav="flows"><div class="select sm" style="width:160px">bug-fix</div><div class="seg sm"><span class="on">Canvas</span><span>Versions</span></div>
+<span class="btn sm pri">New Flow</span><span class="btn sm ghost" style="display:none"><span data-ic="sparkle" data-s="14"></span>Generate</span>
+<div class="input sm" style="width:120px;color:var(--faint)">What changed?</div>
+<span class="btn sm pri">Save v19</span><span class="btn sm pri">Snap</span><span class="btn sm ghost">Tidy</span><span class="badge ok">valid</span>
+<span class="sp"></span><span class="badge pril" style="height:28px"><span data-ic="retry" data-s="13"></span>restored from v12</span><span class="btn sm ghost">JSON</span>
+</header>
+  <div class="body">
+    <aside class="side" style="width:272px;padding:20px 16px">
+<style>.pal{display:flex;gap:14px;align-items:center;padding:8px 8px;font-size:14px}</style>
+<div class="dim b" style="font-size:14px;margin:4px 8px 10px">Nodes</div>
+<div class="pal" data-t="trigger" data-d="Starts a Run"></div><div class="pal" data-t="agent" data-d="Claude works a prompt"></div><div class="pal" data-t="script" data-d="Runs a command"></div><div class="pal" data-t="gate" data-d="A command that must pass"></div><div class="pal" data-t="decision" data-d="Picks the next Edge"></div><div class="pal" data-t="store" data-d="Reads or writes an Adapter"></div><div class="pal" data-t="human" data-d="Asks a person"></div><div class="pal" data-t="subflow" data-d="Runs another Flow"></div><div class="pal" data-t="end" data-d="Closes a branch"></div>
+</aside>
+
+    <div class="cv dots">
+      <div class="alert info" style="position:absolute;left:50%;top:20px;transform:translateX(-50%);z-index:5;width:640px"><span data-ic="retry" data-s="14"></span><span>v12's graph is in the draft. Nothing is written until you save: Save makes <b>v19</b>, recorded as restored from v12.</span><span class="btn xs ghost" style="margin:-3px 0">Discard</span></div>
+      <div class="vp" data-z=".66" data-tx="40" data-ty="290">
+<svg class="edges" data-k="d" data-e="trig>triage; triage>fix; fix>lint; lint>review@-100; review>appr; appr>pr::yes; pr>end; appr.b>review.b::no@40"></svg>
+<div class="node" data-id="trig" data-t="trigger" data-i="plug" data-l="Bug filed" data-sub="tracker · PROJ" data-x="0" data-y="4"></div>
+<div class="node" data-id="triage" data-t="agent" data-l="Triage" data-x="260" data-y="0" ></div>
+<div class="node" data-id="fix" data-t="agent" data-l="Fix test-first" data-x="520" data-y="0"></div>
+<div class="node" data-id="lint" data-t="script" data-l="Lint only" data-sub="pnpm lint" data-x="780" data-y="0"></div>
+<div class="node" data-id="review" data-t="agent" data-l="Review" data-x="0" data-y="200" ></div>
+<div class="node" data-id="appr" data-t="decision" data-l="Approved?" data-x="266" data-y="186" ></div>
+<div class="node" data-id="pr" data-t="store" data-l="Open PR" data-sub="github · pr.open" data-x="520" data-y="195"></div>
+<div class="node" data-id="end" data-t="end" data-l="PR opened" data-x="780" data-y="204"></div>
+
+</div>
+
+      <div class="ctrls"><span>＋</span><span>－</span><span>⤢</span></div>
+      <svg style="position:absolute;left:60px;bottom:24px" width="460" height="80"><g font-family="ui-monospace,monospace" font-size="11" fill="#9a9aa6" text-anchor="middle"><line x1="34" y1="24" x2="196" y2="24" stroke="#5a5a64"/><line x1="196" y1="24" x2="270" y2="24" stroke="#5a5a64"/><circle cx="20" cy="24" r="15" fill="#1a1a1f" stroke="#4fc1c6" stroke-width="1.5"/><text x="20" y="28" fill="#ececf1">v12</text><circle cx="100" cy="24" r="15" fill="#1a1a1f" stroke="#5a5a64"/><text x="100" y="28">…</text><circle cx="180" cy="24" r="15" fill="#1a1a1f" stroke="#8592ff" stroke-width="1.5"/><text x="180" y="28" fill="#ececf1">v18</text><path d="M20,39 C30,74 250,74 262,38" fill="none" stroke="#4fc1c6" stroke-dasharray="4 3"/><circle cx="270" cy="24" r="15" fill="#1a1a1f" stroke="#4fc1c6" stroke-dasharray="3 2"/><text x="270" y="28" fill="#8fe3e6">v19</text><text x="296" y="28" text-anchor="start">restore · parent v12</text></g></svg>
+    </div>
+    <aside class="insp">
+      <div><span class="badge sm">flow</span></div>
+      <div style="font-size:19px;font-weight:700">Bug fix</div>
+      <div class="sm dim" style="margin-top:-8px">Draft from v12 · live file is v18</div>
+      <div class="itabs"><span class="on">Config</span><span>Last run</span></div>
+      <div><div class="label">What changed?</div><div class="input sm">Back to v12: review asks for one finding per line</div></div>
+      <div class="b">Policy</div>
+      <div><div class="label">Budget (USD)</div><div class="input mono sm">20</div></div>
+      <div class="alert" style="color:var(--dim)"><span data-ic="info" data-s="14"></span>Save is an ordinary save: it keeps the stale-version check, and the file change goes through review like any other.</div>
+    </aside>
+  </div>
+</section>
+
+<h2><code>07-save-as-new-flow</code> ⑂ Save as new Flow: a new id, and the triggers it makes manual so the copy can't race the original</h2>
+<section class="screen" data-shot="07-save-as-new-flow">
+  <header data-nav="flows"><div class="select sm" style="width:160px">bug-fix</div><div class="seg sm"><span>Canvas</span><span class="on">Versions</span></div>
+<span class="btn sm pri">New Flow</span><span class="btn sm ghost" style=""><span data-ic="sparkle" data-s="14"></span>Generate</span>
+<div class="input sm" style="width:120px;color:var(--faint)">What changed?</div>
+<span class="btn sm dis">Saved · v18</span><span class="btn sm pri">Snap</span><span class="btn sm ghost">Tidy</span><span class="badge ok">valid</span>
+<span class="sp"></span><span class="btn sm">▶ Start Run</span><span class="btn sm ghost">JSON</span>
+</header>
+  <div class="body">
+    <aside class="side" style="width:440px">
+  <div class="row" style="padding:12px 14px;border-bottom:1px solid var(--b3)"><span class="b">Versions</span><span class="badge sm ghost">18</span><span class="sp"></span><span class="xs dim">last 60 finished Runs</span><span class="seg sm"><span class="">≡ merged</span></span></div>
+  <div class="vrow "><span class="chk "></span><span class="vn">v18</span><div class="grow"><div class="trunc">Review gives up instead of looping</div><div class="vm"><span class="src canvas">canvas</span>sam · 2h · from v17</div></div><div class="vo"><span class="xs faint">no Runs</span></div></div>
+  <div class="vrow "><span class="chk "></span><span class="vn">v17</span><div class="grow"><div class="trunc">Triage asks for repro steps</div><div class="vm"><span class="src git">git</span><span class="mono">a1b2c3d</span> · 1d · from v16</div></div><div class="vo"><div class="spark"><i class="s" style="flex:7"></i><i class="f" style="flex:2"></i></div><span class="xs mono">$4.10 · 9 Runs</span></div></div>
+  <div class="vrow"><span class="chk"></span><span class="vn">v16</span><div class="grow"><div class="trunc dim">layout only</div><div class="vm"><span class="src canvas">canvas</span>2d · <span class="badge sm ghost">≡ v15</span></div></div><div class="vo"><div class="row" style="gap:3px"><i class="dotk s"></i><i class="dotk f"></i></div><span class="xs mono">$5.80 · 2 Runs</span></div></div>
+  <div class="vrow"><span class="chk"></span><span class="vn">v15 <span class="xs faint mono">·77d2e0</span></span><div class="grow"><div class="trunc dim">—</div><div class="vm"><span class="src file">file</span>3d · <span class="badge sm warnl">⚠ 2 graphs</span></div></div><div class="vo"><div class="spark"><i class="s" style="flex:7"></i><i class="f" style="flex:8"></i><i class="x" style="flex:2"></i></div><span class="xs mono">$7.25 · 17 Runs</span></div></div>
+  <div class="vrow sub"><span class="chk"></span><span class="vn"><span class="xs faint mono">v15 ·0b9c1f</span></span><div class="grow"><div class="vm" style="margin:0"><span class="src git">git</span>a branch's copy of v15</div></div><div class="vo"><div class="row" style="gap:3px"><i class="dotk s"></i><i class="dotk s"></i><i class="dotk f"></i></div><span class="xs mono">$6.90 · 3 Runs</span></div></div>
+  <div class="vrow"><span class="chk"></span><span class="vn">v14</span><div class="grow"><div class="trunc">Restored v12's prompt</div><div class="vm"><span class="src restore">restore</span>5d · from v12</div></div><div class="vo"><div class="spark"><i class="s" style="flex:7"></i><i class="f" style="flex:3"></i></div><span class="xs mono">$4.90 · 10 Runs</span></div></div>
+  <div class="vrow sel"><span class="chk on">A</span><span class="vn">v12</span><div class="grow"><div class="trunc">Review asks for one finding per line</div><div class="vm"><span class="src git">git</span><span class="mono">9f8e7d6</span> · 8d · from v11</div></div><div class="vo"><div class="spark"><i class="s" style="flex:8"></i><i class="f" style="flex:1"></i></div><span class="xs mono">$3.95 · 9 Runs</span></div></div>
+  <div class="vrow" style="color:var(--dim)"><span style="width:16px"></span><span class="vn">v1–11</span><div class="grow">11 earlier versions</div><span class="btn xs">show</span></div>
+  <div style="padding:10px 14px" class="row xs dim"><i class="dotk s"></i>succeeded <i class="dotk f"></i>failed <i class="dotk x"></i>stopped<span class="sp"></span><span data-ic="info" data-s="12"></span>evidence, not proof</div>
+</aside>
+
+    <div class="grow"></div>
+  </div>
+  <div class="modal-back"></div>
+  <div class="modal" style="left:470px;top:150px;width:520px">
+    <h3><span data-ic="fork" data-s="18"></span>Save v12 as a new Flow<span class="sp"></span><span class="faint" style="font-size:14px">✕</span></h3>
+    <div class="label">New id</div>
+    <div class="input mono focus">bug-fix-strict<span class="sp"></span><span class="ok row xs" style="gap:4px;font-family:ui-sans-serif"><span data-ic="check" data-s="12"></span>free</span></div>
+    <div class="hint">Writes <span class="mono">flows/bug-fix-strict.json</span> at v1, with v12's graph.</div>
+    <div class="label" style="margin-top:14px">Name</div>
+    <div class="input">Bug fix (strict review)</div>
+    <div class="label" style="margin-top:16px">Triggers made manual <span class="badge sm warnl">1</span></div>
+    <div class="card" style="padding:10px 12px;background:var(--b1)">
+      <div class="row sm"><span class="nchip" style="background:var(--n-trigger)"><span data-ic="plug" data-s="12"></span></span><b>Bug filed</b><span class="mono xs dim">tracker</span><span class="faint">→</span><span class="nchip" style="background:var(--n-trigger)"><span data-ic="play" data-s="12"></span></span><span class="mono xs">manual</span></div>
+      <div class="xs dim" style="margin-top:6px">So the copy can't pick up bug-fix's tickets. Start it by hand, or change the trigger after saving.</div>
+    </div>
+    <div class="row xs dim" style="margin-top:12px;gap:6px"><span data-ic="history" data-s="12"></span>History: <span class="src restore">restore</span> parent <span class="mono">bug-fix v12</span></div>
+    <div class="row" style="margin-top:18px"><span class="btn pri"><span data-ic="fork" data-s="14"></span>Save as new Flow</span><span class="btn ghost">Cancel</span></div>
+  </div>
+</section>
+
+</div>
+<script>
+const P={
+play:'<polygon points="6 3 20 12 6 21 6 3"/>',
+clock:'<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+plug:'<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
+terminal:'<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2"/>',
+shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+split:'<path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/>',
+user:'<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+flowicon:'<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>',
+ccheck:'<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+cx:'<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+cstop:'<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+calert:'<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+claude:'<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/>',
+pr:'<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/>',
+folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+activity:'<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+logs:'<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>',
+pencil:'<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+retry:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+compare:'<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/>',
+fork:'<circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/>',
+history:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+right:'<path d="m9 18 6-6-6-6"/>',down:'<path d="m6 9 6 6 6-6"/>',
+search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+alert:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+pause:'<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
+x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',check:'<path d="M20 6 9 17l-5-5"/>',
+info:'<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+ext:'<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+cols:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>',
+layers:'<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+move:'<path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/>',
+dollar:'<line x1="12" x2="12" y1="2" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+repeat:'<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+diff:'<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/>',
+radio:'<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>',
+save:'<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
+equal:'<line x1="5" x2="19" y1="9" y2="9"/><line x1="5" x2="19" y1="15" y2="15"/>',
+filter:'<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+link:'<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+eye:'<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
+skip:'<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/>',
+power:'<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+sparkle:'<path d="M9.94 14.06 4 20M14 4l1.5 4.5L20 10l-4.5 1.5L14 16l-1.5-4.5L8 10l4.5-1.5z"/>'
+}
+const ic=(n,s=16,c='')=>`<svg class="i ${c}" viewBox="0 0 24 24" style="width:${s}px;height:${s}px">${P[n]||''}</svg>`
+const TYPE_ICON={trigger:'play',agent:'claude',script:'terminal',gate:'shield',decision:'split',store:'pr',human:'user',subflow:'flowicon',end:'ccheck'}
+const KIND={trigger:'term',end:'term',agent:'proc',script:'proc',gate:'prep',decision:'dia',store:'cyl',human:'man',subflow:'pre'}
+const SIZE={term:[188,52],proc:[188,60],prep:[196,60],dia:[176,88],cyl:[188,70],man:[200,60],pre:[196,60]}
+const COL=t=>`var(--n-${t})`
+function shapePath(k,w,h,t){
+  const r=k==='term'?h/2:(t==='agent'?14:t==='agentS'?10:t==='script'?3:t==='subflow'?5:3), s=Math.min(h*.3,20), l=Math.min(h*.15,7)
+  if(k==='prep')return `M${s},0 H${w-s} L${w},${h/2} L${w-s},${h} H${s} L0,${h/2} Z`
+  if(k==='dia')return `M${w/2},0 L${w},${h/2} L${w/2},${h} L0,${h/2} Z`
+  if(k==='man')return `M0,0 H${w} L${w-s},${h} H${s} Z`
+  if(k==='cyl')return `M0,${l} A${w/2},${l} 0 0 1 ${w},${l} V${h-l} A${w/2},${l} 0 0 1 0,${h-l} Z`
+  return `M${r},0 H${w-r} A${r},${r} 0 0 1 ${w},${r} V${h-r} A${r},${r} 0 0 1 ${w-r},${h} H${r} A${r},${r} 0 0 1 0,${h-r} V${r} A${r},${r} 0 0 1 ${r},0 Z`
+}
+const PIPS={ok:'<circle cx="9" cy="9" r="9" fill="#7be0a6"/><path d="M5.6 9.3 L8 11.6 L12.4 6.8" stroke="#111113" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+fail:'<circle cx="9" cy="9" r="9" fill="#ff6b4e"/><path d="M6.2 6.2 L11.8 11.8 M11.8 6.2 L6.2 11.8" stroke="#111113" stroke-width="2.2" fill="none" stroke-linecap="round"/>',
+run:'<circle cx="9" cy="9" r="8.5" fill="#24242a" stroke="#3a3a42"/><circle cx="9" cy="9" r="5" stroke="#ececf1" stroke-width="2.2" fill="none" stroke-dasharray="23.56 31.42" stroke-linecap="round"/>',
+wait:'<circle cx="9" cy="9" r="9" fill="#f7e463"/><circle cx="9" cy="9" r="4.5" stroke="#111113" stroke-width="1.6" fill="none"/><path d="M9 6.6 V9 L10.7 10.2" stroke="#111113" stroke-width="1.6" fill="none"/>'}
+const DIFF={add:['#7be0a6','＋'],chg:['#f7e463','～'],del:['#ff6b4e','－']}
+function renderNode(el){
+  const t=el.dataset.t,k=KIND[t],[w,h]=SIZE[k],st=el.dataset.s,df=el.dataset.d,sel='sel' in el.dataset
+  const failEnd=t==='end'&&el.dataset.out==='failed'
+  el.style.left=el.dataset.x+'px';el.style.top=el.dataset.y+'px';el.style.width=w+'px';el.style.height=h+'px'
+  let line=COL(t),fill=`color-mix(in oklab,${COL(t)} 6%,#1a1a1f)`,dash='',sw=t==='end'?3:1.5
+  if(st==='fail'||failEnd&&st){line='#ff6b4e';fill='color-mix(in oklab,#ff6b4e 13%,#1a1a1f)'}
+  if(df){line=DIFF[df][0];fill=`color-mix(in oklab,${line} 10%,#1a1a1f)`;sw=2;if(df==='del')dash='stroke-dasharray="6 4"'}
+  const d=shapePath(k,w,h,t)
+  let svg=`<svg class="shape" width="${w}" height="${h}">${sel?`<path d="${d}" fill="none" stroke="#ececf1" stroke-width="7" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#111113" stroke-width="4"/>`:''}<path d="${d}" fill="${fill}" stroke="${line}" stroke-width="${sw}" ${dash} stroke-linejoin="round"/>`
+  if(k==='cyl'){const l=7;svg+=`<path d="M0,${l} A${w/2},${l} 0 0 0 ${w},${l}" fill="none" stroke="${line}" stroke-width="${sw}"/>`}
+  if(k==='pre')svg+=`<path d="M10,0 V${h} M${w-10},0 V${h}" stroke="${line}" stroke-width="${sw}"/>`
+  svg+='</svg>'
+  const chipBg=failEnd?'#ff6b4e':(df==='del'?'#5a5a64':COL(t))
+  const ico=t==='end'?(failEnd?'cx':'ccheck'):(el.dataset.i||TYPE_ICON[t])
+  let face
+  if(k==='dia'){face=`<span class="chip" style="left:${(w-24)/2}px;top:${h/2-24-12}px;width:24px;height:24px;border-radius:6.5px;background:${chipBg}"><svg viewBox="0 0 24 24">${P[ico]}</svg></span><div class="tx" style="left:${(w-112)/2}px;top:${h/2+15-8}px;width:112px;height:16px"><h3 style="text-align:center;-webkit-line-clamp:1">${el.dataset.l}</h3></div>`}
+  else{const past=k==='term'?10:k==='prep'?14:k==='man'?6:k==='pre'?10:0,cl=13+past,top=(h-26)/2+(k==='cyl'?3:0),right={term:26,proc:13,cyl:13,pre:23,prep:46,man:64}[k]
+    const sub=el.dataset.sub?`<span class="mono trunc" style="font-size:10.5px;line-height:14px;color:#9a9aa6">${el.dataset.sub}</span>`:`<span class="ty" style="color:${COL(t)}">${t}</span>`
+    face=`<span class="chip" style="left:${cl}px;top:${top}px;width:26px;height:26px;border-radius:7px;background:${chipBg}"><svg viewBox="0 0 24 24">${P[ico]}</svg></span><div class="tx" style="left:${cl+36}px;top:${(h-44)/2+(k==='cyl'?3:0)}px;width:${w-right-cl-36}px;height:44px"><h3>${el.dataset.l}</h3>${sub}</div>`}
+  let extra=''
+  if(st&&PIPS[st]){const px=k==='dia'?w*0.75-9:k==='term'?w-h/2+h/2*0.7-9:w-9,py=k==='dia'?h*0.25-9:k==='term'?h/2-h/2*0.7-9:-9;extra+=`<svg class="pip" viewBox="0 0 18 18" style="left:${px}px;top:${py}px">${PIPS[st]}</svg>`}
+  if(df)extra+=`<span class="dbadge" style="background:${DIFF[df][0]}">${DIFF[df][1]}</span>`
+  if(el.dataset.visits)extra+=`<span class="cnt-badge" style="${el.dataset.vc?'background:'+el.dataset.vc:''}">${el.dataset.visits}</span>`
+  el.innerHTML=svg+face+extra
+  if(st==='un')el.classList.add('un')
+  if(df==='del')el.style.opacity=.75
+}
+function port(el,p){const x=+el.dataset.x,y=+el.dataset.y,[w,h]=SIZE[KIND[el.dataset.t]]
+  if(p==='in')return[x,y+h/2]; if(p==='bottom')return[x+w/2,y+h]; if(p==='top')return[x+w/2,y]; if(p==='inb')return[x+w/2,y+h]; return[x+w,y+h/2]}
+function orth(pts,r=10){let d=`M${pts[0][0]},${pts[0][1]}`
+  for(let i=1;i<pts.length-1;i++){const [px,py]=pts[i-1],[x,y]=pts[i],[nx,ny]=pts[i+1]
+    const d1=Math.hypot(x-px,y-py),d2=Math.hypot(nx-x,ny-y),rr=Math.min(r,d1/2,d2/2)
+    const ax=x-(x-px)/d1*rr,ay=y-(y-py)/d1*rr,bx=x+(nx-x)/d2*rr,by=y+(ny-y)/d2*rr
+    d+=` L${ax},${ay} Q${x},${y} ${bx},${by}`}
+  const l=pts[pts.length-1];return d+` L${l[0]},${l[1]}`}
+function renderEdges(vp){
+  const svgs=vp.querySelectorAll('svg.edges');svgs.forEach(svg=>{
+  const nodes={};vp.querySelectorAll('.node').forEach(n=>nodes[n.dataset.id]=n)
+  let out='<defs>'+['edge','taken','ok','err','warn'].map(c=>`<marker id="m-${c}-${svg.dataset.k||''}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="${{edge:'#5a5a64',taken:'#c3c7ff',ok:'#7be0a6',err:'#ff6b4e',warn:'#f7e463'}[c]}"/></marker>`).join('')+'</defs>',labels=''
+  svg.dataset.e.split(';').map(s=>s.trim()).filter(Boolean).forEach(spec=>{
+    // a[.port]>b [|label] [#class] [@dy]
+    let m=spec.match(/^([\w-]+)(?:\.(\w+))?>([\w-]+)(?:\.(\w+))?\s*(?:(?:\||::)([^#@]*))?\s*(?:#(\w*))?\s*(?:@(-?\d+))?$/);if(!m)return
+    const [,a,ap,b,bp,lab,cls,dy]=m,A=nodes[a],B=nodes[b];if(!A||!B)return
+    const s=port(A,ap==='b'?'bottom':'out'),e=port(B,bp==='b'?'inb':'in')
+    let pts
+    if(ap==='b'&&bp==='b'){const yy=Math.max(s[1],e[1])+(+dy||40);pts=[s,[s[0],yy],[e[0],yy],e]}
+    else if(ap==='b'){pts=[s,[s[0],e[1]],e]}
+    else if(e[0]>s[0]+20){const mx=(s[0]+e[0])/2;pts=Math.abs(e[1]-s[1])<1?[s,e]:[s,[mx,s[1]],[mx,e[1]],e]}
+    else{const yy=Math.max(s[1],e[1])+(+dy||60);pts=[s,[s[0]+18,s[1]],[s[0]+18,yy],[e[0]-18,yy],[e[0]-18,e[1]],e]}
+    const c=cls||'edge',col={edge:'#5a5a64',taken:'#c3c7ff',ok:'#7be0a6',err:'#ff6b4e',warn:'#f7e463',del:'#ff6b4e',add:'#7be0a6',fail:'#ff6b4e',dim:'#3a3a42'}[c],mk={del:'err',add:'ok',fail:'err',dim:'edge'}[c]||c
+    const dash=(c==='del'||c==='fail')?'stroke-dasharray="6 4"':'',wdt=(c==='taken'||c==='add')?2:1.5
+    out+=`<path d="${orth(pts)}" fill="none" stroke="${col}" stroke-width="${wdt}" ${dash} marker-end="url(#m-${mk}-${svg.dataset.k||''})"/>`
+    if(lab){const mid=pts.length>3?[(pts[Math.floor(pts.length/2)-1][0]+pts[Math.floor(pts.length/2)][0])/2,(pts[Math.floor(pts.length/2)-1][1]+pts[Math.floor(pts.length/2)][1])/2]:[(s[0]+e[0])/2,(s[1]+e[1])/2];labels+=`<span class="elabel" style="left:${mid[0]}px;top:${mid[1]}px;${['del','add','fail','err','ok','warn'].includes(c)?'color:'+col:''}">${lab.trim()}</span>`}
+  })
+  svg.innerHTML=out;svg.setAttribute('width',4000);svg.setAttribute('height',3000);svg.style.cssText='position:absolute;left:0;top:0;overflow:visible;pointer-events:none'
+  svg.insertAdjacentHTML('afterend',labels)})
+}
+document.querySelectorAll('.vp').forEach(vp=>{vp.style.transform=`translate(${vp.dataset.tx||0}px,${vp.dataset.ty||0}px) scale(${vp.dataset.z||1})`;vp.querySelectorAll('.node').forEach(renderNode);renderEdges(vp)})
+document.querySelectorAll('[data-ic]').forEach(e=>{e.outerHTML=ic(e.dataset.ic,+(e.dataset.s||16),e.className)})
+document.querySelectorAll('header[data-nav]').forEach(h=>{const on=h.dataset.nav,logs='logs' in h.dataset||on==='logs'
+  h.classList.add('nav');h.insertAdjacentHTML('afterbegin',`<span class="logo">fl0</span><span class="folder">${ic('folder',13)}widgets</span><span class="tab ${on==='flows'?'on':''}">${ic('flowicon',15)}Flows</span><span class="tab ${on==='runs'?'on':''}">${ic('activity',15)}Runs <span class="cnt">2</span></span>${logs?`<span class="tab ${on==='logs'?'on':''}">${ic('logs',15)}Logs</span>`:''}<span style="width:4px"></span>`)})
+document.querySelectorAll('.pal').forEach(el=>{const t=el.dataset.t,k=KIND[t],w=62,h=k==='dia'?44:42,d=shapePath(k,w,h,t).replace(/A\d+(\.\d+)?,\d+(\.\d+)? 0 0 1/g,m=>m)
+  const svg=`<svg width="${w}" height="${h}" style="overflow:visible"><path d="${shapePath(k,w,h,t==='agent'?'agentS':t)}" fill="color-mix(in oklab,${COL(t)} 6%,#1a1a1f)" stroke="${COL(t)}" stroke-width="${t==='end'?2.5:1.5}"/>${k==='pre'?`<path d="M7,0 V${h} M${w-7},0 V${h}" stroke="${COL(t)}" stroke-width="1.5"/>`:''}${k==='cyl'?`<path d="M0,6 A31,6 0 0 0 62,6" fill="none" stroke="${COL(t)}" stroke-width="1.5"/>`:''}</svg>`
+  el.innerHTML=`<div style="position:relative;width:${w}px;height:${h}px;flex-shrink:0">${svg}<span style="position:absolute;left:${(w-22)/2}px;top:${(h-22)/2}px;width:22px;height:22px;border-radius:6px;background:${COL(t)};display:flex;align-items:center;justify-content:center;color:#111113"><svg viewBox="0 0 24 24" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round">${P[TYPE_ICON[t]]}</svg></span></div><div><div class="b">${t}</div><div class="sm" style="color:#b4b4bf">${el.dataset.d}</div></div>`})
+
+</script></body></html>

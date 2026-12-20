@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Compare two Runs (design)</title>
+<style>
+:root{--b1:#111113;--b2:#18181b;--b3:#2a2a2f;--bc:#ececf1;--dim:#9a9aa6;--faint:#6b6b76;--pri:#8592ff;--sec:#4fc1c6;--ok:#7be0a6;--warn:#f7e463;--err:#ff6b4e;--neutral:#202024;
+--n-trigger:#dfe4ff;--n-agent:#8592ff;--n-script:#4fc1c6;--n-gate:#f5a24b;--n-decision:#f7e463;--n-store:#56a8f5;--n-human:#e58fd0;--n-subflow:#aab3d8;--n-end:#8fd49a;
+--edge:#5a5a64;--taken:#c3c7ff;--fill:#1a1a1f;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;scrollbar-color:var(--b3) transparent}
+html,body{background:#060607;color:var(--bc);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.4}
+.doc{padding:24px 0 60px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.doc>h1{font-size:18px;width:1440px}.doc>p.lead{width:1440px;color:var(--dim);margin-bottom:12px}
+.doc>h2{width:1440px;font-size:14px;color:var(--dim);font-weight:600;margin-top:28px}
+.doc>h2 code{color:var(--bc)}
+.screen{width:1440px;height:900px;background:var(--b1);position:relative;overflow:hidden;display:flex;flex-direction:column;border:0}
+.mono{font-family:var(--mono)}.dim{color:var(--dim)}.faint{color:var(--faint)}.ok{color:var(--ok)}.err{color:var(--err)}.warn{color:var(--warn)}.pri{color:var(--pri)}
+.sm{font-size:12px}.xs{font-size:11px}.b{font-weight:600}.row{display:flex;align-items:center;gap:8px}.col{display:flex;flex-direction:column}.grow{flex:1;min-width:0}.trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0;vertical-align:-3px}
+/* nav */
+.nav{height:64px;flex-shrink:0;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--b3);background:var(--b1)}
+.logo{font-weight:800;font-size:21px;letter-spacing:-.5px;margin-right:4px}
+.folder{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:12px;padding:3px 8px;border-radius:6px;background:var(--b2);color:var(--bc)}
+.tab{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:6px;color:var(--dim);font-size:14px}
+.tab.on{background:var(--b2);color:var(--bc)}
+.cnt{font-size:11px;background:var(--pri);color:var(--b1);border-radius:5px;padding:0 6px;line-height:16px}
+.sp{flex:1}
+/* controls */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:6px;font-size:13px;font-weight:600;border:1px solid var(--b3);background:var(--b2);color:var(--bc);white-space:nowrap}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:var(--b1)}
+.btn.ghost{background:transparent;border-color:transparent}
+.btn.soft{background:var(--neutral);border-color:var(--neutral)}
+.btn.okb{background:var(--ok);border-color:var(--ok);color:var(--b1)}
+.btn.errout{border-color:color-mix(in oklab,var(--err) 55%,transparent);color:var(--err);background:color-mix(in oklab,var(--err) 8%,transparent)}
+.btn.dis{opacity:.4}
+.btn.sm{height:28px;padding:0 10px;font-size:12px}.btn.xs{height:24px;padding:0 8px;font-size:12px;font-weight:500}
+.btn.sq{width:28px;padding:0}
+.seg{display:inline-flex;border:1px solid var(--b3);border-radius:6px;overflow:hidden}.seg span{padding:0 10px;height:30px;display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--dim)}.seg span.on{background:var(--b3);color:var(--bc)}
+.seg.sm span{height:24px;font-size:12px;padding:0 8px}
+.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:6px;font-size:12px;border:1px solid var(--b3);color:var(--bc);white-space:nowrap;font-weight:500}
+.badge.sm{height:18px;font-size:11px;padding:0 6px}
+.badge.ok{background:var(--ok);border-color:var(--ok);color:var(--b1)}.badge.err{background:var(--err);border-color:var(--err);color:var(--b1)}.badge.warn{background:var(--warn);border-color:var(--warn);color:var(--b1)}.badge.pri{background:var(--pri);border-color:var(--pri);color:var(--b1)}
+.badge.okl{color:var(--ok);border-color:color-mix(in oklab,var(--ok) 45%,transparent);background:color-mix(in oklab,var(--ok) 10%,transparent)}
+.badge.errl{color:var(--err);border-color:color-mix(in oklab,var(--err) 45%,transparent);background:color-mix(in oklab,var(--err) 10%,transparent)}
+.badge.warnl{color:var(--warn);border-color:color-mix(in oklab,var(--warn) 45%,transparent);background:color-mix(in oklab,var(--warn) 10%,transparent)}
+.badge.pril{color:#b9c0ff;border-color:color-mix(in oklab,var(--pri) 50%,transparent);background:color-mix(in oklab,var(--pri) 12%,transparent)}
+.badge.ghost{background:var(--b3);border-color:var(--b3)}
+.input,.select{height:36px;border:1px solid var(--b3);background:var(--b1);border-radius:6px;padding:0 12px;display:flex;align-items:center;gap:8px;font-size:14px;color:var(--bc)}
+.input.sm,.select.sm{height:30px;font-size:13px;padding:0 10px}
+.input.bad{border-color:var(--err)}.input.focus{border-color:var(--pri);box-shadow:0 0 0 2px color-mix(in oklab,var(--pri) 30%,transparent)}
+.select::after{content:"";margin-left:auto;border:4px solid transparent;border-top:5px solid var(--bc);transform:translateY(2px)}
+.label{font-size:13px;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:6px}
+.hint{font-size:12px;color:var(--dim);margin-top:5px}.hint.err{color:var(--err)}
+.chk{width:16px;height:16px;border:1.5px solid var(--faint);border-radius:4px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.chk.on{background:var(--pri);border-color:var(--pri);color:var(--b1)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}
+.card{background:var(--b2);border:1px solid var(--b3);border-radius:8px}
+.tip{position:absolute;background:#2f2f36;color:var(--bc);font-size:12px;padding:6px 9px;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.5);z-index:30;max-width:300px}
+.tip::before{content:"";position:absolute;left:var(--ax,16px);top:-5px;border:5px solid transparent;border-top:0;border-bottom-color:#2f2f36}
+.modal-back{position:absolute;inset:64px 0 0 0;background:rgba(0,0,0,.55);z-index:20}
+.modal{position:absolute;z-index:21;background:var(--b2);border:1px solid var(--b3);border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.6);padding:20px}
+.modal h3{font-size:16px;margin-bottom:14px;display:flex;align-items:center;gap:8px}
+.pop{position:absolute;z-index:21;background:var(--b2);border:1px solid #3a3a42;border-radius:8px;box-shadow:0 14px 40px rgba(0,0,0,.6);padding:14px}
+.alert{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:6px;font-size:12.5px;border:1px solid var(--b3);background:var(--b1)}
+.alert.err{border-color:color-mix(in oklab,var(--err) 45%,transparent);background:color-mix(in oklab,var(--err) 8%,var(--b1));color:#ffb4a5}
+.alert.warn{border-color:color-mix(in oklab,var(--warn) 40%,transparent);background:color-mix(in oklab,var(--warn) 6%,var(--b1));color:#f3eaa6}
+.alert.info{border-color:color-mix(in oklab,var(--pri) 40%,transparent);background:color-mix(in oklab,var(--pri) 7%,var(--b1));color:#c9ceff}
+.strike{text-decoration:line-through;color:var(--faint)}
+/* layout */
+.body{flex:1;display:flex;min-height:0}
+.side{background:var(--b2);border-right:1px solid var(--b3);display:flex;flex-direction:column;min-height:0;flex-shrink:0}
+.rpanel{width:288px;flex-shrink:0;background:var(--b2);border-left:1px solid var(--b3);padding:16px;display:flex;flex-direction:column;gap:12px;position:relative}
+.insp{width:448px;flex-shrink:0;background:var(--b1);border-left:1px solid var(--b3);padding:20px 16px;display:flex;flex-direction:column;gap:12px;position:relative}
+.itabs{display:flex;gap:18px;border-bottom:1px solid var(--b3);margin:2px 0 4px}.itabs span{padding:6px 4px 8px;color:var(--dim);font-size:14px}.itabs span.on{color:var(--bc);border-bottom:2px solid var(--bc)}
+.sechd{position:relative;display:flex;justify-content:space-between;align-items:center;padding:8px 12px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:color-mix(in oklab,var(--bc) 60%,transparent)}
+.rrow{display:flex;gap:8px;padding:8px 12px;align-items:flex-start;position:relative}
+.rrow.sel{background:var(--b3);box-shadow:inset 3px 0 0 var(--pri)}
+.rrow .t{font-size:14px}.rrow .m{font-size:12px;color:color-mix(in oklab,var(--bc) 50%,transparent)}
+.stats{background:var(--b1);border-radius:8px}.stat{padding:8px 24px;border-bottom:1px solid var(--b3)}.stat:last-child{border:0}
+.stat .st{font-size:12px;color:color-mix(in oklab,var(--bc) 60%,transparent)}.stat .sv{font-size:18px;font-weight:800}
+.steps{list-style:none;display:flex;flex-direction:column}
+.steps li{display:flex;align-items:center;gap:12px;height:56px;position:relative;font-size:14px}
+.steps li::before{content:"";position:absolute;left:15px;top:-28px;height:56px;width:8px;background:var(--ok);z-index:0}
+.steps li:first-child::before{display:none}
+.steps li .dot{width:32px;height:32px;border-radius:50%;background:var(--ok);color:var(--b1);display:flex;align-items:center;justify-content:center;font-size:13px;z-index:1;flex-shrink:0;margin-left:3px}
+.steps li.fail .dot{background:var(--err)}.steps li.run .dot{background:var(--b3);color:var(--bc)}.steps li.todo .dot{background:var(--b3);color:var(--dim)}
+.steps li.run::before,.steps li.todo::before{background:var(--b3)}
+.steps li.pick span.l{color:var(--pri);font-weight:600}
+/* meter */
+.meter{height:8px;border-radius:4px;background:var(--b3);position:relative;overflow:visible}
+.meter>i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--ok)}
+.meter.hot>i{background:var(--err)}
+.meter>b{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--pri);border-radius:1px}
+.meter.thin{height:4px}.meter.thin>b{top:-3px;bottom:-3px}
+/* canvas */
+.cv{flex:1;position:relative;overflow:hidden;background:var(--b1);min-width:0}
+.cv.dots{background-image:radial-gradient(#26262c 1px,transparent 1px);background-size:20px 20px}
+.vp{position:absolute;left:0;top:0;transform-origin:0 0}
+.node{position:absolute}
+.node svg.shape{position:absolute;inset:0;overflow:visible}
+.node .chip{position:absolute;display:flex;align-items:center;justify-content:center;color:#111113}
+.node .chip svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round}
+.node .tx{position:absolute;display:flex;flex-direction:column;justify-content:center}
+.node h3{font-size:13px;line-height:15px;font-weight:600;color:var(--bc);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.node .ty{font-size:11px;line-height:14px;font-weight:500}
+.node .pip{position:absolute;width:18px;height:18px}
+.node.un{opacity:.38}
+.node .dbadge{position:absolute;top:-9px;right:-9px;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:var(--b1)}
+.node .cnt-badge{position:absolute;bottom:-9px;right:14px;font-size:11px;font-weight:700;padding:0 6px;border-radius:9px;line-height:17px;background:var(--err);color:var(--b1)}
+.ctrls{position:absolute;left:16px;bottom:16px;display:flex;flex-direction:column;background:var(--b2);border:1px solid var(--b3);border-radius:4px}
+.ctrls span{width:26px;height:26px;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--b3);color:var(--bc)}.ctrls span:last-child{border:0}
+.minimap{position:absolute;right:16px;bottom:16px;width:200px;height:130px;background:var(--b2);border-radius:4px}
+.elabel{position:absolute;font-size:11px;padding:0 5px;border-radius:4px;background:var(--b1);color:var(--bc);white-space:nowrap;transform:translate(-50%,-50%);line-height:16px}
+table.t{width:100%;border-collapse:collapse;font-size:13px}
+table.t th{text-align:left;font-weight:600;color:var(--dim);font-size:12px;padding:7px 10px;border-bottom:1px solid var(--b3)}
+table.t td{padding:8px 10px;border-bottom:1px solid #222227;vertical-align:middle}
+table.t tr.sel td{background:#1f1f25}
+.old{color:#ff9d88;background:color-mix(in oklab,var(--err) 14%,transparent);border-radius:4px;padding:0 4px;font-family:var(--mono);font-size:12px}
+.new{color:#a6f0c4;background:color-mix(in oklab,var(--ok) 14%,transparent);border-radius:4px;padding:0 4px;font-family:var(--mono);font-size:12px}
+.code{font-family:var(--mono);font-size:12px;background:var(--b1);border:1px solid var(--b3);border-radius:6px;padding:10px 12px;white-space:pre;line-height:1.55;color:#d6d6de;overflow:hidden}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--pri);border-right-color:transparent;flex-shrink:0;display:inline-block}
+.rrow>.lead{margin-top:2px;flex-shrink:0}
+.rmeter{display:flex;align-items:center;gap:8px;margin-top:6px}.rmeter .meter{flex:1}
+.pending{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--warn)}
+.pending::before{content:"";width:10px;height:10px;border-radius:50%;border:1.5px solid var(--warn);border-right-color:transparent}
+.input.bad.focus{border-color:var(--err)}
+.input,.select{white-space:nowrap;overflow:hidden}
+
+
+.ckrow{display:flex;gap:10px;padding:9px 12px;align-items:flex-start;border-bottom:1px solid #1f1f24}
+.ckrow.on{background:#1d1d24}
+.ckrow .t{font-size:14px}.ckrow .m{font-size:12px;color:color-mix(in oklab,var(--bc) 50%,transparent)}
+.ckrow .chk{margin-top:3px}
+.pickbar{display:flex;align-items:center;gap:8px;padding:8px 12px;background:color-mix(in oklab,var(--pri) 12%,var(--b2));border-bottom:1px solid color-mix(in oklab,var(--pri) 40%,transparent)}
+.rh{display:flex;align-items:center;gap:8px;font-size:13px}
+.rid{font-family:var(--mono);font-weight:700}
+.ra{color:#b9c0ff}.rb{color:#8fe3e6}
+.tagA,.tagB{font-family:var(--mono);font-size:11px;font-weight:800;border-radius:4px;padding:0 5px;color:var(--b1)}
+.tagA{background:var(--pri)}.tagB{background:var(--sec)}
+.cmp td .cell{display:flex;gap:10px;align-items:center;font-family:var(--mono);font-size:12.5px}
+.cmp td .cell .v{width:30px;color:var(--dim)}
+.cmp td .cell .tm{width:44px}
+.delta{font-family:var(--mono);font-size:12.5px}
+.vbadge{display:inline-flex;gap:6px;align-items:center;font-size:12px;padding:0 8px;height:24px;border-radius:6px;border:1px solid color-mix(in oklab,var(--warn) 45%,transparent);color:var(--warn);background:color-mix(in oklab,var(--warn) 7%,transparent)}
+.od{font-family:var(--mono);font-size:12.5px;line-height:21px}
+.od .l{display:grid;grid-template-columns:34px 1fr;white-space:pre-wrap}
+.od .l>span:first-child{color:var(--faint);text-align:right;padding-right:10px}
+.od .l.del{background:color-mix(in oklab,var(--err) 12%,transparent)}.od .l.add{background:color-mix(in oklab,var(--ok) 11%,transparent)}
+.od mark{background:color-mix(in oklab,var(--err) 40%,transparent);color:#ffd2c8;border-radius:3px}
+.od .add mark{background:color-mix(in oklab,var(--ok) 38%,transparent);color:#d9ffe9}
+.cvlabel{position:absolute;left:12px;top:10px;z-index:3}
+
+</style></head>
+<body><div class="doc">
+<!--title: Compare two Runs (design)-->
+
+<h1>Compare two Runs</h1>
+<p class="lead">Two Runs of a Flow side by side: the path each took, and each Node's status, visits, time, cost and output. Each screen is 1440×900; the PNG beside this file is a screenshot of it.</p>
+
+<h2><code>01-runs-pick-two</code> On the Runs page, tick two Runs and press Compare</h2>
+<section class="screen" data-shot="01-runs-pick-two">
+  <header data-nav="runs" data-logs></header>
+  <div class="body">
+    <aside class="side" style="width:340px">
+      <div style="padding:8px;border-bottom:1px solid var(--b3)"><div class="select sm">ticket-to-pr</div></div>
+      <div class="pickbar"><span class="sm b">2 Runs ticked</span><span class="tagA">A</span><span class="tagB">B</span><span class="sp"></span><span class="btn sm ghost">Clear</span><span class="btn sm pri"><span data-ic="compare" data-s="14"></span>Compare</span></div>
+      <div class="sechd">Ended <span class="badge sm ghost">96</span></div>
+      <div class="ckrow"><span class="chk"></span><span data-ic="cstop" class="faint" style="margin-top:2px"></span><div class="grow"><div class="t trunc">PROJ-12 Retry uploads on timeout</div><div class="m trunc">v18 · 1h ago · 38m 10s · $12.51</div></div></div>
+      <div class="ckrow on"><span class="chk on" style="background:var(--sec);border-color:var(--sec)"><span data-ic="check" data-s="11"></span></span><span data-ic="cx" class="err" style="margin-top:2px"></span><div class="grow"><div class="t trunc">PROJ-9 Paginate search results</div><div class="m trunc"><span class="tagB">B</span> v18 · 2h ago · 31m 02s · $9.80</div></div></div>
+      <div class="ckrow"><span class="chk"></span><span data-ic="ccheck" class="ok" style="margin-top:2px"></span><div class="grow"><div class="t trunc">PROJ-8 Sort tags alphabetically</div><div class="m trunc">v18 · 3h ago · 12m 40s · $2.90</div></div></div>
+      <div class="ckrow on"><span class="chk on"><span data-ic="check" data-s="11"></span></span><span data-ic="ccheck" class="ok" style="margin-top:2px"></span><div class="grow"><div class="t trunc">PROJ-7 Dark mode toggle</div><div class="m trunc"><span class="tagA">A</span> v17 · 3h ago · 14m 05s · $3.10</div></div></div>
+      <div class="ckrow"><span class="chk"></span><span data-ic="ccheck" class="ok" style="margin-top:2px"></span><div class="grow"><div class="t trunc">PROJ-6 Keyboard shortcuts help</div><div class="m trunc">v17 · 4h ago · 31m 40s · $9.10</div></div></div>
+      <div class="ckrow"><span class="chk"></span><span data-ic="cx" class="err" style="margin-top:2px"></span><div class="grow"><div class="t trunc">PROJ-5 Remove legacy export</div><div class="m trunc">v16 · 5h ago · 31m 40s · $8.05</div></div></div>
+      <div class="ckrow"><span class="chk"></span><span data-ic="ccheck" class="ok" style="margin-top:2px"></span><div class="grow"><div class="t trunc">PROJ-4 Faster thumbnail cache</div><div class="m trunc">v16 · 6h ago · 18m 22s · $4.40</div></div></div>
+      <div class="ckrow"><span class="chk"></span><span data-ic="ccheck" class="ok" style="margin-top:2px"></span><div class="grow"><div class="t trunc">PROJ-3 Empty state for search</div><div class="m trunc">v16 · 7h ago · 9m 51s · $1.95</div></div></div>
+    </aside>
+    <div class="cv"><div class="vp" data-z=".74" data-tx="34" data-ty="290">
+<svg class="edges" data-k="a" data-e="trig>triage#taken; triage>build#taken; build>tests#taken; tests>review|pass#taken@-100; review>appr#taken; appr>pr|yes#; pr>end#; appr.b>review.b|no ×3#taken@40"></svg>
+<div class="node" data-id="trig" data-t="trigger" data-i="plug" data-l="Ticket ready" data-sub="tracker · PROJ" data-x="0" data-y="4" data-s="ok"></div>
+<div class="node" data-id="triage" data-t="agent" data-l="Triage" data-x="260" data-y="0" data-s="ok"></div>
+<div class="node" data-id="build" data-t="agent" data-l="Build" data-x="520" data-y="0" data-s="ok"></div>
+<div class="node" data-id="tests" data-t="gate" data-l="Tests pass" data-x="780" data-y="0" data-s="ok"></div>
+<div class="node" data-id="review" data-t="agent" data-l="Code review" data-x="0" data-y="200" data-s="fail" data-visits="×4" ></div>
+<div class="node" data-id="appr" data-t="decision" data-l="Approved?" data-x="266" data-y="186" data-s="ok"></div>
+<div class="node" data-id="pr" data-t="store" data-l="Open PR" data-sub="github · pr.open" data-x="520" data-y="195" data-s="un"></div>
+<div class="node" data-id="end" data-t="end" data-l="PR opened" data-x="780" data-y="204" data-s="un"></div>
+</div>
+<div class="ctrls"><span>＋</span><span>－</span><span>⤢</span></div></div>
+    <aside class="rpanel">
+      <div class="row"><h2 class="grow trunc" style="font-size:14px">PROJ-9 Paginate search results</h2><span class="btn ghost xs sq">✕</span></div>
+      <div class="stats">
+  <div class="stat"><div class="st">Status</div><div class="sv row" style="justify-content:space-between;color:var(--err)">failed <span class="btn xs pri">↻ Retry</span></div></div>
+  <div class="stat"><div class="st">Duration</div><div class="sv">31m 02s</div></div>
+</div>
+
+      <ul class="steps">
+<li><span class="dot">1</span><span class="l">Ticket ready</span></li>
+<li><span class="dot">2</span><span class="l">Triage</span></li>
+<li class=""><span class="dot">3</span><span class="l">Build</span></li>
+<li class=""><span class="dot">4</span><span class="l">Tests pass</span></li>
+<li class="fail pick"><span class="dot">5</span><span class="l">Code review</span></li>
+<li class=""><span class="dot">6</span><span class="l">Approved?</span></li>
+</ul>
+
+    </aside>
+  </div>
+</section>
+
+<h2><code>02-compare-view</code> The compare view: two Run canvases, pan and zoom together, each lighting its own path; a per-Node table with Δ; a badge when the versions differ</h2>
+<section class="screen" data-shot="02-compare-view">
+  <header data-nav="runs" data-logs></header>
+  <div style="height:48px;flex-shrink:0;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--b3);background:var(--b2)">
+    <span class="btn xs ghost">← Runs</span><span class="b sm">ticket-to-pr</span><span class="vbadge"><span data-ic="alert" data-s="12"></span>different versions: v17 ≠ v18 <span class="pri" style="margin-left:4px">compare versions →</span></span><span class="sp"></span><span class="btn xs"><span data-ic="link" data-s="12"></span>pan &amp; zoom linked</span><span class="btn xs ghost sq">✕</span>
+  </div>
+  <div style="display:flex;height:350px;flex-shrink:0;border-bottom:1px solid var(--b3)">
+    <div class="cv" style="border-right:1px solid var(--b3)"><div class="cvlabel rh"><span class="tagA">A</span><span class="rid ra">a1b2c3d4</span><span class="badge sm ghost">v17</span><span class="ok row" style="gap:4px"><span data-ic="ccheck" data-s="14"></span>succeeded</span><span class="mono dim">14m · $3.10</span><span class="dim">PROJ-7</span></div><div class="vp" data-z=".6" data-tx="60" data-ty="90">
+<svg class="edges" data-k="l" data-e="trig>triage#taken; triage>build#taken; build>tests#taken; tests>review|pass#taken@-100; review>appr#taken; appr>pr|yes#taken; pr>end#taken; appr.b>review.b|no#@40"></svg>
+<div class="node" data-id="trig" data-t="trigger" data-i="plug" data-l="Ticket ready" data-sub="tracker · PROJ" data-x="0" data-y="4" data-s="ok"></div>
+<div class="node" data-id="triage" data-t="agent" data-l="Triage" data-x="260" data-y="0" data-s="ok"></div>
+<div class="node" data-id="build" data-t="agent" data-l="Build" data-x="520" data-y="0" data-s="ok"></div>
+<div class="node" data-id="tests" data-t="gate" data-l="Tests pass" data-x="780" data-y="0" data-s="ok"></div>
+<div class="node" data-id="review" data-t="agent" data-l="Code review" data-x="0" data-y="200" data-s="ok"  ></div>
+<div class="node" data-id="appr" data-t="decision" data-l="Approved?" data-x="266" data-y="186" data-s="ok"></div>
+<div class="node" data-id="pr" data-t="store" data-l="Open PR" data-sub="github · pr.open" data-x="520" data-y="195" data-s="ok"></div>
+<div class="node" data-id="end" data-t="end" data-l="PR opened" data-x="780" data-y="204" data-s="ok"></div>
+</div>
+</div>
+    <div class="cv"><div class="cvlabel rh"><span class="tagB">B</span><span class="rid rb">c3d4e5f6</span><span class="badge sm ghost">v18</span><span class="err row" style="gap:4px"><span data-ic="cx" data-s="14"></span>failed</span><span class="mono dim">31m · $9.80</span><span class="dim">PROJ-9</span></div><div class="vp" data-z=".6" data-tx="60" data-ty="90">
+<svg class="edges" data-k="r" data-e="trig>triage#taken; triage>build#taken; build>tests#taken; tests>review|pass#taken@-100; review>appr#taken; appr>pr|yes#; pr>end#; appr.b>review.b|no ×3#taken@40"></svg>
+<div class="node" data-id="trig" data-t="trigger" data-i="plug" data-l="Ticket ready" data-sub="tracker · PROJ" data-x="0" data-y="4" data-s="ok"></div>
+<div class="node" data-id="triage" data-t="agent" data-l="Triage" data-x="260" data-y="0" data-s="ok"></div>
+<div class="node" data-id="build" data-t="agent" data-l="Build" data-x="520" data-y="0" data-s="ok"></div>
+<div class="node" data-id="tests" data-t="gate" data-l="Tests pass" data-x="780" data-y="0" data-s="ok"></div>
+<div class="node" data-id="review" data-t="agent" data-l="Code review" data-x="0" data-y="200" data-s="fail" data-visits="×4" ></div>
+<div class="node" data-id="appr" data-t="decision" data-l="Approved?" data-x="266" data-y="186" data-s="ok"></div>
+<div class="node" data-id="pr" data-t="store" data-l="Open PR" data-sub="github · pr.open" data-x="520" data-y="195" data-s="un"></div>
+<div class="node" data-id="end" data-t="end" data-l="PR opened" data-x="780" data-y="204" data-s="un"></div>
+</div>
+<div class="ctrls" style="bottom:10px"><span>＋</span><span>－</span><span>⤢</span></div></div>
+  </div>
+  <div style="flex:1;padding:10px 18px;overflow:hidden">
+    <table class="t cmp">
+      <tr><th style="width:200px">Node</th><th><span class="tagA">A</span> <span class="mono">a1b2c3d4</span></th><th><span class="tagB">B</span> <span class="mono">c3d4e5f6</span></th><th>Δ</th></tr>
+      <tr><td>Ticket ready</td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">0.2s</span><span>—</span></div></td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">0.2s</span><span>—</span></div></td><td></td></tr>
+      <tr><td>Triage</td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">40s</span><span>$0.20</span></div></td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">38s</span><span>$0.21</span></div></td><td></td></tr>
+      <tr><td>Build</td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">6m</span><span>$1.90</span></div></td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">9m</span><span>$3.40</span></div></td><td class="delta warn">+3m · +$1.50</td></tr>
+      <tr><td>Tests pass</td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">52s</span><span>—</span></div></td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">1m</span><span>—</span></div></td><td></td></tr>
+      <tr class="sel"><td><b>Code review</b> <span class="faint">▸</span></td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">4m</span><span>$0.60</span></div></td><td><div class="cell"><span data-ic="cx" class="err" data-s="14"></span><span class="v" style="color:var(--err)">×4</span><span class="tm">19m</span><span>$5.90</span></div></td><td class="delta err">⚠ 3 more visits · +$5.30</td></tr>
+      <tr><td>Approved?</td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">2s</span><span>$0.01</span><span class="dim">→ yes</span></div></td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×3</span><span class="tm">6s</span><span>$0.03</span><span class="dim">→ no</span></div></td><td class="delta warn">other port</td></tr>
+      <tr><td>Open PR</td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">3s</span><span>—</span></div></td><td><div class="cell faint">— not reached</div></td><td class="delta dim">not reached in B</td></tr>
+      <tr><td>PR opened</td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">—</span><span>—</span></div></td><td><div class="cell faint">— not reached</div></td><td class="delta dim">not reached in B</td></tr>
+    </table>
+  </div>
+</section>
+
+<h2><code>03-node-outputs</code> A row opens that Node's output for both Runs, side by side, with a line diff</h2>
+<section class="screen" data-shot="03-node-outputs">
+  <header data-nav="runs" data-logs></header>
+  <div style="height:48px;flex-shrink:0;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--b3);background:var(--b2)">
+    <span class="btn xs ghost">← Runs</span><span class="b sm">ticket-to-pr</span><span class="vbadge"><span data-ic="alert" data-s="12"></span>different versions: v17 ≠ v18 <span class="pri" style="margin-left:4px">compare versions →</span></span><span class="sp"></span><span class="btn xs"><span data-ic="link" data-s="12"></span>pan &amp; zoom linked</span><span class="btn xs ghost sq">✕</span>
+  </div>
+  <div style="padding:10px 18px 0;flex-shrink:0">
+    <table class="t cmp">
+      <tr><th style="width:200px">Node</th><th><span class="tagA">A</span> <span class="mono">a1b2c3d4</span> <span class="badge sm ghost">v17</span></th><th><span class="tagB">B</span> <span class="mono">c3d4e5f6</span> <span class="badge sm ghost">v18</span></th><th>Δ</th></tr>
+      <tr><td>Build</td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">6m</span><span>$1.90</span></div></td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">9m</span><span>$3.40</span></div></td><td class="delta warn">+3m · +$1.50</td></tr>
+      <tr class="sel"><td><b>Code review</b> <span class="faint">▾</span></td><td><div class="cell"><span data-ic="ccheck" class="ok" data-s="14"></span><span class="v">×1</span><span class="tm">4m</span><span>$0.60</span></div></td><td><div class="cell"><span data-ic="cx" class="err" data-s="14"></span><span class="v" style="color:var(--err)">×4</span><span class="tm">19m</span><span>$5.90</span></div></td><td class="delta err">⚠ 3 more visits · +$5.30</td></tr>
+    </table>
+  </div>
+  <div class="row" style="padding:12px 18px 8px;gap:10px"><span class="tc" style="width:22px;height:22px;border-radius:6px;background:var(--n-agent);display:inline-flex;align-items:center;justify-content:center;color:#111"><span data-ic="claude" data-s="13"></span></span><b>Code review</b><span class="sm dim">output · last visit of each</span><span class="sp"></span><div class="seg sm"><span class="on">Last message</span><span>Output fields</span></div><div class="seg sm"><span>visit 1</span><span>2</span><span>3</span><span class="on">4</span></div></div>
+  <div class="body" style="padding:0 18px 18px;gap:0">
+    <div class="card grow od" style="border-radius:8px 0 0 8px;overflow:hidden">
+      <div class="rh" style="padding:8px 12px;border-bottom:1px solid var(--b3);font-family:ui-sans-serif,system-ui"><span class="tagA">A</span><span class="rid ra">a1b2c3d4</span><span class="dim">visit 1 of 1</span><span class="badge sm okl">→ yes</span></div>
+      <div style="padding:6px 0">
+      <div class="l"><span>1</span><span>Reviewed the diff against PROJ-7.</span></div>
+      <div class="l"><span>2</span><span></span></div>
+      <div class="l del"><span>3</span><span>The toggle <mark>is wired to the settings store and</mark></span></div>
+      <div class="l del"><span>4</span><span><mark>persists across reloads; tests cover both themes.</mark></span></div>
+      <div class="l"><span>5</span><span></span></div>
+      <div class="l del"><span>6</span><span>approved: <mark>true</mark></span></div>
+      </div>
+    </div>
+    <div class="card grow od" style="border-radius:0 8px 8px 0;border-left:0;overflow:hidden">
+      <div class="rh" style="padding:8px 12px;border-bottom:1px solid var(--b3);font-family:ui-sans-serif,system-ui"><span class="tagB">B</span><span class="rid rb">c3d4e5f6</span><span class="dim">visit 4 of 4</span><span class="badge sm errl">out of tries</span></div>
+      <div style="padding:6px 0">
+      <div class="l"><span>1</span><span>Reviewed the diff against PROJ-9.</span></div>
+      <div class="l"><span>2</span><span></span></div>
+      <div class="l add"><span>3</span><span>The <mark>last page is still empty when the offset runs</mark></span></div>
+      <div class="l add"><span>4</span><span><mark>past the end (src/search/paginate.ts:31).</mark></span></div>
+      <div class="l add"><span>5</span><span><mark>The sort order changes between pages.</mark></span></div>
+      <div class="l"><span>6</span><span></span></div>
+      <div class="l add"><span>7</span><span>approved: <mark>false</mark></span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+</div>
+<script>
+const P={
+play:'<polygon points="6 3 20 12 6 21 6 3"/>',
+clock:'<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+plug:'<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>',
+terminal:'<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2"/>',
+shield:'<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+split:'<path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/>',
+user:'<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+flowicon:'<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>',
+ccheck:'<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+cx:'<circle cx="12" cy="12" r="10"/><path d="m15 9-6 6"/><path d="m9 9 6 6"/>',
+cstop:'<circle cx="12" cy="12" r="10"/><rect x="9" y="9" width="6" height="6" rx="1"/>',
+calert:'<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+claude:'<path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6 5.6 18.4"/>',
+pr:'<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/>',
+folder:'<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+activity:'<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
+logs:'<path d="M15 12h-5"/><path d="M15 8h-5"/><path d="M19 17V5a2 2 0 0 0-2-2H4"/><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"/>',
+pencil:'<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+retry:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+compare:'<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M11 18H8a2 2 0 0 1-2-2V9"/>',
+fork:'<circle cx="12" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><path d="M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9"/><path d="M12 12v3"/>',
+history:'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+right:'<path d="m9 18 6-6-6-6"/>',down:'<path d="m6 9 6 6 6-6"/>',
+search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+alert:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+pause:'<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
+x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',check:'<path d="M20 6 9 17l-5-5"/>',
+info:'<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+ext:'<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
+cols:'<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>',
+layers:'<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+move:'<path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/>',
+dollar:'<line x1="12" x2="12" y1="2" y2="22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>',
+repeat:'<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+diff:'<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6"/><path d="M12 13V7"/><path d="M9 17h6"/>',
+radio:'<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>',
+save:'<path d="M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7"/><path d="M7 3v4a1 1 0 0 0 1 1h7"/>',
+equal:'<line x1="5" x2="19" y1="9" y2="9"/><line x1="5" x2="19" y1="15" y2="15"/>',
+filter:'<polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>',
+link:'<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+eye:'<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
+skip:'<polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/>',
+power:'<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>',
+sparkle:'<path d="M9.94 14.06 4 20M14 4l1.5 4.5L20 10l-4.5 1.5L14 16l-1.5-4.5L8 10l4.5-1.5z"/>'
+}
+const ic=(n,s=16,c='')=>`<svg class="i ${c}" viewBox="0 0 24 24" style="width:${s}px;height:${s}px">${P[n]||''}</svg>`
+const TYPE_ICON={trigger:'play',agent:'claude',script:'terminal',gate:'shield',decision:'split',store:'pr',human:'user',subflow:'flowicon',end:'ccheck'}
+const KIND={trigger:'term',end:'term',agent:'proc',script:'proc',gate:'prep',decision:'dia',store:'cyl',human:'man',subflow:'pre'}
+const SIZE={term:[188,52],proc:[188,60],prep:[196,60],dia:[176,88],cyl:[188,70],man:[200,60],pre:[196,60]}
+const COL=t=>`var(--n-${t})`
+function shapePath(k,w,h,t){
+  const r=k==='term'?h/2:(t==='agent'?14:t==='agentS'?10:t==='script'?3:t==='subflow'?5:3), s=Math.min(h*.3,20), l=Math.min(h*.15,7)
+  if(k==='prep')return `M${s},0 H${w-s} L${w},${h/2} L${w-s},${h} H${s} L0,${h/2} Z`
+  if(k==='dia')return `M${w/2},0 L${w},${h/2} L${w/2},${h} L0,${h/2} Z`
+  if(k==='man')return `M0,0 H${w} L${w-s},${h} H${s} Z`
+  if(k==='cyl')return `M0,${l} A${w/2},${l} 0 0 1 ${w},${l} V${h-l} A${w/2},${l} 0 0 1 0,${h-l} Z`
+  return `M${r},0 H${w-r} A${r},${r} 0 0 1 ${w},${r} V${h-r} A${r},${r} 0 0 1 ${w-r},${h} H${r} A${r},${r} 0 0 1 0,${h-r} V${r} A${r},${r} 0 0 1 ${r},0 Z`
+}
+const PIPS={ok:'<circle cx="9" cy="9" r="9" fill="#7be0a6"/><path d="M5.6 9.3 L8 11.6 L12.4 6.8" stroke="#111113" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>',
+fail:'<circle cx="9" cy="9" r="9" fill="#ff6b4e"/><path d="M6.2 6.2 L11.8 11.8 M11.8 6.2 L6.2 11.8" stroke="#111113" stroke-width="2.2" fill="none" stroke-linecap="round"/>',
+run:'<circle cx="9" cy="9" r="8.5" fill="#24242a" stroke="#3a3a42"/><circle cx="9" cy="9" r="5" stroke="#ececf1" stroke-width="2.2" fill="none" stroke-dasharray="23.56 31.42" stroke-linecap="round"/>',
+wait:'<circle cx="9" cy="9" r="9" fill="#f7e463"/><circle cx="9" cy="9" r="4.5" stroke="#111113" stroke-width="1.6" fill="none"/><path d="M9 6.6 V9 L10.7 10.2" stroke="#111113" stroke-width="1.6" fill="none"/>'}
+const DIFF={add:['#7be0a6','＋'],chg:['#f7e463','～'],del:['#ff6b4e','－']}
+function renderNode(el){
+  const t=el.dataset.t,k=KIND[t],[w,h]=SIZE[k],st=el.dataset.s,df=el.dataset.d,sel='sel' in el.dataset
+  const failEnd=t==='end'&&el.dataset.out==='failed'
+  el.style.left=el.dataset.x+'px';el.style.top=el.dataset.y+'px';el.style.width=w+'px';el.style.height=h+'px'
+  let line=COL(t),fill=`color-mix(in oklab,${COL(t)} 6%,#1a1a1f)`,dash='',sw=t==='end'?3:1.5
+  if(st==='fail'||failEnd&&st){line='#ff6b4e';fill='color-mix(in oklab,#ff6b4e 13%,#1a1a1f)'}
+  if(df){line=DIFF[df][0];fill=`color-mix(in oklab,${line} 10%,#1a1a1f)`;sw=2;if(df==='del')dash='stroke-dasharray="6 4"'}
+  const d=shapePath(k,w,h,t)
+  let svg=`<svg class="shape" width="${w}" height="${h}">${sel?`<path d="${d}" fill="none" stroke="#ececf1" stroke-width="7" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="#111113" stroke-width="4"/>`:''}<path d="${d}" fill="${fill}" stroke="${line}" stroke-width="${sw}" ${dash} stroke-linejoin="round"/>`
+  if(k==='cyl'){const l=7;svg+=`<path d="M0,${l} A${w/2},${l} 0 0 0 ${w},${l}" fill="none" stroke="${line}" stroke-width="${sw}"/>`}
+  if(k==='pre')svg+=`<path d="M10,0 V${h} M${w-10},0 V${h}" stroke="${line}" stroke-width="${sw}"/>`
+  svg+='</svg>'
+  const chipBg=failEnd?'#ff6b4e':(df==='del'?'#5a5a64':COL(t))
+  const ico=t==='end'?(failEnd?'cx':'ccheck'):(el.dataset.i||TYPE_ICON[t])
+  let face
+  if(k==='dia'){face=`<span class="chip" style="left:${(w-24)/2}px;top:${h/2-24-12}px;width:24px;height:24px;border-radius:6.5px;background:${chipBg}"><svg viewBox="0 0 24 24">${P[ico]}</svg></span><div class="tx" style="left:${(w-112)/2}px;top:${h/2+15-8}px;width:112px;height:16px"><h3 style="text-align:center;-webkit-line-clamp:1">${el.dataset.l}</h3></div>`}
+  else{const past=k==='term'?10:k==='prep'?14:k==='man'?6:k==='pre'?10:0,cl=13+past,top=(h-26)/2+(k==='cyl'?3:0),right={term:26,proc:13,cyl:13,pre:23,prep:46,man:64}[k]
+    const sub=el.dataset.sub?`<span class="mono trunc" style="font-size:10.5px;line-height:14px;color:#9a9aa6">${el.dataset.sub}</span>`:`<span class="ty" style="color:${COL(t)}">${t}</span>`
+    face=`<span class="chip" style="left:${cl}px;top:${top}px;width:26px;height:26px;border-radius:7px;background:${chipBg}"><svg viewBox="0 0 24 24">${P[ico]}</svg></span><div class="tx" style="left:${cl+36}px;top:${(h-44)/2+(k==='cyl'?3:0)}px;width:${w-right-cl-36}px;height:44px"><h3>${el.dataset.l}</h3>${sub}</div>`}
+  let extra=''
+  if(st&&PIPS[st]){const px=k==='dia'?w*0.75-9:k==='term'?w-h/2+h/2*0.7-9:w-9,py=k==='dia'?h*0.25-9:k==='term'?h/2-h/2*0.7-9:-9;extra+=`<svg class="pip" viewBox="0 0 18 18" style="left:${px}px;top:${py}px">${PIPS[st]}</svg>`}
+  if(df)extra+=`<span class="dbadge" style="background:${DIFF[df][0]}">${DIFF[df][1]}</span>`
+  if(el.dataset.visits)extra+=`<span class="cnt-badge" style="${el.dataset.vc?'background:'+el.dataset.vc:''}">${el.dataset.visits}</span>`
+  el.innerHTML=svg+face+extra
+  if(st==='un')el.classList.add('un')
+  if(df==='del')el.style.opacity=.75
+}
+function port(el,p){const x=+el.dataset.x,y=+el.dataset.y,[w,h]=SIZE[KIND[el.dataset.t]]
+  if(p==='in')return[x,y+h/2]; if(p==='bottom')return[x+w/2,y+h]; if(p==='top')return[x+w/2,y]; if(p==='inb')return[x+w/2,y+h]; return[x+w,y+h/2]}
+function orth(pts,r=10){let d=`M${pts[0][0]},${pts[0][1]}`
+  for(let i=1;i<pts.length-1;i++){const [px,py]=pts[i-1],[x,y]=pts[i],[nx,ny]=pts[i+1]
+    const d1=Math.hypot(x-px,y-py),d2=Math.hypot(nx-x,ny-y),rr=Math.min(r,d1/2,d2/2)
+    const ax=x-(x-px)/d1*rr,ay=y-(y-py)/d1*rr,bx=x+(nx-x)/d2*rr,by=y+(ny-y)/d2*rr
+    d+=` L${ax},${ay} Q${x},${y} ${bx},${by}`}
+  const l=pts[pts.length-1];return d+` L${l[0]},${l[1]}`}
+function renderEdges(vp){
+  const svgs=vp.querySelectorAll('svg.edges');svgs.forEach(svg=>{
+  const nodes={};vp.querySelectorAll('.node').forEach(n=>nodes[n.dataset.id]=n)
+  let out='<defs>'+['edge','taken','ok','err','warn'].map(c=>`<marker id="m-${c}-${svg.dataset.k||''}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 z" fill="${{edge:'#5a5a64',taken:'#c3c7ff',ok:'#7be0a6',err:'#ff6b4e',warn:'#f7e463'}[c]}"/></marker>`).join('')+'</defs>',labels=''
+  svg.dataset.e.split(';').map(s=>s.trim()).filter(Boolean).forEach(spec=>{
+    // a[.port]>b [|label] [#class] [@dy]
+    let m=spec.match(/^([\w-]+)(?:\.(\w+))?>([\w-]+)(?:\.(\w+))?\s*(?:(?:\||::)([^#@]*))?\s*(?:#(\w*))?\s*(?:@(-?\d+))?$/);if(!m)return
+    const [,a,ap,b,bp,lab,cls,dy]=m,A=nodes[a],B=nodes[b];if(!A||!B)return
+    const s=port(A,ap==='b'?'bottom':'out'),e=port(B,bp==='b'?'inb':'in')
+    let pts
+    if(ap==='b'&&bp==='b'){const yy=Math.max(s[1],e[1])+(+dy||40);pts=[s,[s[0],yy],[e[0],yy],e]}
+    else if(ap==='b'){pts=[s,[s[0],e[1]],e]}
+    else if(e[0]>s[0]+20){const mx=(s[0]+e[0])/2;pts=Math.abs(e[1]-s[1])<1?[s,e]:[s,[mx,s[1]],[mx,e[1]],e]}
+    else{const yy=Math.max(s[1],e[1])+(+dy||60);pts=[s,[s[0]+18,s[1]],[s[0]+18,yy],[e[0]-18,yy],[e[0]-18,e[1]],e]}
+    const c=cls||'edge',col={edge:'#5a5a64',taken:'#c3c7ff',ok:'#7be0a6',err:'#ff6b4e',warn:'#f7e463',del:'#ff6b4e',add:'#7be0a6',fail:'#ff6b4e',dim:'#3a3a42'}[c],mk={del:'err',add:'ok',fail:'err',dim:'edge'}[c]||c
+    const dash=(c==='del'||c==='fail')?'stroke-dasharray="6 4"':'',wdt=(c==='taken'||c==='add')?2:1.5
+    out+=`<path d="${orth(pts)}" fill="none" stroke="${col}" stroke-width="${wdt}" ${dash} marker-end="url(#m-${mk}-${svg.dataset.k||''})"/>`
+    if(lab){const mid=pts.length>3?[(pts[Math.floor(pts.length/2)-1][0]+pts[Math.floor(pts.length/2)][0])/2,(pts[Math.floor(pts.length/2)-1][1]+pts[Math.floor(pts.length/2)][1])/2]:[(s[0]+e[0])/2,(s[1]+e[1])/2];labels+=`<span class="elabel" style="left:${mid[0]}px;top:${mid[1]}px;${['del','add','fail','err','ok','warn'].includes(c)?'color:'+col:''}">${lab.trim()}</span>`}
+  })
+  svg.innerHTML=out;svg.setAttribute('width',4000);svg.setAttribute('height',3000);svg.style.cssText='position:absolute;left:0;top:0;overflow:visible;pointer-events:none'
+  svg.insertAdjacentHTML('afterend',labels)})
+}
+document.querySelectorAll('.vp').forEach(vp=>{vp.style.transform=`translate(${vp.dataset.tx||0}px,${vp.dataset.ty||0}px) scale(${vp.dataset.z||1})`;vp.querySelectorAll('.node').forEach(renderNode);renderEdges(vp)})
+document.querySelectorAll('[data-ic]').forEach(e=>{e.outerHTML=ic(e.dataset.ic,+(e.dataset.s||16),e.className)})
+document.querySelectorAll('header[data-nav]').forEach(h=>{const on=h.dataset.nav,logs='logs' in h.dataset||on==='logs'
+  h.classList.add('nav');h.insertAdjacentHTML('afterbegin',`<span class="logo">fl0</span><span class="folder">${ic('folder',13)}widgets</span><span class="tab ${on==='flows'?'on':''}">${ic('flowicon',15)}Flows</span><span class="tab ${on==='runs'?'on':''}">${ic('activity',15)}Runs <span class="cnt">2</span></span>${logs?`<span class="tab ${on==='logs'?'on':''}">${ic('logs',15)}Logs</span>`:''}<span style="width:4px"></span>`)})
+document.querySelectorAll('.pal').forEach(el=>{const t=el.dataset.t,k=KIND[t],w=62,h=k==='dia'?44:42,d=shapePath(k,w,h,t).replace(/A\d+(\.\d+)?,\d+(\.\d+)? 0 0 1/g,m=>m)
+  const svg=`<svg width="${w}" height="${h}" style="overflow:visible"><path d="${shapePath(k,w,h,t==='agent'?'agentS':t)}" fill="color-mix(in oklab,${COL(t)} 6%,#1a1a1f)" stroke="${COL(t)}" stroke-width="${t==='end'?2.5:1.5}"/>${k==='pre'?`<path d="M7,0 V${h} M${w-7},0 V${h}" stroke="${COL(t)}" stroke-width="1.5"/>`:''}${k==='cyl'?`<path d="M0,6 A31,6 0 0 0 62,6" fill="none" stroke="${COL(t)}" stroke-width="1.5"/>`:''}</svg>`
+  el.innerHTML=`<div style="position:relative;width:${w}px;height:${h}px;flex-shrink:0">${svg}<span style="position:absolute;left:${(w-22)/2}px;top:${(h-22)/2}px;width:22px;height:22px;border-radius:6px;background:${COL(t)};display:flex;align-items:center;justify-content:center;color:#111113"><svg viewBox="0 0 24 24" style="width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round">${P[TYPE_ICON[t]]}</svg></span></div><div><div class="b">${t}</div><div class="sm" style="color:#b4b4bf">${el.dataset.d}</div></div>`})
+
+</script></body></html>
