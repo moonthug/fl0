@@ -84,6 +84,25 @@ describe("VersionsView", () => {
     expect([...host.querySelectorAll('[aria-label="Change table"] tbody tr')].length).toBeGreaterThan(3)
   })
 
+  it("shows a version that fails to load in the comparison, and keeps the list so another pick still works", async () => {
+    version.mockImplementation(async (_id, v, hash) => {
+      if (v === 18) throw new Error("version 18: 500")
+      return { ...row(v, hash ?? ""), flow: v === 16 ? bugFixNext() : bugFix() }
+    })
+    await mount()
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("version 18: 500")
+    expect(rows()).toHaveLength(6)
+    const to = host.querySelector<HTMLSelectElement>('select[aria-label="Compare to"]')!
+    await act(async () => {
+      to.value = "16:15aaaaaaaaaa"
+      to.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Summary"]')!.textContent).toContain("+1−1~1")
+  })
+
   it("draws the comparison on a canvas", async () => {
     await mount()
     click([...host.querySelectorAll("button")].find(b => b.textContent?.includes("Compare on canvas"))!)

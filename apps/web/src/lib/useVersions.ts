@@ -11,6 +11,8 @@ type Graphs = { before: Flow; after: Flow }
 export function useVersions(flowId: string) {
   const [rows, setRows] = useState<VersionRow[]>()
   const [error, setError] = useState<string>()
+  // Apart from the list's error, so a version that fails to load leaves the list and pickers to choose another pair.
+  const [graphError, setGraphError] = useState<string>()
   const [pair, setPair] = useState<Pair>()
   const [graphs, setGraphs] = useState<Graphs & { pair: Pair }>()
 
@@ -31,11 +33,12 @@ export function useVersions(flowId: string) {
   }, [flowId])
 
   useEffect(() => {
+    setGraphError(undefined)
     if (!pair) return
     let live = true
     Promise.all([api.version(flowId, pair.before.version, pair.before.hash), api.version(flowId, pair.after.version, pair.after.hash)])
       .then(([before, after]) => live && setGraphs({ before: before.flow, after: after.flow, pair }))
-      .catch((err: Error) => live && setError(err.message))
+      .catch((err: Error) => live && setGraphError(err.message))
 
     return () => { live = false }
   }, [flowId, pair])
@@ -44,5 +47,5 @@ export function useVersions(flowId: string) {
   const current = graphs && graphs.pair === pair ? graphs : undefined
   const diff = useMemo<FlowDiff | undefined>(() => current && diffFlows(current.before, current.after), [current])
 
-  return { rows, error, pair, setPair, graphs: current, diff }
+  return { rows, error, graphError, pair, setPair, graphs: current, diff }
 }

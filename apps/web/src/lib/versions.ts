@@ -131,12 +131,9 @@ export function summary(diff: FlowDiff): DiffSummary {
   }
 }
 
-// The newer Flow, with what the older one had and it lacks put back where it was.
-export function compareView(before: Flow, after: Flow): Flow {
-  const nodeIds = new Set(after.nodes.map(n => n.id))
-  const keys = new Set(after.edges.map(e => edgeKey(e, after)))
-  const removedNodes = before.nodes.filter(n => !nodeIds.has(n.id))
-  const removedEdges = before.edges.filter(e => !keys.has(edgeKey(e, before))).map(e => ({ ...e, id: removedId(e, after) }))
+// The newer Flow with what diffFlows found removed put back where it was, so the canvas and the summary always agree.
+export function compareView(diff: FlowDiff, after: Flow): Flow {
+  const removedEdges = diff.edges.removed.map(e => ({ ...e, id: removedId(e, after) }))
 
-  return { ...after, nodes: [...after.nodes, ...removedNodes], edges: [...after.edges, ...removedEdges] }
+  return { ...after, nodes: [...after.nodes, ...diff.nodes.removed], edges: [...after.edges, ...removedEdges] }
 }

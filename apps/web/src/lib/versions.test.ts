@@ -85,11 +85,21 @@ describe("summary", () => {
 
 describe("compareView", () => {
   it("draws the newer Flow with removed Nodes and Edges at their old place", () => {
-    const view = compareView(bugFix(), bugFixNext())
+    const view = compareView(diffFlows(bugFix(), bugFixNext()), bugFixNext())
 
     expect(view.nodes.map(n => n.id)).toEqual(["triage", "review", "give-up", "lint"])
     expect(view.nodes.find(n => n.id === "lint")).toMatchObject({ x: 300, y: 0 })
     expect(view.edges.map(e => e.id)).toEqual(["triage-review", "review-give-up", "triage-lint", "lint-review"])
+  })
+
+  it("draws a removed repeat of an Edge that is still there once, as the summary counts it", () => {
+    const before = bugFix({ edges: [...bugFix().edges, { id: "triage-lint-again", from: "triage", to: "lint" }] })
+    const diff = diffFlows(before, bugFix())
+    const view = compareView(diff, bugFix())
+
+    expect(summary(diff).edges).toEqual({ added: 0, removed: 1 })
+    expect(view.edges.map(e => e.id)).toEqual(["triage-lint", "lint-review", "triage-lint-again"])
+    expect(diffStates(diff, false, bugFix()).edges).toEqual({ "triage-lint-again": "removed" })
   })
 })
 

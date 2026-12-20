@@ -20,7 +20,7 @@ export function repick(pair: Pair, row: VersionRow): Pair {
 
 // The open Flow's versions beside what changed between the two picked, as a table or on a canvas.
 export function VersionsView({ flowId }: { flowId: string }) {
-  const { rows, error, pair, setPair, graphs, diff } = useVersions(flowId)
+  const { rows, error, graphError, pair, setPair, graphs, diff } = useVersions(flowId)
   const [onCanvas, setOnCanvas] = useState(false)
 
   if (error) return <div className="grid flex-1 place-items-center"><p role="alert" className="text-sm text-error">Could not load the versions: {error}</p></div>
@@ -61,7 +61,9 @@ export function VersionsView({ flowId }: { flowId: string }) {
               {note && <span className="truncate opacity-80">{note}</span>}
               <button type="button" className="btn btn-primary btn-sm ml-auto" disabled={!graphs} onClick={() => setOnCanvas(true)}><Layers size={14} aria-hidden />Compare on canvas</button>
             </div>
-            {graphs && diff
+            {graphError
+              ? <p role="alert" className="text-sm text-error">Could not load these two versions: {graphError}</p>
+              : graphs && diff
               ? <VersionDiffSummary diff={diff} before={graphs.before} after={graphs.after} beforeLabel={label(pair.before)} afterLabel={label(pair.after)} />
               : <span className="loading loading-spinner self-center" aria-label="Loading the two versions" />}
           </>
