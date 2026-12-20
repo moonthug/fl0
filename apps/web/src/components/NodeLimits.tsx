@@ -2,14 +2,14 @@ import { CircleAlert } from "lucide-react"
 import { useEffect, useState } from "react"
 import { api, type NodeLimitValues, type NodeLimitsInForce } from "../lib/api.ts"
 import { nodeAttempts, type RunEventView } from "../lib/runLog.ts"
-import { limitsVersion, nodeSpentUsd, usd, useLimits } from "../lib/useLimits.ts"
+import { limitsVersion, usd, useLimits } from "../lib/useLimits.ts"
 import { SpendMeter } from "./SpendMeter.tsx"
 
 type Props = {
   runId: string
   nodeId: string
   limits: NodeLimitsInForce
-  // What the Node has spent and how many attempts it has made in this Run, from the Run's events.
+  // What the Node's current attempt has spent, as its budget caps each attempt, and how many attempts it has made.
   spentUsd: number
   attemptsUsed: number
   // A finished Run shows its limits but can't change them; that is part of Retry.
@@ -22,7 +22,7 @@ const QUEUED = "waiting for the process driving the Run"
 // Why the Node's new limits can't be applied, checked before anything is posted.
 function problemOf(budget: number | undefined, attempts: number | undefined, spentUsd: number, attemptsUsed: number): string | undefined {
   if (budget !== undefined && (!Number.isFinite(budget) || budget <= 0)) return "Give the budget as a positive number of dollars"
-  if (budget !== undefined && budget < spentUsd) return `Can't be below the ${usd(spentUsd)} already spent`
+  if (budget !== undefined && budget < spentUsd) return `Can't be below the ${usd(spentUsd)} this attempt has spent`
   if (attempts !== undefined && (!Number.isInteger(attempts) || attempts < 1)) return "Give attempts as a whole number of 1 or more"
   if (attempts !== undefined && attempts < attemptsUsed) return `Can't be below the ${attemptsUsed} attempts already made`
 }
@@ -102,7 +102,7 @@ export function NodeLimits({ runId, nodeId, limits, spentUsd, attemptsUsed, fini
                   <FlowValue shown={budgetChanged} value={limits.flow.budgetUsd === undefined ? "none" : usd(limits.flow.budgetUsd)} />
                 </label>
               )}
-            <span className="shrink-0 font-mono text-xs"><b>{usd(spentUsd)}</b> spent</span>
+            <span className="shrink-0 font-mono text-xs"><b>{usd(spentUsd)}</b> this attempt</span>
           </div>
           <SpendMeter spentUsd={spentUsd} limitUsd={limits.budgetUsd!} flowUsd={budgetChanged ? limits.flow.budgetUsd : undefined} size="row" />
         </div>
@@ -156,5 +156,7 @@ export function NodeRunLimits({ runId, nodeId, events, finished }: { runId: stri
   const mine = limits?.nodes[nodeId]
   if (!mine) return null
 
-  return <NodeLimits runId={runId} nodeId={nodeId} limits={mine} spentUsd={nodeSpentUsd(events, nodeId)} attemptsUsed={nodeAttempts(events, nodeId).length} finished={finished} onChanged={refresh} />
+  const attempts = nodeAttempts(events, nodeId)
+
+  return <NodeLimits key={`${runId}:${nodeId}`} runId={runId} nodeId={nodeId} limits={mine} spentUsd={attempts.at(-1)?.costUsd ?? 0} attemptsUsed={attempts.length} finished={finished} onChanged={refresh} />
 }

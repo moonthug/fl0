@@ -6,19 +6,20 @@ import type { RunEventView } from "./runLog.ts"
 const CHANGES = new Set(["run.limits", "node.finished", "node.failed", "node.retrying", "run.finished"])
 export const limitsVersion = (events: RunEventView[]) => events.filter(e => CHANGES.has(e.kind)).length
 
-// A Run's limits in force, read again when `version` moves or refresh is called; undefined until read or if they can't be.
+// A Run's limits in force, read again when `version` moves or refresh is called; undefined until this Run's are read or if they can't be.
 export function useLimits(runId: string, version: unknown = 0): { limits?: LimitsInForce; refresh(): void } {
-  const [limits, setLimits] = useState<LimitsInForce>()
+  // Kept with the Run they belong to, so another Run never shows the last one's while its own are read.
+  const [read, setRead] = useState<{ runId: string; limits: LimitsInForce }>()
   const [asked, setAsked] = useState(0)
 
   useEffect(() => {
     let live = true
-    api.limits(runId).then(l => live && setLimits(l)).catch(() => {})
+    api.limits(runId).then(limits => live && setRead({ runId, limits })).catch(() => {})
 
     return () => { live = false }
   }, [runId, version, asked])
 
-  return { limits, refresh: useCallback(() => setAsked(n => n + 1), []) }
+  return { limits: read?.runId === runId ? read.limits : undefined, refresh: useCallback(() => setAsked(n => n + 1), []) }
 }
 
 // Dollars as a person writes them: $25, but $11.20.
@@ -31,7 +32,3 @@ export function clockOf(at: string): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
 }
 
-// What a Node has spent in a Run, from the cost its events carry.
-export function nodeSpentUsd(events: RunEventView[], nodeId: string): number {
-  return events.reduce((sum, e) => (e.nodeId === nodeId && "costUsd" in e && typeof e.costUsd === "number" ? sum + e.costUsd : sum), 0)
-}

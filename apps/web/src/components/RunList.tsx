@@ -1,6 +1,6 @@
 import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, Inbox } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { flowsOf, groupRuns, runDurationMs, timeAgo } from "../lib/runList.ts"
+import { flowsOf, groupRuns, isActive, runDurationMs, timeAgo } from "../lib/runList.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { formatDuration } from "./RunPanel.tsx"
 import { SpendMeter } from "./SpendMeter.tsx"
@@ -154,9 +154,9 @@ function RunRow({ run, flowName, selected, now, onSelect, onStopped, tick }: { r
 }
 
 // What the Run has spent of the limit in force, read for the row itself; nothing shows until it is read or if it can't be.
-// Read again when the Run's status changes, so a going Run's row catches up each time the list is polled into a new state.
+// A going Run's row reads again on each poll, which brings a fresh summary; an ended one reads once, as its limits can't change.
 function RunSpend({ run }: { run: RunSummary }) {
-  const { limits } = useLimits(run.id, run.status)
+  const { limits } = useLimits(run.id, isActive(run) ? run : run.status)
   if (!limits) return null
   const { spentUsd, budget } = limits
   const near = budget.usd > 0 && spentUsd / budget.usd >= 0.9

@@ -39,10 +39,10 @@ function type(label: string, value: string) {
 }
 
 describe("NodeLimits", () => {
-  it("shows the Node's budget against its spend, and attempts used of allowed", () => {
+  it("shows the Node's budget, a cap on each attempt, against this attempt's spend, and attempts used of allowed", () => {
     render(own)
     expect(field("Node budget").value).toBe("2")
-    expect(host.textContent).toContain("$3.10 spent")
+    expect(host.textContent).toContain("$3.10 this attempt")
     expect(host.textContent).toContain("attempt 2 of 5")
   })
 
@@ -70,7 +70,7 @@ describe("NodeLimits", () => {
     expect(setLimits).toHaveBeenCalledWith("r1", { nodes: { build: { budgetUsd: 8 } } })
   })
 
-  it("refuses a budget below what the Node has spent and posts nothing", async () => {
+  it("refuses a budget below what this attempt has spent and posts nothing", async () => {
     render(own)
     type("Node budget", "3")
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("$3.10")

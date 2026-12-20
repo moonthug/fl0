@@ -388,7 +388,7 @@ function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
         </select>
         <button type="button" className="btn btn-ghost btn-xs" onClick={() => setRefresh(n => n + 1)}>Refresh</button>
       </div>
-      <NodeRunLimits runId={run.id} nodeId={nodeId} events={events} finished={!isActive(run)} />
+      <NodeRunLimits key={`${run.id}:${nodeId}`} runId={run.id} nodeId={nodeId} events={events} finished={!isActive(run)} />
       {overrunOf(run) && <p role="status" className="text-xs font-medium text-warning">{overrunOf(run)}</p>}
       {!pickedRun && run.id !== latest.id && (
         <p className="text-xs opacity-60">From an earlier Run: the latest Run (<code>{latest.id.slice(0, 8)}</code>, {latest.status}) has not reached this node.</p>

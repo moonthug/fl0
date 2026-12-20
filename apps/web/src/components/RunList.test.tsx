@@ -5,12 +5,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { RunSummary } from "../lib/runLog.ts"
 import { RunList } from "./RunList.tsx"
 
+// What the going Run has spent; hoisted, as the mock below reads it.
+const goingSpent = vi.hoisted(() => ({ value: 11.2 }))
 vi.mock("../lib/api.ts", () => ({
   api: {
     run: () => new Promise(() => {}),
     stop: vi.fn(),
     // Only the Run going has limits to read; the rest never answer, so they show no meter.
-    limits: (id: string) => id === "going" ? Promise.resolve({ runId: id, spentUsd: 11.2, budget: { usd: 25, flowUsd: 13, by: "sam" }, nodes: {} }) : new Promise(() => {}),
+    limits: (id: string) => id === "going" ? Promise.resolve({ runId: id, spentUsd: goingSpent.value, budget: { usd: 25, flowUsd: 13, by: "sam" }, nodes: {} }) : new Promise(() => {}),
   },
   socketUrl: (id: string) => `ws://test/ws/runs/${id}`,
 }))
@@ -44,12 +46,14 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+let rerender: (list: RunSummary[]) => void
 function render(list: RunSummary[], selected?: string) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
   unmount = () => { act(() => root.unmount()); host.remove() }
-  act(() => root.render(<RunList runs={list} flowNames={flowNames} selected={selected} onSelect={onSelect} />))
+  rerender = l => act(() => root.render(<RunList runs={l} flowNames={flowNames} selected={selected} onSelect={onSelect} />))
+  rerender(list)
 }
 
 const section = (name: string) => host.querySelector(`section[aria-label="${name}"]`)!
@@ -190,6 +194,18 @@ describe("RunList", () => {
     expect(going.textContent).toContain("$11.20 / $25")
     expect(going.querySelector('[role="meter"]')?.getAttribute("aria-valuenow")).toBe("11.2")
     expect(host.querySelector('[data-run="done"] [role="meter"]')).toBeNull()
+  })
+
+  it("reads a going Run's spend again on each poll of the list", async () => {
+    goingSpent.value = 11.2
+    render(runs)
+    await act(async () => {})
+    goingSpent.value = 14.5
+    // A poll brings fresh summaries, though the Run is still running.
+    rerender(runs.map(r => ({ ...r })))
+    await act(async () => {})
+
+    expect(host.querySelector('[data-run="going"]')!.textContent).toContain("$14.50 / $25")
   })
 })
 

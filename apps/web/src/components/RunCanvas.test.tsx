@@ -4,7 +4,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Flow } from "@fl0/graph"
-import type { RunFlow } from "../lib/api.ts"
+import type { LimitChange, LimitsInForce, RunFlow, SetLimitsResult } from "../lib/api.ts"
 import { emptyFlow } from "../lib/draft.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { COMPACT_FIT, RunCanvas } from "./RunCanvas.tsx"
@@ -13,8 +13,15 @@ import { COMPACT_FIT, RunCanvas } from "./RunCanvas.tsx"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const runFlow = vi.fn<(id: string) => Promise<RunFlow>>()
+const limits = vi.fn<(id: string) => Promise<LimitsInForce>>()
+const setLimits = vi.fn<(id: string, change: LimitChange) => Promise<SetLimitsResult>>()
 vi.mock("../lib/api.ts", () => ({
-  api: { runFlow: (id: string) => runFlow(id), catalog: () => new Promise(() => {}), limits: () => new Promise(() => {}) },
+  api: {
+    runFlow: (id: string) => runFlow(id),
+    catalog: () => new Promise(() => {}),
+    limits: (id: string) => limits(id),
+    setLimits: (id: string, change: LimitChange) => setLimits(id, change),
+  },
   socketUrl: (id: string) => `ws://test/ws/runs/${id}`,
 }))
 
@@ -50,6 +57,8 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", FakeSocket)
   FakeSocket.all = []
   runFlow.mockReset()
+  limits.mockReset().mockReturnValue(new Promise(() => {}))
+  setLimits.mockReset()
 })
 afterEach(() => {
   unmount()
@@ -214,5 +223,68 @@ describe("RunCanvas", () => {
     // xyflow reads a bare number as pixels, floored, so 0.15 would be no room at all.
     expect(COMPACT_FIT.padding).toMatch(/^\d+%$/)
     expect(parseFloat(COMPACT_FIT.padding)).toBeGreaterThanOrEqual(8)
+  })
+
+  describe("a picked Node's limits", () => {
+    const own = { budgetUsd: 2, maxAttempts: 5, flow: { budgetUsd: 2, maxAttempts: 5 } }
+    const inForce: LimitsInForce = { runId: "r1", spentUsd: 0.5, budget: { usd: 13, flowUsd: 13 }, nodes: { build: own, plan: own } }
+    const attempts = () => log()!.querySelector<HTMLInputElement>('input[aria-label="Attempts"]')!
+    const type = (input: HTMLInputElement, value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+
+    it("shows the picked Node's limits in a going Run, and Apply posts them for that Node", async () => {
+      limits.mockResolvedValue(inForce)
+      setLimits.mockResolvedValue({ kind: "applied", limits: inForce })
+      runFlow.mockResolvedValue({ flow, exact: true })
+      await mount()
+      replay()
+      await act(async () => {})
+
+      click(node("build"))
+      expect(log()?.querySelector('[aria-label="Limits"]')?.textContent).toContain("attempt 2 of 5")
+      type(attempts(), "6")
+      await act(async () => { [...log()!.querySelectorAll("button")].find(b => b.textContent === "Apply to this Run")!.click() })
+      expect(setLimits).toHaveBeenCalledWith("r1", { nodes: { build: { maxAttempts: 6 } } })
+    })
+
+    it("checks a Node's budget against its current attempt, as the budget caps each attempt and not their total", async () => {
+      limits.mockResolvedValue(inForce)
+      setLimits.mockResolvedValue({ kind: "applied", limits: inForce })
+      runFlow.mockResolvedValue({ flow, exact: true })
+      await mount()
+      const socket = FakeSocket.all[0]!
+      act(() => {
+        socket.send({ kind: "run.started" })
+        socket.send({ kind: "node.started", nodeId: "build" })
+        socket.send({ kind: "node.failed", nodeId: "build", reason: "tests red", costUsd: 2 })
+        socket.send({ kind: "node.started", nodeId: "build" })
+        socket.send({ kind: "node.failed", nodeId: "build", reason: "tests red", costUsd: 2 })
+        socket.send({ kind: "node.started", nodeId: "build" })
+        vi.advanceTimersByTime(20)
+      })
+      await act(async () => {})
+
+      click(node("build"))
+      type(log()!.querySelector<HTMLInputElement>('input[aria-label="Node budget"]')!, "3")
+      expect(log()!.querySelector('[role="alert"]')).toBeNull()
+      await act(async () => { [...log()!.querySelectorAll("button")].find(b => b.textContent === "Apply to this Run")!.click() })
+      expect(setLimits).toHaveBeenCalledWith("r1", { nodes: { build: { budgetUsd: 3 } } })
+    })
+
+    it("starts afresh on another Node, so a value typed for one is never posted for the next", async () => {
+      limits.mockResolvedValue(inForce)
+      runFlow.mockResolvedValue({ flow, exact: true })
+      await mount()
+      replay()
+      await act(async () => {})
+
+      click(node("build"))
+      type(attempts(), "9")
+      click(node("plan"))
+      expect(log()?.querySelector("h2")?.textContent).toBe("Plan it")
+      expect(attempts().value).toBe("5")
+    })
   })
 })
