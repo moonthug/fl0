@@ -91,6 +91,16 @@ describe("diffStates", () => {
     expect(Object.values(states.edges).sort()).toEqual(["added", "added", "removed", "removed"])
   })
 
+  it("marks nothing for an id that is also an Object property, such as constructor", () => {
+    const states = diffStates(diff, true, bugFixNext())
+    const sides = sideStates(diff, true, bugFix(), bugFixNext())
+
+    for (const s of [states, sides.left, sides.right]) {
+      expect(s.nodes["constructor"]).toBeUndefined()
+      expect(s.edges["toString"]).toBeUndefined()
+    }
+  })
+
   it("marks a moved Node only with layout changes shown", () => {
     const moved = diffFlows(bugFix(), bugFix({ nodes: bugFix().nodes.map(n => (n.id === "lint" ? { ...n, x: 320 } : n)) }))
 

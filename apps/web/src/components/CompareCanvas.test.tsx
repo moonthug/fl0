@@ -46,6 +46,20 @@ describe("CompareCanvas", () => {
     expect(mark("triage")).toBeNull()
   })
 
+  it("draws removed Nodes and Edges beneath the newer version, out of the way of clicks", () => {
+    const states = { nodes: { lint: "removed", review: "changed" }, edges: { "triage-lint": "removed" } } as const
+    const view = marked(states)({
+      nodes: [{ id: "lint", type: "step", position: { x: 0, y: 0 }, data: {} }, { id: "review", type: "step", position: { x: 0, y: 0 }, data: {} }],
+      edges: [{ id: "triage-lint", source: "triage", target: "lint" }],
+    } as never)
+    const [lint, review] = view.nodes
+
+    expect(lint).toMatchObject({ zIndex: -1, selectable: false, focusable: false })
+    expect(lint!.className).toContain("pointer-events-none")
+    expect(review!.zIndex).toBeUndefined()
+    expect(view.edges[0]).toMatchObject({ zIndex: -1, selectable: false, focusable: false })
+  })
+
   it("gives the Edges that came and went the stroke and glyph of their state", () => {
     const states = { nodes: {}, edges: { "review-give-up": "added", "triage-lint": "removed", "review-retry": "changed" } } as const
     const view = marked(states)({ nodes: [], edges: [

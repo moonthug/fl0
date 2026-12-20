@@ -63,10 +63,13 @@ export function ordered(pair: { before: VersionRef; after: VersionRef }): { befo
   return pair.before.version > pair.after.version ? { before: pair.after, after: pair.before } : pair
 }
 
+// Prototype-free, so an id such as `constructor` reads as no state.
+const dict = <T>(entries: Iterable<[string, T]> = []): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, Object.fromEntries(entries))
+
 // Node and Edge ids by state; a move alone counts only when layout changes are shown.
 export function diffStates(diff: FlowDiff, showLayout: boolean, after?: Flow): DiffStates {
-  const nodes: Record<string, DiffState> = {}
-  const edges: Record<string, DiffState> = {}
+  const nodes = dict<DiffState>()
+  const edges = dict<DiffState>()
   const ids = new Map(after ? [...keyedEdges(after)].map(([k, e]) => [k, e.id]) : [])
 
   if (showLayout) {
@@ -90,11 +93,11 @@ export function diffStates(diff: FlowDiff, showLayout: boolean, after?: Flow): D
 export function sideStates(diff: FlowDiff, showLayout: boolean, before: Flow, after: Flow): { left: DiffStates; right: DiffStates } {
   const newer = diffStates(diff, showLayout, after)
   const right: DiffStates = {
-    nodes: Object.fromEntries(Object.entries(newer.nodes).filter(([, s]) => s !== "removed")),
-    edges: Object.fromEntries(Object.entries(newer.edges).filter(([, s]) => s !== "removed")),
+    nodes: dict(Object.entries(newer.nodes).filter(([, s]) => s !== "removed")),
+    edges: dict(Object.entries(newer.edges).filter(([, s]) => s !== "removed")),
   }
   const ids = new Map([...keyedEdges(before)].map(([k, e]) => [k, e.id]))
-  const left: DiffStates = { nodes: {}, edges: {} }
+  const left: DiffStates = { nodes: dict(), edges: dict() }
   if (showLayout) {
     for (const moved of diff.layout.moved) {
       if (!moved.startsWith("edge:")) left.nodes[moved] = "changed"

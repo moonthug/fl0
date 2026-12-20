@@ -1,4 +1,4 @@
-import { FileDiff, Move } from "lucide-react"
+import { FileDiff, Move, ShieldCheck } from "lucide-react"
 import { Fragment, useState } from "react"
 import { keyedEdges, type FieldChange, type Flow, type FlowDiff, type FlowEdge, type FlowNode } from "@fl0/graph"
 import { useCatalog } from "../lib/catalog.ts"
@@ -70,6 +70,7 @@ function ChangeTable({ diff, before, after, beforeLabel, afterLabel }: Props) {
     ...diff.edges.added.map((e): Row => ({ id: `e+${e.id}`, state: "added", subject: edge(e), field: "—" })),
     ...diff.edges.removed.map((e): Row => ({ id: `e-${e.id}`, state: "removed", subject: edge(e), field: "—" })),
     ...diff.edges.changed.flatMap(c => c.fields.map((f): Row => ({ id: `e~${c.key}:${f.path}`, state: "changed", subject: edgeByKey.get(c.key) ? edge(edgeByKey.get(c.key)!) : c.key, field: f.path, change: f }))),
+    ...diff.policy.map((f): Row => ({ id: `p~${f.path}`, state: "changed", subject: <span className="flex items-center gap-1"><ShieldCheck size={14} aria-hidden /><b>policy</b></span>, field: f.path, change: f })),
   ]
 
   return (
