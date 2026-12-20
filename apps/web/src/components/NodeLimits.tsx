@@ -1,7 +1,8 @@
 import { CircleAlert } from "lucide-react"
 import { useEffect, useState } from "react"
 import { api, type NodeLimitValues, type NodeLimitsInForce } from "../lib/api.ts"
-import { nodeAttempts, type RunEventView } from "../lib/runLog.ts"
+import { nodeAttempts } from "../lib/runLog.ts"
+import { useRun } from "../lib/useRun.ts"
 import { limitsVersion, usd, useLimits } from "../lib/useLimits.ts"
 import { SpendMeter } from "./SpendMeter.tsx"
 
@@ -150,8 +151,10 @@ function FlowValue({ shown, value }: { shown: boolean; value: string }) {
   return <span className="flex shrink-0 items-center gap-1 text-xs opacity-60"><s className="line-through">{value}</s>Flow</span>
 }
 
-// A Node's limits in a Run it reads for itself, for a view that doesn't already hold them.
-export function NodeRunLimits({ runId, nodeId, events, finished }: { runId: string; nodeId: string; events: RunEventView[]; finished: boolean }) {
+// A Node's limits in a Run, for a view that doesn't follow the Run: it follows the Run's events itself,
+// so a change queued for the process driving the Run stops showing as pending once that process applies it.
+export function NodeRunLimits({ runId, nodeId, finished }: { runId: string; nodeId: string; finished: boolean }) {
+  const { events } = useRun(runId)
   const { limits, refresh } = useLimits(runId, limitsVersion(events))
   const mine = limits?.nodes[nodeId]
   if (!mine) return null

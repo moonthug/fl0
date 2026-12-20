@@ -13,6 +13,10 @@ export type RunSummary = {
   overspentUsd?: number
   // What the Run is about, from its trigger: a ticket key and title, a pull request, a schedule.
   subject?: string
+  // What it spent, the Run budget in force and the Flow's own, for the Runs list's meter; an older server sends none.
+  spentUsd?: number
+  budgetUsd?: number
+  flowBudgetUsd?: number
 }
 
 export type NodeLogEntry =

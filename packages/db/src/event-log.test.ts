@@ -87,4 +87,18 @@ describe("SqliteEventLog", () => {
     expect(log.runs().map(r => [r.id, r.subject])).toEqual([["manual", undefined], ["pr", "#72 fl0/tests-no-real-credentials"], ["ticket", "FL0-64 Edge ids follow the node id rule"]])
     expect(log.runs()[0]).not.toHaveProperty("subject")
   })
+
+  it("sums each Run's spend and finds the Run budget its latest run.limits set, in two queries for every Run", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append({ kind: "run.started", runId: "r1", flowId: "f", flowVersion: 1, trigger: {} })
+    log.append({ kind: "node.retrying", runId: "r1", nodeId: "a", attempt: 1, cause: "script", delaySec: 0, reason: "red", costUsd: 1.25 })
+    log.append({ kind: "node.failed", runId: "r1", nodeId: "a", reason: "red" })
+    log.append({ kind: "node.finished", runId: "r1", nodeId: "b", output: {}, costUsd: 2 })
+    log.append({ kind: "run.limits", runId: "r1", budgetUsd: 20, by: "sam" })
+    log.append({ kind: "run.limits", runId: "r1", nodes: { a: { maxAttempts: 4 } }, by: "sam" })
+    log.append({ kind: "run.limits", runId: "r1", budgetUsd: 25, by: "kim" })
+    log.append({ kind: "run.started", runId: "r2", flowId: "f", flowVersion: 1, trigger: {} })
+
+    expect(log.spending()).toEqual(new Map([["r1", { spentUsd: 3.25, budgetUsd: 25 }], ["r2", { spentUsd: 0 }]]))
+  })
 })

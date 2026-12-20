@@ -1,11 +1,11 @@
 import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, Inbox } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { flowsOf, groupRuns, isActive, runDurationMs, timeAgo } from "../lib/runList.ts"
+import { flowsOf, groupRuns, runDurationMs, timeAgo } from "../lib/runList.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { formatDuration } from "./RunPanel.tsx"
 import { SpendMeter } from "./SpendMeter.tsx"
 import { StopRunButton } from "./StopRunButton.tsx"
-import { usd, useLimits } from "../lib/useLimits.ts"
+import { usd } from "../lib/useLimits.ts"
 
 export type RunListProps = {
   runs: RunSummary[]
@@ -153,18 +153,16 @@ function RunRow({ run, flowName, selected, now, onSelect, onStopped, tick }: { r
   )
 }
 
-// What the Run has spent of the limit in force, read for the row itself; nothing shows until it is read or if it can't be.
-// A going Run's row reads again on each poll, which brings a fresh summary; an ended one reads once, as its limits can't change.
+// What the Run has spent of the limit in force, from its summary, which each poll brings afresh; nothing without a budget.
 function RunSpend({ run }: { run: RunSummary }) {
-  const { limits } = useLimits(run.id, isActive(run) ? run : run.status)
-  if (!limits) return null
-  const { spentUsd, budget } = limits
-  const near = budget.usd > 0 && spentUsd / budget.usd >= 0.9
+  const { spentUsd, budgetUsd, flowBudgetUsd } = run
+  if (spentUsd === undefined || budgetUsd === undefined) return null
+  const near = budgetUsd > 0 && spentUsd / budgetUsd >= 0.9
 
   return (
     <span className="mt-1.5 flex items-center gap-3">
-      <span className="min-w-0 flex-1"><SpendMeter spentUsd={spentUsd} limitUsd={budget.usd} flowUsd={budget.by ? budget.flowUsd : undefined} size="row" /></span>
-      <span className={near ? "shrink-0 font-mono text-xs text-error" : "shrink-0 font-mono text-xs text-base-content/60"}>{usd(spentUsd)} / {usd(budget.usd)}</span>
+      <span className="min-w-0 flex-1"><SpendMeter spentUsd={spentUsd} limitUsd={budgetUsd} flowUsd={flowBudgetUsd} size="row" /></span>
+      <span className={near ? "shrink-0 font-mono text-xs text-error" : "shrink-0 font-mono text-xs text-base-content/60"}>{usd(spentUsd)} / {usd(budgetUsd)}</span>
     </span>
   )
 }

@@ -21,6 +21,29 @@ export type Limited =
   | { kind: "finished"; runId: string; status: RunStatus }
   | Exclude<Resolved, { kind: "run" }>
 
+// A Run as the Runs list shows it: what it spent, the Run budget in force and the Flow's own; no budget when its Flow version can't be found.
+export type RunWithSpend = RunSummary & { spentUsd: number; budgetUsd?: number; flowBudgetUsd?: number }
+
+// Every Run with its spend, from two queries and one load per Flow version, rather than a replay of each Run.
+export async function runsWithSpend(log: SqliteEventLog, load: FlowLoader): Promise<RunWithSpend[]> {
+  const spending = log.spending()
+  const budgets = new Map<string, Promise<number | undefined>>()
+  const flowBudget = (run: RunSummary) => {
+    const key = `${run.flowId}@${run.flowVersion}#${run.flowHash ?? ""}`
+    if (!budgets.has(key)) budgets.set(key, load(run.flowId, run.flowVersion, run.id, run.flowHash).then(f => f?.policy.budgetUsd, () => undefined))
+
+    return budgets.get(key)!
+  }
+
+  return Promise.all(log.runs().map(async run => {
+    const spend = spending.get(run.id)
+    const flowBudgetUsd = await flowBudget(run)
+    const budgetUsd = spend?.budgetUsd ?? flowBudgetUsd
+
+    return { ...run, spentUsd: spend?.spentUsd ?? 0, ...(budgetUsd !== undefined && { budgetUsd }), ...(flowBudgetUsd !== undefined && { flowBudgetUsd }) }
+  }))
+}
+
 export function resolveRun(log: SqliteEventLog, ref: string): Resolved {
   const runs = log.runs()
   const exact = runs.find(r => r.id === ref)

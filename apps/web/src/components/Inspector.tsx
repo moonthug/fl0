@@ -4,7 +4,7 @@ import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import type { FlowPatch } from "../lib/draft.ts"
-import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type NodeLog, type RunEventView, type RunSummary } from "../lib/runLog.ts"
+import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type NodeLog, type RunSummary } from "../lib/runLog.ts"
 import { isActive } from "../lib/runList.ts"
 import {
   checkFlowId, checkId, DEFAULT_BRANCH, descriptionOf, edgeFields, flowFields, flowIssues, issuesFor, labelOf, nodeFields, shownFields, type Field, type FlowField,
@@ -333,7 +333,7 @@ type Loaded =
   | { state: "loading" }
   | { state: "error"; message: string }
   | { state: "none" }
-  | { state: "run"; runs: RunSummary[]; run: RunSummary; attempts: NodeLog[]; events: RunEventView[] }
+  | { state: "run"; runs: RunSummary[]; run: RunSummary; attempts: NodeLog[] }
 
 // The selected node's logs, or its agent transcript: from the newest Run it ran in, or the Run picked; fetched afresh on selection or refresh.
 function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
@@ -349,16 +349,13 @@ function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
       const runs = flowRuns(await api.runs(), flowId).slice(0, RUNS_LISTED)
       if (!runs.length) return { state: "none" }
 
-      // Each Run's events as read, so the one shown can give its Node's spend.
-      const cache: Record<string, RunEventView[]> = {}
-      const read = async (id: string) => (cache[id] ??= (await api.run(id)).events)
+      const read = async (id: string) => (await api.run(id)).events
       const picked = runs.find(r => r.id === pickedRun)
       const found = picked
         ? { run: picked, attempts: nodeAttempts(await read(picked.id), nodeId) }
         : await newestNodeRun(runs, nodeId, read)
-      const shown = found ?? { run: runs[0]!, attempts: [] }
 
-      return { state: "run", runs, ...shown, events: await read(shown.run.id) }
+      return { state: "run", runs, ...(found ?? { run: runs[0]!, attempts: [] }) }
     })()
       .catch((err: Error): Loaded => ({ state: "error", message: err.message }))
       .then(next => live && setLoaded(next))
@@ -370,7 +367,7 @@ function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
   if (loaded.state === "error") return <div role="alert" className="alert alert-error alert-soft text-sm">Could not load runs: {loaded.message}</div>
   if (loaded.state === "none") return <LastRun />
 
-  const { runs, run, attempts, events } = loaded
+  const { runs, run, attempts } = loaded
   const latest = runs[0]!
   const index = Math.min(pickedAttempt ?? attempts.length - 1, attempts.length - 1)
   const pick = (id: string) => {
@@ -388,7 +385,7 @@ function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
         </select>
         <button type="button" className="btn btn-ghost btn-xs" onClick={() => setRefresh(n => n + 1)}>Refresh</button>
       </div>
-      <NodeRunLimits key={`${run.id}:${nodeId}`} runId={run.id} nodeId={nodeId} events={events} finished={!isActive(run)} />
+      <NodeRunLimits key={`${run.id}:${nodeId}`} runId={run.id} nodeId={nodeId} finished={!isActive(run)} />
       {overrunOf(run) && <p role="status" className="text-xs font-medium text-warning">{overrunOf(run)}</p>}
       {!pickedRun && run.id !== latest.id && (
         <p className="text-xs opacity-60">From an earlier Run: the latest Run (<code>{latest.id.slice(0, 8)}</code>, {latest.status}) has not reached this node.</p>
