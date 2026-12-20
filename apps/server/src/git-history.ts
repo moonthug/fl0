@@ -4,14 +4,15 @@ import { dirname, relative } from "node:path"
 import { flowHash, type FlowVersions } from "@fl0/db"
 import { Flow } from "@fl0/graph"
 
-export type GitImport = { ok: true; imported: number; known: number; invalid: number } | { ok: false; message: string }
+// `other` counts commits whose file held another Flow, which --follow can reach through a rename of a similar file.
+export type GitImport = { ok: true; imported: number; known: number; invalid: number; other: number } | { ok: false; message: string }
 
 type Commit = { sha: string; at: string; subject: string; path: string }
 
 const SEP = "\x1f"
 
 // Records each committed version of a Flow's file, oldest first; it only reads git, never checking out or touching the working tree.
-export function importFromGit(file: string, versions: Pick<FlowVersions, "get" | "see">): GitImport {
+export function importFromGit(file: string, id: string, versions: Pick<FlowVersions, "get" | "see">): GitImport {
   const dir = dirname(file)
   const gitIn = (cwd: string) => (...args: string[]) => execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] })
   let top: string
@@ -23,12 +24,16 @@ export function importFromGit(file: string, versions: Pick<FlowVersions, "get" |
 
   // Paths in a log are relative to where git runs, so it runs at the top of the repo.
   const git = gitIn(top)
-  const result = { ok: true as const, imported: 0, known: 0, invalid: 0 }
+  const result = { ok: true as const, imported: 0, known: 0, invalid: 0, other: 0 }
   let parent: { version: number; hash: string } | undefined
   for (const commit of commits(git, relative(top, realpathSync(file)))) {
     const flow = parse(() => git("show", `${commit.sha}:${commit.path}`))
     if (!flow) {
       result.invalid++
+      continue
+    }
+    if (flow.id !== id) {
+      result.other++
       continue
     }
     const hash = flowHash(flow)

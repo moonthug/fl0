@@ -51,13 +51,13 @@ async function history(id: string, opts: { all?: boolean; json?: boolean; fromGi
 
       return 1
     }
-    const result = importFromGit(entry.file, versions)
+    const result = importFromGit(entry.file, id, versions)
     if (!result.ok) {
       console.log(`${cwd} is not a git repo`)
 
       return 1
     }
-    const parts = [...(result.known ? [`${result.known} already known`] : []), ...(result.invalid ? [`${result.invalid} not a valid Flow`] : [])]
+    const parts = [...(result.known ? [`${result.known} already known`] : []), ...(result.invalid ? [`${result.invalid} not a valid Flow`] : []), ...(result.other ? [`${result.other} of another Flow`] : [])]
     console.log(`imported ${result.imported} version${result.imported === 1 ? "" : "s"}${parts.length ? ` (${parts.join(", ")})` : ""}`)
 
     return 0

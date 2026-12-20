@@ -48,7 +48,7 @@ describe("importFromGit", () => {
     const shas = [commit(bugFix(1, "Fix it."), "Add bug-fix"), commit(bugFix(2, "Fix it."), "Bump bug-fix"), commit(bugFix(2, "Fix it, with a test."), "Ask for a test (#7)")]
     const versions = history()
 
-    expect(importFromGit(file, versions)).toEqual({ ok: true, imported: 3, known: 0, invalid: 0 })
+    expect(importFromGit(file, "bug-fix", versions)).toEqual({ ok: true, imported: 3, known: 0, invalid: 0, other: 0 })
     const rows = versions.list("bug-fix").sort((a, b) => a.savedAt.localeCompare(b.savedAt))
     const hashes = [bugFix(1, "Fix it."), bugFix(2, "Fix it."), bugFix(2, "Fix it, with a test.")].map(f => flowHash(Flow.parse(f)))
     expect(rows.map(r => ({ version: r.version, hash: r.hash, source: r.source, commit: r.commit, savedAt: r.savedAt, note: r.note, by: r.by, parentVersion: r.parentVersion, parentHash: r.parentHash }))).toEqual([
@@ -64,9 +64,9 @@ describe("importFromGit", () => {
     commit(bugFix(2, "Fix it."), "Bump bug-fix")
     commit(bugFix(2, "Fix it, with a test."), "Ask for a test")
     const versions = history()
-    importFromGit(file, versions)
+    importFromGit(file, "bug-fix", versions)
 
-    expect(importFromGit(file, versions)).toEqual({ ok: true, imported: 0, known: 3, invalid: 0 })
+    expect(importFromGit(file, "bug-fix", versions)).toEqual({ ok: true, imported: 0, known: 3, invalid: 0, other: 0 })
     expect(versions.list("bug-fix")).toHaveLength(3)
   })
 
@@ -78,7 +78,7 @@ describe("importFromGit", () => {
     commit(bugFix(2, "Fix it."), "Mend it")
     const versions = history()
 
-    expect(importFromGit(file, versions)).toEqual({ ok: true, imported: 2, known: 0, invalid: 2 })
+    expect(importFromGit(file, "bug-fix", versions)).toEqual({ ok: true, imported: 2, known: 0, invalid: 2, other: 0 })
     expect(versions.get("bug-fix", 2)).toMatchObject({ parentVersion: 1 })
   })
 
@@ -93,8 +93,27 @@ describe("importFromGit", () => {
     git("commit", "-q", "-am", "Bump it")
     const versions = history()
 
-    expect(importFromGit(moved, versions)).toEqual({ ok: true, imported: 2, known: 1, invalid: 0 })
+    expect(importFromGit(moved, "bug-fix", versions)).toEqual({ ok: true, imported: 2, known: 1, invalid: 0, other: 0 })
     expect(readFileSync(moved, "utf8")).toBe(JSON.stringify(bugFix(2, "Fix it.")))
+  })
+
+  it("skips and counts the commits of another Flow that git follows into, and links no parent through them", () => {
+    const { dir, file, git, commit } = repo()
+    const feature = join(dir, ".fl0", "flows", "feature.json")
+    const featureAt = (version: number) => ({ ...bugFix(version, "Build it."), id: "feature", name: "Feature" })
+    writeFileSync(feature, JSON.stringify(featureAt(1), null, 2))
+    git("add", "-A")
+    git("commit", "-q", "-m", "Add feature")
+    writeFileSync(feature, JSON.stringify(featureAt(2), null, 2))
+    git("commit", "-q", "-am", "Bump feature")
+    // bug-fix.json starts as feature.json renamed with its id changed, which git --follow takes for the same file.
+    git("mv", feature, file)
+    commit({ ...featureAt(2), id: "bug-fix", name: "Bug fix" }, "Make bug-fix from feature")
+    const versions = history()
+
+    expect(importFromGit(file, "bug-fix", versions)).toEqual({ ok: true, imported: 1, known: 0, invalid: 0, other: 2 })
+    expect(versions.list("feature")).toEqual([])
+    expect(versions.list("bug-fix")).toMatchObject([{ version: 2, parentVersion: null, parentHash: null }])
   })
 
   it("says so outside a git repo", () => {
@@ -102,6 +121,6 @@ describe("importFromGit", () => {
     const file = join(dir, "bug-fix.json")
     writeFileSync(file, JSON.stringify(bugFix(1, "Fix it.")))
 
-    expect(importFromGit(file, history())).toEqual({ ok: false, message: `${dir} is not a git repo` })
+    expect(importFromGit(file, "bug-fix", history())).toEqual({ ok: false, message: `${dir} is not a git repo` })
   })
 })
