@@ -120,14 +120,26 @@ describe("an End that records a failure", () => {
   ]
 
   it("counts as failed, with the End's reason, in the table and in its visit", () => {
-    expect(nodeStats(events, "stop")).toMatchObject({ status: "failed", reason: "review gave up", visits: 1 })
-    expect(nodeVisits(events, "stop")).toEqual([{ status: "failed", reason: "review gave up", output: { outcome: "failed", reason: "review gave up" } }])
+    expect(nodeStats(events, "stop", "end")).toMatchObject({ status: "failed", reason: "review gave up", visits: 1 })
+    expect(nodeVisits(events, "stop", "end")).toEqual([{ status: "failed", reason: "review gave up", output: { outcome: "failed", reason: "review gave up" } }])
   })
 
   it("still counts an End that succeeded as finished", () => {
     const ok = [events[0]!, ev(1, { kind: "node.finished", nodeId: "stop", costUsd: 0, output: { outcome: "succeeded" } })]
-    expect(nodeStats(ok, "stop").status).toBe("finished")
-    expect(nodeVisits(ok, "stop")[0]!.status).toBe("finished")
+    expect(nodeStats(ok, "stop", "end").status).toBe("finished")
+    expect(nodeVisits(ok, "stop", "end")[0]!.status).toBe("finished")
+  })
+
+  it("counts any other Node whose output says outcome: failed as finished", () => {
+    expect(nodeStats(events, "stop", "agent")).toMatchObject({ status: "finished", reason: undefined })
+    expect(nodeVisits(events, "stop", "script")[0]!.status).toBe("finished")
+  })
+
+  it("reads the End's type from the Flow when comparing", () => {
+    const ends = { nodes: [{ id: "stop", type: "end" }] }
+    const rows = compareRuns(run("x", 1, events), run("y", 1, events), ends, { nodes: [{ id: "stop", type: "agent" }] })
+    expect(rows[0]!.a.status).toBe("failed")
+    expect(rows[0]!.b.status).toBe("finished")
   })
 })
 
@@ -205,7 +217,9 @@ describe("versionsDiffer", () => {
 
   it("goes by the hash when both Runs have one", () => {
     expect(versionsDiffer({ ...a, flowHash: "a1b2c3aaaa" }, { ...a, flowHash: "d4e5f6bbbb" })).toBe(true)
-    expect(versionsDiffer({ ...a, flowHash: "a1b2c3aaaa" }, { ...b, flowHash: "a1b2c3aaaa" })).toBe(false)
+    expect(versionsDiffer({ ...a, flowHash: "a1b2c3aaaa" }, { ...a, flowHash: "a1b2c3aaaa" })).toBe(false)
+    // The hash leaves out the version number, so two versions can share one.
+    expect(versionsDiffer({ ...a, flowHash: "a1b2c3aaaa" }, { ...b, flowHash: "a1b2c3aaaa" })).toBe(true)
     expect(versionsDiffer({ ...a, flowHash: "a1b2c3aaaa" }, b)).toBe(true)
   })
 

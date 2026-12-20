@@ -34,21 +34,24 @@ export type NodeDelta = {
   portDiffers: boolean
 }
 
-export type CompareRow = { nodeId: string; label: string; a: NodeStats; b: NodeStats; delta: NodeDelta }
+// Each Flow's type for the Node, which says whether its output's outcome is an End's.
+export type CompareRow = { nodeId: string; label: string; a: NodeStats; b: NodeStats; delta: NodeDelta; types: { a?: string; b?: string } }
 
-type FlowLike = { nodes: { id: string; label?: string }[] }
+type FlowLike = { nodes: { id: string; label?: string; type?: string }[] }
 
 type Ended = { nodeId: string; at: string; costUsd?: number; output?: unknown; port?: string; reason?: string }
 
 // The engine logs node.finished for every End, so an End whose outcome failed says so only in its output; its reason, or "failed".
-function endFailure(output: unknown): string | undefined {
+function endFailure(output: unknown, nodeType?: string): string | undefined {
+  // Any other Node may return an object with an outcome field; as in the engine, only an End's means the Run's outcome.
+  if (nodeType !== "end") return undefined
   if (typeof output !== "object" || output === null || (output as { outcome?: unknown }).outcome !== "failed") return undefined
   const reason = (output as { reason?: unknown }).reason
 
   return typeof reason === "string" && reason ? reason : "failed"
 }
 
-export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
+export function nodeStats(events: RunEventView[], nodeId: string, nodeType?: string): NodeStats {
   const stats: NodeStats = { status: "not reached", visits: 0, retries: 0, timeMs: 0, costUsd: 0 }
   let started: number | undefined
   // The engine logs node.started for each try, so the start after node.retrying is not a new visit.
@@ -78,7 +81,7 @@ export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
       started = Date.parse(e.at)
     } else if (e.kind === "node.finished") {
       close()
-      const failure = endFailure(ended.output)
+      const failure = endFailure(ended.output, nodeType)
       stats.status = failure === undefined ? "finished" : "failed"
       stats.costUsd += ended.costUsd ?? 0
       stats.output = ended.output
@@ -113,7 +116,7 @@ export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
 export type VisitView = { status: NodeCompareStatus; output?: unknown; port?: string; reason?: string; lastMessage?: string }
 
 // Each visit in order; as in nodeStats, the start after node.retrying is another try of the same visit.
-export function nodeVisits(events: RunEventView[], nodeId: string): VisitView[] {
+export function nodeVisits(events: RunEventView[], nodeId: string, nodeType?: string): VisitView[] {
   const visits: VisitView[] = []
   let retrying = false
 
@@ -134,7 +137,7 @@ export function nodeVisits(events: RunEventView[], nodeId: string): VisitView[] 
     if (!visit) continue
     if (e.kind === "node.log" && ended.entry?.kind === "text" && ended.entry.text) visit.lastMessage = ended.entry.text
     else if (e.kind === "node.finished") {
-      const failure = endFailure(ended.output)
+      const failure = endFailure(ended.output, nodeType)
       Object.assign(visit, failure === undefined ? { status: "finished", output: ended.output, port: ended.port } : { status: "failed", reason: failure, output: ended.output })
     }
     else if (e.kind === "node.timed-out") Object.assign(visit, { status: "finished", output: { reason: ended.reason, kind: "timeout" }, port: ended.port ?? "timeout" })
@@ -161,10 +164,11 @@ export function compareRuns(a: RunDetail, b: RunDetail, flowA: FlowLike, flowB: 
   const order = [...new Set([...pathOf(a.events), ...pathOf(b.events), ...flowA.nodes.map(n => n.id), ...flowB.nodes.map(n => n.id)])]
 
   return order.map(nodeId => {
-    const sa = nodeStats(a.events, nodeId)
-    const sb = nodeStats(b.events, nodeId)
+    const types = { a: flowA.nodes.find(n => n.id === nodeId)?.type, b: flowB.nodes.find(n => n.id === nodeId)?.type }
+    const sa = nodeStats(a.events, nodeId, types.a)
+    const sb = nodeStats(b.events, nodeId, types.b)
 
-    return { nodeId, label: labels.get(nodeId) ?? nodeId, a: sa, b: sb, delta: deltaOf(sa, sb) }
+    return { nodeId, label: labels.get(nodeId) ?? nodeId, a: sa, b: sb, delta: deltaOf(sa, sb), types }
   })
 }
 
@@ -220,9 +224,8 @@ export function deltaTone(d: NodeDelta): DeltaTone {
 
 export function versionsDiffer(a: RunSummary, b: RunSummary): boolean {
   if (a.flowId !== b.flowId) return true
-  if (a.flowHash && b.flowHash) return a.flowHash !== b.flowHash
-
-  return a.flowVersion !== b.flowVersion
+  // The hash leaves out the version number, so either one differing means two versions.
+  return a.flowVersion !== b.flowVersion || (!!a.flowHash && !!b.flowHash && a.flowHash !== b.flowHash)
 }
 
 // An edit in place keeps the version number, so then only the hashes tell the two apart.

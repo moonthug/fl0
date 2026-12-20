@@ -222,7 +222,12 @@ function CompareTable({ rows, a, b, picked, onPick }: { rows: CompareRow[]; a: R
               onClick={() => onPick(row.nodeId)}
               aria-selected={row.nodeId === picked}
             >
-              <th className="font-sans font-medium">{row.label}</th>
+              <th className="font-sans font-medium">
+                {/* The row takes a click; this button lets the keyboard open and close it too. */}
+                <button type="button" className="text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary" aria-expanded={row.nodeId === picked} onClick={e => { e.stopPropagation(); onPick(row.nodeId) }}>
+                  {row.label}
+                </button>
+              </th>
               <StatsCell side="a" stats={row.a} />
               <StatsCell side="b" stats={row.b} />
               <td data-delta className={TONE[tone]}>
@@ -272,7 +277,7 @@ function visitText(visit: VisitView | undefined, mode: OutputMode): string | und
 
 // The picked Node in each Run, at the same visit (or a Run's last, if it had fewer), side by side; the lines that differ are lit.
 function NodeOutputs({ row, a, b, onClose }: { row: CompareRow; a: RunDetail; b: RunDetail; onClose(): void }) {
-  const visits = useMemo(() => ({ a: nodeVisits(a.events, row.nodeId), b: nodeVisits(b.events, row.nodeId) }), [a, b, row.nodeId])
+  const visits = useMemo(() => ({ a: nodeVisits(a.events, row.nodeId, row.types.a), b: nodeVisits(b.events, row.nodeId, row.types.b) }), [a, b, row])
   const most = Math.max(visits.a.length, visits.b.length)
   const [picked, setPicked] = useState<number>()
   const [mode, setMode] = useState<OutputMode>("message")

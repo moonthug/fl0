@@ -130,6 +130,17 @@ describe("RunCompare", () => {
 
     return host.querySelector("[aria-label='Node outputs']")!
   }
+  it("opens and closes a Node's outputs from the keyboard", async () => {
+    await mount()
+    const open = row("Code review").querySelector<HTMLButtonElement>("button[aria-expanded]")!
+    expect(open.getAttribute("aria-expanded")).toBe("false")
+    act(() => open.click())
+    expect(host.querySelector("[aria-label='Node outputs']")).not.toBeNull()
+    expect(row("Code review").querySelector("button[aria-expanded]")!.getAttribute("aria-expanded")).toBe("true")
+    act(() => row("Code review").querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    expect(host.querySelector("[aria-label='Node outputs']")).toBeNull()
+  })
+
   const press = (panel: Element, label: string) => {
     const button = [...panel.querySelectorAll("button")].find(b => b.textContent === label)!
     act(() => button.click())
