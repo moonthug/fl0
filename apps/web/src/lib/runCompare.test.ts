@@ -88,6 +88,21 @@ describe("nodeVisits", () => {
   })
 })
 
+describe("lineDiff on long outputs", () => {
+  it("keeps the lines both share at either end, and marks a middle too long to align as removed then added", () => {
+    const middle = (tag: string) => Array.from({ length: 3000 }, (_, i) => `${tag} ${i}`)
+    const left = ["head", ...middle("old"), "tail"].join("\n")
+    const right = ["head", ...middle("new"), "tail"].join("\n")
+    const diff = lineDiff(left, right)
+
+    expect(diff[0]).toEqual({ kind: "same", text: "head" })
+    expect(diff.at(-1)).toEqual({ kind: "same", text: "tail" })
+    expect(diff.filter(l => l.kind === "removed")).toHaveLength(3000)
+    expect(diff.filter(l => l.kind === "added")).toHaveLength(3000)
+    expect(diff[1]).toEqual({ kind: "removed", text: "old 0" })
+  })
+})
+
 describe("compareRuns", () => {
   const rows = compareRuns(a, b, flow, flow)
   const row = (id: string) => rows.find(r => r.nodeId === id)!

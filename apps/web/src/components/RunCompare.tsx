@@ -19,6 +19,12 @@ const SIDES = ["a", "b"] as const
 // With a Node's outputs open, the table keeps the picked row and those that cost more or went round more, so the outputs stay in view.
 const OPENED_ROWS = new Set<DeltaTone>(["warn", "bad"])
 
+// Full class strings, so Tailwind sees them whole.
+const CANVASES = {
+  shown: "grid h-[45%] min-h-56 shrink-0 grid-cols-2 divide-x divide-base-300 border-b border-base-300",
+  hidden: "hidden",
+}
+
 async function load(id: string): Promise<Loaded> {
   const [run, flow] = await Promise.all([api.run(id), api.runFlow(id)])
 
@@ -77,8 +83,8 @@ export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose():
         <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Close"><X size={16} /></button>
       </div>
 
-      {!pickedRow && (
-        <div className="grid h-[45%] min-h-56 shrink-0 grid-cols-2 divide-x divide-base-300 border-b border-base-300">
+      {/* Hidden, not unmounted, while outputs are open, so closing them doesn't refit and lose where both canvases look. */}
+      <div className={pickedRow ? CANVASES.hidden : CANVASES.shown}>
           {SIDES.map(side => {
             const it = side === "a" ? a : b
 
@@ -94,8 +100,7 @@ export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose():
               </div>
             )
           })}
-        </div>
-      )}
+      </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
         <CompareTable rows={pickedRow ? rows.filter(r => r === pickedRow || OPENED_ROWS.has(deltaTone(r.delta))) : rows} a={a.run} b={b.run} picked={picked} onPick={id => setPicked(p => (p === id ? undefined : id))} />

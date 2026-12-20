@@ -16,7 +16,15 @@ vi.mock("../lib/api.ts", () => ({
     runFlow: () => Promise.resolve({ flow, exact: true }),
   },
 }))
-vi.mock("./RunCanvas.tsx", () => ({ RunCanvas: ({ run }: { run: { id: string } }) => <div data-testid="canvas">{run.id}</div> }))
+type CanvasProps = { run: { id: string }; viewport?: { x: number; y: number; zoom: number }; onViewportChange?(v: { x: number; y: number; zoom: number }): void }
+// The last props each canvas got, by Run id, so a test can pan one and see the other follow.
+const canvases = new Map<string, CanvasProps>()
+vi.mock("./RunCanvas.tsx", () => ({
+  RunCanvas: (props: CanvasProps) => {
+    canvases.set(props.run.id, props)
+    return <div data-testid="canvas" data-zoom={props.viewport?.zoom}>{props.run.id}</div>
+  },
+}))
 
 let seq = 0
 const at = (s: number) => new Date(Date.UTC(2026, 11, 20, 9, 0, s)).toISOString()
@@ -126,6 +134,29 @@ describe("RunCompare", () => {
     const button = [...panel.querySelectorAll("button")].find(b => b.textContent === label)!
     act(() => button.click())
   }
+
+  it("pans and zooms both canvases together", async () => {
+    await mount()
+    const [a, b] = [...canvases.values()].slice(-2)
+    expect(a!.viewport).toEqual(b!.viewport)
+
+    act(() => a!.onViewportChange!({ x: 12, y: -3, zoom: 0.5 }))
+    expect(canvases.get(b!.run.id)!.viewport).toEqual({ x: 12, y: -3, zoom: 0.5 })
+    act(() => canvases.get(b!.run.id)!.onViewportChange!({ x: 1, y: 2, zoom: 2 }))
+    expect(canvases.get(a!.run.id)!.viewport).toEqual({ x: 1, y: 2, zoom: 2 })
+  })
+
+  it("keeps both canvases, and where they look, while a Node's outputs are open", async () => {
+    await mount()
+    const [a] = [...canvases.values()].slice(-2)
+    act(() => a!.onViewportChange!({ x: 5, y: 5, zoom: 0.7 }))
+    const first = host.querySelector("[data-testid=canvas]")
+    act(() => row("Code review").dispatchEvent(new MouseEvent("click", { bubbles: true })))
+    act(() => row("Code review").dispatchEvent(new MouseEvent("click", { bubbles: true })))
+
+    expect(host.querySelector("[data-testid=canvas]")).toBe(first)
+    expect([...host.querySelectorAll("[data-testid=canvas]")].map(c => c.getAttribute("data-zoom"))).toEqual(["0.7", "0.7"])
+  })
 
   it("opens each Run's last visit, its badge and its words from that same visit", async () => {
     const panel = await openReview()

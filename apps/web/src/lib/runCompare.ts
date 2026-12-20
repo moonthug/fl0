@@ -212,10 +212,28 @@ export function outputText(output: unknown): string {
 
 export type DiffLine = { kind: "same" | "added" | "removed"; text: string }
 
-// A line diff by longest common subsequence; outputs are short enough for the quadratic table.
+// Past this many cells the LCS table would stall the tab, so the middle is shown as removed then added.
+const MAX_DIFF_CELLS = 1_000_000
+
+// A line diff by longest common subsequence, after trimming the lines both share at either end.
 export function lineDiff(left: string, right: string): DiffLine[] {
-  const l = left.split("\n")
-  const r = right.split("\n")
+  const L = left.split("\n")
+  const R = right.split("\n")
+  let head = 0
+  while (head < L.length && head < R.length && L[head] === R[head]) head++
+  let tail = 0
+  while (tail < L.length - head && tail < R.length - head && L[L.length - 1 - tail] === R[R.length - 1 - tail]) tail++
+  const same = (lines: string[]) => lines.map((text): DiffLine => ({ kind: "same", text }))
+  const l = L.slice(head, L.length - tail)
+  const r = R.slice(head, R.length - tail)
+  const middle = l.length * r.length > MAX_DIFF_CELLS
+    ? [...l.map((text): DiffLine => ({ kind: "removed", text })), ...r.map((text): DiffLine => ({ kind: "added", text }))]
+    : lcsDiff(l, r)
+
+  return [...same(L.slice(0, head)), ...middle, ...same(L.slice(L.length - tail))]
+}
+
+function lcsDiff(l: string[], r: string[]): DiffLine[] {
   const lcs = Array.from({ length: l.length + 1 }, () => new Array<number>(r.length + 1).fill(0))
   for (let i = l.length - 1; i >= 0; i--)
     for (let j = r.length - 1; j >= 0; j--) lcs[i]![j] = l[i] === r[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!)
