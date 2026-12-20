@@ -1,6 +1,6 @@
 import { readdir, readFile, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { validateFlow, type AdapterCatalog, type Issue, type Flow } from "@fl0/graph"
+import { validateFlow, type AdapterCatalog, type Issue, type Flow, type OutputCatalog } from "@fl0/graph"
 
 export type FlowEntry =
   | { id: string; file: string; ok: true; flow: Flow; warnings?: Issue[] }
@@ -47,11 +47,12 @@ export class FlowFolder {
   // Saves run one at a time, so two saves of the same version can't both pass the stale check.
   private saving: Promise<unknown> = Promise.resolve()
 
-  // `skills` lists the skill names a flow may pin, read fresh on every load; `adapters` are what store and trigger nodes may name.
+  // `skills` lists the skill names a flow may pin, read fresh on every load; `adapters` are what store and trigger nodes may name; `outputs` what they finish with.
   constructor(
     private readonly dir: string,
     private readonly skills?: () => string[],
     private readonly adapters?: AdapterCatalog,
+    private readonly outputs?: OutputCatalog,
   ) {}
 
   async list(): Promise<FlowEntry[]> {
@@ -76,7 +77,7 @@ export class FlowFolder {
       return { id, file, ok: false, issues: [{ path: "", message: `not valid JSON: ${(err as Error).message}` }] }
     }
 
-    const result = validateFlow(json, { skills: this.skills?.(), adapters: this.adapters })
+    const result = validateFlow(json, { skills: this.skills?.(), adapters: this.adapters, outputs: this.outputs })
 
     if (!result.ok) return { id, file, ok: false, issues: result.issues }
 
@@ -100,7 +101,7 @@ export class FlowFolder {
     if (onDisk === null && (input as { version?: unknown } | null)?.version !== 0) return { ok: false, reason: "not found" }
     const current = onDisk === null ? 0 : onDisk
 
-    const result = validateFlow(input, { skills: this.skills?.(), adapters: this.adapters })
+    const result = validateFlow(input, { skills: this.skills?.(), adapters: this.adapters, outputs: this.outputs })
     if (!result.ok) return { ok: false, reason: "invalid", issues: result.issues }
     if (result.flow.id !== id) return { ok: false, reason: "invalid", issues: [{ path: "id", message: `must be "${id}", the flow being saved` }] }
     if (result.flow.version !== current) return { ok: false, reason: "stale", version: current }

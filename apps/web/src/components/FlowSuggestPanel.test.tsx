@@ -47,6 +47,7 @@ vi.mock("../lib/api.ts", () => ({
     flows: async () => [{ id: "a", name: "A" }],
     flow: async () => ({ ok: true, flow: open }),
     suggestFlow: (r: FlowSuggestRequest, s?: AbortSignal) => suggestFlow(r, s),
+    catalog: async () => ({}),
   },
 }))
 vi.mock("./SaveButton.tsx", () => ({ SaveButton: () => null }))

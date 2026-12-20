@@ -40,7 +40,7 @@ export const RUN_FIELDS: JsonSchema = {
   },
 }
 
-// A template may read the trigger, the run, or a node that exists; anything else renders empty, so validateFlow rejects it.
+// A template may read the trigger, the run, or a node that exists; validateFlow also checks a node's field path and that it is upstream.
 export function isKnownRef(ref: string, nodeIds: ReadonlySet<string>): boolean {
   const [root, id] = ref.split(".")
 
