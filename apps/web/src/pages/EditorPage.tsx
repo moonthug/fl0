@@ -16,6 +16,8 @@ import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snappi
 import { estimatedSize, layoutFlow } from "../lib/layout.ts"
 import { SELECTED_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
 import { useFlowSuggest } from "../lib/useFlowSuggest.ts"
+import { typeColor } from "../lib/minimap.ts"
+import { useZoomBand } from "../lib/zoom.ts"
 import { BendEdge, EdgeEditingContext, SmoothBendableEdge, type EdgeEditing } from "../edges/BendEdge.tsx"
 import { LoopEdge } from "../edges/LoopEdge.tsx"
 import { RunEdge } from "../edges/RunEdge.tsx"
@@ -48,6 +50,9 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   const [showJson, setShowJson] = useState(false)
   const [error, setError] = useState<string>()
   const canvas = useRef<HTMLDivElement>(null)
+  // Each canvas tells app.css how far out it is zoomed, without re-rendering a Node.
+  const zoom = useZoomBand()
+  const previewZoom = useZoomBand()
   const { screenToFlowPosition, setViewport, fitView } = useReactFlow()
 
   const draft = useFlowDraft(base ?? EMPTY)
@@ -406,6 +411,9 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
                 nodes={previewView.nodes}
                 edges={previewView.edges}
                 onNodesChange={onPreviewChange}
+                ref={previewZoom.ref}
+                onInit={previewZoom.onInit}
+                onMove={previewZoom.onMove}
                 nodeTypes={nodeTypes}
                 edgeTypes={edgeTypes}
                 nodesDraggable={false}
@@ -433,6 +441,9 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
                 edgeTypes={edgeTypes}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
+                ref={zoom.ref}
+                onInit={zoom.onInit}
+                onMove={zoom.onMove}
                 onConnect={onConnect}
                 onDelete={onDelete}
                 onNodeDragStop={draft.endGroup}
@@ -453,7 +464,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
                 {/* No dots with snapping off, so the canvas doesn't suggest a grid nodes won't land on. */}
                 {snapOn && <Background variant={BackgroundVariant.Dots} gap={GRID} className="opacity-40" />}
                 <Controls />
-                <MiniMap pannable zoomable />
+                <MiniMap pannable zoomable nodeColor={typeColor} nodeStrokeWidth={0} nodeBorderRadius={4} />
               </ReactFlow>
               </EdgeEditingContext.Provider>
               {draft.flow.nodes.length === 0 && (

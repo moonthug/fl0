@@ -245,3 +245,91 @@
     animation: none;
   }
 }
+
+/* Zoomed out (data-zoom="far", below 45%, set by useZoomBand): Nodes become silhouettes, a shape and a big chip, and lines thicken 2.2 times so none falls under a pixel. */
+.react-flow[data-zoom="far"] .node-text,
+.react-flow[data-zoom="far"] .handle-label,
+.react-flow[data-zoom="far"] .limit-chip,
+.react-flow[data-zoom="far"] .react-flow__edge-textwrapper,
+.react-flow[data-zoom="far"] .run-passes {
+  display: none;
+}
+/* The chip's place and size are inline, from shapes.ts's face, so these override them. */
+.react-flow[data-zoom="far"] .node-chip {
+  left: 50% !important;
+  top: 50% !important;
+  width: 40px !important;
+  height: 40px !important;
+  border-radius: 11px !important;
+  transform: translate(-50%, -50%);
+}
+/* A cylinder's face sits under its lid. */
+.react-flow[data-zoom="far"] .node-chip[data-shape="cylinder"] {
+  top: calc(50% + 4px) !important;
+}
+.react-flow[data-zoom="far"] .node-chip svg {
+  width: 26px;
+  height: 26px;
+  stroke-width: 2.4;
+}
+.react-flow[data-zoom="far"] .node-line {
+  stroke-width: 3.3px;
+}
+.react-flow[data-zoom="far"] .node-shape[data-type="end"] .node-line {
+  stroke-width: 6.6px;
+}
+.react-flow[data-zoom="far"] .node-ring {
+  stroke-width: 26px;
+}
+.react-flow[data-zoom="far"] .node-ring-gap {
+  stroke-width: 16.5px;
+}
+.react-flow[data-zoom="far"] .node-shape[data-type="end"] .node-ring {
+  stroke-width: 29.7px;
+}
+.react-flow[data-zoom="far"] .node-shape[data-type="end"] .node-ring-gap {
+  stroke-width: 19.8px;
+}
+.react-flow[data-zoom="far"] .react-flow__edge-path {
+  stroke-width: 3.3;
+}
+.react-flow[data-zoom="far"] .react-flow__edge.edge-taken .react-flow__edge-path {
+  stroke-width: 4.4;
+}
+.react-flow[data-zoom="far"] .react-flow__edge.selected .react-flow__edge-path {
+  stroke-width: 6.6;
+}
+/* A marker's size is an attribute CSS can't set, so its head scales about its tip, at the marker's origin. */
+.react-flow[data-zoom="far"] .react-flow__arrowhead {
+  overflow: visible;
+}
+.react-flow[data-zoom="far"] .react-flow__arrowhead polyline {
+  transform: scale(2.2);
+}
+/* Handles by width, not transform: React Flow centres each with its own transform. */
+.react-flow[data-zoom="far"] .react-flow__handle {
+  width: 13.2px;
+  height: 13.2px;
+}
+.react-flow[data-zoom="far"] .react-flow__handle.handle-out,
+.react-flow[data-zoom="far"] .react-flow__handle.handle-timeout {
+  width: 17.6px;
+  height: 17.6px;
+}
+.react-flow[data-zoom="far"] .react-flow__handle.handle-branch {
+  width: 17.6px;
+  height: 17.6px;
+  border-width: 3.5px;
+}
+.react-flow[data-zoom="far"] .react-flow__handle.handle-in {
+  width: 15.4px;
+  height: 15.4px;
+  border-width: 3.3px;
+}
+/* The pip is 26px, centred 4px in from the box's top-right corner; RunPip sets where. */
+.react-flow[data-zoom="far"] .run-pip {
+  left: var(--pip-far-left) !important;
+  top: var(--pip-far-top) !important;
+  width: 26px !important;
+  height: 26px !important;
+}
