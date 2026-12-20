@@ -1,9 +1,10 @@
 import { useReactFlow, type Viewport } from "@xyflow/react"
-import { TriangleAlert, X } from "lucide-react"
+import { ScrollText, TriangleAlert, X } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import type { Flow, FlowNode } from "@fl0/graph"
 import { api, type RunFlow } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
+import { logsHref } from "../lib/route.ts"
 import { nodeAttempts, nodeSpentUsd, passAttempts, type NodeLog, type RunSummary } from "../lib/runLog.ts"
 import { isLive, withRun, type RunNodeStatus } from "../lib/runOverlay.ts"
 import { useRefitOnPanel } from "../lib/useRefitOnPanel.ts"
@@ -97,7 +98,15 @@ function RunView({ run, compact = false, viewport, onViewportChange }: RunCanvas
         subject={run.subject}
         picked={picked}
         onPick={setPicked}
-        actions={<StopRunButton run={run} flowName={loaded.flow.name || run.flowId} overlay={overlay} />}
+        actions={(
+          <>
+            {/* A failed Node's link opens the Logs page on its line. */}
+            <a className="btn btn-ghost btn-xs" aria-label="Logs" href={logsHref({ run: run.id, node: Object.entries(overlay.nodes).find(([, n]) => n?.status.kind === "failed")?.[0] })}>
+              <ScrollText className="size-3.5" aria-hidden />Logs
+            </a>
+            <StopRunButton run={run} flowName={loaded.flow.name || run.flowId} overlay={overlay} />
+          </>
+        )}
         limits={limits}
         onLimitsChanged={refresh}
       />}

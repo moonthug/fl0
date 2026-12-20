@@ -1,10 +1,11 @@
 import { userInfo } from "node:os"
 import { Hono } from "hono"
 import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
-import { versionSummary, type Db, type FlowVersions, type SqliteEventLog } from "@fl0/db"
+import { WatcherLines, openDb, versionSummary, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
 import { channelRegistry, endOf, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
 import { SuggestRequest, type AdapterCatalog, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
+import { buildLogs, nodeOutput, parseLogFilter, type NodeInfo } from "./logs.ts"
 import { channelCatalog } from "./catalog.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
@@ -314,6 +315,28 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
 
     // With each Run's spend and budget in force, so the Runs list draws its meters without a request per Run.
     app.get("/api/runs", async c => c.json(await runsWithSpend(log, load)))
+
+    // The Logs page: Runs from their events, and the watcher's own lines, filtered and paged by time.
+    const lines = new WatcherLines(runs.db ?? openDb(":memory:"))
+    const nodesSeen = new Map<string, NodeInfo[]>()
+    const nodesOf = (run: RunSummary): NodeInfo[] => {
+      const key = `${run.flowId}@${run.flowVersion}#${run.flowHash ?? ""}`
+      if (!nodesSeen.has(key)) {
+        const flow = (run.flowHash && versions.get(run.flowId, run.flowVersion, run.flowHash)?.flow) || versions.forRun(run.id) || versions.get(run.flowId, run.flowVersion)?.flow
+        nodesSeen.set(key, flow ? flow.nodes.map(n => ({ id: n.id, type: n.type, label: n.label })) : [])
+      }
+
+      return nodesSeen.get(key)!
+    }
+    app.get("/api/logs", c => c.json(buildLogs({ log, lines, nodesOf }, parseLogFilter(c.req.query()))))
+
+    // A Node's whole output, masked, behind the Logs page's "show all".
+    app.get("/api/runs/:id/nodes/:nodeId/output", c => {
+      const events = log.read(c.req.param("id"))
+      if (!events.length) return c.json({ error: "not found" }, 404)
+
+      return c.json({ output: nodeOutput(events, c.req.param("nodeId")) })
+    })
 
     app.get("/api/runs/:id", c => {
       const id = c.req.param("id")

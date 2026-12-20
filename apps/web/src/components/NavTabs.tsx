@@ -1,12 +1,13 @@
-import { Activity, Workflow } from "lucide-react"
+import { Activity, ScrollText, Workflow } from "lucide-react"
 import type { Route } from "../lib/route.ts"
 
 const TABS = [
   { page: "flows", label: "Flows", Icon: Workflow },
   { page: "runs", label: "Runs", Icon: Activity },
+  { page: "logs", label: "Logs", Icon: ScrollText },
 ] as const
 
-// The header's Flows and Runs tabs; active counts the Runs in progress, shown as a badge on Runs.
+// The header's Flows, Runs and Logs tabs; active counts the Runs in progress, shown as a badge on Runs.
 export function NavTabs({ page, active = 0, onGo }: { page: Route["page"]; active?: number; onGo(page: Route["page"]): void }) {
   return (
     <nav role="tablist" className="tabs tabs-box tabs-sm shrink-0 flex-nowrap" aria-label="Pages">

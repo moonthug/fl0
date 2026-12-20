@@ -14,7 +14,12 @@ export interface TriggerMemory {
   add(keys: string[]): void
   forget(keys: string[]): void
   keys(): string[]
+  // Told why a queue left a ticket out, so the Logs page can say; the watcher keeps each ticket and reason once.
+  skipped?(ticket: string, reason: SkipReason): void
 }
+
+// Why a queue left a ticket out: key is stable, such as label:parked, and text is what a person reads.
+export type SkipReason = { key: string; text: string }
 
 // A memory that lasts as long as the process: what a trigger gets when the watcher keeps none.
 export function processMemory(): TriggerMemory {

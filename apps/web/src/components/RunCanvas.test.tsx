@@ -114,6 +114,20 @@ describe("RunCanvas", () => {
     expect(stop()).toBeNull()
   })
 
+  it("links the Run to its Logs, and a failed Node to its line there", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount()
+    replay()
+    const logs = () => host.querySelector('aside[aria-label="Run"] a[aria-label="Logs"]')!
+
+    expect(logs().getAttribute("href")).toBe(`#/logs?run=${run.id}`)
+    act(() => {
+      FakeSocket.all[0]!.send({ kind: "node.failed", nodeId: "build", reason: "tests red" })
+      vi.advanceTimersByTime(20)
+    })
+    expect(logs().getAttribute("href")).toBe(`#/logs?run=${run.id}&node=build`)
+  })
+
   it("shows a spinner while the Flow loads, then one line if it can't be loaded", async () => {
     let fail = (_: Error) => {}
     runFlow.mockReturnValue(new Promise((_, reject) => { fail = reject }))

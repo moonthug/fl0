@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { resolvePlanConfig, unwrap } from "./client.ts"
+import { processMemory } from "../adapter.ts"
 import { fakePlan } from "./fake.test-helper.ts"
 import { createItsaplan } from "./index.ts"
 import { Plan } from "./plan.ts"
@@ -595,6 +596,28 @@ describe("issue.queue", () => {
     }
     return { fake, logs, fired, watch, end, keys: () => fired.map(p => p.issue.key) }
   }
+
+  it("says once why it skipped a ticket: not delegated, blocked or held by a label", async () => {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, onError: e => { throw e }, log: () => {} })
+    const skips: string[] = []
+    const memory = { ...processMemory(), skipped: (ticket: string, reason: { key: string; text: string }) => skips.push(`${ticket} ${reason.key}: ${reason.text}`) }
+    fake.add({ title: "the person's", delegateUserId: "u-person" })
+    const blocker = fake.add({ title: "blocker", columnId: 102, delegateUserId: "u-bot" })
+    fake.block(blocker, fake.add({ title: "blocked", delegateUserId: "u-bot" }))
+    fake.add({ title: "parked", labelIds: [201], delegateUserId: "u-bot" })
+    const trigger = adapter.triggers["issue.queue"]!
+    const stop = trigger.watch(trigger.config.parse({ project: "TST", delegate: "fl0-bot" }), () => undefined, memory)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(skips.sort()).toEqual([
+      "TST-1 not-delegated: not delegated to fl0-bot",
+      "TST-3 blocked: blocked by an open ticket",
+      "TST-4 label:parked: held by the label Parked",
+    ])
+    stop()
+  })
 
   it("works tickets already in Todo at start, in priority then age order", async () => {
     const q = queue({ concurrency: "3" })

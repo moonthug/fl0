@@ -16,6 +16,7 @@ describe("NavTabs", () => {
     expect(tabs(renderToStaticMarkup(<NavTabs page="runs" onGo={() => {}} />))).toEqual([
       { on: false, selected: "false", text: "Flows" },
       { on: true, selected: "true", text: "Runs" },
+      { on: false, selected: "false", text: "Logs" },
     ])
   })
 

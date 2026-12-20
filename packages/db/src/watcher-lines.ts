@@ -1,0 +1,47 @@
+import { and, desc, eq, gt, inArray, lt } from "drizzle-orm"
+import type { Db } from "./client.ts"
+import { watcherLines } from "./schema.ts"
+
+export type WatcherLevel = "info" | "warn" | "error"
+export type WatcherKind = "start" | "stop" | "watching" | "poll-failed" | "start-failed" | "run-failed" | "queue-skip" | "waiting" | "started"
+
+export type WatcherLine = {
+  id?: number
+  at: number
+  level: WatcherLevel
+  kind: WatcherKind
+  flowId?: string
+  trigger?: string
+  ticket?: string
+  runId?: string
+  reason?: string
+  message: string
+}
+
+export type WatcherLineFilter = { flowId?: string; runId?: string; levels?: WatcherLevel[]; before?: number; after?: number; limit?: number }
+
+// The watcher's own lines in fl0.db; a line with a reason is kept once, so a restart doesn't repeat a skip.
+export class WatcherLines {
+  constructor(private readonly db: Db) {}
+
+  // False when a line with the same Flow, ticket and reason is already kept.
+  append(line: WatcherLine): boolean {
+    const { id: _, ...row } = line
+    const kept = this.db.insert(watcherLines).values(row).onConflictDoNothing().returning({ id: watcherLines.id }).all()
+
+    return kept.length > 0
+  }
+
+  list({ flowId, runId, levels, before, after, limit = 200 }: WatcherLineFilter): WatcherLine[] {
+    const where = and(
+      flowId ? eq(watcherLines.flowId, flowId) : undefined,
+      runId ? eq(watcherLines.runId, runId) : undefined,
+      levels?.length ? inArray(watcherLines.level, levels) : undefined,
+      before !== undefined ? lt(watcherLines.at, before) : undefined,
+      after !== undefined ? gt(watcherLines.at, after) : undefined,
+    )
+
+    return this.db.select().from(watcherLines).where(where).orderBy(desc(watcherLines.at), desc(watcherLines.id)).limit(limit).all()
+      .map(row => Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)) as WatcherLine)
+  }
+}

@@ -1,6 +1,6 @@
 import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
-import { processMemory, type TriggerDef, type TriggerMemory } from "../adapter.ts"
+import { processMemory, type SkipReason, type TriggerDef, type TriggerMemory } from "../adapter.ts"
 import { Issue, StateType, type IssueComment, type Plan, type Project, type RawIssue } from "./plan.ts"
 
 // One poll of a trigger: what to fire this time. Triggers poll until FL0-52 brings webhooks.
@@ -280,13 +280,20 @@ const QueuePayload = z.object({ issue: Issue })
 const TicketRead = Issue.describe("The ticket, read whole with its newest comments, as the other issue triggers give it.")
 const IssuePayload = z.object({ issue: TicketRead })
 
+async function readyTellingSkips(plan: Plan, cfg: { project: string; state: z.infer<typeof StateType>; delegate?: string; type?: string }, skipped: (ticket: string, reason: SkipReason) => void): Promise<Issue[]> {
+  const { ready, skipped: left } = await plan.readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type)
+  for (const { issue, reason } of left) skipped(issue.key, reason)
+
+  return ready
+}
+
 // Keeps up to `concurrency` Runs going on the queue's next ready tickets; a Run's end, or the interval when idle, starts the next look.
 function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<typeof QueueConfig, typeof QueuePayload> {
   const name = "issue.queue"
   return {
     config: QueueConfig,
     payload: QueuePayload,
-    watch(raw, fire) {
+    watch(raw, fire, memory) {
       const cfg = QueueConfig.parse(raw)
       const running = new Set<string>()
       // Tickets this watcher ran that have not left the queue since: they are not picked again until they leave and come back.
@@ -311,7 +318,7 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
         let failed = false
         try {
           const planned = await plan()
-          const ready = await planned.ready(cfg.project, cfg.state, cfg.delegate, cfg.type)
+          const ready = memory?.skipped ? await readyTellingSkips(planned, cfg, memory.skipped.bind(memory)) : await planned.ready(cfg.project, cfg.state, cfg.delegate, cfg.type)
           // A ticket out of the ready list has left the queue, so its return is new work; a blocked or parked one counts as left too.
           const present = new Set(ready.map(i => i.key))
           for (const key of worked) {

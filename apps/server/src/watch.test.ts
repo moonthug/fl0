@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import { NOT_STARTED, defineAdapter, processMemory, type Adapter, type TriggerMemory } from "@fl0/adapters"
-import { TriggerSeen, openDb } from "@fl0/db"
+import { TriggerSeen, WatcherLines, openDb } from "@fl0/db"
 import { Flow } from "@fl0/graph"
 import { Watcher, lastTick, memoryScope, subjectOf, type StartRun } from "./watch.ts"
 
@@ -155,6 +155,26 @@ describe("fl0 watch", () => {
     expect(calls).toBe(3)
     expect(lines).toContain("a: could not start a run: no workspace")
     expect(lines).toContain("a: run run-2 failed: boom")
+  })
+
+  it("records its lines for the Logs page: a Run that could not start, and a queue skip once per ticket and reason", async () => {
+    const stub = stubAdapter()
+    const lines = new WatcherLines(openDb(":memory:"))
+    const printed: string[] = []
+    const start: StartRun = () => { throw new Error("branch held by a kept worktree") }
+    const watcher = new Watcher({ flows: [flow("a")], adapters: { stub: stub.adapter }, start, print: l => printed.push(l), record: line => lines.append(line) })
+    await watcher.start()
+    stub.fire("issue.ready", ready("PROJ-12"))
+    const memory = stub.watchers[0]!.memory!
+    memory.skipped!("PROJ-44", { key: "blocked", text: "blocked by an open ticket" })
+    memory.skipped!("PROJ-44", { key: "blocked", text: "blocked by an open ticket" })
+    await settle()
+
+    const kept = lines.list({})
+    expect(kept.find(l => l.kind === "start-failed")).toMatchObject({ level: "error", flowId: "a", ticket: "PROJ-12", message: "a: could not start a run: branch held by a kept worktree" })
+    expect(kept.filter(l => l.kind === "queue-skip")).toMatchObject([{ level: "warn", flowId: "a", trigger: "start", ticket: "PROJ-44", reason: "blocked", message: "a: queue skipped PROJ-44: blocked by an open ticket" }])
+    expect(kept.find(l => l.kind === "watching")).toMatchObject({ level: "info", flowId: "a" })
+    expect(printed.filter(l => l.includes("queue skipped"))).toHaveLength(1)
   })
 
   it("stops watching, asks runs to stop and waits for them", async () => {

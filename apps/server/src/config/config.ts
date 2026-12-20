@@ -5,6 +5,7 @@ import { parseDocument } from "yaml"
 import { z } from "zod"
 import { parseDotenv } from "./dotenv.ts"
 import { ConfigError } from "./errors.ts"
+import { SECRET } from "../mask.ts"
 
 export const CONFIG_FILE = "fl0.yaml"
 export const ENV_FILE = ".fl0/.env"
@@ -39,7 +40,6 @@ const OPENAI_API_KEY = "OPENAI_API_KEY"
 const CORE = [CLAUDE_CONFIG_DIR, "FL0_REPO", "FL0_DB", "FL0_FLOWS", "FL0_WORKTREES"]
 
 // Names fl0.yaml refuses, since a committed file is no place for a secret.
-const SECRET = /TOKEN|SECRET|PASSWORD|PASSPHRASE|API_KEY|PRIVATE_KEY|CREDENTIAL/
 
 // The only environment variables fl0 config shows the value of: paths, URLs and ids. Any other name could hold a secret.
 const SHOWN = new Set([

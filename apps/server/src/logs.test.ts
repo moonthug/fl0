@@ -1,0 +1,142 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { SqliteEventLog, WatcherLines, openDb } from "@fl0/db"
+import type { RunEvent } from "@fl0/engine"
+import { buildLogs, nodeOutput, parseLogFilter, type LogEntry, type LogSources } from "./logs.ts"
+import { maskSecrets } from "./mask.ts"
+
+const NODES = [
+  { id: "triage", type: "agent", label: "Triage" },
+  { id: "tests", type: "script", label: "Tests pass" },
+]
+
+// Two Runs of ticket-to-pr (one failed in its script), a quiet cron Run, and two watcher lines between them.
+beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-19T08:00:00Z") }))
+afterEach(() => vi.useRealTimers())
+
+// Each step a second after the last, so the order is certain.
+const tick = () => vi.setSystemTime(Date.now() + 1000)
+
+function sources(): LogSources {
+  const db = openDb(":memory:")
+  const log = new SqliteEventLog(db)
+  const lines = new WatcherLines(db)
+  const add = (e: RunEvent) => { if (e.kind === "run.started") tick(); log.append(e) }
+
+  add({ kind: "run.started", runId: "r-ok", flowId: "ticket-to-pr", flowVersion: 1, trigger: { issue: { key: "PROJ-10", title: "Add export" } } })
+  add({ kind: "node.started", runId: "r-ok", nodeId: "triage" })
+  add({ kind: "node.finished", runId: "r-ok", nodeId: "triage", output: {}, costUsd: 0.68, port: "out" })
+  add({ kind: "run.finished", runId: "r-ok", status: "succeeded" })
+  tick()
+  lines.append({ at: Date.now(), level: "warn", kind: "queue-skip", flowId: "ticket-to-pr", trigger: "tracker", ticket: "PROJ-44", reason: "blocked:PROJ-48", message: "queue skipped PROJ-44: blocked by PROJ-48 (open)" })
+
+  add({ kind: "run.started", runId: "r-bad", flowId: "ticket-to-pr", flowVersion: 1, trigger: { issue: { key: "PROJ-12", title: "Retry uploads" } } })
+  add({ kind: "node.started", runId: "r-bad", nodeId: "triage" })
+  add({ kind: "node.finished", runId: "r-bad", nodeId: "triage", output: {}, costUsd: 0.5, port: "out" })
+  add({ kind: "node.started", runId: "r-bad", nodeId: "tests" })
+  add({ kind: "node.log", runId: "r-bad", nodeId: "tests", entry: { kind: "output", stream: "stderr", text: `GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n${"x".repeat(5000)}` } })
+  add({ kind: "node.failed", runId: "r-bad", nodeId: "tests", reason: "exit 1: tests failed", cause: "error" })
+  add({ kind: "run.finished", runId: "r-bad", status: "failed", reason: "tests failed" })
+  tick()
+  lines.append({ at: Date.now(), level: "error", kind: "start-failed", flowId: "bug-fix", message: "bug-fix: could not start a run: branch held by a kept worktree" })
+
+  add({ kind: "run.started", runId: "r-cron", flowId: "pick-next", flowVersion: 1, trigger: { cron: "*/15 * * * *" } })
+  add({ kind: "run.finished", runId: "r-cron", status: "succeeded" })
+
+  return { log, lines, nodesOf: run => (run.flowId === "ticket-to-pr" ? NODES : []) }
+}
+
+const runOf = (e: LogEntry | undefined) => {
+  if (e?.kind !== "run") throw new Error("not a Run")
+  return e
+}
+
+const ids = (entries: ReturnType<typeof buildLogs>["entries"]) => entries.map(e => (e.kind === "run" ? e.run.id : e.line.kind))
+
+describe("buildLogs", () => {
+  it("lists Runs and watcher lines newest first, a quiet cron Run flagged", () => {
+    const { entries } = buildLogs(sources(), parseLogFilter({}))
+
+    expect(ids(entries)).toEqual(["r-cron", "start-failed", "r-bad", "queue-skip", "r-ok"])
+    expect(runOf(entries[0]).run.quiet).toBe(true)
+    const ok = runOf(entries[4])
+    expect(ok.run).toMatchObject({ subject: "PROJ-10 Add export", costUsd: 0.68, quiet: false })
+    expect(ok.nodes[0]).toMatchObject({ nodeId: "triage", label: "Triage", type: "agent", state: "finished", port: "out", costUsd: 0.68 })
+  })
+
+  it("shows a failed Node's reason and its output, masked and cut", () => {
+    const tests = runOf(buildLogs(sources(), parseLogFilter({ run: "r-bad" })).entries[0]).nodes.find(n => n.nodeId === "tests")
+
+    expect(tests).toMatchObject({ state: "failed", reason: "exit 1: tests failed", truncated: true })
+    expect(tests!.output).toContain("GITHUB_TOKEN=****")
+    expect(tests!.output).not.toContain("ghp_")
+    expect(tests!.output!.length).toBeLessThan(2100)
+  })
+
+  it("filters by Flow, Run, level, Node type and text, alone and together", () => {
+    const s = sources()
+    const by = (q: Record<string, string>) => ids(buildLogs(s, parseLogFilter(q)).entries)
+
+    expect(by({ flow: "ticket-to-pr" })).toEqual(["r-bad", "queue-skip", "r-ok"])
+    expect(by({ run: "r-bad" })).toEqual(["r-bad"])
+    expect(by({ level: "warn" })).toEqual(["start-failed", "r-bad", "queue-skip"])
+    expect(by({ level: "fail" })).toEqual(["start-failed", "r-bad"])
+    expect(by({ nodeType: "script" })).toEqual(["r-bad"])
+    expect(by({ q: "proj-44" })).toEqual(["queue-skip"])
+    expect(by({ q: "export" })).toEqual(["r-ok"])
+    expect(by({ flow: "ticket-to-pr", level: "warn" })).toEqual(["r-bad", "queue-skip"])
+    expect(by({ flow: "ticket-to-pr", nodeType: "agent", q: "retry" })).toEqual(["r-bad"])
+  })
+
+  it("keeps only the Node lines of the chosen type", () => {
+    const bad = runOf(buildLogs(sources(), parseLogFilter({ run: "r-bad", nodeType: "agent" })).entries[0])
+
+    expect(bad.nodes.map(n => n.nodeId)).toEqual(["triage"])
+  })
+
+  it("pages by time", () => {
+    const s = sources()
+    const first = buildLogs(s, parseLogFilter({ limit: "2" }))
+    const second = buildLogs(s, parseLogFilter({ limit: "2", before: String(first.next) }))
+
+    expect(ids(first.entries)).toEqual(["r-cron", "start-failed"])
+    expect(ids(second.entries)).toEqual(["r-bad", "queue-skip"])
+  })
+
+  it("gives a Node's whole output, masked", () => {
+    const out = nodeOutput(sources().log.read("r-bad"), "tests")
+
+    expect(out.length).toBeGreaterThan(5000)
+    expect(out).not.toContain("ghp_")
+  })
+})
+
+describe("maskSecrets", () => {
+  it("hides secret values and known token shapes", () => {
+    expect(maskSecrets("API_KEY=abc123 ok")).toBe("API_KEY=**** ok")
+    expect(maskSecrets("token sk-ant-api03-abcdefghijklmnop done")).toBe("token **** done")
+    expect(maskSecrets("nothing here")).toBe("nothing here")
+  })
+})
+
+describe("GET /api/logs", () => {
+  it("serves the filtered page and a Node's whole output", async () => {
+    const { createApp } = await import("./app.ts")
+    const { FlowFolder } = await import("./flows.ts")
+    const { FlowVersions } = await import("@fl0/db")
+    const db = openDb(":memory:")
+    const log = new SqliteEventLog(db)
+    log.append({ kind: "run.started", runId: "r1", flowId: "ticket-to-pr", flowVersion: 1, trigger: {} })
+    log.append({ kind: "node.started", runId: "r1", nodeId: "tests" })
+    log.append({ kind: "node.log", runId: "r1", nodeId: "tests", entry: { kind: "output", stream: "stdout", text: "API_KEY=abc 1 failing" } })
+    log.append({ kind: "node.failed", runId: "r1", nodeId: "tests", reason: "exit 1", cause: "error" })
+    new WatcherLines(db).append({ at: Date.now() + 1000, level: "info", kind: "start", message: "watching 1 Flow" })
+    const app = createApp({ flows: new FlowFolder("/nonexistent", () => []), versions: new FlowVersions(db), skills: () => [], runs: { engine: {} as never, log, db } })
+
+    const all = await (await app.request("/api/logs")).json() as { entries: { kind: string }[] }
+    expect(all.entries.map(e => e.kind)).toEqual(["watcher", "run"])
+    const failed = await (await app.request("/api/logs?level=fail&run=r1")).json() as { entries: { nodes: { reason: string }[] }[] }
+    expect(failed.entries[0]?.nodes[0]?.reason).toBe("exit 1")
+    const out = await (await app.request("/api/runs/r1/nodes/tests/output")).json()
+    expect(out).toEqual({ output: "API_KEY=**** 1 failing" })
+  })
+})

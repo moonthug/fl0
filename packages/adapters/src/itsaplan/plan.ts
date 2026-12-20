@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { withoutMarkers } from "../idempotency.ts"
+import type { SkipReason } from "../adapter.ts"
 import type { PlanClient } from "./client.ts"
 
 export const StateType = z.enum(["backlog", "unstarted", "started", "completed", "canceled"])
@@ -108,6 +109,10 @@ export class Project {
     return label.id
   }
 
+  labelName(id: number | undefined): string | undefined {
+    return id === undefined ? undefined : this.raw.labels.find(l => l.id === id)?.name
+  }
+
   holdLabelIds(): Set<number> {
     return new Set(this.raw.labels.filter(l => HOLD_LABELS.includes(l.name.toLowerCase())).map(l => l.id))
   }
@@ -209,5 +214,34 @@ export class Plan {
       .filter(i => typeId === undefined || i.typeId === typeId)
       .map(i => project.toIssue(i))
       .sort(byQueueOrder)
+  }
+
+  // As ready, and the tickets in those columns it left out, each with why: not delegated, blocked or held by a label.
+  async readyWithSkips(projectKey: string, state: StateType, delegate?: string, type?: string): Promise<{ ready: Issue[]; skipped: { issue: Issue; reason: SkipReason }[] }> {
+    const project = await this.project(projectKey)
+    const memberId = delegate ? project.memberId(delegate) : undefined
+    const [columns, blocked] = await Promise.all([
+      Promise.all(project.columnsOf(state).map(columnId => this.list(projectKey, { columnId }))),
+      this.list(projectKey, { blocked: "true" }),
+    ])
+    const blockedIds = new Set(blocked.map(i => i.id))
+    const hold = project.holdLabelIds()
+    const typeId = type ? project.typeId(type) : undefined
+    const ready: Issue[] = []
+    const skipped: { issue: Issue; reason: SkipReason }[] = []
+
+    for (const raw of columns.flat()) {
+      if (raw.archived || (typeId !== undefined && raw.typeId !== typeId)) continue
+      const issue = project.toIssue(raw)
+      const label = project.labelName(raw.labelIds.find(l => hold.has(l)))
+      const reason: SkipReason | undefined = memberId !== undefined && raw.delegateUserId !== memberId ? { key: "not-delegated", text: `not delegated to ${delegate}` }
+        : blockedIds.has(raw.id) ? { key: "blocked", text: "blocked by an open ticket" }
+          : label ? { key: `label:${label.toLowerCase()}`, text: `held by the label ${label}` }
+            : undefined
+      if (reason) skipped.push({ issue, reason })
+      else ready.push(issue)
+    }
+
+    return { ready: ready.sort(byQueueOrder), skipped }
   }
 }
