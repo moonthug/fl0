@@ -141,7 +141,7 @@ function RunView({ run }: { run: RunSummary }) {
 
 // Full class strings, so Tailwind sees them whole.
 const BADGE: Record<RunNodeStatus["kind"], string> = {
-  running: "badge badge-sm badge-info shrink-0",
+  running: "badge badge-sm badge-neutral shrink-0",
   finished: "badge badge-sm badge-success shrink-0",
   waiting: "badge badge-sm badge-warning shrink-0",
   failed: "badge badge-sm badge-error shrink-0",

@@ -179,6 +179,11 @@
   left: calc(50% + 8px);
   bottom: calc(50% + 8px - var(--label-descent));
 }
+/* A human's timeout handle is at three quarters of its width, so its name reads leftward, clear of the corner a Run's pip takes. */
+.react-flow__handle-top.handle-timeout .handle-label {
+  left: auto;
+  right: calc(50% + 8px);
+}
 /* The limit's chip, 44x20, sits 14px along a limited edge, so the name moves clear of it: above it off a right handle, past it beside a top or bottom one. */
 .react-flow__handle-right.handle-limited .handle-label {
   bottom: calc(50% + 12px - var(--label-descent));
@@ -205,4 +210,38 @@
 }
 .run-canvas .react-flow__node-step {
   cursor: pointer;
+}
+/* A running Node's own line marches, so the one place the Run is shows by moving; nothing else on the canvas does. */
+@keyframes run-march {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+.run-march {
+  animation: run-march 1s linear infinite;
+}
+@keyframes run-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.run-spin {
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: run-spin 1s linear infinite;
+}
+/* A Node the Run never reached, and its Edges, step back, so a design-time outcome doesn't read like a result. */
+.react-flow__node.run-untouched,
+.react-flow__edge.run-untouched {
+  opacity: 0.4;
+}
+/* Nothing marches or spins: the running line is solid and the spinner a still three-quarter arc. */
+@media (prefers-reduced-motion: reduce) {
+  .run-march {
+    animation: none;
+    stroke-dasharray: none;
+  }
+  .run-spin {
+    animation: none;
+  }
 }

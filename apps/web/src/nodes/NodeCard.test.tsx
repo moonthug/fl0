@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { draftNode } from "../lib/draft.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { NodeCard } from "./NodeCard.tsx"
-import { face, SHAPES, SIZE } from "./shapes.ts"
+import { face, SHAPES, SIZE, TIMEOUT_AT } from "./shapes.ts"
 
 type HandleTag = { id: string; type: string; tag: string }
 
@@ -261,6 +261,33 @@ describe("the canvas's colours", () => {
   })
 })
 
+describe("a Run's motion and dimming", () => {
+  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8")
+  const block = (start: string) => {
+    const at = css.indexOf(start)
+    return at < 0 ? "" : css.slice(at, css.indexOf("}", at))
+  }
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"))
+
+  it("marches a running line 22px a second and turns the spinner once a second, for ever", () => {
+    expect(block("@keyframes run-march")).toContain("stroke-dashoffset: -22")
+    expect(block(".run-march {")).toContain("animation: run-march 1s linear infinite")
+    expect(block("@keyframes run-spin")).toContain("rotate(360deg)")
+    expect(block(".run-spin {")).toContain("animation: run-spin 1s linear infinite")
+  })
+
+  it("stills both under reduced motion: a solid line and a still three-quarter arc", () => {
+    expect(css).toContain("@media (prefers-reduced-motion: reduce)")
+    expect(reduced.slice(reduced.indexOf(".run-march {"), reduced.indexOf("}", reduced.indexOf(".run-march {")))).toMatch(/animation: none;[\s\S]*stroke-dasharray: none/)
+    expect(reduced.slice(reduced.indexOf(".run-spin {"), reduced.indexOf("}", reduced.indexOf(".run-spin {")))).toContain("animation: none")
+  })
+
+  it("draws the Nodes and Edges a Run never reached at 40%", () => {
+    expect(block(".react-flow__node.run-untouched,")).toContain(".react-flow__edge.run-untouched {")
+    expect(block(".react-flow__node.run-untouched,")).toContain("opacity: 0.4")
+  })
+})
+
 describe("an End", () => {
   const card = (node: FlowNode) =>
     renderToStaticMarkup(<ReactFlowProvider><NodeCard {...({ id: node.id, data: { node, invalid: false }, selected: false } as unknown as NodeProps<StepNode>)} /></ReactFlowProvider>)
@@ -300,40 +327,137 @@ describe("an End", () => {
 })
 
 describe("a node in a live Run", () => {
-  const card = (run?: unknown) => {
-    const props = { id: "a", data: { node: draftNode("agent"), invalid: false, run }, selected: false } as unknown as NodeProps<StepNode>
+  const card = (run?: unknown, type: NodeType = "agent") => {
+    const props = { id: "a", data: { node: draftNode(type), invalid: false, run }, selected: false } as unknown as NodeProps<StepNode>
     return renderToStaticMarkup(<ReactFlowProvider><NodeCard {...props} /></ReactFlowProvider>)
   }
+  const pips = (html: string) => [...html.matchAll(/<span[^>]*data-testid="run-pip"[^>]*>(.*?)<\/span>/g)]
+  const pip = (html: string) => {
+    const all = pips(html)
+    expect(all).toHaveLength(1)
+    const [tag, inner] = [all[0]![0].slice(0, all[0]![0].indexOf(">") + 1), all[0]![1]!]
+    return { tag, inner, status: tag.match(/data-status="([^"]*)"/)?.[1], title: tag.match(/ title="([^"]*)"/)?.[1] }
+  }
+  const STATES = {
+    finished: { status: { kind: "finished" }, passes: 1 },
+    failed: { status: { kind: "failed", reason: "tests red" }, passes: 1 },
+    running: { status: { kind: "running" }, passes: 1 },
+    waiting: { status: { kind: "waiting", until: "2026-12-18T00:00:00.000Z" }, passes: 1 },
+    "timed-out": { status: { kind: "timed-out", reason: "no answer" }, passes: 1 },
+    stopped: { status: { kind: "stopped" }, passes: 1 },
+  }
 
-  it("shows a badge for each status, with a failure's reason in its title", () => {
-    expect(card({ status: { kind: "running" }, passes: 1 })).toMatch(/badge badge-sm badge-neutral[^>]*>.*running/)
-    expect(card({ status: { kind: "finished" }, passes: 1 })).toMatch(/badge badge-sm badge-success[^>]*>.*finished/)
-    expect(card({ status: { kind: "waiting", until: "2026-12-18T00:00:00.000Z" }, passes: 1 })).toMatch(/badge badge-sm badge-warning[^>]*>.*waiting/)
-    expect(card({ status: { kind: "failed", reason: "tests red" }, passes: 1 })).toMatch(/badge badge-sm badge-error[^>]*title="tests red"[^>]*>.*failed/)
-    expect(card({ status: { kind: "timed-out", reason: "no answer" }, passes: 1 })).toMatch(/badge badge-sm badge-neutral[^>]*title="no answer"[^>]*>.*timed out/)
+  it("shows a pip for each status, with no text and the reason in its title", () => {
+    for (const [kind, run] of Object.entries(STATES)) {
+      const p = pip(card(run))
+      expect(p.status).toBe(kind)
+      // Only the SVG's own title holds text.
+      expect(p.inner.replace(/<title>.*?<\/title>/, "").replace(/<[^>]*>/g, "")).toBe("")
+    }
+    expect(pip(card(STATES.failed)).title).toBe("tests red")
+    expect(pip(card(STATES["timed-out"])).title).toBe("no answer")
+    expect(pip(card(STATES.waiting)).title).toBe("until 2026-12-18T00:00:00.000Z")
   })
 
-  it("shows a Node the Run ended on as stopped, without a spinner, and keeps its passes", () => {
-    const html = card({ status: { kind: "stopped" }, passes: 2 })
-    expect(html).toMatch(/badge badge-sm badge-neutral[^>]*>.*stopped/)
-    expect(html).not.toContain("loading-spinner")
-    expect(html).toContain("×2")
+  it("draws each status's pip in its own fill and glyph, so none needs its colour to be told apart", () => {
+    const glyphs = Object.values(STATES).map(run => pip(card(run)).inner.replace(/<title>.*?<\/title>/, "").replace(/ fill="[^"]*"/g, "").replace(/ stroke="[^"]*"/g, ""))
+    // Waiting and timed out share the clock, one dark on a light pip and the other light on a dark one.
+    expect(new Set(glyphs).size).toBe(5)
+    expect(pip(card(STATES.waiting)).inner).toMatch(/fill="#f7e463".*stroke="#111113"/)
+    expect(pip(card(STATES["timed-out"])).inner).toMatch(/fill="#3a3a42".*stroke="currentColor"/)
+    // currentColor is the base content colour, #ececf1.
+    expect(pip(card(STATES["timed-out"])).tag).toContain("text-base-content")
+    expect(pip(card(STATES.finished)).inner).toContain('fill="#7be0a6"')
+    expect(pip(card(STATES.failed)).inner).toContain('fill="#ff6b4e"')
+    expect(pip(card(STATES.running)).inner).toMatch(/fill="#24242a" stroke="#3a3a42"/)
+    expect(pip(card(STATES.waiting)).inner).toContain('fill="#f7e463"')
+    expect(pip(card(STATES.running)).inner).toContain("run-spin")
+    expect(pip(card(STATES.stopped)).inner).not.toContain("run-spin")
   })
 
-  it("counts passes only once a loop sends the Run back", () => {
-    expect(card({ status: { kind: "finished" }, passes: 1 })).not.toContain("×")
-    expect(card({ status: { kind: "running" }, passes: 3 })).toContain("×3")
+  it("centres the pip on the shape's top-right corner, 18px across", () => {
+    // An agent is a 188px process: its pip's centre is (180, 0).
+    expect(pip(card(STATES.running)).tag).toContain("left:171px;top:-9px;width:18px;height:18px")
+    // A gate's hexagon is 196 by 60: inside its point at (176, 0).
+    expect(pip(card(STATES.running, "gate")).tag).toContain("left:167px;top:-9px")
   })
 
-  it("shows no badge outside a Run", () => expect(card()).not.toContain("badge-sm"))
+  it("counts passes only once a loop sends the Run back, in a chip beside the pip", () => {
+    expect(card(STATES.finished)).not.toContain("run-passes")
+    const html = card({ status: { kind: "running" }, passes: 3 })
+    const chip = html.match(/<span[^>]*data-testid="run-passes"[^>]*>([^<]*)<\/span>/)
+    expect(chip?.[1]).toBe("×3")
+    // Its left edge 7px right of the pip's centre, 24 by 14, centred on it.
+    expect(chip?.[0]).toContain("left:187px;top:-7px;width:24px;height:14px")
+  })
 
-  it("lays the badge over the shape's top-right corner, outside the text, so the Node keeps its size", () => {
-    const html = card({ status: { kind: "running" }, passes: 1 })
-    expect(html).toMatch(/<span class="absolute top-0 right-0 z-10 -translate-y-1\/2"><span class="badge badge-sm/)
+  it("shows no pip outside a Run", () => expect(card()).not.toContain("run-pip"))
+
+  it("keeps the pip out of the text, so the Node keeps its size", () => {
+    const html = card(STATES.running)
     const text = html.slice(html.indexOf('data-testid="node-text"'), html.indexOf("</h3>"))
-    expect(text).not.toContain("badge-sm")
+    expect(text).not.toContain("run-pip")
     expect(html.match(/^<div class="relative" style="([^"]*)"/)?.[1]).toBe("width:188px;height:60px")
     expect(card().match(/^<div class="relative" style="([^"]*)"/)?.[1]).toBe("width:188px;height:60px")
+  })
+
+  it("marches only a running Node's own line", () => {
+    const running = line(card(STATES.running))
+    expect(running.cls).toContain("stroke-node-agent/85")
+    expect(running.cls).toContain("run-march")
+    expect(running.tag).toContain('stroke-dasharray="7 4"')
+    for (const run of [STATES.finished, STATES.waiting, undefined]) {
+      expect(card(run)).not.toContain("run-march")
+      expect(card(run)).not.toContain("stroke-dasharray")
+    }
+  })
+
+  it("draws a failed Node's line red at 2px over a red tint", () => {
+    const shape = line(card(STATES.failed))
+    expect(shape.cls).toBe("fill-[#ff6b4e]/13 stroke-[#ff6b4e]")
+    expect(shape.tag).toContain('stroke-width="2"')
+  })
+
+  it("keeps a waiting human's timeout label beside its pip, with the handle where TIMEOUT_AT puts it", () => {
+    const html = card(STATES.waiting, "human")
+    expect(pip(html).title).toBe("until 2026-12-18T00:00:00.000Z")
+    const timeout = html.match(/<div[^>]*data-handleid="timeout"[^>]*>.*?<\/div>/)?.[0] ?? ""
+    expect(timeout).toContain('<span class="handle-label">timeout</span>')
+    expect(timeout).toContain(`left:${TIMEOUT_AT * 100}%`)
+    // Its name reads leftward, away from the corner the pip takes.
+    const css = readFileSync(new URL("../app.css", import.meta.url), "utf8")
+    const at = css.indexOf(".react-flow__handle-top.handle-timeout .handle-label {")
+    expect(css.slice(at, css.indexOf("}", at))).toMatch(/left:\s*auto;[\s\S]*right:\s*calc\(50% \+ 8px\);/)
+  })
+})
+
+describe("an End on a Run", () => {
+  const card = (node: FlowNode, data: { run?: unknown; untouched?: boolean }) =>
+    renderToStaticMarkup(<ReactFlowProvider><NodeCard {...({ id: node.id, data: { node, invalid: false, ...data }, selected: false } as unknown as NodeProps<StepNode>)} /></ReactFlowProvider>)
+  const status = (html: string) => html.match(/data-testid="run-pip"[^>]*data-status="([^"]*)"/)?.[1] ?? html.match(/data-status="([^"]*)"[^>]*data-testid="run-pip"/)?.[1]
+  const failedEnd = { ...draftNode("end"), outcome: "failed", reason: "docs-site fail" } as FlowNode
+  const finished = { status: { kind: "finished" }, passes: 1 }
+
+  it("shows a reached failed End as failed, with the failed outline, never green", () => {
+    const html = card(failedEnd, { run: finished })
+    expect(status(html)).toBe("failed")
+    expect(html).toMatch(/data-testid="run-pip"[^>]*title="docs-site fail"|title="docs-site fail"[^>]*data-testid="run-pip"/)
+    expect(html).not.toContain("#7be0a6")
+    expect(line(html).cls).toContain("stroke-[#ff6b4e]")
+  })
+
+  it("shows a reached End that succeeded as finished", () => {
+    expect(status(card(draftNode("end"), { run: finished }))).toBe("finished")
+  })
+
+  it("shows no outcome on an End the Run never reached", () => {
+    for (const node of [failedEnd, draftNode("end")]) {
+      const html = card(node, { untouched: true })
+      expect(html).not.toContain("run-pip")
+      expect(html).not.toContain("docs-site fail")
+      expect(html).toMatch(/<span class="[^"]*text-node-end">end<\/span>/)
+      expect(line(html).cls).not.toContain("#ff6b4e")
+    }
   })
 })
 
@@ -354,7 +478,7 @@ describe("a Node's face", () => {
     expect(LONG.length).toBeGreaterThanOrEqual(58)
     for (const html of [card(node), card({ ...node, label: `${LONG}!!` }), card(node, { status: { kind: "running" }, passes: 2 })]) {
       expect(size(html)).toBe(`width:${width}px;height:${height}px`)
-      expect(html).not.toContain("badge-sm\"></span><h3")
+      expect(html.slice(html.indexOf('data-testid="node-text"'), html.indexOf("</h3>"))).not.toContain("run-pip")
     }
   })
 
@@ -408,5 +532,4 @@ describe("a port's name and the Node's text", () => {
   it("puts a human's timeout at three quarters of its width, past the name", () => {
     expect(handles("human").find(h => h.id === "timeout")!.tag).toContain("left:75%")
   })
-
 })

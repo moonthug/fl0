@@ -202,7 +202,7 @@ describe("withRun", () => {
   })
 
   it("stops a finished Run's edges moving", () => {
-    const o = overlayOf("r1", [ev({ kind: "edge.taken", edgeId: "a-a", traversal: 1 }), ev({ kind: "run.finished", status: "failed" })])
+    const o = overlayOf("r1", [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "edge.taken", edgeId: "a-a", traversal: 1 }), ev({ kind: "run.finished", status: "failed" })])
     expect(withRun({ nodes, edges }, o).edges[0]).toMatchObject({ label: "max 3", className: "edge-timeout edge-taken", markerEnd: TAKEN_ARROW })
     expect(withRun({ nodes, edges }, o).edges[0]!.animated ?? false).toBe(false)
   })
@@ -216,7 +216,7 @@ describe("withRun", () => {
   })
 
   it("counts a taken edge only above once, so the happy path carries no ×1", () => {
-    const o = overlayOf("r1", [ev({ kind: "edge.taken", edgeId: "x", traversal: 1 })])
+    const o = overlayOf("r1", [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "edge.taken", edgeId: "x", traversal: 1 })])
     const taken = withRun({ nodes, edges }, o).edges[1]!
 
     expect(taken.label).toBeUndefined()
@@ -237,7 +237,7 @@ describe("withRun", () => {
     })
 
     it("is drawn and lit on a Run that took it", () => {
-      const on = withRun(view, overlayOf("r1", [ev({ kind: "edge.taken", edgeId: "run-a", traversal: 1 })]))
+      const on = withRun(view, overlayOf("r1", [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "edge.taken", edgeId: "run-a", traversal: 1 })]))
 
       expect(on.edges[2]!.hidden ?? false).toBe(false)
       expect(on.edges[2]).toMatchObject({ className: "edge-failure edge-taken", markerEnd: TAKEN_ARROW })
@@ -246,6 +246,23 @@ describe("withRun", () => {
     it("is always drawn without a Run, as in the editor", () => {
       expect(withRun(view, undefined).edges[2]).toBe(failure)
     })
+  })
+
+  it("marks the step Nodes the Run never reached, and the Edges that touch them, but not the run marker", () => {
+    const more = [
+      ...nodes,
+      { id: "b", type: "step", position: { x: 0, y: 0 }, className: "picked", data: { node: { id: "b" }, invalid: false } },
+      { id: "marker", type: "run", position: { x: 0, y: 0 }, data: {} },
+    ] as unknown as CanvasNode[]
+    const o = overlayOf("r1", [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "edge.taken", edgeId: "a-a", traversal: 1 })])
+    const view = withRun({ nodes: more, edges }, o)
+
+    expect(view.nodes[0]!.className).toBeUndefined()
+    expect((view.nodes[0]!.data as { untouched?: boolean }).untouched).toBeUndefined()
+    expect(view.nodes[1]).toMatchObject({ className: "picked run-untouched", data: { untouched: true } })
+    expect(view.nodes[2]).toBe(more[2])
+    expect(view.edges[0]!.className).toBe("edge-timeout edge-taken")
+    expect(view.edges[1]!.className).toBe("run-untouched")
   })
 
   it("leaves the canvas untouched without a Run", () => {
