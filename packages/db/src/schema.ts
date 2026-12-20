@@ -5,6 +5,13 @@ export const flows = sqliteTable("flows", {
   version: integer("version").notNull(),
   graph: text("graph", { mode: "json" }).notNull(),
   savedAt: text("saved_at").notNull(),
+  hash: text("hash"),
+  source: text("source", { enum: ["canvas", "file", "git", "restore", "run"] }),
+  by: text("by"),
+  note: text("note"),
+  parentVersion: integer("parent_version"),
+  parentHash: text("parent_hash"),
+  commit: text("commit"),
 }, t => [uniqueIndex("flows_id_version").on(t.id, t.version)])
 
 // The graph a run started on, kept only when the history holds another graph for that version.

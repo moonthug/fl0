@@ -218,7 +218,7 @@ describe("runs", () => {
     const post = () => start("demo")
     const first = ((await (await post()).json()) as { runId: string }).runId
     await post()
-    expect(versions.list("demo").map(v => v.version)).toEqual([1])
+    expect(versions.list("demo").map(v => [v.version, v.source])).toEqual([[1, "run"]])
 
     // The file is edited without raising its version: the history keeps its graph, the new run its own.
     writeFileSync(join(dir, "demo.json"), JSON.stringify({ ...handWritten, name: "Edited" }))
@@ -519,7 +519,7 @@ describe("runs", () => {
     }
 
     it("serves the flow at the version the run ran, however the file has changed since", async () => {
-      versions.record(await demo())
+      versions.record(await demo(), { source: "canvas" })
       const { runId } = (await (await start("demo")).json()) as { runId: string }
       await finished(runId)
       writeFileSync(join(dir, "demo.json"), JSON.stringify({ ...handWritten, name: "Edited", version: 2 }))
@@ -557,6 +557,72 @@ describe("runs", () => {
 
   it("answers 404 for an unknown run", async () => {
     expect((await app.request("/api/runs/nope")).status).toBe(404)
+  })
+})
+
+describe("GET /api/flows/:id/versions", () => {
+  const bugFix = { ...handWritten, id: "bug-fix", name: "Bug fix" }
+  let dir: string
+  let app: ReturnType<typeof createApp>
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "fl0-flows-"))
+    writeFileSync(join(dir, "bug-fix.json"), JSON.stringify(bugFix))
+    app = createApp({ flows: new FlowFolder(dir, () => [], catalog), versions: new FlowVersions(openDb(":memory:")), skills: () => [] })
+  })
+
+  const put = (body: unknown) =>
+    app.request("/api/flows/bug-fix", { method: "PUT", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
+  const history = async (path = "") => (await app.request(`/api/flows/bug-fix/versions${path}`)).json()
+
+  it("lists each canvas save newest first, with who saved it, its note and its parent, and no graph", async () => {
+    expect((await put({ ...bugFix, note: "Review loop gives up after 3 rounds" })).status).toBe(200)
+    expect((await put({ ...bugFix, version: 2, name: "Bug fix v3" })).status).toBe(200)
+
+    expect(await history()).toEqual([
+      { version: 3, savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: null, parentVersion: 2 },
+      { version: 2, savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: "Review loop gives up after 3 rounds", parentVersion: 1 },
+    ])
+  })
+
+  it("keeps the note out of the Flow file", async () => {
+    await put({ ...bugFix, note: "Retry twice" })
+
+    expect(JSON.parse(readFileSync(join(dir, "bug-fix.json"), "utf8"))).not.toHaveProperty("note")
+  })
+
+  it("treats a blank note as none and refuses one that is not a string", async () => {
+    expect((await put({ ...bugFix, note: 3 })).status).toBe(400)
+    await put({ ...bugFix, note: "  " })
+
+    expect(await history()).toMatchObject([{ version: 2, note: null }])
+  })
+
+  it("serves one version with its graph, and 404 for one the history lacks", async () => {
+    await put({ ...bugFix, note: "Retry twice" })
+
+    expect(await history("/2")).toMatchObject({ version: 2, source: "canvas", note: "Retry twice", parentVersion: 1, flow: { id: "bug-fix", name: "Bug fix", version: 2 } })
+    expect((await app.request("/api/flows/bug-fix/versions/9")).status).toBe(404)
+    expect((await app.request("/api/flows/bug-fix/versions/x")).status).toBe(400)
+  })
+
+  it("records no parent for a new Flow's first save, which is sent at version 0", async () => {
+    const res = await app.request("/api/flows/fresh-fix", { method: "PUT", body: JSON.stringify({ ...bugFix, id: "fresh-fix", version: 0 }), headers: { "content-type": "application/json" } })
+    expect(res.status).toBe(200)
+
+    expect(await (await app.request("/api/flows/fresh-fix/versions")).json()).toMatchObject([{ version: 1, source: "canvas", parentVersion: null }])
+  })
+
+  it("lists nothing for a Flow with no history", async () => {
+    expect(await (await app.request("/api/flows/nope/versions")).json()).toEqual([])
+  })
+
+  it("refuses a stale save with 409 and records nothing", async () => {
+    await put({ ...bugFix, note: "First" })
+
+    expect((await put({ ...bugFix, note: "Stale" })).status).toBe(409)
+    expect(await history()).toMatchObject([{ version: 2, note: "First" }])
+    expect(await history()).toHaveLength(1)
   })
 })
 

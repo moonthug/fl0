@@ -34,7 +34,7 @@ export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = s
       if (left) return flowLoader(versions, folder)(id, left.version, left.runId)
       const entry = await folder.get(id)
 
-      return entry?.ok ? versions.recordOnce(entry.flow).flow : undefined
+      return entry?.ok ? versions.recordOnce(entry.flow, { source: "run" }).flow : undefined
     },
     // The engine is built from its executors, so the executor asks for it only once a node runs.
     engine: () => engine,

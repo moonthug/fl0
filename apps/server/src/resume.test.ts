@@ -111,7 +111,7 @@ describe("fl0 serve resuming runs after a restart", () => {
     const moved = { ...steps, version: 2, nodes: steps.nodes.slice(0, 2), edges: steps.edges.slice(0, 1) }
     mkdirSync(join(dir, "flows"))
     writeFileSync(join(dir, "flows/steps.json"), JSON.stringify(moved))
-    versions.recordOnce(Flow.parse(moved))
+    versions.recordOnce(Flow.parse(moved), { source: "run" })
 
     await waitsOn({ load: flowLoader(versions, new FlowFolder(join(dir, "flows"))) }).resume()
 
