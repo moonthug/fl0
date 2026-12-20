@@ -7,7 +7,7 @@ import { Flow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { FlowFolder } from "./flows.ts"
 import { startRun } from "./start-run.ts"
-import { HumanWaits, flowLoader, processWaits } from "./waiting.ts"
+import { HumanWaits, childFlows, flowLoader, processWaits } from "./waiting.ts"
 
 const at = { x: 0, y: 0 }
 const steps = Flow.parse({
@@ -152,6 +152,26 @@ describe("fl0 serve resuming runs after a restart", () => {
 
     await vi.waitFor(() => expect(status(runId)).toBe("succeeded"))
     expect(starts(runId)).toEqual(["start", "a", "b", "b", "c"])
+  })
+
+  it("starts a subflow's child Run on the file's graph, named by its hash, and goes on with that graph though another was seen first under its version", async () => {
+    const ended = (label: string) =>
+      Flow.parse({ ...steps, nodes: [...steps.nodes, { type: "end", id: "end", label, ...at }], edges: [...steps.edges, { id: "c-end", from: "c", to: "end" }] })
+    const first = ended("End")
+    const edited = ended("Done")
+    versions.see(first, { source: "file" })
+    mkdirSync(join(dir, "flows"), { recursive: true })
+    writeFileSync(join(dir, "flows", "steps.json"), JSON.stringify(edited))
+    const child = childFlows(versions, new FlowFolder(join(dir, "flows")))
+
+    const started = await child.flows("steps")
+    expect(started).toEqual(edited)
+    const hash = child.hashOf(started!)
+    expect(hash).not.toBe(flowHash(first))
+    expect(versions.get("steps", 1, hash)).toMatchObject({ source: "run", flow: edited })
+
+    expect(await child.flows("steps", { runId: "child", version: 1, hash })).toEqual(edited)
+    expect(await child.flows("steps", { runId: "child", version: 1 })).toEqual(first)
   })
 
   it("still records the run stopped when it isn't asked to resume lost runs", async () => {

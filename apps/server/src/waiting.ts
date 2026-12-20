@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { RunAnswers, RunChanges, RunLeases, RunStops, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
-import { LetGo, NotWaitingError, RunState, type AnswerSource, type Engine, type RunOutcome } from "@fl0/engine"
+import { RunAnswers, RunChanges, RunLeases, RunStops, flowHash, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
+import { LetGo, NotWaitingError, RunState, type AnswerSource, type Engine, type RunOutcome, type SubflowExecutorOptions } from "@fl0/engine"
 import type { Flow, HumanAnswer } from "@fl0/graph"
 import { answerProblem } from "./answers.ts"
 import type { FlowFolder } from "./flows.ts"
@@ -16,6 +16,20 @@ export function flowLoader(versions: FlowVersions, flows: FlowFolder): FlowLoade
     const entry = await flows.get(flowId)
 
     return entry?.ok && entry.flow.version === version ? entry.flow : undefined
+  }
+}
+
+// A subflow node's child Flow, read when the node runs and recorded as startRun does; a child Run left by an earlier process goes on with the graph it started on.
+export function childFlows(versions: FlowVersions, folder: FlowFolder): Required<Pick<SubflowExecutorOptions, "flows" | "hashOf">> {
+  return {
+    flows: async (id, left) => {
+      if (left) return flowLoader(versions, folder)(id, left.version, left.runId, left.hash)
+      const entry = await folder.get(id)
+
+      return entry?.ok ? versions.see(entry.flow, { source: "run" }).flow : undefined
+    },
+    // Hashes the graph see() returned, so it is that row's hash.
+    hashOf: flowHash,
   }
 }
 

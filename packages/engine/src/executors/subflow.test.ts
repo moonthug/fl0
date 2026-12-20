@@ -200,6 +200,7 @@ describe("SubflowExecutor", () => {
 
   describe("a parent let go mid-child and run again", () => {
     let calls: unknown[]
+    let asked: unknown[]
     let hang: boolean
     let reached: Promise<void>
     const work = flow("work", [{ id: "do", type: "script", label: "Do", cmd: ["true"], ...at }], [{ id: "s-d", from: "start", to: "do" }])
@@ -208,7 +209,9 @@ describe("SubflowExecutor", () => {
     const restart = () => {
       let arrive: () => void
       reached = new Promise(resolve => (arrive = resolve))
-      const subflow = new SubflowExecutor({ flows: id => flows[id], engine: () => engine, log })
+      // The hash names the graph as the history keeps it, before the parent's budget is applied.
+      const hashOf = (f: Flow) => `${f.id}@${f.policy.budgetUsd}`
+      const subflow = new SubflowExecutor({ flows: (id, left) => (left && asked.push(left), flows[id]), hashOf, engine: () => engine, log })
       const script = {
         run: async (_n: unknown, ctx: { data: { trigger: unknown } }, signal: AbortSignal) => {
           calls.push(ctx.data.trigger)
@@ -228,6 +231,7 @@ describe("SubflowExecutor", () => {
     beforeEach(() => {
       flows.work = work
       calls = []
+      asked = []
       hang = true
       restart()
     })
@@ -258,6 +262,27 @@ describe("SubflowExecutor", () => {
       expect(calls).toEqual([1, 2, 2, 3])
       expect(of(runId, "node.finished").find(e => e.nodeId === "sub")?.output).toEqual(children.map((c, i) => ({ runId: c.runId, status: "succeeded", output: { start: i + 1, do: i + 1 } })))
       expect(children.map(c => of(c.runId, "run.finished").length)).toEqual([1, 1, 1])
+    })
+
+    it("names each child Run's graph by hash, and asks for that graph to go on with a child it left", async () => {
+      const f = parent({ flow: "work", each: "trigger.items" }, "parent", { policy: { budgetUsd: 4, reserveUsd: 0 } })
+      flows.parent = f
+      const runId = engine.start(f, { items: [1, 2] })
+      const stop = new AbortController()
+      const first = engine.run(runId, stop.signal)
+      await reached
+      stop.abort(new LetGo("fl0 serve stopped"))
+      await first
+
+      const left = started().slice(1)
+      expect(left.map(c => c.flowHash)).toEqual(["work@5", "work@5"])
+
+      hang = false
+      restart()
+      engine.adopt(f, runId)
+      await engine.run(runId)
+
+      expect(asked).toEqual([{ runId: left[1]!.runId, version: 1, hash: "work@5" }])
     })
 
     it("starts new child Runs each time the node runs again", async () => {

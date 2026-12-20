@@ -22,5 +22,5 @@ A Flow's history ([ADR 0017](0017-a-flows-file-is-what-runs-the-database-is-its-
 
 - A change to `canonicalFlow` that would change existing hashes changes what every stored hash and every `run.started.flowHash` means. It needs the same care as a format migration: a plan for the hashes already written, not just new code.
 - A layout-only save under a new version reads as the same graph as the version it came from, which is what lets a view show it as "≡ v15".
-- A child Run started by a subflow node runs on its Flow with the budget its node had left, which isn't a graph the history holds, so it names none and resumes by the first row saved for its version, as before.
+- A child Run started by a subflow node runs on its Flow with the budget its node had left. Its `run.started.flowHash` is the hash of the graph the history holds, taken before that budget is applied, so a child started on a variant resumes on that variant, as any Run does.
 - Importing past versions from git, and any view of variants, are left to later work.
