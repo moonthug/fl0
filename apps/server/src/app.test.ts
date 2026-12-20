@@ -606,6 +606,13 @@ describe("GET /api/flows/:id/versions", () => {
     expect((await app.request("/api/flows/bug-fix/versions/x")).status).toBe(400)
   })
 
+  it("records no parent for a new Flow's first save, which is sent at version 0", async () => {
+    const res = await app.request("/api/flows/fresh-fix", { method: "PUT", body: JSON.stringify({ ...bugFix, id: "fresh-fix", version: 0 }), headers: { "content-type": "application/json" } })
+    expect(res.status).toBe(200)
+
+    expect(await (await app.request("/api/flows/fresh-fix/versions")).json()).toMatchObject([{ version: 1, source: "canvas", parentVersion: null }])
+  })
+
   it("lists nothing for a Flow with no history", async () => {
     expect(await (await app.request("/api/flows/nope/versions")).json()).toEqual([])
   })

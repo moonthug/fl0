@@ -12,7 +12,7 @@ A Flow lives in two places: its JSON file in the folder's `flows/`, and the rows
   - `source`: `canvas`, `file`, `git`, `restore` or `run`;
   - `by`: the OS user name, as a Run's `limits.by` already records;
   - `note`: why, in a line, from the canvas's "What changed?" field; it is never written into the Flow file;
-  - `parent_version`: the version the draft was loaded at, which for a canvas save is the `version` it sent;
+  - `parent_version`: the version the draft was loaded at, which for a canvas save is the `version` it sent; a new Flow's first save, sent at version 0, has none;
   - `hash`, `parent_hash` and `commit`, reserved for content hashes and the git commit a version came from, and left null until those land.
   - Every column but the graph and `saved_at` is nullable, so rows from before this ADR read with no origin rather than being rewritten.
 - **History rows are never edited or deleted.** A version a Run recorded first keeps its graph when the canvas saves the same version later, so a Run waiting on it resumes on what it started on. Reading a row migrates its graph in memory ([ADR 0014](0014-a-flow-records-its-format-and-migrates-on-load.md)) and leaves the row as stored.

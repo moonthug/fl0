@@ -109,7 +109,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     // The note belongs to the history row, never to the Flow file.
     const { note, rest } = takeNote(body)
     if (note === false) return c.json({ ok: false, error: "note must be a string" }, 400)
-    const parentVersion = isRecord(rest) && Number.isInteger(rest.version) ? (rest.version as number) : undefined
+    // A new Flow's first save is sent at version 0, which never existed, so it has no parent.
+    const parentVersion = isRecord(rest) && Number.isInteger(rest.version) && (rest.version as number) > 0 ? (rest.version as number) : undefined
 
     const result = await flows.save(id, rest)
     if (result.ok) {
