@@ -294,6 +294,13 @@ group("shownFields", () => {
     expect(keys(trigger("manual")).filter(k => ["cron", "adapter", "event", "config"].includes(k))).toEqual([])
   })
 
+  it("shows a trigger's overlap, as a choice of its three values, for the triggers fl0 watch starts runs from", () => {
+    expect(keys(trigger("cron"))).toContain("overlap")
+    expect(keys(trigger("adapter"))).toContain("overlap")
+    expect(keys(trigger("manual"))).not.toContain("overlap")
+    expect(nodeFields("trigger").find(f => f.key === "overlap")).toMatchObject({ kind: "enum", optional: true, options: ["skip", "queueLatest", "cancelRunning"] })
+  })
+
   it("shows a decision's expression in expr mode and its rubric in judge mode", () => {
     const decision = (mode: "expr" | "judge") => ({ id: "d", label: "D", x: 0, y: 0, join: "any", type: "decision", mode }) as Flow["nodes"][number]
     expect(keys(decision("expr"))).toContain("expr")

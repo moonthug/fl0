@@ -77,6 +77,12 @@ export const TriggerNode = Base.extend({
     "For a cron trigger, how many minutes back a tick missed while `fl0 watch` was down is still made up, once, on its next start.",
     "Without it a missed tick is never made up.",
   ], ["120"])),
+  overlap: z.enum(["skip", "queueLatest", "cancelRunning"]).optional().meta(fieldHelp([
+    "What happens when an event or tick arrives while a run for the same ticket, or from the same cron trigger, is still going.",
+    "`skip` (the default): the event is dropped.",
+    "`queueLatest`: the newest waiting event is kept, and a run starts from it when the current run ends.",
+    "`cancelRunning`: the current run is stopped, as `fl0 stop` does, and a run starts from the new event.",
+  ])),
   adapter: z.string().optional().meta(fieldHelp([
     "For an adapter trigger, the adapter to watch, such as `github`, `itsaplan` or `rocketchat`.",
   ], ["itsaplan"])),
