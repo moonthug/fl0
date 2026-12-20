@@ -194,7 +194,7 @@ describe("fl0 retry", () => {
   // A finished Run on a Flow version fl0.db recorded, whose build failed after spending `spent`, in a shared workspace.
   const ended = (status: "failed" | "succeeded", spent: number) => {
     const folder = newFolder()
-    new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite"))).record(flow)
+    new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite"))).see(flow, { source: "file" })
     folder.log.append({ kind: "run.started", runId, flowId: "t", flowVersion: 1, trigger: {} })
     folder.log.append({ kind: "workspace.opened", runId, workspace: { type: "shared", path: folder.dir } })
     folder.log.append({ kind: "node.started", runId, nodeId: "start" })
