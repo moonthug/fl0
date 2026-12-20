@@ -6,6 +6,7 @@ import { join, resolve } from "node:path"
 import { ignoreLocalFiles } from "./config/gitignore.ts"
 import { Fl0Config } from "./config/config.ts"
 import { fl0Home, repoRoot } from "./paths.ts"
+import { MANIFEST } from "./releases.ts"
 
 // What .fl0/server.json holds: where this folder's server and web app are, and the processes to stop.
 // network: the canvas also listens on every interface, at networkUrls; the server stays on this machine either way.
@@ -88,7 +89,7 @@ export class Project {
     const env = this.serverEnv(apiPort)
     const pids = [
       this.launch("apps/server", "tsx", ["src/server.ts"], env),
-      this.launch("apps/web", "vite", ["--port", String(webPort), "--strictPort", "--bypass-lock", ...(network ? ["--host", "0.0.0.0"] : [])], env),
+      this.launch("apps/web", "vite", [...webCommand(this.root), "--port", String(webPort), "--strictPort", ...(network ? ["--host", "0.0.0.0"] : [])], env),
     ]
     const local: Instance = { url: `http://localhost:${webPort}`, apiUrl: `http://localhost:${apiPort}`, apiPort, webPort, pids, claude: { configDir: env.CLAUDE_CONFIG_DIR } }
     const instance = network ? { ...local, network, networkUrls: addresses().map(a => `http://${a}:${webPort}`) } : local
@@ -189,6 +190,13 @@ export class Project {
       return false
     }
   }
+}
+
+// A release CI built serves the canvas it built, through the same proxy to the server; a checkout serves its source live.
+export function webCommand(root: string): string[] {
+  const built = existsSync(join(root, MANIFEST)) && existsSync(join(root, "apps/web/dist/index.html"))
+
+  return built ? ["preview"] : ["--bypass-lock"]
 }
 
 // This machine's IPv4 addresses that other machines can reach it at, such as its LAN or VPN ones.

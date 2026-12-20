@@ -2,7 +2,7 @@ import { fl0Home, workRepo } from "../../paths.ts"
 import { Releases, toolPaths } from "../../releases.ts"
 import { exits, type CliCommand } from "../command.ts"
 
-// fl0 release <tag>: tags HEAD of the fl0 repo if needed, installs that tag in its own checkout, and pins it.
+// fl0 release [tag]: downloads a release CI built and checked, the newest unless one is named, and pins it.
 async function release(tag?: string): Promise<number> {
   let releases: Releases
   try {
@@ -12,24 +12,22 @@ async function release(tag?: string): Promise<number> {
 
     return 1
   }
-  if (!tag) {
-    console.log(releases.pinned() ? `pinned: ${releases.pinned()}` : "no release pinned yet")
 
-    return 0
-  }
+  const before = releases.pinned()
+  console.log(`pinned now: ${before ?? "nothing"}`)
+  console.log(`installing ${tag ?? "the newest release"}; this downloads CI's build and runs only pnpm install`)
 
-  console.log(`installing fl0 ${tag} from ${workRepo}; this runs pnpm install, typecheck and test in the release`)
-  let result: { tagged: boolean; dir: string }
+  let result: Awaited<ReturnType<Releases["release"]>>
   try {
-    result = releases.release(tag)
+    result = await releases.release(tag)
   } catch (err) {
     console.log((err as Error).message)
 
     return 1
   }
-  const { tagged, dir } = result
-  console.log(`${tagged ? "tagged" : "found tag"} ${tag} (local only, not pushed)`)
-  console.log(`pinned ${tag} in ${dir}`)
+
+  const { tag: installed, dir, downloaded } = result
+  console.log(`${downloaded ? "downloaded" : "already installed"} ${installed}; pinned ${installed} in ${dir}`)
   console.log(`the launcher runs pnpm ${releases.pnpm} with node ${releases.node}`)
   console.log(`run flows with: ${releases.launcher} run <flow> [key=value ...]`)
 
@@ -38,9 +36,9 @@ async function release(tag?: string): Promise<number> {
 
 export const releaseCommand: CliCommand = {
   name: "release",
-  similar: ["pin", "install", "tag"],
+  similar: ["pin", "install", "upgrade", "update"],
   register: program => program.command("release")
-    .description("install and pin a release, or show the pin")
-    .argument("[tag]", "the version to tag, install and pin, such as v1.2.0")
+    .description("download and pin a release CI built")
+    .argument("[tag]", "the release to install and pin, such as v0.38; an installed one is only re-pinned")
     .action(exits(release)),
 }

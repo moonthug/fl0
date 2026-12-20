@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 import { repoRoot } from "./paths.ts"
-import { Project, type Instance } from "./project.ts"
+import { Project, webCommand, type Instance } from "./project.ts"
 
 const folder = () => mkdtempSync(join(tmpdir(), "fl0-project-"))
 const health = async (url: string) => (await fetch(`${url}/api/health`)).json()
@@ -186,5 +186,21 @@ describe("the Claude settings fl0 up reports", () => {
     const { claude: _, ...old } = instance
 
     expect(settings({ CLAUDE_CONFIG_DIR: "/team/claude" }, old)).toEqual(["Claude settings: not recorded by the fl0 that started it; run fl0 down, then fl0 up, to be sure"])
+  })
+})
+
+describe("webCommand", () => {
+  it("serves the canvas CI built in a release, and the source live in a checkout", () => {
+    const root = folder()
+    expect(webCommand(root)).toEqual(["--bypass-lock"])
+
+    mkdirSync(join(root, "apps/web/dist"), { recursive: true })
+    writeFileSync(join(root, "apps/web/dist/index.html"), "")
+    // A checkout that ran `vite build` is still a checkout: only a release has release.json.
+    expect(webCommand(root)).toEqual(["--bypass-lock"])
+
+    writeFileSync(join(root, "release.json"), "{}")
+    expect(webCommand(root)).toEqual(["preview"])
+    rmSync(root, { recursive: true, force: true })
   })
 })
