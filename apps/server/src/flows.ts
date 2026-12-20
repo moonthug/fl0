@@ -1,5 +1,6 @@
-import { readdir, readFile, rename, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { watch } from "node:fs"
+import { access, readdir, readFile, rename, writeFile } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 import { validateFlow, type AdapterCatalog, type Issue, type Flow, type OutputCatalog } from "@fl0/graph"
 
 export type FlowEntry =
@@ -43,7 +44,52 @@ export function describeFlows(entries: FlowEntry[], adapters?: AdapterCatalog): 
   ])
 }
 
-export class FlowFolder {
+// Where fl0 watch reads its Flows, each time one may have changed; onChange calls back when a file does.
+export interface FlowSource {
+  list(): Promise<FlowEntry[]>
+  onChange?(changed: () => void): () => void
+}
+
+// Calls back once writes settle, after a .json file in one of the folders is written, renamed or removed; a save's .saving file is not a change yet.
+function watchFiles(dirs: string[], wanted: (name: string) => boolean, changed: () => void, settleMs: number): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const watchers = dirs.flatMap(dir => {
+    try {
+      const w = watch(dir, (_, name) => {
+        if (name && !wanted(String(name))) return
+        clearTimeout(timer)
+        timer = setTimeout(changed, settleMs)
+      })
+      // A folder removed under the watcher ends its watch; the watcher goes on with what it holds.
+      w.on("error", () => {})
+
+      return [w]
+    } catch {
+      return []
+    }
+  })
+
+  return () => {
+    clearTimeout(timer)
+    for (const w of watchers) w.close()
+  }
+}
+
+// Only the named files: a Flow added to their folder is not watched, and a named file deleted is dropped.
+export function namedFlows(folder: FlowFolder, files: string[]): FlowSource {
+  const names = new Set(files.map(f => basename(f)))
+
+  return {
+    list: async () => {
+      const there = await Promise.all(files.map(f => access(f).then(() => true, () => false)))
+
+      return Promise.all(files.filter((_, i) => there[i]).map(f => folder.load(f)))
+    },
+    onChange: changed => watchFiles([...new Set(files.map(f => dirname(f)))], name => names.has(name), changed, 200),
+  }
+}
+
+export class FlowFolder implements FlowSource {
   // Saves run one at a time, so two saves of the same version can't both pass the stale check.
   private saving: Promise<unknown> = Promise.resolve()
 
@@ -61,6 +107,10 @@ export class FlowFolder {
     const files = names.filter(f => f.endsWith(".json")).sort()
 
     return Promise.all(files.map(f => this.load(join(this.dir, f))))
+  }
+
+  onChange(changed: () => void, settleMs = 200): () => void {
+    return watchFiles([this.dir], name => name.endsWith(".json"), changed, settleMs)
   }
 
   async get(id: string): Promise<FlowEntry | undefined> {

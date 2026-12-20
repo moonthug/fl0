@@ -2,8 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { processMemory, type TriggerMemory } from "../adapter.ts"
 import { resolvePlanConfig, unwrap } from "./client.ts"
-import { processMemory } from "../adapter.ts"
 import { fakePlan } from "./fake.test-helper.ts"
 import { createItsaplan } from "./index.ts"
 import { Plan } from "./plan.ts"
@@ -584,12 +584,12 @@ describe("issue.queue", () => {
     })
     const fired: any[] = []
     const ends = new Map<string, () => void>()
-    const watch = () => adapter.triggers["issue.queue"]!.watch(adapter.triggers["issue.queue"]!.config.parse({ project: "TST", ...config }), p => {
+    const watch = (more: Record<string, string> = {}, memory?: TriggerMemory) => adapter.triggers["issue.queue"]!.watch(adapter.triggers["issue.queue"]!.config.parse({ project: "TST", ...config, ...more }), p => {
       const key = (p as any).issue.key as string
       if (busy.has(key)) return undefined
       fired.push(p)
       return new Promise<void>(resolve => ends.set(key, resolve))
-    })
+    }, memory)
     const end = async (key: string) => {
       ends.get(key)!()
       await vi.advanceTimersByTimeAsync(0)
@@ -793,6 +793,21 @@ describe("issue.queue", () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(q.keys()).toEqual(["TST-1", "TST-2"])
     expect(q.logs.filter(l => l.includes("TST-1"))).toEqual(["issue.queue: TST-1 is still in unstarted after its run ended; not picking it again"])
+  })
+
+  it("keeps the tickets it took in its memory, so a replacement with a changed config does not take them again", async () => {
+    const q = queue({ intervalSec: "5" })
+    const memory = processMemory()
+    q.fake.add({ title: "taken", priority: "high" })
+    const stop = q.watch({}, memory)
+    await vi.advanceTimersByTimeAsync(0)
+    await q.end("TST-1")
+    stop()
+    expect(createItsaplan().triggers["issue.queue"]!.carryMemory).toBe(true)
+    q.fake.add({ title: "new" })
+    q.watch({ concurrency: "2" }, memory)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(q.keys()).toEqual(["TST-1", "TST-2"])
   })
 
   it("works a ticket again when it comes back to Todo after leaving it", async () => {

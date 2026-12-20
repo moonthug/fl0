@@ -44,6 +44,8 @@ export interface TriggerDef<C extends z.ZodType = z.ZodType, P extends z.ZodType
   // `fire` gives the Run's end, or undefined when no Run started (its ticket is busy, or the watcher is stopping).
   // `memory` is this trigger's own; a trigger that keeps nothing between looks ignores it.
   watch(config: z.infer<C>, fire: (payload: z.infer<P>) => Promise<unknown> | undefined, memory?: TriggerMemory): () => void
+  // Its memory lasts while the watcher runs and carries over to the trigger that replaces it when its config changes.
+  carryMemory?: true
 }
 
 // What running an op again does, so validate can tell whether a store node's retry is safe.

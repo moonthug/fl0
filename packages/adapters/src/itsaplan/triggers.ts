@@ -293,11 +293,12 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
   return {
     config: QueueConfig,
     payload: QueuePayload,
-    watch(raw, fire, memory) {
+    carryMemory: true,
+    watch(raw, fire, memory = processMemory()) {
       const cfg = QueueConfig.parse(raw)
       const running = new Set<string>()
       // Tickets this watcher ran that have not left the queue since: they are not picked again until they leave and come back.
-      const worked = new Set<string>()
+      const worked = memory
       const logged = new Set<string>()
       let timer: ReturnType<typeof setTimeout> | undefined
       let busy = false
@@ -321,9 +322,9 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
           const ready = memory?.skipped ? await readyTellingSkips(planned, cfg, memory.skipped.bind(memory)) : await planned.ready(cfg.project, cfg.state, cfg.delegate, cfg.type)
           // A ticket out of the ready list has left the queue, so its return is new work; a blocked or parked one counts as left too.
           const present = new Set(ready.map(i => i.key))
-          for (const key of worked) {
+          for (const key of worked.keys()) {
             if (present.has(key) || running.has(key)) continue
-            worked.delete(key)
+            worked.forget([key])
             logged.delete(key)
           }
           for (const issue of ready) {
@@ -338,7 +339,7 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
             if (stopped) break
             const done = fire(whole)
             if (!done) continue
-            worked.add(issue.key)
+            worked.add([issue.key])
             running.add(issue.key)
             void done.catch(() => {}).finally(() => {
               running.delete(issue.key)

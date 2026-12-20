@@ -3,6 +3,7 @@ import { NOT_STARTED, processMemory, type Adapter, type TriggerMemory } from "@f
 import type { FlowVersions, WatcherKind, WatcherLevel, WatcherLine } from "@fl0/db"
 import type { Engine } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
+import type { FlowEntry, FlowSource } from "./flows.ts"
 import { Cron } from "croner"
 import { maskSecrets } from "./mask.ts"
 import { startRun } from "./start-run.ts"
@@ -54,7 +55,13 @@ export function lastTick(cron: string, now: Date): Date | undefined {
 }
 
 export interface WatchOptions {
-  flows: Flow[]
+  // A fixed set of Flows, or a source read again whenever a Flow may have changed.
+  flows?: Flow[]
+  source?: FlowSource
+  // Why a valid Flow is not watched, if it isn't.
+  refuse?: (flow: Flow) => string | undefined
+  // Called with each version the watcher takes on, so it is history whether or not a run starts on it.
+  seen?: (flow: Flow) => void
   adapters: Record<string, Adapter>
   start: StartRun
   print?: (line: string) => void
@@ -82,12 +89,15 @@ interface Trigger {
 }
 
 // Names a trigger's memory: its place in the Flow and what it watches, so a changed config starts from a new baseline.
+// The same value with its object keys in order, so two configs differing only in key order are one.
+function sortedKeys(value: unknown): unknown {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, sortedKeys(v)]))
+    : value
+}
+
 export function memoryScope(flowId: string, nodeId: string, adapter: string, event: string, config: unknown): string {
-  const sorted = (value: unknown): unknown =>
-    value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, sorted(v)]))
-      : value
-  const hash = createHash("sha256").update(JSON.stringify(sorted(config))).digest("hex").slice(0, 12)
+  const hash = createHash("sha256").update(JSON.stringify(sortedKeys(config))).digest("hex").slice(0, 12)
 
   return `${flowId}/${nodeId}/${adapter}/${event}/${hash}`
 }
@@ -102,7 +112,7 @@ function lastFired(memory: TriggerMemory, tick: Date) {
 
 // A Run its Flow had no room for yet: started, oldest first, as the Flow's Runs end.
 interface QueuedRun {
-  flow: Flow
+  flowId: string
   payload: unknown
   subject?: string
   // The ticket whose run it waits to end, rather than for room under maxRuns.
@@ -124,8 +134,39 @@ export function subjectOf(payload: unknown): string | undefined {
   return typeof issue?.key === "string" ? issue.key : undefined
 }
 
+type TriggerNode = Extract<Flow["nodes"][number], { type: "trigger" }>
+
+// One trigger of a Flow as its file has it, ready to start; two with the same key are the same trigger.
+interface TriggerSpec {
+  node: TriggerNode
+  key: string
+  // What it watches, as the line saying what changed shows it.
+  what: string
+  adapter?: Adapter
+  start: () => { stop: () => void; line: string }
+}
+
+interface HeldTrigger {
+  nodeId: string
+  what: string
+  stop: () => void
+}
+
+// The last version of a Flow that validated, which new Runs start on, and its triggers as started.
+interface HeldFlow {
+  flow: Flow
+  triggers: Map<string, HeldTrigger>
+}
+
 export class Watcher {
-  private readonly stops: (() => void)[] = []
+  private readonly held = new Map<string, HeldFlow>()
+  // The last line said about each Flow's file, so a bad save is reported once.
+  private readonly reported = new Map<string, string>()
+  private readonly connected = new Set<Adapter>()
+  // Memories of triggers that carry theirs, by place rather than config, so a replacement trigger keeps them.
+  private readonly carried = new Map<string, TriggerMemory>()
+  private reloading: Promise<void> = Promise.resolve()
+  private unsubscribe?: () => void
   private readonly active = new Map<string, ActiveRun>()
   private readonly unkeyed = new Set<Promise<unknown>>()
   // Each run's own, which stop() aborts; fl0 stop reaches a single run through HumanWaits instead.
@@ -163,7 +204,7 @@ export class Watcher {
     this.pollErrors.set(key, { text, at })
     if (last?.text === text && at - last.at < OUTAGE_GAP_MS) return
 
-    const watching = this.options.flows.flatMap(flow => flow.nodes
+    const watching = [...this.held.values()].map(h => h.flow).flatMap(flow => flow.nodes
       .filter(node => node.type === "trigger" && node.source === "adapter" && node.adapter === adapter && node.event === source)
       .map(node => ({ flowId: flow.id, trigger: node.id })))
     const one = watching.length === 1 ? watching[0]! : undefined
@@ -173,8 +214,7 @@ export class Watcher {
   }
 
   // The trigger's memory, told too where to report a ticket its queue skipped.
-  private memoryFor(scope: string, flowId: string, trigger: string): TriggerMemory | undefined {
-    const base = this.options.memory?.(scope)
+  private memoryFor(base: TriggerMemory | undefined, flowId: string, trigger: string): TriggerMemory | undefined {
     if (!this.options.record) return base
     const kept = base ?? processMemory()
 
@@ -184,63 +224,198 @@ export class Watcher {
     }
   }
 
-  // Every adapter trigger of every Flow, its config parsed by the adapter's own schema before anything is watched.
+  // Every adapter and cron trigger of every Flow, each adapter trigger's config parsed by its own schema before anything is watched.
   async start(): Promise<number> {
-    const watches = this.options.flows.flatMap(flow =>
-      flow.nodes.flatMap(node => {
-        if (node.type !== "trigger" || node.source !== "adapter") return []
-        const where = `${flow.id}/${node.id}`
-        const adapter = node.adapter ? this.options.adapters[node.adapter] : undefined
-        if (!adapter) throw new Error(`${where}: no adapter "${node.adapter ?? ""}"`)
-        const trigger = node.event ? adapter.triggers[node.event] : undefined
-        if (!trigger) throw new Error(`${where}: adapter ${adapter.id} has no trigger "${node.event ?? ""}"`)
-        const config = trigger.config.safeParse(node.config)
-        if (!config.success) throw new Error(`${where}: bad config for ${adapter.id} ${node.event}: ${config.error.message}`)
-        const scope = memoryScope(flow.id, node.id, adapter.id, node.event!, config.data)
+    await this.take(await this.entries(), true)
+    this.unsubscribe = this.options.source?.onChange?.(() => void this.reload())
 
-        return [{ flow, node, adapter, trigger, config: config.data, scope, label: `${where} (${adapter.id} ${node.event})` }]
-      }),
-    )
-
-    for (const adapter of new Set(watches.map(w => w.adapter))) await adapter.connect()
-
-    for (const w of watches) {
-      this.stops.push(w.trigger.watch(w.config, payload => this.fire(w.flow, w.node, payload), this.memoryFor(w.scope, w.flow.id, w.node.id)))
-      this.note("info", "watching", `watching ${w.label}`, { flowId: w.flow.id, trigger: w.node.id })
-    }
-
-    return watches.length + this.startSchedules()
+    return [...this.held.values()].reduce((n, h) => n + h.triggers.size, 0)
   }
 
-  // A tick while the trigger's last run is still going is skipped; one missed while not watching is made up only within the trigger's catchupMin.
-  private startSchedules(): number {
-    const schedule = this.options.schedule ?? cronSchedule
-    const now = this.options.now ?? (() => new Date())
-    let count = 0
+  // Reads the Flows again and starts, stops or replaces triggers to match; a bad file never stops the watcher.
+  reload(): Promise<void> {
+    const next = this.reloading
+      .then(async () => {
+        if (!this.stopping) await this.take(await this.entries(), false)
+      })
+      .catch(err => this.print(`could not read the Flows: ${(err as Error).message}`))
+    this.reloading = next
 
-    for (const flow of this.options.flows) {
-      for (const node of flow.nodes) {
-        if (node.type !== "trigger" || node.source !== "cron" || !node.cron) continue
-        const cron = node.cron
-        const where = `${flow.id}/${node.id}`
-        const memory = this.options.memory?.(memoryScope(flow.id, node.id, "cron", "tick", { cron }))
-        // Remembers a tick as the trigger's last once it is run or skipped for a Run still going; one the stopping watcher never ran is offered again.
-        const fire = (tick: Date | undefined, payload: object) => {
-          const done = this.fire(flow, node, { firedAt: now().toISOString(), cron, ...payload }, `cron ${where}`)
-          if (!memory || !tick || (!done && this.stopping)) return
-          lastFired(memory, tick)
-          void done?.then(end => end === NOT_STARTED && memory.forget([tick.toISOString()]))
-        }
+    return next
+  }
 
-        if (memory) this.catchUp(memory, cron, node.catchupMin, now(), where, fire)
-        const job = schedule(cron, () => fire(lastTick(cron, now()), {}))
-        this.stops.push(job.stop)
-        this.note("info", "watching", `watching ${where} (cron ${cron}, next ${job.next()?.toLocaleString() ?? "never"})`, { flowId: flow.id, trigger: node.id })
-        count++
+  private async entries(): Promise<FlowEntry[]> {
+    if (this.options.source) return this.options.source.list()
+
+    return (this.options.flows ?? []).map(flow => ({ id: flow.id, file: "", ok: true as const, flow }))
+  }
+
+  // On the first take a bad trigger throws, as fl0 watch has always refused to start on one; later it is reported and the old version kept.
+  private async take(entries: FlowEntry[], first: boolean): Promise<void> {
+    const plans: { flow: Flow; specs: TriggerSpec[] }[] = []
+    const present = new Set<string>()
+    for (const entry of entries) {
+      present.add(entry.id)
+      const held = this.held.get(entry.id)
+      if (!entry.ok) {
+        const issue = entry.issues[0]
+        const why = issue ? `${issue.path ? `${issue.path}: ` : ""}${issue.message}` : "not valid"
+        this.once(entry.id, held
+          ? `✗ ${entry.id} on disk does not validate (${why}); still using v${held.flow.version}`
+          : `✗ ${entry.id} is not valid, so it is not watched; see pnpm fl0 validate`)
+        continue
+      }
+      const refused = this.options.refuse?.(entry.flow)
+      if (refused) {
+        this.once(entry.id, refused)
+        continue
+      }
+      if (held && JSON.stringify(held.flow) === JSON.stringify(entry.flow)) {
+        this.reported.delete(entry.id)
+        continue
+      }
+      try {
+        plans.push({ flow: entry.flow, specs: this.specs(entry.flow) })
+      } catch (err) {
+        if (first) throw err
+        this.once(entry.id, `✗ ${(err as Error).message}; ${held ? `still using v${held.flow.version}` : "not watched"}`)
       }
     }
 
-    return count
+    const ready: typeof plans = []
+    for (const plan of plans) {
+      try {
+        for (const adapter of new Set(plan.specs.flatMap(s => s.adapter ?? []))) {
+          if (this.connected.has(adapter)) continue
+          await adapter.connect()
+          this.connected.add(adapter)
+        }
+        ready.push(plan)
+      } catch (err) {
+        if (first) throw err
+        this.once(plan.flow.id, `✗ ${plan.flow.id}: ${(err as Error).message}`)
+      }
+    }
+    if (this.stopping) return
+
+    for (const [id, held] of this.held) if (!present.has(id)) this.drop(id, held)
+    for (const { flow, specs } of ready) this.adopt(flow, specs)
+  }
+
+  private once(id: string, line: string) {
+    if (this.reported.get(id) === line) return
+    this.reported.set(id, line)
+    this.print(line)
+  }
+
+  // The Flow's triggers, each checked against its adapter; throws on the first that can't be watched.
+  private specs(flow: Flow): TriggerSpec[] {
+    return flow.nodes.flatMap((node): TriggerSpec[] => {
+      if (node.type !== "trigger") return []
+      const where = `${flow.id}/${node.id}`
+      const overlap = node.overlap ? `, ${node.overlap}` : ""
+      if (node.source === "cron" && node.cron) {
+        const cron = node.cron
+        const key = JSON.stringify([node.id, "cron", cron, node.catchupMin ?? null, node.overlap ?? null])
+
+        return [{ node, key, what: `cron "${cron}"${overlap}`, start: () => this.startCron(flow.id, node, cron) }]
+      }
+      if (node.source !== "adapter") return []
+      const adapter = node.adapter ? this.options.adapters[node.adapter] : undefined
+      if (!adapter) throw new Error(`${where}: no adapter "${node.adapter ?? ""}"`)
+      const event = node.event ?? ""
+      const trigger = adapter.triggers[event]
+      if (!trigger) throw new Error(`${where}: adapter ${adapter.id} has no trigger "${event}"`)
+      const parsed = trigger.config.safeParse(node.config)
+      if (!parsed.success) throw new Error(`${where}: bad config for ${adapter.id} ${event}: ${parsed.error.message}`)
+      const config = parsed.data as unknown
+      const shown = Object.entries(sortedKeys(config) as Record<string, unknown>).map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : String(v)}`)
+      const key = JSON.stringify([node.id, adapter.id, event, sortedKeys(config), node.overlap ?? null])
+      const scope = memoryScope(flow.id, node.id, adapter.id, event, config)
+      const place = `${flow.id}/${node.id}/${adapter.id}/${event}`
+      const memory = () => {
+        if (!trigger.carryMemory) return this.memoryFor(this.options.memory?.(scope), flow.id, node.id)
+        const kept = this.carried.get(place) ?? processMemory()
+        this.carried.set(place, kept)
+
+        return this.memoryFor(kept, flow.id, node.id)
+      }
+
+      return [{
+        node, key, adapter,
+        what: `${adapter.id} ${event}${shown.length ? ` (${shown.join(", ")})` : ""}${overlap}`,
+        start: () => ({ stop: trigger.watch(config, payload => this.fire(flow.id, node, payload), memory()), line: `(${adapter.id} ${event})` }),
+      }]
+    })
+  }
+
+  // Starts the triggers the Flow's new version adds or changes and stops the ones it drops or changes; the rest go on as they were.
+  private adopt(flow: Flow, specs: TriggerSpec[]) {
+    const held = this.held.get(flow.id)
+    const old = held?.triggers ?? new Map<string, HeldTrigger>()
+    const triggers = new Map<string, HeldTrigger>()
+    for (const spec of specs) {
+      const same = old.get(spec.key)
+      if (same) triggers.set(spec.key, same)
+    }
+    const stopped = [...old].filter(([key]) => !triggers.has(key)).map(([, t]) => t)
+    for (const t of stopped) t.stop()
+    // Runs started from here on, by any trigger, take this version.
+    this.held.set(flow.id, { flow, triggers })
+    this.reported.delete(flow.id)
+    this.options.seen?.(flow)
+
+    const started: HeldTrigger[] = []
+    for (const spec of specs) {
+      if (triggers.has(spec.key)) continue
+      const { stop, line } = spec.start()
+      const t = { nodeId: spec.node.id, what: spec.what, stop }
+      triggers.set(spec.key, t)
+      started.push(t)
+      if (!held) this.note("info", "watching", `watching ${flow.id}@v${flow.version}/${spec.node.id} ${line}`, { flowId: flow.id, trigger: spec.node.id })
+    }
+    if (!held && !specs.length) this.print(`watching ${flow.id}@v${flow.version} (no adapter or cron trigger)`)
+    if (!held) return
+
+    const nodes = [...new Set([...stopped, ...started].map(t => t.nodeId))]
+    const changes = nodes.map(nodeId => {
+      const before = stopped.filter(t => t.nodeId === nodeId).map(t => t.what).join(", ")
+      const after = started.filter(t => t.nodeId === nodeId).map(t => t.what).join(", ")
+      if (before && after) return `${nodeId}: ${before} → ${after}`
+
+      return after ? `added ${nodeId} (${after})` : `removed ${nodeId}`
+    })
+    this.print(`${flow.id}: now v${flow.version} (${changes.join("; ") || "triggers unchanged"})`)
+  }
+
+  // A Flow whose file is gone: its triggers stop and its waiting Runs are handed back, while the ones going carry on.
+  private drop(id: string, held: HeldFlow) {
+    for (const t of held.triggers.values()) t.stop()
+    this.held.delete(id)
+    this.reported.delete(id)
+    for (const q of this.queued.get(id)?.splice(0) ?? []) q.settle(NOT_STARTED)
+    const n = this.going.get(id) ?? 0
+    this.print(`${id} removed; no longer watched (${n} run${n === 1 ? " going carries" : "s going carry"} on)`)
+  }
+
+  // A tick while the trigger's last run is still going is skipped; one missed while not watching is made up only within the trigger's catchupMin.
+  private startCron(flowId: string, node: TriggerNode, cron: string): { stop: () => void; line: string } {
+    const schedule = this.options.schedule ?? cronSchedule
+    const now = this.options.now ?? (() => new Date())
+    const where = `${flowId}/${node.id}`
+    const memory = this.options.memory?.(memoryScope(flowId, node.id, "cron", "tick", { cron }))
+    // Remembers a tick as the trigger's last once it is run or skipped for a Run still going; one the stopping watcher never ran is offered again.
+    const fire = (tick: Date | undefined, payload: object) => {
+      const done = this.fire(flowId, node, { firedAt: now().toISOString(), cron, ...payload }, `cron ${where}`)
+      if (!memory || !tick || (!done && this.stopping)) return
+      lastFired(memory, tick)
+      void done?.then(end => end === NOT_STARTED && memory.forget([tick.toISOString()]))
+    }
+
+    if (memory) this.catchUp(memory, cron, node.catchupMin, now(), where, fire)
+    const job = schedule(cron, () => fire(lastTick(cron, now()), {}))
+
+    return { stop: job.stop, line: `(cron ${cron}, next ${job.next()?.toLocaleString() ?? "never"})` }
   }
 
   // Only the latest missed tick is made up, and a trigger's first start makes up none: nothing shows it missed one.
@@ -261,31 +436,33 @@ export class Watcher {
 
   // The Run's end, or undefined when none was taken on, so a trigger can wait for its Runs.
   // A Run past its Flow's maxRuns is taken on and queued; its end is NOT_STARTED if the watcher stops first.
-  private fire(flow: Flow, trigger: Trigger, payload: unknown, subject = subjectOf(payload)): Promise<unknown> | undefined {
-    if (this.stopping) return
+  private fire(flowId: string, trigger: Trigger, payload: unknown, subject = subjectOf(payload)): Promise<unknown> | undefined {
+    // The newest version that validated, so its maxRuns counts; a Flow dropped meanwhile starts nothing.
+    const flow = this.held.get(flowId)?.flow
+    if (this.stopping || !flow) return
     const busy = subject ? this.active.get(subject) : undefined
-    const older = subject ? this.queued.get(flow.id)?.find(q => q.subject === subject) : undefined
+    const older = subject ? this.queued.get(flowId)?.find(q => q.subject === subject) : undefined
     const overlap = trigger.overlap ?? "skip"
-    if (subject && overlap !== "skip" && (busy || older)) return this.keepNewest(flow, trigger, overlap, payload, subject, busy, older)
+    if (subject && overlap !== "skip" && (busy || older)) return this.keepNewest(flowId, trigger, overlap, payload, subject, busy, older)
     if (busy) {
-      this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is still going, so ${flow.id} does not start`)
+      this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is still going, so ${flowId} does not start`)
       return
     }
     if (subject && this.waiting(subject)) return
 
     const limit = flow.policy.maxRuns
-    if (limit === undefined || (this.going.get(flow.id) ?? 0) < limit) return this.begin(flow, payload, subject)
+    if (limit === undefined || (this.going.get(flowId) ?? 0) < limit) return this.begin(flowId, payload, subject)
 
-    const line = this.queued.get(flow.id) ?? []
-    const done = new Promise<unknown>(settle => line.push({ flow, payload, subject, settle }))
-    this.queued.set(flow.id, line)
-    this.print(`${flow.id}: ${limit} of ${limit} runs going, so ${subject ? `the run for ${subject}` : "a run"} waits (${line.length} waiting)`)
+    const line = this.queued.get(flowId) ?? []
+    const done = new Promise<unknown>(settle => line.push({ flowId, payload, subject, settle }))
+    this.queued.set(flowId, line)
+    this.print(`${flowId}: ${limit} of ${limit} runs going, so ${subject ? `the run for ${subject}` : "a run"} waits (${line.length} waiting)`)
 
     return done
   }
 
   // Keeps one waiting event per ticket and Flow, the newest, to start once the ticket's run ends; cancelRunning also stops that run.
-  private keepNewest(flow: Flow, trigger: Trigger, overlap: Overlap, payload: unknown, subject: string, busy?: ActiveRun, older?: QueuedRun): Promise<unknown> {
+  private keepNewest(flowId: string, trigger: Trigger, overlap: Overlap, payload: unknown, subject: string, busy?: ActiveRun, older?: QueuedRun): Promise<unknown> {
     let settle!: (end: unknown) => void
     const done = new Promise<unknown>(s => (settle = s))
     if (older) {
@@ -296,21 +473,21 @@ export class Watcher {
       older.kept = true
       if (busy) older.after = subject
     } else {
-      const line = this.queued.get(flow.id) ?? []
-      line.push({ flow, payload, subject, after: subject, kept: true, settle })
-      this.queued.set(flow.id, line)
+      const line = this.queued.get(flowId) ?? []
+      line.push({ flowId, payload, subject, after: subject, kept: true, settle })
+      this.queued.set(flowId, line)
     }
     const instead = older ? ", in place of an older one" : ""
 
-    if (!busy) this.print(`${subject}: ${flow.id} runs from the newest event when it has room${instead}`)
-    else if (overlap === "queueLatest") this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is still going, so ${flow.id} runs next from the newest event${instead}`)
+    if (!busy) this.print(`${subject}: ${flowId} runs from the newest event when it has room${instead}`)
+    else if (overlap === "queueLatest") this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is still going, so ${flowId} runs next from the newest event${instead}`)
     // A trigger's overlap governs its own Flow's runs only; another Flow's run on the ticket is left to finish.
-    else if (busy.flowId !== flow.id) this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is another Flow's, so ${flow.id} runs next from the newest event rather than stopping it${instead}`)
-    else if (this.replacing.has(busy.runId)) this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is stopping, so ${flow.id} starts from the newest event${instead}`)
+    else if (busy.flowId !== flowId) this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is another Flow's, so ${flowId} runs next from the newest event rather than stopping it${instead}`)
+    else if (this.replacing.has(busy.runId)) this.print(`${subject}: run ${busy.runId} (${busy.flowId}) is stopping, so ${flowId} starts from the newest event${instead}`)
     else {
-      this.print(`${subject}: stopping run ${busy.runId} (${busy.flowId}) so ${flow.id} starts from the new event`)
+      this.print(`${subject}: stopping run ${busy.runId} (${busy.flowId}) so ${flowId} starts from the new event`)
       this.replacing.add(busy.runId)
-      const reason = `replaced by a newer event (${flow.id}/${trigger.id})`
+      const reason = `replaced by a newer event (${flowId}/${trigger.id})`
       if (this.options.stop) void this.options.stop(busy.runId, reason).catch(err => this.print(`${subject}: could not stop run ${busy.runId}: ${(err as Error).message}`))
       else this.controllers.get(busy.runId)?.abort(reason)
     }
@@ -323,34 +500,36 @@ export class Watcher {
   }
 
   // Starts the Run now. A Run that can't start is reported once and counts as over, so its trigger doesn't offer it again.
-  private begin(flow: Flow, payload: unknown, subject?: string): Promise<unknown> {
+  private begin(flowId: string, payload: unknown, subject?: string): Promise<unknown> {
+    const flow = this.held.get(flowId)?.flow
+    if (!flow) return Promise.resolve(NOT_STARTED)
     let started: { runId: string; done: Promise<unknown> }
     const controller = new AbortController()
     try {
       started = this.options.start(flow, payload, controller.signal)
     } catch (err) {
-      this.note("error", "start-failed", `${flow.id}: could not start a run: ${(err as Error).message}`, { flowId: flow.id, ...(subject && { ticket: subject }) })
+      this.note("error", "start-failed", `${flowId}: could not start a run: ${(err as Error).message}`, { flowId, ...(subject && { ticket: subject }) })
 
       return Promise.resolve()
     }
-    this.going.set(flow.id, (this.going.get(flow.id) ?? 0) + 1)
+    this.going.set(flowId, (this.going.get(flowId) ?? 0) + 1)
     const done = started.done
-      .catch(err => this.note("error", "run-failed", `${flow.id}: run ${started.runId} failed: ${(err as Error).message}`, { flowId: flow.id, runId: started.runId, ...(subject && { ticket: subject }) }))
+      .catch(err => this.note("error", "run-failed", `${flowId}: run ${started.runId} failed: ${(err as Error).message}`, { flowId, runId: started.runId, ...(subject && { ticket: subject }) }))
       .finally(() => {
         if (subject && this.active.get(subject)?.runId === started.runId) this.active.delete(subject)
         this.unkeyed.delete(done)
         this.controllers.delete(started.runId)
         this.replacing.delete(started.runId)
-        this.going.set(flow.id, (this.going.get(flow.id) ?? 1) - 1)
+        this.going.set(flowId, (this.going.get(flowId) ?? 1) - 1)
         // Events kept for this ticket now wait only for room, which the Flow that freed it gives out first, oldest first.
         const freed = subject && !this.active.has(subject) ? [...this.queued.values()].flat().filter(q => q.after === subject) : []
         for (const q of freed) q.after = undefined
-        for (const flowId of new Set([flow.id, ...freed.map(q => q.flow.id)])) this.next(flowId)
+        for (const id of new Set([flowId, ...freed.map(q => q.flowId)])) this.next(id)
       })
     this.controllers.set(started.runId, controller)
-    if (subject) this.active.set(subject, { runId: started.runId, flowId: flow.id, done })
+    if (subject) this.active.set(subject, { runId: started.runId, flowId, done })
     else this.unkeyed.add(done)
-    this.note("info", "started", `${flow.id}: started run ${started.runId}${subject ? ` for ${subject}` : ""}`, { flowId: flow.id, runId: started.runId, ...(subject && { ticket: subject }) })
+    this.note("info", "started", `${flowId}: started run ${started.runId}${subject ? ` for ${subject}` : ""}`, { flowId, runId: started.runId, ...(subject && { ticket: subject }) })
 
     return done
   }
@@ -365,7 +544,7 @@ export class Watcher {
         i++
         continue
       }
-      const limit = q.flow.policy.maxRuns
+      const limit = this.held.get(flowId)?.flow.policy.maxRuns
       if (limit !== undefined && (this.going.get(flowId) ?? 0) >= limit) return
       // A kept event whose ticket another run took first waits for that run too.
       if (q.kept && q.subject && this.active.has(q.subject)) {
@@ -375,8 +554,13 @@ export class Watcher {
       }
       line.splice(i, 1)
       if (q.subject && this.active.has(q.subject)) q.settle(NOT_STARTED)
-      else void this.begin(q.flow, q.payload, q.subject).then(q.settle)
+      else void this.begin(flowId, q.payload, q.subject).then(q.settle)
     }
+  }
+
+  // The Flows held now, so fl0 watch can say how many it started on.
+  watched(): string[] {
+    return [...this.held.keys()]
   }
 
   running(): { subject: string; runId: string; flowId: string }[] {
@@ -386,7 +570,8 @@ export class Watcher {
   // Stops watching first so nothing new starts, then asks the Runs to stop and waits for them.
   async stop(): Promise<void> {
     this.stopping = true
-    for (const stop of this.stops.splice(0)) stop()
+    this.unsubscribe?.()
+    for (const held of this.held.values()) for (const t of held.triggers.values()) t.stop()
     // What never got its turn is handed back, so a trigger with a memory offers it again on the next start.
     for (const line of this.queued.values()) for (const q of line.splice(0)) q.settle(NOT_STARTED)
     for (const controller of this.controllers.values()) controller.abort("fl0 watch stopped")
