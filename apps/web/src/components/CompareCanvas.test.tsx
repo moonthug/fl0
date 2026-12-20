@@ -76,6 +76,17 @@ describe("CompareCanvas", () => {
     expect(panel.querySelector('[data-op="add"] mark')?.textContent).toBe("every test.")
   })
 
+  it("shows a short one-line prompt change as lines, with the changed word marked", async () => {
+    const short = (prompt: string) => bugFix({ nodes: bugFix().nodes.map(n => (n.id === "triage" ? { ...n, prompt } : n)) as Flow["nodes"] })
+    await mount(short("Fix the bug."), short("Fix the crash."))
+    click(host.querySelector('.react-flow__node[data-id="triage"]')!)
+    const panel = host.querySelector('aside[aria-label="Changes"]')!
+
+    expect(panel.querySelector('[data-op="del"]')?.textContent).toContain("Fix the bug.")
+    expect(panel.querySelector('[data-op="add"]')?.textContent).toContain("Fix the crash.")
+    expect(panel.querySelector('[data-op="add"] mark')?.textContent).toBe("crash.")
+  })
+
   it("shows a move only once layout changes are switched on", async () => {
     const moved = bugFix({ nodes: bugFix().nodes.map(n => (n.id === "lint" ? { ...n, x: 340 } : n)) })
     await mount(bugFix(), moved)

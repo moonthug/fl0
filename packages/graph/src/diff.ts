@@ -95,9 +95,12 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 const isLong = (s: unknown) => typeof s === "string" && (s.includes("\n") || s.length > LONG)
 
+// A person reads these as text, so even a short one gets lines and marked words.
+const TEXT_FIELDS = new Set(["prompt", "command", "rubric", "question"])
+
 const join = (path: string, key: string) => (path ? `${path}.${key}` : key)
 
-// Each changed leaf, by dotted path; a long or multi-line string gives line hunks instead of before and after.
+// Each changed leaf, by dotted path; a text field, or a long or multi-line string, gives line hunks instead of before and after.
 export function diffValue(before: unknown, after: unknown, path: string): FieldChange[] {
   if (equal(before, after)) return []
   if (Array.isArray(before) && Array.isArray(after)) {
@@ -109,7 +112,7 @@ export function diffValue(before: unknown, after: unknown, path: string): FieldC
     return keys.flatMap(k => diffValue(before[k], after[k], join(path, k)))
   }
   const texts = (typeof before === "string" || before === undefined) && (typeof after === "string" || after === undefined)
-  if (texts && (isLong(before) || isLong(after))) return [{ path, kind: "text", hunks: diffText((before as string | undefined) ?? "", (after as string | undefined) ?? "") }]
+  if (texts && (TEXT_FIELDS.has(path.split(".").pop()!) || isLong(before) || isLong(after))) return [{ path, kind: "text", hunks: diffText((before as string | undefined) ?? "", (after as string | undefined) ?? "") }]
 
   return [value(path, before, after)]
 }

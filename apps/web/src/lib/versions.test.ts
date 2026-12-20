@@ -117,10 +117,17 @@ describe("summary", () => {
     expect(s.policy).toEqual([{ path: expect.stringMatching(/^guard/), added: 1, removed: 1 }])
   })
 
-  it("counts a short one-line prompt change, which diffFlows gives as a value, as one line out and one in", () => {
+  it("counts a short one-line prompt change as one line out and one in", () => {
     const short = (prompt: string) => bugFix({ nodes: bugFix().nodes.map(n => (n.id === "triage" ? { ...n, prompt } : n)) as Flow["nodes"] })
 
     expect(summary(diffFlows(short("Go."), short("Stop."))).prompts).toEqual({ changed: 1, added: 1, removed: 1 })
+  })
+
+  it("counts only the side that is there when a prompt is introduced or cleared", () => {
+    const short = (prompt: string) => bugFix({ nodes: bugFix().nodes.map(n => (n.id === "triage" ? { ...n, prompt } : n)) as Flow["nodes"] })
+
+    expect(summary(diffFlows(short(""), short("Go."))).prompts).toEqual({ changed: 1, added: 1, removed: 0 })
+    expect(summary(diffFlows(short("Go."), short(""))).prompts).toEqual({ changed: 1, added: 0, removed: 1 })
   })
 })
 

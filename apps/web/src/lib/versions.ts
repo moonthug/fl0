@@ -122,8 +122,7 @@ export type DiffSummary = {
 
 export function summary(diff: FlowDiff): DiffSummary {
   const prompts = diff.nodes.changed.flatMap(c => c.fields).filter(f => f.path === "prompt")
-  // A short one-line prompt comes as a value, not hunks: one line out and one in.
-  const lines = prompts.flatMap((p): { op: string }[] => (p.kind === "text" ? p.hunks.flatMap(h => h.lines) : [{ op: "del" }, { op: "add" }]))
+  const lines = prompts.flatMap(p => (p.kind === "text" ? p.hunks.flatMap(h => h.lines) : []))
 
   return {
     nodes: { added: diff.nodes.added.length, removed: diff.nodes.removed.length, changed: diff.nodes.changed.length },

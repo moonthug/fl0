@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { diffFlows, edgeKey, keyedEdges, type FieldChange } from "./diff.ts"
+import { diffFlows, diffText, diffValue, edgeKey, keyedEdges, type FieldChange } from "./diff.ts"
 import { Flow } from "./schema.ts"
 
 const PROMPT = ["Review the change for {{trigger.issue.key}}.", "Check the tests.", "Check the docs.", "Say whether it is approved.", "Be brief."].join("\n")
@@ -162,6 +162,22 @@ describe("diffFlows", () => {
     expect(diffFlows(a, b).nodes.changed[0]!.fields).toEqual([
       { path: "expr", kind: "value", before: "nodes.review.output.approved", after: "nodes.review.output.ok" },
     ])
+  })
+
+  it("gives a short one-line prompt replacement as line hunks, not a value", () => {
+    const a = edit(bugFix(), f => { node(f, "review", "agent").prompt = "Go." })
+    const b = edit(a, f => { node(f, "review", "agent").prompt = "Stop." })
+    const change = diffFlows(a, b).nodes.changed[0]!.fields[0]!
+
+    expect(change.kind).toBe("text")
+    expect(change.kind === "text" && change.hunks.flatMap(h => h.lines).map(l => [l.op, l.text])).toEqual([["del", "Go."], ["add", "Stop."]])
+  })
+
+  it("gives a prompt that comes from nothing as added lines only", () => {
+    const change = diffValue(undefined, "Go.", "prompt")[0]!
+
+    expect(change.kind === "text" && change.hunks.flatMap(h => h.lines).map(l => l.op)).toEqual(["add"])
+    expect(diffText("Go.", "").flatMap(h => h.lines).map(l => l.op)).toEqual(["del"])
   })
 
   it("gives a move-only change as same, with the moved Nodes and bent Edges under layout", () => {
