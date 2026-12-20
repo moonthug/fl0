@@ -16,7 +16,9 @@ export type DiffState = "added" | "changed" | "removed"
 export type DiffStates = { nodes: Record<string, DiffState>; edges: Record<string, DiffState> }
 
 // Rows arrive newest first, as the server lists them.
-export function versionRows(summaries: VersionSummary[]): VersionRow[] {
+export function versionRows(all: VersionSummary[]): VersionRow[] {
+  // Old histories can hold the same version and hash twice; it is one graph.
+  const summaries = all.filter((s, i) => all.findIndex(o => o.version === s.version && o.hash === s.hash) === i)
   const perVersion = new Map<number, number>()
   for (const s of summaries) perVersion.set(s.version, (perVersion.get(s.version) ?? 0) + 1)
 
@@ -45,7 +47,8 @@ export function defaultPair(rows: VersionRow[]): { before: VersionRef; after: Ve
   if (!newest) return undefined
   const named = newest.parentVersion === null ? undefined
     : rows.find(r => r.version === newest.parentVersion && (!newest.parentHash || r.hash === newest.parentHash)) ?? rows.find(r => r.version === newest.parentVersion)
-  const parent = named ?? rows.find(r => r.version < newest.version)
+  // With no older version, the other graph saved under the newest one.
+  const parent = named ?? rows.find(r => r.version < newest.version) ?? rows.find(r => r.version === newest.version && r.hash !== newest.hash)
 
   return parent && { before: ref(parent), after: ref(newest) }
 }
@@ -107,8 +110,9 @@ export type DiffSummary = {
 }
 
 export function summary(diff: FlowDiff): DiffSummary {
-  const prompts = diff.nodes.changed.flatMap(c => c.fields).filter((f): f is Extract<FieldChange, { kind: "text" }> => f.kind === "text" && f.path === "prompt")
-  const lines = prompts.flatMap(p => p.hunks.flatMap(h => h.lines))
+  const prompts = diff.nodes.changed.flatMap(c => c.fields).filter(f => f.path === "prompt")
+  // A short one-line prompt comes as a value, not hunks: one line out and one in.
+  const lines = prompts.flatMap((p): { op: string }[] => (p.kind === "text" ? p.hunks.flatMap(h => h.lines) : [{ op: "del" }, { op: "add" }]))
 
   return {
     nodes: { added: diff.nodes.added.length, removed: diff.nodes.removed.length, changed: diff.nodes.changed.length },

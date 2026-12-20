@@ -103,6 +103,14 @@ describe("VersionsView", () => {
     expect(host.querySelector('[aria-label="Summary"]')!.textContent).toContain("+1−1~1")
   })
 
+  it("says a version's graph no longer reads, rather than failing to draw the tab", async () => {
+    version.mockImplementation(async (_id, v, hash) => ({ ...row(v, hash ?? ""), flow: v === 18 ? ({ id: "bug-fix", nodes: "not a list" } as unknown as VersionDetail["flow"]) : bugFix() }))
+    await mount()
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("v18")
+    expect(rows()).toHaveLength(6)
+  })
+
   it("draws the comparison on a canvas", async () => {
     await mount()
     click([...host.querySelectorAll("button")].find(b => b.textContent?.includes("Compare on canvas"))!)

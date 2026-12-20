@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { diffFlows, type Flow, type FlowDiff } from "@fl0/graph"
+import { diffFlows, Flow, type FlowDiff } from "@fl0/graph"
 import { api } from "./api.ts"
 import { defaultPair, versionRows, type VersionRef, type VersionRow } from "./versions.ts"
 
@@ -37,7 +37,16 @@ export function useVersions(flowId: string) {
     if (!pair) return
     let live = true
     Promise.all([api.version(flowId, pair.before.version, pair.before.hash), api.version(flowId, pair.after.version, pair.after.hash)])
-      .then(([before, after]) => live && setGraphs({ before: before.flow, after: after.flow, pair }))
+      .then(([before, after]) => {
+        if (!live) return
+        // The history keeps graphs that no longer parse; say so rather than let diffFlows throw while drawing.
+        const read = (detail: { version: number; flow: unknown }) => {
+          const parsed = Flow.safeParse(detail.flow)
+          if (!parsed.success) throw new Error(`v${detail.version} no longer reads as a Flow`)
+          return parsed.data
+        }
+        setGraphs({ before: read(before), after: read(after), pair })
+      })
       .catch((err: Error) => live && setGraphError(err.message))
 
     return () => { live = false }

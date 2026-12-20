@@ -19,6 +19,12 @@ describe("versionRows", () => {
       ["v14", false, undefined],
     ])
   })
+
+  it("keeps one row for a version and hash recorded twice, and no warning for it", () => {
+    const rows = versionRows([row(2, "aaa"), row(1, "bbb"), row(1, "bbb")])
+
+    expect(rows.map(r => [r.label, r.twoGraphs])).toEqual([["v2", false], ["v1", false]])
+  })
 })
 
 describe("collapse", () => {
@@ -46,6 +52,10 @@ describe("defaultPair", () => {
 
   it("falls back to the version below when the newest names no parent", () => {
     expect(defaultPair(versionRows([row(2, "a", { parentVersion: null }), row(1, "b")]))).toEqual({ before: { version: 1, hash: "b" }, after: { version: 2, hash: "a" } })
+  })
+
+  it("compares the two graphs of the only version", () => {
+    expect(defaultPair(versionRows([row(1, "a", { parentVersion: null }), row(1, "b", { parentVersion: null })]))).toEqual({ before: { version: 1, hash: "b" }, after: { version: 1, hash: "a" } })
   })
 
   it("has nothing to compare with one version", () => {
@@ -80,6 +90,12 @@ describe("summary", () => {
     expect(s.prompts).toEqual({ changed: 1, added: 2, removed: 1 })
     const budget = bugFix().policy.budgetUsd
     expect(s.policy).toEqual([{ path: "budgetUsd", before: budget, after: budget + 1 }])
+  })
+
+  it("counts a short one-line prompt change, which diffFlows gives as a value, as one line out and one in", () => {
+    const short = (prompt: string) => bugFix({ nodes: bugFix().nodes.map(n => (n.id === "triage" ? { ...n, prompt } : n)) as Flow["nodes"] })
+
+    expect(summary(diffFlows(short("Go."), short("Stop."))).prompts).toEqual({ changed: 1, added: 1, removed: 1 })
   })
 })
 
