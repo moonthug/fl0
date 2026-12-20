@@ -1,4 +1,4 @@
-import { Engine, type Executor, type Executors, MemoryEventLog, type NodeResult, type RunEvent, type RunStatus, type Stamped, type Workspace, type Workspaces } from "@fl0/engine"
+import { Engine, type Executor, type Executors, MemoryEventLog, endOf, type NodeResult, type RunEvent, type RunStatus, type Stamped, type Workspace, type Workspaces } from "@fl0/engine"
 import { PORTS, type Flow } from "@fl0/graph"
 
 // Both paths as lines in the order they happened: `node <id>`, `edge <id> #<traversal>`, `run failed over`, and last `finished <status>`.
@@ -99,10 +99,15 @@ function divergenceOf(recorded: Folded, replayed: Folded): string | undefined {
   return undefined
 }
 
+export const retriedReason = (runId: string) => `run ${runId} was retried, so its path has two passes; replay compares one`
+
 // Runs a finished Run's recorded results through the Flow in a fresh engine: no node does anything, and nothing is spent.
 export async function replayRun(flow: Flow, events: Stamped[]): Promise<ReplayReport> {
+  const id = events[0]?.runId ?? "?"
+  if (!endOf(events)) throw new Error(`run ${id} has not finished, so it has no path to compare yet`)
+  // The replay engine never retries, so a retried Run's two passes would always read as a divergence.
+  if (events.some(e => e.kind === "run.retried")) throw new Error(retriedReason(id))
   const recorded = fold(events)
-  if (!recorded.status) throw new Error(`run ${events[0]?.runId ?? "?"} has not finished, so it has no path to compare yet`)
   // A Run that ended before any node ran, as one whose workspace wouldn't open, took no path a Flow could change.
   if (!recorded.steps.length) return { recorded: pathOf(recorded), replayed: pathOf(recorded) }
 

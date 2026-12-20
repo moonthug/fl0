@@ -277,7 +277,7 @@ export class Engine {
     return next
   }
 
-  private flowOf(runId: string): Flow {
+  protected flowOf(runId: string): Flow {
     const flow = this.flows.get(runId)
     if (!flow) throw new Error(`unknown run ${runId}`)
 

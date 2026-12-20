@@ -25,6 +25,12 @@ export class RunTracer {
     traced.unsubscribe = log.subscribe(runId, event => this.on(traced, event))
   }
 
+  // Stops following a Run that won't go on after all, such as one whose retry was refused.
+  forget(runId: string): void {
+    this.runs.get(runId)?.unsubscribe?.()
+    this.runs.delete(runId)
+  }
+
   // Runs fn with the node's open span active, so work it starts, such as Claude Code, joins the Run's trace.
   scopeFor(runId: string, nodeId: string): NodeScope {
     const span = this.runs.get(runId)?.nodes.get(nodeId)

@@ -376,6 +376,22 @@ describe("fl0 replay", () => {
       folder.log.append({ kind: "node.finished", runId, nodeId: end, output: { outcome: "succeeded" }, costUsd: 0 })
       folder.log.append({ kind: "run.finished", runId, status: "succeeded" })
     }
+    // A Run that failed, was retried from check and succeeded: two passes, which replay doesn't compare.
+    folder.log.append({ kind: "run.started", runId: "run-re", flowId: "t", flowVersion: 1, trigger: {} })
+    folder.log.append({ kind: "node.finished", runId: "run-re", nodeId: "start", output: {}, costUsd: 0, port: "out" })
+    folder.log.append({ kind: "edge.taken", runId: "run-re", edgeId: "start-check", traversal: 1 })
+    folder.log.append({ kind: "node.failed", runId: "run-re", nodeId: "check", reason: "boom" })
+    folder.log.append({ kind: "run.finished", runId: "run-re", status: "failed", reason: "check failed" })
+    folder.log.append({ kind: "run.retried", runId: "run-re", from: "check", by: "alex" })
+    folder.log.append({ kind: "node.finished", runId: "run-re", nodeId: "check", output: { stdout: "ok" }, costUsd: 0, port: "out" })
+    folder.log.append({ kind: "edge.taken", runId: "run-re", edgeId: "check-pass", traversal: 1 })
+    folder.log.append({ kind: "node.finished", runId: "run-re", nodeId: "pass", output: { outcome: "succeeded" }, costUsd: 0 })
+    folder.log.append({ kind: "run.finished", runId: "run-re", status: "succeeded" })
+    // Retried and still going: its first run.finished doesn't end it.
+    folder.log.append({ kind: "run.started", runId: "run-again", flowId: "t", flowVersion: 1, trigger: {} })
+    folder.log.append({ kind: "node.failed", runId: "run-again", nodeId: "start", reason: "boom" })
+    folder.log.append({ kind: "run.finished", runId: "run-again", status: "failed", reason: "start failed" })
+    folder.log.append({ kind: "run.retried", runId: "run-again", from: "start", by: "alex" })
     folder.log.append({ kind: "run.started", runId: "run-open", flowId: "t", flowVersion: 1, trigger: {} })
     // A Flow that passes whatever check printed, so only the Run that printed no changes its path.
     writeFileSync(join(folder.dir, "lenient.json"), JSON.stringify(flow("true")))
@@ -404,7 +420,8 @@ describe("fl0 replay", () => {
     const same = fl0In(dir, "replay", "--all", "t")
     const changed = fl0In(dir, "replay", "--all", "t", "--flow", "lenient.json")
 
-    expect(same.out.trim().split("\n")).toEqual(["run-ok same path", "run-no same path"])
+    expect(same.out.trim().split("\n").filter(l => !l.includes("skipped"))).toEqual(["run-ok same path", "run-no same path"])
+    expect(same.out).toContain("run-re skipped: retried\n")
     expect(same.code).toBe(0)
     expect(changed.out).toContain("run-ok same path\nrun-no diverged: edge taken differs after check (run 1): recorded check-fail #1, replayed check-pass #1\n")
     expect(changed.out).toMatch(/^≠ edge check-fail #1 +edge check-pass #1$/m)
@@ -413,6 +430,8 @@ describe("fl0 replay", () => {
 
   it.each([
     [["replay", "run-open"], "run run-open has not finished"],
+    [["replay", "run-again"], "run run-again has not finished"],
+    [["replay", "run-re"], "run run-re was retried, so its path has two passes; replay compares one"],
     [["replay", "run-9"], "no run run-9 in"],
     [["replay"], "give a run id, or --all <flowId>"],
     [["replay", "run-ok", "--all", "t"], "give a run id, or --all <flowId>"],

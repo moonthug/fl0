@@ -47,4 +47,6 @@ A kept worktree is taken up as it is.
 
 A retry doesn't undo what the failure path already did, such as a PR comment or a ticket moved, and the command says so. A store Node from `from` onward acts again.
 
+`fl0 replay` refuses a retried Run, and `--all` skips it and says so. The replay engine never retries, so the Run's two passes would always read as a divergence.
+
 This replaces `fl0 rerun --from` (FL0-126). A new Run started from a copy of the log was rejected: it would split one piece of work, and its cost, across two Runs.

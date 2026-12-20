@@ -1,8 +1,9 @@
 import { resolve } from "node:path"
 import { SqliteEventLog, openDb } from "@fl0/db"
+import { endOf } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { dbOptions, dbPath } from "../../paths.ts"
-import { describeReplay, replayRun } from "../../replay.ts"
+import { describeReplay, replayRun, retriedReason } from "../../replay.ts"
 import { exits, type CliCommand } from "../command.ts"
 import { cwd, folder } from "../context.ts"
 
@@ -30,8 +31,12 @@ async function replay(runId: string | undefined, options: { flow?: string; all?:
       console.log(`no run ${runId} in ${dbPath}`)
       return 1
     }
-    if (!events.some(e => e.kind === "run.finished")) {
+    if (!endOf(events)) {
       console.log(`run ${runId} has not finished, so it has no path to compare yet`)
+      return 1
+    }
+    if (events.some(e => e.kind === "run.retried")) {
+      console.log(retriedReason(runId))
       return 1
     }
     const flow = await flowFor(started.flowId, options.flow)
@@ -51,7 +56,12 @@ async function replay(runId: string | undefined, options: { flow?: string; all?:
 
   let diverged = 0
   for (const run of finished) {
-    const report = await replayRun(flow, log.read(run.id))
+    const events = log.read(run.id)
+    if (events.some(e => e.kind === "run.retried")) {
+      console.log(`${run.id} skipped: retried`)
+      continue
+    }
+    const report = await replayRun(flow, events)
     console.log(`${run.id} ${report.divergence ? `diverged: ${report.divergence}` : "same path"}`)
     // One table says where to look; the rest are a `fl0 replay <runId>` away.
     if (report.divergence && diverged++ === 0) for (const line of ["", ...describeReplay(report).slice(0, -2), ""]) console.log(line)
