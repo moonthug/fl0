@@ -9,7 +9,7 @@ import { RunCompare } from "./RunCompare.tsx"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const details = new Map<string, RunDetail>()
-const flow = { id: "ticket", name: "Ticket to PR", nodes: [{ id: "build", label: "Build" }, { id: "review", label: "Code review" }, { id: "pr", label: "Open PR" }], edges: [] }
+const flow = { id: "ticket", name: "Ticket to PR", nodes: [{ id: "lint", label: "Lint" }, { id: "build", label: "Build" }, { id: "review", label: "Code review" }, { id: "pr", label: "Open PR" }], edges: [] }
 vi.mock("../lib/api.ts", () => ({
   api: {
     run: (id: string) => (details.has(id) ? Promise.resolve(details.get(id)) : Promise.reject(new Error("no such Run"))),
@@ -35,11 +35,14 @@ const onClose = vi.fn()
 beforeEach(() => {
   details.clear()
   details.set("a1b2c3d4", detail("a1b2c3d4", 17, "succeeded", [
+    ...visit("lint", 0, 0, 0),
     ...visit("build", 0, 360, 1.9),
     ...visit("review", 400, 640, 0.6, "Reviewed.\nLooks fine.\napproved: true"),
     ...visit("pr", 700, 703, 0),
   ]))
   details.set("c3d4e5f6", detail("c3d4e5f6", 18, "failed", [
+    ev(0, { kind: "node.started", nodeId: "lint" }),
+    ev(0, { kind: "node.failed", nodeId: "lint", reason: "red" }),
     ...visit("build", 0, 540, 3.4),
     ...[0, 1, 2, 3].flatMap(i => visit("review", 600 + i * 100, 650 + i * 100, 1.475, "Reviewed.\nPages break.\napproved: false")),
   ]))
@@ -86,6 +89,13 @@ describe("RunCompare", () => {
     expect(delta("Code review").textContent).toContain("3 more visits")
     expect(delta("Code review").className).toContain("text-error")
     expect(delta("Build").textContent).toContain("+$1.50")
+  })
+
+  it("says which Run failed when only the status differs", async () => {
+    await mount()
+
+    expect(delta("Lint").textContent).toContain("failed in B")
+    expect(delta("Lint").className).toContain("text-error")
   })
 
   it("says when the Runs are on different versions, linking to compare them", async () => {

@@ -91,6 +91,19 @@ describe("compareRuns", () => {
   })
 })
 
+describe("compareRuns where only the status differs", () => {
+  it("says which Run failed, in words the Δ cell can show", () => {
+    const lintFlow = { nodes: [{ id: "lint", label: "Lint" }] }
+    const passed = run("x", 1, visit("lint", 0, 20, 0.1))
+    const failed = run("y", 1, [ev(0, { kind: "node.started", nodeId: "lint" }), ev(20, { kind: "node.failed", nodeId: "lint", reason: "red", costUsd: 0.1 })])
+    const [row] = compareRuns(passed, failed, lintFlow, lintFlow)
+
+    expect(formatDelta(row!.delta)).toEqual(["failed in B"])
+    expect(deltaTone(row!.delta)).toBe("bad")
+    expect(formatDelta(compareRuns(failed, passed, lintFlow, lintFlow)[0]!.delta)).toEqual(["failed in A"])
+  })
+})
+
 describe("compareRuns with a human Node", () => {
   it("shows one Run answered and the other timed out as another port, not a failure", () => {
     const askFlow = { nodes: [{ id: "ask", label: "Ask" }] }

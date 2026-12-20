@@ -1,4 +1,4 @@
-import { GitCompareArrows, MousePointerClick } from "lucide-react"
+import { GitCompareArrows, MousePointerClick, TriangleAlert } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { RunCanvas } from "../components/RunCanvas.tsx"
 import { RunCompare } from "../components/RunCompare.tsx"
@@ -32,6 +32,10 @@ export function RunsPage({ runId, compare, onSelect, onCompare, nav }: Props) {
   const flowNames = useMemo(() => Object.fromEntries(flows.map(f => [f.id, f.name])), [flows])
   const run = runs.find(r => r.id === runId)
 
+  // Only two Runs of one Flow, maybe on two versions of it, share the Nodes a compare lines up.
+  const flowsTicked = new Set(ticked.map(id => runs.find(r => r.id === id)?.flowId))
+  const differentFlows = ticked.length === 2 && flowsTicked.size > 1
+
   const header = (
     <div className="flex min-h-12 items-center gap-2 border-b border-base-300 bg-base-300/40 px-3 py-2 text-sm">
       {ticked.length === 0
@@ -42,10 +46,15 @@ export function RunsPage({ runId, compare, onSelect, onCompare, nav }: Props) {
             {ticked.map((id, i) => <span key={id} className={SIDE_BADGE[i]}>{i ? "B" : "A"}</span>)}
             <span className="flex-1" />
             <button type="button" className="btn btn-ghost btn-xs" onClick={() => setTicked([])}>Clear</button>
+            {differentFlows && (
+              <span className="text-warning" data-different-flows title="Compare two Runs of the same Flow">
+                <TriangleAlert size={14} aria-label="Runs of different Flows" />
+              </span>
+            )}
             <button
               type="button"
               className="btn btn-primary btn-xs gap-1"
-              disabled={ticked.length !== 2}
+              disabled={ticked.length !== 2 || differentFlows}
               onClick={() => onCompare([ticked[0]!, ticked[1]!])}
             >
               <GitCompareArrows size={14} aria-hidden />Compare

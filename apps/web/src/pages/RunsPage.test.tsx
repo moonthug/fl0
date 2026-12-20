@@ -159,6 +159,18 @@ describe("RunsPage", () => {
     expect(onSelect).not.toHaveBeenCalled()
   })
 
+  it("won't compare Runs of two different Flows, and says why", async () => {
+    runs.mockResolvedValue([...list, { ...run("r9", "succeeded", "2026-12-17T07:00:00Z"), flowId: "review" }])
+    await mount()
+    const compare = () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Compare"))!
+    const tick = (id: string) => act(() => host.querySelector(`input[data-tick="${id}"]`)!.dispatchEvent(new MouseEvent("click", { bubbles: true })))
+
+    await tick("r2")
+    await tick("r9")
+    expect(compare().disabled).toBe(true)
+    expect(host.querySelector("[data-different-flows]")?.getAttribute("title")).toContain("same Flow")
+  })
+
   it("shows the compare view for two Runs in the URL", async () => {
     await mount(undefined, ["r1", "r2"])
 

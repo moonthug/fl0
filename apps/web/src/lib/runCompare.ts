@@ -28,6 +28,9 @@ export type NodeDelta = {
   costDeltaUsd: number
   timeDeltaMs: number
   statusDiffers: boolean
+  // Each Run's status, so the Δ cell can say which way it differs.
+  statusA: NodeCompareStatus
+  statusB: NodeCompareStatus
   portDiffers: boolean
 }
 
@@ -120,6 +123,8 @@ function deltaOf(a: NodeStats, b: NodeStats): NodeDelta {
     costDeltaUsd: b.costUsd - a.costUsd,
     timeDeltaMs: reachedA && reachedB ? b.timeMs - a.timeMs : 0,
     statusDiffers: reachedA && reachedB && a.status !== b.status,
+    statusA: a.status,
+    statusB: b.status,
     portDiffers: reachedA && reachedB && a.port !== b.port,
   }
 }
@@ -132,12 +137,20 @@ const TIME_NOISE_MS = 10_000
 export function formatDelta(d: NodeDelta): string[] {
   if (d.notReached) return [`not reached in ${d.notReached.toUpperCase()}`]
   const parts: string[] = []
+  if (d.statusDiffers) parts.push(statusPart(d))
   if (d.extraVisits) parts.push(d.extraVisits > 0 ? `${d.extraVisits} more visit${d.extraVisits === 1 ? "" : "s"}` : `${-d.extraVisits} fewer visit${d.extraVisits === -1 ? "" : "s"}`)
   if (d.portDiffers) parts.push("other port")
   if (Math.abs(d.timeDeltaMs) >= TIME_NOISE_MS) parts.push(`${d.timeDeltaMs > 0 ? "+" : "−"}${shortDuration(Math.abs(d.timeDeltaMs))}`)
   if (Math.abs(d.costDeltaUsd) >= COST_NOISE_USD) parts.push(`${d.costDeltaUsd > 0 ? "+" : "−"}$${Math.abs(d.costDeltaUsd).toFixed(2)}`)
 
   return parts
+}
+
+function statusPart(d: NodeDelta): string {
+  if (d.statusB === "failed") return "failed in B"
+  if (d.statusA === "failed") return "failed in A"
+
+  return `${d.statusA} → ${d.statusB}`
 }
 
 export type DeltaTone = "none" | "info" | "warn" | "bad"
