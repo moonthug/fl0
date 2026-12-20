@@ -93,9 +93,17 @@ export function nodeLines(events: Stamped[], nodes: NodeInfo[], mask: (text: str
     }
     line.costUsd += e.costUsd ?? 0
     if (e.kind === "node.started") {
+      // A new visit: the line shows this one, keeping cost and attempts from the visits before.
       line.attempts++
-      line.from ??= at
+      line.from = at
       line.state = "running"
+      delete line.reason
+      delete line.port
+      delete line.durationMs
+    } else if (e.kind === "node.finished" && line.type === "end" && (e.output as { outcome?: string } | undefined)?.outcome === "failed") {
+      // The engine records an End that fails the Run as finished, with its reason in the output.
+      line.state = "failed"
+      line.reason = mask(String((e.output as { reason?: unknown }).reason ?? ""))
     } else if (e.kind === "node.finished" || e.kind === "node.timed-out") {
       line.state = "finished"
       // An End Node leaves on no port; an old timeout event named none, but the engine always takes the timeout port.

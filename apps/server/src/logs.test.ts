@@ -137,6 +137,34 @@ describe("buildLogs", () => {
     expect(lines.find(l => l.nodeId === "wait")!.port).toBe("timeout")
   })
 
+  it("shows an End that ends the Run as failed with its reason, as the engine records it", () => {
+    const at = "2026-12-19T08:00:00Z"
+    const [stop] = nodeLines([
+      { kind: "node.started", runId: "r", nodeId: "stop", seq: 1, at },
+      { kind: "node.finished", runId: "r", nodeId: "stop", output: { outcome: "failed", reason: "disk full broke" }, seq: 2, at },
+    ] as never, [{ id: "stop", type: "end" }])
+
+    expect(stop).toMatchObject({ state: "failed", reason: "disk full broke" })
+    expect(stop!.port).toBeUndefined()
+  })
+
+  it("shows a revisited Node as its latest visit, keeping cost and attempts across visits", () => {
+    const at = (s: number) => `2026-12-19T08:00:0${s}Z`
+    const events = [
+      { kind: "node.started", runId: "r", nodeId: "build", seq: 1, at: at(0) },
+      { kind: "node.failed", runId: "r", nodeId: "build", reason: "tests failed", costUsd: 1, seq: 2, at: at(2) },
+      { kind: "node.started", runId: "r", nodeId: "build", seq: 3, at: at(5) },
+    ]
+    const running = nodeLines(events as never, [{ id: "build", type: "agent" }])[0]!
+    expect(running).toMatchObject({ state: "running", attempts: 2, costUsd: 1 })
+    expect(running.reason).toBeUndefined()
+    expect(running.durationMs).toBeUndefined()
+
+    const done = nodeLines([...events, { kind: "node.finished", runId: "r", nodeId: "build", output: {}, port: "out", costUsd: 2, seq: 4, at: at(8) }] as never, [{ id: "build", type: "agent" }])[0]!
+    expect(done).toMatchObject({ state: "finished", port: "out", attempts: 2, costUsd: 3, durationMs: 3000 })
+    expect(done.reason).toBeUndefined()
+  })
+
   it("keeps a script's lines apart, as the executor logs one line per event", () => {
     const events = [
       { kind: "node.log", runId: "r", nodeId: "s", seq: 1, at: "2026-12-19T08:00:00Z", entry: { kind: "output", stream: "stdout", text: "1 passing" } },

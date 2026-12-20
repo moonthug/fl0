@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "0f8f9542-ff0a-40c5-a28c-33ff921a2361",
+  "id": "5ec94df4-542f-4acd-a3fe-65a81785e0a2",
   "prevId": "bc213517-acca-455c-b242-a7892a33bf7f",
   "tables": {
     "events": {
@@ -581,6 +581,7 @@
           "name": "watcher_lines_once",
           "columns": [
             "flow_id",
+            "trigger",
             "ticket",
             "reason"
           ],

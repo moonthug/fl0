@@ -12,4 +12,4 @@ CREATE TABLE `watcher_lines` (
 );
 --> statement-breakpoint
 CREATE INDEX `watcher_lines_at` ON `watcher_lines` (`at`);--> statement-breakpoint
-CREATE UNIQUE INDEX `watcher_lines_once` ON `watcher_lines` (`flow_id`,`ticket`,`reason`);
+CREATE UNIQUE INDEX `watcher_lines_once` ON `watcher_lines` (`flow_id`,`trigger`,`ticket`,`reason`);
