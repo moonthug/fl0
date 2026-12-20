@@ -46,6 +46,7 @@ describe("retrying a Run that didn't succeed", () => {
           return { kind: "finished", output: { from: node.id }, costUsd }
         },
       },
+      agent: { run: async (node: FlowNode): Promise<NodeResult> => (calls.push(node.id), { kind: "finished", output: true, costUsd: 0 }) },
     }
 
     return new Engine({ log, executors, workspaces, sleep: async () => {} })
@@ -118,6 +119,23 @@ describe("retrying a Run that didn't succeed", () => {
     expect(await retried.done).toMatchObject({ status: "succeeded" })
     expect(calls).toEqual(["a", "b", "c"])
     expect(log.read(runId).findIndex(ev => ev.kind === "run.limits")).toBeLessThan(log.read(runId).findIndex(ev => ev.kind === "run.retried"))
+  })
+
+  it("refuses a Run whose next agent was refused for too little budget, though not all of it is spent, until it is given more", async () => {
+    const build = { id: "build", type: "agent", label: "Build", prompt: "go", output: {}, ...at }
+    const f = flow([script("a"), build], [{ id: "s-a", from: "start", to: "a" }, { id: "a-build", from: "a", to: "build" }], { budgetUsd: 5 })
+    const e = engine({}, 4.5)
+    const runId = e.start(f, {})
+    expect(await e.run(runId)).toMatchObject({ status: "stopped", reason: expect.stringContaining("build not started: $0.50 left") })
+
+    expect(await e.retry(runId, { by: "alex" })).toEqual({ kind: "refused", reason: `run ${runId.slice(0, 8)} stopped on its budget ($4.5 of $5 spent); add --budget to give it more` })
+    expect(e.retryable(runId)).toMatchObject({ ok: false, from: "build", needs: "budget" })
+    expect(kinds(runId, "run.retried")).toHaveLength(0)
+
+    const retried = await e.retry(runId, { by: "alex", limits: { budgetUsd: 7 } })
+    if (retried.kind !== "retrying") throw new Error(retried.reason)
+    expect(await retried.done).toMatchObject({ status: "succeeded" })
+    expect(calls).toEqual(["a", "build"])
   })
 
   it("still counts what the attempts it set aside cost", async () => {

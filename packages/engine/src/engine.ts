@@ -546,7 +546,8 @@ export class Engine {
 
   // Why a node that spends money can't start, or undefined if it can. What is left is weighed against minNodeUsd, so a
   // small run's reserve doesn't keep its agents from ever starting; and a node the reserve would leave $0 never starts.
-  private static tooLittleFor(node: FlowNode, state: RunState, unloggedUsd = 0): string | undefined {
+  // Not private: retryableOf weighs a retry's first Node by the same rule.
+  static tooLittleFor(node: FlowNode, state: RunState, unloggedUsd = 0): string | undefined {
     if (!(node.type === "agent" || (node.type === "decision" && node.mode === "judge"))) return undefined
 
     const { budgetUsd, minNodeUsd = 1, reserveUsd = budgetUsd * 0.1 } = state.policyInForce
@@ -630,8 +631,16 @@ export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest
   // The Node that was next when the budget ran out never started, and is where the Run goes on; one named has to have run.
   if (from !== undefined && !state.startedNodes().has(node)) return { ok: false, reason: `${node} never started in this Run, so it can't be retried from` }
   const kept = state.keptCount(node)
-  const budgetUsd = limits?.budgetUsd ?? state.budgetUsd
-  if (state.spentUsd >= budgetUsd) return { ok: false, reason: `run ${id} stopped on its budget (${usd(state.spentUsd)} of ${usd(budgetUsd)} spent); add --budget to give it more`, from: node, kept, needs: "budget" }
+  // Weighed as the engine will weigh it once retried: with the new limits in force, and `from` about to start.
+  const seq = (state.events.at(-1)?.seq ?? 0) + 1
+  const after = new RunState(state.flow, state.runId, [
+    ...state.events,
+    ...(limits ? [{ kind: "run.limits" as const, runId: state.runId, ...limits, by: "", seq, at: "" }] : []),
+    { kind: "run.retried" as const, runId: state.runId, from: node, by: "", seq: seq + 1, at: "" },
+  ])
+  const budgetUsd = after.budgetUsd
+  const fromNode = state.flow.nodes.find(n => n.id === node)
+  if (state.spentUsd >= budgetUsd || (fromNode && Engine.tooLittleFor(fromNode, after))) return { ok: false, reason: `run ${id} stopped on its budget (${usd(state.spentUsd)} of ${usd(budgetUsd)} spent); add --budget to give it more`, from: node, kept, needs: "budget" }
 
   return { ok: true, from: node, kept }
 }

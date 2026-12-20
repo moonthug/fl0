@@ -17,6 +17,15 @@ describe("pendingQuestions", () => {
       f: [waiting("f", "ask"), { kind: "run.finished", runId: "f" }],
     })).toEqual([])
   })
+
+  it("asks again in a Run retried after it finished, and drops the waits from before the retry", () => {
+    expect(pendingQuestions({
+      r: [waiting("r", "old"), { kind: "run.finished", runId: "r" }, { kind: "run.retried", runId: "r" }, { kind: "node.started", runId: "r", nodeId: "ask" }, waiting("r", "ask")],
+    }).map(q => q.nodeId)).toEqual(["ask"])
+    expect(pendingQuestions({
+      r: [{ kind: "run.finished", runId: "r" }, { kind: "run.retried", runId: "r" }, waiting("r", "ask"), { kind: "run.finished", runId: "r" }],
+    })).toEqual([])
+  })
 })
 
 describe("where else a question was asked", () => {

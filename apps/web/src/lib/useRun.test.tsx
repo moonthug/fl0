@@ -68,6 +68,18 @@ describe("useRun", () => {
     expect(seen.events.map(e => e.kind)).toEqual(["node.started", "node.log"])
   })
 
+  it("reconnects a dropped socket of a retried Run, whose replay has a run.finished from before the retry", () => {
+    mount()
+    FakeSocket.all[0]!.send({ kind: "run.finished", status: "failed" })
+    FakeSocket.all[0]!.send({ kind: "run.retried", from: "b", by: "alex" })
+    frame()
+    expect(seen.overlay.status).toBe("running")
+
+    act(() => FakeSocket.all[0]!.drop())
+    wait()
+    expect(urls()).toEqual(["ws://test/ws/runs/r1", "ws://test/ws/runs/r1"])
+  })
+
   it("renders a long replay once, not once an Event", () => {
     mount()
     const before = renders

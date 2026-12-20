@@ -37,7 +37,9 @@ export function useRun(runId: string): { overlay: RunOverlay; events: RunEventVi
       socket.onmessage = m => {
         if (stopped || ws !== socket) return
         const event = JSON.parse(m.data as string) as RunEventView
+        // A run.finished from before a retry ended the Run only until run.retried reopened it.
         if (event.kind === "run.finished") finished = true
+        if (event.kind === "run.retried") finished = false
         overlay = applyEvent(overlay, event)
         events.push(event)
         frame ??= requestAnimationFrame(flush)

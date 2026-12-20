@@ -39,7 +39,7 @@ The retry is refused, with nothing logged, for:
 
 - a Run that succeeded, is running or is waiting
 - `--from` naming a Node that never started
-- a spent budget with no more given
+- a spent budget with no more given; this includes a budget the engine would refuse `from` on, by the same rule it starts Nodes with (below `minNodeUsd` left, or all of it in the reserve)
 - a Flow version that can't be found
 - a removed worktree that can't be opened again
 

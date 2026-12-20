@@ -50,6 +50,11 @@ export function followRun({ events, ...summary }: Run) {
       waiting.clear()
       reason = e.reason
     }
+    // Retried, the Run is going again: why it ended before no longer stands, and its old waits were set aside (ADR 0015).
+    if (e.kind === "run.retried") {
+      waiting.clear()
+      reason = undefined
+    }
   }
 
   return {
