@@ -133,6 +133,17 @@ describe("FlowVersions", () => {
       expect(db.select().from(flows).all()).toHaveLength(1)
     })
 
+    it("is still read when a row with its (id, version, hash) was written before it got its hash", () => {
+      const db = openDb(":memory:")
+      legacy(db)
+      db.insert(flows).values({ id: "demo", version: 1, graph: flow(1), hash: flowHash(flow(1)), savedAt: "2026-02-01T00:00:00.000Z" }).run()
+
+      expect(new FlowVersions(db).list("demo")).toMatchObject([
+        { version: 1, hash: flowHash(flow(1)) },
+        { version: 1, hash: flowHash(flow(1)) },
+      ])
+    })
+
     it("keeps a null hash, and stays listed, when its graph no longer parses", () => {
       const db = openDb(":memory:")
       legacy(db, { ...flow(1), format: 999 })
