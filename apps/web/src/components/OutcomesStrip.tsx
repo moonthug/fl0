@@ -1,6 +1,6 @@
 import { Info } from "lucide-react"
 import type { ScorecardRow } from "../lib/api.ts"
-import { EVIDENCE, share, usd } from "../lib/scorecard.ts"
+import { EVIDENCE, LAST, endingGlyph, share, usd } from "../lib/scorecard.ts"
 import { OutcomeBar } from "./OutcomeBar.tsx"
 
 export type StripRow = { label: string; row?: ScorecardRow }
@@ -11,7 +11,7 @@ export function OutcomesStrip({ rows, smallSample }: { rows: StripRow[]; smallSa
     <section aria-label="Outcomes" className="rounded-box border border-base-300 bg-base-200 px-4 py-3">
       <h3 className="mb-2 flex items-center gap-2 text-sm font-bold">
         How their Runs ended
-        <span className="text-xs font-normal opacity-60">from the scorecard</span>
+        <span className="text-xs font-normal opacity-60">last {LAST} finished Runs · from the scorecard</span>
         <span className="tooltip tooltip-left ml-auto font-normal" data-tip={EVIDENCE} title={EVIDENCE}><Info size={12} aria-hidden className="opacity-60" /></span>
       </h3>
       <ul className="flex flex-col gap-1.5">
@@ -26,7 +26,7 @@ export function OutcomesStrip({ rows, smallSample }: { rows: StripRow[]; smallSa
                   <span className="font-mono font-semibold">{share(row.statuses.succeeded, row.runs, smallSample)}</span>
                   <span className="font-mono">{usd(row.costUsd.median)}</span>
                   <span>{row.prs.runs ? `🟢 ${row.prs.merged}/${row.prs.runs} merged` : "no PRs"}</span>
-                  <span className="truncate">{top ? `⛔ ${top.nodeId} ×${top.runs}` : ""}</span>
+                  <span className="truncate">{top ? `${endingGlyph(top)} ${top.nodeId} ×${top.runs}` : ""}</span>
                 </>
               ) : <span className="col-span-5 opacity-60">no finished Runs</span>}
             </li>

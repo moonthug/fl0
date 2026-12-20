@@ -15,6 +15,8 @@ export type ScoredRun = {
   // The node a Run that didn't succeed ended at.
   endedAt?: string
   prUrl?: string
+  // The version the Run started on, when foldEquivalent scored it with an older version that has the same graph.
+  sameAs?: number
 }
 
 export type Spread = { median: number; p90: number }
@@ -26,15 +28,18 @@ export type ScorecardRow = {
   flowHash?: string
   runs: number
   statuses: Record<RunStatus, number>
-  endings: { nodeId: string; runs: number }[]
+  // statuses says how the Runs ended there: failed at it, stuck in it, or stopped while on it.
+  endings: { nodeId: string; runs: number; statuses: Partial<Record<RunStatus, number>> }[]
   costUsd: Spread
   durationMs: Spread
   // runs is how many opened a PR; unknown is how many of those PRs couldn't be read.
   prs: { runs: number; merged: number; closed: number; open: number; unknown: number }
+  // The versions folded into this row by foldEquivalent, when there is more than one.
+  versions?: number[]
 }
 
 // Below this many Runs a percentage claims more than the sample knows, so counts are printed.
-export const SMALL_SAMPLE = 10
+export const SMALL_SAMPLE = 5
 
 // GitHub is read a few PRs at a time, so a long history neither crawls nor trips a rate limit.
 const LOOKUPS_AT_ONCE = 8
@@ -142,6 +147,18 @@ async function readOutcomes(urls: string[], prState: (url: string) => Promise<Pr
   return outcomes
 }
 
+// Each Run scored with the oldest version that has its graph, so versions that are the same graph (≡) make one row; a Run whose graph can't be told is left alone.
+export function foldEquivalent(runs: ScoredRun[], graphs: { version: number; hash: string | null }[]): ScoredRun[] {
+  return runs.map(run => {
+    const own = graphs.filter(g => g.version === run.flowVersion)
+    const hash = run.flowHash ?? (own.length === 1 ? own[0]!.hash : null)
+    const same = hash ? graphs.filter(g => g.hash === hash).map(g => g.version) : []
+    if (!hash || !same.length) return run
+
+    return { ...run, flowVersion: Math.min(...same), flowHash: hash, sameAs: run.flowVersion }
+  })
+}
+
 // One row per Flow version and graph, oldest version first, so each reads against the one before it.
 export async function buildScorecard(runs: ScoredRun[], prState: (url: string) => Promise<PrOutcome | undefined>): Promise<ScorecardRow[]> {
   const outcomes = await readOutcomes([...new Set(runs.flatMap(run => run.prUrl ?? []))], prState)
@@ -155,11 +172,15 @@ export async function buildScorecard(runs: ScoredRun[], prState: (url: string) =
   return groups.map(versionRuns => {
     const { flowVersion, flowHash } = versionRuns[0]!
     const statuses: Record<RunStatus, number> = { succeeded: 0, failed: 0, stuck: 0, stopped: 0 }
-    const endings = new Map<string, number>()
+    const endings = new Map<string, Partial<Record<RunStatus, number>>>()
     const prs = { runs: 0, merged: 0, closed: 0, open: 0, unknown: 0 }
+    const versions = [...new Set(versionRuns.map(run => run.sameAs ?? run.flowVersion))].toSorted((a, b) => a - b)
     for (const run of versionRuns) {
       statuses[run.status]++
-      if (run.endedAt !== undefined) endings.set(run.endedAt, (endings.get(run.endedAt) ?? 0) + 1)
+      if (run.endedAt !== undefined) {
+        const how = endings.get(run.endedAt) ?? {}
+        endings.set(run.endedAt, { ...how, [run.status]: (how[run.status] ?? 0) + 1 })
+      }
       if (run.prUrl !== undefined) {
         prs.runs++
         prs[outcomes.get(run.prUrl) ?? "unknown"]++
@@ -171,10 +192,11 @@ export async function buildScorecard(runs: ScoredRun[], prState: (url: string) =
       ...(flowHash && { flowHash }),
       runs: versionRuns.length,
       statuses,
-      endings: [...endings].map(([nodeId, count]) => ({ nodeId, runs: count })).toSorted((a, b) => b.runs - a.runs),
+      endings: [...endings].map(([nodeId, how]) => ({ nodeId, runs: Object.values(how).reduce((a, b) => a + b, 0), statuses: how })).toSorted((a, b) => b.runs - a.runs),
       costUsd: spread(versionRuns.map(run => run.costUsd)),
       durationMs: spread(versionRuns.map(run => run.durationMs)),
       prs,
+      ...(versions.length > 1 && { versions }),
     }
   })
 }

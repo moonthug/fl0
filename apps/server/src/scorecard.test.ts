@@ -1,7 +1,7 @@
 import type { RunSummary } from "@fl0/db"
 import type { RunEvent, RunStatus, Stamped } from "@fl0/engine"
 import { describe, expect, it } from "vitest"
-import { buildScorecard, cachedPrState, finishedRunsOf, formatScorecard, parsePrUrl, prStateFrom, scoreRun, type PrOutcome, type ScoredRun } from "./scorecard.ts"
+import { SMALL_SAMPLE, buildScorecard, cachedPrState, finishedRunsOf, foldEquivalent, formatScorecard, parsePrUrl, prStateFrom, scoreRun, type PrOutcome, type ScoredRun } from "./scorecard.ts"
 
 // Omit over a union keeps only the keys every member has, so each node event is taken apart on its own.
 type Step = Extract<RunEvent, { kind: `node.${string}` }> extends infer E ? (E extends unknown ? Omit<E, "runId"> : never) : never
@@ -148,8 +148,8 @@ describe("buildScorecard", () => {
   it("lists where the Runs that didn't succeed ended, most common first", async () => {
     const [v1, v2] = await buildScorecard(fixture(), async url => outcomes[url])
 
-    expect(v1!.endings).toEqual([{ nodeId: "build", runs: 2 }, { nodeId: "review", runs: 1 }])
-    expect(v2!.endings).toEqual([{ nodeId: "plan", runs: 1 }])
+    expect(v1!.endings).toEqual([{ nodeId: "build", runs: 2, statuses: { failed: 2 } }, { nodeId: "review", runs: 1, statuses: { stuck: 1 } }])
+    expect(v2!.endings).toEqual([{ nodeId: "plan", runs: 1, statuses: { stopped: 1 } }])
   })
 
   it("reports median and p90 cost and duration by nearest rank", async () => {
@@ -195,16 +195,17 @@ describe("formatScorecard", () => {
     ])
   })
 
-  it("prints shares as percentages once a version has 10 Runs, and PR shares once 10 of them opened a PR", async () => {
+  it("prints shares as percentages once a version has 5 Runs, and PR shares once 5 of them opened a PR", async () => {
+    expect(SMALL_SAMPLE).toBe(5)
     const many = [
-      ...Array.from({ length: 9 }, (_, i) => scored(3, "succeeded", 60, opened(100 + i, 1))),
+      ...Array.from({ length: 4 }, (_, i) => scored(3, "succeeded", 60, opened(100 + i, 1))),
       ...Array.from({ length: 3 }, () => scored(3, "failed", 3700, [{ kind: "node.failed", nodeId: "build", reason: "boom", costUsd: 2 }])),
-      ...Array.from({ length: 10 }, (_, i) => scored(4, "succeeded", 60, opened(200 + i, 1))),
+      ...Array.from({ length: 5 }, (_, i) => scored(4, "succeeded", 60, opened(200 + i, 1))),
     ]
     const [, v3, v4] = formatScorecard(await buildScorecard(many, async url => (url.endsWith("0") ? "closed" : "merged")))
 
-    expect(v3).toBe("v3         12  75%        25%     0%     0%       build (3)  $1.00 / $2.00   1m 0s / 1h 1m   8/9         1/9     0/9")
-    expect(v4).toBe("v4         10  100%       0%      0%     0%       -          $1.00 / $1.00   1m 0s / 1m 0s   90%         10%     0%")
+    expect(v3!.split(/\s{2,}/)).toEqual(["v3", "7", "57%", "43%", "0%", "0%", "build (3)", "$1.00 / $2.00", "1m 0s / 1h 1m", "3/4", "1/4", "0/4"])
+    expect(v4!.split(/\s{2,}/)).toEqual(["v4", "5", "100%", "0%", "0%", "0%", "-", "$1.00 / $1.00", "1m 0s / 1m 0s", "80%", "20%", "0%"])
   })
 
   it("leaves the PR columns empty when no Run opened one, and says how many it couldn't read", async () => {
@@ -288,5 +289,29 @@ describe("cachedPrState", () => {
 
     await expect(prState(pr(1))).rejects.toThrow("rate limited")
     expect(await prState(pr(1))).toBe("open")
+  })
+})
+
+describe("foldEquivalent", () => {
+  const graphs = [{ version: 3, hash: "cccccccccccc" }, { version: 2, hash: "aaaaaaaaaaaa" }, { version: 1, hash: "aaaaaaaaaaaa" }]
+
+  it("scores a version with the oldest that has its graph, so medians come from their Runs together", async () => {
+    const cost = (version: number, hash: string | undefined, usd: number) => scored(version, "succeeded", 1, [{ kind: "node.finished", nodeId: "a", output: "", costUsd: usd }], "t", hash)
+    const runs = [cost(1, "aaaaaaaaaaaa", 1), cost(1, "aaaaaaaaaaaa", 10), cost(1, undefined, 11), cost(2, "aaaaaaaaaaaa", 5), cost(2, "aaaaaaaaaaaa", 6), cost(3, "cccccccccccc", 7)]
+    const apart = await buildScorecard(runs, async () => undefined)
+    const together = await buildScorecard(foldEquivalent(runs, graphs), async () => undefined)
+
+    expect(apart.map(r => [r.flowVersion, r.costUsd.median])).toEqual([[1, 11], [1, 1], [2, 5], [3, 7]])
+    expect(together.map(r => [r.flowVersion, r.flowHash, r.versions, r.runs, r.costUsd.median])).toEqual([
+      [1, "aaaaaaaaaaaa", [1, 2], 5, 6],
+      [3, "cccccccccccc", undefined, 1, 7],
+    ])
+  })
+
+  it("leaves a Run alone when its graph can't be told", async () => {
+    const twoGraphs = [{ version: 4, hash: "dddddddddddd" }, { version: 4, hash: "eeeeeeeeeeee" }]
+    const run = scored(4, "succeeded", 1, [], "t")
+
+    expect(foldEquivalent([run], twoGraphs)).toEqual([run])
   })
 })

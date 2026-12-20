@@ -1,6 +1,6 @@
 import { useState } from "react"
 import type { ScorecardRow, VersionSummary } from "../lib/api.ts"
-import { EVIDENCE, usd } from "../lib/scorecard.ts"
+import { EVIDENCE, LAST, usd } from "../lib/scorecard.ts"
 import { collapse, type VersionRef, type VersionRow } from "../lib/versions.ts"
 import { OutcomeBar } from "./OutcomeBar.tsx"
 
@@ -50,8 +50,9 @@ export function VersionsPanel({ rows, before, after, onPick, outcome, merged = f
       <div className="flex items-center gap-2 px-4 py-3">
         <h2 className="font-bold">Versions</h2>
         <span className="badge badge-sm badge-neutral">{versions}</span>
+        {outcome && <span className="ml-auto text-xs opacity-60">last {LAST} finished Runs</span>}
         {onMerged && (
-          <label className="label ml-auto gap-2 text-xs" title="Count the Runs of versions with the same graph (≡) together">
+          <label className="label gap-2 text-xs" title="Count the Runs of versions with the same graph (≡) together">
             <input type="checkbox" className="toggle toggle-xs" aria-label="Merge identical versions" checked={merged} onChange={e => onMerged(e.target.checked)} />
             ≡ merged
           </label>

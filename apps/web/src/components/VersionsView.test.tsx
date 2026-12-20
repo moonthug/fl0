@@ -12,7 +12,7 @@ import { VersionsView } from "./VersionsView.tsx"
 const versions = vi.fn<(id: string) => Promise<VersionSummary[]>>()
 const version = vi.fn<(id: string, v: number, hash?: string | null) => Promise<VersionDetail>>()
 vi.mock("../lib/api.ts", () => ({
-  api: { versions: (id: string) => versions(id), version: (id: string, v: number, h?: string | null) => version(id, v, h), scorecard: (id: string) => scorecard(id), catalog: () => new Promise(() => {}) },
+  api: { versions: (id: string) => versions(id), version: (id: string, v: number, h?: string | null) => version(id, v, h), scorecard: (id: string, opts: { last: number; merged: boolean }) => scorecard(id, opts), catalog: () => new Promise(() => {}) },
 }))
 
 const card = (flowVersion: number, flowHash: string | undefined, statuses: Partial<ScorecardRow["statuses"]>, rest: Partial<ScorecardRow> = {}): ScorecardRow => {
@@ -22,8 +22,8 @@ const card = (flowVersion: number, flowHash: string | undefined, statuses: Parti
     costUsd: { median: 1, p90: 1 }, durationMs: { median: 1000, p90: 1000 }, prs: { runs: 0, merged: 0, closed: 0, open: 0, unknown: 0 }, ...rest,
   }
 }
-const scorecard = vi.fn<(id: string) => Promise<Scorecard>>()
-const card17 = card(17, "17aaaaaaaaaa", { succeeded: 3, failed: 1 }, { costUsd: { median: 4.1, p90: 5 }, endings: [{ nodeId: "tests", runs: 1 }], prs: { runs: 3, merged: 2, closed: 1, open: 0, unknown: 0 } })
+const scorecard = vi.fn<(id: string, opts: { last: number; merged: boolean }) => Promise<Scorecard>>()
+const card17 = card(17, "17aaaaaaaaaa", { succeeded: 3, failed: 1 }, { costUsd: { median: 4.1, p90: 5 }, endings: [{ nodeId: "tests", runs: 1, statuses: { failed: 1 } }], prs: { runs: 3, merged: 2, closed: 1, open: 0, unknown: 0 } })
 
 const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString()
 const row = (v: number, hash: string, rest: Partial<VersionSummary> = {}): VersionSummary => ({
@@ -46,11 +46,14 @@ let unmount = () => {}
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
   versions.mockResolvedValue(history)
-  scorecard.mockResolvedValue({ smallSample: 10, rows: [
+  scorecard.mockImplementation(async (_id, { merged }) => ({ smallSample: 5, rows: merged ? [
+    card(15, "15aaaaaaaaaa", { succeeded: 2, stopped: 1 }, { versions: [15, 16], costUsd: { median: 2.5, p90: 3 } }),
+    card17,
+  ] : [
     card(15, "15aaaaaaaaaa", { succeeded: 2 }),
     card(16, "15aaaaaaaaaa", { stopped: 1 }, { equivalentTo: 15 }),
     card17,
-  ] })
+  ] }))
   version.mockImplementation(async (_id, v, hash) => ({ ...row(v, hash ?? ""), flow: v === 18 ? bugFixNext() : bugFix() }))
 })
 afterEach(() => {
@@ -186,18 +189,29 @@ describe("VersionsView outcomes", () => {
     expect(bar("v14")).toBeUndefined()
   })
 
-  it("shows the two compared versions' outcomes, as counts below the scorecard's threshold", async () => {
+  it("asks for the last 60 finished Runs, and says so", async () => {
+    await mount()
+
+    expect(scorecard).toHaveBeenCalledWith("bug-fix", { last: 60, merged: false })
+    expect(host.querySelector('[aria-label="Versions"]')!.textContent).toContain("last 60 finished Runs")
+    expect(strip()!.textContent).toContain("last 60 finished Runs")
+  })
+
+  it("shows the two compared versions' outcomes, as counts below 5 Runs and percentages from 5", async () => {
+    const card18 = card(18, "18aaaaaaaaaa", { succeeded: 5, stuck: 1 }, { endings: [{ nodeId: "review", runs: 1, statuses: { stuck: 1 } }] })
+    scorecard.mockResolvedValue({ smallSample: 5, rows: [card17, card18] })
     await mount()
     const lines = [...strip()!.querySelectorAll("[data-outcome]")].map(el => el.textContent)
 
     expect(lines).toHaveLength(2)
     expect(lines[0]).toContain("v17")
     expect(lines[0]).toContain("3/4")
+    expect(lines[0]).not.toContain("%")
     expect(lines[0]).toContain("2/3 merged")
-    expect(lines[0]).toContain("tests ×1")
+    expect(lines[0]).toContain("⛔ tests ×1")
     expect(lines[1]).toContain("v18")
-    expect(lines[1]).toContain("no finished Runs")
-    expect(strip()!.textContent).not.toContain("%")
+    expect(lines[1]).toContain("83%")
+    expect(lines[1]).toContain("🔁 review ×1")
     expect(strip()!.querySelector("[title]")?.getAttribute("title")).toContain("Evidence, not proof")
   })
 
@@ -208,13 +222,16 @@ describe("VersionsView outcomes", () => {
     expect(strip()?.querySelectorAll("[data-outcome]")).toHaveLength(2)
   })
 
-  it("merges the Runs of versions with the same graph when ≡ is switched on", async () => {
+  it("asks the server to fold versions with the same graph when ≡ is switched on, and shows its row on each", async () => {
     await mount()
     expect(bar("v16")).toBe("0 succeeded, 0 failed, 1 stopped")
     const toggle = host.querySelector<HTMLInputElement>('input[aria-label="Merge identical versions"]')!
     click(toggle)
+    await act(async () => {})
 
+    expect(scorecard).toHaveBeenLastCalledWith("bug-fix", { last: 60, merged: true })
     expect(bar("v16")).toBe("2 succeeded, 0 failed, 1 stopped")
     expect(bar("v15·15aaaa")).toBe("2 succeeded, 0 failed, 1 stopped")
+    expect(rows().find(r => r.dataset.version === "v16")!.textContent).toContain("$2.50")
   })
 })

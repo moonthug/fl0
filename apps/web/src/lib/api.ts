@@ -150,10 +150,13 @@ export type ScorecardRow = {
   equivalentTo?: number
   runs: number
   statuses: { succeeded: number; failed: number; stuck: number; stopped: number }
-  endings: { nodeId: string; runs: number }[]
+  // statuses says how the Runs ended at the Node: failed at it, stuck in it, or stopped on it.
+  endings: { nodeId: string; runs: number; statuses: Partial<Record<"succeeded" | "failed" | "stuck" | "stopped", number>> }[]
   costUsd: { median: number; p90: number }
   durationMs: { median: number; p90: number }
   prs: { runs: number; merged: number; closed: number; open: number; unknown: number }
+  // The versions the server folded into this row because they share a graph (≡).
+  versions?: number[]
 }
 
 // smallSample is the scorecard's own threshold for counts over percentages, so the canvas doesn't keep a second one.
@@ -164,7 +167,8 @@ const versionPath = (id: string, version: number, hash?: string | null) =>
 
 export const api = {
   versions: (id: string) => getJson<VersionSummary[]>(`/api/flows/${encodeURIComponent(id)}/versions`),
-  scorecard: (id: string) => getJson<Scorecard>(`/api/flows/${encodeURIComponent(id)}/scorecard`),
+  scorecard: (id: string, { last, merged }: { last: number; merged: boolean }) =>
+    getJson<Scorecard>(`/api/flows/${encodeURIComponent(id)}/scorecard?last=${last}${merged ? "&merged=1" : ""}`),
   version: (id: string, version: number, hash?: string | null) => getJson<VersionDetail>(versionPath(id, version, hash)),
   health: () => getJson<Health>("/api/health"),
   flows: () => getJson<FlowSummary[]>("/api/flows"),

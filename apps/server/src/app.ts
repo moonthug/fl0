@@ -11,7 +11,7 @@ import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
-import { SMALL_SAMPLE, buildScorecard, cachedPrState, finishedRunsOf, scoreRun, type PrOutcome, type ScorecardRow } from "./scorecard.ts"
+import { SMALL_SAMPLE, buildScorecard, cachedPrState, finishedRunsOf, foldEquivalent, scoreRun, type PrOutcome, type ScorecardRow } from "./scorecard.ts"
 import { startRun } from "./start-run.ts"
 import { stopRun } from "./stop.ts"
 import { limitChangeOf, limitRun, readLimits, runsWithSpend } from "./limits.ts"
@@ -143,8 +143,10 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     const last = asked === undefined ? undefined : Number(asked)
     if (last !== undefined && !(Number.isInteger(last) && last > 0)) return c.json({ error: `last takes a positive whole number, not ${asked}` }, 400)
     const finished = runs ? finishedRunsOf(runs.log.runs(), id, last) : []
-    const rows = await buildScorecard(finished.map(run => scoreRun(run, runs!.log.read(run.id))), readPr)
     const graphs = versions.list(id)
+    const scored = finished.map(run => scoreRun(run, runs!.log.read(run.id)))
+    // merged folds versions with the same graph (≡) before the fold, so a merged row's medians come from all its Runs.
+    const rows = await buildScorecard(c.req.query("merged") ? foldEquivalent(scored, graphs) : scored, readPr)
     // A row's graph is the one it named, or its version's only graph when it named none.
     const hashOf = (row: ScorecardRow) => row.flowHash ?? (graphs.filter(v => v.version === row.flowVersion).length === 1 ? graphs.find(v => v.version === row.flowVersion)?.hash : undefined)
     const equivalentTo = (row: ScorecardRow) => {

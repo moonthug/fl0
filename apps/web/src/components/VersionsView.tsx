@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, Layers } from "lucide-react"
 import { useState } from "react"
 import type { Flow, FlowDiff } from "@fl0/graph"
-import { outcomeOf } from "../lib/scorecard.ts"
+import { rowFor } from "../lib/scorecard.ts"
 import { useScorecard } from "../lib/useScorecard.ts"
 import { useVersions, type Pair } from "../lib/useVersions.ts"
 import { ordered, type VersionRef, type VersionRow } from "../lib/versions.ts"
@@ -25,8 +25,8 @@ export function repick(pair: Pair, row: VersionRow): Pair {
 // The open Flow's versions beside what changed between the two picked, as a table or on a canvas.
 export function VersionsView({ flowId }: { flowId: string }) {
   const { rows, error, graphError, pair, setPair, graphs, diff } = useVersions(flowId)
-  const card = useScorecard(flowId)
   const [merged, setMerged] = useState(false)
+  const card = useScorecard(flowId, merged)
   const [onCanvas, setOnCanvas] = useState(false)
   // The last pair drawn stays on the canvas while the next loads, so its toggles, picked Node and viewport survive a new pick.
   const [drawn, setDrawn] = useState<{ diff: FlowDiff; before: Flow; after: Flow; pair: Pair }>()
@@ -45,7 +45,7 @@ export function VersionsView({ flowId }: { flowId: string }) {
       {rows.map(r => <option key={keyOf(r)} value={keyOf(r)} disabled={!r.comparable}>{r.label}</option>)}
     </select>
   )
-  const outcome = (ref: VersionRef) => card && rows && outcomeOf(card.rows, rows, ref, merged)
+  const outcome = (ref: VersionRef) => card && rowFor(card.rows, ref)
   const strip = (p: Pair) => card && <OutcomesStrip smallSample={card.smallSample} rows={[p.before, p.after].map(ref => ({ label: label(ref), row: outcome(ref) }))} />
   const note = pair && rows.find(r => r.version === pair.after.version && r.hash === pair.after.hash)?.note
 

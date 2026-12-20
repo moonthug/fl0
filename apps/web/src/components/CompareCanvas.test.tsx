@@ -82,7 +82,7 @@ describe("CompareCanvas", () => {
 
   it("says how often Runs on each version ended at the picked Node", async () => {
     const row = (flowVersion: number, runs: number, review: number) => ({
-      flowVersion, runs, statuses: { succeeded: runs - review, failed: review, stuck: 0, stopped: 0 }, endings: [{ nodeId: "review", runs: review }],
+      flowVersion, runs, statuses: { succeeded: runs - review, failed: review, stuck: 0, stopped: 0 }, endings: [{ nodeId: "review", runs: review, statuses: { failed: review } }],
       costUsd: { median: 1, p90: 1 }, durationMs: { median: 1, p90: 1 }, prs: { runs: 0, merged: 0, closed: 0, open: 0, unknown: 0 },
     })
     await mount(bugFix(), bugFixNext(), { before: row(1, 9, 6), after: row(2, 7, 2), smallSample: 10 })

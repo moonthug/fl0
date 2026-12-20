@@ -816,13 +816,14 @@ describe("GET /api/flows/:id/scorecard", () => {
     asked.push(url)
     return states[url]
   }
-  const make = () => createApp({
+  const deps = () => ({
     flows: new FlowFolder(mkdtempSync(join(tmpdir(), "fl0-scorecard-")), () => [], {}),
     versions: new FlowVersions(openDb(":memory:")),
     skills: () => [],
     runs: { engine: {} as Engine, log, pinning: () => ({ ownRepo: false, unpinned: false }) },
     prState,
   })
+  const make = () => createApp(deps())
 
   beforeEach(() => {
     log = new SqliteEventLog(openDb(":memory:"))
@@ -833,6 +834,26 @@ describe("GET /api/flows/:id/scorecard", () => {
     seed(2, "bbbbbbbbbbbb", "succeeded", opened(3, 1))
     seed(2, "bbbbbbbbbbbb", "failed", failedAt("review", 5))
     seed(2, "bbbbbbbbbbbb", "stopped", [])
+  })
+
+  it("folds versions with the same graph together when asked, with medians from their Runs together", async () => {
+    const versions = new FlowVersions(openDb(":memory:"))
+    const graph = (version: number, name = "Same") => versions.see(Flow.parse({ ...handWritten, id: "same-flow", name, version }), { source: "file" }).hash!
+    const same = graph(1)
+    graph(2)
+    const other = graph(3, "Other")
+    const cost = (flowVersion: number, flowHash: string, usd: number) => {
+      const runId = `same-${++n}`
+      log.append({ kind: "run.started", runId, flowId: "same-flow", flowVersion, flowHash, trigger: {} } as never)
+      log.append({ kind: "node.finished", runId, nodeId: "a", output: "", costUsd: usd } as never)
+      log.append({ kind: "run.finished", runId, status: "succeeded" } as never)
+    }
+    cost(1, same, 1); cost(1, same, 10); cost(1, same, 11); cost(2, same, 5); cost(2, same, 6); cost(3, other, 7)
+    const app = createApp({ ...deps(), versions })
+    const read = async (path: string) => ((await (await app.request(path)).json()) as { rows: ScorecardRow[] }).rows
+
+    expect((await read("/api/flows/same-flow/scorecard")).map(r => [r.flowVersion, r.costUsd.median])).toEqual([[1, 10], [2, 5], [3, 7]])
+    expect((await read("/api/flows/same-flow/scorecard?merged=1")).map(r => [r.flowVersion, r.versions, r.runs, r.costUsd.median])).toEqual([[1, [1, 2], 5, 6], [3, undefined, 1, 7]])
   })
 
   it("returns one row per version and graph, the same rows fl0 scorecard prints", async () => {
