@@ -91,12 +91,20 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
   })
 
   // The history outlives the file, so an id with no file still lists what was saved under it.
-  app.get("/api/flows/:id/versions", c => c.json(versions.list(c.req.param("id")).map(versionSummary)))
+  app.get("/api/flows/:id/versions", c => {
+    const id = c.req.param("id")
+    const started = runs ? runs.log.runs().filter(r => r.flowId === id) : []
+    // A Run from before Runs named their graph by hash counts for every graph of its version.
+    const count = (v: { version: number; hash: string | null }) =>
+      started.filter(r => r.flowVersion === v.version && (!r.flowHash || r.flowHash === v.hash)).length
+
+    return c.json(versions.list(id).map(v => ({ ...versionSummary(v), runs: count(v) })))
+  })
 
   app.get("/api/flows/:id/versions/:version", c => {
     const version = Number(c.req.param("version"))
     if (!Number.isInteger(version)) return c.json({ error: "version must be a whole number" }, 400)
-    const found = versions.get(c.req.param("id"), version)
+    const found = versions.get(c.req.param("id"), version, c.req.query("hash") || undefined)
 
     return found ? c.json({ ...versionSummary(found), flow: found.flow }) : c.json({ error: "not found" }, 404)
   })

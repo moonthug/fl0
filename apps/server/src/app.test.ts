@@ -4,7 +4,7 @@ import { tmpdir, userInfo } from "node:os"
 import { join } from "node:path"
 import { FlowVersions, RunChanges, RunLeases, RunStops, SqliteEventLog, openDb } from "@fl0/db"
 import { Engine, MemoryEventLog, SharedFolder, SkillLibrary, basicExecutors, type Executor } from "@fl0/engine"
-import type { Flow } from "@fl0/graph"
+import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { createApp } from "./app.ts"
@@ -255,6 +255,7 @@ describe("runs", () => {
     const first = ((await (await post()).json()) as { runId: string }).runId
     await post()
     expect(versions.list("demo").map(v => [v.version, v.source])).toEqual([[1, "run"]])
+    expect(await (await app.request("/api/flows/demo/versions")).json()).toMatchObject([{ version: 1, runs: 2 }])
 
     // The file is edited without raising its version: the history keeps both graphs, and each run names its own by hash.
     writeFileSync(join(dir, "demo.json"), JSON.stringify({ ...handWritten, name: "Edited" }))
@@ -681,10 +682,10 @@ describe("GET /api/flows/:id/versions", () => {
 
     const [v3, v2, v1] = (await history()) as { hash: string }[]
     expect([v3, v2, v1]).toEqual([
-      { version: 3, hash: expect.stringMatching(/^[0-9a-f]{12}$/), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: null, parentVersion: 2, parentHash: v2!.hash, commit: null },
-      { version: 2, hash: expect.any(String), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: "Review loop gives up after 3 rounds", parentVersion: 1, parentHash: v1!.hash, commit: null },
+      { version: 3, hash: expect.stringMatching(/^[0-9a-f]{12}$/), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: null, parentVersion: 2, parentHash: v2!.hash, commit: null, runs: 0 },
+      { version: 2, hash: expect.any(String), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: "Review loop gives up after 3 rounds", parentVersion: 1, parentHash: v1!.hash, commit: null, runs: 0 },
       // The file the first save was drawn from, seen as the parent.
-      { version: 1, hash: expect.any(String), savedAt: expect.any(String), source: "file", by: null, note: null, parentVersion: null, parentHash: null, commit: null },
+      { version: 1, hash: expect.any(String), savedAt: expect.any(String), source: "file", by: null, note: null, parentVersion: null, parentHash: null, commit: null, runs: 0 },
     ])
   })
 
@@ -707,6 +708,23 @@ describe("GET /api/flows/:id/versions", () => {
     expect(await history("/2")).toMatchObject({ version: 2, source: "canvas", note: "Retry twice", parentVersion: 1, flow: { id: "bug-fix", name: "Bug fix", version: 2 } })
     expect((await app.request("/api/flows/bug-fix/versions/9")).status).toBe(404)
     expect((await app.request("/api/flows/bug-fix/versions/x")).status).toBe(400)
+  })
+
+  it("serves the graph a hash names when one version has two, and 404 for a hash it lacks", async () => {
+    const versions = new FlowVersions(openDb(":memory:"))
+    app = createApp({ flows: new FlowFolder(dir, () => [], catalog), versions, skills: () => [] })
+    const first = versions.see(Flow.parse(bugFix), { source: "file" })
+    const second = versions.see(Flow.parse({ ...bugFix, name: "A branch's copy" }), { source: "git" })
+
+    expect(await history(`/1?hash=${second.hash}`)).toMatchObject({ version: 1, hash: second.hash, flow: { name: "A branch's copy" } })
+    expect(await history(`/1?hash=${first.hash}`)).toMatchObject({ version: 1, hash: first.hash, flow: { name: "Bug fix" } })
+    expect((await app.request("/api/flows/bug-fix/versions/1?hash=000000000000")).status).toBe(404)
+  })
+
+  it("counts no Runs for a version when the server runs nothing", async () => {
+    await app.request("/api/flows/bug-fix")
+
+    expect(await history()).toMatchObject([{ version: 1, runs: 0 }])
   })
 
   it("records no parent for a new Flow's first save, which is sent at version 0", async () => {

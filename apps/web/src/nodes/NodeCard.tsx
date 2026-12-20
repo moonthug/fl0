@@ -6,6 +6,7 @@ import type { NodeRunState } from "../lib/runOverlay.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { NodeChip } from "./icons.tsx"
+import { DiffMark } from "../components/DiffMark.tsx"
 import { NodeShape } from "./NodeShape.tsx"
 import { CORNER, PIP_RADIUS, SHAPES, SIZE, TIMEOUT_AT, face, pipAt, sideInset, type Size, type ShapeKind } from "./shapes.ts"
 import { subtitle } from "./subtitle.ts"
@@ -33,7 +34,7 @@ const TYPE_WORD: Record<NodeType, string> = {
 // A loop handle, or the no port's spare side, is drawn only while an edge uses it; it still takes a drag.
 const UNSEEN = "handle-unseen"
 
-export function NodeCard({ id, data: { node, invalid, run, limited = [], untouched = false }, selected }: NodeProps<StepNode>) {
+export function NodeCard({ id, data: { node, invalid, run, limited = [], untouched = false, diff }, selected }: NodeProps<StepNode>) {
   // The no port has a handle at the top and one at the bottom; only the one its edge uses is drawn.
   const noAtTop = useNodeConnections({ id, handleType: "source", handleId: NO_TOP }).length > 0
   const used = usedPorts(node.type, useNodeConnections({ id, handleType: "source" }).map(c => c.sourceHandle))
@@ -77,6 +78,7 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
       </div>
       {/* Over the corner and out of the text, so a Node is the same size before and during a Run. */}
       {shown && <RunPip run={shown} kind={kind} box={box} />}
+      {diff && <DiffMark state={diff} radius={CORNER[node.type] ?? 8} />}
 
       {/* An End has no way out, so no loop either. */}
       {node.type === "end" ? null : node.type === "decision" ? (
@@ -207,3 +209,4 @@ function PortHandle({ port, id = port.id, position, style, unseen = false, unuse
     </Handle>
   )
 }
+

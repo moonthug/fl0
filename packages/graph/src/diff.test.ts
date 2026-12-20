@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { diffFlows, edgeKey, type FieldChange } from "./diff.ts"
+import { diffFlows, diffText, diffValue, edgeKey, keyedEdges, type FieldChange } from "./diff.ts"
 import { Flow } from "./schema.ts"
 
 const PROMPT = ["Review the change for {{trigger.issue.key}}.", "Check the tests.", "Check the docs.", "Say whether it is approved.", "Be brief."].join("\n")
@@ -86,6 +86,13 @@ describe("diffFlows", () => {
     expect(diff.edges.changed).toEqual([])
   })
 
+  it("keys a repeat Edge with the same source, Port and target as `key#2`", () => {
+    const a = edit(bugFix(), f => { f.edges.push({ ...f.edges[1]!, id: "again" }) })
+    const keys = [...keyedEdges(a)].filter(([, e]) => e.id === a.edges[1]!.id || e.id === "again").map(([k, e]) => [k, e.id])
+
+    expect(keys).toEqual([["review:out→approved", a.edges[1]!.id], ["review:out→approved#2", "again"]])
+  })
+
   it("keys an Edge with no Port on its source's default Port, so naming that Port changes nothing", () => {
     const a = bugFix()
     const b = edit(a, f => { f.edges[1]!.port = "out" })
@@ -155,6 +162,32 @@ describe("diffFlows", () => {
     expect(diffFlows(a, b).nodes.changed[0]!.fields).toEqual([
       { path: "expr", kind: "value", before: "nodes.review.output.approved", after: "nodes.review.output.ok" },
     ])
+  })
+
+  it("gives a short one-line prompt replacement as line hunks, not a value", () => {
+    const a = edit(bugFix(), f => { node(f, "review", "agent").prompt = "Go." })
+    const b = edit(a, f => { node(f, "review", "agent").prompt = "Stop." })
+    const change = diffFlows(a, b).nodes.changed[0]!.fields[0]!
+
+    expect(change.kind).toBe("text")
+    expect(change.kind === "text" && change.hunks.flatMap(h => h.lines).map(l => [l.op, l.text])).toEqual([["del", "Go."], ["add", "Stop."]])
+  })
+
+  it("gives a script Node's cmd as one line of text, with the changed word marked", () => {
+    const [change, ...rest] = diffValue(["pnpm", "lint"], ["pnpm", "test"], "cmd")
+    const lines = change?.kind === "text" ? change.hunks.flatMap(h => h.lines) : []
+
+    expect(rest).toEqual([])
+    expect(lines.map(l => [l.op, l.text])).toEqual([["del", "pnpm lint"], ["add", "pnpm test"]])
+    const add = lines[1]!
+    expect(add.changed?.map(r => add.text.slice(r.start, r.end))).toEqual(["test"])
+  })
+
+  it("gives a prompt that comes from nothing as added lines only", () => {
+    const change = diffValue(undefined, "Go.", "prompt")[0]!
+
+    expect(change.kind === "text" && change.hunks.flatMap(h => h.lines).map(l => l.op)).toEqual(["add"])
+    expect(diffText("Go.", "").flatMap(h => h.lines).map(l => l.op)).toEqual(["del"])
   })
 
   it("gives a move-only change as same, with the moved Nodes and bent Edges under layout", () => {

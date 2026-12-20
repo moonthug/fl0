@@ -59,7 +59,7 @@ function diffNodes(a: FlowNode[], b: FlowNode[], moved: string[]): FlowDiff["nod
 }
 
 // Keyed Edges; a second Edge with the same key gets `#2`, so neither is lost.
-function keyed(flow: Flow): Map<string, FlowEdge> {
+export function keyedEdges(flow: Flow): Map<string, FlowEdge> {
   const map = new Map<string, FlowEdge>()
   for (const edge of flow.edges) {
     const key = edgeKey(edge, flow)
@@ -72,8 +72,8 @@ function keyed(flow: Flow): Map<string, FlowEdge> {
 }
 
 function diffEdges(a: Flow, b: Flow, moved: string[]): FlowDiff["edges"] {
-  const before = keyed(a)
-  const after = keyed(b)
+  const before = keyedEdges(a)
+  const after = keyedEdges(b)
   const result: FlowDiff["edges"] = { added: [], removed: [...before].filter(([k]) => !after.has(k)).map(([, e]) => e), changed: [] }
   // The Port is part of the key, and `guessed` only says how it was set, so neither is a change.
   const fieldsOf = ({ points: _p, guessed: _g, port: _port, ...rest }: FlowEdge) => rest
@@ -95,11 +95,18 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 const isLong = (s: unknown) => typeof s === "string" && (s.includes("\n") || s.length > LONG)
 
+// A person reads these as text, so even a short one gets lines and marked words.
+const TEXT_FIELDS = new Set(["prompt", "rubric", "question"])
+
+const isWords = (v: unknown): v is string[] | undefined => v === undefined || (Array.isArray(v) && v.every(w => typeof w === "string"))
+
 const join = (path: string, key: string) => (path ? `${path}.${key}` : key)
 
-// Each changed leaf, by dotted path; a long or multi-line string gives line hunks instead of before and after.
+// Each changed leaf, by dotted path; a text field, or a long or multi-line string, gives line hunks instead of before and after.
 export function diffValue(before: unknown, after: unknown, path: string): FieldChange[] {
   if (equal(before, after)) return []
+  // A script's command reads as one line, so a changed argument is a marked word rather than `cmd[1]`.
+  if (path.split(".").pop() === "cmd" && isWords(before) && isWords(after)) return [{ path, kind: "text", hunks: diffText(before?.join(" ") ?? "", after?.join(" ") ?? "") }]
   if (Array.isArray(before) && Array.isArray(after)) {
     return Array.from({ length: Math.max(before.length, after.length) }, (_, i) => diffValue(before[i], after[i], `${path}[${i}]`)).flat()
   }
@@ -109,7 +116,7 @@ export function diffValue(before: unknown, after: unknown, path: string): FieldC
     return keys.flatMap(k => diffValue(before[k], after[k], join(path, k)))
   }
   const texts = (typeof before === "string" || before === undefined) && (typeof after === "string" || after === undefined)
-  if (texts && (isLong(before) || isLong(after))) return [{ path, kind: "text", hunks: diffText((before as string | undefined) ?? "", (after as string | undefined) ?? "") }]
+  if (texts && (TEXT_FIELDS.has(path.split(".").pop()!) || isLong(before) || isLong(after))) return [{ path, kind: "text", hunks: diffText((before as string | undefined) ?? "", (after as string | undefined) ?? "") }]
 
   return [value(path, before, after)]
 }
