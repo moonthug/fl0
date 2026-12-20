@@ -130,6 +130,7 @@ describe("VersionsView", () => {
     })
 
     expect(host.querySelector('[aria-label="Loading the two versions"]')).not.toBeNull()
+    expect(host.querySelector("[data-compare]")?.getAttribute("aria-busy")).toBe("true")
     expect(host.querySelector('button[aria-label="Side by side"]')?.getAttribute("aria-pressed")).toBe("true")
     await act(async () => waiting.forEach(r => r()))
     await act(async () => {})
@@ -150,6 +151,8 @@ describe("VersionsView", () => {
     await act(async () => {})
 
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("gone")
+    // The pair drawn before is hidden, so it isn't read as the one picked.
+    expect(host.querySelector("[data-compare]")?.className).toContain("hidden")
     expect(host.querySelector('select[aria-label="Compare from"]')).not.toBeNull()
     expect(host.querySelector('button[aria-label="Side by side"]')).not.toBeNull()
   })

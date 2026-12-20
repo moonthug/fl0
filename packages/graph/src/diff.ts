@@ -96,13 +96,17 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const isLong = (s: unknown) => typeof s === "string" && (s.includes("\n") || s.length > LONG)
 
 // A person reads these as text, so even a short one gets lines and marked words.
-const TEXT_FIELDS = new Set(["prompt", "command", "rubric", "question"])
+const TEXT_FIELDS = new Set(["prompt", "rubric", "question"])
+
+const isWords = (v: unknown): v is string[] | undefined => v === undefined || (Array.isArray(v) && v.every(w => typeof w === "string"))
 
 const join = (path: string, key: string) => (path ? `${path}.${key}` : key)
 
 // Each changed leaf, by dotted path; a text field, or a long or multi-line string, gives line hunks instead of before and after.
 export function diffValue(before: unknown, after: unknown, path: string): FieldChange[] {
   if (equal(before, after)) return []
+  // A script's command reads as one line, so a changed argument is a marked word rather than `cmd[1]`.
+  if (path.split(".").pop() === "cmd" && isWords(before) && isWords(after)) return [{ path, kind: "text", hunks: diffText(before?.join(" ") ?? "", after?.join(" ") ?? "") }]
   if (Array.isArray(before) && Array.isArray(after)) {
     return Array.from({ length: Math.max(before.length, after.length) }, (_, i) => diffValue(before[i], after[i], `${path}[${i}]`)).flat()
   }

@@ -173,6 +173,16 @@ describe("diffFlows", () => {
     expect(change.kind === "text" && change.hunks.flatMap(h => h.lines).map(l => [l.op, l.text])).toEqual([["del", "Go."], ["add", "Stop."]])
   })
 
+  it("gives a script Node's cmd as one line of text, with the changed word marked", () => {
+    const [change, ...rest] = diffValue(["pnpm", "lint"], ["pnpm", "test"], "cmd")
+    const lines = change?.kind === "text" ? change.hunks.flatMap(h => h.lines) : []
+
+    expect(rest).toEqual([])
+    expect(lines.map(l => [l.op, l.text])).toEqual([["del", "pnpm lint"], ["add", "pnpm test"]])
+    const add = lines[1]!
+    expect(add.changed?.map(r => add.text.slice(r.start, r.end))).toEqual(["test"])
+  })
+
   it("gives a prompt that comes from nothing as added lines only", () => {
     const change = diffValue(undefined, "Go.", "prompt")[0]!
 
