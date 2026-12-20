@@ -14,6 +14,12 @@ const EDGE: Record<DiffState, string> = {
   changed: "[--xy-edge-stroke:var(--color-warning)]",
   removed: "[--xy-edge-stroke:var(--color-error)] [&_path]:[stroke-dasharray:6_4] opacity-60",
 }
+// An Edge's glyph sits in its label, drawn in SVG, so its colour is a fill per state rather than a class.
+const EDGE_LABEL: Record<DiffState, { fill: string; bg: string }> = {
+  added: { fill: "var(--color-success)", bg: "color-mix(in oklab, var(--color-success) 18%, var(--color-base-100))" },
+  changed: { fill: "var(--color-warning)", bg: "color-mix(in oklab, var(--color-warning) 18%, var(--color-base-100))" },
+  removed: { fill: "var(--color-error)", bg: "color-mix(in oklab, var(--color-error) 18%, var(--color-base-100))" },
+}
 const NODE: Record<DiffState, string> = { added: "", changed: "", removed: "opacity-60" }
 export const STATE_BADGE: Record<DiffState, string> = {
   added: "badge badge-sm badge-soft badge-success",
@@ -30,7 +36,11 @@ export const marked = (states: DiffStates) => (view: CanvasView): CanvasView => 
   }),
   edges: view.edges.map(e => {
     const state = states.edges[e.id]
-    return state ? { ...e, className: EDGE[state] } : e
+    if (!state) return e
+    const { fill, bg } = EDGE_LABEL[state]
+    const label = typeof e.label === "string" && e.label ? `${GLYPH[state]} ${e.label}` : GLYPH[state]
+
+    return { ...e, className: EDGE[state], label, labelStyle: { fill, fontWeight: 700 }, labelShowBg: true, labelBgStyle: { fill: bg }, labelBgPadding: [4, 2] as [number, number], labelBgBorderRadius: 8 }
   }),
 })
 

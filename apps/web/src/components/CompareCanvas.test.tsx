@@ -46,10 +46,24 @@ describe("CompareCanvas", () => {
     expect(mark("triage")).toBeNull()
   })
 
-  it("gives the Edges that came and went the stroke of their state", () => {
-    const view = marked({ nodes: {}, edges: { "review-give-up": "added", "triage-lint": "removed" } })({ nodes: [], edges: [{ id: "review-give-up", source: "a", target: "b" }, { id: "triage-lint", source: "a", target: "b" }, { id: "same", source: "a", target: "b" }] })
+  it("gives the Edges that came and went the stroke and glyph of their state", () => {
+    const states = { nodes: {}, edges: { "review-give-up": "added", "triage-lint": "removed", "review-retry": "changed" } } as const
+    const view = marked(states)({ nodes: [], edges: [
+      { id: "review-give-up", source: "a", target: "b" },
+      { id: "triage-lint", source: "a", target: "b" },
+      { id: "review-retry", source: "a", target: "b", label: "no" },
+      { id: "same", source: "a", target: "b", label: "yes" },
+    ] })
 
-    expect(view.edges.map(e => e.className)).toEqual(["[--xy-edge-stroke:var(--color-success)]", "[--xy-edge-stroke:var(--color-error)] [&_path]:[stroke-dasharray:6_4] opacity-60", undefined])
+    expect(view.edges.map(e => e.className)).toEqual([
+      "[--xy-edge-stroke:var(--color-success)]",
+      "[--xy-edge-stroke:var(--color-error)] [&_path]:[stroke-dasharray:6_4] opacity-60",
+      "[--xy-edge-stroke:var(--color-warning)]",
+      undefined,
+    ])
+    expect(view.edges.map(e => e.label)).toEqual(["＋", "－", "～ no", "yes"])
+    expect(view.edges.map(e => e.labelStyle?.fill)).toEqual(["var(--color-success)", "var(--color-error)", "var(--color-warning)", undefined])
+    expect(view.edges.slice(0, 3).every(e => e.labelShowBg)).toBe(true)
   })
 
   it("shows a changed Node's field changes when it is clicked", async () => {
