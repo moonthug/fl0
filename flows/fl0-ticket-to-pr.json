@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 20,
+  "version": 21,
   "format": 2,
   "policy": {
     "budgetUsd": 50,
@@ -255,7 +255,7 @@
       "y": 112,
       "join": "any",
       "type": "agent",
-      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nIf triage asked a question, the last answer: {{nodes.ask.output.answer}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Rework it as the review asks, on top of what is already there.\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{nodes.post-review.output.findings}}\nCode and tests: {{nodes.post-code.output.findings}}\nSecond opinion (ChatGPT): {{nodes.post-gpt.output.findings}}\nIn the browser: {{nodes.post-browser.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}\n\nIn `fixed`, list the id of every finding above, or in a comment on the ticket, that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
+      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nIf triage asked a question, the last answer: {{nodes.ask.output.answer}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Rework it as the review asks, on top of what is already there.\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{nodes.post-review.output.findings}}\nCode and tests: {{nodes.post-code.output.findings}}\nSecond opinion (ChatGPT), advisory: fix what you agree with, and leave the rest: {{nodes.post-gpt.output.findings}}\nIn the browser: {{nodes.post-browser.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}\n\nIn `fixed`, list the id of every finding above, or in a comment on the ticket, that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
       "skills": [
         "tdd",
         "fl0-done"
@@ -631,13 +631,13 @@
     },
     {
       "id": "reviews",
-      "label": "Both reviews approve?",
+      "label": "Code review approves?",
       "x": 5856,
       "y": 144,
       "join": "all",
       "type": "decision",
       "mode": "expr",
-      "expr": "nodes.`post-code`.output.approved = true and nodes.`post-gpt`.output.approved = true"
+      "expr": "nodes.`post-code`.output.approved = true"
     },
     {
       "id": "scope",
