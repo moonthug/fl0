@@ -10,6 +10,8 @@ export type RunnerRequest = {
   tools: string[]
   skills: ResolvedSkill[]
   cwd: string
+  // cwd is a person's own folder, where a protected file may change by their hand, so it isn't put back.
+  shared?: boolean
   // The JSON Schema the answer must match.
   output: Record<string, unknown>
   // The most this one call may spend: the node's budget, capped by what the run has left.
@@ -22,7 +24,7 @@ export type RunnerRequest = {
 }
 
 // What every provider reports the same way, so the canvas, fl0 runs, budgets and traces don't care which ran.
-// A failed cause is agent:<why>: error_during_execution, error_max_turns, error_max_budget_usd, usage_limit, not_configured, tool_denied.
+// A failed cause is agent:<why>: error_during_execution, error_max_turns, error_max_budget_usd, usage_limit, not_configured, tool_denied, protected.
 export type RunnerResult =
   | { kind: "finished"; output: unknown; costUsd: number; sessionId?: string }
   | { kind: "failed"; reason: string; cause: string; costUsd?: number; sessionId?: string }

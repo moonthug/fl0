@@ -34,6 +34,8 @@ export interface RunContext {
   runId: string
   data: TemplateData
   workspace: string
+  // The workspace is a person's own folder, not one the run owns, so they may be changing files in it as the run goes.
+  shared?: boolean
   policy: Flow["policy"]
   // What is left of policy.budgetUsd before this node starts, less policy.reserveUsd (none on the fallback path); a node that spends money keeps under it.
   remainingUsd: number
