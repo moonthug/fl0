@@ -175,6 +175,7 @@ function StatsCell({ side, stats }: { side: Side; stats: NodeStats }) {
       <span className="flex items-center gap-3">
         <NodeMark status={stats.status} />
         <span className={VISITS[stats.status]}>×{stats.visits}</span>
+        {stats.retries > 0 && <span className="text-base-content/50" title={`${stats.retries} retried`}>↻{stats.retries}</span>}
         <span className="w-12">{stats.timeMs ? shortDuration(stats.timeMs) : "—"}</span>
         <span className="w-14">{stats.costUsd ? `$${stats.costUsd.toFixed(2)}` : "—"}</span>
         {stats.port && <span className="text-base-content/50">→ {stats.port}</span>}

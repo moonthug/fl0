@@ -14,7 +14,7 @@ const run = (id: string, status: string): RunSummary => ({ id, flowId: "f", flow
 let runs: RunSummary[] = []
 let folder: Folder | undefined
 let editor: { flowId?: string; onFlow(id: string | undefined): void } | undefined
-let runsPage: { runId?: string; onSelect(id: string | undefined): void } | undefined
+let runsPage: { runId?: string; compare?: [string, string]; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
 
 vi.mock("./lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
 vi.mock("./lib/useFolder.ts", () => ({ useFolder: () => folder }))
@@ -26,7 +26,7 @@ vi.mock("./pages/EditorPage.tsx", () => ({
   },
 }))
 vi.mock("./pages/RunsPage.tsx", () => ({
-  RunsPage: (props: { runId?: string; onSelect(id: string | undefined): void; nav: ReactNode }) => {
+  RunsPage: (props: { runId?: string; compare?: [string, string]; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void; nav: ReactNode }) => {
     runsPage = props
     return <main data-page="runs">{props.nav}</main>
   },
@@ -128,6 +128,26 @@ describe("App", () => {
     settle()
     expect(location.hash).toBe("#/flows/f2")
 
+    act(() => tab(1).click())
+    settle()
+    expect(location.hash).toBe("#/runs/r7")
+  })
+
+  it("goes back from a compare to the Run that was open, and so does the Runs tab", () => {
+    mount("#/runs/r7")
+    act(() => runsPage!.onCompare(["r1", "r2"]))
+    settle()
+    expect(location.hash).toBe("#/runs/compare/r1/r2")
+    expect(runsPage?.compare).toEqual(["r1", "r2"])
+
+    act(() => runsPage!.onCompare(undefined))
+    settle()
+    expect(location.hash).toBe("#/runs/r7")
+
+    act(() => runsPage!.onCompare(["r1", "r2"]))
+    settle()
+    act(() => tab(0).click())
+    settle()
     act(() => tab(1).click())
     settle()
     expect(location.hash).toBe("#/runs/r7")

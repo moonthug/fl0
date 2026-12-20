@@ -22,7 +22,8 @@ export function App() {
   const last = useRef<{ flowId?: string; runId?: string }>({})
 
   if (route.page === "flows" && route.flowId) last.current.flowId = route.flowId
-  if (route.page === "runs") last.current.runId = route.runId
+  // A compare shows no one Run, so the Run open before it stays the one to come back to.
+  if (route.page === "runs" && !route.compare) last.current.runId = route.runId
 
   function onGo(page: Route["page"]) {
     go(page === "flows" ? { page, flowId: last.current.flowId } : { page, runId: last.current.runId })

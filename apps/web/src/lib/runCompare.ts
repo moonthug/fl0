@@ -5,7 +5,9 @@ export type NodeCompareStatus = "finished" | "failed" | "waiting" | "running" | 
 // What one Node did across one Run's visits.
 export type NodeStats = {
   status: NodeCompareStatus
+  // Times the Flow sent the Run to this Node; a retry is another try of the same visit.
   visits: number
+  retries: number
   timeMs: number
   costUsd: number
   // From the last node.finished; undefined when no visit finished.
@@ -36,8 +38,10 @@ type FlowLike = { nodes: { id: string; label?: string }[] }
 type Ended = { nodeId: string; at: string; costUsd?: number; output?: unknown; port?: string; reason?: string }
 
 export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
-  const stats: NodeStats = { status: "not reached", visits: 0, timeMs: 0, costUsd: 0 }
+  const stats: NodeStats = { status: "not reached", visits: 0, retries: 0, timeMs: 0, costUsd: 0 }
   let started: number | undefined
+  // The engine logs node.started for each try, so the start after node.retrying is not a new visit.
+  let retrying = false
 
   for (const e of events) {
     if (e.nodeId !== nodeId) continue
@@ -47,7 +51,9 @@ export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
       started = undefined
     }
     if (e.kind === "node.started") {
-      stats.visits++
+      if (retrying) stats.retries++
+      else stats.visits++
+      retrying = false
       stats.status = "running"
       started = Date.parse(e.at)
     } else if (e.kind === "node.finished") {
@@ -63,7 +69,11 @@ export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
       stats.status = "failed"
       stats.costUsd += ended.costUsd ?? 0
       stats.reason = ended.reason
-    } else if (e.kind === "node.retrying") stats.costUsd += ended.costUsd ?? 0
+    } else if (e.kind === "node.retrying") {
+      close()
+      retrying = true
+      stats.costUsd += ended.costUsd ?? 0
+    }
     else if (e.kind === "node.waiting") stats.status = "waiting"
   }
 

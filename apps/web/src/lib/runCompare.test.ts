@@ -29,6 +29,17 @@ describe("nodeStats", () => {
     expect(nodeStats(b.events, "review")).toMatchObject({ status: "failed", visits: 4, timeMs: 200_000, costUsd: 5.9, output: "ok", outputVisit: 3, reason: "out of tries" })
   })
 
+  it("counts a retry as a try of the same visit, with both tries' time and cost", () => {
+    const events = [
+      ev(0, { kind: "node.started", nodeId: "build" }),
+      ev(30, { kind: "node.retrying", nodeId: "build", reason: "tests red", costUsd: 0.5 }),
+      ev(35, { kind: "node.started", nodeId: "build" }),
+      ev(95, { kind: "node.finished", nodeId: "build", costUsd: 1, output: "ok" }),
+    ]
+
+    expect(nodeStats(events, "build")).toMatchObject({ status: "finished", visits: 1, retries: 1, timeMs: 90_000, costUsd: 1.5, outputVisit: 1 })
+  })
+
   it("says a Node no visit reached is not reached", () => {
     expect(nodeStats(b.events, "pr")).toMatchObject({ status: "not reached", visits: 0, costUsd: 0 })
   })
