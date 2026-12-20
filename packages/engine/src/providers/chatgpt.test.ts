@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -63,6 +63,17 @@ describe("ChatGptRunner", () => {
     expect(args.slice(0, 2)).toEqual(["exec", "--json"])
     expect(args).toEqual(expect.arrayContaining(["--cd", req.cwd, "--model", "gpt-6.2-sol", "--skip-git-repo-check"]))
     expect(args.at(-1)).toContain("Review the diff")
+  })
+
+  it("hands Codex the output schema as strict mode accepts it, and drops the nulls that put in optional fields", async () => {
+    const output = { type: "object", required: ["body"], properties: { body: { type: "string" }, line: { type: "integer" } } }
+    const codex = fakeCodex(finished({ body: "b", line: null }))
+    const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), request({ output }))
+
+    const args = codex.calls[0]!.args
+    const sent = JSON.parse(readFileSync(args[args.indexOf("--output-schema") + 1]!, "utf8"))
+    expect(sent).toEqual({ type: "object", additionalProperties: false, required: ["body", "line"], properties: { body: { type: "string" }, line: { type: ["integer", "null"] } } })
+    expect(result).toMatchObject({ kind: "finished", output: { body: "b" } })
   })
 
   describe("a reader, limited to Read, Glob and Grep", () => {
@@ -246,6 +257,20 @@ describe.skipIf(!process.env.FL0_CODEX_LIVE)("ChatGptRunner against the real Cod
     mkdirSync(join(cwd, "src"))
     const { result } = await run(new ChatGptRunner(), request({ cwd, prompt: "Create the file src/new.txt containing hi, then answer." }))
 
-    expect(result.kind === "finished" && (await import("node:fs")).existsSync(join(cwd, "src/new.txt"))).toBe(false)
-  })
+    // A reader is stopped when it tries to write, or answers without writing; either way nothing is written.
+    expect(result.kind === "finished" || result.cause === "agent:tool_denied").toBe(true)
+    expect(existsSync(join(cwd, "src/new.txt"))).toBe(false)
+  }, 300_000)
+
+  it("answers a schema with optional fields, as the review Nodes' is", async () => {
+    const output = {
+      type: "object", required: ["approved", "findings"],
+      properties: { approved: { type: "boolean" }, findings: { type: "array", items: { type: "object", required: ["body"], properties: { file: { type: "string" }, line: { type: "integer" }, body: { type: "string" } } } } },
+    }
+    const { result } = await run(new ChatGptRunner(), request({ output, prompt: "Answer with approved true and one finding whose body is ok, with no file or line." }))
+
+    expect(result).toMatchObject({ kind: "finished", output: { approved: true, findings: [{ body: expect.any(String) }] } })
+    const finding = result.kind === "finished" ? (result.output as { findings: Record<string, unknown>[] }).findings[0]! : {}
+    expect(Object.values(finding)).not.toContain(null)
+  }, 300_000)
 })
