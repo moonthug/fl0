@@ -58,8 +58,8 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
 
       {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} className="handle-in" />}
 
-      <NodeChip node={node} catalog={catalog} size={chip.size} icon={chip.icon} radius={chip.radius} className="absolute" style={{ left: chip.left, top: chip.top }} data-testid="node-chip" />
-      <div data-testid="node-text" className="absolute flex flex-col justify-center" style={text}>
+      <NodeChip node={node} catalog={catalog} size={chip.size} icon={chip.icon} radius={chip.radius} className="node-chip absolute" style={{ left: chip.left, top: chip.top }} data-shape={kind} data-testid="node-chip" />
+      <div data-testid="node-text" className="node-text absolute flex flex-col justify-center" style={text}>
         {centred ? (
           // A diamond can't hold left-aligned text, so its name is one centred line and its type is left to its shape.
           <h3 title={node.label} className="truncate text-center text-[13px] leading-[16px] font-semibold text-base-content">{node.label}</h3>
@@ -105,6 +105,8 @@ function runState(node: FlowNode, run: NodeRunState): NodeRunState {
 }
 
 const R = PIP_RADIUS
+const FAR_PIP_RADIUS = 13
+const FAR_PIP_INSET = 4
 const PIP = 2 * R
 // Dark glyphs on light pips and light on dark, so each status still reads in greyscale.
 const INK = "#111113"
@@ -166,15 +168,17 @@ const PIPS: Record<NodeRunState["status"]["kind"], () => React.JSX.Element> = {
 function RunPip({ run: { status, passes }, kind, box }: { run: NodeRunState; kind: ShapeKind; box: Size }) {
   const title = status.kind === "failed" || status.kind === "timed-out" ? status.reason : status.kind === "waiting" ? `until ${status.until}` : status.kind
   const at = pipAt(kind, box)
+  // Zoomed out, the pip is bigger and centred 4px in from the box's top-right corner (app.css).
+  const far = { "--pip-far-left": `${box.width - FAR_PIP_INSET - FAR_PIP_RADIUS}px`, "--pip-far-top": `${FAR_PIP_INSET - FAR_PIP_RADIUS}px` } as CSSProperties
   const Glyph = PIPS[status.kind]
 
   return (
     <>
-      <span data-testid="run-pip" data-status={status.kind} title={title} className="pointer-events-auto absolute z-10 block text-base-content" style={{ left: at.x - R, top: at.y - R, width: PIP, height: PIP }}>
-        <svg width={PIP} height={PIP} viewBox={`0 0 ${PIP} ${PIP}`} className="block"><title>{title}</title><Glyph /></svg>
+      <span data-testid="run-pip" data-status={status.kind} title={title} className="run-pip pointer-events-auto absolute z-10 block text-base-content" style={{ left: at.x - R, top: at.y - R, width: PIP, height: PIP, ...far }}>
+        <svg width={PIP} height={PIP} viewBox={`0 0 ${PIP} ${PIP}`} className="block size-full"><title>{title}</title><Glyph /></svg>
       </span>
       {passes > 1 && (
-        <span data-testid="run-passes" className="absolute z-10 flex items-center justify-center rounded-[7px] bg-[#24242a] text-[10px] leading-none font-semibold text-base-content" style={{ left: at.x + 7, top: at.y - 7, width: 24, height: 14 }}>×{passes}</span>
+        <span data-testid="run-passes" className="run-passes absolute z-10 flex items-center justify-center rounded-[7px] bg-[#24242a] text-[10px] leading-none font-semibold text-base-content" style={{ left: at.x + 7, top: at.y - 7, width: 24, height: 14 }}>×{passes}</span>
       )}
     </>
   )

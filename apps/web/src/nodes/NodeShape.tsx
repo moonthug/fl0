@@ -47,13 +47,13 @@ export function NodeShape({ type, width, height, stroke, radius = 0, selected = 
   const gap = stroke + 2 * RING_GAP
 
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} overflow="visible" aria-hidden className={className}>
-      {selected && <path d={path} className={RING} strokeWidth={gap + 2 * RING_WIDTH} strokeLinejoin="round" />}
-      {selected && <path d={path} className="fill-none stroke-base-100" strokeWidth={gap} strokeLinejoin="round" />}
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} overflow="visible" aria-hidden data-type={type} className={`node-shape ${className}`}>
+      {selected && <path d={path} className={`node-ring ${RING}`} strokeWidth={gap + 2 * RING_WIDTH} strokeLinejoin="round" />}
+      {selected && <path d={path} className="node-ring-gap fill-none stroke-base-100" strokeWidth={gap} strokeLinejoin="round" />}
       <path d={path} className={BODY} style={LIFT} />
-      <path d={path} className={`${colour.fill} ${line}`} strokeWidth={lineWidth} {...dash} strokeLinejoin="round" />
+      <path d={path} className={`node-line ${colour.fill} ${line}`} strokeWidth={lineWidth} {...dash} strokeLinejoin="round" />
       {details.map(d => (
-        <path key={d} d={d} className={`fill-none ${line}`} strokeWidth={lineWidth} {...dash} />
+        <path key={d} d={d} className={`node-line fill-none ${line}`} strokeWidth={lineWidth} {...dash} />
       ))}
     </svg>
   )

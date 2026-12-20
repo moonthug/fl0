@@ -10,6 +10,8 @@ import { withRun, type RunNodeStatus } from "../lib/runOverlay.ts"
 import { toFlow, type CanvasNode } from "../lib/toFlow.ts"
 import { useRefitOnPanel } from "../lib/useRefitOnPanel.ts"
 import { useRun } from "../lib/useRun.ts"
+import { runColor } from "../lib/minimap.ts"
+import { useZoomBand } from "../lib/zoom.ts"
 import { BendEdge, SmoothBendableEdge } from "../edges/BendEdge.tsx"
 import { LoopEdge } from "../edges/LoopEdge.tsx"
 import { RunEdge } from "../edges/RunEdge.tsx"
@@ -54,6 +56,8 @@ function RunView({ run }: { run: RunSummary }) {
   const frame = (nodeId: string | undefined) => void fitView(nodeId ? { nodes: [{ id: nodeId }], duration: 300, maxZoom: 0.9 } : { duration: 300 })
 
   useRefitOnPanel(Boolean(picked), () => frame(picked))
+  // Tells app.css how far out the canvas is zoomed, without re-rendering a Node.
+  const zoom = useZoomBand()
 
   useEffect(() => {
     if (picked) frame(picked)
@@ -90,6 +94,9 @@ function RunView({ run }: { run: RunSummary }) {
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           onNodesChange={keepSizes}
+          ref={zoom.ref}
+          onInit={zoom.onInit}
+          onMove={zoom.onMove}
           nodesDraggable={false}
           nodesConnectable={false}
           nodesFocusable={false}
@@ -106,7 +113,7 @@ function RunView({ run }: { run: RunSummary }) {
           onPaneClick={() => setPicked(undefined)}
         >
           <Controls showInteractive={false} />
-          <MiniMap pannable zoomable />
+          <MiniMap pannable zoomable nodeColor={runColor} nodeStrokeWidth={0} nodeBorderRadius={4} />
         </ReactFlow>
         {!loaded.exact && (
           <span

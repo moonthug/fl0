@@ -162,7 +162,8 @@ describe("an input handle", () => {
   })
 })
 
-const paths = (html: string) => [...html.matchAll(/<path d="([^"]*)" class="([^"]*)"[^>]*>/g)].map(m => ({ d: m[1]!, cls: m[2]!, tag: m[0] }))
+// The far-zoom hooks (node-line, node-ring, node-ring-gap) are left out: they draw nothing themselves.
+const paths = (html: string) => [...html.matchAll(/<path d="([^"]*)" class="([^"]*)"[^>]*>/g)].map(m => ({ d: m[1]!, cls: m[2]!.replace(/^node-[a-z-]+ /, ""), tag: m[0] }))
 // The path that carries the type's tint and line, over the body.
 const line = (html: string) => paths(html).find(p => /\bstroke-/.test(p.cls) && /\bfill-(?!none)/.test(p.cls))!
 
@@ -531,5 +532,61 @@ describe("a port's name and the Node's text", () => {
 
   it("puts a human's timeout at three quarters of its width, past the name", () => {
     expect(handles("human").find(h => h.id === "timeout")!.tag).toContain("left:75%")
+  })
+})
+
+describe("zoomed out", () => {
+  const css = readFileSync(new URL("../app.css", import.meta.url), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")
+  // Every declaration block a selector takes part in, a comma list's included.
+  const far = (selector: string) => {
+    const at = `.react-flow[data-zoom="far"] ${selector}`
+    return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => m[1]!.split(",").map(s => s.trim()).includes(at)).map(m => m[2]).join("\n")
+  }
+  const card = (type: NodeType, extra: Record<string, unknown> = {}) =>
+    renderToStaticMarkup(<ReactFlowProvider><NodeCard {...({ id: type, data: { node: draftNode(type), invalid: false, ...extra }, selected: true } as unknown as NodeProps<StepNode>)} /></ReactFlowProvider>)
+
+  it("hides every word: names, port names, limits, Edge labels and pass counts", () => {
+    for (const s of [".node-text", ".handle-label", ".limit-chip", ".react-flow__edge-textwrapper", ".run-passes"]) expect(far(s), s).toMatch(/display:\s*none;/)
+  })
+
+  it("centres a 40px chip, radius 11, with a 26px icon at stroke 2.4", () => {
+    const chip = far(".node-chip")
+    expect(chip).toMatch(/width:\s*40px !important;/)
+    expect(chip).toMatch(/height:\s*40px !important;/)
+    expect(chip).toMatch(/border-radius:\s*11px !important;/)
+    expect(chip).toMatch(/left:\s*50% !important;/)
+    expect(chip).toMatch(/top:\s*50% !important;/)
+    expect(chip).toMatch(/translate\(-50%, -50%\)/)
+    expect(far(".node-chip svg")).toMatch(/width:\s*26px;[\s\S]*height:\s*26px;[\s\S]*stroke-width:\s*2.4;/)
+    expect(far('.node-chip[data-shape="cylinder"]')).toMatch(/top:\s*calc\(50% \+ 4px\) !important;/)
+  })
+
+  it("draws lines 2.2 times as heavy", () => {
+    expect(far(".node-line")).toMatch(/stroke-width:\s*3.3px;/)
+    expect(far('.node-shape[data-type="end"] .node-line')).toMatch(/stroke-width:\s*6.6px;/)
+    expect(far(".node-ring")).toMatch(/stroke-width:\s*26px;/)
+    expect(far(".node-ring-gap")).toMatch(/stroke-width:\s*16.5px;/)
+    expect(far(".react-flow__edge-path")).toMatch(/stroke-width:\s*3.3;/)
+    expect(far(".react-flow__edge.edge-taken .react-flow__edge-path")).toMatch(/stroke-width:\s*4.4;/)
+    expect(far(".react-flow__arrowhead polyline")).toMatch(/scale\(2.2\)/)
+    expect(far(".react-flow__handle.handle-out")).toMatch(/width:\s*17.6px;/)
+  })
+
+  it("puts a 26px pip on the box's corner, 4px in", () => {
+    const pip = far(".run-pip")
+    expect(pip).toMatch(/width:\s*26px !important;/)
+    expect(pip).toMatch(/left:\s*var\(--pip-far-left\) !important;/)
+    expect(pip).toMatch(/top:\s*var\(--pip-far-top\) !important;/)
+    const html = card("agent", { run: { status: { kind: "finished" }, passes: 1 } })
+    // An agent's box is 188px wide: centred at (184, 4) less the 13px radius.
+    expect(html).toMatch(/class="[^"]*\brun-pip\b[^"]*"[^>]*style="[^"]*--pip-far-left:171px;--pip-far-top:-9px/)
+  })
+
+  it("carries the class hooks the rules reach", () => {
+    const html = card("store")
+    for (const hook of ["node-text", "node-chip", "node-shape", "node-line", "node-ring", "node-ring-gap"]) expect(html, hook).toMatch(new RegExp(`class="[^"]*\\b${hook}\\b`))
+    expect(html).toContain('data-shape="cylinder"')
+    expect(card("end")).toContain('data-type="end"')
+    expect(card("agent", { run: { status: { kind: "finished" }, passes: 3 } })).toMatch(/class="[^"]*\brun-passes\b/)
   })
 })
