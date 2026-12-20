@@ -21,7 +21,7 @@ const HOST = process.env.FL0_HOST || undefined
 
 const library = new SkillLibrary(libraryDir)
 // The same skills and adapters as `pnpm fl0 validate`, so the server accepts exactly what the CLI does.
-const flows = new FlowFolder(flowsDir, () => library.names(workRepo), adapters)
+const flows = new FlowFolder(flowsDir, () => library.names(workRepo), adapters, outputCatalog(adapters))
 // A database another folder's fl0 owns ends the server with that one line, which is what `fl0 up` then shows.
 function openOwn() {
   try {

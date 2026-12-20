@@ -15,7 +15,9 @@ const list = [{ id: "a", name: "A" }, { id: "b", name: "B" }]
 
 const flows = vi.fn(async () => list)
 const flow = vi.fn(async (id: string) => ({ ok: true, flow: flowNamed(id) }))
-vi.mock("../lib/api.ts", () => ({ api: { flows: () => flows(), flow: (id: string) => flow(id) } }))
+// The adapters' output schemas, which the editor checks a Flow's references against.
+const catalog = async () => ({ git: { ops: { pr: { type: "object", properties: { headSha: { type: "string" } } } }, triggers: {} } })
+vi.mock("../lib/api.ts", () => ({ api: { flows: () => flows(), flow: (id: string) => flow(id), catalog: () => catalog() } }))
 
 let saved: (flow: Flow) => void = () => {}
 vi.mock("../components/SaveButton.tsx", () => ({
@@ -50,6 +52,24 @@ describe("EditorPage", () => {
     flow.mockClear()
   })
   afterEach(() => act(() => root.unmount()))
+
+  it("reports a reference to a field the source's output schema doesn't declare", async () => {
+    const reads: Flow = {
+      ...flowNamed("a"),
+      nodes: [
+        { id: "start", label: "Start", x: 0, y: 0, join: "any", type: "trigger", source: "manual", config: {} },
+        { id: "pr", label: "PR", x: 0, y: 0, join: "any", type: "store", adapter: "git", op: "pr", args: {} },
+        { id: "say", label: "Say", x: 0, y: 0, join: "any", type: "script", cmd: ["echo", "{{nodes.pr.output.headSHA}}"] },
+        { id: "end", label: "End", x: 0, y: 0, join: "any", type: "end" },
+      // The schema fills in the rest when the page validates it.
+      ] as Flow["nodes"],
+      edges: [{ id: "s-p", from: "start", to: "pr" }, { id: "p-s", from: "pr", to: "say" }, { id: "s-e", from: "say", to: "end" }],
+    }
+    flow.mockResolvedValueOnce({ ok: true, flow: reads })
+    await show("a")
+
+    expect(host.textContent).toContain("nodes.say.cmd.1 nodes.pr.output has no \"headSHA\"; it has: headSha")
+  })
 
   it("shows the tabs right after the brand", async () => {
     await show("a")

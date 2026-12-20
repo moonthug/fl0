@@ -2,7 +2,7 @@ import { Cron } from "croner"
 import jsonata from "jsonata"
 import { z } from "zod"
 import { Flow, isFailure, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode, type HumanOptions } from "./schema.ts"
-import { isKnownRef } from "./references.ts"
+import { isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
 import { templateRefs } from "./templates.ts"
 import { providerOf } from "./providers.ts"
 
@@ -24,7 +24,8 @@ export type AdapterCatalog = Record<string, {
 export const BUILTIN_CHANNELS: Record<string, { config: z.ZodType }> = { ui: { config: z.object({}) } }
 
 // `skills` and `adapters` list what exists; leave them out where they can't be looked up, as in the browser.
-export type ValidationContext = { skills?: readonly string[]; adapters?: AdapterCatalog }
+// `outputs` gives store ops' and adapter triggers' output schemas; without it, references into them aren't checked.
+export type ValidationContext = { skills?: readonly string[]; adapters?: AdapterCatalog; outputs?: OutputCatalog }
 
 export function validateFlow(input: unknown, context: ValidationContext = {}): Validation {
   const parsed = Flow.safeParse(input)
@@ -39,7 +40,7 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkTriggers(flow),
     ...checkDecisions(flow),
     ...checkLoops(flow),
-    ...checkTemplates(flow),
+    ...checkTemplates(flow, context.outputs),
     ...checkBranch(flow),
     ...checkSkills(flow, context.skills),
     ...checkProviderTools(flow),
@@ -329,19 +330,148 @@ export function issueTarget(path: string): { kind: "node" | "edge"; id: string }
   return undefined
 }
 
-function checkTemplates({ nodes }: Flow): Issue[] {
-  const ids = new Set(nodes.map(n => n.id))
+function checkTemplates(flow: Flow, outputs?: OutputCatalog): Issue[] {
+  const ids = new Set(flow.nodes.map(n => n.id))
+  const reads = referenceReader(flow, outputs)
   const issues: Issue[] = []
 
-  for (const node of nodes) {
+  for (const node of flow.nodes) {
     for (const [field, text] of templatedFields(node)) {
       for (const ref of templateRefs(text)) {
-        if (!isKnownRef(ref, ids) && !isItemRef(node, ref)) issues.push({ path: `nodes.${node.id}.${field}`, message: `unknown reference {{${ref}}}` })
+        const path = `nodes.${node.id}.${field}`
+        if (!isKnownRef(ref, ids) && !isItemRef(node, ref)) issues.push({ path, message: `unknown reference {{${ref}}}` })
+        else {
+          const message = reads(ref.split("."), `{{${ref}}}`, node.id, { arrays: "index" })
+          if (message) issues.push({ path, message })
+        }
       }
     }
+    if (node.type === "decision" && node.mode === "expr" && node.expr) issues.push(...checkJsonata(node.expr, `nodes.${node.id}.expr`, reads, node.id))
+  }
+
+  for (const edge of flow.edges) {
+    const source = flow.nodes.find(n => n.id === edge.from)
+    if (!edge.when || !source) continue
+    // An edge is weighed once its source has finished, with that source's result as `output`; a failure edge's output is { reason, kind }.
+    const own = isFailure(edge) ? FAILURE_OUTPUT : outputSchemaOf(source, outputs)
+    issues.push(...checkJsonata(edge.when, `edges.${edge.id}.when`, reads, edge.from, { self: true, output: own ?? OPEN }))
   }
 
   return issues
+}
+
+// What every node finishes with when it fails or times out, whatever its schema says.
+const FAILURE_OUTPUT: JsonSchema = { type: "object", properties: { reason: { type: "string" }, kind: { type: "string" } } }
+const OPEN: JsonSchema = {}
+
+type ReadOptions = { arrays: "index" | "map"; self?: boolean; output?: JsonSchema }
+type Reader = (segments: string[], shown: string, reader: string, options: ReadOptions) => string | undefined
+
+// Checks a reference's node is upstream of the reader and its field path is one the node's output schema declares.
+function referenceReader(flow: Flow, outputs?: OutputCatalog): Reader {
+  const nodes = new Map(flow.nodes.map(n => [n.id, n]))
+  const upstream = new Map<string, Set<string>>()
+  const all = new Set(nodes.keys())
+  const afterRun = new Set(flow.edges.filter(e => e.from === RUN_SOURCE && !nodes.has(RUN_SOURCE)).map(e => e.to))
+  // The run's error edge can be taken after any node has finished, so what follows it may read every node.
+  const reach = (id: string) => {
+    const before = upstreamOf(flow, id).map(n => n.id)
+
+    return [id, ...before].some(n => afterRun.has(n)) ? all : new Set(before)
+  }
+  const upstreamOfId = (id: string) => upstream.get(id) ?? upstream.set(id, reach(id)).get(id)!
+  const triggers = flow.nodes.filter(n => n.type === "trigger")
+  // The payload comes from whichever trigger started the run, so a field is checked against every trigger that can reach the reader.
+  const startedBy = (reader: string) => {
+    const before = new Set([reader, ...upstreamOf(flow, reader).map(n => n.id)])
+    const reaching = triggers.filter(t => before.has(t.id))
+
+    return reaching.length ? reaching : triggers
+  }
+
+  return (segments, shown, reader, options) => {
+    const [root, id, output, ...path] = segments
+    if (root === "trigger") return missMessage(startedBy(reader).map(t => walkSchema(triggerSchemaOf(t, outputs), segments.slice(1), "trigger", options.arrays)))
+    if (root === "output" && options.output) return missMessage([walkSchema(options.output, segments.slice(1), "output", options.arrays, true)])
+    if (root !== "nodes" || id === undefined || output !== "output") return undefined
+    const source = nodes.get(id)
+    if (!source) return undefined
+    if (!(options.self && id === reader) && !upstreamOfId(reader).has(id)) return `${shown} reads ${id}, which is not upstream of ${reader}, so it always renders empty`
+
+    return missMessage([walkSchema(outputSchemaOf(source, outputs), path, `nodes.${id}.output`, options.arrays, true)])
+  }
+}
+
+type Miss = { at: string; segment: string; known: string[] }
+
+// A field is missing only when every schema it may come from leaves it out; the message lists what any of them has.
+function missMessage(misses: (Miss | undefined)[]): string | undefined {
+  if (!misses.length || misses.some(m => !m)) return undefined
+  const [first] = misses as Miss[]
+  const same = (misses as Miss[]).filter(m => m.at === first!.at && m.segment === first!.segment)
+  const known = [...new Set(same.flatMap(m => m.known))]
+
+  return `${first!.at} has no "${first!.segment}"; it has: ${known.join(", ")}`
+}
+
+// Undefined when the path may be there: the schema is unknown or open, or the path goes somewhere it can't follow.
+function walkSchema(schema: JsonSchema | undefined, segments: string[], at: string, arrays: ReadOptions["arrays"], failable = false): Miss | undefined {
+  let current = schema
+  let path = at
+
+  for (const [i, segment] of segments.entries()) {
+    // A failed or timed-out node's output is { reason, kind }, so those two can always be read.
+    if (failable && i === 0 && (segment === "reason" || segment === "kind")) return undefined
+    // JSONata maps a name over an array's items; a template can only index one.
+    if (current?.type === "array") {
+      const index = /^\d+$/.test(segment)
+      if (!index && arrays !== "map") return undefined
+      current = typeof current.items === "object" ? current.items as JsonSchema : undefined
+      if (index) {
+        path = `${path}.${segment}`
+        continue
+      }
+    }
+    const properties = current?.properties as Record<string, JsonSchema> | undefined
+    if (!current || !properties || typeof properties !== "object" || (current.additionalProperties !== undefined && current.additionalProperties !== false)) return undefined
+    if (!Object.hasOwn(properties, segment)) return { at: path, segment, known: Object.keys(properties) }
+    current = properties[segment]
+    path = `${path}.${segment}`
+  }
+
+  return undefined
+}
+
+// Only plain name paths are checked: a variable, wildcard, filter or function may reach anything.
+function checkJsonata(text: string, path: string, reads: Reader, reader: string, options: Omit<ReadOptions, "arrays"> = {}): Issue[] {
+  let ast: unknown
+  try {
+    ast = jsonata(text).ast()
+  } catch {
+    // An expression that doesn't parse is reported where it is parsed.
+    return []
+  }
+
+  return plainPaths(ast).flatMap(segments => {
+    const message = reads(segments, segments.join("."), reader, { ...options, arrays: "map" })
+
+    return message ? [{ path, message }] : []
+  })
+}
+
+const STEP_EXTRAS = ["stages", "predicate", "group", "focus", "index", "tuple", "keepArray", "keepSingletonArray"]
+
+function plainPaths(node: unknown): string[][] {
+  if (Array.isArray(node)) return node.flatMap(plainPaths)
+  if (!node || typeof node !== "object") return []
+  const { type, steps } = node as { type?: string; steps?: Record<string, unknown>[] }
+  if (type === "path" && Array.isArray(steps)) {
+    const plain = steps.every(s => s.type === "name" && typeof s.value === "string" && !STEP_EXTRAS.some(k => k in s)) && !STEP_EXTRAS.some(k => k in (node as object))
+
+    return plain ? [steps.map(s => s.value as string)] : []
+  }
+
+  return Object.values(node).flatMap(plainPaths)
 }
 
 // A subflow node with `each` gives its input the item and its place in the list.

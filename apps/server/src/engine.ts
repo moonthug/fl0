@@ -2,6 +2,7 @@ import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
 import { AgentExecutor, Engine, JudgeExecutor, FlowWorkspaces, GitWorktrees, HumanExecutor, SharedFolder, SkillLibrary, StoreExecutor, SubflowExecutor, basicExecutors, channelRegistry, nodeQuery } from "@fl0/engine"
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
 import { adapters, github } from "./adapters.ts"
+import { outputCatalog } from "./catalog.ts"
 import { FlowFolder } from "./flows.ts"
 import { dbOptions, dbPath, flowsDir, libraryDir, workRepo, worktreesDir } from "./paths.ts"
 import { type Telemetry, startTelemetry, tracedEngine, tracedQuery } from "./telemetry/index.ts"
@@ -25,7 +26,7 @@ export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = s
   // After basicExecutors, so judge decisions reach a model; expr ones are still evaluated in place.
   const decision = new JudgeExecutor({ query: telemetry ? tracedQuery(sdk) : sdk })
   const channels = channelRegistry(adapters)
-  const folder = new FlowFolder(flowsDir, () => library.names(workRepo), adapters)
+  const folder = new FlowFolder(flowsDir, () => library.names(workRepo), adapters, outputCatalog(adapters))
   // A subflow node's child Flow is read when the node runs, and recorded as startRun does, so the child Run's graph is in the history; one that isn't valid counts as missing.
   const subflow = new SubflowExecutor({
     flows: async (id, left) => {

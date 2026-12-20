@@ -647,3 +647,121 @@ describe("subflow input references", () => {
     ])
   })
 })
+
+describe("reference field paths and reachability", () => {
+  const PLAN_OUTPUT = { type: "object", properties: { summary: { type: "string" }, files: { type: "object", properties: { added: { type: "array", items: { type: "object", properties: { path: { type: "string" } } } } } } } }
+  const node = (id: string, fields: Record<string, unknown>) => ({ id, label: id, x: 0, y: 0, ...fields })
+  const agent = (id: string, prompt: string, output: unknown = {}) => node(id, { type: "agent", prompt, output })
+  const start = node("start", { type: "trigger", source: "manual" })
+  const flowOf = (nodes: unknown[], edges: [string, string, Record<string, unknown>?][]) => ({
+    id: "f", name: "F", version: 1, policy: { budgetUsd: 1 },
+    nodes: [start, ...nodes],
+    edges: edges.map(([from, to, rest]) => ({ id: `${from}-${to}`, from, to, ...rest })),
+  })
+  const issues = (f: unknown, context?: Parameters<typeof validateFlow>[1]) => {
+    const result = validateFlow(f, context)
+
+    return result.ok ? [] : result.issues
+  }
+  const reading = (prompt: string, source: unknown, context?: Parameters<typeof validateFlow>[1]) =>
+    issues(flowOf([source, agent("use", prompt)], [["start", (source as { id: string }).id], [(source as { id: string }).id, "use"]]), context)
+
+  it("reports a field the source's output schema doesn't declare, naming the known ones", () => {
+    expect(reading("{{nodes.plan.output.sumary}}", agent("plan", "p", PLAN_OUTPUT))).toEqual([
+      { path: "nodes.use.prompt", message: "nodes.plan.output has no \"sumary\"; it has: summary, files" },
+    ])
+    expect(reading("{{nodes.plan.output.summary}}", agent("plan", "p", PLAN_OUTPUT))).toEqual([])
+  })
+
+  it("walks into nested objects and array items", () => {
+    expect(reading("{{nodes.plan.output.files.added.0.path}}", agent("plan", "p", PLAN_OUTPUT))).toEqual([])
+    expect(reading("{{nodes.plan.output.files.removed}}", agent("plan", "p", PLAN_OUTPUT))).toEqual([
+      { path: "nodes.use.prompt", message: "nodes.plan.output.files has no \"removed\"; it has: added" },
+    ])
+  })
+
+  it("accepts any field of an open or unknown schema, and a failed node's reason and kind", () => {
+    expect(reading("{{nodes.plan.output.anything}}", agent("plan", "p", { type: "object", properties: { a: {} }, additionalProperties: true }))).toEqual([])
+    expect(reading("{{nodes.plan.output.anything}}", agent("plan", "p", {}))).toEqual([])
+    expect(reading("{{nodes.plan.output.reason}} {{nodes.plan.output.kind}}", agent("plan", "p", PLAN_OUTPUT))).toEqual([])
+    expect(reading("{{nodes.ask.output.anything}}", node("ask", { type: "human", question: "?", channels: [{ type: "ui" }], timeoutMin: 1 }))).toEqual([])
+    expect(reading("{{nodes.d.output.anything}}", node("d", { type: "decision", mode: "expr", expr: "true" }))).toEqual([])
+  })
+
+  it("checks a script's output against what a command finishes with", () => {
+    expect(reading("{{nodes.test.output.exitCode}}", node("test", { type: "script", cmd: ["true"] }))).toEqual([])
+    expect(reading("{{nodes.test.output.exit}}", node("test", { type: "script", cmd: ["true"] }))).toEqual([
+      { path: "nodes.use.prompt", message: "nodes.test.output has no \"exit\"; it has: exitCode, stdout, durationMs" },
+    ])
+  })
+
+  it("checks a store node's output against its op in the output catalog, when there is one", () => {
+    const outputs = { git: { ops: { pr: { type: "object", properties: { headSha: { type: "string" }, open: { type: "boolean" } } } }, triggers: {} } }
+    const pr = node("pr", { type: "store", adapter: "git", op: "pr", args: {} })
+
+    expect(reading("{{nodes.pr.output.headSHA}}", pr, { outputs })).toEqual([
+      { path: "nodes.use.prompt", message: "nodes.pr.output has no \"headSHA\"; it has: headSha, open" },
+    ])
+    expect(reading("{{nodes.pr.output.headSHA}}", pr)).toEqual([])
+  })
+
+  it("checks {{trigger.…}} against the adapter trigger's payload", () => {
+    const outputs = { git: { ops: {}, triggers: { push: { type: "object", properties: { ref: { type: "string" } } } } } }
+    const f = flowOf([agent("use", "{{trigger.ref}} {{trigger.branch}}")], [["start", "use"]])
+    f.nodes[0] = node("start", { type: "trigger", source: "adapter", adapter: "git", event: "push" })
+
+    expect(issues(f, { outputs })).toEqual([{ path: "nodes.use.prompt", message: "trigger has no \"branch\"; it has: ref" }])
+  })
+
+  it("checks {{trigger.…}} against every trigger that can start the reader, reporting a field none declares", () => {
+    const outputs = { git: { ops: {}, triggers: {
+      ready: { type: "object", properties: { issue: { type: "string" } } },
+      merged: { type: "object", properties: { sha: { type: "string" } } },
+    } } }
+    const twoTriggers = (second: Record<string, unknown>, prompt: string) => ({
+      ...flowOf([node("other", { type: "trigger", ...second }), agent("use", prompt)], [["start", "use"], ["other", "use"]]),
+      nodes: [node("start", { type: "trigger", source: "adapter", adapter: "git", event: "ready" }), node("other", { type: "trigger", ...second }), agent("use", prompt)],
+    })
+    const merged = { source: "adapter", adapter: "git", event: "merged" }
+
+    expect(issues(twoTriggers(merged, "{{trigger.issue}} {{trigger.sha}}"), { outputs })).toEqual([])
+    expect(issues(twoTriggers(merged, "{{trigger.nope}}"), { outputs })).toEqual([{ path: "nodes.use.prompt", message: "trigger has no \"nope\"; it has: issue, sha" }])
+    expect(issues(twoTriggers({ source: "manual" }, "{{trigger.anything}}"), { outputs })).toEqual([])
+  })
+
+  it("reports a node that is downstream or on a parallel branch, but not one around a loop", () => {
+    const later = flowOf([agent("a", "{{nodes.b.output}}"), agent("b", "b")], [["start", "a"], ["a", "b"]])
+    const parallel = flowOf([agent("a", "{{nodes.b.output}}"), agent("b", "b")], [["start", "a"], ["start", "b"]])
+    const loop = flowOf([agent("test", "{{nodes.fix.output}}"), agent("fix", "f")], [["start", "test"], ["test", "fix"], ["fix", "test", { maxTraversals: 3 }]])
+    const message = "{{nodes.b.output}} reads b, which is not upstream of a, so it always renders empty"
+
+    expect(issues(later)).toEqual([{ path: "nodes.a.prompt", message }])
+    expect(issues(parallel)).toEqual([{ path: "nodes.a.prompt", message }])
+    expect(issues(loop)).toEqual([])
+  })
+
+  it("checks plain paths in an edge's when and a decision's expr, leaving dynamic ones alone", () => {
+    const test = node("test", { type: "script", cmd: ["true"] })
+    const whenFlow = (when: string) => flowOf([test, agent("next", "n")], [["start", "test"], ["test", "next", { when }]])
+    const exprFlow = (expr: string) => flowOf([test, node("d", { type: "decision", mode: "expr", expr })], [["start", "test"], ["test", "d"]])
+
+    expect(issues(whenFlow("output.exitCode = 0"))).toEqual([])
+    expect(issues(whenFlow("output.code = 0"))).toEqual([{ path: "edges.test-next.when", message: "output has no \"code\"; it has: exitCode, stdout, durationMs" }])
+    expect(issues(whenFlow("nodes.test.output.code = 0"))).toEqual([{ path: "edges.test-next.when", message: "nodes.test.output has no \"code\"; it has: exitCode, stdout, durationMs" }])
+    expect(issues(exprFlow("nodes.test.output.exitCode = 0"))).toEqual([])
+    expect(issues(exprFlow("nodes.test.output.code = 0"))).toEqual([{ path: "nodes.d.expr", message: "nodes.test.output has no \"code\"; it has: exitCode, stdout, durationMs" }])
+    expect(issues(exprFlow("$count(nodes.test.output.stdout) > 0"))).toEqual([])
+    for (const dynamic of ["$lookup(nodes, \"test\").output.code", "nodes.*.output.code", "nodes[x].output.code", "nodes.test.output[code > 1].x", "$x.output.code"]) {
+      expect(issues(exprFlow(dynamic))).toEqual([])
+    }
+  })
+
+  it("reports a when or expr that reads a node that is not upstream", () => {
+    const f = flowOf([agent("a", "a"), agent("b", "b"), node("d", { type: "decision", mode: "expr", expr: "nodes.b.output" })], [["start", "a"], ["start", "b"], ["a", "d", { when: "nodes.b.output" }]])
+
+    expect(issues(f)).toEqual([
+      { path: "nodes.d.expr", message: "nodes.b.output reads b, which is not upstream of d, so it always renders empty" },
+      { path: "edges.a-d.when", message: "nodes.b.output reads b, which is not upstream of a, so it always renders empty" },
+    ])
+  })
+})

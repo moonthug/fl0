@@ -449,7 +449,7 @@ export async function generateFlow(req: FlowRequest, ctx: FlowSuggestContext, cl
         step(checkId, "Checking the Flow", "running")
         const shaped = shapeDraft(read.answer.flow, base, ctx.savedIds)
         draft = shaped
-        const result = validateFlow(shaped, { skills, adapters: ctx.adapters })
+        const result = validateFlow(shaped, { skills, adapters: ctx.adapters, outputs: ctx.catalog })
         const unported = unportedEdges(shaped)
         if (result.ok && unported.length === 0) {
           step(checkId, "Checking the Flow", "done", "valid")

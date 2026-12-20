@@ -15,6 +15,7 @@ import { issueTargets, markedIssues, resolveTarget } from "../lib/issues.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "../lib/grid.ts"
 import { estimatedSize, layoutFlow } from "../lib/layout.ts"
 import { SELECTED_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
+import { useCatalog } from "../lib/catalog.ts"
 import { useFlowSuggest } from "../lib/useFlowSuggest.ts"
 import { typeColor } from "../lib/minimap.ts"
 import { useZoomBand } from "../lib/zoom.ts"
@@ -56,7 +57,8 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   const { screenToFlowPosition, setViewport, fitView } = useReactFlow()
 
   const draft = useFlowDraft(base ?? EMPTY)
-  const validation = useMemo(() => validateFlow(draft.flow), [draft.flow])
+  const outputs = useCatalog()
+  const validation = useMemo(() => validateFlow(draft.flow, { outputs }), [draft.flow, outputs])
   const issues = validation.ok ? [] : validation.issues
   // Marked on the canvas and in the inspector, though only errors block a save.
   const marked = useMemo(() => markedIssues(validation), [validation])

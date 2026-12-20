@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { FLOW_FORMAT, type Flow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { adapters } from "./adapters.ts"
+import { outputCatalog } from "./catalog.ts"
 import { describeFlows, describeTrigger, FlowFolder, type FlowEntry } from "./flows.ts"
 import { flowsDir } from "./paths.ts"
 
@@ -13,8 +14,8 @@ const trigger = (fields: Partial<Trigger>): Trigger =>
   ({ id: "start", label: "Start", x: 0, y: 0, join: "any", type: "trigger", source: "manual", config: {}, ...fields })
 
 describe("flows/", () => {
-  it("every flow names adapters, ops and triggers that exist, with args they accept", async () => {
-    const entries = await new FlowFolder(flowsDir, undefined, adapters).list()
+  it("every flow names adapters, ops and triggers that exist, with args they accept, and reads only fields its sources declare", async () => {
+    const entries = await new FlowFolder(flowsDir, undefined, adapters, outputCatalog(adapters)).list()
 
     expect(entries.flatMap(e => (e.ok ? [] : e.issues.map(i => `${e.id} ${i.path}: ${i.message}`)))).toEqual([])
   })
