@@ -25,6 +25,19 @@ it("appends a line with a reason once per Flow, ticket and reason", () => {
   expect(lines.list({})).toHaveLength(2)
 })
 
+it("keeps the same ticket and reason once per trigger, both in append and in the table", () => {
+  const db = openDb(":memory:")
+  const lines = new WatcherLines(db)
+  const skip = { level: "warn" as const, kind: "queue-skip" as const, flowId: "ticket-to-pr", ticket: "PROJ-44", reason: "blocked:PROJ-48", message: "queue skipped PROJ-44" }
+
+  expect(lines.append({ ...skip, at: 1, trigger: "tracker" })).toBe(true)
+  expect(lines.append({ ...skip, at: 2, trigger: "backlog" })).toBe(true)
+  expect(lines.append({ ...skip, at: 3, trigger: "tracker" })).toBe(false)
+  expect(lines.list({})).toHaveLength(2)
+  const indexed = db.$client.prepare("select name from pragma_index_info('watcher_lines_once')").all().map((r: any) => r.name)
+  expect(indexed.sort()).toEqual(["flow_id", "reason", "ticket", "trigger"])
+})
+
 it("searches message, ticket, Flow and trigger in the query, so paging reaches old matches", () => {
   const lines = new WatcherLines(openDb(":memory:"))
   lines.append({ at: 1, level: "warn", kind: "queue-skip", flowId: "ticket-to-pr", trigger: "tracker", ticket: "PROJ-44", runId: "r1", message: "queue skipped PROJ-44: 100% blocked" })
@@ -35,6 +48,17 @@ it("searches message, ticket, Flow and trigger in the query, so paging reaches o
   expect(lines.list({ q: "100%" }).map(l => l.at)).toEqual([1])
   expect(lines.list({ q: "10_%" })).toEqual([])
   expect(lines.list({ runId: "r1", limit: 5 }).map(l => l.at)).toEqual([1])
+})
+
+it("finds a Run's lines by a prefix of its id, as the Runs are found", () => {
+  const lines = new WatcherLines(openDb(":memory:"))
+  lines.append({ at: 1, level: "error", kind: "run-failed", flowId: "ticket-to-pr", runId: "a1b2c3d4-0000", message: "run failed" })
+  lines.append({ at: 2, level: "error", kind: "run-failed", flowId: "ticket-to-pr", runId: "ff00", message: "run failed" })
+  lines.append({ at: 3, level: "error", kind: "run-failed", flowId: "ticket-to-pr", runId: "a1_x", message: "run failed" })
+
+  expect(lines.list({ runId: "a1b2" }).map(l => l.at)).toEqual([1])
+  expect(lines.list({ runId: "a1b2c3d4-0000" }).map(l => l.at)).toEqual([1])
+  expect(lines.list({ runId: "a1_" }).map(l => l.at)).toEqual([3])
 })
 
 it("lists the lines kept after an id, for a follower, and tells the last id", () => {

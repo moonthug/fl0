@@ -137,6 +137,23 @@ describe("LogsPage", () => {
     expect(host.textContent).toContain("the whole output")
   })
 
+  it("keeps the cut output and says so when the whole output can't be fetched", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("/output") ? new Response("{}", { status: 500 }) : new Response(JSON.stringify(url.startsWith("/api/flows") ? [] : { entries })))))
+    const unhandled = vi.fn()
+    process.on("unhandledRejection", unhandled)
+    try {
+      await render({ run: "a1b2c3d4e5", node: "code-review" })
+      await click(host.querySelector('button[aria-label="Show all"]')!)
+      await act(async () => {})
+
+      expect(host.textContent).toContain("the last message")
+      expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/couldn't load the whole output/)
+      expect(unhandled).not.toHaveBeenCalled()
+    } finally {
+      process.off("unhandledRejection", unhandled)
+    }
+  })
+
   it("follows /ws/logs for the same filters, adding new lines in place, and stops while paused", async () => {
     await render({ flow: "ticket-to-pr", level: "warn" })
     const socket = FakeSocket.all.at(-1)!

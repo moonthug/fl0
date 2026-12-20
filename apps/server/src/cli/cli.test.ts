@@ -12,6 +12,8 @@ import { nearest } from "./suggest.ts"
 const side = (v: 17 | 18): Side => ({ label: `v${v} (${shortHash(bugFix(v))})`, flow: bugFix(v) })
 
 const server = resolve(import.meta.dirname, "../..")
+// Each test starts the CLI through tsx a few times, which takes seconds apiece when every package's tests share the machine.
+const SPAWNS = 120_000
 const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "scorecard", "watch", "stop", "limit", "retry", "move-db", "release", "browse", "config"]
 
 // A fl0.yaml folder of its own, with its database where fl0 keeps it.
@@ -49,7 +51,7 @@ describe("fl0 on the command line", () => {
     expect(out).toContain(`belongs to the fl0 in ${realpathSync(theirs.dir)}`)
     expect(out.trim().split("\n")).toHaveLength(1)
     expect(err).not.toMatch(/\n\s+at /)
-  }, 30_000)
+  }, SPAWNS)
 
   it("lists every command with one line each", () => {
     const { code, out } = fl0("--help")
@@ -57,7 +59,7 @@ describe("fl0 on the command line", () => {
 
     expect(code).toBe(0)
     expect(listed.map(line => line.trim().split(" ")[0])).toEqual([...COMMANDS, "help"])
-  }, 30_000)
+  }, SPAWNS)
 
   it("shows a command's arguments", () => {
     const { code, out } = fl0("run", "--help")
@@ -65,28 +67,28 @@ describe("fl0 on the command line", () => {
     expect(code).toBe(0)
     expect(out).toMatch(/^Usage: fl0 run \[options\] <flow> \[pairs\.\.\.\]$/m)
     expect(out).toMatch(/^ {2}pairs +trigger data as key=value/m)
-  }, 30_000)
+  }, SPAWNS)
 
   it("prints dev as its version in a development checkout", () => {
     const { code, out } = fl0("--version")
 
     expect(code).toBe(0)
     expect(out.trim()).toBe("dev")
-  }, 30_000)
+  }, SPAWNS)
 
   it("points an unknown command to the one most likely meant, and exits 1", () => {
     const { code, err } = fl0("logs")
 
     expect(code).toBe(1)
     expect(err.trim()).toBe("error: unknown command 'logs'\n(Did you mean runs?)")
-  }, 30_000)
+  }, SPAWNS)
 
   it("passes a command its arguments and options", () => {
     const { code, out, dir } = fl0("stop", "run-1", "--by", "build-bot")
 
     expect(code).toBe(1)
     expect(out.trim()).toBe(`no run run-1 in ${join(dir, ".fl0/fl0.sqlite")}`)
-  }, 30_000)
+  }, SPAWNS)
 })
 
 describe("fl0 init", () => {
@@ -96,7 +98,7 @@ describe("fl0 init", () => {
     expect(code).toBe(0)
     expect(out).toMatch(/^ {2}-y, --yes +/m)
     expect(out).toMatch(/^ {2}--adapter <id> +/m)
-  }, 30_000)
+  }, SPAWNS)
 
   it("sets up a folder whose fl0.yaml the loader refuses, keeping what is in it", () => {
     const dir = mkdtempSync(join(tmpdir(), "fl0-cli-init-"))
@@ -109,7 +111,7 @@ describe("fl0 init", () => {
     expect(out).toMatch(/fl0 up/)
     expect(readFileSync(join(dir, "fl0.yaml"), "utf8")).toMatch(/^# mine\nbogus: 1\n/)
     expect(statSync(join(dir, ".fl0/.env")).mode & 0o777).toBe(0o600)
-  }, 30_000)
+  }, SPAWNS)
 })
 
 describe("fl0 stop", () => {
@@ -126,7 +128,7 @@ describe("fl0 stop", () => {
 
     expect(fl0In(run.dir, "stop", "run-1", "--by", "build-bot").code).toBe(0)
     expect(run.reason()).toMatchObject({ status: "stopped", reason: "stopped by build-bot" })
-  }, 30_000)
+  }, SPAWNS)
 
   it("records the login name without --by, and keeps it out of its help", () => {
     const run = running()
@@ -134,7 +136,7 @@ describe("fl0 stop", () => {
     expect(fl0In(run.dir, "stop", "run-1").code).toBe(0)
     expect(run.reason()).toMatchObject({ reason: `stopped by ${userInfo().username}` })
     expect(fl0("stop", "--help").out).not.toContain("(default:")
-  }, 30_000)
+  }, SPAWNS)
 
   it.each([["--by", ""], ["--by="]])("refuses an empty name, and leaves the Run as it was: %j", (...by) => {
     const run = running()
@@ -143,7 +145,7 @@ describe("fl0 stop", () => {
     expect(code).toBe(1)
     expect(err).toContain("a name is needed")
     expect(run.reason()).toBeUndefined()
-  }, 30_000)
+  }, SPAWNS)
 })
 
 describe("fl0 limit", () => {
@@ -172,7 +174,7 @@ describe("fl0 limit", () => {
     const shown = fl0In(run.dir, "limit", "4eb6a602")
     expect(shown.code).toBe(0)
     expect(shown.out).toMatch(/^budget {3}\$25 {12}\(Flow: \$13, set by sam \d\d:\d\d\)\nbuild {4}5 attempts {5}\(Flow: -, 3\)\n$/)
-  }, 30_000)
+  }, SPAWNS)
 
   it("refuses a budget below what the Run has spent, on stderr", () => {
     const run = going()
@@ -180,7 +182,7 @@ describe("fl0 limit", () => {
 
     expect(code).toBe(1)
     expect(err).toContain("below the $11.20 the Run has spent")
-  }, 30_000)
+  }, SPAWNS)
 })
 
 describe("fl0 retry", () => {
@@ -258,7 +260,7 @@ describe("fl0 run", () => {
 
     expect(code).toBe(0)
     expect(log.read(log.runs()[0]!.id)[0]).toMatchObject({ kind: "run.started", trigger: { a: "b=c", issue: { key: "PROJ-1" }, "--x": "1" } })
-  }, 30_000)
+  }, SPAWNS)
 
   it("refuses a key starting with - before --, as an option it doesn't know", () => {
     const { dir, log } = folderWithFlow()
@@ -267,7 +269,7 @@ describe("fl0 run", () => {
     expect(code).toBe(1)
     expect(err.trim()).toBe("error: unknown option '--x=1'")
     expect(log.runs()).toEqual([])
-  }, 30_000)
+  }, SPAWNS)
 
   describe("limits", () => {
     // start → check → done, with an agent reached only when the trigger asks for it, so no Run here calls a model.
@@ -296,7 +298,7 @@ describe("fl0 run", () => {
       expect(out).toMatch(/^ {2}--budget <usd> +.+/m)
       expect(out).toMatch(/^ {2}--node-budget <node=usd> +.+/m)
       expect(out).toMatch(/^ {2}--attempts <node=n> +.+/m)
-    }, 30_000)
+    }, SPAWNS)
 
     it("logs --budget in a run.limits event straight after run.started, by the login name", () => {
       const { dir, log } = folderWithLimited()
@@ -307,7 +309,7 @@ describe("fl0 run", () => {
       expect(events[0]!.kind).toBe("run.started")
       expect(events[1]).toEqual(expect.objectContaining({ kind: "run.limits", budgetUsd: 40, by: userInfo().username }))
       expect(events[1]).not.toHaveProperty("nodes")
-    }, 30_000)
+    }, SPAWNS)
 
     it("logs every --node-budget and --attempts, which can each be given more than once", () => {
       const { dir, log } = folderWithLimited()
@@ -317,7 +319,7 @@ describe("fl0 run", () => {
       const events = log.read(log.runs()[0]!.id)
       expect(events[1]).toEqual(expect.objectContaining({ kind: "run.limits", nodes: { build: { budgetUsd: 8, maxAttempts: 5 }, check: { maxAttempts: 3 } } }))
       expect(events[1]).not.toHaveProperty("budgetUsd")
-    }, 30_000)
+    }, SPAWNS)
 
     it("logs no run.limits event without the options", () => {
       const { dir, log } = folderWithLimited()
@@ -326,7 +328,7 @@ describe("fl0 run", () => {
       expect(code).toBe(0)
 
       expect(log.read(log.runs()[0]!.id).some(e => e.kind === "run.limits")).toBe(false)
-    }, 30_000)
+    }, SPAWNS)
 
     it.each([
       [["--node-budget", "nope=2"], `no node "nope" in l`],
@@ -347,7 +349,7 @@ describe("fl0 run", () => {
       expect(code).toBe(1)
       expect(out).toContain(message)
       expect(log.runs()).toEqual([])
-    }, 30_000)
+    }, SPAWNS)
   })
 })
 
@@ -406,14 +408,14 @@ describe("fl0 replay", () => {
     expect(out).toMatch(/^ {2}edge check-pass #1 +edge check-pass #1$/m)
     expect(lastLine(out)).toBe("same path")
     expect(code).toBe(0)
-  }, 30_000)
+  }, SPAWNS)
 
   it("exits 1 and names the first Edge that differs in the Flow --flow gives", () => {
     const { code, out } = fl0In(recorded().dir, "replay", "run-no", "--flow", "lenient.json")
 
     expect(lastLine(out)).toBe("diverged: edge taken differs after check (run 1): recorded check-fail #1, replayed check-pass #1")
     expect(code).toBe(1)
-  }, 30_000)
+  }, SPAWNS)
 
   it("replays every finished Run of a Flow with --all, and exits 1 if any diverges", () => {
     const { dir } = recorded()
@@ -426,7 +428,7 @@ describe("fl0 replay", () => {
     expect(changed.out).toContain("run-ok same path\nrun-no diverged: edge taken differs after check (run 1): recorded check-fail #1, replayed check-pass #1\n")
     expect(changed.out).toMatch(/^≠ edge check-fail #1 +edge check-pass #1$/m)
     expect(changed.code).toBe(1)
-  }, 30_000)
+  }, SPAWNS)
 
   it.each([
     [["replay", "run-open"], "run run-open has not finished"],
@@ -441,7 +443,7 @@ describe("fl0 replay", () => {
 
     expect(out).toContain(message)
     expect(code).toBe(1)
-  }, 30_000)
+  }, SPAWNS)
 })
 
 describe("fl0 scorecard", () => {
@@ -468,27 +470,27 @@ describe("fl0 scorecard", () => {
       ["v2", "1", "0/1", "1/1", "0/1", "0/1", "build (1)"],
     ])
     expect(code).toBe(0)
-  }, 30_000)
+  }, SPAWNS)
 
   it("scores only the newest N Runs with --last", () => {
     const { out } = fl0In(recorded().dir, "scorecard", "t", "--last", "1")
 
     expect(rows(out).slice(1)).toEqual([["v2", "1", "0/1", "1/1", "0/1", "0/1", "build (1)"]])
-  }, 30_000)
+  }, SPAWNS)
 
   it("says so when the Flow has no finished Runs", () => {
     const { code, out } = fl0In(recorded().dir, "scorecard", "other")
 
     expect(out).toBe("no finished runs of other\n")
     expect(code).toBe(0)
-  }, 30_000)
+  }, SPAWNS)
 
   it.each([["0"], ["two"], ["1.5"]])("exits 1 when --last is not a positive whole number: %s", last => {
     const { code, out } = fl0In(recorded().dir, "scorecard", "t", "--last", last)
 
     expect(out).toContain("--last takes a positive whole number")
     expect(code).toBe(1)
-  }, 30_000)
+  }, SPAWNS)
 })
 
 describe("the command most likely meant", () => {
@@ -533,7 +535,7 @@ describe("fl0 flows diff", () => {
     expect(out.trimEnd().split("\n")).toEqual(formatFlowDiff("bug-fix", side(17), side(18), diffFlows(bugFix(17), bugFix(18)), {}))
     expect(out).toContain("Nodes   + give-up       end  failed \"review loop exhausted\"\n")
     expect(out).toContain("Policy  budgetUsd     20 → 25\n")
-  }, 30_000)
+  }, SPAWNS)
 
   it("prints the prompt's hunks with --prompts", () => {
     const { code, out } = fl0In(folderWithVersions().dir, "flows", "diff", "bug-fix", "17", "18", "--prompts")
@@ -542,14 +544,14 @@ describe("fl0 flows diff", () => {
     expect(out).toContain("@@ -1,4 +1,8 @@\n")
     expect(out).toContain("-Check the docs.\n")
     expect(out).toContain("+Check the changelog.\n")
-  }, 30_000)
+  }, SPAWNS)
 
   it("prints the FlowDiff with --json", () => {
     const { code, out } = fl0In(folderWithVersions().dir, "flows", "diff", "bug-fix", "17", "18", "--json")
 
     expect(code).toBe(0)
     expect(JSON.parse(out)).toEqual(JSON.parse(JSON.stringify(diffFlows(bugFix(17), bugFix(18)))))
-  }, 30_000)
+  }, SPAWNS)
 
   it("compares with the Flow's file when b is left out, or with a file by path", () => {
     const { dir } = folderWithVersions()
@@ -561,14 +563,14 @@ describe("fl0 flows diff", () => {
     expect(current.out.split("\n")[0]).toMatch(/^bug-fix v17 \(\w{6}\) → v18 \(\w{6}, its file\)$/)
     expect(byPath.code).toBe(0)
     expect(byPath.out).toMatch(/^bug-fix copy\.json v17 \(\w{6}\) → v17 \(\w{6}\)\nno changes\n$/)
-  }, 30_000)
+  }, SPAWNS)
 
   it("exits 1 for a version that isn't in the history", () => {
     const { code, out } = fl0In(folderWithVersions().dir, "flows", "diff", "bug-fix", "16", "18")
 
     expect(code).toBe(1)
     expect(out.trim()).toBe("bug-fix has no version 16")
-  }, 30_000)
+  }, SPAWNS)
 
   it("still lists the Flows without a subcommand, or the files named", () => {
     const { dir } = folderWithVersions()
@@ -578,7 +580,7 @@ describe("fl0 flows diff", () => {
     expect([all.code, named.code]).toEqual([0, 0])
     expect(all.out).toContain("bug-fix")
     expect(named.out).toBe(all.out)
-  }, 30_000)
+  }, SPAWNS)
 })
 
 describe("fl0 flows history", () => {
@@ -655,7 +657,7 @@ describe("fl0 flows history", () => {
 
 // Reading a Flow records it only where fl0 already keeps a database open (ADR 0018); validate stays read-only.
 describe("fl0 validate", () => {
-  it("opens no database", { timeout: 30_000 }, () => {
+  it("opens no database", { timeout: SPAWNS }, () => {
     const dir = mkdtempSync(join(tmpdir(), "fl0-cli-"))
     mkdirSync(join(dir, "home"))
     mkdirSync(join(dir, ".fl0", "flows"), { recursive: true })

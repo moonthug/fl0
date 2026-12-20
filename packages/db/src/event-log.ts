@@ -25,8 +25,8 @@ export type RunSummary = {
   parent?: RunParent
 }
 
-// What narrows the Runs listed, in the query, so a filtered page doesn't summarise every Run; runId matches by prefix too.
-export type RunFilter = { flowId?: string; runId?: string; before?: number }
+// What narrows the Runs listed, in the query, so a filtered page doesn't summarise every Run; runId matches by prefix, runIds exactly.
+export type RunFilter = { flowId?: string; runId?: string; runIds?: string[]; before?: number }
 
 type Started = Extract<RunEvent, { kind: "run.started" }>
 type Finished = Extract<RunEvent, { kind: "run.finished" }>
@@ -93,11 +93,13 @@ export class SqliteEventLog implements EventLog {
     return this.summaries.runs
   }
 
-  private summarise({ flowId, runId, before }: RunFilter): RunSummary[] {
+  private summarise({ flowId, runId, runIds, before }: RunFilter): RunSummary[] {
+    if (runIds && !runIds.length) return []
     const where = [
       eq(events.kind, "run.started"),
       flowId !== undefined && sql`json_extract(${events.payload}, '$.flowId') = ${flowId}`,
       runId !== undefined && sql`substr(${events.runId}, 1, ${runId.length}) = ${runId}`,
+      runIds !== undefined && inArray(events.runId, runIds),
       before !== undefined && lt(events.at, new Date(before).toISOString()),
     ].filter((w): w is SQL => Boolean(w))
     // Five queries in all, however many runs: their starts, their last finishes, their retries, their costs, and each run's last event.
@@ -151,9 +153,11 @@ export class SqliteEventLog implements EventLog {
     }))
   }
 
-  // The Runs with any event of these kinds, such as a failed Node, so a level filter reads only the Runs it may show.
-  runsWith(kinds: string[]): Set<string> {
-    return new Set(this.db.selectDistinct({ runId: events.runId }).from(events).where(inArray(events.kind, kinds)).all().map(r => r.runId))
+  // The Runs with any event of these kinds, such as a failed Node, so a level filter reads only the Runs it may show; runIds bounds the search.
+  runsWith(kinds: string[], runIds?: string[]): Set<string> {
+    if (runIds && !runIds.length) return new Set()
+    const where = and(inArray(events.kind, kinds), runIds ? inArray(events.runId, runIds) : undefined)
+    return new Set(this.db.selectDistinct({ runId: events.runId }).from(events).where(where).all().map(r => r.runId))
   }
 
   subscribe(runId: string, listener: Listener): () => void {

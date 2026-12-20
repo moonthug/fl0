@@ -11,7 +11,7 @@ export type NodeInfo = { id: string; type: string; label?: string }
 export type LogSources = {
   log: {
     runs(filter?: RunFilter): RunSummary[]
-    runsWith(kinds: string[]): Set<string>
+    runsWith(kinds: string[], runIds?: string[]): Set<string>
     read(runId: string): Stamped[]
     touchedSince(seq: number): { runIds: string[]; seq: number }
     lastSeq(): number
@@ -157,11 +157,10 @@ const FAIL_KINDS = ["node.failed"]
 const WARN_KINDS = ["node.failed", "node.retrying", "node.timed-out"]
 
 // The Runs that may match, narrowed in the store and then on what needs no events, so only those are read.
-function candidates(sources: LogSources, filter: LogFilter, runFilter: RunFilter, only?: Set<string>): RunSummary[] {
+function candidates(sources: LogSources, filter: LogFilter, runFilter: RunFilter): RunSummary[] {
   let runs = sources.log.runs({ ...runFilter, ...(filter.flow && { flowId: filter.flow }), ...(filter.run && { runId: filter.run }) })
-  if (only) runs = runs.filter(r => only.has(r.id))
   if (filter.level !== "all") {
-    const flagged = sources.log.runsWith(filter.level === "fail" ? FAIL_KINDS : WARN_KINDS)
+    const flagged = sources.log.runsWith(filter.level === "fail" ? FAIL_KINDS : WARN_KINDS, runFilter.runIds)
     const loud = filter.level === "fail" ? ["failed"] : ["failed", "stopped"]
     runs = runs.filter(r => loud.includes(r.status) || flagged.has(r.id))
   }
@@ -189,8 +188,8 @@ export class LogFollower {
     const { filter, sources } = this
     const touched = sources.log.touchedSince(this.seq)
     this.seq = touched.seq
-    const ids = new Set(touched.runIds)
-    const runs = ids.size ? candidates(sources, filter, {}, ids) : []
+    // The store narrows to the Runs this tick touched, so a tick never summarises every Run.
+    const runs = touched.runIds.length ? candidates(sources, filter, { runIds: touched.runIds }) : []
     const lines = filter.nodeType ? [] : sources.lines.list({ flowId: filter.flow, runId: filter.run, levels: LEVELS[filter.level], q: filter.q, afterId: this.lineId, limit: LIMIT_MAX })
     this.lineId = Math.max(this.lineId, ...lines.map(l => l.id ?? 0))
 

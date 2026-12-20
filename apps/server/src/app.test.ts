@@ -609,6 +609,18 @@ describe("runs", () => {
     expect(run.subject).toBe("FL0-64 Edge ids follow the node id rule")
   })
 
+  it("masks a secret's bare value in the list of Runs, as on the Run", async () => {
+    const secret = "acme-widgets-pw-9f8e7d"
+    app = createApp({ flows: new FlowFolder(dir, () => [], catalog), versions, skills: () => [], runs: { engine, log, pinning: () => ({ ownRepo: false, unpinned: false }) }, secrets: () => [secret] })
+    log.append({ kind: "run.started", runId: "r-leak", flowId: "demo", flowVersion: 1, trigger: { issue: { key: "PROJ-12", title: `pw ${secret}` } } })
+    log.append({ kind: "run.finished", runId: "r-leak", status: "failed", reason: `login failed for ${secret}` })
+
+    const text = await (await app.request("/api/runs")).text()
+    expect(text).not.toContain(secret)
+    const listed = (JSON.parse(text) as { id: string; subject?: string; reason?: string }[]).find(r => r.id === "r-leak")
+    expect(listed).toMatchObject({ subject: "PROJ-12 pw ****", reason: "login failed for ****" })
+  })
+
   describe("GET /api/runs/:id/flow", () => {
     type RunFlow = { flow: Flow; exact: boolean }
     const runFlow = (runId: string) => app.request(`/api/runs/${runId}/flow`)

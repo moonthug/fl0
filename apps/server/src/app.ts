@@ -344,10 +344,11 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     })
 
     // With each Run's spend and budget in force, so the Runs list draws its meters without a request per Run.
-    app.get("/api/runs", async c => c.json(await runsWithSpend(log, load)))
+    // A Run's subject and reason can quote a secret, so the list is masked as a Run is.
+    const mask = masker(secrets)
+    app.get("/api/runs", async c => c.json((await runsWithSpend(log, load)).map(r => maskDeep(r, mask))))
 
     // The Logs page: Runs from their events, and the watcher's own lines, filtered and paged by time.
-    const mask = masker(secrets)
     const sources = logSources(versions, runs, mask)
     app.get("/api/logs", c => c.json(buildLogs(sources, parseLogFilter(c.req.query()))))
 

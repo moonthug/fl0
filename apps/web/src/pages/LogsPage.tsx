@@ -227,6 +227,7 @@ function RunEntry({ run, nodes, picked }: { run: RunGroup; nodes: NodeLine[]; pi
 function NodeRow({ runId, node, picked }: { runId: string; node: NodeLine; picked: boolean }) {
   const [open, setOpen] = useState(picked)
   const [full, setFull] = useState<string>()
+  const [fullFailed, setFullFailed] = useState(false)
   const ref = useRef<HTMLLIElement>(null)
   const { Icon, className } = STATE_ICON[node.state]
   const failed = node.state === "failed"
@@ -254,8 +255,12 @@ function NodeRow({ runId, node, picked }: { runId: string; node: NodeLine; picke
         <div className="mb-2 ml-7 rounded bg-base-200 p-2">
           <pre className="max-h-96 overflow-auto font-mono text-xs whitespace-pre-wrap">{full ?? node.output}</pre>
           {node.truncated && full === undefined && (
-            <button type="button" aria-label="Show all" className="btn btn-xs btn-ghost mt-1" onClick={() => void fetchNodeOutput(runId, node.nodeId).then(setFull)}>show all</button>
+            <button type="button" aria-label="Show all" className="btn btn-xs btn-ghost mt-1" onClick={() => {
+              setFullFailed(false)
+              fetchNodeOutput(runId, node.nodeId).then(setFull).catch(() => setFullFailed(true))
+            }}>show all</button>
           )}
+          {fullFailed && <span role="alert" className="badge badge-error badge-sm ml-2">couldn't load the whole output</span>}
         </div>
       )}
     </li>

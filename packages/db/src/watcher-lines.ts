@@ -19,7 +19,7 @@ export type WatcherLine = {
   message: string
 }
 
-// q is a case-insensitive search of the message, ticket, Flow and trigger.
+// q is a case-insensitive search of the message, ticket, Flow and trigger; runId matches by prefix, as RunFilter's does.
 export type WatcherLineFilter = { flowId?: string; runId?: string; levels?: WatcherLevel[]; q?: string; before?: number; after?: number; afterId?: number; limit?: number }
 
 // The text taken as it stands: % and _ in a search mean themselves, not LIKE's wildcards.
@@ -54,7 +54,7 @@ export class WatcherLines {
     const like = q ? contains(q) : undefined
     const where = and(
       flowId ? eq(watcherLines.flowId, flowId) : undefined,
-      runId ? eq(watcherLines.runId, runId) : undefined,
+      runId ? sql`substr(${watcherLines.runId}, 1, ${runId.length}) = ${runId}` : undefined,
       levels?.length ? inArray(watcherLines.level, levels) : undefined,
       before !== undefined ? lt(watcherLines.at, before) : undefined,
       after !== undefined ? gt(watcherLines.at, after) : undefined,

@@ -245,6 +245,26 @@ describe("LogFollower", () => {
     expect(runOf(got.find(e => e.kind === "run")).nodes[0]).toMatchObject({ nodeId: "triage", state: "failed", reason: "usage limit" })
     expect(follow.tick()).toEqual([])
   })
+
+  it("asks the store only for the Runs that changed, not every Run, and skips the ask when none did", () => {
+    const s = sources()
+    for (let i = 0; i < 50; i++) s.log.append({ kind: "run.started", runId: `r-many-${i}`, flowId: "pick-next", flowVersion: 1, trigger: {} })
+    const follow = new LogFollower(s, parseLogFilter({ level: "warn" }))
+    const runs = vi.spyOn(s.log, "runs")
+    const runsWith = vi.spyOn(s.log, "runsWith")
+
+    expect(follow.tick()).toEqual([])
+    expect(runs).not.toHaveBeenCalled()
+
+    s.log.append({ kind: "node.failed", runId: "r-many-7", nodeId: "x", reason: "boom", cause: "error" })
+    const got = follow.tick()
+
+    expect(runs).toHaveBeenCalledTimes(1)
+    expect(runs.mock.calls[0]![0]).toMatchObject({ runIds: ["r-many-7"] })
+    expect(runs.mock.results[0]!.value.map((r: { id: string }) => r.id)).toEqual(["r-many-7"])
+    expect(runsWith.mock.calls[0]![1]).toEqual(["r-many-7"])
+    expect(got.map(e => (e.kind === "run" ? e.run.id : ""))).toEqual(["r-many-7"])
+  })
 })
 
 describe("maskSecrets", () => {

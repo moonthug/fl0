@@ -228,12 +228,12 @@ export class Plan {
   // Each blocked ticket's reason, read once while it stays blocked, so a poll doesn't call get_issue for every one.
   private readonly blockers = new Map<number, { reason: SkipReason; at: number }>()
 
-  // As ready, and the tickets in those columns it left out, each with why: not delegated, blocked or held by a label.
+  // As ready, and the tickets it left out, each with why: blocked or held by a label; with a delegate, only that agent's tickets are read, as in ready.
   async readyWithSkips(projectKey: string, state: StateType, delegate?: string, type?: string): Promise<{ ready: Issue[]; skipped: { issue: Issue; reason: SkipReason }[] }> {
     const project = await this.project(projectKey)
-    const memberId = delegate ? project.memberId(delegate) : undefined
+    const handedTo = delegate ? { delegateUserId: project.memberId(delegate) } : {}
     const [columns, blocked] = await Promise.all([
-      Promise.all(project.columnsOf(state).map(columnId => this.list(projectKey, { columnId }))),
+      Promise.all(project.columnsOf(state).map(columnId => this.list(projectKey, { columnId, ...handedTo }))),
       this.list(projectKey, { blocked: "true" }),
     ])
     const blockedIds = new Set(blocked.map(i => i.id))
@@ -244,7 +244,7 @@ export class Plan {
     // A ticket that left the blocked list is read afresh if it comes back; the rest are looked up together.
     const now = Date.now()
     for (const [id, kept] of this.blockers) if (!blockedIds.has(id) || now - kept.at >= BLOCKERS_FRESH_MS) this.blockers.delete(id)
-    const mine = (raw: RawIssue) => !raw.archived && (typeId === undefined || raw.typeId === typeId) && (memberId === undefined || raw.delegateUserId === memberId)
+    const mine = (raw: RawIssue) => !raw.archived && (typeId === undefined || raw.typeId === typeId)
     const unread = columns.flat().filter(raw => mine(raw) && blockedIds.has(raw.id) && !this.blockers.has(raw.id))
     await Promise.all(unread.map(async raw => this.blockers.set(raw.id, { reason: await this.blockedReason(project, raw.id), at: now })))
 
@@ -252,10 +252,9 @@ export class Plan {
       if (raw.archived || (typeId !== undefined && raw.typeId !== typeId)) continue
       const issue = project.toIssue(raw)
       const label = project.labelName(raw.labelIds.find(l => hold.has(l)))
-      const reason: SkipReason | undefined = memberId !== undefined && raw.delegateUserId !== memberId ? { key: "not-delegated", text: `not delegated to ${delegate}` }
-        : blockedIds.has(raw.id) ? this.blockers.get(raw.id)!.reason
-          : label ? { key: `label:${label.toLowerCase()}`, text: `held by the label ${label}` }
-            : undefined
+      const reason: SkipReason | undefined = blockedIds.has(raw.id) ? this.blockers.get(raw.id)!.reason
+        : label ? { key: `label:${label.toLowerCase()}`, text: `held by the label ${label}` }
+          : undefined
       if (reason) skipped.push({ issue, reason })
       else ready.push(issue)
     }

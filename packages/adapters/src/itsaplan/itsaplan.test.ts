@@ -597,7 +597,27 @@ describe("issue.queue", () => {
     return { fake, logs, fired, watch, end, keys: () => fired.map(p => p.issue.key) }
   }
 
-  it("says once why it skipped a ticket: not delegated, blocked or held by a label", async () => {
+  it("with a delegate, asks each column for that agent's tickets and says nothing of anyone else's", async () => {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, onError: e => { throw e }, log: () => {} })
+    const skips: string[] = []
+    const memory = { ...processMemory(), skipped: (ticket: string) => skips.push(ticket) }
+    fake.add({ title: "the person's", delegateUserId: "u-person" })
+    const fired: string[] = []
+    const trigger = adapter.triggers["issue.queue"]!
+    const stop = trigger.watch(trigger.config.parse({ project: "TST", delegate: "fl0-bot" }), p => { fired.push((p as any).issue.key); return undefined }, memory)
+    await vi.advanceTimersByTimeAsync(0)
+
+    const columnCalls = fake.calls.filter(c => c.tool === "list_issues" && c.args.columnId !== undefined)
+    expect(columnCalls.length).toBeGreaterThan(0)
+    for (const c of columnCalls) expect(c.args.delegateUserId).toBe("u-bot")
+    expect(fired).toEqual([])
+    expect(skips).toEqual([])
+    stop()
+  })
+
+  it("says once why it skipped a ticket: blocked or held by a label", async () => {
     vi.useFakeTimers()
     const fake = fakePlan()
     const adapter = createItsaplan({ client: async () => fake.client, onError: e => { throw e }, log: () => {} })
@@ -612,7 +632,6 @@ describe("issue.queue", () => {
     await vi.advanceTimersByTimeAsync(0)
 
     expect(skips.sort()).toEqual([
-      "TST-1 not-delegated: not delegated to fl0-bot",
       "TST-3 blocked:TST-2: blocked by TST-2 (open)",
       "TST-4 label:parked: held by the label Parked",
     ])

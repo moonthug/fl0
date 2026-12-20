@@ -134,6 +134,9 @@ describe("runs, narrowed", () => {
     expect(ids({ before: 0 })).toEqual([])
     expect(log.runs({ runId: "a2" })[0]).toMatchObject({ status: "failed" })
     expect(ids({})).toEqual(["a2", "b1", "a1"])
+    expect(ids({ runIds: ["a1"] })).toEqual(["a1"])
+    expect(ids({ runIds: ["a2", "b1"], flowId: "ticket-to-pr" })).toEqual(["a2"])
+    expect(ids({ runIds: [] })).toEqual([])
   })
 
   it("names the Runs with an event of the given kinds", () => {
@@ -142,5 +145,8 @@ describe("runs, narrowed", () => {
     log.append({ kind: "node.started", runId: "r2", nodeId: "a" })
 
     expect([...log.runsWith(["node.failed", "node.retrying"])]).toEqual(["r1"])
+    log.append({ kind: "node.failed", runId: "r3", nodeId: "a", reason: "x", cause: "error" })
+    expect([...log.runsWith(["node.failed"], ["r3", "r2"])]).toEqual(["r3"])
+    expect([...log.runsWith(["node.failed"], [])]).toEqual([])
   })
 })

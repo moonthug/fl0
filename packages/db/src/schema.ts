@@ -103,4 +103,4 @@ export const watcherLines = sqliteTable("watcher_lines", {
   runId: text("run_id"),
   reason: text("reason"),
   message: text("message").notNull(),
-}, t => [index("watcher_lines_at").on(t.at), uniqueIndex("watcher_lines_once").on(t.flowId, t.ticket, t.reason)])
+}, t => [index("watcher_lines_at").on(t.at), uniqueIndex("watcher_lines_once").on(t.flowId, t.trigger, t.ticket, t.reason)])
