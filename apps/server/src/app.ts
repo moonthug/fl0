@@ -76,12 +76,15 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
 
   app.get("/api/flows", async c => {
     const entries = await flows.list()
+    // A graph read from a file is history too, though it never runs (ADR 0018).
+    for (const e of entries) if (e.ok) versions.see(e.flow, { source: "file" })
 
     return c.json(entries.map(e => ({ id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id })))
   })
 
   app.get("/api/flows/:id", async c => {
     const entry = await flows.get(c.req.param("id"))
+    if (entry?.ok) versions.see(entry.flow, { source: "file" })
 
     return entry ? c.json(entry) : c.json({ error: "not found" }, 404)
   })
@@ -112,9 +115,12 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     // A new Flow's first save is sent at version 0, which never existed, so it has no parent.
     const parentVersion = isRecord(rest) && Number.isInteger(rest.version) && (rest.version as number) > 0 ? (rest.version as number) : undefined
 
+    // The draft was loaded from the file at parentVersion, so the file before this save is the parent graph.
+    const before = parentVersion === undefined ? undefined : await flows.get(id)
+    const parent = before?.ok && before.flow.version === parentVersion ? versions.see(before.flow, { source: "file" }) : undefined
     const result = await flows.save(id, rest)
     if (result.ok) {
-      versions.record(result.flow, { source: "canvas", by: osUser(), note, parentVersion })
+      versions.see(result.flow, { source: "canvas", by: osUser(), note, parentVersion, ...(parent?.hash && { parentHash: parent.hash }) })
 
       return c.json({ id, ok: true, flow: result.flow })
     }
@@ -284,7 +290,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       const summary = log.runs().find(r => r.id === id)
       if (!summary) return c.json({ error: "not found" }, 404)
 
-      const flow = versions.forRun(id) ?? versions.get(summary.flowId, summary.flowVersion)?.flow
+      const flow = (summary.flowHash && versions.get(summary.flowId, summary.flowVersion, summary.flowHash)?.flow) || versions.forRun(id) || versions.get(summary.flowId, summary.flowVersion)?.flow
       if (flow) return c.json({ flow, exact: true })
 
       const entry = await flows.get(summary.flowId)

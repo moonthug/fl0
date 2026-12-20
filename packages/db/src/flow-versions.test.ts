@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { openDb } from "./client.ts"
-import { FlowVersions } from "./flow-versions.ts"
+import { FlowVersions, flowHash } from "./flow-versions.ts"
 import { flows, runFlows } from "./schema.ts"
 
 const flow = (version: number, name = "Demo") =>
@@ -12,14 +12,22 @@ const flow = (version: number, name = "Demo") =>
 
 const run = { source: "run" } as const
 
-describe("FlowVersions", () => {
-  it("keeps every saved version of a flow, newest first, with its graph", () => {
-    const versions = new FlowVersions(openDb(":memory:"))
-    versions.record(flow(1), run)
-    versions.record(flow(2, "Renamed"), run)
-    versions.record({ ...flow(1), id: "other" }, run)
+describe("flowHash", () => {
+  it("is 12 hex characters, the same for one graph under two versions, and another for another graph", () => {
+    expect(flowHash(flow(14))).toMatch(/^[0-9a-f]{12}$/)
+    expect(flowHash(flow(15))).toBe(flowHash(flow(14)))
+    expect(flowHash(flow(14, "Renamed"))).not.toBe(flowHash(flow(14)))
+  })
+})
 
-    expect(versions.list("demo").map(v => v.version)).toEqual([2, 1])
+describe("FlowVersions", () => {
+  it("keeps every seen version of a flow, newest first, with its graph and hash", () => {
+    const versions = new FlowVersions(openDb(":memory:"))
+    versions.see(flow(1), run)
+    versions.see(flow(2, "Renamed"), run)
+    versions.see({ ...flow(1), id: "other" }, run)
+
+    expect(versions.list("demo").map(v => [v.version, v.hash])).toEqual([[2, flowHash(flow(2, "Renamed"))], [1, flowHash(flow(1))]])
     expect(versions.get("demo", 2)?.flow.name).toBe("Renamed")
     expect(versions.get("demo", 3)).toBeUndefined()
   })
@@ -27,59 +35,67 @@ describe("FlowVersions", () => {
   it("reads a version saved before human nodes took several channels in today's shape", () => {
     const versions = new FlowVersions(openDb(":memory:"))
     const old = { ...flow(1), format: undefined, nodes: [...flow(1).nodes, { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ok?", timeoutMin: 5, x: 0, y: 0 }] }
-    versions.record(old as unknown as Flow, run)
+    versions.see(old as unknown as Flow, run)
 
     expect(versions.get("demo", 1)?.flow.nodes[1]).toMatchObject({ channels: [{ type: "ui" }] })
     expect(versions.list("demo")[0]?.flow.nodes[1]).not.toHaveProperty("channel")
   })
 
-  it("records a version once, however often a run starts on it", () => {
+  it("records a graph once, however often it is seen", () => {
     const versions = new FlowVersions(openDb(":memory:"))
 
-    expect(versions.recordOnce(flow(1), run).flow).toEqual(flow(1))
-    versions.recordOnce(flow(1), run)
+    expect(versions.see(flow(1), run).flow).toEqual(flow(1))
+    versions.see(flow(1), { source: "file" })
 
-    expect(versions.list("demo")).toHaveLength(1)
+    expect(versions.list("demo")).toMatchObject([{ source: "run" }])
   })
 
-  it("records a version once when two processes record it on the same fl0.db", () => {
+  it("records a graph once when two processes see it on the same fl0.db", () => {
     const path = join(mkdtempSync(join(tmpdir(), "fl0-versions-")), "fl0.db")
     const a = new FlowVersions(openDb(path))
     const b = new FlowVersions(openDb(path))
 
-    a.recordOnce(flow(1), run)
-    expect(b.recordOnce(flow(1), run).flow).toEqual(flow(1))
+    a.see(flow(1), run)
+    expect(b.see(flow(1), run).flow).toEqual(flow(1))
 
     expect(a.list("demo")).toHaveLength(1)
   })
 
-  it("keeps the first graph recorded for a version, and a run's own graph beside it", () => {
+  it("keeps two graphs seen under one version, and finds each by its hash", () => {
     const versions = new FlowVersions(openDb(":memory:"))
-    versions.recordOnce(flow(1), run)
+    versions.see(flow(1), run)
 
     // The file was edited without raising its version.
-    expect(versions.recordOnce(flow(1, "Edited"), run).flow.name).toBe("Demo")
-    versions.pinRun("run-2", flow(1, "Edited"))
+    const edited = versions.see(flow(1, "Edited"), { source: "file" })
+
+    expect(edited).toMatchObject({ version: 1, source: "file", hash: flowHash(flow(1, "Edited")) })
+    expect(versions.list("demo").map(v => v.flow.name).sort()).toEqual(["Demo", "Edited"])
+    expect(versions.get("demo", 1, flowHash(flow(1, "Edited")))?.flow.name).toBe("Edited")
+    expect(versions.get("demo", 1, flowHash(flow(1)))?.flow.name).toBe("Demo")
+    expect(versions.get("demo", 1, "000000000000")).toBeUndefined()
+  })
+
+  it("gives the first graph seen for a version when asked without a hash", () => {
+    const versions = new FlowVersions(openDb(":memory:"))
+    versions.see(flow(1), run)
+    versions.see(flow(1, "Saved"), { source: "canvas" })
 
     expect(versions.get("demo", 1)?.flow.name).toBe("Demo")
+  })
+
+  it("still reads a run's own graph, kept before runs named theirs by hash", () => {
+    const versions = new FlowVersions(openDb(":memory:"))
+    versions.pinRun("run-2", flow(1, "Edited"))
+
     expect(versions.forRun("run-2")?.name).toBe("Edited")
     expect(versions.forRun("run-1")).toBeUndefined()
   })
 
-  it("keeps the first graph when the canvas saves a version a run already recorded", () => {
-    const versions = new FlowVersions(openDb(":memory:"))
-    versions.recordOnce(flow(1), run)
-
-    versions.record(flow(1, "Saved"), { source: "canvas" })
-
-    expect(versions.list("demo").map(v => v.flow.name)).toEqual(["Demo"])
-  })
-
   it("records who saved a version, why, and what it was saved from", () => {
     const versions = new FlowVersions(openDb(":memory:"))
-    const origin = { source: "canvas", by: "dev", note: "Review loop gives up after 3 rounds", parentVersion: 1 } as const
+    const origin = { source: "canvas", by: "dev", note: "Review loop gives up after 3 rounds", parentVersion: 1, parentHash: flowHash(flow(1)) } as const
 
-    expect(versions.record({ ...flow(2), id: "bug-fix" }, origin)).toMatchObject(origin)
+    expect(versions.see({ ...flow(2), id: "bug-fix" }, origin)).toMatchObject(origin)
 
     expect(versions.get("bug-fix", 2)).toMatchObject(origin)
     expect(versions.list("bug-fix")[0]).toMatchObject(origin)
@@ -87,9 +103,43 @@ describe("FlowVersions", () => {
 
   it("reads an origin's missing parts as null", () => {
     const versions = new FlowVersions(openDb(":memory:"))
-    versions.recordOnce({ ...flow(1), id: "bug-fix" }, { source: "run" })
+    versions.see({ ...flow(1), id: "bug-fix" }, { source: "run" })
 
-    expect(versions.get("bug-fix", 1)).toMatchObject({ source: "run", by: null, note: null, parentVersion: null })
+    expect(versions.get("bug-fix", 1)).toMatchObject({ source: "run", by: null, note: null, parentVersion: null, parentHash: null })
+  })
+
+  describe("a row written before graphs were hashed", () => {
+    const legacy = (db: ReturnType<typeof openDb>, graph: unknown = flow(1)) =>
+      db.insert(flows).values({ id: "demo", version: 1, graph, savedAt: "2026-01-01T00:00:00.000Z" }).run()
+    const rawGraph = (db: ReturnType<typeof openDb>) => db.$client.prepare("SELECT graph FROM flows").pluck().all()
+
+    it("is read with its hash filled, written once into that column, and its graph left as stored", () => {
+      const db = openDb(":memory:")
+      legacy(db)
+      const before = rawGraph(db)
+      const versions = new FlowVersions(db)
+
+      expect(versions.list("demo")).toMatchObject([{ version: 1, hash: flowHash(flow(1)) }])
+      expect(db.select().from(flows).get()?.hash).toBe(flowHash(flow(1)))
+      expect(rawGraph(db)).toEqual(before)
+      expect(versions.get("demo", 1, flowHash(flow(1)))?.flow).toEqual(flow(1))
+    })
+
+    it("isn't recorded again when its graph is seen", () => {
+      const db = openDb(":memory:")
+      legacy(db)
+
+      expect(new FlowVersions(db).see(flow(1), { source: "file" })).toMatchObject({ savedAt: "2026-01-01T00:00:00.000Z", hash: flowHash(flow(1)) })
+      expect(db.select().from(flows).all()).toHaveLength(1)
+    })
+
+    it("keeps a null hash, and stays listed, when its graph no longer parses", () => {
+      const db = openDb(":memory:")
+      legacy(db, { ...flow(1), format: 999 })
+
+      expect(new FlowVersions(db).list("demo")).toMatchObject([{ version: 1, hash: null }])
+      expect(db.select().from(flows).get()?.hash).toBeNull()
+    })
   })
 
   describe("a graph stored in an older format", () => {
@@ -107,7 +157,7 @@ describe("FlowVersions", () => {
     it("reads in the current format from the history and from a run's own graph, with the rows left as stored", () => {
       const db = openDb(":memory:")
       const versions = new FlowVersions(db)
-      versions.record(old as unknown as Flow, run)
+      versions.see(old as unknown as Flow, run)
       versions.pinRun("run-1", old as unknown as Flow)
 
       for (const read of [versions.get("demo", 1)?.flow, versions.list("demo")[0]?.flow, versions.forRun("run-1")]) {
@@ -120,7 +170,7 @@ describe("FlowVersions", () => {
 
     it("returns a graph from a newer format as stored, for the engine to refuse", () => {
       const versions = new FlowVersions(openDb(":memory:"))
-      versions.record({ ...old, format: FLOW_FORMAT + 1 } as unknown as Flow, run)
+      versions.see({ ...old, format: FLOW_FORMAT + 1 } as unknown as Flow, run)
 
       expect(versions.get("demo", 1)?.flow).toEqual({ ...old, format: FLOW_FORMAT + 1 })
     })

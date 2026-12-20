@@ -87,7 +87,9 @@ describe("PUT /api/flows/:id", () => {
     expect(text.endsWith("}\n")).toBe(true)
     expect(Object.keys(JSON.parse(text))).toEqual(["id", "name", "version", "format", "policy", "workspace", "nodes", "edges"])
     expect(Object.keys(JSON.parse(text).edges[0])).toEqual(["id", "from", "to", "port"])
-    expect(versions.list("demo").map(v => [v.version, v.flow.name])).toEqual([[2, "Renamed"]])
+    const [saved, parent] = versions.list("demo")
+    expect([saved, parent].map(v => [v?.version, v?.flow.name, v?.source])).toEqual([[2, "Renamed", "canvas"], [1, handWritten.name, "file"]])
+    expect(saved?.parentHash).toBe(parent?.hash)
   })
 
   it("refuses a stale save with 409 and leaves the file alone", async () => {
@@ -100,7 +102,7 @@ describe("PUT /api/flows/:id", () => {
     expect(res.status).toBe(409)
     expect(await answer(res)).toMatchObject({ ok: false, version: 2 })
     expect(readFileSync(join(dir, "demo.json"), "utf8")).toBe(before)
-    expect(versions.list("demo")).toHaveLength(1)
+    expect(versions.list("demo").map(v => v.version)).toEqual([2, 1])
   })
 
   it("lets only one of two saves of the same version through", async () => {
@@ -186,6 +188,40 @@ describe("PUT /api/flows/:id", () => {
   })
 })
 
+describe("reading a Flow records its graph in the history (ADR 0018)", () => {
+  let dir: string
+  let versions: FlowVersions
+  let app: ReturnType<typeof createApp>
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "fl0-flows-"))
+    writeFileSync(join(dir, "demo.json"), JSON.stringify(handWritten))
+    writeFileSync(join(dir, "broken.json"), JSON.stringify({ id: "broken" }))
+    versions = new FlowVersions(openDb(":memory:"))
+    app = createApp({ flows: new FlowFolder(dir, () => [], catalog), versions, skills: () => [] })
+  })
+
+  it("keeps a hand edit that didn't change the version beside the graph read before it", async () => {
+    await app.request("/api/flows/demo")
+    await app.request("/api/flows/demo")
+    expect(versions.list("demo")).toMatchObject([{ version: 1, source: "file" }])
+
+    writeFileSync(join(dir, "demo.json"), JSON.stringify({ ...handWritten, nodes: handWritten.nodes.map(n => (n.id === "say" ? { ...n, cmd: ["node", "-e", "1"] } : n)) }))
+    await app.request("/api/flows/demo")
+
+    const [read, edited] = versions.list("demo")
+    expect(edited).toMatchObject({ version: 1, source: "file" })
+    expect(edited?.hash).not.toBe(read?.hash)
+  })
+
+  it("records every valid Flow the list reads, and nothing for one that isn't valid", async () => {
+    await app.request("/api/flows")
+
+    expect(versions.list("demo")).toMatchObject([{ version: 1, source: "file" }])
+    expect(versions.list("broken")).toEqual([])
+  })
+})
+
 describe("runs", () => {
   let app: ReturnType<typeof createApp>
   let dir: string
@@ -220,11 +256,12 @@ describe("runs", () => {
     await post()
     expect(versions.list("demo").map(v => [v.version, v.source])).toEqual([[1, "run"]])
 
-    // The file is edited without raising its version: the history keeps its graph, the new run its own.
+    // The file is edited without raising its version: the history keeps both graphs, and each run names its own by hash.
     writeFileSync(join(dir, "demo.json"), JSON.stringify({ ...handWritten, name: "Edited" }))
     const edited = ((await (await post()).json()) as { runId: string }).runId
 
-    expect(versions.list("demo").map(v => v.flow.name)).toEqual([handWritten.name])
+    expect(versions.list("demo").map(v => v.flow.name)).toEqual([handWritten.name, "Edited"])
+    expect(versions.forRun(edited)).toBeUndefined()
     const shown = async (runId: string) => (await (await app.request(`/api/runs/${runId}/flow`)).json()) as { flow: Flow; exact: boolean }
     expect(await shown(first)).toMatchObject({ flow: { name: handWritten.name }, exact: true })
     expect(await shown(edited)).toMatchObject({ flow: { name: "Edited" }, exact: true })
@@ -519,7 +556,7 @@ describe("runs", () => {
     }
 
     it("serves the flow at the version the run ran, however the file has changed since", async () => {
-      versions.record(await demo(), { source: "canvas" })
+      versions.see(await demo(), { source: "canvas" })
       const { runId } = (await (await start("demo")).json()) as { runId: string }
       await finished(runId)
       writeFileSync(join(dir, "demo.json"), JSON.stringify({ ...handWritten, name: "Edited", version: 2 }))
@@ -579,9 +616,12 @@ describe("GET /api/flows/:id/versions", () => {
     expect((await put({ ...bugFix, note: "Review loop gives up after 3 rounds" })).status).toBe(200)
     expect((await put({ ...bugFix, version: 2, name: "Bug fix v3" })).status).toBe(200)
 
-    expect(await history()).toEqual([
-      { version: 3, savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: null, parentVersion: 2 },
-      { version: 2, savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: "Review loop gives up after 3 rounds", parentVersion: 1 },
+    const [v3, v2, v1] = (await history()) as { hash: string }[]
+    expect([v3, v2, v1]).toEqual([
+      { version: 3, hash: expect.stringMatching(/^[0-9a-f]{12}$/), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: null, parentVersion: 2, parentHash: v2!.hash },
+      { version: 2, hash: expect.any(String), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: "Review loop gives up after 3 rounds", parentVersion: 1, parentHash: v1!.hash },
+      // The file the first save was drawn from, seen as the parent.
+      { version: 1, hash: expect.any(String), savedAt: expect.any(String), source: "file", by: null, note: null, parentVersion: null, parentHash: null },
     ])
   })
 
@@ -595,7 +635,7 @@ describe("GET /api/flows/:id/versions", () => {
     expect((await put({ ...bugFix, note: 3 })).status).toBe(400)
     await put({ ...bugFix, note: "  " })
 
-    expect(await history()).toMatchObject([{ version: 2, note: null }])
+    expect(await history()).toMatchObject([{ version: 2, note: null }, { version: 1, source: "file" }])
   })
 
   it("serves one version with its graph, and 404 for one the history lacks", async () => {
@@ -621,8 +661,8 @@ describe("GET /api/flows/:id/versions", () => {
     await put({ ...bugFix, note: "First" })
 
     expect((await put({ ...bugFix, note: "Stale" })).status).toBe(409)
-    expect(await history()).toMatchObject([{ version: 2, note: "First" }])
-    expect(await history()).toHaveLength(1)
+    expect(await history()).toMatchObject([{ version: 2, note: "First" }, { version: 1, source: "file" }])
+    expect(await history()).toHaveLength(2)
   })
 })
 

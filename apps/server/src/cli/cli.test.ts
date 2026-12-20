@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
@@ -156,7 +156,7 @@ describe("fl0 limit", () => {
   // A Run nobody drives, on a Flow version fl0.db recorded, that has spent $11.20.
   const going = () => {
     const folder = newFolder()
-    new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite"))).record(flow, { source: "canvas" })
+    new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite"))).see(flow, { source: "canvas" })
     folder.log.append({ kind: "run.started", runId: "4eb6a602-0000-4000-8000-000000000000", flowId: "t", flowVersion: 1, trigger: {} })
     folder.log.append({ kind: "node.finished", runId: "4eb6a602-0000-4000-8000-000000000000", nodeId: "build", output: {}, costUsd: 11.2 })
 
@@ -444,8 +444,8 @@ describe("fl0 flows diff", () => {
   const folderWithVersions = () => {
     const folder = newFolder()
     const versions = new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite")))
-    versions.record(bugFix(17), { source: "canvas" })
-    versions.record(bugFix(18), { source: "canvas" })
+    versions.see(bugFix(17), { source: "canvas" })
+    versions.see(bugFix(18), { source: "canvas" })
     writeFileSync(join(folder.dir, ".fl0", "flows", "bug-fix.json"), JSON.stringify(bugFix(18)))
 
     return folder
@@ -504,4 +504,25 @@ describe("fl0 flows diff", () => {
     expect(all.out).toContain("bug-fix")
     expect(named.out).toBe(all.out)
   }, 30_000)
+})
+
+// Reading a Flow records it only where fl0 already keeps a database open (ADR 0018); validate stays read-only.
+describe("fl0 validate", () => {
+  it("opens no database", { timeout: 30_000 }, () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-cli-"))
+    mkdirSync(join(dir, "home"))
+    mkdirSync(join(dir, ".fl0", "flows"), { recursive: true })
+    writeFileSync(join(dir, "fl0.yaml"), "")
+    writeFileSync(join(dir, ".fl0", "flows", "bug-fix.json"), JSON.stringify({
+      id: "bug-fix", name: "Bug fix", version: 1, policy: { budgetUsd: 1 },
+      nodes: [{ type: "trigger", id: "start", label: "Go", source: "manual", x: 0, y: 0 }, { type: "end", id: "done", label: "Done", x: 0, y: 0 }],
+      edges: [{ id: "s-d", from: "start", to: "done" }],
+    }))
+
+    const { code, out } = fl0In(dir, "validate")
+
+    expect(code, out).toBe(0)
+    expect(existsSync(join(dir, ".fl0", "fl0.sqlite"))).toBe(false)
+    expect(readdirSync(join(dir, ".fl0")).filter(f => /sqlite|\.db/.test(f))).toEqual([])
+  })
 })

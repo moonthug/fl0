@@ -22,4 +22,4 @@ A Flow lives in two places: its JSON file in the folder's `flows/`, and the rows
 
 - Losing `fl0.db` loses the history, not the Flows; git still holds every committed version.
 - A version saved on the canvas but never committed is in the history and not in git, and one edited in a file and committed without a Run is in git and not in the history until something records it.
-- `(id, version)` stays unique for now, so two different graphs saved under one version keep only the first; content hashes are to lift that.
+- `(id, version)` stays unique for now, so two different graphs saved under one version keep only the first; content hashes are to lift that. [ADR 0018](0018-a-run-names-the-graph-it-ran-by-its-content-hash.md) does: rows are unique by `(id, version, hash)`.

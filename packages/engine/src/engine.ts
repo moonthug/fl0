@@ -56,11 +56,11 @@ export class Engine {
 
   constructor(private readonly options: EngineOptions) {}
 
-  // `parent` is set for a child Run, by the subflow node that starts it.
-  start(flow: Flow, trigger: unknown, parent?: RunParent): string {
+  // `parent` is set for a child Run, by the subflow node that starts it; `flowHash` is given by the caller, which keeps the history.
+  start(flow: Flow, trigger: unknown, parent?: RunParent, flowHash?: string): string {
     const runId = randomUUID()
     this.flows.set(runId, current(flow))
-    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, trigger, ...(parent && { parent }) })
+    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, ...(flowHash && { flowHash }), trigger, ...(parent && { parent }) })
 
     return runId
   }

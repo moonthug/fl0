@@ -34,7 +34,7 @@ export function resolveRun(log: SqliteEventLog, ref: string): Resolved {
 
 // The Run's state on the Flow version it started on, or why it can't be read.
 async function stateOf(log: SqliteEventLog, load: FlowLoader, run: RunSummary): Promise<RunState | string> {
-  const flow = await load(run.flowId, run.flowVersion, run.id)
+  const flow = await load(run.flowId, run.flowVersion, run.id, run.flowHash)
 
   return flow ? new RunState(flow, run.id, log.read(run.id)) : `${run.flowId} v${run.flowVersion} can't be found`
 }

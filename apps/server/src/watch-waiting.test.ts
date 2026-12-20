@@ -358,7 +358,9 @@ describe("fl0 watch with runs waiting on a person", () => {
       await vi.waitFor(() => expect([status(c.log, first), status(c.log, second)]).toEqual(["succeeded", "succeeded"]))
       expect(nodesRun(c.log, first)).toEqual(["start", "ask", "next", "done"])
       expect(nodesRun(c.log, second)).toEqual(["start", "ask", "late", "done"])
-      expect(c.versions.list("ask-watch")).toHaveLength(1)
+      // Both graphs under v1 are kept, as variants, and each run named its own by hash rather than pinning a copy.
+      expect(new Set(c.versions.list("ask-watch").map(v => `${v.version}·${v.hash}`)).size).toBe(2)
+      expect([c.versions.forRun(first), c.versions.forRun(second)]).toEqual([undefined, undefined])
     })
 
     it("records the Flow for a run started by hand too, as fl0 run does", () => {

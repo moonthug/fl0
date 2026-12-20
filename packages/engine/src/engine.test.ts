@@ -56,6 +56,15 @@ describe("Engine", () => {
   const path = (runId: string) =>
     log.read(runId).flatMap(e => (e.kind === "node.started" ? [e.nodeId] : []))
 
+  it("names the graph a Run started on by the hash it is given, and leaves it out when there is none", () => {
+    const f = retryFlow(1, 1)
+    const named = engine.start(f, {}, undefined, "77d2e0a1b2c3")
+    const unnamed = engine.start(f, {})
+
+    expect(log.read(named)[0]).toMatchObject({ kind: "run.started", flowHash: "77d2e0a1b2c3" })
+    expect(log.read(unnamed)[0]).not.toHaveProperty("flowHash")
+  })
+
   describe("judge decisions", () => {
     const judged = (choice: string, reasoning: string) => {
       const prompts: string[] = []

@@ -253,7 +253,7 @@ describe("human nodes on the server", () => {
     // Version 1 is recorded as it was saved before channels; the file has moved on, so the loader uses the stored one.
     const versions = new FlowVersions(openDb(join(dir, "versions.db")))
     const old = { ...ask, edges: [...ask.edges.filter(e => e.id !== "ask-late"), { id: "ask-again", from: "ask", to: "ask", on: "timeout", maxTraversals: 1 }] }
-    versions.record(old as unknown as Flow, { source: "canvas" })
+    versions.see(old as unknown as Flow, { source: "canvas" })
     writeFileSync(join(dir, "ask-flow.json"), JSON.stringify({ ...ask, version: 2 }))
     const { log, human } = boot(() => Date.now() + 31 * 60_000, {}, versions)
     const runId = "old-run"
@@ -275,7 +275,7 @@ describe("human nodes on the server", () => {
   const waitingOnStored = (stored: unknown) => {
     const db = openDb(join(dir, "versions.db"))
     const versions = new FlowVersions(db)
-    versions.record(stored as Flow, { source: "canvas" })
+    versions.see(stored as Flow, { source: "canvas" })
     writeFileSync(join(dir, "ask-flow.json"), JSON.stringify({ ...ask, version: 2 }))
     const booted = boot(undefined, {}, versions)
     const runId = "old-run"
