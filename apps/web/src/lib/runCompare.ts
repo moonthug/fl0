@@ -91,6 +91,35 @@ export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
   return stats
 }
 
+// What one visit of a Node did: its outcome, its output, and the last thing it said.
+export type VisitView = { status: NodeCompareStatus; output?: unknown; port?: string; reason?: string; lastMessage?: string }
+
+// Each visit in order; as in nodeStats, the start after node.retrying is another try of the same visit.
+export function nodeVisits(events: RunEventView[], nodeId: string): VisitView[] {
+  const visits: VisitView[] = []
+  let retrying = false
+
+  for (const e of events) {
+    if (e.nodeId !== nodeId) continue
+    const ended = e as Ended & { entry?: { kind: string; text?: string } }
+    if (e.kind === "node.started") {
+      if (!retrying || !visits.length) visits.push({ status: "running" })
+      retrying = false
+      continue
+    }
+    const visit = visits.at(-1)
+    if (!visit) continue
+    if (e.kind === "node.log" && ended.entry?.kind === "text" && ended.entry.text) visit.lastMessage = ended.entry.text
+    else if (e.kind === "node.finished") Object.assign(visit, { status: "finished", output: ended.output, port: ended.port })
+    else if (e.kind === "node.timed-out") Object.assign(visit, { status: "finished", output: { reason: ended.reason, kind: "timeout" }, port: ended.port ?? "timeout" })
+    else if (e.kind === "node.failed") Object.assign(visit, { status: "failed", reason: ended.reason })
+    else if (e.kind === "node.waiting") visit.status = "waiting"
+    else if (e.kind === "node.retrying") retrying = true
+  }
+
+  return visits
+}
+
 // Nodes in the order a Run first reached them.
 function pathOf(events: RunEventView[]): string[] {
   const seen = new Set<string>()

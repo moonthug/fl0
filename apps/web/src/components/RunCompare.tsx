@@ -3,8 +3,8 @@ import { ArrowLeft, ArrowRight, CircleCheck, CircleUser, CircleX, Link2, Loader,
 import { useEffect, useMemo, useState } from "react"
 import { api, type RunFlow } from "../lib/api.ts"
 import {
-  compareRuns, deltaTone, formatDelta, lineDiff, outputText, shortDuration, versionsCompareHref, versionsDiffer,
-  type CompareRow, type DeltaTone, type DiffLine, type NodeCompareStatus, type NodeStats, type Side,
+  compareRuns, deltaTone, nodeVisits, formatDelta, lineDiff, outputText, shortDuration, versionsCompareHref, versionsDiffer,
+  type CompareRow, type DeltaTone, type DiffLine, type NodeCompareStatus, type NodeStats, type Side, type VisitView,
 } from "../lib/runCompare.ts"
 import { runDurationMs } from "../lib/runList.ts"
 import type { RunDetail } from "../lib/runLog.ts"
@@ -99,7 +99,7 @@ export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose():
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
         <CompareTable rows={pickedRow ? rows.filter(r => r === pickedRow || OPENED_ROWS.has(deltaTone(r.delta))) : rows} a={a.run} b={b.run} picked={picked} onPick={id => setPicked(p => (p === id ? undefined : id))} />
-        {pickedRow && <NodeOutputs row={pickedRow} a={a.run} b={b.run} onClose={() => setPicked(undefined)} />}
+        {pickedRow && <NodeOutputs key={pickedRow.nodeId} row={pickedRow} a={a.run} b={b.run} onClose={() => setPicked(undefined)} />}
       </div>
     </main>
   )
@@ -246,46 +246,85 @@ const OUTCOME: Record<NodeCompareStatus, string> = {
   "not reached": "badge badge-sm badge-ghost",
 }
 
-// The picked Node's last output in each Run, side by side; for text, the lines that differ are lit.
+type OutputMode = "message" | "fields"
+
+const MODES: [OutputMode, string][] = [["message", "Last message"], ["fields", "Output fields"]]
+
+// Full class strings, so Tailwind sees them whole.
+const TOGGLE = { on: "join-item btn btn-xs btn-active", off: "join-item btn btn-xs btn-ghost" }
+
+// What a visit shows: its last words, or its output; undefined when it has neither.
+function visitText(visit: VisitView | undefined, mode: OutputMode): string | undefined {
+  if (!visit) return undefined
+  if (mode === "message" && visit.lastMessage) return visit.lastMessage
+  // A visit that failed has no output; its last words, if any, still say what it did.
+  return visit.output === undefined ? (mode === "message" ? visit.lastMessage : undefined) : outputText(visit.output)
+}
+
+// The picked Node in each Run, at the same visit (or a Run's last, if it had fewer), side by side; the lines that differ are lit.
 function NodeOutputs({ row, a, b, onClose }: { row: CompareRow; a: RunDetail; b: RunDetail; onClose(): void }) {
-  const left = outputText(row.a.output)
-  const right = outputText(row.b.output)
-  const diff = lineDiff(left, right)
+  const visits = useMemo(() => ({ a: nodeVisits(a.events, row.nodeId), b: nodeVisits(b.events, row.nodeId) }), [a, b, row.nodeId])
+  const most = Math.max(visits.a.length, visits.b.length)
+  const [picked, setPicked] = useState<number>()
+  const [mode, setMode] = useState<OutputMode>("message")
+  const visit = picked ?? most
+  // A Run that never reached the Node has no visit to show.
+  const shown = { a: Math.min(visit, visits.a.length), b: Math.min(visit, visits.b.length) }
+  const text = { a: visitText(visits.a[shown.a - 1], mode), b: visitText(visits.b[shown.b - 1], mode) }
+  const diff = lineDiff(text.a ?? "", text.b ?? "")
   const lines = { a: diff.filter(l => l.kind !== "added"), b: diff.filter(l => l.kind !== "removed") }
 
   return (
     <section className="mt-3 flex flex-col gap-2" aria-label="Node outputs">
       <div className="flex items-center gap-2">
         <h2 className="font-bold">{row.label}</h2>
-        <span className="text-sm text-base-content/50">output · last visit of each</span>
+        <span className="text-sm text-base-content/50">output · {picked ? `visit ${picked}` : "last visit of each"}</span>
         <span className="flex-1" />
+        <div role="group" aria-label="Show" className="join rounded-box border border-base-300">
+          {MODES.map(([m, label]) => (
+            <button key={m} type="button" className={m === mode ? TOGGLE.on : TOGGLE.off} aria-pressed={m === mode} onClick={() => setMode(m)}>{label}</button>
+          ))}
+        </div>
+        {most > 1 && (
+          <div role="group" aria-label="Visit" className="join items-center rounded-box border border-base-300">
+            <span className="px-2 text-xs text-base-content/60" aria-hidden>visit</span>
+            {Array.from({ length: most }, (_, i) => i + 1).map(n => (
+              <button key={n} type="button" className={n === visit ? TOGGLE.on : TOGGLE.off} aria-pressed={n === visit} onClick={() => setPicked(n)}>{n}</button>
+            ))}
+          </div>
+        )}
         <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Close outputs"><X size={16} /></button>
       </div>
       <div className="grid grid-cols-2 divide-x divide-base-300 rounded-box border border-base-300">
         {SIDES.map(side => {
-          const stats = row[side]
           const run = side === "a" ? a : b
+          const at = shown[side]
+          const v = visits[side][at - 1]
 
           return (
             <div key={side} data-output={side} className="min-w-0">
-              <div className="flex items-center gap-2 border-b border-base-300 px-3 py-2 text-sm">
+              <div className="flex items-center gap-2 border-b border-base-300 px-3 py-2 text-sm" data-visit-head>
                 <SideMark side={side} />
                 <span className="font-mono font-semibold">{run.id.slice(0, 8)}</span>
-                {stats.outputVisit && <span className="text-base-content/60">visit {stats.outputVisit} of {stats.visits}</span>}
-                <span className={OUTCOME[stats.status]} title={stats.reason}>{stats.reason ?? (stats.port ? `→ ${stats.port}` : stats.status)}</span>
+                {v && <span className="text-base-content/60">visit {at} of {visits[side].length}</span>}
+                <span className={OUTCOME[v?.status ?? "not reached"]} title={v?.reason}>{v?.reason ?? (v?.port ? `→ ${v.port}` : v?.status ?? "not reached")}</span>
               </div>
-              {stats.outputVisit === undefined
-                ? <p className="p-3 font-mono text-base-content/40">—</p>
-                : (
-                  <pre className="overflow-x-auto py-2 font-mono text-sm">
-                    {lines[side].map((line, i) => (
-                      <div key={i} className={LINE[line.kind]} data-line={line.kind}>
-                        <span className="w-10 shrink-0 select-none pr-3 text-right text-base-content/40">{i + 1}</span>
-                        <span className="whitespace-pre-wrap">{line.text}</span>
-                      </div>
-                    ))}
-                  </pre>
-                )}
+              {!v && <p className="p-3 font-mono text-base-content/40">—</p>}
+              {v && text[side] === undefined && (
+                <p className="flex items-center gap-2 p-3 font-mono text-sm text-base-content/50" data-no-output>
+                  <Minus size={14} aria-hidden />no output{v.reason ? ` · ${v.reason}` : ""}
+                </p>
+              )}
+              {v && text[side] !== undefined && (
+                <pre className="overflow-x-auto py-2 font-mono text-sm">
+                  {lines[side].map((line, i) => (
+                    <div key={i} className={LINE[line.kind]} data-line={line.kind}>
+                      <span className="w-10 shrink-0 select-none pr-3 text-right text-base-content/40">{i + 1}</span>
+                      <span className="whitespace-pre-wrap">{line.text}</span>
+                    </div>
+                  ))}
+                </pre>
+              )}
             </div>
           )
         })}

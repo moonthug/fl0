@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compareRuns, deltaTone, formatDelta, lineDiff, nodeStats, outputText, versionsCompareHref, versionsDiffer } from "./runCompare.ts"
+import { compareRuns, deltaTone, formatDelta, lineDiff, nodeStats, nodeVisits, outputText, versionsCompareHref, versionsDiffer } from "./runCompare.ts"
 import type { RunDetail, RunEventView } from "./runLog.ts"
 
 let seq = 0
@@ -63,6 +63,28 @@ describe("nodeStats", () => {
 
   it("says a Node no visit reached is not reached", () => {
     expect(nodeStats(b.events, "pr")).toMatchObject({ status: "not reached", visits: 0, costUsd: 0 })
+  })
+})
+
+describe("nodeVisits", () => {
+  it("gives each visit its own status, output, reason and last message, a retry staying in its visit", () => {
+    const events = [
+      ev(0, { kind: "node.started", nodeId: "review" }),
+      ev(1, { kind: "node.log", nodeId: "review", entry: { kind: "text", text: "Looking." } }),
+      ev(2, { kind: "node.log", nodeId: "review", entry: { kind: "text", text: "Looks fine." } }),
+      ev(3, { kind: "node.finished", nodeId: "review", costUsd: 1, output: { approved: true }, port: "yes" }),
+      ev(4, { kind: "node.started", nodeId: "review" }),
+      ev(5, { kind: "node.retrying", nodeId: "review", reason: "crashed" }),
+      ev(6, { kind: "node.started", nodeId: "review" }),
+      ev(7, { kind: "node.log", nodeId: "review", entry: { kind: "text", text: "Pages break." } }),
+      ev(8, { kind: "node.failed", nodeId: "review", reason: "out of tries" }),
+    ]
+
+    expect(nodeVisits(events, "review")).toEqual([
+      { status: "finished", output: { approved: true }, port: "yes", lastMessage: "Looks fine." },
+      { status: "failed", reason: "out of tries", lastMessage: "Pages break." },
+    ])
+    expect(nodeVisits(events, "review")).toHaveLength(nodeStats(events, "review").visits)
   })
 })
 

@@ -44,7 +44,10 @@ beforeEach(() => {
     ev(0, { kind: "node.started", nodeId: "lint" }),
     ev(0, { kind: "node.failed", nodeId: "lint", reason: "red" }),
     ...visit("build", 0, 540, 3.4),
-    ...[0, 1, 2, 3].flatMap(i => visit("review", 600 + i * 100, 650 + i * 100, 1.475, "Reviewed.\nPages break.\napproved: false")),
+    ...[0, 1, 2].flatMap(i => visit("review", 600 + i * 100, 650 + i * 100, 1.475, "Reviewed.\nPages break.\napproved: false")),
+    ev(900, { kind: "node.started", nodeId: "review" }),
+    ev(920, { kind: "node.log", nodeId: "review", entry: { kind: "text", text: "Gave up." } }),
+    ev(950, { kind: "node.failed", nodeId: "review", reason: "out of tries", costUsd: 1.475 }),
   ]))
 })
 afterEach(() => {
@@ -113,11 +116,43 @@ describe("RunCompare", () => {
     expect(host.querySelector("[data-versions]")).toBeNull()
   })
 
-  it("opens a row's output for both Runs, with a line diff", async () => {
+  const openReview = async () => {
     await mount()
     act(() => row("Code review").dispatchEvent(new MouseEvent("click", { bubbles: true })))
 
-    const panel = host.querySelector("[aria-label='Node outputs']")!
+    return host.querySelector("[aria-label='Node outputs']")!
+  }
+  const press = (panel: Element, label: string) => {
+    const button = [...panel.querySelectorAll("button")].find(b => b.textContent === label)!
+    act(() => button.click())
+  }
+
+  it("opens each Run's last visit, its badge and its words from that same visit", async () => {
+    const panel = await openReview()
+    const head = (side: string) => panel.querySelector(`[data-output=${side}] [data-visit-head]`)!.textContent
+
+    expect(head("a")).toContain("visit 1 of 1")
+    expect(head("b")).toContain("visit 4 of 4")
+    expect(head("b")).toContain("out of tries")
+    expect(panel.textContent).toContain("output · last visit of each")
+    expect(panel.querySelector("[data-output=b]")!.textContent).toContain("Gave up.")
+  })
+
+  it("says a visit has no output under Output fields, with why", async () => {
+    const panel = await openReview()
+    press(panel, "Output fields")
+
+    expect(panel.querySelector("[data-output=b] [data-no-output]")!.textContent).toContain("no output · out of tries")
+    expect(panel.querySelector("[data-output=a]")!.textContent).toContain("approved: true")
+  })
+
+  it("picks an earlier visit, a Run with fewer visits showing its last", async () => {
+    const panel = await openReview()
+    expect([...panel.querySelectorAll("[aria-label=Visit] button")].map(b => b.textContent)).toEqual(["1", "2", "3", "4"])
+    press(panel, "3")
+
+    expect(panel.querySelector("[data-output=b] [data-visit-head]")!.textContent).toContain("visit 3 of 4")
+    expect(panel.querySelector("[data-output=a] [data-visit-head]")!.textContent).toContain("visit 1 of 1")
     expect(panel.querySelector("[data-output=a] [data-line=removed]")!.textContent).toContain("Looks fine.")
     expect(panel.querySelector("[data-output=b] [data-line=added]")!.textContent).toContain("Pages break.")
     expect(panel.querySelector("[data-output=a] [data-line=same]")!.textContent).toContain("Reviewed.")
