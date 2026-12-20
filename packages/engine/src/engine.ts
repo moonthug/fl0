@@ -4,7 +4,7 @@ import { isFailure, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, type
 import type { EventLog, NodeLimits, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
-import { RunState, failureKindOf } from "./state.ts"
+import { RunState, endOf, failureKindOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
 // "let-go" is a run its engine stopped driving without finishing it: it stays running in the log for the next engine.
@@ -203,7 +203,7 @@ export class Engine {
     const flow = this.flowOf(runId)
 
     return this.serial(runId, async () => {
-      if (this.options.log.read(runId).some(e => e.kind === "run.finished")) return undefined
+      if (endOf(this.options.log.read(runId))) return undefined
       for (const w of this.state(flow, runId).waiting()) this.closeAsks(runId, w.nodeId, w.asks, reason)
       const stopped = new AbortController()
       stopped.abort(reason)
@@ -621,8 +621,8 @@ const current = (flow: Flow): Flow => {
 // Whether a Run, as its state stands, can be retried, or with the limits given; refusals use the words fl0 retry prints.
 export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest, "by"> = {}): Retryable {
   const id = short(state.runId)
-  const ended = state.events.findLast(e => e.kind === "run.finished")
-  if (!state.finished || ended?.kind !== "run.finished") return { ok: false, reason: `run ${id} is still ${state.waiting().length ? "waiting" : "running"}; there is nothing to retry yet` }
+  const ended = endOf(state.events)
+  if (!state.finished || !ended) return { ok: false, reason: `run ${id} is still ${state.waiting().length ? "waiting" : "running"}; there is nothing to retry yet` }
   if (ended.status === "succeeded") return { ok: false, reason: `run ${id} succeeded; there is nothing to retry` }
 
   const node = from ?? state.stoppedAt()

@@ -2,7 +2,7 @@ import { userInfo } from "node:os"
 import { Hono } from "hono"
 import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
 import { versionSummary, type Db, type FlowVersions, type SqliteEventLog } from "@fl0/db"
-import { channelRegistry, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
+import { channelRegistry, endOf, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
 import { SuggestRequest, type AdapterCatalog, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
 import { channelCatalog } from "./catalog.ts"
@@ -346,17 +346,20 @@ export function createServer(deps: AppDeps): { app: Hono; injectWebSocket: NodeW
       onOpen: (_event, ws) => {
         if (!log) return ws.close(1011, "no engine")
 
+        // Read and subscribe in one tick, so no event falls between them.
+        const past = log.read(runId)
+        if (!past.length) return ws.close(4404, "no such run")
+        // A run.finished from before a retry is replayed but doesn't end the socket (ADR 0015).
+        const end = endOf(past)
+        const retried = past.findLast(e => e.kind === "run.retried")?.seq ?? 0
         const send = (e: Stamped) => {
           ws.send(JSON.stringify(e))
-          if (e.kind === "run.finished") {
+          if (e.kind === "run.finished" && e.seq > retried) {
             unsubscribe()
             ws.close(1000, "run finished")
           }
         }
-        // Read and subscribe in one tick, so no event falls between them.
-        const past = log.read(runId)
-        if (!past.length) return ws.close(4404, "no such run")
-        if (!past.some(e => e.kind === "run.finished")) unsubscribe = log.subscribe(runId, send)
+        if (!end) unsubscribe = log.subscribe(runId, send)
         past.forEach(send)
       },
       onClose: () => unsubscribe(),

@@ -247,4 +247,11 @@ function retried(flow: Flow, view: Stamped[], from: string): Stamped[] {
   })
 }
 
+// The run.finished that ends the Run as its log stands: one before the last run.retried ended it only until then (ADR 0015).
+export function endOf(events: Stamped[]): Of<"run.finished"> | undefined {
+  const retried = events.findLast(e => e.kind === "run.retried")?.seq ?? 0
+
+  return events.findLast((e): e is Of<"run.finished"> => e.kind === "run.finished" && e.seq > retried)
+}
+
 const defined = (limits: NodeLimits | undefined): NodeLimits => Object.fromEntries(Object.entries(limits ?? {}).filter(([, v]) => v !== undefined))

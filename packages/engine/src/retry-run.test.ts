@@ -131,6 +131,22 @@ describe("retrying a Run that didn't succeed", () => {
     expect(new RunState(abc(), runId, log.read(runId)).spentUsd).toBe(4)
   })
 
+  it("stops a retried Run that is waiting on a person, though its log has a run.finished from before the retry", async () => {
+    const ask = { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, ...at }
+    const f = abc([{ id: "c-ask", from: "c", to: "ask" }], {}, [ask])
+    const e = engine({ b: 1 })
+    const runId = e.start(f, {})
+    await e.run(runId)
+
+    const retried = await e.retry(runId, { by: "alex" })
+    if (retried.kind !== "retrying") throw new Error(retried.reason)
+    expect(await retried.done).toMatchObject({ status: "waiting" })
+
+    expect(await e.stop(runId, "stopped by alex")).toMatchObject({ status: "stopped" })
+    expect(finished(runId)).toMatchObject({ status: "stopped", reason: "stopped by alex" })
+    expect(new RunState(f, runId, log.read(runId)).waiting()).toEqual([])
+  })
+
   describe("refuses", () => {
     it("a Run that succeeded", async () => {
       const e = engine({})

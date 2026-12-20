@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { RunAnswers, RunChanges, RunLeases, RunStops, flowHash, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
-import { LetGo, NotWaitingError, RunState, type AnswerSource, type Engine, type Retried, type RetryRequest, type RunOutcome, type SubflowExecutorOptions } from "@fl0/engine"
+import { LetGo, NotWaitingError, RunState, endOf, type AnswerSource, type Engine, type Retried, type RetryRequest, type RunOutcome, type SubflowExecutorOptions } from "@fl0/engine"
 import type { Flow, HumanAnswer } from "@fl0/graph"
 import { answerProblem } from "./answers.ts"
 import type { FlowFolder } from "./flows.ts"
@@ -143,7 +143,7 @@ export class HumanWaits {
         if (err instanceof NotWaitingError) return
         console.error(`run ${runId} failed:`, err)
         // Finish it in the log, so it isn't listed as running and its sockets close.
-        if (!this.deps.log.read(runId).some(e => e.kind === "run.finished")) {
+        if (!endOf(this.deps.log.read(runId))) {
           this.deps.log.append({ kind: "run.finished", runId, status: "failed", reason: (err as Error).message })
         }
       },
@@ -223,7 +223,7 @@ export class HumanWaits {
     this.controllers.get(runId)!.abort(reason)
     const run = this.deps.log.runs().find(r => r.id === runId)
     if (run && (this.deps.engine.knows(runId) || (await this.adopt(run)))) return this.track(runId, this.deps.engine.stop(runId, reason))
-    if (run && !this.deps.log.read(runId).some(e => e.kind === "run.finished")) this.deps.log.append({ kind: "run.finished", runId, status: "stopped", reason })
+    if (run && !endOf(this.deps.log.read(runId))) this.deps.log.append({ kind: "run.finished", runId, status: "stopped", reason })
     this.settle(runId)
   }
 

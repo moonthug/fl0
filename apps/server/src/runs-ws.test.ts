@@ -81,6 +81,34 @@ describe("/ws/runs/:id", () => {
     expect(runs).toContainEqual(expect.objectContaining({ id: runId, status: "succeeded" }))
   })
 
+  it("follows a retried Run past the run.finished from before its retry, to its new end", async () => {
+    const runId = "r-ws-retried"
+    for (const e of [
+      { kind: "run.started", flowId: "demo", flowVersion: 1, trigger: {} },
+      { kind: "node.started", nodeId: "wait" }, { kind: "node.failed", nodeId: "wait", reason: "broke" },
+      { kind: "run.finished", status: "failed" },
+      { kind: "run.retried", from: "wait", by: "alex" },
+    ]) log.append({ ...e, runId } as never)
+
+    const seen: Message[] = []
+    await new Promise<void>((resolve, reject) => {
+      const ws = new WebSocket(`ws://localhost:${port}/ws/runs/${runId}`)
+      ws.onmessage = m => {
+        seen.push(JSON.parse(String(m.data)) as Message)
+        // The replay is in; what follows has to come through the subscription.
+        if (seen.length === 5) {
+          log.append({ kind: "node.started", runId, nodeId: "wait" })
+          log.append({ kind: "run.finished", runId, status: "succeeded" })
+        }
+      }
+      ws.onclose = () => resolve()
+      ws.onerror = () => reject(new Error("socket error"))
+    })
+
+    expect(seen.map(e => e.kind)).toEqual(["run.started", "node.started", "node.failed", "run.finished", "run.retried", "node.started", "run.finished"])
+    expect(seen.at(-1)).toMatchObject({ status: "succeeded" })
+  })
+
   it("closes a socket for a run that does not exist", async () => {
     const code = await new Promise<number>(resolve => {
       const ws = new WebSocket(`ws://localhost:${port}/ws/runs/nope`)
