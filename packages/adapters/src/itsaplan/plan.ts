@@ -99,6 +99,12 @@ export class Project {
     return column
   }
 
+  // A column a ticket is still open in: neither completed nor canceled.
+  isOpenColumn(columnId: number): boolean {
+    const column = this.raw.columns.find(c => c.id === columnId)
+    return Boolean(column) && column!.stateType !== "completed" && column!.stateType !== "canceled"
+  }
+
   columnsOf(state: StateType): number[] {
     return this.raw.columns.filter(c => c.stateType === state).map(c => c.id)
   }
@@ -235,7 +241,7 @@ export class Plan {
       const issue = project.toIssue(raw)
       const label = project.labelName(raw.labelIds.find(l => hold.has(l)))
       const reason: SkipReason | undefined = memberId !== undefined && raw.delegateUserId !== memberId ? { key: "not-delegated", text: `not delegated to ${delegate}` }
-        : blockedIds.has(raw.id) ? { key: "blocked", text: "blocked by an open ticket" }
+        : blockedIds.has(raw.id) ? await this.blockedReason(project, raw.id)
           : label ? { key: `label:${label.toLowerCase()}`, text: `held by the label ${label}` }
             : undefined
       if (reason) skipped.push({ issue, reason })
@@ -244,4 +250,23 @@ export class Plan {
 
     return { ready: ready.sort(byQueueOrder), skipped }
   }
+
+  // Which open tickets block this one, from its links; each blocker is in the key, so a new one is a new reason.
+  private async blockedReason(project: Project, issueId: number): Promise<SkipReason> {
+    const full = (await this.client.call("get_issue", { issueId })) as { links?: RawLink[] }
+    const by = (full.links ?? [])
+      .filter(l => l.kind === "blocks" && l.direction === "inward" && !l.issue.archived && project.isOpenColumn(l.issue.columnId))
+      .map(l => l.issue.identifier)
+      .sort()
+    if (!by.length) return { key: "blocked", text: "blocked by an open ticket" }
+
+    return { key: `blocked:${by.join(",")}`, text: `blocked by ${by.map(key => `${key} (open)`).join(", ")}` }
+  }
+}
+
+// One of an issue's relations as get_issue gives it; a blocker reads as kind blocks, direction inward.
+interface RawLink {
+  kind: string
+  direction: "inward" | "outward"
+  issue: { identifier: string; columnId: number; archived?: boolean }
 }

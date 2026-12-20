@@ -102,3 +102,18 @@ describe("SqliteEventLog", () => {
     expect(log.spending()).toEqual(new Map([["r1", { spentUsd: 3.25, budgetUsd: 25 }], ["r2", { spentUsd: 0 }]]))
   })
 })
+
+describe("touchedSince", () => {
+  it("names the Runs with events after a seq, and the last seq, for a follower in any process", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    expect(log.touchedSince(0)).toEqual({ runIds: [], seq: 0 })
+    log.append({ kind: "node.started", runId: "r1", nodeId: "a" })
+    const { seq } = log.touchedSince(0)
+    log.append({ kind: "node.started", runId: "r2", nodeId: "a" })
+    log.append({ kind: "node.finished", runId: "r2", nodeId: "a", output: {}, costUsd: 0 })
+
+    expect(log.touchedSince(seq)).toEqual({ runIds: ["r2"], seq: 3 })
+    expect(log.touchedSince(3)).toEqual({ runIds: [], seq: 3 })
+    expect(log.lastSeq()).toBe(3)
+  })
+})

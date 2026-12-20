@@ -9,7 +9,7 @@ export type LogFilter = { flow?: string; run?: string; level: LogLevel; nodeType
 export type NodeInfo = { id: string; type: string; label?: string }
 
 export type LogSources = {
-  log: { runs(): RunSummary[]; read(runId: string): Stamped[] }
+  log: { runs(): RunSummary[]; read(runId: string): Stamped[]; touchedSince(seq: number): { runIds: string[]; seq: number }; lastSeq(): number }
   lines: WatcherLines
   // The Flow's Nodes as the Run ran them, for each line's label and type.
   nodesOf(run: RunSummary): NodeInfo[]
@@ -135,12 +135,32 @@ function runEntry(sources: LogSources, run: RunSummary, filter: LogFilter): LogE
   return { kind: "run", at, run: group, nodes }
 }
 
-function keepLine(line: WatcherLine, filter: LogFilter): boolean {
-  if (filter.nodeType) return false
-  if (filter.run && line.runId !== filter.run) return false
-  if (!filter.q) return true
+const runMatches = (run: RunSummary, filter: LogFilter) => (!filter.flow || run.flowId === filter.flow) && (!filter.run || run.id === filter.run || run.id.startsWith(filter.run))
 
-  return [line.message, line.ticket, line.flowId, line.trigger].join("\n").toLowerCase().includes(filter.q)
+const watcherEntry = (line: WatcherLine): LogEntry => ({ kind: "watcher", at: line.at, line: { ...line, message: maskSecrets(line.message) } })
+
+// What /ws/logs sends while live: from where it starts, each tick gives the Runs with new events, whole, and the new watcher lines, filtered.
+// It reads the database rather than listening, so it sees what a fl0 watch in another process appends.
+export class LogFollower {
+  private seq: number
+  private lineId: number
+
+  constructor(private readonly sources: LogSources, private readonly filter: LogFilter) {
+    this.seq = sources.log.lastSeq()
+    this.lineId = sources.lines.lastId()
+  }
+
+  tick(): LogEntry[] {
+    const { filter, sources } = this
+    const touched = sources.log.touchedSince(this.seq)
+    this.seq = touched.seq
+    const ids = new Set(touched.runIds)
+    const runs = ids.size ? sources.log.runs().filter(r => ids.has(r.id) && runMatches(r, filter)) : []
+    const lines = filter.nodeType ? [] : sources.lines.list({ flowId: filter.flow, runId: filter.run, levels: LEVELS[filter.level], q: filter.q, afterId: this.lineId, limit: LIMIT_MAX })
+    this.lineId = Math.max(this.lineId, ...lines.map(l => l.id ?? 0))
+
+    return [...runs.flatMap(r => runEntry(sources, r, filter) ?? []), ...lines.map(watcherEntry)].sort((a, b) => b.at - a.at)
+  }
 }
 
 // One page of the Logs page, newest first: each Run with its Node lines, from the events it already logs, and the watcher's own lines.
@@ -148,10 +168,12 @@ function keepLine(line: WatcherLine, filter: LogFilter): boolean {
 export function buildLogs(sources: LogSources, filter: LogFilter): { entries: LogEntry[]; next?: number } {
   const before = filter.before ?? Infinity
   const runs = sources.log.runs()
-    .filter(r => (!filter.flow || r.flowId === filter.flow) && (!filter.run || r.id === filter.run || r.id.startsWith(filter.run)) && Date.parse(r.startedAt) < before)
+    .filter(r => runMatches(r, filter) && Date.parse(r.startedAt) < before)
     .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
-  const lines = sources.lines.list({ flowId: filter.flow, levels: LEVELS[filter.level], ...(filter.before !== undefined && { before: filter.before }), limit: LIMIT_MAX })
-    .filter(line => keepLine(line, filter))
+  // The store does the filtering, so a page is filled from matching lines however old; one more than a page tells whether there are more.
+  const lines = filter.nodeType ? [] : sources.lines.list({
+    flowId: filter.flow, runId: filter.run, levels: LEVELS[filter.level], q: filter.q, ...(filter.before !== undefined && { before: filter.before }), limit: filter.limit + 1,
+  })
 
   const entries: LogEntry[] = []
   let r = 0
@@ -162,7 +184,7 @@ export function buildLogs(sources: LogSources, filter: LogFilter): { entries: Lo
     if (!run && !line) break
     if (line && (!run || line.at > Date.parse(run.startedAt))) {
       l++
-      entries.push({ kind: "watcher", at: line.at, line: { ...line, message: maskSecrets(line.message) } })
+      entries.push(watcherEntry(line))
       continue
     }
     r++

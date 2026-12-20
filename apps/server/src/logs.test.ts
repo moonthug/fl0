@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SqliteEventLog, WatcherLines, openDb } from "@fl0/db"
 import type { RunEvent } from "@fl0/engine"
-import { buildLogs, nodeOutput, parseLogFilter, type LogEntry, type LogSources } from "./logs.ts"
+import { LogFollower, buildLogs, nodeOutput, parseLogFilter, type LogEntry, type LogSources } from "./logs.ts"
 import { maskSecrets } from "./mask.ts"
 
 const NODES = [
@@ -16,7 +16,7 @@ afterEach(() => vi.useRealTimers())
 // Each step a second after the last, so the order is certain.
 const tick = () => vi.setSystemTime(Date.now() + 1000)
 
-function sources(): LogSources {
+function sources(): LogSources & { log: SqliteEventLog } {
   const db = openDb(":memory:")
   const log = new SqliteEventLog(db)
   const lines = new WatcherLines(db)
@@ -102,11 +102,43 @@ describe("buildLogs", () => {
     expect(ids(second.entries)).toEqual(["r-bad", "queue-skip"])
   })
 
+  it("finds a watcher line older than a page's worth of others by search and by Run", () => {
+    const s = sources()
+    for (let i = 0; i < 600; i++) s.lines.append({ at: Date.now() + 10_000 + i, level: "info", kind: "watching", flowId: "bug-fix", message: `watching tick ${i}` })
+    s.lines.append({ at: 5, level: "info", kind: "started", flowId: "ticket-to-pr", runId: "r-old", ticket: "PROJ-7", message: "ticket-to-pr: started run r-old for PROJ-7" })
+
+    expect(ids(buildLogs(s, parseLogFilter({ q: "proj-7", limit: "3" })).entries)).toEqual(["started"])
+    expect(ids(buildLogs(s, parseLogFilter({ run: "r-old", limit: "3" })).entries)).toEqual(["started"])
+  })
+
   it("gives a Node's whole output, masked", () => {
     const out = nodeOutput(sources().log.read("r-bad"), "tests")
 
     expect(out.length).toBeGreaterThan(5000)
     expect(out).not.toContain("ghp_")
+  })
+})
+
+describe("LogFollower", () => {
+  it("gives only what arrived since it started, as the filters allow: a Run's new events, whole, and new watcher lines", () => {
+    const s = sources()
+    const follow = new LogFollower(s, parseLogFilter({ flow: "ticket-to-pr", level: "warn" }))
+    expect(follow.tick()).toEqual([])
+
+    tick()
+    s.log.append({ kind: "run.started", runId: "r-new", flowId: "ticket-to-pr", flowVersion: 1, trigger: { issue: { key: "PROJ-20", title: "New" } } })
+    s.log.append({ kind: "node.started", runId: "r-new", nodeId: "triage" })
+    s.log.append({ kind: "node.failed", runId: "r-new", nodeId: "triage", reason: "usage limit", cause: "error" })
+    s.log.append({ kind: "run.started", runId: "r-other", flowId: "pick-next", flowVersion: 1, trigger: { cron: "* * * * *" } })
+    s.log.append({ kind: "node.started", runId: "r-ok", nodeId: "late" })
+    s.lines.append({ at: Date.now(), level: "warn", kind: "queue-skip", flowId: "ticket-to-pr", ticket: "PROJ-50", reason: "label:parked", message: "queue skipped PROJ-50: held by the label Parked" })
+    s.lines.append({ at: Date.now(), level: "info", kind: "watching", flowId: "ticket-to-pr", message: "watching ticket-to-pr" })
+    s.lines.append({ at: Date.now(), level: "error", kind: "start-failed", flowId: "bug-fix", message: "bug-fix: could not start a run" })
+
+    const got = follow.tick()
+    expect(got.map(e => (e.kind === "run" ? e.run.id : e.line.ticket)).sort()).toEqual(["PROJ-50", "r-new"])
+    expect(runOf(got.find(e => e.kind === "run")).nodes[0]).toMatchObject({ nodeId: "triage", state: "failed", reason: "usage limit" })
+    expect(follow.tick()).toEqual([])
   })
 })
 

@@ -613,7 +613,7 @@ describe("issue.queue", () => {
 
     expect(skips.sort()).toEqual([
       "TST-1 not-delegated: not delegated to fl0-bot",
-      "TST-3 blocked: blocked by an open ticket",
+      "TST-3 blocked:TST-2: blocked by TST-2 (open)",
       "TST-4 label:parked: held by the label Parked",
     ])
     stop()

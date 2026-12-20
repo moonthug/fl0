@@ -24,3 +24,25 @@ it("appends a line with a reason once per Flow, ticket and reason", () => {
   expect(lines.append({ ...skip, at: 3, reason: "label:on-hold" })).toBe(true)
   expect(lines.list({})).toHaveLength(2)
 })
+
+it("searches message, ticket, Flow and trigger in the query, so paging reaches old matches", () => {
+  const lines = new WatcherLines(openDb(":memory:"))
+  lines.append({ at: 1, level: "warn", kind: "queue-skip", flowId: "ticket-to-pr", trigger: "tracker", ticket: "PROJ-44", runId: "r1", message: "queue skipped PROJ-44: 100% blocked" })
+  for (let i = 2; i < 700; i++) lines.append({ at: i, level: "info", kind: "watching", flowId: "bug-fix", message: `watching ${i}` })
+
+  expect(lines.list({ q: "proj-44", limit: 5 }).map(l => l.at)).toEqual([1])
+  expect(lines.list({ q: "TRACKER" }).map(l => l.at)).toEqual([1])
+  expect(lines.list({ q: "100%" }).map(l => l.at)).toEqual([1])
+  expect(lines.list({ q: "10_%" })).toEqual([])
+  expect(lines.list({ runId: "r1", limit: 5 }).map(l => l.at)).toEqual([1])
+})
+
+it("lists the lines kept after an id, for a follower, and tells the last id", () => {
+  const lines = new WatcherLines(openDb(":memory:"))
+  expect(lines.lastId()).toBe(0)
+  lines.append({ at: 1, level: "info", kind: "start", message: "one" })
+  const last = lines.lastId()
+  lines.append({ at: 2, level: "info", kind: "stop", message: "two" })
+
+  expect(lines.list({ afterId: last }).map(l => l.message)).toEqual(["two"])
+})

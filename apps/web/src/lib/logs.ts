@@ -47,12 +47,19 @@ export async function fetchNodeOutput(runId: string, nodeId: string): Promise<st
   return ((await res.json()) as { output: string }).output
 }
 
-// Newer pages first, then older ones, each entry once: a live refresh can repeat what a page already holds.
+// Each entry once, newest first: a live line can be a newer copy of a Run the page already holds.
 export function mergeEntries(newer: LogEntry[], older: LogEntry[]): LogEntry[] {
   const key = (e: LogEntry) => (e.kind === "run" ? `run:${e.run.id}` : `w:${e.at}:${e.line.message}`)
   const seen = new Set(newer.map(key))
 
-  return [...newer, ...older.filter(e => !seen.has(key(e)))]
+  return [...newer, ...older.filter(e => !seen.has(key(e)))].sort((a, b) => b.at - a.at)
+}
+
+// The live stream of new lines for the same filters as the page.
+export function logsSocketUrl(filter: LogsFilter): string {
+  const query = logsQuery(filter).slice("/api/logs".length)
+
+  return `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/logs${query}`
 }
 
 export function formatCost(usd: number): string {

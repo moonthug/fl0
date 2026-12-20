@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, max, sql } from "drizzle-orm"
+import { and, asc, desc, eq, gt, inArray, max, sql } from "drizzle-orm"
 import { Listeners, type EventLog, type Listener, type RunEvent, type RunParent, type RunStatus, type Stamped } from "@fl0/engine"
 import type { Db } from "./client.ts"
 import { runSubject } from "./run-subject.ts"
@@ -67,6 +67,18 @@ export class SqliteEventLog implements EventLog {
       .orderBy(asc(events.seq))
       .all()
       .map(row => ({ ...(row.payload as Started), seq: row.seq, at: row.at }))
+  }
+
+  // The seq of the last event, 0 when none: where a follower starts.
+  lastSeq(): number {
+    return this.db.select({ seq: max(events.seq) }).from(events).get()?.seq ?? 0
+  }
+
+  // The Runs with events after seq, and the last seq: how a follower in one process sees what another appended.
+  touchedSince(seq: number): { runIds: string[]; seq: number } {
+    const rows = this.db.select({ runId: events.runId, seq: max(events.seq) }).from(events).where(gt(events.seq, seq)).groupBy(events.runId).all()
+
+    return { runIds: rows.map(r => r.runId), seq: rows.reduce((last, r) => Math.max(last, r.seq ?? 0), seq) }
   }
 
   // Built from events, since the engine writes nothing else; newest run first. Built again only once an event is added.

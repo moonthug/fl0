@@ -17,6 +17,22 @@ const entries: LogEntry[] = [
   { kind: "run", at: 1, run: { id: "cron1", flowId: "pick-next", status: "succeeded", subject: "cron */15 * * * *", startedAt: "2026-12-19T08:00:00Z", durationMs: 400, costUsd: 0, quiet: true }, nodes: [{ nodeId: "pick", label: "Pick", type: "script", state: "finished", costUsd: 0, attempts: 1, port: "out" }] },
 ]
 
+// Stands in for /ws/logs: the test sends what the server would.
+class FakeSocket {
+  static all: FakeSocket[] = []
+  onmessage?: (m: { data: string }) => void
+  closed = false
+  constructor(readonly url: string) {
+    FakeSocket.all.push(this)
+  }
+  close() {
+    this.closed = true
+  }
+  send(entries: LogEntry[]) {
+    this.onmessage?.({ data: JSON.stringify({ entries }) })
+  }
+}
+
 let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 let fetched: string[]
@@ -25,6 +41,8 @@ let onFilter: ReturnType<typeof vi.fn<(f: LogsFilter) => void>>
 beforeEach(() => {
   fetched = []
   onFilter = vi.fn()
+  FakeSocket.all = []
+  vi.stubGlobal("WebSocket", FakeSocket)
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     fetched.push(url)
     const body = url.includes("/output") ? { output: "the whole output" } : url.startsWith("/api/flows") ? [] : { entries }
@@ -87,12 +105,27 @@ describe("LogsPage", () => {
     expect(host.textContent).toContain("the whole output")
   })
 
-  it("pauses following when live is toggled off", async () => {
-    await render({})
-    const live = host.querySelector('button[aria-label="Live"]')!
+  it("follows /ws/logs for the same filters, adding new lines in place, and stops while paused", async () => {
+    await render({ flow: "ticket-to-pr", level: "warn" })
+    const socket = FakeSocket.all.at(-1)!
+    expect(socket.url).toMatch(/\/ws\/logs\?flow=ticket-to-pr&level=warn$/)
 
+    await act(async () => socket.send([
+      { kind: "watcher", at: 4, line: { at: 4, level: "error", kind: "start-failed", flowId: "ticket-to-pr", message: "ticket-to-pr: could not start a run: branch held by a kept worktree" } },
+      { ...entries[0]!, run: { ...(entries[0] as Extract<LogEntry, { kind: "run" }>).run, status: "stopped" } } as LogEntry,
+    ]))
+    expect([...host.querySelectorAll("[data-entry]")].map(g => g.getAttribute("data-entry"))).toEqual(["watcher", "run:a1b2c3d4e5", "watcher", "run:cron1"])
+    expect(host.textContent).toContain("could not start a run")
+    expect(host.querySelector('[data-entry="run:a1b2c3d4e5"]')!.textContent).toContain("stopped")
+
+    const live = host.querySelector('button[aria-label="Live"]')!
     expect(live.getAttribute("aria-pressed")).toBe("true")
     await click(live)
     expect(live.getAttribute("aria-pressed")).toBe("false")
+    expect(socket.closed).toBe(true)
+    const count = FakeSocket.all.length
+    await click(live)
+    expect(FakeSocket.all.length).toBe(count + 1)
   })
+
 })

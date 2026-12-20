@@ -1,12 +1,10 @@
 import { Asterisk, CircleCheck, CircleDot, CircleUser, CircleX, Database, Eye, GitBranch, Info, Link2, Loader, Plug, Power, Scale, Search, ShieldCheck, SquareTerminal, TriangleAlert, User, Workflow, type LucideIcon } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { api, type FlowSummary } from "../lib/api.ts"
-import { fetchLogs, fetchNodeOutput, formatCost, mergeEntries, type LogEntry, type NodeLine, type RunGroup, type WatcherLine } from "../lib/logs.ts"
+import { fetchLogs, fetchNodeOutput, formatCost, logsSocketUrl, mergeEntries, type LogEntry, type LogPage, type NodeLine, type RunGroup, type WatcherLine } from "../lib/logs.ts"
 import { formatRoute, logsHref, type LogsFilter } from "../lib/route.ts"
 import { formatDuration } from "../components/RunPanel.tsx"
 
-// How often a live page asks for new lines.
-const FOLLOW_MS = 3000
 
 const NODE_TYPES = ["trigger", "agent", "script", "gate", "decision", "store", "human", "subflow", "end"]
 
@@ -76,12 +74,19 @@ export function LogsPage({ filter, onFilter, nav }: { filter: LogsFilter; onFilt
 
   useEffect(() => void refresh(false), [refresh])
 
+  // While live, new lines come over /ws/logs; on resuming, what arrived while paused is fetched first.
+  const paused = useRef(false)
   useEffect(() => {
-    if (!live) return
-    const timer = setInterval(() => void refresh(true), FOLLOW_MS)
+    if (!live) return void (paused.current = true)
+    if (paused.current) void refresh(true)
+    paused.current = false
+    const socket = new WebSocket(logsSocketUrl(filter))
+    socket.onmessage = m => setEntries(old => mergeEntries((JSON.parse(String(m.data)) as LogPage).entries, old))
 
-    return () => clearInterval(timer)
-  }, [live, refresh])
+    return () => socket.close()
+    // key stands for filter without the Node it picks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, key])
 
   async function older() {
     if (next === undefined) return

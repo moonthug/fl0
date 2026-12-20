@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, lt } from "drizzle-orm"
+import { and, desc, eq, gt, inArray, lt, max, or, sql } from "drizzle-orm"
 import type { Db } from "./client.ts"
 import { watcherLines } from "./schema.ts"
 
@@ -18,7 +18,11 @@ export type WatcherLine = {
   message: string
 }
 
-export type WatcherLineFilter = { flowId?: string; runId?: string; levels?: WatcherLevel[]; before?: number; after?: number; limit?: number }
+// q is a case-insensitive search of the message, ticket, Flow and trigger.
+export type WatcherLineFilter = { flowId?: string; runId?: string; levels?: WatcherLevel[]; q?: string; before?: number; after?: number; afterId?: number; limit?: number }
+
+// The text taken as it stands: % and _ in a search mean themselves, not LIKE's wildcards.
+const contains = (text: string) => `%${text.toLowerCase().replace(/[\\%_]/g, c => `\\${c}`)}%`
 
 // The watcher's own lines in fl0.db; a line with a reason is kept once, so a restart doesn't repeat a skip.
 export class WatcherLines {
@@ -32,13 +36,21 @@ export class WatcherLines {
     return kept.length > 0
   }
 
-  list({ flowId, runId, levels, before, after, limit = 200 }: WatcherLineFilter): WatcherLine[] {
+  // The id of the last line kept, 0 when none: where a follower starts.
+  lastId(): number {
+    return this.db.select({ id: max(watcherLines.id) }).from(watcherLines).get()?.id ?? 0
+  }
+
+  list({ flowId, runId, levels, q, before, after, afterId, limit = 200 }: WatcherLineFilter): WatcherLine[] {
+    const like = q ? contains(q) : undefined
     const where = and(
       flowId ? eq(watcherLines.flowId, flowId) : undefined,
       runId ? eq(watcherLines.runId, runId) : undefined,
       levels?.length ? inArray(watcherLines.level, levels) : undefined,
       before !== undefined ? lt(watcherLines.at, before) : undefined,
       after !== undefined ? gt(watcherLines.at, after) : undefined,
+      afterId !== undefined ? gt(watcherLines.id, afterId) : undefined,
+      like ? or(...[watcherLines.message, watcherLines.ticket, watcherLines.flowId, watcherLines.trigger].map(column => sql`lower(${column}) like ${like} escape '\\'`)) : undefined,
     )
 
     return this.db.select().from(watcherLines).where(where).orderBy(desc(watcherLines.at), desc(watcherLines.id)).limit(limit).all()

@@ -5,7 +5,7 @@ import { WatcherLines, openDb, versionSummary, type Db, type FlowVersions, type 
 import { channelRegistry, endOf, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
 import { SuggestRequest, type AdapterCatalog, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
-import { buildLogs, nodeOutput, parseLogFilter, type NodeInfo } from "./logs.ts"
+import { LogFollower, buildLogs, nodeOutput, parseLogFilter, type LogSources, type NodeInfo } from "./logs.ts"
 import { channelCatalog } from "./catalog.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
@@ -38,6 +38,8 @@ export type AppDeps = {
   suggest?: SuggestFn
   // Asks Claude for a whole Flow; left out, /api/suggest/flow answers that it isn't set up. adapters check the draft as a save would.
   suggestFlow?: { claude: FlowSuggestFn; adapters?: AdapterCatalog }
+  // How often /ws/logs looks for new lines, in ms; tests make it short.
+  followMs?: number
 }
 
 // userInfo throws for a uid with no passwd entry, as in some containers.
@@ -62,6 +64,23 @@ function takeNote(body: unknown): { note: string | undefined | false; rest: unkn
   if (typeof note !== "string") return { note: false, rest }
 
   return { note: note.trim() || undefined, rest }
+}
+
+// Where the Logs page reads from; the Flow version each Run ran on gives its Node labels and types, kept per version.
+function logSources(versions: FlowVersions, runs: NonNullable<AppDeps["runs"]>): LogSources {
+  const lines = new WatcherLines(runs.db ?? openDb(":memory:"))
+  const nodesSeen = new Map<string, NodeInfo[]>()
+  const nodesOf = (run: RunSummary): NodeInfo[] => {
+    const key = `${run.flowId}@${run.flowVersion}#${run.flowHash ?? ""}`
+    if (!nodesSeen.has(key)) {
+      const flow = (run.flowHash && versions.get(run.flowId, run.flowVersion, run.flowHash)?.flow) || versions.forRun(run.id) || versions.get(run.flowId, run.flowVersion)?.flow
+      nodesSeen.set(key, flow ? flow.nodes.map(n => ({ id: n.id, type: n.type, label: n.label })) : [])
+    }
+
+    return nodesSeen.get(key)!
+  }
+
+  return { log: runs.log, lines, nodesOf }
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
@@ -317,18 +336,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     app.get("/api/runs", async c => c.json(await runsWithSpend(log, load)))
 
     // The Logs page: Runs from their events, and the watcher's own lines, filtered and paged by time.
-    const lines = new WatcherLines(runs.db ?? openDb(":memory:"))
-    const nodesSeen = new Map<string, NodeInfo[]>()
-    const nodesOf = (run: RunSummary): NodeInfo[] => {
-      const key = `${run.flowId}@${run.flowVersion}#${run.flowHash ?? ""}`
-      if (!nodesSeen.has(key)) {
-        const flow = (run.flowHash && versions.get(run.flowId, run.flowVersion, run.flowHash)?.flow) || versions.forRun(run.id) || versions.get(run.flowId, run.flowVersion)?.flow
-        nodesSeen.set(key, flow ? flow.nodes.map(n => ({ id: n.id, type: n.type, label: n.label })) : [])
-      }
-
-      return nodesSeen.get(key)!
-    }
-    app.get("/api/logs", c => c.json(buildLogs({ log, lines, nodesOf }, parseLogFilter(c.req.query()))))
+    const sources = logSources(versions, runs)
+    app.get("/api/logs", c => c.json(buildLogs(sources, parseLogFilter(c.req.query()))))
 
     // A Node's whole output, masked, behind the Logs page's "show all".
     app.get("/api/runs/:id/nodes/:nodeId/output", c => {
@@ -395,6 +404,25 @@ export function createServer(deps: AppDeps): { app: Hono; injectWebSocket: NodeW
         past.forEach(send)
       },
       onClose: () => unsubscribe(),
+    }
+  }))
+
+  // The Logs page's live lines, filtered as GET /api/logs is: each Run with new events, whole, and each new watcher line, as { entries }.
+  const sources = deps.runs && logSources(deps.versions, deps.runs)
+  app.get("/ws/logs", upgradeWebSocket(c => {
+    const filter = parseLogFilter(c.req.query())
+    let timer: ReturnType<typeof setInterval> | undefined
+
+    return {
+      onOpen: (_event, ws) => {
+        if (!sources) return ws.close(1011, "no engine")
+        const follower = new LogFollower(sources, filter)
+        timer = setInterval(() => {
+          const entries = follower.tick()
+          if (entries.length) ws.send(JSON.stringify({ entries }))
+        }, deps.followMs ?? 1000)
+      },
+      onClose: () => clearInterval(timer),
     }
   }))
 
