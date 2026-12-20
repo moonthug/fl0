@@ -64,7 +64,14 @@ function fakePull(open: unknown[]) {
 
       return ok({ id: pull.reviews.length, html_url: `https://github.com/moonthug/fl0/pull/7#pullrequestreview-${pull.reviews.length}` })
     }
-    if (/pulls\/7\/reviews\/\d+\/comments$/.test(line)) return ok([pull.comments.slice(-pull.reviews.at(-1)!.comments.length)])
+    // The comments of the review asked for: two reviews of one round post side by side, so the latest may be another's.
+    const ofReview = /pulls\/7\/reviews\/(\d+)\/comments$/.exec(line)
+    if (ofReview) {
+      const id = Number(ofReview[1])
+      const before = pull.reviews.slice(0, id - 1).reduce((n, r) => n + r.comments.length, 0)
+
+      return ok([pull.comments.filter(c => c.in_reply_to_id === undefined).slice(before, before + pull.reviews[id - 1]!.comments.length)])
+    }
     if (line === `api ${api}/pulls/7/reviews`) return ok([pull.reviews.map((_, i) => ({ id: i + 1, html_url: `https://github.com/moonthug/fl0/pull/7#pullrequestreview-${i + 1}` }))])
     if (line === `api ${api}/pulls/7/comments`) return ok([pull.comments])
     const thread = /POST repos\/moonthug\/fl0\/pulls\/7\/comments\/(\d+)\/replies/.exec(line)
@@ -111,6 +118,10 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
     gh: async args => {
       ghCalls.push(args)
       const line = args.join(" ")
+      // The second opinion is posted beside the code review; holding it a moment keeps the order of their reviews fixed.
+      if (line.startsWith("api --method POST repos/moonthug/fl0/pulls/7/reviews") && readFileSync(args[args.indexOf("--input") + 1]!, "utf8").includes("· Second opinion (ChatGPT)")) {
+        await new Promise(resolve => setTimeout(resolve, 5))
+      }
       if (line.startsWith("repo view")) return ok({ nameWithOwner: "moonthug/fl0", defaultBranchRef: { name: "main" } })
       const answered = answer(args)
       if (answered) return answered
@@ -229,7 +240,7 @@ describe("fl0-ticket-to-pr", () => {
 
   const browserReject = () => ({ ...reject(), screenshots: ["/tmp/review/1-quiet.png"] })
   const scored = (score: number) => () => ({ score, why: "One flag in one file." })
-  const reviewers = { score: scored(2), review: approve, "code-review": approve, "browser-review": () => ({ ...approve(), screenshots: [] }) }
+  const reviewers = { score: scored(2), review: approve, "code-review": approve, "gpt-review": approve, "browser-review": () => ({ ...approve(), screenshots: [] }) }
   const prComment = (ghCalls: string[][]) => ghCalls.find(c => c[0] === "api" && c[3]?.endsWith("/comments"))?.map(withoutMarkers)
 
   it("takes a clear ticket to In Progress, builds it until the gates pass, pushes and links the PR, then moves the ticket to In Review", async () => {
@@ -273,10 +284,10 @@ describe("fl0-ticket-to-pr", () => {
     const { pull, visits, done } = setup({ triage: clear, build: built, ...reviewers })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(pull.history.slice(0, 4)).toEqual(["open draft", "Approved: Against the ticket", "Approved: Code and tests", "ready"])
-    expect(pull.history).toHaveLength(5)
+    expect(pull.history.slice(0, 5)).toEqual(["open draft", "Approved: Against the ticket", "Approved: Code and tests", "Approved: Second opinion (ChatGPT)", "ready"])
+    expect(pull.history).toHaveLength(6)
     expect(pull.history).toContain("ask moonthug")
-    expect(pull.reviews.map(r => r.commit)).toEqual([pull.sha(), pull.sha()])
+    expect(pull.reviews.map(r => r.commit)).toEqual([pull.sha(), pull.sha(), pull.sha()])
     expect(pull.reviews[1]!.body).toContain("Matches the ticket.")
     expect(pull.conversation).toEqual([])
     expect(visits["browser-review"]).toBeUndefined()
@@ -292,9 +303,9 @@ describe("fl0-ticket-to-pr", () => {
     const { pull, prompts, ghCalls, visits, done } = setup({ triage: clear, build, ...reviewers, "code-review": (n: number) => (n === 1 ? { approved: false, findings, summary: "Not yet." } : approve()) })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(pull.history.slice(0, 8)).toEqual([
-      "open draft", "Approved: Against the ticket", "Changes needed: Code and tests",
-      "reply", "Approved: Against the ticket", "Approved: Code and tests", "ready", expect.anything(),
+    expect(pull.history.slice(0, 10)).toEqual([
+      "open draft", "Approved: Against the ticket", "Changes needed: Code and tests", "Approved: Second opinion (ChatGPT)",
+      "reply", "Approved: Against the ticket", "Approved: Code and tests", "Approved: Second opinion (ChatGPT)", "ready", expect.anything(),
     ])
     const rejected = pull.reviews[1]!
     expect(rejected.comments.map(c => [c.path, c.line])).toEqual([["apps/server/src/cli.ts", 2], ["apps/server/src/cli.ts", 3]])
@@ -344,7 +355,11 @@ describe("fl0-ticket-to-pr", () => {
     const { pull, done } = setup({ triage: clear, build: built, ...reviewers, score: scored(3) })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    for (const { body } of pull.reviews) expect(body).toContain("Reviewed by `claude-opus-5-5`, complexity 3/5: One flag in one file.")
+    // The second opinion runs on its own model, whatever the score.
+    for (const { name, body } of pull.reviews) {
+      const model = name === "Second opinion (ChatGPT)" ? "gpt-6.2-sol" : "claude-opus-5-5"
+      expect(body).toContain(`Reviewed by \`${model}\`, complexity 3/5: One flag in one file.`)
+    }
   })
 
   it("reworks the same PR from a review on the ticket: triage, build and the ticket review read it, and every review sees the whole branch", async () => {
@@ -359,7 +374,7 @@ describe("fl0-ticket-to-pr", () => {
     }
     for (const id of ["score", "review", "code-review"]) expect(prompts[id]![0]).toContain("git diff --cached $(git merge-base HEAD origin/main)")
     expect(ghCalls.some(c => c[0] === "pr" && c[1] === "create")).toBe(false)
-    expect(pull.history.slice(0, 4)).toEqual(["draft", "Approved: Against the ticket", "Approved: Code and tests", "ready"])
+    expect(pull.history.slice(0, 5)).toEqual(["draft", "Approved: Against the ticket", "Approved: Code and tests", "Approved: Second opinion (ChatGPT)", "ready"])
     expect(pull.history).toContain("ask moonthug")
     expect(pull.body).toMatch(/^Add --quiet to fl0 run/)
   })
@@ -398,7 +413,7 @@ describe("fl0-ticket-to-pr", () => {
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(visits).toMatchObject({ review: 1, "code-review": 1, "browser-review": 1 })
-    expect(pull.history.slice(3, 5)).toEqual(["Approved: In the browser", "ready"])
+    expect(pull.history.slice(4, 6)).toEqual(["Approved: In the browser", "ready"])
   })
 
   it("shows each browser round's own screenshots in its review, uploaded to the month's pre-release and committed to no branch", async () => {
