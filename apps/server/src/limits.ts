@@ -29,7 +29,8 @@ export async function runsWithSpend(log: SqliteEventLog, load: FlowLoader): Prom
   const spending = log.spending()
   const budgets = new Map<string, Promise<number | undefined>>()
   const flowBudget = (run: RunSummary) => {
-    const key = `${run.flowId}@${run.flowVersion}#${run.flowHash ?? ""}`
+    // Without a hash the loader falls back to the graph recorded for that Run, which can differ Run to Run.
+    const key = `${run.flowId}@${run.flowVersion}#${run.flowHash ?? `run:${run.id}`}`
     if (!budgets.has(key)) budgets.set(key, load(run.flowId, run.flowVersion, run.id, run.flowHash).then(f => f?.policy.budgetUsd, () => undefined))
 
     return budgets.get(key)!

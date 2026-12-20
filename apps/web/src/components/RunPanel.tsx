@@ -96,7 +96,7 @@ export function RunPanel({ overlay, labelOf, now, onClose, subject, picked, onPi
 // Spent of the limit in force, and, when it was changed for this Run, the Flow's own value and who changed it.
 function RunSpend({ limits, editable, onChanged }: { limits: LimitsInForce; editable: boolean; onChanged(): void }) {
   const { spentUsd, budget } = limits
-  const overridden = budget.by !== undefined
+  const overridden = budget.usd !== budget.flowUsd
   const near = budget.usd > 0 && spentUsd / budget.usd >= 0.9
 
   return (

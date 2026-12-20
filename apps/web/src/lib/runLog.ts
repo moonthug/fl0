@@ -86,10 +86,22 @@ export function nodeAttempts(events: RunEventView[], nodeId: string): NodeLog[] 
       const failed = e as Extract<RunEventView, { kind: "node.failed" }>
       log.status = { kind: "failed", reason: failed.reason }
       log.costUsd = failed.costUsd ?? 0
-    } else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
+    } else if (e.kind === "node.retrying") log.costUsd = (e as Extract<RunEventView, { kind: "node.retrying" }>).costUsd ?? 0
+    else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
   }
 
   return logs
+}
+
+// What the Node has spent over every attempt, as RunState sums it, so a retried attempt's cost isn't lost.
+export function nodeSpentUsd(events: RunEventView[], nodeId: string): number {
+  let usd = 0
+  for (const e of events) {
+    if (e.nodeId !== nodeId || !["node.finished", "node.failed", "node.retrying"].includes(e.kind)) continue
+    usd += (e as { costUsd?: number }).costUsd ?? 0
+  }
+
+  return usd
 }
 
 // Attempts of the Node's current pass, or of its last if it hasn't started again: the engine counts attempts again on each pass.

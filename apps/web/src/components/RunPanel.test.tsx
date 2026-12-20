@@ -93,6 +93,13 @@ describe("RunPanel's spend against its limit", () => {
     expect(html).toContain("Raised to $25 by sam at 21:14")
   })
 
+  it("shows no badge, mark or who once the limit was set back to the Flow's own", () => {
+    const html = panel(live, { ...raised, budget: { ...raised.budget, usd: 13 } })
+    expect(html).not.toContain("this Run")
+    expect(html).not.toContain("Raised")
+    expect(html).not.toContain("Flow&#x27;s own")
+  })
+
   it("says lowered when the limit went below the Flow's", () => {
     expect(panel(live, { ...raised, budget: { ...raised.budget, usd: 12 } })).toContain("Lowered to $12 by sam at 21:14")
   })

@@ -297,6 +297,26 @@ describe("RunCanvas", () => {
       expect(setLimits).toHaveBeenCalledWith("r1", { nodes: { build: { maxAttempts: 1 } } })
     })
 
+    it("keeps a paid retry's cost in the Node's spend once its next attempt starts", async () => {
+      limits.mockResolvedValue(inForce)
+      runFlow.mockResolvedValue({ flow, exact: true })
+      await mount()
+      const socket = FakeSocket.all[0]!
+      act(() => {
+        socket.send({ kind: "run.started" })
+        socket.send({ kind: "node.started", nodeId: "build" })
+        socket.send({ kind: "node.retrying", nodeId: "build", reason: "tests red", costUsd: 1.5 })
+        socket.send({ kind: "node.started", nodeId: "build" })
+        vi.advanceTimersByTime(20)
+      })
+      await act(async () => {})
+
+      click(node("build"))
+      const card = log()!.querySelector('[aria-label="Limits"]')!.textContent
+      expect(card).toContain("$0 this attempt")
+      expect(card).toContain("$1.50 in all")
+    })
+
     it("starts afresh on another Node, so a value typed for one is never posted for the next", async () => {
       limits.mockResolvedValue(inForce)
       runFlow.mockResolvedValue({ flow, exact: true })

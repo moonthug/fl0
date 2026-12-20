@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest"
-import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, passAttempts, runLabel, type RunEventView, type RunSummary } from "./runLog.ts"
+import { flowRuns, newestNodeRun, nodeAttempts, nodeSpentUsd, overrunOf, passAttempts, runLabel, type RunEventView, type RunSummary } from "./runLog.ts"
 
 const run = (id: string, flowId: string, startedAt: string): RunSummary => ({ id, flowId, flowVersion: 1, status: "succeeded", startedAt })
 
@@ -71,7 +71,28 @@ describe("passAttempts", () => {
   })
 })
 
+describe("nodeSpentUsd", () => {
+  it("sums what the Node's attempts cost, a retried one's included, and no other Node's", () => {
+    const events = [
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.retrying", nodeId: "a", reason: "tests red", costUsd: 2 }),
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.failed", nodeId: "a", reason: "exited 1", costUsd: 1.5 }),
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.finished", nodeId: "a", costUsd: 0.5 }),
+      ev({ kind: "node.finished", nodeId: "b", costUsd: 9 }),
+    ]
+    expect(nodeSpentUsd(events, "a")).toBe(4)
+  })
+})
+
 describe("nodeAttempts", () => {
+  it("keeps what a retried attempt cost", () => {
+    const events = [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.retrying", nodeId: "a", reason: "tests red", costUsd: 2 }), ev({ kind: "node.started", nodeId: "a" })]
+    expect(nodeAttempts(events, "a").map(a => a.costUsd)).toEqual([2, 0])
+  })
+
+
   it("is empty for a node that did not run", () => {
     expect(nodeAttempts([ev({ kind: "node.started", nodeId: "a" })], "b")).toEqual([])
   })

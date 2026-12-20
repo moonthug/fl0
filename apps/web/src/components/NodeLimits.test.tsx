@@ -24,7 +24,7 @@ beforeEach(() => {
   document.body.append(host)
   const root = createRoot(host)
   unmount = () => { act(() => root.unmount()); host.remove() }
-  render = (limits, finished = false) => act(() => root.render(<NodeLimits runId="r1" nodeId="build" limits={limits} spentUsd={3.1} attemptsUsed={2} finished={finished} onChanged={onChanged} />))
+  render = (limits, finished = false) => act(() => root.render(<NodeLimits runId="r1" nodeId="build" limits={limits} spentUsd={3.1} totalUsd={5.1} attemptsUsed={2} finished={finished} onChanged={onChanged} />))
 })
 afterEach(() => unmount())
 
@@ -39,6 +39,13 @@ function type(label: string, value: string) {
 }
 
 describe("NodeLimits", () => {
+  it("shows what the Node has spent over all its attempts beside this attempt's", () => {
+    render(own)
+    expect(host.textContent).toContain("$3.10 this attempt")
+    expect(host.textContent).toContain("$5.10 in all")
+  })
+
+
   it("shows the Node's budget, a cap on each attempt, against this attempt's spend, and attempts used of allowed", () => {
     render(own)
     expect(field("Node budget").value).toBe("2")
