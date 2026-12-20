@@ -37,6 +37,9 @@ export type RunCanvasProps = {
   onViewportChange?: (viewport: Viewport) => void
 }
 
+// A side-by-side pane is narrow, so the compact fit leaves room for every Node; xyflow reads a bare number as pixels.
+export const COMPACT_FIT = { padding: "10%" } as const
+
 export function RunCanvas(props: RunCanvasProps) {
   // Keyed, so another Run starts with nothing picked, measured or loaded.
   return <RunView key={props.run.id} {...props} />
@@ -77,7 +80,7 @@ function RunView({ run, compact = false, viewport, onViewportChange }: RunCanvas
     if (!compact || fitted.current || !flow || !measured.size) return
     const timer = setTimeout(() => {
       fitted.current = true
-      void fitView({ padding: 0.05 })
+      void fitView(COMPACT_FIT)
     }, 250)
 
     return () => clearTimeout(timer)
@@ -128,6 +131,7 @@ function RunView({ run, compact = false, viewport, onViewportChange }: RunCanvas
           deleteKeyCode={null}
           forceColorMode="dark"
           fitView
+          {...(compact ? { fitViewOptions: COMPACT_FIT } : {})}
           // Lower than the editor's: the whole of a long Flow has to fit beside two side columns.
           // Half the width again in a side-by-side compare, so a long Flow can still be seen whole.
           minZoom={compact ? 0.03 : 0.1}

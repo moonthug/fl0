@@ -311,6 +311,15 @@ describe("withLiveEvents", () => {
     expect(withLiveEvents(r, r.events.slice(0, 1)).events.map(e => e.seq)).toEqual(r.events.map(e => e.seq))
   })
 
+  it("waits when the live Run waits on a person, and runs again once it is answered", () => {
+    const f = fetched()
+    const asked = [...f.events, ev(11, { kind: "node.started", nodeId: "ask" }), ev(12, { kind: "run.waiting" })]
+    expect(withLiveEvents(f, asked).status).toBe("waiting")
+
+    const answered = [...asked, ev(20, { kind: "node.finished", nodeId: "ask", output: "yes" }), ev(21, { kind: "node.started", nodeId: "pr" })]
+    expect(withLiveEvents({ ...f, status: "waiting" }, answered).status).toBe("running")
+  })
+
   it("keeps the fetched status while the live Run goes on", () => {
     const f = fetched()
     const live = [...f.events, ev(11, { kind: "node.started", nodeId: "pr" })]

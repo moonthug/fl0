@@ -7,7 +7,7 @@ import type { Flow } from "@fl0/graph"
 import type { RunFlow } from "../lib/api.ts"
 import { emptyFlow } from "../lib/draft.ts"
 import type { RunSummary } from "../lib/runLog.ts"
-import { RunCanvas } from "./RunCanvas.tsx"
+import { COMPACT_FIT, RunCanvas } from "./RunCanvas.tsx"
 
 // So act() flushes React's work in this test environment.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -208,5 +208,11 @@ describe("RunCanvas", () => {
     expect(host.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform).toBe("translate(10px,20px) scale(0.5)")
     expect(host.querySelector("aside")).toBeNull()
     expect(host.querySelector(".react-flow__minimap")).toBeNull()
+  })
+
+  it("fits a compact canvas with room around the Flow, so no Node touches a pane's edge", () => {
+    // xyflow reads a bare number as pixels, floored, so 0.15 would be no room at all.
+    expect(COMPACT_FIT.padding).toMatch(/^\d+%$/)
+    expect(parseFloat(COMPACT_FIT.padding)).toBeGreaterThanOrEqual(8)
   })
 })
