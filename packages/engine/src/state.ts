@@ -225,10 +225,12 @@ function passStart(view: Stamped[], nodeId: string): number | undefined {
   return start
 }
 
-// What a retry from `from` sets aside, by seq: everything from the start of `from`'s last pass on, so a loop's earlier passes stand,
+// What a retry from `from` sets aside, by seq: everything from the start of `from`'s last pass (or the stop, if it never ran) on, so a loop's earlier passes stand,
 // and the last pass of any Node left unfinished, as a sibling stopped beside a failure.
 function setAside(flow: Flow, view: Stamped[], from: string): (e: Stamped) => boolean {
-  const cut = passStart(view, from) ?? Infinity
+  // A `from` that never ran, as the Node next when the budget ran out, cuts at the stop, so the failure path after it goes too.
+  const stop = view.find(e => e.kind === "run.failed-over") ?? view.findLast(e => e.kind === "run.finished")
+  const cut = passStart(view, from) ?? stop?.seq ?? Infinity
   const last = new Map<string, Stamped>()
   for (const e of view) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
   const unfinished = new Map(

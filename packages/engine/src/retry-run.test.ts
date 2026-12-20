@@ -121,6 +121,43 @@ describe("retrying a Run that didn't succeed", () => {
     expect(log.read(runId).findIndex(ev => ev.kind === "run.limits")).toBeLessThan(log.read(runId).findIndex(ev => ev.kind === "run.retried"))
   })
 
+  describe("stopped on its budget after taking its failure edge", () => {
+    // start → a → b → c, each costing $1 of a $2 budget; `run` fails over to tell, then to a failed End.
+    const bad = { id: "bad", type: "end", label: "Bad", outcome: "failed", reason: "gave up", ...at }
+    const f = () =>
+      flow([script("a"), script("b"), script("c"), script("tell"), bad], [
+        { id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" },
+        { id: "run-tell", from: "run", to: "tell", port: "error" }, { id: "tell-bad", from: "tell", to: "bad" },
+      ], { budgetUsd: 2 })
+
+    it("sets the failure path aside, so the Run succeeds once the Node that was next does", async () => {
+      const e = engine({}, 1)
+      const runId = e.start(f(), {})
+      expect((await e.run(runId)).status).toBe("stopped")
+      expect(calls).toEqual(["a", "b", "tell"])
+
+      const retried = await e.retry(runId, { by: "alex", limits: { budgetUsd: 5 } })
+      if (retried.kind !== "retrying") throw new Error(retried.reason)
+      expect(retried.from).toBe("c")
+
+      expect(await retried.done).toMatchObject({ status: "succeeded" })
+      expect(calls).toEqual(["a", "b", "tell", "c"])
+      expect(new RunState(f(), runId, log.read(runId)).data().nodes.tell).toBeUndefined()
+    })
+
+    it("runs the failure path again when the retried Run fails again", async () => {
+      const e = engine({ c: 1 }, 1)
+      const runId = e.start(f(), {})
+      await e.run(runId)
+
+      const retried = await e.retry(runId, { by: "alex", limits: { budgetUsd: 5 } })
+      if (retried.kind !== "retrying") throw new Error(retried.reason)
+
+      expect(await retried.done).toMatchObject({ status: "failed" })
+      expect(calls).toEqual(["a", "b", "tell", "c", "tell"])
+    })
+  })
+
   it("refuses a Run whose next agent was refused for too little budget, though not all of it is spent, until it is given more", async () => {
     const build = { id: "build", type: "agent", label: "Build", prompt: "go", output: {}, ...at }
     const f = flow([script("a"), build], [{ id: "s-a", from: "start", to: "a" }, { id: "a-build", from: "a", to: "build" }], { budgetUsd: 5 })
