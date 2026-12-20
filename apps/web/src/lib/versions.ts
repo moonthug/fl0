@@ -48,7 +48,8 @@ const ref = (r: VersionRow): VersionRef => ({ version: r.version, hash: r.hash }
 // The newest version against the one it was saved from, or the version below it when it names none.
 export function defaultPair(all: VersionRow[]): { before: VersionRef; after: VersionRef } | undefined {
   const rows = all.filter(r => r.comparable)
-  const newest = rows[0]
+  // The server lists newest version first but each version's graphs oldest first, so the newest is the last of the top version.
+  const newest = rows.filter(r => r.version === rows[0]?.version).at(-1)
   if (!newest) return undefined
   const named = newest.parentVersion === null ? undefined
     : rows.find(r => r.version === newest.parentVersion && (!newest.parentHash || r.hash === newest.parentHash)) ?? rows.find(r => r.version === newest.parentVersion)

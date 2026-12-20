@@ -54,8 +54,14 @@ describe("defaultPair", () => {
     expect(defaultPair(versionRows([row(2, "a", { parentVersion: null }), row(1, "b")]))).toEqual({ before: { version: 1, hash: "b" }, after: { version: 2, hash: "a" } })
   })
 
-  it("compares the two graphs of the only version", () => {
-    expect(defaultPair(versionRows([row(1, "a", { parentVersion: null }), row(1, "b", { parentVersion: null })]))).toEqual({ before: { version: 1, hash: "b" }, after: { version: 1, hash: "a" } })
+  it("compares the two graphs of the only version, the later saved as the newer", () => {
+    expect(defaultPair(versionRows([row(1, "a", { parentVersion: null }), row(1, "b", { parentVersion: null })]))).toEqual({ before: { version: 1, hash: "a" }, after: { version: 1, hash: "b" } })
+  })
+
+  it("takes the last saved of the newest version's graphs, as the server lists each version's oldest first", () => {
+    const rows = versionRows([row(18, "a", { parentVersion: 17, parentHash: "b" }), row(18, "d", { parentVersion: 17, parentHash: "c" }), row(17, "b"), row(17, "c")])
+
+    expect(defaultPair(rows)).toEqual({ before: { version: 17, hash: "c" }, after: { version: 18, hash: "d" } })
   })
 
   it("never picks a graph that didn't parse beside another of its version, as no hash can ask for it", () => {

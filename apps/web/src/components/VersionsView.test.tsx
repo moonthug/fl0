@@ -117,4 +117,40 @@ describe("VersionsView", () => {
 
     expect(host.querySelector('.react-flow__node[data-id="lint"] [data-diff="removed"]')).not.toBeNull()
   })
+  it("stays on the canvas, side by side, when another pair is picked there", async () => {
+    await mount()
+    click([...host.querySelectorAll("button")].find(b => b.textContent?.includes("Compare on canvas"))!)
+    click(host.querySelector('button[aria-label="Side by side"]')!)
+    const waiting: (() => void)[] = []
+    version.mockImplementation((_id, v, hash) => new Promise<void>(r => waiting.push(r)).then(() => ({ ...row(v, hash ?? ""), flow: v === 18 ? bugFixNext() : bugFix() })))
+    const to = host.querySelector<HTMLSelectElement>('select[aria-label="Compare from"]')!
+    await act(async () => {
+      to.value = "16:15aaaaaaaaaa"
+      to.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+
+    expect(host.querySelector('[aria-label="Loading the two versions"]')).not.toBeNull()
+    expect(host.querySelector('button[aria-label="Side by side"]')?.getAttribute("aria-pressed")).toBe("true")
+    await act(async () => waiting.forEach(r => r()))
+    await act(async () => {})
+    expect(host.querySelector('[aria-label="Loading the two versions"]')).toBeNull()
+    expect(host.querySelector('button[aria-label="Side by side"]')?.getAttribute("aria-pressed")).toBe("true")
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Compare from"]')!.value).toBe("16:15aaaaaaaaaa")
+  })
+
+  it("stays on the canvas, with the picker, when the picked pair fails to load", async () => {
+    await mount()
+    click([...host.querySelectorAll("button")].find(b => b.textContent?.includes("Compare on canvas"))!)
+    version.mockRejectedValue(new Error("gone"))
+    const from = host.querySelector<HTMLSelectElement>('select[aria-label="Compare from"]')!
+    await act(async () => {
+      from.value = "16:15aaaaaaaaaa"
+      from.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    await act(async () => {})
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("gone")
+    expect(host.querySelector('select[aria-label="Compare from"]')).not.toBeNull()
+    expect(host.querySelector('button[aria-label="Side by side"]')).not.toBeNull()
+  })
 })

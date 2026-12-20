@@ -1,5 +1,6 @@
 import { ArrowLeft, ArrowRight, Layers } from "lucide-react"
 import { useState } from "react"
+import type { Flow, FlowDiff } from "@fl0/graph"
 import { useVersions, type Pair } from "../lib/useVersions.ts"
 import { ordered, type VersionRef, type VersionRow } from "../lib/versions.ts"
 import { CompareCanvas } from "./CompareCanvas.tsx"
@@ -22,6 +23,9 @@ export function repick(pair: Pair, row: VersionRow): Pair {
 export function VersionsView({ flowId }: { flowId: string }) {
   const { rows, error, graphError, pair, setPair, graphs, diff } = useVersions(flowId)
   const [onCanvas, setOnCanvas] = useState(false)
+  // The last pair drawn stays on the canvas while the next loads, so its toggles, picked Node and viewport survive a new pick.
+  const [drawn, setDrawn] = useState<{ diff: FlowDiff; before: Flow; after: Flow; pair: Pair }>()
+  if (graphs && diff && pair && drawn?.diff !== diff) setDrawn({ diff, before: graphs.before, after: graphs.after, pair })
 
   if (error) return <div className="grid flex-1 place-items-center"><p role="alert" className="text-sm text-error">Could not load the versions: {error}</p></div>
   if (!rows) return <div className="grid flex-1 place-items-center"><span className="loading loading-spinner" aria-label="Loading versions" /></div>
@@ -38,14 +42,17 @@ export function VersionsView({ flowId }: { flowId: string }) {
   )
   const note = pair && rows.find(r => r.version === pair.after.version && r.hash === pair.after.hash)?.note
 
-  if (onCanvas && pair && graphs && diff) {
+  if (onCanvas && pair && drawn) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex items-center gap-2 border-b border-base-300 bg-base-200 px-4 py-2 text-sm">
           <button type="button" className="btn btn-ghost btn-xs" onClick={() => setOnCanvas(false)}><ArrowLeft size={12} aria-hidden />Versions</button>
           {picker("before")}<ArrowRight size={12} aria-hidden />{picker("after")}
+          {graphError
+            ? <span role="alert" className="text-xs text-error">Could not load these two versions: {graphError}</span>
+            : !graphs && <span className="loading loading-spinner loading-xs" aria-label="Loading the two versions" />}
         </div>
-        <CompareCanvas diff={diff} before={graphs.before} after={graphs.after} beforeLabel={label(pair.before)} afterLabel={label(pair.after)} />
+        <CompareCanvas diff={drawn.diff} before={drawn.before} after={drawn.after} beforeLabel={label(drawn.pair.before)} afterLabel={label(drawn.pair.after)} />
       </div>
     )
   }
