@@ -46,6 +46,12 @@ export class ClaudeRunner implements AgentRunner {
     }
   }
 
+  private hooks(req: RunnerRequest): Options["hooks"] {
+    const guard = new Guard(req.policy, req.cwd)
+
+    return req.shared ? { PreToolUse: [guard.hook()] } : { PreToolUse: [guard.hook()], PostToolUse: [guard.afterBash()] }
+  }
+
   private sdkOptions(req: RunnerRequest, abortController: AbortController): Options {
     const usesLibrary = req.skills.some(s => s.source === "library")
 
@@ -65,7 +71,7 @@ export class ClaudeRunner implements AgentRunner {
       skills: req.skills.map(s => s.sdkName),
       plugins: usesLibrary && this.options.libraryDir ? [{ type: "local", path: this.options.libraryDir }] : [],
       outputFormat: { type: "json_schema", schema: req.output },
-      hooks: { PreToolUse: [new Guard(req.policy, req.cwd).hook()] },
+      hooks: this.hooks(req),
       abortController,
       ...(req.resume ? { resume: req.resume } : {}),
     }

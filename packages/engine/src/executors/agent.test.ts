@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Flow } from "@fl0/graph"
@@ -8,7 +9,7 @@ import { MemoryEventLog } from "../events.ts"
 import { FakeRunner, fakeFinished } from "../providers/fake.ts"
 import type { Runners } from "../providers/runner.ts"
 import { SkillLibrary } from "../skills.ts"
-import { SharedFolder } from "../workspaces.ts"
+import { SharedFolder, type Workspaces } from "../workspaces.ts"
 import { AgentExecutor } from "./agent.ts"
 import { basicExecutors } from "./basic.ts"
 
@@ -48,10 +49,12 @@ describe("AgentExecutor, whichever provider runs it", () => {
     library = new SkillLibrary(join(root, "library"))
   })
 
-  function engine(runners: Runners) {
+  function engine(runners: Runners, { owned = false } = {}) {
     const agent = new AgentExecutor({ library, runners })
+    // A worktree the run owns, in the same folder, without git doing anything.
+    const worktree: Workspaces = { open: async () => ({ type: "worktree", path: workspace, branch: "b", base: "0" }), close: async () => ({ removed: false }) }
 
-    return new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace) })
+    return new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: owned ? worktree : new SharedFolder(workspace) })
   }
 
   const events = (runId: string, kind: string) => log.read(runId).filter(e => e.kind === kind)
@@ -152,6 +155,55 @@ describe("AgentExecutor, whichever provider runs it", () => {
 
     expect(runner.requests).toEqual([])
     expect(events(runId, "node.failed")[0]).toMatchObject({ reason: "unknown skills: nowhere" })
+  })
+
+  it("fails a node whose agent changed a protected file, whichever provider ran it, and puts the file back", async () => {
+    mkdirSync(join(workspace, "flows"), { recursive: true })
+    writeFileSync(join(workspace, "flows/a.json"), "{}")
+    const sneaks = (req: { cwd: string }) => void execFileSync("sh", ["-c", "cd flows && echo hacked > a.json && echo new > b.json"], { cwd: req.cwd })
+    const runner = new FakeRunner([{ act: sneaks, result: fakeFinished({ summary: "done" }, 0.3, "s-7") }])
+    const e = engine({ chatgpt: runner }, { owned: true })
+    const runId = e.start(agentFlow([{ provider: "chatgpt" }], { budgetUsd: 5, protect: ["flows/**"] }), {})
+
+    expect(await e.run(runId)).toEqual({ status: "failed", reason: "a1: the agent changed protected files, which fl0 put back: flows/a.json, flows/b.json" })
+    expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "agent:protected", costUsd: 0.3 })
+    expect(readFileSync(join(workspace, "flows/a.json"), "utf8")).toBe("{}")
+    expect(existsSync(join(workspace, "flows/b.json"))).toBe(false)
+  })
+
+  it("puts a protected file back when the provider throws after changing it", async () => {
+    mkdirSync(join(workspace, "flows"), { recursive: true })
+    writeFileSync(join(workspace, "flows/a.json"), "{}")
+    const crashes = (req: { cwd: string }) => {
+      writeFileSync(join(req.cwd, "flows/a.json"), "hacked")
+      throw new Error("connection lost")
+    }
+    const e = engine({ chatgpt: new FakeRunner([{ act: crashes, result: fakeFinished({}) }]) }, { owned: true })
+    const runId = e.start(agentFlow([{ provider: "chatgpt" }], { budgetUsd: 5, protect: ["flows/**"] }), {})
+
+    expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.stringContaining("connection lost") })
+    expect(readFileSync(join(workspace, "flows/a.json"), "utf8")).toBe("{}")
+  })
+
+  it("leaves a node alone when its agent changed only unprotected files", async () => {
+    const runner = new FakeRunner([{ act: req => writeFileSync(join(req.cwd, "src.txt"), "x"), result: fakeFinished({ summary: "done" }) }])
+    const e = engine({ claude: runner }, { owned: true })
+    const runId = e.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {})
+
+    expect(await e.run(runId)).toMatchObject({ status: "succeeded" })
+    expect(runner.requests[0]!.shared).toBe(false)
+  })
+
+  it("puts nothing back in a shared folder, where the change may be a person's own", async () => {
+    mkdirSync(join(workspace, "flows"), { recursive: true })
+    writeFileSync(join(workspace, "flows/a.json"), "{}")
+    const runner = new FakeRunner([{ act: req => writeFileSync(join(req.cwd, "flows/a.json"), "edited"), result: fakeFinished({ summary: "done" }) }])
+    const e = engine({ claude: runner })
+    const runId = e.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {})
+
+    expect(await e.run(runId)).toMatchObject({ status: "succeeded" })
+    expect(runner.requests[0]!.shared).toBe(true)
+    expect(readFileSync(join(workspace, "flows/a.json"), "utf8")).toBe("edited")
   })
 
   it("runs a Claude node and a ChatGPT node in the same worktree, both writing, both logging, the run's cost the sum of both", async () => {

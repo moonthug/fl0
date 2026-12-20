@@ -40,6 +40,16 @@ describe("ClaudeRunner", () => {
       settingSources: ["project"], plugins: [], outputFormat: { type: "json_schema", schema }, resume: "s0",
     })
     expect(calls[0]!.options?.hooks?.PreToolUse).toHaveLength(1)
+    expect(calls[0]!.options?.hooks?.PostToolUse).toHaveLength(1)
+  })
+
+  it("puts protected files back after each Bash call only in a folder the run owns", async () => {
+    const result = { type: "result", subtype: "success", structured_output: {}, total_cost_usd: 0, session_id: "s" }
+    const { query, calls } = stub([result])
+    await drain(new ClaudeRunner({ query }).start(request({ shared: true })))
+    await drain(new ClaudeRunner({ query }).start(request({ shared: false })))
+
+    expect(calls.map(c => [c.options?.hooks?.PreToolUse?.length, c.options?.hooks?.PostToolUse?.length])).toEqual([[1, undefined], [1, 1]])
   })
 
   it("fails with the SDK's subtype as the cause, keeping cost and session", async () => {
