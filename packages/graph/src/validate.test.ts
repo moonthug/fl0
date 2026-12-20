@@ -375,6 +375,41 @@ describe("validateFlow with adapters", () => {
   })
 })
 
+describe("retried store nodes", () => {
+  const op = (effect?: string) => ({ input: z.object({}), ...(effect && { effect }) })
+  const adapters = { chat: { ops: { post: op("write"), say: op("keyed"), read: op("read"), set: op("idempotent"), old: op() }, triggers: {} } }
+  const flow = (opName: string, retry?: unknown) => ({
+    id: "t", name: "T", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+      { id: "send", type: "store", label: "Send", adapter: "chat", op: opName, ...(retry !== undefined && { retry }), x: 0, y: 0 },
+    ],
+    edges: [{ id: "a", from: "start", to: "send" }],
+  })
+  const warnings = (f: unknown) => {
+    const result = validateFlow(f, { adapters })
+    if (!result.ok) throw new Error(JSON.stringify(result.issues))
+    return result.warnings.map(w => w.message)
+  }
+  const retry = { maxAttempts: 3 }
+
+  it("warns when the op may repeat its side effect because it isn't keyed", () => {
+    expect(warnings(flow("post", retry))).toEqual(["send: retried, but chat.post may repeat its side effect; it isn't keyed"])
+  })
+
+  it("warns when the op declares no effect", () => {
+    expect(warnings(flow("old", retry))).toEqual(["send: retried, but chat.old declares no effect"])
+  })
+
+  it("doesn't warn for a keyed, idempotent or read op, or a node without retry", () => {
+    expect([...warnings(flow("say", retry)), ...warnings(flow("set", retry)), ...warnings(flow("read", retry)), ...warnings(flow("post"))]).toEqual([])
+  })
+
+  it("doesn't warn when retry allows only one attempt", () => {
+    expect(warnings(flow("post", { maxAttempts: 1 }))).toEqual([])
+  })
+})
+
 describe("human channels", () => {
   const withAsk = (ask: Record<string, unknown>) => ({
     id: "h", name: "H", version: 1, policy: { budgetUsd: 1 },

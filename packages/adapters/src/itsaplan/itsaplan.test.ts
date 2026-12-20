@@ -13,9 +13,11 @@ function setup() {
   const adapter = createItsaplan({ client: async () => fake.client, onError: e => { throw e } })
   // Runs an op the way a store node does: string args through the op's input schema, result through its output.
   // The Adapter contract erases op types, so results are read loosely here.
-  const run = async (name: string, args: Record<string, string>): Promise<any> => {
+  // Each call is its own node visit unless a test passes the key of an earlier one.
+  let visit = 0
+  const run = async (name: string, args: Record<string, string>, key = `run1:node:${visit++}`): Promise<any> => {
     const op = adapter.ops[name]!
-    return op.output.parse(await op.run(op.input.parse(args)))
+    return op.output.parse(await op.run(op.input.parse(args), { key, signal: new AbortController().signal }))
   }
   return { fake, adapter, run, plan: new Plan(fake.client) }
 }
@@ -206,8 +208,33 @@ describe("comment, label, createIssue", () => {
   it("comments on an issue by key", async () => {
     const { fake, run } = setup()
     fake.add({ title: "a" })
-    expect(await run("comment", { key: "TST-1", body: "Started by fl0." })).toEqual({ commentId: 5000, key: "TST-1" })
-    expect(fake.calls.at(-1)).toEqual({ tool: "add_comment", args: { issueId: 1, body: "Started by fl0." } })
+    expect(await run("comment", { key: "TST-1", body: "Started by fl0." }, "run1:note:0")).toEqual({ commentId: 5000, key: "TST-1" })
+    expect(fake.calls.at(-1)).toEqual({ tool: "add_comment", args: { issueId: 1, body: "Started by fl0.\n\n<!-- fl0:run1:note:0 -->" } })
+  })
+
+  it("returns the comment an earlier attempt with the same key posted, and posts nothing", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "a" })
+    const first = await run("comment", { key: "TST-1", body: "Started by fl0." }, "run1:note:0")
+    expect(await run("comment", { key: "TST-1", body: "Started by fl0." }, "run1:note:0")).toEqual(first)
+    expect(fake.calls.filter(c => c.tool === "add_comment")).toHaveLength(1)
+  })
+
+  it("createIssue sent again with the same key returns the issue it made", async () => {
+    const { fake, run } = setup()
+    const first = await run("createIssue", { project: "TST", title: "New" }, "run1:make:0")
+    expect(await run("createIssue", { project: "TST", title: "New" }, "run1:make:0")).toEqual(first)
+    expect(fake.issues).toHaveLength(1)
+    expect(await run("createIssue", { project: "TST", title: "New" }, "run1:make:1")).not.toEqual(first)
+    expect(fake.issues).toHaveLength(2)
+  })
+
+  it("createIssues sent again with the same key makes only the issues it hadn't yet", async () => {
+    const { fake, run } = setup()
+    await run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "One" }]) }, "run1:make:0")
+    const { issues } = await run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "One" }, { title: "Two" }]) }, "run1:make:0")
+    expect(issues.map((i: { key: string }) => i.key)).toEqual(["TST-1", "TST-2"])
+    expect(fake.issues).toHaveLength(2)
   })
 
   it("adds and removes labels by name, keeping the others", async () => {

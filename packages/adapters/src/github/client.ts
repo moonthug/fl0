@@ -94,23 +94,23 @@ export class GithubClient {
     return repo
   }
 
-  async run(args: string[]): Promise<string> {
-    await this.connect()
-    const result = await this.gh(args, await this.ghEnv(args))
+  async run(args: string[], signal?: AbortSignal): Promise<string> {
+    const result = await this.raw(args, signal)
     if (result.exitCode !== 0) throw new GhError(args, result)
 
     return result.stdout
   }
 
-  async json<T>(args: string[]): Promise<T> {
-    return JSON.parse(await this.run(args)) as T
+  async json<T>(args: string[], signal?: AbortSignal): Promise<T> {
+    return JSON.parse(await this.run(args, signal)) as T
   }
 
   // Like run, but hands back a failed result instead of throwing, for commands whose exit code carries meaning.
-  async raw(args: string[]) {
+  async raw(args: string[], signal?: AbortSignal) {
     await this.connect()
+    const env = await this.ghEnv(args)
 
-    return this.gh(args, await this.ghEnv(args))
+    return signal ? this.gh(args, env, { signal }) : this.gh(args, env)
   }
 
   // The App's bot user, which commits and pushes; a person's gh login has no identity fl0 may commit as.

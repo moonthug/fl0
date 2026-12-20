@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type GhResult, type GithubOptions, RocketChatClient, createGithub, createItsaplan, createRocketChat } from "@fl0/adapters"
+import { type GhResult, type GithubOptions, RocketChatClient, createGithub, createItsaplan, createRocketChat, withoutMarkers } from "@fl0/adapters"
 import { fakePlan, fakeRocketChat } from "@fl0/adapters/testing"
 import { Engine, type Executor, HumanExecutor, MemoryEventLog, type NodeResult, type RunOutcome, StoreExecutor, type Workspaces, basicExecutors, channelRegistry } from "@fl0/engine"
 import { Flow, renderTemplate, validateFlow } from "@fl0/graph"
@@ -230,7 +230,7 @@ describe("fl0-ticket-to-pr", () => {
   const browserReject = () => ({ ...reject(), screenshots: ["/tmp/review/1-quiet.png"] })
   const scored = (score: number) => () => ({ score, why: "One flag in one file." })
   const reviewers = { score: scored(2), review: approve, "code-review": approve, "browser-review": () => ({ ...approve(), screenshots: [] }) }
-  const prComment = (ghCalls: string[][]) => ghCalls.find(c => c[0] === "api" && c[3]?.endsWith("/comments"))
+  const prComment = (ghCalls: string[][]) => ghCalls.find(c => c[0] === "api" && c[3]?.endsWith("/comments"))?.map(withoutMarkers)
 
   it("takes a clear ticket to In Progress, builds it until the gates pass, pushes and links the PR, then moves the ticket to In Review", async () => {
     const { plan, issue, ghCalls, visits, commands, scripts, done } = setup({ triage: clear, build: built, ...reviewers }, [1, 0])
@@ -242,7 +242,7 @@ describe("fl0-ticket-to-pr", () => {
     expect(scripts).toEqual(["install", "publish", "model", "scope"])
     expect(commands.find(c => c.includes("publish"))).toContain(`${issue.identifier} Add a --quiet flag`)
     expect(ghCalls.find(c => c[1] === "create")).toEqual(expect.arrayContaining(["--head", `fl0/${issue.identifier}`, "--repo", "moonthug/fl0"]))
-    expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toBe("Pull request: https://github.com/moonthug/fl0/pull/7")
+    expect(withoutMarkers(plan.calls.find(c => c.tool === "add_comment")!.args.body as string)).toBe("Pull request: https://github.com/moonthug/fl0/pull/7")
   })
 
   it("asks moonthug to review the PR it opens", async () => {
@@ -494,7 +494,7 @@ describe("fl0-ticket-to-pr", () => {
 
   const unclear = (question = "Quiet for errors too?") => () => ({ clear: false, plan: "", question })
   const asked = (rc: ReturnType<typeof fakeRocketChat>) => rc.messages.filter(m => m.u._id === rc.bot._id && !m.tmid)
-  const fl0Comments = (plan: ReturnType<typeof fakePlan>) => plan.calls.filter(c => c.tool === "add_comment").map(c => c.args.body as string)
+  const fl0Comments = (plan: ReturnType<typeof fakePlan>) => plan.calls.filter(c => c.tool === "add_comment").map(c => withoutMarkers(c.args.body as string))
 
   // Listens on the waiting run's channels, as fl0 watch does, and hands back the outcome of the first answer.
   async function listening(engine: Engine, runId: string) {

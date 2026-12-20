@@ -37,7 +37,7 @@ function stubGithub() {
 function run(flowJson: unknown, adapters: Record<string, Adapter>, trigger: unknown = {}) {
   const log = new MemoryEventLog()
   const workspace = mkdtempSync(join(tmpdir(), "fl0-store-"))
-  const engine = new Engine({ log, executors: { ...basicExecutors, store: new StoreExecutor(adapters) }, workspaces: new SharedFolder(workspace) })
+  const engine = new Engine({ log, sleep: async () => {}, executors: { ...basicExecutors, store: new StoreExecutor(adapters) }, workspaces: new SharedFolder(workspace) })
   const flow = Flow.parse(flowJson)
   const runId = engine.start(flow, trigger)
 
@@ -87,7 +87,7 @@ describe("StoreExecutor", () => {
     expect(calls.find(c => c[1] === "create")).toContain("fl0/TST-1")
     expect(calls.find(c => c[1] === "checks")).toContain("42")
     expect(plan.issues[0]!.columnId).toBe(102)
-    expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toBe("https://github.com/acme/widgets/pull/42 is pass")
+    expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toBe(`https://github.com/acme/widgets/pull/42 is pass\n\n<!-- fl0:${runId}:note:0 -->`)
   })
 
   const echo = (connect = async () => {}) => defineAdapter({
@@ -154,6 +154,96 @@ describe("StoreExecutor", () => {
 
     expect((await done).status).toBe("succeeded")
     expect(connects).toBe(1)
+  })
+
+  // An op that records the key and signal of each call, and can fail its first attempt.
+  const keyed = (calls: { key: string; signal: AbortSignal }[], failFirst = false) => defineAdapter({
+    id: "keyed",
+    connect: async () => {},
+    triggers: {},
+    ops: {
+      note: {
+        effect: "keyed",
+        input: z.object({}),
+        output: z.object({}),
+        run: async (_input: unknown, opts: { key: string; signal: AbortSignal }) => {
+          calls.push(opts)
+          if (failFirst && calls.length === 1) throw new Error("timed out")
+          return {}
+        },
+      },
+    },
+  })
+
+  it("hands the op the same key, runId:nodeId:visit, on each attempt of one visit", async () => {
+    const calls: { key: string; signal: AbortSignal }[] = []
+    const { runId, done } = run(chain([{ id: "s", adapter: "keyed", op: "note", retry: { maxAttempts: 2, intervalSec: 0 } }]), { keyed: keyed(calls, true) })
+
+    expect((await done).status).toBe("succeeded")
+    expect(calls.map(c => c.key)).toEqual([`${runId}:s:0`, `${runId}:s:0`])
+  })
+
+  it("hands the op the next key when an Edge brings the run back to the node", async () => {
+    const calls: { key: string; signal: AbortSignal }[] = []
+    const flow = {
+      id: "store-loop", name: "Store loop", version: 1, policy: { budgetUsd: 1 },
+      nodes: [
+        { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+        { id: "s", type: "store", label: "Store", adapter: "keyed", op: "note", ...at },
+        { id: "end", type: "end", label: "End", ...at },
+      ],
+      edges: [
+        { id: "in", from: "start", to: "s" },
+        { id: "again", from: "s", to: "s", when: "edges.again.traversals < 1", maxTraversals: 1 },
+        { id: "out", from: "s", to: "end", when: "edges.again.traversals >= 1" },
+      ],
+    }
+    const { runId, done } = run(flow, { keyed: keyed(calls) })
+
+    expect((await done).status).toBe("succeeded")
+    expect(calls.map(c => c.key)).toEqual([`${runId}:s:0`, `${runId}:s:1`])
+  })
+
+  it("aborts the signal it handed the op when the node is aborted", async () => {
+    let handed: AbortSignal | undefined
+    const adapter = defineAdapter({ id: "slow", connect: async () => {}, triggers: {}, ops: {
+      hang: { effect: "read", input: z.object({}), output: z.object({}), run: (_input: unknown, { signal }: { signal: AbortSignal }) => ((handed = signal), new Promise(() => {})) },
+    } })
+    const controller = new AbortController()
+    const node = { id: "s", type: "store" as const, label: "S", adapter: "slow", op: "hang", args: {}, join: "any" as const, ...at }
+    const result = new StoreExecutor({ slow: adapter }).run(node, { runId: "r", data: { run: { id: "r" }, trigger: {}, nodes: {} }, workspace: "/", policy: { budgetUsd: 1, minNodeUsd: 1, maxAgents: 2, guard: [], protect: [] }, remainingUsd: 1 }, controller.signal)
+    await vi.waitFor(() => expect(handed).toBeDefined())
+    controller.abort()
+
+    expect(await result).toEqual({ kind: "failed", reason: "aborted", cause: "adapter" })
+    expect(handed!.aborted).toBe(true)
+  })
+
+  it("posts one GitHub comment, carrying the run's key, when the comment's first attempt fails after GitHub took it", async () => {
+    const comments: { id: number; body: string; html_url: string }[] = []
+    const github = createGithub({
+      repo: "acme/widgets",
+      gh: async args => {
+        const line = args.join(" ")
+        if (line.startsWith("repo view")) return ok({ nameWithOwner: "acme/widgets" })
+        if (line === "api --paginate --slurp repos/acme/widgets/issues/7/comments?per_page=100") return ok([comments])
+        if (line.startsWith("api --method POST repos/acme/widgets/issues/7/comments")) {
+          const comment = { id: 100 + comments.length, body: args.at(-1)!.replace(/^body=/, ""), html_url: `https://github.com/acme/widgets/issues/7#issuecomment-${100 + comments.length}` }
+          comments.push(comment)
+          // GitHub took the first comment, but its answer never came back.
+          return comments.length === 1 ? { exitCode: 1, stdout: "", stderr: "gh: Bad Gateway (HTTP 502)" } : ok(comment)
+        }
+        return { exitCode: 1, stdout: "", stderr: `unstubbed ${line}` }
+      },
+    })
+    const flow = chain([{ id: "note", adapter: "github", op: "comment", args: { number: "7", body: "Done" }, retry: { maxAttempts: 3, intervalSec: 0 } }])
+    const { log, runId, done } = run(flow, { github })
+
+    expect((await done).status).toBe("succeeded")
+    expect(log.read(runId).filter(e => e.kind === "node.retrying")).toHaveLength(1)
+    expect(comments).toHaveLength(1)
+    expect(comments[0]!.body).toContain(`<!-- fl0:${runId}:note:0 -->`)
+    expect(outputs(log, runId).note).toEqual({ id: 100, url: "https://github.com/acme/widgets/issues/7#issuecomment-100" })
   })
 
   it("stops waiting on an op when the run is aborted", async () => {

@@ -13,7 +13,8 @@ export type Validation =
 
 // The parts of each adapter that validation reads: an Adapter from @fl0/adapters fits it.
 export type AdapterCatalog = Record<string, {
-  ops: Record<string, { input: z.ZodType }>
+  // `effect` is what running the op again does: read, idempotent, keyed or write.
+  ops: Record<string, { input: z.ZodType; effect?: string }>
   triggers: Record<string, { config: z.ZodType }>
   channels?: Record<string, { config: z.ZodType }>
 }>
@@ -46,7 +47,25 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...deadEnds(flow),
   ]
 
-  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: guessedPorts(flow) }
+  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...unsafeRetries(flow, context.adapters)] }
+}
+
+const SAFE_TO_REPEAT = new Set(["read", "idempotent", "keyed"])
+
+// A retried store node whose op may do its side effect twice: the Flow still loads, but a timeout after the op took effect repeats it.
+function unsafeRetries({ nodes }: Flow, catalog?: AdapterCatalog): Issue[] {
+  if (!catalog) return []
+
+  return nodes.flatMap((node): Issue[] => {
+    if (node.type !== "store" || !node.retry || node.retry.maxAttempts < 2) return []
+    const op = catalog[node.adapter]?.ops[node.op]
+    if (!op || (op.effect && SAFE_TO_REPEAT.has(op.effect))) return []
+    const at = { path: `nodes.${node.id}.retry` }
+
+    return [op.effect
+      ? { ...at, message: `${node.id}: retried, but ${node.adapter}.${node.op} may repeat its side effect; it isn't keyed` }
+      : { ...at, message: `${node.id}: retried, but ${node.adapter}.${node.op} declares no effect` }]
+  })
 }
 
 // A port the migration from format 1 guessed from a `when` that can't say which it means; the Flow still loads.

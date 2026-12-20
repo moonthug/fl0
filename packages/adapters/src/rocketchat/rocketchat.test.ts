@@ -11,9 +11,11 @@ function setup(rc = fakeRocketChat()) {
     onError: (_, e) => void errors.push(e),
   })
   // Runs an op the way a store node does: string args through the input schema, the result through the output.
-  const run = async (name: string, args: Record<string, string>): Promise<any> => {
+  // Each call is its own node visit unless a test passes the key of an earlier one.
+  let visit = 0
+  const run = async (name: string, args: Record<string, string>, key = `run1:node:${visit++}`): Promise<any> => {
     const op = adapter.ops[name]!
-    return op.output.parse(await op.run(op.input.parse(args)))
+    return op.output.parse(await op.run(op.input.parse(args), { key, signal: new AbortController().signal }))
   }
   const sent = () => rc.calls.filter(c => c.method === "POST")
   const settle = () => vi.advanceTimersByTimeAsync(0)
@@ -54,12 +56,38 @@ describe("sendMessage", () => {
   })
 })
 
+describe("sending again with the same key", () => {
+  it("sendMessage gives the message its key's id, and a retry returns that message without sending another", async () => {
+    const s = setup()
+    const first = await s.run("sendMessage", { room: "#fl0", text: "hi" }, "run1:note:0")
+    const again = await s.run("sendMessage", { room: "#fl0", text: "hi" }, "run1:note:0")
+    expect(again).toEqual(first)
+    expect(s.sent()).toHaveLength(1)
+    expect(s.rc.messages.filter(m => m.msg === "hi")).toHaveLength(1)
+  })
+
+  it("reply sent again with the same key returns the first reply", async () => {
+    const s = setup()
+    const orig = s.rc.postAs("ann", "!fl0 go")
+    const first = await s.run("reply", { room: "#fl0", msgId: orig, text: "on it" }, "run1:reply:0")
+    expect(await s.run("reply", { room: "#fl0", msgId: orig, text: "on it" }, "run1:reply:0")).toEqual(first)
+    expect(s.sent()).toHaveLength(1)
+  })
+
+  it("a different key sends a new message", async () => {
+    const s = setup()
+    await s.run("sendMessage", { room: "#fl0", text: "hi" }, "run1:note:0")
+    await s.run("sendMessage", { room: "#fl0", text: "hi" }, "run1:note:1")
+    expect(s.sent()).toHaveLength(2)
+  })
+})
+
 describe("reply and react", () => {
   it("reply starts a thread on the message it answers", async () => {
     const s = setup()
     const orig = s.rc.postAs("ann", "!fl0 go")
     const { msgId } = await s.run("reply", { room: s.rc.rooms.plain, msgId: orig, text: "done" })
-    expect(s.sent()[0]!.body).toEqual({ message: { rid: s.rc.rooms.plain, msg: "done", tmid: orig } })
+    expect(s.sent()[0]!.body).toEqual({ message: { _id: expect.any(String), rid: s.rc.rooms.plain, msg: "done", tmid: orig } })
     expect(msgId).toBe(s.rc.messages.at(-1)!._id)
   })
 
@@ -68,7 +96,7 @@ describe("reply and react", () => {
     const root = s.rc.postAs("ann", "!fl0 go")
     const first = (await s.run("reply", { room: "#fl0", msgId: root, text: "started" })).msgId
     await s.run("reply", { room: "#fl0", msgId: first, text: "finished" })
-    expect(s.sent()[1]!.body).toEqual({ message: { rid: s.rc.rooms.plain, msg: "finished", tmid: root } })
+    expect(s.sent()[1]!.body).toEqual({ message: { _id: expect.any(String), rid: s.rc.rooms.plain, msg: "finished", tmid: root } })
   })
 
   it("reply to a message the room doesn't have fails clearly", async () => {

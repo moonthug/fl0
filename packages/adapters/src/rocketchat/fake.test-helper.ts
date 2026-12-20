@@ -171,9 +171,11 @@ export function fakeRocketChat() {
     }
 
     if (path === "/api/v1/chat.sendMessage" && method === "POST") {
-      const { rid, msg, tmid } = (body as { message: { rid: string; msg: string; tmid?: string } }).message
+      const { _id, rid, msg, tmid } = (body as { message: { _id?: string; rid: string; msg: string; tmid?: string } }).message
       if (!Object.values(rooms).includes(rid)) return bad("Room not found", "error-invalid-room")
-      const id = append(rid, bot._id, msg, tmid ? { tmid } : {})
+      // A sender may choose the id; one already taken is refused, so a test sees a double send fail.
+      if (_id && messages.some(m => m._id === _id)) return bad("Message already exists", "error-duplicate-id")
+      const id = append(rid, bot._id, msg, { ...(tmid && { tmid }), ...(_id && { _id }) })
       return json(200, { message: messages.find(m => m._id === id), success: true })
     }
 

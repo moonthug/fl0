@@ -3,13 +3,17 @@ import { execa } from "execa"
 export type GhResult = { exitCode: number; stdout: string; stderr: string }
 
 // One call of the gh CLI. Tests pass a stub in its place.
-export type Gh = (args: string[], env?: Record<string, string>) => Promise<GhResult>
+export type Gh = (args: string[], env?: Record<string, string>, opts?: { signal?: AbortSignal }) => Promise<GhResult>
 
-export const execaGh: Gh = async (args, env = {}) => {
+export const execaGh: Gh = async (args, env = {}, opts = {}) => {
+  // An aborted node kills its gh, so a call it gave up on can't land after its retry has started.
+  opts.signal?.throwIfAborted()
   const result = await execa("gh", args, {
     reject: false,
     env: { GH_PROMPT_DISABLED: "1", NO_COLOR: "1", ...env },
+    ...(opts.signal && { cancelSignal: opts.signal }),
   })
+  if (result.isCanceled) throw opts.signal?.reason ?? new Error("gh was cancelled")
 
   // Only a gh that couldn't be spawned gets the shell's "command not found" code; a killed gh keeps its own error.
   if (result.code === "ENOENT") return { exitCode: 127, stdout: "", stderr: "gh not found on PATH" }
