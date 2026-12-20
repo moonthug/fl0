@@ -116,11 +116,18 @@ describe("importFromGit", () => {
     expect(versions.list("bug-fix")).toMatchObject([{ version: 2, parentVersion: null, parentHash: null }])
   })
 
+  it("imports nothing from a repo with no commits yet", () => {
+    const { file } = repo()
+    writeFileSync(file, JSON.stringify(bugFix(1, "Fix it.")))
+
+    expect(importFromGit(file, "bug-fix", history())).toEqual({ ok: true, imported: 0, known: 0, invalid: 0, other: 0 })
+  })
+
   it("says so outside a git repo", () => {
     const dir = mkdtempSync(join(tmpdir(), "fl0-no-git-"))
     const file = join(dir, "bug-fix.json")
     writeFileSync(file, JSON.stringify(bugFix(1, "Fix it.")))
 
-    expect(importFromGit(file, "bug-fix", history())).toEqual({ ok: false, message: `${dir} is not a git repo` })
+    expect(importFromGit(file, "bug-fix", history())).toEqual({ ok: false })
   })
 })

@@ -5,7 +5,7 @@ import { flowHash, type FlowVersions } from "@fl0/db"
 import { Flow } from "@fl0/graph"
 
 // `other` counts commits whose file held another Flow, which --follow can reach through a rename of a similar file.
-export type GitImport = { ok: true; imported: number; known: number; invalid: number; other: number } | { ok: false; message: string }
+export type GitImport = { ok: true; imported: number; known: number; invalid: number; other: number } | { ok: false }
 
 type Commit = { sha: string; at: string; subject: string; path: string }
 
@@ -19,12 +19,14 @@ export function importFromGit(file: string, id: string, versions: Pick<FlowVersi
   try {
     top = gitIn(dir)("rev-parse", "--show-toplevel").trim()
   } catch {
-    return { ok: false, message: `${dir} is not a git repo` }
+    return { ok: false }
   }
 
   // Paths in a log are relative to where git runs, so it runs at the top of the repo.
   const git = gitIn(top)
   const result = { ok: true as const, imported: 0, known: 0, invalid: 0, other: 0 }
+  // git log fails on a repo with no commits yet, which has no history to import.
+  if (!hasCommits(git)) return result
   let parent: { version: number; hash: string } | undefined
   for (const commit of commits(git, relative(top, realpathSync(file)))) {
     const flow = parse(() => git("show", `${commit.sha}:${commit.path}`))
@@ -46,6 +48,16 @@ export function importFromGit(file: string, id: string, versions: Pick<FlowVersi
   }
 
   return result
+}
+
+function hasCommits(git: (...args: string[]) => string): boolean {
+  try {
+    git("rev-parse", "--verify", "--quiet", "HEAD")
+
+    return true
+  } catch {
+    return false
+  }
 }
 
 // Oldest first, each with the file's path at that commit, since --follow tracks it across renames.
