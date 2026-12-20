@@ -8,14 +8,16 @@ type Refusal = Extract<SaveResult, { ok: false }>
 export function SaveButton({ flow, dirty, issues, onSaved }: { flow: Flow; dirty: boolean; issues: number; onSaved: (flow: Flow) => void }) {
   const [saving, setSaving] = useState(false)
   const [refused, setRefused] = useState<{ flow: Flow; refusal: Refusal }>()
+  const [note, setNote] = useState("")
   const refusal = refused?.flow === flow ? refused.refusal : undefined
 
   async function save() {
     setSaving(true)
     try {
-      const result = await api.save(flow)
+      const result = await api.save(flow, note.trim() || undefined)
       if (result.ok) {
         setRefused(undefined)
+        setNote("")
         onSaved(result.flow)
       } else {
         setRefused({ flow, refusal: result })
@@ -28,7 +30,16 @@ export function SaveButton({ flow, dirty, issues, onSaved }: { flow: Flow; dirty
   }
 
   return (
-    <div className="relative">
+    <div className="relative flex items-center gap-2">
+      <input
+        type="text"
+        className="input input-sm w-56"
+        placeholder="What changed?"
+        aria-label="What changed?"
+        value={note}
+        onChange={e => setNote(e.target.value)}
+        onKeyDown={e => { if (e.key === "Enter" && dirty && !saving && issues === 0 && refusal === undefined) void save() }}
+      />
       <button
         type="button"
         className="btn btn-sm btn-primary"

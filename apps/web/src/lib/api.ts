@@ -27,11 +27,12 @@ export type SaveResult =
   | { ok: true; flow: Flow }
   | { ok: false; status: number; error: string; issues: Issue[] }
 
-async function putFlow(flow: Flow): Promise<SaveResult> {
+// The note goes to the version history beside the Flow, not into it.
+async function putFlow(flow: Flow, note?: string): Promise<SaveResult> {
   const res = await fetch(`/api/flows/${flow.id}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(flow),
+    body: JSON.stringify(note ? { ...flow, note } : flow),
   })
   const body = (await res.json().catch(() => ({}))) as { flow?: Flow; error?: string; issues?: Issue[] }
 

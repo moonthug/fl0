@@ -152,7 +152,7 @@ describe("fl0 limit", () => {
   // A Run nobody drives, on a Flow version fl0.db recorded, that has spent $11.20.
   const going = () => {
     const folder = newFolder()
-    new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite"))).record(flow)
+    new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite"))).record(flow, { source: "canvas" })
     folder.log.append({ kind: "run.started", runId: "4eb6a602-0000-4000-8000-000000000000", flowId: "t", flowVersion: 1, trigger: {} })
     folder.log.append({ kind: "node.finished", runId: "4eb6a602-0000-4000-8000-000000000000", nodeId: "build", output: {}, costUsd: 11.2 })
 

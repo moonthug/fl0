@@ -1,7 +1,7 @@
 import { userInfo } from "node:os"
 import { Hono } from "hono"
 import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
-import type { Db, FlowVersions, SqliteEventLog } from "@fl0/db"
+import { versionSummary, type Db, type FlowVersions, type SqliteEventLog } from "@fl0/db"
 import { channelRegistry, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
 import { SuggestRequest, type AdapterCatalog, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
@@ -38,13 +38,28 @@ export type AppDeps = {
   suggestFlow?: { claude: FlowSuggestFn; adapters?: AdapterCatalog }
 }
 
-// Who stopped a Run when the canvas gives no name; userInfo throws for a uid with no passwd entry, as in some containers.
-function loginName(): string {
+// userInfo throws for a uid with no passwd entry, as in some containers.
+function osUser(): string | undefined {
   try {
     return userInfo().username
   } catch {
-    return "canvas"
+    return undefined
   }
+}
+
+// Who stopped a Run when the canvas gives no name.
+const loginName = (): string => osUser() ?? "canvas"
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value)
+
+// Splits a save body into its note and the Flow; false marks a note that isn't a string, and a blank one counts as none.
+function takeNote(body: unknown): { note: string | undefined | false; rest: unknown } {
+  if (!isRecord(body) || !("note" in body)) return { note: undefined, rest: body }
+  const { note, ...rest } = body
+  if (note === undefined || note === null) return { note: undefined, rest }
+  if (typeof note !== "string") return { note: false, rest }
+
+  return { note: note.trim() || undefined, rest }
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
@@ -71,6 +86,17 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     return entry ? c.json(entry) : c.json({ error: "not found" }, 404)
   })
 
+  // The history outlives the file, so an id with no file still lists what was saved under it.
+  app.get("/api/flows/:id/versions", c => c.json(versions.list(c.req.param("id")).map(versionSummary)))
+
+  app.get("/api/flows/:id/versions/:version", c => {
+    const version = Number(c.req.param("version"))
+    if (!Number.isInteger(version)) return c.json({ error: "version must be a whole number" }, 400)
+    const found = versions.get(c.req.param("id"), version)
+
+    return found ? c.json({ ...versionSummary(found), flow: found.flow }) : c.json({ error: "not found" }, 404)
+  })
+
   app.put("/api/flows/:id", async c => {
     const id = c.req.param("id")
     let body: unknown
@@ -80,9 +106,14 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       return c.json({ ok: false, error: "the body is not JSON" }, 400)
     }
 
-    const result = await flows.save(id, body)
+    // The note belongs to the history row, never to the Flow file.
+    const { note, rest } = takeNote(body)
+    if (note === false) return c.json({ ok: false, error: "note must be a string" }, 400)
+    const parentVersion = isRecord(rest) && Number.isInteger(rest.version) ? (rest.version as number) : undefined
+
+    const result = await flows.save(id, rest)
     if (result.ok) {
-      versions.record(result.flow)
+      versions.record(result.flow, { source: "canvas", by: osUser(), note, parentVersion })
 
       return c.json({ id, ok: true, flow: result.flow })
     }
