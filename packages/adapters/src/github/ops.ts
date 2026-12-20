@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
+import { hasMarker, withMarker } from "../idempotency.ts"
 import type { GithubClient } from "./client.ts"
 import { pushThroughApi } from "./api-push.ts"
 import { GhError, repoFromRemote } from "./gh.ts"
@@ -210,9 +211,9 @@ export function summarise(checks: z.infer<typeof Check>[]): "pass" | "fail" | "p
 }
 
 export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<void>, now: () => number) {
-  const readChecksOnce = async (repo: string, number: number) => {
+  const readChecksOnce = async (repo: string, number: number, signal?: AbortSignal) => {
     const args = ["pr", "checks", String(number), "--repo", repo, "--json", "name,workflow,state,bucket,link"]
-    const result = await client.raw(args)
+    const result = await client.raw(args, signal)
     // gh exits 8 while pending and 1 on failure, but still prints the checks.
     if (result.stdout.trim().startsWith("[")) return z.array(Check).parse(JSON.parse(result.stdout))
     if (/no checks reported/i.test(result.stderr)) return []
@@ -220,10 +221,11 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
   }
 
   // Every page of a list, in one array.
-  const all = async <T>(path: string) => (await client.json<T[][]>(["api", "--paginate", "--slurp", `${path}?per_page=100`])).flat()
+  const all = async <T>(path: string, signal?: AbortSignal) => (await client.json<T[][]>(["api", "--paginate", "--slurp", `${path}?per_page=100`], signal)).flat()
 
   return {
     openPullRequest: op({
+      effect: "idempotent",
       input: z.object({
         repo: Repo,
         head: z.string().min(1).meta(fieldHelp(["The branch with the changes, already pushed, such as `{{run.branch}}`.", "A PR already open from it to base is reused, not opened twice."], ["{{run.branch}}"])),
@@ -257,6 +259,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     }),
 
     readyPullRequest: op({
+      effect: "idempotent",
       input: z.object({ repo: Repo, number: Num.meta(fieldHelp(["The number of the draft pull request to mark ready for review, such as `{{nodes.pr.output.number}}`."], ["{{nodes.pr.output.number}}"])) }),
       output: z.object({ number: z.number().int() }),
       run: async input => {
@@ -268,6 +271,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
     // Posts a COMMENT review, as GitHub lets no author approve or ask for changes on their own PR.
     postReview: op({
+      effect: "write",
       input: z.object({
         repo: Repo,
         number: PrNumber,
@@ -323,6 +327,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
     // Answers each fixed finding with the commit that fixed it, once, however often it is told.
     replyFixed: op({
+      effect: "idempotent",
       input: z.object({
         repo: Repo,
         number: PrNumber,
@@ -350,22 +355,26 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     }),
 
     comment: op({
+      effect: "keyed",
       input: z.object({
         repo: Repo,
         number: Num.meta(fieldHelp(["The number of the issue or pull request to comment on, such as `{{trigger.number}}`."], ["{{trigger.number}}"])),
         body: z.string().min(1).meta(fieldHelp(["The comment, in Markdown, filled in from `{{…}}` templates.", "`Pull request: {{nodes.pr.output.url}}`"], ["Pull request: {{nodes.pr.output.url}}"])),
       }),
       output: z.object({ id: z.number().int(), url: z.string() }),
-      run: async input => {
-        const repo = await client.repo(input.repo)
-        const comment = await client.json<{ id: number; html_url: string }>(
-          ["api", "--method", "POST", `repos/${repo}/issues/${input.number}/comments`, "-f", `body=${input.body}`])
+      run: async (input, { key, signal }) => {
+        const path = `repos/${await client.repo(input.repo)}/issues/${input.number}/comments`
+        // An earlier attempt of this visit may have posted before it failed, so its comment is returned rather than posted again.
+        const posted = (await all<{ id: number; body: string | null; html_url: string }>(path, signal)).find(c => hasMarker(c.body, key))
+        if (posted) return { id: posted.id, url: posted.html_url }
+        const comment = await client.json<{ id: number; html_url: string }>(["api", "--method", "POST", path, "-f", `body=${withMarker(input.body, key)}`], signal)
 
         return { id: comment.id, url: comment.html_url }
       },
     }),
 
     react: op({
+      effect: "idempotent",
       input: z.object({
         repo: Repo,
         commentId: Num.meta(fieldHelp(["The id of the comment to react to, such as pr.comment's `{{trigger.commentId}}`."], ["{{trigger.commentId}}"])),
@@ -384,6 +393,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     }),
 
     requestReviewer: op({
+      effect: "idempotent",
       input: z.object({
         repo: Repo,
         number: PrNumber,
@@ -398,6 +408,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     }),
 
     readChecks: op({
+      effect: "read",
       input: z.object({
         repo: Repo,
         number: PrNumber,
@@ -407,13 +418,14 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         graceSec: z.coerce.number().nonnegative().default(120).meta(fieldHelp(["Seconds to keep looking while no check has reported yet, before the state is `none`. Defaults to `120`."])),
       }),
       output: z.object({ state: z.enum(["pass", "fail", "pending", "none"]), checks: z.array(Check) }),
-      run: async input => {
+      run: async (input, { signal }) => {
         const repo = await client.repo(input.repo)
         const started = now()
         const elapsed = () => (now() - started) / 1000
 
-        for (;;) {
-          const checks = await readChecksOnce(repo, input.number)
+        // An aborted node stops looking, rather than polling on for up to timeoutSec.
+        for (;; signal.throwIfAborted()) {
+          const checks = await readChecksOnce(repo, input.number, signal)
           const state = summarise(checks)
           const waiting = state === "pending" || (state === "none" && elapsed() < input.graceSec)
           if (!waiting || elapsed() >= input.timeoutSec) return { state, checks }
@@ -424,6 +436,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
     // GitHub works out whether a PR merges in the background, so this waits while it says null.
     readPullRequest: op({
+      effect: "read",
       input: z.object({
         repo: Repo,
         number: PrNumber,
@@ -431,12 +444,12 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         intervalSec: z.coerce.number().positive().default(3).meta(fieldHelp(["Seconds between looks. Defaults to `3`."])),
       }),
       output: PullRequestState,
-      run: async input => {
+      run: async (input, { signal }) => {
         const repo = await client.repo(input.repo)
         const started = now()
 
-        for (;;) {
-          const pr = await client.json<GhPullRequestRest>(["api", `repos/${repo}/pulls/${input.number}`])
+        for (;; signal.throwIfAborted()) {
+          const pr = await client.json<GhPullRequestRest>(["api", `repos/${repo}/pulls/${input.number}`], signal)
           const known = pr.mergeable !== null || pr.state !== "open"
           if (known || (now() - started) / 1000 >= input.timeoutSec) return toPullRequestState(pr)
           await sleep(input.intervalSec * 1000)
@@ -446,6 +459,8 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
     // sha pins the merge to the commit that was approved or tested; GitHub refuses it if the head has moved since.
     mergePullRequest: op({
+      // A second merge of a merged PR fails rather than merging anything again.
+      effect: "idempotent",
       input: z.object({
         repo: Repo,
         number: PrNumber,
@@ -467,6 +482,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
     // A user's permission on the repo: admin, write, read or none; GitHub answers 404 for someone it doesn't know.
     permission: op({
+      effect: "read",
       input: z.object({ repo: Repo, user: z.string().regex(/^[A-Za-z0-9-]+(\[bot\])?$/).meta(fieldHelp(["The GitHub login to look up, such as a comment's author: `{{trigger.author}}`.", "Someone GitHub doesn't know has permission `none`."], ["{{trigger.author}}"])) }),
       output: z.object({ user: z.string(), permission: z.string() }),
       run: async input => {
@@ -482,6 +498,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
     // Who commits and pushes, so a commit can carry the App's name before the push op sends it.
     identity: op({
+      effect: "read",
       input: z.object({ repo: Repo }),
       output: Identity,
       run: async input => {
@@ -492,6 +509,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     }),
 
     push: op({
+      effect: "idempotent",
       input: z.object({
         repo: Repo,
         path: z.string().min(1).meta(fieldHelp(["The folder whose HEAD is pushed, such as `{{run.workspace}}`."], ["{{run.workspace}}"])),
@@ -576,6 +594,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
     // Uploads a folder of images to the month's pre-release, so no branch grows and the images show inline on a PR.
     publishImages: op({
+      effect: "idempotent",
       input: z.object({
         repo: Repo,
         dir: z.string().min(1).meta(fieldHelp(["The folder on this machine the images (png, jpg, gif, webp) are read from.", "`{{run.workspace}}/screenshots`"], ["{{run.workspace}}/screenshots"])),
@@ -617,6 +636,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
     // A review's summary and its line comments, as one Markdown text a builder can act on.
     readReview: op({
+      effect: "read",
       input: z.object({ reviewId: z.string().min(1).meta(fieldHelp(["The review's id, such as pr.review's `{{trigger.reviewId}}`."], ["{{trigger.reviewId}}"])) }),
       output: z.object({
         state: z.string(), author: z.string(), url: z.string(), body: z.string(),
@@ -636,6 +656,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
     }),
 
     listPullRequests: op({
+      effect: "read",
       input: z.object({
         repo: Repo,
         state: z.enum(["open", "closed", "merged", "all"]).default("open").meta(fieldHelp(["Which pull requests to list: `open` (the default), `closed`, `merged` or `all`."])),

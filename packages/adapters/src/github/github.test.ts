@@ -58,9 +58,9 @@ function adapter(routes: [string, Reply | Reply[]][], extra: Parameters<typeof c
 }
 
 // Parses input the way a store node's caller does, then runs the op.
-async function runOp(github: ReturnType<typeof createGithub>, name: string, args: Record<string, unknown>): Promise<any> {
+async function runOp(github: ReturnType<typeof createGithub>, name: string, args: Record<string, unknown>, key = "run1:node:0"): Promise<any> {
   const op = github.ops[name]!
-  const output = await op.run(op.input.parse(args))
+  const output = await op.run(op.input.parse(args), { key, signal: new AbortController().signal })
 
   return op.output.parse(output)
 }
@@ -385,11 +385,20 @@ describe("readReview", () => {
 })
 
 describe("comment, react, requestReviewer, listPullRequests", () => {
-  it("comments on a PR with the body as a raw field", async () => {
-    const { github, calls } = adapter([["api --method POST", ok({ id: 9, html_url: "https://x/9" })]])
+  const listed = (comments: unknown[]): [string, Reply] => [`api --paginate --slurp repos/${REPO}/issues/12/comments?per_page=100`, ok([comments])]
+
+  it("comments on a PR with the body as a raw field, marked with its key", async () => {
+    const { github, calls } = adapter([listed([{ id: 3, body: "Done\n\n<!-- fl0:run1:node:1 -->", html_url: "https://x/3" }]), ["api --method POST", ok({ id: 9, html_url: "https://x/9" })]])
 
     expect(await runOp(github, "comment", { number: "12", body: "@file looks fine" })).toEqual({ id: 9, url: "https://x/9" })
-    expect(calls.at(-1)!.args).toEqual(["api", "--method", "POST", `repos/${REPO}/issues/12/comments`, "-f", "body=@file looks fine"])
+    expect(calls.at(-1)!.args).toEqual(["api", "--method", "POST", `repos/${REPO}/issues/12/comments`, "-f", "body=@file looks fine\n\n<!-- fl0:run1:node:0 -->"])
+  })
+
+  it("returns the comment an earlier attempt with the same key posted, and posts nothing", async () => {
+    const { github, calls } = adapter([listed([{ id: 9, body: "@file looks fine\n\n<!-- fl0:run1:node:0 -->", html_url: "https://x/9" }])])
+
+    expect(await runOp(github, "comment", { number: "12", body: "@file looks fine" })).toEqual({ id: 9, url: "https://x/9" })
+    expect(calls.some(c => c.args.includes("POST"))).toBe(false)
   })
 
   it("reacts to issue and review comments at their own endpoints", async () => {

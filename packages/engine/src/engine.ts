@@ -401,7 +401,8 @@ export class Engine {
     // The executor reads limits off the Node and the policy, so it is handed both with the limits in force.
     const handed = state.nodeInForce(node)
     try {
-      const ctx = { runId: state.runId, data: state.data(), edges: edgesOut(state.flow, node.id), workspace: state.workspace!.path, policy: state.policyInForce, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
+      const visit = this.options.log.read(state.runId).filter(e => (e.kind === "node.finished" || e.kind === "node.failed") && e.nodeId === node.id).length
+      const ctx = { runId: state.runId, visit, data: state.data(), edges: edgesOut(state.flow, node.id), workspace: state.workspace!.path, policy: state.policyInForce, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
 
       const scope = this.options.nodeScope?.(state.runId, node.id)
 

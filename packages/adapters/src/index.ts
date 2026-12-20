@@ -1,4 +1,5 @@
 export * from "./adapter.ts"
+export { hasMarker, marker, withMarker, withoutMarkers } from "./idempotency.ts"
 export { flattenSettings, resolveSettings, settingsFileSchema, whereToSet, type AdapterSettings, type CheckResult, type Env, type ResolvedSettings, type Setting, type SettingProblem, type SetupGuide, type SetupStep } from "./settings.ts"
 export { adapterSettings } from "./declared.ts"
 export { createGithub, github, type Gh, type GhResult, type GithubOptions, type GithubSettings, checkGithub, githubSettings } from "./github/index.ts"

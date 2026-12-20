@@ -1,6 +1,8 @@
 import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
+import { hasMarker, marker, withMarker } from "../idempotency.ts"
+import type { RawActivity } from "./triggers.ts"
 import { Issue, Priority, StateType, type Plan, type RawIssue } from "./plan.ts"
 
 const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
@@ -34,7 +36,18 @@ const NewIssues = z.preprocess((value, ctx) => {
   }
 }, z.array(NewIssue))
 
-async function create(p: Plan, projectKey: string, state: z.infer<typeof StateType>, input: NewIssue) {
+// The issue an earlier attempt with this key made, found by title among `listed`, then by the marker in its description.
+async function made(p: Plan, listed: RawIssue[], title: string, key: string) {
+  for (const candidate of listed.filter(i => i.title === title && !i.archived)) {
+    const { project, raw } = await p.issue(candidate.identifier)
+    if (hasMarker(raw.description, key)) return project.toIssue(raw)
+  }
+}
+
+// Makes the issue unless an earlier attempt with this key did; `listed` is the project's issues, read once per op.
+async function create(p: Plan, projectKey: string, state: z.infer<typeof StateType>, input: NewIssue, key: string, listed: RawIssue[]) {
+  const done = await made(p, listed, input.title, key)
+  if (done) return done
   const project = await p.project(projectKey)
   const parentId = input.parent ? (await p.issue(input.parent)).raw.id : undefined
   const created = (await p.client.call("create_issue", {
@@ -42,7 +55,7 @@ async function create(p: Plan, projectKey: string, state: z.infer<typeof StateTy
     title: input.title,
     columnId: project.column(state).id,
     labelIds: input.labels.map(name => project.labelId(name)),
-    ...(input.description ? { description: input.description } : {}),
+    description: input.description ? withMarker(input.description, key) : marker(key),
     ...(input.type ? { typeId: project.typeId(input.type) } : {}),
     ...(input.priority ? { priority: input.priority } : {}),
     ...(parentId === undefined ? {} : { parentId }),
@@ -63,6 +76,7 @@ function clip(description: string | null | undefined): string | undefined {
 export function itsaplanOps(plan: () => Promise<Plan>) {
   return {
     nextIssue: op({
+      effect: "read",
       input: z.object({
         project: Project,
         state: StateType.default("unstarted").meta(fieldHelp(["The kind of column to take the next ticket from. Defaults to `unstarted`."])),
@@ -74,6 +88,7 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
 
     // The head of the queue in any state, read whole without comments, so a picker can judge each ticket by what it asks for.
     readyIssues: op({
+      effect: "read",
       input: z.object({
         project: Project,
         state: StateType.default("backlog").meta(fieldHelp(["The kind of column to read the queue of. Defaults to `backlog`."])),
@@ -95,6 +110,7 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
     }),
 
     readIssue: op({
+      effect: "read",
       input: IssueRef,
       output: z.object({ issue: Issue }),
       run: async ({ key }) => {
@@ -105,6 +121,7 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
     }),
 
     moveIssue: op({
+      effect: "idempotent",
       // column names one column, for when several share a stateType, such as In Progress and In Review; assignee hands the issue to a member as it moves.
       // from moves it only while it sits in that column, so a late answer can't pull back a ticket that is already being built.
       input: IssueRef.extend({
@@ -135,17 +152,22 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
     }),
 
     comment: op({
+      effect: "keyed",
       input: IssueRef.extend({
         body: z.string().min(1).meta(fieldHelp(["The comment, in Markdown, filled in from `{{…}}` templates.", "`Pull request: {{nodes.pr.output.url}}`"], ["Pull request: {{nodes.pr.output.url}}"])),
         replyTo: z.coerce.number().int().optional().meta(fieldHelp(["The id of the comment this one answers, so it shows in that thread."], ["1234"])),
       }),
       output: z.object({ commentId: z.number(), key: z.string() }),
-      run: async ({ key, body, replyTo }) => {
+      run: async ({ key, body, replyTo }, run) => {
         const p = await plan()
         const { raw } = await p.issue(key)
+        // An earlier attempt of this visit may have posted before it failed, so its comment is returned rather than posted again.
+        const recent = (await p.client.call("list_issue_activity", { issueId: raw.id, filter: "comments", order: "desc", limit: 50 })) as { items: RawActivity[] }
+        const posted = recent.items.find(a => a.kind === "comment" && hasMarker(a.body, run.key))
+        if (posted) return { commentId: posted.id, key: raw.identifier }
         const comment = (await p.client.call("add_comment", {
           issueId: raw.id,
-          body,
+          body: withMarker(body, run.key),
           ...(replyTo === undefined ? {} : { replyToId: replyTo }),
         })) as { id: number }
         return { commentId: comment.id, key: raw.identifier }
@@ -153,6 +175,7 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
     }),
 
     label: op({
+      effect: "idempotent",
       input: IssueRef.extend({
         add: csv.default([]).meta(fieldHelp(["Label names to add, separated by commas, such as `needs-info`. Defaults to none."], ["needs-info"])),
         remove: csv.default([]).meta(fieldHelp(["Label names to take off, separated by commas, such as `needs-info,stale`. Defaults to none."], ["needs-info"])),
@@ -169,6 +192,7 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
     }),
 
     listIssues: op({
+      effect: "read",
       input: z.object({ project: Project, state: StateType.optional().meta(fieldHelp(["Only tickets in columns of this kind, such as `backlog`. Left out, every ticket not archived."])) }),
       output: z.object({ issues: z.array(Issue) }),
       // Titles, states and labels only: list_issues leaves out descriptions, and a list is for seeing what exists.
@@ -184,16 +208,22 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
     }),
 
     createIssue: op({
+      effect: "keyed",
       input: NewIssue.extend({
         project: Project,
         // Backlog by default so a new issue does not enter the queue until someone readies it.
         state: StateType.default("backlog").meta(fieldHelp(["The kind of column it starts in. Defaults to `backlog`."])),
       }),
       output: z.object({ issue: Issue }),
-      run: async ({ project, state, ...input }) => ({ issue: await create(await plan(), project, state, input) }),
+      run: async ({ project, state, ...input }, { key }) => {
+        const p = await plan()
+
+        return { issue: await create(p, project, state, input, key, await p.list(project, {})) }
+      },
     }),
 
     createIssues: op({
+      effect: "keyed",
       input: z.object({
         project: Project,
         issues: NewIssues.meta(fieldHelp(["The tickets to make, as a JSON list of `{ title, description, type, labels, priority, parent }`, such as an agent's output. Made in the order given.", "`{{nodes.plan.output.tickets}}`", "`[{ \"title\": \"Flaky login test\", \"labels\": \"bug\" }]`"], ["{{nodes.plan.output.tickets}}"])),
@@ -201,11 +231,12 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
         state: StateType.default("backlog").meta(fieldHelp(["The kind of column they start in. Defaults to `backlog`."])),
       }),
       output: z.object({ issues: z.array(Issue) }),
-      run: async ({ project, issues, labels, state }) => {
+      run: async ({ project, issues, labels, state }, { key }) => {
         const p = await plan()
+        const listed = await p.list(project, {})
         const created: Issue[] = []
-        // One at a time, so the board numbers them in the order given.
-        for (const issue of issues) created.push(await create(p, project, state, { ...issue, labels: [...new Set([...labels, ...issue.labels])] }))
+        // One at a time, so the board numbers them in the order given; each has a key of its own, so a retry makes only those still missing.
+        for (const [index, issue] of issues.entries()) created.push(await create(p, project, state, { ...issue, labels: [...new Set([...labels, ...issue.labels])] }, `${key}:${index}`, listed))
 
         return { issues: created }
       },

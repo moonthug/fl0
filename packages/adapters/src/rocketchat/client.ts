@@ -102,7 +102,7 @@ export class RocketChatClient {
     private readonly socket: (url: string) => Socket = url => new WebSocket(url) as unknown as Socket,
   ) {}
 
-  private async request<T>(method: string, path: string, options: { query?: Record<string, string>; body?: unknown } = {}): Promise<T> {
+  private async request<T>(method: string, path: string, options: { query?: Record<string, string>; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
     const url = new URL(`${this.config.url}/api/v1/${path}`)
     for (const [k, v] of Object.entries(options.query ?? {})) url.searchParams.set(k, v)
     let res: Response
@@ -115,8 +115,11 @@ export class RocketChatClient {
           ...(options.body ? { "content-type": "application/json" } : {}),
         },
         ...(options.body ? { body: JSON.stringify(options.body) } : {}),
+        ...(options.signal && { signal: options.signal }),
       })
     } catch (error) {
+      // An aborted node's request ends with the node's reason, not as a network fault.
+      if (options.signal?.aborted) throw options.signal.reason
       // A network error's cause can hold the request, so only its message is kept.
       throw new RocketChatError(0, undefined, this.redact(`rocketchat ${method} /api/v1/${path} failed: ${(error as Error).message ?? error}`))
     }
@@ -168,9 +171,19 @@ export class RocketChatClient {
     return (await this.request<{ room: { _id: string } }>("GET", "rooms.info", { query })).room
   }
 
-  async send(rid: string, msg: string, tmid?: string): Promise<Message> {
-    const message = { rid, msg, ...(tmid && { tmid }) }
-    return (await this.request<{ message: Message }>("POST", "chat.sendMessage", { body: { message } })).message
+  // `id` gives the message an id of the sender's choosing, so a retry can look for it first.
+  async send(rid: string, msg: string, tmid?: string, opts: { id?: string; signal?: AbortSignal } = {}): Promise<Message> {
+    const message = { ...(opts.id && { _id: opts.id }), rid, msg, ...(tmid && { tmid }) }
+    return (await this.request<{ message: Message }>("POST", "chat.sendMessage", { body: { message }, signal: opts.signal })).message
+  }
+
+  // The message with this id, or undefined when the server has none.
+  async findMessage(msgId: string, signal?: AbortSignal): Promise<Message | undefined> {
+    const found = await this.request<{ message?: Message }>("GET", "chat.getMessage", { query: { msgId }, signal }).catch(error => {
+      if (error instanceof RocketChatError && error.status === 400) return { message: undefined }
+      throw error
+    })
+    return found.message ?? undefined
   }
 
   // The message, checked to be in the room, so an id from elsewhere fails clearly.

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { withoutMarkers } from "../idempotency.ts"
 import type { PlanClient } from "./client.ts"
 
 export const StateType = z.enum(["backlog", "unstarted", "started", "completed", "canceled"])
@@ -144,7 +145,8 @@ export class Project {
       project: this.key,
       number: raw.sequenceNumber,
       title: raw.title,
-      ...(raw.description ? { description: raw.description } : {}),
+      // The key a keyed op left is for fl0 to find, not for whoever reads the ticket.
+      ...(raw.description && withoutMarkers(raw.description) ? { description: withoutMarkers(raw.description) } : {}),
       priority: priority.success ? priority.data : null,
       state: column.stateType,
       column: column.name,

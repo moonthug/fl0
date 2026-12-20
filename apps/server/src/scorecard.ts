@@ -53,14 +53,16 @@ export function parsePrUrl(url: string): { repo: string; number: number } | unde
 }
 
 // The part of the GitHub adapter's readPullRequest op the scorecard uses.
-export type PrReadOp = { input: { parse(input: unknown): unknown }; run(input: never): Promise<unknown> }
+export type PrReadOp = { input: { parse(input: unknown): unknown }; run(input: never, opts: { key: string; signal: AbortSignal }): Promise<unknown> }
 
 // What became of a PR, by the op that reads it; timeoutSec 0 because merged and open are known before GitHub works out mergeability.
 export function prStateFrom(op: PrReadOp | undefined): (url: string) => Promise<PrOutcome | undefined> {
   return async url => {
     const pr = parsePrUrl(url)
     if (!pr || !op) return undefined
-    const { open, merged } = await op.run(op.input.parse({ ...pr, timeoutSec: 0 }) as never) as { open: boolean; merged: boolean }
+    // A read has no side effect to key, so any key will do.
+    const read = { key: `scorecard:${url}`, signal: AbortSignal.timeout(60_000) }
+    const { open, merged } = await op.run(op.input.parse({ ...pr, timeoutSec: 0 }) as never, read) as { open: boolean; merged: boolean }
 
     return merged ? "merged" : open ? "open" : "closed"
   }

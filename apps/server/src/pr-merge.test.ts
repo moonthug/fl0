@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type GhResult, type GithubOptions, createGithub, createItsaplan } from "@fl0/adapters"
+import { type GhResult, type GithubOptions, createGithub, createItsaplan, withoutMarkers } from "@fl0/adapters"
 import { fakePlan } from "@fl0/adapters/testing"
 import { Engine, type Executor, MemoryEventLog, StoreExecutor, type Workspaces, basicExecutors } from "@fl0/engine"
 import { Flow, renderTemplate, validateFlow } from "@fl0/graph"
@@ -60,6 +60,7 @@ function setup(o: Setup = {}) {
       if (line.startsWith("api repos/moonthug/fl0/collaborators/")) return ok({ permission: o.permission ?? "write" })
       if (line.startsWith("api --method PUT repos/moonthug/fl0/pulls/7/merge")) return merges.length > 1 ? merges.shift()! : merges[0]!
       if (line.startsWith("api graphql")) return ok({ data: { node: REVIEW } })
+      if (line.startsWith("api --paginate --slurp repos/moonthug/fl0/issues/7/comments")) return ok([[]])
       if (line.startsWith("api --method POST repos/moonthug/fl0/issues/7/comments")) return ok({ id: 1, html_url: "https://github.com/moonthug/fl0/pull/7#c1" })
 
       return fail(`unstubbed ${line}`)
@@ -105,7 +106,7 @@ function setup(o: Setup = {}) {
   const done = engine.run(engine.start(Flow.parse(flowJson), trigger))
 
   const mergeCalls = () => ghCalls.filter(c => c[2] === "PUT")
-  const comments = () => ghCalls.filter(c => c[2] === "POST").map(c => c.find(a => a.startsWith("body="))!.slice(5))
+  const comments = () => ghCalls.filter(c => c[2] === "POST").map(c => withoutMarkers(c.find(a => a.startsWith("body="))!.slice(5)))
   const pushes = () => gitCalls.filter(c => c.includes("push"))
 
   return { plan, adapters, ghCalls, ran, scripts, prompts, done, mergeCalls, comments, pushes }
@@ -156,7 +157,7 @@ describe("fl0-pr-merge", () => {
 
   describe("on changes requested", () => {
     const changes = (o: Setup = {}) => setup({ review: "CHANGES_REQUESTED", ...o })
-    const ticketComments = (plan: ReturnType<typeof fakePlan>) => plan.calls.filter(c => c.tool === "add_comment").map(c => c.args.body as string)
+    const ticketComments = (plan: ReturnType<typeof fakePlan>) => plan.calls.filter(c => c.tool === "add_comment").map(c => withoutMarkers(c.args.body as string))
 
     it("puts the review, with its line comments, on fl0-bot's ticket and moves the ticket back to Todo for Ticket to PR", async () => {
       const { plan, mergeCalls, pushes, comments, ran, done } = changes()

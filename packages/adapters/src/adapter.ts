@@ -41,10 +41,25 @@ export interface TriggerDef<C extends z.ZodType = z.ZodType, P extends z.ZodType
   watch(config: z.infer<C>, fire: (payload: z.infer<P>) => Promise<unknown> | undefined, memory?: TriggerMemory): () => void
 }
 
+// What running an op again does, so validate can tell whether a store node's retry is safe.
+export type OpEffect =
+  // Changes nothing.
+  | "read"
+  // Running it twice leaves things as once does, such as setting labels or reusing an open PR.
+  | "idempotent"
+  // Changes something, and finds what an earlier call with the same key did rather than doing it again.
+  | "keyed"
+  // Changes something, and a second call may do it twice.
+  | "write"
+
+// `key` is the same on each attempt of one node visit (runId:nodeId:visit); `signal` aborts when the node is.
+export type OpRun = { key: string; signal: AbortSignal }
+
 export interface OpDef<I extends z.ZodType = z.ZodType, O extends z.ZodType = z.ZodType> {
   input: I
   output: O
-  run(input: z.infer<I>): Promise<z.infer<O>>
+  effect?: OpEffect
+  run(input: z.infer<I>, opts: OpRun): Promise<z.infer<O>>
 }
 
 // JSON saying where a channel posted a question, so it can listen for the answer and close the question there.

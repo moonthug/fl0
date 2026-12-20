@@ -45,6 +45,8 @@ export interface RunContext {
   edges?: FlowEdge[]
   // Where a node reports what it is doing as it goes; the engine records each entry.
   log?: (entry: NodeLogEntry) => void
+  // How many times the run has already settled this node, so it stays the same across retry attempts of one visit.
+  visit?: number
 }
 
 export interface Executor<T extends NodeType = NodeType> {

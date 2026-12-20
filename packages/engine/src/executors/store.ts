@@ -28,7 +28,9 @@ export class StoreExecutor implements Executor<"store"> {
     if (!input.success) return { kind: "failed", cause: "adapter", reason: `${node.adapter}.${node.op} args: ${describe(input.error)}` }
 
     await this.connect(node.adapter, adapter)
-    const result = await abortable(op.run(input.data), signal)
+    // The same on every attempt of this visit, so a keyed op finds what an earlier attempt did.
+    const key = `${ctx.runId}:${node.id}:${ctx.visit ?? 0}`
+    const result = await abortable(op.run(input.data, { key, signal }), signal)
     if (result.aborted) return { kind: "failed", cause: "adapter", reason: "aborted" }
 
     const output = op.output.safeParse(result.value)
@@ -50,7 +52,7 @@ export class StoreExecutor implements Executor<"store"> {
   }
 }
 
-// Ops such as readChecks can wait for many minutes, and OpDef.run takes no signal, so the wait is cut short here.
+// An op that ignores its signal may keep a wait going for many minutes, so the node stops waiting on it here.
 async function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<{ aborted: false; value: T } | { aborted: true }> {
   if (signal.aborted) return { aborted: true }
   let onAbort = () => {}
