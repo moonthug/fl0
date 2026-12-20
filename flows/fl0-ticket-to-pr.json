@@ -1,10 +1,10 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 19,
+  "version": 20,
   "format": 2,
   "policy": {
-    "budgetUsd": 25,
+    "budgetUsd": 50,
     "minNodeUsd": 1,
     "maxAgents": 5,
     "maxRuns": 5,
@@ -551,6 +551,7 @@
       "type": "agent",
       "prompt": "You are a second reviewer of a change to fl0, the repo in your working directory, on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md and GLOSSARY.md first. The change is committed: see it with `git diff origin/main...HEAD` and `git log origin/main..HEAD`. Your sandbox is read-only, so change nothing and don't run the tests; another reviewer runs them.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nA Claude reviewer is reading the same change beside you. Bring a second pair of eyes: bugs and edge cases the change misses, wrong assumptions about the code it calls, races, error handling, security, and tests that would still pass if the change were broken. Read the code around each change, not just the diff.\n\nApprove when nothing needs fixing before a person reviews it. Otherwise list each thing to fix as a finding the builder can act on. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can. Leave both out when it isn't about one. Put nits in the summary, not in the findings.",
       "skills": [],
+      "provider": "chatgpt",
       "tools": [
         "Read",
         "Glob",
@@ -596,8 +597,7 @@
       },
       "maxTurns": 60,
       "budgetUsd": 1.5,
-      "session": "fresh",
-      "provider": "chatgpt"
+      "session": "fresh"
     },
     {
       "id": "post-gpt",
