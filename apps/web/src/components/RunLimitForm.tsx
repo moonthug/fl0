@@ -1,7 +1,8 @@
-import { CircleAlert, Pencil, X } from "lucide-react"
-import { useEffect, useState } from "react"
+import { CircleAlert, Pencil, TriangleAlert, X } from "lucide-react"
+import { useRef, useState } from "react"
 import { api, type LimitsInForce } from "../lib/api.ts"
 import { usd } from "../lib/useLimits.ts"
+import { NOT_APPLIED, usePendingLimit } from "../lib/usePendingLimit.ts"
 
 type ControlProps = {
   limits: LimitsInForce
@@ -14,17 +15,17 @@ const PENDING = "Pending: waiting for the process driving the Run"
 // The Run panel's Limit button and its form; a change queued for another process shows as pending until the limits show it.
 export function RunLimitControl({ limits, onChanged }: ControlProps) {
   const [open, setOpen] = useState(false)
-  const [pending, setPending] = useState<number>()
+  const { pending, notApplied, queue, dismiss } = usePendingLimit<number>(String(limits.budget.usd), want => limits.budget.usd === want)
   const waiting = pending !== undefined && limits.budget.usd !== pending
-
-  useEffect(() => {
-    if (pending !== undefined && limits.budget.usd === pending) setPending(undefined)
-  }, [limits.budget.usd, pending])
 
   return (
     <div className="relative shrink-0">
-      <button type="button" className="btn btn-outline btn-xs gap-1" aria-label="Limit" aria-expanded={open} onClick={() => setOpen(o => !o)}>
-        {waiting ? <span className="loading loading-spinner loading-xs text-warning" aria-label={PENDING} title={PENDING} /> : <Pencil size={12} aria-hidden />}
+      <button type="button" className="btn btn-outline btn-xs gap-1" aria-label="Limit" aria-expanded={open} onClick={() => { setOpen(o => !o); dismiss() }}>
+        {waiting
+          ? <span className="loading loading-spinner loading-xs text-warning" aria-label={PENDING} title={PENDING} />
+          : notApplied
+            ? <TriangleAlert size={12} className="text-warning" aria-label={NOT_APPLIED}><title>{NOT_APPLIED}</title></TriangleAlert>
+            : <Pencil size={12} aria-hidden />}
         Limit
       </button>
       {open && (
@@ -35,7 +36,7 @@ export function RunLimitControl({ limits, onChanged }: ControlProps) {
           flowUsd={limits.budget.flowUsd}
           onDone={(queued?: number) => {
             setOpen(false)
-            if (queued !== undefined) setPending(queued)
+            if (queued !== undefined) queue(queued)
             onChanged()
           }}
           onCancel={() => setOpen(false)}
@@ -65,6 +66,8 @@ function problemOf(value: number, spentUsd: number): string | undefined {
 export function RunLimitForm({ runId, spentUsd, usd: current, flowUsd, onDone, onCancel }: FormProps) {
   const [text, setText] = useState(String(current))
   const [sending, setSending] = useState(false)
+  // Set at once, unlike sending, so a second submit before the next render posts nothing.
+  const posting = useRef(false)
   const [refused, setRefused] = useState<string>()
   const value = Number(text)
   const problem = text.trim() === "" ? "Give a positive number of dollars" : problemOf(value, spentUsd)
@@ -75,9 +78,11 @@ export function RunLimitForm({ runId, spentUsd, usd: current, flowUsd, onDone, o
   }
 
   const save = async () => {
-    if (problem) return
+    if (problem || posting.current) return
+    posting.current = true
     setSending(true)
     const result = await api.setLimits(runId, { budgetUsd: value }).catch((err: unknown) => ({ kind: "refused" as const, reason: err instanceof Error ? err.message : String(err) }))
+    posting.current = false
     setSending(false)
     if (result.kind === "refused") return setRefused(result.reason)
     onDone(result.kind === "queued" ? value : undefined)
@@ -121,14 +126,7 @@ export function RunLimitForm({ runId, spentUsd, usd: current, flowUsd, onDone, o
         <button type="button" className="btn btn-ghost btn-xs border-base-300" onClick={() => bump(current * 2)}>×2</button>
       </div>
       <div className="flex items-center gap-2">
-        <button
-          type="submit"
-          className="btn btn-primary btn-sm"
-          onClick={e => {
-            e.preventDefault()
-            void save()
-          }}
-          disabled={Boolean(problem) || sending}>Save</button>
+        <button type="submit" className="btn btn-primary btn-sm" disabled={Boolean(problem) || sending}>Save</button>
         <button type="button" className="btn btn-ghost btn-sm" onClick={onCancel}>Cancel</button>
         <span className="ml-auto text-xs opacity-50">only this Run</span>
       </div>

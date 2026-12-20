@@ -92,6 +92,11 @@ describe("nodeAttempts", () => {
     expect(nodeAttempts(events, "a").map(a => a.costUsd)).toEqual([2, 0])
   })
 
+  it("keeps a retried attempt's cost when an aborted backoff then fails it with none", () => {
+    const events = [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.retrying", nodeId: "a", reason: "tests red", costUsd: 2 }), ev({ kind: "node.failed", nodeId: "a", reason: "stopped" })]
+    expect(nodeAttempts(events, "a").map(a => a.costUsd)).toEqual([2])
+  })
+
 
   it("is empty for a node that did not run", () => {
     expect(nodeAttempts([ev({ kind: "node.started", nodeId: "a" })], "b")).toEqual([])

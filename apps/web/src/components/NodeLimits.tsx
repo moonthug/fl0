@@ -4,6 +4,7 @@ import { api, type NodeLimitValues, type NodeLimitsInForce } from "../lib/api.ts
 import { nodeAttempts, nodeSpentUsd, passAttempts } from "../lib/runLog.ts"
 import { useRun } from "../lib/useRun.ts"
 import { limitsVersion, usd, useLimits } from "../lib/useLimits.ts"
+import { NOT_APPLIED, usePendingLimit } from "../lib/usePendingLimit.ts"
 import { SpendMeter } from "./SpendMeter.tsx"
 
 type Props = {
@@ -24,12 +25,14 @@ const QUEUED = "waiting for the process driving the Run"
 // Marks drawn for attempts at most: any positive limit is allowed, and the label carries the real count.
 const MARKS = 20
 
-// Why the Node's new limits can't be applied, checked before anything is posted.
-function problemOf(budget: number | undefined, attempts: number | undefined, spentUsd: number, attemptsUsed: number): string | undefined {
-  if (budget !== undefined && (!Number.isFinite(budget) || budget <= 0)) return "Give the budget as a positive number of dollars"
-  if (budget !== undefined && budget < spentUsd) return `Can't be below the ${usd(spentUsd)} this attempt has spent`
-  if (attempts !== undefined && (!Number.isInteger(attempts) || attempts < 1)) return "Give attempts as a whole number of 1 or more"
-  if (attempts !== undefined && attempts < attemptsUsed) return `Can't be below the ${attemptsUsed} attempts already made`
+type Problem = { field: "budget" | "attempts"; message: string }
+
+// Why the Node's new limits can't be applied, and which field, checked before anything is posted.
+function problemOf(budget: number | undefined, attempts: number | undefined, spentUsd: number, attemptsUsed: number): Problem | undefined {
+  if (budget !== undefined && (!Number.isFinite(budget) || budget <= 0)) return { field: "budget", message: "Give the budget as a positive number of dollars" }
+  if (budget !== undefined && budget < spentUsd) return { field: "budget", message: `Can't be below the ${usd(spentUsd)} this attempt has spent` }
+  if (attempts !== undefined && (!Number.isInteger(attempts) || attempts < 1)) return { field: "attempts", message: "Give attempts as a whole number of 1 or more" }
+  if (attempts !== undefined && attempts < attemptsUsed) return { field: "attempts", message: `Can't be below the ${attemptsUsed} attempts already made` }
 }
 
 const matches = (limits: NodeLimitValues, want: NodeLimitValues) =>
@@ -39,14 +42,13 @@ const matches = (limits: NodeLimitValues, want: NodeLimitValues) =>
 export function NodeLimits({ runId, nodeId, limits, spentUsd, totalUsd, attemptsUsed, finished, onChanged }: Props) {
   const [budgetText, setBudgetText] = useState(limits.budgetUsd === undefined ? "" : String(limits.budgetUsd))
   const [attemptsText, setAttemptsText] = useState(limits.maxAttempts === undefined ? "" : String(limits.maxAttempts))
-  const [pending, setPending] = useState<NodeLimitValues>()
+  const { pending, notApplied, queue, dismiss } = usePendingLimit<NodeLimitValues>(`${limits.budgetUsd}:${limits.maxAttempts}`, want => matches(limits, want))
   const [sending, setSending] = useState(false)
   const [refused, setRefused] = useState<string>()
 
-  // The limits read again replace what is typed, once nothing is waiting to show; pending is a dependency as the limits may show the change before the POST answers.
+  // The limits read again replace what is typed, once nothing is waiting to show.
   useEffect(() => {
-    if (pending && !matches(limits, pending)) return
-    setPending(undefined)
+    if (pending) return
     setBudgetText(limits.budgetUsd === undefined ? "" : String(limits.budgetUsd))
     setAttemptsText(limits.maxAttempts === undefined ? "" : String(limits.maxAttempts))
   }, [limits.budgetUsd, limits.maxAttempts, pending])
@@ -57,7 +59,7 @@ export function NodeLimits({ runId, nodeId, limits, spentUsd, totalUsd, attempts
   const attempts = hasAttempts ? Number(attemptsText) : undefined
   // Only a value being changed is checked: one already below what is spent is why a person raises it.
   const problem = problemOf(budget === limits.budgetUsd ? undefined : budget, attempts === limits.maxAttempts ? undefined : attempts, spentUsd, attemptsUsed)
-  const reason = problem ?? refused
+  const reason = problem?.message ?? refused ?? (notApplied ? NOT_APPLIED : undefined)
   const change: NodeLimitValues = {
     ...(budget !== undefined && budget !== limits.budgetUsd && { budgetUsd: budget }),
     ...(attempts !== undefined && attempts !== limits.maxAttempts && { maxAttempts: attempts }),
@@ -69,10 +71,11 @@ export function NodeLimits({ runId, nodeId, limits, spentUsd, totalUsd, attempts
   const apply = async (values: NodeLimitValues) => {
     setSending(true)
     setRefused(undefined)
+    dismiss()
     const result = await api.setLimits(runId, { nodes: { [nodeId]: values } }).catch((err: unknown) => ({ kind: "refused" as const, reason: err instanceof Error ? err.message : String(err) }))
     setSending(false)
     if (result.kind === "refused") return setRefused(result.reason)
-    if (result.kind === "queued") setPending(values)
+    if (result.kind === "queued") queue(values)
     onChanged()
   }
   const toFlow: NodeLimitValues = {
@@ -101,9 +104,9 @@ export function NodeLimits({ runId, nodeId, limits, spentUsd, totalUsd, attempts
             {finished
               ? <span className="flex-1">{usd(limits.budgetUsd!)} <FlowValue shown={budgetChanged} value={limits.flow.budgetUsd === undefined ? "none" : usd(limits.flow.budgetUsd)} /></span>
               : (
-                <label className={problem?.includes("spent") ? "input input-sm input-error flex-1" : "input input-sm flex-1"}>
+                <label className={problem?.field === "budget" ? "input input-sm input-error flex-1" : "input input-sm flex-1"}>
                   <span className="opacity-60">$</span>
-                  <input type="number" min={0} step="0.01" className="grow" aria-label="Node budget" value={budgetText} onChange={e => { setBudgetText(e.target.value); setRefused(undefined) }} />
+                  <input type="number" min={0} step="0.01" className="grow" aria-label="Node budget" value={budgetText} onChange={e => { setBudgetText(e.target.value); setRefused(undefined); dismiss() }} />
                   <FlowValue shown={budgetChanged} value={limits.flow.budgetUsd === undefined ? "none" : usd(limits.flow.budgetUsd)} />
                 </label>
               )}
@@ -120,8 +123,8 @@ export function NodeLimits({ runId, nodeId, limits, spentUsd, totalUsd, attempts
             {finished
               ? <span className="flex-1">{limits.maxAttempts} <FlowValue shown={attemptsChanged} value={String(limits.flow.maxAttempts ?? "none")} /></span>
               : (
-                <label className="input input-sm flex-1">
-                  <input type="number" min={1} step="1" className="grow" aria-label="Attempts" value={attemptsText} onChange={e => { setAttemptsText(e.target.value); setRefused(undefined) }} />
+                <label className={problem?.field === "attempts" ? "input input-sm input-error flex-1" : "input input-sm flex-1"}>
+                  <input type="number" min={1} step="1" className="grow" aria-label="Attempts" value={attemptsText} onChange={e => { setAttemptsText(e.target.value); setRefused(undefined); dismiss() }} />
                   <FlowValue shown={attemptsChanged} value={String(limits.flow.maxAttempts ?? "none")} />
                 </label>
               )}
@@ -155,8 +158,7 @@ function FlowValue({ shown, value }: { shown: boolean; value: string }) {
   return <span className="flex shrink-0 items-center gap-1 text-xs opacity-60"><s className="line-through">{value}</s>Flow</span>
 }
 
-// A Node's limits in a Run, for a view that doesn't follow the Run: it follows the Run's events itself,
-// so a change queued for the process driving the Run stops showing as pending once that process applies it.
+// A Node's limits in a Run, following the Run's events itself so a queued change stops showing as pending once applied.
 export function NodeRunLimits({ runId, nodeId, finished }: { runId: string; nodeId: string; finished: boolean }) {
   const { events } = useRun(runId)
   // The status it was opened with goes stale once the Run finishes while it is open.

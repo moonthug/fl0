@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LimitChange, NodeLimitsInForce, SetLimitsResult } from "../lib/api.ts"
+import { PENDING_TIMEOUT_MS } from "../lib/usePendingLimit.ts"
 import { NodeLimits } from "./NodeLimits.tsx"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -92,6 +93,50 @@ describe("NodeLimits", () => {
     expect(host.textContent).toContain("waiting for the process driving the Run")
     render({ ...own, maxAttempts: 6, by: "sam" })
     expect(host.textContent).not.toContain("waiting for the process driving the Run")
+    expect(host.textContent).not.toContain("Not applied")
+  })
+
+  it("stops waiting, says so and allows Apply again when the limits move to another value than the queued one", async () => {
+    setLimits.mockResolvedValue({ kind: "queued" })
+    render(own)
+    type("Attempts", "6")
+    await click(named("Apply to this Run"))
+    expect(named("Apply to this Run").disabled).toBe(true)
+    render({ ...own, maxAttempts: 9, by: "sam" })
+    expect(host.textContent).not.toContain("waiting for the process driving the Run")
+    expect(host.textContent).toContain("Not applied")
+    type("Attempts", "10")
+    expect(named("Apply to this Run").disabled).toBe(false)
+    expect(host.textContent).not.toContain("Not applied")
+  })
+
+  it("stops waiting for a queued change after a while, and says it wasn't applied", async () => {
+    vi.useFakeTimers()
+    try {
+      setLimits.mockResolvedValue({ kind: "queued" })
+      render(own)
+      type("Attempts", "6")
+      await click(named("Apply to this Run"))
+      expect(host.textContent).toContain("waiting for the process driving the Run")
+      act(() => { vi.advanceTimersByTime(PENDING_TIMEOUT_MS) })
+      expect(host.textContent).not.toContain("waiting for the process driving the Run")
+      expect(host.textContent).toContain("Not applied")
+      type("Attempts", "6")
+      expect(named("Apply to this Run").disabled).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("colours only the input whose value is refused", () => {
+    render(own)
+    type("Node budget", "3")
+    expect(field("Node budget").closest("label")?.classList.contains("input-error")).toBe(true)
+    expect(field("Attempts").closest("label")?.classList.contains("input-error")).toBe(false)
+    type("Node budget", "2")
+    type("Attempts", "1")
+    expect(field("Node budget").closest("label")?.classList.contains("input-error")).toBe(false)
+    expect(field("Attempts").closest("label")?.classList.contains("input-error")).toBe(true)
   })
 
   it("clears pending when the Run's limits already show the change before the POST answers", async () => {

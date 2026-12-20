@@ -85,7 +85,8 @@ export function nodeAttempts(events: RunEventView[], nodeId: string): NodeLog[] 
     } else if (e.kind === "node.failed") {
       const failed = e as Extract<RunEventView, { kind: "node.failed" }>
       log.status = { kind: "failed", reason: failed.reason }
-      log.costUsd = failed.costUsd ?? 0
+      // A failure ending an aborted retry backoff carries no cost; the retry already recorded it.
+      log.costUsd = failed.costUsd ?? log.costUsd
     } else if (e.kind === "node.retrying") log.costUsd = (e as Extract<RunEventView, { kind: "node.retrying" }>).costUsd ?? 0
     else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
   }

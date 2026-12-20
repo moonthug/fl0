@@ -87,6 +87,12 @@ describe("mergeRuns", () => {
     expect(merged[1]).toBe(prev[1])
   })
 
+  it("takes a Run whose spend or limit changed while its status stayed the same", () => {
+    expect(mergeRuns(prev, [{ ...prev[0]!, spentUsd: 3 }, { ...prev[1]! }])[0]?.spentUsd).toBe(3)
+    expect(mergeRuns(prev, [{ ...prev[0]!, budgetUsd: 25 }, { ...prev[1]! }])[0]?.budgetUsd).toBe(25)
+    expect(mergeRuns(prev, [{ ...prev[0]!, flowBudgetUsd: 13 }, { ...prev[1]! }])[0]?.flowBudgetUsd).toBe(13)
+  })
+
   it("takes a Run whose reason is new", () => {
     const next = [{ ...prev[0]! }, { ...prev[1]!, reason: "stopped by alice" }]
 

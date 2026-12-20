@@ -3,6 +3,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LimitChange, LimitsInForce, SetLimitsResult } from "../lib/api.ts"
+import { NOT_APPLIED, PENDING_TIMEOUT_MS } from "../lib/usePendingLimit.ts"
 import { RunLimitControl } from "./RunLimitForm.tsx"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -29,7 +30,12 @@ beforeEach(() => {
 })
 afterEach(() => unmount())
 
-const click = (el: Element) => act(async () => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })) })
+// happy-dom doesn't submit a form when its submit button is clicked, so do what a browser does.
+const click = (el: HTMLElement) => act(async () => {
+  if (el instanceof HTMLButtonElement && el.type === "submit") {
+    if (!el.disabled) el.form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+  } else el.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+})
 const named = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent?.trim() === text || b.getAttribute("aria-label") === text)!
 const input = () => host.querySelector<HTMLInputElement>('input[aria-label="Run budget"]')!
 function type(value: string) {
@@ -76,6 +82,52 @@ describe("RunLimitControl", () => {
     expect(host.querySelector('[aria-label="Pending: waiting for the process driving the Run"]')).not.toBeNull()
     render(limits(30))
     expect(host.querySelector('[aria-label="Pending: waiting for the process driving the Run"]')).toBeNull()
+    expect(host.querySelector(`[aria-label="${NOT_APPLIED}"]`)).toBeNull()
+  })
+
+  it("stops waiting and marks the change not applied when the budget moves to another value", async () => {
+    setLimits.mockResolvedValue({ kind: "queued" })
+    await click(named("Limit"))
+    type("30")
+    await click(named("Save"))
+    render(limits(20))
+    expect(host.querySelector('[aria-label="Pending: waiting for the process driving the Run"]')).toBeNull()
+    expect(host.querySelector(`[aria-label="${NOT_APPLIED}"]`)).not.toBeNull()
+    await click(named("Limit"))
+    expect(host.querySelector(`[aria-label="${NOT_APPLIED}"]`)).toBeNull()
+    expect(input().value).toBe("20")
+  })
+
+  it("stops waiting for a queued change after a while", async () => {
+    vi.useFakeTimers()
+    try {
+      setLimits.mockResolvedValue({ kind: "queued" })
+      await click(named("Limit"))
+      type("30")
+      await click(named("Save"))
+      expect(host.querySelector('[aria-label="Pending: waiting for the process driving the Run"]')).not.toBeNull()
+      act(() => { vi.advanceTimersByTime(PENDING_TIMEOUT_MS) })
+      expect(host.querySelector('[aria-label="Pending: waiting for the process driving the Run"]')).toBeNull()
+      expect(host.querySelector(`[aria-label="${NOT_APPLIED}"]`)).not.toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("posts once however the form is submitted twice", async () => {
+    let answer = (_r: SetLimitsResult) => {}
+    setLimits.mockReturnValue(new Promise(resolve => { answer = resolve }))
+    await click(named("Limit"))
+    type("30")
+    const form = host.querySelector("form")!
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }))
+    })
+    await click(named("Save"))
+    await act(async () => answer({ kind: "applied", limits: limits(30) }))
+    expect(setLimits).toHaveBeenCalledTimes(1)
+    expect(setLimits).toHaveBeenCalledWith("r1", { budgetUsd: 30 })
   })
 
   it("shows the server's reason when it refuses", async () => {
