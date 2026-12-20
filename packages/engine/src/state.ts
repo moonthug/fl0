@@ -190,9 +190,7 @@ export class RunState {
 
   // The Nodes a retry from `from` keeps: those that finished and aren't run again.
   keptCount(from: string): number {
-    const reset = resetSet(this.flow, this.view, from)
-
-    return new Set(this.ofKind("node.finished").map(e => e.nodeId).filter(id => !reset.has(id))).size
+    return keptBy(this.flow, this.view, from).size
   }
 
   private ofKind<K extends RunEvent["kind"]>(kind: K, events: Stamped[] = this.view): Of<K>[] {
@@ -214,37 +212,58 @@ function madeUpRetry(type: NodeType, maxAttempts: number): RetryPolicy {
   return { ...policy, on: [...new Set([...policy.on, failureKindOf(type)])] }
 }
 
-// The Nodes a retry from `from` runs again: it, every Node that started at or after its first start, and any left unfinished,
-// as a sibling stopped beside a failure.
-function resetSet(flow: Flow, view: Stamped[], from: string): Set<string> {
-  const first = view.find(e => e.kind === "node.started" && e.nodeId === from)?.seq ?? Infinity
-  const last = new Map<string, Stamped>()
-  for (const e of view) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
-  const unfinished = [...last.values()].filter(e => e.kind === "node.started" || e.kind === "node.retrying" || e.kind === "node.failed" || e.kind === "node.waiting")
+// Where a Node's last pass began: its last start, or the first of the attempts that led up to it.
+function passStart(view: Stamped[], nodeId: string): number | undefined {
+  const mine = view.filter(e => "nodeId" in e && e.nodeId === nodeId && e.kind !== "node.log" && e.kind !== "channel.failed")
+  let start: number | undefined
+  for (let i = mine.length - 1; i >= 0; i--) {
+    if (mine[i]!.kind !== "node.started") continue
+    start = mine[i]!.seq
+    if (mine[i - 1]?.kind !== "node.retrying") break
+  }
 
-  return new Set([
-    from,
-    ...view.flatMap(e => (e.kind === "node.started" && e.seq >= first ? [e.nodeId] : [])),
-    ...unfinished.map(e => (e as Stamped & { nodeId: string }).nodeId).filter(id => flow.nodes.find(n => n.id === id)?.type !== "trigger"),
-  ])
+  return start
 }
 
-// The view after a run.retried: the Run is going again, its failure edge can be taken again, and the reset Nodes are as if never run,
-// edges out of them too. Traversals before `from` stand.
-function retried(flow: Flow, view: Stamped[], from: string): Stamped[] {
-  const reset = resetSet(flow, view, from)
+// What a retry from `from` sets aside, by seq: everything from the start of `from`'s last pass on, so a loop's earlier passes stand,
+// and the last pass of any Node left unfinished, as a sibling stopped beside a failure.
+function setAside(flow: Flow, view: Stamped[], from: string): (e: Stamped) => boolean {
+  const cut = passStart(view, from) ?? Infinity
+  const last = new Map<string, Stamped>()
+  for (const e of view) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
+  const unfinished = new Map(
+    [...last.values()]
+      .filter(e => e.kind === "node.started" || e.kind === "node.retrying" || e.kind === "node.failed" || e.kind === "node.waiting")
+      .map(e => (e as Stamped & { nodeId: string }).nodeId)
+      .filter(id => flow.nodes.find(n => n.id === id)?.type !== "trigger")
+      .map(id => [id, passStart(view, id) ?? Infinity]),
+  )
   const source = new Map(flow.edges.map(e => [e.id, e.from]))
+  const ofNode = (nodeId: string, seq: number) => seq >= cut || seq >= (unfinished.get(nodeId) ?? Infinity)
 
-  return view.filter(e => {
-    if (e.kind === "run.finished" || e.kind === "run.failed-over" || e.kind === "run.waiting") return false
-    if ("nodeId" in e && reset.has(e.nodeId)) return false
-    if (e.kind === "edge.taken") {
-      const out = source.get(e.edgeId)
-      return out !== RUN_SOURCE && !(out !== undefined && reset.has(out))
-    }
+  return e => {
+    if ("nodeId" in e) return ofNode(e.nodeId, e.seq)
+    if (e.kind !== "edge.taken") return false
+    const out = source.get(e.edgeId)
 
-    return true
-  })
+    return out === RUN_SOURCE || (out !== undefined ? ofNode(out, e.seq) : e.seq >= cut)
+  }
+}
+
+// The Nodes a retry from `from` keeps: those that finished and lose nothing to it.
+function keptBy(flow: Flow, view: Stamped[], from: string): Set<string> {
+  const dropped = setAside(flow, view, from)
+  const touched = new Set(view.flatMap(e => ("nodeId" in e && dropped(e) ? [e.nodeId] : [])))
+
+  return new Set(view.flatMap(e => (e.kind === "node.finished" && !touched.has(e.nodeId) ? [e.nodeId] : [])))
+}
+
+// The view after a run.retried: the Run is going again, its failure edge can be taken again, and what was set aside is as if never run,
+// edges taken out of it too. Traversals before `from`'s last pass stand.
+function retried(flow: Flow, view: Stamped[], from: string): Stamped[] {
+  const dropped = setAside(flow, view, from)
+
+  return view.filter(e => e.kind !== "run.finished" && e.kind !== "run.failed-over" && e.kind !== "run.waiting" && !dropped(e))
 }
 
 // The run.finished that ends the Run as its log stands: one before the last run.retried ended it only until then (ADR 0015).

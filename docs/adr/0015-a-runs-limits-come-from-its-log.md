@@ -30,8 +30,8 @@ Runs carry these events from now on. Replay, a restart and `fl0 runs` read a Run
 `RunState` keeps the raw log and folds each `run.retried` into a view, in log order:
 
 - Every `run.finished` and `run.failed-over` before it is dropped. The Run is running again, and its failure edge can be taken once more.
-- The reset Nodes are `from`, every Node that started at or after `from` first started, and any Node left unfinished, such as a sibling stopped beside the failure. Their events are dropped, along with the edges taken out of them and out of `run`. `from` is ready again with a fresh count of attempts.
-- Everything else stands: Nodes that finished before `from` keep their outputs, edge traversals before `from` still count, and `run.started`, `run.limits` and `workspace.*` stay.
+- What is set aside is cut by place in the log, not by Node: every event from the start of `from`'s last pass on, where a pass is a start and the attempts that retried it, along with the last pass of any Node left unfinished, such as a sibling stopped beside the failure. Edges taken out of what is set aside go too, as do those out of `run`. `from` is ready again with a fresh count of attempts. In a loop, the passes before `from`'s last one stand, so a retry from the Node that failed on its second pass doesn't run the top of the loop again, and `--from` naming a Node in a loop means its last pass.
+- Everything else stands: Nodes that finished before `from`'s last pass keep their outputs, edge traversals before it still count, and `run.started`, `run.limits` and `workspace.*` stay.
 
 Cost reads the raw log, so the attempts a retry set aside still count toward the budget and the Run's total. By default `from` is where the Run stopped: the Node whose failure ended it, or else the Node that was next when its budget ran out.
 

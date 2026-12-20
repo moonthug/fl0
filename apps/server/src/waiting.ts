@@ -198,12 +198,30 @@ export class HumanWaits {
   async retry(run: RunSummary, request: RetryRequest): Promise<Exclude<Retried, { kind: "retrying" }> | (Omit<Extract<Retried, { kind: "retrying" }>, "done"> & { done: Promise<void> })> {
     if (!(await this.adopt(run))) return { kind: "refused", reason: `run ${run.id.slice(0, 8)}: ${run.flowId} v${run.flowVersion}, the Flow version it started on, can't be found` }
     if (!this.hold(run.id)) return { kind: "refused", reason: `run ${run.id.slice(0, 8)} is held by ${this.deps.leases?.holder(run.id) ?? "another process"}; it is still going` }
-    const retried = await this.deps.engine.retry(run.id, request, this.signal(run.id))
+    // The call counts as driving the Run, so a retry refused beside one that went ahead leaves the lease to it.
+    const busy = (n: number) => {
+      const count = (this.driving.get(run.id) ?? 0) + n
+      if (count > 0) this.driving.set(run.id, count)
+      else this.driving.delete(run.id)
+    }
+    const letGo = () => {
+      busy(-1)
+      if (!this.driving.has(run.id)) this.settle(run.id)
+    }
+    busy(1)
+    let retried: Retried
+    try {
+      retried = await this.deps.engine.retry(run.id, request, this.signal(run.id))
+    } catch (err) {
+      letGo()
+      throw err
+    }
     if (retried.kind === "refused") {
-      this.settle(run.id)
+      letGo()
 
       return retried
     }
+    busy(-1)
 
     return { ...retried, done: this.track(run.id, retried.done) }
   }

@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process"
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { SqliteEventLog, openDb } from "@fl0/db"
-import { Engine, GitWorktrees, basicExecutors } from "@fl0/engine"
+import { RunLeases, SqliteEventLog, openDb } from "@fl0/db"
+import { Engine, GitWorktrees, SharedFolder, basicExecutors, type NodeResult } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it } from "vitest"
 import { formatRetry, readRetryable, retryRun } from "./retry.ts"
@@ -94,6 +94,57 @@ describe("retrying a Run in its worktree", () => {
     expect(await retryRun(log, waits, async () => undefined, runId, { by: "alex" })).toMatchObject({ kind: "refused", reason: expect.stringContaining("can't be found") })
     expect(await retryRun(log, waits, load, runId, { by: "alex", budgetUsd: -1 })).toMatchObject({ kind: "refused", reason: expect.stringContaining("isn't a positive number") })
   }, 30_000)
+})
+
+describe("two retries of one Run at once", () => {
+  it("drives it once, refuses the other, and keeps the lease until the Run ends", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-retry-twice-"))
+    const db = openDb(join(dir, "fl0.db"))
+    const log = new SqliteEventLog(db)
+    const flow = Flow.parse({
+      id: "work", name: "Work", version: 1, policy: { budgetUsd: 5 },
+      nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: ["true"], ...at }],
+      edges: [{ id: "s-w", from: "start", to: "work" }],
+    })
+    let runs = 0
+    let release!: () => void
+    const held = new Promise<void>(resolve => (release = resolve))
+    const script = { run: async (): Promise<NodeResult> => (++runs === 1 ? { kind: "failed", reason: "broke" } : (await held, { kind: "finished", output: {}, costUsd: 0 })) }
+    const engine = new Engine({ log, executors: { ...basicExecutors, script }, workspaces: new SharedFolder(dir) })
+    const runId = engine.start(flow, {})
+    expect((await engine.run(runId)).status).toBe("failed")
+    const waits = new HumanWaits({ engine, log, load: async () => flow, leases: new RunLeases(db, "here") })
+    const run = log.runs().find(r => r.id === runId)!
+
+    const both = await Promise.all([waits.retry(run, { by: "alex" }), waits.retry(run, { by: "sam" })])
+
+    expect(both.map(r => r.kind).sort()).toEqual(["refused", "retrying"])
+    expect(new RunLeases(db, "anyone").holder(runId)).toBe("here")
+    release()
+    const going = both.find(r => r.kind === "retrying")
+    if (going?.kind !== "retrying") throw new Error("no retry went ahead")
+    await going.done
+    expect(log.runs().find(r => r.id === runId)).toMatchObject({ status: "succeeded" })
+    await waits.tick()
+    expect(new RunLeases(db, "anyone").holder(runId)).toBeUndefined()
+  })
+
+  it("gives the lease back when the engine throws", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-retry-throw-"))
+    const db = openDb(join(dir, "fl0.db"))
+    const log = new SqliteEventLog(db)
+    const flow = Flow.parse({ id: "work", name: "Work", version: 1, policy: { budgetUsd: 5 }, nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }], edges: [] })
+    const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    const runId = engine.start(flow, {})
+    await engine.run(runId)
+    engine.retry = async () => {
+      throw new Error("disk full")
+    }
+    const waits = new HumanWaits({ engine, log, load: async () => flow, leases: new RunLeases(db, "here") })
+
+    await expect(waits.retry(log.runs()[0]!, { by: "alex" })).rejects.toThrow("disk full")
+    expect(new RunLeases(db, "anyone").holder(runId)).toBeUndefined()
+  })
 })
 
 describe("formatRetry", () => {
