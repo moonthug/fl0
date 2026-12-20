@@ -1,4 +1,4 @@
-import { integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core"
 
 export const flows = sqliteTable("flows", {
   id: text("id").notNull(),
@@ -36,7 +36,8 @@ export const events = sqliteTable("events", {
   nodeId: text("node_id"),
   payload: text("payload", { mode: "json" }).notNull(),
   at: text("at").notNull(),
-})
+// The Runs list finds events by kind, and a Run reads its own in order; without these each is a scan of every event.
+}, t => [index("events_kind").on(t.kind), index("events_run_seq").on(t.runId, t.seq)])
 
 // Which process looks after a waiting run (ADR 0006): it answers, times out and resumes it until expires_at, in ms.
 export const runLeases = sqliteTable("run_leases", {

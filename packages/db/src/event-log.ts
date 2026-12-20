@@ -30,6 +30,8 @@ type Finished = Extract<RunEvent, { kind: "run.finished" }>
 
 export class SqliteEventLog implements EventLog {
   private listeners = new Listeners()
+  // The Runs list as of an event; another process appends too, so the newest event says whether it is still right.
+  private summaries?: { seq: number; runs: RunSummary[] }
 
   constructor(private readonly db: Db) {}
 
@@ -67,8 +69,15 @@ export class SqliteEventLog implements EventLog {
       .map(row => ({ ...(row.payload as Started), seq: row.seq, at: row.at }))
   }
 
-  // Built from events, since the engine writes nothing else; newest run first.
+  // Built from events, since the engine writes nothing else; newest run first. Built again only once an event is added.
   runs(): RunSummary[] {
+    const seq = this.db.select({ seq: max(events.seq) }).from(events).get()?.seq ?? 0
+    if (this.summaries?.seq !== seq) this.summaries = { seq, runs: this.summarise() }
+
+    return this.summaries.runs
+  }
+
+  private summarise(): RunSummary[] {
     // Five queries in all, however many runs: their starts, their last finishes, their retries, their costs, and each run's last event.
     const started = this.db.select().from(events).where(eq(events.kind, "run.started")).orderBy(desc(events.seq)).all()
     const retried = new Map(this.db.select({ runId: events.runId, seq: events.seq }).from(events).where(eq(events.kind, "run.retried")).orderBy(events.seq).all().map(row => [row.runId, row.seq]))

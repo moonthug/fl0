@@ -113,6 +113,17 @@ describe("useRuns", () => {
     expect(seen).toEqual({ runs: [], loading: false, error: "down", refresh })
   })
 
+  it("polls once for the whole page, however many components read the Runs", async () => {
+    runs.mockResolvedValue([run("r1")])
+    const root = createRoot(document.createElement("div"))
+    unmount = () => act(() => root.unmount())
+    await act(async () => root.render(<><Probe /><Probe /><Probe /></>))
+    await poll()
+
+    expect(runs).toHaveBeenCalledTimes(2)
+    expect(seen.runs).toEqual([run("r1")])
+  })
+
   it("stops polling on unmount", async () => {
     runs.mockResolvedValue([run("r1")])
     await mount()

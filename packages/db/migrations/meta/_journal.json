@@ -64,6 +64,13 @@
       "when": 1797751895925,
       "tag": "0008_flow_version_hash_index",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797775205373,
+      "tag": "0009_events_indexes",
+      "breakpoints": true
     }
   ]
 }
