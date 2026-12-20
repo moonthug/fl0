@@ -7,8 +7,10 @@ import { RunState } from "../state.ts"
 
 export interface SubflowExecutorOptions {
   // Looks a Flow up by id; undefined when there is none, or it isn't valid.
-  // `left` is a child Run to go on with, which needs the version it started on.
-  flows: (id: string, left?: { runId: string; version: number }) => Flow | undefined | Promise<Flow | undefined>
+  // `left` is a child Run to go on with, which needs the graph it started on: its version, and its hash when it has one.
+  flows: (id: string, left?: { runId: string; version: number; hash?: string }) => Flow | undefined | Promise<Flow | undefined>
+  // The hash a child Run's run.started names its graph by; without it, child Runs name none.
+  hashOf?: (flow: Flow) => string
   // Asked for at each run, since the engine is built from its executors.
   engine: () => Pick<Engine, "start" | "run" | "stop" | "adopt" | "knows">
   // Where the child Runs' Events are read back from, for their results.
@@ -79,14 +81,16 @@ export class SubflowExecutor implements Executor<"subflow"> {
         const leftUsd = ctx.remainingUsd - costUsd
         if (leftUsd <= 0) return { kind: "failed", cause: "run:budget", reason: `child run ${index + 1} of ${count} not started: its child Runs have spent the $${ctx.remainingUsd.toFixed(2)} this node had left of the run budget`, costUsd }
 
-        const version = was ? await this.options.flows(node.flow, { runId: was.runId, version: was.flowVersion }) : flow
+        const version = was ? await this.options.flows(node.flow, { runId: was.runId, version: was.flowVersion, ...(was.flowHash && { hash: was.flowHash }) }) : flow
         if (!version) return failed(`no Flow "${node.flow}" v${was!.flowVersion} to go on with child run ${was!.runId}`, costUsd)
 
         const context = items ? { ...ctx.data, item, index } : ctx.data
         const trigger = node.input
           ? Object.fromEntries(Object.entries(node.input).map(([key, text]) => [key, renderValue(text, context)]))
           : items ? item : ctx.data.trigger
-        child = await this.child(within(version, leftUsd), trigger, { runId: ctx.runId, nodeId: node.id, index, visit }, signal, was?.runId)
+        // Hashed before the budget is cut, so it names the graph as the history keeps it.
+        const hash = this.options.hashOf?.(version)
+        child = await this.child(within(version, leftUsd), trigger, { runId: ctx.runId, nodeId: node.id, index, visit }, signal, was?.runId, hash)
       }
       costUsd += child.costUsd
       if ("reason" in child) return failed(child.reason, costUsd)
@@ -97,9 +101,9 @@ export class SubflowExecutor implements Executor<"subflow"> {
   }
 
   // Runs one child Run to its end, starting it unless an earlier engine left it; one that doesn't succeed comes back as the reason the node fails.
-  private async child(flow: Flow, trigger: unknown, parent: RunParent, signal: AbortSignal, leftRunId?: string): Promise<Outcome> {
+  private async child(flow: Flow, trigger: unknown, parent: RunParent, signal: AbortSignal, leftRunId?: string, flowHash?: string): Promise<Outcome> {
     const engine = this.options.engine()
-    const runId = leftRunId ?? engine.start(flow, trigger, parent)
+    const runId = leftRunId ?? engine.start(flow, trigger, parent, flowHash)
     if (!engine.knows(runId)) engine.adopt(flow, runId)
     const { status, reason } = await engine.run(runId, signal)
     // Nothing would answer a child left waiting once its node has failed, so it is stopped.
