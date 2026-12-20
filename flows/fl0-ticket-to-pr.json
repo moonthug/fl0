@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 17,
+  "version": 19,
   "format": 2,
   "policy": {
     "budgetUsd": 25,
@@ -255,7 +255,7 @@
       "y": 112,
       "join": "any",
       "type": "agent",
-      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nIf triage asked a question, the last answer: {{nodes.ask.output.answer}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Rework it as the review asks, on top of what is already there.\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{nodes.post-review.output.findings}}\nCode and tests: {{nodes.post-code.output.findings}}\nIn the browser: {{nodes.post-browser.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}\n\nIn `fixed`, list the id of every finding above, or in a comment on the ticket, that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
+      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nIf triage asked a question, the last answer: {{nodes.ask.output.answer}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Rework it as the review asks, on top of what is already there.\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{nodes.post-review.output.findings}}\nCode and tests: {{nodes.post-code.output.findings}}\nSecond opinion (ChatGPT): {{nodes.post-gpt.output.findings}}\nIn the browser: {{nodes.post-browser.output.findings}}\nIts marked screenshots, to look at with Read: {{nodes.browser-review.output.screenshots}}\n\nIn `fixed`, list the id of every finding above, or in a comment on the ticket, that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
       "skills": [
         "tdd",
         "fl0-done"
@@ -316,7 +316,7 @@
       "id": "score",
       "label": "Score the complexity",
       "x": 3808,
-      "y": 144,
+      "y": -96,
       "join": "any",
       "type": "agent",
       "prompt": "You are scoring how complex a change to fl0 is, the repo in your working directory, for ticket {{trigger.issue.key}}. The score picks the model that reviews it. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/main)`, which shows the whole branch, earlier rounds included; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\nScore it from 1 to 5:\n1. Trivial: a typo, a copy change, a config value or a one-line fix.\n2. Small: one module, an obvious approach and straightforward tests.\n3. Moderate: several files in one package, or a new behaviour with edge cases to test.\n4. Involved: across packages, or changes to the engine, the graph schema, an adapter's protocol, concurrency or persistence.\n5. Hard: a subtle design call, many interacting parts, security or data-loss risk, or something hard to undo.\n\nJudge the risk and how much reasoning a reviewer needs, not the line count: a long mechanical change can be a 2. In `why`, give the reason in one sentence.",
@@ -543,9 +543,106 @@
       }
     },
     {
+      "id": "gpt-review",
+      "label": "Second opinion from ChatGPT",
+      "x": 5200,
+      "y": 352,
+      "join": "any",
+      "type": "agent",
+      "prompt": "You are a second reviewer of a change to fl0, the repo in your working directory, on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md and GLOSSARY.md first. The change is committed: see it with `git diff origin/main...HEAD` and `git log origin/main..HEAD`. Your sandbox is read-only, so change nothing and don't run the tests; another reviewer runs them.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nA Claude reviewer is reading the same change beside you. Bring a second pair of eyes: bugs and edge cases the change misses, wrong assumptions about the code it calls, races, error handling, security, and tests that would still pass if the change were broken. Read the code around each change, not just the diff.\n\nApprove when nothing needs fixing before a person reviews it. Otherwise list each thing to fix as a finding the builder can act on. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can. Leave both out when it isn't about one. Put nits in the summary, not in the findings.",
+      "skills": [],
+      "tools": [
+        "Read",
+        "Glob",
+        "Grep",
+        "Bash"
+      ],
+      "model": "gpt-6.2-sol",
+      "output": {
+        "type": "object",
+        "required": [
+          "approved",
+          "findings",
+          "summary"
+        ],
+        "properties": {
+          "approved": {
+            "type": "boolean"
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "body"
+              ],
+              "properties": {
+                "file": {
+                  "type": "string"
+                },
+                "line": {
+                  "type": "integer"
+                },
+                "body": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "maxTurns": 60,
+      "budgetUsd": 1.5,
+      "session": "fresh",
+      "provider": "chatgpt"
+    },
+    {
+      "id": "post-gpt",
+      "label": "Post ChatGPT's review",
+      "x": 5520,
+      "y": 368,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "postReview",
+      "args": {
+        "number": "{{nodes.pr.output.number}}",
+        "commit": "{{nodes.push.output.sha}}",
+        "name": "Second opinion (ChatGPT)",
+        "approved": "{{nodes.gpt-review.output.approved}}",
+        "summary": "{{nodes.gpt-review.output.summary}}",
+        "findings": "{{nodes.gpt-review.output.findings}}",
+        "model": "gpt-6.2-sol",
+        "score": "{{nodes.score.output.score}}",
+        "why": "{{nodes.score.output.why}}"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "reviews",
+      "label": "Both reviews approve?",
+      "x": 5856,
+      "y": 144,
+      "join": "all",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.`post-code`.output.approved = true and nodes.`post-gpt`.output.approved = true"
+    },
+    {
       "id": "scope",
       "label": "List changed files",
-      "x": 5856,
+      "x": 6192,
       "y": 144,
       "join": "any",
       "type": "script",
@@ -559,7 +656,7 @@
     {
       "id": "web",
       "label": "Touches the canvas?",
-      "x": 6192,
+      "x": 6528,
       "y": 96,
       "join": "any",
       "type": "decision",
@@ -569,7 +666,7 @@
     {
       "id": "browser-review",
       "label": "Review in the browser",
-      "x": 6544,
+      "x": 6880,
       "y": 144,
       "join": "any",
       "type": "agent",
@@ -633,7 +730,7 @@
     {
       "id": "shots",
       "label": "Upload the screenshots",
-      "x": 6864,
+      "x": 7200,
       "y": 144,
       "join": "any",
       "type": "store",
@@ -647,7 +744,7 @@
     {
       "id": "post-browser",
       "label": "Post the browser review",
-      "x": 7200,
+      "x": 7536,
       "y": 144,
       "join": "any",
       "type": "store",
@@ -773,7 +870,7 @@
     {
       "id": "ready-pr",
       "label": "Mark the PR ready",
-      "x": 7536,
+      "x": 7872,
       "y": 272,
       "join": "any",
       "type": "store",
@@ -795,7 +892,7 @@
     {
       "id": "ask-review",
       "label": "Ask moonthug to review",
-      "x": 7888,
+      "x": 8224,
       "y": 192,
       "join": "any",
       "type": "store",
@@ -818,7 +915,7 @@
     {
       "id": "board-pr",
       "label": "Link PR on ticket",
-      "x": 7888,
+      "x": 8224,
       "y": 352,
       "join": "any",
       "type": "store",
@@ -832,7 +929,7 @@
     {
       "id": "board-review",
       "label": "Ticket to In Review",
-      "x": 8224,
+      "x": 8560,
       "y": 352,
       "join": "any",
       "type": "store",
@@ -846,17 +943,17 @@
     {
       "id": "open",
       "label": "What is still open?",
-      "x": 7536,
+      "x": 7872,
       "y": 0,
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "($last := [nodes.`post-review`.output, nodes.`post-code`.output, nodes.`post-browser`.output][approved = false][0]; {\"reason\": $exists(run.failure) ? run.failure.reason : \"out of tries: the review \\\"\" & $last.name & \"\\\" still asks for changes\", \"findings\": $exists($last) ? \"Its open findings, from \" & $last.url & \":\\n\\n\" & ($last.markdown != \"\" ? $last.markdown : \"none listed; see the review\") : \"No review has open findings.\"})"
+      "expr": "($last := [nodes.`post-review`.output, nodes.`post-code`.output, nodes.`post-gpt`.output, nodes.`post-browser`.output][approved = false][0]; {\"reason\": $exists(run.failure) ? run.failure.reason : \"out of tries: the review \\\"\" & $last.name & \"\\\" still asks for changes\", \"findings\": $exists($last) ? \"Its open findings, from \" & $last.url & \":\\n\\n\" & ($last.markdown != \"\" ? $last.markdown : \"none listed; see the review\") : \"No review has open findings.\"})"
     },
     {
       "id": "tell-pr",
       "label": "Say on the PR it stays a draft",
-      "x": 7888,
+      "x": 8224,
       "y": 32,
       "join": "any",
       "type": "store",
@@ -870,7 +967,7 @@
     {
       "id": "tell-ticket",
       "label": "Say on the ticket too",
-      "x": 8224,
+      "x": 8560,
       "y": 32,
       "join": "any",
       "type": "store",
@@ -884,7 +981,7 @@
     {
       "id": "board-open",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 8576,
+      "x": 8912,
       "y": 32,
       "join": "any",
       "type": "store",
@@ -899,7 +996,7 @@
     {
       "id": "end-open",
       "label": "Still a draft",
-      "x": 8912,
+      "x": 9248,
       "y": 32,
       "join": "any",
       "type": "end",
@@ -964,7 +1061,7 @@
     {
       "id": "end-asked",
       "label": "Review asked for",
-      "x": 8208,
+      "x": 8544,
       "y": 192,
       "join": "any",
       "type": "end",
@@ -973,7 +1070,7 @@
     {
       "id": "end-in-review",
       "label": "In Review",
-      "x": 8560,
+      "x": 8896,
       "y": 352,
       "join": "any",
       "type": "end",
@@ -1123,6 +1220,20 @@
       "label": "approved"
     },
     {
+      "id": "review-pass-gpt",
+      "from": "post-review",
+      "to": "gpt-review",
+      "port": "out",
+      "when": "output.approved = true",
+      "label": "approved"
+    },
+    {
+      "id": "gpt-post",
+      "from": "gpt-review",
+      "to": "post-gpt",
+      "port": "out"
+    },
+    {
       "id": "review-fail",
       "from": "post-review",
       "to": "build",
@@ -1146,28 +1257,39 @@
       "port": "out"
     },
     {
-      "id": "code-pass",
+      "id": "code-reviews",
       "from": "post-code",
+      "to": "reviews",
+      "port": "out"
+    },
+    {
+      "id": "gpt-reviews",
+      "from": "post-gpt",
+      "to": "reviews",
+      "port": "out"
+    },
+    {
+      "id": "reviews-pass",
+      "from": "reviews",
       "to": "scope",
-      "port": "out",
-      "when": "output.approved = true",
+      "port": "yes",
       "label": "approved"
     },
     {
-      "id": "code-fail",
-      "from": "post-code",
+      "id": "reviews-fail",
+      "from": "reviews",
       "to": "build",
-      "port": "out",
-      "when": "output.approved = false and edges.`code-fail`.traversals < 2",
+      "port": "no",
+      "when": "edges.`reviews-fail`.traversals < 2",
       "maxTraversals": 2,
       "label": "changes"
     },
     {
-      "id": "code-out",
-      "from": "post-code",
+      "id": "reviews-out",
+      "from": "reviews",
       "to": "open",
-      "port": "out",
-      "when": "output.approved = false and edges.`code-fail`.traversals >= 2",
+      "port": "no",
+      "when": "edges.`reviews-fail`.traversals >= 2",
       "label": "out of tries"
     },
     {
