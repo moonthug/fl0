@@ -581,6 +581,78 @@ describe("fl0 flows diff", () => {
   }, 30_000)
 })
 
+describe("fl0 flows history", () => {
+  // v17, v18 with two graphs, v19 back on v17's graph, and Runs on v18 and on v2–v3, which have no stored graph.
+  const folderWithHistory = () => {
+    const folder = newFolder()
+    const versions = new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite")))
+    versions.see(bugFix(17), { source: "canvas", by: "dev" })
+    versions.see(bugFix(18), { source: "canvas", by: "dev", parentVersion: 17 })
+    versions.see({ ...bugFix(18), name: "Bug fix, renamed" }, { source: "file" })
+    versions.see({ ...bugFix(17), version: 19 }, { source: "canvas", by: "dev", parentVersion: 18, note: "Back to the old review" })
+    writeFileSync(join(folder.dir, ".fl0", "flows", "bug-fix.json"), JSON.stringify({ ...bugFix(17), version: 19 }))
+    for (const [runId, flowVersion, status] of [["run-1", 18, "succeeded"], ["run-2", 18, "failed"], ["run-3", 2, "failed"], ["run-4", 3, "succeeded"]] as const) {
+      folder.log.append({ kind: "run.started", runId, flowId: "bug-fix", flowVersion, trigger: {} })
+      folder.log.append({ kind: "run.finished", runId, status })
+    }
+    folder.log.append({ kind: "run.started", runId: "other", flowId: "other", flowVersion: 1, trigger: {} })
+
+    return folder
+  }
+
+  it("prints the versions newest first, marking a repeated graph, a version with two and Runs with no stored graph", () => {
+    const { code, out } = fl0In(folderWithHistory().dir, "flows", "history", "bug-fix")
+    const lines = out.trimEnd().split("\n")
+
+    expect(code).toBe(0)
+    expect(lines[0]).toMatch(/^ver +hash +from +source +when +by +runs +✓ +note$/)
+    expect(lines.slice(1, 4).map(l => l.split(/ +/)[0])).toEqual(["v19", "v18", "v17"])
+    expect(lines[1]).toMatch(/ ≡ v17 Back to the old review$/)
+    expect(lines[2]).toMatch(/ 2 +1\/2 +⚠ 2 graphs: \w{6}, \w{6}$/)
+    expect(lines.at(-1)).toBe("⚠ 2 Runs on v2–v3 have no stored graph: fl0 flows history bug-fix --from-git")
+  }, 30_000)
+
+  it("prints the rows as JSON with --json", () => {
+    const { code, out } = fl0In(folderWithHistory().dir, "flows", "history", "bug-fix", "--json")
+
+    expect(code).toBe(0)
+    expect(JSON.parse(out).map((r: { version: number; runs: number; sameAs: number | null }) => [r.version, r.runs, r.sameAs])).toEqual([[19, 0, 17], [18, 2, null], [17, 0, null]])
+  }, 30_000)
+
+  it("exits 1 for a Flow with no history and no file", () => {
+    const { code, out } = fl0In(folderWithHistory().dir, "flows", "history", "nothing")
+
+    expect(code).toBe(1)
+    expect(out.trim()).toBe("no Flow nothing in the folder or its history")
+  }, 30_000)
+
+  it("exits 1 with --from-git in a folder that isn't a git repo", () => {
+    const { dir } = folderWithHistory()
+    const { code, out } = fl0In(dir, "flows", "history", "bug-fix", "--from-git")
+
+    expect(code).toBe(1)
+    expect(out.trim()).toBe(`${dir} is not a git repo`)
+  }, 30_000)
+
+  // A second import is covered in git-history.test.ts; the CLI is spawned twice here to keep the test well inside its timeout.
+  it("imports the Flow's commits with --from-git and lists them", () => {
+    const { dir } = folderWithHistory()
+    const git = (...args: string[]) => spawnSync("git", ["-C", dir, ...args], { env: { PATH: process.env.PATH!, GIT_CONFIG_GLOBAL: "/dev/null" } })
+    git("init", "-q")
+    git("-c", "user.name=Dev", "-c", "user.email=dev@example.com", "commit", "-q", "--allow-empty", "-m", "Start")
+    git("add", join(".fl0", "flows", "bug-fix.json"))
+    git("-c", "user.name=Dev", "-c", "user.email=dev@example.com", "commit", "-q", "-m", "Add bug-fix")
+    writeFileSync(join(dir, ".fl0", "flows", "bug-fix.json"), JSON.stringify({ ...bugFix(18), version: 20 }))
+    git("-c", "user.name=Dev", "-c", "user.email=dev@example.com", "commit", "-q", "-am", "Give up on the review loop (#9)")
+
+    const first = fl0In(dir, "flows", "history", "bug-fix", "--from-git")
+    const table = fl0In(dir, "flows", "history", "bug-fix")
+
+    expect([first.code, first.out.trim()]).toEqual([0, "imported 1 version (1 already known)"])
+    expect(table.out.split("\n")[1]).toMatch(/^v20 +\w{6} +v19 +git +just now +\w{7} \(#9\) +0 +— +≡ v18 Give up on the review loop$/)
+  }, 60_000)
+})
+
 // Reading a Flow records it only where fl0 already keeps a database open (ADR 0018); validate stays read-only.
 describe("fl0 validate", () => {
   it("opens no database", { timeout: 30_000 }, () => {
