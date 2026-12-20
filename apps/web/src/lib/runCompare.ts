@@ -64,7 +64,15 @@ export function nodeStats(events: RunEventView[], nodeId: string): NodeStats {
       stats.outputVisit = stats.visits
       stats.port = ended.port
       stats.reason = undefined
-    } else if (e.kind === "node.failed" || e.kind === "node.timed-out") {
+    } else if (e.kind === "node.timed-out") {
+      // A timeout goes down the Node's timeout port; the engine logs node.failed after it only when there is no such Edge.
+      close()
+      stats.status = "finished"
+      stats.output = { reason: ended.reason, kind: "timeout" }
+      stats.outputVisit = stats.visits
+      stats.port = ended.port ?? "timeout"
+      stats.reason = undefined
+    } else if (e.kind === "node.failed") {
       close()
       stats.status = "failed"
       stats.costUsd += ended.costUsd ?? 0

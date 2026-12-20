@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compareRuns, formatDelta, lineDiff, nodeStats, outputText, versionsCompareHref, versionsDiffer } from "./runCompare.ts"
+import { compareRuns, deltaTone, formatDelta, lineDiff, nodeStats, outputText, versionsCompareHref, versionsDiffer } from "./runCompare.ts"
 import type { RunDetail, RunEventView } from "./runLog.ts"
 
 let seq = 0
@@ -40,6 +40,27 @@ describe("nodeStats", () => {
     expect(nodeStats(events, "build")).toMatchObject({ status: "finished", visits: 1, retries: 1, timeMs: 90_000, costUsd: 1.5, outputVisit: 1 })
   })
 
+  it("takes a human Node that timed out down its timeout port, not as a failure", () => {
+    const events = [
+      ev(0, { kind: "node.started", nodeId: "ask" }),
+      ev(0, { kind: "node.waiting", nodeId: "ask", until: at(60) }),
+      ev(60, { kind: "node.timed-out", nodeId: "ask", reason: "no answer within 1 min", port: "timeout" }),
+    ]
+
+    expect(nodeStats(events, "ask")).toMatchObject({ status: "finished", visits: 1, timeMs: 60_000, port: "timeout", output: { reason: "no answer within 1 min", kind: "timeout" }, outputVisit: 1 })
+    expect(nodeStats(events, "ask").reason).toBeUndefined()
+  })
+
+  it("fails a timed-out Node only when the failure follows, as it does with no timeout Edge", () => {
+    const events = [
+      ev(0, { kind: "node.started", nodeId: "ask" }),
+      ev(60, { kind: "node.timed-out", nodeId: "ask", reason: "no answer within 1 min", port: "timeout" }),
+      ev(60, { kind: "node.failed", nodeId: "ask", reason: "no answer within 1 min" }),
+    ]
+
+    expect(nodeStats(events, "ask")).toMatchObject({ status: "failed", visits: 1, timeMs: 60_000, reason: "no answer within 1 min" })
+  })
+
   it("says a Node no visit reached is not reached", () => {
     expect(nodeStats(b.events, "pr")).toMatchObject({ status: "not reached", visits: 0, costUsd: 0 })
   })
@@ -67,6 +88,19 @@ describe("compareRuns", () => {
 
   it("leaves Δ empty where nothing much differs", () => {
     expect(formatDelta(row("triage").delta)).toEqual([])
+  })
+})
+
+describe("compareRuns with a human Node", () => {
+  it("shows one Run answered and the other timed out as another port, not a failure", () => {
+    const askFlow = { nodes: [{ id: "ask", label: "Ask" }] }
+    const answered = run("x", 1, [ev(0, { kind: "node.started", nodeId: "ask" }), ev(30, { kind: "node.finished", nodeId: "ask", costUsd: 0, output: { answer: "yes" }, port: "yes" })])
+    const timedOut = run("y", 1, [ev(0, { kind: "node.started", nodeId: "ask" }), ev(60, { kind: "node.timed-out", nodeId: "ask", reason: "no answer within 1 min", port: "timeout" })])
+    const [row] = compareRuns(answered, timedOut, askFlow, askFlow)
+
+    expect(row!.delta).toMatchObject({ portDiffers: true, statusDiffers: false })
+    expect(formatDelta(row!.delta)).toContain("other port")
+    expect(deltaTone(row!.delta)).toBe("info")
   })
 })
 
