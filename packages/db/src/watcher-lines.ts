@@ -1,4 +1,5 @@
 import { and, desc, eq, gt, inArray, lt, max, or, sql } from "drizzle-orm"
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core"
 import type { Db } from "./client.ts"
 import { watcherLines } from "./schema.ts"
 
@@ -28,12 +29,20 @@ const contains = (text: string) => `%${text.toLowerCase().replace(/[\\%_]/g, c =
 export class WatcherLines {
   constructor(private readonly db: Db) {}
 
-  // False when a line with the same Flow, ticket and reason is already kept.
+  // False when a line with the same reason is already kept for its Flow, trigger and ticket; any of the three may be missing.
   append(line: WatcherLine): boolean {
     const { id: _, ...row } = line
-    const kept = this.db.insert(watcherLines).values(row).onConflictDoNothing().returning({ id: watcherLines.id }).all()
 
-    return kept.length > 0
+    return this.db.transaction(tx => {
+      if (row.reason) {
+        const same = (column: SQLiteColumn, value: string | undefined) => sql`${column} is ${value ?? null}`
+        const kept = tx.select({ id: watcherLines.id }).from(watcherLines)
+          .where(and(eq(watcherLines.reason, row.reason), same(watcherLines.flowId, row.flowId), same(watcherLines.trigger, row.trigger), same(watcherLines.ticket, row.ticket))).get()
+        if (kept) return false
+      }
+
+      return tx.insert(watcherLines).values(row).onConflictDoNothing().returning({ id: watcherLines.id }).all().length > 0
+    })
   }
 
   // The id of the last line kept, 0 when none: where a follower starts.

@@ -1,5 +1,5 @@
 import { FlowVersions, TriggerSeen, WatcherLines, openDb } from "@fl0/db"
-import { adapters } from "../../adapters.ts"
+import { adapterErrors, adapters } from "../../adapters.ts"
 import { config } from "../../config/load.ts"
 import { makeEngine } from "../../engine.ts"
 import { dbOptions, dbPath, release, repoRoot, workRepo } from "../../paths.ts"
@@ -53,6 +53,8 @@ async function watch(files: string[]): Promise<number> {
     flows, adapters, start: engineRuns(engine, waits, versions, follow), memory: scope => new TriggerSeen(seenDb, scope),
     stop: (runId, reason) => waits.stop(runId, reason), record: line => watcherLines.append(line),
   })
+  // A trigger that fails to poll is kept as a line too, not only printed.
+  const stopHearing = adapterErrors.listen((adapter, source, error) => watcher.pollFailed(adapter, source, error))
   const note = (kind: "start" | "stop", message: string) => watcherLines.append({ at: Date.now(), level: "info", kind, message })
 
   let count: number
@@ -60,6 +62,7 @@ async function watch(files: string[]): Promise<number> {
     count = await startWatching(watcher, waits)
   } catch (err) {
     console.log((err as Error).message)
+    stopHearing()
     await stopWatching(watcher, waits)
 
     return 1
@@ -76,6 +79,7 @@ async function watch(files: string[]): Promise<number> {
   const running = watcher.running()
   console.log(running.length ? `stopping; waiting for ${running.map(r => `${r.runId} (${r.subject})`).join(", ")}` : "stopping")
   await stopWatching(watcher, waits)
+  stopHearing()
   note("stop", "fl0 watch stopped")
   await telemetry?.shutdown()
 

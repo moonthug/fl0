@@ -46,3 +46,15 @@ it("lists the lines kept after an id, for a follower, and tells the last id", ()
 
   expect(lines.list({ afterId: last }).map(l => l.message)).toEqual(["two"])
 })
+
+it("keeps a line with a reason once even when it has no ticket, per Flow and trigger", () => {
+  const lines = new WatcherLines(openDb(":memory:"))
+  const failed = { at: 1, level: "warn" as const, kind: "poll-failed" as const, flowId: "ticket-to-pr", trigger: "tracker", reason: "poll:502", message: "failed to poll" }
+
+  expect(lines.append(failed)).toBe(true)
+  expect(lines.append({ ...failed, at: 2 })).toBe(false)
+  expect(lines.append({ ...failed, at: 3, trigger: "reviews" })).toBe(true)
+  expect(lines.append({ ...failed, at: 4, flowId: undefined, trigger: undefined })).toBe(true)
+  expect(lines.append({ ...failed, at: 5, flowId: undefined, trigger: undefined })).toBe(false)
+  expect(lines.list({})).toHaveLength(3)
+})

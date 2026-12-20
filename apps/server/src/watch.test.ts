@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import { NOT_STARTED, defineAdapter, processMemory, type Adapter, type TriggerMemory } from "@fl0/adapters"
-import { TriggerSeen, WatcherLines, openDb } from "@fl0/db"
+import { SqliteEventLog, TriggerSeen, WatcherLines, openDb } from "@fl0/db"
 import { Flow } from "@fl0/graph"
+import { buildLogs, parseLogFilter } from "./logs.ts"
 import { Watcher, lastTick, memoryScope, subjectOf, type StartRun } from "./watch.ts"
 
 const at = { x: 0, y: 0 }
@@ -177,6 +178,39 @@ describe("fl0 watch", () => {
     expect(printed.filter(l => l.includes("queue skipped"))).toHaveLength(1)
   })
 
+  it("records a trigger that failed to poll, masked, once per trigger and error, and it shows on the Logs page", async () => {
+    const stub = stubAdapter()
+    const db = openDb(":memory:")
+    const lines = new WatcherLines(db)
+    const printed: string[] = []
+    const watcher = new Watcher({ flows: [flow("a")], adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => printed.push(l), record: line => lines.append(line) })
+    await watcher.start()
+
+    const down = new Error("tracker answered 502 Bad Gateway; API_KEY=abc123")
+    watcher.pollFailed("stub", "issue.ready", down)
+    watcher.pollFailed("stub", "issue.ready", down)
+    watcher.pollFailed("stub", "issue.ready", new Error("timed out"))
+
+    const failed = lines.list({ levels: ["warn"] })
+    expect(failed).toMatchObject([
+      { kind: "poll-failed", flowId: "a", trigger: "start", message: "a/start (stub issue.ready) failed to poll: timed out" },
+      { kind: "poll-failed", flowId: "a", trigger: "start", message: "a/start (stub issue.ready) failed to poll: tracker answered 502 Bad Gateway; API_KEY=****" },
+    ])
+    expect(printed.filter(l => l.includes("failed to poll"))).toHaveLength(2)
+
+    const { entries } = buildLogs({ log: new SqliteEventLog(db), lines, nodesOf: () => [] }, parseLogFilter({ flow: "a", level: "warn" }))
+    expect(entries.map(e => e.kind === "watcher" && e.line.kind)).toEqual(["poll-failed", "poll-failed"])
+  })
+
+  it("records a poll error it can't tie to one trigger without a Flow", async () => {
+    const lines = new WatcherLines(openDb(":memory:"))
+    const watcher = new Watcher({ flows: [], adapters: {}, start: stubRuns().start, print: () => {}, record: line => lines.append(line) })
+
+    watcher.pollFailed("github", "trigger", new Error("gh: rate limited"))
+    expect(lines.list({})).toMatchObject([{ kind: "poll-failed", level: "warn", message: "github trigger failed to poll: gh: rate limited" }])
+    expect(lines.list({})[0]!.flowId).toBeUndefined()
+  })
+
   it("stops watching, asks runs to stop and waits for them", async () => {
     const stub = stubAdapter()
     const { runs, start } = stubRuns()
@@ -234,6 +268,14 @@ describe("fl0 watch", () => {
       jobs[0]!.tick()
       expect(runs).toHaveLength(1)
       expect(runs[0]!.trigger).toMatchObject({ cron: "0 12 * * *", firedAt: expect.any(String) })
+    })
+
+    it("records which cron it watches under its Flow and trigger, so the Flow filter keeps it", async () => {
+      const { schedule } = stubSchedule()
+      const lines = new WatcherLines(openDb(":memory:"))
+      await new Watcher({ flows: [daily], adapters: {}, start: stubRuns().start, schedule, print: () => {}, record: line => lines.append(line) }).start()
+
+      expect(lines.list({ flowId: "daily" })).toMatchObject([{ kind: "watching", flowId: "daily", trigger: "noon" }])
     })
 
     it("skips a tick while the last run from the same trigger is still going", async () => {

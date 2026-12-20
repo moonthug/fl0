@@ -4,6 +4,7 @@ import type { FlowVersions, WatcherKind, WatcherLevel, WatcherLine } from "@fl0/
 import type { Engine } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { Cron } from "croner"
+import { maskSecrets } from "./mask.ts"
 import { startRun } from "./start-run.ts"
 import type { HumanWaits } from "./waiting.ts"
 
@@ -143,6 +144,19 @@ export class Watcher {
     this.print(message)
   }
 
+  // A trigger that failed to poll, kept once per trigger and error so a tracker that is down doesn't fill the log.
+  // It is tied to a Flow and trigger when exactly one watched trigger uses that adapter and event.
+  pollFailed(adapter: string, source: string, error: unknown) {
+    const text = maskSecrets(error instanceof Error ? error.message : String(error))
+    const watching = this.options.flows.flatMap(flow => flow.nodes
+      .filter(node => node.type === "trigger" && node.source === "adapter" && node.adapter === adapter && node.event === source)
+      .map(node => ({ flowId: flow.id, trigger: node.id })))
+    const one = watching.length === 1 ? watching[0]! : undefined
+    const where = one ? `${one.flowId}/${one.trigger} (${adapter} ${source})` : `${adapter} ${source}`
+
+    this.note("warn", "poll-failed", `${where} failed to poll: ${text}`, { ...one, reason: `poll:${adapter}:${source}:${text}` })
+  }
+
   // The trigger's memory, told too where to report a ticket its queue skipped.
   private memoryFor(scope: string, flowId: string, trigger: string): TriggerMemory | undefined {
     const base = this.options.memory?.(scope)
@@ -206,7 +220,7 @@ export class Watcher {
         if (memory) this.catchUp(memory, cron, node.catchupMin, now(), where, fire)
         const job = schedule(cron, () => fire(lastTick(cron, now()), {}))
         this.stops.push(job.stop)
-        this.note("info", "watching", `watching ${where} (cron ${cron}, next ${job.next()?.toLocaleString() ?? "never"})`)
+        this.note("info", "watching", `watching ${where} (cron ${cron}, next ${job.next()?.toLocaleString() ?? "never"})`, { flowId: flow.id, trigger: node.id })
         count++
       }
     }
