@@ -3,7 +3,7 @@ import { ReactFlowProvider } from "@xyflow/react"
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { VersionDetail, VersionSummary } from "../lib/api.ts"
+import type { Scorecard, ScorecardRow, VersionDetail, VersionSummary } from "../lib/api.ts"
 import { bugFix, bugFixNext } from "../lib/versions.fixtures.ts"
 import { VersionsView } from "./VersionsView.tsx"
 
@@ -12,8 +12,18 @@ import { VersionsView } from "./VersionsView.tsx"
 const versions = vi.fn<(id: string) => Promise<VersionSummary[]>>()
 const version = vi.fn<(id: string, v: number, hash?: string | null) => Promise<VersionDetail>>()
 vi.mock("../lib/api.ts", () => ({
-  api: { versions: (id: string) => versions(id), version: (id: string, v: number, h?: string | null) => version(id, v, h), catalog: () => new Promise(() => {}) },
+  api: { versions: (id: string) => versions(id), version: (id: string, v: number, h?: string | null) => version(id, v, h), scorecard: (id: string) => scorecard(id), catalog: () => new Promise(() => {}) },
 }))
+
+const card = (flowVersion: number, flowHash: string | undefined, statuses: Partial<ScorecardRow["statuses"]>, rest: Partial<ScorecardRow> = {}): ScorecardRow => {
+  const all = { succeeded: 0, failed: 0, stuck: 0, stopped: 0, ...statuses }
+  return {
+    flowVersion, ...(flowHash && { flowHash }), runs: Object.values(all).reduce((a, b) => a + b, 0), statuses: all, endings: [],
+    costUsd: { median: 1, p90: 1 }, durationMs: { median: 1000, p90: 1000 }, prs: { runs: 0, merged: 0, closed: 0, open: 0, unknown: 0 }, ...rest,
+  }
+}
+const scorecard = vi.fn<(id: string) => Promise<Scorecard>>()
+const card17 = card(17, "17aaaaaaaaaa", { succeeded: 3, failed: 1 }, { costUsd: { median: 4.1, p90: 5 }, endings: [{ nodeId: "tests", runs: 1 }], prs: { runs: 3, merged: 2, closed: 1, open: 0, unknown: 0 } })
 
 const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString()
 const row = (v: number, hash: string, rest: Partial<VersionSummary> = {}): VersionSummary => ({
@@ -36,6 +46,11 @@ let unmount = () => {}
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
   versions.mockResolvedValue(history)
+  scorecard.mockResolvedValue({ smallSample: 10, rows: [
+    card(15, "15aaaaaaaaaa", { succeeded: 2 }),
+    card(16, "15aaaaaaaaaa", { stopped: 1 }, { equivalentTo: 15 }),
+    card17,
+  ] })
   version.mockImplementation(async (_id, v, hash) => ({ ...row(v, hash ?? ""), flow: v === 18 ? bugFixNext() : bugFix() }))
 })
 afterEach(() => {
@@ -155,5 +170,51 @@ describe("VersionsView", () => {
     expect(host.querySelector("[data-compare]")?.className).toContain("hidden")
     expect(host.querySelector('select[aria-label="Compare from"]')).not.toBeNull()
     expect(host.querySelector('button[aria-label="Side by side"]')).not.toBeNull()
+  })
+})
+
+describe("VersionsView outcomes", () => {
+  const strip = () => host.querySelector<HTMLElement>('[aria-label="Outcomes"]')
+  const bar = (version: string) => host.querySelector(`li[data-version="${version}"] [data-outcome-bar]`)?.getAttribute("aria-label")
+
+  it("shows each version's last Runs as a bar, with its median cost", async () => {
+    await mount()
+    const v17 = rows().find(r => r.dataset.version === "v17")!
+
+    expect(bar("v17")).toBe("3 succeeded, 1 failed, 0 stopped")
+    expect(v17.textContent).toContain("$4.10")
+    expect(bar("v14")).toBeUndefined()
+  })
+
+  it("shows the two compared versions' outcomes, as counts below the scorecard's threshold", async () => {
+    await mount()
+    const lines = [...strip()!.querySelectorAll("[data-outcome]")].map(el => el.textContent)
+
+    expect(lines).toHaveLength(2)
+    expect(lines[0]).toContain("v17")
+    expect(lines[0]).toContain("3/4")
+    expect(lines[0]).toContain("2/3 merged")
+    expect(lines[0]).toContain("tests ×1")
+    expect(lines[1]).toContain("v18")
+    expect(lines[1]).toContain("no finished Runs")
+    expect(strip()!.textContent).not.toContain("%")
+    expect(strip()!.querySelector("[title]")?.getAttribute("title")).toContain("Evidence, not proof")
+  })
+
+  it("keeps the strip above the canvas when comparing on it", async () => {
+    await mount()
+    click([...host.querySelectorAll("button")].find(b => b.textContent?.includes("Compare on canvas"))!)
+
+    expect(strip()?.querySelectorAll("[data-outcome]")).toHaveLength(2)
+  })
+
+  it("merges the Runs of versions with the same graph when ≡ is switched on", async () => {
+    await mount()
+    expect(bar("v16")).toBe("0 succeeded, 0 failed, 1 stopped")
+    const toggle = host.querySelector<HTMLInputElement>('input[aria-label="Merge identical versions"]')!
+    click(toggle)
+
+    expect(bar("v16")).toBe("2 succeeded, 0 failed, 1 stopped")
+    expect(bar("v15·15aaaa")).toBe("2 succeeded, 0 failed, 1 stopped")
   })
 })

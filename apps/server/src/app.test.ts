@@ -8,6 +8,7 @@ import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { createApp } from "./app.ts"
+import { SMALL_SAMPLE, buildScorecard, finishedRunsOf, formatScorecard, scoreRun, type PrOutcome, type ScorecardRow } from "./scorecard.ts"
 import { FlowFolder, formatFlow } from "./flows.ts"
 import { stopRun } from "./stop.ts"
 import { processWaits } from "./waiting.ts"
@@ -792,5 +793,78 @@ describe("formatFlow", () => {
     const flow = { id: "x", name: "X" } as unknown as Flow
 
     expect(formatFlow(flow)).toBe('{\n  "id": "x",\n  "name": "X"\n}\n')
+  })
+})
+
+describe("GET /api/flows/:id/scorecard", () => {
+  const pr = (n: number) => `https://github.com/acme/widgets/pull/${n}`
+  let log: SqliteEventLog
+  let n = 0
+
+  // One finished Run of demo-flow, straight into the log as the engine would write it.
+  const seed = (flowVersion: number, flowHash: string | undefined, status: "succeeded" | "failed" | "stopped", steps: Record<string, unknown>[]) => {
+    const runId = `run-${++n}`
+    log.append({ kind: "run.started", runId, flowId: "demo-flow", flowVersion, ...(flowHash && { flowHash }), trigger: {} } as never)
+    for (const step of steps) log.append({ ...step, runId } as never)
+    log.append({ kind: "run.finished", runId, status } as never)
+  }
+  const opened = (k: number, costUsd: number) => [{ kind: "node.finished", nodeId: "pr", output: { url: pr(k) }, costUsd }]
+  const failedAt = (nodeId: string, costUsd: number) => [{ kind: "node.failed", nodeId, reason: "boom", costUsd }]
+  const states: Record<string, PrOutcome> = { [pr(1)]: "merged", [pr(2)]: "closed", [pr(3)]: "merged" }
+  const asked: string[] = []
+  const prState = async (url: string) => {
+    asked.push(url)
+    return states[url]
+  }
+  const make = () => createApp({
+    flows: new FlowFolder(mkdtempSync(join(tmpdir(), "fl0-scorecard-")), () => [], {}),
+    versions: new FlowVersions(openDb(":memory:")),
+    skills: () => [],
+    runs: { engine: {} as Engine, log, pinning: () => ({ ownRepo: false, unpinned: false }) },
+    prState,
+  })
+
+  beforeEach(() => {
+    log = new SqliteEventLog(openDb(":memory:"))
+    asked.length = 0
+    seed(1, undefined, "failed", failedAt("tests", 2))
+    seed(1, undefined, "succeeded", opened(1, 3))
+    seed(2, "aaaaaaaaaaaa", "succeeded", opened(2, 4))
+    seed(2, "bbbbbbbbbbbb", "succeeded", opened(3, 1))
+    seed(2, "bbbbbbbbbbbb", "failed", failedAt("review", 5))
+    seed(2, "bbbbbbbbbbbb", "stopped", [])
+  })
+
+  it("returns one row per version and graph, the same rows fl0 scorecard prints", async () => {
+    const res = await make().request("/api/flows/demo-flow/scorecard")
+    const body = await res.json() as { smallSample: number; rows: ScorecardRow[] }
+    const expected = await buildScorecard(finishedRunsOf(log.runs(), "demo-flow").map(run => scoreRun(run, log.read(run.id))), async url => states[url])
+
+    expect(body.smallSample).toBe(SMALL_SAMPLE)
+    expect(body.rows.map(r => [r.flowVersion, r.flowHash, r.runs])).toEqual([[1, undefined, 2], [2, "aaaaaaaaaaaa", 1], [2, "bbbbbbbbbbbb", 3]])
+    expect(body.rows).toMatchObject(expected)
+    expect(formatScorecard(body.rows).map(line => line.split(/\s{2,}/))).toEqual([
+      ["version", "runs", "succeeded", "failed", "stuck", "stopped", "ended at", "cost med / p90", "time med / p90", "PRs merged", "closed", "open"],
+      ["v1", "2", "1/2", "1/2", "0/2", "0/2", "tests (1)", "$2.00 / $3.00", "0s / 0s", "1/1", "0/1", "0/1"],
+      ["v2·aaaaaaa", "1", "1/1", "0/1", "0/1", "0/1", "-", "$4.00 / $4.00", "0s / 0s", "0/1", "1/1", "0/1"],
+      ["v2·bbbbbbb", "3", "1/3", "1/3", "0/3", "1/3", "review (1)", "$1.00 / $5.00", "0s / 0s", "1/1", "0/1", "0/1"],
+    ])
+  })
+
+  it("reads each PR once however often the canvas asks", async () => {
+    const app = make()
+    await app.request("/api/flows/demo-flow/scorecard")
+    await app.request("/api/flows/demo-flow/scorecard")
+
+    expect(asked.sort()).toEqual([pr(1), pr(2), pr(3)])
+  })
+
+  it("keeps only the newest Runs with last, and refuses a last that isn't a positive whole number", async () => {
+    const app = make()
+    const body = await (await app.request("/api/flows/demo-flow/scorecard?last=3")).json() as { rows: ScorecardRow[] }
+
+    expect(body.rows.reduce((sum, r) => sum + r.runs, 0)).toBe(3)
+    expect((await app.request("/api/flows/demo-flow/scorecard?last=0")).status).toBe(400)
+    expect((await app.request("/api/flows/demo-flow/scorecard?last=x")).status).toBe(400)
   })
 })

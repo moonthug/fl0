@@ -1,6 +1,8 @@
 import { useState } from "react"
-import type { VersionSummary } from "../lib/api.ts"
+import type { ScorecardRow, VersionSummary } from "../lib/api.ts"
+import { EVIDENCE, usd } from "../lib/scorecard.ts"
 import { collapse, type VersionRef, type VersionRow } from "../lib/versions.ts"
+import { OutcomeBar } from "./OutcomeBar.tsx"
 
 // Full class strings per source, so Tailwind sees them whole.
 const SOURCE: Record<NonNullable<VersionSummary["source"]>, string> = {
@@ -24,10 +26,19 @@ const runs = (n: number) => (n === 0 ? "no Runs" : n === 1 ? "1 Run" : `${n} Run
 
 const same = (row: VersionRow, ref?: VersionRef) => ref?.version === row.version && ref.hash === row.hash
 
-type Props = { rows: VersionRow[]; before?: VersionRef; after?: VersionRef; onPick(row: VersionRow): void }
+type Props = {
+  rows: VersionRow[]
+  before?: VersionRef
+  after?: VersionRef
+  onPick(row: VersionRow): void
+  // A version's finished Runs from the scorecard; left out, rows show only their Run count.
+  outcome?: (row: VersionRow) => ScorecardRow | undefined
+  merged?: boolean
+  onMerged?(merged: boolean): void
+}
 
 // A Flow's versions, newest first; the two being compared are marked A and B.
-export function VersionsPanel({ rows, before, after, onPick }: Props) {
+export function VersionsPanel({ rows, before, after, onPick, outcome, merged = false, onMerged }: Props) {
   const [open, setOpen] = useState(false)
   const { shown, earlier } = collapse(rows, 5)
   const listed = open ? rows : shown
@@ -39,6 +50,12 @@ export function VersionsPanel({ rows, before, after, onPick }: Props) {
       <div className="flex items-center gap-2 px-4 py-3">
         <h2 className="font-bold">Versions</h2>
         <span className="badge badge-sm badge-neutral">{versions}</span>
+        {onMerged && (
+          <label className="label ml-auto gap-2 text-xs" title="Count the Runs of versions with the same graph (≡) together">
+            <input type="checkbox" className="toggle toggle-xs" aria-label="Merge identical versions" checked={merged} onChange={e => onMerged(e.target.checked)} />
+            ≡ merged
+          </label>
+        )}
       </div>
       <ul className="flex flex-col">
         {listed.map(row => {
@@ -63,7 +80,7 @@ export function VersionsPanel({ rows, before, after, onPick }: Props) {
                     {row.twoGraphs && <span className="badge badge-sm badge-soft badge-warning" title="Two graphs were seen under this version">⚠ 2 graphs</span>}
                   </span>
                 </span>
-                <span className="shrink-0 text-xs opacity-60">{runs(row.runs)}</span>
+                <Outcome row={outcome?.(row)} runs={row.runs} />
               </button>
             </li>
           )
@@ -76,6 +93,26 @@ export function VersionsPanel({ rows, before, after, onPick }: Props) {
           </li>
         )}
       </ul>
+      {outcome && (
+        <div className="mt-auto flex items-center gap-3 border-t border-base-300 px-4 py-2 text-xs opacity-70">
+          <span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-success" />succeeded</span>
+          <span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-error" />failed</span>
+          <span className="flex items-center gap-1"><span className="size-2 rounded-sm bg-base-content/30" />stopped</span>
+          <span className="ml-auto" title={EVIDENCE}>ⓘ evidence, not proof</span>
+        </div>
+      )}
     </aside>
+  )
+}
+
+// A version's last Runs as a bar, with what a Run cost at the median.
+function Outcome({ row, runs: count }: { row?: ScorecardRow; runs: number }) {
+  if (!row) return <span className="shrink-0 text-xs opacity-60">{runs(count)}</span>
+
+  return (
+    <span className="flex shrink-0 flex-col items-end gap-1">
+      <OutcomeBar row={row} className="h-1.5 w-20" />
+      <span className="font-mono text-xs opacity-80" title="median cost of a finished Run">{usd(row.costUsd.median)} · {runs(count)}</span>
+    </span>
   )
 }

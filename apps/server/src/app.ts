@@ -11,6 +11,7 @@ import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
+import { SMALL_SAMPLE, buildScorecard, cachedPrState, finishedRunsOf, scoreRun, type PrOutcome, type ScorecardRow } from "./scorecard.ts"
 import { startRun } from "./start-run.ts"
 import { stopRun } from "./stop.ts"
 import { limitChangeOf, limitRun, readLimits, runsWithSpend } from "./limits.ts"
@@ -44,6 +45,8 @@ export type AppDeps = {
   followMs?: number
   // The values the canvas hides, as fl0 config masks them; left out, those in this process's environment.
   secrets?: () => string[]
+  // What became of a PR, for the scorecard; left out, every PR reads as unknown, so no test reaches GitHub.
+  prState?: (url: string) => Promise<PrOutcome | undefined>
 }
 
 // userInfo throws for a uid with no passwd entry, as in some containers.
@@ -95,8 +98,9 @@ function masker(secrets: AppDeps["secrets"] = () => Fl0Config.none().secretValue
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
-export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, home, runs, suggest, suggestFlow, secrets }: AppDeps): Hono {
+export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, home, runs, suggest, suggestFlow, secrets, prState = async () => undefined }: AppDeps): Hono {
   const app = new Hono()
+  const readPr = cachedPrState(prState)
 
   app.get("/api/health", c => c.json({ ok: true, ...(dir && { dir }), ...(dir && home && { home }) }))
 
@@ -130,6 +134,26 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       started.filter(r => r.flowVersion === v.version && (!r.flowHash || r.flowHash === v.hash)).length
 
     return c.json(versions.list(id).map(v => ({ ...versionSummary(v), runs: count(v) })))
+  })
+
+  // The fold fl0 scorecard prints, so the canvas shows the same numbers beside each version.
+  app.get("/api/flows/:id/scorecard", async c => {
+    const id = c.req.param("id")
+    const asked = c.req.query("last")
+    const last = asked === undefined ? undefined : Number(asked)
+    if (last !== undefined && !(Number.isInteger(last) && last > 0)) return c.json({ error: `last takes a positive whole number, not ${asked}` }, 400)
+    const finished = runs ? finishedRunsOf(runs.log.runs(), id, last) : []
+    const rows = await buildScorecard(finished.map(run => scoreRun(run, runs!.log.read(run.id))), readPr)
+    const graphs = versions.list(id)
+    // A row's graph is the one it named, or its version's only graph when it named none.
+    const hashOf = (row: ScorecardRow) => row.flowHash ?? (graphs.filter(v => v.version === row.flowVersion).length === 1 ? graphs.find(v => v.version === row.flowVersion)?.hash : undefined)
+    const equivalentTo = (row: ScorecardRow) => {
+      const hash = hashOf(row)
+      const older = hash ? graphs.filter(v => v.hash === hash && v.version < row.flowVersion).map(v => v.version) : []
+      return older.length ? Math.min(...older) : undefined
+    }
+
+    return c.json({ smallSample: SMALL_SAMPLE, rows: rows.map(row => ({ ...row, ...(equivalentTo(row) !== undefined && { equivalentTo: equivalentTo(row) }) })) })
   })
 
   app.get("/api/flows/:id/versions/:version", c => {

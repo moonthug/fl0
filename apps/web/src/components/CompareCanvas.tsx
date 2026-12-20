@@ -3,7 +3,9 @@ import { Columns2, Layers, Move, X } from "lucide-react"
 import { useCallback, useMemo, useState } from "react"
 import type { FieldChange, Flow, FlowDiff } from "@fl0/graph"
 import { useCatalog } from "../lib/catalog.ts"
+import type { ScorecardRow } from "../lib/api.ts"
 import { GLYPH, STATE_BADGE } from "../lib/diffStyle.ts"
+import { EVIDENCE, endedAt } from "../lib/scorecard.ts"
 import { compareView, diffStates, sideStates, type DiffState, type DiffStates } from "../lib/versions.ts"
 import { NodeIcon } from "../nodes/icons.tsx"
 import { ReadOnlyCanvas, type CanvasView } from "./ReadOnlyCanvas.tsx"
@@ -41,10 +43,13 @@ export const marked = (states: DiffStates) => (view: CanvasView): CanvasView => 
   }),
 })
 
-type Props = { diff: FlowDiff; before: Flow; after: Flow; beforeLabel: string; afterLabel: string }
+// The two versions' scorecard rows, so a picked Node says how often Runs ended at it.
+export type Outcomes = { before?: ScorecardRow; after?: ScorecardRow; smallSample: number }
+
+type Props = { diff: FlowDiff; before: Flow; after: Flow; beforeLabel: string; afterLabel: string; outcomes?: Outcomes }
 
 // Two versions of a Flow on read-only canvases: the newer with what changed marked, or both side by side.
-export function CompareCanvas({ diff, before, after, beforeLabel, afterLabel }: Props) {
+export function CompareCanvas({ diff, before, after, beforeLabel, afterLabel, outcomes }: Props) {
   const [layout, setLayout] = useState(false)
   const [side, setSide] = useState(false)
   const [picked, setPicked] = useState<string>()
@@ -79,7 +84,8 @@ export function CompareCanvas({ diff, before, after, beforeLabel, afterLabel }: 
         ) : (
           <Pane><ReadOnlyCanvas flow={merged} decorate={overlay} picked={picked} onPick={setPicked} /></Pane>
         )}
-        {picked && <NodeChanges key={picked} flow={merged} nodeId={picked} state={states.nodes[picked]} fields={diff.nodes.changed.find(c => c.id === picked)?.fields ?? []} onClose={() => setPicked(undefined)} />}
+        {picked && <NodeChanges key={picked} flow={merged} nodeId={picked} state={states.nodes[picked]} fields={diff.nodes.changed.find(c => c.id === picked)?.fields ?? []} onClose={() => setPicked(undefined)}
+          ended={outcomes && [{ label: beforeLabel, row: outcomes.before }, { label: afterLabel, row: outcomes.after }]} />}
       </div>
     </div>
   )
@@ -112,10 +118,10 @@ export function FieldChanges({ fields }: { fields: FieldChange[] }) {
   )
 }
 
-type ChangesProps = { flow: Flow; nodeId: string; state?: DiffState; fields: FieldChange[]; onClose(): void }
+type ChangesProps = { flow: Flow; nodeId: string; state?: DiffState; fields: FieldChange[]; onClose(): void; ended?: { label: string; row?: ScorecardRow }[] }
 
 // What changed on the picked Node, field by field.
-function NodeChanges({ flow, nodeId, state, fields, onClose }: ChangesProps) {
+function NodeChanges({ flow, nodeId, state, fields, onClose, ended }: ChangesProps) {
   const catalog = useCatalog()
   const node = flow.nodes.find(n => n.id === nodeId)
 
@@ -129,6 +135,14 @@ function NodeChanges({ flow, nodeId, state, fields, onClose }: ChangesProps) {
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-4 pt-2">
         {fields.length ? <FieldChanges fields={fields} /> : <p className="text-sm opacity-50">{state ? "" : "unchanged"}</p>}
+        {ended && (
+          <section aria-label="Runs that ended here" className="mt-4 border-t border-base-300 pt-3" title={EVIDENCE}>
+            <h3 className="mb-1 text-xs font-semibold uppercase opacity-60">Runs that ended here</h3>
+            <ul className="flex flex-col gap-0.5 font-mono text-sm">
+              {ended.map(({ label, row }) => <li key={label}>{label}: {row ? `${endedAt(row, nodeId)} of ${row.runs}` : "no Runs"}</li>)}
+            </ul>
+          </section>
+        )}
       </div>
     </aside>
   )

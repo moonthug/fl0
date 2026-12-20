@@ -1,7 +1,7 @@
 import type { RunSummary } from "@fl0/db"
 import type { RunEvent, RunStatus, Stamped } from "@fl0/engine"
 import { describe, expect, it } from "vitest"
-import { buildScorecard, finishedRunsOf, formatScorecard, parsePrUrl, prStateFrom, scoreRun, type PrOutcome, type ScoredRun } from "./scorecard.ts"
+import { buildScorecard, cachedPrState, finishedRunsOf, formatScorecard, parsePrUrl, prStateFrom, scoreRun, type PrOutcome, type ScoredRun } from "./scorecard.ts"
 
 // Omit over a union keeps only the keys every member has, so each node event is taken apart on its own.
 type Step = Extract<RunEvent, { kind: `node.${string}` }> extends infer E ? (E extends unknown ? Omit<E, "runId"> : never) : never
@@ -10,11 +10,11 @@ let seq = 0
 let runNumber = 0
 
 // One finished Run as the event log holds it: its summary, and its events a second apart.
-function run(flowVersion: number, status: RunStatus, durationSec: number, steps: Step[], flowId = "t") {
+function run(flowVersion: number, status: RunStatus, durationSec: number, steps: Step[], flowId = "t", flowHash?: string) {
   const id = `run-${++runNumber}`
   const startedAt = new Date(Date.UTC(2026, 0, 1, 0, runNumber)).toISOString()
   const finishedAt = new Date(Date.parse(startedAt) + durationSec * 1000).toISOString()
-  const summary: RunSummary = { id, flowId, flowVersion, status, startedAt, finishedAt }
+  const summary: RunSummary = { id, flowId, flowVersion, ...(flowHash && { flowHash }), status, startedAt, finishedAt }
   const events = [
     { kind: "run.started", runId: id, flowId, flowVersion, trigger: {}, seq: ++seq, at: startedAt },
     ...steps.map(step => ({ ...step, runId: id, seq: ++seq, at: startedAt })),
@@ -240,5 +240,53 @@ describe("finishedRunsOf", () => {
     const { mine, all } = summaries()
 
     expect(finishedRunsOf(all, "t", 2).map(r => r.id)).toEqual([mine[2]!.id, mine[1]!.id])
+  })
+})
+
+describe("graphs within a version", () => {
+  it("gives Runs on one version but two graphs a row each, and Runs with no hash a row under their version", async () => {
+    const rows = await buildScorecard([
+      scored(1, "succeeded", 1, [], "t"),
+      scored(2, "succeeded", 1, [], "t", "bbbbbbbbbbbb"),
+      scored(2, "failed", 1, [{ kind: "node.failed", nodeId: "build", reason: "boom" }], "t", "aaaaaaaaaaaa"),
+      scored(2, "succeeded", 1, [], "t", "bbbbbbbbbbbb"),
+    ], async () => undefined)
+
+    expect(rows.map(r => [r.flowVersion, r.flowHash, r.runs])).toEqual([[1, undefined, 1], [2, "aaaaaaaaaaaa", 1], [2, "bbbbbbbbbbbb", 2]])
+  })
+
+  it("labels a version by its hash only when it has two rows", async () => {
+    const rows = await buildScorecard([
+      scored(1, "succeeded", 1, [], "t", "cccccccccccc"),
+      scored(2, "succeeded", 1, [], "t", "aaaaaaaaaaaa"),
+      scored(2, "succeeded", 1, [], "t", "bbbbbbbbbbbb"),
+    ], async () => undefined)
+
+    expect(formatScorecard(rows).slice(1).map(line => line.split(" ")[0])).toEqual(["v1", "v2·aaaaaaa", "v2·bbbbbbb"])
+  })
+})
+
+describe("cachedPrState", () => {
+  it("reads each PR once for the life of the process", async () => {
+    const asked: string[] = []
+    const prState = cachedPrState(async url => {
+      asked.push(url)
+      return "merged"
+    })
+
+    expect(await Promise.all([prState(pr(1)), prState(pr(1)), prState(pr(2))])).toEqual(["merged", "merged", "merged"])
+    expect(await prState(pr(1))).toBe("merged")
+    expect(asked).toEqual([pr(1), pr(2)])
+  })
+
+  it("forgets a read that failed, so the next asks again", async () => {
+    let calls = 0
+    const prState = cachedPrState(async () => {
+      if (++calls === 1) throw new Error("rate limited")
+      return "open"
+    })
+
+    await expect(prState(pr(1))).rejects.toThrow("rate limited")
+    expect(await prState(pr(1))).toBe("open")
   })
 })
