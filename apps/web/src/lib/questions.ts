@@ -13,8 +13,10 @@ export type Question = { runId: string; nodeId: string; question: string; until:
 export type FormField = Extract<HumanOptions, { kind: "form" }>["fields"][number]
 
 // Nodes still waiting on a person: their last event is node.waiting, in a run that hasn't finished.
+// A retried Run is going again, and its waits from before the retry were set aside with it (ADR 0015), so only what follows the last run.retried counts.
 export function pendingQuestions(byRun: Record<string, RunEventLite[]>): Question[] {
-  return Object.entries(byRun).flatMap(([runId, events]) => {
+  return Object.entries(byRun).flatMap(([runId, all]) => {
+    const events = all.slice(all.findLastIndex(e => e.kind === "run.retried") + 1)
     if (events.some(e => e.kind === "run.finished")) return []
     const last = new Map<string, RunEventLite>()
     for (const e of events) if (e.nodeId && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)

@@ -7,6 +7,6 @@ export function describeRuns(runs: RunSummary[]): string[] {
   return runs.map(r => {
     const status = r.overspentUsd ? `${r.status}, over budget by $${r.overspentUsd.toFixed(2)}` : r.status
 
-    return `${r.id}  ${r.flowId} v${r.flowVersion}  ${status}  ${r.startedAt}`
+    return `${r.id}  ${r.flowId} v${r.flowVersion}  ${status}  $${(r.costUsd ?? 0).toFixed(2)}  ${r.startedAt}`
   })
 }

@@ -55,6 +55,9 @@ export function applyEvent(o: RunOverlay, e: RunEventView): RunOverlay {
       return { ...o, status: "waiting" }
     case "run.finished":
       return { ...settle(o), status: (e as Of<"run.finished">).status, finishedAt: e.at }
+    // The same Run reopened (ADR 0015): it is going again, and the Nodes it runs again show their new steps as they start.
+    case "run.retried":
+      return { ...o, status: "running", finishedAt: undefined }
     case "edge.taken": {
       const { edgeId, traversal } = e as Of<"edge.taken">
       return { ...o, edges: { ...o.edges, [edgeId]: traversal } }

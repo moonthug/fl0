@@ -17,6 +17,8 @@ export type RunSummary = {
   reason?: string
   // Set when the run spent past its budget, so the list shows the overrun.
   overspentUsd?: number
+  // What every attempt of its Nodes cost, those a retry set aside too.
+  costUsd?: number
   // What the run is about, from its trigger: a ticket, a pull request or a schedule.
   subject?: string
   // The Run and subflow node that started this one as a child Run.
@@ -67,16 +69,21 @@ export class SqliteEventLog implements EventLog {
 
   // Built from events, since the engine writes nothing else; newest run first.
   runs(): RunSummary[] {
-    // Three queries in all, however many runs: their starts, their finishes, and each run's last event.
+    // Five queries in all, however many runs: their starts, their last finishes, their retries, their costs, and each run's last event.
     const started = this.db.select().from(events).where(eq(events.kind, "run.started")).orderBy(desc(events.seq)).all()
-    const finished = new Map(this.db.select().from(events).where(eq(events.kind, "run.finished")).all().map(row => [row.runId, row]))
-    const lastSeqs = this.db.select({ seq: max(events.seq) }).from(events).groupBy(events.runId)
+    const retried = new Map(this.db.select({ runId: events.runId, seq: events.seq }).from(events).where(eq(events.kind, "run.retried")).orderBy(events.seq).all().map(row => [row.runId, row.seq]))
+    // A retried Run is going again until it finishes again (ADR 0015).
+    const finished = new Map(this.db.select().from(events).where(eq(events.kind, "run.finished")).orderBy(events.seq).all().filter(row => row.seq > (retried.get(row.runId) ?? 0)).map(row => [row.runId, row]))
+    const costs = new Map(this.db.select({ runId: events.runId, usd: sql<number>`sum(coalesce(json_extract(${events.payload}, '$.costUsd'), 0))` }).from(events)
+      .where(inArray(events.kind, ["node.finished", "node.failed", "node.retrying"])).groupBy(events.runId).all().map(row => [row.runId, Number(row.usd)]))
+    const lastSeqs =this.db.select({ seq: max(events.seq) }).from(events).groupBy(events.runId)
     const last = new Map(this.db.select({ runId: events.runId, kind: events.kind }).from(events).where(inArray(events.seq, lastSeqs)).all().map(row => [row.runId, row.kind]))
 
     return started.map(row => {
       const { runId, flowId, flowVersion, flowHash, trigger, parent } = row.payload as Started
       const subject = runSubject(trigger)
-      const summary = { id: runId, flowId, flowVersion, ...(flowHash && { flowHash }), startedAt: row.at, ...(subject && { subject }), ...(parent && { parent }) }
+      const costUsd = costs.get(runId)
+      const summary = { id: runId, flowId, flowVersion, ...(flowHash && { flowHash }), startedAt: row.at, ...(costUsd !== undefined && { costUsd }), ...(subject && { subject }), ...(parent && { parent }) }
       const end = finished.get(runId)
       if (end) {
         const { status, overspentUsd, reason } = end.payload as Finished

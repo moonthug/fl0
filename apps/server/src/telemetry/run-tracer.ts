@@ -19,10 +19,19 @@ export class RunTracer {
   }
 
   // Follows a Run another process started and left waiting: what it did then is in that process's trace, so only what happens from now on is traced.
-  follow(log: EventLog, runId: string, flow: Flow): void {
-    if (this.runs.has(runId)) return
+  // Says whether it began following, so only the caller that began can forget the Run.
+  follow(log: EventLog, runId: string, flow: Flow): boolean {
+    if (this.runs.has(runId)) return false
     const traced = this.track(runId, flow)
     traced.unsubscribe = log.subscribe(runId, event => this.on(traced, event))
+
+    return true
+  }
+
+  // Stops following a Run that won't go on after all, such as one whose retry was refused.
+  forget(runId: string): void {
+    this.runs.get(runId)?.unsubscribe?.()
+    this.runs.delete(runId)
   }
 
   // Runs fn with the node's open span active, so work it starts, such as Claude Code, joins the Run's trace.

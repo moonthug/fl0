@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { RunAnswers, RunChanges, RunLeases, RunStops, flowHash, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
-import { LetGo, NotWaitingError, RunState, type AnswerSource, type Engine, type RunOutcome, type SubflowExecutorOptions } from "@fl0/engine"
+import { LetGo, NotWaitingError, RunState, endOf, type AnswerSource, type Engine, type Retried, type RetryRequest, type RunOutcome, type SubflowExecutorOptions } from "@fl0/engine"
 import type { Flow, HumanAnswer } from "@fl0/graph"
 import { answerProblem } from "./answers.ts"
 import type { FlowFolder } from "./flows.ts"
@@ -143,7 +143,7 @@ export class HumanWaits {
         if (err instanceof NotWaitingError) return
         console.error(`run ${runId} failed:`, err)
         // Finish it in the log, so it isn't listed as running and its sockets close.
-        if (!this.deps.log.read(runId).some(e => e.kind === "run.finished")) {
+        if (!endOf(this.deps.log.read(runId))) {
           this.deps.log.append({ kind: "run.finished", runId, status: "failed", reason: (err as Error).message })
         }
       },
@@ -193,6 +193,39 @@ export class HumanWaits {
     return this.track(runId, this.deps.engine.answer(runId, nodeId, answer, this.signal(runId), from))
   }
 
+  // Retries a finished Run here: nobody holds a finished Run, so this process takes its lease and drives it to its end (ADR 0015).
+  // `done` settles once the Run ends again or waits.
+  async retry(run: RunSummary, request: RetryRequest): Promise<Exclude<Retried, { kind: "retrying" }> | (Omit<Extract<Retried, { kind: "retrying" }>, "done"> & { done: Promise<void> })> {
+    if (!(await this.adopt(run))) return { kind: "refused", reason: `run ${run.id.slice(0, 8)}: ${run.flowId} v${run.flowVersion}, the Flow version it started on, can't be found` }
+    if (!this.hold(run.id)) return { kind: "refused", reason: `run ${run.id.slice(0, 8)} is held by ${this.deps.leases?.holder(run.id) ?? "another process"}; it is still going` }
+    // The call counts as driving the Run, so a retry refused beside one that went ahead leaves the lease to it.
+    const busy = (n: number) => {
+      const count = (this.driving.get(run.id) ?? 0) + n
+      if (count > 0) this.driving.set(run.id, count)
+      else this.driving.delete(run.id)
+    }
+    const letGo = () => {
+      busy(-1)
+      if (!this.driving.has(run.id)) this.settle(run.id)
+    }
+    busy(1)
+    let retried: Retried
+    try {
+      retried = await this.deps.engine.retry(run.id, request, this.signal(run.id))
+    } catch (err) {
+      letGo()
+      throw err
+    }
+    if (retried.kind === "refused") {
+      letGo()
+
+      return retried
+    }
+    busy(-1)
+
+    return { ...retried, done: this.track(run.id, retried.done) }
+  }
+
   // The run's own stop signal, for every engine call that drives it in this process.
   signal(runId: string): AbortSignal {
     let controller = this.controllers.get(runId)
@@ -208,7 +241,7 @@ export class HumanWaits {
     this.controllers.get(runId)!.abort(reason)
     const run = this.deps.log.runs().find(r => r.id === runId)
     if (run && (this.deps.engine.knows(runId) || (await this.adopt(run)))) return this.track(runId, this.deps.engine.stop(runId, reason))
-    if (run && !this.deps.log.read(runId).some(e => e.kind === "run.finished")) this.deps.log.append({ kind: "run.finished", runId, status: "stopped", reason })
+    if (run && !endOf(this.deps.log.read(runId))) this.deps.log.append({ kind: "run.finished", runId, status: "stopped", reason })
     this.settle(runId)
   }
 

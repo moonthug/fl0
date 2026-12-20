@@ -304,4 +304,97 @@ describe("tracedEngine with the agent executor", () => {
       expect(exporter.getFinishedSpans().map(s => [s.name, s.attributes["fl0.run.resumed"]])).toEqual([["fl0.run probe", true]])
     })
   })
+
+  it("keeps tracing a Run it retries after the Run ended on this engine", async () => {
+    let failB = true
+    const script: Executor<"script"> = {
+      run: async node => (node.id === "b" && failB ? { kind: "failed", reason: "boom", cause: "error" } : { kind: "finished", output: {}, costUsd: 0 }),
+    }
+    const flow = Flow.parse({
+      id: "abc",
+      name: "ABC",
+      version: 1,
+      policy: { budgetUsd: 1 },
+      nodes: [
+        { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+        { id: "a", type: "script", label: "A", cmd: ["true"], x: 0, y: 0 },
+        { id: "b", type: "script", label: "B", cmd: ["true"], x: 0, y: 0 },
+        { id: "c", type: "script", label: "C", cmd: ["true"], x: 0, y: 0 },
+      ],
+      edges: [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }],
+    })
+
+    await withTracing(async (provider, exporter) => {
+      const engine = tracedEngine({ log: new MemoryEventLog(), executors: { ...basicExecutors, script }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-otel-"))) }, new RunTracer(provider.getTracer("t")))
+      const runId = engine.start(flow, {})
+      expect((await engine.run(runId)).status).toBe("failed")
+      exporter.reset()
+
+      failB = false
+      const retried = await engine.retry(runId, { by: "test" })
+      if (retried.kind !== "retrying") throw new Error(retried.reason)
+      expect((await retried.done).status).toBe("succeeded")
+      await provider.forceFlush()
+
+      const spans = exporter.getFinishedSpans()
+      expect(spans.map(s => s.name)).toEqual(["fl0.node b", "fl0.node c", "fl0.run abc"])
+      expect(spans[2]!.attributes["fl0.run.status"]).toBe("succeeded")
+    })
+  })
+
+  it("keeps tracing a Run when a second retry, arriving while the first reopens its workspace, is refused", async () => {
+    let failB = true
+    const script: Executor<"script"> = {
+      run: async node => (node.id === "b" && failB ? { kind: "failed", reason: "boom", cause: "error" } : { kind: "finished", output: {}, costUsd: 0 }),
+    }
+    // The workspace is removed when the Run ends, so a retry has to open it again, which takes a moment.
+    const workspaces = {
+      open: async () => (await new Promise(resolve => setTimeout(resolve, 20)), { type: "shared" as const, path: mkdtempSync(join(tmpdir(), "fl0-otel-")) }),
+      close: async () => ({ removed: true }),
+    }
+    const flow = Flow.parse({
+      id: "abc", name: "ABC", version: 1, policy: { budgetUsd: 1 },
+      nodes: [
+        { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+        { id: "b", type: "script", label: "B", cmd: ["true"], x: 0, y: 0 },
+        { id: "c", type: "script", label: "C", cmd: ["true"], x: 0, y: 0 },
+      ],
+      edges: [{ id: "s-b", from: "start", to: "b" }, { id: "b-c", from: "b", to: "c" }],
+    })
+
+    await withTracing(async (provider, exporter) => {
+      const engine = tracedEngine({ log: new MemoryEventLog(), executors: { ...basicExecutors, script }, workspaces }, new RunTracer(provider.getTracer("t")))
+      const runId = engine.start(flow, {})
+      expect((await engine.run(runId)).status).toBe("failed")
+      exporter.reset()
+
+      failB = false
+      const both = await Promise.all([engine.retry(runId, { by: "alex" }), engine.retry(runId, { by: "sam" })])
+      expect(both.map(r => r.kind).sort()).toEqual(["refused", "retrying"])
+      const going = both.find(r => r.kind === "retrying")
+      if (going?.kind !== "retrying") throw new Error("no retry went ahead")
+      expect((await going.done).status).toBe("succeeded")
+      await provider.forceFlush()
+
+      expect(exporter.getFinishedSpans().map(s => s.name)).toEqual(["fl0.node b", "fl0.node c", "fl0.run abc"])
+    })
+  })
+
+  it("stops following a Run whose retry is refused", async () => {
+    const flow = Flow.parse({ id: "probe", name: "Probe", version: 1, policy: { budgetUsd: 1 }, nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }], edges: [] })
+
+    await withTracing(async (provider, exporter) => {
+      const log = new MemoryEventLog()
+      const engine = tracedEngine({ log, executors: basicExecutors, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-otel-"))) }, new RunTracer(provider.getTracer("t")))
+      const runId = engine.start(flow, {})
+      expect((await engine.run(runId)).status).toBe("succeeded")
+      exporter.reset()
+
+      expect((await engine.retry(runId, { by: "test" })).kind).toBe("refused")
+      log.append({ kind: "node.started", runId, nodeId: "start" })
+      await provider.forceFlush()
+
+      expect(exporter.getFinishedSpans()).toEqual([])
+    })
+  })
 })

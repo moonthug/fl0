@@ -88,6 +88,19 @@ describe("the fl0 tools", () => {
     expect(followRun({ id: "r1", flowId: "a", flowVersion: 1, status: "succeeded", startedAt: "t1", finishedAt: "t4", events })).toMatchObject({ status: "succeeded", finishedAt: "t4", waiting: [] })
   })
 
+  it("get_run follows a retried Run past the run.finished from before its retry", () => {
+    const events = [
+      { kind: "node.waiting", ...at(1), nodeId: "old", until: "t5", question: "Old?" },
+      { kind: "run.finished", ...at(2), status: "stopped", reason: "stopped by alex" },
+      { kind: "run.retried", ...at(3), from: "old", by: "alex" },
+      { kind: "node.waiting", ...at(4), nodeId: "ask", until: "t9", question: "Ship it?" },
+    ]
+    const result = followRun({ id: "r1", flowId: "a", flowVersion: 1, status: "waiting", startedAt: "t1", events })
+
+    expect(result.waiting).toEqual([{ nodeId: "ask", question: "Ship it?", until: "t9" }])
+    expect(result).not.toHaveProperty("reason")
+  })
+
   it("get_run lists a Node that waits a second time", () => {
     const events = [
       { kind: "node.waiting", ...at(1), nodeId: "ask", until: "t5", question: "First?" },

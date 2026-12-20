@@ -22,3 +22,31 @@ Runs carry these events from now on. Replay, a restart and `fl0 runs` read a Run
 - **Pass the limits to `engine.run` as arguments.** Rejected: a Run resumed after a restart, or by another process, would lose them. The log is what every engine reads a Run from.
 - **Store a changed copy of the Flow for the Run.** Rejected: it hides what was overridden and by whom, and a later change to the limits (FL0-162) would need another copy.
 - **Replace the limits whole with each event.** Rejected: changing one Node's attempts would mean restating every other limit.
+
+## Retry (FL0-163)
+
+`fl0 retry` and `POST /api/runs/:id/retry` reopen a Run that failed, got stuck or was stopped. They don't start a new Run. They append any limits given as `run.limits`, then `{ kind: "run.retried", from, by }`, and drive the same Run on, on its own Flow version and in its own workspace. This is the same log-first rule as limits: whichever engine reads the log next rebuilds the retry from it.
+
+`RunState` keeps the raw log and folds each `run.retried` into a view, in log order:
+
+- Every `run.finished` and `run.failed-over` before it is dropped. The Run is running again, and its failure edge can be taken once more.
+- What is set aside is cut by place in the log, not by Node: every event from the start of `from`'s last pass on, where a pass is a start and the attempts that retried it; when `from` never ran, as the Node next when the budget ran out, everything from the stop (`run.failed-over`, else `run.finished`) on, so the failure path is as if never run; along with the last pass of any Node left unfinished, such as a sibling stopped beside the failure. Edges taken out of what is set aside go too, as do those out of `run`. `from` is ready again with a fresh count of attempts. In a loop, the passes before `from`'s last one stand, so a retry from the Node that failed on its second pass doesn't run the top of the loop again, and `--from` naming a Node in a loop means its last pass.
+- Everything else stands: Nodes that finished before `from`'s last pass keep their outputs, edge traversals before it still count, and `run.started`, `run.limits` and `workspace.*` stay.
+
+Cost reads the raw log, so the attempts a retry set aside still count toward the budget and the Run's total. By default `from` is where the Run stopped: the Node whose failure ended it, or else the Node that was next when its budget ran out.
+
+The retry is refused, with nothing logged, for:
+
+- a Run that succeeded, is running or is waiting
+- `--from` naming a Node that never started
+- a spent budget with no more given; this includes a budget the engine would refuse `from` on, by the same rule it starts Nodes with (below `minNodeUsd` left, or all of it in the reserve)
+- a Flow version that can't be found
+- a removed worktree that can't be opened again
+
+A kept worktree is taken up as it is.
+
+A retry doesn't undo what the failure path already did, such as a PR comment or a ticket moved, and the command says so. A store Node from `from` onward acts again.
+
+`fl0 replay` refuses a retried Run, and `--all` skips it and says so. The replay engine never retries, so the Run's two passes would always read as a divergence.
+
+This replaces `fl0 rerun --from` (FL0-126). A new Run started from a copy of the log was rejected: it would split one piece of work, and its cost, across two Runs.

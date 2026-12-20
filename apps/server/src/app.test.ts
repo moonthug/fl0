@@ -371,6 +371,69 @@ describe("runs", () => {
     })
   })
 
+  describe("/api/runs/:id/retry", () => {
+    // A Run of demo whose say failed after spending `spent`, in the shared folder.
+    const failed = (runId: string, spent = 0.5) => {
+      const events = [
+        { kind: "run.started", flowId: "demo", flowVersion: 1, trigger: {} },
+        { kind: "workspace.opened", workspace: { type: "shared", path: dir } },
+        { kind: "node.started", nodeId: "start" }, { kind: "node.finished", nodeId: "start", output: {}, costUsd: 0 }, { kind: "edge.taken", edgeId: "start-say", traversal: 1 },
+        { kind: "node.started", nodeId: "say" }, { kind: "node.failed", nodeId: "say", reason: "broke", cause: "script", costUsd: spent },
+        { kind: "run.finished", status: "failed", reason: "say: broke" },
+      ]
+      for (const e of events) log.append({ ...e, runId } as never)
+
+      return runId
+    }
+    const retry = (runId: string, body: unknown = {}) =>
+      app.request(`/api/runs/${runId}/retry`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
+
+    it("says a failed Run can be retried from the Node that failed, then drives it there to its end", async () => {
+      const runId = failed("r-retry-ok")
+
+      const can = await app.request(`/api/runs/${runId}/retry`)
+      expect(await can.json()).toEqual({ runId, retryable: true, from: "say", kept: 1 })
+
+      const res = await retry(runId, { by: "alice" })
+      expect(res.status).toBe(202)
+      expect(await res.json()).toMatchObject({ runId, from: "say", kept: 1, summary: expect.stringContaining("retrying from say") })
+      await vi.waitFor(() => expect(log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
+      expect(log.read(runId).filter(e => e.kind === "run.retried")).toMatchObject([{ from: "say", by: "alice" }])
+    })
+
+    it("refuses a Run stopped on its budget until it is given more, and says what it needs", async () => {
+      const runId = failed("r-retry-budget", 1)
+
+      expect(await (await app.request(`/api/runs/${runId}/retry`)).json()).toMatchObject({ retryable: false, from: "say", needs: "budget" })
+      const refused = await retry(runId)
+      expect(refused.status).toBe(409)
+      expect(await refused.json()).toEqual({ error: "run r-retry- stopped on its budget ($1 of $1 spent); add --budget to give it more" })
+
+      expect((await retry(runId, { budgetUsd: 2 })).status).toBe(202)
+      await vi.waitFor(() => expect(log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
+    })
+
+    it("refuses a Run that succeeded or is going, a Node that never started, and one it doesn't know", async () => {
+      const runId = failed("r-retry-refused")
+      expect(await (await retry(runId, { from: "done" })).json()).toEqual({ error: "done never started in this Run, so it can't be retried from" })
+      expect((await retry(runId, { from: 3 })).status).toBe(400)
+      expect((await retry("nope")).status).toBe(404)
+
+      log.append({ kind: "run.started", runId: "r-retry-going", flowId: "demo", flowVersion: 1, trigger: {} })
+      expect((await retry("r-retry-going")).status).toBe(409)
+      log.append({ kind: "run.finished", runId: "r-retry-going", status: "succeeded" })
+      expect(await (await retry("r-retry-going")).json()).toEqual({ error: "run r-retry- succeeded; there is nothing to retry" })
+
+      log.append({ kind: "run.started", runId: "r-retry-waits", flowId: "demo", flowVersion: 1, trigger: {} })
+      log.append({ kind: "run.waiting", runId: "r-retry-waits", nodeIds: ["say"] })
+      const waiting = await retry("r-retry-waits")
+      expect(waiting.status).toBe(409)
+      expect(await waiting.json()).toEqual({ error: "run r-retry- is still waiting; there is nothing to retry yet" })
+      expect(await (await app.request("/api/runs/r-retry-waits/retry")).json()).toEqual({ retryable: false, reason: "run r-retry- is still waiting; there is nothing to retry yet" })
+      expect(log.read("r-retry-waits").some(e => e.kind === "run.retried")).toBe(false)
+    })
+  })
+
   describe("POST /api/runs/:id/stop", () => {
     let db: ReturnType<typeof openDb>
     // A Run in the log that no process drives, as one left by a fl0 that is gone.

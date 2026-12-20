@@ -6,7 +6,7 @@ import { resourceFromAttributes } from "@opentelemetry/resources"
 import { BatchSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace"
 import { ATTR_SERVICE_NAME } from "@opentelemetry/semantic-conventions"
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
-import { Engine, type EngineOptions, type QueryFn, type RunParent } from "@fl0/engine"
+import { Engine, type EngineOptions, type QueryFn, type Retried, type RetryRequest, type RunParent } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { ATTR } from "./attributes.ts"
 import { RunTracer } from "./run-tracer.ts"
@@ -136,5 +136,15 @@ class TracedEngine extends Engine {
   override adopt(flow: Flow, runId: string) {
     super.adopt(flow, runId)
     this.tracer.follow(this.traced.log, runId, flow)
+  }
+
+  // The tracer let go of the Run at its run.finished; follow it again before run.retried is logged, so the first Node run again gets its span.
+  override async retry(runId: string, request: RetryRequest, signal?: AbortSignal): Promise<Retried> {
+    // A retry refused beside one that went ahead leaves the tracing to it: only the call that began following forgets.
+    const began = this.retryable(runId, request).ok && this.tracer.follow(this.traced.log, runId, this.flowOf(runId))
+    const retried = await super.retry(runId, request, signal)
+    if (began && retried.kind === "refused") this.tracer.forget(runId)
+
+    return retried
   }
 }

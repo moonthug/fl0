@@ -8,6 +8,19 @@ let seq = 0
 const ev = (e: Record<string, unknown>, at = "2026-12-17T10:00:00.000Z") => ({ runId: "r1", seq: seq++, at, ...e }) as RunEventView
 
 describe("applyEvent", () => {
+  it("shows a retried Run going again after the run.finished from before its retry, then as it ends", () => {
+    const failed = overlayOf("r1", [
+      ev({ kind: "node.started", nodeId: "b" }), ev({ kind: "node.failed", nodeId: "b", reason: "broke" }),
+      ev({ kind: "run.finished", status: "failed" }, "2026-12-17T10:01:00.000Z"),
+    ])
+    const retried = applyEvent(failed, ev({ kind: "run.retried", from: "b", by: "alex" }))
+
+    expect(retried).toMatchObject({ status: "running", finishedAt: undefined })
+    expect(isLive(retried)).toBe(true)
+    const again = [ev({ kind: "node.started", nodeId: "b" }), ev({ kind: "node.finished", nodeId: "b", costUsd: 0 }), ev({ kind: "run.finished", status: "succeeded" })].reduce(applyEvent, retried)
+    expect(again).toMatchObject({ status: "succeeded", nodes: { b: { status: { kind: "finished" } } } })
+  })
+
   it("marks a node running then finished, and counts the edge it took", () => {
     const o = overlayOf("r1", [
       ev({ kind: "node.started", nodeId: "a" }),

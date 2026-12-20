@@ -236,4 +236,26 @@ describe("replaying a Run", () => {
 
     await expect(replayRun(line(), events.slice(0, -1))).rejects.toThrow("has not finished")
   })
+
+  it("refuses a Run that was retried, as its path has two passes", async () => {
+    const { events } = await record(line())
+    const [started, ...rest] = events
+    const id = started!.runId
+    const failed = { ...rest.at(-1)!, kind: "run.finished", status: "failed", reason: "b failed" } as Stamped
+    const retried = { ...started!, kind: "run.retried", from: "b", by: "alex" } as Stamped
+    const retriedRun = [started!, ...rest.slice(0, -1), failed, retried, ...rest].map((e, i) => ({ ...e, seq: i + 1 })) as Stamped[]
+
+    await expect(replayRun(line(), retriedRun)).rejects.toThrow(`run ${id} was retried, so its path has two passes; replay compares one`)
+  })
+
+  it("refuses a retried Run that hasn't finished again as not finished", async () => {
+    const { events } = await record(line())
+    const [started, ...rest] = events
+    const failed = { ...rest.at(-1)!, kind: "run.finished", status: "failed", reason: "b failed" } as Stamped
+    const retried = { ...started!, kind: "run.retried", from: "b", by: "alex" } as Stamped
+
+    const going = [started!, ...rest.slice(0, -1), failed, retried].map((e, i) => ({ ...e, seq: i + 1 })) as Stamped[]
+
+    await expect(replayRun(line(), going)).rejects.toThrow("has not finished")
+  })
 })
