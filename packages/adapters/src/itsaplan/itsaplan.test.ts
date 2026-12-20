@@ -638,6 +638,61 @@ describe("issue.queue", () => {
     stop()
   })
 
+  it("still fires the ready ticket when a blocked ticket's blockers can't be read, and reads them again next poll", async () => {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    let failing = true
+    const client = { ...fake.client, call: async (tool: string, args: Record<string, unknown>) => {
+      if (tool === "get_issue" && failing) throw new Error("itsaplan get_issue failed (503): unavailable")
+      return fake.client.call(tool, args)
+    } }
+    const adapter = createItsaplan({ client: async () => client as typeof fake.client, onError: e => { throw e }, log: () => {} })
+    const skips: string[] = []
+    const memory = { ...processMemory(), skipped: (ticket: string, reason: { key: string; text: string }) => skips.push(`${ticket} ${reason.key}: ${reason.text}`) }
+    const blocker = fake.add({ title: "blocker", columnId: 102, delegateUserId: "u-bot" })
+    fake.block(blocker, fake.add({ title: "blocked", delegateUserId: "u-bot" }))
+    fake.add({ title: "ready", delegateUserId: "u-bot" })
+    const fired: string[] = []
+    const trigger = adapter.triggers["issue.queue"]!
+    const stop = trigger.watch(trigger.config.parse({ project: "TST", delegate: "fl0-bot" }), p => { fired.push((p as any).issue.key); return undefined }, memory)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(fired).toEqual(["TST-3"])
+    expect(skips).toEqual(["TST-2 blocked: blocked by an open ticket"])
+
+    failing = false
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(skips).toContain("TST-2 blocked:TST-1: blocked by TST-1 (open)")
+    stop()
+  })
+
+  it("decides a ready ticket the same way with or without a skip recorder, and reads no blockers without one", async () => {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, onError: e => { throw e }, log: () => {} })
+    const blocker = fake.add({ title: "blocker", columnId: 102, delegateUserId: "u-bot" })
+    fake.block(blocker, fake.add({ title: "blocked", delegateUserId: "u-bot" }))
+    fake.add({ title: "parked", labelIds: [201], delegateUserId: "u-bot" })
+    fake.add({ title: "ready", delegateUserId: "u-bot" })
+    const trigger = adapter.triggers["issue.queue"]!
+    const config = trigger.config.parse({ project: "TST", delegate: "fl0-bot" })
+    const fire = (into: string[]) => (p: unknown) => { into.push((p as any).issue.key); return undefined }
+
+    const plain: string[] = []
+    const stopPlain = trigger.watch(config, fire(plain), processMemory())
+    await vi.advanceTimersByTimeAsync(0)
+    stopPlain()
+    expect(fake.calls.filter(c => c.tool === "get_issue")).toEqual([])
+
+    const recorded: string[] = []
+    const stopRecorded = trigger.watch(config, fire(recorded), { ...processMemory(), skipped: () => {} })
+    await vi.advanceTimersByTimeAsync(0)
+    stopRecorded()
+
+    expect(plain).toEqual(["TST-4"])
+    expect(recorded).toEqual(plain)
+  })
+
   it("reads a blocked ticket's blockers once while it stays blocked, not on every poll", async () => {
     vi.useFakeTimers()
     const fake = fakePlan()
