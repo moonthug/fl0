@@ -342,6 +342,44 @@ describe("tracedEngine with the agent executor", () => {
     })
   })
 
+  it("keeps tracing a Run when a second retry, arriving while the first reopens its workspace, is refused", async () => {
+    let failB = true
+    const script: Executor<"script"> = {
+      run: async node => (node.id === "b" && failB ? { kind: "failed", reason: "boom", cause: "error" } : { kind: "finished", output: {}, costUsd: 0 }),
+    }
+    // The workspace is removed when the Run ends, so a retry has to open it again, which takes a moment.
+    const workspaces = {
+      open: async () => (await new Promise(resolve => setTimeout(resolve, 20)), { type: "shared" as const, path: mkdtempSync(join(tmpdir(), "fl0-otel-")) }),
+      close: async () => ({ removed: true }),
+    }
+    const flow = Flow.parse({
+      id: "abc", name: "ABC", version: 1, policy: { budgetUsd: 1 },
+      nodes: [
+        { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+        { id: "b", type: "script", label: "B", cmd: ["true"], x: 0, y: 0 },
+        { id: "c", type: "script", label: "C", cmd: ["true"], x: 0, y: 0 },
+      ],
+      edges: [{ id: "s-b", from: "start", to: "b" }, { id: "b-c", from: "b", to: "c" }],
+    })
+
+    await withTracing(async (provider, exporter) => {
+      const engine = tracedEngine({ log: new MemoryEventLog(), executors: { ...basicExecutors, script }, workspaces }, new RunTracer(provider.getTracer("t")))
+      const runId = engine.start(flow, {})
+      expect((await engine.run(runId)).status).toBe("failed")
+      exporter.reset()
+
+      failB = false
+      const both = await Promise.all([engine.retry(runId, { by: "alex" }), engine.retry(runId, { by: "sam" })])
+      expect(both.map(r => r.kind).sort()).toEqual(["refused", "retrying"])
+      const going = both.find(r => r.kind === "retrying")
+      if (going?.kind !== "retrying") throw new Error("no retry went ahead")
+      expect((await going.done).status).toBe("succeeded")
+      await provider.forceFlush()
+
+      expect(exporter.getFinishedSpans().map(s => s.name)).toEqual(["fl0.node b", "fl0.node c", "fl0.run abc"])
+    })
+  })
+
   it("stops following a Run whose retry is refused", async () => {
     const flow = Flow.parse({ id: "probe", name: "Probe", version: 1, policy: { budgetUsd: 1 }, nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }], edges: [] })
 

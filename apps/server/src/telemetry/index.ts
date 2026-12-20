@@ -140,10 +140,10 @@ class TracedEngine extends Engine {
 
   // The tracer let go of the Run at its run.finished; follow it again before run.retried is logged, so the first Node run again gets its span.
   override async retry(runId: string, request: RetryRequest, signal?: AbortSignal): Promise<Retried> {
-    const following = this.retryable(runId, request).ok
-    if (following) this.tracer.follow(this.traced.log, runId, this.flowOf(runId))
+    // A retry refused beside one that went ahead leaves the tracing to it: only the call that began following forgets.
+    const began = this.retryable(runId, request).ok && this.tracer.follow(this.traced.log, runId, this.flowOf(runId))
     const retried = await super.retry(runId, request, signal)
-    if (following && retried.kind === "refused") this.tracer.forget(runId)
+    if (began && retried.kind === "refused") this.tracer.forget(runId)
 
     return retried
   }

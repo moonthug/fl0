@@ -423,6 +423,14 @@ describe("runs", () => {
       expect((await retry("r-retry-going")).status).toBe(409)
       log.append({ kind: "run.finished", runId: "r-retry-going", status: "succeeded" })
       expect(await (await retry("r-retry-going")).json()).toEqual({ error: "run r-retry- succeeded; there is nothing to retry" })
+
+      log.append({ kind: "run.started", runId: "r-retry-waits", flowId: "demo", flowVersion: 1, trigger: {} })
+      log.append({ kind: "run.waiting", runId: "r-retry-waits", nodeIds: ["say"] })
+      const waiting = await retry("r-retry-waits")
+      expect(waiting.status).toBe(409)
+      expect(await waiting.json()).toEqual({ error: "run r-retry- is still waiting; there is nothing to retry yet" })
+      expect(await (await app.request("/api/runs/r-retry-waits/retry")).json()).toEqual({ retryable: false, reason: "run r-retry- is still waiting; there is nothing to retry yet" })
+      expect(log.read("r-retry-waits").some(e => e.kind === "run.retried")).toBe(false)
     })
   })
 

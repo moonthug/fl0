@@ -237,6 +237,17 @@ describe("retrying a Run that didn't succeed", () => {
       expect(await e.retry(runId, { by: "alex" })).toEqual({ kind: "refused", reason: `run ${runId.slice(0, 8)} is still running; there is nothing to retry yet` })
     })
 
+    it("a Run waiting on a person", async () => {
+      const ask = { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, ...at }
+      const e = engine({})
+      const runId = e.start(abc([{ id: "c-ask", from: "c", to: "ask" }], {}, [ask]), {})
+      expect((await e.run(runId)).status).toBe("waiting")
+
+      expect(await e.retry(runId, { by: "alex" })).toEqual({ kind: "refused", reason: `run ${runId.slice(0, 8)} is still waiting; there is nothing to retry yet` })
+      expect(e.retryable(runId)).toMatchObject({ ok: false })
+      expect(kinds(runId, "run.retried")).toHaveLength(0)
+    })
+
     it("a Node that never started in this Run", async () => {
       const e = engine({ a: 1 })
       const runId = e.start(abc(), {})
