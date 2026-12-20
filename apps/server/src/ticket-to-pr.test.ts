@@ -20,12 +20,15 @@ const ok = (value: unknown): GhResult => ({ exitCode: 0, stdout: typeof value ==
 type Posted = { name: string; body: string; commit: string; comments: { path: string; line: number; body: string }[] }
 
 // The ticket's pull request as GitHub would hold it, so a test can read what a person sees and in what order it happened.
-function fakePull(open: unknown[]) {
+type Earlier = { reviews: Posted[]; comments: PrComment[] }
+type PrComment = { id: number; body: string; in_reply_to_id?: number; pull_request_review_id?: number; path?: string; line?: number }
+
+function fakePull(open: unknown[], earlier: Earlier = { reviews: [], comments: [] }) {
   const pull = {
     prs: [...open] as Record<string, unknown>[],
     history: [] as string[],
-    reviews: [] as Posted[],
-    comments: [] as { id: number; body: string; in_reply_to_id?: number }[],
+    reviews: [...earlier.reviews],
+    comments: [...earlier.comments],
     conversation: [] as string[],
     body: "",
     pushes: 0,
@@ -59,7 +62,7 @@ function fakePull(open: unknown[]) {
       const sent = JSON.parse(readFileSync(args[args.indexOf("--input") + 1]!, "utf8"))
       const name = /· (.+)/.exec(sent.body)![1]!
       pull.reviews.push({ name, body: sent.body, commit: sent.commit_id, comments: sent.comments })
-      for (const c of sent.comments) pull.comments.push({ id: 900 + pull.comments.length, body: c.body })
+      for (const c of sent.comments) pull.comments.push({ id: 900 + pull.comments.length, body: c.body, pull_request_review_id: pull.reviews.length, path: c.path, line: c.line })
       pull.history.push(`${/^\*\*(.+?)\*\*/.exec(sent.body)![1]}: ${name}`)
 
       return ok({ id: pull.reviews.length, html_url: `https://github.com/moonthug/fl0/pull/7#pullrequestreview-${pull.reviews.length}` })
@@ -72,7 +75,11 @@ function fakePull(open: unknown[]) {
 
       return ok([pull.comments.filter(c => c.in_reply_to_id === undefined).slice(before, before + pull.reviews[id - 1]!.comments.length)])
     }
-    if (line === `api ${api}/pulls/7/reviews`) return ok([pull.reviews.map((_, i) => ({ id: i + 1, html_url: `https://github.com/moonthug/fl0/pull/7#pullrequestreview-${i + 1}` }))])
+    if (line === `api ${api}/pulls/7/reviews`) {
+      const at = (i: number) => `2026-12-20T10:${String(i).padStart(2, "0")}:00Z`
+
+      return ok([pull.reviews.map((r, i) => ({ id: i + 1, html_url: `https://github.com/moonthug/fl0/pull/7#pullrequestreview-${i + 1}`, body: r.body, state: "COMMENTED", submitted_at: at(i), user: { login: "fl0-app[bot]" } }))])
+    }
     if (line === `api ${api}/pulls/7/comments`) return ok([pull.comments])
     const thread = /POST repos\/moonthug\/fl0\/pulls\/7\/comments\/(\d+)\/replies/.exec(line)
     if (thread) {
@@ -95,14 +102,14 @@ function fakePull(open: unknown[]) {
 }
 
 // The real Flow and store nodes; agents, scripts and gates are stand-ins that answer by node id.
-function setup(agents: Record<string, (visit: number) => unknown>, gateExits: number[] = [0], changed = "apps/server/src/cli.ts\n", openPrs: unknown[] = [], comments = DEFAULT_COMMENTS) {
+function setup(agents: Record<string, (visit: number) => unknown>, gateExits: number[] = [0], changed = "apps/server/src/cli.ts\n", openPrs: unknown[] = [], comments = DEFAULT_COMMENTS, earlier?: Earlier) {
   const plan = fakePlan()
   const issue = plan.add({ title: "Add a --quiet flag", description: "fl0 run prints every event; --quiet prints only the outcome." })
   const ghCalls: string[][] = []
   // fl0's GitHub App, without a key or the network: it commits and pushes, and push hands git its token.
   const app = { token: async () => "ghs_test", identity: async () => ({ name: "fl0-app[bot]", email: "1+fl0-app[bot]@users.noreply.github.com" }) }
   const gitCalls: string[][] = []
-  const { pull, answer } = fakePull(openPrs)
+  const { pull, answer } = fakePull(openPrs, earlier)
   const release = { id: 3, upload_url: `${UPLOADS}{?name,label}`, assets: [] as { name: string; browser_download_url: string }[] }
   const github = createGithub({
     repo: "moonthug/fl0",
@@ -371,6 +378,20 @@ describe("fl0-ticket-to-pr", () => {
     }
   })
 
+  it("reworks the same PR from the findings its earlier reviews left open: triage and build read them, and a fixed one gets its reply", async () => {
+    const pr = { number: 7, title: "TST-1 Add a --quiet flag", url: "https://github.com/moonthug/fl0/pull/7", headRefName: "fl0/TST-1", baseRefName: "main", state: "OPEN", isDraft: true, author: { login: "fl0-app[bot]" } }
+    const earlier: Earlier = {
+      reviews: [{ name: "Code and tests", body: "**Changes needed** · Code and tests\n\nNot yet.", commit: "0".repeat(40), comments: [{ path: "apps/server/src/cli.ts", line: 2, body: "Errors must still print." }] }],
+      comments: [{ id: 900, body: "Errors must still print.\n\n<!-- fl0:finding 0 -->", pull_request_review_id: 1, path: "apps/server/src/cli.ts", line: 2 }],
+    }
+    const build = () => ({ ...built(), fixed: ["c900"] })
+    const { prompts, pull, done } = setup({ triage: clear, build, ...reviewers }, [0], undefined, [pr], DEFAULT_COMMENTS, earlier)
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    for (const id of ["triage", "build"]) expect(prompts[id]![0]).toContain("- c900: `apps/server/src/cli.ts` line 2: Errors must still print.")
+    expect(pull.replies()).toContainEqual([900, `Fixed in ${pull.sha()}.`])
+  })
+
   it("reworks the same PR from a review on the ticket: triage, build and the ticket review read it, and every review sees the whole branch", async () => {
     const review = { id: 2, body: "**Review of PR #7: changes requested by alex**\nhttps://github.com/moonthug/fl0/pull/7\n\nErrors must still print.", author: "fl0", createdAt: "2026-12-11T12:00:00Z", replyTo: null }
     const pr = { number: 7, title: "TST-1 Add a --quiet flag", url: "https://github.com/moonthug/fl0/pull/7", headRefName: "fl0/TST-1", baseRefName: "main", state: "OPEN", isDraft: false, author: { login: "fl0-app[bot]" } }
@@ -513,7 +534,8 @@ describe("fl0-ticket-to-pr", () => {
     const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers }, [1, 1, 1, 1])
 
     expect(await done).toMatchObject({ status: "stuck" })
-    expect(ghCalls).toEqual([])
+    // Only the look for its open PR's findings; nothing is written.
+    expect(ghCalls.map(c => c.slice(0, 2).join(" "))).toEqual(["repo view", "pr list"])
   })
 
   const unclear = (question = "Quiet for errors too?") => () => ({ clear: false, plan: "", question })
@@ -545,7 +567,8 @@ describe("fl0-ticket-to-pr", () => {
     expect(visits.build).toBeUndefined()
     expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
     expect(fl0Comments(plan).at(-1)).toMatch(/TST-1 \(Add a --quiet flag\): Quiet for errors too\?/)
-    expect(ghCalls.map(c => c.slice(0, 2).join(" "))).toEqual(["repo view", "pr list"])
+    // The open PR's findings, then the PR to ask on.
+    expect(ghCalls.map(c => c.slice(0, 2).join(" "))).toEqual(["repo view", "pr list", "pr list"])
 
     expect(asked(rc)).toHaveLength(1)
     expect(asked(rc)[0]).toMatchObject({ rid: rc.rooms.plain })

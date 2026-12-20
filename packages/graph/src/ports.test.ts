@@ -106,7 +106,8 @@ const expected: Record<string, Record<string, Row>> = {
   "fl0-ticket-to-pr.json": {
     "ready-board": { port: "out" },
     "ready-install": { port: "out" },
-    "install-triage": { port: "out" },
+    "install-findings": { port: "out" },
+    "findings-triage": { port: "out" },
     "triage-clear": { port: "out" },
     "clear-yes": { port: "yes" },
     "clear-no": { port: "no" },

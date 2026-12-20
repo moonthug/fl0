@@ -136,3 +136,76 @@ export function fixedReplies(fixed: string[], commit: string, on: { comments: Pr
 
   return { threads, note }
 }
+
+type GhReview = { id: number; body: string | null; state: string; html_url: string; submitted_at: string | null; user: { login: string } | null }
+type GhReviewComment = PrComment & { path?: string; line?: number | null; original_line?: number | null; pull_request_review_id?: number | null; html_url?: string; user?: { login: string } | null }
+
+export type OpenReview = { id: number; name: string; author: string; approved: boolean; url: string; submittedAt: string }
+export type OpenFinding = Finding & { id?: string; review: string; author: string; url: string }
+
+const VERDICT = /^\*\*(Approved|Changes needed)\*\* · (.+)$/m
+const NUMBERED = /^\*\*(\d+)\.\*\* /m
+const DESCRIBED = /^`([^`]+)`(?: line (\d+))?: ([\s\S]*)$/
+const clean = (text: string) => text.replace(/<!-- fl0:[^>]*-->/g, "").trim()
+
+// fl0's reviews are named by their heading, a person's by their login; COMMENTED reviews by people carry no verdict.
+function verdictOf(review: GhReview): { name: string; approved: boolean } | undefined {
+  const fl0 = VERDICT.exec(review.body ?? "")
+  if (fl0) return { name: fl0[2]!.trim(), approved: fl0[1] === "Approved" }
+  if (review.state === "APPROVED" || review.state === "CHANGES_REQUESTED") return { name: review.user?.login ?? "someone", approved: review.state === "APPROVED" }
+
+  return undefined
+}
+
+// A body's numbered findings, as postReview wrote them: "**1.** `file` line 2: what".
+function bodyFindings(body: string): { number: number; finding: Finding }[] {
+  const parts = body.split(NUMBERED)
+
+  return parts.slice(1).flatMap((part, i) => {
+    if (i % 2) return []
+    const text = clean(parts[i + 2] ?? "").split(/\n\n(?=!\[|\*\*)/)[0]!.trim()
+    const described = DESCRIBED.exec(text)
+    const finding = described ? { file: described[1], line: described[2] ? Number(described[2]) : null, body: described[3]!.trim() } : { body: text }
+
+    return text ? [{ number: Number(part), finding }] : []
+  })
+}
+
+// What the latest review of each reviewer still asks for: line comments no "Fixed in" reply answers, and body findings no fixed note names.
+export function openFindings(on: { reviews: GhReview[]; comments: GhReviewComment[]; conversation: { body: string }[] }) {
+  const latest = new Map<string, { review: GhReview; approved: boolean }>()
+  for (const review of [...on.reviews].sort((a, b) => (a.submitted_at ?? "").localeCompare(b.submitted_at ?? ""))) {
+    const verdict = verdictOf(review)
+    if (verdict) latest.set(verdict.name, { review, approved: verdict.approved })
+  }
+  const answered = new Set(on.comments.filter(c => c.body.startsWith(FIXED)).map(c => c.in_reply_to_id))
+  const noted = (id: string) => on.conversation.some(c => c.body.includes(fixedMarker(id)))
+
+  const reviews: OpenReview[] = [...latest].map(([name, { review, approved }]) => ({
+    id: review.id, name, author: review.user?.login ?? "", approved, url: review.html_url, submittedAt: review.submitted_at ?? "",
+  })).sort((a, b) => b.submittedAt.localeCompare(a.submittedAt))
+
+  const findings: OpenFinding[] = reviews.filter(r => !r.approved).flatMap(r => {
+    const review = latest.get(r.name)!.review
+    const from = { review: r.name, author: r.author, url: r.url }
+    const lines = on.comments
+      .filter(c => c.pull_request_review_id === r.id && !c.in_reply_to_id && !answered.has(c.id))
+      .map(c => ({ id: `c${c.id}`, file: c.path, line: c.line ?? c.original_line ?? null, body: clean(c.body), ...from, url: c.html_url ?? r.url }))
+    const fl0 = VERDICT.test(review.body ?? "")
+    const inBody = fl0
+      ? bodyFindings(review.body ?? "").map(({ number, finding }) => ({ id: `r${r.id}-${number}`, ...finding, ...from })).filter(f => !noted(f.id))
+      : clean(review.body ?? "") ? [{ body: clean(review.body ?? ""), ...from }] : []
+
+    return [...lines, ...inBody]
+  })
+
+  return { reviews, findings, markdown: listOpen(reviews, findings) }
+}
+
+// Grouped by review, newest first, each finding with the id that gets it a reply once fixed.
+function listOpen(reviews: OpenReview[], findings: OpenFinding[]): string {
+  return reviews
+    .filter(r => findings.some(f => f.review === r.name))
+    .map(r => [`**${r.name}** asks for changes ([review](${r.url}), ${r.author}):`, listFindings(findings.filter(f => f.review === r.name))].join("\n"))
+    .join("\n\n")
+}
