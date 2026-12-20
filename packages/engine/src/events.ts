@@ -11,7 +11,8 @@ export type NodeLimits = { budgetUsd?: number; maxAttempts?: number }
 
 export type RunEvent =
   // parent is the Run and subflow node that started this one as a child; a Run started any other way has none.
-  | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; trigger: unknown; parent?: RunParent }
+  // flowHash names the graph it started on among those under flowVersion (ADR 0018); Runs from before it have none.
+  | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; flowHash?: string; trigger: unknown; parent?: RunParent }
   // Limits for this Run alone, over the Flow's; each one set wins over earlier ones, field by field. by is who set them.
   | { kind: "run.limits"; runId: string; budgetUsd?: number; nodes?: Record<string, NodeLimits>; by: string }
   | { kind: "node.started"; runId: string; nodeId: string }

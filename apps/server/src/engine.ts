@@ -6,7 +6,7 @@ import { outputCatalog } from "./catalog.ts"
 import { FlowFolder } from "./flows.ts"
 import { dbOptions, dbPath, flowsDir, libraryDir, workRepo, worktreesDir } from "./paths.ts"
 import { type Telemetry, startTelemetry, tracedEngine, tracedQuery } from "./telemetry/index.ts"
-import { flowLoader } from "./waiting.ts"
+import { childFlows } from "./waiting.ts"
 
 // The engine as `fl0 run` and `fl0 watch` both use it: one event log, every executor, every adapter.
 // With an OTLP endpoint set, every Run it starts is also exported as a trace.
@@ -27,15 +27,9 @@ export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = s
   const decision = new JudgeExecutor({ query: telemetry ? tracedQuery(sdk) : sdk })
   const channels = channelRegistry(adapters)
   const folder = new FlowFolder(flowsDir, () => library.names(workRepo), adapters, outputCatalog(adapters))
-  // A subflow node's child Flow is read when the node runs, and recorded as startRun does, so the child Run's graph is in the history; one that isn't valid counts as missing.
+  // A child Flow comes from the folder and is recorded as startRun does; one that isn't valid counts as missing.
   const subflow = new SubflowExecutor({
-    flows: async (id, left) => {
-      // A child Run left by an earlier process goes on with the version it started on.
-      if (left) return flowLoader(versions, folder)(id, left.version, left.runId)
-      const entry = await folder.get(id)
-
-      return entry?.ok ? versions.recordOnce(entry.flow, { source: "run" }).flow : undefined
-    },
+    ...childFlows(versions, folder),
     // The engine is built from its executors, so the executor asks for it only once a node runs.
     engine: () => engine,
     log,

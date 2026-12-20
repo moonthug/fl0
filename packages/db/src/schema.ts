@@ -12,9 +12,9 @@ export const flows = sqliteTable("flows", {
   parentVersion: integer("parent_version"),
   parentHash: text("parent_hash"),
   commit: text("commit"),
-}, t => [uniqueIndex("flows_id_version").on(t.id, t.version)])
+}, t => [uniqueIndex("flows_id_version_hash").on(t.id, t.version, t.hash)])
 
-// The graph a run started on, kept only when the history holds another graph for that version.
+// The graph a run started on, kept for Runs from before run.started named its graph by hash.
 export const runFlows = sqliteTable("run_flows", {
   runId: text("run_id").primaryKey(),
   graph: text("graph", { mode: "json" }).notNull(),

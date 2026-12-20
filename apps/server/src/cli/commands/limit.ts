@@ -26,7 +26,7 @@ async function limit(ref: string, options: LimitOptions & { by?: string }): Prom
     return 0
   }
 
-  const flow = await load(resolved.run.flowId, resolved.run.flowVersion, resolved.run.id)
+  const flow = await load(resolved.run.flowId, resolved.run.flowVersion, resolved.run.id, resolved.run.flowHash)
   if (!flow) return fail(`run ${ref}: ${resolved.run.flowId} v${resolved.run.flowVersion} can't be found`)
   const change = limitsFrom(flow, options)
   if ("error" in change) return fail(change.error)

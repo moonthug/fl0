@@ -1,21 +1,35 @@
 import { randomUUID } from "node:crypto"
-import { RunAnswers, RunChanges, RunLeases, RunStops, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
-import { LetGo, NotWaitingError, RunState, type AnswerSource, type Engine, type RunOutcome } from "@fl0/engine"
+import { RunAnswers, RunChanges, RunLeases, RunStops, flowHash, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
+import { LetGo, NotWaitingError, RunState, type AnswerSource, type Engine, type RunOutcome, type SubflowExecutorOptions } from "@fl0/engine"
 import type { Flow, HumanAnswer } from "@fl0/graph"
 import { answerProblem } from "./answers.ts"
 import type { FlowFolder } from "./flows.ts"
 import { limitProblem } from "./limits.ts"
 
-// Finds the Flow a run started on: the run's own graph, its recorded version, or the file when that is still the same version.
-export type FlowLoader = (flowId: string, version: number, runId: string) => Promise<Flow | undefined>
+// Finds the Flow a run started on: the graph its hash names, its own pinned graph, the first graph seen for its version, or the file when that is still the same version.
+export type FlowLoader = (flowId: string, version: number, runId: string, hash?: string) => Promise<Flow | undefined>
 
 export function flowLoader(versions: FlowVersions, flows: FlowFolder): FlowLoader {
-  return async (flowId, version, runId) => {
-    const recorded = versions.forRun(runId) ?? versions.get(flowId, version)?.flow
+  return async (flowId, version, runId, hash) => {
+    const recorded = (hash && versions.get(flowId, version, hash)?.flow) || versions.forRun(runId) || versions.get(flowId, version)?.flow
     if (recorded) return recorded
     const entry = await flows.get(flowId)
 
     return entry?.ok && entry.flow.version === version ? entry.flow : undefined
+  }
+}
+
+// A subflow node's child Flow, read when the node runs and recorded as startRun does; a child Run left by an earlier process goes on with the graph it started on.
+export function childFlows(versions: FlowVersions, folder: FlowFolder): Required<Pick<SubflowExecutorOptions, "flows" | "hashOf">> {
+  return {
+    flows: async (id, left) => {
+      if (left) return flowLoader(versions, folder)(id, left.version, left.runId, left.hash)
+      const entry = await folder.get(id)
+
+      return entry?.ok ? versions.see(entry.flow, { source: "run" }).flow : undefined
+    },
+    // Hashes the graph see() returned, so it is that row's hash.
+    hashOf: flowHash,
   }
 }
 
@@ -201,7 +215,7 @@ export class HumanWaits {
   // Appends a run.limits event for each change taken, checked against the Run as it is now: it may have spent more since it was asked.
   // The engine reads them at its next check; a Node already running keeps the budget it was offered.
   private async applyLimits(run: RunSummary, changes: ReturnType<RunChanges["take"]>): Promise<void> {
-    const flow = await this.deps.load(run.flowId, run.flowVersion, run.id)
+    const flow = await this.deps.load(run.flowId, run.flowVersion, run.id, run.flowHash)
     for (const { by, ...change } of changes) {
       const problem = flow ? limitProblem(new RunState(flow, run.id, this.deps.log.read(run.id)), change) : `${run.flowId} v${run.flowVersion} can't be found`
       if (problem) console.error(`run ${run.id}: limits from ${by} not applied: ${problem}`)
@@ -296,7 +310,7 @@ export class HumanWaits {
     const runId = run.id
     if (this.deps.engine.knows(runId)) return true
 
-    const flow = await this.deps.load(run.flowId, run.flowVersion, runId)
+    const flow = await this.deps.load(run.flowId, run.flowVersion, runId, run.flowHash)
     if (!flow) {
       if (!this.missing.has(runId)) console.error(`run ${runId} can't go on: ${run.flowId} v${run.flowVersion} can't be found`)
       this.missing.add(runId)
