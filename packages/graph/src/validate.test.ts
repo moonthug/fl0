@@ -713,6 +713,22 @@ describe("reference field paths and reachability", () => {
     expect(issues(f, { outputs })).toEqual([{ path: "nodes.use.prompt", message: "trigger has no \"branch\"; it has: ref" }])
   })
 
+  it("checks {{trigger.…}} against every trigger that can start the reader, reporting a field none declares", () => {
+    const outputs = { git: { ops: {}, triggers: {
+      ready: { type: "object", properties: { issue: { type: "string" } } },
+      merged: { type: "object", properties: { sha: { type: "string" } } },
+    } } }
+    const twoTriggers = (second: Record<string, unknown>, prompt: string) => ({
+      ...flowOf([node("other", { type: "trigger", ...second }), agent("use", prompt)], [["start", "use"], ["other", "use"]]),
+      nodes: [node("start", { type: "trigger", source: "adapter", adapter: "git", event: "ready" }), node("other", { type: "trigger", ...second }), agent("use", prompt)],
+    })
+    const merged = { source: "adapter", adapter: "git", event: "merged" }
+
+    expect(issues(twoTriggers(merged, "{{trigger.issue}} {{trigger.sha}}"), { outputs })).toEqual([])
+    expect(issues(twoTriggers(merged, "{{trigger.nope}}"), { outputs })).toEqual([{ path: "nodes.use.prompt", message: "trigger has no \"nope\"; it has: issue, sha" }])
+    expect(issues(twoTriggers({ source: "manual" }, "{{trigger.anything}}"), { outputs })).toEqual([])
+  })
+
   it("reports a node that is downstream or on a parallel branch, but not one around a loop", () => {
     const later = flowOf([agent("a", "{{nodes.b.output}}"), agent("b", "b")], [["start", "a"], ["a", "b"]])
     const parallel = flowOf([agent("a", "{{nodes.b.output}}"), agent("b", "b")], [["start", "a"], ["start", "b"]])

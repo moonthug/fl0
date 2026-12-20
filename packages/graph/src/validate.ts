@@ -367,23 +367,42 @@ function referenceReader(flow: Flow, outputs?: OutputCatalog): Reader {
     return [id, ...before].some(n => afterRun.has(n)) ? all : new Set(before)
   }
   const upstreamOfId = (id: string) => upstream.get(id) ?? upstream.set(id, reach(id)).get(id)!
-  const trigger = flow.nodes.map(n => triggerSchemaOf(n, outputs)).find(Boolean)
+  const triggers = flow.nodes.filter(n => n.type === "trigger")
+  // The payload comes from whichever trigger started the run, so a field is checked against every trigger that can reach the reader.
+  const startedBy = (reader: string) => {
+    const before = new Set([reader, ...upstreamOf(flow, reader).map(n => n.id)])
+    const reaching = triggers.filter(t => before.has(t.id))
+
+    return reaching.length ? reaching : triggers
+  }
 
   return (segments, shown, reader, options) => {
     const [root, id, output, ...path] = segments
-    if (root === "trigger") return walkSchema(trigger, segments.slice(1), "trigger", options.arrays)
-    if (root === "output" && options.output) return walkSchema(options.output, segments.slice(1), "output", options.arrays, true)
+    if (root === "trigger") return missMessage(startedBy(reader).map(t => walkSchema(triggerSchemaOf(t, outputs), segments.slice(1), "trigger", options.arrays)))
+    if (root === "output" && options.output) return missMessage([walkSchema(options.output, segments.slice(1), "output", options.arrays, true)])
     if (root !== "nodes" || id === undefined || output !== "output") return undefined
     const source = nodes.get(id)
     if (!source) return undefined
     if (!(options.self && id === reader) && !upstreamOfId(reader).has(id)) return `${shown} reads ${id}, which is not upstream of ${reader}, so it always renders empty`
 
-    return walkSchema(outputSchemaOf(source, outputs), path, `nodes.${id}.output`, options.arrays, true)
+    return missMessage([walkSchema(outputSchemaOf(source, outputs), path, `nodes.${id}.output`, options.arrays, true)])
   }
 }
 
+type Miss = { at: string; segment: string; known: string[] }
+
+// A field is missing only when every schema it may come from leaves it out; the message lists what any of them has.
+function missMessage(misses: (Miss | undefined)[]): string | undefined {
+  if (!misses.length || misses.some(m => !m)) return undefined
+  const [first] = misses as Miss[]
+  const same = (misses as Miss[]).filter(m => m.at === first!.at && m.segment === first!.segment)
+  const known = [...new Set(same.flatMap(m => m.known))]
+
+  return `${first!.at} has no "${first!.segment}"; it has: ${known.join(", ")}`
+}
+
 // Undefined when the path may be there: the schema is unknown or open, or the path goes somewhere it can't follow.
-function walkSchema(schema: JsonSchema | undefined, segments: string[], at: string, arrays: ReadOptions["arrays"], failable = false): string | undefined {
+function walkSchema(schema: JsonSchema | undefined, segments: string[], at: string, arrays: ReadOptions["arrays"], failable = false): Miss | undefined {
   let current = schema
   let path = at
 
@@ -402,7 +421,7 @@ function walkSchema(schema: JsonSchema | undefined, segments: string[], at: stri
     }
     const properties = current?.properties as Record<string, JsonSchema> | undefined
     if (!current || !properties || typeof properties !== "object" || (current.additionalProperties !== undefined && current.additionalProperties !== false)) return undefined
-    if (!Object.hasOwn(properties, segment)) return `${path} has no "${segment}"; it has: ${Object.keys(properties).join(", ")}`
+    if (!Object.hasOwn(properties, segment)) return { at: path, segment, known: Object.keys(properties) }
     current = properties[segment]
     path = `${path}.${segment}`
   }
