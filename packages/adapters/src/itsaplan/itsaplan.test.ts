@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { resolvePlanConfig, unwrap } from "./client.ts"
+import { processMemory } from "../adapter.ts"
 import { fakePlan } from "./fake.test-helper.ts"
 import { createItsaplan } from "./index.ts"
 import { Plan } from "./plan.ts"
@@ -595,6 +596,127 @@ describe("issue.queue", () => {
     }
     return { fake, logs, fired, watch, end, keys: () => fired.map(p => p.issue.key) }
   }
+
+  it("with a delegate, asks each column for that agent's tickets and says nothing of anyone else's", async () => {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, onError: e => { throw e }, log: () => {} })
+    const skips: string[] = []
+    const memory = { ...processMemory(), skipped: (ticket: string) => skips.push(ticket) }
+    fake.add({ title: "the person's", delegateUserId: "u-person" })
+    const fired: string[] = []
+    const trigger = adapter.triggers["issue.queue"]!
+    const stop = trigger.watch(trigger.config.parse({ project: "TST", delegate: "fl0-bot" }), p => { fired.push((p as any).issue.key); return undefined }, memory)
+    await vi.advanceTimersByTimeAsync(0)
+
+    const columnCalls = fake.calls.filter(c => c.tool === "list_issues" && c.args.columnId !== undefined)
+    expect(columnCalls.length).toBeGreaterThan(0)
+    for (const c of columnCalls) expect(c.args.delegateUserId).toBe("u-bot")
+    expect(fired).toEqual([])
+    expect(skips).toEqual([])
+    stop()
+  })
+
+  it("says once why it skipped a ticket: blocked or held by a label", async () => {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, onError: e => { throw e }, log: () => {} })
+    const skips: string[] = []
+    const memory = { ...processMemory(), skipped: (ticket: string, reason: { key: string; text: string }) => skips.push(`${ticket} ${reason.key}: ${reason.text}`) }
+    fake.add({ title: "the person's", delegateUserId: "u-person" })
+    const blocker = fake.add({ title: "blocker", columnId: 102, delegateUserId: "u-bot" })
+    fake.block(blocker, fake.add({ title: "blocked", delegateUserId: "u-bot" }))
+    fake.add({ title: "parked", labelIds: [201], delegateUserId: "u-bot" })
+    const trigger = adapter.triggers["issue.queue"]!
+    const stop = trigger.watch(trigger.config.parse({ project: "TST", delegate: "fl0-bot" }), () => undefined, memory)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(skips.sort()).toEqual([
+      "TST-3 blocked:TST-2: blocked by TST-2 (open)",
+      "TST-4 label:parked: held by the label Parked",
+    ])
+    stop()
+  })
+
+  it("still fires the ready ticket when a blocked ticket's blockers can't be read, and reads them again next poll", async () => {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    let failing = true
+    const client = { ...fake.client, call: async (tool: string, args: Record<string, unknown>) => {
+      if (tool === "get_issue" && failing) throw new Error("itsaplan get_issue failed (503): unavailable")
+      return fake.client.call(tool, args)
+    } }
+    const adapter = createItsaplan({ client: async () => client as typeof fake.client, onError: e => { throw e }, log: () => {} })
+    const skips: string[] = []
+    const memory = { ...processMemory(), skipped: (ticket: string, reason: { key: string; text: string }) => skips.push(`${ticket} ${reason.key}: ${reason.text}`) }
+    const blocker = fake.add({ title: "blocker", columnId: 102, delegateUserId: "u-bot" })
+    fake.block(blocker, fake.add({ title: "blocked", delegateUserId: "u-bot" }))
+    fake.add({ title: "ready", delegateUserId: "u-bot" })
+    const fired: string[] = []
+    const trigger = adapter.triggers["issue.queue"]!
+    const stop = trigger.watch(trigger.config.parse({ project: "TST", delegate: "fl0-bot" }), p => { fired.push((p as any).issue.key); return undefined }, memory)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(fired).toEqual(["TST-3"])
+    expect(skips).toEqual(["TST-2 blocked: blocked by an open ticket"])
+
+    failing = false
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(skips).toContain("TST-2 blocked:TST-1: blocked by TST-1 (open)")
+    stop()
+  })
+
+  it("decides a ready ticket the same way with or without a skip recorder, and reads no blockers without one", async () => {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, onError: e => { throw e }, log: () => {} })
+    const blocker = fake.add({ title: "blocker", columnId: 102, delegateUserId: "u-bot" })
+    fake.block(blocker, fake.add({ title: "blocked", delegateUserId: "u-bot" }))
+    fake.add({ title: "parked", labelIds: [201], delegateUserId: "u-bot" })
+    fake.add({ title: "ready", delegateUserId: "u-bot" })
+    const trigger = adapter.triggers["issue.queue"]!
+    const config = trigger.config.parse({ project: "TST", delegate: "fl0-bot" })
+    const fire = (into: string[]) => (p: unknown) => { into.push((p as any).issue.key); return undefined }
+
+    const plain: string[] = []
+    const stopPlain = trigger.watch(config, fire(plain), processMemory())
+    await vi.advanceTimersByTimeAsync(0)
+    stopPlain()
+    expect(fake.calls.filter(c => c.tool === "get_issue")).toEqual([])
+
+    const recorded: string[] = []
+    const stopRecorded = trigger.watch(config, fire(recorded), { ...processMemory(), skipped: () => {} })
+    await vi.advanceTimersByTimeAsync(0)
+    stopRecorded()
+
+    expect(plain).toEqual(["TST-4"])
+    expect(recorded).toEqual(plain)
+  })
+
+  it("reads a blocked ticket's blockers once while it stays blocked, not on every poll", async () => {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, onError: e => { throw e }, log: () => {} })
+    const memory = { ...processMemory(), skipped: () => {} }
+    const blocker = fake.add({ title: "blocker", columnId: 102, delegateUserId: "u-bot" })
+    fake.block(blocker, fake.add({ title: "blocked", delegateUserId: "u-bot" }))
+    const trigger = adapter.triggers["issue.queue"]!
+    const stop = trigger.watch(trigger.config.parse({ project: "TST", delegate: "fl0-bot" }), () => undefined, memory)
+    const lookups = () => fake.calls.filter(c => c.tool === "get_issue").length
+    await vi.advanceTimersByTimeAsync(0)
+    const first = lookups()
+    expect(first).toBeGreaterThan(0)
+    const lists = fake.calls.filter(c => c.tool === "list_issues").length
+
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(fake.calls.filter(c => c.tool === "list_issues").length).toBeGreaterThan(lists)
+    expect(lookups()).toBe(first)
+
+    // Read again now and then, so a blocker that closed while another still blocks gives the new reason.
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+    expect(lookups()).toBeGreaterThan(first)
+    stop()
+  })
 
   it("works tickets already in Todo at start, in priority then age order", async () => {
     const q = queue({ concurrency: "3" })

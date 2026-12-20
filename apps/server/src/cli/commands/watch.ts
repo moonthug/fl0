@@ -1,7 +1,8 @@
-import { FlowVersions, TriggerSeen, openDb } from "@fl0/db"
-import { adapters } from "../../adapters.ts"
+import { FlowVersions, TriggerSeen, WatcherLines, openDb } from "@fl0/db"
+import { adapterErrors, adapters } from "../../adapters.ts"
 import { config } from "../../config/load.ts"
 import { makeEngine } from "../../engine.ts"
+import { maskSecrets } from "../../mask.ts"
 import { dbOptions, dbPath, release, repoRoot, workRepo } from "../../paths.ts"
 import { currentPinning, needsRelease } from "../../pinning.ts"
 import { printEvent } from "../../run-printer.ts"
@@ -47,16 +48,24 @@ async function watch(files: string[]): Promise<number> {
   // What each trigger has fired for is kept in this folder's database, so what arrived while nothing watched fires now.
   const seenDb = openDb(dbPath, dbOptions)
   // A cancelRunning trigger stops a run the way fl0 stop does, so it ends on its error port and is recorded stopped.
+  // Its lines are kept for the canvas's Logs page as well as printed.
+  const watcherLines = new WatcherLines(seenDb)
+  const secrets = config.secretValues()
   const watcher = new Watcher({
     flows, adapters, start: engineRuns(engine, waits, versions, follow), memory: scope => new TriggerSeen(seenDb, scope),
-    stop: (runId, reason) => waits.stop(runId, reason),
+    stop: (runId, reason) => waits.stop(runId, reason), record: line => watcherLines.append(line),
+    mask: text => maskSecrets(text, secrets),
   })
+  // A trigger that fails to poll is kept as a line too, not only printed.
+  const stopHearing = adapterErrors.listen((adapter, source, error) => watcher.pollFailed(adapter, source, error))
+  const note = (kind: "start" | "stop", message: string) => watcherLines.append({ at: Date.now(), level: "info", kind, message })
 
   let count: number
   try {
     count = await startWatching(watcher, waits)
   } catch (err) {
     console.log((err as Error).message)
+    stopHearing()
     await stopWatching(watcher, waits)
 
     return 1
@@ -68,10 +77,13 @@ async function watch(files: string[]): Promise<number> {
   }
 
   console.log(release ? `fl0 ${release} (pinned) watching for ${workRepo}` : `fl0 from ${repoRoot} watching for ${workRepo}`)
+  note("start", `fl0 watch started: ${count} trigger${count === 1 ? "" : "s"} in ${flows.length} Flow${flows.length === 1 ? "" : "s"}`)
   await stopSignal()
   const running = watcher.running()
   console.log(running.length ? `stopping; waiting for ${running.map(r => `${r.runId} (${r.subject})`).join(", ")}` : "stopping")
   await stopWatching(watcher, waits)
+  stopHearing()
+  note("stop", "fl0 watch stopped")
   await telemetry?.shutdown()
 
   return 0

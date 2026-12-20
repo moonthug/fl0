@@ -21,6 +21,9 @@ describe("parseRoute", () => {
     ["#/runs/compare/a1/b%2F2", { page: "runs", compare: ["a1", "b/2"] }],
     ["#/runs/compare/a1", { page: "runs", runId: "compare" }],
     ["#/settings/x", { page: "flows" }],
+    ["#/logs", { page: "logs", filter: {} }],
+    ["#/logs?run=r1&level=fail&node=tests", { page: "logs", filter: { run: "r1", level: "fail", node: "tests" } }],
+    ["#/logs?flow=ticket-to-pr&nodeType=agent&q=PROJ-12&bogus=1", { page: "logs", filter: { flow: "ticket-to-pr", nodeType: "agent", q: "PROJ-12" } }],
   ])("reads %j", (hash, route) => {
     expect(parseRoute(hash)).toEqual(route)
   })
@@ -33,8 +36,14 @@ describe("formatRoute", () => {
     { page: "runs" },
     { page: "runs", runId: "a/b c" },
     { page: "runs", compare: ["a/1", "b 2"] },
+    { page: "logs", filter: {} },
+    { page: "logs", filter: { flow: "ticket-to-pr", run: "r1", level: "warn", nodeType: "script", q: "out of tries & more", node: "code-review" } },
   ])("is read back by parseRoute: %j", route => {
     expect(parseRoute(formatRoute(route))).toEqual(route)
+  })
+
+  it("keeps the Logs filters in the hash's query, so a filtered view is a link", () => {
+    expect(formatRoute({ page: "logs", filter: { run: "r1", level: "fail" } })).toBe("#/logs?run=r1&level=fail")
   })
 
   it("encodes an id, so it stays one part of the path", () => {

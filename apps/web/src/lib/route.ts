@@ -4,11 +4,38 @@ import { useCallback, useEffect, useState } from "react"
 export type Route =
   | { page: "flows"; flowId?: string }
   | { page: "runs"; runId?: string; compare?: [string, string] }
+  | { page: "logs"; filter: LogsFilter }
+
+// What the Logs page shows; node is a failed Node's line to scroll to and open.
+export type LogsFilter = { flow?: string; run?: string; level?: "warn" | "fail"; nodeType?: string; q?: string; node?: string }
+
+const FILTER_KEYS = ["flow", "run", "level", "nodeType", "q", "node"] as const
+
+function parseFilter(query: string): LogsFilter {
+  const params = new URLSearchParams(query)
+  const filter: LogsFilter = {}
+  for (const key of FILTER_KEYS) {
+    const value = params.get(key)
+    if (!value) continue
+    if (key === "level") {
+      if (value === "warn" || value === "fail") filter.level = value
+    } else filter[key] = value
+  }
+
+  return filter
+}
+
+// The hash of the Logs page filtered as given, for a link from a Run or a Node.
+export function logsHref(filter: LogsFilter): string {
+  return formatRoute({ page: "logs", filter })
+}
 
 export function parseRoute(hash: string): Route {
-  const [page, id, ...rest] = hash.replace(/^#?\/?/, "").split("/")
+  const [path = "", query = ""] = hash.replace(/^#?\/?/, "").split("?")
+  const [page, id, ...rest] = path.split("/")
   const named = id ? decoded(id) : undefined
 
+  if (page === "logs") return { page, filter: parseFilter(query) }
   if (page === "runs" && id === "compare" && rest[0] && rest[1]) return { page, compare: [decoded(rest[0]), decoded(rest[1])] }
   if (page === "runs") return named ? { page, runId: named } : { page }
   if (page === "flows" && named) return { page, flowId: named }
@@ -18,6 +45,11 @@ export function parseRoute(hash: string): Route {
 
 export function formatRoute(route: Route): string {
   if (route.page === "runs" && route.compare) return `#/runs/compare/${route.compare.map(encodeURIComponent).join("/")}`
+  if (route.page === "logs") {
+    const query = new URLSearchParams(FILTER_KEYS.flatMap(key => (route.filter[key] ? [[key, route.filter[key]!]] : []))).toString()
+
+    return query ? `#/logs?${query}` : "#/logs"
+  }
   const id = route.page === "runs" ? route.runId : route.flowId
 
   return id ? `#/${route.page}/${encodeURIComponent(id)}` : `#/${route.page}`

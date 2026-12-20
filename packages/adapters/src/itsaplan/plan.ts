@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { withoutMarkers } from "../idempotency.ts"
+import type { SkipReason } from "../adapter.ts"
 import type { PlanClient } from "./client.ts"
 
 export const StateType = z.enum(["backlog", "unstarted", "started", "completed", "canceled"])
@@ -98,6 +99,12 @@ export class Project {
     return column
   }
 
+  // A column a ticket is still open in: neither completed nor canceled.
+  isOpenColumn(columnId: number): boolean {
+    const column = this.raw.columns.find(c => c.id === columnId)
+    return Boolean(column) && column!.stateType !== "completed" && column!.stateType !== "canceled"
+  }
+
   columnsOf(state: StateType): number[] {
     return this.raw.columns.filter(c => c.stateType === state).map(c => c.id)
   }
@@ -106,6 +113,10 @@ export class Project {
     const label = this.raw.labels.find(l => l.name.toLowerCase() === name.trim().toLowerCase())
     if (!label) throw new Error(`itsaplan: project ${this.key} has no label "${name}"`)
     return label.id
+  }
+
+  labelName(id: number | undefined): string | undefined {
+    return id === undefined ? undefined : this.raw.labels.find(l => l.id === id)?.name
   }
 
   holdLabelIds(): Set<number> {
@@ -161,6 +172,11 @@ export class Project {
 }
 
 // Ids are per project, so every lookup goes through get_project once per project key.
+// How long a blocked ticket's blockers are trusted before they are read again.
+// A blocked ticket whose blockers are not known, or not read.
+const UNKNOWN_BLOCKER: SkipReason = { key: "blocked", text: "blocked by an open ticket" }
+const BLOCKERS_FRESH_MS = 30 * 60_000
+
 export class Plan {
   private projects = new Map<string, Promise<Project>>()
 
@@ -192,6 +208,19 @@ export class Plan {
 
   // Issues in a column of this stateType that nothing open blocks and no hold label parks; with a delegate, only the ones handed to that agent.
   async ready(projectKey: string, state: StateType, delegate?: string, type?: string): Promise<Issue[]> {
+    return (await this.select(projectKey, state, delegate, type, false)).ready
+  }
+
+  // Each blocked ticket's reason, read once while it stays blocked, so a poll doesn't call get_issue for every one.
+  private readonly blockers = new Map<number, { reason: SkipReason; at: number }>()
+
+  // As ready, and the tickets it left out, each with why: blocked by which open tickets, or held by a label.
+  async readyWithSkips(projectKey: string, state: StateType, delegate?: string, type?: string): Promise<{ ready: Issue[]; skipped: { issue: Issue; reason: SkipReason }[] }> {
+    return this.select(projectKey, state, delegate, type, true)
+  }
+
+  // The one rule for a ready ticket; explain reads which tickets block each blocked one, else it says only that it is blocked.
+  private async select(projectKey: string, state: StateType, delegate: string | undefined, type: string | undefined, explain: boolean): Promise<{ ready: Issue[]; skipped: { issue: Issue; reason: SkipReason }[] }> {
     const project = await this.project(projectKey)
     const handedTo = delegate ? { delegateUserId: project.memberId(delegate) } : {}
     const [columns, blocked] = await Promise.all([
@@ -202,12 +231,56 @@ export class Plan {
     const hold = project.holdLabelIds()
     // A type that isn't the project's fails here, so a misspelt one doesn't quietly match nothing.
     const typeId = type ? project.typeId(type) : undefined
+    const mine = columns.flat().filter(raw => !raw.archived && (typeId === undefined || raw.typeId === typeId))
+    const reasons = explain ? await this.blockedReasons(project, mine.filter(raw => blockedIds.has(raw.id)), blockedIds) : new Map<number, SkipReason>()
 
-    return columns
-      .flat()
-      .filter(i => !i.archived && !blockedIds.has(i.id) && !i.labelIds.some(l => hold.has(l)))
-      .filter(i => typeId === undefined || i.typeId === typeId)
-      .map(i => project.toIssue(i))
-      .sort(byQueueOrder)
+    const ready: Issue[] = []
+    const skipped: { issue: Issue; reason: SkipReason }[] = []
+    for (const raw of mine) {
+      const issue = project.toIssue(raw)
+      const label = project.labelName(raw.labelIds.find(l => hold.has(l)))
+      const reason: SkipReason | undefined = blockedIds.has(raw.id) ? reasons.get(raw.id) ?? UNKNOWN_BLOCKER
+        : label ? { key: `label:${label.toLowerCase()}`, text: `held by the label ${label}` }
+          : undefined
+      if (reason) skipped.push({ issue, reason })
+      else ready.push(issue)
+    }
+
+    return { ready: ready.sort(byQueueOrder), skipped }
   }
+
+  // Each blocked ticket's reason, from the kept ones or read afresh; a read that fails gives no reason and is tried again next poll, so it never stops the queue.
+  private async blockedReasons(project: Project, blocked: RawIssue[], blockedIds: Set<number>): Promise<Map<number, SkipReason>> {
+    // A ticket that left the blocked list is read afresh if it comes back; the rest are looked up together.
+    const now = Date.now()
+    for (const [id, kept] of this.blockers) if (!blockedIds.has(id) || now - kept.at >= BLOCKERS_FRESH_MS) this.blockers.delete(id)
+    await Promise.all(blocked.filter(raw => !this.blockers.has(raw.id)).map(async raw => {
+      const reason = await this.blockedReason(project, raw.id).catch(() => undefined)
+      if (reason) this.blockers.set(raw.id, { reason, at: now })
+    }))
+
+    return new Map(blocked.flatMap(raw => {
+      const kept = this.blockers.get(raw.id)
+      return kept ? [[raw.id, kept.reason] as const] : []
+    }))
+  }
+
+  // Which open tickets block this one, from its links; each blocker is in the key, so a new one is a new reason.
+  private async blockedReason(project: Project, issueId: number): Promise<SkipReason> {
+    const full = (await this.client.call("get_issue", { issueId })) as { links?: RawLink[] }
+    const by = (full.links ?? [])
+      .filter(l => l.kind === "blocks" && l.direction === "inward" && !l.issue.archived && project.isOpenColumn(l.issue.columnId))
+      .map(l => l.issue.identifier)
+      .sort()
+    if (!by.length) return UNKNOWN_BLOCKER
+
+    return { key: `blocked:${by.join(",")}`, text: `blocked by ${by.map(key => `${key} (open)`).join(", ")}` }
+  }
+}
+
+// One of an issue's relations as get_issue gives it; a blocker reads as kind blocks, direction inward.
+interface RawLink {
+  kind: string
+  direction: "inward" | "outward"
+  issue: { identifier: string; columnId: number; archived?: boolean }
 }

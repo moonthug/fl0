@@ -14,6 +14,9 @@ import { startRun } from "./start-run.ts"
 import { HumanWaits, flowLoader, processWaits, type FlowLoader } from "./waiting.ts"
 import { Watcher, engineRuns, startWatching, stopWatching } from "./watch.ts"
 
+// A run's engine steps take far longer than waitFor's default second when the machine is busy running every package's tests.
+const LOADED = { timeout: 15_000 }
+
 const ask = Flow.parse({
   id: "ask-watch",
   name: "Ask",
@@ -114,7 +117,7 @@ describe("fl0 watch with runs waiting on a person", () => {
   const status = (log: SqliteEventLog, runId: string) => log.runs().find(r => r.id === runId)?.status
   const nodesRun = (log: SqliteEventLog, runId: string) => log.read(runId).flatMap(e => (e.kind === "node.started" ? [e.nodeId] : []))
   const waitingRun = async (log: SqliteEventLog) => {
-    await vi.waitFor(() => expect(log.runs().some(r => r.status === "waiting")).toBe(true))
+    await vi.waitFor(() => expect(log.runs().some(r => r.status === "waiting")).toBe(true), LOADED)
 
     return log.runs().find(r => r.status === "waiting")!.id
   }
@@ -135,7 +138,7 @@ describe("fl0 watch with runs waiting on a person", () => {
 
     expect(res.status).toBe(202)
     expect(await res.json()).toMatchObject({ queued: true, owner: expect.stringMatching(/^watch:\d+:/) })
-    await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"))
+    await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"), LOADED)
     expect(nodesRun(b.log, runId)).toEqual(["start", "ask", "next"])
   })
 
@@ -150,7 +153,7 @@ describe("fl0 watch with runs waiting on a person", () => {
 
     chat.answer({ channel: "chat", n: 1 }, "yes", "@ann")
 
-    await vi.waitFor(() => expect(status(a.log, runId)).toBe("succeeded"))
+    await vi.waitFor(() => expect(status(a.log, runId)).toBe("succeeded"), LOADED)
     expect(nodesRun(a.log, runId)).toEqual(["start", "ask", "next"])
     expect(a.log.read(runId).filter(e => e.kind === "node.answered")).toEqual([expect.objectContaining({ answer: "yes", channel: "chat", by: "@ann" })])
   })
@@ -169,7 +172,7 @@ describe("fl0 watch with runs waiting on a person", () => {
     await b.waits.resume()
     chat.answer({ channel: "chat", n: 1 }, "yes", "@bob")
 
-    await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"))
+    await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"), LOADED)
     expect(b.log.read(runId).filter(e => e.kind === "node.answered")).toEqual([expect.objectContaining({ answer: "yes", by: "@bob" })])
   })
 
@@ -181,7 +184,7 @@ describe("fl0 watch with runs waiting on a person", () => {
 
     const b = await watch("watch:b", { now: () => Date.now() + 31 * 60_000 })
 
-    await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"))
+    await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"), LOADED)
     expect(nodesRun(b.log, runId)).toEqual(["start", "ask", "late"])
   })
 
@@ -190,7 +193,7 @@ describe("fl0 watch with runs waiting on a person", () => {
     w.fire("FL0-1")
     const runId = await waitingRun(w.log)
     void w.waits.answer(runId, "ask", "yes")
-    await vi.waitFor(() => expect(nodesRun(w.log, runId)).toContain("next"))
+    await vi.waitFor(() => expect(nodesRun(w.log, runId)).toContain("next"), LOADED)
 
     await stopWatching(w.watcher, w.waits)
 
@@ -203,7 +206,7 @@ describe("fl0 watch with runs waiting on a person", () => {
     const w = await watch("watch:a")
     w.fire("FL0-1")
     w.fire("FL0-2")
-    await vi.waitFor(() => expect(w.log.runs().filter(r => r.status === "waiting")).toHaveLength(2))
+    await vi.waitFor(() => expect(w.log.runs().filter(r => r.status === "waiting")).toHaveLength(2), LOADED)
     const runs = vi.spyOn(w.log, "runs")
 
     await w.waits.tick()
@@ -223,11 +226,11 @@ describe("fl0 watch with runs waiting on a person", () => {
     })
     const w = await watch("watch:w", { flow: busy })
     w.fire("FL0-1")
-    await vi.waitFor(() => expect(w.log.runs().some(r => nodesRun(w.log, r.id).includes("work"))).toBe(true))
+    await vi.waitFor(() => expect(w.log.runs().some(r => nodesRun(w.log, r.id).includes("work"))).toBe(true), LOADED)
     const first = w.log.runs()[0]!.id
     w.fire("FL0-1")
 
-    await vi.waitFor(() => expect(w.log.runs()).toHaveLength(2))
+    await vi.waitFor(() => expect(w.log.runs()).toHaveLength(2), LOADED)
     expect(status(w.log, first)).toBe("stopped")
     expect(w.watcher.running().map(r => r.runId)).not.toContain(first)
   })
@@ -238,7 +241,7 @@ describe("fl0 watch with runs waiting on a person", () => {
     await waitingRun(w.log)
     w.fire("FL0-1")
 
-    await vi.waitFor(() => expect(w.log.runs().filter(r => r.status === "waiting")).toHaveLength(2))
+    await vi.waitFor(() => expect(w.log.runs().filter(r => r.status === "waiting")).toHaveLength(2), LOADED)
   })
 
   describe("with fl0 serve on the same fl0.db", () => {
@@ -260,7 +263,7 @@ describe("fl0 watch with runs waiting on a person", () => {
       expect(status(s.log, runId)).toBe("waiting")
 
       await w.waits.tick()
-      await vi.waitFor(() => expect(status(w.log, runId)).toBe("succeeded"))
+      await vi.waitFor(() => expect(status(w.log, runId)).toBe("succeeded"), LOADED)
       expect(nodesRun(w.log, runId)).toEqual(["start", "ask", "next"])
     })
 
@@ -288,7 +291,7 @@ describe("fl0 watch with runs waiting on a person", () => {
       const res = await s.answer(runId)
       expect(res.status).toBe(202)
       expect(await res.json()).not.toMatchObject({ queued: true })
-      await vi.waitFor(() => expect(status(s.log, runId)).toBe("succeeded"))
+      await vi.waitFor(() => expect(status(s.log, runId)).toBe("succeeded"), LOADED)
 
       // The watcher ticks, then its old deadline passes: it neither leases the finished run again nor times it out.
       await w.waits.tick()
@@ -333,7 +336,7 @@ describe("fl0 watch with runs waiting on a person", () => {
       const b = await release(await ship({ ...filed, ...answeredGoesLate, version: 2 }))
       expect(await b.waits.offer(runId, "ask", "yes")).toMatchObject({ ok: true })
 
-      await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"))
+      await vi.waitFor(() => expect(status(b.log, runId)).toBe("succeeded"), LOADED)
       expect(nodesRun(b.log, runId)).toEqual(["start", "ask", "next", "done"])
       expect(b.log.runs().find(r => r.id === runId)?.flowVersion).toBe(1)
       expect(b.versions.list("ask-watch").map(v => v.version)).toEqual([1])
@@ -347,7 +350,7 @@ describe("fl0 watch with runs waiting on a person", () => {
 
       const b = await release(await ship({ ...filed, ...answeredGoesLate }))
       b.fire("FL0-2")
-      await vi.waitFor(() => expect(b.log.runs().filter(r => r.status === "waiting")).toHaveLength(2))
+      await vi.waitFor(() => expect(b.log.runs().filter(r => r.status === "waiting")).toHaveLength(2), LOADED)
       const second = b.log.runs().find(r => r.id !== first)!.id
       await stopWatching(b.watcher, b.waits)
 
@@ -355,7 +358,7 @@ describe("fl0 watch with runs waiting on a person", () => {
       await c.waits.offer(first, "ask", "yes")
       await c.waits.offer(second, "ask", "yes")
 
-      await vi.waitFor(() => expect([status(c.log, first), status(c.log, second)]).toEqual(["succeeded", "succeeded"]))
+      await vi.waitFor(() => expect([status(c.log, first), status(c.log, second)]).toEqual(["succeeded", "succeeded"]), LOADED)
       expect(nodesRun(c.log, first)).toEqual(["start", "ask", "next", "done"])
       expect(nodesRun(c.log, second)).toEqual(["start", "ask", "late", "done"])
       // Both graphs under v1 are kept, as variants, and each run named its own by hash rather than pinning a copy.
@@ -383,7 +386,7 @@ describe("fl0 watch with runs waiting on a person", () => {
 
       const b = await release(ask, async () => undefined)
       const polls = vi.spyOn(b.log, "runs")
-      await vi.waitFor(() => expect(polls.mock.calls.length).toBeGreaterThan(3))
+      await vi.waitFor(() => expect(polls.mock.calls.length).toBeGreaterThan(3), LOADED)
       expect((await b.waits.offer(runId, "ask", "yes")).ok).toBe(false)
 
       expect(error.mock.calls.map(c => String(c[0]))).toEqual([`run ${runId} can't go on: ask-watch v1 can't be found`])

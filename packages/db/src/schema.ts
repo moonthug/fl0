@@ -89,3 +89,18 @@ export const instance = sqliteTable("instance", {
   folder: text("folder").notNull(),
   createdAt: text("created_at").notNull(),
 })
+
+// What the watcher did that belongs to no Run, for the Logs page: starting, polling, a Run that could not start, a skipped ticket.
+// reason is a stable key such as blocked:PROJ-48, so a skip is kept once per Flow, ticket and reason, not once per poll.
+export const watcherLines = sqliteTable("watcher_lines", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  at: integer("at").notNull(),
+  level: text("level", { enum: ["info", "warn", "error"] }).notNull(),
+  kind: text("kind").notNull(),
+  flowId: text("flow_id"),
+  trigger: text("trigger"),
+  ticket: text("ticket"),
+  runId: text("run_id"),
+  reason: text("reason"),
+  message: text("message").notNull(),
+}, t => [index("watcher_lines_at").on(t.at), uniqueIndex("watcher_lines_once").on(t.flowId, t.trigger, t.ticket, t.reason)])

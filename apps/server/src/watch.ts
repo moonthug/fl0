@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto"
-import { NOT_STARTED, type Adapter, type TriggerMemory } from "@fl0/adapters"
-import type { FlowVersions } from "@fl0/db"
+import { NOT_STARTED, processMemory, type Adapter, type TriggerMemory } from "@fl0/adapters"
+import type { FlowVersions, WatcherKind, WatcherLevel, WatcherLine } from "@fl0/db"
 import type { Engine } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { Cron } from "croner"
+import { maskSecrets } from "./mask.ts"
 import { startRun } from "./start-run.ts"
 import type { HumanWaits } from "./waiting.ts"
 
@@ -64,7 +65,14 @@ export interface WatchOptions {
   now?: () => Date
   // Stops one run as fl0 stop does, so a cancelRunning trigger's run ends on its error port; without it the run's signal is aborted.
   stop?: (runId: string, reason: string) => Promise<void>
+  // Keeps each line for the Logs page; false means a line with its reason is already kept, so it isn't printed again.
+  record?: (line: WatcherLine) => boolean | void
+  // Hides secrets in what it prints and keeps, as fl0 config masks them; without it, only secrets of a known shape.
+  mask?: (text: string) => string
 }
+
+// A poll error seen again after this long without it starts a new outage.
+const OUTAGE_GAP_MS = 60 * 60 * 1000
 
 // What a trigger does with an event for a ticket, or a tick, whose last run is still going.
 type Overlap = "skip" | "queueLatest" | "cancelRunning"
@@ -134,6 +142,48 @@ export class Watcher {
     this.print = options.print ?? console.log
   }
 
+  // Prints a line and keeps it for the Logs page; a line already kept for its reason is neither kept nor printed again.
+  private note(level: WatcherLevel, kind: WatcherKind, raw: string, about: Partial<WatcherLine> = {}) {
+    const message = (this.options.mask ?? maskSecrets)(raw)
+    const now = this.options.now ?? (() => new Date())
+    if (this.options.record?.({ at: now().getTime(), level, kind, message, ...about }) === false) return
+    this.print(message)
+  }
+
+  // Each trigger's last poll error and when it was last seen, so one outage is kept once but a later one is kept again.
+  private readonly pollErrors = new Map<string, { text: string; at: number }>()
+
+  // A trigger that failed to poll, kept once per outage so a tracker that is down doesn't fill the log.
+  // It is tied to a Flow and trigger when exactly one watched trigger uses that adapter and event.
+  pollFailed(adapter: string, source: string, error: unknown) {
+    const text = (this.options.mask ?? maskSecrets)(error instanceof Error ? error.message : String(error))
+    const at = (this.options.now ?? (() => new Date()))().getTime()
+    const key = `${adapter}:${source}`
+    const last = this.pollErrors.get(key)
+    this.pollErrors.set(key, { text, at })
+    if (last?.text === text && at - last.at < OUTAGE_GAP_MS) return
+
+    const watching = this.options.flows.flatMap(flow => flow.nodes
+      .filter(node => node.type === "trigger" && node.source === "adapter" && node.adapter === adapter && node.event === source)
+      .map(node => ({ flowId: flow.id, trigger: node.id })))
+    const one = watching.length === 1 ? watching[0]! : undefined
+    const where = one ? `${one.flowId}/${one.trigger} (${adapter} ${source})` : `${adapter} ${source}`
+
+    this.note("warn", "poll-failed", `${where} failed to poll: ${text}`, one ?? {})
+  }
+
+  // The trigger's memory, told too where to report a ticket its queue skipped.
+  private memoryFor(scope: string, flowId: string, trigger: string): TriggerMemory | undefined {
+    const base = this.options.memory?.(scope)
+    if (!this.options.record) return base
+    const kept = base ?? processMemory()
+
+    return {
+      primed: () => kept.primed(), has: key => kept.has(key), add: keys => kept.add(keys), forget: keys => kept.forget(keys), keys: () => kept.keys(),
+      skipped: (ticket, reason) => this.note("warn", "queue-skip", `${flowId}: queue skipped ${ticket}: ${reason.text}`, { flowId, trigger, ticket, reason: reason.key }),
+    }
+  }
+
   // Every adapter trigger of every Flow, its config parsed by the adapter's own schema before anything is watched.
   async start(): Promise<number> {
     const watches = this.options.flows.flatMap(flow =>
@@ -155,8 +205,8 @@ export class Watcher {
     for (const adapter of new Set(watches.map(w => w.adapter))) await adapter.connect()
 
     for (const w of watches) {
-      this.stops.push(w.trigger.watch(w.config, payload => this.fire(w.flow, w.node, payload), this.options.memory?.(w.scope)))
-      this.print(`watching ${w.label}`)
+      this.stops.push(w.trigger.watch(w.config, payload => this.fire(w.flow, w.node, payload), this.memoryFor(w.scope, w.flow.id, w.node.id)))
+      this.note("info", "watching", `watching ${w.label}`, { flowId: w.flow.id, trigger: w.node.id })
     }
 
     return watches.length + this.startSchedules()
@@ -185,7 +235,7 @@ export class Watcher {
         if (memory) this.catchUp(memory, cron, node.catchupMin, now(), where, fire)
         const job = schedule(cron, () => fire(lastTick(cron, now()), {}))
         this.stops.push(job.stop)
-        this.print(`watching ${where} (cron ${cron}, next ${job.next()?.toLocaleString() ?? "never"})`)
+        this.note("info", "watching", `watching ${where} (cron ${cron}, next ${job.next()?.toLocaleString() ?? "never"})`, { flowId: flow.id, trigger: node.id })
         count++
       }
     }
@@ -279,13 +329,13 @@ export class Watcher {
     try {
       started = this.options.start(flow, payload, controller.signal)
     } catch (err) {
-      this.print(`${flow.id}: could not start a run: ${(err as Error).message}`)
+      this.note("error", "start-failed", `${flow.id}: could not start a run: ${(err as Error).message}`, { flowId: flow.id, ...(subject && { ticket: subject }) })
 
       return Promise.resolve()
     }
     this.going.set(flow.id, (this.going.get(flow.id) ?? 0) + 1)
     const done = started.done
-      .catch(err => this.print(`${flow.id}: run ${started.runId} failed: ${(err as Error).message}`))
+      .catch(err => this.note("error", "run-failed", `${flow.id}: run ${started.runId} failed: ${(err as Error).message}`, { flowId: flow.id, runId: started.runId, ...(subject && { ticket: subject }) }))
       .finally(() => {
         if (subject && this.active.get(subject)?.runId === started.runId) this.active.delete(subject)
         this.unkeyed.delete(done)
@@ -300,7 +350,7 @@ export class Watcher {
     this.controllers.set(started.runId, controller)
     if (subject) this.active.set(subject, { runId: started.runId, flowId: flow.id, done })
     else this.unkeyed.add(done)
-    this.print(`${flow.id}: started run ${started.runId}${subject ? ` for ${subject}` : ""}`)
+    this.note("info", "started", `${flow.id}: started run ${started.runId}${subject ? ` for ${subject}` : ""}`, { flowId: flow.id, runId: started.runId, ...(subject && { ticket: subject }) })
 
     return done
   }

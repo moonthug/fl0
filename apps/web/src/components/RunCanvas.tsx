@@ -1,9 +1,10 @@
 import { useReactFlow, type Viewport } from "@xyflow/react"
-import { TriangleAlert, X } from "lucide-react"
+import { ScrollText, TriangleAlert, X } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import type { Flow, FlowNode } from "@fl0/graph"
 import { api, type RunFlow } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
+import { logsHref } from "../lib/route.ts"
 import { nodeAttempts, nodeSpentUsd, passAttempts, type NodeLog, type RunSummary } from "../lib/runLog.ts"
 import { isLive, withRun, type RunNodeStatus } from "../lib/runOverlay.ts"
 import { useRefitOnPanel } from "../lib/useRefitOnPanel.ts"
@@ -97,13 +98,22 @@ function RunView({ run, compact = false, viewport, onViewportChange }: RunCanvas
         subject={run.subject}
         picked={picked}
         onPick={setPicked}
-        actions={<StopRunButton run={run} flowName={loaded.flow.name || run.flowId} overlay={overlay} />}
+        actions={(
+          <>
+            {/* The whole Run; a failed Node links to its own line from its log. */}
+            <a className="btn btn-ghost btn-xs" aria-label="Logs" href={logsHref({ run: run.id })}>
+              <ScrollText className="size-3.5" aria-hidden />Logs
+            </a>
+            <StopRunButton run={run} flowName={loaded.flow.name || run.flowId} overlay={overlay} />
+          </>
+        )}
         limits={limits}
         onLimitsChanged={refresh}
       />}
       {picked && (
         <NodeRunLog
           key={picked}
+          runId={run.id}
           nodeId={picked}
           node={nodeOf(picked)}
           status={overlay.nodes[picked]?.status}
@@ -131,6 +141,7 @@ const BADGE: Record<RunNodeStatus["kind"], string> = {
 }
 
 type LogProps = {
+  runId: string
   nodeId: string
   // Missing when the Flow shown is not the version that ran and no longer has the Node.
   node?: FlowNode
@@ -148,7 +159,7 @@ type LogProps = {
 }
 
 // What the picked Node did in this Run: the newest attempt unless another is picked.
-function NodeRunLog({ nodeId, node, status, attempts, attemptsUsed, totalUsd, limits, finished, onLimitsChanged, onClose }: LogProps) {
+function NodeRunLog({ runId, nodeId, node, status, attempts, attemptsUsed, totalUsd, limits, finished, onLimitsChanged, onClose }: LogProps) {
   const catalog = useCatalog()
   const [pickedAttempt, setPickedAttempt] = useState<number>()
   const index = Math.min(pickedAttempt ?? attempts.length - 1, attempts.length - 1)
@@ -164,6 +175,14 @@ function NodeRunLog({ nodeId, node, status, attempts, attemptsUsed, totalUsd, li
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 pt-2">
         {limits?.nodes[nodeId] && (
           <NodeLimits key={`${limits.runId}:${nodeId}`} runId={limits.runId} nodeId={nodeId} limits={limits.nodes[nodeId]} spentUsd={attempts.at(-1)?.costUsd ?? 0} totalUsd={totalUsd} attemptsUsed={attemptsUsed} finished={finished} onChanged={onLimitsChanged} />
+        )}
+        {status?.kind === "failed" && (
+          <div className="flex items-center gap-2">
+            <a className="btn btn-outline btn-xs" aria-label="Open in Logs" href={logsHref({ run: runId, node: nodeId })}>
+              <ScrollText className="size-3.5" aria-hidden />Open in Logs
+            </a>
+            <span className="text-xs opacity-60">this Node's line, filtered to this Run</span>
+          </div>
         )}
         {attempts.length > 1 && (
           <div role="group" aria-label="Attempt" className="join">

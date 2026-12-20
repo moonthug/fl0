@@ -153,6 +153,19 @@ describe("fl0 config", () => {
     expect(out).toMatch(/FL0_ROCKETCHAT_URL\s+https:\/\/chat\.example\.com\s+env/)
   })
 
+  it("gives the value of every variable it masks, for the Logs page to hide, and none it shows or that is too short", () => {
+    const dir = folder({ yaml: "", dotenv: "FL0_ROCKETCHAT_PASSWORD=from-dotenv-1234\nFL0_ROCKETCHAT_URL=https://chat.example.com\n" })
+    const env: NodeJS.ProcessEnv = { FL0_GITHUB_REPO: "acme/widgets-long-name", FL0_AUTH: "fake-auth-value", GH_TOKEN: "fake-gh-token-value", FL0_PIN: "1234", HOME: "/home/someone-long" }
+    const config = load(dir, env)
+    const values = config.secretValues(env)
+
+    expect(values).toEqual(expect.arrayContaining(["from-dotenv-1234", "https://chat.example.com", "fake-auth-value", "fake-gh-token-value"]))
+    expect(values).not.toContain("acme/widgets-long-name")
+    expect(values).not.toContain("1234")
+    expect(values).not.toContain("/home/someone-long")
+    expect(values.some(v => v.endsWith("fl0.sqlite"))).toBe(false)
+  })
+
   it("shows ChatGPT's folder from chatgpt.configDir, and its API key masked", () => {
     const dir = folder({ yaml: "chatgpt: { configDir: ~/.codex-team }\n", dotenv: "OPENAI_API_KEY=sk-fake-key\n" })
     const config = load(dir)

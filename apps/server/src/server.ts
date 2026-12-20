@@ -1,8 +1,8 @@
 // First, so the folder's fl0.yaml and .fl0/.env are in process.env before paths.ts and the adapters read it.
-import "./config/load.ts"
+import { config } from "./config/load.ts"
 import { homedir } from "node:os"
 import { serve } from "@hono/node-server"
-import { DbOwnedElsewhere, FlowVersions, openDb } from "@fl0/db"
+import { DbOwnedElsewhere, FlowVersions, WatcherLines, openDb } from "@fl0/db"
 import { SkillLibrary, channelRegistry } from "@fl0/engine"
 import { adapters } from "./adapters.ts"
 import { createServer } from "./app.ts"
@@ -45,10 +45,13 @@ await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()
 
-const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters } })
+const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters }, secrets: () => config.secretValues() })
 
+// Its starting and stopping show on the Logs page beside the watcher's lines.
+const serveLines = new WatcherLines(db)
 const server = serve({ fetch: app.fetch, port: PORT, hostname: HOST }, info => {
   console.log(`fl0 server on http://localhost:${info.port}`)
+  serveLines.append({ at: Date.now(), level: "info", kind: "start", message: `fl0 serve started on port ${info.port}` })
 })
 injectWebSocket(server)
 
@@ -59,6 +62,7 @@ for (const signal of STOP_SIGNALS) {
     if (stopping) return
     stopping = true
     void (async () => {
+      serveLines.append({ at: Date.now(), level: "info", kind: "stop", message: "fl0 serve stopped" })
       await waits.close("fl0 serve stopped")
       server.close()
       await runs.telemetry?.shutdown()

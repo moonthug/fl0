@@ -67,6 +67,15 @@ export function fakePlan() {
         case "get_project":
           if (args.projectKey !== "TST") throw new Error("itsaplan get_project failed (404): no project")
           return project
+        // Like the real get_issue: the issue with its links, a blocker read from the blocked one as kind blocks, inward.
+        case "get_issue": {
+          const issue = find(args.issueId)
+          const links = blocks.filter(([, x]) => x === issue.id).map(([b], n) => {
+            const blocker = find(b)
+            return { id: 900 + n, kind: "blocks", direction: "inward", issue: { id: blocker.id, identifier: blocker.identifier, columnId: blocker.columnId, archived: false } }
+          })
+          return { ...issue, links }
+        }
         case "get_issue_by_number": {
           const issue = issues.find(i => i.sequenceNumber === Number(args.sequenceNumber))
           if (!issue) throw new Error("itsaplan get_issue_by_number failed (404): not found")
