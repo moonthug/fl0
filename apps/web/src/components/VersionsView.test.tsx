@@ -51,7 +51,7 @@ beforeEach(() => {
     card17,
   ] : [
     card(15, "15aaaaaaaaaa", { succeeded: 2 }),
-    card(16, "15aaaaaaaaaa", { stopped: 1 }, { equivalentTo: 15 }),
+    card(16, "15aaaaaaaaaa", { stopped: 1 }),
     card17,
   ] }))
   version.mockImplementation(async (_id, v, hash) => ({ ...row(v, hash ?? ""), flow: v === 18 ? bugFixNext() : bugFix() }))
@@ -173,6 +173,8 @@ describe("VersionsView", () => {
     expect(host.querySelector("[data-compare]")?.className).toContain("hidden")
     expect(host.querySelector('select[aria-label="Compare from"]')).not.toBeNull()
     expect(host.querySelector('button[aria-label="Side by side"]')).not.toBeNull()
+    // The strip went with the pair it described.
+    expect(host.querySelector('[aria-label="Outcomes"]')).toBeNull()
   })
 })
 

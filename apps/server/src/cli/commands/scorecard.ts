@@ -1,7 +1,7 @@
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
 import { github } from "../../adapters.ts"
 import { dbOptions, dbPath } from "../../paths.ts"
-import { buildScorecard, finishedRunsOf, formatScorecard, nameGraphs, prStateFrom, scoreRun } from "../../scorecard.ts"
+import { formatScorecard, prStateFrom, scorecardOf } from "../../scorecard.ts"
 import { exits, type CliCommand } from "../command.ts"
 
 // fl0 scorecard <flowId>: one row per Flow version, so a change to the Flow can be read against the version before it.
@@ -13,14 +13,12 @@ async function scorecard(flowId: string, options: { last?: string }): Promise<nu
   }
   const db = openDb(dbPath, dbOptions)
   const log = new SqliteEventLog(db)
-  const runs = finishedRunsOf(log.runs(), flowId, last)
-  if (!runs.length) {
+  // The fold the canvas calls too, so fl0 scorecard and the Versions tab show the same rows.
+  const rows = await scorecardOf({ log, versions: new FlowVersions(db), flowId, ...(last !== undefined && { last }) }, prStateFrom(github.ops.readPullRequest))
+  if (!rows.length) {
     console.log(`no finished runs of ${flowId}`)
     return 0
   }
-  // Named as the canvas names them, so fl0 scorecard and the Versions tab show the same rows.
-  const scored = nameGraphs(runs.map(run => scoreRun(run, log.read(run.id))), new FlowVersions(db).list(flowId))
-  const rows = await buildScorecard(scored, prStateFrom(github.ops.readPullRequest))
   for (const line of formatScorecard(rows)) console.log(line)
 
   return 0

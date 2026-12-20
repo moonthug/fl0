@@ -59,7 +59,8 @@ export function VersionsView({ flowId }: { flowId: string }) {
             ? <span role="alert" className="text-xs text-error">Could not load these two versions: {graphError}</span>
             : !graphs && <span className="loading loading-spinner loading-xs" aria-label="Loading the two versions" />}
         </div>
-        {card && <div className="border-b border-base-300 p-2">{strip(drawn.pair)}</div>}
+        {/* Gone with the canvas when the picked pair fails, so the old pair's outcomes aren't read as the new one's. */}
+        {card && !graphError && <div className="border-b border-base-300 p-2">{strip(drawn.pair)}</div>}
         {/* Hidden, not unmounted, when the picked pair fails, so the old pair isn't read as it and the toggles survive the next pick. */}
         <div data-compare aria-busy={!graphs} className={graphError ? "hidden" : graphs ? "flex min-h-0 flex-1" : "flex min-h-0 flex-1 opacity-50"}>
           <CompareCanvas diff={drawn.diff} before={drawn.before} after={drawn.after} beforeLabel={label(drawn.pair.before)} afterLabel={label(drawn.pair.after)}

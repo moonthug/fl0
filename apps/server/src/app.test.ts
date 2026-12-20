@@ -8,7 +8,7 @@ import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { createApp } from "./app.ts"
-import { SMALL_SAMPLE, buildScorecard, finishedRunsOf, formatScorecard, scoreRun, type PrOutcome, type ScorecardRow } from "./scorecard.ts"
+import { SMALL_SAMPLE, formatScorecard, scorecardOf, type PrOutcome, type ScorecardRow } from "./scorecard.ts"
 import { FlowFolder, formatFlow } from "./flows.ts"
 import { stopRun } from "./stop.ts"
 import { processWaits } from "./waiting.ts"
@@ -861,7 +861,7 @@ describe("GET /api/flows/:id/scorecard", () => {
   it("returns one row per version and graph, the same rows fl0 scorecard prints", async () => {
     const res = await make().request("/api/flows/demo-flow/scorecard")
     const body = await res.json() as { smallSample: number; rows: ScorecardRow[] }
-    const expected = await buildScorecard(finishedRunsOf(log.runs(), "demo-flow").map(run => scoreRun(run, log.read(run.id))), async url => states[url])
+    const expected = await scorecardOf({ log, versions: new FlowVersions(openDb(":memory:")), flowId: "demo-flow" }, async url => states[url])
 
     expect(body.smallSample).toBe(SMALL_SAMPLE)
     expect(body.rows.map(r => [r.flowVersion, r.flowHash, r.runs])).toEqual([[1, undefined, 2], [2, "aaaaaaaaaaaa", 1], [2, "bbbbbbbbbbbb", 3]])
@@ -872,6 +872,21 @@ describe("GET /api/flows/:id/scorecard", () => {
       ["v2·aaaaaaa", "1", "1/1", "0/1", "0/1", "0/1", "-", "$4.00 / $4.00", "0s / 0s", "0/1", "1/1", "0/1"],
       ["v2·bbbbbbb", "3", "1/3", "1/3", "0/3", "1/3", "review (1)", "$1.00 / $5.00", "0s / 0s", "1/1", "0/1", "0/1"],
     ])
+  })
+
+  it("gives the same rows as fl0 scorecard's fold when a stored graph names a Run from before Runs named their graph", async () => {
+    const versions = new FlowVersions(openDb(":memory:"))
+    const { hash } = versions.see(Flow.parse({ ...handWritten, id: "demo-flow", version: 3 }), { source: "file" })
+    seed(3, hash!, "succeeded", opened(4, 2))
+    seed(3, undefined, "failed", failedAt("tests", 6))
+    const body = await (await createApp({ ...deps(), versions }).request("/api/flows/demo-flow/scorecard")).json() as { rows: ScorecardRow[] }
+    const folded = await scorecardOf({ log, versions, flowId: "demo-flow" }, async url => states[url])
+
+    expect(body.rows).toEqual(folded)
+    expect(body.rows.filter(r => r.flowVersion === 3).map(r => [r.flowHash, r.runs])).toEqual([[hash, 2]])
+    expect(await scorecardOf({ log, versions, flowId: "demo-flow", last: 2, merged: true }, async url => states[url])).toEqual(
+      ((await (await createApp({ ...deps(), versions }).request("/api/flows/demo-flow/scorecard?last=2&merged=1")).json()) as { rows: ScorecardRow[] }).rows,
+    )
   })
 
   it("reads each PR once however often the canvas asks", async () => {

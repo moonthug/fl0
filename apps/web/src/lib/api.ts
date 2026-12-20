@@ -146,8 +146,6 @@ export type VersionDetail = Omit<VersionSummary, "runs"> & { flow: Flow }
 export type ScorecardRow = {
   flowVersion: number
   flowHash?: string
-  // The oldest version with the same graph, so identical versions can be shown as one.
-  equivalentTo?: number
   runs: number
   statuses: { succeeded: number; failed: number; stuck: number; stopped: number }
   // statuses says how the Runs ended at the Node: failed at it, stuck in it, or stopped on it.

@@ -223,6 +223,23 @@ export async function buildScorecard(runs: ScoredRun[], prState: (url: string) =
 
 const share = (count: number, of: number) => (of < SMALL_SAMPLE ? `${count}/${of}` : `${Math.round((count / of) * 100)}%`)
 
+export type ScorecardSource = {
+  log: { runs(): RunSummary[]; read(runId: string): Stamped[] }
+  versions: { list(flowId: string): { version: number; hash: string | null }[] }
+  flowId: string
+  last?: number
+  // Fold versions with the same graph (≡) into one row before the medians are taken.
+  merged?: boolean
+}
+
+// The whole scorecard of a Flow, from its event log and stored graphs: the one fold fl0 scorecard and the canvas both call.
+export async function scorecardOf({ log, versions, flowId, last, merged = false }: ScorecardSource, prState: (url: string) => Promise<PrOutcome | undefined>): Promise<ScorecardRow[]> {
+  const graphs = versions.list(flowId)
+  const named = nameGraphs(finishedRunsOf(log.runs(), flowId, last).map(run => scoreRun(run, log.read(run.id))), graphs)
+
+  return buildScorecard(merged ? foldEquivalent(named, graphs) : named, prState)
+}
+
 function duration(ms: number): string {
   const sec = Math.round(ms / 1000)
   if (sec < 60) return `${sec}s`
