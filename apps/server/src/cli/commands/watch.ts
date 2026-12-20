@@ -41,6 +41,8 @@ async function watch(files: string[]): Promise<number> {
   }
   // Runs this watcher leaves waiting on a person stay its own while it runs, and are picked up again after a restart.
   const versions = new FlowVersions(openDb(dbPath, dbOptions))
+  // Each graph watched is history from the start, whether or not a run ever starts on it (ADR 0018).
+  for (const flow of flows) versions.see(flow, { source: "file" })
   const waits = processWaits("watch", openDb(dbPath, dbOptions), { engine, log, load: flowLoader(versions, folder), follow })
   // What each trigger has fired for is kept in this folder's database, so what arrived while nothing watched fires now.
   const seenDb = openDb(dbPath, dbOptions)

@@ -8,6 +8,8 @@ export type RunSummary = {
   id: string
   flowId: string
   flowVersion: number
+  // The graph the run started on, by hash; Runs from before ADR 0018 have none.
+  flowHash?: string
   status: RunStatus | "running" | "waiting"
   startedAt: string
   finishedAt?: string
@@ -72,9 +74,9 @@ export class SqliteEventLog implements EventLog {
     const last = new Map(this.db.select({ runId: events.runId, kind: events.kind }).from(events).where(inArray(events.seq, lastSeqs)).all().map(row => [row.runId, row.kind]))
 
     return started.map(row => {
-      const { runId, flowId, flowVersion, trigger, parent } = row.payload as Started
+      const { runId, flowId, flowVersion, flowHash, trigger, parent } = row.payload as Started
       const subject = runSubject(trigger)
-      const summary = { id: runId, flowId, flowVersion, startedAt: row.at, ...(subject && { subject }), ...(parent && { parent }) }
+      const summary = { id: runId, flowId, flowVersion, ...(flowHash && { flowHash }), startedAt: row.at, ...(subject && { subject }), ...(parent && { parent }) }
       const end = finished.get(runId)
       if (end) {
         const { status, overspentUsd, reason } = end.payload as Finished

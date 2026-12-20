@@ -125,8 +125,8 @@ class TracedEngine extends Engine {
     super(traced)
   }
 
-  override start(flow: Flow, trigger: unknown, parent?: RunParent): string {
-    const runId = super.start(flow, trigger, parent)
+  override start(flow: Flow, trigger: unknown, parent?: RunParent, flowHash?: string): string {
+    const runId = super.start(flow, trigger, parent, flowHash)
     this.tracer.trace(this.traced.log, runId, flow)
 
     return runId

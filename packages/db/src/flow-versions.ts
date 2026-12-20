@@ -1,57 +1,66 @@
-import { and, desc, eq } from "drizzle-orm"
-import { Flow } from "@fl0/graph"
+import { createHash } from "node:crypto"
+import { and, asc, desc, eq, getTableColumns, isNull, sql, type SQL } from "drizzle-orm"
+import { Flow, canonicalFlow } from "@fl0/graph"
 import type { Db } from "./client.ts"
 import { flows, runFlows } from "./schema.ts"
 
 export type FlowSource = "canvas" | "file" | "git" | "restore" | "run"
 
 // Where a version came from; the rest of the history row is filled from the Flow itself.
-export type VersionOrigin = { source: FlowSource; by?: string; note?: string; parentVersion?: number }
+export type VersionOrigin = { source: FlowSource; by?: string; note?: string; parentVersion?: number; parentHash?: string }
 
 export type FlowVersion = {
   id: string
   version: number
   flow: Flow
+  // Null only for a row from before graphs were hashed whose graph no longer parses.
+  hash: string | null
   savedAt: string
   source: FlowSource | null
   by: string | null
   note: string | null
   parentVersion: number | null
+  parentHash: string | null
 }
 
 // A version as the history lists it, without its graph.
 export type FlowVersionSummary = Omit<FlowVersion, "id" | "flow">
 
-// Every saved version of every Flow; the file in flows/ is the live one, these rows are its history.
+// What tells one graph from another: the first 12 hex characters of the sha256 of its canonical form (ADR 0018).
+export const flowHash = (flow: Flow): string => createHash("sha256").update(canonicalFlow(flow)).digest("hex").slice(0, 12)
+
+type Row = typeof flows.$inferSelect & { rowid: number }
+
+// Every graph seen for every Flow, told apart by version and hash; the file is the live one, these rows are its history.
 export class FlowVersions {
   constructor(private readonly db: Db) {}
 
-  // A canvas save; a version a run recorded first keeps that graph, as runs waiting on it resume on it.
-  record(flow: Flow, origin: VersionOrigin): FlowVersion {
-    const row = {
-      id: flow.id,
-      version: flow.version,
-      graph: flow,
-      savedAt: new Date().toISOString(),
-      source: origin.source,
-      by: origin.by ?? null,
-      note: origin.note ?? null,
-      parentVersion: origin.parentVersion ?? null,
-    }
-    this.db.insert(flows).values(row).onConflictDoNothing().run()
-    const { graph: _, ...version } = row
+  // Records the graph unless the history has its (id, version, hash), and returns the stored row: the unique index settles two processes racing.
+  see(flow: Flow, origin: VersionOrigin): FlowVersion {
+    // Rows from before graphs were hashed get theirs first, so seeing their graph again doesn't record it twice.
+    this.select(and(eq(flows.id, flow.id), eq(flows.version, flow.version), isNull(flows.hash)))
+    const hash = flowHash(parsed(flow))
+    this.db
+      .insert(flows)
+      .values({
+        id: flow.id,
+        version: flow.version,
+        graph: flow,
+        hash,
+        savedAt: new Date().toISOString(),
+        source: origin.source,
+        by: origin.by ?? null,
+        note: origin.note ?? null,
+        parentVersion: origin.parentVersion ?? null,
+        parentHash: origin.parentHash ?? null,
+      })
+      .onConflictDoNothing()
+      .run()
 
-    return { ...version, flow }
+    return this.get(flow.id, flow.version, hash)!
   }
 
-  // Records the version unless the history has it, and returns what the history holds: the unique index settles two processes racing.
-  recordOnce(flow: Flow, origin: VersionOrigin): FlowVersion {
-    this.record(flow, origin)
-
-    return this.get(flow.id, flow.version)!
-  }
-
-  // Keeps a run's own graph, for a run started on a graph the history doesn't hold under that version.
+  // Kept for Runs started before run.started named its graph by hash; new Runs don't pin.
   pinRun(runId: string, flow: Flow): void {
     this.db.insert(runFlows).values({ runId, graph: flow }).onConflictDoNothing().run()
   }
@@ -63,33 +72,47 @@ export class FlowVersions {
   }
 
   list(id: string): FlowVersion[] {
-    return this.db.select().from(flows).where(eq(flows.id, id)).orderBy(desc(flows.version)).all().map(toVersion)
+    return this.select(eq(flows.id, id), desc(flows.version))
   }
 
-  get(id: string, version: number): FlowVersion | undefined {
-    const row = this.db.select().from(flows).where(and(eq(flows.id, id), eq(flows.version, version))).get()
+  // With a hash, that graph; without one, the first graph seen for the version.
+  get(id: string, version: number, hash?: string): FlowVersion | undefined {
+    const same = and(eq(flows.id, id), eq(flows.version, version))
 
-    return row && toVersion(row)
+    return this.select(hash ? and(same, eq(flows.hash, hash)) : same)[0]
+  }
+
+  // Oldest first within a version; a row read without a hash gets it written once, into that column only.
+  private select(where: SQL | undefined, order: SQL = asc(flows.version)): FlowVersion[] {
+    const rows: Row[] = this.db
+      .select({ ...getTableColumns(flows), rowid: sql<number>`rowid` })
+      .from(flows)
+      .where(where)
+      .orderBy(order, asc(flows.savedAt), sql`rowid`)
+      .all()
+
+    return rows.map(row => this.toVersion(row))
+  }
+
+  private toVersion(row: Row): FlowVersion {
+    const result = Flow.safeParse(row.graph)
+    const flow = result.success ? result.data : (row.graph as Flow)
+    let hash = row.hash
+    if (hash === null && result.success) {
+      hash = flowHash(result.data)
+      this.db.update(flows).set({ hash }).where(and(sql`rowid = ${row.rowid}`, isNull(flows.hash))).run()
+    }
+
+    return { id: row.id, version: row.version, flow, hash, savedAt: row.savedAt, source: row.source, by: row.by, note: row.note, parentVersion: row.parentVersion, parentHash: row.parentHash }
   }
 }
 
-export const versionSummary = ({ version, savedAt, source, by, note, parentVersion }: FlowVersion): FlowVersionSummary => ({ version, savedAt, source, by, note, parentVersion })
+export const versionSummary = ({ version, hash, savedAt, source, by, note, parentVersion, parentHash }: FlowVersion): FlowVersionSummary => ({ version, hash, savedAt, source, by, note, parentVersion, parentHash })
 
-// Parsed on the way out, which migrates it, so a version saved in an older format reads in today's; the row is never rewritten.
+// Parsed on the way out, which migrates it, so a version saved in an older format reads in today's; the row's graph is never rewritten.
 // One that doesn't parse, such as one from a newer format, is returned as stored rather than lost from the history.
 const parsed = (graph: unknown): Flow => {
   const result = Flow.safeParse(graph)
 
   return result.success ? result.data : (graph as Flow)
 }
-
-const toVersion = (row: typeof flows.$inferSelect): FlowVersion => ({
-  id: row.id,
-  version: row.version,
-  flow: parsed(row.graph),
-  savedAt: row.savedAt,
-  source: row.source,
-  by: row.by,
-  note: row.note,
-  parentVersion: row.parentVersion,
-})
