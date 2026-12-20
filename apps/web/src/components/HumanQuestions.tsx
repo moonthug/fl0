@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import { api, socketUrl } from "../lib/api.ts"
+import { useRuns } from "../lib/useRuns.ts"
 import { AnswerControls } from "./AnswerControls.tsx"
 import type { HumanAnswer } from "@fl0/graph"
 import { alsoAskedOn, pendingQuestions, type Question, type RunEventLite } from "../lib/questions.ts"
-
-// How often to look for runs started since, from the canvas, the CLI or a watch.
-const POLL_MS = 5000
 
 const keyOf = (q: Question) => `${q.runId}/${q.nodeId}`
 
@@ -21,6 +19,18 @@ export function HumanQuestions() {
   const sockets = useRef(new Map<string, WebSocket>())
   const dialog = useRef<HTMLDialogElement>(null)
 
+  // The page's one poll of the Runs, so this banner adds no reads of its own.
+  const { runs } = useRuns()
+
+  useEffect(() => {
+    const open = sockets.current
+
+    return () => {
+      open.forEach(ws => ws.close())
+      open.clear()
+    }
+  }, [])
+
   useEffect(() => {
     const open = sockets.current
     const watch = (runId: string) => {
@@ -32,21 +42,8 @@ export function HumanQuestions() {
       ws.onmessage = m => setEvents(prev => ({ ...prev, [runId]: [...(prev[runId] ?? []), JSON.parse(m.data as string) as RunEventLite] }))
       ws.onclose = () => open.delete(runId)
     }
-    const poll = () =>
-      api.runs()
-        .then(runs => runs.filter(r => r.status === "running" || r.status === "waiting").forEach(r => watch(r.id)))
-        // A server without an engine has no runs to ask about.
-        .catch(() => {})
-
-    poll()
-    const timer = setInterval(poll, POLL_MS)
-
-    return () => {
-      clearInterval(timer)
-      open.forEach(ws => ws.close())
-      open.clear()
-    }
-  }, [])
+    runs.filter(r => r.status === "running" || r.status === "waiting").forEach(r => watch(r.id))
+  }, [runs])
 
   const questions = pendingQuestions(events)
   const asked = open && questions.find(q => q.runId === open.runId && q.nodeId === open.nodeId)

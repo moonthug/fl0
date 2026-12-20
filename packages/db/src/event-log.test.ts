@@ -13,6 +13,20 @@ describe("SqliteEventLog", () => {
     expect(log.read("r1")[1]).toMatchObject({ output: { ok: true }, costUsd: 0.5 })
   })
 
+  it("lists the Runs again only once an event is added, by this process or another on the same database", () => {
+    const db = openDb(":memory:")
+    const log = new SqliteEventLog(db)
+    const watcher = new SqliteEventLog(db)
+    log.append({ kind: "run.started", runId: "r1", flowId: "f", flowVersion: 1, trigger: {} })
+
+    const first = log.runs()
+    expect(log.runs()).toBe(first)
+
+    watcher.append({ kind: "run.finished", runId: "r1", status: "succeeded" })
+    expect(log.runs()).not.toBe(first)
+    expect(log.runs()[0]!.status).toBe("succeeded")
+  })
+
   it("finds a Run's child Runs, oldest first, and lists each with its parent", () => {
     const log = new SqliteEventLog(openDb(":memory:"))
     const start = (runId: string, parent?: { runId: string; nodeId: string; index: number; visit: number }) => log.append({ kind: "run.started", runId, flowId: "f", flowVersion: 1, trigger: {}, ...(parent && { parent }) })
