@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { diffFlows, type Flow } from "@fl0/graph"
 import type { VersionSummary } from "./api.ts"
 import { bugFix, bugFixNext } from "./versions.fixtures.ts"
-import { collapse, compareView, defaultPair, diffStates, sideStates, summary, versionRows } from "./versions.ts"
+import { collapse, compareView, defaultPair, ordered, diffStates, sideStates, summary, versionRows } from "./versions.ts"
 
 const row = (version: number, hash: string, rest: Partial<VersionSummary> = {}): VersionSummary => ({
   version, hash, savedAt: "2026-12-20T10:00:00.000Z", source: "canvas", by: null, note: null, parentVersion: version - 1 || null, parentHash: null, runs: 0, ...rest,
@@ -58,8 +58,26 @@ describe("defaultPair", () => {
     expect(defaultPair(versionRows([row(1, "a", { parentVersion: null }), row(1, "b", { parentVersion: null })]))).toEqual({ before: { version: 1, hash: "b" }, after: { version: 1, hash: "a" } })
   })
 
+  it("never picks a graph that didn't parse beside another of its version, as no hash can ask for it", () => {
+    const rows = versionRows([row(2, null as unknown as string), row(2, "b"), row(1, "c")])
+
+    expect(rows.map(r => r.comparable)).toEqual([false, true, true])
+    expect(defaultPair(rows)).toEqual({ before: { version: 1, hash: "c" }, after: { version: 2, hash: "b" } })
+    expect(versionRows([row(3, null as unknown as string)])[0]!.comparable).toBe(true)
+  })
+
   it("has nothing to compare with one version", () => {
     expect(defaultPair(versionRows([row(1, "a")]))).toBeUndefined()
+  })
+})
+
+describe("ordered", () => {
+  it("puts the older version first, whichever picker chose it", () => {
+    const v = (version: number, hash: string) => ({ version, hash })
+
+    expect(ordered({ before: v(18, "a"), after: v(16, "b") })).toEqual({ before: v(16, "b"), after: v(18, "a") })
+    expect(ordered({ before: v(16, "b"), after: v(18, "a") })).toEqual({ before: v(16, "b"), after: v(18, "a") })
+    expect(ordered({ before: v(15, "b"), after: v(15, "c") })).toEqual({ before: v(15, "b"), after: v(15, "c") })
   })
 })
 
@@ -90,6 +108,13 @@ describe("summary", () => {
     expect(s.prompts).toEqual({ changed: 1, added: 2, removed: 1 })
     const budget = bugFix().policy.budgetUsd
     expect(s.policy).toEqual([{ path: "budgetUsd", before: budget, after: budget + 1 }])
+  })
+
+  it("lists a long policy text, such as a guard, with the lines it gained and lost", () => {
+    const guard = (word: string) => bugFix({ policy: { ...bugFix().policy, guard: [`^(?!.*(${word}|alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india|juliet|kilo|lima)).*$`] } })
+    const s = summary(diffFlows(guard("deploy"), guard("release")))
+
+    expect(s.policy).toEqual([{ path: expect.stringMatching(/^guard/), added: 1, removed: 1 }])
   })
 
   it("counts a short one-line prompt change, which diffFlows gives as a value, as one line out and one in", () => {

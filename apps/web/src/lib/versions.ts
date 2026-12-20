@@ -6,6 +6,8 @@ export type VersionRow = VersionSummary & {
   twoGraphs: boolean
   // The earliest older version with the same graph.
   equals?: number
+  // A graph that didn't parse has no hash, so it can be asked for only when it is its version's one graph.
+  comparable: boolean
   label: string
 }
 
@@ -27,7 +29,9 @@ export function versionRows(all: VersionSummary[]): VersionRow[] {
     const older = s.hash ? summaries.filter(o => o.version < s.version && o.hash === s.hash) : []
     const equals = older.length ? Math.min(...older.map(o => o.version)) : undefined
 
-    return { ...s, twoGraphs, ...(equals !== undefined && { equals }), label: twoGraphs && s.hash ? `v${s.version}·${s.hash.slice(0, 6)}` : `v${s.version}` }
+    const comparable = s.hash !== null || (perVersion.get(s.version) ?? 0) === 1
+
+    return { ...s, twoGraphs, comparable, ...(equals !== undefined && { equals }), label: twoGraphs && s.hash ? `v${s.version}·${s.hash.slice(0, 6)}` : `v${s.version}` }
   })
 }
 
@@ -42,7 +46,8 @@ export function collapse(rows: VersionRow[], keep: number): { shown: VersionRow[
 const ref = (r: VersionRow): VersionRef => ({ version: r.version, hash: r.hash })
 
 // The newest version against the one it was saved from, or the version below it when it names none.
-export function defaultPair(rows: VersionRow[]): { before: VersionRef; after: VersionRef } | undefined {
+export function defaultPair(all: VersionRow[]): { before: VersionRef; after: VersionRef } | undefined {
+  const rows = all.filter(r => r.comparable)
   const newest = rows[0]
   if (!newest) return undefined
   const named = newest.parentVersion === null ? undefined
@@ -51,6 +56,11 @@ export function defaultPair(rows: VersionRow[]): { before: VersionRef; after: Ve
   const parent = named ?? rows.find(r => r.version < newest.version) ?? rows.find(r => r.version === newest.version && r.hash !== newest.hash)
 
   return parent && { before: ref(parent), after: ref(newest) }
+}
+
+// The older version as `before`, so added and removed keep their meaning; two graphs of one version stay as picked.
+export function ordered(pair: { before: VersionRef; after: VersionRef }): { before: VersionRef; after: VersionRef } {
+  return pair.before.version > pair.after.version ? { before: pair.after, after: pair.before } : pair
 }
 
 // Node and Edge ids by state; a move alone counts only when layout changes are shown.
@@ -106,7 +116,8 @@ export type DiffSummary = {
   nodes: { added: number; removed: number; changed: number }
   edges: { added: number; removed: number }
   prompts: { changed: number; added: number; removed: number }
-  policy: { path: string; before: unknown; after: unknown }[]
+  // A long text, such as a guard, comes as hunks, so it gives the lines it gained and lost.
+  policy: ({ path: string; before: unknown; after: unknown } | { path: string; added: number; removed: number })[]
 }
 
 export function summary(diff: FlowDiff): DiffSummary {
@@ -118,7 +129,11 @@ export function summary(diff: FlowDiff): DiffSummary {
     nodes: { added: diff.nodes.added.length, removed: diff.nodes.removed.length, changed: diff.nodes.changed.length },
     edges: { added: diff.edges.added.length, removed: diff.edges.removed.length },
     prompts: { changed: prompts.length, added: lines.filter(l => l.op === "add").length, removed: lines.filter(l => l.op === "del").length },
-    policy: diff.policy.flatMap(f => (f.kind === "value" ? [{ path: f.path, before: f.before, after: f.after }] : [])),
+    policy: diff.policy.map(f => {
+      if (f.kind === "value") return { path: f.path, before: f.before, after: f.after }
+      const changed = f.hunks.flatMap(h => h.lines)
+      return { path: f.path, added: changed.filter(l => l.op === "add").length, removed: changed.filter(l => l.op === "del").length }
+    }),
   }
 }
 

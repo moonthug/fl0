@@ -37,7 +37,9 @@ export function VersionDiffSummary({ diff, before, after, beforeLabel, afterLabe
         <Card title="Policy">
           {s.policy.length ? s.policy.map(p => (
             <span key={p.path} className="flex items-center gap-1 text-sm">
-              {p.path} <span className="badge badge-sm badge-soft badge-error">{shown(p.before)}</span>→<span className="badge badge-sm badge-soft badge-success">{shown(p.after)}</span>
+              {p.path} {"added" in p
+                ? <><span className="text-success">+{p.added}</span><span className="text-error">−{p.removed}</span><span className="text-xs opacity-70">lines</span></>
+                : <><span className="badge badge-sm badge-soft badge-error">{shown(p.before)}</span>→<span className="badge badge-sm badge-soft badge-success">{shown(p.after)}</span></>}
             </span>
           )) : <span className="text-sm font-normal opacity-50">unchanged</span>}
         </Card>

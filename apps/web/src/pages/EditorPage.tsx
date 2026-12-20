@@ -217,6 +217,8 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
 
   function newFlow() {
     const flow = emptyFlow(list.map(f => f.id))
+    // A new Flow has no versions, and saving it shouldn't jump to them.
+    setTab("canvas")
     show(undefined)
     setEntry(undefined)
     start(flow)

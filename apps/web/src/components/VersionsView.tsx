@@ -1,7 +1,7 @@
 import { ArrowLeft, ArrowRight, Layers } from "lucide-react"
 import { useState } from "react"
 import { useVersions, type Pair } from "../lib/useVersions.ts"
-import type { VersionRef, VersionRow } from "../lib/versions.ts"
+import { ordered, type VersionRef, type VersionRow } from "../lib/versions.ts"
 import { CompareCanvas } from "./CompareCanvas.tsx"
 import { VersionDiffSummary } from "./VersionDiffSummary.tsx"
 import { VersionsPanel } from "./VersionsPanel.tsx"
@@ -29,11 +29,11 @@ export function VersionsView({ flowId }: { flowId: string }) {
   const label = (ref: VersionRef) => rows.find(r => r.version === ref.version && r.hash === ref.hash)?.label ?? `v${ref.version}`
   const pick = (which: "before" | "after", key: string) => {
     const row = rows.find(r => keyOf(r) === key)
-    if (row && pair) setPair({ ...pair, [which]: refOf(row) })
+    if (row && pair) setPair(ordered({ ...pair, [which]: refOf(row) }))
   }
   const picker = (which: "before" | "after") => pair && (
     <select aria-label={which === "before" ? "Compare from" : "Compare to"} className="select select-xs w-28 font-mono" value={keyOf(pair[which])} onChange={e => pick(which, e.target.value)}>
-      {rows.map(r => <option key={keyOf(r)} value={keyOf(r)}>{r.label}</option>)}
+      {rows.map(r => <option key={keyOf(r)} value={keyOf(r)} disabled={!r.comparable}>{r.label}</option>)}
     </select>
   )
   const note = pair && rows.find(r => r.version === pair.after.version && r.hash === pair.after.hash)?.note

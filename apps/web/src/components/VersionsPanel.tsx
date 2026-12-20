@@ -45,7 +45,7 @@ export function VersionsPanel({ rows, before, after, onPick }: Props) {
           const mark = same(row, before) ? "A" : same(row, after) ? "B" : undefined
           return (
             <li key={`${row.version}:${row.hash}`} data-version={row.label} className={mark ? "border-l-2 border-primary bg-base-300/60" : "border-l-2 border-transparent"}>
-              <button type="button" className="flex w-full items-start gap-3 px-4 py-2 text-left hover:bg-base-300/40" onClick={() => onPick(row)} aria-pressed={Boolean(mark)}>
+              <button type="button" className="flex w-full items-start gap-3 px-4 py-2 text-left hover:bg-base-300/40" onClick={() => onPick(row)} disabled={!row.comparable} aria-pressed={Boolean(mark)}>
                 <span className={mark ? "mt-0.5 grid size-4 shrink-0 place-items-center rounded-sm bg-primary text-[10px] font-bold text-primary-content" : "mt-0.5 size-4 shrink-0 rounded-sm border border-base-content/30"}>{mark ?? ""}</span>
                 <span className="w-16 shrink-0 font-mono text-sm font-semibold">
                   v{row.version}
@@ -59,6 +59,7 @@ export function VersionsPanel({ rows, before, after, onPick }: Props) {
                     <span title={row.savedAt}>{ago(row.savedAt)}</span>
                     {row.parentVersion !== null && <span>· from v{row.parentVersion}</span>}
                     {row.equals !== undefined && <span className="badge badge-sm badge-ghost" title={`The same graph as v${row.equals}`}>≡ v{row.equals}</span>}
+                    {row.hash === null && <span className="badge badge-sm badge-soft badge-error" title="This graph no longer reads as a Flow">unreadable</span>}
                     {row.twoGraphs && <span className="badge badge-sm badge-soft badge-warning" title="Two graphs were seen under this version">⚠ 2 graphs</span>}
                   </span>
                 </span>

@@ -26,6 +26,7 @@ vi.mock("../components/SaveButton.tsx", () => ({
     return null
   },
 }))
+vi.mock("../components/VersionsView.tsx", () => ({ VersionsView: () => <div data-versions /> }))
 vi.mock("../components/Inspector.tsx", () => ({ Inspector: () => null }))
 vi.mock("../components/Palette.tsx", () => ({ Palette: () => null, NODE_DRAG_TYPE: "x" }))
 // The canvas needs a real layout engine; what it is given is checked through the page around it.
@@ -119,6 +120,25 @@ describe("EditorPage", () => {
 
     await act(async () => saved(flowNamed("fresh")))
     expect(onFlow).toHaveBeenLastCalledWith("fresh")
+  })
+
+  it("goes back to the canvas for a new Flow, and stays there once it is saved", async () => {
+    await show("a")
+    await act(async () => button("Versions").click())
+    expect(host.querySelector("[data-versions]")).not.toBeNull()
+
+    await act(async () => button("New Flow").click())
+    await show()
+    const onCanvas = () => {
+      expect(host.querySelector("[data-versions]")).toBeNull()
+      expect(button("Canvas").getAttribute("aria-pressed")).toBe("true")
+      expect(button("Versions").getAttribute("aria-pressed")).toBe("false")
+    }
+    onCanvas()
+
+    await act(async () => saved(flowNamed("fresh")))
+    await show("fresh")
+    onCanvas()
   })
 
   it("shows no Run over the canvas", async () => {
