@@ -26,7 +26,7 @@ export function repick(pair: Pair, row: VersionRow): Pair {
 export function VersionsView({ flowId }: { flowId: string }) {
   const { rows, error, graphError, pair, setPair, graphs, diff } = useVersions(flowId)
   const [merged, setMerged] = useState(false)
-  const card = useScorecard(flowId, merged)
+  const { card, error: cardError } = useScorecard(flowId, merged)
   const [onCanvas, setOnCanvas] = useState(false)
   // The last pair drawn stays on the canvas while the next loads, so its toggles, picked Node and viewport survive a new pick.
   const [drawn, setDrawn] = useState<{ diff: FlowDiff; before: Flow; after: Flow; pair: Pair }>()
@@ -72,7 +72,7 @@ export function VersionsView({ flowId }: { flowId: string }) {
   return (
     <div className="flex min-h-0 flex-1">
       <VersionsPanel rows={rows} before={pair?.before} after={pair?.after} onPick={row => pair && setPair(repick(pair, row))}
-        {...(card && { outcome: outcome, merged, onMerged: setMerged })} />
+        merged={merged} onMerged={setMerged} {...(card && { outcome })} />
       <section className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
         {pair ? (
           <>
@@ -81,6 +81,7 @@ export function VersionsView({ flowId }: { flowId: string }) {
               {note && <span className="truncate opacity-80">{note}</span>}
               <button type="button" className="btn btn-primary btn-sm ml-auto" disabled={!graphs} onClick={() => setOnCanvas(true)}><Layers size={14} aria-hidden />Compare on canvas</button>
             </div>
+            {cardError && <p role="alert" className="text-sm text-error">Could not load how Runs ended: {cardError}</p>}
             {strip(pair)}
             {graphError
               ? <p role="alert" className="text-sm text-error">Could not load these two versions: {graphError}</p>

@@ -8,7 +8,8 @@ export function OutcomeBar({ row, className = "h-1.5 w-24" }: { row: ScorecardRo
     { runs: failed + stuck, cls: "bg-error" },
     { runs: stopped, cls: "bg-base-content/30" },
   ]
-  const label = `${succeeded} succeeded, ${failed + stuck} failed, ${stopped} stopped`
+  // Stuck shares failed's red, but is counted apart, as fl0 scorecard counts it.
+  const label = `${succeeded} succeeded, ${failed} failed, ${stuck} stuck, ${stopped} stopped`
 
   return (
     <span data-outcome-bar role="img" aria-label={label} title={label} className={`flex shrink-0 gap-px overflow-hidden rounded-full ${className}`}>

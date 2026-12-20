@@ -1,7 +1,7 @@
 import type { RunSummary } from "@fl0/db"
 import type { RunEvent, RunStatus, Stamped } from "@fl0/engine"
 import { describe, expect, it } from "vitest"
-import { SMALL_SAMPLE, buildScorecard, cachedPrState, finishedRunsOf, foldEquivalent, formatScorecard, parsePrUrl, prStateFrom, scoreRun, type PrOutcome, type ScoredRun } from "./scorecard.ts"
+import { SMALL_SAMPLE, buildScorecard, cachedPrState, finishedRunsOf, foldEquivalent, nameGraphs, formatScorecard, parsePrUrl, prStateFrom, scoreRun, type PrOutcome, type ScoredRun } from "./scorecard.ts"
 
 // Omit over a union keeps only the keys every member has, so each node event is taken apart on its own.
 type Step = Extract<RunEvent, { kind: `node.${string}` }> extends infer E ? (E extends unknown ? Omit<E, "runId"> : never) : never
@@ -280,6 +280,21 @@ describe("cachedPrState", () => {
     expect(asked).toEqual([pr(1), pr(2)])
   })
 
+  it("reads an open PR again next time, since it may yet merge", async () => {
+    const asked: string[] = []
+    const answers: (PrOutcome | undefined)[] = ["open", undefined, "merged", "closed"]
+    const prState = cachedPrState(async url => {
+      asked.push(url)
+      return answers.shift()
+    })
+
+    expect(await prState(pr(1))).toBe("open")
+    expect(await prState(pr(1))).toBeUndefined()
+    expect(await prState(pr(1))).toBe("merged")
+    expect(await prState(pr(1))).toBe("merged")
+    expect(asked).toHaveLength(3)
+  })
+
   it("forgets a read that failed, so the next asks again", async () => {
     let calls = 0
     const prState = cachedPrState(async () => {
@@ -304,7 +319,7 @@ describe("foldEquivalent", () => {
     expect(apart.map(r => [r.flowVersion, r.costUsd.median])).toEqual([[1, 11], [1, 1], [2, 5], [3, 7]])
     expect(together.map(r => [r.flowVersion, r.flowHash, r.versions, r.runs, r.costUsd.median])).toEqual([
       [1, "aaaaaaaaaaaa", [1, 2], 5, 6],
-      [3, "cccccccccccc", undefined, 1, 7],
+      [3, "cccccccccccc", [3], 1, 7],
     ])
   })
 
@@ -313,5 +328,30 @@ describe("foldEquivalent", () => {
     const run = scored(4, "succeeded", 1, [], "t")
 
     expect(foldEquivalent([run], twoGraphs)).toEqual([run])
+  })
+})
+
+describe("foldEquivalent with Runs on only one of two ≡ versions", () => {
+  it("lists every version with the graph on the row, so each finds it", async () => {
+    const graphs = [{ version: 2, hash: "aaaaaaaaaaaa" }, { version: 1, hash: "aaaaaaaaaaaa" }]
+    const rows = await buildScorecard(foldEquivalent([scored(2, "succeeded", 1, [], "t", "aaaaaaaaaaaa")], graphs), async () => undefined)
+
+    expect(rows.map(r => [r.flowVersion, r.versions, r.runs])).toEqual([[1, [1, 2], 1]])
+  })
+})
+
+describe("nameGraphs", () => {
+  it("counts a Run from before Runs named their graph under its version's one graph, so a version's old and new Runs make one row", async () => {
+    const graphs = [{ version: 1, hash: "aaaaaaaaaaaa" }, { version: 2, hash: "bbbbbbbbbbbb" }, { version: 2, hash: "cccccccccccc" }]
+    const runs = [
+      scored(1, "succeeded", 1, [], "t", "aaaaaaaaaaaa"),
+      scored(1, "failed", 1, [], "t"),
+      scored(2, "succeeded", 1, [], "t", "bbbbbbbbbbbb"),
+      scored(2, "failed", 1, [], "t"),
+    ]
+    const rows = await buildScorecard(nameGraphs(runs, graphs), async () => undefined)
+
+    // v2 had two graphs, so its unnamed Run can't be put on either and keeps a row of its own.
+    expect(rows.map(r => [r.flowVersion, r.flowHash, r.runs])).toEqual([[1, "aaaaaaaaaaaa", 2], [2, undefined, 1], [2, "bbbbbbbbbbbb", 1]])
   })
 })

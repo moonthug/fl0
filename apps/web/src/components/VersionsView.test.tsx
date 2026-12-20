@@ -184,7 +184,7 @@ describe("VersionsView outcomes", () => {
     await mount()
     const v17 = rows().find(r => r.dataset.version === "v17")!
 
-    expect(bar("v17")).toBe("3 succeeded, 1 failed, 0 stopped")
+    expect(bar("v17")).toBe("3 succeeded, 1 failed, 0 stuck, 0 stopped")
     expect(v17.textContent).toContain("$4.10")
     expect(bar("v14")).toBeUndefined()
   })
@@ -224,14 +224,25 @@ describe("VersionsView outcomes", () => {
 
   it("asks the server to fold versions with the same graph when ≡ is switched on, and shows its row on each", async () => {
     await mount()
-    expect(bar("v16")).toBe("0 succeeded, 0 failed, 1 stopped")
+    expect(bar("v16")).toBe("0 succeeded, 0 failed, 0 stuck, 1 stopped")
     const toggle = host.querySelector<HTMLInputElement>('input[aria-label="Merge identical versions"]')!
     click(toggle)
     await act(async () => {})
 
     expect(scorecard).toHaveBeenLastCalledWith("bug-fix", { last: 60, merged: true })
-    expect(bar("v16")).toBe("2 succeeded, 0 failed, 1 stopped")
-    expect(bar("v15·15aaaa")).toBe("2 succeeded, 0 failed, 1 stopped")
+    expect(bar("v16")).toBe("2 succeeded, 0 failed, 0 stuck, 1 stopped")
+    expect(bar("v15·15aaaa")).toBe("2 succeeded, 0 failed, 0 stuck, 1 stopped")
     expect(rows().find(r => r.dataset.version === "v16")!.textContent).toContain("$2.50")
+  })
+
+  it("says when the outcomes couldn't be loaded, and doesn't show the unmerged ones as merged", async () => {
+    await mount()
+    scorecard.mockRejectedValue(new Error("boom"))
+    click(host.querySelector<HTMLInputElement>('input[aria-label="Merge identical versions"]')!)
+    await act(async () => {})
+
+    expect(bar("v16")).toBeUndefined()
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("Could not load how Runs ended: boom")
+    expect(rows().length).toBeGreaterThan(0)
   })
 })

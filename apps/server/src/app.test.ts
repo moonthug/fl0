@@ -842,18 +842,20 @@ describe("GET /api/flows/:id/scorecard", () => {
     const same = graph(1)
     graph(2)
     const other = graph(3, "Other")
-    const cost = (flowVersion: number, flowHash: string, usd: number) => {
+    const cost = (flowVersion: number, flowHash: string | undefined, usd: number) => {
       const runId = `same-${++n}`
-      log.append({ kind: "run.started", runId, flowId: "same-flow", flowVersion, flowHash, trigger: {} } as never)
+      log.append({ kind: "run.started", runId, flowId: "same-flow", flowVersion, ...(flowHash && { flowHash }), trigger: {} } as never)
       log.append({ kind: "node.finished", runId, nodeId: "a", output: "", costUsd: usd } as never)
       log.append({ kind: "run.finished", runId, status: "succeeded" } as never)
     }
-    cost(1, same, 1); cost(1, same, 10); cost(1, same, 11); cost(2, same, 5); cost(2, same, 6); cost(3, other, 7)
+    cost(1, same, 1); cost(1, same, 10); cost(1, same, 11); cost(2, same, 5); cost(2, same, 6); cost(3, other, 7); cost(3, undefined, 9)
     const app = createApp({ ...deps(), versions })
     const read = async (path: string) => ((await (await app.request(path)).json()) as { rows: ScorecardRow[] }).rows
 
     expect((await read("/api/flows/same-flow/scorecard")).map(r => [r.flowVersion, r.costUsd.median])).toEqual([[1, 10], [2, 5], [3, 7]])
-    expect((await read("/api/flows/same-flow/scorecard?merged=1")).map(r => [r.flowVersion, r.versions, r.runs, r.costUsd.median])).toEqual([[1, [1, 2], 5, 6], [3, undefined, 1, 7]])
+    // v3's Run from before Runs named their graph counts with its named one, in one row.
+    expect((await read("/api/flows/same-flow/scorecard")).map(r => [r.flowVersion, r.runs])).toEqual([[1, 3], [2, 2], [3, 2]])
+    expect((await read("/api/flows/same-flow/scorecard?merged=1")).map(r => [r.flowVersion, r.versions, r.runs, r.costUsd.median])).toEqual([[1, [1, 2], 5, 6], [3, [3], 2, 7]])
   })
 
   it("returns one row per version and graph, the same rows fl0 scorecard prints", async () => {

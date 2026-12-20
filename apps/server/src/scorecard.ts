@@ -15,8 +15,8 @@ export type ScoredRun = {
   // The node a Run that didn't succeed ended at.
   endedAt?: string
   prUrl?: string
-  // The version the Run started on, when foldEquivalent scored it with an older version that has the same graph.
-  sameAs?: number
+  // Every version with the Run's graph, once foldEquivalent has scored it with the oldest of them.
+  versions?: number[]
 }
 
 export type Spread = { median: number; p90: number }
@@ -34,7 +34,7 @@ export type ScorecardRow = {
   durationMs: Spread
   // runs is how many opened a PR; unknown is how many of those PRs couldn't be read.
   prs: { runs: number; merged: number; closed: number; open: number; unknown: number }
-  // The versions folded into this row by foldEquivalent, when there is more than one.
+  // Every version with this row's graph, when foldEquivalent folded them into it, so each finds the row.
   versions?: number[]
 }
 
@@ -77,16 +77,26 @@ export function prStateFrom(op: PrReadOp | undefined): (url: string) => Promise<
   }
 }
 
-// One read per PR for the life of the process, so the canvas doesn't call GitHub on every render; a failed read is forgotten so the next one retries.
+// Merged and closed can't change, so they are read once for the life of the process; open, unknown and failed reads are asked again next time.
 export function cachedPrState(prState: (url: string) => Promise<PrOutcome | undefined>): (url: string) => Promise<PrOutcome | undefined> {
+  // A read in flight is shared too, so one scorecard asks GitHub once per PR.
   const seen = new Map<string, Promise<PrOutcome | undefined>>()
+  const forget = (url: string) => seen.delete(url)
 
   return url => {
     const known = seen.get(url)
     if (known) return known
-    const read = prState(url)
+    const read = prState(url).then(
+      outcome => {
+        if (outcome !== "merged" && outcome !== "closed") forget(url)
+        return outcome
+      },
+      (err: unknown) => {
+        forget(url)
+        throw err
+      },
+    )
     seen.set(url, read)
-    read.catch(() => seen.delete(url))
 
     return read
   }
@@ -147,6 +157,16 @@ async function readOutcomes(urls: string[], prState: (url: string) => Promise<Pr
   return outcomes
 }
 
+// A Run from before Runs named their graph is put on its version's graph when the version has only one, so its old and new Runs make one row.
+export function nameGraphs(runs: ScoredRun[], graphs: { version: number; hash: string | null }[]): ScoredRun[] {
+  return runs.map(run => {
+    if (run.flowHash) return run
+    const own = graphs.filter(g => g.version === run.flowVersion)
+
+    return own.length === 1 && own[0]!.hash ? { ...run, flowHash: own[0]!.hash } : run
+  })
+}
+
 // Each Run scored with the oldest version that has its graph, so versions that are the same graph (≡) make one row; a Run whose graph can't be told is left alone.
 export function foldEquivalent(runs: ScoredRun[], graphs: { version: number; hash: string | null }[]): ScoredRun[] {
   return runs.map(run => {
@@ -155,7 +175,7 @@ export function foldEquivalent(runs: ScoredRun[], graphs: { version: number; has
     const same = hash ? graphs.filter(g => g.hash === hash).map(g => g.version) : []
     if (!hash || !same.length) return run
 
-    return { ...run, flowVersion: Math.min(...same), flowHash: hash, sameAs: run.flowVersion }
+    return { ...run, flowVersion: Math.min(...same), flowHash: hash, versions: [...new Set(same)].toSorted((a, b) => a - b) }
   })
 }
 
@@ -174,7 +194,7 @@ export async function buildScorecard(runs: ScoredRun[], prState: (url: string) =
     const statuses: Record<RunStatus, number> = { succeeded: 0, failed: 0, stuck: 0, stopped: 0 }
     const endings = new Map<string, Partial<Record<RunStatus, number>>>()
     const prs = { runs: 0, merged: 0, closed: 0, open: 0, unknown: 0 }
-    const versions = [...new Set(versionRuns.map(run => run.sameAs ?? run.flowVersion))].toSorted((a, b) => a - b)
+    const versions = versionRuns.find(run => run.versions)?.versions
     for (const run of versionRuns) {
       statuses[run.status]++
       if (run.endedAt !== undefined) {
@@ -196,7 +216,7 @@ export async function buildScorecard(runs: ScoredRun[], prState: (url: string) =
       costUsd: spread(versionRuns.map(run => run.costUsd)),
       durationMs: spread(versionRuns.map(run => run.durationMs)),
       prs,
-      ...(versions.length > 1 && { versions }),
+      ...(versions && { versions }),
     }
   })
 }

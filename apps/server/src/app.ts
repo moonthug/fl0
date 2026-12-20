@@ -11,7 +11,7 @@ import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
-import { SMALL_SAMPLE, buildScorecard, cachedPrState, finishedRunsOf, foldEquivalent, scoreRun, type PrOutcome, type ScorecardRow } from "./scorecard.ts"
+import { SMALL_SAMPLE, buildScorecard, cachedPrState, finishedRunsOf, foldEquivalent, nameGraphs, scoreRun, type PrOutcome, type ScorecardRow } from "./scorecard.ts"
 import { startRun } from "./start-run.ts"
 import { stopRun } from "./stop.ts"
 import { limitChangeOf, limitRun, readLimits, runsWithSpend } from "./limits.ts"
@@ -146,7 +146,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     const graphs = versions.list(id)
     const scored = finished.map(run => scoreRun(run, runs!.log.read(run.id)))
     // merged folds versions with the same graph (≡) before the fold, so a merged row's medians come from all its Runs.
-    const rows = await buildScorecard(c.req.query("merged") ? foldEquivalent(scored, graphs) : scored, readPr)
+    const named = nameGraphs(scored, graphs)
+    const rows = await buildScorecard(c.req.query("merged") ? foldEquivalent(named, graphs) : named, readPr)
     // A row's graph is the one it named, or its version's only graph when it named none.
     const hashOf = (row: ScorecardRow) => row.flowHash ?? (graphs.filter(v => v.version === row.flowVersion).length === 1 ? graphs.find(v => v.version === row.flowVersion)?.hash : undefined)
     const equivalentTo = (row: ScorecardRow) => {
