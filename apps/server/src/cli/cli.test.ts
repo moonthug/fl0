@@ -3,9 +3,13 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFile
 import { tmpdir, userInfo } from "node:os"
 import { join, resolve } from "node:path"
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
-import { Flow } from "@fl0/graph"
+import { diffFlows, Flow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
+import { bugFix } from "../bug-fix.fixture.ts"
+import { formatFlowDiff, shortHash, type Side } from "../flow-diff.ts"
 import { nearest } from "./suggest.ts"
+
+const side = (v: 17 | 18): Side => ({ label: `v${v} (${shortHash(bugFix(v))})`, flow: bugFix(v) })
 
 const server = resolve(import.meta.dirname, "../..")
 const COMMANDS = ["init", "up", "down", "validate", "flows", "run", "runs", "replay", "scorecard", "watch", "stop", "limit", "move-db", "release", "browse", "config"]
@@ -433,4 +437,71 @@ describe("the command most likely meant", () => {
     expect(nearest("valdate", commands)).toBe("validate")
     expect(nearest("xyzzy", commands)).toBeUndefined()
   })
+})
+
+describe("fl0 flows diff", () => {
+  // bug-fix v17 and v18 in the history, and v18 as the Flow's file.
+  const folderWithVersions = () => {
+    const folder = newFolder()
+    const versions = new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite")))
+    versions.record(bugFix(17))
+    versions.record(bugFix(18))
+    writeFileSync(join(folder.dir, ".fl0", "flows", "bug-fix.json"), JSON.stringify(bugFix(18)))
+
+    return folder
+  }
+
+  it("prints what changed between two versions, Node by Node, and exits 0", () => {
+    const { code, out } = fl0In(folderWithVersions().dir, "flows", "diff", "bug-fix", "17", "18")
+
+    expect(code).toBe(0)
+    expect(out.trimEnd().split("\n")).toEqual(formatFlowDiff("bug-fix", side(17), side(18), diffFlows(bugFix(17), bugFix(18)), {}))
+    expect(out).toContain("Nodes   + give-up       end  failed \"review loop exhausted\"\n")
+    expect(out).toContain("Policy  budgetUsd     20 → 25\n")
+  }, 30_000)
+
+  it("prints the prompt's hunks with --prompts", () => {
+    const { code, out } = fl0In(folderWithVersions().dir, "flows", "diff", "bug-fix", "17", "18", "--prompts")
+
+    expect(code).toBe(0)
+    expect(out).toContain("@@ -1,4 +1,8 @@\n")
+    expect(out).toContain("-Check the docs.\n")
+    expect(out).toContain("+Check the changelog.\n")
+  }, 30_000)
+
+  it("prints the FlowDiff with --json", () => {
+    const { code, out } = fl0In(folderWithVersions().dir, "flows", "diff", "bug-fix", "17", "18", "--json")
+
+    expect(code).toBe(0)
+    expect(JSON.parse(out)).toEqual(JSON.parse(JSON.stringify(diffFlows(bugFix(17), bugFix(18)))))
+  }, 30_000)
+
+  it("compares with the Flow's file when b is left out, or with a file by path", () => {
+    const { dir } = folderWithVersions()
+    writeFileSync(join(dir, "copy.json"), JSON.stringify(bugFix(17)))
+    const current = fl0In(dir, "flows", "diff", "bug-fix", "17")
+    const byPath = fl0In(dir, "flows", "diff", "bug-fix", "copy.json", "17")
+
+    expect(current.code).toBe(0)
+    expect(current.out.split("\n")[0]).toMatch(/^bug-fix v17 \(\w{6}\) → v18 \(\w{6}, its file\)$/)
+    expect(byPath.code).toBe(0)
+    expect(byPath.out).toMatch(/^bug-fix copy\.json v17 \(\w{6}\) → v17 \(\w{6}\)\nno changes\n$/)
+  }, 30_000)
+
+  it("exits 1 for a version that isn't in the history", () => {
+    const { code, out } = fl0In(folderWithVersions().dir, "flows", "diff", "bug-fix", "16", "18")
+
+    expect(code).toBe(1)
+    expect(out.trim()).toBe("bug-fix has no version 16")
+  }, 30_000)
+
+  it("still lists the Flows without a subcommand, or the files named", () => {
+    const { dir } = folderWithVersions()
+    const all = fl0In(dir, "flows")
+    const named = fl0In(dir, "flows", join(".fl0", "flows", "bug-fix.json"))
+
+    expect([all.code, named.code]).toEqual([0, 0])
+    expect(all.out).toContain("bug-fix")
+    expect(named.out).toBe(all.out)
+  }, 30_000)
 })
