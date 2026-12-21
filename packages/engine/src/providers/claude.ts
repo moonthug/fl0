@@ -2,7 +2,7 @@ import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/
 import type { NodeLogEntry } from "../executor.ts"
 import { Guard } from "../guard.ts"
 import { Transcript } from "../executors/transcript.ts"
-import type { AgentRunner, RunnerRequest, RunnerResult } from "./runner.ts"
+import type { AgentRunner, RunnerRequest, RunnerResult, Tokens } from "./runner.ts"
 
 type ResultMessage = Extract<SDKMessage, { type: "result" }>
 
@@ -79,7 +79,8 @@ export class ClaudeRunner implements AgentRunner {
 }
 
 function result(message: ResultMessage): RunnerResult {
-  const base = { costUsd: message.total_cost_usd, sessionId: message.session_id }
+  const tokens = tokensOf(message.usage)
+  const base = { costUsd: message.total_cost_usd, sessionId: message.session_id, ...(tokens && { tokens }) }
 
   if (message.subtype !== "success") return { kind: "failed", reason: `agent stopped: ${message.subtype}`, cause: `agent:${message.subtype}`, ...base }
   if (message.structured_output === undefined) {
@@ -90,4 +91,11 @@ function result(message: ResultMessage): RunnerResult {
   }
 
   return { kind: "finished", output: message.structured_output, ...base }
+}
+
+// The result's usage already totals every turn of the query, so the assistant messages' own usage isn't added again.
+function tokensOf(usage: Partial<ResultMessage["usage"]> | undefined): Tokens | undefined {
+  if (!usage) return undefined
+
+  return { input: usage.input_tokens ?? 0, output: usage.output_tokens ?? 0, cacheRead: usage.cache_read_input_tokens ?? 0, cacheWrite: usage.cache_creation_input_tokens ?? 0 }
 }

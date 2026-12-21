@@ -23,11 +23,14 @@ export type RunnerRequest = {
   signal: AbortSignal
 }
 
+// Tokens one attempt used, summed over its turns; input excludes cache reads and writes, so the four add up to what was sent and received.
+export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
+
 // What every provider reports the same way, so the canvas, fl0 runs, budgets and traces don't care which ran.
 // A failed cause is agent:<why>: error_during_execution, error_max_turns, error_max_budget_usd, usage_limit, not_configured, tool_denied, protected.
 export type RunnerResult =
-  | { kind: "finished"; output: unknown; costUsd: number; sessionId?: string }
-  | { kind: "failed"; reason: string; cause: string; costUsd?: number; sessionId?: string }
+  | { kind: "finished"; output: unknown; costUsd: number; sessionId?: string; tokens?: Tokens }
+  | { kind: "failed"; reason: string; cause: string; costUsd?: number; sessionId?: string; tokens?: Tokens }
 
 // One LLM behind an agent node: start yields log entries as the agent works, then returns how it ended.
 export interface AgentRunner {

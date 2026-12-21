@@ -87,6 +87,30 @@ describe("nodeSpentUsd", () => {
 })
 
 describe("nodeAttempts", () => {
+  const tokens = { input: 100, output: 20, cacheRead: 300, cacheWrite: 50 }
+
+  it("records the tokens each attempt used, from its retrying, failed or finished event", () => {
+    const events = [
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.retrying", nodeId: "a", reason: "tests red", costUsd: 2, tokens: { ...tokens, input: 1 } }),
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.failed", nodeId: "a", reason: "exited 1", costUsd: 1, tokens: { ...tokens, input: 2 } }),
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.finished", nodeId: "a", costUsd: 0.5, tokens }),
+    ]
+    expect(nodeAttempts(events, "a").map(a => a.tokens?.input)).toEqual([1, 2, 100])
+  })
+
+  it("leaves tokens unset, not 0, for an event from before they were recorded", () => {
+    const events = [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.finished", nodeId: "a", costUsd: 0.5 })]
+    expect(nodeAttempts(events, "a")[0]!.tokens).toBeUndefined()
+  })
+
+  it("keeps a retried attempt's tokens when an aborted backoff then fails it with none", () => {
+    const events = [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.retrying", nodeId: "a", reason: "tests red", costUsd: 2, tokens }), ev({ kind: "node.failed", nodeId: "a", reason: "stopped" })]
+    expect(nodeAttempts(events, "a")[0]!.tokens).toEqual(tokens)
+  })
+
   it("keeps what a retried attempt cost", () => {
     const events = [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.retrying", nodeId: "a", reason: "tests red", costUsd: 2 }), ev({ kind: "node.started", nodeId: "a" })]
     expect(nodeAttempts(events, "a").map(a => a.costUsd)).toEqual([2, 0])

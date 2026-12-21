@@ -1,5 +1,5 @@
 import { markdownBlocks, type Span } from "../lib/markdown.ts"
-import type { NodeLog, NodeLogEntry } from "../lib/runLog.ts"
+import type { NodeLog, NodeLogEntry, Tokens } from "../lib/runLog.ts"
 
 const STATUS_BADGE = { running: "badge badge-info badge-sm", finished: "badge badge-success badge-sm", failed: "badge badge-error badge-sm", waiting: "badge badge-warning badge-sm" }
 
@@ -13,6 +13,7 @@ export function NodeLogView({ log }: { log: NodeLog }) {
         {status.kind === "failed" && <span className="text-error">{status.reason}</span>}
         {status.kind === "waiting" && <span className="opacity-70">until {new Date(status.until).toLocaleString()}</span>}
         {log.costUsd > 0 && <span className="opacity-70">${log.costUsd.toFixed(2)}</span>}
+        {log.tokens ? <span className="opacity-70">{tokensText(log.tokens)}</span> : (status.kind === "finished" || status.kind === "failed") && <span className="opacity-70">tokens —</span>}
       </div>
       {log.entries.length === 0
         ? <p className="text-sm opacity-60">Nothing logged.</p>
@@ -20,6 +21,9 @@ export function NodeLogView({ log }: { log: NodeLog }) {
     </>
   )
 }
+
+const tokensText = (t: Tokens) =>
+  `in ${t.input.toLocaleString()} · out ${t.output.toLocaleString()} · cache read ${t.cacheRead.toLocaleString()} · cache write ${t.cacheWrite.toLocaleString()}`
 
 export function LogEntry({ entry }: { entry: NodeLogEntry }) {
   switch (entry.kind) {

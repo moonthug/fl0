@@ -139,6 +139,38 @@ describe("AgentExecutor, whichever provider runs it", () => {
     expect(runner.requests[1]!.resume).toBe("s-1")
   })
 
+  it("records the tokens each attempt used on its node.retrying and node.finished", async () => {
+    const tokens = (n: number) => ({ input: n, output: n + 1, cacheRead: n + 2, cacheWrite: n + 3 })
+    const runner = new FakeRunner([
+      { result: { kind: "failed", reason: "boom", cause: "agent:error_during_execution", costUsd: 0.1, sessionId: "s-1", tokens: tokens(10) } },
+      { result: { ...fakeFinished({ summary: "ok" }), tokens: tokens(20) } },
+    ])
+    const e = engine({ claude: runner })
+    const runId = e.start(agentFlow([{ retry: { maxAttempts: 2, intervalSec: 0 } }]), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.retrying")[0]).toMatchObject({ tokens: tokens(10) })
+    expect(events(runId, "node.finished").find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).toMatchObject({ tokens: tokens(20) })
+  })
+
+  it("records the tokens of an attempt that failed the node", async () => {
+    const tokens = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }
+    const runner = new FakeRunner([{ result: { kind: "failed", reason: "agent stopped: error_max_turns", cause: "agent:error_max_turns", costUsd: 0.25, tokens } }])
+    const e = engine({ claude: runner })
+    const runId = e.start(agentFlow([{}]), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.failed")[0]).toMatchObject({ tokens })
+  })
+
+  it("records no tokens field when the provider reported none", async () => {
+    const e = engine({ claude: new FakeRunner([{ result: fakeFinished({ summary: "ok" }) }]) })
+    const runId = e.start(agentFlow([{}]), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.finished").find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).not.toHaveProperty("tokens")
+  })
+
   it("fails a node whose provider isn't available, saying so", async () => {
     const e = engine({ claude: new FakeRunner([{ result: fakeFinished({}) }]) })
     const runId = e.start(agentFlow([{ provider: "chatgpt" }]), {})
