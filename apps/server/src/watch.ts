@@ -78,6 +78,8 @@ export interface WatchOptions {
   mask?: (text: string) => string
   // Whether a Flow's triggers may start Runs, read at each one so a switch takes effect without a restart (ADR 0021).
   enabled?: (flowId: string) => boolean
+  // How often, in ms, a switched-off Flow's switch is read again, so its held queue starts once it is on; 5 s when left out.
+  switchPollMs?: number
 }
 
 // A poll error seen again after this long without it starts a new outage.
@@ -184,6 +186,7 @@ export class Watcher {
   private stopping = false
   // Flows already said to be switched off, so a skip is said once per time it is switched off.
   private readonly off = new Set<string>()
+  private offTimer?: ReturnType<typeof setInterval>
   private readonly print: (line: string) => void
 
   constructor(private readonly options: WatchOptions) {
@@ -581,19 +584,36 @@ export class Watcher {
     return done
   }
 
-  // Reads the switch; on finding a Flow on again, its queued Runs get their room.
+  // Reads the switch; on finding a Flow on again, its queued Runs get their room before anything newer.
   private switchedOn(flowId: string): boolean {
     if (this.options.enabled?.(flowId) ?? true) {
       if (this.off.delete(flowId)) this.next(flowId)
 
       return true
     }
-    if (!this.off.has(flowId)) {
-      this.off.add(flowId)
-      this.note("info", "switched-off", `${flowId} is switched off, so its triggers start no Runs`, { flowId, reason: `off:${(this.options.now ?? (() => new Date()))().toISOString()}` })
-    }
+    this.markOff(flowId)
 
     return false
+  }
+
+  // Says once that a Flow is off, whether a trigger or its queue found it so, and watches for it coming back on.
+  private markOff(flowId: string) {
+    if (this.off.has(flowId)) return
+    this.off.add(flowId)
+    this.note("info", "switched-off", `${flowId} is switched off, so its triggers start no Runs`, { flowId, reason: `off:${(this.options.now ?? (() => new Date()))().toISOString()}` })
+    this.offTimer ??= setInterval(() => this.checkOff(), this.options.switchPollMs ?? 5000)
+    this.offTimer.unref?.()
+  }
+
+  // A queue held while its Flow was off starts once the switch reads on, with no event needed; the timer ends when no Flow is off.
+  private checkOff() {
+    for (const flowId of [...this.off]) {
+      if (this.stopping || !this.held.has(flowId)) this.off.delete(flowId)
+      else this.switchedOn(flowId)
+    }
+    if (this.off.size && !this.stopping) return
+    clearInterval(this.offTimer)
+    this.offTimer = undefined
   }
 
   private waiting(subject: string): boolean {
@@ -639,7 +659,7 @@ export class Watcher {
   private next(flowId: string) {
     const line = this.queued.get(flowId) ?? []
     // Queued Runs stay queued while their Flow is off, so switching it on again starts what was waiting.
-    if (line.length && !(this.options.enabled?.(flowId) ?? true)) return
+    if (line.length && !(this.options.enabled?.(flowId) ?? true)) return this.markOff(flowId)
     for (let i = 0; !this.stopping && i < line.length;) {
       const q = line[i]!
       // One kept for a ticket whose run is going waits for that run, not for room.
@@ -673,6 +693,7 @@ export class Watcher {
   // Stops watching first so nothing new starts, then asks the Runs to stop and waits for them.
   async stop(): Promise<void> {
     this.stopping = true
+    clearInterval(this.offTimer)
     this.unsubscribe?.()
     for (const held of this.held.values()) for (const t of held.triggers.values()) t.stop()
     // What never got its turn is handed back, so a trigger with a memory offers it again on the next start.

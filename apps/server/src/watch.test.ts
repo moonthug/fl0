@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { NOT_STARTED, defineAdapter, processMemory, type Adapter, type TriggerMemory } from "@fl0/adapters"
 import { SqliteEventLog, TriggerSeen, WatcherLines, openDb } from "@fl0/db"
@@ -582,6 +582,56 @@ describe("a Flow's maxRuns", () => {
     await settle()
     expect(runs.map(r => r.trigger)).toEqual([ready("TST-1"), ready("TST-2")])
     await watcher.stop()
+  })
+
+  it("starts a run queued before its Flow was switched off ahead of a new event, once it is on again", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    let on = true
+    const watcher = new Watcher({ flows: [limited(1)], adapters: { stub: stub.adapter }, start, enabled: () => on, print: l => lines.push(l) })
+    await watcher.start()
+    const fire = stub.watchers[0]!.fire
+
+    fire(ready("TST-1"))
+    void fire(ready("TST-2"))
+    on = false
+    runs[0]!.finish()
+    await settle()
+    expect(runs).toHaveLength(1)
+    expect(lines.filter(l => l.includes("switched off"))).toEqual(["a is switched off, so its triggers start no Runs"])
+
+    on = true
+    fire(ready("TST-3"))
+    await settle()
+    expect(runs.map(r => r.trigger)).toEqual([ready("TST-1"), ready("TST-2")])
+    await watcher.stop()
+  })
+
+  it("starts a held queued run once its Flow is on again, with no new event", async () => {
+    vi.useFakeTimers()
+    try {
+      const stub = stubAdapter()
+      const { runs, start } = stubRuns()
+      let on = true
+      const watcher = new Watcher({ flows: [limited(1)], adapters: { stub: stub.adapter }, start, enabled: () => on, switchPollMs: 1000, print: () => {} })
+      await watcher.start()
+      const fire = stub.watchers[0]!.fire
+
+      fire(ready("TST-1"))
+      void fire(ready("TST-2"))
+      on = false
+      runs[0]!.finish()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(runs).toHaveLength(1)
+
+      on = true
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(runs.map(r => r.trigger)).toEqual([ready("TST-1"), ready("TST-2")])
+      await watcher.stop()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("gives a waiting run's end when it has run, and doesn't queue the same ticket twice", async () => {
