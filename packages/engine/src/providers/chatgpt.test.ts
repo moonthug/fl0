@@ -97,6 +97,17 @@ describe("ChatGptRunner", () => {
       expect(codex.wasKilled()).toBe(true)
     })
 
+    it("keeps the tokens of the turns it finished before it was stopped", async () => {
+      const codex = fakeCodex([
+        { type: "thread.started", thread_id: "t-5" },
+        { type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 10 } },
+        { type: "item.started", item: { id: "i1", type: "file_change", changes: [{ path: "src/a.ts", kind: "update" }], status: "in_progress" } },
+      ])
+      const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+      expect(result).toMatchObject({ kind: "failed", cause: "agent:tool_denied", tokens: { input: 60, output: 10, cacheRead: 40, cacheWrite: 0 } })
+    })
+
     it("is stopped the moment it runs a command that isn't reading", async () => {
       const codex = fakeCodex([
         { type: "thread.started", thread_id: "t-3" },

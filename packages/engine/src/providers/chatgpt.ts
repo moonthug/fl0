@@ -52,6 +52,9 @@ function tokensOf(usage: Usage): Tokens {
   return { input: Math.max(0, (usage.input_tokens ?? 0) - cacheRead), output: usage.output_tokens ?? 0, cacheRead, cacheWrite: 0 }
 }
 
+// No tokens unless some turn reported usage, so a run without it shows — rather than 0.
+const tokensFrom = (usage: Usage | undefined): Tokens | undefined => (usage && hasUsage(usage) ? tokensOf(usage) : undefined)
+
 const SETUP = "set chatgpt.configDir in fl0.yaml to a folder signed in with `codex login`, or OPENAI_API_KEY in .fl0/.env"
 
 // Codex keeps a login in auth.json, or in the OS credential store when config.toml says keyring or auto.
@@ -117,7 +120,9 @@ export class ChatGptRunner implements AgentRunner {
         if (denied) {
           proc.kill()
 
-          return { kind: "failed", reason: `agent stopped: ${denied}`, cause: "agent:tool_denied", sessionId }
+          const tokens = tokensFrom(usage)
+
+          return { kind: "failed", reason: `agent stopped: ${denied}`, cause: "agent:tool_denied", sessionId, ...(tokens && { tokens }) }
         }
         if (event.type === "item.completed" && item.type === "agent_message") answer = item.text
         yield* entries(event.type, item)
@@ -132,7 +137,7 @@ export class ChatGptRunner implements AgentRunner {
 
     // Signed in with a ChatGPT plan rather than a key, there is no per-token bill, so the node costs nothing.
     const costUsd = usage && apiKey ? costOf(req.model, usage) : 0
-    const tokens = usage && hasUsage(usage) ? tokensOf(usage) : undefined
+    const tokens = tokensFrom(usage)
     const base = { costUsd, sessionId, ...(tokens && { tokens }) }
     if (req.signal.aborted) return { kind: "failed", reason: "agent stopped: cancelled", cause: "agent:error_during_execution", ...base }
     error ??= code ? stderr.trim().slice(0, 300) || `codex exited with code ${code}` : undefined

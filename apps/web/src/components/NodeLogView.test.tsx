@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
-import type { NodeLog } from "../lib/runLog.ts"
+import { nodeAttempts, type NodeLog, type RunEventView } from "../lib/runLog.ts"
 import { NodeLogView } from "./NodeLogView.tsx"
 
 const text = (log: NodeLog) => renderToStaticMarkup(<NodeLogView log={log} />).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ")
@@ -13,10 +13,17 @@ describe("NodeLogView", () => {
     expect(html).toContain(`in ${(1200).toLocaleString()} · out 340 · cache read ${(56000).toLocaleString()} · cache write ${(7800).toLocaleString()}`)
   })
 
-  it("shows the tokens of an attempt waiting to retry", () => {
-    const html = text({ status: { kind: "waiting", until: "2026-01-01T00:00:00Z" }, costUsd: 1, tokens: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }, entries: [] })
+  it("shows a retried attempt's tokens, or — when its node.retrying had none", () => {
+    const ev = (e: Record<string, unknown>, seq: number) => ({ runId: "r", seq, at: "2026-01-01T00:00:00Z", nodeId: "a", ...e }) as RunEventView
+    const tokens = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }
+    const [withTokens, without] = nodeAttempts([
+      ev({ kind: "node.started" }, 1), ev({ kind: "node.retrying", reason: "boom", costUsd: 1, tokens }, 2),
+      ev({ kind: "node.started" }, 3), ev({ kind: "node.retrying", reason: "boom", costUsd: 1 }, 4),
+      ev({ kind: "node.started" }, 5),
+    ], "a")
 
-    expect(html).toContain("in 1 · out 2 · cache read 3 · cache write 4")
+    expect(text(withTokens!)).toContain("in 1 · out 2 · cache read 3 · cache write 4")
+    expect(text(without!)).toContain("tokens —")
   })
 
   it("shows — for an ended attempt that recorded no tokens, never 0", () => {

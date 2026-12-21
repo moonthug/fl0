@@ -49,7 +49,8 @@ export type RunDetail = RunSummary & { events: RunEventView[] }
 
 export type NodeStatus = { kind: "running" } | { kind: "finished" } | { kind: "failed"; reason: string } | { kind: "waiting"; until: string }
 
-export type NodeLog = { status: NodeStatus; costUsd: number; tokens?: Tokens; entries: NodeLogEntry[] }
+// ended marks an attempt the engine will retry: it stays running in status, as the Node is, but its tokens are known.
+export type NodeLog = { status: NodeStatus; costUsd: number; tokens?: Tokens; ended?: boolean; entries: NodeLogEntry[] }
 
 // A Run the node ran in, with what it did on each pass.
 export type NodeRun = { run: RunSummary; attempts: NodeLog[] }
@@ -97,6 +98,7 @@ export function nodeAttempts(events: RunEventView[], nodeId: string): NodeLog[] 
       const retrying = e as Extract<RunEventView, { kind: "node.retrying" }>
       log.costUsd = retrying.costUsd ?? 0
       log.tokens = retrying.tokens
+      log.ended = true
     }
     else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
   }

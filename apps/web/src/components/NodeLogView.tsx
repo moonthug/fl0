@@ -13,7 +13,7 @@ export function NodeLogView({ log }: { log: NodeLog }) {
         {status.kind === "failed" && <span className="text-error">{status.reason}</span>}
         {status.kind === "waiting" && <span className="opacity-70">until {new Date(status.until).toLocaleString()}</span>}
         {log.costUsd > 0 && <span className="opacity-70">${log.costUsd.toFixed(2)}</span>}
-        {log.tokens ? <span className="opacity-70">{tokensText(log.tokens)}</span> : (status.kind === "finished" || status.kind === "failed") && <span className="opacity-70">tokens —</span>}
+        {log.tokens ? <span className="opacity-70">{tokensText(log.tokens)}</span> : (log.ended || status.kind === "finished" || status.kind === "failed") && <span className="opacity-70">tokens —</span>}
       </div>
       {log.entries.length === 0
         ? <p className="text-sm opacity-60">Nothing logged.</p>

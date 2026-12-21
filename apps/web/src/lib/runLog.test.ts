@@ -101,6 +101,11 @@ describe("nodeAttempts", () => {
     expect(nodeAttempts(events, "a").map(a => a.tokens?.input)).toEqual([1, 2, 100])
   })
 
+  it("marks an attempt that will be retried as ended, while it still reads as running", () => {
+    const events = [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.retrying", nodeId: "a", reason: "tests red", costUsd: 2 })]
+    expect(nodeAttempts(events, "a")[0]).toMatchObject({ status: { kind: "running" }, ended: true })
+  })
+
   it("leaves tokens unset, not 0, for an event from before they were recorded", () => {
     const events = [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.finished", nodeId: "a", costUsd: 0.5 })]
     expect(nodeAttempts(events, "a")[0]!.tokens).toBeUndefined()
