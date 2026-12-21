@@ -11,6 +11,7 @@ import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
 import type { FlowFolder } from "./flows.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
+import type { FolderLimits } from "./config/config.ts"
 import { SMALL_SAMPLE, cachedPrState, scorecardOf, type PrOutcome } from "./scorecard.ts"
 import { startRun } from "./start-run.ts"
 import { stopRun } from "./stop.ts"
@@ -36,7 +37,8 @@ export type AppDeps = {
   // pinning says where fl0 runs from, for the ADR 0001 check; tests pass their own.
   // waits times out and resumes human nodes; the server passes its own so it can resume them at startup.
   // db is fl0.db, so a stop reaches whichever process drives the Run.
-  runs?: { engine: Engine; log: SqliteEventLog; pinning?: () => Pinning; waits?: HumanWaits; db?: Db }
+  // limits is fl0.yaml's, given to each Run started here.
+  runs?: { engine: Engine; log: SqliteEventLog; pinning?: () => Pinning; waits?: HumanWaits; db?: Db; limits?: FolderLimits }
   // Asks Claude for a field's value; left out, /api/suggest answers that suggestions aren't set up, so no test reaches the real API.
   suggest?: SuggestFn
   // Asks Claude for a whole Flow; left out, /api/suggest/flow answers that it isn't set up. adapters check the draft as a save would.
@@ -266,7 +268,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
         return c.json({ error: "the body is not JSON" }, 400)
       }
 
-      const runId = startRun(engine, versions, entry.flow, trigger)
+      const runId = startRun(engine, versions, entry.flow, trigger, { log: runs.log, limits: runs.limits ?? {} })
       // The run outlives the request; its progress is read from the log.
       void waits.track(runId, engine.run(runId, waits.signal(runId)))
 

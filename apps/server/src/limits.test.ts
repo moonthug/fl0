@@ -1,12 +1,13 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { RunAnswers, RunChanges, RunLeases, RunStops, SqliteEventLog, openDb } from "@fl0/db"
+import { FlowVersions, RunAnswers, RunChanges, RunLeases, RunStops, SqliteEventLog, openDb } from "@fl0/db"
 import { Engine, SharedFolder, basicExecutors, type NodeResult } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { formatApplied, formatLimits, limitRun, readLimits, runsWithSpend } from "./limits.ts"
 import { HumanWaits } from "./waiting.ts"
+import { engineRuns } from "./watch.ts"
 
 const at = { x: 0, y: 0 }
 // start → n1 → … → n4, script nodes that each cost $1, under a $2 Run budget.
@@ -163,7 +164,50 @@ describe("fl0 limit", () => {
     if (limits.kind !== "found") throw new Error("not found")
     const lines = formatLimits(limits.limits).split("\n")
     expect(lines[0]).toMatch(/^budget {3}\$25 {12}\(Flow: \$2, set by sam \d\d:\d\d\)$/)
-    expect(lines[1]).toBe("n1       5 attempts     (Flow: -, 3)")
+    expect(lines[1]).toMatch(/^n1 {7}5 attempts {5}\(Flow: -, 3; attempts set by kim \d\d:\d\d\)$/)
+  })
+
+  it("gives each Node field its own source: the Flow, fl0.yaml or a person", async () => {
+    const { log, engine } = engineOn()
+    const runId = engine.start(chain, {})
+    log.append({ kind: "run.limits", runId, budgetUsd: 30, nodes: { n1: { maxAttempts: 4 } }, by: "fl0.yaml" })
+    log.append({ kind: "run.limits", runId, nodes: { n2: { maxAttempts: 2 } }, by: "kim" })
+
+    const limits = await readLimits(log, load, runId)
+    if (limits.kind !== "found") throw new Error("not found")
+
+    expect(limits.limits.budget).toMatchObject({ usd: 30, by: "fl0.yaml" })
+    expect(limits.limits.nodes.n1!.set).toEqual({ maxAttempts: { by: "fl0.yaml", at: expect.any(String) } })
+    expect(limits.limits.nodes.n2!.set).toEqual({ maxAttempts: { by: "kim", at: expect.any(String) } })
+    const lines = formatLimits(limits.limits).split("\n")
+    expect(lines[0]).toMatch(/\(Flow: \$2, from fl0\.yaml\)$/)
+    expect(lines[1]).toMatch(/\(Flow: -, 3; attempts from fl0\.yaml\)$/)
+    expect(lines[2]).toMatch(/\(Flow: -, -; attempts set by kim \d\d:\d\d\)$/)
+  })
+
+  it("starts a watcher's Run under fl0.yaml's limits for its Flow, which it runs to", async () => {
+    const { log, engine } = engineOn()
+    const waits = waitsOn(engine, log, "watch")
+    const start = engineRuns(engine, waits, new FlowVersions(openDb(dbPath)), () => {}, { log, limits: { chain: { budgetUsd: 3, nodes: { n1: { maxAttempts: 4 }, gone: { maxAttempts: 2 } } } } })
+
+    const { runId, done } = start(chain, {}, new AbortController().signal)
+    await done
+
+    const events = log.read(runId)
+    expect(events[0]!.kind).toBe("run.started")
+    expect(events[1]).toEqual(expect.objectContaining({ kind: "run.limits", budgetUsd: 3, nodes: { n1: { maxAttempts: 4 } }, by: "fl0.yaml" }))
+    expect(events.filter(e => e.kind === "node.finished").map(e => e.nodeId)).toEqual(["start", "n1", "n2", "n3"])
+    expect(events.at(-1)).toMatchObject({ kind: "run.finished", status: "stopped", reason: expect.stringContaining("$3") })
+  })
+
+  it("starts a Run of a Flow fl0.yaml doesn't name with no run.limits event", async () => {
+    const { log, engine } = engineOn()
+    const start = engineRuns(engine, waitsOn(engine, log, "watch"), new FlowVersions(openDb(dbPath)), () => {}, { log, limits: { other: { budgetUsd: 3 } } })
+
+    const { runId, done } = start(chain, {}, new AbortController().signal)
+    await done
+
+    expect(log.read(runId).some(e => e.kind === "run.limits")).toBe(false)
   })
 })
 

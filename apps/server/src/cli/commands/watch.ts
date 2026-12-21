@@ -46,7 +46,7 @@ async function watch(files: string[]): Promise<number> {
     refuse: flow => (needsRelease(flow, currentPinning()) ? `${flow.id} works on this checkout's own repo, so it is watched only from a pinned release` : undefined),
     // Each version watched is history from when it is taken on, whether or not a run ever starts on it (ADR 0018).
     seen: flow => void versions.see(flow, { source: "file" }),
-    start: engineRuns(engine, waits, versions, follow), memory: scope => new TriggerSeen(seenDb, scope),
+    start: engineRuns(engine, waits, versions, follow, { log, limits: config.limits }), memory: scope => new TriggerSeen(seenDb, scope),
     stop: (runId, reason) => waits.stop(runId, reason), record: line => watcherLines.append(line),
     mask: text => maskSecrets(text, secrets),
   })

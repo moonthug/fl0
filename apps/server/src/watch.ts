@@ -6,7 +6,7 @@ import type { Flow } from "@fl0/graph"
 import type { FlowEntry, FlowSource } from "./flows.ts"
 import { Cron } from "croner"
 import { maskSecrets } from "./mask.ts"
-import { startRun } from "./start-run.ts"
+import { startRun, type FolderLimitsAt } from "./start-run.ts"
 import type { HumanWaits } from "./waiting.ts"
 
 // Starts one Run and settles when it ends; the signal asks it to stop.
@@ -15,9 +15,9 @@ export type StartRun = (flow: Flow, trigger: unknown, signal: AbortSignal) => { 
 // Runs started on the engine and looked after by waits: done settles when the run ends or waits on a person,
 // so a waiting run frees its ticket and outlives the watcher in fl0.db.
 // follow is called before the run goes, to watch its events. waits can stop the run on its own too, as fl0 stop asks.
-export function engineRuns(engine: Engine, waits: HumanWaits, versions: FlowVersions, follow: (runId: string) => void = () => {}): StartRun {
+export function engineRuns(engine: Engine, waits: HumanWaits, versions: FlowVersions, follow: (runId: string) => void = () => {}, folder?: FolderLimitsAt): StartRun {
   return (flow, trigger, signal) => {
-    const runId = startRun(engine, versions, flow, trigger)
+    const runId = startRun(engine, versions, flow, trigger, folder)
     follow(runId)
 
     return { runId, done: waits.track(runId, engine.run(runId, AbortSignal.any([signal, waits.signal(runId)]))) }

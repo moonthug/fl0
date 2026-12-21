@@ -80,7 +80,14 @@ worktrees: .fl0/worktrees
 adapters:
   github: { repo: acme/widgets, app: { id: 123, keyFile: ~/keys/app.pem } }
   itsaplan: { url: https://plan.example.com }
+limits:                         # a Flow's limits for Runs started in this folder, by Flow id
+  ticket-to-pr:
+    budgetUsd: 40
+    nodes:
+      build: { budgetUsd: 8, maxAttempts: 5 }
 ```
+
+`limits` applies to every Run of that Flow started in this folder, by `fl0 watch`, `fl0 run` or the canvas, without changing the Flow file for everyone else who uses it. Each Run logs them as its first `run.limits` event, by `fl0.yaml`. Limits given when the Run starts, such as `fl0 run --budget`, go on top field by field, so `--budget 3` replaces the budget and keeps `build`'s limits. `fl0 limit <run>` shows where each limit came from: the Flow, `fl0.yaml` or a person. `fl0 validate` reports a Flow or Node that isn't in the Flows folder; a Run ignores those entries.
 
 Secrets go in `.fl0/.env`, as `NAME=value` lines such as `FL0_ITSAPLAN_TOKEN=…`; git ignores it. An environment variable wins over `.fl0/.env`, which wins over `fl0.yaml`. `fl0 config` shows each value in force and where it came from, with secrets masked ([ADR 0012](docs/adr/0012-a-folder-is-configured-by-fl0-yaml.md)).
 

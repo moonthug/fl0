@@ -70,7 +70,8 @@ async function postStop(runId: string): Promise<StopResult> {
 // A Run's limits as GET /api/runs/:id/limits gives them; mirrors the server's, which the web does not import.
 export type NodeLimitValues = { budgetUsd?: number; maxAttempts?: number }
 type SetBy = { by?: string; at?: string }
-export type NodeLimitsInForce = NodeLimitValues & SetBy & { flow: NodeLimitValues }
+// set says who set each field; a field it leaves out is the Flow's.
+export type NodeLimitsInForce = NodeLimitValues & SetBy & { flow: NodeLimitValues; set?: { [K in keyof NodeLimitValues]?: SetBy } }
 export type LimitsInForce = { runId: string; spentUsd: number; budget: { usd: number; flowUsd: number } & SetBy; nodes: Record<string, NodeLimitsInForce> }
 export type LimitChange = { budgetUsd?: number; nodes?: Record<string, NodeLimitValues> }
 
