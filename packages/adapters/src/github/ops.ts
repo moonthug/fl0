@@ -566,6 +566,18 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
         const head = async () => (await git("read the head pushed to", ["rev-parse", "HEAD"])).trim()
 
+        // What the push would publish: the commits no remote has yet, each with the files it adds.
+        const log = await git("read the commits to push to", ["log", "--format=%x01%h%x00%s%x00%an%x00%ae%x00%cn%x00%ce", "--name-status", "HEAD", "--not", "--remotes"])
+        for (const entry of log.split("\x01").slice(1)) {
+          const [header = "", ...files] = entry.split("\n")
+          const [sha, subject, an, ae, cn, ce] = header.split("\0")
+          const who = an !== identity.name || ae !== identity.email ? `author is ${an}` : cn !== identity.name || ce !== identity.email ? `committer is ${cn}` : undefined
+          // Through the API each commit is made again as the App; pushed by git, it would publish whoever git config named (ADR 0004).
+          if (who && signCommits !== "github") throw new Error(`github: push won't publish ${sha} "${subject}": its ${who}, not ${identity.name}`)
+          const shot = files.flatMap(line => (line.startsWith("A\t") ? [line.slice(2)] : [])).find(file => file.startsWith("screenshots/") && IMAGE.test(file))
+          if (shot) throw new Error(`github: push won't publish ${shot}: screenshots go on the pull request through publishImages, not into the repo`)
+        }
+
         if (signCommits === "github") {
           const remotes = await sameRepo()
           const post = <T>(method: string, path: string, body: unknown) =>

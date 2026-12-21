@@ -1045,7 +1045,8 @@ describe("identity", () => {
 describe("push", { timeout: 20_000 }, () => {
   const TOKEN = "ghs_one"
   const BASIC = Buffer.from(`x-access-token:${TOKEN}`).toString("base64")
-  const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=fl0 test", "-c", "user.email=test@example.invalid", ...args], { cwd, encoding: "utf8" })
+  // Commits as the App the stub API answers for, as a Run's Nodes do; push refuses anyone else's.
+  const sh = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=fl0-bot[bot]", "-c", "user.email=9001+fl0-bot[bot]@users.noreply.github.com", ...args], { cwd, encoding: "utf8" })
 
   let dir: string
   let work: string
@@ -1056,7 +1057,7 @@ describe("push", { timeout: 20_000 }, () => {
     bare = join(dir, "bare.git")
     sh(dir, "init", "-q", "--bare", bare)
     sh(dir, "init", "-q", work)
-    sh(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "first")
+    sh(work, "commit", "-q", "--allow-empty", "-m", "first")
     vi.stubEnv("FL0_GITHUB_APP_ID", "42")
     vi.stubEnv("FL0_GITHUB_APP_KEY", keyPath)
     vi.stubEnv("FL0_GITHUB_APP_INSTALLATION", "7")
@@ -1067,7 +1068,8 @@ describe("push", { timeout: 20_000 }, () => {
   function recordingGit(fails = false, { swap = true, env: extra = {} as Record<string, string> } = {}) {
     const calls: { args: string[]; env: Record<string, string> }[] = []
     const git: Git = async (args, env, opts) => {
-      calls.push({ args, env })
+      // The read of what a push would publish comes before every push; its own tests look at it.
+      if (args[2] !== "log") calls.push({ args, env })
       if (fails) return { exitCode: 128, stdout: "", stderr: `fatal: auth failed for ${TOKEN} (${BASIC})` }
       try {
         const out = execFileSync("git", args.map(a => swap && a.startsWith("https://github.com/") ? bare : a), { env: { ...process.env, ...env, ...extra }, stdio: "pipe" })
@@ -1173,7 +1175,7 @@ describe("push", { timeout: 20_000 }, () => {
 
   it("with force, replaces a branch the remote already has", async () => {
     sh(work, "push", "-q", bare, "HEAD:refs/heads/a")
-    sh(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--amend", "--allow-empty", "-m", "amended")
+    sh(work, "commit", "-q", "--amend", "--allow-empty", "-m", "amended")
     const { git, calls } = recordingGit()
     const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git })
 
@@ -1226,10 +1228,10 @@ describe("push", { timeout: 20_000 }, () => {
   it("with force, leases the sha the remote has for exactly that branch", async () => {
     // ls-remote also lists refs/heads/a/refs/heads/b for the pattern refs/heads/b, and sorts it first.
     sh(work, "push", "-q", bare, "HEAD:refs/heads/a/refs/heads/b")
-    sh(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "second")
+    sh(work, "commit", "-q", "--allow-empty", "-m", "second")
     sh(work, "push", "-q", bare, "HEAD:refs/heads/b")
     const remote = sh(bare, "rev-parse", "refs/heads/b").trim()
-    sh(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--amend", "--allow-empty", "-m", "amended")
+    sh(work, "commit", "-q", "--amend", "--allow-empty", "-m", "amended")
     const { git, calls } = recordingGit()
     const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git })
 
@@ -1256,6 +1258,67 @@ describe("push", { timeout: 20_000 }, () => {
 
     expect(calls.map(c => c.args[2])).toEqual(["push", "config", "rev-parse"])
     expect(calls[0]!.args.some(a => a.startsWith("--force") || a.startsWith("+"))).toBe(false)
+  })
+
+  describe("what it won't publish", () => {
+    const someone = (...args: string[]) => execFileSync("git", ["-c", "user.name=Sam Person", "-c", "user.email=sam@example.invalid", ...args], { cwd: work, encoding: "utf8" })
+    const push = () => runOp(adapter([], { fetch: stubApi(appRoutes()).fetch, git: recordingGit().git }).github, "push", { path: work, branch: "a" })
+    const pushed = () => execFileSync("git", ["for-each-ref", "refs/heads"], { cwd: bare, encoding: "utf8" })
+
+    it("is a commit whose committer isn't the App, as a rebase run with the machine's git config leaves", async () => {
+      sh(work, "commit", "-q", "--allow-empty", "-m", "work")
+      someone("commit", "-q", "--amend", "--allow-empty", "--no-edit")
+      expect(sh(work, "log", "-1", "--format=%an|%cn").trim()).toBe("fl0-bot[bot]|Sam Person")
+
+      const err = await push().catch((e: Error) => e)
+
+      expect((err as Error).message).toMatch(/github: push won't publish [0-9a-f]+ "work": its committer is Sam Person, not fl0-bot\[bot\]/)
+      // A person's email is never repeated, in the Run's log either.
+      expect((err as Error).message).not.toContain("sam@example.invalid")
+      expect(pushed()).toBe("")
+    })
+
+    it("is a commit whose author isn't the App", async () => {
+      someone("commit", "-q", "--allow-empty", "-m", "squashed")
+      sh(work, "commit", "-q", "--amend", "--allow-empty", "--no-edit")
+      expect(sh(work, "log", "-1", "--format=%an|%cn").trim()).toBe("Sam Person|fl0-bot[bot]")
+
+      await expect(push()).rejects.toThrow(/its author is Sam Person, not fl0-bot\[bot\]/)
+      expect(pushed()).toBe("")
+    })
+
+    it("is not a person's commit a remote already has, such as main merged into the branch", async () => {
+      sh(work, "remote", "add", "origin", bare)
+      sh(work, "checkout", "-q", "-b", "trunk")
+      someone("commit", "-q", "--allow-empty", "-m", "a person's merged PR")
+      sh(work, "push", "-q", "origin", "trunk")
+      sh(work, "checkout", "-q", "-")
+      sh(work, "merge", "-q", "--no-ff", "--no-edit", "trunk")
+
+      await push()
+
+      expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(sh(work, "rev-parse", "HEAD").trim())
+    })
+
+    it("is an image added under screenshots/: those go on the PR", async () => {
+      mkdirSync(join(work, "screenshots"))
+      writeFileSync(join(work, "screenshots", "home.png"), "png")
+      sh(work, "add", "-f", "screenshots")
+      sh(work, "commit", "-q", "-m", "work")
+
+      await expect(push()).rejects.toThrow("github: push won't publish screenshots/home.png: screenshots go on the pull request through publishImages, not into the repo")
+      expect(pushed()).toBe("")
+    })
+
+    it("is an image under screenshots/ with commits signed through the API either", async () => {
+      mkdirSync(join(work, "screenshots"))
+      writeFileSync(join(work, "screenshots", "home.png"), "png")
+      sh(work, "add", "-f", "screenshots")
+      sh(work, "commit", "-q", "-m", "work")
+      const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git: recordingGit().git, signCommits: "github" })
+
+      await expect(runOp(github, "push", { path: work, branch: "a" })).rejects.toThrow("github: push won't publish screenshots/home.png")
+    })
   })
 
   it("skips the workspace's pre-push hook, which would run with the token in its env", async () => {
@@ -1301,7 +1364,7 @@ describe("push", { timeout: 20_000 }, () => {
   describe("with signCommits github", () => {
     const API = `repos/${REPO}`
     const bodyOf = (args: string[]) => JSON.parse(readFileSync(args[args.indexOf("--input") + 1]!, "utf8"))
-    const commit = (...args: string[]) => sh(work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", ...args)
+    const commit = (...args: string[]) => sh(work, "commit", "-q", ...args)
     let base: string
     let local: string[]
 

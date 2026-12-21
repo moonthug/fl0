@@ -279,6 +279,8 @@ describe("fl0-ticket-to-pr", () => {
     expect(commit[2]).toContain('user.name="$3"')
     expect(commit[2]).not.toContain("git push")
     expect(gitCalls).toEqual([
+      // First what the push would publish, so a commit that isn't the App's or a screenshot stops it.
+      ["-C", expect.stringContaining(`fl0-`), "log", expect.stringContaining("%an"), "--name-status", "HEAD", "--not", "--remotes"],
       ["-C", expect.stringContaining(`fl0-`), "push", "--no-verify", "https://github.com/moonthug/fl0.git", `HEAD:refs/heads/fl0/${issue.identifier}`],
       // Then the remotes, to record the push on the ones for this repo.
       ["-C", expect.stringContaining(`fl0-`), "config", "--get-regexp", "^remote\\..*\\.url$"],

@@ -16,8 +16,8 @@ export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = s
   const versions = new FlowVersions(db)
   const workspaces = new FlowWorkspaces({
     shared: new SharedFolder(workRepo),
-    // Each run fetches origin's default branch as the App and starts there, whatever the checkout has out.
-    worktree: new GitWorktrees({ repo: workRepo, root: worktreesDir, fetchEnv: github.fetchEnv }),
+    // Each run fetches origin's default branch as the App and starts there, whatever the checkout has out; its commits are the App's too.
+    worktree: new GitWorktrees({ repo: workRepo, root: worktreesDir, fetchEnv: github.fetchEnv, identity: github.identity }),
   })
   // Agents and judges run without this fl0's paths and secrets, with telemetry or not.
   const sdk = nodeQuery(sdkQuery)

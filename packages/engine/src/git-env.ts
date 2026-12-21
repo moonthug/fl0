@@ -2,6 +2,14 @@ import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
 import { nodeQuery } from "./node-env.ts"
 import { AgentExecutor as SdkAgentExecutor, type AgentExecutorOptions, type QueryFn } from "./executors/agent.ts"
 
+// Who a Run's commits are by: the App fl0 acts as on GitHub, one for the whole process (ADR 0004).
+let committer: { name: string; email: string } | undefined
+
+// Set when a Run's worktree opens; undefined leaves commits to git config, as when fl0 has no App.
+export function commitAs(identity: { name: string; email: string } | undefined) {
+  committer = identity
+}
+
 // Run commits are drafts and the github adapter decides how they reach GitHub, so nothing in a run waits on a signing prompt.
 export function draftCommitEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const n = Number(base.GIT_CONFIG_COUNT) || 0
@@ -15,6 +23,8 @@ export function draftCommitEnv(base: NodeJS.ProcessEnv = process.env): Record<st
   env[`GIT_CONFIG_KEY_${n + 1}`] = "tag.gpgsign"
   env[`GIT_CONFIG_VALUE_${n + 1}`] = "false"
   env.GIT_CONFIG_COUNT = String(n + 2)
+  // These beat user.name and user.email from any config or -c, so a commit, merge or rebase in a Run never carries the machine's identity.
+  if (committer) Object.assign(env, { GIT_AUTHOR_NAME: committer.name, GIT_AUTHOR_EMAIL: committer.email, GIT_COMMITTER_NAME: committer.name, GIT_COMMITTER_EMAIL: committer.email })
 
   return env
 }

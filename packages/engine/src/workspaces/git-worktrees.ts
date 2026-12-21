@@ -2,6 +2,7 @@ import { existsSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { renderTemplate, templateRefs } from "@fl0/graph"
 import { execa } from "execa"
+import { commitAs } from "../git-env.ts"
 import type { Closed, OpenRequest, Workspace, Workspaces } from "../workspaces.ts"
 
 export interface GitWorktreesOptions {
@@ -15,6 +16,8 @@ export interface GitWorktreesOptions {
   baseBranch?: string
   // The auth git fetches with, given the remote's URL: the App's, never a person's (ADR 0004). Without it the fetch is unauthenticated.
   fetchEnv?: (remoteUrl: string) => Promise<Record<string, string>>
+  // Who the run's commits are by: the App's name and email, never the machine's git config (ADR 0004). Without it git config decides.
+  identity?: () => Promise<{ name: string; email: string }>
   // Installs dependencies in a new worktree; detected from its lockfile when left out, skipped when false.
   install?: string[] | false
   // How long asking the remote may take, 30 s when left out: a stalled remote would otherwise hold up this run and every run queued behind it.
@@ -44,7 +47,7 @@ export class GitWorktrees implements Workspaces {
     const path = kept ?? join(root, `${branch.replaceAll("/", "-")}-${runId.slice(0, 8)}`)
     const existed = (await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], false)).exitCode === 0
 
-    // The branch as pushed wins when the local one has nothing it lacks: a PR's branch may have moved on GitHub, by a person or a rebase.
+    // The branch as pushed wins when the local one has nothing it lacks: a PR's branch may have moved on GitHub, and a rework builds on it as it is there.
     const fromRemote = pushed !== undefined && (await count(repo, [pushed, "--not", base])) > 0 && (!existed || (await count(repo, [branch, "--not", pushed])) === 0)
     // A branch with commits carries on from earlier runs; an empty one moves to the current base. Git refuses either while another run has it.
     const carryOn = !fromRemote && existed && (await ownCommits(repo, branch, base)) > 0
@@ -55,6 +58,12 @@ export class GitWorktrees implements Workspaces {
       : fromRemote
         ? [...add, existed ? "-B" : "-b", branch, path, pushed]
         : carryOn ? [...add, path, branch] : [...add, existed ? "-B" : "-b", branch, path, base])
+
+    // A run without an App still opens: its commits then fall to git config, and the push op refuses any that aren't the App's.
+    const identity = await this.options.identity?.().catch(() => undefined)
+    if (this.options.identity) commitAs(identity)
+    // Work from earlier runs takes in the base by a merge, never a rebase: the branch only moves forward, so a plain push of it can't be rejected.
+    if (identity && (kept || fromRemote || carryOn)) await mergeBase(path, base, identity)
 
     try {
       await this.install(path)
@@ -179,6 +188,15 @@ async function ownCommits(repo: string, branch: string, base: string): Promise<n
   const remote = (await git(repo, ["for-each-ref", "--format=%(refname)", `refs/remotes/*/${branch}`])).stdout.split("\n").filter(Boolean)
 
   return Number((await git(repo, ["rev-list", "--count", branch, ...remote, "--not", base, `--exclude=*/${branch}`, "--remotes"])).stdout)
+}
+
+// Merges the base into the branch as the App, keeping every commit the PR has; one that conflicts is undone, and the branch stays as it was.
+async function mergeBase(path: string, base: string, identity: { name: string; email: string }) {
+  if ((await git(path, ["merge-base", "--is-ancestor", base, "HEAD"], false)).exitCode === 0) return
+
+  const env = { GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email }
+  const merged = await git(path, ["-c", "commit.gpgsign=false", "merge", "--quiet", "--no-edit", base], false, env)
+  if (merged.exitCode !== 0) await git(path, ["merge", "--abort"], false)
 }
 
 // The worktree that has the branch checked out and no live run's lock on it, if any; a removal cut short is finished first.
