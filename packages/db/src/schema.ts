@@ -41,7 +41,33 @@ export const runs = sqliteTable("runs", {
   // What RunState counts against the budget, run.started's carried cost too, and the budget the latest run.limits set.
   spentUsd: real("spent_usd").notNull().default(0),
   budgetUsd: real("budget_usd"),
-}, t => [index("runs_started_seq").on(t.startedSeq), index("runs_flow_started_seq").on(t.flowId, t.startedSeq)])
+  // Time spent waiting on a person, and since when (epoch ms) while it still is, so a Run's time can leave it out.
+  waitingMs: integer("waiting_ms").notNull().default(0),
+  waitingSince: integer("waiting_since"),
+  // Whether the Run took a *-fail loop edge at least once.
+  reworked: integer("reworked", { mode: "boolean" }).notNull().default(false),
+  // Token sums from node.finished usage; null until a node records any.
+  tokensInput: integer("tokens_input"),
+  tokensOutput: integer("tokens_output"),
+  tokensCacheRead: integer("tokens_cache_read"),
+  tokensCacheWrite: integer("tokens_cache_write"),
+}, t => [
+  index("runs_started_seq").on(t.startedSeq),
+  index("runs_flow_started_seq").on(t.flowId, t.startedSeq),
+  index("runs_started_at").on(t.startedAt),
+  index("runs_flow_started_at").on(t.flowId, t.startedAt),
+])
+
+// Each node's cost, time and failures within one Run, kept beside runs so Flow stats never read events.
+export const runNodes = sqliteTable("run_nodes", {
+  runId: text("run_id").notNull(),
+  nodeId: text("node_id").notNull(),
+  costUsd: real("cost_usd").notNull().default(0),
+  timeMs: integer("time_ms").notNull().default(0),
+  failures: integer("failures").notNull().default(0),
+  // When the attempt under way started (epoch ms), null between attempts.
+  startedAt: integer("started_at"),
+}, t => [primaryKey({ columns: [t.runId, t.nodeId] })])
 
 // The last event seq the runs table has taken in, one row; events past it were appended by code that doesn't keep runs, and are replayed.
 export const runsSeen = sqliteTable("runs_seen", {

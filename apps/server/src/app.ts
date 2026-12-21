@@ -9,6 +9,7 @@ import { channelCatalog } from "./catalog.ts"
 import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
 import type { FlowFolder } from "./flows.ts"
+import { parseDays, readFlowStats } from "./flow-stats.ts"
 import { osUser, saveAsNewFlow } from "./flow-restore.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
 import type { FolderLimits } from "./config/config.ts"
@@ -120,6 +121,16 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     for (const e of entries) if (e.ok) versions.see(e.flow, { source: "file" })
 
     return c.json(entries.map(e => ({ id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id })))
+  })
+
+  // Before /api/flows/:id, which would take "stats" for an id; a Flow with that id is still saved and deleted there.
+  app.get("/api/flows/stats", async c => {
+    const now = new Date()
+    const period = parseDays(c.req.query("days"), now)
+    if (!period) return c.json({ error: `days takes 7, 30 or all, not ${c.req.query("days")}` }, 400)
+    const stats = await readFlowStats({ flows, log: runs?.log, versions }, period.stats, now)
+
+    return c.json(maskDeep(stats, masker(secrets)))
   })
 
   app.get("/api/flows/:id", async c => {

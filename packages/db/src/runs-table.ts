@@ -1,12 +1,57 @@
-import { and, asc, eq, gt, isNull, lte, max, or, sql } from "drizzle-orm"
+import { type AnyColumn, and, asc, eq, gt, gte, inArray, isNotNull, isNull, lte, max, or, sql } from "drizzle-orm"
 import type { RunEvent } from "@fl0/engine"
 import type { Db } from "./client.ts"
+import { ASIDE } from "./runs-from-events.ts"
 import { runSubject } from "./run-subject.ts"
-import { events, runs, runsSeen } from "./schema.ts"
+import { events, runNodes, runs, runsSeen } from "./schema.ts"
 
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0]
 
 const COSTED = new Set(["node.finished", "node.failed", "node.retrying"])
+// run.waiting means only waiting nodes are left, so the wait on a person starts there, and ends only when work goes on; node.log, channel.failed, run.limits and workspace.* don't end it.
+const WAITS = new Set(["run.waiting"])
+// A node's attempt ends on these; a timed-out human node may take its timeout edges with no node.failed after.
+const ENDS_ATTEMPT = new Set([...COSTED, "node.timed-out"])
+const RESUMES = new Set(["node.answered", "node.timed-out", "node.started", "node.finished", "node.failed", "node.retrying", "edge.taken", "run.failed-over", "run.finished", "run.retried"])
+const ASIDES = new Set<string>(ASIDE)
+
+export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
+
+// The usage a node.finished carries once nodes record it (FL0-191 step 1).
+function usageOf(event: RunEvent): Tokens | undefined {
+  const usage = event.kind === "node.finished" ? (event as { usage?: Partial<Tokens> }).usage : undefined
+  return usage && { input: usage.input ?? 0, output: usage.output ?? 0, cacheRead: usage.cacheRead ?? 0, cacheWrite: usage.cacheWrite ?? 0 }
+}
+
+const reworks = (event: RunEvent) => event.kind === "edge.taken" && event.edgeId.endsWith("-fail")
+
+// The stats share of one event: waiting time, rework, tokens and the run_nodes row; fillRunStats makes the same from the events.
+function keepStats(tx: Tx, event: RunEvent, ms: number) {
+  const mine = eq(runs.id, event.runId)
+  if (WAITS.has(event.kind)) tx.update(runs).set({ waitingSince: sql`coalesce(${runs.waitingSince}, ${ms})` }).where(mine).run()
+  else if (RESUMES.has(event.kind)) tx.update(runs).set({ waitingMs: sql`${runs.waitingMs} + ${ms} - ${runs.waitingSince}`, waitingSince: null }).where(and(mine, isNotNull(runs.waitingSince))).run()
+  // A retried Run sat finished until someone retried it; that time wasn't spent on it, so it counts as waiting.
+  if (event.kind === "run.retried") {
+    const finishedAt = tx.select({ finishedAt: runs.finishedAt }).from(runs).where(mine).get()?.finishedAt
+    if (finishedAt) tx.update(runs).set({ waitingMs: sql`${runs.waitingMs} + ${ms - Date.parse(finishedAt)}` }).where(mine).run()
+  }
+  if (reworks(event)) tx.update(runs).set({ reworked: true }).where(mine).run()
+  const usage = usageOf(event)
+  if (usage) {
+    const add = (column: AnyColumn, n: number) => sql`coalesce(${column}, 0) + ${n}`
+    tx.update(runs).set({ tokensInput: add(runs.tokensInput, usage.input), tokensOutput: add(runs.tokensOutput, usage.output), tokensCacheRead: add(runs.tokensCacheRead, usage.cacheRead), tokensCacheWrite: add(runs.tokensCacheWrite, usage.cacheWrite) }).where(mine).run()
+  }
+  if (!("nodeId" in event)) return
+  const listed = sql`WHERE EXISTS (SELECT 1 FROM runs WHERE id = ${event.runId})`
+  if (event.kind === "node.started") {
+    tx.run(sql`INSERT INTO run_nodes (run_id, node_id, started_at) SELECT ${event.runId}, ${event.nodeId}, ${ms} ${listed} ON CONFLICT (run_id, node_id) DO UPDATE SET started_at = excluded.started_at`)
+  } else if (ENDS_ATTEMPT.has(event.kind)) {
+    const cost = (event as { costUsd?: number }).costUsd ?? 0
+    const failed = event.kind === "node.failed" ? 1 : 0
+    tx.run(sql`INSERT INTO run_nodes (run_id, node_id, cost_usd, failures) SELECT ${event.runId}, ${event.nodeId}, ${cost}, ${failed} ${listed}
+      ON CONFLICT (run_id, node_id) DO UPDATE SET cost_usd = cost_usd + excluded.cost_usd, failures = failures + excluded.failures, time_ms = time_ms + coalesce(${ms} - started_at, 0), started_at = NULL`)
+  }
+}
 
 // The runs row's share of one event; events of a Run with no run.started change nothing, as such a Run isn't listed.
 function keepRun(tx: Tx, event: RunEvent, seq: number, at: string) {
@@ -16,6 +61,7 @@ function keepRun(tx: Tx, event: RunEvent, seq: number, at: string) {
     tx.insert(runs).values({ id: runId, startedSeq: seq, flowId, flowVersion, flowHash: flowHash ?? null, subject: runSubject(trigger) ?? null, parent: parent ?? null, status: "running", startedAt: at, spentUsd: (event as { costUsd?: number }).costUsd ?? 0 }).onConflictDoNothing().run()
     return
   }
+  keepStats(tx, event, Date.parse(at))
   if (event.kind === "run.finished") {
     tx.update(runs).set({ status: event.status, finishedAt: at, reason: event.reason ?? null, overspentUsd: event.overspentUsd ?? null }).where(mine).run()
     return
@@ -28,6 +74,7 @@ function keepRun(tx: Tx, event: RunEvent, seq: number, at: string) {
   if (event.kind === "run.limits" && event.budgetUsd !== undefined) tx.update(runs).set({ budgetUsd: event.budgetUsd }).where(mine).run()
   const costUsd = COSTED.has(event.kind) ? (event as { costUsd?: number }).costUsd ?? 0 : undefined
   if (costUsd !== undefined) tx.update(runs).set({ costUsd: sql`coalesce(${runs.costUsd}, 0) + ${costUsd}`, spentUsd: sql`${runs.spentUsd} + ${costUsd}` }).where(mine).run()
+  if (ASIDES.has(event.kind)) return
   const status = event.kind === "run.waiting" || event.kind === "node.waiting" ? "waiting" : "running"
   tx.update(runs).set({ status }).where(and(mine, isNull(runs.finishedAt), sql`${runs.status} <> ${status}`)).run()
 }
@@ -58,7 +105,7 @@ SELECT
 	json_extract(s.payload, '$.flowVersion'),
 	json_extract(s.payload, '$.flowHash'),
 	json(json_extract(s.payload, '$.parent')),
-	coalesce(json_extract(f.payload, '$.status'), CASE WHEN (SELECT l.kind FROM events l WHERE l.run_id = s.run_id ORDER BY l.seq DESC LIMIT 1) IN ('run.waiting', 'node.waiting') THEN 'waiting' ELSE 'running' END),
+	coalesce(json_extract(f.payload, '$.status'), CASE WHEN (SELECT l.kind FROM events l WHERE l.run_id = s.run_id AND l.kind NOT IN (${ASIDE.map(k => `'${k}'`).join(", ")}) ORDER BY l.seq DESC LIMIT 1) IN ('run.waiting', 'node.waiting') THEN 'waiting' ELSE 'running' END),
 	s.at,
 	f.at,
 	json_extract(f.payload, '$.reason'),
@@ -79,8 +126,10 @@ ORDER BY s.seq`
 export function rebuildRuns(db: Db | Tx) {
   ;(db as Db).transaction(tx => {
     tx.delete(runs).run()
+    tx.delete(runNodes).run()
     tx.run(sql.raw(FILL_RUNS))
     fillRunSubjects(tx)
+    fillRunStats(tx)
     markSeen(tx, lastEventSeq(tx))
   })
 }
@@ -93,5 +142,99 @@ export function fillRunSubjects(db: Pick<Db, "select" | "update">) {
   for (const { id, payload } of rows) {
     const subject = runSubject((payload as { trigger?: unknown }).trigger)
     if (subject) db.update(runs).set({ subject }).where(eq(runs.id, id)).run()
+  }
+}
+
+type RunTally = { waitingMs: number; waitingSince?: number; finishedAt?: number; reworked: boolean; tokens?: Tokens; nodes: Map<string, { costUsd: number; timeMs: number; failures: number; startedAt?: number }> }
+
+// What keepStats keeps, from every event at once: one read of the events, then one write per Run and node.
+export function fillRunStats(tx: Tx) {
+  const tallies = new Map<string, RunTally>()
+  const rows = tx.select({ runId: events.runId, payload: events.payload, at: events.at }).from(events).orderBy(asc(events.seq)).all()
+  for (const { runId, payload, at } of rows) {
+    const event = payload as RunEvent
+    if (event.kind === "run.started") {
+      if (!tallies.has(runId)) tallies.set(runId, { waitingMs: 0, reworked: false, nodes: new Map() })
+      continue
+    }
+    const run = tallies.get(runId)
+    if (!run) continue
+    const ms = Date.parse(at)
+    if (WAITS.has(event.kind)) run.waitingSince ??= ms
+    else if (RESUMES.has(event.kind) && run.waitingSince !== undefined) {
+      run.waitingMs += ms - run.waitingSince
+      run.waitingSince = undefined
+    }
+    if (event.kind === "run.finished") run.finishedAt = ms
+    if (event.kind === "run.retried" && run.finishedAt !== undefined) {
+      run.waitingMs += ms - run.finishedAt
+      run.finishedAt = undefined
+    }
+    if (reworks(event)) run.reworked = true
+    const usage = usageOf(event)
+    if (usage) {
+      const was = run.tokens ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+      run.tokens = { input: was.input + usage.input, output: was.output + usage.output, cacheRead: was.cacheRead + usage.cacheRead, cacheWrite: was.cacheWrite + usage.cacheWrite }
+    }
+    if (!("nodeId" in event) || !(event.kind === "node.started" || ENDS_ATTEMPT.has(event.kind))) continue
+    let node = run.nodes.get(event.nodeId)
+    if (!node) run.nodes.set(event.nodeId, node = { costUsd: 0, timeMs: 0, failures: 0 })
+    if (event.kind === "node.started") node.startedAt = ms
+    else {
+      node.costUsd += (event as { costUsd?: number }).costUsd ?? 0
+      if (event.kind === "node.failed") node.failures++
+      if (node.startedAt !== undefined) node.timeMs += ms - node.startedAt
+      node.startedAt = undefined
+    }
+  }
+  for (const [id, run] of tallies) {
+    const { tokens } = run
+    tx.update(runs).set({
+      waitingMs: run.waitingMs, waitingSince: run.waitingSince ?? null, reworked: run.reworked,
+      tokensInput: tokens?.input ?? null, tokensOutput: tokens?.output ?? null, tokensCacheRead: tokens?.cacheRead ?? null, tokensCacheWrite: tokens?.cacheWrite ?? null,
+    }).where(eq(runs.id, id)).run()
+    for (const [nodeId, n] of run.nodes) tx.insert(runNodes).values({ runId: id, nodeId, costUsd: n.costUsd, timeMs: n.timeMs, failures: n.failures, startedAt: n.startedAt ?? null }).run()
+  }
+}
+
+export type RunStatsRow = {
+  id: string
+  flowId: string
+  flowVersion: number
+  status: string
+  startedAt: string
+  finishedAt?: string
+  reason?: string
+  costUsd: number
+  waitingMs: number
+  reworked: boolean
+  tokens?: Tokens
+}
+
+export type RunNodeRow = { runId: string; nodeId: string; costUsd: number; timeMs: number; failures: number }
+
+// The runs rows, and their run_nodes rows, of Runs started since a time, and each Flow's last start: three queries, no read of events.
+export function runStatsRows(db: Pick<Db, "select">, { since }: { since?: string } = {}): { runs: RunStatsRow[]; nodes: RunNodeRow[]; lastRuns: { flowId: string; at: string }[] } {
+  const rows = db.select({
+    id: runs.id, flowId: runs.flowId, flowVersion: runs.flowVersion, status: runs.status, startedAt: runs.startedAt, finishedAt: runs.finishedAt, reason: runs.reason,
+    costUsd: runs.costUsd, waitingMs: runs.waitingMs, reworked: runs.reworked,
+    tokensInput: runs.tokensInput, tokensOutput: runs.tokensOutput, tokensCacheRead: runs.tokensCacheRead, tokensCacheWrite: runs.tokensCacheWrite,
+  }).from(runs).where(since === undefined ? undefined : gte(runs.startedAt, since)).all()
+  const nodeQuery = db.select({ runId: runNodes.runId, nodeId: runNodes.nodeId, costUsd: runNodes.costUsd, timeMs: runNodes.timeMs, failures: runNodes.failures }).from(runNodes)
+  const nodes = since === undefined ? nodeQuery.all() : nodeQuery.where(inArray(runNodes.runId, db.select({ id: runs.id }).from(runs).where(gte(runs.startedAt, since)))).all()
+
+  // Each Flow's latest start over all time, whatever the period.
+  const lastRuns = db.select({ flowId: runs.flowId, at: max(runs.startedAt) }).from(runs).groupBy(runs.flowId).all().flatMap(l => (l.at ? [{ flowId: l.flowId, at: l.at }] : []))
+
+  return {
+    lastRuns,
+    runs: rows.map(r => ({
+      id: r.id, flowId: r.flowId, flowVersion: r.flowVersion, status: r.status, startedAt: r.startedAt,
+      ...(r.finishedAt && { finishedAt: r.finishedAt }),
+      ...(r.reason && { reason: r.reason }),
+      costUsd: r.costUsd ?? 0, waitingMs: r.waitingMs, reworked: r.reworked,
+      ...(r.tokensInput !== null && { tokens: { input: r.tokensInput, output: r.tokensOutput ?? 0, cacheRead: r.tokensCacheRead ?? 0, cacheWrite: r.tokensCacheWrite ?? 0 } }),
+    })),
+    nodes,
   }
 }
