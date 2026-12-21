@@ -103,7 +103,7 @@ export class SubflowExecutor implements Executor<"subflow"> {
   // Runs one child Run to its end, starting it unless an earlier engine left it; one that doesn't succeed comes back as the reason the node fails.
   private async child(flow: Flow, trigger: unknown, parent: RunParent, signal: AbortSignal, leftRunId?: string, flowHash?: string): Promise<Outcome> {
     const engine = this.options.engine()
-    const runId = leftRunId ?? engine.start(flow, trigger, parent, flowHash)
+    const runId = leftRunId ?? engine.start(flow, trigger, { parent, flowHash })
     if (!engine.knows(runId)) engine.adopt(flow, runId)
     const { status, reason } = await engine.run(runId, signal)
     // Nothing would answer a child left waiting once its node has failed, so it is stopped.

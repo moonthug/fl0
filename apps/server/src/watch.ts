@@ -76,7 +76,7 @@ export interface WatchOptions {
   record?: (line: WatcherLine) => boolean | void
   // Hides secrets in what it prints and keeps, as fl0 config masks them; without it, only secrets of a known shape.
   mask?: (text: string) => string
-  // Whether a Flow's triggers may start Runs, read at each one so a switch takes effect without a restart (ADR 0021).
+  // Whether a Flow's triggers may start Runs, read at each one so a switch takes effect without a restart (ADR 0022).
   enabled?: (flowId: string) => boolean
   // How often, in ms, a switched-off Flow's switch is read again, so its held queue starts once it is on; 5 s when left out.
   switchPollMs?: number
@@ -202,7 +202,14 @@ export class Watcher {
   private note(level: WatcherLevel, kind: WatcherKind, raw: string, about: Partial<WatcherLine> = {}) {
     const message = (this.options.mask ?? maskSecrets)(raw)
     const now = this.options.now ?? (() => new Date())
-    if (this.options.record?.({ at: now().getTime(), level, kind, message, ...about }) === false) return
+    let kept: boolean | void
+    // A line that can't be kept is printed instead, so a failing database can't stop the watcher through its own log.
+    try {
+      kept = this.options.record?.({ at: now().getTime(), level, kind, message, ...about })
+    } catch {
+      kept = undefined
+    }
+    if (kept === false) return
     this.print(message)
   }
 
@@ -594,7 +601,8 @@ export class Watcher {
     if (this.isOn(flowId)) {
       if (this.off.delete(flowId)) this.next(flowId)
 
-      return true
+      // Starting the held queue may have found it off again.
+      return !this.off.has(flowId)
     }
     this.markOff(flowId)
 
@@ -623,9 +631,9 @@ export class Watcher {
   private markOff(flowId: string) {
     if (this.off.has(flowId)) return
     this.off.add(flowId)
-    this.note("info", "switched-off", `${flowId} is switched off, so its triggers start no Runs`, { flowId, reason: `off:${(this.options.now ?? (() => new Date()))().toISOString()}` })
     this.offTimer ??= setInterval(() => this.checkOff(), this.options.switchPollMs ?? 5000)
     this.offTimer.unref?.()
+    this.note("info", "switched-off", `${flowId} is switched off, so its triggers start no Runs`, { flowId, reason: `off:${(this.options.now ?? (() => new Date()))().toISOString()}` })
   }
 
   // A queue held while its Flow was off starts once the switch reads on, with no event needed; the timer ends when no Flow is off.
@@ -682,8 +690,6 @@ export class Watcher {
   // Gives the Flow's room to its oldest waiting Runs, skipping any whose ticket another Flow has since taken up.
   private next(flowId: string) {
     const line = this.queued.get(flowId) ?? []
-    // Queued Runs stay queued while their Flow is off, so switching it on again starts what was waiting.
-    if (line.length && !this.isOn(flowId)) return this.markOff(flowId)
     for (let i = 0; !this.stopping && i < line.length;) {
       const q = line[i]!
       // One kept for a ticket whose run is going waits for that run, not for room.
@@ -699,6 +705,8 @@ export class Watcher {
         i++
         continue
       }
+      // Read before each start, so a Flow switched off mid-drain keeps the rest queued until it is on again.
+      if (!this.isOn(flowId)) return this.markOff(flowId)
       line.splice(i, 1)
       if (q.subject && this.active.has(q.subject)) q.settle(NOT_STARTED)
       else void this.begin(flowId, q.payload, q.subject).then(q.settle)

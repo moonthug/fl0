@@ -151,7 +151,7 @@ export const watcherLines = sqliteTable("watcher_lines", {
   message: text("message").notNull(),
 }, t => [index("watcher_lines_at").on(t.at), uniqueIndex("watcher_lines_once").on(t.flowId, t.trigger, t.ticket, t.reason)])
 
-// Each Flow's on/off switch, kept in the folder's fl0 rather than the Flow file so pausing needs no review (ADR 0021).
+// Each Flow's on/off switch, kept in the folder's fl0 rather than the Flow file so pausing needs no review (ADR 0022).
 export const flowSwitches = sqliteTable("flow_switches", {
   flowId: text("flow_id").primaryKey(),
   enabled: integer("enabled", { mode: "boolean" }).notNull(),

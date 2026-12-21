@@ -52,7 +52,7 @@ export type AppDeps = {
   secrets?: () => string[]
   // What became of a PR, for the scorecard; left out, every PR reads as unknown, so no test reaches GitHub.
   prState?: (url: string) => Promise<PrOutcome | undefined>
-  // Each Flow's on/off switch (ADR 0021); left out, it is kept in runs.db and no Flow starts off.
+  // Each Flow's on/off switch (ADR 0022); left out, it is kept in runs.db and no Flow starts off.
   switches?: FlowSwitch
 }
 
@@ -127,7 +127,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     return c.json(entries.map(e => ({ id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id, enabled: switches.enabled(e.id) })))
   })
 
-  // Switches a Flow's triggers on or off in this fl0, not in its file, so pausing it needs no review (ADR 0021).
+  // Switches a Flow's triggers on or off in this fl0, not in its file, so pausing it needs no review (ADR 0022).
   app.post("/api/flows/:id/enabled", async c => {
     const id = c.req.param("id")
     const body = z.object({ enabled: z.boolean() }).safeParse(await c.req.json().catch(() => undefined))

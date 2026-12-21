@@ -58,7 +58,7 @@ describe("Engine", () => {
 
   it("names the graph a Run started on by the hash it is given, and leaves it out when there is none", () => {
     const f = retryFlow(1, 1)
-    const named = engine.start(f, {}, undefined, "77d2e0a1b2c3")
+    const named = engine.start(f, {}, { flowHash: "77d2e0a1b2c3" })
     const unnamed = engine.start(f, {})
 
     expect(log.read(named)[0]).toMatchObject({ kind: "run.started", flowHash: "77d2e0a1b2c3" })

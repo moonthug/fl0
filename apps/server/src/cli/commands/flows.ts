@@ -23,7 +23,7 @@ async function flows(files: string[]): Promise<number> {
   return 0
 }
 
-// fl0 flows on|off <id>: switches the Flow's triggers in this fl0's database, so no file changes and nothing needs review (ADR 0021).
+// fl0 flows on|off <id>: switches the Flow's triggers in this fl0's database, so no file changes and nothing needs review (ADR 0022).
 async function switchFlow(id: string, enabled: boolean): Promise<number> {
   if (!(await folder.get(id))) {
     console.log(`no Flow ${id} in the folder`)

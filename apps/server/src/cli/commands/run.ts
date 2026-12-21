@@ -3,6 +3,7 @@ import { resolve } from "node:path"
 import { FlowVersions, openDb } from "@fl0/db"
 import { config } from "../../config/load.ts"
 import { makeEngine } from "../../engine.ts"
+import { FlowSwitch } from "../../flow-switch.ts"
 import { dbOptions, dbPath, fl0Home, release, repoRoot, workRepo } from "../../paths.ts"
 import { currentPinning, needsRelease } from "../../pinning.ts"
 import { launcherPath } from "../../releases.ts"
@@ -14,7 +15,6 @@ import { exits, type CliCommand } from "../command.ts"
 import { cwd, folder, library } from "../context.ts"
 import { collect, limitsFrom, runArgs, type LimitOptions } from "../limits.ts"
 import { validate } from "./validate.ts"
-import { FlowSwitch } from "../../flow-switch.ts"
 
 // fl0 run <flow id or file> [key=value ...]; dotted keys nest, so issue.key=FL0-1 gives { issue: { key } }.
 async function run(target: string, pairs: string[], options: LimitOptions = {}): Promise<number> {
