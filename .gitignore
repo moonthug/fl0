@@ -7,5 +7,11 @@ coverage
 .env*
 .idea
 .fl0
-# fl0 browse writes here by default; screenshots go on the PR, not in the repo.
+# fl0 browse writes here when no folder is given; a Run keeps its own under .fl0/, and screenshots go on the PR, never in the repo.
 screenshots
+# An image a Run leaves at the root is a stray screenshot too; the repo's own images live in folders.
+/*.png
+/*.jpg
+/*.jpeg
+/*.gif
+/*.webp

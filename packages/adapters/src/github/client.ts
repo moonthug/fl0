@@ -121,6 +121,13 @@ export class GithubClient {
     return { ...identity, author: `${identity.name} <${identity.email}>` }
   }
 
+  // Undefined when no App is set up, so a Run can go on as git config says; a lookup that fails still throws.
+  async appIdentity(): Promise<(Identity & { author: string }) | undefined> {
+    await this.connect()
+
+    return this.app ? this.identity() : undefined
+  }
+
   // The token and identity a push acts with; only the App has a token fl0 may hand to git.
   async gitAuth(repo: string): Promise<{ token: string; identity: Identity & { author: string } }> {
     const app = await this.requireApp("push")
