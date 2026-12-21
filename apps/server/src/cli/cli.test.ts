@@ -710,6 +710,51 @@ describe("fl0 flows history", () => {
   }, 60_000)
 })
 
+describe("fl0 flows restore", () => {
+  // v17 (v18 on a smaller budget) and v18 in the history, and v18 as the Flow's file.
+  const v17 = Flow.parse({ ...bugFix(18), version: 17, policy: { budgetUsd: 10 } })
+  const folderWithVersions = () => {
+    const folder = newFolder()
+    const versions = new FlowVersions(openDb(join(folder.dir, ".fl0/fl0.sqlite")))
+    versions.see(v17, { source: "canvas" })
+    versions.see(bugFix(18), { source: "canvas" })
+    writeFileSync(join(folder.dir, ".fl0", "flows", "bug-fix.json"), JSON.stringify(bugFix(18)))
+
+    return folder
+  }
+  const fileOf = (dir: string) => join(dir, ".fl0", "flows", "bug-fix.json")
+
+  it("writes the old version's graph as the next version, records it as a restore, and prints it", () => {
+    const { dir } = folderWithVersions()
+    const { code, out } = fl0In(dir, "flows", "restore", "bug-fix", "17")
+    const written = Flow.parse(JSON.parse(readFileSync(fileOf(dir), "utf8")))
+
+    expect([code, out.trim()]).toEqual([0, "restored bug-fix v17 as v19"])
+    expect(written).toEqual({ ...v17, version: 19 })
+    expect(new FlowVersions(openDb(join(dir, ".fl0/fl0.sqlite"))).get("bug-fix", 19)).toMatchObject({ source: "restore", parentVersion: 17 })
+  }, 30_000)
+
+  it("refuses when the file holds a graph nobody recorded, names the re-read, and leaves the file alone", () => {
+    const { dir } = folderWithVersions()
+    const edited = JSON.stringify({ ...bugFix(18), name: "Edited by hand" })
+    writeFileSync(fileOf(dir), edited)
+    const refused = fl0In(dir, "flows", "restore", "bug-fix", "17")
+
+    expect(refused.code).toBe(1)
+    expect(refused.out.trim()).toBe("bug-fix.json holds a graph that isn't in the history, so restoring would lose it: run fl0 flows history bug-fix to record it, then restore again")
+    expect(readFileSync(fileOf(dir), "utf8")).toBe(edited)
+
+    expect(fl0In(dir, "flows", "history", "bug-fix").code).toBe(0)
+    expect(fl0In(dir, "flows", "restore", "bug-fix", "17").out.trim()).toBe("restored bug-fix v17 as v19")
+  }, 60_000)
+
+  it("exits 1 for a version that isn't in the history", () => {
+    const { code, out } = fl0In(folderWithVersions().dir, "flows", "restore", "bug-fix", "3")
+
+    expect([code, out.trim()]).toEqual([1, "bug-fix has no version 3"])
+  }, 30_000)
+})
+
 // Reading a Flow records it only where fl0 already keeps a database open (ADR 0018); validate stays read-only.
 describe("fl0 validate", () => {
   it("opens no database", { timeout: SPAWNS }, () => {

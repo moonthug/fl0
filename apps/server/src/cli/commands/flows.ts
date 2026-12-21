@@ -3,6 +3,7 @@ import { diffFlows } from "@fl0/graph"
 import { adapters } from "../../adapters.ts"
 import { formatFlowDiff, resolveSide, type FormatOptions } from "../../flow-diff.ts"
 import { formatHistory, historyOf } from "../../flow-history.ts"
+import { restoreVersion } from "../../flow-restore.ts"
 import { describeFlows } from "../../flows.ts"
 import { importFromGit } from "../../git-history.ts"
 import { dbOptions, dbPath } from "../../paths.ts"
@@ -63,8 +64,11 @@ async function history(id: string, opts: { all?: boolean; json?: boolean; fromGi
     return 0
   }
 
+  // Reading the file records its graph, as the canvas does, so a hand edit shows up here and can be restored over.
+  const entry = await folder.get(id)
+  if (entry?.ok) versions.see(entry.flow, { source: "file" })
   const stored = versions.list(id).map(versionSummary)
-  if (stored.length === 0 && !(await folder.get(id))) {
+  if (stored.length === 0 && !entry) {
     console.log(`no Flow ${id} in the folder or its history`)
 
     return 1
@@ -75,6 +79,34 @@ async function history(id: string, opts: { all?: boolean; json?: boolean; fromGi
   else for (const line of formatHistory(id, folded, { all: opts.all, now: new Date() })) console.log(line)
 
   return 0
+}
+
+// fl0 flows restore <id> <version>: writes an old version's graph as the next version, for the person to commit like any change.
+async function restore(id: string, version: string): Promise<number> {
+  const n = Number(version)
+  if (!Number.isInteger(n) || n < 1) {
+    console.log(`${version} is not a version: give a whole number, such as 12`)
+
+    return 1
+  }
+  const result = await restoreVersion({ flows: folder, versions: new FlowVersions(openDb(dbPath, dbOptions)) }, id, n)
+  if (result.ok) {
+    console.log(`restored ${id} v${n} as v${result.flow.version}`)
+
+    return 0
+  }
+  const messages: Record<typeof result.reason, string> = {
+    "not found": `${id} has no version ${n}`,
+    "no file": `no Flow ${id} in the folder: restore writes over its file, so it must have one`,
+    unreadable: `${id}.json isn't a valid Flow: fix it with fl0 validate, then restore again`,
+    unrecorded: `${id}.json holds a graph that isn't in the history, so restoring would lose it: run fl0 flows history ${id} to record it, then restore again`,
+    invalid: `v${n} of ${id} is not a valid Flow today`,
+    stale: `${id}.json changed while restoring: restore again`,
+  }
+  console.log(messages[result.reason])
+  if (result.reason === "invalid") for (const i of result.issues) console.log(`  ${i.path || "(root)"}: ${i.message}`)
+
+  return 1
 }
 
 export const flowsCommand: CliCommand = {
@@ -103,6 +135,12 @@ export const flowsCommand: CliCommand = {
       .option("--json", "print the rows as JSON")
       .option("--from-git", "record the versions of the Flow's file that only git has")
       .action(exits(history))
+
+    command.command("restore")
+      .description("write an old version of a Flow as its next version, for you to commit")
+      .argument("<id>", "the Flow's id")
+      .argument("<version>", "the version to restore, such as 12")
+      .action(exits(restore))
 
     return command
   },

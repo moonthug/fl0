@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync, watch } from "node:fs"
-import { access, readdir, readFile, rename, writeFile } from "node:fs/promises"
+import { access, link, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
-import { validateFlow, type AdapterCatalog, type Issue, type Flow, type OutputCatalog } from "@fl0/graph"
+import { flowHash } from "@fl0/db"
+import { Flow, validateFlow, type AdapterCatalog, type Issue, type OutputCatalog } from "@fl0/graph"
 
 export type FlowEntry =
   | { id: string; file: string; ok: true; flow: Flow; warnings?: Issue[] }
@@ -174,14 +176,15 @@ export class FlowFolder implements FlowSource {
   }
 
   // Writes the next version of a flow; `input.version` must be the version on disk, or 0 for a flow with no file yet.
-  save(id: string, input: unknown): Promise<SaveResult> {
-    const next = this.saving.then(() => this.write(id, input))
+  // With `expectHash`, the file's graph must also still be that one, so an edit that kept its version isn't written over.
+  save(id: string, input: unknown, opts: { expectHash?: string } = {}): Promise<SaveResult> {
+    const next = this.saving.then(() => this.write(id, input, opts.expectHash))
     this.saving = next.catch(() => {})
 
     return next
   }
 
-  private async write(id: string, input: unknown): Promise<SaveResult> {
+  private async write(id: string, input: unknown, expectHash?: string): Promise<SaveResult> {
     // The id comes from a URL: anything but a flow id could name a file outside the folder.
     if (!/^[a-z][a-z0-9-]*$/.test(id)) return { ok: false, reason: "not found" }
     const file = join(this.dir, `${id}.json`)
@@ -194,13 +197,37 @@ export class FlowFolder implements FlowSource {
     if (!result.ok) return { ok: false, reason: "invalid", issues: result.issues }
     if (result.flow.id !== id) return { ok: false, reason: "invalid", issues: [{ path: "id", message: `must be "${id}", the flow being saved` }] }
     if (result.flow.version !== current) return { ok: false, reason: "stale", version: current }
+    if (expectHash !== undefined && (await this.hashOn(file)) !== expectHash) return { ok: false, reason: "stale", version: current }
 
     const flow = { ...result.flow, version: result.flow.version + 1 }
-    // A rename never leaves a half-written file for a run or a watcher to read.
-    await writeFile(`${file}.saving`, formatFlow(flow))
-    await rename(`${file}.saving`, file)
+    // A rename never leaves a half-written file for a run or a watcher to read; the temporary name is this save's own.
+    const saving = `${file}.${randomUUID()}.saving`
+    await writeFile(saving, formatFlow(flow))
+    if (current > 0) await rename(saving, file)
+    else {
+      // A new file is linked into place, which fails rather than replace one another process made since the check.
+      try {
+        await link(saving, file)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err
+        return { ok: false, reason: "stale", version: (await this.versionOn(file)) ?? undefined }
+      } finally {
+        await unlink(saving).catch(() => {})
+      }
+    }
 
     return { ok: true, flow }
+  }
+
+  // The hash of the file's graph as it stands; undefined when it doesn't read as a Flow.
+  private async hashOn(file: string): Promise<string | undefined> {
+    try {
+      const parsed = Flow.safeParse(JSON.parse(await readFile(file, "utf8")))
+
+      return parsed.success ? flowHash(parsed.data) : undefined
+    } catch {
+      return undefined
+    }
   }
 
   // The version in the file as it stands, even an invalid one; null when there's no file, undefined when it has no version.

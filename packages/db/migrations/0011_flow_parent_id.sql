@@ -1,0 +1,1 @@
+ALTER TABLE `flows` ADD `parent_id` text;

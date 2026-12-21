@@ -9,8 +9,9 @@ import { SaveButton } from "./SaveButton.tsx"
 // So act() flushes React's work in this test environment.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const save = vi.fn<(flow: Flow, note?: string) => Promise<SaveResult>>()
-vi.mock("../lib/api.ts", () => ({ api: { save: (flow: Flow, note?: string) => save(flow, note) } }))
+type Restored = { version: number; hash: string | null }
+const save = vi.fn<(flow: Flow, note?: string, restoredFrom?: Restored) => Promise<SaveResult>>()
+vi.mock("../lib/api.ts", () => ({ api: { save: (...args: [Flow, string?, Restored?]) => save(...args) } }))
 
 const flow = Flow.parse({ id: "bug-fix", name: "Bug fix", version: 1, policy: { budgetUsd: 1 }, nodes: [{ id: "start", type: "trigger", label: "Go", source: "manual", x: 0, y: 0 }], edges: [] })
 
@@ -60,5 +61,19 @@ describe("SaveButton", () => {
     await click()
 
     expect(note().value).toBe("Retry twice")
+  })
+})
+
+describe("SaveButton on a restored draft", () => {
+  it("sends the version the draft was restored from", async () => {
+    unmount()
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    act(() => root.render(<SaveButton flow={flow} dirty issues={0} onSaved={onSaved} restoredFrom={{ version: 1, hash: "aaaaaaaaaaaa" }} />))
+    await click()
+
+    expect(save).toHaveBeenCalledWith(flow, undefined, { version: 1, hash: "aaaaaaaaaaaa" })
   })
 })

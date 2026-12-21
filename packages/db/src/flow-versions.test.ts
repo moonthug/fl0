@@ -110,11 +110,19 @@ describe("FlowVersions", () => {
     expect(versions.list("bug-fix")[0]).toMatchObject(origin)
   })
 
+  it("records the other Flow a version was copied from", () => {
+    const versions = new FlowVersions(openDb(":memory:"))
+    const origin = { source: "restore", parentId: "bug-fix", parentVersion: 2, parentHash: flowHash(flow(2)) } as const
+
+    expect(versions.see({ ...flow(1), id: "bug-fix-strict" }, origin)).toMatchObject(origin)
+    expect(versions.list("bug-fix-strict")[0]).toMatchObject(origin)
+  })
+
   it("reads an origin's missing parts as null", () => {
     const versions = new FlowVersions(openDb(":memory:"))
     versions.see({ ...flow(1), id: "bug-fix" }, { source: "run" })
 
-    expect(versions.get("bug-fix", 1)).toMatchObject({ source: "run", by: null, note: null, parentVersion: null, parentHash: null })
+    expect(versions.get("bug-fix", 1)).toMatchObject({ source: "run", by: null, note: null, parentId: null, parentVersion: null, parentHash: null })
   })
 
   describe("a row written before graphs were hashed", () => {

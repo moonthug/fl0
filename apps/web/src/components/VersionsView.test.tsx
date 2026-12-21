@@ -27,7 +27,7 @@ const card17 = card(17, "17aaaaaaaaaa", { succeeded: 3, failed: 1 }, { costUsd: 
 
 const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * 3_600_000).toISOString()
 const row = (v: number, hash: string, rest: Partial<VersionSummary> = {}): VersionSummary => ({
-  version: v, hash, savedAt: at(2), source: "canvas", by: null, note: null, parentVersion: v - 1, parentHash: null, runs: 0, ...rest,
+  version: v, hash, savedAt: at(2), source: "canvas", by: null, note: null, parentId: null, parentVersion: v - 1, parentHash: null, runs: 0, ...rest,
 })
 
 const history: VersionSummary[] = [

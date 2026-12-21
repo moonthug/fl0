@@ -3,7 +3,7 @@ import { Edge, portOf, RUN_SOURCE, providerOf, suggestKindOf, type Flow, type Fl
 import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
-import type { FlowPatch } from "../lib/draft.ts"
+import type { FlowPatch, RestoredFrom } from "../lib/draft.ts"
 import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type NodeLog, type RunSummary } from "../lib/runLog.ts"
 import { isActive } from "../lib/runList.ts"
 import {
@@ -31,6 +31,8 @@ type Props = {
   selection?: Selection
   // The ids of the Flows the server lists, which a new Flow's id must not take.
   flowIds: string[]
+  // The old version an open-as-draft put in the draft, so the header says the draft isn't the live file.
+  restoredFrom?: RestoredFrom
   updateFlow(patch: FlowPatch): void
   updateNode(id: string, patch: Partial<FlowNode>): void
   updateEdge(id: string, patch: Partial<FlowEdge>): void
@@ -40,11 +42,11 @@ type Props = {
 
 type Tab = "config" | "output" | "run"
 
-export function Inspector({ flow, issues, selection, flowIds, updateFlow, updateNode, updateEdge, onSelect, onClose }: Props) {
+export function Inspector({ flow, issues, selection, flowIds, restoredFrom, updateFlow, updateNode, updateEdge, onSelect, onClose }: Props) {
   const [tab, setTab] = useState<Tab>("config")
   const catalog = useCatalog()
 
-  if (!selection) return <FlowInspector tab={tab === "run" ? "run" : "config"} setTab={setTab} flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} />
+  if (!selection) return <FlowInspector tab={tab === "run" ? "run" : "config"} setTab={setTab} flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} restoredFrom={restoredFrom} />
 
   const list = selection.kind === "node" ? flow.nodes : flow.edges
   const index = list.findIndex(item => item.id === selection.id)
@@ -90,7 +92,7 @@ const FLOW_TABS: ["config" | "run", string][] = [["config", "Config"], ["run", "
 type FlowProps = { flow: Flow; flowIds: string[]; issues: Map<string, string[]>; update(patch: FlowPatch): void }
 
 // Nothing selected is about the Flow as a whole: its settings, and how its Runs have gone.
-function FlowInspector({ tab, setTab, ...settings }: FlowProps & { tab: "config" | "run"; setTab(tab: Tab): void }) {
+function FlowInspector({ tab, setTab, restoredFrom, ...settings }: FlowProps & { tab: "config" | "run"; setTab(tab: Tab): void; restoredFrom?: RestoredFrom }) {
   const { flow } = settings
   // A Flow is saved once the server has given it a version, and the server files it under that id for good.
   const saved = flow.version > 0
@@ -100,7 +102,7 @@ function FlowInspector({ tab, setTab, ...settings }: FlowProps & { tab: "config"
       <div className="p-4 pb-2">
         <span className="badge badge-outline badge-sm">flow</span>
         <h2 className="mt-1 truncate text-lg font-bold">{flow.name || flow.id}</h2>
-        <p className="text-xs opacity-60">{saved ? `Version ${flow.version}` : "Not saved yet"} · select a node or edge to edit it instead.</p>
+        <p className="text-xs opacity-60">{restoredFrom ? `Draft from v${restoredFrom.version} · live file is v${flow.version}` : `${saved ? `Version ${flow.version}` : "Not saved yet"} · select a node or edge to edit it instead.`}</p>
       </div>
 
       <div role="tablist" className="tabs tabs-border px-2">

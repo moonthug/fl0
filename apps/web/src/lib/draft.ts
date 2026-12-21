@@ -175,7 +175,19 @@ export function placeNodes(flow: Flow, positions: ReadonlyMap<string, { x: numbe
 }
 
 // `past` and `future` are the Flows undo and redo step to; `group` names the step the last edit belongs to.
-export type DraftState = { initial: Flow; flow: Flow; saved: Flow; past: Flow[]; future: Flow[]; group?: string }
+// `restoredFrom` is the old version an open-as-draft put in the draft, until it is saved or discarded.
+export type RestoredFrom = { version: number; hash: string | null }
+// `marks` holds the restoredFrom of each undo or redo step that had one, so stepping back past an open-as-draft forgets it and stepping forward brings it back.
+export type DraftState = { initial: Flow; flow: Flow; saved: Flow; past: Flow[]; future: Flow[]; group?: string; restoredFrom?: RestoredFrom; marks?: ReadonlyMap<Flow, RestoredFrom> }
+
+// The next state's marks: the step just left keeps its restoredFrom, and a step dropped from the history drops its mark.
+function withMarks(state: DraftState, next: DraftState): DraftState {
+  const kept = new Set([...next.past, ...next.future])
+  const marks = new Map([...(state.marks ?? [])].filter(([flow]) => kept.has(flow)))
+  if (state.restoredFrom && kept.has(state.flow)) marks.set(state.flow, state.restoredFrom)
+
+  return { ...next, marks: marks.size > 0 ? marks : undefined }
+}
 
 // Older steps are dropped, so a long session doesn't hold every Flow it passed through.
 export const HISTORY_LIMIT = 200
@@ -195,7 +207,7 @@ export function edit(state: DraftState, op: (flow: Flow) => Flow, group?: string
   if (flow === state.flow) return state
   if (group !== undefined && group === state.group) return { ...state, flow, future: [] }
 
-  return { ...state, flow, past: [...state.past, state.flow].slice(-HISTORY_LIMIT), future: [], group }
+  return withMarks(state, { ...state, flow, past: [...state.past, state.flow].slice(-HISTORY_LIMIT), future: [], group })
 }
 
 // The next edit starts its own undo step, even in the same group: a drag ended, a field lost focus.
@@ -207,21 +219,35 @@ export function undo(state: DraftState): DraftState {
   const flow = state.past.at(-1)
   if (!flow) return state
 
-  return { ...state, flow, past: state.past.slice(0, -1), future: [state.flow, ...state.future], group: undefined }
+  return withMarks(state, { ...state, flow, past: state.past.slice(0, -1), future: [state.flow, ...state.future], group: undefined, restoredFrom: state.marks?.get(flow) })
 }
 
 export function redo(state: DraftState): DraftState {
   const [flow, ...future] = state.future
   if (!flow) return state
 
-  return { ...state, flow, past: [...state.past, state.flow], future, group: undefined }
+  return withMarks(state, { ...state, flow, past: [...state.past, state.flow], future, group: undefined, restoredFrom: state.marks?.get(flow) })
 }
 
 // The server gives a saved Flow its version (and a new one its id), so every step carries them: undoing past a save must not resave an old version.
 export function markSaved(state: DraftState, flow: Flow): DraftState {
   const rebase = (f: Flow) => (f.id === flow.id && f.version === flow.version ? f : { ...f, id: flow.id, version: flow.version })
 
-  return { ...state, flow, saved: flow, past: state.past.map(rebase), future: state.future.map(rebase), group: undefined }
+  return { ...state, flow, saved: flow, past: state.past.map(rebase), future: state.future.map(rebase), group: undefined, restoredFrom: undefined, marks: undefined }
+}
+
+// An old version's graph in the draft at the live file's version, so Save writes the next version and its stale check still applies; nothing is written until then.
+export function openAsDraft(state: DraftState, stored: Flow, from: RestoredFrom): DraftState {
+  // Another Flow's version never lands in this draft, where Save would write it over this Flow's file.
+  if (stored.id !== state.saved.id) return state
+  const flow = { ...stored, id: state.saved.id, version: state.saved.version }
+
+  return withMarks(state, { ...state, flow, past: [...state.past, state.flow].slice(-HISTORY_LIMIT), future: [], group: undefined, restoredFrom: from })
+}
+
+// Back to the live file, as one undo step.
+export function discardRestore(state: DraftState): DraftState {
+  return withMarks(state, { ...state, flow: state.saved, past: [...state.past, state.flow].slice(-HISTORY_LIMIT), future: [], group: undefined, restoredFrom: undefined })
 }
 
 export type FlowDraft = {
@@ -245,6 +271,9 @@ export type FlowDraft = {
   undo(): void
   redo(): void
   markSaved(flow: Flow): void
+  restoredFrom: RestoredFrom | undefined
+  openAsDraft(stored: Flow, from: RestoredFrom): void
+  discardRestore(): void
 }
 
 // Inspector edits group by field until endGroup (on blur), so typing a word is one undo step, not one per key.
@@ -274,8 +303,10 @@ export function useFlowDraft(initial: Flow): FlowDraft {
       undo: () => setState(undo),
       redo: () => setState(redo),
       markSaved: (flow: Flow) => setState(s => markSaved(s, flow)),
+      openAsDraft: (stored: Flow, from: RestoredFrom) => setState(s => openAsDraft(s, stored, from)),
+      discardRestore: () => setState(discardRestore),
     }
   }, [])
 
-  return { flow: current.flow, dirty: isDirty(current), canUndo: current.past.length > 0, canRedo: current.future.length > 0, ...ops }
+  return { flow: current.flow, dirty: isDirty(current), canUndo: current.past.length > 0, canRedo: current.future.length > 0, restoredFrom: current.restoredFrom, ...ops }
 }
