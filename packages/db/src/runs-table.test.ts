@@ -86,6 +86,26 @@ describe("rebuildRuns", () => {
     matchesEvents(db, log)
   })
 
+  it("keeps a Run waiting through events that don't resume its work", () => {
+    const db = openDb(":memory:")
+    const log = new SqliteEventLog(db)
+    log.append(start("a"))
+    log.append({ kind: "node.waiting", runId: "a", nodeId: "h", until: "2030-01-01T00:00:00Z" })
+    log.append({ kind: "run.waiting", runId: "a", nodeIds: ["h"] })
+    log.append({ kind: "channel.failed", runId: "a", nodeId: "h", channel: "slack", reason: "down" })
+    log.append({ kind: "node.log", runId: "a", nodeId: "h", entry: { at: 0, type: "text", text: "asked" } as never })
+    log.append({ kind: "run.limits", runId: "a", budgetUsd: 9, by: "sam" })
+
+    expect(log.runs({ runId: "a" })[0]?.status).toBe("waiting")
+    expect(runsFromEvents(db, { runId: "a" })[0]?.status).toBe("waiting")
+    rebuildRuns(db)
+    expect(log.runs({ runId: "a" })[0]?.status).toBe("waiting")
+
+    log.append({ kind: "node.answered", runId: "a", nodeId: "h", answer: { text: "ok" } as never })
+    expect(log.runs({ runId: "a" })[0]?.status).toBe("running")
+    matchesEvents(db, log)
+  })
+
   it("is how a database with no mark of what the table has taken in is opened", () => {
     const path = join(mkdtempSync(join(tmpdir(), "fl0-runs-")), "fl0.db")
     const db = openDb(path)

@@ -2,7 +2,7 @@ import { SqliteEventLog, openDb } from "@fl0/db"
 import type { RunEvent } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
-import { endingOf, flowStats, parseDays, type FlowStats } from "./flow-stats.ts"
+import { endingOf, flowStats, parseDays, readFlowStats, type FlowStats } from "./flow-stats.ts"
 import type { FlowEntry } from "./flows.ts"
 
 const MIN = 60_000
@@ -63,11 +63,15 @@ function fixture() {
     [10, { kind: "node.answered", nodeId: "ask", answer: { text: "ok" } }],
     ...node(10, 11, 0.5), [21, { kind: "run.finished", status: "succeeded" }],
   ])
-  play("a4", "alpha", 2, 0, [[0, { kind: "node.waiting", nodeId: "ask", until: "2030-01-01T00:00:00Z" }], [0, { kind: "run.waiting", nodeIds: ["ask"] }]])
+  // a4 still waits: a channel that couldn't ask leaves it waiting, not running.
+  play("a4", "alpha", 2, 0, [
+    [0, { kind: "node.waiting", nodeId: "ask", until: "2030-01-01T00:00:00Z" }], [0, { kind: "run.waiting", nodeIds: ["ask"] }],
+    [1, { kind: "channel.failed", nodeId: "ask", channel: "slack", reason: "down" }],
+  ])
   play("a5", "alpha", 2, 0, [...node(0, 5, 0.5), [5, { kind: "run.finished", status: "stopped", reason: "stopped by jdoe-login" }]])
   // beta: v1 only; a stuck Run, a running one, and a failed one outside 30 days.
-  play("b1", "beta", 1, 3, [...node(0, 2, 0.25, "node.failed"), [2, { kind: "run.finished", status: "stuck", reason: "no edge to take" }]])
-  play("b2", "beta", 1, 40, [[1, { kind: "run.finished", status: "failed", reason: "no edge to take" }]])
+  play("b1", "beta", 1, 3, [...node(0, 2, 0.25, "node.failed"), [2, { kind: "run.finished", status: "stuck", reason: "no edge out of build matched" }]])
+  play("b2", "beta", 1, 40, [[1, { kind: "run.finished", status: "failed", reason: "build: exit 1 pushing as sam" }]])
   // b3 has spent on a failed attempt and is still going.
   play("b3", "beta", 2, 0, [
     [0, { kind: "node.started", nodeId: "build" }],
@@ -122,7 +126,7 @@ describe("flowStats", () => {
     // v2's only Run is still going: no success rate yet, rather than none succeeded.
     expect(beta.versions[0]).toEqual({ version: 2, runs: 1, successRate: null, medianSec: null, avgCostUsd: expect.closeTo(0.2) })
     expect(beta.versions[1]).toMatchObject({ version: 1, runs: 2, successRate: 0 })
-    expect(beta.endings).toEqual([{ reason: "no edge to take", runs: 2 }])
+    expect(beta.endings).toEqual([{ reason: "build failed", runs: 1 }, { reason: "no edge out of build matched", runs: 1 }])
     expect(beta.costUsd.perSuccess).toBeNull()
     // Every Run that didn't succeed counts as wasted, the running b3 included.
     expect(beta.costUsd.wasted).toBeCloseTo(0.45)
@@ -133,6 +137,12 @@ describe("flowStats", () => {
     expect(entry(list, "alpha")).toMatchObject({ runs: 0, lastRunAt: new Date(NOW - 60 * MIN).toISOString() })
     expect(entry(list, "beta").lastRunAt).toBe(new Date(NOW - 60 * MIN).toISOString())
     expect(entry(list, "empty").lastRunAt).toBeNull()
+  })
+
+  it("is read the same from the log and the folder, as the route and the fl0 adapter read it", async () => {
+    const flows = { list: async () => FLOWS }
+    expect(await readFlowStats({ flows, log }, 7, new Date(NOW))).toEqual(statsOf(log, 7).list)
+    expect(await readFlowStats({ flows }, "all", new Date(NOW))).toEqual(flowStats(FLOWS, [], [], { days: "all", now: new Date(NOW) }))
   })
 
   it("cuts the period at 7 and 30 days", () => {
@@ -156,15 +166,32 @@ describe("flowStats", () => {
     expect(entry(statsOf(log, "all").list, "empty").perDay).toEqual([])
   })
 
-  it("never passes on an email or @login in another reason", () => {
-    expect(endingOf("push failed for sam.doe@example.com: denied")).toBe("push failed for a person: denied")
-    expect(endingOf("review asked @jdoe-login to look")).toBe("review asked a person to look")
-    expect(endingOf("no edge to take")).toBe("no edge to take")
+  it("groups reasons into the shapes the engine writes, and anything else as other", () => {
+    const ids = new Set(["build", "review", "review-fail"])
+    expect(endingOf("run budget of $5 spent", ids)).toBe("budget spent")
+    expect(endingOf("build: agent stopped: the run budget of $2.1 ran out ($1.85 was left when it started)", ids)).toBe("budget spent")
+    expect(endingOf("stopped by sam", ids)).toBe("stopped by a person")
+    // A sub-Flow's child stopped by a person, as the subflow executor words it.
+    expect(endingOf(`build: child run 1a2b3c of "deploy" stopped: stopped by sam`, ids)).toBe("stopped by a person")
+    expect(endingOf("review: no answer within 60 min; review-fail reached its limit of 3", ids)).toBe("review-fail reached its limit")
+    expect(endingOf("no edge out of build matched", ids)).toBe("no edge out of build matched")
+    expect(endingOf("build ended failed", ids)).toBe("build failed")
+    expect(endingOf("no workspace: clone failed for sam", ids)).toBe("no workspace")
+  })
+
+  it("never passes on a login, a name or an email in a reason", () => {
+    const ids = new Set(["build"])
+    expect(endingOf("build: push failed for sam.doe@example.com: denied", ids)).toBe("build failed")
+    expect(endingOf("push failed for sam.doe@example.com: denied", ids)).toBe("other")
+    expect(endingOf("Sam Doe: review asked (sam) to look", ids)).toBe("other")
+    expect(endingOf("no edge out of sam matched", ids)).toBe("other")
+    expect(endingOf("sam ended failed", ids)).toBe("other")
   })
 
   it("never names the person who stopped a Run", () => {
     const { list } = statsOf(log, "all")
     expect(JSON.stringify(list)).not.toContain("jdoe")
+    expect(JSON.stringify(list)).not.toContain("sam")
   })
 
   it("leaves tokens out until a Run records them", () => {

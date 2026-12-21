@@ -1,7 +1,7 @@
-import type { RunNodeRow, RunStatsRow, Tokens } from "@fl0/db"
+import type { FlowVersions, RunNodeRow, RunStatsRow, SqliteEventLog, Tokens } from "@fl0/db"
 import type { Flow } from "@fl0/graph"
 import { Cron } from "croner"
-import { describeTrigger, type FlowEntry } from "./flows.ts"
+import { describeTrigger, type FlowEntry, type FlowFolder } from "./flows.ts"
 
 const DAY = 24 * 60 * 60 * 1000
 const STATUSES = ["succeeded", "failed", "stuck", "stopped", "running", "waiting"] as const
@@ -20,6 +20,7 @@ export type FlowStats = {
   timeSec: { median: number | null; p90: number | null }
   costUsd: { total: number; avg: number; perSuccess: number | null; wasted: number }
   tokens?: Tokens
+  // Runs per UTC day, oldest first, not the viewer's local day.
   perDay: number[]
   lastRunAt: string | null
   nextRunAt?: string
@@ -31,13 +32,16 @@ export type FlowStats = {
 
 const startOfDay = (ms: number) => Math.floor(ms / DAY) * DAY
 
-// ?days= as the route takes it: 7, 30 or all, 30 when left out; since is the first UTC day of the period.
+// The start of the period's first UTC day; none for all.
+const sinceOf = (days: StatsDays, now: Date) => (days === "all" ? undefined : new Date(startOfDay(now.getTime()) - (days - 1) * DAY).toISOString())
+
+// ?days= as the route takes it: 7, 30 or all, 30 when left out.
 export function parseDays(asked: string | undefined, now: Date): { stats: StatsDays; since?: string } | undefined {
   if (asked === "all") return { stats: "all" }
   const days = asked === undefined ? 30 : asked === "7" ? 7 : asked === "30" ? 30 : undefined
   if (!days) return undefined
 
-  return { stats: days, since: new Date(startOfDay(now.getTime()) - (days - 1) * DAY).toISOString() }
+  return { stats: days, since: sinceOf(days, now) }
 }
 
 // Nearest rank, as the scorecard takes it: a value a real Run had.
@@ -62,12 +66,19 @@ const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
 // A Run's time, less what it spent waiting on a person; only for a finished Run.
 const timeSecOf = (run: RunStatsRow) => (Date.parse(run.finishedAt!) - Date.parse(run.startedAt) - run.waitingMs) / 1000
 
-// Reasons that name a person or an amount are grouped, so no login or email leaves the server.
-export function endingOf(reason: string): string {
-  if (/^run budget of \$[\d.,]+ spent/.test(reason)) return "budget spent"
-  if (/^stopped by\b/.test(reason)) return "stopped by a person"
-  // Any other reason is an executor's text, which may quote an email or an @login.
-  return reason.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "a person").replace(/(^|\s)@[\w-]+/g, "$1a person")
+// A reason is free text (an executor's error, a sub-Flow's reason, an end node's template), so only shapes the engine writes pass, with node and edge ids the Flow has; the rest reads "other", so no login or email leaves the server.
+export function endingOf(reason: string, ids: ReadonlySet<string> = new Set()): string {
+  if (/\brun budget of \$[\d.,]+ (spent|ran out)/.test(reason)) return "budget spent"
+  if (/\bstopped by\b/.test(reason)) return "stopped by a person"
+  if (/^no workspace: /.test(reason)) return "no workspace"
+  const limit = /(?:^|; )([\w-]+) reached its limit of \d+/.exec(reason)
+  if (limit && ids.has(limit[1]!)) return `${limit[1]} reached its limit`
+  const unmatched = /^no edge out of ([\w-]+) matched$/.exec(reason)
+  if (unmatched && ids.has(unmatched[1]!)) return reason
+  const node = /^([\w-]+)(: | ended failed$)/.exec(reason)
+  if (node && ids.has(node[1]!)) return `${node[1]} failed`
+
+  return "other"
 }
 
 type TriggerNode = Extract<Flow["nodes"][number], { type: "trigger" }>
@@ -147,7 +158,13 @@ export function flowStats(
       }
     }
 
-    const endings = [...groupBy(runs.filter(r => r.reason), r => endingOf(r.reason!))]
+    // The ids of every graph a Run of the period ran, so a reason naming a node since removed still reads as that node.
+    const ids = new Set(flow.nodes.map(n => n.id).concat(flow.edges.map(e => e.id)))
+    for (const version of new Set(runs.map(r => r.flowVersion))) {
+      const graph = version === flow.version ? undefined : graphOf?.(flow.id, version)
+      for (const id of [...(graph?.nodes ?? []), ...(graph?.edges ?? [])].map(x => x.id)) ids.add(id)
+    }
+    const endings = [...groupBy(runs.filter(r => r.reason), r => endingOf(r.reason!, ids))]
       .map(([reason, of]) => ({ reason, runs: of.length }))
       .toSorted((a, b) => b.runs - a.runs || a.reason.localeCompare(b.reason))
 
@@ -173,4 +190,13 @@ export function flowStats(
       reworkRuns: runs.filter(r => r.reworked).length,
     }]
   })
+}
+
+export type StatsSources = { flows: Pick<FlowFolder, "list">; log?: Pick<SqliteEventLog, "stats">; versions?: Pick<FlowVersions, "get"> }
+
+// What GET /api/flows/stats answers, unmasked, so the route and the fl0 adapter's flowStats op give the same figures.
+export async function readFlowStats({ flows, log, versions }: StatsSources, days: StatsDays, now = new Date()): Promise<FlowStats[]> {
+  const { runs, nodes, lastRuns } = log ? log.stats({ since: sinceOf(days, now) }) : { runs: [], nodes: [], lastRuns: [] }
+
+  return flowStats(await flows.list(), runs, nodes, { days, now, lastRuns, graphOf: (id, version) => versions?.get(id, version)?.flow })
 }

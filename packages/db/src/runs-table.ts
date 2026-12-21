@@ -1,6 +1,7 @@
 import { type AnyColumn, and, asc, eq, gt, gte, inArray, isNotNull, isNull, lte, max, or, sql } from "drizzle-orm"
 import type { RunEvent } from "@fl0/engine"
 import type { Db } from "./client.ts"
+import { ASIDE } from "./runs-from-events.ts"
 import { runSubject } from "./run-subject.ts"
 import { events, runNodes, runs, runsSeen } from "./schema.ts"
 
@@ -12,6 +13,7 @@ const WAITS = new Set(["run.waiting"])
 // A node's attempt ends on these; a timed-out human node may take its timeout edges with no node.failed after.
 const ENDS_ATTEMPT = new Set([...COSTED, "node.timed-out"])
 const RESUMES = new Set(["node.answered", "node.timed-out", "node.started", "node.finished", "node.failed", "node.retrying", "edge.taken", "run.failed-over", "run.finished", "run.retried"])
+const ASIDES = new Set<string>(ASIDE)
 
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
 
@@ -72,6 +74,7 @@ function keepRun(tx: Tx, event: RunEvent, seq: number, at: string) {
   if (event.kind === "run.limits" && event.budgetUsd !== undefined) tx.update(runs).set({ budgetUsd: event.budgetUsd }).where(mine).run()
   const costUsd = COSTED.has(event.kind) ? (event as { costUsd?: number }).costUsd ?? 0 : undefined
   if (costUsd !== undefined) tx.update(runs).set({ costUsd: sql`coalesce(${runs.costUsd}, 0) + ${costUsd}`, spentUsd: sql`${runs.spentUsd} + ${costUsd}` }).where(mine).run()
+  if (ASIDES.has(event.kind)) return
   const status = event.kind === "run.waiting" || event.kind === "node.waiting" ? "waiting" : "running"
   tx.update(runs).set({ status }).where(and(mine, isNull(runs.finishedAt), sql`${runs.status} <> ${status}`)).run()
 }
@@ -102,7 +105,7 @@ SELECT
 	json_extract(s.payload, '$.flowVersion'),
 	json_extract(s.payload, '$.flowHash'),
 	json(json_extract(s.payload, '$.parent')),
-	coalesce(json_extract(f.payload, '$.status'), CASE WHEN (SELECT l.kind FROM events l WHERE l.run_id = s.run_id ORDER BY l.seq DESC LIMIT 1) IN ('run.waiting', 'node.waiting') THEN 'waiting' ELSE 'running' END),
+	coalesce(json_extract(f.payload, '$.status'), CASE WHEN (SELECT l.kind FROM events l WHERE l.run_id = s.run_id AND l.kind NOT IN (${ASIDE.map(k => `'${k}'`).join(", ")}) ORDER BY l.seq DESC LIMIT 1) IN ('run.waiting', 'node.waiting') THEN 'waiting' ELSE 'running' END),
 	s.at,
 	f.at,
 	json_extract(f.payload, '$.reason'),
