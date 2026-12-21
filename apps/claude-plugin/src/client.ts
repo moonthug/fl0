@@ -40,7 +40,8 @@ export interface Client {
   listFlows(): Promise<FlowEntry[]>
   startRun(flowId: string, trigger?: unknown): Promise<{ runId: string }>
   getRun(runId: string): Promise<Run>
-  listRuns(): Promise<RunSummary[]>
+  // The newest Runs, a page of them; the server sends its default page without a limit.
+  listRuns(limit?: number): Promise<RunSummary[]>
   answer(runId: string, nodeId: string, answer: Answer, by?: string): Promise<Answered>
   saveFlow(id: string, flow: unknown): Promise<Saved>
 }
@@ -77,7 +78,7 @@ export function createClient({ baseUrl, fetch = globalThis.fetch as Fetch }: { b
     listFlows: () => call("GET", "/api/flows"),
     startRun: (flowId, trigger) => call("POST", `/api/flows/${id(flowId)}/runs`, { trigger: trigger ?? {} }),
     getRun: runId => call("GET", `/api/runs/${id(runId)}`),
-    listRuns: () => call("GET", "/api/runs"),
+    listRuns: async limit => (await call<{ items: RunSummary[] }>("GET", `/api/runs${limit ? `?limit=${limit}` : ""}`)).items,
     answer: (runId, nodeId, answer, by) => call("POST", `/api/runs/${id(runId)}/answer`, { nodeId, answer, ...(by && { by }) }),
     saveFlow: (flowId, flow) => call("PUT", `/api/flows/${id(flowId)}`, flow),
   }

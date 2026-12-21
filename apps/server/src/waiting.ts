@@ -161,7 +161,7 @@ export class HumanWaits {
 
   // The node's wait, with its options, as isWaiting finds it.
   private async waitingOn(runId: string, nodeId: string) {
-    const run = this.deps.log.runs().find(r => r.id === runId)
+    const run = this.deps.log.run(runId)
     if (run?.status !== "waiting" && !this.deps.engine.knows(runId)) return undefined
     if (!run || !(await this.adopt(run))) return undefined
 
@@ -239,7 +239,7 @@ export class HumanWaits {
     this.clearRun(runId)
     this.signal(runId)
     this.controllers.get(runId)!.abort(reason)
-    const run = this.deps.log.runs().find(r => r.id === runId)
+    const run = this.deps.log.run(runId)
     if (run && (this.deps.engine.knows(runId) || (await this.adopt(run)))) return this.track(runId, this.deps.engine.stop(runId, reason))
     if (run && !endOf(this.deps.log.read(runId))) this.deps.log.append({ kind: "run.finished", runId, status: "stopped", reason })
     this.settle(runId)

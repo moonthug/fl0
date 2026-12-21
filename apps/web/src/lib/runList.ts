@@ -48,15 +48,17 @@ const sameRun = (a: RunSummary, b: RunSummary) =>
   a.startedAt === b.startedAt && a.finishedAt === b.finishedAt && a.subject === b.subject && a.reason === b.reason &&
   a.spentUsd === b.spentUsd && a.budgetUsd === b.budgetUsd && a.flowBudgetUsd === b.flowBudgetUsd
 
-// next, keeping prev's objects where a Run is unchanged, and prev itself when nothing changed, so a poll doesn't re-render the list.
-export function mergeRuns(prev: RunSummary[], next: RunSummary[]): RunSummary[] {
-  const known = new Map(prev.map(r => [r.id, r]))
-  const merged = next.map(r => {
-    const old = known.get(r.id)
+// prev with each Run of changed put in its place, newest first, keeping the Runs it doesn't name: a page or a poll only adds to the list.
+// prev itself when nothing changed, so a poll doesn't re-render the list.
+export function mergeRuns(prev: RunSummary[], changed: RunSummary[]): RunSummary[] {
+  const byId = new Map(prev.map(r => [r.id, r]))
+  let different = false
+  for (const run of changed) {
+    const old = byId.get(run.id)
+    if (old && sameRun(old, run)) continue
+    byId.set(run.id, run)
+    different = true
+  }
 
-    return old && sameRun(old, r) ? old : r
-  })
-  const unchanged = merged.length === prev.length && merged.every((r, i) => r === prev[i])
-
-  return unchanged ? prev : merged
+  return different ? [...byId.values()].sort(newestFirst) : prev
 }

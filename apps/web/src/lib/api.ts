@@ -16,6 +16,30 @@ export type FlowEntry =
   | { id: string; ok: true; flow: Flow }
   | { id: string; ok: false; issues: Issue[] }
 
+// One page of a list, newest first; next is the cursor for the page after it, left out on the last.
+export type Page<T> = { items: T[]; next?: string }
+
+// A page of Runs, with since to poll from for what changes after it was read.
+export type RunsPage = Page<RunSummary> & { since: string }
+
+// The Runs with events since a poll's token; reset when too many changed to send, so the list is read afresh.
+export type RunsSince = { items: RunSummary[]; since: string; reset?: true }
+
+// What GET /api/runs narrows to: a Flow, a Run id or its prefix, and statuses.
+export type RunsQuery = { flow?: string; run?: string; status?: readonly string[]; limit?: number; cursor?: string }
+
+function runsPath({ flow, run, status, limit, cursor }: RunsQuery): string {
+  const params = new URLSearchParams()
+  if (flow) params.set("flow", flow)
+  if (run) params.set("run", run)
+  if (status?.length) params.set("status", status.join(","))
+  if (limit) params.set("limit", String(limit))
+  if (cursor) params.set("cursor", cursor)
+  const query = params.toString()
+
+  return query ? `/api/runs?${query}` : "/api/runs"
+}
+
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(path)
   if (!res.ok) throw new Error(`${path}: ${res.status}`)
@@ -201,7 +225,7 @@ const versionPath = (id: string, version: number, hash?: string | null) =>
   `/api/flows/${encodeURIComponent(id)}/versions/${version}${hash ? `?hash=${encodeURIComponent(hash)}` : ""}`
 
 export const api = {
-  versions: (id: string) => getJson<VersionSummary[]>(`/api/flows/${encodeURIComponent(id)}/versions`),
+  versions: (id: string, cursor?: string) => getJson<Page<VersionSummary>>(`/api/flows/${encodeURIComponent(id)}/versions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
   scorecard: (id: string, { last, merged }: { last: number; merged: boolean }) =>
     getJson<Scorecard>(`/api/flows/${encodeURIComponent(id)}/scorecard?last=${last}${merged ? "&merged=1" : ""}`),
   version: (id: string, version: number, hash?: string | null) => getJson<VersionDetail>(versionPath(id, version, hash)),
@@ -213,7 +237,8 @@ export const api = {
   skills: () => getJson<SkillInfo[]>("/api/skills"),
   catalog: () => getJson<OutputCatalog>("/api/catalog"),
   channels: () => getJson<Record<string, Record<string, unknown>>>("/api/channels"),
-  runs: () => getJson<RunSummary[]>("/api/runs"),
+  runs: (query: RunsQuery = {}) => getJson<RunsPage>(runsPath(query)),
+  runsSince: (since: string) => getJson<RunsSince>(`/api/runs?since=${encodeURIComponent(since)}`),
   run: (id: string) => getJson<RunDetail>(`/api/runs/${encodeURIComponent(id)}`),
   runFlow: (id: string) => getJson<RunFlow>(`/api/runs/${encodeURIComponent(id)}/flow`),
   limits: (id: string) => getJson<LimitsInForce>(`/api/runs/${encodeURIComponent(id)}/limits`),

@@ -104,7 +104,7 @@ describe.skipIf(!hasLsof)("two folders' fl0s", () => {
     const ran = cli(["run", "daily"], env(home, mine))
     expect(ran.status, ran.stdout + ran.stderr).toBe(0)
 
-    const runs = async (url: string) => (await (await fetch(`${url}/api/runs`)).json()) as { flowId: string; status: string }[]
+    const runs = async (url: string) => ((await (await fetch(`${url}/api/runs`)).json()) as { items: { flowId: string; status: string }[] }).items
     expect(await runs(urls[0]!)).toMatchObject([{ flowId: "daily", status: "succeeded" }])
     expect(await runs(urls[1]!)).toEqual([])
   }, 300_000)

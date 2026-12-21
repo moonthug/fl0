@@ -51,11 +51,13 @@ export const runs = sqliteTable("runs", {
   tokensOutput: integer("tokens_output"),
   tokensCacheRead: integer("tokens_cache_read"),
   tokensCacheWrite: integer("tokens_cache_write"),
+// The canvas asks for the Runs still going wherever they sit in the history, so status has an index of its own.
 }, t => [
   index("runs_started_seq").on(t.startedSeq),
   index("runs_flow_started_seq").on(t.flowId, t.startedSeq),
   index("runs_started_at").on(t.startedAt),
   index("runs_flow_started_at").on(t.flowId, t.startedAt),
+  index("runs_status_started_seq").on(t.status, t.startedSeq),
 ])
 
 // Each node's cost, time and failures within one Run, kept beside runs so Flow stats never read events.

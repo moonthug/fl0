@@ -51,11 +51,11 @@ const runOf = (e: LogEntry | undefined) => {
   return e
 }
 
-const ids = (entries: ReturnType<typeof buildLogs>["entries"]) => entries.map(e => (e.kind === "run" ? e.run.id : e.line.kind))
+const ids = (entries: ReturnType<typeof buildLogs>["items"]) => entries.map(e => (e.kind === "run" ? e.run.id : e.line.kind))
 
 describe("buildLogs", () => {
   it("lists Runs and watcher lines newest first, a quiet cron Run flagged", () => {
-    const { entries } = buildLogs(sources(), parseLogFilter({}))
+    const { items: entries } = buildLogs(sources(), parseLogFilter({}))
 
     expect(ids(entries)).toEqual(["r-cron", "start-failed", "r-bad", "queue-skip", "r-ok"])
     expect(runOf(entries[0]).run.quiet).toBe(true)
@@ -65,7 +65,7 @@ describe("buildLogs", () => {
   })
 
   it("shows a failed Node's reason and its output, masked and cut", () => {
-    const tests = runOf(buildLogs(sources(), parseLogFilter({ run: "r-bad" })).entries[0]).nodes.find(n => n.nodeId === "tests")
+    const tests = runOf(buildLogs(sources(), parseLogFilter({ run: "r-bad" })).items[0]).nodes.find(n => n.nodeId === "tests")
 
     expect(tests).toMatchObject({ state: "failed", reason: "exit 1: tests failed", truncated: true })
     expect(tests!.output).toContain("GITHUB_TOKEN=****")
@@ -75,7 +75,7 @@ describe("buildLogs", () => {
 
   it("filters by Flow, Run, level, Node type and text, alone and together", () => {
     const s = sources()
-    const by = (q: Record<string, string>) => ids(buildLogs(s, parseLogFilter(q)).entries)
+    const by = (q: Record<string, string>) => ids(buildLogs(s, parseLogFilter(q)).items)
 
     expect(by({ flow: "ticket-to-pr" })).toEqual(["r-bad", "queue-skip", "r-ok"])
     expect(by({ run: "r-bad" })).toEqual(["r-bad"])
@@ -89,30 +89,47 @@ describe("buildLogs", () => {
   })
 
   it("keeps only the Node lines of the chosen type", () => {
-    const bad = runOf(buildLogs(sources(), parseLogFilter({ run: "r-bad", nodeType: "agent" })).entries[0])
+    const bad = runOf(buildLogs(sources(), parseLogFilter({ run: "r-bad", nodeType: "agent" })).items[0])
 
     expect(bad.nodes.map(n => n.nodeId)).toEqual(["triage"])
   })
 
-  it("pages by time", () => {
+  it("pages by cursor", () => {
     const s = sources()
     const first = buildLogs(s, parseLogFilter({ limit: "2" }))
-    const second = buildLogs(s, parseLogFilter({ limit: "2", before: String(first.next) }))
+    const second = buildLogs(s, parseLogFilter({ limit: "2", cursor: first.next }))
 
-    expect(ids(first.entries)).toEqual(["r-cron", "start-failed"])
-    expect(ids(second.entries)).toEqual(["r-bad", "queue-skip"])
+    expect(ids(first.items)).toEqual(["r-cron", "start-failed"])
+    expect(ids(second.items)).toEqual(["r-bad", "queue-skip"])
   })
 
   it("loses nothing when entries share the time a page ends on", () => {
     const s = sources()
     const at = Date.now() + 60_000
     for (const ticket of ["PROJ-60", "PROJ-61", "PROJ-62"]) s.lines.append({ at, level: "info", kind: "started", ticket, message: `started ${ticket}` })
-    const first = buildLogs(s, parseLogFilter({ limit: "2" }))
-    const second = buildLogs(s, parseLogFilter({ limit: "2", before: String(first.next) }))
-    const seen = [...first.entries, ...second.entries].map(e => (e.kind === "run" ? e.run.id : e.line.ticket ?? e.line.kind))
+    const name = (e: LogEntry) => (e.kind === "run" ? e.run.id : e.line.ticket ?? e.line.kind)
+    const seen: string[] = []
+    let cursor: string | undefined
+    do {
+      const page = buildLogs(s, parseLogFilter({ limit: "2", ...(cursor && { cursor }) }))
+      seen.push(...page.items.map(name))
+      cursor = page.next
+    } while (cursor)
 
+    expect(seen).toEqual(buildLogs(s, parseLogFilter({ limit: "100" })).items.map(name))
     expect(seen.slice(0, 3).sort()).toEqual(["PROJ-60", "PROJ-61", "PROJ-62"])
-    expect(seen.slice(3)).toEqual(["r-cron", "start-failed"])
+    expect(new Set(seen).size).toBe(seen.length)
+  })
+
+  it("stops a page that matches little after its share of Runs, with a cursor to look further", () => {
+    const s = sources()
+    for (let i = 0; i < 1100; i++) s.log.append({ kind: "run.started", runId: `r-quiet-${i}`, flowId: "pick-next", flowVersion: 1, trigger: {} })
+    const read = vi.spyOn(s.log, "read")
+    const first = buildLogs(s, parseLogFilter({ q: "r-bad" }))
+
+    expect(first.items).toEqual([])
+    expect(read.mock.calls.length).toBeLessThanOrEqual(1000)
+    expect(ids(buildLogs(s, parseLogFilter({ q: "r-bad", cursor: first.next })).items)).toEqual(["r-bad"])
   })
 
   it("finds a watcher line older than a page's worth of others by search and by Run", () => {
@@ -120,8 +137,8 @@ describe("buildLogs", () => {
     for (let i = 0; i < 600; i++) s.lines.append({ at: Date.now() + 10_000 + i, level: "info", kind: "watching", flowId: "bug-fix", message: `watching tick ${i}` })
     s.lines.append({ at: 5, level: "info", kind: "started", flowId: "ticket-to-pr", runId: "r-old", ticket: "PROJ-7", message: "ticket-to-pr: started run r-old for PROJ-7" })
 
-    expect(ids(buildLogs(s, parseLogFilter({ q: "proj-7", limit: "3" })).entries)).toEqual(["started"])
-    expect(ids(buildLogs(s, parseLogFilter({ run: "r-old", limit: "3" })).entries)).toEqual(["started"])
+    expect(ids(buildLogs(s, parseLogFilter({ q: "proj-7", limit: "3" })).items)).toEqual(["started"])
+    expect(ids(buildLogs(s, parseLogFilter({ run: "r-old", limit: "3" })).items)).toEqual(["started"])
   })
 
   it("gives no port to an End Node, and the timeout port to an old timeout that named none", () => {
@@ -185,11 +202,11 @@ describe("buildLogs", () => {
 describe("reading only what a filter may show", () => {
   it("asks the store for the Run filter, and reads only that Run's events", () => {
     const s = sources()
-    const runs = vi.spyOn(s.log, "runs")
+    const runs = vi.spyOn(s.log, "runsAfter")
     const read = vi.spyOn(s.log, "read")
     buildLogs(s, parseLogFilter({ run: "r-bad", flow: "ticket-to-pr" }))
 
-    expect(runs).toHaveBeenCalledWith(expect.objectContaining({ runId: "r-bad", flowId: "ticket-to-pr" }))
+    expect(runs).toHaveBeenCalledWith(expect.objectContaining({ runId: "r-bad", flowId: "ticket-to-pr" }), expect.anything())
     expect(read.mock.calls.map(([id]) => id)).toEqual(["r-bad"])
   })
 
@@ -205,7 +222,7 @@ describe("reading only what a filter may show", () => {
     const s = sources()
     const read = vi.spyOn(s.log, "read")
 
-    expect(ids(buildLogs(s, parseLogFilter({ level: "fail" })).entries)).toEqual(["start-failed", "r-bad"])
+    expect(ids(buildLogs(s, parseLogFilter({ level: "fail" })).items)).toEqual(["start-failed", "r-bad"])
     expect(read.mock.calls.map(([id]) => id)).toEqual(["r-bad"])
   })
 
@@ -216,7 +233,7 @@ describe("reading only what a filter may show", () => {
     s.log.append({ kind: "node.failed", runId: "r-caught", nodeId: "tests", reason: "flaky", cause: "error" })
     s.log.append({ kind: "run.finished", runId: "r-caught", status: "succeeded" })
 
-    expect(ids(buildLogs(s, parseLogFilter({ level: "fail" })).entries)).toEqual(["r-caught", "start-failed", "r-bad"])
+    expect(ids(buildLogs(s, parseLogFilter({ level: "fail" })).items)).toEqual(["r-caught", "start-failed", "r-bad"])
   })
 })
 
@@ -227,7 +244,7 @@ describe("masking and search", () => {
     s.log.append({ kind: "run.started", runId: "r-sub", flowId: "ticket-to-pr", flowVersion: 1, trigger: { issue: { key: "PROJ-13", title: "pw hunter2-long leaked" } } })
     s.lines.append({ at: Date.now(), level: "warn", kind: "queue-skip", flowId: "ticket-to-pr", trigger: "t-hunter2-long", ticket: "hunter2-long", message: "skipped" })
 
-    const text = JSON.stringify(buildLogs(s, parseLogFilter({})).entries)
+    const text = JSON.stringify(buildLogs(s, parseLogFilter({})).items)
     expect(text).not.toContain("hunter2-long")
   })
 
@@ -236,19 +253,19 @@ describe("masking and search", () => {
     tick()
     s.log.append({ kind: "run.started", runId: "r-sub", flowId: "ticket-to-pr", flowVersion: 1, trigger: { issue: { key: "PROJ-13", title: "pw hunter2-long leaked" } } })
 
-    expect(ids(buildLogs(s, parseLogFilter({ q: "hunter2" })).entries)).toEqual([])
-    expect(ids(buildLogs(s, parseLogFilter({ q: "leaked" })).entries)).toEqual(["r-sub"])
+    expect(ids(buildLogs(s, parseLogFilter({ q: "hunter2" })).items)).toEqual([])
+    expect(ids(buildLogs(s, parseLogFilter({ q: "leaked" })).items)).toEqual(["r-sub"])
   })
 
-  it("reads a fractional or out-of-range number as none", () => {
-    expect(parseLogFilter({ limit: "2.5", before: "1e300" })).toMatchObject({ limit: 50 })
-    expect(parseLogFilter({ before: "1e300" }).before).toBeUndefined()
-    expect(parseLogFilter({ before: "-5" }).before).toBeUndefined()
-    expect(parseLogFilter({ before: "1797667200000", limit: "20" })).toMatchObject({ before: 1797667200000, limit: 20 })
+  it("reads a fractional limit as the default and a large one as the maximum", () => {
+    expect(parseLogFilter({ limit: "2.5" })).toMatchObject({ limit: 50 })
+    expect(parseLogFilter({ limit: "-5" })).toMatchObject({ limit: 50 })
+    expect(parseLogFilter({ limit: "100000" })).toMatchObject({ limit: 200 })
+    expect(parseLogFilter({ cursor: "abc", limit: "20" })).toMatchObject({ cursor: "abc", limit: 20 })
   })
 
   it("finds a Run by text that only its failed Node's output holds", () => {
-    expect(ids(buildLogs(sources(), parseLogFilter({ q: "github_token" })).entries)).toEqual(["r-bad"])
+    expect(ids(buildLogs(sources(), parseLogFilter({ q: "github_token" })).items)).toEqual(["r-bad"])
   })
 })
 
@@ -325,10 +342,10 @@ describe("GET /api/logs", () => {
     new WatcherLines(db).append({ at: Date.now() + 1000, level: "info", kind: "start", message: "watching 1 Flow" })
     const app = createApp({ flows: new FlowFolder("/nonexistent", () => []), versions: new FlowVersions(db), skills: () => [], runs: { engine: {} as never, log, db } })
 
-    const all = await (await app.request("/api/logs")).json() as { entries: { kind: string }[] }
-    expect(all.entries.map(e => e.kind)).toEqual(["watcher", "run"])
-    const failed = await (await app.request("/api/logs?level=fail&run=r1")).json() as { entries: { nodes: { reason: string }[] }[] }
-    expect(failed.entries[0]?.nodes[0]?.reason).toBe("exit 1")
+    const all = await (await app.request("/api/logs")).json() as { items: { kind: string }[] }
+    expect(all.items.map(e => e.kind)).toEqual(["watcher", "run"])
+    const failed = await (await app.request("/api/logs?level=fail&run=r1")).json() as { items: { nodes: { reason: string }[] }[] }
+    expect(failed.items[0]?.nodes[0]?.reason).toBe("exit 1")
     const out = await (await app.request("/api/runs/r1/nodes/tests/output")).json()
     expect(out).toEqual({ output: "API_KEY=**** 1 failing" })
   })

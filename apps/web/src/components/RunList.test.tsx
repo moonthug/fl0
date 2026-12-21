@@ -156,6 +156,21 @@ describe("RunList", () => {
     expect(host.querySelector("select")).toBeNull()
   })
 
+  it("reads the next page from the server once the Runs it holds are all shown", () => {
+    const many = Array.from({ length: 30 }, (_, i) => run(`r${i}`, "succeeded", new Date(Date.UTC(2026, 11, 16, 0, i)).toISOString()))
+    const onMore = vi.fn()
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    act(() => root.render(<RunList runs={many} flowNames={flowNames} onSelect={onSelect} more onMore={onMore} />))
+    const more = [...host.querySelectorAll("button")].find(b => b.textContent === "Show more")
+
+    expect(rows("Ended")).toHaveLength(30)
+    click(more!)
+    expect(onMore).toHaveBeenCalledTimes(1)
+  })
+
   it("shows the newest 50 ended Runs, and 50 more for each Show more", () => {
     const many = Array.from({ length: 120 }, (_, i) => run(`r${i}`, "succeeded", new Date(Date.UTC(2026, 11, 16, 0, i)).toISOString()))
     render(many)

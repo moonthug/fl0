@@ -77,7 +77,7 @@ describe("/ws/runs/:id", () => {
     expect(seen.slice(beforeGo).map(e => e.kind)).toContain("node.finished")
     expect(seen.map(e => e.seq)).toEqual(log.read(runId).map(e => e.seq))
 
-    const runs = (await (await fetch(`http://localhost:${port}/api/runs`)).json()) as { id: string; status: string }[]
+    const { items: runs } = (await (await fetch(`http://localhost:${port}/api/runs`)).json()) as { items: { id: string; status: string }[] }
     expect(runs).toContainEqual(expect.objectContaining({ id: runId, status: "succeeded" }))
   })
 

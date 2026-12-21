@@ -22,12 +22,16 @@ export type RunListProps = {
   onTick?: (runId: string) => void
   // Above the list, such as the Compare bar.
   header?: ReactNode
+  // The server holds older Runs than those given; onMore reads the next page of them.
+  more?: boolean
+  loadingMore?: boolean
+  onMore?: () => void
 }
 
 const PAGE = 50
 
 // The Runs page's left column: in progress first, then ended.
-export function RunList({ runs, flowNames, selected, onSelect, onStopped, ticked = [], onTick, header }: RunListProps) {
+export function RunList({ runs, flowNames, selected, onSelect, onStopped, ticked = [], onTick, header, more = false, loadingMore = false, onMore }: RunListProps) {
   const [flowId, setFlowId] = useState("")
   const [limit, setLimit] = useState(PAGE)
   const flows = useMemo(() => flowsOf(runs, flowNames), [runs, flowNames])
@@ -74,9 +78,20 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped, ticked
           </Section>
           <Section title="Ended" count={ended.length}>
             <ul>{ended.slice(0, limit).map(row)}</ul>
-            {ended.length > limit && (
+            {(ended.length > limit || (more && onMore)) && (
               <div className="p-2">
-                <button type="button" className="btn btn-ghost btn-sm btn-block" onClick={() => setLimit(l => l + PAGE)}>Show more</button>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm btn-block"
+                  disabled={loadingMore}
+                  onClick={() => {
+                    // Shown from what is held first, and read from the server only once that runs out.
+                    if (ended.length < limit + PAGE && more) onMore?.()
+                    setLimit(l => l + PAGE)
+                  }}
+                >
+                  {loadingMore ? <span className="loading loading-spinner loading-xs" aria-label="Loading more Runs" /> : "Show more"}
+                </button>
               </div>
             )}
           </Section>
