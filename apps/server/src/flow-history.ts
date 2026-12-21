@@ -5,6 +5,8 @@ export type HistoryRow = {
   version: number
   hash: string | null
   hashes: string[]
+  // The other Flow this one was copied from, when it was.
+  parentId: string | null
   parentVersion: number | null
   source: FlowSource | null
   savedAt: string
@@ -34,8 +36,8 @@ export function historyOf(versions: FlowVersionSummary[], runs: RunSummary[]): H
       if (v.hash && !row.hashes.includes(v.hash)) row.hashes.push(v.hash)
       continue
     }
-    const { version, hash, parentVersion, source, savedAt, by, commit, note } = v
-    rows.push({ version, hash, hashes: hash ? [hash] : [], parentVersion, source, savedAt, by, commit, note, runs: 0, succeeded: 0, sameAs: null })
+    const { version, hash, parentId, parentVersion, source, savedAt, by, commit, note } = v
+    rows.push({ version, hash, hashes: hash ? [hash] : [], parentId: parentId ?? null, parentVersion, source, savedAt, by, commit, note, runs: 0, succeeded: 0, sameAs: null })
   }
   for (const row of rows) row.sameAs = rows.find(r => r.version < row.version && row.hash !== null && r.hashes.includes(row.hash))?.version ?? null
 
@@ -63,7 +65,7 @@ export function formatHistory(id: string, { rows, unstored }: History, { all, no
     ...shown.map(r => [
       `v${r.version}`,
       short(r.hash),
-      r.parentVersion === null ? "—" : `v${r.parentVersion}`,
+      r.parentVersion === null ? "—" : `${r.parentId ? `${r.parentId} ` : ""}v${r.parentVersion}`,
       r.source ?? "—",
       ago(r.savedAt, now),
       who(r),

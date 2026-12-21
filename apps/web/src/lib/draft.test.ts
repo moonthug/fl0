@@ -3,7 +3,7 @@ import { Node, NODE_TYPES, validateFlow as validateAsIs, type Flow } from "@fl0/
 import { ended } from "@fl0/graph/testing"
 import {
   addNode, connect, edit, emptyFlow, endGroup, HISTORY_LIMIT, isDirty, markSaved, moveNode, newEdge, newNode, placeNodes, redo,
-  removeEdges, removeNodes, setEdgePoints, startDraft, undo, uniqueId, updateEdge, updateFlow, updateNode,
+  discardRestore, openAsDraft, removeEdges, removeNodes, setEdgePoints, startDraft, undo, uniqueId, updateEdge, updateFlow, updateNode,
 } from "./draft.ts"
 
 // These drafts are about drawing, so each gets an End wherever a branch stops, as a saved Flow needs.
@@ -379,5 +379,65 @@ describe("updateEdge moving an edge to another source", () => {
     flow = connect(flow, newEdge(flow, "gate", "agent", "fail"))
 
     expect(updateEdge(flow, "gate-agent", { to: "trigger" }).edges.find(e => e.id === "gate-agent")!.port).toBe("fail")
+  })
+})
+
+describe("openAsDraft", () => {
+  const live = { ...twoNodes(), id: "bug-fix", version: 15 }
+  const v12 = { ...emptyFlow(), id: "bug-fix", name: "Bug fix, as it was", version: 12 }
+
+  it("puts the old graph in the draft at the live file's version, so Save is an ordinary save", () => {
+    const state = openAsDraft(startDraft(live), v12, { version: 12, hash: "aaaaaaaaaaaa" })
+
+    expect(state.flow).toMatchObject({ name: "Bug fix, as it was", version: 15, nodes: [] })
+    expect(state.restoredFrom).toEqual({ version: 12, hash: "aaaaaaaaaaaa" })
+    expect(state.saved).toBe(live)
+    expect(isDirty(state)).toBe(true)
+  })
+
+  it("is forgotten once saved, or when discarded", () => {
+    const state = openAsDraft(startDraft(live), v12, { version: 12, hash: null })
+
+    expect(markSaved(state, { ...state.flow, version: 16 }).restoredFrom).toBeUndefined()
+    const discarded = discardRestore(state)
+    expect(discarded.restoredFrom).toBeUndefined()
+    expect(discarded.flow).toBe(live)
+    expect(undo(discarded).flow).toBe(state.flow)
+  })
+
+  it("is undone with the step that opened it, and comes back with its redo", () => {
+    const opened = openAsDraft(startDraft(live), v12, { version: 12, hash: "aaaaaaaaaaaa" })
+    const edited = edit(opened, f => updateFlow(f, { name: "Bug fix, v12 tweaked" }))
+    const back = undo(undo(edited))
+
+    expect(back.flow).toBe(live)
+    expect(back.restoredFrom).toBeUndefined()
+    expect(edit(back, f => updateFlow(f, { name: "Later" })).restoredFrom).toBeUndefined()
+    expect(redo(back).restoredFrom).toEqual({ version: 12, hash: "aaaaaaaaaaaa" })
+    expect(redo(redo(back))).toMatchObject({ flow: edited.flow, restoredFrom: { version: 12 } })
+    expect(undo(edited).restoredFrom).toEqual({ version: 12, hash: "aaaaaaaaaaaa" })
+  })
+
+  it("leaves the draft alone for another Flow's version", () => {
+    const state = startDraft(live)
+
+    expect(openAsDraft(state, { ...v12, id: "other" }, { version: 12, hash: null })).toBe(state)
+  })
+
+  it("keeps marks only for steps still in the history", () => {
+    let state = openAsDraft(startDraft(live), v12, { version: 12, hash: null })
+    for (let x = 1; x <= HISTORY_LIMIT + 5; x++) state = edit(state, f => updateFlow(f, { name: `n${x}` }))
+
+    expect(state.marks?.size).toBeLessThanOrEqual(HISTORY_LIMIT)
+    expect([...state.marks!.keys()].every(f => state.past.includes(f) || state.future.includes(f))).toBe(true)
+    expect(markSaved(state, state.flow).marks).toBeUndefined()
+  })
+
+  it("comes back when a discard is undone, and goes again with its redo", () => {
+    const discarded = discardRestore(openAsDraft(startDraft(live), v12, { version: 12, hash: null }))
+    const undone = undo(discarded)
+
+    expect(undone.restoredFrom).toEqual({ version: 12, hash: null })
+    expect(redo(undone).restoredFrom).toBeUndefined()
   })
 })

@@ -8,7 +8,8 @@ import { ordered, type VersionRef, type VersionRow } from "../lib/versions.ts"
 import { CompareCanvas } from "./CompareCanvas.tsx"
 import { OutcomesStrip } from "./OutcomesStrip.tsx"
 import { VersionDiffSummary } from "./VersionDiffSummary.tsx"
-import { VersionsPanel } from "./VersionsPanel.tsx"
+import { GitFork, RotateCcw } from "lucide-react"
+import { VersionsPanel, type VersionActions } from "./VersionsPanel.tsx"
 
 const refOf = (r: VersionRow): VersionRef => ({ version: r.version, hash: r.hash })
 const keyOf = (r: VersionRef) => `${r.version}:${r.hash ?? ""}`
@@ -23,7 +24,7 @@ export function repick(pair: Pair, row: VersionRow): Pair {
 }
 
 // The open Flow's versions beside what changed between the two picked, as a table or on a canvas.
-export function VersionsView({ flowId }: { flowId: string }) {
+export function VersionsView({ flowId, actions }: { flowId: string; actions?: VersionActions }) {
   const { rows, error, graphError, pair, setPair, graphs, diff } = useVersions(flowId)
   const [merged, setMerged] = useState(false)
   const { card, error: cardError } = useScorecard(flowId, merged)
@@ -45,6 +46,13 @@ export function VersionsView({ flowId }: { flowId: string }) {
       {rows.map(r => <option key={keyOf(r)} value={keyOf(r)} disabled={!r.comparable}>{r.label}</option>)}
     </select>
   )
+  // The compare view acts on B, the version being looked at.
+  const pairActions = actions && pair && pair.after.hash !== null && (
+    <>
+      <button type="button" className="btn btn-sm" onClick={() => actions.openAsDraft(pair.after)}><RotateCcw size={14} aria-hidden />Open as draft</button>
+      <button type="button" className="btn btn-sm" onClick={() => actions.saveAsNew(pair.after)}><GitFork size={14} aria-hidden />Save as new Flow</button>
+    </>
+  )
   const outcome = (ref: VersionRef) => card && rowFor(card.rows, ref)
   // The newer graph's name wins for a Node in both, as the compare canvas draws it.
   const labelsOf = (flows: Flow[]) => Object.fromEntries(flows.flatMap(f => f.nodes.map(n => [n.id, n.label || n.id] as const)))
@@ -59,6 +67,7 @@ export function VersionsView({ flowId }: { flowId: string }) {
         <div className="flex items-center gap-2 border-b border-base-300 bg-base-200 px-4 py-2 text-sm">
           <button type="button" className="btn btn-ghost btn-xs" onClick={() => setOnCanvas(false)}><ArrowLeft size={12} aria-hidden />Versions</button>
           {picker("before")}<ArrowRight size={12} aria-hidden />{picker("after")}
+          <span className="ml-auto flex gap-2">{pairActions}</span>
           {graphError
             ? <span role="alert" className="text-xs text-error">Could not load these two versions: {graphError}</span>
             : !graphs && <span className="loading loading-spinner loading-xs" aria-label="Loading the two versions" />}
@@ -77,7 +86,7 @@ export function VersionsView({ flowId }: { flowId: string }) {
   return (
     <div className="flex min-h-0 flex-1">
       <VersionsPanel rows={rows} before={pair?.before} after={pair?.after} onPick={row => pair && setPair(repick(pair, row))}
-        merged={merged} onMerged={setMerged} {...(card && { outcome })} />
+        merged={merged} onMerged={setMerged} {...(card && { outcome })} actions={actions} />
       <section className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
         {pair ? (
           <>
@@ -85,6 +94,7 @@ export function VersionsView({ flowId }: { flowId: string }) {
               {picker("before")}<ArrowRight size={12} aria-hidden />{picker("after")}
               {note && <span className="truncate opacity-80">{note}</span>}
               <button type="button" className="btn btn-primary btn-sm ml-auto" disabled={!graphs} onClick={() => setOnCanvas(true)}><Layers size={14} aria-hidden />Compare on canvas</button>
+              {pairActions}
             </div>
             {cardError && <p role="alert" className="text-sm text-error">Could not load how Runs ended: {cardError}</p>}
             {strip(pair, graphs ? [graphs.before, graphs.after] : [], true)}

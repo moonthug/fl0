@@ -5,7 +5,7 @@ import { bugFix, bugFixNext } from "./versions.fixtures.ts"
 import { collapse, compareView, defaultPair, ordered, diffStates, sideStates, summary, versionRows } from "./versions.ts"
 
 const row = (version: number, hash: string, rest: Partial<VersionSummary> = {}): VersionSummary => ({
-  version, hash, savedAt: "2026-12-20T10:00:00.000Z", source: "canvas", by: null, note: null, parentVersion: version - 1 || null, parentHash: null, runs: 0, ...rest,
+  version, hash, savedAt: "2026-12-20T10:00:00.000Z", source: "canvas", by: null, note: null, parentId: null, parentVersion: version - 1 || null, parentHash: null, runs: 0, ...rest,
 })
 
 describe("versionRows", () => {

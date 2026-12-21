@@ -1,4 +1,3 @@
-import { userInfo } from "node:os"
 import { Hono } from "hono"
 import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
 import { WatcherLines, openDb, versionSummary, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
@@ -10,6 +9,7 @@ import { channelCatalog } from "./catalog.ts"
 import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
 import type { FlowFolder } from "./flows.ts"
+import { osUser, saveAsNewFlow } from "./flow-restore.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
 import { SMALL_SAMPLE, cachedPrState, scorecardOf, type PrOutcome } from "./scorecard.ts"
 import { startRun } from "./start-run.ts"
@@ -49,15 +49,6 @@ export type AppDeps = {
   prState?: (url: string) => Promise<PrOutcome | undefined>
 }
 
-// userInfo throws for a uid with no passwd entry, as in some containers.
-function osUser(): string | undefined {
-  try {
-    return userInfo().username
-  } catch {
-    return undefined
-  }
-}
-
 // Who stopped a Run when the canvas gives no name.
 const loginName = (): string => osUser() ?? "canvas"
 
@@ -71,6 +62,17 @@ function takeNote(body: unknown): { note: string | undefined | false; rest: unkn
   if (typeof note !== "string") return { note: false, rest }
 
   return { note: note.trim() || undefined, rest }
+}
+
+// Splits a save body into the old version a restored draft came from and the Flow; false marks one that isn't a version.
+function takeRestoredFrom(body: unknown): { restoredFrom: { version: number; hash?: string } | undefined | false; rest: unknown } {
+  if (!isRecord(body) || !("restoredFrom" in body)) return { restoredFrom: undefined, rest: body }
+  const { restoredFrom, ...rest } = body
+  if (restoredFrom === undefined || restoredFrom === null) return { restoredFrom: undefined, rest }
+  if (!isRecord(restoredFrom) || !Number.isInteger(restoredFrom.version)) return { restoredFrom: false, rest }
+  const hash = typeof restoredFrom.hash === "string" ? restoredFrom.hash : undefined
+
+  return { restoredFrom: { version: restoredFrom.version as number, ...(hash && { hash }) }, rest }
 }
 
 // Where the Logs page reads from; the Flow version each Run ran on gives its Node labels and types, kept per version.
@@ -155,6 +157,21 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     return found ? c.json({ ...versionSummary(found), flow: found.flow }) : c.json({ error: "not found" }, 404)
   })
 
+  // Saves an old version as v1 of a new Flow, with its adapter and cron triggers made manual.
+  app.post("/api/flows/:id/versions/:version/copy", async c => {
+    const version = Number(c.req.param("version"))
+    if (!Number.isInteger(version)) return c.json({ ok: false, error: "version must be a whole number" }, 400)
+    const body: unknown = await c.req.json().catch(() => undefined)
+    if (!isRecord(body) || typeof body.id !== "string") return c.json({ ok: false, error: "the body must name the new Flow's id" }, 400)
+    const str = (v: unknown) => (typeof v === "string" ? v : undefined)
+    const result = await saveAsNewFlow({ flows, versions }, c.req.param("id"), version, body.id, { hash: str(body.hash), name: str(body.name) })
+    if (result.ok) return c.json({ ok: true, flow: result.flow, changedTriggers: result.changedTriggers }, 201)
+    if (result.reason === "invalid") return c.json({ ok: false, error: "the copy is not a valid flow", issues: result.issues }, 422)
+    const status = result.reason === "exists" ? 409 : result.reason === "not found" ? 404 : result.reason === "unreadable" ? 422 : 400
+
+    return c.json({ ok: false, error: result.message }, status)
+  })
+
   app.put("/api/flows/:id", async c => {
     const id = c.req.param("id")
     let body: unknown
@@ -165,8 +182,12 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     }
 
     // The note belongs to the history row, never to the Flow file.
-    const { note, rest } = takeNote(body)
+    const { note, rest: unrestored } = takeNote(body)
     if (note === false) return c.json({ ok: false, error: "note must be a string" }, 400)
+    const { restoredFrom, rest } = takeRestoredFrom(unrestored)
+    if (restoredFrom === false) return c.json({ ok: false, error: "restoredFrom must name a version" }, 400)
+    const restored = restoredFrom ? versions.get(id, restoredFrom.version, restoredFrom.hash) : undefined
+    if (restoredFrom && !restored) return c.json({ ok: false, error: `${id} has no version ${restoredFrom.version} to restore` }, 404)
     // A new Flow's first save is sent at version 0, which never existed, so it has no parent.
     const parentVersion = isRecord(rest) && Number.isInteger(rest.version) && (rest.version as number) > 0 ? (rest.version as number) : undefined
 
@@ -175,7 +196,9 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     const parent = before?.ok && before.flow.version === parentVersion ? versions.see(before.flow, { source: "file" }) : undefined
     const result = await flows.save(id, rest)
     if (result.ok) {
-      versions.see(result.flow, { source: "canvas", by: osUser(), note, parentVersion, ...(parent?.hash && { parentHash: parent.hash }) })
+      // A restored draft's parent is the old version it was opened from, not the file it replaces.
+      if (restored) versions.see(result.flow, { source: "restore", by: osUser(), note, parentVersion: restored.version, ...(restored.hash && { parentHash: restored.hash }) })
+      else versions.see(result.flow, { source: "canvas", by: osUser(), note, parentVersion, ...(parent?.hash && { parentHash: parent.hash }) })
 
       return c.json({ id, ok: true, flow: result.flow })
     }

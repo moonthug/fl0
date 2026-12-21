@@ -6,7 +6,7 @@ const now = new Date("2026-12-20T12:00:00.000Z")
 const hoursAgo = (h: number) => new Date(now.getTime() - h * 3_600_000).toISOString()
 
 const version = (v: number, hash: string, more: Partial<FlowVersionSummary> = {}): FlowVersionSummary => ({
-  version: v, hash, savedAt: hoursAgo(72), source: "canvas", by: "dev", note: null, parentVersion: null, parentHash: null, commit: null, ...more,
+  version: v, hash, savedAt: hoursAgo(72), source: "canvas", by: "dev", note: null, parentId: null, parentVersion: null, parentHash: null, commit: null, ...more,
 })
 
 let runId = 0
@@ -37,6 +37,12 @@ describe("fl0 flows history", () => {
       ["v16", "77d2e0", "v15", "canvas", "2d ago", "dev"],
       ["v15", "77d2e0", "—", "file", "3d ago", "—"],
     ])
+  })
+
+  it("names the other Flow a copy came from", () => {
+    const out = formatHistory("bug-fix-strict", historyOf([version(1, "4e1c0a000000", { source: "restore", parentId: "bug-fix", parentVersion: 2 })], []), { now })
+
+    expect(out[1]!.split(/ {2,}/).slice(0, 4)).toEqual(["v1", "4e1c0a", "bug-fix v2", "restore"])
   })
 
   it("marks a version whose graph equals an earlier one's, and one with two graphs", () => {

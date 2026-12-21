@@ -3,13 +3,17 @@ import {
   type Connection, type Dimensions, type EdgeChangeset, type NodeChangeset, type OnDelete,
 } from "@xyflow/react"
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react"
-import { Eye, Sparkles } from "lucide-react"
-import { RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
+import { Eye, RotateCcw, Sparkles } from "lucide-react"
+import { Flow as FlowSchema, RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
 import { FlowSuggestPanel, type SuggestTarget } from "../components/FlowSuggestPanel.tsx"
 import { Inspector, type Selection } from "../components/Inspector.tsx"
 import { NODE_DRAG_TYPE, Palette } from "../components/Palette.tsx"
 import { VersionsView } from "../components/VersionsView.tsx"
 import { SaveButton } from "../components/SaveButton.tsx"
+import { RestoredBadge } from "../components/RestoredBadge.tsx"
+import { SaveAsNewFlowDialog } from "../components/SaveAsNewFlowDialog.tsx"
+import type { VersionActions } from "../components/VersionsPanel.tsx"
+import type { VersionRef } from "../lib/versions.ts"
 import { api, type FlowEntry, type FlowSummary } from "../lib/api.ts"
 import { emptyFlow, newEdge, newNode, placeNodes, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
 import { issueTargets, markedIssues, resolveTarget } from "../lib/issues.ts"
@@ -37,9 +41,13 @@ const DROP_OFFSET = { x: 96, y: 36 }
 // The editor: one Flow's draft on the canvas, with the palette and the inspector. nav is the header's folder badge and tabs, which the app shell owns.
 export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(flowId: string | undefined): void; nav: ReactNode }) {
   const [list, setList] = useState<FlowSummary[]>([])
+  // The old version being saved as a new Flow, with its graph, while the dialog is open.
+  const [copying, setCopying] = useState<{ fromId: string; ref: VersionRef; flow: Flow }>()
   const [currentId, setCurrentId] = useState<string>()
   // What load last asked for, read by effects that must not rerun when it changes.
   const current = useRef<string | undefined>(undefined)
+  // Counts version fetches, so a slower reply to an earlier click is dropped.
+  const versionRequest = useRef(0)
   const [entry, setEntry] = useState<FlowEntry>()
   const [snapOn, setSnapOn] = useState(() => loadSnap())
   const altHeld = useAltHeld()
@@ -190,6 +198,36 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
     onFlow(id)
   }
 
+  // Both fetch the old graph first, so nothing changes until it has loaded. Only the latest request for the Flow still open
+  // is acted on, and a graph that no longer reads as a Flow is reported rather than put in the draft.
+  function fetchVersion(ref: VersionRef, then: (id: string, found: { flow: Flow; ref: VersionRef }) => void) {
+    const id = currentId
+    if (!id) return
+    const request = ++versionRequest.current
+    api.version(id, ref.version, ref.hash)
+      .then(found => {
+        if (request !== versionRequest.current || current.current !== id) return
+        const parsed = FlowSchema.safeParse(found.flow)
+        if (!parsed.success) return setError(`v${found.version} of ${id} no longer reads as a Flow, so it can't be opened`)
+        then(id, { flow: parsed.data, ref: { version: found.version, hash: found.hash } })
+      })
+      .catch(err => setError(String(err)))
+  }
+  const versionActions: VersionActions = {
+    openAsDraft: ref => fetchVersion(ref, (_, found) => {
+      draft.openAsDraft(found.flow, found.ref)
+      setTab("canvas")
+    }),
+    // The hash the server answered with, so the copy is the graph the dialog previewed.
+    saveAsNew: ref => fetchVersion(ref, (id, found) => setCopying({ fromId: id, ...found })),
+  }
+
+  function copied(id: string) {
+    setCopying(undefined)
+    api.flows().then(setList).catch(err => setError(String(err)))
+    load(id)
+  }
+
   function load(id: string) {
     show(id)
     api.flow(id)
@@ -334,7 +372,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
         <label htmlFor="palette" className="btn btn-ghost btn-sm btn-square lg:hidden" aria-label="Show node palette">☰</label>
         <span className="text-xl font-extrabold tracking-tight">fl0</span>
         {nav}
-        <select className="select select-sm w-56 min-w-24 shrink" value={currentId ?? ""} onChange={e => load(e.target.value)} aria-label="Flow">
+        <select className="select select-sm w-56 min-w-32 shrink" value={currentId ?? ""} onChange={e => load(e.target.value)} aria-label="Flow">
           {!currentId && <option value="" disabled>{draft.flow.name}</option>}
           {list.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
@@ -350,9 +388,10 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
           aria-pressed={suggesting}
           title="Generate a Flow"
         >
-          <Sparkles size={14} aria-hidden />Generate
+          {/* Hidden on a restored draft, so the restored badge and the note input fit the header at 1600px. */}
+          <Sparkles size={14} aria-hidden /><span className={draft.restoredFrom ? "sr-only" : undefined}>Generate</span>
         </button>
-        <SaveButton flow={draft.flow} dirty={draft.dirty} issues={issues.length} onSaved={onSaved} />
+        <SaveButton flow={draft.flow} dirty={draft.dirty} issues={issues.length} onSaved={onSaved} restoredFrom={draft.restoredFrom} />
         <div className="join">
           <button type="button" className="btn btn-sm btn-ghost join-item" onClick={draft.undo} disabled={!draft.canUndo} title="Undo (⌘Z)" aria-label="Undo">↶</button>
           <button type="button" className="btn btn-sm btn-ghost join-item" onClick={draft.redo} disabled={!draft.canRedo} title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
@@ -378,7 +417,10 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
         {validation.ok
           ? <span className="badge badge-success">valid</span>
           : <span className="badge badge-error">{issues.length} {issues.length === 1 ? "issue" : "issues"}</span>}
-        {draft.dirty && <span className="badge badge-warning">unsaved</span>}
+        {/* A restored draft is unsaved by definition, so its badge takes the unsaved one's place; it keeps its text whole, and the Generate label gives way to make room. */}
+        {draft.restoredFrom
+          ? <RestoredBadge version={draft.restoredFrom.version} />
+          : draft.dirty && <span className="badge badge-warning">unsaved</span>}
         <span className="flex-1" />
         <button type="button" className={`btn btn-sm ${showJson ? "btn-active" : "btn-ghost"}`} onClick={() => setShowJson(s => !s)} aria-pressed={showJson}>
           JSON
@@ -412,7 +454,17 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
         </div>
       )}
 
-      {tab === "versions" && currentId && <main className="flex min-h-0 flex-1"><VersionsView key={currentId} flowId={currentId} /></main>}
+      {draft.restoredFrom && tab === "canvas" && (
+        <div role="status" className="alert alert-info alert-soft mx-4 mt-2 text-sm">
+          <RotateCcw size={14} aria-hidden />
+          <span className="flex-1">v{draft.restoredFrom.version}'s graph is in the draft. Nothing is written until you save: Save makes <b>v{draft.flow.version + 1}</b>, recorded as restored from v{draft.restoredFrom.version}.</span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={draft.discardRestore}>Discard</button>
+        </div>
+      )}
+
+      {copying && <SaveAsNewFlowDialog fromId={copying.fromId} version={copying.ref} flow={copying.flow} taken={list.map(f => f.id)} onClose={() => setCopying(undefined)} onSaved={copied} />}
+
+      {tab === "versions" && currentId && <main className="flex min-h-0 flex-1"><VersionsView key={currentId} flowId={currentId} actions={versionActions} /></main>}
       <main className={tab === "versions" && currentId ? "hidden" : "drawer min-h-0 flex-1 lg:drawer-open"}>
         <input id="palette" type="checkbox" className="drawer-toggle" />
         <div className="drawer-content flex min-h-0">
@@ -498,7 +550,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
               onClose={closeSuggest}
             />
           )}
-          {base && !suggesting && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection} flowIds={list.map(f => f.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} /></div>}
+          {base && !suggesting && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection} flowIds={list.map(f => f.id)} restoredFrom={draft.restoredFrom} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} /></div>}
           {showJson && (
             <aside className="w-[28rem] shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
               {!validation.ok && (

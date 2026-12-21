@@ -1,3 +1,4 @@
+import { GitFork, RotateCcw } from "lucide-react"
 import { useState } from "react"
 import type { ScorecardRow, VersionSummary } from "../lib/api.ts"
 import { EVIDENCE, LAST, usd } from "../lib/scorecard.ts"
@@ -26,6 +27,9 @@ const runs = (n: number) => (n === 0 ? "no Runs" : n === 1 ? "1 Run" : `${n} Run
 
 const same = (row: VersionRow, ref?: VersionRef) => ref?.version === row.version && ref.hash === row.hash
 
+// What a person can do with an old version: open it as the canvas draft, or save it as a new Flow.
+export type VersionActions = { openAsDraft(ref: VersionRef): void; saveAsNew(ref: VersionRef): void }
+
 type Props = {
   rows: VersionRow[]
   before?: VersionRef
@@ -35,10 +39,11 @@ type Props = {
   outcome?: (row: VersionRow) => ScorecardRow | undefined
   merged?: boolean
   onMerged?(merged: boolean): void
+  actions?: VersionActions
 }
 
 // A Flow's versions, newest first; the two being compared are marked A and B.
-export function VersionsPanel({ rows, before, after, onPick, outcome, merged = false, onMerged }: Props) {
+export function VersionsPanel({ rows, before, after, onPick, outcome, merged = false, onMerged, actions }: Props) {
   const [open, setOpen] = useState(false)
   const { shown, earlier } = collapse(rows, 5)
   const listed = open ? rows : shown
@@ -62,8 +67,8 @@ export function VersionsPanel({ rows, before, after, onPick, outcome, merged = f
         {listed.map(row => {
           const mark = same(row, before) ? "A" : same(row, after) ? "B" : undefined
           return (
-            <li key={`${row.version}:${row.hash}`} data-version={row.label} className={mark ? "border-l-2 border-primary bg-base-300/60" : "border-l-2 border-transparent"}>
-              <button type="button" className="flex w-full items-start gap-3 px-4 py-2 text-left hover:bg-base-300/40" onClick={() => onPick(row)} disabled={!row.comparable} aria-pressed={Boolean(mark)}>
+            <li key={`${row.version}:${row.hash}`} data-version={row.label} className={mark ? "group flex border-l-2 border-primary bg-base-300/60" : "group flex border-l-2 border-transparent"}>
+              <button type="button" className="flex min-w-0 flex-1 items-start gap-3 py-2 pl-4 pr-2 text-left hover:bg-base-300/40" onClick={() => onPick(row)} disabled={!row.comparable} aria-pressed={Boolean(mark)}>
                 <span className={mark ? "mt-0.5 grid size-4 shrink-0 place-items-center rounded-sm bg-primary text-[10px] font-bold text-primary-content" : "mt-0.5 size-4 shrink-0 rounded-sm border border-base-content/30"}>{mark ?? ""}</span>
                 <span className="w-16 shrink-0 font-mono text-sm font-semibold">
                   v{row.version}
@@ -75,7 +80,7 @@ export function VersionsPanel({ rows, before, after, onPick, outcome, merged = f
                     {row.source && <span className={SOURCE[row.source]}>{row.source}</span>}
                     {row.by && <span>{row.by} ·</span>}
                     <span title={row.savedAt}>{ago(row.savedAt)}</span>
-                    {row.parentVersion !== null && <span>· from v{row.parentVersion}</span>}
+                    {row.parentVersion !== null && <span>· from {row.parentId ? `${row.parentId} ` : ""}v{row.parentVersion}</span>}
                     {row.equals !== undefined && <span className="badge badge-sm badge-ghost" title={`The same graph as v${row.equals}`}>≡ v{row.equals}</span>}
                     {row.hash === null && <span className="badge badge-sm badge-soft badge-error" title="This graph no longer reads as a Flow">unreadable</span>}
                     {row.twoGraphs && <span className="badge badge-sm badge-soft badge-warning" title="Two graphs were seen under this version">⚠ 2 graphs</span>}
@@ -83,6 +88,12 @@ export function VersionsPanel({ rows, before, after, onPick, outcome, merged = f
                 </span>
                 <Outcome row={outcome?.(row)} runs={row.runs} />
               </button>
+              {actions && row.hash !== null && (
+                <span className="flex shrink-0 flex-col justify-center gap-1 pr-2">
+                  <button type="button" className="btn btn-ghost btn-xs" title={`Open v${row.version} as the canvas draft`} aria-label={`Open ${row.label} as draft`} onClick={() => actions.openAsDraft({ version: row.version, hash: row.hash })}><RotateCcw size={12} aria-hidden /></button>
+                  <button type="button" className="btn btn-ghost btn-xs" title={`Save v${row.version} as a new Flow`} aria-label={`Save ${row.label} as a new Flow`} onClick={() => actions.saveAsNew({ version: row.version, hash: row.hash })}><GitFork size={12} aria-hidden /></button>
+                </span>
+              )}
             </li>
           )
         })}

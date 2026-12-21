@@ -1,4 +1,4 @@
-import type { Flow, FlowSuggestEvent, FlowSuggestRequest, HumanAnswer, Issue, OutputCatalog, SuggestRequest } from "@fl0/graph"
+import type { ChangedTrigger, Flow, FlowSuggestEvent, FlowSuggestRequest, HumanAnswer, Issue, OutputCatalog, SuggestRequest } from "@fl0/graph"
 import { readNdjson } from "./flowSuggest.ts"
 import type { RunDetail, RunSummary } from "./runLog.ts"
 import type { SkillInfo } from "./skills.ts"
@@ -28,11 +28,12 @@ export type SaveResult =
   | { ok: false; status: number; error: string; issues: Issue[] }
 
 // The note goes to the version history beside the Flow, not into it.
-async function putFlow(flow: Flow, note?: string): Promise<SaveResult> {
+// `restoredFrom` names the old version a restored draft came from, for the history row; neither it nor the note reaches the file.
+async function putFlow(flow: Flow, note?: string, restoredFrom?: { version: number; hash: string | null }): Promise<SaveResult> {
   const res = await fetch(`/api/flows/${flow.id}`, {
     method: "PUT",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(note ? { ...flow, note } : flow),
+    body: JSON.stringify({ ...flow, ...(note && { note }), ...(restoredFrom && { restoredFrom }) }),
   })
   const body = (await res.json().catch(() => ({}))) as { flow?: Flow; error?: string; issues?: Issue[] }
 
@@ -135,12 +136,31 @@ export type VersionSummary = {
   source: "canvas" | "file" | "git" | "restore" | "run" | null
   by: string | null
   note: string | null
+  // The other Flow a copy came from; null when the parent is an earlier version of this one.
+  parentId: string | null
   parentVersion: number | null
   parentHash: string | null
   runs: number
 }
 
 export type VersionDetail = Omit<VersionSummary, "runs"> & { flow: Flow }
+
+export type CopyResult =
+  | { ok: true; flow: Flow; changedTriggers: ChangedTrigger[] }
+  | { ok: false; status: number; error: string }
+
+// Saves an old version as v1 of a new Flow; the server makes its adapter and cron triggers manual.
+async function postCopy(id: string, version: number, newId: string, opts: { hash?: string | null; name?: string } = {}): Promise<CopyResult> {
+  const res = await fetch(`${versionPath(id, version)}/copy`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: newId, ...(opts.hash && { hash: opts.hash }), ...(opts.name && { name: opts.name }) }),
+  })
+  const body = (await res.json().catch(() => ({}))) as { flow?: Flow; changedTriggers?: ChangedTrigger[]; error?: string }
+  if (res.ok && body.flow) return { ok: true, flow: body.flow, changedTriggers: body.changedTriggers ?? [] }
+
+  return { ok: false, status: res.status, error: body.error ?? `the copy failed: ${res.status}` }
+}
 
 // One row of fl0 scorecard: a Flow version's finished Runs, on one graph when they named it.
 export type ScorecardRow = {
@@ -172,6 +192,7 @@ export const api = {
   flows: () => getJson<FlowSummary[]>("/api/flows"),
   flow: (id: string) => getJson<FlowEntry>(`/api/flows/${id}`),
   save: putFlow,
+  copyVersion: postCopy,
   skills: () => getJson<SkillInfo[]>("/api/skills"),
   catalog: () => getJson<OutputCatalog>("/api/catalog"),
   channels: () => getJson<Record<string, Record<string, unknown>>>("/api/channels"),

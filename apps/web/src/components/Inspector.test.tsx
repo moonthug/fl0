@@ -68,3 +68,18 @@ describe("Inspector with nothing selected", () => {
     expect(html).toContain("Policy")
   })
 })
+
+describe("Inspector on a draft opened from an old version", () => {
+  const live: Flow = { ...flow, id: "bug-fix", version: 7 }
+  const text = (restoredFrom?: { version: number; hash: string | null }) => renderToStaticMarkup(
+    <Inspector flow={live} issues={[]} flowIds={[]} restoredFrom={restoredFrom} updateFlow={noop} updateNode={noop} updateEdge={noop} onSelect={noop} onClose={noop} />,
+  ).replace(/<[^>]+>/g, "")
+
+  it("says which version the draft came from and which the live file is", () => {
+    expect(text({ version: 6, hash: null })).toContain("Draft from v6 · live file is v7")
+  })
+
+  it("says the version otherwise", () => {
+    expect(text()).toContain("Version 7 · select a node or edge")
+  })
+})

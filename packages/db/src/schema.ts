@@ -9,6 +9,8 @@ export const flows = sqliteTable("flows", {
   source: text("source", { enum: ["canvas", "file", "git", "restore", "run"] }),
   by: text("by"),
   note: text("note"),
+  // Set when the version was copied from another Flow; parentVersion and parentHash then name that Flow's version.
+  parentId: text("parent_id"),
   parentVersion: integer("parent_version"),
   parentHash: text("parent_hash"),
   commit: text("commit"),

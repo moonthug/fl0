@@ -51,7 +51,8 @@ export function defaultPair(all: VersionRow[]): { before: VersionRef; after: Ver
   // The server lists newest version first but each version's graphs oldest first, so the newest is the last of the top version.
   const newest = rows.filter(r => r.version === rows[0]?.version).at(-1)
   if (!newest) return undefined
-  const named = newest.parentVersion === null ? undefined
+  // A copy's parent is a version of another Flow, which isn't in these rows.
+  const named = newest.parentVersion === null || newest.parentId ? undefined
     : rows.find(r => r.version === newest.parentVersion && (!newest.parentHash || r.hash === newest.parentHash)) ?? rows.find(r => r.version === newest.parentVersion)
   // With no older version, the other graph saved under the newest one.
   const parent = named ?? rows.find(r => r.version < newest.version) ?? rows.find(r => r.version === newest.version && r.hash !== newest.hash)
