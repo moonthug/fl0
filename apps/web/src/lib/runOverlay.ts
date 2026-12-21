@@ -1,6 +1,6 @@
 import type { Edge } from "@xyflow/react"
 import type { NodeStatus, RunEventView } from "./runLog.ts"
-import { RUN_SOURCE } from "@fl0/graph"
+import { RUN_SOURCE, retriedView, type Flow } from "@fl0/graph"
 import { TAKEN_ARROW, type CanvasNode } from "./toFlow.ts"
 
 // A wait nobody answered ends in node.timed-out and nothing else, so the overlay needs a status of its own for it.
@@ -90,6 +90,15 @@ export function applyEvent(o: RunOverlay, e: RunEventView): RunOverlay {
 }
 
 export const overlayOf = (runId: string, events: RunEventView[]) => events.reduce(applyEvent, emptyOverlay(runId))
+
+// After a retry, what it set aside shows as never run, cut as the engine cuts it; `streamed` is the log folded whole,
+// whose spend, times and status stand. A Run never retried is `streamed` itself, so nothing is folded again.
+export function overlayAfterRetries(streamed: RunOverlay, events: RunEventView[], flow: Flow): RunOverlay {
+  if (!events.some(e => e.kind === "run.retried")) return streamed
+  const { nodes, edges, steps, retrying } = overlayOf(streamed.runId, retriedView(flow, events))
+
+  return { ...streamed, nodes, edges, steps, retrying }
+}
 
 // To finishedAt, or to now while the Run is live.
 export function runDurationMs(o: RunOverlay, now: number): number {

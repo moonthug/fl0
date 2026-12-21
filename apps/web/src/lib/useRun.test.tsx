@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { RunEventView } from "./runLog.ts"
 import type { RunOverlay } from "./runOverlay.ts"
-import { useRun } from "./useRun.ts"
+import { announceRetry, useRun } from "./useRun.ts"
 
 // So act() flushes React's work in this test environment.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -78,6 +78,32 @@ describe("useRun", () => {
     act(() => FakeSocket.all[0]!.drop())
     wait()
     expect(urls()).toEqual(["ws://test/ws/runs/r1", "ws://test/ws/runs/r1"])
+  })
+
+  it("opens a finished Run's stream again when the canvas retries it, and no other Run's", () => {
+    mount()
+    FakeSocket.all[0]!.send({ kind: "run.finished", status: "failed" })
+    frame()
+
+    act(() => announceRetry("r2"))
+    expect(FakeSocket.all).toHaveLength(1)
+    act(() => announceRetry("r1"))
+    expect(urls()).toEqual(["ws://test/ws/runs/r1", "ws://test/ws/runs/r1"])
+    expect(FakeSocket.all[0]!.closed).toBe(true)
+  })
+
+  it("shows the reopened stream's replay even when the old stream had a render pending", () => {
+    mount()
+    FakeSocket.all[0]!.send({ kind: "run.finished", status: "failed" })
+    frame()
+    FakeSocket.all[0]!.send({ kind: "node.log", nodeId: "a", entry: { kind: "text", text: "late" } })
+
+    act(() => announceRetry("r1"))
+    FakeSocket.all[1]!.send({ kind: "run.finished", status: "failed" })
+    FakeSocket.all[1]!.send({ kind: "run.retried", from: "b", by: "alex" })
+    frame()
+
+    expect(seen.overlay.status).toBe("running")
   })
 
   it("renders a long replay once, not once an Event", () => {

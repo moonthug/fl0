@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { RunLeases, SqliteEventLog, openDb } from "@fl0/db"
-import { Engine, GitWorktrees, SharedFolder, basicExecutors, type NodeResult } from "@fl0/engine"
+import { Engine, GitWorktrees, RunState, SharedFolder, basicExecutors, type NodeResult } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it } from "vitest"
 import { formatRetry, readRetryable, retryRun } from "./retry.ts"
@@ -153,5 +153,58 @@ describe("formatRetry", () => {
 
     expect(text.split("\n")[0]).toBe("run 4eb6a602: retrying from code-review · budget $13 → $20 · 6 Nodes kept")
     expect(text).toContain("A store Node from code-review onward acts again")
+  })
+})
+
+describe("what a retry from each Node keeps", () => {
+  const node = (id: string, type = "script") => ({ id, type, label: id, ...(type === "trigger" ? { source: "manual" } : { cmd: ["true"] }), ...at })
+  const flow = {
+    id: "keep", name: "Keep", version: 1, policy: { budgetUsd: 5 },
+    nodes: [node("start", "trigger"), node("a"), node("b"), node("c")],
+    edges: [{ id: "s-a", from: "start", to: "a" }, { id: "s-c", from: "start", to: "c" }, { id: "a-b", from: "a", to: "b" }, { id: "b-a", from: "b", to: "a" }],
+  } as unknown as Flow
+  const load = async () => flow
+
+  // Appends the events, each as { kind, nodeId } or a whole event, and answers what GET /api/runs/:id/retry would give as keptBy, beside the engine's own count.
+  async function kept(runId: string, events: Record<string, unknown>[]) {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append({ kind: "run.started", runId, flowId: "keep", flowVersion: 1, trigger: {} })
+    for (const e of events) log.append({ runId, ...e } as never)
+    const found = await readRetryable(log, load, runId)
+    if (found.kind !== "found") throw new Error(JSON.stringify(found))
+    const state = new RunState(flow, runId, log.read(runId))
+
+    return { keptBy: found.keptBy, engine: Object.fromEntries([...state.startedNodes()].map(id => [id, state.keptCount(id)])) }
+  }
+  const ran = (nodeId: string) => [{ kind: "node.started", nodeId }, { kind: "node.finished", nodeId, output: {}, costUsd: 0 }]
+  const failed = (nodeId: string) => [{ kind: "node.started", nodeId }, { kind: "node.failed", nodeId, reason: "broke", cause: "script", costUsd: 0 }]
+  const end = { kind: "run.finished", status: "failed", reason: "b: broke" }
+
+  it("cuts a loop at the Node's last pass, so its earlier passes stand", async () => {
+    const { keptBy, engine } = await kept("r-keep-loop", [...ran("start"), ...ran("a"), ...ran("b"), { kind: "edge.taken", edgeId: "b-a", traversal: 1 }, ...ran("a"), ...failed("b"), end])
+
+    expect(keptBy).toEqual(engine)
+    expect(keptBy).toEqual({ start: 0, a: 1, b: 2 })
+  })
+
+  it("drops a parallel branch that finished after the Node it retries from started", async () => {
+    const { keptBy, engine } = await kept("r-keep-par", [
+      ...ran("start"), { kind: "node.started", nodeId: "a" }, { kind: "node.finished", nodeId: "a", output: {}, costUsd: 0 },
+      { kind: "node.started", nodeId: "c" }, { kind: "node.started", nodeId: "b" },
+      { kind: "node.finished", nodeId: "c", output: {}, costUsd: 0 }, { kind: "node.failed", nodeId: "b", reason: "broke", cause: "script", costUsd: 0 }, end,
+    ])
+
+    expect(keptBy).toEqual(engine)
+    expect(keptBy.b).toBe(2)
+  })
+
+  it("counts from the log as an earlier retry left it", async () => {
+    const { keptBy, engine } = await kept("r-keep-twice", [
+      ...ran("start"), ...ran("a"), ...failed("b"), end,
+      { kind: "run.retried", from: "a", by: "alex" }, ...ran("a"), ...failed("b"), end,
+    ])
+
+    expect(keptBy).toEqual(engine)
+    expect(keptBy).toEqual({ start: 0, a: 1, b: 2 })
   })
 })

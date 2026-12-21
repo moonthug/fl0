@@ -10,6 +10,7 @@ import { Inspector, type Selection } from "../components/Inspector.tsx"
 import { NODE_DRAG_TYPE, Palette } from "../components/Palette.tsx"
 import { VersionsView } from "../components/VersionsView.tsx"
 import { SaveButton } from "../components/SaveButton.tsx"
+import { StartRunButton, startBlock } from "../components/StartRunButton.tsx"
 import { RestoredBadge } from "../components/RestoredBadge.tsx"
 import { SaveAsNewFlowDialog } from "../components/SaveAsNewFlowDialog.tsx"
 import type { VersionActions } from "../components/VersionsPanel.tsx"
@@ -422,6 +423,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
           ? <RestoredBadge version={draft.restoredFrom.version} />
           : draft.dirty && <span className="badge badge-warning">unsaved</span>}
         <span className="flex-1" />
+        <StartRunButton flow={draft.flow} outputs={outputs} blocked={startBlock({ issues: issues.length, dirty: draft.dirty })} />
         <button type="button" className={`btn btn-sm ${showJson ? "btn-active" : "btn-ghost"}`} onClick={() => setShowJson(s => !s)} aria-pressed={showJson}>
           JSON
         </button>

@@ -7,3 +7,5 @@ coverage
 .env*
 .idea
 .fl0
+# fl0 browse writes here by default; screenshots go on the PR, not in the repo.
+screenshots

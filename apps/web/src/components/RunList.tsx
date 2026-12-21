@@ -4,6 +4,7 @@ import { flowsOf, groupRuns, runDurationMs, timeAgo } from "../lib/runList.ts"
 import { logsHref } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { formatDuration } from "./RunPanel.tsx"
+import { RetryButton } from "./RetryButton.tsx"
 import { SpendMeter } from "./SpendMeter.tsx"
 import { StopRunButton } from "./StopRunButton.tsx"
 import { usd } from "../lib/useLimits.ts"
@@ -153,6 +154,7 @@ function RunRow({ run, flowName, selected, now, onSelect, onStopped, tick }: { r
         <ScrollText className="size-3.5" aria-hidden />
       </a>
       <StopRunButton run={run} flowName={flowName} onStopped={onStopped} />
+      <RetryButton run={run} />
     </div>
   )
 }

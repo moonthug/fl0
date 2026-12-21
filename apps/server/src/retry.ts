@@ -37,11 +37,18 @@ export async function retryRun(log: SqliteEventLog, waits: HumanWaits, load: Flo
 }
 
 // Whether the Run can be retried, from which Node by default and keeping how many, as GET /api/runs/:id/retry answers.
-export async function readRetryable(log: SqliteEventLog, load: FlowLoader, ref: string): Promise<{ kind: "found"; runId: string; retryable: Retryable } | RetryOutcome> {
+// keptBy gives, for each Node the Run started, how many finished Nodes a retry from it keeps, by the engine's own cut.
+export async function readRetryable(
+  log: SqliteEventLog,
+  load: FlowLoader,
+  ref: string,
+): Promise<{ kind: "found"; runId: string; retryable: Retryable; keptBy: Record<string, number> } | RetryOutcome> {
   const found = await stateOf(log, load, ref)
   if (!("state" in found)) return found
+  const { state } = found
+  const keptBy = Object.fromEntries([...state.startedNodes()].map(id => [id, state.keptCount(id)]))
 
-  return { kind: "found", runId: found.run.id, retryable: retryableOf(found.state) }
+  return { kind: "found", runId: found.run.id, retryable: retryableOf(state), keptBy }
 }
 
 // A retry from a request body, or why it isn't one; the limits themselves are checked by limitProblem.

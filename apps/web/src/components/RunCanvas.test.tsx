@@ -15,6 +15,13 @@ import { COMPACT_FIT, RunCanvas } from "./RunCanvas.tsx"
 const runFlow = vi.fn<(id: string) => Promise<RunFlow>>()
 const limits = vi.fn<(id: string) => Promise<LimitsInForce>>()
 const setLimits = vi.fn<(id: string, change: LimitChange) => Promise<SetLimitsResult>>()
+// Spied on, so a test can see the canvas fold the whole log again only after a retry.
+const cut = vi.hoisted(() => ({ calls: 0 }))
+vi.mock("../lib/runOverlay.ts", async importOriginal => {
+  const real = await importOriginal<typeof import("../lib/runOverlay.ts")>()
+
+  return { ...real, overlayAfterRetries: (...args: Parameters<typeof real.overlayAfterRetries>) => (cut.calls++, real.overlayAfterRetries(...args)) }
+})
 vi.mock("../lib/api.ts", () => ({
   api: {
     runFlow: (id: string) => runFlow(id),
@@ -97,6 +104,57 @@ const log = () => host.querySelector<HTMLElement>('aside[aria-label="Node log"]'
 const click = (el: Element) => act(() => { el.dispatchEvent(new MouseEvent("click", { bubbles: true })) })
 
 describe("RunCanvas", () => {
+  const retry = () => host.querySelector('aside[aria-label="Run"] button[title="Retry this Run"]')
+  const ending = (...events: Record<string, unknown>[]) => act(() => {
+    for (const e of events) FakeSocket.all[0]!.send(e)
+    vi.advanceTimersByTime(20)
+  })
+
+  it("draws the streamed overlay as it is until the Run is retried, then cuts the log", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount()
+    cut.calls = 0
+    replay()
+    ending({ kind: "node.failed", nodeId: "build", reason: "tests red" }, { kind: "run.finished", status: "failed" })
+    expect(cut.calls).toBe(0)
+
+    ending({ kind: "run.retried", from: "plan", by: "alex" })
+    expect(cut.calls).toBeGreaterThan(0)
+    expect(node("build").textContent).not.toContain("failed")
+  })
+
+  it("has Retry in the Run panel once the Run has failed, even when the list still says it is running", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount({ run: { ...run, status: "running" } })
+    replay()
+    expect(retry()).toBeNull()
+
+    ending({ kind: "node.failed", nodeId: "build", reason: "tests red" }, { kind: "run.finished", status: "failed" })
+    expect(retry()).not.toBeNull()
+  })
+
+  it.each(["stuck", "stopped"])("has Retry in the Run panel for a Run that is %s", async status => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount({ run: { ...run, status } })
+    replay()
+    ending({ kind: "run.finished", status })
+
+    expect(retry()).not.toBeNull()
+  })
+
+  it("has no Retry for a Run that is running, waiting or succeeded", async () => {
+    runFlow.mockResolvedValue({ flow, exact: true })
+    await mount({ run: { ...run, status: "failed" } })
+    replay()
+    expect(retry()).toBeNull()
+
+    ending({ kind: "node.waiting", nodeId: "build", until: "2026-12-18T10:00:00.000Z" }, { kind: "run.waiting" })
+    expect(retry()).toBeNull()
+
+    ending({ kind: "node.answered", nodeId: "build" }, { kind: "node.finished", nodeId: "build", costUsd: 0 }, { kind: "run.finished", status: "succeeded" })
+    expect(retry()).toBeNull()
+  })
+
   it("has a Stop button beside the Run's status while it goes, naming the Flow, and none once it has finished", async () => {
     runFlow.mockResolvedValue({ flow, exact: true })
     await mount()

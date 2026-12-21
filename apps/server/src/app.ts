@@ -15,7 +15,7 @@ import type { FolderLimits } from "./config/config.ts"
 import { SMALL_SAMPLE, cachedPrState, scorecardOf, type PrOutcome } from "./scorecard.ts"
 import { startRun } from "./start-run.ts"
 import { stopRun } from "./stop.ts"
-import { limitChangeOf, limitRun, readLimits, runsWithSpend } from "./limits.ts"
+import { limitChangeOf, limitProblemOn, limitRun, readLimits, runsWithSpend } from "./limits.ts"
 import { formatRetry, readRetryable, retryAskOf, retryRun } from "./retry.ts"
 import { checkFlowRequest, generateFlow, type FlowSuggestFn } from "./suggest-flow.ts"
 import { SuggestError, kindOf, parseSuggestion, systemPrompt, userPrompt, type SuggestFn } from "./suggest.ts"
@@ -284,14 +284,24 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       }
 
       const text = await c.req.text()
-      let trigger: unknown = {}
+      let body: { trigger?: unknown; limits?: { budgetUsd?: unknown; nodes?: unknown } } = {}
       try {
-        if (text.trim()) trigger = JSON.parse(text)
+        if (text.trim()) body = JSON.parse(text) ?? {}
       } catch {
         return c.json({ error: "the body is not JSON" }, 400)
       }
+      if (typeof body !== "object" || Array.isArray(body)) return c.json({ error: "send { trigger, limits? } as JSON" }, 400)
+      // A bare trigger, the old shape, would otherwise start a Run with no trigger data and no word why.
+      const stray = Object.keys(body).filter(k => k !== "trigger" && k !== "limits")
+      if (stray.length) return c.json({ error: `send { trigger, limits? } as JSON; ${stray.join(", ")} ${stray.length === 1 ? "isn't" : "aren't"} one of them` }, 400)
+      const limits = body.limits === undefined ? undefined : limitChangeOf(body.limits)
+      if (typeof limits === "string") return c.json({ error: limits }, 400)
+      const problem = limits && limitProblemOn(entry.flow, 0, limits)
+      if (problem) return c.json({ error: problem }, 400)
 
-      const runId = startRun(engine, versions, entry.flow, trigger, { log: runs.log, limits: runs.limits ?? {} })
+      const runId = startRun(engine, versions, entry.flow, body.trigger ?? {}, { log: runs.log, limits: runs.limits ?? {} })
+      // Logged before the engine drives the Run, and after fl0.yaml's, so what the person set goes on top.
+      if (limits) log.append({ kind: "run.limits", runId, ...limits, by: loginName() })
       // The run outlives the request; its progress is read from the log.
       void waits.track(runId, engine.run(runId, waits.signal(runId)))
 
@@ -380,7 +390,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       if (found.kind !== "found") return c.json({ retryable: false, reason: found.kind === "refused" ? found.reason : "" })
       const { ok, ...rest } = found.retryable
 
-      return c.json({ runId: found.runId, retryable: ok, ...rest })
+      return c.json({ runId: found.runId, retryable: ok, ...rest, keptBy: found.keptBy })
     })
 
     // With each Run's spend and budget in force, so the Runs list draws its meters without a request per Run.

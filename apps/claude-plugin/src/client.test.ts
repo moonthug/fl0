@@ -37,15 +37,15 @@ describe("the fl0 API client", () => {
     const { calls, fetch } = stub(202, { runId: "r1" })
 
     expect(await createClient({ baseUrl: "http://fl0", fetch }).startRun("ship it", { ticket: "FL0-1" })).toEqual({ runId: "r1" })
-    expect(calls).toEqual([{ url: "http://fl0/api/flows/ship%20it/runs", method: "POST", body: '{"ticket":"FL0-1"}' }])
+    expect(calls).toEqual([{ url: "http://fl0/api/flows/ship%20it/runs", method: "POST", body: '{"trigger":{"ticket":"FL0-1"}}' }])
   })
 
-  it("starts a Run with an empty body when there is no trigger", async () => {
+  it("starts a Run with an empty trigger when there is none", async () => {
     const { calls, fetch } = stub(202, { runId: "r1" })
 
     await createClient({ baseUrl: "http://fl0", fetch }).startRun("a")
 
-    expect(calls).toEqual([{ url: "http://fl0/api/flows/a/runs", method: "POST" }])
+    expect(calls).toEqual([{ url: "http://fl0/api/flows/a/runs", method: "POST", body: '{"trigger":{}}' }])
   })
 
   it("reads one Run and lists them all", async () => {

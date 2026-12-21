@@ -53,6 +53,30 @@ describe("api.answer", () => {
   })
 })
 
+describe("api.retry and api.start", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("POSTs a retry with the chosen values and returns the Run's id", async () => {
+    const fetch = answer(202, { runId: "r1", from: "review", kept: 3 })
+
+    expect(await api.retry("r1", { from: "review", budgetUsd: 20, nodes: { review: { maxAttempts: 4 } } })).toEqual({ ok: true, runId: "r1" })
+    expect(fetch).toHaveBeenCalledWith("/api/runs/r1/retry", expect.objectContaining({ method: "POST", body: JSON.stringify({ from: "review", budgetUsd: 20, nodes: { review: { maxAttempts: 4 } } }) }))
+  })
+
+  it("passes on a refusal in the server's own words", async () => {
+    answer(409, { error: "run r1: the worktree is gone" })
+
+    expect(await api.retry("r1", {})).toEqual({ ok: false, error: "run r1: the worktree is gone" })
+  })
+
+  it("starts a Run with its trigger and limits, and returns its id", async () => {
+    const fetch = answer(202, { runId: "r9" })
+
+    expect(await api.start("demo", { trigger: { key: "PROJ-1" }, limits: { budgetUsd: 5 } })).toEqual({ ok: true, runId: "r9" })
+    expect(fetch).toHaveBeenCalledWith("/api/flows/demo/runs", expect.objectContaining({ method: "POST", body: JSON.stringify({ trigger: { key: "PROJ-1" }, limits: { budgetUsd: 5 } }) }))
+  })
+})
+
 describe("api.stop", () => {
   afterEach(() => vi.unstubAllGlobals())
 
