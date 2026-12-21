@@ -1,0 +1,19 @@
+# The Runs list is kept beside the event log
+
+The canvas polls `/api/runs` every few seconds. It built each Run's summary from the `events` table on every call: status, cost, last event, and spend against budget. With 710 Runs and 140k events, one build took about 1.6s and blocked the server's one thread. Indexes and a cached list cut that to about 0.5s after each new event, mostly spent summing `costUsd` out of JSON. That cost recurs about once a second while Runs are active, and it grows with every Run.
+
+## Decision
+
+- **The `runs` table holds one row per Run**: its flow, version, hash, subject, parent, status, start, finish, reason, overspend, node cost, spend, and the budget its latest `run.limits` set. Before this ADR the events were the only state fl0 kept about Runs ([ADR 0003](0003-human-nodes-wait-durably.md)). This table is the first state kept beside them.
+- **`SqliteEventLog.append` writes the row in the same transaction as the event.** Every process that appends (the watcher, the server and the CLI) keeps it, and a crash can't leave the row behind its events. Listeners hear about an event only after it commits. An event of a Run with no `run.started` changes no row, since only Runs with a start are listed.
+- **A retried Run is going again until it finishes again** ([ADR 0015](0015-a-runs-limits-come-from-its-log.md)). `run.retried` sets the row back to `running` and clears its finish, reason and overspend. Until the Run finishes, its status is `waiting` when its last event is `run.waiting` or `node.waiting`, and `running` otherwise.
+- **The events stay the source of truth.** The row is derived from them, and it can always be rebuilt:
+  - `runsFromEvents(db, filter)` and `spendingFromEvents(db)` in `@fl0/db` build the list and the spend from events alone, as fl0 did before this ADR. Tests check that the table matches them.
+  - Migration `0012_runs_summary` fills the table from the events once, in SQL. Then `fillRunSubjects` sets each Run's subject, because `runSubject` is written in TypeScript.
+- **`log.runs()` and `log.spending()` read the table**: one indexed query each, newest Run first by the seq of its `run.started`.
+
+## Consequences
+
+- An event kind that changes what the list shows must also update the row in `append`. A new field in the list needs a database migration that fills it from the events.
+- If the table ever disagrees with the events, the events are right. To repair it, empty the table and fill it again with the migration's SQL, or from `runsFromEvents`.
+- Writing an event now takes one or two more indexed row updates, which is small next to the event insert.

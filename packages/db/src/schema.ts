@@ -22,14 +22,26 @@ export const runFlows = sqliteTable("run_flows", {
   graph: text("graph", { mode: "json" }).notNull(),
 })
 
+// One row per Run, kept by SqliteEventLog.append in the event's transaction so the Runs list is one query; rebuilt from events at will (ADR 0020).
 export const runs = sqliteTable("runs", {
   id: text("id").primaryKey(),
+  startedSeq: integer("started_seq").notNull(),
   flowId: text("flow_id").notNull(),
   flowVersion: integer("flow_version").notNull(),
-  status: text("status", { enum: ["running", "waiting", "succeeded", "failed", "stopped"] }).notNull(),
+  flowHash: text("flow_hash"),
+  subject: text("subject"),
+  parent: text("parent", { mode: "json" }),
+  status: text("status").notNull(),
   startedAt: text("started_at").notNull(),
   finishedAt: text("finished_at"),
-})
+  reason: text("reason"),
+  overspentUsd: real("overspent_usd"),
+  // Null until the Run's first node.finished, node.failed or node.retrying, as the list then shows no cost.
+  costUsd: real("cost_usd"),
+  // What RunState counts against the budget, run.started's carried cost too, and the budget the latest run.limits set.
+  spentUsd: real("spent_usd").notNull().default(0),
+  budgetUsd: real("budget_usd"),
+}, t => [index("runs_started_seq").on(t.startedSeq), index("runs_flow_started_seq").on(t.flowId, t.startedSeq)])
 
 export const events = sqliteTable("events", {
   seq: integer("seq").primaryKey({ autoIncrement: true }),
