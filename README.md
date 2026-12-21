@@ -38,12 +38,12 @@ pnpm typecheck && pnpm test
 A flow that edits fl0 itself, such as `bug-to-pr`, runs from a tagged release in its own checkout, never from the checkout it works on ([ADR 0001](docs/adr/0001-dogfood-fl0.md)). Its runs work in worktrees of this repo, in its own `.fl0/worktrees`: the release brings only the code, and the Flows, database and worktrees are this folder's ([ADR 0015](docs/adr/0015-each-fl0-is-local-to-its-folder.md)).
 
 ```bash
-pnpm fl0 release v0.1                     # tag HEAD locally, install it in ~/.fl0/releases/v0.1, check it and pin it
+pnpm fl0 release                          # download the newest release CI built, install it in ~/.fl0/releases and pin it
+pnpm fl0 release v0.38                    # that release; one already installed is only re-pinned, offline
 ~/.fl0/bin/fl0 run bug-to-pr issue.key=FL0-14
-pnpm fl0 release                          # show the pinned release
 ```
 
-The tag stays local until you push it. `~/.fl0` holds releases, the pinned link and the launcher, and nothing a Run writes; `FL0_HOME` moves it; `FL0_UNPINNED=1` runs such a flow from a development checkout anyway.
+GitHub makes the releases: every commit on `main` that passes the `ci` check is tagged `v0.N`, with its build attached. `fl0 release` refuses one whose `ci` didn't pass, and runs only `pnpm install` on the machine ([ADR 0019](docs/adr/0019-releases-come-from-github.md)). It reads the releases of the repo's GitHub `origin`; `FL0_RELEASE_REPO=owner/name` names another. `~/.fl0` holds releases, the pinned link and the launcher, and nothing a Run writes; `FL0_HOME` moves it; `FL0_UNPINNED=1` runs such a flow from a development checkout anyway.
 
 The GitHub Adapter acts as fl0's GitHub App when `FL0_GITHUB_APP_ID` and `FL0_GITHUB_APP_KEY` (the path to its private key) are set, and `FL0_GITHUB_APP_INSTALLATION` can name the installation. Its `identity` and `push` ops work only as the App, so a Flow that commits and pushes through them needs these. Start `~/.fl0/bin/fl0` with them in its env, and leave `FL0_GITHUB_ACCOUNT` unset: the App wins over it anyway, but the account is what it falls back to if the App settings go missing.
 

@@ -1,0 +1,100 @@
+# Makes the next v0.N release from each commit on main that passed ci: a tag, notes, and a build `fl0 release` installs (ADR 0019).
+name: release
+
+on:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: write
+
+# One at a time, so two merges close together never pick the same number.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Pick the tag
+        id: next
+        run: |
+          if git tag --points-at "$SHA" | grep -qE '^v0\.[0-9]+$'; then
+            echo "$SHA is already released as $(git tag --points-at "$SHA" | grep -E '^v0\.[0-9]+$')"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          last=$(git tag -l 'v0.*' | grep -E '^v0\.[0-9]+$' | sort -V | tail -1)
+          if [ -z "$last" ]; then
+            echo "::error::no v0.N tag on GitHub, so the next number is unknown; push the existing v0.* tags, then re-run this job"
+            exit 1
+          fi
+
+          # A slower ci run for an older commit finishing last must not release it as the newest.
+          if ! git merge-base --is-ancestor "$last" "$SHA"; then
+            echo "$SHA is not newer than $last; nothing to release"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "last=$last" >> "$GITHUB_OUTPUT"
+          echo "tag=v0.$(( ${last#v0.} + 1 ))" >> "$GITHUB_OUTPUT"
+
+      - if: steps.next.outputs.skip != 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+
+      - if: steps.next.outputs.skip != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      # What a machine would otherwise build: the canvas. Everything else runs from source, and node_modules is installed per machine.
+      - name: Build
+        if: steps.next.outputs.skip != 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @fl0/web build
+
+      # The layout apps/server/src/releases.ts unpacks: the tree at the commit, the built canvas, and release.json naming the commit.
+      - name: Pack
+        if: steps.next.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          out="$RUNNER_TEMP/release"
+          mkdir -p "$out"
+          git archive "$SHA" | tar -x -C "$out"
+          cp -R apps/web/dist "$out/apps/web/dist"
+          printf '{"tag":"%s","sha":"%s"}\n' "$TAG" "$SHA" > "$out/release.json"
+          tar -czf "$RUNNER_TEMP/fl0-$TAG.tar.gz" -C "$out" .
+
+      # Only this step holds the token, so nothing pnpm installed can use it.
+      - name: Tag and publish
+        if: steps.next.outputs.skip != 'true'
+        env:
+          TAG: ${{ steps.next.outputs.tag }}
+          LAST: ${{ steps.next.outputs.last }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag --annotate --message "fl0 $TAG" "$TAG" "$SHA"
+          git push "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/$TAG"
+          gh release create "$TAG" "$RUNNER_TEMP/fl0-$TAG.tar.gz" \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "fl0 $TAG" \
+            --generate-notes --notes-start-tag "$LAST"
