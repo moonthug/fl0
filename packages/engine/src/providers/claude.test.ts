@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { Policy } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
@@ -121,5 +125,18 @@ describe("ClaudeRunner", () => {
     const { query } = stub([])
 
     expect(await drain(new ClaudeRunner({ query }).start(request()))).toMatchObject({ kind: "failed", reason: "the agent ended without a result" })
+  })
+
+  it("adds the worktree's rules to the prompt in a folder the Run owns, and nothing in a person's own", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "fl0-claude-"))
+    execFileSync("git", ["init", "-q", cwd])
+    const { query, calls } = stub([{ type: "result", subtype: "success", structured_output: {}, total_cost_usd: 0, session_id: "s1" }])
+
+    await drain(new ClaudeRunner({ query }).start(request({ cwd })))
+    await drain(new ClaudeRunner({ query }).start(request({ cwd, shared: true })))
+    rmSync(cwd, { recursive: true, force: true })
+
+    expect(calls[0]!.prompt).toMatch(/^Fix it\n\n.*Never rebase, squash, amend or reset/s)
+    expect(calls[1]!.prompt).toBe("Fix it")
   })
 })

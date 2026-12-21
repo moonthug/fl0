@@ -2,6 +2,7 @@ import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/
 import type { NodeLogEntry } from "../executor.ts"
 import { Guard } from "../guard.ts"
 import { Transcript } from "../executors/transcript.ts"
+import { withWorkspaceNote } from "../workspaces/note.ts"
 import type { AgentRunner, RunnerRequest, RunnerResult, Tokens } from "./runner.ts"
 
 type ResultMessage = Extract<SDKMessage, { type: "result" }>
@@ -24,7 +25,7 @@ export class ClaudeRunner implements AgentRunner {
     req.signal.addEventListener("abort", abort, { once: true })
 
     try {
-      const messages = this.query({ prompt: req.prompt, options: this.sdkOptions(req, abortController) })
+      const messages = this.query({ prompt: await withWorkspaceNote(req), options: this.sdkOptions(req, abortController) })
       const transcript = new Transcript()
       for await (const message of messages) {
         yield* transcript.entries(message)

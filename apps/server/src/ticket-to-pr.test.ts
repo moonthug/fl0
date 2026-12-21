@@ -281,9 +281,13 @@ describe("fl0-ticket-to-pr", () => {
     expect(commit[2]).toContain('user.name="$3"')
     expect(commit[2]).not.toContain("git push")
     expect(gitCalls).toEqual([
-      ["-C", expect.stringContaining(`fl0-`), "push", "--no-verify", "https://github.com/moonthug/fl0.git", `HEAD:refs/heads/fl0/${issue.identifier}`],
-      // Then the remotes, to record the push on the ones for this repo.
+      // First the remotes naming this repo: what they hold is already on GitHub, and the push is recorded on them.
       ["-C", expect.stringContaining(`fl0-`), "config", "--get-regexp", "^remote\\..*\\.url$"],
+      // Then what the push would publish, so a commit that isn't the App's or a screenshot stops it.
+      ["-C", expect.stringContaining(`fl0-`), "log", expect.stringContaining("%an"), "--name-status", "--no-renames", "-c", "HEAD", "--not"],
+      // And what the branch holds on GitHub, so a rewritten one is refused in plain words.
+      ["-C", expect.stringContaining(`fl0-`), "ls-remote", "https://github.com/moonthug/fl0.git", `refs/heads/fl0/${issue.identifier}`],
+      ["-C", expect.stringContaining(`fl0-`), "push", "--no-verify", "https://github.com/moonthug/fl0.git", `HEAD:refs/heads/fl0/${issue.identifier}`],
       // Then the commit it pushed, which the reviews are posted on.
       ["-C", expect.stringContaining(`fl0-`), "rev-parse", "HEAD"],
     ])
