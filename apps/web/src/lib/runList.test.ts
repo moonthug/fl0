@@ -99,9 +99,17 @@ describe("mergeRuns", () => {
     expect(mergeRuns(prev, next)[1]).toBe(next[1])
   })
 
-  it("takes a new Run and drops one that is gone", () => {
-    const fresh = run("c", "running", "2026-12-17T09:30:00Z")
+  it("puts a new Run in its place, newest first, keeping the Runs the change doesn't name", () => {
+    const fresh = run("c", "running", "2026-12-17T08:30:00Z")
 
-    expect(mergeRuns(prev, [fresh, prev[0]!]).map(r => r.id)).toEqual(["c", "a"])
+    expect(mergeRuns(prev, [fresh]).map(r => r.id)).toEqual(["a", "c", "b"])
+  })
+
+  it("holds each Run once, however often a poll repeats it", () => {
+    const fresh = run("c", "running", "2026-12-17T09:30:00Z")
+    const once = mergeRuns(prev, [fresh])
+
+    expect(mergeRuns(once, [{ ...fresh }, { ...prev[1]! }])).toBe(once)
+    expect(mergeRuns(once, [{ ...fresh, status: "succeeded" }]).map(r => r.id)).toEqual(["c", "a", "b"])
   })
 })

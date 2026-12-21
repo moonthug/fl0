@@ -26,7 +26,7 @@ export const fl0YamlSchema = z.strictObject({
   // Codex's folder, signed in with `codex login`; an API key goes in .fl0/.env instead.
   chatgpt: z.strictObject({ configDir: pathSetting.optional() }).optional(),
   db: pathSetting.optional(),
-  // A path alone names the Flows folder; as an object it can also list the Flows that start switched off (ADR 0022).
+  // A path alone names the Flows folder; as an object it can also list the Flows that start switched off (ADR 0023).
   flows: z.preprocess(v => (typeof v === "string" ? { dir: v } : v), z.strictObject({ dir: pathSetting.optional(), off: z.array(z.string().min(1)).optional() })).optional(),
   worktrees: pathSetting.optional(),
   // Opaque until adapters declare their settings (FL0-146); each value is mapped onto the FL0_* variable it reads.
@@ -73,7 +73,7 @@ export class Fl0Config {
     readonly settings: Setting[],
     // Given to each Run of the Flow started here, as its first run.limits event.
     readonly limits: FolderLimits = {},
-    // Flows whose triggers start no Runs until someone switches them on; the database wins once they have (ADR 0022).
+    // Flows whose triggers start no Runs until someone switches them on; the database wins once they have (ADR 0023).
     readonly flowsOff: readonly string[] = [],
   ) {}
 

@@ -7,7 +7,7 @@ import type { NodeLogEntry } from "../executor.ts"
 import { cut } from "../executors/transcript.ts"
 import { strictSchema, withoutNulls } from "./strict-schema.ts"
 import { withWorkspaceNote } from "../workspaces/note.ts"
-import { notConfigured, type AgentRunner, type RunnerRequest, type RunnerResult } from "./runner.ts"
+import { notConfigured, type AgentRunner, type RunnerRequest, type RunnerResult, type Tokens } from "./runner.ts"
 
 // One running `codex exec --json`: its stdout as lines of JSON, and how it ended.
 export type CodexProcess = { lines: AsyncIterable<string>; kill(): void; exited: Promise<{ code: number | null; stderr: string }> }
@@ -34,6 +34,27 @@ export function costOf(model: string | undefined, usage: Usage): number {
 
   return (fresh * price.input + cached * price.cached + (usage.output_tokens ?? 0) * price.output) / 1_000_000
 }
+
+function add(a: Usage, b: Usage): Usage {
+  return {
+    input_tokens: (a.input_tokens ?? 0) + (b.input_tokens ?? 0),
+    cached_input_tokens: (a.cached_input_tokens ?? 0) + (b.cached_input_tokens ?? 0),
+    output_tokens: (a.output_tokens ?? 0) + (b.output_tokens ?? 0),
+    reasoning_output_tokens: (a.reasoning_output_tokens ?? 0) + (b.reasoning_output_tokens ?? 0),
+  }
+}
+
+const hasUsage = (u: Usage) => u.input_tokens !== undefined || u.output_tokens !== undefined || u.cached_input_tokens !== undefined
+
+// Codex counts cached tokens inside input_tokens and reports no cache writes.
+function tokensOf(usage: Usage): Tokens {
+  const cacheRead = usage.cached_input_tokens ?? 0
+
+  return { input: Math.max(0, (usage.input_tokens ?? 0) - cacheRead), output: usage.output_tokens ?? 0, cacheRead, cacheWrite: 0 }
+}
+
+// No tokens unless some turn reported usage, so a run without it shows — rather than 0.
+const tokensFrom = (usage: Usage | undefined): Tokens | undefined => (usage && hasUsage(usage) ? tokensOf(usage) : undefined)
 
 const SETUP = "set chatgpt.configDir in fl0.yaml to a folder signed in with `codex login`, or OPENAI_API_KEY in .fl0/.env"
 
@@ -91,7 +112,8 @@ export class ChatGptRunner implements AgentRunner {
         const event = parse(line)
         if (!event) continue
         if (event.type === "thread.started") sessionId = event.thread_id
-        if (event.type === "turn.completed") usage = event.usage ?? {}
+        // Each turn reports its own usage, so a resumed or multi-turn attempt adds them up.
+        if (event.type === "turn.completed") usage = event.usage ? add(usage ?? {}, event.usage) : (usage ?? {})
         if (event.type === "turn.failed") error = event.error?.message ?? "the turn failed"
         if (event.type === "error") error = event.message ?? "Codex reported an error"
 
@@ -102,7 +124,9 @@ export class ChatGptRunner implements AgentRunner {
         if (denied) {
           proc.kill()
 
-          return { kind: "failed", reason: `agent stopped: ${denied}`, cause: "agent:tool_denied", sessionId }
+          const tokens = tokensFrom(usage)
+
+          return { kind: "failed", reason: `agent stopped: ${denied}`, cause: "agent:tool_denied", sessionId, ...(tokens && { tokens }) }
         }
         if (event.type === "item.completed" && item.type === "agent_message") answer = item.text
         yield* entries(event.type, item)
@@ -117,7 +141,8 @@ export class ChatGptRunner implements AgentRunner {
 
     // Signed in with a ChatGPT plan rather than a key, there is no per-token bill, so the node costs nothing.
     const costUsd = usage && apiKey ? costOf(req.model, usage) : 0
-    const base = { costUsd, sessionId }
+    const tokens = tokensFrom(usage)
+    const base = { costUsd, sessionId, ...(tokens && { tokens }) }
     if (req.signal.aborted) return { kind: "failed", reason: "agent stopped: cancelled", cause: "agent:error_during_execution", ...base }
     error ??= code ? stderr.trim().slice(0, 300) || `codex exited with code ${code}` : undefined
     if (error) {

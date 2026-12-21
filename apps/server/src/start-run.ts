@@ -8,7 +8,7 @@ import { limitsFor } from "./config/limits-problems.ts"
 export type FolderLimitsAt = { log: EventLog; limits: FolderLimits }
 
 // Starts a run on a graph the history holds, and names that graph by hash in run.started, so a later fl0 resumes it on it however the file has moved on (ADR 0018).
-// whileOff marks a Run started by hand while its Flow is switched off (ADR 0022).
+// whileOff marks a Run started by hand while its Flow is switched off (ADR 0023).
 export function startRun(engine: Engine, versions: FlowVersions, flow: Flow, trigger: unknown, folder?: FolderLimitsAt, whileOff?: boolean): string {
   const seen = versions.see(flow, { source: "run" })
   const runId = engine.start(flow, trigger, { flowHash: seen.hash ?? undefined, whileOff })

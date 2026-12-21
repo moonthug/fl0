@@ -76,7 +76,7 @@ export interface WatchOptions {
   record?: (line: WatcherLine) => boolean | void
   // Hides secrets in what it prints and keeps, as fl0 config masks them; without it, only secrets of a known shape.
   mask?: (text: string) => string
-  // Whether a Flow's triggers may start Runs, read at each one so a switch takes effect without a restart (ADR 0022).
+  // Whether a Flow's triggers may start Runs, read at each one so a switch takes effect without a restart (ADR 0023).
   enabled?: (flowId: string) => boolean
   // How often, in ms, a switched-off Flow's switch is read again, so its held queue starts once it is on; 5 s when left out.
   switchPollMs?: number

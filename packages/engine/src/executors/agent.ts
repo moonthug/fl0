@@ -94,5 +94,6 @@ function protectedChanged(changed: string[], result: RunnerResult): RunnerResult
     cause: "agent:protected",
     costUsd: result.costUsd,
     sessionId: result.sessionId,
+    ...(result.tokens && { tokens: result.tokens }),
   }
 }

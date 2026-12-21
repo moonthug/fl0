@@ -11,7 +11,12 @@ import { RunsPage } from "./RunsPage.tsx"
 
 const runs = vi.fn<() => Promise<RunSummary[]>>()
 const flows = vi.fn<() => Promise<FlowSummary[]>>()
-vi.mock("../lib/api.ts", () => ({ api: { runs: () => runs(), flows: () => flows(), limits: () => new Promise(() => {}) } }))
+// Every read of the Runs, a page, the Runs still going or a poll, answers the list the test gives.
+vi.mock("../lib/api.ts", () => {
+  const listed = async () => ({ items: await runs(), since: "s" })
+
+  return { api: { runs: listed, runsSince: listed, flows: () => flows(), limits: () => new Promise(() => {}) } }
+})
 
 const mounted: string[] = []
 vi.mock("../components/RunCanvas.tsx", async () => {

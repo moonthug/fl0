@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react"
 import { api } from "./api.ts"
-import { finishedRuns, runPoint, type RunPoint } from "./runHistory.ts"
+import { HISTORY_RUNS, OUTCOMES, finishedRuns, runPoint, type RunPoint } from "./runHistory.ts"
 import type { RunEventView } from "./runLog.ts"
 
 export type RunHistory =
@@ -33,7 +33,8 @@ export function useRunHistory(flowId: string): RunHistory {
     let live = true
     setHistory({ state: "loading" })
     void (async (): Promise<RunHistory> => {
-      const runs = finishedRuns(await api.runs(), flowId)
+      // Only the ended Runs the chart holds are read, however long the Flow's history.
+      const runs = finishedRuns((await api.runs({ flow: flowId, status: OUTCOMES, limit: HISTORY_RUNS })).items, flowId)
       if (!runs.length) return { state: "none" }
 
       return { state: "ready", points: await Promise.all(runs.map(async run => runPoint(run, await eventsOf(run.id)))) }

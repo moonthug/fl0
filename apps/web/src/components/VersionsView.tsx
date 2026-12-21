@@ -25,7 +25,7 @@ export function repick(pair: Pair, row: VersionRow): Pair {
 
 // The open Flow's versions beside what changed between the two picked, as a table or on a canvas.
 export function VersionsView({ flowId, actions }: { flowId: string; actions?: VersionActions }) {
-  const { rows, error, graphError, pair, setPair, graphs, diff } = useVersions(flowId)
+  const { rows, error, graphError, pair, setPair, graphs, diff, more, loadingMore, loadMore } = useVersions(flowId)
   const [merged, setMerged] = useState(false)
   const { card, error: cardError } = useScorecard(flowId, merged)
   const [onCanvas, setOnCanvas] = useState(false)
@@ -86,7 +86,7 @@ export function VersionsView({ flowId, actions }: { flowId: string; actions?: Ve
   return (
     <div className="flex min-h-0 flex-1">
       <VersionsPanel rows={rows} before={pair?.before} after={pair?.after} onPick={row => pair && setPair(repick(pair, row))}
-        merged={merged} onMerged={setMerged} {...(card && { outcome })} actions={actions} />
+        merged={merged} onMerged={setMerged} {...(card && { outcome })} actions={actions} {...(more && { onMore: loadMore })} loadingMore={loadingMore} />
       <section className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
         {pair ? (
           <>

@@ -1,7 +1,8 @@
 import { Hono } from "hono"
 import { z } from "zod"
 import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
-import { WatcherLines, openDb, versionSummary, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
+import { HTTPException } from "hono/http-exception"
+import { BadCursor, WatcherLines, openDb, versionSummary, type Db, type FlowVersions, type RunFilter, type RunSummary, type SqliteEventLog } from "@fl0/db"
 import { channelRegistry, endOf, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
 import { SuggestRequest, type AdapterCatalog, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
@@ -10,7 +11,9 @@ import { channelCatalog } from "./catalog.ts"
 import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
 import type { FlowFolder } from "./flows.ts"
+import { parseDays, readFlowStats } from "./flow-stats.ts"
 import { osUser, saveAsNewFlow } from "./flow-restore.ts"
+import { PAGE_MAX, listOf, pageAsk } from "./paging.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
 import type { FolderLimits } from "./config/config.ts"
 import { SMALL_SAMPLE, cachedPrState, scorecardOf, type PrOutcome } from "./scorecard.ts"
@@ -51,7 +54,7 @@ export type AppDeps = {
   secrets?: () => string[]
   // What became of a PR, for the scorecard; left out, every PR reads as unknown, so no test reaches GitHub.
   prState?: (url: string) => Promise<PrOutcome | undefined>
-  // Each Flow's on/off switch (ADR 0022); left out, it is kept in runs.db and no Flow starts off.
+  // Each Flow's on/off switch (ADR 0023); left out, it is kept in runs.db and no Flow starts off.
   switches?: FlowSwitch
 }
 
@@ -110,6 +113,15 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
   const app = new Hono()
   const readPr = cachedPrState(prState)
 
+  // A cursor from another list, or made up, is the client's mistake on any paged list.
+  app.onError((err, c) => {
+    if (err instanceof BadCursor) return c.json({ error: err.message }, 400)
+    if (err instanceof HTTPException) return err.getResponse()
+    console.error(err)
+
+    return c.text("Internal Server Error", 500)
+  })
+
   app.get("/api/health", c => c.json({ ok: true, ...(dir && { dir }), ...(dir && home && { home }) }))
 
   app.get("/api/skills", c => c.json(skills()))
@@ -126,7 +138,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     return c.json(entries.map(e => ({ id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id, enabled: switches.enabled(e.id) })))
   })
 
-  // Switches a Flow's triggers on or off in this fl0, not in its file, so pausing it needs no review (ADR 0022).
+  // Switches a Flow's triggers on or off in this fl0, not in its file, so pausing it needs no review (ADR 0023).
   app.post("/api/flows/:id/enabled", async c => {
     const id = c.req.param("id")
     const body = z.object({ enabled: z.boolean() }).safeParse(await c.req.json().catch(() => undefined))
@@ -139,6 +151,16 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     }
   })
 
+  // Before /api/flows/:id, which would take "stats" for an id; a Flow with that id is still saved and deleted there.
+  app.get("/api/flows/stats", async c => {
+    const now = new Date()
+    const period = parseDays(c.req.query("days"), now)
+    if (!period) return c.json({ error: `days takes 7, 30 or all, not ${c.req.query("days")}` }, 400)
+    const stats = await readFlowStats({ flows, log: runs?.log, versions }, period.stats, now)
+
+    return c.json(maskDeep(stats, masker(secrets)))
+  })
+
   app.get("/api/flows/:id", async c => {
     const entry = await flows.get(c.req.param("id"))
     if (entry?.ok) versions.see(entry.flow, { source: "file" })
@@ -146,15 +168,16 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     return entry ? c.json(entry) : c.json({ error: "not found" }, 404)
   })
 
-  // The history outlives the file, so an id with no file still lists what was saved under it.
+  // The history outlives the file, so an id with no file still lists what was saved under it; a page at a time, newest first.
   app.get("/api/flows/:id/versions", c => {
     const id = c.req.param("id")
-    const started = runs ? runs.log.runs().filter(r => r.flowId === id) : []
+    const page = versions.page(id, pageAsk(c.req.query()))
+    const counts = runs ? runs.log.runCounts(id) : []
     // A Run from before Runs named their graph by hash counts for every graph of its version.
     const count = (v: { version: number; hash: string | null }) =>
-      started.filter(r => r.flowVersion === v.version && (!r.flowHash || r.flowHash === v.hash)).length
+      counts.filter(r => r.flowVersion === v.version && (!r.flowHash || r.flowHash === v.hash)).reduce((sum, r) => sum + r.runs, 0)
 
-    return c.json(versions.list(id).map(v => ({ ...versionSummary(v), runs: count(v) })))
+    return c.json({ items: page.items.map(v => ({ ...versionSummary(v), runs: count(v) })), ...(page.next && { next: page.next }) })
   })
 
   // The fold fl0 scorecard prints, so the canvas shows the same numbers beside each version.
@@ -331,7 +354,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       const body = (await c.req.json().catch(() => undefined)) as { nodeId?: unknown; answer?: unknown; by?: unknown } | undefined
       const answer = readAnswer(body?.answer)
       if (typeof body?.nodeId !== "string" || answer === undefined) return c.json({ error: "the body needs a nodeId and an answer: text, or an object of text" }, 400)
-      if (!log.runs().some(r => r.id === runId)) return c.json({ error: "not found" }, 404)
+      if (!log.run(runId)) return c.json({ error: "not found" }, 404)
       const offered = await waits.offer(runId, body.nodeId, answer, { channel: "ui", by: typeof body.by === "string" && body.by ? body.by : "canvas" })
       if (!offered.ok && offered.reason === "bad answer") return c.json({ error: offered.problem }, 400)
       if (!offered.ok && offered.reason === "not waiting") return c.json({ error: `${body.nodeId} is not waiting for an answer` }, 409)
@@ -413,9 +436,24 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     // With each Run's spend and budget in force, so the Runs list draws its meters without a request per Run.
     // A Run's subject and reason can quote a secret, so the list is masked as a Run is.
     const mask = masker(secrets)
-    app.get("/api/runs", async c => c.json((await runsWithSpend(log, load)).map(r => maskDeep(r, mask))))
+    const shown = async (listed: RunSummary[]) => (await runsWithSpend(log, load, listed)).map(r => maskDeep(r, mask))
+    // A page of Runs, newest first, with since to poll from; ?since= instead answers only the Runs with events after it.
+    app.get("/api/runs", async c => {
+      const query = c.req.query()
+      const status = listOf(query.status)
+      const filter: RunFilter = { ...(query.flow && { flowId: query.flow }), ...(query.run && { runId: query.run }), ...(status && { status }) }
+      if (query.since !== undefined) {
+        const changed = log.runsSince(query.since, filter, PAGE_MAX)
 
-    // The Logs page: Runs from their events, and the watcher's own lines, filtered and paged by time.
+        return c.json({ ...changed, items: await shown(changed.items) })
+      }
+      const since = log.sinceNow()
+      const page = log.runsPage(filter, pageAsk(query))
+
+      return c.json({ items: await shown(page.items), ...(page.next && { next: page.next }), since })
+    })
+
+    // The Logs page: Runs from their events, and the watcher's own lines, filtered and paged by cursor.
     const sources = logSources(versions, runs, mask)
     app.get("/api/logs", c => c.json(buildLogs(sources, parseLogFilter(c.req.query()))))
 
@@ -429,7 +467,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
 
     app.get("/api/runs/:id", c => {
       const id = c.req.param("id")
-      const summary = log.runs().find(r => r.id === id)
+      const summary = log.run(id)
 
       return summary ? c.json(maskDeep({ ...summary, events: log.read(id) }, mask)) : c.json({ error: "not found" }, 404)
     })
@@ -437,7 +475,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     // The Flow as the run ran it; the file as it is now when that version was never recorded.
     app.get("/api/runs/:id/flow", async c => {
       const id = c.req.param("id")
-      const summary = log.runs().find(r => r.id === id)
+      const summary = log.run(id)
       if (!summary) return c.json({ error: "not found" }, 404)
 
       const flow = (summary.flowHash && versions.get(summary.flowId, summary.flowVersion, summary.flowHash)?.flow) || versions.forRun(id) || versions.get(summary.flowId, summary.flowVersion)?.flow

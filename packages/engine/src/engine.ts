@@ -65,7 +65,7 @@ export interface StartOptions {
   parent?: RunParent
   // Given by the caller, which keeps the history.
   flowHash?: string
-  // Marks a Run started by hand while its Flow's triggers are switched off (ADR 0022).
+  // Marks a Run started by hand while its Flow's triggers are switched off (ADR 0023).
   whileOff?: boolean
 }
 
@@ -405,12 +405,12 @@ export class Engine {
       const now = this.state(flow, runId)
       const short = now.failedOver ? undefined : Engine.tooLittleFor(node, now, result.costUsd ?? 0)
       if (short) {
-        log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills })
+        log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills, ...(result.tokens && { tokens: result.tokens }) })
         return Object.assign(() => this.failOver(flow, runId, "stopped", short, "run:budget"), { sparing: true as const })
       }
 
       const delaySec = Engine.delayOf(retry, attempt)
-      log.append({ kind: "node.retrying", runId, nodeId: node.id, attempt, cause, delaySec, reason: result.reason, costUsd: result.costUsd, sessionId: result.sessionId })
+      log.append({ kind: "node.retrying", runId, nodeId: node.id, attempt, cause, delaySec, reason: result.reason, costUsd: result.costUsd, sessionId: result.sessionId, ...(result.tokens && { tokens: result.tokens }) })
       await (this.options.sleep ?? sleep)(delaySec * 1000, signal)
       // Let go mid-wait: the node stays at node.retrying, which the next engine also runs again.
       if (signal.reason instanceof LetGo) return undefined
@@ -425,7 +425,7 @@ export class Engine {
     }
 
     if (result.kind === "failed") {
-      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills })
+      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills, ...(result.tokens && { tokens: result.tokens }) })
       // Killed because the run was stopped: the run loop records it stopped, with whoever stopped it.
       if (signal.aborted) return undefined
 
@@ -443,7 +443,7 @@ export class Engine {
     }
 
     const port = await portOfResult(node, result.output)
-    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId, skills: result.skills, port })
+    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId, skills: result.skills, port, ...(result.tokens && { tokens: result.tokens }) })
 
     return this.follow(flow, runId, node, result.output, port)
   }

@@ -96,3 +96,27 @@ describe("the runs_summary migration", () => {
     expect(log.runs({ flowId: "g" })).toEqual(runsFromEvents(db, { flowId: "g" }))
   })
 })
+
+describe("the run_stats migration", () => {
+  it("fills waiting time, rework and node figures for Runs the runs table already listed", () => {
+    const db = drizzle(new Database(":memory:"), { schema })
+    migrate(db, { migrationsFolder: migrationsUpTo(11) })
+    // Events as an fl0 from before this migration left them; 0012 lists their Run.
+    const at = (min: number, e: { kind: string; runId: string; [k: string]: unknown }) =>
+      db.insert(schema.events).values({ runId: e.runId, kind: e.kind, nodeId: (e.nodeId as string) ?? null, payload: e, at: new Date(Date.UTC(2026, 0, 1, 0, min)).toISOString() }).run()
+    at(0, { kind: "run.started", runId: "r", flowId: "f", flowVersion: 1, trigger: {} })
+    at(1, { kind: "node.started", runId: "r", nodeId: "n" })
+    at(4, { kind: "node.failed", runId: "r", nodeId: "n", reason: "x", cause: "error", costUsd: 0.5 })
+    at(4, { kind: "edge.taken", runId: "r", edgeId: "n-fail", traversal: 1 })
+    at(5, { kind: "run.waiting", runId: "r", nodeIds: ["h"] })
+    at(9, { kind: "run.finished", runId: "r", status: "stopped" })
+    migrate(db, { migrationsFolder: migrationsUpTo(12) })
+
+    migrate(db, { migrationsFolder: join(meta, "..") })
+    expect(new SqliteEventLog(db).stats()).toEqual({
+      runs: [expect.objectContaining({ id: "r", waitingMs: 4 * 60_000, reworked: true, costUsd: 0.5 })],
+      nodes: [{ runId: "r", nodeId: "n", costUsd: 0.5, timeMs: 3 * 60_000, failures: 1 }],
+      lastRuns: [{ flowId: "f", at: "2026-01-01T00:00:00.000Z" }],
+    })
+  })
+})

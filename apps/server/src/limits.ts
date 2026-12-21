@@ -25,9 +25,10 @@ export type Limited =
 // A Run as the Runs list shows it: what it spent, the Run budget in force and the Flow's own; no budget when its Flow version can't be found.
 export type RunWithSpend = RunSummary & { spentUsd: number; budgetUsd?: number; flowBudgetUsd?: number }
 
-// Every Run with its spend, from two queries and one load per Flow version, rather than a replay of each Run.
-export async function runsWithSpend(log: SqliteEventLog, load: FlowLoader): Promise<RunWithSpend[]> {
-  const spending = log.spending()
+// The Runs given, every Run when none are, with their spend: two queries and one load per Flow version, rather than a replay of each Run.
+export async function runsWithSpend(log: SqliteEventLog, load: FlowLoader, listed?: RunSummary[]): Promise<RunWithSpend[]> {
+  const runs = listed ?? log.runs()
+  const spending = log.spending(listed?.map(r => r.id))
   const budgets = new Map<string, Promise<number | undefined>>()
   const flowBudget = (run: RunSummary) => {
     // Without a hash the loader falls back to the graph recorded for that Run, which can differ Run to Run.
@@ -37,7 +38,7 @@ export async function runsWithSpend(log: SqliteEventLog, load: FlowLoader): Prom
     return budgets.get(key)!
   }
 
-  return Promise.all(log.runs().map(async run => {
+  return Promise.all(runs.map(async run => {
     const spend = spending.get(run.id)
     const flowBudgetUsd = await flowBudget(run)
     const budgetUsd = spend?.budgetUsd ?? flowBudgetUsd
@@ -47,11 +48,10 @@ export async function runsWithSpend(log: SqliteEventLog, load: FlowLoader): Prom
 }
 
 export function resolveRun(log: SqliteEventLog, ref: string): Resolved {
-  const runs = log.runs()
-  const exact = runs.find(r => r.id === ref)
+  const exact = log.run(ref)
   if (exact) return { kind: "run", run: exact }
   if (ref.length < 8) return { kind: "unknown" }
-  const matches = runs.filter(r => r.id.startsWith(ref))
+  const matches = log.runs({ runId: ref })
   if (matches.length > 1) return { kind: "ambiguous", matches: matches.map(r => r.id) }
 
   return matches[0] ? { kind: "run", run: matches[0] } : { kind: "unknown" }

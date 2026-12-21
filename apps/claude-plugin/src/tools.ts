@@ -102,7 +102,7 @@ export function createTools(client: Client, project: Project): Tool[] {
       description:
         "Follow a Run: its status, each Node waiting for an answer (its nodeId, question and options), the Nodes that failed, and its last few events. With no runId, lists the latest Runs, newest first.",
       inputSchema: { runId: z.string().optional().describe("The Run's id; leave out to list the latest Runs") },
-      handler: safely(async ({ runId }: { runId?: string }) => (runId ? followRun(await client.getRun(runId)) : { runs: (await client.listRuns()).slice(0, LATEST_RUNS) })),
+      handler: safely(async ({ runId }: { runId?: string }) => (runId ? followRun(await client.getRun(runId)) : { runs: (await client.listRuns(LATEST_RUNS)).slice(0, LATEST_RUNS) })),
     },
     {
       name: "answer",

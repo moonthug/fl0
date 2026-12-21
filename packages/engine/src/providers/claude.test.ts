@@ -63,6 +63,31 @@ describe("ClaudeRunner", () => {
     expect(result).toEqual({ kind: "failed", reason: "agent stopped: error_max_turns", cause: "agent:error_max_turns", costUsd: 0.5, sessionId: "s2" })
   })
 
+  it("records the tokens the SDK's result reports for the whole attempt", async () => {
+    const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 300, cache_creation_input_tokens: 50 }
+    const { query } = stub([
+      { type: "assistant", message: { content: [], usage: { input_tokens: 40, output_tokens: 5 } } },
+      { type: "result", subtype: "success", structured_output: {}, total_cost_usd: 0.3, session_id: "s", usage },
+    ])
+    const result = await drain(new ClaudeRunner({ query }).start(request()))
+
+    expect(result).toMatchObject({ kind: "finished", tokens: { input: 100, output: 20, cacheRead: 300, cacheWrite: 50 } })
+  })
+
+  it("keeps the tokens of an attempt that stopped early", async () => {
+    const { query } = stub([{ type: "result", subtype: "error_max_turns", total_cost_usd: 0.5, session_id: "s", usage: { input_tokens: 7, output_tokens: 3 } }])
+    const result = await drain(new ClaudeRunner({ query }).start(request()))
+
+    expect(result).toMatchObject({ kind: "failed", tokens: { input: 7, output: 3, cacheRead: 0, cacheWrite: 0 } })
+  })
+
+  it("records no tokens when the SDK's result reports no usage", async () => {
+    const { query } = stub([{ type: "result", subtype: "success", structured_output: {}, total_cost_usd: 0.3, session_id: "s" }])
+    const result = await drain(new ClaudeRunner({ query }).start(request()))
+
+    expect(result).not.toHaveProperty("tokens")
+  })
+
   it("fails when a skill it was given didn't load", async () => {
     const { query } = stub([{ type: "system", subtype: "init", skills: [] }])
     const result = await drain(new ClaudeRunner({ query }).start(request({ skills: [{ name: "tdd", source: "repo", hash: "h", sdkName: "tdd" }] })))

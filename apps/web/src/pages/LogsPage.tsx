@@ -1,7 +1,7 @@
 import { Asterisk, CircleCheck, CircleDot, CircleUser, CircleX, Database, Eye, GitBranch, Info, Link2, Loader, Plug, Power, Scale, Search, ShieldCheck, SquareTerminal, TriangleAlert, User, Workflow, type LucideIcon } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { api, type FlowSummary } from "../lib/api.ts"
-import { entryKey, fetchLogs, fetchNodeOutput, formatCost, logsSocketUrl, mergeEntries, type LogEntry, type LogPage, type NodeLine, type RunGroup, type WatcherLine } from "../lib/logs.ts"
+import { entryKey, fetchLogs, fetchNodeOutput, formatCost, logsSocketUrl, mergeEntries, type LiveLogs, type LogEntry, type NodeLine, type RunGroup, type WatcherLine } from "../lib/logs.ts"
 import { formatRoute, logsHref, type LogsFilter } from "../lib/route.ts"
 import { formatDuration } from "../components/RunPanel.tsx"
 
@@ -54,7 +54,7 @@ const duration = (ms?: number) => (ms === undefined ? "" : ms < 10000 ? `${(ms /
 // What the watcher is doing and what each Run did, newest first, filtered by the URL and following live.
 export function LogsPage({ filter, onFilter, nav }: { filter: LogsFilter; onFilter(filter: LogsFilter): void; nav: ReactNode }) {
   const [entries, setEntries] = useState<LogEntry[]>([])
-  const [next, setNext] = useState<number>()
+  const [next, setNext] = useState<string>()
   const [live, setLive] = useState(true)
   const [error, setError] = useState<string>()
   const [flows, setFlows] = useState<FlowSummary[]>([])
@@ -70,7 +70,7 @@ export function LogsPage({ filter, onFilter, nav }: { filter: LogsFilter; onFilt
     try {
       const page = await fetchLogs(filter)
       if (current.current !== key) return
-      setEntries(old => (keep ? mergeEntries(page.entries, old) : page.entries))
+      setEntries(old => (keep ? mergeEntries(page.items, old) : page.items))
       if (!keep) setNext(page.next)
       setError(undefined)
     } catch (err) {
@@ -98,7 +98,7 @@ export function LogsPage({ filter, onFilter, nav }: { filter: LogsFilter; onFilt
     let done = false
     // Shown as live again only once the stream is open.
     socket.onopen = () => setDropped(false)
-    socket.onmessage = m => setEntries(old => mergeEntries((JSON.parse(String(m.data)) as LogPage).entries, old))
+    socket.onmessage = m => setEntries(old => mergeEntries((JSON.parse(String(m.data)) as LiveLogs).entries, old))
     socket.onclose = () => {
       if (done) return
       setDropped(true)
@@ -122,7 +122,7 @@ export function LogsPage({ filter, onFilter, nav }: { filter: LogsFilter; onFilt
     const asked = key
     const page = await fetchLogs(filter, next)
     if (current.current !== asked) return
-    setEntries(old => mergeEntries(old, page.entries))
+    setEntries(old => mergeEntries(old, page.items))
     setNext(page.next)
   }
 

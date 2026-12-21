@@ -4,7 +4,7 @@ import { logsQuery, mergeEntries, type LogEntry } from "./logs.ts"
 describe("logsQuery", () => {
   it("sends every filter but the Node to pick, and the page's time", () => {
     expect(logsQuery({})).toBe("/api/logs")
-    expect(logsQuery({ run: "r1", level: "fail", node: "tests" }, 1000)).toBe("/api/logs?run=r1&level=fail&before=1000")
+    expect(logsQuery({ run: "r1", level: "fail", node: "tests" }, "c1")).toBe("/api/logs?run=r1&level=fail&cursor=c1")
   })
 })
 

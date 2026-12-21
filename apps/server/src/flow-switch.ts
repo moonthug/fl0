@@ -3,7 +3,7 @@ import { FlowSwitches, type Db, type FlowSwitchState } from "@fl0/db"
 // by is who switched it, or fl0.yaml for its starting state; null with at for a Flow nobody has switched.
 export type FlowSwitchRead = { enabled: boolean; by: string | null; at: string | null }
 
-// A Flow's switch as this fl0 reads it: the database once someone has switched it, else fl0.yaml's flows.off (ADR 0022).
+// A Flow's switch as this fl0 reads it: the database once someone has switched it, else fl0.yaml's flows.off (ADR 0023).
 export class FlowSwitch {
   private readonly switches?: FlowSwitches
 

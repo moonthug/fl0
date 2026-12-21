@@ -10,7 +10,7 @@ import { forgetRunHistory, useRunHistory } from "./useRunHistory.ts"
 
 const runs = vi.fn<() => Promise<RunSummary[]>>()
 const detail = vi.fn<(id: string) => Promise<RunDetail>>()
-vi.mock("./api.ts", () => ({ api: { runs: () => runs(), run: (id: string) => detail(id) } }))
+vi.mock("./api.ts", () => ({ api: { runs: async () => ({ items: await runs(), since: "s" }), run: (id: string) => detail(id) } }))
 
 const run = (id: string, over: Partial<RunSummary> = {}): RunSummary => ({
   id, flowId: "f", flowVersion: 1, status: "succeeded", startedAt: `2026-12-17T09:0${id.slice(1)}:00Z`, finishedAt: `2026-12-17T09:0${id.slice(1)}:30Z`, ...over,

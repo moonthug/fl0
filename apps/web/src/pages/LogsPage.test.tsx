@@ -46,7 +46,7 @@ beforeEach(() => {
   vi.stubGlobal("WebSocket", FakeSocket)
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     fetched.push(url)
-    const body = url.includes("/output") ? { output: "the whole output" } : url.startsWith("/api/flows") ? [] : { entries }
+    const body = url.includes("/output") ? { output: "the whole output" } : url.startsWith("/api/flows") ? [] : { items: entries }
     return new Response(JSON.stringify(body))
   }))
   host = document.createElement("div")
@@ -83,9 +83,26 @@ describe("LogsPage", () => {
     expect(host.querySelector('[data-entry="run:cron1"]')!.textContent).toContain("nothing to do")
   })
 
+  it("loads the older page on request, from the cursor the last page gave, until there is none", async () => {
+    const line = (id: number): LogEntry => ({ kind: "watcher", at: 10 - id, line: { id, at: 10 - id, level: "info", kind: "watching", message: `line ${id}` } })
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      fetched.push(url)
+      const body = url.startsWith("/api/flows") ? [] : url.includes("cursor=c1") ? { items: [line(2)] } : { items: [line(1)], next: "c1" }
+      return new Response(JSON.stringify(body))
+    }))
+    await render({})
+    const older = () => [...host.querySelectorAll("button")].find(b => b.textContent === "Load older")
+
+    await click(older()!)
+
+    expect(fetched).toContain("/api/logs?cursor=c1")
+    expect([...host.querySelectorAll('[data-entry="watcher"]')].map(e => e.textContent)).toEqual([expect.stringContaining("line 1"), expect.stringContaining("line 2")])
+    expect(older()).toBeUndefined()
+  })
+
   it("shows why a Run failed when its Nodes don't say", async () => {
     const failed: LogEntry = { kind: "run", at: 5, run: { id: "r-end", flowId: "bug-fix", status: "failed", reason: "could not make a worktree: branch held", startedAt: "2026-12-19T08:20:00Z", costUsd: 0, quiet: false }, nodes: [] }
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.startsWith("/api/flows") ? [] : { entries: [failed] }))))
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.startsWith("/api/flows") ? [] : { items: [failed] }))))
     await render({})
 
     expect(host.querySelector('[data-entry="run:r-end"]')!.textContent).toContain("could not make a worktree: branch held")
@@ -93,7 +110,7 @@ describe("LogsPage", () => {
 
   it("keeps two watcher lines with the same time and message, told apart by their ids", async () => {
     const line = (id: number): LogEntry => ({ kind: "watcher", at: 9, line: { id, at: 9, level: "info", kind: "watching", message: "watching ticket-to-pr" } })
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.startsWith("/api/flows") ? [] : { entries: [line(1), line(2)] }))))
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url.startsWith("/api/flows") ? [] : { items: [line(1), line(2)] }))))
     await render({})
 
     expect(host.querySelectorAll('[data-entry="watcher"]')).toHaveLength(2)
@@ -108,8 +125,8 @@ describe("LogsPage", () => {
     await render({ flow: "new" })
     const run = (id: string): LogEntry => ({ kind: "run", at: 1, run: { id, flowId: id, status: "succeeded", startedAt: "2026-12-19T08:00:00Z", costUsd: 1, quiet: false }, nodes: [] })
 
-    await act(async () => answers["/api/logs?flow=new"]!({ entries: [run("new-run")] }))
-    await act(async () => answers["/api/logs?flow=old"]!({ entries: [run("old-run")] }))
+    await act(async () => answers["/api/logs?flow=new"]!({ items: [run("new-run")] }))
+    await act(async () => answers["/api/logs?flow=old"]!({ items: [run("old-run")] }))
 
     expect([...host.querySelectorAll("[data-entry]")].map(g => g.getAttribute("data-entry"))).toEqual(["run:new-run"])
   })
@@ -138,7 +155,7 @@ describe("LogsPage", () => {
   })
 
   it("keeps the cut output and says so when the whole output can't be fetched", async () => {
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("/output") ? new Response("{}", { status: 500 }) : new Response(JSON.stringify(url.startsWith("/api/flows") ? [] : { entries })))))
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (url.includes("/output") ? new Response("{}", { status: 500 }) : new Response(JSON.stringify(url.startsWith("/api/flows") ? [] : { items: entries })))))
     const unhandled = vi.fn()
     process.on("unhandledRejection", unhandled)
     try {

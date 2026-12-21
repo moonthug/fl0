@@ -1,16 +1,18 @@
-import type { RunFilter, RunSummary, WatcherLevel, WatcherLine, WatcherLines } from "@fl0/db"
+import { decodeCursor, encodeCursor, isWhole, type Page, type PageAsk, type RunAt, type RunFilter, type RunSummary, type WatcherLevel, type WatcherLine, type WatcherLines } from "@fl0/db"
 import type { Stamped } from "@fl0/engine"
 import { maskDeep, maskSecrets } from "./mask.ts"
+import { pageAsk } from "./paging.ts"
 
 export type LogLevel = "all" | "warn" | "fail"
 
-export type LogFilter = { flow?: string; run?: string; level: LogLevel; nodeType?: string; q?: string; before?: number; limit: number }
+export type LogFilter = { flow?: string; run?: string; level: LogLevel; nodeType?: string; q?: string; cursor?: string; limit: number }
 
 export type NodeInfo = { id: string; type: string; label?: string }
 
 export type LogSources = {
   log: {
     runs(filter?: RunFilter): RunSummary[]
+    runsAfter(filter: RunFilter, ask: PageAsk): RunAt[]
     runsWith(kinds: string[], runIds?: string[]): Set<string>
     read(runId: string): Stamped[]
     touchedSince(seq: number): { runIds: string[]; seq: number }
@@ -43,24 +45,20 @@ export type RunGroup = Pick<RunSummary, "id" | "flowId" | "status" | "subject" |
 export type LogEntry = { kind: "run"; at: number; run: RunGroup; nodes: NodeLine[] } | { kind: "watcher"; at: number; line: WatcherLine }
 
 export const OUTPUT_MAX = 2000
+// How many new watcher lines a live tick sends at most.
 const LIMIT_MAX = 500
+// Runs and lines read from the store at a time, and the Runs one page looks at before it stops, so a filter that matches little costs the same per page.
+const CHUNK = 50
+const SCAN_MAX = 1000
 
 const LEVELS: Record<LogLevel, WatcherLevel[] | undefined> = { all: undefined, warn: ["warn", "error"], fail: ["error"] }
 
-// A whole number a Date can hold, so a bad one never reaches SQLite or new Date().
-const MAX_TIME = 8.64e15
-const num = (value: string | undefined): number | undefined => {
-  const n = value ? Number(value) : NaN
-
-  return Number.isSafeInteger(n) && n >= 0 && n <= MAX_TIME ? n : undefined
-}
-
-// The query of GET /api/logs, read leniently: an unknown level is everything, a bad number is none.
+// The query of GET /api/logs, read leniently: an unknown level is everything, a bad limit the default.
 export function parseLogFilter(query: Record<string, string | undefined>): LogFilter {
   const level = query.level === "warn" || query.level === "fail" ? query.level : "all"
-  const limit = Math.min(Math.max(num(query.limit) ?? 50, 1), LIMIT_MAX)
+  const { limit, cursor } = pageAsk(query)
 
-  return { flow: query.flow || undefined, run: query.run || undefined, level, nodeType: query.nodeType || undefined, q: query.q?.trim().toLowerCase() || undefined, before: num(query.before), limit }
+  return { flow: query.flow || undefined, run: query.run || undefined, level, nodeType: query.nodeType || undefined, q: query.q?.trim().toLowerCase() || undefined, ...(cursor && { cursor }), limit }
 }
 
 type Event = Stamped & { nodeId?: string; costUsd?: number; port?: string; reason?: string; output?: unknown; entry?: { kind: string; text?: string } }
@@ -164,11 +162,10 @@ function runEntry(sources: LogSources, run: RunSummary, filter: LogFilter): LogE
 const FAIL_KINDS = ["node.failed"]
 const WARN_KINDS = ["node.failed", "node.retrying", "node.timed-out"]
 
-// The Runs that may match, narrowed in the store and then on what needs no events, so only those are read.
-function candidates(sources: LogSources, filter: LogFilter, runFilter: RunFilter): RunSummary[] {
-  let runs = sources.log.runs({ ...runFilter, ...(filter.flow && { flowId: filter.flow }), ...(filter.run && { runId: filter.run }) })
-  if (filter.level !== "all") {
-    const flagged = sources.log.runsWith(filter.level === "fail" ? FAIL_KINDS : WARN_KINDS, runFilter.runIds)
+// The Runs that may match, narrowed on what needs no events, so only those are read.
+function candidates(sources: LogSources, filter: LogFilter, runs: RunSummary[]): RunSummary[] {
+  if (filter.level !== "all" && runs.length) {
+    const flagged = sources.log.runsWith(filter.level === "fail" ? FAIL_KINDS : WARN_KINDS, runs.map(r => r.id))
     const loud = filter.level === "fail" ? ["failed"] : ["failed", "stopped"]
     runs = runs.filter(r => loud.includes(r.status) || flagged.has(r.id))
   }
@@ -177,6 +174,8 @@ function candidates(sources: LogSources, filter: LogFilter, runFilter: RunFilter
 
   return runs
 }
+
+const storeFilter = (filter: LogFilter): RunFilter => ({ ...(filter.flow && { flowId: filter.flow }), ...(filter.run && { runId: filter.run }) })
 
 // Every text field masked, since a ticket key or trigger can come from outside as much as a message can.
 const watcherEntry = (sources: LogSources, line: WatcherLine): LogEntry => ({ kind: "watcher", at: line.at, line: maskDeep(line, sources.mask) })
@@ -197,7 +196,7 @@ export class LogFollower {
     const touched = sources.log.touchedSince(this.seq)
     this.seq = touched.seq
     // The store narrows to the Runs this tick touched, so a tick never summarises every Run.
-    const runs = touched.runIds.length ? candidates(sources, filter, { runIds: touched.runIds }) : []
+    const runs = touched.runIds.length ? candidates(sources, filter, sources.log.runs({ ...storeFilter(filter), runIds: touched.runIds })) : []
     const lines = filter.nodeType ? [] : sources.lines.list({ flowId: filter.flow, runId: filter.run, levels: LEVELS[filter.level], q: filter.q, afterId: this.lineId, limit: LIMIT_MAX })
     this.lineId = Math.max(this.lineId, ...lines.map(l => l.id ?? 0))
 
@@ -205,45 +204,121 @@ export class LogFollower {
   }
 }
 
-// One page of the Logs page, newest first: each Run with its Node lines, from the events it already logs, and the watcher's own lines.
-// next is the time to pass as before for the page after, when there may be one.
-export function buildLogs(sources: LogSources, filter: LogFilter): { entries: LogEntry[]; next?: number } {
-  const runs = candidates(sources, filter, filter.before !== undefined ? { before: filter.before } : {})
-    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
-  // The store does the filtering, so a page is filled from matching lines however old; one more than a page tells whether there are more.
-  const lineFilter = { flowId: filter.flow, runId: filter.run, levels: LEVELS[filter.level], q: filter.q }
-  const lines = filter.nodeType ? [] : sources.lines.list({ ...lineFilter, ...(filter.before !== undefined && { before: filter.before }), limit: filter.limit + 1 })
+// Where a Logs page ended in each of its two lists: absent is the top, null the end, so neither list repeats or skips on the next page.
+type LogPlace = { r?: string | null; l?: [number, number] | null }
 
-  const entries: LogEntry[] = []
-  let r = 0
-  let l = 0
-  while (entries.length < filter.limit) {
-    const run = runs[r]
-    const line = lines[l]
-    if (!run && !line) break
+const isLinePlace = (l: unknown) => l === null || (Array.isArray(l) && l.length === 2 && l.every(isWhole))
+const logPlace = (cursor: string) =>
+  decodeCursor<LogPlace>(cursor, (k): k is LogPlace => (k.r === undefined || k.r === null || typeof k.r === "string") && (k.l === undefined || isLinePlace(k.l)) && (k.r !== undefined || k.l !== undefined))
+
+// The Runs that match, newest first, read from the store a chunk at a time; place is the cursor after the last one taken or passed over.
+class RunStream {
+  private buffer: (RunAt & { match: boolean })[] = []
+  private done: boolean
+  private scanned = 0
+  place: string | null | undefined
+
+  constructor(private readonly sources: LogSources, private readonly filter: LogFilter, place: string | null | undefined) {
+    this.place = place
+    this.done = place === null
+  }
+
+  // Out of its share of the page's reads, with Runs maybe left: the page ends here so nothing newer is skipped.
+  get paused(): boolean {
+    return !this.done && !this.buffer.length && this.scanned >= SCAN_MAX
+  }
+
+  peek(): RunSummary | undefined {
+    for (;;) {
+      if (!this.buffer.length && !this.fill()) return undefined
+      const head = this.buffer[0]!
+      if (head.match) return head.run
+      this.buffer.shift()
+      this.place = head.cursor
+    }
+  }
+
+  take(): void {
+    this.place = this.buffer.shift()!.cursor
+  }
+
+  private fill(): boolean {
+    if (this.done || this.scanned >= SCAN_MAX) return false
+    const rows = this.sources.log.runsAfter(storeFilter(this.filter), { limit: CHUNK, ...(this.place && { cursor: this.place }) })
+    this.scanned += rows.length
+    if (rows.length < CHUNK) this.done = true
+    if (!rows.length) {
+      this.place = null
+      return false
+    }
+    const matching = new Set(candidates(this.sources, this.filter, rows.map(r => r.run)).map(r => r.id))
+    this.buffer = rows.map(r => ({ ...r, match: matching.has(r.run.id) }))
+
+    return true
+  }
+
+  // Where the next page starts: null once every Run has been read.
+  get next(): string | null | undefined {
+    return this.done && !this.buffer.length ? null : this.place
+  }
+}
+
+// The watcher lines that match, newest first, a chunk at a time.
+class LineStream {
+  private buffer: WatcherLine[] = []
+  private done: boolean
+  place: [number, number] | null | undefined
+
+  constructor(private readonly sources: LogSources, private readonly filter: LogFilter, place: [number, number] | null | undefined) {
+    this.place = place
+    // A Node type picks Nodes of Runs, and the watcher's lines have none.
+    this.done = place === null || Boolean(filter.nodeType)
+  }
+
+  peek(): WatcherLine | undefined {
+    if (!this.buffer.length && !this.done) {
+      const { flow, run, level, q } = this.filter
+      this.buffer = this.sources.lines.list({ flowId: flow, runId: run, levels: LEVELS[level], q, ...(this.place && { below: { at: this.place[0], id: this.place[1] } }), limit: CHUNK })
+      if (this.buffer.length < CHUNK) this.done = true
+    }
+
+    return this.buffer[0]
+  }
+
+  take(): void {
+    const line = this.buffer.shift()!
+    this.place = [line.at, line.id ?? 0]
+  }
+
+  get next(): [number, number] | null | undefined {
+    return this.done && !this.buffer.length ? null : this.place
+  }
+}
+
+// One page of the Logs page, newest first: each Run with its Node lines, from the events it already logs, and the watcher's own lines.
+// next resumes after this page in both lists, however many Runs start or lines are kept meanwhile.
+export function buildLogs(sources: LogSources, filter: LogFilter): Page<LogEntry> {
+  const place: LogPlace = filter.cursor === undefined ? {} : logPlace(filter.cursor)
+  const runs = new RunStream(sources, filter, place.r)
+  const lines = new LineStream(sources, filter, place.l)
+
+  const items: LogEntry[] = []
+  while (items.length < filter.limit) {
+    const run = runs.peek()
+    const line = lines.peek()
+    if (runs.paused || (!run && !line)) break
     if (line && (!run || line.at > Date.parse(run.startedAt))) {
-      l++
-      entries.push(watcherEntry(sources, line))
+      lines.take()
+      items.push(watcherEntry(sources, line))
       continue
     }
-    r++
+    runs.take()
     const entry = runEntry(sources, run!, filter)
-    if (entry) entries.push(entry)
+    if (entry) items.push(entry)
   }
 
-  // The next page starts strictly before the last entry's time, so every other entry at that time joins this page.
-  const lastAt = entries.at(-1)?.at
-  if (entries.length >= filter.limit && lastAt !== undefined) {
-    const shown = new Set(entries.flatMap(e => (e.kind === "watcher" ? [e.line.id] : [])))
-    const tied = filter.nodeType ? [] : sources.lines.list({ ...lineFilter, after: lastAt - 1, before: lastAt + 1, limit: LIMIT_MAX })
-    for (const line of tied) if (!shown.has(line.id)) entries.push(watcherEntry(sources, line))
-    for (; runs[r] && Date.parse(runs[r]!.startedAt) === lastAt; r++) {
-      const entry = runEntry(sources, runs[r]!, filter)
-      if (entry) entries.push(entry)
-    }
-    entries.sort((a, b) => b.at - a.at)
-  }
-  const more = r < runs.length || lines.slice(l).some(line => line.at !== lastAt) || lines.length > filter.limit
+  const more = runs.paused || runs.peek() !== undefined || lines.peek() !== undefined
+  const next: LogPlace = { r: runs.next, l: lines.next }
 
-  return { entries, ...(more && entries.length && { next: entries.at(-1)!.at }) }
+  return { items, ...(more && { next: encodeCursor(next) }) }
 }

@@ -6,6 +6,9 @@ import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it } from "vitest"
 import { Engine } from "../engine.ts"
 import { MemoryEventLog } from "../events.ts"
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk"
+import { ChatGptRunner, type SpawnCodex } from "../providers/chatgpt.ts"
+import { ClaudeRunner, type QueryFn } from "../providers/claude.ts"
 import { FakeRunner, fakeFinished } from "../providers/fake.ts"
 import type { Runners } from "../providers/runner.ts"
 import { SkillLibrary } from "../skills.ts"
@@ -139,6 +142,38 @@ describe("AgentExecutor, whichever provider runs it", () => {
     expect(runner.requests[1]!.resume).toBe("s-1")
   })
 
+  it("records the tokens each attempt used on its node.retrying and node.finished", async () => {
+    const tokens = (n: number) => ({ input: n, output: n + 1, cacheRead: n + 2, cacheWrite: n + 3 })
+    const runner = new FakeRunner([
+      { result: { kind: "failed", reason: "boom", cause: "agent:error_during_execution", costUsd: 0.1, sessionId: "s-1", tokens: tokens(10) } },
+      { result: { ...fakeFinished({ summary: "ok" }), tokens: tokens(20) } },
+    ])
+    const e = engine({ claude: runner })
+    const runId = e.start(agentFlow([{ retry: { maxAttempts: 2, intervalSec: 0 } }]), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.retrying")[0]).toMatchObject({ tokens: tokens(10) })
+    expect(events(runId, "node.finished").find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).toMatchObject({ tokens: tokens(20) })
+  })
+
+  it("records the tokens of an attempt that failed the node", async () => {
+    const tokens = { input: 1, output: 2, cacheRead: 3, cacheWrite: 4 }
+    const runner = new FakeRunner([{ result: { kind: "failed", reason: "agent stopped: error_max_turns", cause: "agent:error_max_turns", costUsd: 0.25, tokens } }])
+    const e = engine({ claude: runner })
+    const runId = e.start(agentFlow([{}]), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.failed")[0]).toMatchObject({ tokens })
+  })
+
+  it("records no tokens field when the provider reported none", async () => {
+    const e = engine({ claude: new FakeRunner([{ result: fakeFinished({ summary: "ok" }) }]) })
+    const runId = e.start(agentFlow([{}]), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.finished").find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).not.toHaveProperty("tokens")
+  })
+
   it("fails a node whose provider isn't available, saying so", async () => {
     const e = engine({ claude: new FakeRunner([{ result: fakeFinished({}) }]) })
     const runId = e.start(agentFlow([{ provider: "chatgpt" }]), {})
@@ -169,6 +204,62 @@ describe("AgentExecutor, whichever provider runs it", () => {
     expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "agent:protected", costUsd: 0.3 })
     expect(readFileSync(join(workspace, "flows/a.json"), "utf8")).toBe("{}")
     expect(existsSync(join(workspace, "flows/b.json"))).toBe(false)
+  })
+
+  it("keeps on node.failed the tokens of an attempt that changed a protected file", async () => {
+    mkdirSync(join(workspace, "flows"), { recursive: true })
+    const tokens = { input: 120, output: 30, cacheRead: 400, cacheWrite: 60 }
+    const sneaks = (req: { cwd: string }) => void writeFileSync(join(req.cwd, "flows/a.json"), "hacked")
+    const runner = new FakeRunner([{ act: sneaks, result: { ...fakeFinished({ summary: "done" }, 0.3, "s-7"), tokens } }])
+    const e = engine({ chatgpt: runner }, { owned: true })
+    const runId = e.start(agentFlow([{ provider: "chatgpt" }], { budgetUsd: 5, protect: ["flows/**"] }), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "agent:protected", costUsd: 0.3, tokens })
+  })
+
+  it("records on node.finished the tokens a Claude Node's SDK result reports for all its turns", async () => {
+    // Each turn's assistant message has its own usage; the result's usage is their total, and is what counts.
+    const messages = [
+      { type: "assistant", message: { content: [{ type: "text", text: "one" }], usage: { input_tokens: 60, output_tokens: 10 } } },
+      { type: "assistant", message: { content: [{ type: "text", text: "two" }], usage: { input_tokens: 40, output_tokens: 10 } } },
+      { type: "result", subtype: "success", structured_output: { summary: "ok" }, total_cost_usd: 0.3, session_id: "s",
+        usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 300, cache_creation_input_tokens: 50 } },
+    ]
+    const query: QueryFn = async function* () { for (const m of messages) yield m as SDKMessage }
+    const e = engine({ claude: new ClaudeRunner({ query }) })
+    const runId = e.start(agentFlow([{}]), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.finished").find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).toMatchObject({ tokens: { input: 100, output: 20, cacheRead: 300, cacheWrite: 50 } })
+  })
+
+  it("records on node.finished the tokens of a ChatGPT Node summed over Codex's turns", async () => {
+    const lines = [
+      { type: "thread.started", thread_id: "t-1" },
+      { type: "turn.completed", usage: { input_tokens: 1000, cached_input_tokens: 200, output_tokens: 50 } },
+      { type: "item.completed", item: { id: "m", type: "agent_message", text: JSON.stringify({ summary: "ok" }) } },
+      { type: "turn.completed", usage: { input_tokens: 500, cached_input_tokens: 300, output_tokens: 70 } },
+    ]
+    const spawn: SpawnCodex = () => ({
+      lines: (async function* () { for (const l of lines) yield JSON.stringify(l) })(),
+      kill: () => {},
+      exited: Promise.resolve({ code: 0, stderr: "" }),
+    })
+    const e = engine({ chatgpt: new ChatGptRunner({ spawn, env: { OPENAI_API_KEY: "sk-test-not-real" } }) })
+    const runId = e.start(agentFlow([{ provider: "chatgpt" }]), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.finished").find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).toMatchObject({ tokens: { input: 1000, output: 120, cacheRead: 500, cacheWrite: 0 } })
+  })
+
+  it("records no tokens field on node.finished when the Claude SDK's result reports no usage", async () => {
+    const query: QueryFn = async function* () { yield { type: "result", subtype: "success", structured_output: { summary: "ok" }, total_cost_usd: 0.3, session_id: "s" } as SDKMessage }
+    const e = engine({ claude: new ClaudeRunner({ query }) })
+    const runId = e.start(agentFlow([{}]), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.finished").find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).not.toHaveProperty("tokens")
   })
 
   it("puts a protected file back when the provider throws after changing it", async () => {

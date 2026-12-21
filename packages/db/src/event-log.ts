@@ -1,7 +1,8 @@
-import { and, asc, desc, eq, gt, inArray, isNull, lt, max, sql, type SQL } from "drizzle-orm"
+import { and, asc, desc, eq, gt, gte, inArray, lt, max, sql, type SQL } from "drizzle-orm"
 import { Listeners, type EventLog, type Listener, type RunEvent, type RunParent, type RunStatus, type Stamped } from "@fl0/engine"
 import type { Db } from "./client.ts"
-import { catchUpRuns, lastEventSeq } from "./runs-table.ts"
+import { decodeCursor, encodeCursor, isWhole, pageOf, type Page, type PageAsk } from "./page.ts"
+import { catchUpRuns, lastEventSeq, runStatsRows } from "./runs-table.ts"
 import { events, runs, runsSeen } from "./schema.ts"
 
 export type RunSummary = {
@@ -26,17 +27,47 @@ export type RunSummary = {
 }
 
 // What narrows the Runs listed, in the query, so a filtered page doesn't summarise every Run; runId matches by prefix, runIds exactly.
-export type RunFilter = { flowId?: string; runId?: string; runIds?: string[]; before?: number }
+export type RunFilter = { flowId?: string; runId?: string; runIds?: string[]; before?: number; status?: string[] }
+
+// A listed Run and the cursor that resumes the list after it.
+export type RunAt = { run: RunSummary; cursor: string }
+
+// What GET /api/runs?since= answers: the Runs with events since, or reset when too many changed to send.
+export type RunsSince = { items: RunSummary[]; since: string; reset?: true }
+
+// A Run's place in the list is its run.started seq: unique, and never taken by a Run that starts later.
+const runCursor = (seq: number) => encodeCursor({ s: seq })
+const runSeq = (cursor: string) => decodeCursor<{ s: number }>(cursor, (k): k is { s: number } => isWhole(k.s)).s
+const sinceToken = (seq: number) => encodeCursor({ e: seq })
+const sinceSeq = (token: string) => decodeCursor<{ e: number }>(token, (k): k is { e: number } => isWhole(k.e)).e
+
+type RunRow = typeof runs.$inferSelect
+
+const summaryOf = (row: RunRow): RunSummary => ({
+  id: row.id,
+  flowId: row.flowId,
+  flowVersion: row.flowVersion,
+  ...(row.flowHash && { flowHash: row.flowHash }),
+  startedAt: row.startedAt,
+  ...(row.costUsd !== null && { costUsd: row.costUsd }),
+  ...(row.subject && { subject: row.subject }),
+  ...(row.parent ? { parent: row.parent as RunParent } : {}),
+  status: row.status as RunSummary["status"],
+  ...(row.finishedAt && { finishedAt: row.finishedAt }),
+  ...(row.reason && { reason: row.reason }),
+  ...(row.overspentUsd !== null && { overspentUsd: row.overspentUsd }),
+})
 
 type Started = Extract<RunEvent, { kind: "run.started" }>
 
 export class SqliteEventLog implements EventLog {
   private listeners = new Listeners()
 
-  constructor(private readonly db: Db) {}
+  // now stamps each event; tests set it.
+  constructor(private readonly db: Db, private readonly now: () => Date = () => new Date()) {}
 
   append(event: RunEvent): Stamped {
-    const at = new Date().toISOString()
+    const at = this.now().toISOString()
     // The Run's row moves with its event, in one transaction, so no crash leaves the list behind the events (ADR 0020).
     const seq = this.db.transaction(tx => {
       const { seq } = tx
@@ -87,37 +118,80 @@ export class SqliteEventLog implements EventLog {
     return { runIds: rows.map(r => r.runId), seq: rows.reduce((last, r) => Math.max(last, r.seq ?? 0), seq) }
   }
 
+  // Every Run started since a time, with its node figures, for Flow stats; the runs table only, never the events.
+  stats(filter: { since?: string } = {}): ReturnType<typeof runStatsRows> {
+    this.catchUp()
+    // One read transaction, so the Runs, nodes and last starts are the same snapshot.
+    return this.db.transaction(tx => runStatsRows(tx, filter))
+  }
+
   // Read from the runs table append keeps, newest first; runsFromEvents builds the same list from the events alone (ADR 0020).
-  runs({ flowId, runId, runIds, before }: RunFilter = {}): RunSummary[] {
+  runs(filter: RunFilter = {}): RunSummary[] {
+    return this.select(filter).map(summaryOf)
+  }
+
+  run(id: string): RunSummary | undefined {
+    return this.runs({ runIds: [id] })[0]
+  }
+
+  // At most limit Runs after the cursor, each with the cursor after it; read down the started_seq index, so a page costs the same however long the history.
+  runsAfter(filter: RunFilter, { limit, cursor }: PageAsk): RunAt[] {
+    const below = cursor === undefined ? undefined : runSeq(cursor)
+
+    return this.select(filter, { below, limit }).map(row => ({ run: summaryOf(row), cursor: runCursor(row.startedSeq) }))
+  }
+
+  runsPage(filter: RunFilter, { limit, cursor }: PageAsk): Page<RunSummary> {
+    return pageOf(this.runsAfter(filter, { limit: limit + 1, cursor }), limit, r => r.run, r => r.cursor)
+  }
+
+  // Where the log ends now, for a later runsSince; read before a page, so an event landing during the read is sent again rather than missed.
+  sinceNow(): string {
+    return sinceToken(this.lastSeq())
+  }
+
+  // The Runs with an event after the token, newest first, and the token to look from next; past max, only reset, so the caller reads afresh.
+  runsSince(token: string, filter: RunFilter, max: number): RunsSince {
+    const touched = this.touchedSince(sinceSeq(token))
+    const since = sinceToken(touched.seq)
+    if (touched.runIds.length > max) return { items: [], since, reset: true }
+
+    return { items: touched.runIds.length ? this.runs({ ...filter, runIds: touched.runIds }) : [], since }
+  }
+
+  // How many Runs each version and graph of a Flow has had, counted on the runs table's Flow index.
+  runCounts(flowId: string): { flowVersion: number; flowHash: string | null; runs: number }[] {
+    this.catchUp()
+
+    return this.db.select({ flowVersion: runs.flowVersion, flowHash: runs.flowHash, runs: sql<number>`count(*)` }).from(runs)
+      .where(eq(runs.flowId, flowId)).groupBy(runs.flowVersion, runs.flowHash).all()
+  }
+
+  private select({ flowId, runId, runIds, before, status }: RunFilter, { below, limit }: { below?: number; limit?: number } = {}): RunRow[] {
     this.catchUp()
     if (runIds && !runIds.length) return []
+    if (status && !status.length) return []
     const where = [
       flowId !== undefined && eq(runs.flowId, flowId),
-      runId !== undefined && sql`substr(${runs.id}, 1, ${runId.length}) = ${runId}`,
+      // A prefix as a range, so it is found on the id's own index.
+      runId !== undefined && and(gte(runs.id, runId), lt(runs.id, `${runId}\uffff`)),
       runIds !== undefined && inArray(runs.id, runIds),
       before !== undefined && lt(runs.startedAt, new Date(before).toISOString()),
+      status !== undefined && inArray(runs.status, status),
+      below !== undefined && lt(runs.startedSeq, below),
     ].filter((w): w is SQL => Boolean(w))
+    const query = this.db.select().from(runs).where(and(...where)).orderBy(desc(runs.startedSeq))
 
-    return this.db.select().from(runs).where(and(...where)).orderBy(desc(runs.startedSeq)).all().map(row => ({
-      id: row.id,
-      flowId: row.flowId,
-      flowVersion: row.flowVersion,
-      ...(row.flowHash && { flowHash: row.flowHash }),
-      startedAt: row.startedAt,
-      ...(row.costUsd !== null && { costUsd: row.costUsd }),
-      ...(row.subject && { subject: row.subject }),
-      ...(row.parent ? { parent: row.parent as RunParent } : {}),
-      status: row.status as RunSummary["status"],
-      ...(row.finishedAt && { finishedAt: row.finishedAt }),
-      ...(row.reason && { reason: row.reason }),
-      ...(row.overspentUsd !== null && { overspentUsd: row.overspentUsd }),
-    }))
+    return limit === undefined ? query.all() : query.limit(limit).all()
   }
 
   // Each listed Run's spend, as RunState sums it, and the Run budget its latest run.limits set, from the runs table; spendingFromEvents is the same from the events.
-  spending(): Map<string, { spentUsd: number; budgetUsd?: number }> {
+  spending(runIds?: string[]): Map<string, { spentUsd: number; budgetUsd?: number }> {
     this.catchUp()
-    return new Map(this.db.select({ id: runs.id, spentUsd: runs.spentUsd, budgetUsd: runs.budgetUsd }).from(runs).all().map(({ id, spentUsd, budgetUsd }) =>
+    if (runIds && !runIds.length) return new Map()
+    const mine = runIds ? inArray(runs.id, runIds) : undefined
+
+    return new Map(this.db.select({ id: runs.id, spentUsd: runs.spentUsd, budgetUsd: runs.budgetUsd }).from(runs).where(mine).all().map(({ id, spentUsd, budgetUsd }) =>
       // Rounded, as sums of floats drift.
       [id, { spentUsd: Math.round(spentUsd * 1e6) / 1e6, ...(budgetUsd !== null && { budgetUsd }) }]))
   }

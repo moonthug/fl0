@@ -25,16 +25,19 @@ export type NodeLogEntry =
   | { kind: "tool-result"; tool?: string; text: string; error?: boolean }
   | { kind: "output"; stream: "stdout" | "stderr"; text: string }
 
+// Tokens one attempt used; an event from before they were recorded has none, shown as — rather than 0.
+export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
+
 type Stamp = { runId: string; seq: number; at: string }
 
 export type RunEventView = Stamp &
   (
     | { kind: "node.started"; nodeId: string }
     | { kind: "node.log"; nodeId: string; entry: NodeLogEntry }
-    | { kind: "node.finished"; nodeId: string; costUsd: number }
-    | { kind: "node.failed"; nodeId: string; reason: string; costUsd?: number }
+    | { kind: "node.finished"; nodeId: string; costUsd: number; tokens?: Tokens }
+    | { kind: "node.failed"; nodeId: string; reason: string; costUsd?: number; tokens?: Tokens }
     | { kind: "node.waiting"; nodeId: string; until: string }
-    | { kind: "node.retrying"; nodeId: string; reason: string; costUsd?: number }
+    | { kind: "node.retrying"; nodeId: string; reason: string; costUsd?: number; tokens?: Tokens }
     | { kind: "node.timed-out"; nodeId: string; reason: string }
     | { kind: "edge.taken"; edgeId: string; traversal: number; nodeId?: undefined }
     | { kind: "run.finished"; status: string; nodeId?: undefined }
@@ -46,7 +49,8 @@ export type RunDetail = RunSummary & { events: RunEventView[] }
 
 export type NodeStatus = { kind: "running" } | { kind: "finished" } | { kind: "failed"; reason: string } | { kind: "waiting"; until: string }
 
-export type NodeLog = { status: NodeStatus; costUsd: number; entries: NodeLogEntry[] }
+// ended marks an attempt the engine will retry: it stays running in status, as the Node is, but its tokens are known.
+export type NodeLog = { status: NodeStatus; costUsd: number; tokens?: Tokens; ended?: boolean; entries: NodeLogEntry[] }
 
 // A Run the node ran in, with what it did on each pass.
 export type NodeRun = { run: RunSummary; attempts: NodeLog[] }
@@ -80,15 +84,22 @@ export function nodeAttempts(events: RunEventView[], nodeId: string): NodeLog[] 
     if (!log) continue
     if (e.kind === "node.log") log.entries.push((e as Extract<RunEventView, { kind: "node.log" }>).entry)
     else if (e.kind === "node.finished") {
+      const finished = e as Extract<RunEventView, { kind: "node.finished" }>
       log.status = { kind: "finished" }
-      log.costUsd = (e as Extract<RunEventView, { kind: "node.finished" }>).costUsd
+      log.costUsd = finished.costUsd
+      log.tokens = finished.tokens
     } else if (e.kind === "node.failed") {
       const failed = e as Extract<RunEventView, { kind: "node.failed" }>
       log.status = { kind: "failed", reason: failed.reason }
       // A failure ending an aborted retry backoff carries no cost; the retry already recorded it.
       log.costUsd = failed.costUsd ?? log.costUsd
-    } else if (e.kind === "node.retrying") log.costUsd = (e as Extract<RunEventView, { kind: "node.retrying" }>).costUsd ?? 0
-    else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
+      log.tokens = failed.tokens ?? log.tokens
+    } else if (e.kind === "node.retrying") {
+      const retrying = e as Extract<RunEventView, { kind: "node.retrying" }>
+      log.costUsd = retrying.costUsd ?? 0
+      log.tokens = retrying.tokens
+      log.ended = true
+    } else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
   }
 
   return logs

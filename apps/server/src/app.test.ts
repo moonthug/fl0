@@ -257,7 +257,7 @@ describe("runs", () => {
     const first = ((await (await post()).json()) as { runId: string }).runId
     await post()
     expect(versions.list("demo").map(v => [v.version, v.source])).toEqual([[1, "run"]])
-    expect(await (await app.request("/api/flows/demo/versions")).json()).toMatchObject([{ version: 1, runs: 2 }])
+    expect(await (await app.request("/api/flows/demo/versions")).json()).toMatchObject({ items: [{ version: 1, runs: 2 }] })
 
     // The file is edited without raising its version: the history keeps both graphs, and each run names its own by hash.
     writeFileSync(join(dir, "demo.json"), JSON.stringify({ ...handWritten, name: "Edited" }))
@@ -626,7 +626,7 @@ describe("runs", () => {
     const { runId } = (await res.json()) as { runId: string }
 
     await vi.waitFor(async () => {
-      const runs = (await (await app.request("/api/runs")).json()) as { id: string; status: string }[]
+      const { items: runs } = (await (await app.request("/api/runs")).json()) as { items: { id: string; status: string }[] }
       expect(runs).toEqual([expect.objectContaining({ id: runId, flowId: "demo", flowVersion: 1, status: "succeeded" })])
     }, { timeout: 5_000 })
 
@@ -695,7 +695,7 @@ describe("runs", () => {
     const { runId } = (await (await start("demo", { trigger: { issue: { key: "FL0-64", title: "Edge ids follow the node id rule" } } })).json()) as { runId: string }
     await finished(runId)
 
-    const runs = (await (await app.request("/api/runs")).json()) as { subject?: string }[]
+    const { items: runs } = (await (await app.request("/api/runs")).json()) as { items: { subject?: string }[] }
     const run = (await (await app.request(`/api/runs/${runId}`)).json()) as { subject?: string }
     expect(runs[0]?.subject).toBe("FL0-64 Edge ids follow the node id rule")
     expect(run.subject).toBe("FL0-64 Edge ids follow the node id rule")
@@ -709,7 +709,7 @@ describe("runs", () => {
 
     const text = await (await app.request("/api/runs")).text()
     expect(text).not.toContain(secret)
-    const listed = (JSON.parse(text) as { id: string; subject?: string; reason?: string }[]).find(r => r.id === "r-leak")
+    const listed = (JSON.parse(text) as { items: { id: string; subject?: string; reason?: string }[] }).items.find(r => r.id === "r-leak")
     expect(listed).toMatchObject({ subject: "PROJ-12 pw ****", reason: "login failed for ****" })
   })
 
@@ -779,12 +779,13 @@ describe("GET /api/flows/:id/versions", () => {
   const put = (body: unknown) =>
     app.request("/api/flows/bug-fix", { method: "PUT", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
   const history = async (path = "") => (await app.request(`/api/flows/bug-fix/versions${path}`)).json()
+  const listed = async () => ((await history()) as { items: unknown[] }).items
 
   it("lists each canvas save newest first, with who saved it, its note and its parent, and no graph", async () => {
     expect((await put({ ...bugFix, note: "Review loop gives up after 3 rounds" })).status).toBe(200)
     expect((await put({ ...bugFix, version: 2, name: "Bug fix v3" })).status).toBe(200)
 
-    const [v3, v2, v1] = (await history()) as { hash: string }[]
+    const [v3, v2, v1] = (await listed()) as { hash: string }[]
     expect([v3, v2, v1]).toEqual([
       { version: 3, hash: expect.stringMatching(/^[0-9a-f]{12}$/), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: null, parentId: null, parentVersion: 2, parentHash: v2!.hash, commit: null, runs: 0 },
       { version: 2, hash: expect.any(String), savedAt: expect.any(String), source: "canvas", by: userInfo().username, note: "Review loop gives up after 3 rounds", parentId: null, parentVersion: 1, parentHash: v1!.hash, commit: null, runs: 0 },
@@ -803,7 +804,7 @@ describe("GET /api/flows/:id/versions", () => {
     expect((await put({ ...bugFix, note: 3 })).status).toBe(400)
     await put({ ...bugFix, note: "  " })
 
-    expect(await history()).toMatchObject([{ version: 2, note: null }, { version: 1, source: "file" }])
+    expect(await listed()).toMatchObject([{ version: 2, note: null }, { version: 1, source: "file" }])
   })
 
   it("serves one version with its graph, and 404 for one the history lacks", async () => {
@@ -828,26 +829,26 @@ describe("GET /api/flows/:id/versions", () => {
   it("counts no Runs for a version when the server runs nothing", async () => {
     await app.request("/api/flows/bug-fix")
 
-    expect(await history()).toMatchObject([{ version: 1, runs: 0 }])
+    expect(await listed()).toMatchObject([{ version: 1, runs: 0 }])
   })
 
   it("records no parent for a new Flow's first save, which is sent at version 0", async () => {
     const res = await app.request("/api/flows/fresh-fix", { method: "PUT", body: JSON.stringify({ ...bugFix, id: "fresh-fix", version: 0 }), headers: { "content-type": "application/json" } })
     expect(res.status).toBe(200)
 
-    expect(await (await app.request("/api/flows/fresh-fix/versions")).json()).toMatchObject([{ version: 1, source: "canvas", parentVersion: null }])
+    expect(await (await app.request("/api/flows/fresh-fix/versions")).json()).toMatchObject({ items: [{ version: 1, source: "canvas", parentVersion: null }] })
   })
 
   it("lists nothing for a Flow with no history", async () => {
-    expect(await (await app.request("/api/flows/nope/versions")).json()).toEqual([])
+    expect(await (await app.request("/api/flows/nope/versions")).json()).toEqual({ items: [] })
   })
 
   it("refuses a stale save with 409 and records nothing", async () => {
     await put({ ...bugFix, note: "First" })
 
     expect((await put({ ...bugFix, note: "Stale" })).status).toBe(409)
-    expect(await history()).toMatchObject([{ version: 2, note: "First" }, { version: 1, source: "file" }])
-    expect(await history()).toHaveLength(2)
+    expect(await listed()).toMatchObject([{ version: 2, note: "First" }, { version: 1, source: "file" }])
+    expect(await listed()).toHaveLength(2)
   })
 })
 
@@ -995,5 +996,21 @@ describe("GET /api/flows/:id/scorecard", () => {
     expect(body.rows.reduce((sum, r) => sum + r.runs, 0)).toBe(3)
     expect((await app.request("/api/flows/demo-flow/scorecard?last=0")).status).toBe(400)
     expect((await app.request("/api/flows/demo-flow/scorecard?last=x")).status).toBe(400)
+  })
+})
+
+describe("GET /api/flows/stats", () => {
+  const statsApp = () => createApp({ flows: new FlowFolder(mkdtempSync(join(tmpdir(), "fl0-flows-")), () => []), versions: new FlowVersions(openDb(":memory:")), skills: () => [] })
+
+  it("answers itself rather than as the Flow named stats", async () => {
+    const res = await statsApp().request("/api/flows/stats?days=7")
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual([])
+  })
+
+  it("refuses a days it doesn't take", async () => {
+    const res = await statsApp().request("/api/flows/stats?days=14")
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { error: string }).error).toContain("7, 30 or all")
   })
 })

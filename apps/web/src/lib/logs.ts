@@ -21,20 +21,24 @@ export type WatcherLine = { id?: number; at: number; level: "info" | "warn" | "e
 
 export type LogEntry = { kind: "run"; at: number; run: RunGroup; nodes: NodeLine[] } | { kind: "watcher"; at: number; line: WatcherLine }
 
-export type LogPage = { entries: LogEntry[]; next?: number }
+// One page of GET /api/logs; next is the cursor for the older page after it.
+export type LogPage = { items: LogEntry[]; next?: string }
+
+// What /ws/logs sends as lines arrive.
+export type LiveLogs = { entries: LogEntry[] }
 
 // The API's query for a filter; node only picks a line on the page, so it isn't sent.
-export function logsQuery(filter: LogsFilter, before?: number): string {
+export function logsQuery(filter: LogsFilter, cursor?: string): string {
   const { node: _, ...sent } = filter
   const params = new URLSearchParams(Object.entries(sent).filter(([, v]) => v) as [string, string][])
-  if (before !== undefined) params.set("before", String(before))
+  if (cursor !== undefined) params.set("cursor", cursor)
   const query = params.toString()
 
   return query ? `/api/logs?${query}` : "/api/logs"
 }
 
-export async function fetchLogs(filter: LogsFilter, before?: number): Promise<LogPage> {
-  const res = await fetch(logsQuery(filter, before))
+export async function fetchLogs(filter: LogsFilter, cursor?: string): Promise<LogPage> {
+  const res = await fetch(logsQuery(filter, cursor))
   if (!res.ok) throw new Error(`logs: ${res.status}`)
 
   return res.json() as Promise<LogPage>

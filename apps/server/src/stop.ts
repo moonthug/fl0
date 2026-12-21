@@ -11,7 +11,7 @@ export type Stopped =
 
 // Asks the live holder of the run's lease to stop it through fl0.db (ADR 0006), or, with nobody driving it, records it stopped here.
 export function stopRun(db: Db, log: SqliteEventLog, runId: string, by: string): Stopped {
-  const run = log.runs().find(r => r.id === runId)
+  const run = log.run(runId)
   if (!run) return { kind: "unknown" }
   if (run.status !== "running" && run.status !== "waiting") return { kind: "finished", status: run.status }
 

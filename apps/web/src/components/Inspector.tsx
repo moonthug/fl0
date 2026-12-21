@@ -348,7 +348,7 @@ function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
     let live = true
     setLoaded({ state: "loading" })
     void (async (): Promise<Loaded> => {
-      const runs = flowRuns(await api.runs(), flowId).slice(0, RUNS_LISTED)
+      const runs = flowRuns((await api.runs({ flow: flowId, limit: RUNS_LISTED })).items, flowId)
       if (!runs.length) return { state: "none" }
 
       const read = async (id: string) => (await api.run(id)).events

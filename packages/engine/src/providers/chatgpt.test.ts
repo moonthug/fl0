@@ -82,7 +82,7 @@ describe("ChatGptRunner", () => {
     const req = request({ model: "gpt-6.2-sol" })
     const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), req)
 
-    expect(result).toEqual({ kind: "finished", output: { summary: "looks fine" }, sessionId: "t-1", costUsd: 3 })
+    expect(result).toEqual({ kind: "finished", output: { summary: "looks fine" }, sessionId: "t-1", costUsd: 3, tokens: { input: 1_000_000, output: 100_000, cacheRead: 0, cacheWrite: 0 } })
     const args = codex.calls[0]!.args
     expect(args.slice(0, 2)).toEqual(["exec", "--json"])
     expect(args).toEqual(expect.arrayContaining(["--cd", req.cwd, "--model", "gpt-6.2-sol", "--skip-git-repo-check"]))
@@ -119,6 +119,17 @@ describe("ChatGptRunner", () => {
       expect(result).toMatchObject({ kind: "failed", cause: "agent:tool_denied", sessionId: "t-2" })
       expect(result.kind === "failed" && result.reason).toContain("src/a.ts")
       expect(codex.wasKilled()).toBe(true)
+    })
+
+    it("keeps the tokens of the turns it finished before it was stopped", async () => {
+      const codex = fakeCodex([
+        { type: "thread.started", thread_id: "t-5" },
+        { type: "turn.completed", usage: { input_tokens: 100, cached_input_tokens: 40, output_tokens: 10 } },
+        { type: "item.started", item: { id: "i1", type: "file_change", changes: [{ path: "src/a.ts", kind: "update" }], status: "in_progress" } },
+      ])
+      const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+      expect(result).toMatchObject({ kind: "failed", cause: "agent:tool_denied", tokens: { input: 60, output: 10, cacheRead: 40, cacheWrite: 0 } })
     })
 
     it("is stopped the moment it runs a command that isn't reading", async () => {
@@ -252,6 +263,37 @@ describe("ChatGptRunner", () => {
     const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
 
     expect(result).toMatchObject({ kind: "failed", reason: "agent returned no structured output: I could not do it" })
+  })
+
+  it("sums the tokens of every turn, input net of cached, and prices the sum", async () => {
+    const codex = fakeCodex([
+      { type: "thread.started", thread_id: "t-1" },
+      { type: "turn.completed", usage: { input_tokens: 1_000_000, cached_input_tokens: 200_000, output_tokens: 50_000 } },
+      { type: "item.completed", item: { id: "i9", type: "agent_message", text: JSON.stringify({ summary: "ok" }) } },
+      { type: "turn.completed", usage: { input_tokens: 500_000, cached_input_tokens: 300_000, output_tokens: 50_000 } },
+    ])
+    const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), request({ model: "gpt-6.2-sol" }))
+
+    expect(result).toMatchObject({ kind: "finished", tokens: { input: 1_000_000, output: 100_000, cacheRead: 500_000, cacheWrite: 0 } })
+    // 1M fresh at $2, 0.5M cached at $0.10, 0.1M out at $10.
+    expect((result as { costUsd: number }).costUsd).toBeCloseTo(3.05)
+  })
+
+  it("records tokens on a ChatGPT plan too, where the node costs nothing", async () => {
+    const codex = fakeCodex(finished({ summary: "ok" }, { input_tokens: 10, cached_input_tokens: 4, output_tokens: 2 }))
+    const home = mkdtempSync(join(tmpdir(), "fl0-codex-home-"))
+    writeFileSync(join(home, "auth.json"), "{}")
+    const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: { CODEX_HOME: home } }))
+
+    expect(result).toMatchObject({ kind: "finished", costUsd: 0, tokens: { input: 6, output: 2, cacheRead: 4, cacheWrite: 0 } })
+  })
+
+  it("records no tokens when no turn reported usage", async () => {
+    const codex = fakeCodex([{ type: "item.completed", item: { id: "i9", type: "agent_message", text: JSON.stringify({ summary: "ok" }) } }, { type: "turn.completed" }])
+    const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+    expect(result).toMatchObject({ kind: "finished" })
+    expect(result).not.toHaveProperty("tokens")
   })
 
   it("fails with error_max_budget_usd when the turn cost more than the node may spend", async () => {
