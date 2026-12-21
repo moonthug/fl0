@@ -1,13 +1,13 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 22,
+  "version": 23,
   "format": 2,
   "policy": {
     "budgetUsd": 50,
     "minNodeUsd": 1,
     "maxAgents": 5,
-    "maxRuns": 5,
+    "maxRuns": 1,
     "guard": [
       "git push\\b.*\\bmain\\b",
       "--force",
@@ -39,7 +39,7 @@
       "config": {
         "project": "FL0",
         "delegate": "fl0-bot",
-        "concurrency": "5"
+        "concurrency": "1"
       }
     },
     {
