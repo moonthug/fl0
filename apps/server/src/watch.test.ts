@@ -561,7 +561,85 @@ describe("a Flow's maxRuns", () => {
     await watcher.stop()
   })
 
-  it("counts an event for a switched-off Flow as handled, and holds its queued runs until it is on again", async () => {
+  it("hands an event for a switched-off Flow back as not started, so it starts its Run when offered again once the Flow is on", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    let on = false
+    const watcher = new Watcher({ flows: [flow("a")], adapters: { stub: stub.adapter }, start, enabled: () => on, print: () => {} })
+    await watcher.start()
+    const fire = stub.watchers[0]!.fire
+
+    expect(await fire(ready("TST-1"))).toBe(NOT_STARTED)
+    expect(runs).toHaveLength(0)
+
+    on = true
+    void fire(ready("TST-1"))
+    expect(runs.map(r => r.trigger)).toEqual([ready("TST-1")])
+    await watcher.stop()
+  })
+
+  it("gives a queue trigger nothing for an event while its Flow is off, as a queue offers again what it wasn't given and reads a Run's end as worked", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const watcher = new Watcher({ flows: [flow("q", "issue.queue")], adapters: { stub: stub.adapter }, start, enabled: () => false, print: () => {} })
+    await watcher.start()
+
+    expect(stub.watchers[0]!.fire(ready("TST-1"))).toBeUndefined()
+    expect(runs).toHaveLength(0)
+    await watcher.stop()
+  })
+
+  it("lets another Flow start a ticket that a switched-off Flow holds in its queue", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const off = new Set<string>()
+    const other = Flow.parse({ ...flow("b", "issue.labelled") })
+    const watcher = new Watcher({ flows: [limited(1), other], adapters: { stub: stub.adapter }, start, enabled: id => !off.has(id), print: () => {} })
+    await watcher.start()
+
+    stub.fire("issue.ready", ready("TST-1"))
+    stub.fire("issue.ready", ready("TST-2"))
+    off.add("a")
+    stub.fire("issue.labelled", ready("TST-2"))
+    expect(runs.map(r => [r.flowId, r.trigger])).toEqual([["a", ready("TST-1")], ["b", ready("TST-2")]])
+    await watcher.stop()
+  })
+
+  it("keeps a Flow off and the watcher going when its switch can't be read, and starts its queue once a read succeeds", async () => {
+    vi.useFakeTimers()
+    try {
+      const stub = stubAdapter()
+      const { runs, start } = stubRuns()
+      const lines: string[] = []
+      let state: boolean | "broken" = true
+      const enabled = () => {
+        if (state === "broken") throw new Error("database is locked")
+        return state
+      }
+      const watcher = new Watcher({ flows: [limited(1)], adapters: { stub: stub.adapter }, start, enabled, switchPollMs: 1000, print: l => lines.push(l) })
+      await watcher.start()
+      const fire = stub.watchers[0]!.fire
+
+      fire(ready("TST-1"))
+      void fire(ready("TST-2"))
+      state = false
+      runs[0]!.finish()
+      await vi.advanceTimersByTimeAsync(0)
+      state = "broken"
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(runs).toHaveLength(1)
+      expect(lines.filter(l => l.includes("could not read"))).toEqual(["a: could not read its switch (database is locked), so it stays off"])
+
+      state = true
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(runs.map(r => r.trigger)).toEqual([ready("TST-1"), ready("TST-2")])
+      await watcher.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("holds a switched-off Flow's queued runs until it is on again", async () => {
     const stub = stubAdapter()
     const { runs, start } = stubRuns()
     let on = true
@@ -572,7 +650,7 @@ describe("a Flow's maxRuns", () => {
     fire(ready("TST-1"))
     void fire(ready("TST-2"))
     on = false
-    expect(fire(ready("TST-3"))).toBeUndefined()
+    void fire(ready("TST-3"))
     runs[0]!.finish()
     await settle()
     expect(runs).toHaveLength(1)

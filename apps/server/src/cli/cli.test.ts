@@ -407,6 +407,7 @@ describe("fl0 run", () => {
         ["limits:\n  ticket-to-pr:\n    nodes:\n      deploy: { maxAttempts: 2 }\n", "limits.ticket-to-pr.nodes.deploy: ticket-to-pr has no Node deploy"],
         ["limits:\n  ticket-to-pr:\n    nodes:\n      check: { budgetUsd: 2 }\n", "limits.ticket-to-pr.nodes.check.budgetUsd: check is a script node, and only an agent node has a budget"],
         ["limits:\n  ticket-to-pr:\n    nodes:\n      start: { maxAttempts: 2 }\n", "limits.ticket-to-pr.nodes.start.maxAttempts: start is a trigger node, which has no retry"],
+        ["flows:\n  off: [ticket-to-p]\n", "flows.off: no Flow ticket-to-p in"],
       ])("fl0 validate refuses %j", (config, message) => {
         const { code, out } = fl0In(folderWithTicketToPr(config).dir, "validate")
 

@@ -1,6 +1,6 @@
 import { Flow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
-import { limitsProblems } from "./limits-problems.ts"
+import { limitsProblems, offProblems } from "./limits-problems.ts"
 
 const at = { x: 0, y: 0 }
 const ticketToPr = Flow.parse({
@@ -32,5 +32,11 @@ describe("fl0.yaml limits against the Flows folder", () => {
 
   it("names attempts on a Node that has no retry", () => {
     expect(limitsProblems({ "ticket-to-pr": { nodes: { start: { maxAttempts: 2 } } } }, [ticketToPr], "flows")).toEqual([{ path: "limits.ticket-to-pr.nodes.start.maxAttempts", message: "start is a trigger node, which has no retry" }])
+  })
+})
+
+describe("fl0.yaml flows.off against the Flows folder", () => {
+  it("names each id that isn't a Flow, so a typo doesn't leave a Flow on without a word", () => {
+    expect(offProblems(["ticket-to-pr", "ticket-to-p"], [ticketToPr], "flows")).toEqual([{ path: "flows.off", message: "no Flow ticket-to-p in flows" }])
   })
 })
