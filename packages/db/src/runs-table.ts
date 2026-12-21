@@ -7,7 +7,9 @@ import { events, runNodes, runs, runsSeen } from "./schema.ts"
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0]
 
 const COSTED = new Set(["node.finished", "node.failed", "node.retrying"])
-const WAITS = new Set(["run.waiting", "node.waiting"])
+// run.waiting means only waiting nodes are left, so the wait on a person starts there, and ends only when work goes on; node.log, channel.failed, run.limits and workspace.* don't end it.
+const WAITS = new Set(["run.waiting"])
+const RESUMES = new Set(["node.answered", "node.timed-out", "node.started", "node.finished", "node.failed", "node.retrying", "edge.taken", "run.failed-over", "run.finished", "run.retried"])
 
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
 
@@ -23,7 +25,7 @@ const reworks = (event: RunEvent) => event.kind === "edge.taken" && event.edgeId
 function keepStats(tx: Tx, event: RunEvent, ms: number) {
   const mine = eq(runs.id, event.runId)
   if (WAITS.has(event.kind)) tx.update(runs).set({ waitingSince: sql`coalesce(${runs.waitingSince}, ${ms})` }).where(mine).run()
-  else tx.update(runs).set({ waitingMs: sql`${runs.waitingMs} + ${ms} - ${runs.waitingSince}`, waitingSince: null }).where(and(mine, isNotNull(runs.waitingSince))).run()
+  else if (RESUMES.has(event.kind)) tx.update(runs).set({ waitingMs: sql`${runs.waitingMs} + ${ms} - ${runs.waitingSince}`, waitingSince: null }).where(and(mine, isNotNull(runs.waitingSince))).run()
   if (reworks(event)) tx.update(runs).set({ reworked: true }).where(mine).run()
   const usage = usageOf(event)
   if (usage) {
@@ -149,7 +151,7 @@ export function fillRunStats(tx: Tx) {
     if (!run) continue
     const ms = Date.parse(at)
     if (WAITS.has(event.kind)) run.waitingSince ??= ms
-    else if (run.waitingSince !== undefined) {
+    else if (RESUMES.has(event.kind) && run.waitingSince !== undefined) {
       run.waitingMs += ms - run.waitingSince
       run.waitingSince = undefined
     }
@@ -196,8 +198,8 @@ export type RunStatsRow = {
 
 export type RunNodeRow = { runId: string; nodeId: string; costUsd: number; timeMs: number; failures: number }
 
-// The runs rows, and their run_nodes rows, of Runs started since a time: two queries, no read of events.
-export function runStatsRows(db: Pick<Db, "select">, { since }: { since?: string } = {}): { runs: RunStatsRow[]; nodes: RunNodeRow[] } {
+// The runs rows, and their run_nodes rows, of Runs started since a time, and each Flow's last start: three queries, no read of events.
+export function runStatsRows(db: Pick<Db, "select">, { since }: { since?: string } = {}): { runs: RunStatsRow[]; nodes: RunNodeRow[]; lastRuns: { flowId: string; at: string }[] } {
   const rows = db.select({
     id: runs.id, flowId: runs.flowId, flowVersion: runs.flowVersion, status: runs.status, startedAt: runs.startedAt, finishedAt: runs.finishedAt, reason: runs.reason,
     costUsd: runs.costUsd, waitingMs: runs.waitingMs, reworked: runs.reworked,
@@ -206,7 +208,11 @@ export function runStatsRows(db: Pick<Db, "select">, { since }: { since?: string
   const nodeQuery = db.select({ runId: runNodes.runId, nodeId: runNodes.nodeId, costUsd: runNodes.costUsd, timeMs: runNodes.timeMs, failures: runNodes.failures }).from(runNodes)
   const nodes = since === undefined ? nodeQuery.all() : nodeQuery.where(inArray(runNodes.runId, db.select({ id: runs.id }).from(runs).where(gte(runs.startedAt, since)))).all()
 
+  // Each Flow's latest start over all time, whatever the period.
+  const lastRuns = db.select({ flowId: runs.flowId, at: max(runs.startedAt) }).from(runs).groupBy(runs.flowId).all().flatMap(l => (l.at ? [{ flowId: l.flowId, at: l.at }] : []))
+
   return {
+    lastRuns,
     runs: rows.map(r => ({
       id: r.id, flowId: r.flowId, flowVersion: r.flowVersion, status: r.status, startedAt: r.startedAt,
       ...(r.finishedAt && { finishedAt: r.finishedAt }),

@@ -116,6 +116,7 @@ describe("the run_stats migration", () => {
     expect(new SqliteEventLog(db).stats()).toEqual({
       runs: [expect.objectContaining({ id: "r", waitingMs: 4 * 60_000, reworked: true, costUsd: 0.5 })],
       nodes: [{ runId: "r", nodeId: "n", costUsd: 0.5, timeMs: 3 * 60_000, failures: 1 }],
+      lastRuns: [{ flowId: "f", at: "2026-01-01T00:00:00.000Z" }],
     })
   })
 })

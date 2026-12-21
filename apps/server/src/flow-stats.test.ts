@@ -57,23 +57,31 @@ function fixture() {
   ])
   play("a3", "alpha", 2, 1, [
     [0, { kind: "node.waiting", nodeId: "ask", until: "2030-01-01T00:00:00Z" }],
+    [0, { kind: "run.waiting", nodeIds: ["ask"] }],
+    // A channel that couldn't ask doesn't end the wait.
+    [2, { kind: "channel.failed", nodeId: "ask", channel: "slack", reason: "down" }],
     [10, { kind: "node.answered", nodeId: "ask", answer: { text: "ok" } }],
     ...node(10, 11, 0.5), [21, { kind: "run.finished", status: "succeeded" }],
   ])
-  play("a4", "alpha", 2, 0, [[0, { kind: "node.waiting", nodeId: "ask", until: "2030-01-01T00:00:00Z" }]])
+  play("a4", "alpha", 2, 0, [[0, { kind: "node.waiting", nodeId: "ask", until: "2030-01-01T00:00:00Z" }], [0, { kind: "run.waiting", nodeIds: ["ask"] }]])
   play("a5", "alpha", 2, 0, [...node(0, 5, 0.5), [5, { kind: "run.finished", status: "stopped", reason: "stopped by jdoe-login" }]])
   // beta: v1 only; a stuck Run, a running one, and a failed one outside 30 days.
   play("b1", "beta", 1, 3, [...node(0, 2, 0.25, "node.failed"), [2, { kind: "run.finished", status: "stuck", reason: "no edge to take" }]])
   play("b2", "beta", 1, 40, [[1, { kind: "run.finished", status: "failed", reason: "no edge to take" }]])
-  play("b3", "beta", 1, 0, [[0, { kind: "node.started", nodeId: "build" }]])
+  // b3 has spent on a failed attempt and is still going.
+  play("b3", "beta", 1, 0, [
+    [0, { kind: "node.started", nodeId: "build" }],
+    [1, { kind: "node.retrying", nodeId: "build", attempt: 1, cause: "script", delaySec: 0, reason: "red", costUsd: 0.2 }],
+    [1, { kind: "node.started", nodeId: "build" }],
+  ])
 
   return log
 }
 
-const statsOf = (log: SqliteEventLog, days: 7 | 30 | "all") => {
-  const { since, stats } = parseDays(String(days), new Date(NOW))!
-  const { runs, nodes } = log.stats({ since })
-  return { since, list: flowStats(FLOWS, runs, nodes, { days: stats, now: new Date(NOW) }) }
+const statsOf = (log: SqliteEventLog, days: 7 | 30 | "all", now = NOW) => {
+  const { since, stats } = parseDays(String(days), new Date(now))!
+  const { runs, nodes, lastRuns } = log.stats({ since })
+  return { since, list: flowStats(FLOWS, runs, nodes, { days: stats, now: new Date(now), lastRuns }) }
 }
 const entry = (list: FlowStats[], id: string) => list.find(s => s.id === id)!
 
@@ -113,6 +121,15 @@ describe("flowStats", () => {
     expect(beta.nextRunAt).toBeUndefined()
     expect(beta.endings).toEqual([{ reason: "no edge to take", runs: 2 }])
     expect(beta.costUsd.perSuccess).toBeNull()
+    // Every Run that didn't succeed counts as wasted, the running b3 included.
+    expect(beta.costUsd.wasted).toBeCloseTo(0.45)
+  })
+
+  it("gives the last Run even when it started before the period", () => {
+    const { list } = statsOf(log, 7, NOW + 10 * DAY)
+    expect(entry(list, "alpha")).toMatchObject({ runs: 0, lastRunAt: new Date(NOW - 60 * MIN).toISOString() })
+    expect(entry(list, "beta").lastRunAt).toBe(new Date(NOW - 60 * MIN).toISOString())
+    expect(entry(list, "empty").lastRunAt).toBeNull()
   })
 
   it("cuts the period at 7 and 30 days", () => {

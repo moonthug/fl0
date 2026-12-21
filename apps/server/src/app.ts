@@ -128,8 +128,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     const now = new Date()
     const period = parseDays(c.req.query("days"), now)
     if (!period) return c.json({ error: `days takes 7, 30 or all, not ${c.req.query("days")}` }, 400)
-    const { runs: rows, nodes } = runs ? runs.log.stats({ since: period.since }) : { runs: [], nodes: [] }
-    const stats = flowStats(await flows.list(), rows, nodes, { days: period.stats, now, graphOf: (id, version) => versions.get(id, version)?.flow })
+    const { runs: rows, nodes, lastRuns } = runs ? runs.log.stats({ since: period.since }) : { runs: [], nodes: [], lastRuns: [] }
+    const stats = flowStats(await flows.list(), rows, nodes, { days: period.stats, now, lastRuns, graphOf: (id, version) => versions.get(id, version)?.flow })
 
     return c.json(maskDeep(stats, masker(secrets)))
   })

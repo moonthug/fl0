@@ -128,19 +128,30 @@ describe("the per-Run stats the runs table keeps", () => {
       [{ kind: "node.started", runId: "a", nodeId: "ask" }, 8],
       [{ kind: "node.waiting", runId: "a", nodeId: "ask", until: "2030-01-01T00:00:00Z" }, 8],
       [{ kind: "run.waiting", runId: "a", nodeIds: ["ask"] }, 9],
+      // Neither ends the wait on the person: nothing goes on until the answer.
+      [{ kind: "channel.failed", runId: "a", nodeId: "ask", channel: "slack", reason: "down" }, 10],
+      [{ kind: "node.log", runId: "a", nodeId: "ask", entry: { at: 0, type: "text", text: "asked" } as never }, 11],
       [{ kind: "node.answered", runId: "a", nodeId: "ask", answer: { text: "ok" } as never }, 18],
       [{ kind: "node.failed", runId: "a", nodeId: "ask", reason: "no", cause: "error", costUsd: 0.1 }, 20],
       [{ kind: "run.finished", runId: "a", status: "failed" }, 20],
       [start("b"), 30],
       [{ kind: "node.waiting", runId: "b", nodeId: "ask", until: "2030-01-01T00:00:00Z" }, 31],
+      // A person is asked while another branch works: the wait starts once only waiting nodes are left.
+      [start("c"), 40],
+      [{ kind: "node.waiting", runId: "c", nodeId: "ask", until: "2030-01-01T00:00:00Z" }, 40],
+      [{ kind: "node.started", runId: "c", nodeId: "work" }, 40],
+      [{ kind: "node.finished", runId: "c", nodeId: "work", output: {}, costUsd: 0 }, 45],
+      [{ kind: "run.waiting", runId: "c", nodeIds: ["ask"] }, 45],
+      [{ kind: "node.answered", runId: "c", nodeId: "ask", answer: { text: "ok" } as never }, 50],
     ]
     for (const [event, min] of live) appendAt(db, log, event, min)
     const kept = stats(db)
 
-    expect(kept.rows.find(r => r.id === "a")).toMatchObject({ waitingMs: 10 * 60_000, reworked: true, tokens: { input: 10, output: 5, cacheRead: 2, cacheWrite: 1 }, costUsd: 0.85 })
+    expect(kept.rows.find(r => r.id === "a")).toMatchObject({ waitingMs: 9 * 60_000, reworked: true, tokens: { input: 10, output: 5, cacheRead: 2, cacheWrite: 1 }, costUsd: 0.85 })
     expect(kept.rows.find(r => r.id === "b")).toMatchObject({ status: "waiting", waitingMs: 0, reworked: false })
     expect(kept.rows.find(r => r.id === "b")!.tokens).toBeUndefined()
-    expect(kept.nodes).toEqual([
+    expect(kept.rows.find(r => r.id === "c")).toMatchObject({ waitingMs: 5 * 60_000 })
+    expect(kept.nodes.filter(n => n.runId === "a")).toEqual([
       { runId: "a", nodeId: "ask", costUsd: 0.1, timeMs: 12 * 60_000, failures: 1 },
       { runId: "a", nodeId: "build", costUsd: 0.75, timeMs: 5 * 60_000, failures: 0 },
     ])

@@ -88,13 +88,13 @@ export class SqliteEventLog implements EventLog {
     return { runIds: rows.map(r => r.runId), seq: rows.reduce((last, r) => Math.max(last, r.seq ?? 0), seq) }
   }
 
-  // Read from the runs table append keeps, newest first; runsFromEvents builds the same list from the events alone (ADR 0020).
   // Every Run started since a time, with its node figures, for Flow stats; the runs table only, never the events.
   stats(filter: { since?: string } = {}): ReturnType<typeof runStatsRows> {
     this.catchUp()
     return runStatsRows(this.db, filter)
   }
 
+  // Read from the runs table append keeps, newest first; runsFromEvents builds the same list from the events alone (ADR 0020).
   runs({ flowId, runId, runIds, before }: RunFilter = {}): RunSummary[] {
     this.catchUp()
     if (runIds && !runIds.length) return []

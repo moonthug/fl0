@@ -82,7 +82,7 @@ function nextRunOf(trigger: TriggerNode | undefined, now: Date): string | undefi
 
 function perDayOf(runs: RunStatsRow[], days: StatsDays, now: Date): number[] {
   const today = startOfDay(now.getTime())
-  const first = days === "all" ? (runs.length ? startOfDay(Math.min(...runs.map(r => Date.parse(r.startedAt)))) : today + DAY) : today - (days - 1) * DAY
+  const first = days === "all" ? (runs.length ? startOfDay(runs.reduce((min, r) => Math.min(min, Date.parse(r.startedAt)), Infinity)) : today + DAY) : today - (days - 1) * DAY
   const counts = Array.from({ length: Math.max(0, Math.round((today - first) / DAY) + 1) }, () => 0)
   for (const run of runs) {
     const i = Math.round((startOfDay(Date.parse(run.startedAt)) - first) / DAY)
@@ -107,10 +107,11 @@ export function flowStats(
   entries: FlowEntry[],
   rows: RunStatsRow[],
   nodeRows: RunNodeRow[],
-  { days, now, graphOf }: { days: StatsDays; now: Date; graphOf?: (flowId: string, version: number) => Flow | undefined },
+  { days, now, graphOf, lastRuns = [] }: { days: StatsDays; now: Date; graphOf?: (flowId: string, version: number) => Flow | undefined; lastRuns?: { flowId: string; at: string }[] },
 ): FlowStats[] {
   const runsOf = groupBy(rows, r => r.flowId)
   const nodesOf = groupBy(nodeRows, n => n.runId)
+  const lastOf = new Map(lastRuns.map(l => [l.flowId, [l.at]]))
 
   return entries.flatMap(entry => {
     if (!entry.ok) return []
@@ -119,7 +120,8 @@ export function flowStats(
     const byStatus = Object.fromEntries(STATUSES.map(s => [s, runs.filter(r => r.status === s).length])) as Record<Status, number>
     const times = sortedTimes(runs)
     const total = sum(runs.map(r => r.costUsd))
-    const wasted = sum(runs.filter(r => r.finishedAt && r.status !== "succeeded").map(r => r.costUsd))
+    // Spent on Runs that didn't succeed, ones still going included.
+    const wasted = sum(runs.filter(r => r.status !== "succeeded").map(r => r.costUsd))
     const trigger = flow.nodes.find((n): n is TriggerNode => n.type === "trigger")
     const tokens = tokensOf(runs)
     const nextRunAt = nextRunOf(trigger, now)
@@ -161,7 +163,8 @@ export function flowStats(
       costUsd: { total, avg: runs.length ? total / runs.length : 0, perSuccess: byStatus.succeeded ? total / byStatus.succeeded : null, wasted },
       ...(tokens && { tokens }),
       perDay: perDayOf(runs, days, now),
-      lastRunAt: runs.length ? runs.map(r => r.startedAt).toSorted().at(-1)! : null,
+      // Over all time, so a Flow that last ran before the period doesn't read as never run.
+      lastRunAt: [...runs.map(r => r.startedAt), ...(lastOf.get(flow.id) ?? [])].toSorted().at(-1) ?? null,
       ...(nextRunAt && { nextRunAt }),
       versions,
       nodes: [...nodes.values()].toSorted((a, b) => b.costUsd - a.costUsd || a.id.localeCompare(b.id)),
