@@ -134,9 +134,9 @@ describe("the identity of a commit a Run makes", () => {
     expect(last(repo)).toBe(`${APP_LINE}|${APP_LINE}`)
   })
 
-  it("still opens a worktree when the App can't be asked", async () => {
+  it("still opens a worktree when fl0 has no App", async () => {
     withOrigin()
-    const worktrees = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, identity: async () => { throw new Error("no App") } })
+    const worktrees = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, identity: async () => undefined })
 
     await expect(worktrees.open({ runId: "abcdef123456", flow, trigger: {} })).resolves.toMatchObject({ type: "worktree" })
   })

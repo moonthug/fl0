@@ -5,12 +5,12 @@ import { AgentExecutor as SdkAgentExecutor, type AgentExecutorOptions, type Quer
 export type CommitIdentity = { name: string; email: string }
 
 // Who a Run's commits are by: the App fl0 acts as on GitHub (ADR 0004), given as the engine is built, as itself or as how to ask for it.
-let committer: CommitIdentity | (() => Promise<CommitIdentity>) | undefined
+let committer: CommitIdentity | (() => Promise<CommitIdentity | undefined>) | undefined
 // The last answer, which a lookup that fails falls back on: one failed call must not hand a Run under way to git config.
 let lastKnown: CommitIdentity | undefined
 
 // Undefined leaves commits to git config, as when fl0 has no App.
-export function commitAs(identity: CommitIdentity | (() => Promise<CommitIdentity>) | undefined) {
+export function commitAs(identity: CommitIdentity | (() => Promise<CommitIdentity | undefined>) | undefined) {
   committer = identity
   lastKnown = undefined
 }
@@ -23,7 +23,7 @@ export async function commitIdentity(): Promise<CommitIdentity | undefined> {
   return lastKnown
 }
 
-const identityEnv = (identity: CommitIdentity | undefined) =>
+export const identityEnv = (identity: CommitIdentity | undefined) =>
   identity && { GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email }
 
 // What a Node's git gets: signing off, and the App as author and committer, which beat user.name and user.email from any config or -c.
@@ -44,6 +44,7 @@ export function draftCommitEnv(base: NodeJS.ProcessEnv = process.env): Record<st
   env[`GIT_CONFIG_KEY_${n + 1}`] = "tag.gpgsign"
   env[`GIT_CONFIG_VALUE_${n + 1}`] = "false"
   env.GIT_CONFIG_COUNT = String(n + 2)
+
   return env
 }
 

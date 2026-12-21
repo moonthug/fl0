@@ -33,7 +33,7 @@ export function createGithub(options: GithubOptions = {}) {
 
   // The env a run's worktree fetches its base with (ADR 0004).
   // And who a run's commits are by, before the push op sends them.
-  return { ...adapter, fetchEnv: (remoteUrl: string) => client.fetchEnv(remoteUrl), identity: () => client.identity() }
+  return { ...adapter, fetchEnv: (remoteUrl: string) => client.fetchEnv(remoteUrl), identity: () => client.appIdentity() }
 }
 
 export const github = createGithub()

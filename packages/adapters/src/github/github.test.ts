@@ -1395,6 +1395,43 @@ describe("push", { timeout: 20_000 }, () => {
       expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(remote)
     })
 
+    // Git takes any added line of seven `=` for a marker, so main bringing one in must not stop every rework push after it.
+    it("is not a marker-like line the base brought in, such as a heading's underline merged in cleanly", async () => {
+      sh(work, "remote", "add", "origin", "https://github.com/acme/widgets.git")
+      sh(work, "commit", "-q", "--allow-empty", "-m", "work")
+      sh(work, "push", "-q", bare, "HEAD:refs/heads/a")
+      sh(work, "checkout", "-q", "-b", "trunk")
+      writeFileSync(join(work, "notes.md"), "Install\n=======\n")
+      sh(work, "add", "notes.md")
+      sh(work, "commit", "-q", "-m", "docs on main")
+      sh(work, "update-ref", "refs/remotes/origin/trunk", "trunk")
+      sh(work, "checkout", "-q", "-")
+      sh(work, "merge", "-q", "--no-ff", "--no-edit", "trunk")
+
+      await push()
+
+      expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(sh(work, "rev-parse", "HEAD").trim())
+    })
+
+    it("is a merge concluded with its conflict markers still in, with commits signed through the API too", async () => {
+      writeFileSync(join(work, "a.txt"), "one\n")
+      sh(work, "add", "a.txt")
+      sh(work, "commit", "-q", "-m", "a")
+      sh(work, "branch", "trunk")
+      writeFileSync(join(work, "a.txt"), "ours\n")
+      sh(work, "commit", "-q", "-am", "ours")
+      sh(work, "checkout", "-q", "trunk")
+      writeFileSync(join(work, "a.txt"), "theirs\n")
+      sh(work, "commit", "-q", "-am", "theirs")
+      sh(work, "checkout", "-q", "-")
+      expect(() => sh(work, "merge", "-q", "--no-edit", "trunk")).toThrow()
+      sh(work, "add", "-A")
+      sh(work, "commit", "-q", "-m", "work")
+      const { github } = adapter([], { fetch: stubApi(appRoutes()).fetch, git: recordingGit().git, signCommits: "github" })
+
+      await expect(runOp(github, "push", { path: work, branch: "a" })).rejects.toThrow("github: push won't publish a.txt: line 1 is a conflict marker")
+    })
+
     it("is an image under screenshots/ with commits signed through the API either", async () => {
       mkdirSync(join(work, "screenshots"))
       writeFileSync(join(work, "screenshots", "home.png"), "png")

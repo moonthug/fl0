@@ -566,19 +566,33 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
         const head = async () => (await git("read the head pushed to", ["rev-parse", "HEAD"])).trim()
 
+        // Only what the commit itself changes: a merge's base may hold a line git takes for a marker, such as a heading's `=======` underline.
+        const conflictMarker = async (commit: string, parents: string[]) => {
+          if (!parents.length) return undefined
+          // A merge's own change is in the files that differ from every parent: the ones it had to resolve.
+          const resolved = parents.length > 1 ? (await git("read the merge to push to", ["diff-tree", "--cc", "--name-only", "--no-commit-id", commit])).split("\n").filter(Boolean) : []
+          if (parents.length > 1 && !resolved.length) return undefined
+          const check = await client.git(["-C", input.path, "diff", "--check", parents[0]!, commit, ...(resolved.length ? ["--", ...resolved] : [])], env)
+          const [, file, line] = /^(.+):(\d+): leftover conflict marker$/m.exec(check.stdout) ?? []
+
+          return file ? { file, line } : undefined
+        }
+
         const remotes = await sameRepo()
-        // What the push would publish: the commits this repo's remotes lack, each with the files it adds; another repo's remote says nothing of what is on this one.
-        // -c shows what a merge itself adds, and without renames a file moved in counts as added.
-        const log = await git("read the commits to push to", ["log", "--format=%x01%h%x00%s%x00%an%x00%ae%x00%cn%x00%ce", "--name-status", "--no-renames", "-c", "HEAD", "--not", ...remotes.map(name => `--remotes=${name}`)])
+        // What the push would publish: the commits this repo's remotes lack, with what each adds (-c for a merge's own, no renames so a move counts).
+        const log = await git("read the commits to push to", ["log", "--format=%x01%h%x00%s%x00%an%x00%ae%x00%cn%x00%ce%x00%H%x00%P", "--name-status", "--no-renames", "-c", "HEAD", "--not", ...remotes.map(name => `--remotes=${name}`)])
         for (const entry of log.split("\x01").slice(1)) {
           const [header = "", ...files] = entry.split("\n")
-          const [sha, subject, an, ae, cn, ce] = header.split("\0")
+          const [sha, subject, an, ae, cn, ce, full = "", parents = ""] = header.split("\0")
           const who = an !== identity.name || ae !== identity.email ? `author is ${an}` : cn !== identity.name || ce !== identity.email ? `committer is ${cn}` : undefined
           // Through the API each commit is made again as the App; pushed by git, it would publish whoever git config named (ADR 0004).
           if (who && signCommits !== "github") throw new Error(`github: push won't publish ${sha} "${subject}": its ${who}, not ${identity.name}`)
           // Only the root folder `fl0 browse` writes to: a repo's own docs/screenshots/ is its to keep.
           const shot = files.flatMap(line => /^A+\t/.exec(line) ? [line.slice(line.indexOf("\t") + 1)] : []).find(file => file.startsWith("screenshots/") && IMAGE.test(file))
           if (shot) throw new Error(`github: push won't publish ${shot}: screenshots go on the pull request through publishImages, not into the repo`)
+          // `git add -A` marks a conflicted file resolved as it stands, so a merge nobody resolved can be committed with its markers in.
+          const marker = await conflictMarker(full, parents.split(" ").filter(Boolean))
+          if (marker) throw new Error(`github: push won't publish ${marker.file}: line ${marker.line} is a conflict marker left by a merge nobody resolved (${sha})`)
         }
 
         if (signCommits === "github") {
@@ -600,12 +614,6 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         // Said here in words a Run's log can act on, not left to git's "non-fast-forward"; a commit the workspace lacks is no ancestor either.
         else if (sha && (await client.git(["-C", input.path, "merge-base", "--is-ancestor", sha, "HEAD"], env)).exitCode !== 0) {
           throw new Error(`github: push won't replace ${branch}: HEAD doesn't contain ${sha.slice(0, 7)}, its head on GitHub, so the branch was rewritten (a rebase, squash or amend) or is behind. Bring commits in with git merge; only \`force\` replaces a branch`)
-        }
-        // `git add -A` marks a conflicted file resolved as it stands, so a merge nobody resolved can be committed with its markers in.
-        if (sha) {
-          const check = await client.git(["-C", input.path, "diff", "--check", sha, "HEAD"], env)
-          const [, file, line] = /^(.+):(\d+): leftover conflict marker$/m.exec(check.stdout) ?? []
-          if (file) throw new Error(`github: push won't publish ${file}: line ${line} is a conflict marker left by a merge nobody resolved`)
         }
         await git("push to", args)
         await recordPush(remotes)

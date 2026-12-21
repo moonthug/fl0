@@ -2,6 +2,7 @@ import { existsSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { renderTemplate, templateRefs } from "@fl0/graph"
 import { execa } from "execa"
+import { identityEnv } from "../git-env.ts"
 import type { Closed, OpenRequest, Workspace, Workspaces } from "../workspaces.ts"
 
 export interface GitWorktreesOptions {
@@ -16,7 +17,7 @@ export interface GitWorktreesOptions {
   // The auth git fetches with, given the remote's URL: the App's, never a person's (ADR 0004). Without it the fetch is unauthenticated.
   fetchEnv?: (remoteUrl: string) => Promise<Record<string, string>>
   // Who the run's commits are by: the App's name and email, never the machine's git config (ADR 0004). Without it git config decides.
-  identity?: () => Promise<{ name: string; email: string }>
+  identity?: () => Promise<{ name: string; email: string } | undefined>
   // Installs dependencies in a new worktree; detected from its lockfile when left out, skipped when false.
   install?: string[] | false
   // How long asking the remote may take, 30 s when left out: a stalled remote would otherwise hold up this run and every run queued behind it.
@@ -45,6 +46,10 @@ export class GitWorktrees implements Workspaces {
     const kept = await keptWorktree(repo, branch)
     const path = kept ?? join(root, `${branch.replaceAll("/", "-")}-${runId.slice(0, 8)}`)
     const existed = (await git(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], false)).exitCode === 0
+    // Asked before the worktree exists: no App answers undefined, but a lookup that fails stops the Run rather than build on a branch without main.
+    const identity = this.options.identity && await this.options.identity().catch((err: unknown) => {
+      throw new Error(`couldn't ask who ${branch}'s commits are by, so it can't be brought up to date: ${err instanceof Error ? err.message : String(err)}`)
+    })
 
     // The branch as pushed wins when the local one has nothing it lacks: a PR's branch may have moved on GitHub, and a rework builds on it as it is there.
     const fromRemote = pushed !== undefined && (await count(repo, [pushed, "--not", base])) > 0 && (!existed || (await count(repo, [branch, "--not", pushed])) === 0)
@@ -58,10 +63,7 @@ export class GitWorktrees implements Workspaces {
         ? [...add, existed ? "-B" : "-b", branch, path, pushed]
         : carryOn ? [...add, path, branch] : [...add, existed ? "-B" : "-b", branch, path, base])
 
-    // Without the App there is no one to merge as: the run still opens, and the push op refuses any commit that isn't the App's.
-    const identity = await this.options.identity?.().catch(() => undefined)
-
-    let merge: "merged" | "conflicts" | undefined
+    // Without an App there is no one to merge as: the run still opens, and the push op refuses any commit that isn't the App's.
     try {
       // The PR's head on GitHub joins commits only this machine has, or the push would be rejected after the build.
       if (identity && pushed) {
@@ -72,11 +74,15 @@ export class GitWorktrees implements Workspaces {
           throw new Error(`${branch} doesn't contain the pull request's head on GitHub (${pushed.slice(0, 7)}) and it couldn't be merged in${typeof joined === "object" ? `: ${joined.refused}` : ", with a merge already in progress"}; merge it by hand in ${path}`)
         }
       }
-      // Work from earlier runs takes in the base by a merge, never a rebase: the branch only moves forward, so a plain push of it can't be rejected.
-      // Merge, not rebase with a leased force-push: the PR keeps its commits and their review comments, and no commit is re-authored or loses its message (ADR 0019).
+      // A merge, never a rebase, so the branch only moves forward and keeps its commits, authors and messages (ADR 0021).
       const based = identity && (kept || fromRemote || carryOn) ? await mergeBase(path, base, identity) : undefined
-      merge = typeof based === "string" ? based : undefined
+      if (typeof based === "object") throw new Error(refusedMerge(branch, baseRef, kept, based.refused))
       await this.install(path)
+      // A merge that conflicts starts again once dependencies are in, from files install could read, and waits for the run's agent to resolve it.
+      if (based === "conflicts") {
+        const left = await mergeBase(path, base, identity!, true)
+        if (typeof left === "object") throw new Error(refusedMerge(branch, baseRef, kept, left.refused))
+      }
     } catch (err) {
       await git(repo, ["worktree", "unlock", path])
       // A kept worktree outlives a failed install: the work in it is why it was kept.
@@ -84,9 +90,6 @@ export class GitWorktrees implements Workspaces {
       if (!existed) await git(repo, ["branch", "-D", branch])
       throw err
     }
-
-    // A merge that conflicts starts again once dependencies are in, from files install could read, and waits for the run's agent to resolve it.
-    if (merge === "conflicts") await mergeBase(path, base, identity!, true)
 
     const start = (await git(path, ["rev-parse", "HEAD"])).stdout
 
@@ -210,7 +213,7 @@ async function mergeBase(path: string, base: string, identity: { name: string; e
   if (await merging()) return undefined
   if ((await git(path, ["merge-base", "--is-ancestor", base, "HEAD"], false)).exitCode === 0) return undefined
 
-  const env = { GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email }
+  const env = identityEnv(identity)!
   // --no-ff, so a checkout set to merge.ff=only still merges.
   const merged = await git(path, ["-c", "commit.gpgsign=false", "merge", "--quiet", "--no-ff", "--no-edit", base], false, env)
   if (merged.exitCode === 0) return "merged"
@@ -219,6 +222,11 @@ async function mergeBase(path: string, base: string, identity: { name: string; e
   if (!leave) await git(path, ["merge", "--abort"], false)
 
   return "conflicts"
+}
+
+// Said before the build, so a Run never builds on a branch that lacks the base; a kept worktree stays for the merge by hand.
+function refusedMerge(branch: string, baseRef: string, kept: string | undefined, why: string): string {
+  return `git refused to merge ${baseRef} into ${branch}, so the Run would build without it: ${why.trim()}${kept ? `; merge it by hand in ${kept}` : ""}`
 }
 
 // The worktree that has the branch checked out and no live run's lock on it, if any; a removal cut short is finished first.
