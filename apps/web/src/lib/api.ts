@@ -142,11 +142,31 @@ export type VersionSummary = {
 
 export type VersionDetail = Omit<VersionSummary, "runs"> & { flow: Flow }
 
+// One row of fl0 scorecard: a Flow version's finished Runs, on one graph when they named it.
+export type ScorecardRow = {
+  flowVersion: number
+  flowHash?: string
+  runs: number
+  statuses: { succeeded: number; failed: number; stuck: number; stopped: number }
+  // statuses says how the Runs ended at the Node: failed at it, stuck in it, or stopped on it.
+  endings: { nodeId: string; runs: number; statuses: Partial<Record<"succeeded" | "failed" | "stuck" | "stopped", number>> }[]
+  costUsd: { median: number; p90: number }
+  durationMs: { median: number; p90: number }
+  prs: { runs: number; merged: number; closed: number; open: number; unknown: number }
+  // The versions the server folded into this row because they share a graph (≡).
+  versions?: number[]
+}
+
+// smallSample is the scorecard's own threshold for counts over percentages, so the canvas doesn't keep a second one.
+export type Scorecard = { smallSample: number; rows: ScorecardRow[] }
+
 const versionPath = (id: string, version: number, hash?: string | null) =>
   `/api/flows/${encodeURIComponent(id)}/versions/${version}${hash ? `?hash=${encodeURIComponent(hash)}` : ""}`
 
 export const api = {
   versions: (id: string) => getJson<VersionSummary[]>(`/api/flows/${encodeURIComponent(id)}/versions`),
+  scorecard: (id: string, { last, merged }: { last: number; merged: boolean }) =>
+    getJson<Scorecard>(`/api/flows/${encodeURIComponent(id)}/scorecard?last=${last}${merged ? "&merged=1" : ""}`),
   version: (id: string, version: number, hash?: string | null) => getJson<VersionDetail>(versionPath(id, version, hash)),
   health: () => getJson<Health>("/api/health"),
   flows: () => getJson<FlowSummary[]>("/api/flows"),

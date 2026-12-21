@@ -4,8 +4,9 @@ import { homedir } from "node:os"
 import { serve } from "@hono/node-server"
 import { DbOwnedElsewhere, FlowVersions, WatcherLines, openDb } from "@fl0/db"
 import { SkillLibrary, channelRegistry } from "@fl0/engine"
-import { adapters } from "./adapters.ts"
+import { adapters, github } from "./adapters.ts"
 import { createServer } from "./app.ts"
+import { prStateFrom } from "./scorecard.ts"
 import { outputCatalog } from "./catalog.ts"
 import { makeEngine } from "./engine.ts"
 import { FlowFolder } from "./flows.ts"
@@ -45,7 +46,7 @@ await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()
 
-const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters }, secrets: () => config.secretValues() })
+const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters }, secrets: () => config.secretValues(), prState: prStateFrom(github.ops.readPullRequest) })
 
 // Its starting and stopping show on the Logs page beside the watcher's lines.
 const serveLines = new WatcherLines(db)

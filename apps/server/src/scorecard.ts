@@ -7,12 +7,16 @@ export type PrOutcome = "merged" | "closed" | "open"
 // One finished Run, folded from its events into what the scorecard compares.
 export type ScoredRun = {
   flowVersion: number
+  // The graph the Run started on; Runs from before Runs named it have none.
+  flowHash?: string
   status: RunStatus
   costUsd: number
   durationMs: number
   // The node a Run that didn't succeed ended at.
   endedAt?: string
   prUrl?: string
+  // Every version with the Run's graph, once foldEquivalent has scored it with the oldest of them.
+  versions?: number[]
 }
 
 export type Spread = { median: number; p90: number }
@@ -20,17 +24,22 @@ export type Spread = { median: number; p90: number }
 // One Flow version's finished Runs.
 export type ScorecardRow = {
   flowVersion: number
+  // Set when the Runs named their graph, so two graphs saved under one version score apart.
+  flowHash?: string
   runs: number
   statuses: Record<RunStatus, number>
-  endings: { nodeId: string; runs: number }[]
+  // statuses says how the Runs ended there: failed at it, stuck in it, or stopped while on it.
+  endings: { nodeId: string; runs: number; statuses: Partial<Record<RunStatus, number>> }[]
   costUsd: Spread
   durationMs: Spread
   // runs is how many opened a PR; unknown is how many of those PRs couldn't be read.
   prs: { runs: number; merged: number; closed: number; open: number; unknown: number }
+  // Every version with this row's graph, when foldEquivalent folded them into it, so each finds the row.
+  versions?: number[]
 }
 
 // Below this many Runs a percentage claims more than the sample knows, so counts are printed.
-export const SMALL_SAMPLE = 10
+export const SMALL_SAMPLE = 5
 
 // GitHub is read a few PRs at a time, so a long history neither crawls nor trips a rate limit.
 const LOOKUPS_AT_ONCE = 8
@@ -68,6 +77,31 @@ export function prStateFrom(op: PrReadOp | undefined): (url: string) => Promise<
   }
 }
 
+// Merged and closed can't change, so they are read once for the life of the process; open, unknown and failed reads are asked again next time.
+export function cachedPrState(prState: (url: string) => Promise<PrOutcome | undefined>): (url: string) => Promise<PrOutcome | undefined> {
+  // A read in flight is shared too, so one scorecard asks GitHub once per PR.
+  const seen = new Map<string, Promise<PrOutcome | undefined>>()
+  const forget = (url: string) => seen.delete(url)
+
+  return url => {
+    const known = seen.get(url)
+    if (known) return known
+    const read = prState(url).then(
+      outcome => {
+        if (outcome !== "merged" && outcome !== "closed") forget(url)
+        return outcome
+      },
+      (err: unknown) => {
+        forget(url)
+        throw err
+      },
+    )
+    seen.set(url, read)
+
+    return read
+  }
+}
+
 export function scoreRun(summary: RunSummary, events: Stamped[]): ScoredRun {
   if (!isFinished(summary)) throw new Error(`run ${summary.id} has not finished`)
   let costUsd = 0
@@ -90,6 +124,7 @@ export function scoreRun(summary: RunSummary, events: Stamped[]): ScoredRun {
 
   return {
     flowVersion: summary.flowVersion,
+    ...(summary.flowHash && { flowHash: summary.flowHash }),
     status: summary.status,
     costUsd,
     durationMs: Date.parse(summary.finishedAt) - Date.parse(summary.startedAt),
@@ -122,19 +157,52 @@ async function readOutcomes(urls: string[], prState: (url: string) => Promise<Pr
   return outcomes
 }
 
-// One row per Flow version, oldest version first, so each reads against the one before it.
+// A Run from before Runs named their graph is put on its version's graph when the version has only one, so its old and new Runs make one row.
+export function nameGraphs(runs: ScoredRun[], graphs: { version: number; hash: string | null }[]): ScoredRun[] {
+  return runs.map(run => {
+    if (run.flowHash) return run
+    const own = graphs.filter(g => g.version === run.flowVersion)
+
+    return own.length === 1 && own[0]!.hash ? { ...run, flowHash: own[0]!.hash } : run
+  })
+}
+
+// Each Run scored with the oldest version that has its graph, so versions that are the same graph (≡) make one row; a Run whose graph can't be told is left alone.
+export function foldEquivalent(runs: ScoredRun[], graphs: { version: number; hash: string | null }[]): ScoredRun[] {
+  return runs.map(run => {
+    const own = graphs.filter(g => g.version === run.flowVersion)
+    const hash = run.flowHash ?? (own.length === 1 ? own[0]!.hash : null)
+    const same = hash ? graphs.filter(g => g.hash === hash).map(g => g.version) : []
+    if (!hash || !same.length) return run
+
+    return { ...run, flowVersion: Math.min(...same), flowHash: hash, versions: [...new Set([...same, run.flowVersion])].toSorted((a, b) => a - b) }
+  })
+}
+
+// One row per Flow version and graph, oldest version first, so each reads against the one before it.
 export async function buildScorecard(runs: ScoredRun[], prState: (url: string) => Promise<PrOutcome | undefined>): Promise<ScorecardRow[]> {
   const outcomes = await readOutcomes([...new Set(runs.flatMap(run => run.prUrl ?? []))], prState)
-  const byVersion = new Map<number, ScoredRun[]>()
-  for (const run of runs) byVersion.set(run.flowVersion, [...(byVersion.get(run.flowVersion) ?? []), run])
+  const byGraph = new Map<string, ScoredRun[]>()
+  for (const run of runs) {
+    const key = `${run.flowVersion}:${run.flowHash ?? ""}`
+    byGraph.set(key, [...(byGraph.get(key) ?? []), run])
+  }
+  const groups = [...byGraph.values()].toSorted(([a], [b]) => a!.flowVersion - b!.flowVersion || (a!.flowHash ?? "").localeCompare(b!.flowHash ?? ""))
 
-  return [...byVersion].toSorted(([a], [b]) => a - b).map(([flowVersion, versionRuns]) => {
+  return groups.map(versionRuns => {
+    const { flowVersion, flowHash } = versionRuns[0]!
     const statuses: Record<RunStatus, number> = { succeeded: 0, failed: 0, stuck: 0, stopped: 0 }
-    const endings = new Map<string, number>()
+    const endings = new Map<string, Partial<Record<RunStatus, number>>>()
     const prs = { runs: 0, merged: 0, closed: 0, open: 0, unknown: 0 }
+    // Each Run brings its own version, so every version folded in finds the row.
+    const folded = versionRuns.flatMap(run => run.versions ?? [])
+    const versions = folded.length ? [...new Set(folded)].toSorted((a, b) => a - b) : undefined
     for (const run of versionRuns) {
       statuses[run.status]++
-      if (run.endedAt !== undefined) endings.set(run.endedAt, (endings.get(run.endedAt) ?? 0) + 1)
+      if (run.endedAt !== undefined) {
+        const how = endings.get(run.endedAt) ?? {}
+        endings.set(run.endedAt, { ...how, [run.status]: (how[run.status] ?? 0) + 1 })
+      }
       if (run.prUrl !== undefined) {
         prs.runs++
         prs[outcomes.get(run.prUrl) ?? "unknown"]++
@@ -143,17 +211,36 @@ export async function buildScorecard(runs: ScoredRun[], prState: (url: string) =
 
     return {
       flowVersion,
+      ...(flowHash && { flowHash }),
       runs: versionRuns.length,
       statuses,
-      endings: [...endings].map(([nodeId, count]) => ({ nodeId, runs: count })).toSorted((a, b) => b.runs - a.runs),
+      endings: [...endings].map(([nodeId, how]) => ({ nodeId, runs: Object.values(how).reduce((a, b) => a + b, 0), statuses: how })).toSorted((a, b) => b.runs - a.runs),
       costUsd: spread(versionRuns.map(run => run.costUsd)),
       durationMs: spread(versionRuns.map(run => run.durationMs)),
       prs,
+      ...(versions && { versions }),
     }
   })
 }
 
 const share = (count: number, of: number) => (of < SMALL_SAMPLE ? `${count}/${of}` : `${Math.round((count / of) * 100)}%`)
+
+export type ScorecardSource = {
+  log: { runs(): RunSummary[]; read(runId: string): Stamped[] }
+  versions: { list(flowId: string): { version: number; hash: string | null }[] }
+  flowId: string
+  last?: number
+  // Fold versions with the same graph (≡) into one row before the medians are taken.
+  merged?: boolean
+}
+
+// The whole scorecard of a Flow, from its event log and stored graphs: the one fold fl0 scorecard and the canvas both call.
+export async function scorecardOf({ log, versions, flowId, last, merged = false }: ScorecardSource, prState: (url: string) => Promise<PrOutcome | undefined>): Promise<ScorecardRow[]> {
+  const graphs = versions.list(flowId)
+  const named = nameGraphs(finishedRunsOf(log.runs(), flowId, last).map(run => scoreRun(run, log.read(run.id))), graphs)
+
+  return buildScorecard(merged ? foldEquivalent(named, graphs) : named, prState)
+}
 
 function duration(ms: number): string {
   const sec = Math.round(ms / 1000)
@@ -165,9 +252,12 @@ function duration(ms: number): string {
 
 const both = (s: Spread, show: (n: number) => string) => `${show(s.median)} / ${show(s.p90)}`
 
-// The table `fl0 scorecard` prints: a header, then a row per Flow version.
+// The table `fl0 scorecard` prints: a header, then a row per Flow version and graph.
 export function formatScorecard(rows: ScorecardRow[]): string[] {
   if (!rows.length) return ["no finished runs"]
+  const rowsOf = (version: number) => rows.filter(row => row.flowVersion === version).length
+  // A hash only tells rows apart when a version has two, so a log without hashes prints as it always has.
+  const label = (row: ScorecardRow) => `v${row.flowVersion}${row.flowHash && rowsOf(row.flowVersion) > 1 ? `·${row.flowHash.slice(0, 7)}` : ""}`
 
   const table = [
     ["version", "runs", ...STATUSES, "ended at", "cost med / p90", "time med / p90", "PRs merged", "closed", "open"],
@@ -176,7 +266,7 @@ export function formatScorecard(rows: ScorecardRow[]): string[] {
       const pr = (count: number) => (row.prs.runs ? share(count, row.prs.runs) : "-")
 
       return [
-        `v${row.flowVersion}`,
+        label(row),
         String(row.runs),
         ...STATUSES.map(status => share(row.statuses[status], row.runs)),
         top ? `${top.nodeId} (${top.runs})` : "-",

@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { diffFlows, type Flow } from "@fl0/graph"
 import { bugFix, bugFixNext } from "../lib/versions.fixtures.ts"
-import { CompareCanvas, marked } from "./CompareCanvas.tsx"
+import { CompareCanvas, marked, type Outcomes } from "./CompareCanvas.tsx"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -19,11 +19,11 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-async function mount(before: Flow, after: Flow) {
+async function mount(before: Flow, after: Flow, outcomes?: Outcomes) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
-  await act(async () => root.render(<ReactFlowProvider><CompareCanvas diff={diffFlows(before, after)} before={before} after={after} beforeLabel="v1" afterLabel="v2" /></ReactFlowProvider>))
+  await act(async () => root.render(<ReactFlowProvider><CompareCanvas diff={diffFlows(before, after)} before={before} after={after} beforeLabel="v1" afterLabel="v2" outcomes={outcomes} /></ReactFlowProvider>))
   unmount = () => { act(() => root.unmount()); host.remove() }
 }
 
@@ -78,6 +78,18 @@ describe("CompareCanvas", () => {
     expect(view.edges.map(e => e.label)).toEqual(["＋", "－", "～ no", "yes"])
     expect(view.edges.map(e => e.labelStyle?.fill)).toEqual(["var(--color-success)", "var(--color-error)", "var(--color-warning)", undefined])
     expect(view.edges.slice(0, 3).every(e => e.labelShowBg)).toBe(true)
+  })
+
+  it("says how often Runs on each version ended at the picked Node", async () => {
+    const row = (flowVersion: number, runs: number, review: number) => ({
+      flowVersion, runs, statuses: { succeeded: runs - review, failed: review, stuck: 0, stopped: 0 }, endings: [{ nodeId: "review", runs: review, statuses: { failed: review } }],
+      costUsd: { median: 1, p90: 1 }, durationMs: { median: 1, p90: 1 }, prs: { runs: 0, merged: 0, closed: 0, open: 0, unknown: 0 },
+    })
+    await mount(bugFix(), bugFixNext(), { before: row(1, 9, 6), after: row(2, 7, 2), smallSample: 10 })
+    click(host.querySelector('.react-flow__node[data-id="review"]')!)
+    const ended = host.querySelector('aside[aria-label="Changes"] [aria-label="Runs that ended here"]')!
+
+    expect([...ended.querySelectorAll("li")].map(li => li.textContent)).toEqual(["v1: 6 of 9", "v2: 2 of 7"])
   })
 
   it("shows a changed Node's field changes when it is clicked", async () => {
