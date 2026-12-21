@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest"
 import { openDb } from "./client.ts"
-import { SqliteEventLog } from "./event-log.ts"
+import type { RunEvent } from "@fl0/engine"
+import { SqliteEventLog, type RunSummary } from "./event-log.ts"
+import { runsFromEvents, spendingFromEvents } from "./runs-from-events.ts"
 
 describe("SqliteEventLog", () => {
   it("reads back a run's events in order, with their payloads", () => {
@@ -13,18 +15,55 @@ describe("SqliteEventLog", () => {
     expect(log.read("r1")[1]).toMatchObject({ output: { ok: true }, costUsd: 0.5 })
   })
 
-  it("lists the Runs again only once an event is added, by this process or another on the same database", () => {
+  it("lists what another log on the same database appended", () => {
     const db = openDb(":memory:")
     const log = new SqliteEventLog(db)
     const watcher = new SqliteEventLog(db)
     log.append({ kind: "run.started", runId: "r1", flowId: "f", flowVersion: 1, trigger: {} })
-
-    const first = log.runs()
-    expect(log.runs()).toBe(first)
+    expect(log.runs()[0]!.status).toBe("running")
 
     watcher.append({ kind: "run.finished", runId: "r1", status: "succeeded" })
-    expect(log.runs()).not.toBe(first)
     expect(log.runs()[0]!.status).toBe("succeeded")
+  })
+
+  it("keeps a Run's row in step with its events, as the events alone would list it", () => {
+    const db = openDb(":memory:")
+    const log = new SqliteEventLog(db)
+    const parent = { runId: "p", nodeId: "sub", index: 0, visit: 0 }
+    log.append({ kind: "run.started", runId: "p", flowId: "f", flowVersion: 1, trigger: { number: 7, head: "fl0/x" } })
+    const steps: [RunEvent, Partial<RunSummary>][] = [
+      [{ kind: "run.started", runId: "r", flowId: "f", flowVersion: 3, flowHash: "abc", trigger: { issue: { key: "PROJ-1", title: "  Do   the thing " } }, parent }, { status: "running", subject: "PROJ-1 Do the thing", parent }],
+      [{ kind: "node.finished", runId: "r", nodeId: "a", output: {}, costUsd: 0.5 }, { status: "running", costUsd: 0.5 }],
+      [{ kind: "run.limits", runId: "r", budgetUsd: 4, by: "sam" }, { status: "running" }],
+      [{ kind: "node.waiting", runId: "r", nodeId: "h", until: "2030-01-01T00:00:00Z" }, { status: "waiting" }],
+      [{ kind: "node.started", runId: "r", nodeId: "b" }, { status: "running" }],
+      [{ kind: "run.finished", runId: "r", status: "failed", reason: "red" }, { status: "failed", reason: "red" }],
+      [{ kind: "run.retried", runId: "r", from: "b", by: "sam" }, { status: "running" }],
+      [{ kind: "node.retrying", runId: "r", nodeId: "b", attempt: 1, cause: "script", delaySec: 0, reason: "red", costUsd: 0.25 }, { status: "running", costUsd: 0.75 }],
+      [{ kind: "run.finished", runId: "r", status: "succeeded", overspentUsd: 1.5 }, { status: "succeeded", overspentUsd: 1.5 }],
+    ]
+
+    for (const [event, expected] of steps) {
+      log.append(event)
+      const row = log.runs({ runId: "r" })[0]!
+      expect(row, event.kind).toMatchObject(expected)
+      expect(log.runs(), event.kind).toEqual(runsFromEvents(db))
+      expect(log.spending(), event.kind).toEqual(spendingFromEvents(db))
+    }
+    expect(log.runs({ runId: "r" })[0]).toMatchObject({ flowHash: "abc", flowVersion: 3, finishedAt: expect.any(String) })
+    expect(log.runs({ runId: "p" })[0]).toMatchObject({ subject: "#7 fl0/x" })
+    expect(log.runs({ runId: "p" })[0]).not.toHaveProperty("costUsd")
+    expect(log.spending().get("r")).toEqual({ spentUsd: 0.75, budgetUsd: 4 })
+  })
+
+  it("leaves no event behind when the Run's row can't be updated", () => {
+    const db = openDb(":memory:")
+    const log = new SqliteEventLog(db)
+    log.append({ kind: "run.started", runId: "r", flowId: "f", flowVersion: 1, trigger: {} })
+    db.$client.exec("CREATE TRIGGER refuse BEFORE UPDATE ON runs BEGIN SELECT raise(ABORT, 'refused'); END")
+
+    expect(() => log.append({ kind: "run.finished", runId: "r", status: "succeeded" })).toThrow(/refused/)
+    expect(log.read("r").map(e => e.kind)).toEqual(["run.started"])
   })
 
   it("finds a Run's child Runs, oldest first, and lists each with its parent", () => {
