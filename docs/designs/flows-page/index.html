@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fl0 Flows page</title>
+<meta name="claude:search" content="A design report for a Flows list page in a dark workflow-tool interface: a working mock-up of every Flow with on/off switches, run counts, success rates, time and cost, and a detail panel with outcome bars, a version-by-version table, cost by step and reasons runs end. Below it, proposed statistics, decisions and a build plan. Resembles an analytics overview page for automation pipelines.">
+<style>
+:root{color-scheme:dark;--bg:#111113;--b2:#18181b;--b3:#2a2a2f;--ink:#ececf1;--mut:#9a9aa6;--pri:#8592ff;--sec:#4fc1c6;--ok:#7be0a6;--warn:#f7e463;--err:#ff6b4e;--gate:#f5a24b;--hum:#e58fd0}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.in{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,48px);line-height:1.05;margin:0 0 12px;font-weight:700;letter-spacing:-.01em}
+h2{font-size:clamp(24px,2.6vw,32px);line-height:1.1;margin:0 0 8px}
+h3{font-size:17px;margin:0 0 10px}
+p{max-width:70ch;margin:0 0 12px}
+.lede{color:var(--mut);font-size:17px}
+.mut{color:var(--mut)}
+.small{font-size:13px;color:var(--mut)}
+a{color:var(--pri)}
+code{font:14px ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--b3);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.scroll{overflow-x:auto}
+nav.toc{display:flex;gap:18px;flex-wrap:nowrap;overflow-x:auto;padding:12px max(5vw,16px);border-bottom:1px solid var(--b3);background:var(--b2);font-size:14px}
+nav.toc a{flex:none;color:var(--ink);text-decoration:none;opacity:.8}nav.toc a:hover{opacity:1}
+.find{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:12px;margin:22px 0 0}
+.find div{background:var(--b2);border:1px solid var(--b3);border-radius:8px;padding:14px 16px}
+.find b{display:block;font-size:30px;line-height:1.1;font-variant-numeric:tabular-nums}
+.find span{font-size:14px;color:var(--mut)}
+.find .hot b{color:var(--err)}
+
+/* app chrome */
+.app{margin-top:28px;border:1px solid var(--b3);border-radius:10px;background:var(--bg);overflow:hidden;box-shadow:0 30px 80px -30px #000}
+.bar{display:flex;align-items:center;gap:14px;padding:10px 14px;background:var(--b2);border-bottom:1px solid var(--b3);flex-wrap:wrap}
+.logo{font-weight:800;letter-spacing:-.02em}
+.logo i{font-style:normal;color:var(--pri)}
+.tabs{display:flex;gap:4px}
+.tabs span{padding:6px 12px;border-radius:6px;font-size:14px;color:var(--mut)}
+.tabs .on{background:var(--b3);color:var(--ink)}
+.bar input{margin-left:auto;background:var(--bg);border:1px solid var(--b3);color:var(--ink);border-radius:6px;padding:8px 10px;font-size:16px;width:min(260px,100%)}
+.bar input:focus,button:focus-visible,.sw:focus-visible,tr:focus-visible{outline:2px solid var(--pri);outline-offset:2px}
+.seg{display:flex;border:1px solid var(--b3);border-radius:6px;overflow:hidden}
+.seg button{background:none;border:0;color:var(--mut);padding:8px 12px;font:inherit;font-size:14px;cursor:pointer;min-height:36px}
+.seg .on{background:var(--b3);color:var(--ink)}
+.split{display:grid;grid-template-columns:minmax(0,1fr)}
+@media(min-width:1180px){.split{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr)}}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:10px 9px;border-bottom:1px solid var(--b3);vertical-align:middle;font-variant-numeric:tabular-nums}
+th{font-size:13px;font-weight:600;color:var(--mut);white-space:nowrap}
+th button{background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0}
+th button[aria-sort]::after{content:" ↓";color:var(--pri)}
+.list tr.row{cursor:pointer}
+.list tr.row:hover{background:#1a1a1f}
+.list tr.sel{background:#1d1e2b;box-shadow:inset 3px 0 0 var(--pri)}
+.list tr.off td:not(:first-child){opacity:.42}
+.nm{font-weight:600}
+.nm small{display:block;font-weight:400;font-size:13px;color:var(--mut)}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:2px 7px;border-radius:99px;background:var(--b3);color:var(--ink);white-space:nowrap}
+.chip.cron{color:var(--warn)}.chip.adapter{color:var(--sec)}.chip.manual{color:var(--mut)}
+.num{text-align:right;white-space:nowrap}
+.rate{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.rate i{display:block;width:46px;height:6px;border-radius:3px;background:var(--b3);overflow:hidden}
+.rate i b{display:block;height:100%}
+.sw{appearance:none;width:38px;height:22px;border-radius:11px;background:var(--b3);position:relative;cursor:pointer;border:0;flex:none;transition:background .15s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#77777f;transition:transform .15s,background .15s}
+.sw:checked{background:#3b3f73}.sw:checked::after{transform:translateX(16px);background:var(--pri)}
+.swl{display:inline-flex;align-items:center;min-height:44px;cursor:pointer}
+svg.sp{display:block;width:80px;height:24px}
+@media(prefers-reduced-motion:reduce){.sw,.sw::after{transition:none}}
+
+/* detail */
+.det{border-top:1px solid var(--b3);padding:18px;background:var(--b2)}
+@media(min-width:1180px){.det{border-top:0;border-left:1px solid var(--b3)}}
+.dh{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.dh h3{font-size:22px;margin:0}
+.dh .grow{flex:1}
+.btn{display:inline-flex;align-items:center;gap:6px;background:var(--pri);color:#111113;border:0;border-radius:6px;padding:0 14px;min-height:40px;font:600 14px system-ui,sans-serif;cursor:pointer;text-decoration:none}
+.btn.ghost{background:var(--b3);color:var(--ink)}
+.kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:16px}
+.kpis div{background:var(--bg);border:1px solid var(--b3);border-radius:8px;padding:10px 12px}
+.kpis b{display:block;font-size:22px;line-height:1.15;font-variant-numeric:tabular-nums}
+.kpis span{font-size:13px;color:var(--mut)}
+.kpis .gap{color:var(--err)}
+.stack{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--b3);margin:6px 0 6px}
+.stack b{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mut);margin-bottom:16px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px}
+.hb{display:grid;grid-template-columns:minmax(0,8.5em) minmax(0,1fr) auto;gap:6px 10px;align-items:center;font-size:14px;margin-bottom:16px}
+.hb i{display:block;height:10px;border-radius:3px;background:var(--pri)}
+.hb em{font-style:normal;color:var(--mut);font-variant-numeric:tabular-nums;text-align:right}
+.vt td,.vt th{padding:7px 8px;font-size:14px}
+.vt .best{color:var(--ok)}
+.d{font-size:12px;margin-left:4px}.d.up{color:var(--err)}.d.dn{color:var(--ok)}.d.upg{color:var(--ok)}.d.dng{color:var(--err)}
+.cell{display:flex;align-items:center;gap:6px;justify-content:flex-end}
+.cell i{display:block;height:6px;border-radius:3px;background:var(--sec);opacity:.7}
+.empty{padding:40px 10px;text-align:center;color:var(--mut)}
+.note{font-size:13px;color:var(--mut);padding:10px 14px;border-top:1px solid var(--b3)}
+.sec2{background:var(--b2);border-block:1px solid var(--b3)}
+
+/* stats catalogue */
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:14px;margin-top:18px}
+.card{background:var(--bg);border:1px solid var(--b3);border-radius:10px;padding:16px}
+.card h3{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.card p{font-size:15px;margin:0;color:#c9c9d3}
+.tag{font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px}
+.have{background:#173225;color:var(--ok)}.need{background:#3a2a12;color:var(--gate)}.new{background:#262a4d;color:var(--pri)}
+.grp{margin-top:30px}
+.grp>h3{font-size:19px}
+
+/* decisions + plan */
+.dec{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px;margin-top:16px}
+.dec div{border-top:3px solid var(--pri);padding-top:12px}
+.dec div:nth-child(2){border-color:var(--sec)}.dec div:nth-child(3){border-color:var(--warn)}.dec div:nth-child(4){border-color:var(--hum)}
+.dec p{font-size:15px}
+.steps{display:grid;gap:10px;margin-top:16px}
+.step{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px;align-items:start;background:var(--b2);border:1px solid var(--b3);border-radius:10px;padding:14px 16px}
+.step .n{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:var(--b3);font-weight:700}
+.step p{margin:2px 0 0;font-size:15px;color:#c9c9d3}
+.who{font-size:12px;margin-left:6px}
+pre{background:var(--b2);border:1px solid var(--b3);border-radius:8px;padding:14px;font:13px/1.5 ui-monospace,Menlo,monospace;overflow-x:auto;margin:12px 0 0}
+@media(max-width:600px){table{font-size:13px}.hide-s{display:none}th,td{padding:9px 7px}}
+</style>
+</head>
+<body>
+
+<section class="band">
+<div class="in">
+<h1>Flows: one page that shows which Flows earn their keep</h1>
+<p class="lede">The current Flows page becomes <b>Editor</b>. The new <b>Flows</b> page lists every Flow with an on/off switch, a jump to the editor, and how it is doing: Runs, success, time, cost, and how those moved from version to version. Below is a working mock-up with example numbers.</p>
+
+<div class="find">
+<div class="hot"><b>58%</b><span>of Ticket to PR's $1,193 went on Runs that didn't succeed</span></div>
+<div><b>$15.10</b><span>per successful Ticket to PR Run, against $6.45 per Run</span></div>
+<div><b>69%</b><span>of Ticket to PR's cost is its build Node</span></div>
+<div><b>0</b><span>tokens recorded: fl0 keeps cost but not tokens yet</span></div>
+</div>
+
+<div class="app" id="app">
+  <div class="bar">
+    <span class="logo">fl<i>0</i></span>
+    <div class="tabs" role="list"><span class="on" role="listitem">Flows</span><span role="listitem">Editor</span><span role="listitem">Runs</span><span role="listitem">Logs</span></div>
+    <div class="seg" role="group" aria-label="Period">
+      <button id="p7" type="button">7 days</button><button id="p30" type="button" class="on">All</button>
+    </div>
+    <input id="q" type="search" placeholder="Find a Flow" aria-label="Find a Flow">
+  </div>
+  <div class="split">
+    <div class="scroll list">
+      <table>
+        <thead><tr>
+          <th><span class="hide-s">On</span></th>
+          <th><button type="button" data-k="name">Flow</button></th>
+          <th class="hide-s">Runs per day</th>
+          <th class="num"><button type="button" data-k="runs">Runs</button></th>
+          <th class="num"><button type="button" data-k="rate">Success</button></th>
+          <th class="num hide-s"><button type="button" data-k="med">Median time</button></th>
+          <th class="num"><button type="button" data-k="avg" aria-sort="descending">Avg cost</button></th>
+        </tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <div class="det" id="det" aria-live="polite"></div>
+  </div>
+  <div class="note">Example data over 12 days. Switches and sorting work in this mock-up; "7 days" filters the per-day activity. Tokens are left out until fl0 records them.</div>
+</div>
+</div>
+</section>
+
+<nav class="toc"><a href="#stats">Stats worth showing</a><a href="#decide">Decisions</a><a href="#data">Data and API</a><a href="#plan">Build plan</a></nav>
+
+<section class="band sec2" id="stats">
+<div class="in">
+<h2>Stats worth showing, and which ones fl0 already has</h2>
+<p class="mut">The data's already there for most of these; tokens and a few others need fl0 to record more.</p>
+<div id="cat"></div>
+</div>
+</section>
+
+<section class="band" id="decide">
+<div class="in">
+<h2>Four decisions to settle before building</h2>
+<div class="dec">
+  <div><h3>Off means no new Runs from its trigger</h3><p>A Flow switched off stops its trigger: no cron ticks, no adapter events start Runs. Runs already going or waiting carry on, and Start Run on the canvas still works, marked "off". The watcher reads the switch before each Run, which FL0-172's reload makes possible.</p></div>
+  <div><h3>The switch lives in this fl0, not in the Flow file</h3><p>Switching a Flow off is a local, operational choice, like pausing a job. Putting it in the Flow file would make every pause a pull request. Store it in the database beside the Flow's history, show who switched it and when, and let <code>fl0.yaml</code> set a folder's defaults.</p></div>
+  <div><h3>Flows becomes the home page; Editor opens a Flow</h3><p>The header gets Flows · Editor · Runs · Logs. A row's Open goes to <code>#editor-&lt;id&gt;</code>; Editor with no Flow picked shows the last one opened. Runs on a Flow's row link to the Runs page filtered to it.</p></div>
+  <div><h3>Record tokens on every agent Node</h3><p>Token use needs the SDK's <code>usage</code> (input, output, cache read and write) saved on <code>node.finished</code>, for Claude and ChatGPT Nodes alike. Old Runs show "—", not zero. Cache hit rate then comes for free.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band sec2" id="data">
+<div class="in">
+<h2>One endpoint feeds the page, from the same events</h2>
+<p>Nothing new is stored except tokens and the switch. Stats are built from events like the Runs list, and FL0-189's per-Run summary makes them cheap: each figure becomes a query over one row per Run, not 150,000 events.</p>
+<pre>GET /api/flows/stats?days=30
+[{ id, name, version, enabled, trigger: { kind: "cron", detail: "*/15 * * * *" },
+   runs, byStatus: { succeeded, failed, stuck, stopped, running },
+   timeSec: { median, p90 }, costUsd: { total, avg, perSuccess, wasted },
+   tokens?: { input, output, cacheRead }, perDay: [n, …], lastRunAt,
+   versions: [{ version, runs, successRate, medianSec, avgCostUsd }],
+   nodes: [{ id, type, costUsd, failures }], endings: [{ reason, runs }] }]
+
+POST /api/flows/:id/enabled   { enabled: false }   → 200 { enabled, by, at }</pre>
+</div>
+</section>
+
+<section class="band" id="plan">
+<div class="in">
+<h2>Build plan: five tickets, the first two by hand</h2>
+<div class="steps" id="steps"></div>
+<p class="small" style="margin-top:14px">Designs for each screen go in <code>docs/designs/flows-page/</code> and are attached to the tickets, as for the earlier canvas work.</p>
+</div>
+</section>
+
+<script>
+{
+const DAYS = ["10","11","12","13","14","15","16","17","18","19","20","21"]
+const F = [
+  { id:"ticket-to-pr", name:"Ticket to PR", v:22, nodes:52, trig:["adapter","tracker · issue.queue"], on:true, runs:185,
+    st:{succeeded:79,failed:68,stopped:25,stuck:12,running:1}, med:15.7, p90:48.4, total:1192.81, avg:6.45, wasted:691.12, budget:50,
+    days:{10:54,11:10,15:5,17:14,18:17,19:37,20:47,21:1},
+    vers:[[13,6,6.8,2.96,67],[15,29,15.3,7.09,38],[16,14,0.1,1.8,0],[17,23,31.2,10.37,52],[20,11,1.6,4.2,0],[21,5,3.3,0.22,0],[22,14,88.5,13.13,57]],
+    nodesC:[["build",825.35],["code-review",122.87],["review",115.36],["triage",72.29],["browser-review",43.32],["score",13.63]],
+    ends:[["Run budget of $13 spent",11],["Triage gave no answer (usage limit)",11],["Out of review rounds",15],["Stopped by a person",6]],
+    extra:"96 of 185 Runs went round a review loop at least once" },
+  { id:"pr-merge", name:"PR merge", v:7, nodes:35, trig:["adapter","github · pr.review"], on:true, runs:97,
+    st:{succeeded:92,failed:4,stopped:1}, med:0.2, p90:3.4, total:8.15, avg:0.08, wasted:1.49, budget:4,
+    days:{10:13,11:5,15:7,17:13,18:17,19:17,20:21,21:4},
+    vers:[[1,4,0.1,0,100],[2,11,0.1,0.03,100],[3,3,0.2,0,100],[6,9,0.2,0,89],[7,70,0.2,0.11,94]],
+    nodesC:[["resolve",8.15]], ends:[["GitHub refused the merge",3],["PR head moved during rebase",1],["Stopped by a person",1]] },
+  { id:"pick-next", name:"Pick next", v:2, nodes:20, trig:["cron","every 15 min"], on:true, runs:488,
+    st:{succeeded:476,failed:10,stopped:2}, med:0.02, p90:0.03, total:17.27, avg:0.04, wasted:3.04, budget:1.5,
+    days:{15:36,16:77,17:60,18:87,19:95,20:95,21:38},
+    vers:[[2,488,0.02,0.04,98]], nodesC:[["pick",17.27]],
+    ends:[["Board couldn't be read",5],["Pick gave no answer",3],["Pick hit its Node budget",2],["Stopped by a person",2]] },
+  { id:"research", name:"Research", v:3, nodes:5, trig:["cron","daily at 12:00"], on:true, runs:12,
+    st:{succeeded:6,failed:4,stopped:2}, med:1.4, p90:1.8, total:7.06, avg:0.59, wasted:0.8, budget:4,
+    days:{10:2,11:1,12:1,13:1,14:1,15:1,16:1,17:1,18:1,19:1,20:1},
+    vers:[[1,6,0.6,0.44,33],[2,1,1.8,0.95,100],[3,5,1.7,0.69,60]], nodesC:[["research",7.06]],
+    ends:[["Backlog couldn't be read",2],["Research gave no answer",2],["fl0 ended mid-Run",1]] },
+  { id:"bug-to-pr", name:"Bug to PR", v:6, nodes:16, trig:["adapter","tracker · issue.ready"], on:false, runs:8,
+    st:{succeeded:2,failed:5,stopped:1}, med:6.5, p90:9.2, total:9.02, avg:1.13, wasted:4.96, budget:5,
+    days:{18:3,19:4,20:1}, vers:[[4,3,0,0,0],[5,2,7.9,2.26,0],[6,3,9.2,1.5,67]],
+    nodesC:[["fix",5.59],["triage",3.43]], ends:[["No worktree could be made",3],["PR couldn't be opened",2],["Stopped by a person",1]] },
+  { id:"agent-smoke", name:"Agent smoke", v:3, nodes:4, trig:["manual","Start Run"], on:true, runs:16,
+    st:{succeeded:15,failed:1}, med:0.1, p90:0.1, total:0.05, avg:0.003, wasted:0, budget:0.5,
+    days:{10:16}, vers:[[1,16,0.1,0,94]], nodesC:[["remember",0.05]], ends:[["Agent gave no answer",1]] },
+  { id:"self-check", name:"Self check", v:4, nodes:4, trig:["manual","Start Run"], on:true, runs:0,
+    st:{}, med:null, p90:null, total:0, avg:null, wasted:0, budget:1, days:{}, vers:[], nodesC:[], ends:[] },
+]
+const COL = { succeeded:"var(--ok)", failed:"var(--err)", stopped:"var(--gate)", stuck:"var(--hum)", running:"var(--pri)" }
+let sel = "ticket-to-pr", sortK = "avg", period = 12, query = ""
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]))
+const usd = n => n == null ? "—" : n >= 100 ? "$" + Math.round(n).toLocaleString() : n >= 1 ? "$" + n.toFixed(2) : n >= 0.01 ? "$" + n.toFixed(2) : n > 0 ? "<$0.01" : "$0"
+const mins = m => m == null ? "—" : m < 1 ? Math.round(m * 60) + "s" : m < 60 ? m.toFixed(1) + "m" : Math.floor(m / 60) + "h " + Math.round(m % 60) + "m"
+const rate = f => f.runs ? Math.round(100 * (f.st.succeeded || 0) / f.runs) : null
+const rateCol = r => r == null ? "var(--b3)" : r >= 85 ? "var(--ok)" : r >= 50 ? "var(--warn)" : "var(--err)"
+const series = f => DAYS.slice(-period).map(d => f.days[+d] || 0)
+
+function spark(f) {
+  const s = series(f), max = Math.max(1, ...s), w = 80, h = 24, bw = w / s.length
+  const bars = s.map((n, i) => n ? `<rect x="${(i * bw + 1).toFixed(1)}" y="${(h - Math.max(2, n / max * h)).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${Math.max(2, n / max * h).toFixed(1)}" rx="1" fill="${f.on ? "var(--sec)" : "#555"}"/>` : `<rect x="${(i * bw + 1).toFixed(1)}" y="${h - 1}" width="${(bw - 2).toFixed(1)}" height="1" fill="var(--b3)"/>`).join("")
+
+  return `<svg class="sp" viewBox="0 0 ${w} ${h}" role="img" aria-label="${s.reduce((a, b) => a + b, 0)} Runs in ${period} days">${bars}</svg>`
+}
+
+function rows() {
+  const key = { name: f => f.name, runs: f => -f.runs, rate: f => -(rate(f) ?? -1), med: f => -(f.med ?? -1), avg: f => -(f.avg ?? -1) }[sortK]
+  const list = F.filter(f => (f.name + " " + f.id).toLowerCase().includes(query)).sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0)
+  document.getElementById("rows").innerHTML = list.length ? list.map(f => {
+    const r = rate(f)
+
+    return `<tr class="row${f.id === sel ? " sel" : ""}${f.on ? "" : " off"}" data-id="${esc(f.id)}" tabindex="0">
+      <td><label class="swl" title="${f.on ? "On: its trigger starts Runs" : "Off: its trigger starts no Runs"}"><input class="sw" type="checkbox" id="sw-${esc(f.id)}" data-sw="${esc(f.id)}" ${f.on ? "checked" : ""} aria-label="${esc(f.name)} on"></label></td>
+      <td><div class="nm">${esc(f.name)}<small>v${f.v} · <span class="chip ${f.trig[0]}">${esc(f.trig[1])}</span></small></div></td>
+      <td class="hide-s">${spark(f)}</td>
+      <td class="num">${f.runs.toLocaleString()}</td>
+      <td class="num"><span class="rate">${r == null ? "—" : r + "%"}<i><b style="width:${r ?? 0}%;background:${rateCol(r)}"></b></i></span></td>
+      <td class="num hide-s">${mins(f.med)}</td>
+      <td class="num">${usd(f.avg)}</td>
+    </tr>`
+  }).join("") : `<tr><td colspan="7" class="empty">No Flow matches “${esc(query)}”.</td></tr>`
+  document.querySelectorAll("th button").forEach(b => b.dataset.k === sortK ? b.setAttribute("aria-sort", "descending") : b.removeAttribute("aria-sort"))
+}
+
+// Only between versions with 5 Runs or more each, where a change means something.
+function delta(a, b, lowerIsBetter, n, m) {
+  if (!a || !b || n < 5 || m < 5) return ""
+  const pct = Math.round((a - b) / b * 100)
+  if (Math.abs(pct) < 5) return ""
+  const shown = Math.abs(pct) >= 100 ? ((r => r >= 10 ? Math.round(r) : r.toFixed(1))(a / b >= 1 ? a / b : b / a)) + "×" : Math.abs(pct) + "%"
+  const good = lowerIsBetter ? pct < 0 : pct > 0
+
+  return `<span class="d ${good ? "dn" : "up"}">${pct > 0 ? "▲" : "▼"}${shown}</span>`
+}
+
+function detail() {
+  const f = F.find(x => x.id === sel), el = document.getElementById("det")
+  if (!f) { el.innerHTML = ""; return }
+  const head = `<div class="dh"><div class="grow"><h3>${esc(f.name)}</h3><div class="small">${esc(f.id)} · v${f.v} · ${f.nodes} Nodes · budget ${usd(f.budget)} a Run · ${f.on ? "on" : "<b style='color:var(--gate)'>off</b>"}</div></div>
+    <a class="btn" href="#plan" title="Opens the Editor on this Flow">Open in Editor →</a><a class="btn ghost" href="#plan">Runs</a></div>`
+  if (!f.runs) { el.innerHTML = head + `<div class="empty">Never run.<br><button class="btn" type="button" style="margin-top:12px">▶ Start Run</button></div>`; return }
+
+  const ok = f.st.succeeded || 0, per = ok ? f.total / ok : null
+  const kpis = `<div class="kpis">
+    <div><b>${f.runs}</b><span>Runs</span></div>
+    <div><b style="color:${rateCol(rate(f))}">${rate(f)}%</b><span>succeeded</span></div>
+    <div><b>${mins(f.med)}</b><span>median · p90 ${mins(f.p90)}</span></div>
+    <div><b>${usd(f.total)}</b><span>spent · ${usd(f.avg)} a Run</span></div>
+    <div><b>${usd(per)}</b><span>per success</span></div>
+    <div><b class="${f.wasted / f.total > .3 ? "gap" : ""}">${f.total ? Math.round(f.wasted / f.total * 100) : 0}%</b><span>spent on Runs that failed</span></div>
+  </div>`
+  const tot = Object.values(f.st).reduce((a, b) => a + b, 0)
+  const order = ["succeeded", "failed", "stopped", "stuck", "running"].filter(k => f.st[k])
+  const outcome = `<h3>How Runs end</h3><div class="stack">${order.map(k => `<b style="width:${f.st[k] / tot * 100}%;background:${COL[k]}" title="${k}: ${f.st[k]}"></b>`).join("")}</div>
+    <div class="legend">${order.map(k => `<span><i style="background:${COL[k]}"></i>${f.st[k]} ${k}</span>`).join("")}</div>`
+
+  const best = f.vers.length > 1 ? f.vers.filter(v => v[1] >= 5).reduce((a, b) => (b[4] > a[4] || (b[4] === a[4] && b[3] < a[3]) ? b : a), f.vers[0]) : null
+  const vrows = f.vers.slice().reverse().map((v, i, arr) => {
+    const p = arr.slice(i + 1).find(x => x[1] >= 5)
+
+    return `<tr><td>v${v[0]}${best && v[0] === best[0] ? ` <span class="tag have">best</span>` : ""}${v[0] === f.v ? ` <span class="tag new">live</span>` : ""}</td>
+      <td class="num">${v[1]}</td>
+      <td class="num">${v[4]}%${p ? delta(v[4], p[4], false, v[1], p[1]) : ""}</td>
+      <td class="num">${mins(v[2])}${p ? delta(v[2], p[2], true, v[1], p[1]) : ""}</td>
+      <td class="num">${usd(v[3])}${p ? delta(v[3], p[3], true, v[1], p[1]) : ""}</td></tr>`
+  }).join("")
+  const vt = `<h3>By version</h3><div class="scroll"><table class="vt"><thead><tr><th>Version</th><th class="num">Runs</th><th class="num">Success</th><th class="num">Median</th><th class="num">Avg cost</th></tr></thead><tbody>${vrows}</tbody></table></div>
+    <p class="small" style="margin:6px 0 16px">▲▼ against the last version with 5 Runs or more; red is worse. "Best" needs 5 Runs too.</p>`
+
+  const maxN = Math.max(...f.nodesC.map(n => n[1]), .01)
+  const nodes = f.nodesC.length ? `<h3>Where the money goes</h3><div class="hb">${f.nodesC.map(n => `<span>${esc(n[0])}</span><i style="width:${n[1] / maxN * 100}%"></i><em>${usd(n[1])}</em>`).join("")}</div>` : ""
+  const maxE = Math.max(...f.ends.map(e => e[1]), 1)
+  const ends = f.ends.length ? `<h3>Why Runs don't succeed</h3><div class="hb">${f.ends.map(e => `<span>${esc(e[0])}</span><i style="width:${e[1] / maxE * 100}%;background:var(--err)"></i><em>${e[1]}</em>`).join("")}</div>` : ""
+
+  el.innerHTML = head + kpis + outcome + vt + nodes + ends + (f.extra ? `<p class="small">${esc(f.extra)}.</p>` : "")
+}
+
+const CAT = [
+  ["Health at a glance", [
+    ["Success rate, with its trend", "have", "Share of finished Runs that succeeded, and whether the last 7 days are better or worse than the 7 before."],
+    ["How Runs end", "have", "Succeeded, failed, stopped, stuck: one stacked bar, so a Flow that is often stopped by hand stands out from one that fails."],
+    ["Last Run and next Run", "have", "When it last ran and how that went; for a cron trigger, when it runs next. A Flow that has gone quiet shows it."],
+    ["Runs going and waiting", "have", "Live counts, with waiting split out: a Flow waiting on people is a different problem from a slow one."],
+  ]],
+  ["Time", [
+    ["Median and p90 time", "have", "The median says what a Run usually takes; p90 says how bad the slow ones get. Averages hide both."],
+    ["Working time against waiting time", "have", "Time spent waiting on a person (human Nodes, questions) taken out, so a Flow isn't blamed for a slow answer."],
+    ["Time by Node", "have", "Which Node the time goes to, from node.started to node.finished, summed across visits."],
+  ]],
+  ["Money and tokens", [
+    ["Cost per success", "have", "Total spend divided by successful Runs: what one merged PR or one finished job really costs, failures included."],
+    ["Spend on failed Runs", "have", "Money spent on Runs that didn't succeed. Ticket to PR's is 58%: the clearest saving on the board."],
+    ["Where the money goes", "have", "Cost by Node, and by model. For Ticket to PR, build is 69%."],
+    ["Budget headroom", "have", "How close Runs come to their budget, and how many hit it (11 Ticket to PR Runs stopped at $13)."],
+    ["Tokens in and out, cache hits", "need", "Needs agent Nodes to record the SDK's usage. Cache hit rate shows whether prompts are reused well."],
+  ]],
+  ["Quality and loops", [
+    ["Review rounds", "have", "How often a Run went back round a review loop: 96 of 185 Ticket to PR Runs did at least once."],
+    ["Why Runs don't succeed", "have", "Ending reasons grouped: budget spent, usage limit, out of review rounds, stopped. Each links to the Runs."],
+    ["Failing Nodes", "have", "Which Node fails most (triage, 22 times, mostly usage limits), with retries alongside."],
+    ["PRs merged", "new", "For Flows that open PRs: how many merged, and how long after the Run. Needs the scorecard's PR lookup (FL0-81)."],
+  ]],
+  ["Versions", [
+    ["Version against version", "have", "Runs, success, median time and average cost per version, with the change from the one before and the best marked."],
+    ["Change markers on the trend", "have", "A dot on the daily chart where a new version went live, so a jump in cost lines up with the change that caused it."],
+  ]],
+]
+document.getElementById("cat").innerHTML = CAT.map(([g, items]) => `<div class="grp"><h3>${g}</h3><div class="cards">${items.map(([t, s, d]) => `<div class="card"><h3>${t} <span class="tag ${s}">${{ have: "data's there", need: "needs recording", new: "needs a lookup" }[s]}</span></h3><p>${d}</p></div>`).join("")}</div></div>`).join("")
+
+const STEPS = [
+  ["Agent Nodes record their tokens", "Save the SDK's usage on node.finished for Claude and ChatGPT Nodes. Touches executors/agent.ts, which Runs can't change.", "by hand"],
+  ["A Flow can be switched off", "The on/off state in the database with who and when, POST /api/flows/:id/enabled, the watcher skipping an off Flow's trigger, fl0.yaml defaults, and `fl0 flows on|off`. Needs an ADR.", "by hand"],
+  ["GET /api/flows/stats", "Every figure above from events, per period, built on FL0-189's per-Run summary so it stays fast.", "a Run"],
+  ["The Flows page", "The list with switches, sparklines, sorting and search; the detail panel; the header becoming Flows · Editor · Runs · Logs; Open in Editor and Runs links.", "a Run"],
+  ["Trends and markers", "The daily trend with version markers, 7-day comparisons, and tokens once step 1 has data.", "a Run"],
+]
+document.getElementById("steps").innerHTML = STEPS.map(([t, d, w], i) => `<div class="step"><span class="n">${i + 1}</span><div><b>${t}</b><span class="tag ${w === "by hand" ? "need" : "new"} who">${w}</span><p>${esc(d)}</p></div></div>`).join("")
+
+const pick = id => { sel = id; rows(); detail() }
+document.getElementById("rows").addEventListener("click", e => {
+  const sw = e.target.closest("[data-sw]")
+  if (sw) { const f = F.find(x => x.id === sw.dataset.sw); f.on = sw.checked; rows(); detail(); return }
+  if (e.target.closest(".swl")) return
+  const tr = e.target.closest("tr[data-id]")
+  if (tr) pick(tr.dataset.id)
+})
+document.getElementById("rows").addEventListener("keydown", e => {
+  const tr = e.target.closest("tr[data-id]")
+  if (tr && (e.key === "Enter" || e.key === " ") && !e.target.matches("input")) { e.preventDefault(); pick(tr.dataset.id); document.querySelector(`tr[data-id="${CSS.escape(tr.dataset.id)}"]`)?.focus() }
+})
+document.querySelectorAll("th button").forEach(b => b.addEventListener("click", () => { sortK = b.dataset.k; rows() }))
+document.getElementById("q").addEventListener("input", e => { query = e.target.value.trim().toLowerCase(); rows() })
+const setP = (n, id) => { period = n; document.querySelectorAll(".seg button").forEach(b => b.classList.toggle("on", b.id === id)); rows() }
+document.getElementById("p7").addEventListener("click", () => setP(7, "p7"))
+document.getElementById("p30").addEventListener("click", () => setP(12, "p30"))
+
+addEventListener("claude:export", e => e.detail.setRows("#rows", F.map(f => ({ Flow: f.name, Id: f.id, On: f.on ? "yes" : "no", Trigger: f.trig[1], Runs: f.runs, Success: rate(f) == null ? "—" : rate(f) + "%", "Median time": mins(f.med), "Avg cost": usd(f.avg), "Total spent": usd(f.total) }))))
+
+rows()
+detail()
+}
+</script>
+</body>
+</html>

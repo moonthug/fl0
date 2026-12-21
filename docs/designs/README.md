@@ -47,3 +47,13 @@ The examples are made up (`PROJ-12`, `acme/widgets`, `build-bot`, `sam`); use ge
 - `compare-runs/01-runs-pick-two.png`: FL0-186, the Runs page with two Runs ticked and Compare.
 - `compare-runs/02-compare-view.png`: FL0-186, the compare view: two Run canvases each lighting its path, the per-Node table with Δ, and the badge when the versions differ.
 - `compare-runs/03-node-outputs.png`: FL0-186, a row opened: that Node's output for both Runs side by side, with a line diff.
+
+## flows-page: FL0-191, FL0-195, FL0-196
+
+`flows-page/index.html` is the whole design report: the mock-up, the stats worth showing, the decisions and the build plan. Its numbers are examples.
+
+- `flows-page/01-flows-list.png`: FL0-195, the Flows page: on/off switch, trigger chip, Runs per day, success bar, median time and average cost per Flow; the picked Flow's panel with its six figures, how Runs end, and the version table.
+- `flows-page/02-healthy-flow.png`: FL0-195, a Flow that mostly succeeds: no change arrows between versions with fewer than 5 Runs.
+- `flows-page/03-switched-off.png`: FL0-193, FL0-195, a Flow switched off: its row dimmed, "off" in its panel, its stats still shown. Also where the money goes, and why Runs don't succeed.
+- `flows-page/04-never-run.png`: FL0-195, a Flow that has never run: "Never run" and Start Run.
+- `flows-page/05-narrow.png`: FL0-195, at 400 wide: the panel below the list, the table scrolling inside its box.

@@ -238,11 +238,13 @@ describe("fl0-ticket-to-pr", () => {
     expect(validateFlow(flowJson, { adapters })).toMatchObject({ ok: true })
   })
 
-  it("works the Todo queue for fl0-bot, five tickets at a time, instead of waiting for a ticket to be moved", () => {
+  // One at a time: parallel Runs on one repo kept conflicting with each other.
+  it("works the Todo queue for fl0-bot one ticket at a time, instead of waiting for a ticket to be moved", () => {
     expect(flowJson.nodes.find((n: { id: string }) => n.id === "ready")).toMatchObject({
       event: "issue.queue",
-      config: { project: "FL0", delegate: "fl0-bot", concurrency: "5" },
+      config: { project: "FL0", delegate: "fl0-bot", concurrency: "1" },
     })
+    expect(flowJson.policy.maxRuns).toBe(1)
   })
 
   const browserReject = () => ({ ...reject(), screenshots: ["/tmp/review/1-quiet.png"] })
