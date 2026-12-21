@@ -1068,8 +1068,8 @@ describe("push", { timeout: 20_000 }, () => {
   function recordingGit(fails = false, { swap = true, env: extra = {} as Record<string, string> } = {}) {
     const calls: { args: string[]; env: Record<string, string> }[] = []
     const git: Git = async (args, env, opts) => {
-      // The read of what a push would publish comes before every push; its own tests look at it.
-      if (args[2] !== "log") calls.push({ args, env })
+      // What a push would publish and replace is read before every push; those reads have their own tests.
+      if (!["log", "ls-remote", "merge-base"].includes(args[2]!)) calls.push({ args, env })
       if (fails) return { exitCode: 128, stdout: "", stderr: `fatal: auth failed for ${TOKEN} (${BASIC})` }
       try {
         const out = execFileSync("git", args.map(a => swap && a.startsWith("https://github.com/") ? bare : a), { env: { ...process.env, ...env, ...extra }, stdio: "pipe" })
@@ -1308,6 +1308,30 @@ describe("push", { timeout: 20_000 }, () => {
 
       await expect(push()).rejects.toThrow("github: push won't publish screenshots/home.png: screenshots go on the pull request through publishImages, not into the repo")
       expect(pushed()).toBe("")
+    })
+
+    it("is a rewritten branch: it says so itself, before git is asked to push", async () => {
+      sh(work, "commit", "-q", "--allow-empty", "-m", "work")
+      sh(work, "push", "-q", bare, "HEAD:refs/heads/a")
+      const remote = sh(bare, "rev-parse", "refs/heads/a").trim()
+      // As a squash or a rebase onto a moved main leaves it.
+      sh(work, "commit", "-q", "--amend", "--allow-empty", "-m", "squashed")
+      const { git, calls } = recordingGit()
+
+      const err = await runOp(adapter([], { fetch: stubApi(appRoutes()).fetch, git }).github, "push", { path: work, branch: "a" }).catch((e: Error) => e)
+
+      expect((err as Error).message).toBe(`github: push won't replace a: HEAD doesn't contain ${remote.slice(0, 7)}, its head on GitHub, so the branch was rewritten (a rebase, squash or amend) or is behind. Bring commits in with git merge; only \`force\` replaces a branch`)
+      expect(calls.some(c => c.args[2] === "push")).toBe(false)
+      expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(remote)
+    })
+
+    it("is an image added under a screenshots/ folder anywhere in the repo", async () => {
+      mkdirSync(join(work, "docs", "screenshots"), { recursive: true })
+      writeFileSync(join(work, "docs", "screenshots", "home.png"), "png")
+      sh(work, "add", "-f", "docs")
+      sh(work, "commit", "-q", "-m", "work")
+
+      await expect(push()).rejects.toThrow("github: push won't publish docs/screenshots/home.png")
     })
 
     it("is an image under screenshots/ with commits signed through the API either", async () => {

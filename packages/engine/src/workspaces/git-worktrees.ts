@@ -63,7 +63,7 @@ export class GitWorktrees implements Workspaces {
     const identity = await this.options.identity?.().catch(() => undefined)
     if (this.options.identity) commitAs(identity)
     // Work from earlier runs takes in the base by a merge, never a rebase: the branch only moves forward, so a plain push of it can't be rejected.
-    if (identity && (kept || fromRemote || carryOn)) await mergeBase(path, base, identity)
+    const merge = identity && (kept || fromRemote || carryOn) ? await mergeBase(path, base, identity) : undefined
 
     try {
       await this.install(path)
@@ -74,6 +74,9 @@ export class GitWorktrees implements Workspaces {
       if (!existed) await git(repo, ["branch", "-D", branch])
       throw err
     }
+
+    // A merge that conflicts starts again once dependencies are in, from files install could read, and waits for the run's agent to resolve it.
+    if (merge === "conflicts") await mergeBase(path, base, identity!, true)
 
     const start = (await git(path, ["rev-parse", "HEAD"])).stdout
 
@@ -190,13 +193,21 @@ async function ownCommits(repo: string, branch: string, base: string): Promise<n
   return Number((await git(repo, ["rev-list", "--count", branch, ...remote, "--not", base, `--exclude=*/${branch}`, "--remotes"])).stdout)
 }
 
-// Merges the base into the branch as the App, keeping every commit the PR has; one that conflicts is undone, and the branch stays as it was.
-async function mergeBase(path: string, base: string, identity: { name: string; email: string }) {
-  if ((await git(path, ["merge-base", "--is-ancestor", base, "HEAD"], false)).exitCode === 0) return
+// Merges the base into the branch as the App, keeping every commit the PR has. One that conflicts is undone unless told to leave it in progress.
+async function mergeBase(path: string, base: string, identity: { name: string; email: string }, leave = false): Promise<"merged" | "conflicts" | undefined> {
+  const merging = async () => (await git(path, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], false)).exitCode === 0
+  // A merge an earlier run left holds what its agent resolved so far.
+  if (await merging()) return undefined
+  if ((await git(path, ["merge-base", "--is-ancestor", base, "HEAD"], false)).exitCode === 0) return undefined
 
   const env = { GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email }
   const merged = await git(path, ["-c", "commit.gpgsign=false", "merge", "--quiet", "--no-edit", base], false, env)
-  if (merged.exitCode !== 0) await git(path, ["merge", "--abort"], false)
+  if (merged.exitCode === 0) return "merged"
+  // Refused outright, as over uncommitted work, it changed nothing and there is nothing to hand on.
+  if (!(await merging())) return undefined
+  if (!leave) await git(path, ["merge", "--abort"], false)
+
+  return "conflicts"
 }
 
 // The worktree that has the branch checked out and no live run's lock on it, if any; a removal cut short is finished first.

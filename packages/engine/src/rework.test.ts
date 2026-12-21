@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Flow } from "@fl0/graph"
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { runCommand } from "./executors/command.ts"
 import { commitAs } from "./git-env.ts"
 import { GitWorktrees } from "./workspaces/git-worktrees.ts"
+import { workspaceNote } from "./workspaces/note.ts"
 
 const APP = { name: "acme-app[bot]", email: "1+acme-app[bot]@users.noreply.github.com" }
 const APP_LINE = `${APP.name} <${APP.email}>`
@@ -85,13 +86,72 @@ describe("a rework of a PR that main has moved past", () => {
     expect(new Set(made)).toEqual(new Set([`${APP_LINE}|${APP_LINE}`]))
   })
 
-  it("leaves the branch as it is on GitHub when main conflicts with it, with nothing half merged", async () => {
+  it("hands a merge that conflicts to the build in progress, and the Run still pushes without a rewrite", async () => {
     commit("a.txt", "main's a\n", "Someone else's change to a.txt")
     git(repo, "push", "-q", "origin", "main")
 
     const workspace = await open()
 
+    // Nothing is rewritten: the branch stands at the PR's head, with main's merge waiting on its conflict.
     expect(git(workspace.path, "rev-parse", "HEAD")).toBe(earlier[1])
-    expect(git(workspace.path, "status", "--porcelain")).toBe("")
+    expect(git(workspace.path, "diff", "--name-only", "--diff-filter=U")).toBe("a.txt")
+    const note = await workspaceNote(workspace.path)
+    expect(note).toContain("A merge of origin/main is in progress")
+    expect(note).toContain("- a.txt")
+
+    // The build resolves it, and the Flow's commit concludes the merge as the App.
+    writeFileSync(join(workspace.path, "a.txt"), "both\n")
+    expect((await node(workspace.path, "git add -A && git commit -q -m 'T-1 Add the flag'")).exitCode).toBe(0)
+    git(workspace.path, "push", "-q", "origin", "HEAD:refs/heads/fl0/t-1")
+
+    const head = git(origin, "rev-parse", "refs/heads/fl0/t-1")
+    expect(git(origin, "rev-list", "--parents", "-1", head).split(" ")).toHaveLength(3)
+    expect(git(origin, "log", "-1", "--format=%an <%ae>|%cn <%ce>", head)).toBe(`${APP_LINE}|${APP_LINE}`)
+    for (const sha of earlier) expect(isAncestor(sha, head)).toBe(true)
+    expect(isAncestor(git(origin, "rev-parse", "refs/heads/main"), head)).toBe(true)
+  })
+
+  it("keeps a conflicting merge an earlier Run left in its kept worktree, with what was resolved in it", async () => {
+    commit("a.txt", "main's a\n", "Someone else's change to a.txt")
+    git(repo, "push", "-q", "origin", "main")
+    const worktrees = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, fetchEnv: async () => ({}), identity: async () => APP })
+    const first = await worktrees.open({ runId: "abcdef123456", flow, trigger: { key: "T-1" } })
+    writeFileSync(join(first.path, "a.txt"), "half resolved\n")
+    expect(await worktrees.close(first)).toMatchObject({ removed: false })
+
+    const second = await worktrees.open({ runId: "123456abcdef", flow, trigger: { key: "T-1" } })
+
+    expect(realpathSync(second.path)).toBe(realpathSync(first.path))
+    expect(readFileSync(join(second.path, "a.txt"), "utf8")).toBe("half resolved\n")
+    expect(git(second.path, "rev-parse", "-q", "--verify", "MERGE_HEAD")).toBe(git(origin, "rev-parse", "refs/heads/main"))
+  })
+
+  it("tells every agent in a Run's worktree to merge, never rewrite, and where screenshots go", async () => {
+    const workspace = await open()
+
+    const note = await workspaceNote(workspace.path)
+
+    expect(note).toMatch(/Never rebase, squash, amend or reset/)
+    expect(note).toContain("only with `git merge`")
+    expect(note).toMatch(/screenshots.*`\.fl0\/`.*never commit/i)
+    expect(note).not.toContain("is in progress")
+    // A folder that is no git checkout has no branch to protect.
+    expect(await workspaceNote(dir)).toBe("")
+  })
+
+  it("commits no screenshot a build leaves, even on a PR cut before .gitignore named them", async () => {
+    commit(".gitignore", "screenshots\n.fl0\n", "Ignore screenshots")
+    git(repo, "push", "-q", "origin", "main")
+    const workspace = await open()
+    for (const folder of ["screenshots", "docs/screenshots", ".fl0/review"]) {
+      mkdirSync(join(workspace.path, folder), { recursive: true })
+      writeFileSync(join(workspace.path, folder, "home.png"), "png")
+    }
+    writeFileSync(join(workspace.path, "c.txt"), "c\n")
+
+    // The Flow's own commit step.
+    expect((await node(workspace.path, "git add -A && git commit -q -m work")).exitCode).toBe(0)
+
+    expect(git(workspace.path, "show", "--name-only", "--format=", "HEAD")).toBe("c.txt")
   })
 })

@@ -2,6 +2,7 @@ import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/
 import type { NodeLogEntry } from "../executor.ts"
 import { Guard } from "../guard.ts"
 import { Transcript } from "../executors/transcript.ts"
+import { workspaceNote } from "../workspaces/note.ts"
 import type { AgentRunner, RunnerRequest, RunnerResult } from "./runner.ts"
 
 type ResultMessage = Extract<SDKMessage, { type: "result" }>
@@ -24,7 +25,9 @@ export class ClaudeRunner implements AgentRunner {
     req.signal.addEventListener("abort", abort, { once: true })
 
     try {
-      const messages = this.query({ prompt: req.prompt, options: this.sdkOptions(req, abortController) })
+      // A folder the Run owns has a branch the Flow pushes; a person's own folder is theirs to rebase.
+      const note = req.shared ? "" : await workspaceNote(req.cwd)
+      const messages = this.query({ prompt: note ? `${req.prompt}\n\n${note}` : req.prompt, options: this.sdkOptions(req, abortController) })
       const transcript = new Transcript()
       for await (const message of messages) {
         yield* transcript.entries(message)

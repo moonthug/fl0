@@ -574,7 +574,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           const who = an !== identity.name || ae !== identity.email ? `author is ${an}` : cn !== identity.name || ce !== identity.email ? `committer is ${cn}` : undefined
           // Through the API each commit is made again as the App; pushed by git, it would publish whoever git config named (ADR 0004).
           if (who && signCommits !== "github") throw new Error(`github: push won't publish ${sha} "${subject}": its ${who}, not ${identity.name}`)
-          const shot = files.flatMap(line => (line.startsWith("A\t") ? [line.slice(2)] : [])).find(file => file.startsWith("screenshots/") && IMAGE.test(file))
+          const shot = files.flatMap(line => (line.startsWith("A\t") ? [line.slice(2)] : [])).find(file => /(^|\/)screenshots\//.test(file) && IMAGE.test(file))
           if (shot) throw new Error(`github: push won't publish ${shot}: screenshots go on the pull request through publishImages, not into the repo`)
         }
 
@@ -590,12 +590,14 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
         // --no-verify, because a pre-push hook in the workspace would run with the token in its env.
         const args = ["push", "--no-verify", url, `HEAD:${ref}`]
-        if (input.force) {
-          // A URL has no remote-tracking ref for a bare lease to check, so the lease names the sha the remote has now.
-          // ls-remote matches patterns by tail, so only the line for exactly this ref counts; none means it must not exist yet.
-          const listed = await git("ls-remote", ["ls-remote", url, ref])
-          const sha = listed.split("\n").map(line => line.split("\t")).find(([, name]) => name === ref)?.[0] ?? ""
-          args.push(`--force-with-lease=${ref}:${sha}`)
+        // ls-remote matches patterns by tail, so only the line for exactly this ref counts; none means the branch doesn't exist yet.
+        const listed = await git("ls-remote", ["ls-remote", url, ref])
+        const sha = listed.split("\n").map(line => line.split("\t")).find(([, name]) => name === ref)?.[0] ?? ""
+        // A URL has no remote-tracking ref for a bare lease to check, so the lease names the sha the remote has now.
+        if (input.force) args.push(`--force-with-lease=${ref}:${sha}`)
+        // Said here in words a Run's log can act on, not left to git's "non-fast-forward"; a commit the workspace lacks is no ancestor either.
+        else if (sha && (await client.git(["-C", input.path, "merge-base", "--is-ancestor", sha, "HEAD"], env)).exitCode !== 0) {
+          throw new Error(`github: push won't replace ${branch}: HEAD doesn't contain ${sha.slice(0, 7)}, its head on GitHub, so the branch was rewritten (a rebase, squash or amend) or is behind. Bring commits in with git merge; only \`force\` replaces a branch`)
         }
         await git("push to", args)
         await recordPush(await sameRepo())
