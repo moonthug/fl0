@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type GhResult, type GithubOptions, createGithub } from "@fl0/adapters"
-import { Engine, GitWorktrees, MemoryEventLog, StoreExecutor, basicExecutors } from "@fl0/engine"
+import { Engine, GitWorktrees, MemoryEventLog, StoreExecutor, basicExecutors, commitAs } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -44,6 +44,7 @@ describe("a run that pushes as fl0's GitHub App", { timeout: 60_000 }, () => {
     git(repo, "update-ref", "refs/remotes/origin/main", "main")
   })
   afterEach(() => {
+    commitAs(undefined)
     vi.unstubAllEnvs()
     rmSync(dir, { recursive: true, force: true })
   })
@@ -65,7 +66,9 @@ describe("a run that pushes as fl0's GitHub App", { timeout: 60_000 }, () => {
       },
     })
     const log = new MemoryEventLog()
-    const workspaces = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false })
+    const workspaces = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, identity: app.identity })
+    // As makeEngine does: the Run's commits are the App's.
+    commitAs(app.identity)
     const engine = new Engine({ log, workspaces, executors: { ...basicExecutors, store: new StoreExecutor({ github }) } })
     const runId = engine.start(flow, { key: "FL0-98" })
 

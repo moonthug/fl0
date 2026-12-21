@@ -1,8 +1,10 @@
+import { execFileSync } from "node:child_process"
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import type { NodeLogEntry } from "../executor.ts"
+import { commitAs, commitEnv } from "../git-env.ts"
 import { ChatGptRunner, costOf, type CodexProcess, type SpawnCodex } from "./chatgpt.ts"
 import { drain, type RunnerRequest } from "./runner.ts"
 
@@ -53,6 +55,28 @@ async function run(runner: ChatGptRunner, req = request()) {
 }
 
 describe("ChatGptRunner", () => {
+  it("adds the worktree's rules to the prompt in a folder the Run owns, and nothing in a person's own", async () => {
+    const codex = fakeCodex(finished({ summary: "ok" }))
+    const req = request()
+    execFileSync("git", ["init", "-q", req.cwd])
+
+    await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), req)
+    await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), { ...req, shared: true })
+
+    expect(codex.calls[0]!.args.at(-1)).toMatch(/^Review the diff\n\n.*Never rebase, squash, amend or reset/s)
+    expect(codex.calls[1]!.args.at(-1)).toBe("Review the diff")
+  })
+
+  it("reads extra env when a Node starts, so an identity set after the runner was made still reaches codex", async () => {
+    const codex = fakeCodex(finished({ summary: "ok" }))
+    const runner = new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv, extraEnv: () => commitEnv({}) })
+    commitAs({ name: "acme-app[bot]", email: "1+acme-app[bot]@users.noreply.github.com" })
+
+    await run(runner).finally(() => commitAs(undefined))
+
+    expect(codex.calls[0]!.env).toMatchObject({ GIT_AUTHOR_NAME: "acme-app[bot]", GIT_COMMITTER_EMAIL: "1+acme-app[bot]@users.noreply.github.com" })
+  })
+
   it("runs codex exec in the worktree and returns its structured answer, session and cost", async () => {
     const codex = fakeCodex(finished({ summary: "looks fine" }))
     const req = request({ model: "gpt-6.2-sol" })
