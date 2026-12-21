@@ -99,8 +99,7 @@ export function nodeAttempts(events: RunEventView[], nodeId: string): NodeLog[] 
       log.costUsd = retrying.costUsd ?? 0
       log.tokens = retrying.tokens
       log.ended = true
-    }
-    else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
+    } else if (e.kind === "node.waiting") log.status = { kind: "waiting", until: (e as Extract<RunEventView, { kind: "node.waiting" }>).until }
   }
 
   return logs

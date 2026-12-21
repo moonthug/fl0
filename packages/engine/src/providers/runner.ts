@@ -23,7 +23,7 @@ export type RunnerRequest = {
   signal: AbortSignal
 }
 
-// Tokens one attempt used, summed over its turns; input excludes cache reads and writes, so the four add up to what was sent and received.
+// Input leaves out cache reads and writes, so a cache hit rate means the same for every provider.
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
 
 // What every provider reports the same way, so the canvas, fl0 runs, budgets and traces don't care which ran.

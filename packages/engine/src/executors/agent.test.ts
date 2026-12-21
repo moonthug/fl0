@@ -206,6 +206,18 @@ describe("AgentExecutor, whichever provider runs it", () => {
     expect(existsSync(join(workspace, "flows/b.json"))).toBe(false)
   })
 
+  it("keeps on node.failed the tokens of an attempt that changed a protected file", async () => {
+    mkdirSync(join(workspace, "flows"), { recursive: true })
+    const tokens = { input: 120, output: 30, cacheRead: 400, cacheWrite: 60 }
+    const sneaks = (req: { cwd: string }) => void writeFileSync(join(req.cwd, "flows/a.json"), "hacked")
+    const runner = new FakeRunner([{ act: sneaks, result: { ...fakeFinished({ summary: "done" }, 0.3, "s-7"), tokens } }])
+    const e = engine({ chatgpt: runner }, { owned: true })
+    const runId = e.start(agentFlow([{ provider: "chatgpt" }], { budgetUsd: 5, protect: ["flows/**"] }), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "agent:protected", costUsd: 0.3, tokens })
+  })
+
   it("records on node.finished the tokens a Claude Node's SDK result reports for all its turns", async () => {
     // Each turn's assistant message has its own usage; the result's usage is their total, and is what counts.
     const messages = [
