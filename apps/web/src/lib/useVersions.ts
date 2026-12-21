@@ -1,15 +1,17 @@
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { diffFlows, Flow, type FlowDiff } from "@fl0/graph"
-import { api } from "./api.ts"
+import { api, type VersionSummary } from "./api.ts"
 import { defaultPair, versionRows, type VersionRef, type VersionRow } from "./versions.ts"
 
 export type Pair = { before: VersionRef; after: VersionRef }
 
 type Graphs = { before: Flow; after: Flow }
 
-// A Flow's history, the two versions picked from it, their graphs and the diff between them, worked out here in the browser.
+// A Flow's history a page at a time, the two versions picked from it, their graphs and the diff between them, worked out here in the browser.
+// more says the server holds older versions; loadMore reads the next page of them.
 export function useVersions(flowId: string) {
-  const [rows, setRows] = useState<VersionRow[]>()
+  const [loaded, setLoaded] = useState<{ flowId: string; summaries: VersionSummary[]; next?: string }>()
+  const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string>()
   // Apart from the list's error, so a version that fails to load leaves the list and pickers to choose another pair.
   const [graphError, setGraphError] = useState<string>()
@@ -18,19 +20,31 @@ export function useVersions(flowId: string) {
 
   useEffect(() => {
     let live = true
-    setRows(undefined)
+    setLoaded(undefined)
     setPair(undefined)
     api.versions(flowId)
-      .then(list => {
+      .then(page => {
         if (!live) return
-        const next = versionRows(list)
-        setRows(next)
-        setPair(defaultPair(next))
+        setLoaded({ flowId, summaries: page.items, ...(page.next && { next: page.next }) })
+        setPair(defaultPair(versionRows(page.items)))
       })
       .catch((err: Error) => live && setError(err.message))
 
     return () => { live = false }
   }, [flowId])
+
+  // Rows are worked out over every page held, so a graph seen again on an older page is still marked the same.
+  const current = loaded?.flowId === flowId ? loaded : undefined
+  const rows = useMemo<VersionRow[] | undefined>(() => current && versionRows(current.summaries), [current])
+
+  const loadMore = useCallback(() => {
+    if (!current?.next || loadingMore) return
+    setLoadingMore(true)
+    api.versions(flowId, current.next)
+      .then(page => setLoaded(held => (held?.flowId === flowId ? { flowId, summaries: [...held.summaries, ...page.items], ...(page.next && { next: page.next }) } : held)))
+      .catch((err: Error) => setError(err.message))
+      .finally(() => setLoadingMore(false))
+  }, [flowId, current, loadingMore])
 
   useEffect(() => {
     setGraphError(undefined)
@@ -53,8 +67,8 @@ export function useVersions(flowId: string) {
   }, [flowId, pair])
 
   // Graphs fetched for an earlier pick are not shown against the current one.
-  const current = graphs && graphs.pair === pair ? graphs : undefined
-  const diff = useMemo<FlowDiff | undefined>(() => current && diffFlows(current.before, current.after), [current])
+  const shown = graphs && graphs.pair === pair ? graphs : undefined
+  const diff = useMemo<FlowDiff | undefined>(() => shown && diffFlows(shown.before, shown.after), [shown])
 
-  return { rows, error, graphError, pair, setPair, graphs: current, diff }
+  return { rows, error, graphError, pair, setPair, graphs: shown, diff, more: Boolean(current?.next), loadingMore, loadMore }
 }

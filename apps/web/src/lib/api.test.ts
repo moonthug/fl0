@@ -109,12 +109,19 @@ describe("api.stop", () => {
 describe("api.runs and api.run", () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  it("lists Runs, and reads one Run by its URL-encoded id", async () => {
-    const fetch = answer(200, [])
+  it("lists a page of Runs, narrowed and from a cursor, and reads one Run by its URL-encoded id", async () => {
+    const fetch = answer(200, { items: [], since: "s1" })
 
-    expect(await api.runs()).toEqual([])
+    expect(await api.runs()).toEqual({ items: [], since: "s1" })
+    await api.runs({ flow: "bug-fix", status: ["running", "waiting"], limit: 10, cursor: "c1" })
+    await api.runsSince("s1")
     await api.run("a/b c")
-    expect(fetch.mock.calls.map(c => (c as unknown[])[0])).toEqual(["/api/runs", "/api/runs/a%2Fb%20c"])
+    expect(fetch.mock.calls.map(c => (c as unknown[])[0])).toEqual([
+      "/api/runs",
+      "/api/runs?flow=bug-fix&status=running%2Cwaiting&limit=10&cursor=c1",
+      "/api/runs?since=s1",
+      "/api/runs/a%2Fb%20c",
+    ])
   })
 
   it("fails on a Run the server doesn't have", async () => {

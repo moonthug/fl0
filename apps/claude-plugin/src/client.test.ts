@@ -48,14 +48,14 @@ describe("the fl0 API client", () => {
     expect(calls).toEqual([{ url: "http://fl0/api/flows/a/runs", method: "POST", body: '{"trigger":{}}' }])
   })
 
-  it("reads one Run and lists them all", async () => {
-    const { calls, fetch } = stub(200, { id: "r1" })
+  it("reads one Run and lists the newest page of them", async () => {
+    const { calls, fetch } = stub(200, { id: "r1", items: [{ id: "r1" }] })
     const client = createClient({ baseUrl: "http://fl0", fetch })
 
-    expect(await client.getRun("r1")).toEqual({ id: "r1" })
-    await client.listRuns()
+    expect(await client.getRun("r1")).toMatchObject({ id: "r1" })
+    expect(await client.listRuns(10)).toEqual([{ id: "r1" }])
 
-    expect(calls).toEqual([{ url: "http://fl0/api/runs/r1", method: "GET" }, { url: "http://fl0/api/runs", method: "GET" }])
+    expect(calls).toEqual([{ url: "http://fl0/api/runs/r1", method: "GET" }, { url: "http://fl0/api/runs?limit=10", method: "GET" }])
   })
 
   it("answers a waiting Node, saying who did when told", async () => {

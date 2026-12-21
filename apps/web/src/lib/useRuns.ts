@@ -4,18 +4,24 @@ import { mergeRuns } from "./runList.ts"
 import type { RunSummary } from "./runLog.ts"
 
 const POLL_MS = 3000
+// Runs still going are wanted wherever they sit in the history, for the nav's count and the human questions.
+const ACTIVE = ["running", "waiting"]
+const ACTIVE_MAX = 200
 
-type State = { runs: RunSummary[]; loading: boolean; error?: string }
+type State = { runs: RunSummary[]; loading: boolean; error?: string; more: boolean; loadingMore: boolean }
 
-const LOADING: State = { runs: [], loading: true }
+const LOADING: State = { runs: [], loading: true, more: false, loadingMore: false }
 
 // One poll for the whole page, however many components want the Runs, started by the first and stopped by the last.
+// It reads the newest page once, then each poll asks only for the Runs with events since the last answer.
 class RunsFeed {
   private state = LOADING
   private listeners = new Set<() => void>()
   private timer?: ReturnType<typeof setInterval>
-  // Bumped on each start and stop, so an answer to an earlier poll is dropped.
+  // Bumped on each start and stop, so an answer to an earlier read is dropped.
   private generation = 0
+  private since?: string
+  private next?: string
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -29,23 +35,69 @@ class RunsFeed {
 
   snapshot = () => this.state
 
-  read = () => {
+  read = () => this.guard(async generation => {
+    if (this.since === undefined) return this.first(generation)
+
+    const changed = await api.runsSince(this.since)
+    if (generation !== this.generation) return
+    if (changed.reset) return this.first(generation)
+    this.since = changed.since
+    this.update(mergeRuns(this.state.runs, changed.items))
+  })
+
+  // The page after the oldest one read; Runs it repeats are merged, not doubled.
+  loadMore = () => {
+    if (!this.next || this.state.loadingMore) return
+    const cursor = this.next
+    this.set({ ...this.state, loadingMore: true })
+
+    return this.guard(async generation => {
+      const page = await api.runs({ cursor })
+      if (generation !== this.generation) return
+      this.next = page.next
+      this.update(mergeRuns(this.state.runs, page.items), { loadingMore: false })
+    }, () => this.set({ ...this.state, loadingMore: false }))
+  }
+
+  // A Run named in the URL that no page read yet, such as an old one linked to.
+  include = (runId: string) => {
+    if (this.state.runs.some(r => r.id === runId)) return
+
+    return this.guard(async generation => {
+      const page = await api.runs({ run: runId, limit: 1 })
+      if (generation !== this.generation) return
+      this.update(mergeRuns(this.state.runs, page.items.filter(r => r.id === runId)))
+    })
+  }
+
+  private async first(generation: number) {
+    const [page, active] = await Promise.all([api.runs(), api.runs({ status: ACTIVE, limit: ACTIVE_MAX })])
+    if (generation !== this.generation) return
+    // The first answer's token is the older, so nothing that changed between the two reads is missed.
+    this.since = page.since
+    this.next = page.next
+    // Afresh after a reset too, as a Run held from before could have ended unseen.
+    this.update(mergeRuns([], [...page.items, ...active.items]))
+  }
+
+  // Runs work for this generation; the last good list stays up while the server can't be read.
+  private guard(work: (generation: number) => Promise<void>, failed?: () => void): Promise<void> {
     const generation = this.generation
 
-    return api.runs()
-      .then(next => {
-        if (generation !== this.generation) return
-        const s = this.state
-        const runs = mergeRuns(s.runs, next)
-        this.set(runs === s.runs && !s.loading && !s.error ? s : { runs, loading: false })
-      })
-      // The last good list stays up while the server can't be read.
-      .catch(err => {
-        if (generation !== this.generation) return
-        const s = this.state
-        const error = err instanceof Error ? err.message : String(err)
-        this.set(s.error === error && !s.loading ? s : { runs: s.runs, loading: false, error })
-      })
+    return work(generation).catch(err => {
+      if (generation !== this.generation) return
+      failed?.()
+      const s = this.state
+      const error = err instanceof Error ? err.message : String(err)
+      this.set(s.error === error && !s.loading ? s : { ...s, loading: false, error })
+    })
+  }
+
+  private update(runs: RunSummary[], change: Partial<State> = {}) {
+    const s = this.state
+    const more = Boolean(this.next)
+    const same = runs === s.runs && !s.loading && !s.error && s.more === more && Object.entries(change).every(([k, v]) => s[k as keyof State] === v)
+    this.set(same ? s : { ...s, ...change, runs, loading: false, error: undefined, more })
   }
 
   private start() {
@@ -58,6 +110,8 @@ class RunsFeed {
     this.generation++
     clearInterval(this.timer)
     this.state = LOADING
+    this.since = undefined
+    this.next = undefined
   }
 
   private set(next: State) {
@@ -69,11 +123,15 @@ class RunsFeed {
 
 const feed = new RunsFeed()
 const refresh = () => void feed.read()
+const loadMore = () => void feed.loadMore()
+const include = (runId: string) => void feed.include(runId)
 
-// Every Run, polled so a new one or a change of status shows without a reload. error is set while the server can't be read.
-// refresh reads the list now, for a change the page knows of before the next poll.
-export function useRuns(): { runs: RunSummary[]; loading: boolean; error?: string; refresh(): void } {
+export type RunsFeedView = State & { refresh(): void; loadMore(): void; include(runId: string): void }
+
+// The newest Runs and every one still going, polled so a new one or a change of status shows without a reload. error is set while the server can't be read.
+// refresh polls now, for a change the page knows of before the next poll; loadMore reads the next older page; include reads one Run the pages haven't reached.
+export function useRuns(): RunsFeedView {
   const state = useSyncExternalStore(feed.subscribe, feed.snapshot)
 
-  return { ...state, refresh }
+  return { ...state, refresh, loadMore, include }
 }

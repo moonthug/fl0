@@ -20,7 +20,8 @@ export type WatcherLine = {
 }
 
 // q is a case-insensitive search of the message, ticket, Flow and trigger; runId matches by prefix, as RunFilter's does.
-export type WatcherLineFilter = { flowId?: string; runId?: string; levels?: WatcherLevel[]; q?: string; before?: number; after?: number; afterId?: number; limit?: number }
+// below is where a page ended, by time and then id, so lines kept at the same millisecond are neither lost nor repeated.
+export type WatcherLineFilter = { flowId?: string; runId?: string; levels?: WatcherLevel[]; q?: string; before?: number; after?: number; afterId?: number; below?: { at: number; id: number }; limit?: number }
 
 // The text taken as it stands: % and _ in a search mean themselves, not LIKE's wildcards.
 const contains = (text: string) => `%${text.toLowerCase().replace(/[\\%_]/g, c => `\\${c}`)}%`
@@ -50,7 +51,7 @@ export class WatcherLines {
     return this.db.select({ id: max(watcherLines.id) }).from(watcherLines).get()?.id ?? 0
   }
 
-  list({ flowId, runId, levels, q, before, after, afterId, limit = 200 }: WatcherLineFilter): WatcherLine[] {
+  list({ flowId, runId, levels, q, before, after, afterId, below, limit = 200 }: WatcherLineFilter): WatcherLine[] {
     const like = q ? contains(q) : undefined
     const where = and(
       flowId ? eq(watcherLines.flowId, flowId) : undefined,
@@ -59,6 +60,7 @@ export class WatcherLines {
       before !== undefined ? lt(watcherLines.at, before) : undefined,
       after !== undefined ? gt(watcherLines.at, after) : undefined,
       afterId !== undefined ? gt(watcherLines.id, afterId) : undefined,
+      below ? sql`(${watcherLines.at}, ${watcherLines.id}) < (${below.at}, ${below.id})` : undefined,
       like ? or(...[watcherLines.message, watcherLines.ticket, watcherLines.flowId, watcherLines.trigger].map(column => sql`lower(${column}) like ${like} escape '\\'`)) : undefined,
     )
 

@@ -18,7 +18,7 @@ type Props = {
 }
 
 export function RunsPage({ runId, compare, onSelect, onCompare, nav }: Props) {
-  const { runs, loading, error, refresh } = useRuns()
+  const { runs, loading, error, refresh, more, loadingMore, loadMore, include } = useRuns()
   const [flows, setFlows] = useState<FlowSummary[]>([])
   const [ticked, setTicked] = useState<string[]>([])
   // Two at most: a third tick lets go of the oldest.
@@ -31,6 +31,11 @@ export function RunsPage({ runId, compare, onSelect, onCompare, nav }: Props) {
 
   const flowNames = useMemo(() => Object.fromEntries(flows.map(f => [f.id, f.name])), [flows])
   const run = runs.find(r => r.id === runId)
+
+  // A Run linked to from before the pages read reach it is read on its own.
+  useEffect(() => {
+    if (runId && !run && !loading) include(runId)
+  }, [runId, run, loading, include])
 
   // Only two Runs of one Flow, maybe on two versions of it, share the Nodes a compare lines up.
   const flowsTicked = new Set(ticked.map(id => runs.find(r => r.id === id)?.flowId))
@@ -78,7 +83,7 @@ export function RunsPage({ runId, compare, onSelect, onCompare, nav }: Props) {
         : <main className="flex min-h-0 flex-1">
         {loading
           ? <aside className="grid w-80 shrink-0 place-items-center border-r border-base-300 bg-base-200" aria-label="Runs"><span className="loading loading-spinner" /></aside>
-          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={tick} header={header} />}
+          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={tick} header={header} more={more} loadingMore={loadingMore} onMore={loadMore} />}
         <section className="flex min-w-0 flex-1">
           {run && <RunCanvas key={run.id} run={run} />}
           {!run && !loading && (

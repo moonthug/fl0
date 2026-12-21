@@ -40,10 +40,13 @@ type Props = {
   merged?: boolean
   onMerged?(merged: boolean): void
   actions?: VersionActions
+  // Given when the server holds older versions than rows; reads the next page of them.
+  onMore?(): void
+  loadingMore?: boolean
 }
 
 // A Flow's versions, newest first; the two being compared are marked A and B.
-export function VersionsPanel({ rows, before, after, onPick, outcome, merged = false, onMerged, actions }: Props) {
+export function VersionsPanel({ rows, before, after, onPick, outcome, merged = false, onMerged, actions, onMore, loadingMore = false }: Props) {
   const [open, setOpen] = useState(false)
   const { shown, earlier } = collapse(rows, 5)
   const listed = open ? rows : shown
@@ -54,7 +57,7 @@ export function VersionsPanel({ rows, before, after, onPick, outcome, merged = f
     <aside aria-label="Versions" className="flex w-[27rem] shrink-0 flex-col overflow-y-auto border-r border-base-300 bg-base-200">
       <div className="flex items-center gap-2 px-4 py-3">
         <h2 className="font-bold">Versions</h2>
-        <span className="badge badge-sm badge-neutral">{versions}</span>
+        <span className="badge badge-sm badge-neutral">{versions}{onMore ? "+" : ""}</span>
         {outcome && <span className="ml-auto text-xs opacity-60">last {LAST} finished Runs</span>}
         {onMerged && (
           <label className="label gap-2 text-xs" title="Count the Runs of versions with the same graph (≡) together">
@@ -102,6 +105,13 @@ export function VersionsPanel({ rows, before, after, onPick, outcome, merged = f
             <span className="w-20 font-mono">v{earlierVersions.at(-1)}–{earlierVersions[0]}</span>
             <span className="flex-1">{earlierVersions.length} earlier versions</span>
             <button type="button" className="btn btn-xs" onClick={() => setOpen(true)}>show</button>
+          </li>
+        )}
+        {onMore && (open || !earlier.length) && (
+          <li className="p-2">
+            <button type="button" className="btn btn-ghost btn-sm btn-block" disabled={loadingMore} onClick={onMore}>
+              {loadingMore ? <span className="loading loading-spinner loading-xs" aria-label="Loading older versions" /> : "Load older versions"}
+            </button>
           </li>
         )}
       </ul>

@@ -38,17 +38,24 @@ it("lists 1,000 Runs over 200k events in under 50ms", { timeout: 120_000 }, asyn
     skills: () => [],
     runs: { engine: {} as Engine, log, pinning: () => ({ ownRepo: false, unpinned: false }) },
   })
-  const list = async () => (await (await app.request("/api/runs")).json()) as { id: string; costUsd?: number; spentUsd: number }[]
-  expect(await list()).toHaveLength(1000)
+  type Listed = { items: { id: string; costUsd?: number; spentUsd: number }[]; next?: string }
+  const list = async (query = "") => (await (await app.request(`/api/runs${query}`)).json()) as Listed
+  let all = 0
+  for (let page = await list("?limit=200"); ; page = await list(`?limit=200&cursor=${page.next}`)) {
+    all += page.items.length
+    if (!page.next) break
+  }
+  expect(all).toBe(1000)
 
   // Each timed read follows a new event, as while Runs are active; the slow case was the first build after one.
   const times: number[] = []
   for (let i = 0; i < 5; i++) {
     log.append({ kind: "node.finished", runId: `run-${i}`, nodeId: "late", output, costUsd: 1 })
     const start = performance.now()
-    const runs = await list()
+    expect((await list()).items).toHaveLength(50)
     times.push(performance.now() - start)
-    const run = runs.find(r => r.id === `run-${i}`)!
+    // A prefix: run-1 matches run-1… through run-199, all on one full page.
+    const run = (await list(`?run=run-${i}&limit=200`)).items.find(r => r.id === `run-${i}`)!
     expect(run.costUsd).toBeCloseTo(1.66)
     expect(run.spentUsd).toBeCloseTo(1.66)
   }

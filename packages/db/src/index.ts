@@ -1,5 +1,6 @@
 export * from "./client.ts"
 export * from "./event-log.ts"
+export * from "./page.ts"
 export * from "./run-subject.ts"
 export * as schema from "./schema.ts"
 export * from "./flow-versions.ts"

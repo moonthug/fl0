@@ -12,7 +12,7 @@ import { VersionsView } from "./VersionsView.tsx"
 const versions = vi.fn<(id: string) => Promise<VersionSummary[]>>()
 const version = vi.fn<(id: string, v: number, hash?: string | null) => Promise<VersionDetail>>()
 vi.mock("../lib/api.ts", () => ({
-  api: { versions: (id: string) => versions(id), version: (id: string, v: number, h?: string | null) => version(id, v, h), scorecard: (id: string, opts: { last: number; merged: boolean }) => scorecard(id, opts), catalog: () => new Promise(() => {}) },
+  api: { versions: async (id: string) => ({ items: await versions(id) }), version: (id: string, v: number, h?: string | null) => version(id, v, h), scorecard: (id: string, opts: { last: number; merged: boolean }) => scorecard(id, opts), catalog: () => new Promise(() => {}) },
 }))
 
 const card = (flowVersion: number, flowHash: string | undefined, statuses: Partial<ScorecardRow["statuses"]>, rest: Partial<ScorecardRow> = {}): ScorecardRow => {

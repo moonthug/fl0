@@ -1,0 +1,1 @@
+CREATE INDEX `runs_status_started_seq` ON `runs` (`status`,`started_seq`);

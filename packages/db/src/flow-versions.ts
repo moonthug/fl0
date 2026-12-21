@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { and, asc, desc, eq, getTableColumns, isNull, sql, type SQL } from "drizzle-orm"
 import { Flow, canonicalFlow } from "@fl0/graph"
 import type { Db } from "./client.ts"
+import { decodeCursor, encodeCursor, isWhole, pageOf, type Page, type PageAsk } from "./page.ts"
 import { flows, runFlows } from "./schema.ts"
 
 export type FlowSource = "canvas" | "file" | "git" | "restore" | "run"
@@ -34,6 +35,10 @@ export type FlowVersionSummary = Omit<FlowVersion, "id" | "flow">
 export const flowHash = (flow: Flow): string => createHash("sha256").update(canonicalFlow(flow)).digest("hex").slice(0, 12)
 
 type Row = typeof flows.$inferSelect & { rowid: number }
+
+// A version's place in the history: newest version first, then each version's graphs in the order they were seen.
+type VersionKey = { v: number; s: string; r: number }
+const versionKey = (cursor: string) => decodeCursor<VersionKey>(cursor, (k): k is VersionKey => isWhole(k.v) && typeof k.s === "string" && isWhole(k.r))
 
 // Every graph seen for every Flow, told apart by version and hash; the file is the live one, these rows are its history.
 export class FlowVersions {
@@ -81,6 +86,15 @@ export class FlowVersions {
     return this.select(eq(flows.id, id), desc(flows.version))
   }
 
+  // A page of list(id), in its order, keyed on where the last version sat so a save while paging doesn't shift the next page.
+  page(id: string, { limit, cursor }: PageAsk): Page<FlowVersion> {
+    const at = cursor === undefined ? undefined : versionKey(cursor)
+    const after = at && sql`(${flows.version} < ${at.v} OR (${flows.version} = ${at.v} AND (${flows.savedAt}, rowid) > (${at.s}, ${at.r})))`
+    const rows = this.rows(and(eq(flows.id, id), after), desc(flows.version), limit + 1)
+
+    return pageOf(rows, limit, row => this.toVersion(row), row => encodeCursor({ v: row.version, s: row.savedAt, r: row.rowid }))
+  }
+
   // With a hash, that graph; without one, the first graph seen for the version.
   get(id: string, version: number, hash?: string): FlowVersion | undefined {
     const same = and(eq(flows.id, id), eq(flows.version, version))
@@ -90,14 +104,17 @@ export class FlowVersions {
 
   // Oldest first within a version; a row read without a hash gets it written once, into that column only.
   private select(where: SQL | undefined, order: SQL = asc(flows.version)): FlowVersion[] {
-    const rows: Row[] = this.db
+    return this.rows(where, order).map(row => this.toVersion(row))
+  }
+
+  private rows(where: SQL | undefined, order: SQL, limit?: number): Row[] {
+    const query = this.db
       .select({ ...getTableColumns(flows), rowid: sql<number>`rowid` })
       .from(flows)
       .where(where)
       .orderBy(order, asc(flows.savedAt), sql`rowid`)
-      .all()
 
-    return rows.map(row => this.toVersion(row))
+    return limit === undefined ? query.all() : query.limit(limit).all()
   }
 
   private toVersion(row: Row): FlowVersion {
