@@ -38,14 +38,19 @@ it("lists 1,000 Runs over 200k events in under 50ms", { timeout: 120_000 }, asyn
     skills: () => [],
     runs: { engine: {} as Engine, log, pinning: () => ({ ownRepo: false, unpinned: false }) },
   })
-  const list = async () => (await (await app.request("/api/runs")).json()) as unknown[]
+  const list = async () => (await (await app.request("/api/runs")).json()) as { id: string; costUsd?: number; spentUsd: number }[]
   expect(await list()).toHaveLength(1000)
 
+  // Each timed read follows a new event, as while Runs are active; the slow case was the first build after one.
   const times: number[] = []
   for (let i = 0; i < 5; i++) {
+    log.append({ kind: "node.finished", runId: `run-${i}`, nodeId: "late", output, costUsd: 1 })
     const start = performance.now()
-    await list()
+    const runs = await list()
     times.push(performance.now() - start)
+    const run = runs.find(r => r.id === `run-${i}`)!
+    expect(run.costUsd).toBeCloseTo(1.66)
+    expect(run.spentUsd).toBeCloseTo(1.66)
   }
   const median = times.sort((a, b) => a - b)[2]!
   console.log(`GET /api/runs, 1,000 Runs over ${log.lastSeq()} events: median ${median.toFixed(1)}ms of ${times.map(t => t.toFixed(1)).join(", ")}`)
