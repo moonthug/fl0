@@ -39,6 +39,8 @@ describe("a rework of a PR that main has moved past", () => {
     writeFileSync(join(dir, "gitconfig"), "[user]\n\tname = Sam Person\n\temail = sam@example.invalid\n[init]\n\tdefaultBranch = main\n")
     process.env.GIT_CONFIG_GLOBAL = join(dir, "gitconfig")
     process.env.GIT_CONFIG_NOSYSTEM = "1"
+    // As the engine is built: every Node asks the App who commits.
+    commitAs(async () => APP)
     origin = join(dir, "origin.git")
     repo = join(dir, "repo")
     git(dir, "init", "-q", "--bare", origin)
@@ -199,5 +201,18 @@ describe("a rework of a PR that main has moved past", () => {
     expect(note).not.toMatch(/Never rebase/)
     expect(note).toContain("A rebase is in progress")
     expect(note).toMatch(/screenshots/)
+  })
+
+  it("opens no worktree when the PR moved on GitHub while a kept worktree was mid-merge: the push would be rejected after the build", async () => {
+    commit("a.txt", "main's a\n", "Someone else's change to a.txt")
+    git(repo, "push", "-q", "origin", "main")
+    const worktrees = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, fetchEnv: async () => ({}), identity: async () => APP })
+    await worktrees.close(await worktrees.open({ runId: "abcdef123456", flow, trigger: { key: "T-1" } }))
+    const other = join(dir, "other")
+    git(dir, "clone", "-q", "--branch", "fl0/t-1", origin, other)
+    git(other, "-c", `user.name=${APP.name}`, "-c", `user.email=${APP.email}`, "commit", "-q", "--allow-empty", "-m", "pushed from elsewhere")
+    git(other, "push", "-q", "origin", "fl0/t-1")
+
+    await expect(worktrees.open({ runId: "123456abcdef", flow, trigger: { key: "T-1" } })).rejects.toThrow(/fl0\/t-1 doesn't contain the pull request's head on GitHub/)
   })
 })

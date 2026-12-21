@@ -1,5 +1,5 @@
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
-import { AgentExecutor, Engine, JudgeExecutor, FlowWorkspaces, GitWorktrees, HumanExecutor, SharedFolder, SkillLibrary, StoreExecutor, SubflowExecutor, basicExecutors, channelRegistry, nodeQuery } from "@fl0/engine"
+import { AgentExecutor, Engine, JudgeExecutor, FlowWorkspaces, GitWorktrees, HumanExecutor, commitAs, SharedFolder, SkillLibrary, StoreExecutor, SubflowExecutor, basicExecutors, channelRegistry, nodeQuery } from "@fl0/engine"
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
 import { adapters, github } from "./adapters.ts"
 import { outputCatalog } from "./catalog.ts"
@@ -14,6 +14,8 @@ export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = s
   const db = openDb(dbPath, dbOptions)
   const log = new SqliteEventLog(db)
   const versions = new FlowVersions(db)
+  // Every Node asks the App who commits as it starts, in a worktree or a shared folder, on a new Run or one resumed.
+  commitAs(github.identity)
   const workspaces = new FlowWorkspaces({
     shared: new SharedFolder(workRepo),
     // Each run fetches origin's default branch as the App and starts there, whatever the checkout has out; its commits are the App's too.

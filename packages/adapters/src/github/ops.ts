@@ -601,6 +601,12 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         else if (sha && (await client.git(["-C", input.path, "merge-base", "--is-ancestor", sha, "HEAD"], env)).exitCode !== 0) {
           throw new Error(`github: push won't replace ${branch}: HEAD doesn't contain ${sha.slice(0, 7)}, its head on GitHub, so the branch was rewritten (a rebase, squash or amend) or is behind. Bring commits in with git merge; only \`force\` replaces a branch`)
         }
+        // `git add -A` marks a conflicted file resolved as it stands, so a merge nobody resolved can be committed with its markers in.
+        if (sha) {
+          const check = await client.git(["-C", input.path, "diff", "--check", sha, "HEAD"], env)
+          const [, file, line] = /^(.+):(\d+): leftover conflict marker$/m.exec(check.stdout) ?? []
+          if (file) throw new Error(`github: push won't publish ${file}: line ${line} is a conflict marker left by a merge nobody resolved`)
+        }
         await git("push to", args)
         await recordPush(remotes)
 

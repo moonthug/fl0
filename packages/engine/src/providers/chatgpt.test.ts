@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import type { NodeLogEntry } from "../executor.ts"
-import { commitAs, draftCommitEnv } from "../git-env.ts"
+import { commitAs, commitEnv } from "../git-env.ts"
 import { ChatGptRunner, costOf, type CodexProcess, type SpawnCodex } from "./chatgpt.ts"
 import { drain, type RunnerRequest } from "./runner.ts"
 
@@ -69,7 +69,7 @@ describe("ChatGptRunner", () => {
 
   it("reads extra env when a Node starts, so an identity set after the runner was made still reaches codex", async () => {
     const codex = fakeCodex(finished({ summary: "ok" }))
-    const runner = new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv, extraEnv: () => draftCommitEnv({}) })
+    const runner = new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv, extraEnv: () => commitEnv({}) })
     commitAs({ name: "acme-app[bot]", email: "1+acme-app[bot]@users.noreply.github.com" })
 
     await run(runner).finally(() => commitAs(undefined))

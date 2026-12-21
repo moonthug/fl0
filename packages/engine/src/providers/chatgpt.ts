@@ -14,7 +14,7 @@ export type CodexProcess = { lines: AsyncIterable<string>; kill(): void; exited:
 export type SpawnCodex = (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => CodexProcess
 
 // env is read when a node starts, so fl0.yaml's settings applied after construction still count; extraEnv goes on top.
-export type ChatGptRunnerOptions = { spawn?: SpawnCodex; env?: NodeJS.ProcessEnv; extraEnv?: Record<string, string> | (() => Record<string, string>) }
+export type ChatGptRunnerOptions = { spawn?: SpawnCodex; env?: NodeJS.ProcessEnv; extraEnv?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>) }
 
 export type Usage = { input_tokens?: number; cached_input_tokens?: number; output_tokens?: number; reasoning_output_tokens?: number }
 
@@ -56,20 +56,21 @@ export class ChatGptRunner implements AgentRunner {
     this.spawn = options.spawn ?? spawnCodex
   }
 
-  private get env(): NodeJS.ProcessEnv {
+  private async env(): Promise<NodeJS.ProcessEnv> {
     const extra = this.options.extraEnv
 
-    return { ...(this.options.env ?? process.env), ...(typeof extra === "function" ? extra() : extra) }
+    return { ...(this.options.env ?? process.env), ...(typeof extra === "function" ? await extra() : extra) }
   }
 
   async *start(req: RunnerRequest): AsyncGenerator<NodeLogEntry, RunnerResult> {
-    const apiKey = this.env.OPENAI_API_KEY || this.env.CODEX_API_KEY
-    const home = this.env.CODEX_HOME || join(homedir(), ".codex")
+    const own = await this.env()
+    const apiKey = own.OPENAI_API_KEY || own.CODEX_API_KEY
+    const home = own.CODEX_HOME || join(homedir(), ".codex")
     if (!apiKey && !signedIn(home)) return notConfigured(`ChatGPT isn't set up: ${SETUP}`)
 
     const tools = new Set(req.tools)
     const writes = tools.has("Edit") || tools.has("Write")
-    const env: NodeJS.ProcessEnv = { ...this.env, CODEX_HOME: home, ...(apiKey ? { CODEX_API_KEY: apiKey } : {}) }
+    const env: NodeJS.ProcessEnv = { ...own, CODEX_HOME: home, ...(apiKey ? { CODEX_API_KEY: apiKey } : {}) }
 
     let proc: CodexProcess
     try {

@@ -2,7 +2,6 @@ import { existsSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { renderTemplate, templateRefs } from "@fl0/graph"
 import { execa } from "execa"
-import { commitAs, commitIdentity } from "../git-env.ts"
 import type { Closed, OpenRequest, Workspace, Workspaces } from "../workspaces.ts"
 
 export interface GitWorktreesOptions {
@@ -59,20 +58,24 @@ export class GitWorktrees implements Workspaces {
         ? [...add, existed ? "-B" : "-b", branch, path, pushed]
         : carryOn ? [...add, path, branch] : [...add, existed ? "-B" : "-b", branch, path, base])
 
-    // A run without an App still opens: its commits then fall to git config, and the push op refuses any that aren't the App's.
-    // A lookup that fails keeps the identity already known, for this run and the ones under way.
-    const identity = (await this.options.identity?.().catch(() => undefined)) ?? (this.options.identity && commitIdentity())
-    if (identity) commitAs(identity)
+    // Without the App there is no one to merge as: the run still opens, and the push op refuses any commit that isn't the App's.
+    const identity = await this.options.identity?.().catch(() => undefined)
 
-    let merge: Awaited<ReturnType<typeof mergeBase>>
+    let merge: "merged" | "conflicts" | undefined
     try {
       // The PR's head on GitHub joins commits only this machine has, or the push would be rejected after the build.
-      if (identity && pushed && (await mergeBase(path, pushed, identity)) === "conflicts") {
-        throw new Error(`${branch} has commits GitHub lacks that conflict with the pull request's head there (${pushed.slice(0, 7)}); merge the two by hand, or delete the local branch to start from GitHub's`)
+      if (identity && pushed) {
+        const joined = await mergeBase(path, pushed, identity)
+        if (joined === "conflicts") throw new Error(`${branch} has commits GitHub lacks that conflict with the pull request's head there (${pushed.slice(0, 7)}); merge the two by hand, or delete the local branch to start from GitHub's`)
+        // A merge git refused, or one an earlier run left half done, leaves the head out all the same.
+        if ((await git(path, ["merge-base", "--is-ancestor", pushed, "HEAD"], false)).exitCode !== 0) {
+          throw new Error(`${branch} doesn't contain the pull request's head on GitHub (${pushed.slice(0, 7)}) and it couldn't be merged in${typeof joined === "object" ? `: ${joined.refused}` : ", with a merge already in progress"}; merge it by hand in ${path}`)
+        }
       }
       // Work from earlier runs takes in the base by a merge, never a rebase: the branch only moves forward, so a plain push of it can't be rejected.
       // Merge, not rebase with a leased force-push: the PR keeps its commits and their review comments, and no commit is re-authored or loses its message.
-      merge = identity && (kept || fromRemote || carryOn) ? await mergeBase(path, base, identity) : undefined
+      const based = identity && (kept || fromRemote || carryOn) ? await mergeBase(path, base, identity) : undefined
+      merge = typeof based === "string" ? based : undefined
       await this.install(path)
     } catch (err) {
       await git(repo, ["worktree", "unlock", path])
@@ -201,17 +204,18 @@ async function ownCommits(repo: string, branch: string, base: string): Promise<n
 }
 
 // Merges the base into the branch as the App, keeping every commit the PR has. One that conflicts is undone unless told to leave it in progress.
-async function mergeBase(path: string, base: string, identity: { name: string; email: string }, leave = false): Promise<"merged" | "conflicts" | undefined> {
+async function mergeBase(path: string, base: string, identity: { name: string; email: string }, leave = false): Promise<"merged" | "conflicts" | { refused: string } | undefined> {
   const merging = async () => (await git(path, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], false)).exitCode === 0
   // A merge an earlier run left holds what its agent resolved so far.
   if (await merging()) return undefined
   if ((await git(path, ["merge-base", "--is-ancestor", base, "HEAD"], false)).exitCode === 0) return undefined
 
   const env = { GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email }
-  const merged = await git(path, ["-c", "commit.gpgsign=false", "merge", "--quiet", "--no-edit", base], false, env)
+  // --no-ff, so a checkout set to merge.ff=only still merges.
+  const merged = await git(path, ["-c", "commit.gpgsign=false", "merge", "--quiet", "--no-ff", "--no-edit", base], false, env)
   if (merged.exitCode === 0) return "merged"
   // Refused outright, as over uncommitted work, it changed nothing and there is nothing to hand on.
-  if (!(await merging())) return undefined
+  if (!(await merging())) return { refused: merged.stderr || merged.stdout }
   if (!leave) await git(path, ["merge", "--abort"], false)
 
   return "conflicts"

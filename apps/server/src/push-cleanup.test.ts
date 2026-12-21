@@ -67,6 +67,8 @@ describe("a run that pushes as fl0's GitHub App", { timeout: 60_000 }, () => {
     })
     const log = new MemoryEventLog()
     const workspaces = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, identity: app.identity })
+    // As makeEngine does: the Run's commits are the App's.
+    commitAs(app.identity)
     const engine = new Engine({ log, workspaces, executors: { ...basicExecutors, store: new StoreExecutor({ github }) } })
     const runId = engine.start(flow, { key: "FL0-98" })
 

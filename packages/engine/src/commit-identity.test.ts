@@ -1,12 +1,13 @@
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import type { Flow } from "@fl0/graph"
+import { Policy, type Flow } from "@fl0/graph"
 import { runCommand } from "./executors/command.ts"
-import { commitAs, draftCommitEnv, draftCommitQuery } from "./git-env.ts"
+import { AgentExecutor, commitAs, commitEnv, draftCommitQuery } from "./git-env.ts"
 import type { QueryFn } from "./providers/claude.ts"
+import { SkillLibrary } from "./skills.ts"
 import { GitWorktrees } from "./workspaces/git-worktrees.ts"
 
 const APP = { name: "acme-app[bot]", email: "1+acme-app[bot]@users.noreply.github.com" }
@@ -67,47 +68,76 @@ describe("the identity of a commit a Run makes", () => {
     expect(seen[0]!.options!.env).toMatchObject({ GIT_AUTHOR_NAME: APP.name, GIT_AUTHOR_EMAIL: APP.email, GIT_COMMITTER_NAME: APP.name, GIT_COMMITTER_EMAIL: APP.email })
   })
 
-  it("is left to git config when fl0 has no App to commit as", () => {
-    expect(Object.keys(draftCommitEnv({})).filter(name => /AUTHOR|COMMITTER/.test(name))).toEqual([])
+  it("reaches an agent Node's environment when the App is asked as the Node starts, with the query still called at once", async () => {
+    commitAs(async () => APP)
+    const seen: Parameters<QueryFn>[0][] = []
+    const stub: QueryFn = params => { seen.push(params); return (async function* () {})() }
+    const node = { id: "a", type: "agent", prompt: "hi", tools: [], skills: [], output: { type: "object" }, budgetUsd: 1, maxTurns: 1 } as unknown as Parameters<AgentExecutor["run"]>[0]
+    mkdirSync(join(dir, "skills-lib", ".claude-plugin"), { recursive: true })
+    writeFileSync(join(dir, "skills-lib", ".claude-plugin", "plugin.json"), JSON.stringify({ name: "fl0" }))
+    const executor = new AgentExecutor({ library: new SkillLibrary(join(dir, "skills-lib")), query: stub })
+
+    const result = await executor.run(node, { ...ctx(repo), policy: Policy.parse({ budgetUsd: 1 }) }, new AbortController().signal)
+
+    expect(seen, JSON.stringify(result)).toHaveLength(1)
+    expect(seen[0]!.options!.env).toMatchObject({ GIT_AUTHOR_NAME: APP.name, GIT_COMMITTER_EMAIL: APP.email })
   })
 
-  it("is asked for when a Run's worktree opens, so every Node after it commits as the App", async () => {
+  it("is left to git config when fl0 has no App to commit as", async () => {
+    expect(Object.keys(await commitEnv({})).filter(name => /AUTHOR|COMMITTER/.test(name))).toEqual([])
+  })
+
+  const flow = { id: "f", workspace: { type: "worktree", branch: "fl0/{{run.id}}" } } as unknown as Flow
+  const withOrigin = () => {
     const origin = join(dir, "origin.git")
     git(dir, "clone", "-q", "--bare", repo, origin)
     git(repo, "remote", "add", "origin", origin)
-    const flow = { id: "f", workspace: { type: "worktree", branch: "fl0/{{run.id}}" } } as unknown as Flow
-    const worktrees = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, identity: async () => APP })
+  }
+  const last = (cwd: string) => git(cwd, "log", "-1", "--format=%an <%ae>|%cn <%ce>")
 
-    const workspace = await worktrees.open({ runId: "abcdef123456", flow, trigger: {} })
-    expect((await run(workspace.path, "git commit -q --allow-empty -m work")).exitCode).toBe(0)
+  it("is the same in a shared folder whether or not a Run's worktree was opened first: it is asked of the App as each Node starts", async () => {
+    withOrigin()
+    // As the engine is built: the lookup, not its answer.
+    commitAs(async () => APP)
 
-    expect(git(workspace.path, "log", "-1", "--format=%an <%ae>|%cn <%ce>")).toBe(`${APP_LINE}|${APP_LINE}`)
+    expect((await run(repo, "git commit -q --allow-empty -m before")).exitCode).toBe(0)
+    expect(last(repo)).toBe(`${APP_LINE}|${APP_LINE}`)
+
+    const workspace = await new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, identity: async () => APP }).open({ runId: "abcdef123456", flow, trigger: {} })
+    await run(workspace.path, "git commit -q --allow-empty -m work")
+    await run(repo, "git commit -q --allow-empty -m after")
+
+    expect(last(workspace.path)).toBe(`${APP_LINE}|${APP_LINE}`)
+    expect(last(repo)).toBe(`${APP_LINE}|${APP_LINE}`)
+  })
+
+  it("is not set by opening a worktree: a Run resumed after a restart, which opens none, commits as the App all the same", async () => {
+    withOrigin()
+    const workspace = await new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, identity: async () => APP }).open({ runId: "abcdef123456", flow, trigger: {} })
+
+    await run(workspace.path, "git commit -q --allow-empty -m 'no App asked'")
+    expect(last(workspace.path)).toBe("Sam Person <sam@example.invalid>|Sam Person <sam@example.invalid>")
+
+    commitAs(async () => APP)
+    await run(workspace.path, "git commit -q --allow-empty -m resumed")
+    expect(last(workspace.path)).toBe(`${APP_LINE}|${APP_LINE}`)
+  })
+
+  it("stays the App's when a later lookup fails", async () => {
+    let fails = false
+    commitAs(async () => { if (fails) throw new Error("no token"); return APP })
+    await run(repo, "git commit -q --allow-empty -m first")
+    fails = true
+
+    await run(repo, "git commit -q --allow-empty -m second")
+
+    expect(last(repo)).toBe(`${APP_LINE}|${APP_LINE}`)
   })
 
   it("still opens a worktree when the App can't be asked", async () => {
-    const origin = join(dir, "origin.git")
-    git(dir, "clone", "-q", "--bare", repo, origin)
-    git(repo, "remote", "add", "origin", origin)
-    const flow = { id: "f", workspace: { type: "worktree", branch: "fl0/{{run.id}}" } } as unknown as Flow
+    withOrigin()
     const worktrees = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, identity: async () => { throw new Error("no App") } })
 
     await expect(worktrees.open({ runId: "abcdef123456", flow, trigger: {} })).resolves.toMatchObject({ type: "worktree" })
-  })
-
-  it("stays the App's for a Run under way when a later Run's worktree can't ask the App", async () => {
-    const origin = join(dir, "origin.git")
-    git(dir, "clone", "-q", "--bare", repo, origin)
-    git(repo, "remote", "add", "origin", origin)
-    const flow = { id: "f", workspace: { type: "worktree", branch: "fl0/{{run.id}}" } } as unknown as Flow
-    let fails = false
-    const worktrees = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, identity: async () => { if (fails) throw new Error("no token"); return APP } })
-    const first = await worktrees.open({ runId: "abcdef123456", flow, trigger: {} })
-    fails = true
-    const second = await worktrees.open({ runId: "123456abcdef", flow, trigger: {} })
-
-    for (const workspace of [first, second]) {
-      expect((await run(workspace.path, "git commit -q --allow-empty -m work")).exitCode).toBe(0)
-      expect(git(workspace.path, "log", "-1", "--format=%an <%ae>|%cn <%ce>")).toBe(`${APP_LINE}|${APP_LINE}`)
-    }
   })
 })

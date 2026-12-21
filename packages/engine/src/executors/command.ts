@@ -1,7 +1,7 @@
 import { renderTemplate } from "@fl0/graph"
 import { execa } from "execa"
 import type { RunContext } from "../executor.ts"
-import { draftCommitEnv } from "../git-env.ts"
+import { commitEnv } from "../git-env.ts"
 import { nodeEnv } from "../node-env.ts"
 import { cut } from "./transcript.ts"
 
@@ -26,6 +26,7 @@ export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunCont
       yield line
     }
 
+  const commitEnvNow = await commitEnv()
   const result = await execa(file!, args, {
     cwd: ctx.workspace,
     all: true,
@@ -34,7 +35,7 @@ export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunCont
     cancelSignal: signal,
     // The parent's environment goes in filtered, not whole.
     extendEnv: false,
-    env: { ...nodeEnv(), ...draftCommitEnv(), FL0_RUN_ID: ctx.runId, FORCE_COLOR: "0" },
+    env: { ...nodeEnv(), ...commitEnvNow, FL0_RUN_ID: ctx.runId, FORCE_COLOR: "0" },
     ...(log ? { stdout: report("stdout"), stderr: report("stderr") } : {}),
   })
 

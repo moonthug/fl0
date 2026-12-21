@@ -1069,7 +1069,7 @@ describe("push", { timeout: 20_000 }, () => {
     const calls: { args: string[]; env: Record<string, string> }[] = []
     const git: Git = async (args, env, opts) => {
       // What a push would publish and replace is read before every push; those reads have their own tests.
-      if (!["log", "ls-remote", "merge-base"].includes(args[2]!)) calls.push({ args, env })
+      if (!["log", "ls-remote", "merge-base", "diff"].includes(args[2]!)) calls.push({ args, env })
       if (fails) return { exitCode: 128, stdout: "", stderr: `fatal: auth failed for ${TOKEN} (${BASIC})` }
       try {
         const out = execFileSync("git", args.map(a => swap && a.startsWith("https://github.com/") ? bare : a), { env: { ...process.env, ...env, ...extra }, stdio: "pipe" })
@@ -1077,7 +1077,8 @@ describe("push", { timeout: 20_000 }, () => {
         const stdout = opts?.encoding === "base64" ? out.toString("base64") : out.toString("utf8").replace(/\r?\n$/, "")
         return { exitCode: 0, stdout, stderr: "" }
       } catch (err: any) {
-        return { exitCode: err.status ?? 1, stdout: "", stderr: String(err.stderr) }
+        // Like execaGit, which keeps what a failed git printed: diff --check exits 2 with its findings on stdout.
+        return { exitCode: err.status ?? 1, stdout: String(err.stdout ?? "").replace(/\r?\n$/, ""), stderr: String(err.stderr) }
       }
     }
 
@@ -1370,6 +1371,28 @@ describe("push", { timeout: 20_000 }, () => {
       await push()
 
       expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(sh(work, "rev-parse", "HEAD").trim())
+    })
+
+    it("is a merge concluded with its conflict markers still in, as `git add -A` leaves one nobody resolved", async () => {
+      writeFileSync(join(work, "a.txt"), "one\n")
+      sh(work, "add", "a.txt")
+      sh(work, "commit", "-q", "-m", "a")
+      sh(work, "push", "-q", bare, "HEAD:refs/heads/a")
+      sh(work, "branch", "trunk")
+      writeFileSync(join(work, "a.txt"), "ours\n")
+      sh(work, "commit", "-q", "-am", "ours")
+      sh(work, "checkout", "-q", "trunk")
+      writeFileSync(join(work, "a.txt"), "theirs\n")
+      sh(work, "commit", "-q", "-am", "theirs")
+      sh(work, "checkout", "-q", "-")
+      expect(() => sh(work, "merge", "-q", "--no-edit", "trunk")).toThrow()
+      // The Flow's commit step, with a.txt untouched by the build.
+      sh(work, "add", "-A")
+      sh(work, "commit", "-q", "-m", "work")
+      const remote = sh(bare, "rev-parse", "refs/heads/a").trim()
+
+      await expect(push()).rejects.toThrow("github: push won't publish a.txt: line 1 is a conflict marker left by a merge nobody resolved")
+      expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(remote)
     })
 
     it("is an image under screenshots/ with commits signed through the API either", async () => {
