@@ -154,4 +154,50 @@ describe("a rework of a PR that main has moved past", () => {
 
     expect(git(workspace.path, "show", "--name-only", "--format=", "HEAD")).toBe("c.txt")
   })
+
+  // Someone pushes to the PR from another clone while this machine holds commits of its own on the branch.
+  const diverge = (theirs: [string, string], ours: [string, string]) => {
+    const other = join(dir, "other")
+    git(dir, "clone", "-q", "--branch", "fl0/t-1", origin, other)
+    writeFileSync(join(other, theirs[0]), theirs[1])
+    git(other, "add", theirs[0])
+    git(other, "-c", `user.name=${APP.name}`, "-c", `user.email=${APP.email}`, "commit", "-q", "-m", "pushed from elsewhere")
+    git(other, "push", "-q", "origin", "fl0/t-1")
+    git(repo, "checkout", "-q", "-b", "fl0/t-1", "origin/fl0/t-1")
+    const local = commit(...ours, "unpublished work")
+    git(repo, "checkout", "-q", "main")
+
+    return { local, remote: git(other, "rev-parse", "HEAD") }
+  }
+
+  it("joins the PR's head on GitHub to commits only this machine has, so the push still isn't rejected", async () => {
+    const { local, remote } = diverge(["e.txt", "e\n"], ["d.txt", "d\n"])
+
+    const workspace = await open()
+    git(workspace.path, "push", "-q", "origin", "HEAD:refs/heads/fl0/t-1")
+
+    const head = git(origin, "rev-parse", "refs/heads/fl0/t-1")
+    for (const sha of [local, remote, ...earlier, git(origin, "rev-parse", "refs/heads/main")]) expect(isAncestor(sha, head)).toBe(true)
+  })
+
+  it("opens no worktree, before any build, when this machine's commits conflict with the PR's head on GitHub", async () => {
+    const { local } = diverge(["b.txt", "theirs\n"], ["b.txt", "ours\n"])
+
+    await expect(open()).rejects.toThrow(/fl0\/t-1 has commits GitHub lacks that conflict with the pull request's head there/)
+
+    // The unpublished work is still on the branch for a person to sort out.
+    expect(git(repo, "rev-parse", "fl0/t-1")).toBe(local)
+  })
+
+  it("leaves the no-rewrite rule out for an agent whose Flow has a rebase in progress, and names the rebase", async () => {
+    commit("a.txt", "main's a\n", "Someone else's change to a.txt")
+    git(repo, "checkout", "-q", "-b", "topic", "origin/fl0/t-1")
+    expect(() => git(repo, "-c", `user.name=${APP.name}`, "-c", `user.email=${APP.email}`, "rebase", "-q", "main")).toThrow()
+
+    const note = await workspaceNote(repo)
+
+    expect(note).not.toMatch(/Never rebase/)
+    expect(note).toContain("A rebase is in progress")
+    expect(note).toMatch(/screenshots/)
+  })
 })

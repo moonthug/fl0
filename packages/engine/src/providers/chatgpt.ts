@@ -6,6 +6,7 @@ import { createInterface } from "node:readline"
 import type { NodeLogEntry } from "../executor.ts"
 import { cut } from "../executors/transcript.ts"
 import { strictSchema, withoutNulls } from "./strict-schema.ts"
+import { withWorkspaceNote } from "../workspaces/note.ts"
 import { notConfigured, type AgentRunner, type RunnerRequest, type RunnerResult } from "./runner.ts"
 
 // One running `codex exec --json`: its stdout as lines of JSON, and how it ended.
@@ -13,7 +14,7 @@ export type CodexProcess = { lines: AsyncIterable<string>; kill(): void; exited:
 export type SpawnCodex = (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => CodexProcess
 
 // env is read when a node starts, so fl0.yaml's settings applied after construction still count; extraEnv goes on top.
-export type ChatGptRunnerOptions = { spawn?: SpawnCodex; env?: NodeJS.ProcessEnv; extraEnv?: Record<string, string> }
+export type ChatGptRunnerOptions = { spawn?: SpawnCodex; env?: NodeJS.ProcessEnv; extraEnv?: Record<string, string> | (() => Record<string, string>) }
 
 export type Usage = { input_tokens?: number; cached_input_tokens?: number; output_tokens?: number; reasoning_output_tokens?: number }
 
@@ -56,7 +57,9 @@ export class ChatGptRunner implements AgentRunner {
   }
 
   private get env(): NodeJS.ProcessEnv {
-    return { ...(this.options.env ?? process.env), ...this.options.extraEnv }
+    const extra = this.options.extraEnv
+
+    return { ...(this.options.env ?? process.env), ...(typeof extra === "function" ? extra() : extra) }
   }
 
   async *start(req: RunnerRequest): AsyncGenerator<NodeLogEntry, RunnerResult> {
@@ -70,7 +73,7 @@ export class ChatGptRunner implements AgentRunner {
 
     let proc: CodexProcess
     try {
-      proc = this.spawn(this.args(req, writes), { cwd: req.cwd, env })
+      proc = this.spawn(this.args({ ...req, prompt: await withWorkspaceNote(req) }, writes), { cwd: req.cwd, env })
     } catch (err) {
       if (isMissing(err)) return notInstalled
       throw err

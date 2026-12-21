@@ -1104,7 +1104,7 @@ describe("push", { timeout: 20_000 }, () => {
     expect(args.join(" ")).not.toContain(BASIC)
     expect(args).toContain(`https://github.com/${REPO}.git`)
     expect(args.filter(a => a.includes("github.com")).every(a => !a.includes("@"))).toBe(true)
-    expect(Object.values(calls[0]!.env).join(" ")).toContain(BASIC)
+    expect(Object.values(calls.find(c => c.args[2] === "push")!.env).join(" ")).toContain(BASIC)
 
     const config = sh(work, "config", "--list", "--show-origin")
     expect(config).not.toContain(TOKEN)
@@ -1256,8 +1256,8 @@ describe("push", { timeout: 20_000 }, () => {
 
     await runOp(github, "push", { path: work, branch: "a" })
 
-    expect(calls.map(c => c.args[2])).toEqual(["push", "config", "rev-parse"])
-    expect(calls[0]!.args.some(a => a.startsWith("--force") || a.startsWith("+"))).toBe(false)
+    expect(calls.map(c => c.args[2])).toEqual(["config", "push", "rev-parse"])
+    expect(calls.find(c => c.args[2] === "push")!.args.some(a => a.startsWith("--force") || a.startsWith("+"))).toBe(false)
   })
 
   describe("what it won't publish", () => {
@@ -1287,17 +1287,53 @@ describe("push", { timeout: 20_000 }, () => {
       expect(pushed()).toBe("")
     })
 
-    it("is not a person's commit a remote already has, such as main merged into the branch", async () => {
-      sh(work, "remote", "add", "origin", bare)
+    it("is not a person's commit this repo already has on GitHub, such as main merged into the branch", async () => {
+      sh(work, "remote", "add", "origin", "https://github.com/acme/widgets.git")
       sh(work, "checkout", "-q", "-b", "trunk")
       someone("commit", "-q", "--allow-empty", "-m", "a person's merged PR")
-      sh(work, "push", "-q", "origin", "trunk")
+      sh(work, "update-ref", "refs/remotes/origin/trunk", "trunk")
       sh(work, "checkout", "-q", "-")
       sh(work, "merge", "-q", "--no-ff", "--no-edit", "trunk")
 
       await push()
 
       expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(sh(work, "rev-parse", "HEAD").trim())
+    })
+
+    it("is a person's commit only another repo's remote has: that isn't on this repo yet", async () => {
+      sh(work, "remote", "add", "elsewhere", "https://github.com/someone/fork.git")
+      someone("commit", "-q", "--allow-empty", "-m", "from a fork")
+      sh(work, "update-ref", "refs/remotes/elsewhere/topic", "HEAD")
+
+      await expect(push()).rejects.toThrow(/its author is Sam Person/)
+      expect(pushed()).toBe("")
+    })
+
+    it("is an image moved into screenshots/, or added there by a merge", async () => {
+      writeFileSync(join(work, "home.png"), "png")
+      sh(work, "add", "-f", "home.png")
+      sh(work, "commit", "-q", "-m", "an image")
+      sh(work, "remote", "add", "origin", "https://github.com/acme/widgets.git")
+      sh(work, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+      mkdirSync(join(work, "screenshots"))
+      sh(work, "mv", "-f", "home.png", "screenshots/home.png")
+      sh(work, "commit", "-q", "-m", "moved")
+
+      await expect(push()).rejects.toThrow("github: push won't publish screenshots/home.png")
+
+      sh(work, "reset", "-q", "--hard", "HEAD~1")
+      sh(work, "branch", "side")
+      sh(work, "commit", "-q", "--allow-empty", "-m", "ours")
+      sh(work, "checkout", "-q", "side")
+      sh(work, "commit", "-q", "--allow-empty", "-m", "theirs")
+      sh(work, "checkout", "-q", "-")
+      sh(work, "merge", "-q", "--no-ff", "--no-commit", "side")
+      mkdirSync(join(work, "screenshots"), { recursive: true })
+      writeFileSync(join(work, "screenshots", "merge.png"), "png")
+      sh(work, "add", "-f", "screenshots")
+      sh(work, "commit", "-q", "-m", "merged")
+
+      await expect(push()).rejects.toThrow("github: push won't publish screenshots/merge.png")
     })
 
     it("is an image added under screenshots/: those go on the PR", async () => {
@@ -1325,13 +1361,15 @@ describe("push", { timeout: 20_000 }, () => {
       expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(remote)
     })
 
-    it("is an image added under a screenshots/ folder anywhere in the repo", async () => {
+    it("is not an image in a screenshots/ folder of the repo's own, such as docs/screenshots/", async () => {
       mkdirSync(join(work, "docs", "screenshots"), { recursive: true })
       writeFileSync(join(work, "docs", "screenshots", "home.png"), "png")
       sh(work, "add", "-f", "docs")
       sh(work, "commit", "-q", "-m", "work")
 
-      await expect(push()).rejects.toThrow("github: push won't publish docs/screenshots/home.png")
+      await push()
+
+      expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(sh(work, "rev-parse", "HEAD").trim())
     })
 
     it("is an image under screenshots/ with commits signed through the API either", async () => {
@@ -1369,8 +1407,8 @@ describe("push", { timeout: 20_000 }, () => {
     await runOp(github, "push", { repo: "other/repo", path: work, branch: "a" })
 
     expect(calls.find(c => c.args.join(" ").startsWith("repo view other/repo"))!.env).toEqual({ GH_TOKEN: "ghs_other" })
-    expect(Object.values(gitCalls[0]!.env)).toContain(`AUTHORIZATION: basic ${Buffer.from("x-access-token:ghs_other").toString("base64")}`)
-    expect(gitCalls[0]!.args).toContain("https://github.com/other/repo.git")
+    expect(Object.values(gitCalls.find(c => c.args[2] === "push")!.env)).toContain(`AUTHORIZATION: basic ${Buffer.from("x-access-token:ghs_other").toString("base64")}`)
+    expect(gitCalls.find(c => c.args[2] === "push")!.args).toContain("https://github.com/other/repo.git")
   })
 
   it("with signCommits off, pushes with git and makes no API commits", async () => {
@@ -1380,7 +1418,7 @@ describe("push", { timeout: 20_000 }, () => {
     const out = await runOp(github, "push", { path: work, branch: "a" })
 
     expect(out.signCommits).toBe("off")
-    expect(calls[0]!.args.slice(2, 4)).toEqual(["push", "--no-verify"])
+    expect(calls.find(c => c.args[2] === "push")!.args.slice(2, 4)).toEqual(["push", "--no-verify"])
     expect(ghCalls.some(c => c.args.some(a => a.includes("git/blobs")))).toBe(false)
     expect(sh(bare, "rev-parse", "refs/heads/a").trim()).toBe(sh(work, "rev-parse", "HEAD").trim())
   })

@@ -93,4 +93,21 @@ describe("the identity of a commit a Run makes", () => {
 
     await expect(worktrees.open({ runId: "abcdef123456", flow, trigger: {} })).resolves.toMatchObject({ type: "worktree" })
   })
+
+  it("stays the App's for a Run under way when a later Run's worktree can't ask the App", async () => {
+    const origin = join(dir, "origin.git")
+    git(dir, "clone", "-q", "--bare", repo, origin)
+    git(repo, "remote", "add", "origin", origin)
+    const flow = { id: "f", workspace: { type: "worktree", branch: "fl0/{{run.id}}" } } as unknown as Flow
+    let fails = false
+    const worktrees = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, identity: async () => { if (fails) throw new Error("no token"); return APP } })
+    const first = await worktrees.open({ runId: "abcdef123456", flow, trigger: {} })
+    fails = true
+    const second = await worktrees.open({ runId: "123456abcdef", flow, trigger: {} })
+
+    for (const workspace of [first, second]) {
+      expect((await run(workspace.path, "git commit -q --allow-empty -m work")).exitCode).toBe(0)
+      expect(git(workspace.path, "log", "-1", "--format=%an <%ae>|%cn <%ce>")).toBe(`${APP_LINE}|${APP_LINE}`)
+    }
+  })
 })

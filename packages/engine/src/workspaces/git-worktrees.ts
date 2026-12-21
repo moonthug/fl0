@@ -2,7 +2,7 @@ import { existsSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { renderTemplate, templateRefs } from "@fl0/graph"
 import { execa } from "execa"
-import { commitAs } from "../git-env.ts"
+import { commitAs, commitIdentity } from "../git-env.ts"
 import type { Closed, OpenRequest, Workspace, Workspaces } from "../workspaces.ts"
 
 export interface GitWorktreesOptions {
@@ -60,12 +60,19 @@ export class GitWorktrees implements Workspaces {
         : carryOn ? [...add, path, branch] : [...add, existed ? "-B" : "-b", branch, path, base])
 
     // A run without an App still opens: its commits then fall to git config, and the push op refuses any that aren't the App's.
-    const identity = await this.options.identity?.().catch(() => undefined)
-    if (this.options.identity) commitAs(identity)
-    // Work from earlier runs takes in the base by a merge, never a rebase: the branch only moves forward, so a plain push of it can't be rejected.
-    const merge = identity && (kept || fromRemote || carryOn) ? await mergeBase(path, base, identity) : undefined
+    // A lookup that fails keeps the identity already known, for this run and the ones under way.
+    const identity = (await this.options.identity?.().catch(() => undefined)) ?? (this.options.identity && commitIdentity())
+    if (identity) commitAs(identity)
 
+    let merge: Awaited<ReturnType<typeof mergeBase>>
     try {
+      // The PR's head on GitHub joins commits only this machine has, or the push would be rejected after the build.
+      if (identity && pushed && (await mergeBase(path, pushed, identity)) === "conflicts") {
+        throw new Error(`${branch} has commits GitHub lacks that conflict with the pull request's head there (${pushed.slice(0, 7)}); merge the two by hand, or delete the local branch to start from GitHub's`)
+      }
+      // Work from earlier runs takes in the base by a merge, never a rebase: the branch only moves forward, so a plain push of it can't be rejected.
+      // Merge, not rebase with a leased force-push: the PR keeps its commits and their review comments, and no commit is re-authored or loses its message.
+      merge = identity && (kept || fromRemote || carryOn) ? await mergeBase(path, base, identity) : undefined
       await this.install(path)
     } catch (err) {
       await git(repo, ["worktree", "unlock", path])

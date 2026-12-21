@@ -10,6 +10,9 @@ export function commitAs(identity: { name: string; email: string } | undefined) 
   committer = identity
 }
 
+// The identity last set, which a lookup that fails falls back on: one Run's failed call must not unset it for Runs under way.
+export const commitIdentity = () => committer
+
 // Run commits are drafts and the github adapter decides how they reach GitHub, so nothing in a run waits on a signing prompt.
 export function draftCommitEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const n = Number(base.GIT_CONFIG_COUNT) || 0
@@ -39,10 +42,12 @@ export const draftCommitQuery = (query: QueryFn, { inheritEnv = false } = {}): Q
 // The engine's AgentExecutor: every agent in a run gets signing off, whatever query it is given.
 export class AgentExecutor extends SdkAgentExecutor {
   constructor(options: AgentExecutorOptions) {
+    const extra = options.chatgpt?.extraEnv
     super({
       ...options,
       query: options.query ? draftCommitQuery(options.query) : draftCommitQuery(nodeQuery(sdkQuery), { inheritEnv: true }),
-      chatgpt: { ...options.chatgpt, extraEnv: { ...draftCommitEnv(), ...options.chatgpt?.extraEnv } },
+      // Read as each Node starts: the identity is only known once a Run's worktree has opened.
+      chatgpt: { ...options.chatgpt, extraEnv: () => ({ ...draftCommitEnv(), ...(typeof extra === "function" ? extra() : extra) }) },
     })
   }
 }
