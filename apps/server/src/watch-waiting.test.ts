@@ -142,6 +142,26 @@ describe("fl0 watch with runs waiting on a person", () => {
     expect(nodesRun(b.log, runId)).toEqual(["start", "ask", "next"])
   })
 
+  it("leaves a waiting run waiting when its Flow is switched off, and resumes it on its answer", async () => {
+    let on = true
+    const p = proc("watch:off")
+    const fires: ((payload: unknown) => unknown)[] = []
+    const watcher = new Watcher({ flows: [ask], adapters: { stub: stubAdapter(fires) }, start: engineRuns(p.engine, p.waits, p.versions), enabled: () => on, print: () => {} })
+    await startWatching(watcher, p.waits)
+    closers.push(() => stopWatching(watcher, p.waits))
+    fires.forEach(f => f({ issue: { key: "FL0-1" } }))
+    const runId = await waitingRun(p.log)
+
+    on = false
+    fires.forEach(f => f({ issue: { key: "FL0-2" } }))
+    expect(status(p.log, runId)).toBe("waiting")
+    expect(p.log.runs()).toHaveLength(1)
+
+    expect(await p.waits.offer(runId, "ask", "yes", { channel: "ui", by: "alice" })).toMatchObject({ ok: true })
+    await vi.waitFor(() => expect(status(p.log, runId)).toBe("succeeded"), LOADED)
+    expect(nodesRun(p.log, runId)).toContain("next")
+  })
+
   it("hears an answer on a channel only in the process holding the run, so the run goes on once", async () => {
     const chat = fakeChannel("chat")
     const a = await watch("watch:a", { flow: chatAsk, chat })

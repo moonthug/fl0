@@ -76,6 +76,10 @@ export interface WatchOptions {
   record?: (line: WatcherLine) => boolean | void
   // Hides secrets in what it prints and keeps, as fl0 config masks them; without it, only secrets of a known shape.
   mask?: (text: string) => string
+  // Whether a Flow's triggers may start Runs, read at each one so a switch takes effect without a restart (ADR 0023).
+  enabled?: (flowId: string) => boolean
+  // How often, in ms, a switched-off Flow's switch is read again, so its held queue starts once it is on; 5 s when left out.
+  switchPollMs?: number
 }
 
 // A poll error seen again after this long without it starts a new outage.
@@ -85,7 +89,10 @@ const OUTAGE_GAP_MS = 60 * 60 * 1000
 type Overlap = "skip" | "queueLatest" | "cancelRunning"
 interface Trigger {
   id: string
+  source?: string
   overlap?: Overlap
+  // A queue trigger offers again on its own what it wasn't given, and reads any Run's end as the ticket worked.
+  offersAgain?: boolean
 }
 
 // Names a trigger's memory: its place in the Flow and what it watches, so a changed config starts from a new baseline.
@@ -180,6 +187,11 @@ export class Watcher {
   // Runs a cancelRunning trigger has asked to stop, so a later event doesn't ask again.
   private readonly replacing = new Set<string>()
   private stopping = false
+  // Flows already said to be switched off, so a skip is said once per time it is switched off.
+  private readonly off = new Set<string>()
+  private offTimer?: ReturnType<typeof setInterval>
+  // The last error reading each Flow's switch, so a failing read is said once.
+  private readonly switchErrors = new Map<string, string>()
   private readonly print: (line: string) => void
 
   constructor(private readonly options: WatchOptions) {
@@ -190,7 +202,14 @@ export class Watcher {
   private note(level: WatcherLevel, kind: WatcherKind, raw: string, about: Partial<WatcherLine> = {}) {
     const message = (this.options.mask ?? maskSecrets)(raw)
     const now = this.options.now ?? (() => new Date())
-    if (this.options.record?.({ at: now().getTime(), level, kind, message, ...about }) === false) return
+    let kept: boolean | void
+    // A line that can't be kept is printed instead, so a failing database can't stop the watcher through its own log.
+    try {
+      kept = this.options.record?.({ at: now().getTime(), level, kind, message, ...about })
+    } catch {
+      kept = undefined
+    }
+    if (kept === false) return
     this.print(message)
   }
 
@@ -412,7 +431,7 @@ export class Watcher {
       return [{
         node, key, adapter,
         what: `${adapter.id} ${event}${shown.length ? ` (${shown.join(", ")})` : ""}${overlap}`,
-        start: alive => ({ stop: trigger.watch(config, payload => (alive() ? this.fire(flow.id, node, payload) : undefined), memory()), line: `(${adapter.id} ${event})` }),
+        start: alive => ({ stop: trigger.watch(config, payload => (alive() ? this.fire(flow.id, { ...node, offersAgain: trigger.carryMemory === true }, payload) : undefined), memory()), line: `(${adapter.id} ${event})` }),
       }]
     })
   }
@@ -518,6 +537,8 @@ export class Watcher {
   private fire(flowId: string, trigger: Trigger, payload: unknown, subject = subjectOf(payload)): Promise<unknown> | undefined {
     // The newest version that validated, so its maxRuns counts; a Flow dropped meanwhile starts nothing.
     if (this.stopping) return
+    // An event is handed back so its trigger offers it again once the Flow is on; a tick is let go, so a paused cron Flow catches up no burst.
+    if (!this.switchedOn(flowId)) return trigger.source === "cron" || trigger.offersAgain ? undefined : Promise.resolve(NOT_STARTED)
     const flow = this.current(flowId)
     if (!flow) return
     const busy = subject ? this.active.get(subject) : undefined
@@ -575,8 +596,60 @@ export class Watcher {
     return done
   }
 
+  // Reads the switch; on finding a Flow on again, its queued Runs get their room before anything newer.
+  private switchedOn(flowId: string): boolean {
+    if (this.isOn(flowId)) {
+      if (this.off.delete(flowId)) this.next(flowId)
+
+      // Starting the held queue may have found it off again.
+      return !this.off.has(flowId)
+    }
+    this.markOff(flowId)
+
+    return false
+  }
+
+  // A switch that can't be read keeps its Flow off, said once per error, and is read again on the next poll.
+  private isOn(flowId: string): boolean {
+    try {
+      const on = this.options.enabled?.(flowId) ?? true
+      this.switchErrors.delete(flowId)
+
+      return on
+    } catch (err) {
+      const text = (err as Error).message
+      if (this.switchErrors.get(flowId) !== text) {
+        this.switchErrors.set(flowId, text)
+        this.note("warn", "switched-off", `${flowId}: could not read its switch (${text}), so it stays off`, { flowId, reason: `unread:${text}` })
+      }
+
+      return false
+    }
+  }
+
+  // Says once that a Flow is off, whether a trigger or its queue found it so, and watches for it coming back on.
+  private markOff(flowId: string) {
+    if (this.off.has(flowId)) return
+    this.off.add(flowId)
+    this.offTimer ??= setInterval(() => this.checkOff(), this.options.switchPollMs ?? 5000)
+    this.offTimer.unref?.()
+    this.note("info", "switched-off", `${flowId} is switched off, so its triggers start no Runs`, { flowId, reason: `off:${(this.options.now ?? (() => new Date()))().toISOString()}` })
+  }
+
+  // A queue held while its Flow was off starts once the switch reads on, with no event needed; the timer ends when no Flow is off.
+  private checkOff() {
+    for (const flowId of [...this.off]) {
+      if (this.stopping || !this.held.has(flowId)) this.off.delete(flowId)
+      else this.switchedOn(flowId)
+    }
+    if (this.off.size && !this.stopping) return
+    clearInterval(this.offTimer)
+    this.offTimer = undefined
+  }
+
+  // A switched-off Flow's queue holds no ticket from the Flows still on.
   private waiting(subject: string): boolean {
-    return [...this.queued.values()].some(line => line.some(q => q.subject === subject))
+    return [...this.queued].some(([flowId, line]) => line.some(q => q.subject === subject) && this.isOn(flowId))
   }
 
   // Starts the Run now. A Run that can't start is reported once and counts as over, so its trigger doesn't offer it again.
@@ -632,6 +705,8 @@ export class Watcher {
         i++
         continue
       }
+      // Read before each start, so a Flow switched off mid-drain keeps the rest queued until it is on again.
+      if (!this.isOn(flowId)) return this.markOff(flowId)
       line.splice(i, 1)
       if (q.subject && this.active.has(q.subject)) q.settle(NOT_STARTED)
       else void this.begin(flowId, q.payload, q.subject).then(q.settle)
@@ -650,6 +725,7 @@ export class Watcher {
   // Stops watching first so nothing new starts, then asks the Runs to stop and waits for them.
   async stop(): Promise<void> {
     this.stopping = true
+    clearInterval(this.offTimer)
     this.unsubscribe?.()
     for (const held of this.held.values()) for (const t of held.triggers.values()) t.stop()
     // What never got its turn is handed back, so a trigger with a memory offers it again on the next start.

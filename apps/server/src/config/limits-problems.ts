@@ -43,3 +43,8 @@ export function limitsFor(flow: Flow, limits: FlowLimits | undefined): FlowLimit
 
   return Object.keys(fitted).length ? fitted : undefined
 }
+
+// Each id in fl0.yaml's flows.off that isn't a Flow in the folder, as fl0 validate reports it.
+export function offProblems(off: readonly string[], flows: Flow[], flowsDir: string): LimitsProblem[] {
+  return off.filter(id => !flows.some(f => f.id === id)).map(id => ({ path: "flows.off", message: `no Flow ${id} in ${flowsDir}` }))
+}

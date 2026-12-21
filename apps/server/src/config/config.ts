@@ -26,7 +26,8 @@ export const fl0YamlSchema = z.strictObject({
   // Codex's folder, signed in with `codex login`; an API key goes in .fl0/.env instead.
   chatgpt: z.strictObject({ configDir: pathSetting.optional() }).optional(),
   db: pathSetting.optional(),
-  flows: pathSetting.optional(),
+  // A path alone names the Flows folder; as an object it can also list the Flows that start switched off (ADR 0023).
+  flows: z.preprocess(v => (typeof v === "string" ? { dir: v } : v), z.strictObject({ dir: pathSetting.optional(), off: z.array(z.string().min(1)).optional() })).optional(),
   worktrees: pathSetting.optional(),
   // Opaque until adapters declare their settings (FL0-146); each value is mapped onto the FL0_* variable it reads.
   adapters: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
@@ -72,6 +73,8 @@ export class Fl0Config {
     readonly settings: Setting[],
     // Given to each Run of the Flow started here, as its first run.limits event.
     readonly limits: FolderLimits = {},
+    // Flows whose triggers start no Runs until someone switches them on; the database wins once they have (ADR 0023).
+    readonly flowsOff: readonly string[] = [],
   ) {}
 
   // No folder and nothing set, for a command that reads the folder itself.
@@ -98,7 +101,7 @@ export class Fl0Config {
       return yaml!
     })
 
-    return new Fl0Config(folder, file, envFile, settings, yaml.limits ?? {})
+    return new Fl0Config(folder, file, envFile, settings, yaml.limits ?? {}, yaml.flows?.off ?? [])
   }
 
   // Sets what the environment doesn't already have, so paths.ts, the adapters and every Agent SDK call read it as before.
@@ -256,7 +259,9 @@ function knownKeys(path: string[]): string[] {
 }
 
 function objectShape(schema: z.ZodType): Record<string, z.ZodType> | undefined {
-  const inner = schema instanceof z.ZodOptional ? (schema.unwrap() as z.ZodType) : schema
+  const unwrapped = schema instanceof z.ZodOptional ? (schema.unwrap() as z.ZodType) : schema
+  // flows is read through a preprocess, whose output is the object.
+  const inner = unwrapped instanceof z.ZodPipe ? (unwrapped.out as z.ZodType) : unwrapped
 
   return inner instanceof z.ZodObject ? (inner.shape as Record<string, z.ZodType>) : undefined
 }
@@ -268,7 +273,7 @@ function yamlSettings(yaml: Fl0Yaml, folder: string, home: string): Setting[] {
     // The folder is the repo its Flows work on, as `fl0 up` already has it.
     set("FL0_REPO", folder),
     yaml.db ? set("FL0_DB", path(yaml.db), "db") : set("FL0_DB", join(folder, DEFAULT_DB)),
-    yaml.flows ? set("FL0_FLOWS", path(yaml.flows), "flows") : set("FL0_FLOWS", join(folder, ".fl0/flows")),
+    yaml.flows?.dir ? set("FL0_FLOWS", path(yaml.flows.dir), "flows") : set("FL0_FLOWS", join(folder, ".fl0/flows")),
     yaml.worktrees ? set("FL0_WORKTREES", path(yaml.worktrees), "worktrees") : set("FL0_WORKTREES", join(folder, ".fl0/worktrees")),
   ]
   // Left out, Claude Code picks its own folder.

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { processMemory, type TriggerMemory } from "../adapter.ts"
+import { NOT_STARTED, processMemory, type TriggerMemory } from "../adapter.ts"
 import { resolvePlanConfig, unwrap } from "./client.ts"
 import { fakePlan } from "./fake.test-helper.ts"
 import { createItsaplan } from "./index.ts"
@@ -793,6 +793,26 @@ describe("issue.queue", () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(q.keys()).toEqual(["TST-1", "TST-2"])
     expect(q.logs.filter(l => l.includes("TST-1"))).toEqual(["issue.queue: TST-1 is still in unstarted after its run ended; not picking it again"])
+  })
+
+  it("picks a ticket again whose Run was handed back unstarted", async () => {
+    vi.useFakeTimers()
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, onError: e => { throw e }, log: () => {} })
+    fake.add({ title: "handed back" })
+    const fired: string[] = []
+    const ends: ((end: unknown) => void)[] = []
+    const trigger = adapter.triggers["issue.queue"]!
+    const stop = trigger.watch(trigger.config.parse({ project: "TST", intervalSec: 5 }), p => {
+      fired.push((p as any).issue.key)
+      return new Promise(resolve => ends.push(resolve))
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    ends[0]!(NOT_STARTED)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(fired).toEqual(["TST-1", "TST-1"])
+    stop()
   })
 
   it("keeps the tickets it took in its memory, so a replacement with a changed config does not take them again", async () => {

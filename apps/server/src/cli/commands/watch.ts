@@ -5,6 +5,7 @@ import { adapterErrors, adapters } from "../../adapters.ts"
 import { namedFlows } from "../../flows.ts"
 import { config } from "../../config/load.ts"
 import { makeEngine } from "../../engine.ts"
+import { FlowSwitch } from "../../flow-switch.ts"
 import { maskSecrets } from "../../mask.ts"
 import { dbOptions, dbPath, flowsDir, release, repoRoot, workRepo } from "../../paths.ts"
 import { currentPinning, needsRelease } from "../../pinning.ts"
@@ -40,6 +41,8 @@ async function watch(files: string[]): Promise<number> {
   // A cancelRunning trigger stops a run the way fl0 stop does, so it ends on its error port and is recorded stopped.
   // Its lines are kept for the canvas's Logs page as well as printed.
   const watcherLines = new WatcherLines(seenDb)
+  // Read before each trigger starts a Run, so fl0 flows off takes effect without a restart (ADR 0023).
+  const switches = new FlowSwitch(seenDb, config.flowsOff)
   const secrets = config.secretValues()
   const watcher = new Watcher({
     source, adapters,
@@ -49,6 +52,7 @@ async function watch(files: string[]): Promise<number> {
     start: engineRuns(engine, waits, versions, follow, { log, limits: config.limits }), memory: scope => new TriggerSeen(seenDb, scope),
     stop: (runId, reason) => waits.stop(runId, reason), record: line => watcherLines.append(line),
     mask: text => maskSecrets(text, secrets),
+    enabled: flowId => switches.enabled(flowId),
   })
   // A trigger that fails to poll is kept as a line too, not only printed.
   const stopHearing = adapterErrors.listen((adapter, source, error) => watcher.pollFailed(adapter, source, error))

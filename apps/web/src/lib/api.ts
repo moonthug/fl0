@@ -7,7 +7,8 @@ import type { SkillInfo } from "./skills.ts"
 // dir is the folder this fl0 works on and home the user's home folder; an older server may send neither.
 export type Health = { ok: boolean; dir?: string; home?: string }
 
-export type FlowSummary = { id: string; name: string; ok: boolean }
+// enabled is the Flow's switch: off, its triggers start no Runs (ADR 0023).
+export type FlowSummary = { id: string; name: string; ok: boolean; enabled: boolean }
 
 // The Flow a Run ran on. exact is false when that version was never recorded, and the Flow's current file stands in.
 export type RunFlow = { flow: Flow; exact: boolean }

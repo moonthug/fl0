@@ -6,7 +6,7 @@ import { resourceFromAttributes } from "@opentelemetry/resources"
 import { BatchSpanProcessor, TracerProvider } from "@opentelemetry/sdk-trace"
 import { ATTR_SERVICE_NAME } from "@opentelemetry/semantic-conventions"
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk"
-import { Engine, type EngineOptions, type QueryFn, type Retried, type RetryRequest, type RunParent } from "@fl0/engine"
+import { Engine, type EngineOptions, type QueryFn, type Retried, type RetryRequest, type StartOptions } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { ATTR } from "./attributes.ts"
 import { RunTracer } from "./run-tracer.ts"
@@ -125,8 +125,8 @@ class TracedEngine extends Engine {
     super(traced)
   }
 
-  override start(flow: Flow, trigger: unknown, parent?: RunParent, flowHash?: string): string {
-    const runId = super.start(flow, trigger, parent, flowHash)
+  override start(flow: Flow, trigger: unknown, options?: StartOptions): string {
+    const runId = super.start(flow, trigger, options)
     this.tracer.trace(this.traced.log, runId, flow)
 
     return runId

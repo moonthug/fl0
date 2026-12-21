@@ -77,7 +77,7 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
   const plan: InitPlan = { folder, yaml: doc, yamlExists, yamlChanged: false, yamlSource: source, splices: [], structural: false, env: {}, envRemove: [] }
   const warnings = missingTools(deps.which).map(tool => `${tool} is not on PATH: ${WHY[tool]}`)
   const origin = originRepo(folder, git)
-  const yamlJs = () => (doc.toJS() ?? {}) as { claude?: { configDir?: string }; db?: string; flows?: string; adapters?: Record<string, unknown> }
+  const yamlJs = () => (doc.toJS() ?? {}) as { claude?: { configDir?: string }; db?: string; flows?: string | { dir?: string }; adapters?: Record<string, unknown> }
   const setYaml = (path: string[], value: unknown) => {
     const current = doc.getIn(path)
     if (current !== undefined && typeof current !== "object" && String(current) === String(value)) return
@@ -248,7 +248,7 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
     const db = previousDb(folder, target, deps.fl0Home)
     if (db && (await prompter.confirm(`Copy the Runs from ${db}`, true))) plan.copyDb = { from: db, to: target }
 
-    const to = join(expandPath(yamlJs().flows ?? ".fl0/flows", folder, home), "agent-smoke.json")
+    const to = join(expandPath(flowsDir(yamlJs().flows), folder, home), "agent-smoke.json")
     if (!existsSync(to) && existsSync(deps.smokeFlow) && (await prompter.confirm("Add the agent-smoke Flow, a small one to try", true))) plan.smokeFlow = { from: deps.smokeFlow, to }
   }
 
@@ -323,7 +323,7 @@ export async function runInit({ cwd, prompter, deps, adapter, print = console.lo
     say("  fl0 up      start the server and canvas for this folder")
     say("  fl0 watch   start its Flows from their cron and adapter triggers")
     say("  fl0 config  see each setting in force and where it came from")
-    if (smoke || existsSync(join(expandPath(yamlJs().flows ?? ".fl0/flows", folder, home), "agent-smoke.json"))) say("  fl0 run agent-smoke   try a small Flow")
+    if (smoke || existsSync(join(expandPath(flowsDir(yamlJs().flows), folder, home), "agent-smoke.json"))) say("  fl0 run agent-smoke   try a small Flow")
 
     return 0
   } catch (err) {
@@ -375,4 +375,9 @@ function readDotenv(file: string): Record<string, string> {
   } catch {
     return {}
   }
+}
+
+// fl0.yaml's flows is a path, or an object whose dir is one.
+function flowsDir(flows: string | { dir?: string } | undefined): string {
+  return (typeof flows === "string" ? flows : flows?.dir) ?? ".fl0/flows"
 }

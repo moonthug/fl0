@@ -60,17 +60,25 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", done, { once: true })
   })
 
+export interface StartOptions {
+  // Set for a child Run, by the subflow node that starts it.
+  parent?: RunParent
+  // Given by the caller, which keeps the history.
+  flowHash?: string
+  // Marks a Run started by hand while its Flow's triggers are switched off (ADR 0023).
+  whileOff?: boolean
+}
+
 export class Engine {
   private readonly flows = new Map<string, Flow>()
   private readonly queues = new Map<string, Promise<unknown>>()
 
   constructor(private readonly options: EngineOptions) {}
 
-  // `parent` is set for a child Run, by the subflow node that starts it; `flowHash` is given by the caller, which keeps the history.
-  start(flow: Flow, trigger: unknown, parent?: RunParent, flowHash?: string): string {
+  start(flow: Flow, trigger: unknown, { parent, flowHash, whileOff }: StartOptions = {}): string {
     const runId = randomUUID()
     this.flows.set(runId, current(flow))
-    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, ...(flowHash && { flowHash }), trigger, ...(parent && { parent }) })
+    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, ...(flowHash && { flowHash }), trigger, ...(parent && { parent }), ...(whileOff && { startedWhileOff: true as const }) })
 
     return runId
   }

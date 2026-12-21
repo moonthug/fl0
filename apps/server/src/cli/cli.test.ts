@@ -241,6 +241,30 @@ describe("fl0 retry", () => {
   }, 30_000)
 })
 
+describe("fl0 flows on and off", () => {
+  const flow = { id: "t", name: "T", version: 1, policy: { budgetUsd: 1 }, nodes: [
+    { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
+    { type: "end", id: "done", label: "Done", x: 200, y: 0 },
+  ], edges: [{ id: "start-done", from: "start", to: "done" }] }
+
+  it("switches a Flow off in this fl0's database, says so, and lists it off; fl0 run still starts it, marked", () => {
+    const { dir, log } = newFolder()
+    writeFileSync(join(dir, ".fl0/flows/t.json"), JSON.stringify(flow))
+
+    const off = fl0In(dir, "flows", "off", "t")
+    expect(off.code).toBe(0)
+    expect(off.out).toMatch(/^t is off \(by .+, at .+\)$/m)
+    expect(fl0In(dir, "flows").out).toMatch(/^t {2}off$/m)
+
+    expect(fl0In(dir, "run", "t").code).toBe(0)
+    expect(log.runs().map(r => log.read(r.id)[0])).toMatchObject([{ kind: "run.started", startedWhileOff: true }])
+
+    expect(fl0In(dir, "flows", "on", "t").out).toMatch(/^t is on /m)
+    expect(fl0In(dir, "flows").out).toMatch(/^t {2}on$/m)
+    expect(fl0In(dir, "flows", "off", "nope").code).toBe(1)
+  }, SPAWNS)
+})
+
 describe("fl0 run", () => {
   // A Flow that only starts and ends, so a Run of it records its trigger data and succeeds.
   const flow = { id: "t", name: "T", version: 1, policy: { budgetUsd: 1 }, nodes: [
@@ -383,6 +407,7 @@ describe("fl0 run", () => {
         ["limits:\n  ticket-to-pr:\n    nodes:\n      deploy: { maxAttempts: 2 }\n", "limits.ticket-to-pr.nodes.deploy: ticket-to-pr has no Node deploy"],
         ["limits:\n  ticket-to-pr:\n    nodes:\n      check: { budgetUsd: 2 }\n", "limits.ticket-to-pr.nodes.check.budgetUsd: check is a script node, and only an agent node has a budget"],
         ["limits:\n  ticket-to-pr:\n    nodes:\n      start: { maxAttempts: 2 }\n", "limits.ticket-to-pr.nodes.start.maxAttempts: start is a trigger node, which has no retry"],
+        ["flows:\n  off: [ticket-to-p]\n", "flows.off: no Flow ticket-to-p in"],
       ])("fl0 validate refuses %j", (config, message) => {
         const { code, out } = fl0In(folderWithTicketToPr(config).dir, "validate")
 

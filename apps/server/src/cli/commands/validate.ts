@@ -1,5 +1,5 @@
 import { config } from "../../config/load.ts"
-import { limitsProblems } from "../../config/limits-problems.ts"
+import { limitsProblems, offProblems } from "../../config/limits-problems.ts"
 import { flowsDir } from "../../paths.ts"
 import { exits, type CliCommand } from "../command.ts"
 import { flowEntries } from "../context.ts"
@@ -20,8 +20,9 @@ export async function validate(files: string[]): Promise<number> {
     for (const issue of entry.issues) console.log(`    ${issue.path || "(root)"}: ${issue.message}`)
   }
 
-  // fl0.yaml's limits are checked against the whole folder, so only when no Flow is named.
-  const problems = files.length ? [] : limitsProblems(config.limits, entries.flatMap(e => (e.ok ? [e.flow] : [])), flowsDir)
+  // fl0.yaml's limits and flows.off are checked against the whole folder, so only when no Flow is named.
+  const flows = entries.flatMap(e => (e.ok ? [e.flow] : []))
+  const problems = files.length ? [] : [...limitsProblems(config.limits, flows, flowsDir), ...offProblems(config.flowsOff, flows, flowsDir)]
   if (problems.length) {
     console.log("✗ fl0.yaml")
     for (const problem of problems) console.log(`    ${problem.path}: ${problem.message}`)
