@@ -2,7 +2,7 @@ import { SqliteEventLog, openDb } from "@fl0/db"
 import type { RunEvent } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
-import { flowStats, parseDays, type FlowStats } from "./flow-stats.ts"
+import { endingOf, flowStats, parseDays, type FlowStats } from "./flow-stats.ts"
 import type { FlowEntry } from "./flows.ts"
 
 const MIN = 60_000
@@ -24,7 +24,7 @@ const flowOf = (id: string, version: number, trigger: Record<string, unknown>): 
 
 const FLOWS = [
   flowOf("alpha", 2, { source: "cron", cron: "0 9 * * *" }),
-  flowOf("beta", 1, { source: "manual" }),
+  flowOf("beta", 2, { source: "manual" }),
   flowOf("empty", 1, { source: "manual" }),
 ]
 
@@ -69,7 +69,7 @@ function fixture() {
   play("b1", "beta", 1, 3, [...node(0, 2, 0.25, "node.failed"), [2, { kind: "run.finished", status: "stuck", reason: "no edge to take" }]])
   play("b2", "beta", 1, 40, [[1, { kind: "run.finished", status: "failed", reason: "no edge to take" }]])
   // b3 has spent on a failed attempt and is still going.
-  play("b3", "beta", 1, 0, [
+  play("b3", "beta", 2, 0, [
     [0, { kind: "node.started", nodeId: "build" }],
     [1, { kind: "node.retrying", nodeId: "build", attempt: 1, cause: "script", delaySec: 0, reason: "red", costUsd: 0.2 }],
     [1, { kind: "node.started", nodeId: "build" }],
@@ -119,6 +119,9 @@ describe("flowStats", () => {
     const beta = entry(list, "beta")
     expect(beta).toMatchObject({ trigger: { kind: "manual", detail: "manual" }, runs: 3, byStatus: { stuck: 1, failed: 1, running: 1 }, reworkRuns: 0 })
     expect(beta.nextRunAt).toBeUndefined()
+    // v2's only Run is still going: no success rate yet, rather than none succeeded.
+    expect(beta.versions[0]).toEqual({ version: 2, runs: 1, successRate: null, medianSec: null, avgCostUsd: expect.closeTo(0.2) })
+    expect(beta.versions[1]).toMatchObject({ version: 1, runs: 2, successRate: 0 })
     expect(beta.endings).toEqual([{ reason: "no edge to take", runs: 2 }])
     expect(beta.costUsd.perSuccess).toBeNull()
     // Every Run that didn't succeed counts as wasted, the running b3 included.
@@ -151,6 +154,12 @@ describe("flowStats", () => {
       perDay: [0, 0, 0, 0, 0, 0, 0], lastRunAt: null, versions: [], nodes: [], endings: [], reworkRuns: 0,
     })
     expect(entry(statsOf(log, "all").list, "empty").perDay).toEqual([])
+  })
+
+  it("never passes on an email or @login in another reason", () => {
+    expect(endingOf("push failed for sam.doe@example.com: denied")).toBe("push failed for a person: denied")
+    expect(endingOf("review asked @jdoe-login to look")).toBe("review asked a person to look")
+    expect(endingOf("no edge to take")).toBe("no edge to take")
   })
 
   it("never names the person who stopped a Run", () => {

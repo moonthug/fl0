@@ -23,7 +23,7 @@ export type FlowStats = {
   perDay: number[]
   lastRunAt: string | null
   nextRunAt?: string
-  versions: { version: number; runs: number; successRate: number; medianSec: number | null; avgCostUsd: number }[]
+  versions: { version: number; runs: number; successRate: number | null; medianSec: number | null; avgCostUsd: number }[]
   nodes: { id: string; type: string; costUsd: number; timeSec: number; failures: number }[]
   endings: { reason: string; runs: number }[]
   reworkRuns: number
@@ -66,7 +66,8 @@ const timeSecOf = (run: RunStatsRow) => (Date.parse(run.finishedAt!) - Date.pars
 export function endingOf(reason: string): string {
   if (/^run budget of \$[\d.,]+ spent/.test(reason)) return "budget spent"
   if (/^stopped by\b/.test(reason)) return "stopped by a person"
-  return reason
+  // Any other reason is an executor's text, which may quote an email or an @login.
+  return reason.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "a person").replace(/(^|\s)@[\w-]+/g, "$1a person")
 }
 
 type TriggerNode = Extract<Flow["nodes"][number], { type: "trigger" }>
@@ -130,7 +131,7 @@ export function flowStats(
       const finished = of.filter(r => r.finishedAt)
       return {
         version, runs: of.length,
-        successRate: finished.length ? finished.filter(r => r.status === "succeeded").length / finished.length : 0,
+        successRate: finished.length ? finished.filter(r => r.status === "succeeded").length / finished.length : null,
         medianSec: percentile(sortedTimes(of), 0.5),
         avgCostUsd: sum(of.map(r => r.costUsd)) / of.length,
       }

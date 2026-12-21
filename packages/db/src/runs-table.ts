@@ -9,6 +9,8 @@ export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0]
 const COSTED = new Set(["node.finished", "node.failed", "node.retrying"])
 // run.waiting means only waiting nodes are left, so the wait on a person starts there, and ends only when work goes on; node.log, channel.failed, run.limits and workspace.* don't end it.
 const WAITS = new Set(["run.waiting"])
+// A node's attempt ends on these; a timed-out human node may take its timeout edges with no node.failed after.
+const ENDS_ATTEMPT = new Set([...COSTED, "node.timed-out"])
 const RESUMES = new Set(["node.answered", "node.timed-out", "node.started", "node.finished", "node.failed", "node.retrying", "edge.taken", "run.failed-over", "run.finished", "run.retried"])
 
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
@@ -26,6 +28,11 @@ function keepStats(tx: Tx, event: RunEvent, ms: number) {
   const mine = eq(runs.id, event.runId)
   if (WAITS.has(event.kind)) tx.update(runs).set({ waitingSince: sql`coalesce(${runs.waitingSince}, ${ms})` }).where(mine).run()
   else if (RESUMES.has(event.kind)) tx.update(runs).set({ waitingMs: sql`${runs.waitingMs} + ${ms} - ${runs.waitingSince}`, waitingSince: null }).where(and(mine, isNotNull(runs.waitingSince))).run()
+  // A retried Run sat finished until someone retried it; that time wasn't spent on it, so it counts as waiting.
+  if (event.kind === "run.retried") {
+    const finishedAt = tx.select({ finishedAt: runs.finishedAt }).from(runs).where(mine).get()?.finishedAt
+    if (finishedAt) tx.update(runs).set({ waitingMs: sql`${runs.waitingMs} + ${ms - Date.parse(finishedAt)}` }).where(mine).run()
+  }
   if (reworks(event)) tx.update(runs).set({ reworked: true }).where(mine).run()
   const usage = usageOf(event)
   if (usage) {
@@ -36,7 +43,7 @@ function keepStats(tx: Tx, event: RunEvent, ms: number) {
   const listed = sql`WHERE EXISTS (SELECT 1 FROM runs WHERE id = ${event.runId})`
   if (event.kind === "node.started") {
     tx.run(sql`INSERT INTO run_nodes (run_id, node_id, started_at) SELECT ${event.runId}, ${event.nodeId}, ${ms} ${listed} ON CONFLICT (run_id, node_id) DO UPDATE SET started_at = excluded.started_at`)
-  } else if (COSTED.has(event.kind)) {
+  } else if (ENDS_ATTEMPT.has(event.kind)) {
     const cost = (event as { costUsd?: number }).costUsd ?? 0
     const failed = event.kind === "node.failed" ? 1 : 0
     tx.run(sql`INSERT INTO run_nodes (run_id, node_id, cost_usd, failures) SELECT ${event.runId}, ${event.nodeId}, ${cost}, ${failed} ${listed}
@@ -135,7 +142,7 @@ export function fillRunSubjects(db: Pick<Db, "select" | "update">) {
   }
 }
 
-type RunTally = { waitingMs: number; waitingSince?: number; reworked: boolean; tokens?: Tokens; nodes: Map<string, { costUsd: number; timeMs: number; failures: number; startedAt?: number }> }
+type RunTally = { waitingMs: number; waitingSince?: number; finishedAt?: number; reworked: boolean; tokens?: Tokens; nodes: Map<string, { costUsd: number; timeMs: number; failures: number; startedAt?: number }> }
 
 // What keepStats keeps, from every event at once: one read of the events, then one write per Run and node.
 export function fillRunStats(tx: Tx) {
@@ -155,13 +162,18 @@ export function fillRunStats(tx: Tx) {
       run.waitingMs += ms - run.waitingSince
       run.waitingSince = undefined
     }
+    if (event.kind === "run.finished") run.finishedAt = ms
+    if (event.kind === "run.retried" && run.finishedAt !== undefined) {
+      run.waitingMs += ms - run.finishedAt
+      run.finishedAt = undefined
+    }
     if (reworks(event)) run.reworked = true
     const usage = usageOf(event)
     if (usage) {
       const was = run.tokens ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
       run.tokens = { input: was.input + usage.input, output: was.output + usage.output, cacheRead: was.cacheRead + usage.cacheRead, cacheWrite: was.cacheWrite + usage.cacheWrite }
     }
-    if (!("nodeId" in event) || !(event.kind === "node.started" || COSTED.has(event.kind))) continue
+    if (!("nodeId" in event) || !(event.kind === "node.started" || ENDS_ATTEMPT.has(event.kind))) continue
     let node = run.nodes.get(event.nodeId)
     if (!node) run.nodes.set(event.nodeId, node = { costUsd: 0, timeMs: 0, failures: 0 })
     if (event.kind === "node.started") node.startedAt = ms

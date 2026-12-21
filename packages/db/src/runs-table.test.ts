@@ -143,6 +143,22 @@ describe("the per-Run stats the runs table keeps", () => {
       [{ kind: "node.finished", runId: "c", nodeId: "work", output: {}, costUsd: 0 }, 45],
       [{ kind: "run.waiting", runId: "c", nodeIds: ["ask"] }, 45],
       [{ kind: "node.answered", runId: "c", nodeId: "ask", answer: { text: "ok" } as never }, 50],
+      // Failed, then retried three days later: the days it sat finished aren't the Run's time.
+      [start("d"), 60],
+      [{ kind: "node.started", runId: "d", nodeId: "work" }, 60],
+      [{ kind: "node.failed", runId: "d", nodeId: "work", reason: "red", cause: "script" }, 65],
+      [{ kind: "run.finished", runId: "d", status: "failed" }, 65],
+      [{ kind: "run.retried", runId: "d", from: "work", by: "sam" }, 65 + 3 * 1440],
+      [{ kind: "node.started", runId: "d", nodeId: "work" }, 65 + 3 * 1440],
+      [{ kind: "node.finished", runId: "d", nodeId: "work", output: {}, costUsd: 0 }, 70 + 3 * 1440],
+      [{ kind: "run.finished", runId: "d", status: "succeeded" }, 70 + 3 * 1440],
+      // A human node nobody answers takes its timeout edge, with no node.failed after.
+      [start("e"), 100],
+      [{ kind: "node.started", runId: "e", nodeId: "ask" }, 100],
+      [{ kind: "node.waiting", runId: "e", nodeId: "ask", until: "2030-01-01T00:00:00Z" }, 100],
+      [{ kind: "run.waiting", runId: "e", nodeIds: ["ask"] }, 100],
+      [{ kind: "node.timed-out", runId: "e", nodeId: "ask", reason: "no answer", port: "timeout" }, 130],
+      [{ kind: "edge.taken", runId: "e", edgeId: "ask-timeout", traversal: 1 }, 130],
     ]
     for (const [event, min] of live) appendAt(db, log, event, min)
     const kept = stats(db)
@@ -151,6 +167,10 @@ describe("the per-Run stats the runs table keeps", () => {
     expect(kept.rows.find(r => r.id === "b")).toMatchObject({ status: "waiting", waitingMs: 0, reworked: false })
     expect(kept.rows.find(r => r.id === "b")!.tokens).toBeUndefined()
     expect(kept.rows.find(r => r.id === "c")).toMatchObject({ waitingMs: 5 * 60_000 })
+    expect(kept.rows.find(r => r.id === "d")).toMatchObject({ status: "succeeded", waitingMs: 3 * 1440 * 60_000 })
+    expect(kept.nodes.find(n => n.runId === "d")).toMatchObject({ timeMs: 10 * 60_000, failures: 1 })
+    expect(kept.rows.find(r => r.id === "e")).toMatchObject({ waitingMs: 30 * 60_000 })
+    expect(kept.nodes.find(n => n.runId === "e")).toEqual({ runId: "e", nodeId: "ask", costUsd: 0, timeMs: 30 * 60_000, failures: 0 })
     expect(kept.nodes.filter(n => n.runId === "a")).toEqual([
       { runId: "a", nodeId: "ask", costUsd: 0.1, timeMs: 12 * 60_000, failures: 1 },
       { runId: "a", nodeId: "build", costUsd: 0.75, timeMs: 5 * 60_000, failures: 0 },

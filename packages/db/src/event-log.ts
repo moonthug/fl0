@@ -91,7 +91,8 @@ export class SqliteEventLog implements EventLog {
   // Every Run started since a time, with its node figures, for Flow stats; the runs table only, never the events.
   stats(filter: { since?: string } = {}): ReturnType<typeof runStatsRows> {
     this.catchUp()
-    return runStatsRows(this.db, filter)
+    // One read transaction, so the Runs, nodes and last starts are the same snapshot.
+    return this.db.transaction(tx => runStatsRows(tx, filter))
   }
 
   // Read from the runs table append keeps, newest first; runsFromEvents builds the same list from the events alone (ADR 0020).
