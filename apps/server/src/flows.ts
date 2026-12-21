@@ -1,4 +1,4 @@
-import { watch } from "node:fs"
+import { existsSync, readFileSync, watch } from "node:fs"
 import { access, readdir, readFile, rename, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { validateFlow, type AdapterCatalog, type Issue, type Flow, type OutputCatalog } from "@fl0/graph"
@@ -47,12 +47,21 @@ export function describeFlows(entries: FlowEntry[], adapters?: AdapterCatalog): 
 // Where fl0 watch reads its Flows, each time one may have changed; onChange calls back when a file does.
 export interface FlowSource {
   list(): Promise<FlowEntry[]>
-  onChange?(changed: () => void): () => void
+  // One Flow as it is now, read at each Run start; undefined when it is gone.
+  read?(id: string): FlowEntry | undefined
+  // `warn` hears when the source can't be watched and falls back to reading again on an interval.
+  onChange?(changed: () => void, warn?: (line: string) => void): () => void
 }
 
 // Calls back once writes settle, after a .json file in one of the folders is written, renamed or removed; a save's .saving file is not a change yet.
-function watchFiles(dirs: string[], wanted: (name: string) => boolean, changed: () => void, settleMs: number): () => void {
+// A folder that can't be watched, or whose watch ends, is read again every `pollMs` instead, and `warn` says so once.
+function watchFiles(dirs: string[], wanted: (name: string) => boolean, changed: () => void, settleMs: number, warn?: (line: string) => void, pollMs = 10_000): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined
+  const polls: ReturnType<typeof setInterval>[] = []
+  const poll = (dir: string, why: string) => {
+    warn?.(`cannot watch ${dir} (${why}); reading it again every ${pollMs / 1000}s`)
+    polls.push(setInterval(changed, pollMs))
+  }
   const watchers = dirs.flatMap(dir => {
     try {
       const w = watch(dir, (_, name) => {
@@ -60,17 +69,19 @@ function watchFiles(dirs: string[], wanted: (name: string) => boolean, changed: 
         clearTimeout(timer)
         timer = setTimeout(changed, settleMs)
       })
-      // A folder removed under the watcher ends its watch; the watcher goes on with what it holds.
-      w.on("error", () => {})
+      w.on("error", err => poll(dir, err.message))
 
       return [w]
-    } catch {
+    } catch (err) {
+      poll(dir, (err as Error).message)
+
       return []
     }
   })
 
   return () => {
     clearTimeout(timer)
+    for (const p of polls) clearInterval(p)
     for (const w of watchers) w.close()
   }
 }
@@ -85,7 +96,12 @@ export function namedFlows(folder: FlowFolder, files: string[]): FlowSource {
 
       return Promise.all(files.filter((_, i) => there[i]).map(f => folder.load(f)))
     },
-    onChange: changed => watchFiles([...new Set(files.map(f => dirname(f)))], name => names.has(name), changed, 200),
+    read: id => {
+      const file = files.find(f => basename(f) === `${id}.json`)
+
+      return file && existsSync(file) ? folder.loadSync(file) : undefined
+    },
+    onChange: (changed, warn) => watchFiles([...new Set(files.map(f => dirname(f)))], name => names.has(name), changed, 200, warn),
   }
 }
 
@@ -109,8 +125,14 @@ export class FlowFolder implements FlowSource {
     return Promise.all(files.map(f => this.load(join(this.dir, f))))
   }
 
-  onChange(changed: () => void, settleMs = 200): () => void {
-    return watchFiles([this.dir], name => name.endsWith(".json"), changed, settleMs)
+  onChange(changed: () => void, warn?: (line: string) => void, settleMs = 200, pollMs?: number): () => void {
+    return watchFiles([this.dir], name => name.endsWith(".json"), changed, settleMs, warn, pollMs)
+  }
+
+  read(id: string): FlowEntry | undefined {
+    const file = join(this.dir, `${id}.json`)
+
+    return existsSync(file) ? this.loadSync(file) : undefined
   }
 
   async get(id: string): Promise<FlowEntry | undefined> {
@@ -118,11 +140,28 @@ export class FlowFolder implements FlowSource {
   }
 
   async load(file: string): Promise<FlowEntry> {
+    return this.parse(file, await readFile(file, "utf8").catch((err: Error) => err))
+  }
+
+  // The same as load, for a Run about to start that can't wait.
+  loadSync(file: string): FlowEntry {
+    let text: string | Error
+    try {
+      text = readFileSync(file, "utf8")
+    } catch (err) {
+      text = err as Error
+    }
+
+    return this.parse(file, text)
+  }
+
+  private parse(file: string, text: string | Error): FlowEntry {
     const id = file.split("/").pop()!.replace(/\.json$/, "")
     let json: unknown
 
     try {
-      json = JSON.parse(await readFile(file, "utf8"))
+      if (text instanceof Error) throw text
+      json = JSON.parse(text)
     } catch (err) {
       return { id, file, ok: false, issues: [{ path: "", message: `not valid JSON: ${(err as Error).message}` }] }
     }

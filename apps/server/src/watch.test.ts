@@ -1065,9 +1065,71 @@ describe("a Flow changed while watching", () => {
   it("is told by the folder when a Flow file changes", async () => {
     const { folder, write } = flowsFolder(example())
     const changed = new Promise<void>(resolve => {
-      const stop = folder.onChange(() => (stop(), resolve()), 10)
+      const stop = folder.onChange(() => (stop(), resolve()), undefined, 10)
     })
     write(example(2))
     await changed
+  })
+
+  it("starts a run on the file as saved even before it has noticed the save", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    const { folder, write, raw } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: l => lines.push(l) })
+    await watcher.start()
+
+    write(example(2))
+    stub.fire("issue.ready", ready("TST-1"))
+    raw("example-flow", "{ not json")
+    stub.fire("issue.ready", ready("TST-2"))
+
+    expect(runs.map(r => r.flow.version)).toEqual([2, 2])
+    expect(lines.filter(l => l.startsWith("✗ example-flow"))).toHaveLength(1)
+    await watcher.stop()
+  })
+
+  it("takes a save on its own, with no reload asked for", async () => {
+    const stub = stubAdapter()
+    const lines: string[] = []
+    const { folder, write } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => lines.push(l) })
+    await watcher.start()
+
+    write(example(2, { project: "OTHER" }))
+    for (let i = 0; i < 100 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) await new Promise(r => setTimeout(r, 50))
+
+    expect(lines.find(l => l.startsWith("example-flow: now v2"))).toMatch(/project=TST.*→.*project=OTHER/)
+    await watcher.stop()
+  })
+
+  it("keeps a Flow's triggers when recording its new version fails", async () => {
+    const stub = stubAdapter()
+    const lines: string[] = []
+    const { folder, write } = flowsFolder(example())
+    let fail = false
+    const seen = () => {
+      if (fail) throw new Error("database is locked")
+    }
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, seen, print: l => lines.push(l) })
+    await watcher.start()
+
+    fail = true
+    write(example(2, { project: "OTHER" }))
+    await watcher.reload()
+
+    expect(stub.watchers.map(w => w.stopped)).toEqual([true, false])
+    expect(lines).toContain("example-flow: could not record v2 in its history: database is locked")
+    await watcher.stop()
+  })
+
+  it("reads the files again on an interval when it cannot watch their folder", async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "fl0-watch-reload-")), "not-yet")
+    const warned: string[] = []
+    const changed = new Promise<void>(resolve => {
+      const stop = new FlowFolder(dir).onChange(() => (stop(), resolve()), l => warned.push(l), 10, 20)
+    })
+    await changed
+    expect(warned).toEqual([expect.stringMatching(/^cannot watch .*not-yet .*; reading it again every 0.02s$/)])
   })
 })

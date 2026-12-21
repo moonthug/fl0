@@ -230,7 +230,7 @@ export class Watcher {
   // Every adapter and cron trigger of every Flow, each adapter trigger's config parsed by its own schema before anything is watched.
   async start(): Promise<number> {
     // Subscribed first, so a save during the first read is read again after it.
-    this.unsubscribe = this.options.source?.onChange?.(() => void this.reload())
+    this.unsubscribe = this.options.source?.onChange?.(() => void this.reload(), line => this.print(line))
     const first = this.entries().then(entries => this.take(entries, true))
     this.reloading = first.catch(() => {})
     try {
@@ -269,11 +269,7 @@ export class Watcher {
       present.add(entry.id)
       const held = this.held.get(entry.id)
       if (!entry.ok) {
-        const issue = entry.issues[0]
-        const why = issue ? `${issue.path ? `${issue.path}: ` : ""}${issue.message}` : "not valid"
-        this.once(entry.id, held
-          ? `✗ ${entry.id} on disk does not validate (${why}); still using v${held.flow.version}`
-          : `✗ ${entry.id} is not valid, so it is not watched; see pnpm fl0 validate`)
+        this.invalid(entry, held)
         continue
       }
       const refused = this.options.refuse?.(entry.flow)
@@ -311,6 +307,51 @@ export class Watcher {
 
     for (const [id, held] of this.held) if (!present.has(id)) this.drop(id, held)
     for (const { flow, specs } of ready) this.adopt(flow, specs)
+  }
+
+  private invalid(entry: Extract<FlowEntry, { ok: false }>, held?: HeldFlow) {
+    const issue = entry.issues[0]
+    const why = issue ? `${issue.path ? `${issue.path}: ` : ""}${issue.message}` : "not valid"
+    this.once(entry.id, held
+      ? `✗ ${entry.id} on disk does not validate (${why}); still using v${held.flow.version}`
+      : `✗ ${entry.id} is not valid, so it is not watched; see pnpm fl0 validate`)
+  }
+
+  // A failed history write is said, and costs the Flow none of its triggers.
+  private record(flow: Flow) {
+    try {
+      this.options.seen?.(flow)
+    } catch (err) {
+      this.print(`${flow.id}: could not record v${flow.version} in its history: ${(err as Error).message}`)
+    }
+  }
+
+  // The Flow as its file has it now, so a Run starts on a save the folder watch has not yet reported; its triggers follow on the reload this asks for.
+  private current(flowId: string): Flow | undefined {
+    const held = this.held.get(flowId)
+    if (!held || !this.options.source?.read) return held?.flow
+    let entry: FlowEntry | undefined
+    try {
+      entry = this.options.source.read(flowId)
+    } catch (err) {
+      this.once(flowId, `✗ ${flowId}: could not read its file (${(err as Error).message}); still using v${held.flow.version}`)
+      return held.flow
+    }
+    // A file gone is dropped by the reload; until then the held version stands.
+    if (!entry) return held.flow
+    if (!entry.ok) {
+      this.invalid(entry, held)
+      return held.flow
+    }
+    if (this.options.refuse?.(entry.flow) || JSON.stringify(entry.flow) === JSON.stringify(held.flow)) return held.flow
+    held.flow = entry.flow
+    held.incomplete = true
+    this.reported.delete(flowId)
+    this.record(entry.flow)
+    this.print(`${flowId}: v${entry.flow.version} read from its file for this run`)
+    void this.reload()
+
+    return entry.flow
   }
 
   private once(id: string, line: string) {
@@ -375,7 +416,7 @@ export class Watcher {
     // Runs started from here on, by any trigger, take this version.
     this.held.set(flow.id, { flow, triggers })
     this.reported.delete(flow.id)
-    this.options.seen?.(flow)
+    this.record(flow)
 
     const started: HeldTrigger[] = []
     for (const spec of specs) {
@@ -461,8 +502,9 @@ export class Watcher {
   // A Run past its Flow's maxRuns is taken on and queued; its end is NOT_STARTED if the watcher stops first.
   private fire(flowId: string, trigger: Trigger, payload: unknown, subject = subjectOf(payload)): Promise<unknown> | undefined {
     // The newest version that validated, so its maxRuns counts; a Flow dropped meanwhile starts nothing.
-    const flow = this.held.get(flowId)?.flow
-    if (this.stopping || !flow) return
+    if (this.stopping) return
+    const flow = this.current(flowId)
+    if (!flow) return
     const busy = subject ? this.active.get(subject) : undefined
     const older = subject ? this.queued.get(flowId)?.find(q => q.subject === subject) : undefined
     const overlap = trigger.overlap ?? "skip"
@@ -524,7 +566,7 @@ export class Watcher {
 
   // Starts the Run now. A Run that can't start is reported once and counts as over, so its trigger doesn't offer it again.
   private begin(flowId: string, payload: unknown, subject?: string): Promise<unknown> {
-    const flow = this.held.get(flowId)?.flow
+    const flow = this.current(flowId)
     if (!flow) return Promise.resolve(NOT_STARTED)
     let started: { runId: string; done: Promise<unknown> }
     const controller = new AbortController()
