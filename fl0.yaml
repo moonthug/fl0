@@ -3,7 +3,7 @@
 # This folder's own database; nothing else reads it.
 db: .fl0/fl0.sqlite
 
-# This repo's own Flows; a change is live as soon as it is saved or pulled here.
+# This repo's own Flows; a change is live as soon as it is saved or pulled here, for fl0 watch's next Run too.
 flows: flows
 
 # Inside the folder: a worktree's own .git stops the search for fl0.yaml, and a Node's environment names no database, so neither leads back to this folder's.

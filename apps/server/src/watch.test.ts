@@ -1,8 +1,12 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 import { NOT_STARTED, defineAdapter, processMemory, type Adapter, type TriggerMemory } from "@fl0/adapters"
 import { SqliteEventLog, TriggerSeen, WatcherLines, openDb } from "@fl0/db"
 import { Flow } from "@fl0/graph"
+import { FlowFolder, formatFlow } from "./flows.ts"
 import { buildLogs, parseLogFilter } from "./logs.ts"
 import { Watcher, lastTick, memoryScope, subjectOf, type StartRun } from "./watch.ts"
 
@@ -23,8 +27,9 @@ function flow(id: string, event = "issue.ready", config: Record<string, string> 
 function stubAdapter() {
   const watchers: { event: string; config: unknown; fire: (p: unknown) => Promise<unknown> | undefined; memory?: TriggerMemory; stopped: boolean }[] = []
   let connects = 0
-  const trigger = (event: string) => ({
-    config: z.object({ project: z.string(), intervalSec: z.coerce.number().optional() }),
+  const trigger = (event: string, carryMemory?: true) => ({
+    ...(carryMemory && { carryMemory }),
+    config: z.object({ project: z.string(), intervalSec: z.coerce.number().optional(), concurrency: z.coerce.number().optional() }),
     payload: z.unknown(),
     watch(config: unknown, fire: (p: unknown) => Promise<unknown> | undefined, memory?: TriggerMemory) {
       const w = { event, config, fire, memory, stopped: false }
@@ -35,7 +40,7 @@ function stubAdapter() {
   const adapter: Adapter = defineAdapter({
     id: "stub",
     connect: async () => void connects++,
-    triggers: { "issue.ready": trigger("issue.ready"), "issue.labelled": trigger("issue.labelled") },
+    triggers: { "issue.ready": trigger("issue.ready"), "issue.labelled": trigger("issue.labelled"), "issue.queue": trigger("issue.queue", true) },
     ops: {},
   })
   return {
@@ -48,7 +53,7 @@ function stubAdapter() {
 
 // Runs that end only when the test finishes them, or when they are asked to stop.
 function stubRuns() {
-  const runs: { runId: string; flowId: string; trigger: unknown; finish: () => void; signal: AbortSignal }[] = []
+  const runs: { runId: string; flowId: string; flow: Flow; trigger: unknown; finish: () => void; signal: AbortSignal }[] = []
   const start: StartRun = (flow, trigger, signal) => {
     const runId = `run-${runs.length + 1}`
     let finish!: () => void
@@ -56,7 +61,7 @@ function stubRuns() {
       finish = resolve
       signal.addEventListener("abort", () => resolve())
     })
-    runs.push({ runId, flowId: flow.id, trigger, finish, signal })
+    runs.push({ runId, flowId: flow.id, flow, trigger, finish, signal })
     return { runId, done }
   }
   return { runs, start }
@@ -76,7 +81,7 @@ describe("fl0 watch", () => {
     expect(await watcher.start()).toBe(2)
     expect(stub.connects()).toBe(1)
     expect(stub.watchers.map(w => w.config)).toEqual([{ project: "TST" }, { project: "TST", intervalSec: 5 }])
-    expect(lines).toEqual(["watching a/start (stub issue.ready)", "watching b/start (stub issue.labelled)"])
+    expect(lines).toEqual(["watching a@v1/start (stub issue.ready)", "watching b@v1/start (stub issue.labelled)"])
   })
 
   it("starts a run with the trigger's payload as its trigger", async () => {
@@ -288,7 +293,7 @@ describe("fl0 watch", () => {
 
       expect(await watcher.start()).toBe(1)
       expect(jobs.map(j => j.cron)).toEqual(["0 12 * * *"])
-      expect(lines[0]).toMatch(/^watching daily\/noon \(cron 0 12 \* \* \*, next /)
+      expect(lines[0]).toMatch(/^watching daily@v1\/noon \(cron 0 12 \* \* \*, next /)
 
       jobs[0]!.tick()
       expect(runs).toHaveLength(1)
@@ -835,5 +840,356 @@ describe("a trigger's memory", () => {
 
     expect(scope({ repo: "acme/widgets", states: ["APPROVED"] })).toBe(scope({ states: ["APPROVED"], repo: "acme/widgets" }))
     expect(scope({ repo: "acme/widgets" })).not.toBe(scope({ repo: "acme/gadgets" }))
+  })
+})
+
+describe("a Flow changed while watching", () => {
+  // The Flow with an End each trigger leads to, so it validates as a saved file must.
+  const withEnd = (f: Flow) => Flow.parse({
+    ...f,
+    nodes: [...f.nodes, { id: "done", type: "end", label: "Done", ...at }],
+    edges: f.nodes.filter(n => n.type === "trigger").map(n => ({ id: `${n.id}-done`, from: n.id, to: "done" })),
+  })
+
+  // A Flows folder of the test's own, written as the canvas or a git pull would.
+  function flowsFolder(...flows: Flow[]) {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-watch-reload-"))
+    const write = (f: Flow) => writeFileSync(join(dir, `${f.id}.json`), formatFlow(withEnd(f)))
+    flows.forEach(write)
+
+    return { dir, folder: new FlowFolder(dir), write, remove: (id: string) => rmSync(join(dir, `${id}.json`)), raw: (id: string, text: string) => writeFileSync(join(dir, `${id}.json`), text) }
+  }
+  const example = (version = 1, config: Record<string, string> = { project: "TST" }, extra: object = {}) =>
+    Flow.parse({ ...flow("example-flow", "issue.ready", config), version, ...extra })
+  function stubSchedule() {
+    const jobs: { cron: string; tick: () => void; stopped: boolean }[] = []
+    const schedule = (cron: string, tick: () => void) => {
+      const job = { cron, tick, stopped: false }
+      jobs.push(job)
+
+      return { stop: () => void (job.stopped = true), next: () => new Date("2026-12-10T12:00:00Z") }
+    }
+
+    return { jobs, schedule }
+  }
+
+  it("starts the next run on the Flow as saved, without a restart", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    const { folder } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: l => lines.push(l) })
+    await watcher.start()
+
+    const saved = await folder.save("example-flow", { ...withEnd(example()), nodes: withEnd(example()).nodes.map(n => (n.id === "manual" ? { ...n, label: "Changed" } : n)) })
+    expect(saved.ok).toBe(true)
+    await watcher.reload()
+    stub.fire("issue.ready", ready("TST-1"))
+
+    expect(runs[0]!.flow.version).toBe(2)
+    expect(runs[0]!.flow.nodes.find(n => n.id === "manual")!.label).toBe("Changed")
+    expect(lines.at(-2)).toBe("example-flow: now v2 (triggers unchanged)")
+    expect(stub.watchers.filter(w => !w.stopped)).toHaveLength(1)
+    await watcher.stop()
+  })
+
+  it("leaves a run that started before the save on its version", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const { folder, write } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    stub.fire("issue.ready", ready("TST-1"))
+    write(example(2))
+    await watcher.reload()
+    stub.fire("issue.ready", ready("TST-2"))
+    runs[0]!.finish()
+    await settle()
+
+    expect(runs.map(r => r.flow.version)).toEqual([1, 2])
+    await watcher.stop()
+  })
+
+  it("moves a cron trigger to its new schedule, saying what changed", async () => {
+    const cron = (expr: string, version: number) => Flow.parse({
+      id: "example-cron", name: "example-cron", version, policy: { budgetUsd: 1 },
+      nodes: [{ id: "tick", type: "trigger", label: "Tick", source: "cron", cron: expr, ...at }],
+      edges: [],
+    })
+    const { jobs, schedule } = stubSchedule()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    const { folder, write } = flowsFolder(cron("0 * * * *", 1))
+    const watcher = new Watcher({ source: folder, adapters: {}, start, schedule, print: l => lines.push(l) })
+    await watcher.start()
+
+    write(cron("*/5 * * * *", 2))
+    await watcher.reload()
+
+    expect(jobs.map(j => [j.cron, j.stopped])).toEqual([["0 * * * *", true], ["*/5 * * * *", false]])
+    expect(lines).toContain(`example-cron: now v2 (tick: cron "0 * * * *" → cron "*/5 * * * *")`)
+    jobs[1]!.tick()
+    expect(runs[0]!.trigger).toMatchObject({ cron: "*/5 * * * *" })
+    await watcher.stop()
+  })
+
+  it("hands a trigger that carries its memory the same memory when its config changes, and others a new one", async () => {
+    const stub = stubAdapter()
+    const scopes: string[] = []
+    const queueFlow = (concurrency: string, version: number) =>
+      Flow.parse({ ...flow("example-queue", "issue.queue", { project: "TST", concurrency }), version })
+    const { folder, write } = flowsFolder(queueFlow("1", 1), example())
+    const watcher = new Watcher({
+      source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, print: () => {},
+      memory: scope => (scopes.push(scope), processMemory()),
+    })
+    await watcher.start()
+    const queue = () => stub.watchers.filter(w => w.event === "issue.queue")
+    queue()[0]!.memory!.add(["TST-1"])
+
+    write(queueFlow("2", 2))
+    write(example(2, { project: "OTHER" }))
+    await watcher.reload()
+
+    expect(queue().map(w => w.stopped)).toEqual([true, false])
+    expect(queue()[1]!.memory!.has("TST-1")).toBe(true)
+    const ready = stub.watchers.filter(w => w.event === "issue.ready")
+    expect(ready[1]!.memory).not.toBe(ready[0]!.memory)
+    await watcher.stop()
+  })
+
+  it("watches a Flow file added while it runs, and drops one deleted, letting its runs finish", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    const { folder, write, remove } = flowsFolder(Flow.parse({ ...example(), policy: { budgetUsd: 1, maxRuns: 1 } }))
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: l => lines.push(l) })
+    await watcher.start()
+
+    write(flow("example-added", "issue.labelled"))
+    await watcher.reload()
+    expect(lines).toContain("watching example-added@v1/start (stub issue.labelled)")
+    stub.fire("issue.labelled", ready("TST-9"))
+    expect(runs.map(r => r.flowId)).toEqual(["example-added"])
+
+    stub.fire("issue.ready", ready("TST-1"))
+    const waiting = stub.watchers[0]!.fire(ready("TST-2"))
+    remove("example-flow")
+    await watcher.reload()
+
+    expect(lines).toContain("example-flow removed; no longer watched (1 run going carries on)")
+    expect(await waiting).toBe(NOT_STARTED)
+    expect(stub.watchers[0]!.stopped).toBe(true)
+    expect(runs[1]!.signal.aborted).toBe(false)
+    runs[1]!.finish()
+    await settle()
+    await watcher.stop()
+  })
+
+  it("reports a save that does not validate once, and goes on with the last version that did", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    const { folder, write, raw } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: l => lines.push(l) })
+    await watcher.start()
+
+    raw("example-flow", "{ not json")
+    await watcher.reload()
+    await watcher.reload()
+    raw("example-flow", JSON.stringify({ ...example(2), policy: { budgetUsd: "lots" } }))
+    await watcher.reload()
+    await watcher.reload()
+    stub.fire("issue.ready", ready("TST-1"))
+
+    const bad = lines.filter(l => l.startsWith("✗ example-flow"))
+    expect(bad).toHaveLength(2)
+    expect(bad[0]).toMatch(/^✗ example-flow on disk does not validate \(.*not valid JSON.*\); still using v1$/)
+    expect(runs[0]!.flow.version).toBe(1)
+
+    write(example(3))
+    await watcher.reload()
+    stub.fire("issue.ready", ready("TST-2"))
+    expect(runs[1]!.flow.version).toBe(3)
+    await watcher.stop()
+  })
+
+  it("reads maxRuns from the newest version", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const limited = (max: number, version: number) => Flow.parse({ ...example(version), policy: { budgetUsd: 1, maxRuns: max } })
+    const { folder, write } = flowsFolder(limited(2, 1))
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    write(limited(1, 2))
+    await watcher.reload()
+    stub.fire("issue.ready", ready("TST-1"))
+    stub.fire("issue.ready", ready("TST-2"))
+    expect(runs).toHaveLength(1)
+    await watcher.stop()
+  })
+
+  it("starts waiting runs when the newest version raises maxRuns", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const limited = (max: number, version: number) => Flow.parse({ ...example(version), policy: { budgetUsd: 1, maxRuns: max } })
+    const { folder, write } = flowsFolder(limited(1, 1))
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    stub.fire("issue.ready", ready("TST-1"))
+    stub.fire("issue.ready", ready("TST-2"))
+    expect(runs).toHaveLength(1)
+
+    write(limited(2, 2))
+    await watcher.reload()
+    expect(runs.map(r => r.flow.version)).toEqual([1, 2])
+    await watcher.stop()
+  })
+
+  it("starts nothing from a trigger it has replaced, even if it fires late", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const { folder, write } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    write(example(2, { project: "OTHER" }))
+    await watcher.reload()
+    expect(stub.watchers[0]!.fire(ready("TST-1"))).toBeUndefined()
+    expect(runs).toHaveLength(0)
+    await watcher.stop()
+  })
+
+  it("is told by the folder when a Flow file changes", async () => {
+    const { folder, write } = flowsFolder(example())
+    const changed = new Promise<void>(resolve => {
+      const stop = folder.onChange(() => (stop(), resolve()), undefined, 10)
+    })
+    write(example(2))
+    await changed
+  })
+
+  it("starts a run on the file as saved even before it has noticed the save", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    const { folder, write, raw } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: l => lines.push(l) })
+    await watcher.start()
+
+    write(example(2))
+    stub.fire("issue.ready", ready("TST-1"))
+    raw("example-flow", "{ not json")
+    stub.fire("issue.ready", ready("TST-2"))
+
+    expect(runs.map(r => r.flow.version)).toEqual([2, 2])
+    expect(lines.filter(l => l.startsWith("✗ example-flow"))).toHaveLength(1)
+    await watcher.stop()
+  })
+
+  it("starts no run on a save whose trigger its adapter refuses, even before the reload", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const { folder, write } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    write(example(2, { project: "TST", intervalSec: "not a number" }))
+    stub.fire("issue.ready", ready("TST-1"))
+
+    expect(runs.map(r => r.flow.version)).toEqual([1])
+    await watcher.stop()
+  })
+
+  it("starts nothing for a Flow whose file is deleted, even before the reload", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const { folder, remove } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    remove("example-flow")
+    stub.fire("issue.ready", ready("TST-1"))
+
+    expect(runs).toHaveLength(0)
+    await watcher.stop()
+  })
+
+  it("reads maxRuns from the file when a waiting run would start", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const limited = (max: number, version: number) => Flow.parse({ ...example(version), policy: { budgetUsd: 1, maxRuns: max } })
+    const { folder, write } = flowsFolder(limited(2, 1))
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    for (const key of ["TST-1", "TST-2", "TST-3"]) stub.fire("issue.ready", ready(key))
+    expect(runs).toHaveLength(2)
+
+    write(limited(1, 2))
+    runs[0]!.finish()
+    await settle()
+
+    expect(runs).toHaveLength(2)
+    await watcher.stop()
+  })
+
+  it("does not watch a file whose Flow has another id, and says so once", async () => {
+    const stub = stubAdapter()
+    const lines: string[] = []
+    const { folder, raw } = flowsFolder(example())
+    raw("example-other", formatFlow(withEnd(Flow.parse({ ...flow("example-named", "issue.labelled"), version: 1 }))))
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => lines.push(l) })
+    await watcher.start()
+    await watcher.reload()
+
+    expect(lines.filter(l => l.includes("example-other"))).toEqual([`✗ example-other.json holds Flow "example-named", so it is not watched`])
+    expect(stub.watchers.map(w => w.event)).toEqual(["issue.ready"])
+    await watcher.stop()
+  })
+
+  it("takes a save on its own, with no reload asked for", async () => {
+    const stub = stubAdapter()
+    const lines: string[] = []
+    const { folder, write } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => lines.push(l) })
+    await watcher.start()
+
+    write(example(2, { project: "OTHER" }))
+    for (let i = 0; i < 100 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) await new Promise(r => setTimeout(r, 50))
+
+    expect(lines.find(l => l.startsWith("example-flow: now v2"))).toMatch(/project=TST.*→.*project=OTHER/)
+    await watcher.stop()
+  })
+
+  it("keeps a Flow's triggers when recording its new version fails", async () => {
+    const stub = stubAdapter()
+    const lines: string[] = []
+    const { folder, write } = flowsFolder(example())
+    let fail = false
+    const seen = () => {
+      if (fail) throw new Error("database is locked")
+    }
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, seen, print: l => lines.push(l) })
+    await watcher.start()
+
+    fail = true
+    write(example(2, { project: "OTHER" }))
+    await watcher.reload()
+
+    expect(stub.watchers.map(w => w.stopped)).toEqual([true, false])
+    expect(lines).toContain("example-flow: could not record v2 in its history: database is locked")
+    await watcher.stop()
+  })
+
+  it("reads the files again on an interval when it cannot watch their folder", async () => {
+    const dir = join(mkdtempSync(join(tmpdir(), "fl0-watch-reload-")), "not-yet")
+    const warned: string[] = []
+    const changed = new Promise<void>(resolve => {
+      const stop = new FlowFolder(dir).onChange(() => (stop(), resolve()), l => warned.push(l), 10, 20)
+    })
+    await changed
+    expect(warned).toEqual([expect.stringMatching(/^cannot watch .*not-yet .*; reading it again every 0.02s$/)])
   })
 })
