@@ -272,6 +272,11 @@ export class Watcher {
         this.invalid(entry, held)
         continue
       }
+      // Held Flows are found by their file's name, so a file holding another Flow's id would be read as a different Flow.
+      if (entry.flow.id !== entry.id) {
+        this.once(entry.id, `✗ ${entry.id}.json holds Flow "${entry.flow.id}", so it is not watched`)
+        continue
+      }
       const refused = this.options.refuse?.(entry.flow)
       if (refused) {
         this.once(entry.id, refused)
@@ -337,13 +342,23 @@ export class Watcher {
       this.once(flowId, `✗ ${flowId}: could not read its file (${(err as Error).message}); still using v${held.flow.version}`)
       return held.flow
     }
-    // A file gone is dropped by the reload; until then the held version stands.
-    if (!entry) return held.flow
+    // A file gone starts nothing more; the reload drops the Flow.
+    if (!entry) {
+      void this.reload()
+      return undefined
+    }
     if (!entry.ok) {
       this.invalid(entry, held)
       return held.flow
     }
-    if (this.options.refuse?.(entry.flow) || JSON.stringify(entry.flow) === JSON.stringify(held.flow)) return held.flow
+    if (entry.flow.id !== flowId || this.options.refuse?.(entry.flow) || JSON.stringify(entry.flow) === JSON.stringify(held.flow)) return held.flow
+    // A version whose triggers the reload would refuse is not run either.
+    try {
+      this.specs(entry.flow)
+    } catch (err) {
+      this.once(flowId, `✗ ${(err as Error).message}; still using v${held.flow.version}`)
+      return held.flow
+    }
     held.flow = entry.flow
     held.incomplete = true
     this.reported.delete(flowId)
@@ -609,7 +624,7 @@ export class Watcher {
         i++
         continue
       }
-      const limit = this.held.get(flowId)?.flow.policy.maxRuns
+      const limit = this.current(flowId)?.policy.maxRuns
       if (limit !== undefined && (this.going.get(flowId) ?? 0) >= limit) return
       // A kept event whose ticket another run took first waits for that run too.
       if (q.kept && q.subject && this.active.has(q.subject)) {

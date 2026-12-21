@@ -1089,6 +1089,66 @@ describe("a Flow changed while watching", () => {
     await watcher.stop()
   })
 
+  it("starts no run on a save whose trigger its adapter refuses, even before the reload", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const { folder, write } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    write(example(2, { project: "TST", intervalSec: "not a number" }))
+    stub.fire("issue.ready", ready("TST-1"))
+
+    expect(runs.map(r => r.flow.version)).toEqual([1])
+    await watcher.stop()
+  })
+
+  it("starts nothing for a Flow whose file is deleted, even before the reload", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const { folder, remove } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    remove("example-flow")
+    stub.fire("issue.ready", ready("TST-1"))
+
+    expect(runs).toHaveLength(0)
+    await watcher.stop()
+  })
+
+  it("reads maxRuns from the file when a waiting run would start", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const limited = (max: number, version: number) => Flow.parse({ ...example(version), policy: { budgetUsd: 1, maxRuns: max } })
+    const { folder, write } = flowsFolder(limited(2, 1))
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    for (const key of ["TST-1", "TST-2", "TST-3"]) stub.fire("issue.ready", ready(key))
+    expect(runs).toHaveLength(2)
+
+    write(limited(1, 2))
+    runs[0]!.finish()
+    await settle()
+
+    expect(runs).toHaveLength(2)
+    await watcher.stop()
+  })
+
+  it("does not watch a file whose Flow has another id, and says so once", async () => {
+    const stub = stubAdapter()
+    const lines: string[] = []
+    const { folder, raw } = flowsFolder(example())
+    raw("example-other", formatFlow(withEnd(Flow.parse({ ...flow("example-named", "issue.labelled"), version: 1 }))))
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => lines.push(l) })
+    await watcher.start()
+    await watcher.reload()
+
+    expect(lines.filter(l => l.includes("example-other"))).toEqual([`✗ example-other.json holds Flow "example-named", so it is not watched`])
+    expect(stub.watchers.map(w => w.event)).toEqual(["issue.ready"])
+    await watcher.stop()
+  })
+
   it("takes a save on its own, with no reload asked for", async () => {
     const stub = stubAdapter()
     const lines: string[] = []
