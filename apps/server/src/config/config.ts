@@ -12,6 +12,15 @@ export const ENV_FILE = ".fl0/.env"
 
 const pathSetting = z.string().min(1)
 
+// The same numbers fl0 run's --budget and --attempts take.
+const usd = z.number().positive()
+const nodeLimitsSchema = z.strictObject({ budgetUsd: usd.optional(), maxAttempts: z.number().int().min(1).optional() })
+const flowLimitsSchema = z.strictObject({ budgetUsd: usd.optional(), nodes: z.record(z.string(), nodeLimitsSchema).optional() })
+
+// A Flow's limits for Runs started in this folder, by Flow id.
+export type FlowLimits = z.infer<typeof flowLimitsSchema>
+export type FolderLimits = Record<string, FlowLimits>
+
 export const fl0YamlSchema = z.strictObject({
   claude: z.strictObject({ configDir: pathSetting.optional() }).optional(),
   // Codex's folder, signed in with `codex login`; an API key goes in .fl0/.env instead.
@@ -21,6 +30,7 @@ export const fl0YamlSchema = z.strictObject({
   worktrees: pathSetting.optional(),
   // Opaque until adapters declare their settings (FL0-146); each value is mapped onto the FL0_* variable it reads.
   adapters: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
+  limits: z.record(z.string(), flowLimitsSchema).optional(),
 })
 
 export type Fl0Yaml = z.infer<typeof fl0YamlSchema>
@@ -60,6 +70,8 @@ export class Fl0Config {
     readonly file: string | undefined,
     readonly envFile: string | undefined,
     readonly settings: Setting[],
+    // Given to each Run of the Flow started here, as its first run.limits event.
+    readonly limits: FolderLimits = {},
   ) {}
 
   // No folder and nothing set, for a command that reads the folder itself.
@@ -72,7 +84,8 @@ export class Fl0Config {
     const file = folder && existsSync(join(folder, CONFIG_FILE)) ? join(folder, CONFIG_FILE) : undefined
     const envFile = folder && existsSync(join(folder, ENV_FILE)) ? join(folder, ENV_FILE) : undefined
 
-    const fromYaml = file ? yamlSettings(readYaml(file), folder!, home) : []
+    const yaml = file ? readYaml(file) : {}
+    const fromYaml = file ? yamlSettings(yaml, folder!, home) : []
     const fromDotenv = envFile ? parseDotenv(readFileSync(envFile, "utf8"), ENV_FILE) : {}
 
     // Precedence: an environment variable, .fl0/.env, fl0.yaml, the default.
@@ -85,7 +98,7 @@ export class Fl0Config {
       return yaml!
     })
 
-    return new Fl0Config(folder, file, envFile, settings)
+    return new Fl0Config(folder, file, envFile, settings, yaml.limits ?? {})
   }
 
   // Sets what the environment doesn't already have, so paths.ts, the adapters and every Agent SDK call read it as before.
@@ -120,6 +133,7 @@ export class Fl0Config {
     for (const name of Object.keys(env).filter(n => n.startsWith("FL0_")).sort()) {
       if (!seen.has(name)) add({ name, value: env[name]!, source: "env" })
     }
+    for (const [name, value] of limitRows(this.limits)) rows.push({ name, value: String(value), source: "fl0.yaml", key: name })
 
     return rows
   }
@@ -156,6 +170,14 @@ export class Fl0Config {
   }
 }
 
+// limits.ticket-to-pr.nodes.build.maxAttempts = 5, one row per value.
+function limitRows(limits: FolderLimits): [string, number][] {
+  return Object.entries(limits).flatMap(([flow, l]) => [
+    ...(l.budgetUsd !== undefined ? [[`limits.${flow}.budgetUsd`, l.budgetUsd] as [string, number]] : []),
+    ...Object.entries(l.nodes ?? {}).flatMap(([node, n]) => Object.entries(n).map(([field, v]): [string, number] => [`limits.${flow}.nodes.${node}.${field}`, v])),
+  ])
+}
+
 export function isSecret(name: string): boolean {
   return SECRET.test(name)
 }
@@ -172,7 +194,8 @@ function isMasked(setting: Setting): boolean {
 const mask = (setting: Setting): string => (isMasked(setting) ? "****" : setting.value)
 
 function describeSource(setting: Setting): string {
-  return setting.key && setting.source === "fl0.yaml" ? `fl0.yaml ${setting.key}` : setting.source
+  // A limit's name is already its fl0.yaml key, so it isn't said twice.
+  return setting.key && setting.key !== setting.name && setting.source === "fl0.yaml" ? `fl0.yaml ${setting.key}` : setting.source
 }
 
 // The nearest folder up from cwd with a fl0.yaml, as the launcher finds it; only without one, the nearest with a .fl0/.env.
@@ -218,6 +241,12 @@ function formatIssue(issue: z.core.$ZodIssue): string {
 function knownKeys(path: string[]): string[] {
   let schema: z.ZodType = fl0YamlSchema
   for (const key of path) {
+    const inner = schema instanceof z.ZodOptional ? (schema.unwrap() as z.ZodType) : schema
+    // A record's key is a name of the person's choosing, such as a Flow id.
+    if (inner instanceof z.ZodRecord) {
+      schema = inner.valueType as z.ZodType
+      continue
+    }
     const shape = objectShape(schema)
     if (!shape?.[key]) return []
     schema = shape[key]

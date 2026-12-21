@@ -295,6 +295,13 @@ describe("runs", () => {
   const start = (id: string, body?: unknown) =>
     app.request(`/api/flows/${id}/runs`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }) })
 
+  it("starts a canvas Run under fl0.yaml's limits for its Flow", async () => {
+    app = make({ limits: { demo: { budgetUsd: 40 } } })
+    const { runId } = (await (await start("demo")).json()) as { runId: string }
+
+    expect(log.read(runId)[1]).toEqual(expect.objectContaining({ kind: "run.limits", runId, budgetUsd: 40, by: "fl0.yaml" }))
+  })
+
   it("takes a stop request from fl0 stop for one of its runs, and stops that run alone", async () => {
     writeFileSync(join(dir, "slow.json"), JSON.stringify({ ...handWritten, id: "slow", nodes: [handWritten.nodes[0], { ...handWritten.nodes[1], cmd: ["node", "-e", "setTimeout(() => {}, 1500)"] }, handWritten.nodes[2]] }))
     const db = openDb(join(dir, "db/fl0.db"))

@@ -173,7 +173,7 @@ describe("fl0 limit", () => {
 
     const shown = fl0In(run.dir, "limit", "4eb6a602")
     expect(shown.code).toBe(0)
-    expect(shown.out).toMatch(/^budget {3}\$25 {12}\(Flow: \$13, set by sam \d\d:\d\d\)\nbuild {4}5 attempts {5}\(Flow: -, 3\)\n$/)
+    expect(shown.out).toMatch(/^budget {3}\$25 {12}\(Flow: \$13, set by sam \d\d:\d\d\)\nbuild {4}5 attempts {5}\(Flow: -, 3; attempts set by sam \d\d:\d\d\)\n$/)
   }, SPAWNS)
 
   it("refuses a budget below what the Run has spent, on stderr", () => {
@@ -350,6 +350,61 @@ describe("fl0 run", () => {
       expect(out).toContain(message)
       expect(log.runs()).toEqual([])
     }, SPAWNS)
+
+    describe("from fl0.yaml", () => {
+      const yaml = "limits:\n  ticket-to-pr:\n    budgetUsd: 40\n    nodes:\n      build: { maxAttempts: 5 }\n"
+      const folderWithTicketToPr = (config = yaml) => {
+        const folder = newFolder()
+        writeFileSync(join(folder.dir, ".fl0/flows/ticket-to-pr.json"), JSON.stringify({ ...limited, id: "ticket-to-pr" }))
+        writeFileSync(join(folder.dir, "fl0.yaml"), config)
+
+        return folder
+      }
+
+      it("logs fl0.yaml's limits first, and --budget on top keeps fl0.yaml's Node limits", () => {
+        const { dir, log } = folderWithTicketToPr()
+        const { code } = fl0In(dir, "run", "ticket-to-pr", "--budget", "3")
+
+        expect(code).toBe(0)
+        const runId = log.runs()[0]!.id
+        const events = log.read(runId)
+        expect(events[1]).toEqual(expect.objectContaining({ kind: "run.limits", budgetUsd: 40, nodes: { build: { maxAttempts: 5 } }, by: "fl0.yaml" }))
+        expect(events[2]).toEqual(expect.objectContaining({ kind: "run.limits", budgetUsd: 3, by: userInfo().username }))
+
+        const shown = fl0In(dir, "limit", runId)
+        expect(shown.code, shown.err).toBe(0)
+        const [budget, build] = shown.out.trim().split("\n")
+        expect(budget).toMatch(new RegExp(`^budget +\\$3 +\\(Flow: \\$1, set by ${userInfo().username} \\d\\d:\\d\\d\\)$`))
+        expect(build).toMatch(/^build +\$2, 5 attempts +\(Flow: \$2, -; attempts from fl0\.yaml\)$/)
+      }, SPAWNS)
+
+      it.each([
+        ["limits:\n  bug-fix:\n    budgetUsd: 40\n", "limits.bug-fix: no Flow bug-fix in"],
+        ["limits:\n  ticket-to-pr:\n    nodes:\n      deploy: { maxAttempts: 2 }\n", "limits.ticket-to-pr.nodes.deploy: ticket-to-pr has no Node deploy"],
+        ["limits:\n  ticket-to-pr:\n    nodes:\n      check: { budgetUsd: 2 }\n", "limits.ticket-to-pr.nodes.check.budgetUsd: check is a script node, and only an agent node has a budget"],
+        ["limits:\n  ticket-to-pr:\n    nodes:\n      start: { maxAttempts: 2 }\n", "limits.ticket-to-pr.nodes.start.maxAttempts: start is a trigger node, which has no retry"],
+      ])("fl0 validate refuses %j", (config, message) => {
+        const { code, out } = fl0In(folderWithTicketToPr(config).dir, "validate")
+
+        expect(code).toBe(1)
+        expect(out).toContain("✗ fl0.yaml")
+        expect(out).toContain(message)
+      }, SPAWNS)
+
+      it("fl0 validate passes limits every Flow and Node can take", () => {
+        const { code, out } = fl0In(folderWithTicketToPr().dir, "validate")
+
+        expect(code, out).toBe(0)
+      }, SPAWNS)
+
+      it("fl0 config lists them", () => {
+        const { code, out } = fl0In(folderWithTicketToPr().dir, "config")
+
+        expect(code).toBe(0)
+        expect(out).toMatch(/^limits\.ticket-to-pr\.budgetUsd\s+40\s+fl0\.yaml$/m)
+        expect(out).toMatch(/^limits\.ticket-to-pr\.nodes\.build\.maxAttempts\s+5\s+fl0\.yaml$/m)
+      }, SPAWNS)
+    })
   })
 })
 

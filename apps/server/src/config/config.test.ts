@@ -203,3 +203,29 @@ describe(".fl0/.env", () => {
     expect(() => parseDotenv("A=1\nnot-a-secret-line\n", ".fl0/.env")).toThrow(new ConfigError(".fl0/.env line 2: expected NAME=value"))
   })
 })
+
+describe("fl0.yaml limits", () => {
+  const limits = (body: string) => load(folder({ yaml: `limits:\n  ticket-to-pr:\n${body}` }))
+
+  it("reads each Flow's budget and Node limits", () => {
+    const config = limits("    budgetUsd: 40\n    nodes:\n      build: { budgetUsd: 8, maxAttempts: 5 }\n")
+
+    expect(config.limits).toEqual({ "ticket-to-pr": { budgetUsd: 40, nodes: { build: { budgetUsd: 8, maxAttempts: 5 } } } })
+    expect(load(folder({ yaml: "" })).limits).toEqual({})
+  })
+
+  it("names the dotted path of a value of the wrong kind", () => {
+    expect(() => limits("    budgetUsd: lots\n")).toThrow(new ConfigError("fl0.yaml: limits.ticket-to-pr.budgetUsd: expected number"))
+    expect(() => limits("    budgetUsd: 0\n")).toThrow(/^fl0\.yaml: limits\.ticket-to-pr\.budgetUsd: /)
+    expect(() => limits("    budgetUsd: -5\n")).toThrow(/^fl0\.yaml: limits\.ticket-to-pr\.budgetUsd: /)
+    expect(() => limits("    nodes:\n      build: { maxAttempts: 2.5 }\n")).toThrow(/^fl0\.yaml: limits\.ticket-to-pr\.nodes\.build\.maxAttempts: /)
+    expect(() => limits("    nodes:\n      build: { budget: 8 }\n")).toThrow(new ConfigError("fl0.yaml: limits.ticket-to-pr.nodes.build.budget: unknown key; expected one of budgetUsd, maxAttempts"))
+  })
+
+  it("lists them for fl0 config, with fl0.yaml as their source", () => {
+    const lines = limits("    budgetUsd: 40\n    nodes:\n      build: { maxAttempts: 5 }\n").describe({}, {})
+
+    expect(lines).toContainEqual(expect.stringMatching(/^limits\.ticket-to-pr\.budgetUsd\s+40\s+fl0\.yaml$/))
+    expect(lines).toContainEqual(expect.stringMatching(/^limits\.ticket-to-pr\.nodes\.build\.maxAttempts\s+5\s+fl0\.yaml$/))
+  })
+})

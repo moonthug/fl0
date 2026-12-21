@@ -7,7 +7,8 @@ import type { FlowLoader } from "./waiting.ts"
 export type LimitChange = { budgetUsd?: number; nodes?: Record<string, NodeLimits> }
 
 type SetBy = { by?: string; at?: string }
-export type NodeLimitsInForce = NodeLimits & SetBy & { flow: NodeLimits }
+// set says who set each field; a field it leaves out is the Flow's.
+export type NodeLimitsInForce = NodeLimits & SetBy & { flow: NodeLimits; set?: { [K in keyof NodeLimits]?: SetBy } }
 export type LimitsInForce = { runId: string; spentUsd: number; budget: { usd: number; flowUsd: number } & SetBy; nodes: Record<string, NodeLimitsInForce> }
 
 // A run named by its id, or by a unique prefix of 8 characters or more, as fl0 runs shows it.
@@ -78,7 +79,10 @@ export function limitsInForce(state: RunState): LimitsInForce {
     const maxAttempts = state.maxAttemptsOf(node)
     if (budgetUsd === undefined && maxAttempts === undefined) continue
     const last = changes.findLast(e => e.nodes?.[node.id])
-    nodes[node.id] = { ...(budgetUsd !== undefined && { budgetUsd }), ...(maxAttempts !== undefined && { maxAttempts }), flow: flowLimits(node), ...setBy(last) }
+    const budgetBy = changes.findLast(e => e.nodes?.[node.id]?.budgetUsd !== undefined)
+    const attemptsBy = changes.findLast(e => e.nodes?.[node.id]?.maxAttempts !== undefined)
+    const set = { ...(budgetBy && { budgetUsd: setBy(budgetBy) }), ...(attemptsBy && { maxAttempts: setBy(attemptsBy) }) }
+    nodes[node.id] = { ...(budgetUsd !== undefined && { budgetUsd }), ...(maxAttempts !== undefined && { maxAttempts }), flow: flowLimits(node), ...setBy(last), ...(Object.keys(set).length && { set }) }
   }
 
   return {
@@ -199,12 +203,22 @@ const clock = (at: string) => {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
 }
 
-// The table fl0 limit <run> prints: each limit in force, with the Flow's beside it.
+// Where a limit came from: fl0.yaml's own events, or the person who set it.
+const source = (s: SetBy) => (s.by === "fl0.yaml" ? "from fl0.yaml" : `set by ${s.by} ${clock(s.at!)}`)
+
+// The sources of a Node's fields that aren't the Flow's, as "; budget from fl0.yaml, attempts set by sam 21:14".
+function nodeSources(l: NodeLimitsInForce): string {
+  const parts = [l.set?.budgetUsd && `budget ${source(l.set.budgetUsd)}`, l.set?.maxAttempts && `attempts ${source(l.set.maxAttempts)}`].filter(Boolean)
+
+  return parts.length ? `; ${parts.join(", ")}` : ""
+}
+
+// The table fl0 limit <run> prints: each limit in force, the Flow's beside it, and who set it when that wasn't the Flow.
 export function formatLimits(limits: LimitsInForce): string {
   const nodeValue = (l: NodeLimits) => [l.budgetUsd !== undefined && usd(l.budgetUsd), l.maxAttempts !== undefined && `${l.maxAttempts} attempts`].filter(Boolean).join(", ")
   const rows: [string, string, string][] = [
-    ["budget", usd(limits.budget.usd), `(Flow: ${usd(limits.budget.flowUsd)}${limits.budget.by ? `, set by ${limits.budget.by} ${clock(limits.budget.at!)}` : ""})`],
-    ...Object.entries(limits.nodes).map(([id, l]): [string, string, string] => [id, nodeValue(l), `(Flow: ${usd(l.flow.budgetUsd)}, ${l.flow.maxAttempts ?? "-"})`]),
+    ["budget", usd(limits.budget.usd), `(Flow: ${usd(limits.budget.flowUsd)}${limits.budget.by ? `, ${source(limits.budget)}` : ""})`],
+    ...Object.entries(limits.nodes).map(([id, l]): [string, string, string] => [id, nodeValue(l), `(Flow: ${usd(l.flow.budgetUsd)}, ${l.flow.maxAttempts ?? "-"}${nodeSources(l)})`]),
   ]
   const nameWidth = Math.max(9, ...rows.map(r => r[0].length + 1))
   const valueWidth = Math.max(15, ...rows.map(r => r[1].length + 1))
