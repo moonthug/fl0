@@ -67,10 +67,11 @@ export class Engine {
   constructor(private readonly options: EngineOptions) {}
 
   // `parent` is set for a child Run, by the subflow node that starts it; `flowHash` is given by the caller, which keeps the history.
-  start(flow: Flow, trigger: unknown, parent?: RunParent, flowHash?: string): string {
+  // `whileOff` marks a Run started by hand while its Flow's triggers are switched off (ADR 0021).
+  start(flow: Flow, trigger: unknown, parent?: RunParent, flowHash?: string, whileOff?: boolean): string {
     const runId = randomUUID()
     this.flows.set(runId, current(flow))
-    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, ...(flowHash && { flowHash }), trigger, ...(parent && { parent }) })
+    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, ...(flowHash && { flowHash }), trigger, ...(parent && { parent }), ...(whileOff && { startedWhileOff: true as const }) })
 
     return runId
   }

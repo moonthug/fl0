@@ -285,6 +285,26 @@ describe("fl0 watch", () => {
       return { jobs, schedule }
     }
 
+    it("starts no run while its Flow is switched off, says so once, and starts one on the next tick once it is on again", async () => {
+      const pickNext = Flow.parse({ ...daily, id: "pick-next" })
+      const { jobs, schedule } = stubSchedule()
+      const { runs, start } = stubRuns()
+      const lines: string[] = []
+      let on = false
+      const watcher = new Watcher({ flows: [pickNext], adapters: {}, start, schedule, enabled: () => on, print: l => lines.push(l) })
+      await watcher.start()
+
+      jobs[0]!.tick()
+      jobs[0]!.tick()
+      expect(runs).toHaveLength(0)
+      expect(lines.filter(l => l.includes("switched off"))).toEqual(["pick-next is switched off, so its triggers start no Runs"])
+
+      on = true
+      jobs[0]!.tick()
+      expect(runs).toHaveLength(1)
+      await watcher.stop()
+    })
+
     it("starts a run on each tick, with when it fired", async () => {
       const { jobs, schedule } = stubSchedule()
       const { runs, start } = stubRuns()
@@ -538,6 +558,29 @@ describe("a Flow's maxRuns", () => {
     runs[2]!.finish()
     await settle()
     expect(runs).toHaveLength(4)
+    await watcher.stop()
+  })
+
+  it("counts an event for a switched-off Flow as handled, and holds its queued runs until it is on again", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    let on = true
+    const watcher = new Watcher({ flows: [limited(1)], adapters: { stub: stub.adapter }, start, enabled: () => on, print: () => {} })
+    await watcher.start()
+    const fire = stub.watchers[0]!.fire
+
+    fire(ready("TST-1"))
+    void fire(ready("TST-2"))
+    on = false
+    expect(fire(ready("TST-3"))).toBeUndefined()
+    runs[0]!.finish()
+    await settle()
+    expect(runs).toHaveLength(1)
+
+    on = true
+    fire(ready("TST-4"))
+    await settle()
+    expect(runs.map(r => r.trigger)).toEqual([ready("TST-1"), ready("TST-2")])
     await watcher.stop()
   })
 

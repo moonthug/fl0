@@ -58,7 +58,7 @@ describe("the Claude Code plugin against the fl0 API", () => {
   it("starts a run, follows it to its question, answers it and sees it finish", async () => {
     const { call } = await session()
 
-    expect((await call("list_flows")).json()).toEqual([{ id: "ask-flow", ok: true, name: "Ask" }])
+    expect((await call("list_flows")).json()).toEqual([{ id: "ask-flow", ok: true, name: "Ask", enabled: true }])
 
     const { runId } = (await call("start_run", { flowId: "ask-flow" })).json()
     await vi.waitFor(async () => expect((await call("get_run", { runId })).json().status).toBe("waiting"))

@@ -3,7 +3,9 @@ import { diffFlows } from "@fl0/graph"
 import { adapters } from "../../adapters.ts"
 import { formatFlowDiff, resolveSide, type FormatOptions } from "../../flow-diff.ts"
 import { formatHistory, historyOf } from "../../flow-history.ts"
-import { restoreVersion } from "../../flow-restore.ts"
+import { config } from "../../config/load.ts"
+import { osUser, restoreVersion } from "../../flow-restore.ts"
+import { FlowSwitch } from "../../flow-switch.ts"
 import { describeFlows } from "../../flows.ts"
 import { importFromGit } from "../../git-history.ts"
 import { dbOptions, dbPath } from "../../paths.ts"
@@ -14,7 +16,22 @@ import { cwd, flowEntries, folder } from "../context.ts"
 async function flows(files: string[]): Promise<number> {
   const entries = await flowEntries(files)
 
-  for (const line of describeFlows(entries, adapters)) console.log(line)
+  const switches = new FlowSwitch(openDb(dbPath, dbOptions), config.flowsOff)
+
+  for (const line of describeFlows(entries, adapters, id => switches.enabled(id))) console.log(line)
+
+  return 0
+}
+
+// fl0 flows on|off <id>: switches the Flow's triggers in this fl0's database, so no file changes and nothing needs review (ADR 0021).
+async function switchFlow(id: string, enabled: boolean): Promise<number> {
+  if (!(await folder.get(id))) {
+    console.log(`no Flow ${id} in the folder`)
+
+    return 1
+  }
+  const state = new FlowSwitch(openDb(dbPath, dbOptions), config.flowsOff).set(id, enabled, osUser() ?? "cli")
+  console.log(`${id} is ${enabled ? "on" : "off"} (by ${state.by}, at ${state.at})`)
 
   return 0
 }
@@ -117,6 +134,16 @@ export const flowsCommand: CliCommand = {
       .description("list each Flow with its triggers")
       .argument("[files...]", "Flow files; every Flow in the folder when none is named")
       .action(exits(flows))
+
+    command.command("on")
+      .description("let a Flow's triggers start Runs again")
+      .argument("<id>", "the Flow's id")
+      .action(exits((id: string) => switchFlow(id, true)))
+
+    command.command("off")
+      .description("stop a Flow's triggers starting Runs; Runs going or waiting carry on, and fl0 run still starts one")
+      .argument("<id>", "the Flow's id")
+      .action(exits((id: string) => switchFlow(id, false)))
 
     command.command("diff")
       .description("show what changed between two versions of a Flow, Node by Node")

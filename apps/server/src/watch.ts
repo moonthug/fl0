@@ -76,6 +76,8 @@ export interface WatchOptions {
   record?: (line: WatcherLine) => boolean | void
   // Hides secrets in what it prints and keeps, as fl0 config masks them; without it, only secrets of a known shape.
   mask?: (text: string) => string
+  // Whether a Flow's triggers may start Runs, read at each one so a switch takes effect without a restart (ADR 0021).
+  enabled?: (flowId: string) => boolean
 }
 
 // A poll error seen again after this long without it starts a new outage.
@@ -180,6 +182,8 @@ export class Watcher {
   // Runs a cancelRunning trigger has asked to stop, so a later event doesn't ask again.
   private readonly replacing = new Set<string>()
   private stopping = false
+  // Flows already said to be switched off, so a skip is said once per time it is switched off.
+  private readonly off = new Set<string>()
   private readonly print: (line: string) => void
 
   constructor(private readonly options: WatchOptions) {
@@ -518,6 +522,8 @@ export class Watcher {
   private fire(flowId: string, trigger: Trigger, payload: unknown, subject = subjectOf(payload)): Promise<unknown> | undefined {
     // The newest version that validated, so its maxRuns counts; a Flow dropped meanwhile starts nothing.
     if (this.stopping) return
+    // Counted as handled, as a busy skip is, so a trigger doesn't offer the event again.
+    if (!this.switchedOn(flowId)) return
     const flow = this.current(flowId)
     if (!flow) return
     const busy = subject ? this.active.get(subject) : undefined
@@ -575,6 +581,21 @@ export class Watcher {
     return done
   }
 
+  // Reads the switch; on finding a Flow on again, its queued Runs get their room.
+  private switchedOn(flowId: string): boolean {
+    if (this.options.enabled?.(flowId) ?? true) {
+      if (this.off.delete(flowId)) this.next(flowId)
+
+      return true
+    }
+    if (!this.off.has(flowId)) {
+      this.off.add(flowId)
+      this.note("info", "switched-off", `${flowId} is switched off, so its triggers start no Runs`, { flowId, reason: `off:${(this.options.now ?? (() => new Date()))().toISOString()}` })
+    }
+
+    return false
+  }
+
   private waiting(subject: string): boolean {
     return [...this.queued.values()].some(line => line.some(q => q.subject === subject))
   }
@@ -617,6 +638,8 @@ export class Watcher {
   // Gives the Flow's room to its oldest waiting Runs, skipping any whose ticket another Flow has since taken up.
   private next(flowId: string) {
     const line = this.queued.get(flowId) ?? []
+    // Queued Runs stay queued while their Flow is off, so switching it on again starts what was waiting.
+    if (line.length && !(this.options.enabled?.(flowId) ?? true)) return
     for (let i = 0; !this.stopping && i < line.length;) {
       const q = line[i]!
       // One kept for a ticket whose run is going waits for that run, not for room.

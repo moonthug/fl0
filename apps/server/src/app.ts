@@ -1,4 +1,5 @@
 import { Hono } from "hono"
+import { z } from "zod"
 import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
 import { WatcherLines, openDb, versionSummary, type Db, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
 import { channelRegistry, endOf, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
@@ -14,6 +15,7 @@ import { osUser, saveAsNewFlow } from "./flow-restore.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
 import type { FolderLimits } from "./config/config.ts"
 import { SMALL_SAMPLE, cachedPrState, scorecardOf, type PrOutcome } from "./scorecard.ts"
+import { FlowSwitch } from "./flow-switch.ts"
 import { startRun } from "./start-run.ts"
 import { stopRun } from "./stop.ts"
 import { limitChangeOf, limitProblemOn, limitRun, readLimits, runsWithSpend } from "./limits.ts"
@@ -50,6 +52,8 @@ export type AppDeps = {
   secrets?: () => string[]
   // What became of a PR, for the scorecard; left out, every PR reads as unknown, so no test reaches GitHub.
   prState?: (url: string) => Promise<PrOutcome | undefined>
+  // Each Flow's on/off switch (ADR 0021); left out, it is kept in runs.db and no Flow starts off.
+  switches?: FlowSwitch
 }
 
 // Who stopped a Run when the canvas gives no name.
@@ -103,7 +107,7 @@ function masker(secrets: AppDeps["secrets"] = () => Fl0Config.none().secretValue
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
-export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, home, runs, suggest, suggestFlow, secrets, prState = async () => undefined }: AppDeps): Hono {
+export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, home, runs, suggest, suggestFlow, secrets, prState = async () => undefined, switches = new FlowSwitch(runs?.db) }: AppDeps): Hono {
   const app = new Hono()
   const readPr = cachedPrState(prState)
 
@@ -120,7 +124,20 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     // A graph read from a file is history too, though it never runs (ADR 0018).
     for (const e of entries) if (e.ok) versions.see(e.flow, { source: "file" })
 
-    return c.json(entries.map(e => ({ id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id })))
+    return c.json(entries.map(e => ({ id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id, enabled: switches.enabled(e.id) })))
+  })
+
+  // Switches a Flow's triggers on or off in this fl0, not in its file, so pausing it needs no review (ADR 0021).
+  app.post("/api/flows/:id/enabled", async c => {
+    const id = c.req.param("id")
+    const body = z.object({ enabled: z.boolean() }).safeParse(await c.req.json().catch(() => undefined))
+    if (!body.success) return c.json({ error: "send { enabled: true } or { enabled: false } as JSON" }, 400)
+    if (!(await flows.get(id))) return c.json({ error: `no flow "${id}"` }, 404)
+    try {
+      return c.json(switches.set(id, body.data.enabled, loginName()))
+    } catch (err) {
+      return c.json({ error: (err as Error).message }, 503)
+    }
   })
 
   // Before /api/flows/:id, which would take "stats" for an id; a Flow with that id is still saved and deleted there.
@@ -310,7 +327,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       const problem = limits && limitProblemOn(entry.flow, 0, limits)
       if (problem) return c.json({ error: problem }, 400)
 
-      const runId = startRun(engine, versions, entry.flow, body.trigger ?? {}, { log: runs.log, limits: runs.limits ?? {} })
+      const runId = startRun(engine, versions, entry.flow, body.trigger ?? {}, { log: runs.log, limits: runs.limits ?? {} }, !switches.enabled(id))
       // Logged before the engine drives the Run, and after fl0.yaml's, so what the person set goes on top.
       if (limits) log.append({ kind: "run.limits", runId, ...limits, by: loginName() })
       // The run outlives the request; its progress is read from the log.

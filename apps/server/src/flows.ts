@@ -37,9 +37,10 @@ export function describeTrigger(node: TriggerNode, adapters?: AdapterCatalog): s
 }
 
 // One heading line per flow and one indented line per trigger; an invalid flow is marked, never hidden.
-export function describeFlows(entries: FlowEntry[], adapters?: AdapterCatalog): string[] {
+// enabled, when given, shows each Flow's switch beside its id (ADR 0021).
+export function describeFlows(entries: FlowEntry[], adapters?: AdapterCatalog, enabled?: (id: string) => boolean): string[] {
   return entries.flatMap(entry => [
-    entry.id,
+    enabled ? `${entry.id}  ${enabled(entry.id) ? "on" : "off"}` : entry.id,
     ...(entry.ok
       ? entry.flow.nodes.flatMap(n => (n.type === "trigger" ? [`  ${describeTrigger(n, adapters)}`] : []))
       : ["  ✗ not valid; see pnpm fl0 validate"]),
