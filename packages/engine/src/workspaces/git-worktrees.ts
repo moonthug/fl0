@@ -73,7 +73,7 @@ export class GitWorktrees implements Workspaces {
         }
       }
       // Work from earlier runs takes in the base by a merge, never a rebase: the branch only moves forward, so a plain push of it can't be rejected.
-      // Merge, not rebase with a leased force-push: the PR keeps its commits and their review comments, and no commit is re-authored or loses its message.
+      // Merge, not rebase with a leased force-push: the PR keeps its commits and their review comments, and no commit is re-authored or loses its message (ADR 0019).
       const based = identity && (kept || fromRemote || carryOn) ? await mergeBase(path, base, identity) : undefined
       merge = typeof based === "string" ? based : undefined
       await this.install(path)
