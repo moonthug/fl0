@@ -30,37 +30,16 @@ beforeEach(() => {
 })
 afterEach(() => unmount())
 
-const note = () => host.querySelector<HTMLInputElement>('input[aria-label="What changed?"]')!
 const saveButton = () => [...host.querySelectorAll("button")].find(b => b.textContent?.startsWith("Save"))!
-function type(text: string) {
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(note(), text)
-  act(() => { note().dispatchEvent(new Event("input", { bubbles: true })) })
-}
 const click = () => act(async () => { saveButton().dispatchEvent(new MouseEvent("click", { bubbles: true })) })
 
 describe("SaveButton", () => {
-  it("has an empty note by default and saves without one", async () => {
-    expect(note().value).toBe("")
+  it("saves the draft, with no note box beside it", async () => {
+    expect(host.querySelector("input")).toBeNull()
     await click()
 
-    expect(save).toHaveBeenCalledWith(flow, undefined)
-  })
-
-  it("sends the note with the save and clears it once saved", async () => {
-    type("Review loop gives up after 3 rounds")
-    await click()
-
-    expect(save).toHaveBeenCalledWith(flow, "Review loop gives up after 3 rounds")
+    expect(save).toHaveBeenCalledWith(flow)
     expect(onSaved).toHaveBeenCalled()
-    expect(note().value).toBe("")
-  })
-
-  it("keeps the note when the save is refused", async () => {
-    save.mockResolvedValue({ ok: false, status: 409, error: "stale", issues: [] })
-    type("Retry twice")
-    await click()
-
-    expect(note().value).toBe("Retry twice")
   })
 })
 
