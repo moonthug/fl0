@@ -1,6 +1,6 @@
 import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
-import { processMemory, type SkipReason, type TriggerDef, type TriggerMemory } from "../adapter.ts"
+import { NOT_STARTED, processMemory, type SkipReason, type TriggerDef, type TriggerMemory } from "../adapter.ts"
 import { Issue, StateType, type IssueComment, type Plan, type Project, type RawIssue } from "./plan.ts"
 
 // One poll of a trigger: what to fire this time. Triggers poll until FL0-52 brings webhooks.
@@ -347,7 +347,8 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
             if (!done) continue
             worked.add([issue.key])
             running.add(issue.key)
-            void done.catch(() => {}).finally(() => {
+            // A Run handed back unstarted didn't work the ticket, so the next look may pick it again.
+            void done.then(end => end === NOT_STARTED && worked.forget([issue.key]), () => {}).finally(() => {
               running.delete(issue.key)
               void going.wake?.()
             })

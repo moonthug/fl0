@@ -639,6 +639,79 @@ describe("a Flow's maxRuns", () => {
     }
   })
 
+  it("keeps going when neither its switch nor its log can be read, printing what it couldn't keep", async () => {
+    vi.useFakeTimers()
+    try {
+      const stub = stubAdapter()
+      const { runs, start } = stubRuns()
+      const lines: string[] = []
+      let broken = false
+      let on = true
+      const enabled = () => {
+        if (broken) throw new Error("database is locked")
+        return on
+      }
+      const record = () => {
+        if (broken) throw new Error("database is locked")
+      }
+      const watcher = new Watcher({ flows: [limited(1)], adapters: { stub: stub.adapter }, start, enabled, record, switchPollMs: 1000, print: l => lines.push(l) })
+      await watcher.start()
+      const fire = stub.watchers[0]!.fire
+
+      fire(ready("TST-1"))
+      void fire(ready("TST-2"))
+      on = false
+      broken = true
+      runs[0]!.finish()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(runs).toHaveLength(1)
+      expect(lines).toContain("a: could not read its switch (database is locked), so it stays off")
+
+      broken = false
+      on = true
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(runs.map(r => r.trigger)).toEqual([ready("TST-1"), ready("TST-2")])
+      await watcher.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("keeps the rest of a queue held when its Flow is switched off while the queue is starting", async () => {
+    vi.useFakeTimers()
+    try {
+      const stub = stubAdapter()
+      const { runs, start: startRun } = stubRuns()
+      let on = true
+      // Switching off as TST-3 starts stands in for a person switching it off mid-drain.
+      const start: StartRun = (flow, trigger, signal) => {
+        if ((trigger as ReturnType<typeof ready>).issue.key === "TST-3") on = false
+        return startRun(flow, trigger, signal)
+      }
+      const watcher = new Watcher({ flows: [limited(2)], adapters: { stub: stub.adapter }, start, enabled: () => on, switchPollMs: 1000, print: () => {} })
+      await watcher.start()
+      const fire = stub.watchers[0]!.fire
+
+      for (const key of ["TST-1", "TST-2", "TST-3", "TST-4"]) void fire(ready(key))
+      on = false
+      runs[0]!.finish()
+      runs[1]!.finish()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(runs).toHaveLength(2)
+
+      on = true
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(runs.map(r => r.trigger)).toEqual([ready("TST-1"), ready("TST-2"), ready("TST-3")])
+
+      on = true
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(runs.map(r => r.trigger)).toEqual([ready("TST-1"), ready("TST-2"), ready("TST-3"), ready("TST-4")])
+      await watcher.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("holds a switched-off Flow's queued runs until it is on again", async () => {
     const stub = stubAdapter()
     const { runs, start } = stubRuns()

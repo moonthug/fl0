@@ -186,7 +186,7 @@ describe("fl0 serve resuming runs after a restart", () => {
   it("leaves a lost child Run to its parent, and records it stopped once the parent has finished", async () => {
     const parent = startRun(engineOn(), versions, steps, {})
     const gone = engineOn()
-    const child = gone.start(steps, {}, { runId: parent, nodeId: "sub", index: 0, visit: 0 })
+    const child = gone.start(steps, {}, { parent: { runId: parent, nodeId: "sub", index: 0, visit: 0 } })
     void gone.run(child)
     await reached
     const lapsed = () => Date.now() + TTL + 1
