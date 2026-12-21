@@ -1,5 +1,6 @@
 import type { ChangedTrigger, Flow, FlowSuggestEvent, FlowSuggestRequest, HumanAnswer, Issue, OutputCatalog, SuggestRequest } from "@fl0/graph"
 import { readNdjson } from "./flowSuggest.ts"
+import type { RetryInfo } from "./retryForm.ts"
 import type { RunDetail, RunSummary } from "./runLog.ts"
 import type { SkillInfo } from "./skills.ts"
 
@@ -91,6 +92,21 @@ async function postLimits(runId: string, change: LimitChange): Promise<SetLimits
 
   return { kind: "refused", reason: body.error ?? `changing the limits failed: ${res.status}` }
 }
+
+export type Posted = { ok: true; runId: string } | { ok: false; error: string }
+export type RunLimits = { budgetUsd?: number; nodes?: Record<string, { budgetUsd?: number; maxAttempts?: number }> }
+
+// POSTs JSON and answers the Run's id, or the server's refusal word for word so a form can show it.
+async function postRun(path: string, body: unknown): Promise<Posted> {
+  const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  const json = (await res.json().catch(() => ({}))) as { runId?: string; error?: string }
+  if (res.ok && json.runId) return { ok: true, runId: json.runId }
+
+  return { ok: false, error: json.error ?? `the server answered ${res.status}` }
+}
+
+const postRetry = (runId: string, ask: { from?: string } & RunLimits) => postRun(`/api/runs/${encodeURIComponent(runId)}/retry`, ask)
+const postStart = (flowId: string, body: { trigger: unknown; limits?: RunLimits }) => postRun(`/api/flows/${encodeURIComponent(flowId)}/runs`, body)
 
 export type SuggestResult = { ok: true; suggestion: string | string[] } | { ok: false; error: string }
 
@@ -204,6 +220,9 @@ export const api = {
   setLimits: postLimits,
   answer: postAnswer,
   stop: postStop,
+  retryInfo: (id: string) => getJson<RetryInfo>(`/api/runs/${encodeURIComponent(id)}/retry`),
+  retry: postRetry,
+  start: postStart,
   suggest: postSuggest,
   suggestFlow: postSuggestFlow,
 }

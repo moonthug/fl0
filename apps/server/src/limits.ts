@@ -97,15 +97,20 @@ const positive = (n: unknown): boolean => typeof n === "number" && Number.isFini
 
 // Why the change can't apply to the Run as it is now, or undefined if it can.
 export function limitProblem(state: RunState, change: LimitChange): string | undefined {
+  return limitProblemOn(state.flow, state.spentUsd, change)
+}
+
+// The same checks against a Flow and what has been spent, so a Run can be refused before it starts.
+export function limitProblemOn(flow: RunState["flow"], spentUsd: number, change: LimitChange): string | undefined {
   const nodes = Object.entries(change.nodes ?? {})
   if (change.budgetUsd === undefined && !nodes.length) return "nothing to change: give a budget, a Node budget or attempts"
   if (change.budgetUsd !== undefined) {
     if (!positive(change.budgetUsd)) return `a budget of ${change.budgetUsd} isn't a positive number of dollars`
-    if (change.budgetUsd < state.spentUsd) return `a budget of $${change.budgetUsd} is below the $${state.spentUsd.toFixed(2)} the Run has spent`
+    if (change.budgetUsd < spentUsd) return `a budget of $${change.budgetUsd} is below the $${spentUsd.toFixed(2)} the Run has spent`
   }
   for (const [id, limits] of nodes) {
-    const node = state.flow.nodes.find(n => n.id === id)
-    if (!node) return `${state.flow.id} v${state.flow.version}, the Flow version the Run started on, has no Node ${id}`
+    const node = flow.nodes.find(n => n.id === id)
+    if (!node) return `${flow.id} v${flow.version} has no Node ${id}`
     if (limits.budgetUsd === undefined && limits.maxAttempts === undefined) return `nothing to change for ${id}`
     if (limits.budgetUsd !== undefined) {
       if (node.type !== "agent") return `${id} is a ${node.type} node: only agent nodes have a budget`

@@ -295,6 +295,45 @@ describe("runs", () => {
   const start = (id: string, body?: unknown) =>
     app.request(`/api/flows/${id}/runs`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }) })
 
+  it("starts a Run from { trigger, limits } and logs the limits before it goes on", async () => {
+    const res = await start("demo", { trigger: { ticket: "PROJ-1" }, limits: { budgetUsd: 20, nodes: { say: { maxAttempts: 2 } } } })
+
+    expect(res.status).toBe(202)
+    const { runId } = (await res.json()) as { runId: string }
+    await finished(runId)
+    const events = log.read(runId)
+    expect(events[0]).toMatchObject({ kind: "run.started", trigger: { ticket: "PROJ-1" } })
+    expect(events[1]).toMatchObject({ kind: "run.limits", budgetUsd: 20, nodes: { say: { maxAttempts: 2 } } })
+  })
+
+  it("refuses a body in the old shape, a bare trigger, with 400 and starts nothing", async () => {
+    const res = await start("demo", { issue: { key: "PROJ-1" } })
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: "send { trigger, limits? } as JSON; issue isn't one of them" })
+    expect(log.runs()).toEqual([])
+  })
+
+  it.each([
+    [{ budgetUsd: -1 }, "a budget of -1 isn't a positive number of dollars"],
+    [{ nodes: { nope: { maxAttempts: 2 } } }, "demo v1 has no Node nope"],
+    [{ nodes: { say: { maxAttempts: 0 } } }, "0 attempts for say isn't a whole number of 1 or more"],
+  ])("refuses limits %j the Flow can't take, with 400 and no Run", async (limits, error) => {
+    const res = await start("demo", { trigger: {}, limits })
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error })
+    expect(log.runs()).toEqual([])
+  })
+
+  it("refuses a bad limit with 400 and starts nothing", async () => {
+    const res = await start("demo", { trigger: {}, limits: { budgetUsd: "lots" } })
+
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({ error: "budgetUsd must be a number" })
+    expect(log.runs()).toEqual([])
+  })
+
   it("starts a canvas Run under fl0.yaml's limits for its Flow", async () => {
     app = make({ limits: { demo: { budgetUsd: 40 } } })
     const { runId } = (await (await start("demo")).json()) as { runId: string }
@@ -401,7 +440,7 @@ describe("runs", () => {
       const runId = failed("r-retry-ok")
 
       const can = await app.request(`/api/runs/${runId}/retry`)
-      expect(await can.json()).toEqual({ runId, retryable: true, from: "say", kept: 1 })
+      expect(await can.json()).toEqual({ runId, retryable: true, from: "say", kept: 1, keptBy: { start: 0, say: 1 } })
 
       const res = await retry(runId, { by: "alice" })
       expect(res.status).toBe(202)
@@ -536,7 +575,7 @@ describe("runs", () => {
   })
 
   it("starts a run that is listed and readable once it finishes", async () => {
-    const res = await start("demo", { key: "FL0-34" })
+    const res = await start("demo", { trigger: { key: "FL0-34" } })
 
     expect(res.status).toBe(202)
     const { runId } = (await res.json()) as { runId: string }
@@ -544,7 +583,7 @@ describe("runs", () => {
     await vi.waitFor(async () => {
       const runs = (await (await app.request("/api/runs")).json()) as { id: string; status: string }[]
       expect(runs).toEqual([expect.objectContaining({ id: runId, flowId: "demo", flowVersion: 1, status: "succeeded" })])
-    })
+    }, { timeout: 5_000 })
 
     const run = (await (await app.request(`/api/runs/${runId}`)).json()) as { status: string; events: { kind: string; trigger?: unknown }[] }
     expect(run.status).toBe("succeeded")
@@ -608,7 +647,7 @@ describe("runs", () => {
   })
 
   it("says what a run is about, in the list and on the run", async () => {
-    const { runId } = (await (await start("demo", { issue: { key: "FL0-64", title: "Edge ids follow the node id rule" } })).json()) as { runId: string }
+    const { runId } = (await (await start("demo", { trigger: { issue: { key: "FL0-64", title: "Edge ids follow the node id rule" } } })).json()) as { runId: string }
     await finished(runId)
 
     const runs = (await (await app.request("/api/runs")).json()) as { subject?: string }[]

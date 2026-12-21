@@ -1,12 +1,12 @@
 import { useReactFlow, type Viewport } from "@xyflow/react"
 import { ScrollText, TriangleAlert, X } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import type { Flow, FlowNode } from "@fl0/graph"
 import { api, type RunFlow } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { logsHref } from "../lib/route.ts"
 import { nodeAttempts, nodeSpentUsd, passAttempts, type NodeLog, type RunSummary } from "../lib/runLog.ts"
-import { isLive, withRun, type RunNodeStatus } from "../lib/runOverlay.ts"
+import { isLive, overlayAfterRetries, withRun, type RunNodeStatus } from "../lib/runOverlay.ts"
 import { useRefitOnPanel } from "../lib/useRefitOnPanel.ts"
 import { useRun } from "../lib/useRun.ts"
 import { limitsVersion, useLimits } from "../lib/useLimits.ts"
@@ -17,6 +17,7 @@ import { NodeLimits } from "./NodeLimits.tsx"
 import { NodeLogView } from "./NodeLogView.tsx"
 import { ReadOnlyCanvas, type CanvasView } from "./ReadOnlyCanvas.tsx"
 import { RunPanel } from "./RunPanel.tsx"
+import { RetryButton } from "./RetryButton.tsx"
 import { StopRunButton } from "./StopRunButton.tsx"
 
 type Loaded = { state: "loading" } | { state: "error"; message: string } | ({ state: "flow" } & RunFlow)
@@ -40,10 +41,13 @@ export function RunCanvas(props: RunCanvasProps) {
 function RunView({ run, compact = false, viewport, onViewportChange }: RunCanvasProps) {
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" })
   const [picked, setPicked] = useState<string>()
-  const { overlay, events } = useRun(run.id)
+  const { overlay: streamed, events } = useRun(run.id)
   const { limits, refresh } = useLimits(run.id, limitsVersion(events))
   const { fitView } = useReactFlow()
   const flow = loaded.state === "flow" ? loaded.flow : undefined
+  // A retry's cut needs the Flow and the whole log, so only a retried Run is folded again; others keep the streamed overlay.
+  const retried = events.some(e => e.kind === "run.retried")
+  const overlay = useMemo(() => (flow && retried ? overlayAfterRetries(streamed, events, flow) : streamed), [flow, retried, events, streamed])
 
   useEffect(() => {
     let live = true
@@ -105,6 +109,7 @@ function RunView({ run, compact = false, viewport, onViewportChange }: RunCanvas
               <ScrollText className="size-3.5" aria-hidden />Logs
             </a>
             <StopRunButton run={run} flowName={loaded.flow.name || run.flowId} overlay={overlay} />
+            {!isLive(overlay) && <RetryButton run={{ ...run, status: overlay.status }} variant="panel" />}
           </>
         )}
         limits={limits}

@@ -2,7 +2,8 @@ import type { Edge } from "@xyflow/react"
 import { describe, expect, it } from "vitest"
 import type { RunEventView } from "./runLog.ts"
 import { TAKEN_ARROW, type CanvasNode } from "./toFlow.ts"
-import { applyEvent, emptyOverlay, isLive, overlayOf, runDurationMs, withRun } from "./runOverlay.ts"
+import type { Flow } from "@fl0/graph"
+import { applyEvent, emptyOverlay, isLive, overlayAfterRetries, overlayOf, runDurationMs, withRun } from "./runOverlay.ts"
 
 let seq = 0
 const ev = (e: Record<string, unknown>, at = "2026-12-17T10:00:00.000Z") => ({ runId: "r1", seq: seq++, at, ...e }) as RunEventView
@@ -281,5 +282,46 @@ describe("withRun", () => {
   it("leaves the canvas untouched without a Run", () => {
     const view = { nodes, edges }
     expect(withRun(view, undefined)).toBe(view)
+  })
+})
+
+describe("overlayAfterRetries", () => {
+  const flow = {
+    nodes: [{ id: "t", type: "trigger" }, { id: "a", type: "script" }, { id: "b", type: "agent" }, { id: "c", type: "agent" }, { id: "notify", type: "script" }],
+    edges: [
+      { id: "t-a", from: "t", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" },
+      { id: "err", from: "run", to: "notify", port: "failure" },
+    ],
+  } as unknown as Flow
+
+  it("clears the Nodes and Edges a retry from an earlier Node set aside, and keeps those before it finished", () => {
+    const events = [
+      ev({ kind: "node.started", nodeId: "t" }), ev({ kind: "node.finished", nodeId: "t", costUsd: 0 }), ev({ kind: "edge.taken", edgeId: "t-a", traversal: 1 }),
+      ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.finished", nodeId: "a", costUsd: 1 }), ev({ kind: "edge.taken", edgeId: "a-b", traversal: 1 }),
+      ev({ kind: "node.started", nodeId: "b" }), ev({ kind: "node.finished", nodeId: "b", costUsd: 2 }), ev({ kind: "edge.taken", edgeId: "b-c", traversal: 1 }),
+      ev({ kind: "node.started", nodeId: "c" }), ev({ kind: "node.failed", nodeId: "c", reason: "broke", costUsd: 3 }),
+      ev({ kind: "run.failed-over", reason: "c: broke" }), ev({ kind: "edge.taken", edgeId: "err", traversal: 1 }),
+      ev({ kind: "node.started", nodeId: "notify" }), ev({ kind: "node.finished", nodeId: "notify", costUsd: 0 }),
+      ev({ kind: "run.finished", status: "failed" }),
+      ev({ kind: "run.retried", from: "b", by: "alex" }),
+    ]
+    const o = overlayAfterRetries(overlayOf("r1", events), events, flow)
+
+    expect(o.status).toBe("running")
+    expect(o.nodes.t?.status).toEqual({ kind: "finished" })
+    expect(o.nodes.a?.status).toEqual({ kind: "finished" })
+    expect(o.nodes.b).toBeUndefined()
+    expect(o.nodes.c).toBeUndefined()
+    expect(o.nodes.notify).toBeUndefined()
+    expect(o.edges).toEqual({ "t-a": 1, "a-b": 1 })
+    expect(o.costUsd).toBe(6)
+  })
+
+  it("is the plain overlay for a Run never retried", () => {
+    const events = [ev({ kind: "node.started", nodeId: "a" }), ev({ kind: "node.finished", nodeId: "a", costUsd: 1 })]
+
+    const streamed = overlayOf("r1", events)
+
+    expect(overlayAfterRetries(streamed, events, flow)).toBe(streamed)
   })
 })

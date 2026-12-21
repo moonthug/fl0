@@ -7,6 +7,11 @@ const RECONNECT_MS = 1500
 
 type RunState = { overlay: RunOverlay; events: RunEventView[] }
 
+const RETRIED = "fl0:run-retried"
+
+// A retried Run's stream had closed when it finished, so the views following it open it again.
+export const announceRetry = (runId: string) => window.dispatchEvent(new CustomEvent(RETRIED, { detail: runId }))
+
 const fresh = (runId: string): RunState => ({ overlay: emptyOverlay(runId), events: [] })
 
 // One Run by id: its overlay folded Event by Event from its socket, and the Events themselves for the node log.
@@ -51,8 +56,20 @@ export function useRun(runId: string): { overlay: RunOverlay; events: RunEventVi
     }
 
     open()
+    const onRetried = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== runId || stopped) return
+      clearTimeout(retry)
+      // The old socket's pending flush would swallow the new one's first render.
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      frame = undefined
+      const old = ws
+      open()
+      old?.close()
+    }
+    window.addEventListener(RETRIED, onRetried)
 
     return () => {
+      window.removeEventListener(RETRIED, onRetried)
       stopped = true
       clearTimeout(retry)
       if (frame !== undefined) cancelAnimationFrame(frame)

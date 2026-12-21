@@ -75,7 +75,7 @@ export function createClient({ baseUrl, fetch = globalThis.fetch as Fetch }: { b
 
   return {
     listFlows: () => call("GET", "/api/flows"),
-    startRun: (flowId, trigger) => call("POST", `/api/flows/${id(flowId)}/runs`, trigger),
+    startRun: (flowId, trigger) => call("POST", `/api/flows/${id(flowId)}/runs`, { trigger: trigger ?? {} }),
     getRun: runId => call("GET", `/api/runs/${id(runId)}`),
     listRuns: () => call("GET", "/api/runs"),
     answer: (runId, nodeId, answer, by) => call("POST", `/api/runs/${id(runId)}/answer`, { nodeId, answer, ...(by && { by }) }),

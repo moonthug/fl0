@@ -113,6 +113,14 @@ describe("RunList", () => {
     expect(section("Ended").querySelectorAll('button[aria-label="Stop"]')).toHaveLength(0)
   })
 
+  it("has a Retry button on a Run that failed, and none on one that succeeded or is going", () => {
+    render(runs)
+
+    const retries = [...host.querySelectorAll("button")].filter(b => b.textContent === "Retry")
+    expect(retries).toHaveLength(1)
+    expect(retries[0]!.closest("div")?.querySelector("[data-run]")?.getAttribute("data-run")).toBe("broke")
+  })
+
   it("asks about stopping a Run, naming its Flow, without selecting its row", () => {
     render(runs)
     click(section("In progress").querySelectorAll('button[aria-label="Stop"]')[1]!)
