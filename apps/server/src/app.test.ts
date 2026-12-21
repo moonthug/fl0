@@ -8,6 +8,7 @@ import { Flow } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { createApp } from "./app.ts"
+import { FlowSwitch } from "./flow-switch.ts"
 import { SMALL_SAMPLE, formatScorecard, scorecardOf, type PrOutcome, type ScorecardRow } from "./scorecard.ts"
 import { FlowFolder, formatFlow } from "./flows.ts"
 import { stopRun } from "./stop.ts"
@@ -294,6 +295,50 @@ describe("runs", () => {
 
   const start = (id: string, body?: unknown) =>
     app.request(`/api/flows/${id}/runs`, { method: "POST", ...(body === undefined ? {} : { body: JSON.stringify(body), headers: { "content-type": "application/json" } }) })
+
+  describe("switching a Flow on and off", () => {
+    const switchTo = (id: string, body: unknown) =>
+      app.request(`/api/flows/${id}/enabled`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
+    const listed = async () => (await (await app.request("/api/flows")).json()) as { id: string; enabled: boolean }[]
+    let switches: FlowSwitch
+
+    beforeEach(() => {
+      switches = new FlowSwitch(openDb(":memory:"), ["broken"])
+      app = createApp({ flows: new FlowFolder(dir, () => [], catalog), versions, skills: () => [], switches, runs: { engine, log, pinning: () => ({ ownRepo: false, unpinned: false }) } })
+    })
+
+    it("answers the switch with who switched it and when, and keeps it", async () => {
+      const res = await switchTo("demo", { enabled: false })
+
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ enabled: false, by: expect.any(String), at: expect.any(String) })
+      expect(switches.enabled("demo")).toBe(false)
+    })
+
+    it("lists each Flow with its switch, fl0.yaml's flows.off included", async () => {
+      await switchTo("demo", { enabled: false })
+
+      expect(Object.fromEntries((await listed()).map(f => [f.id, f.enabled]))).toEqual({ demo: false, broken: false, own: true })
+      await switchTo("demo", { enabled: true })
+      expect((await listed()).find(f => f.id === "demo")?.enabled).toBe(true)
+    })
+
+    it("refuses a body without a boolean enabled, and a Flow it doesn't have", async () => {
+      expect((await switchTo("demo", { enabled: "no" })).status).toBe(400)
+      expect((await switchTo("nope", { enabled: false })).status).toBe(404)
+    })
+
+    it("still starts a Run by hand while the Flow is off, marked as started while off", async () => {
+      await switchTo("demo", { enabled: false })
+      const { runId } = (await (await start("demo")).json()) as { runId: string }
+      await finished(runId)
+      const { runId: onRun } = (await (await start("own")).json()) as { runId: string }
+      await finished(onRun)
+
+      expect(log.read(runId)[0]).toMatchObject({ kind: "run.started", startedWhileOff: true })
+      expect(log.read(onRun)[0]).not.toHaveProperty("startedWhileOff")
+    })
+  })
 
   it("starts a Run from { trigger, limits } and logs the limits before it goes on", async () => {
     const res = await start("demo", { trigger: { ticket: "PROJ-1" }, limits: { budgetUsd: 20, nodes: { say: { maxAttempts: 2 } } } })

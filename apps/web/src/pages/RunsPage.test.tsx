@@ -42,7 +42,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date("2026-12-17T10:00:00Z"))
   runs.mockReset().mockResolvedValue(list)
-  flows.mockReset().mockResolvedValue([{ id: "ticket", name: "Ticket to PR", ok: true }])
+  flows.mockReset().mockResolvedValue([{ id: "ticket", name: "Ticket to PR", ok: true, enabled: true }])
   onSelect.mockReset()
   onCompare.mockReset()
   mounted.length = 0

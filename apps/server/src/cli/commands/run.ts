@@ -14,6 +14,7 @@ import { exits, type CliCommand } from "../command.ts"
 import { cwd, folder, library } from "../context.ts"
 import { collect, limitsFrom, runArgs, type LimitOptions } from "../limits.ts"
 import { validate } from "./validate.ts"
+import { FlowSwitch } from "../../flow-switch.ts"
 
 // fl0 run <flow id or file> [key=value ...]; dotted keys nest, so issue.key=FL0-1 gives { issue: { key } }.
 async function run(target: string, pairs: string[], options: LimitOptions = {}): Promise<number> {
@@ -42,8 +43,9 @@ async function run(target: string, pairs: string[], options: LimitOptions = {}):
 
   console.log(release ? `fl0 ${release} (pinned) working on ${workRepo}` : `fl0 from ${repoRoot} working on ${workRepo}`)
   const { engine, log, telemetry } = makeEngine(library)
-  const versions = new FlowVersions(openDb(dbPath, dbOptions))
-  const runId = startRun(engine, versions, entry.flow, triggerFrom(pairs), { log, limits: config.limits })
+  const db = openDb(dbPath, dbOptions)
+  const versions = new FlowVersions(db)
+  const runId = startRun(engine, versions, entry.flow, triggerFrom(pairs), { log, limits: config.limits }, !new FlowSwitch(db, config.flowsOff).enabled(entry.flow.id))
   // Logged after fl0.yaml's, so it wins field by field, and before the engine first reads the Run. userInfo() is looked up only now, as fl0 stop does.
   if (limits.limits) log.append({ kind: "run.limits", runId, ...limits.limits, by: userInfo().username })
 

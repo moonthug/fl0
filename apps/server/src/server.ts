@@ -10,6 +10,7 @@ import { prStateFrom } from "./scorecard.ts"
 import { outputCatalog } from "./catalog.ts"
 import { makeEngine } from "./engine.ts"
 import { FlowFolder } from "./flows.ts"
+import { FlowSwitch } from "./flow-switch.ts"
 import { STOP_SIGNALS } from "./signals.ts"
 import { claudeSuggest } from "./suggest.ts"
 import { claudeFlowSuggest } from "./suggest-flow.ts"
@@ -46,7 +47,7 @@ await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()
 
-const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db, limits: config.limits }, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters }, secrets: () => config.secretValues(), prState: prStateFrom(github.ops.readPullRequest) })
+const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db, limits: config.limits }, switches: new FlowSwitch(db, config.flowsOff), suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters }, secrets: () => config.secretValues(), prState: prStateFrom(github.ops.readPullRequest) })
 
 // Its starting and stopping show on the Logs page beside the watcher's lines.
 const serveLines = new WatcherLines(db)

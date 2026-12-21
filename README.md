@@ -89,6 +89,8 @@ limits:                         # a Flow's limits for Runs started in this folde
 
 `limits` applies to every Run of that Flow started in this folder, by `fl0 watch`, `fl0 run` or the canvas, without changing the Flow file for everyone else who uses it. Each Run logs them as its first `run.limits` event, by `fl0.yaml`. Limits given when the Run starts, such as `fl0 run --budget`, go on top field by field, so `--budget 3` replaces the budget and keeps `build`'s limits. `fl0 limit <run>` shows where each limit came from: the Flow, `fl0.yaml` or a person. `fl0 validate` reports a Flow or Node that isn't in the Flows folder; a Run ignores those entries.
 
+`fl0 flows off <id>` switches a Flow off in this folder's fl0: its triggers start no Runs until `fl0 flows on <id>`, with no change to its file and no restart. Runs going or waiting carry on, and `fl0 run` or the canvas still start one by hand. To have a Flow start off, write `flows` as `{ dir: .fl0/flows, off: [ticket-to-pr] }`. Once someone switches that Flow, the switch wins over `fl0.yaml` ([ADR 0021](docs/adr/0021-a-flows-switch-belongs-to-its-folders-fl0.md)).
+
 Secrets go in `.fl0/.env`, as `NAME=value` lines such as `FL0_ITSAPLAN_TOKEN=…`; git ignores it. An environment variable wins over `.fl0/.env`, which wins over `fl0.yaml`. `fl0 config` shows each value in force and where it came from, with secrets masked ([ADR 0012](docs/adr/0012-a-folder-is-configured-by-fl0-yaml.md)).
 
 ### Run an agent Node on ChatGPT
