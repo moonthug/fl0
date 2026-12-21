@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, max, sql, type SQL } from "drizzle-orm"
 import { Listeners, type EventLog, type Listener, type RunEvent, type RunParent, type RunStatus, type Stamped } from "@fl0/engine"
 import type { Db } from "./client.ts"
-import { catchUpRuns, lastEventSeq } from "./runs-table.ts"
+import { catchUpRuns, lastEventSeq, runStatsRows } from "./runs-table.ts"
 import { events, runs, runsSeen } from "./schema.ts"
 
 export type RunSummary = {
@@ -33,10 +33,11 @@ type Started = Extract<RunEvent, { kind: "run.started" }>
 export class SqliteEventLog implements EventLog {
   private listeners = new Listeners()
 
-  constructor(private readonly db: Db) {}
+  // now stamps each event; tests set it.
+  constructor(private readonly db: Db, private readonly now: () => Date = () => new Date()) {}
 
   append(event: RunEvent): Stamped {
-    const at = new Date().toISOString()
+    const at = this.now().toISOString()
     // The Run's row moves with its event, in one transaction, so no crash leaves the list behind the events (ADR 0020).
     const seq = this.db.transaction(tx => {
       const { seq } = tx
@@ -88,6 +89,12 @@ export class SqliteEventLog implements EventLog {
   }
 
   // Read from the runs table append keeps, newest first; runsFromEvents builds the same list from the events alone (ADR 0020).
+  // Every Run started since a time, with its node figures, for Flow stats; the runs table only, never the events.
+  stats(filter: { since?: string } = {}): ReturnType<typeof runStatsRows> {
+    this.catchUp()
+    return runStatsRows(this.db, filter)
+  }
+
   runs({ flowId, runId, runIds, before }: RunFilter = {}): RunSummary[] {
     this.catchUp()
     if (runIds && !runIds.length) return []

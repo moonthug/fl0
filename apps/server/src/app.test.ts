@@ -952,3 +952,19 @@ describe("GET /api/flows/:id/scorecard", () => {
     expect((await app.request("/api/flows/demo-flow/scorecard?last=x")).status).toBe(400)
   })
 })
+
+describe("GET /api/flows/stats", () => {
+  const statsApp = () => createApp({ flows: new FlowFolder(mkdtempSync(join(tmpdir(), "fl0-flows-")), () => []), versions: new FlowVersions(openDb(":memory:")), skills: () => [] })
+
+  it("answers itself rather than as the Flow named stats", async () => {
+    const res = await statsApp().request("/api/flows/stats?days=7")
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual([])
+  })
+
+  it("refuses a days it doesn't take", async () => {
+    const res = await statsApp().request("/api/flows/stats?days=14")
+    expect(res.status).toBe(400)
+    expect(((await res.json()) as { error: string }).error).toContain("7, 30 or all")
+  })
+})
