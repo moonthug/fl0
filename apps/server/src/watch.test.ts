@@ -1031,6 +1031,37 @@ describe("a Flow changed while watching", () => {
     await watcher.stop()
   })
 
+  it("starts waiting runs when the newest version raises maxRuns", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const limited = (max: number, version: number) => Flow.parse({ ...example(version), policy: { budgetUsd: 1, maxRuns: max } })
+    const { folder, write } = flowsFolder(limited(1, 1))
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+    stub.fire("issue.ready", ready("TST-1"))
+    stub.fire("issue.ready", ready("TST-2"))
+    expect(runs).toHaveLength(1)
+
+    write(limited(2, 2))
+    await watcher.reload()
+    expect(runs.map(r => r.flow.version)).toEqual([1, 2])
+    await watcher.stop()
+  })
+
+  it("starts nothing from a trigger it has replaced, even if it fires late", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const { folder, write } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    write(example(2, { project: "OTHER" }))
+    await watcher.reload()
+    expect(stub.watchers[0]!.fire(ready("TST-1"))).toBeUndefined()
+    expect(runs).toHaveLength(0)
+    await watcher.stop()
+  })
+
   it("is told by the folder when a Flow file changes", async () => {
     const { folder, write } = flowsFolder(example())
     const changed = new Promise<void>(resolve => {

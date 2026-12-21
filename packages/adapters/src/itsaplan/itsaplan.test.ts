@@ -810,6 +810,22 @@ describe("issue.queue", () => {
     expect(q.keys()).toEqual(["TST-1", "TST-2"])
   })
 
+  it("counts the Runs its replaced trigger started toward concurrency, and looks again when they end", async () => {
+    const q = queue({ intervalSec: "5", concurrency: "1" })
+    const memory = processMemory()
+    q.fake.add({ title: "going", priority: "high" })
+    const stop = q.watch({}, memory)
+    await vi.advanceTimersByTimeAsync(0)
+    stop()
+    q.fake.add({ title: "next" })
+    q.watch({ intervalSec: "7" }, memory)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(q.keys()).toEqual(["TST-1"])
+
+    await q.end("TST-1")
+    expect(q.keys()).toEqual(["TST-1", "TST-2"])
+  })
+
   it("works a ticket again when it comes back to Todo after leaving it", async () => {
     const q = queue({ intervalSec: "5" })
     q.fake.add({ title: "rework" })

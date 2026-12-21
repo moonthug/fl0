@@ -143,7 +143,8 @@ interface TriggerSpec {
   // What it watches, as the line saying what changed shows it.
   what: string
   adapter?: Adapter
-  start: () => { stop: () => void; line: string }
+  // `alive` turns false once the trigger is stopped, so a late callback from it starts nothing.
+  start: (alive: () => boolean) => { stop: () => void; line: string }
 }
 
 interface HeldTrigger {
@@ -156,6 +157,8 @@ interface HeldTrigger {
 interface HeldFlow {
   flow: Flow
   triggers: Map<string, HeldTrigger>
+  // A trigger failed to start, so the same file is tried again on the next reload.
+  incomplete?: boolean
 }
 
 export class Watcher {
@@ -226,8 +229,16 @@ export class Watcher {
 
   // Every adapter and cron trigger of every Flow, each adapter trigger's config parsed by its own schema before anything is watched.
   async start(): Promise<number> {
-    await this.take(await this.entries(), true)
+    // Subscribed first, so a save during the first read is read again after it.
     this.unsubscribe = this.options.source?.onChange?.(() => void this.reload())
+    const first = this.entries().then(entries => this.take(entries, true))
+    this.reloading = first.catch(() => {})
+    try {
+      await first
+    } catch (err) {
+      this.unsubscribe?.()
+      throw err
+    }
 
     return [...this.held.values()].reduce((n, h) => n + h.triggers.size, 0)
   }
@@ -270,7 +281,7 @@ export class Watcher {
         this.once(entry.id, refused)
         continue
       }
-      if (held && JSON.stringify(held.flow) === JSON.stringify(entry.flow)) {
+      if (held && !held.incomplete && JSON.stringify(held.flow) === JSON.stringify(entry.flow)) {
         this.reported.delete(entry.id)
         continue
       }
@@ -318,7 +329,7 @@ export class Watcher {
         const cron = node.cron
         const key = JSON.stringify([node.id, "cron", cron, node.catchupMin ?? null, node.overlap ?? null])
 
-        return [{ node, key, what: `cron "${cron}"${overlap}`, start: () => this.startCron(flow.id, node, cron) }]
+        return [{ node, key, what: `cron "${cron}"${overlap}`, start: alive => this.startCron(flow.id, node, cron, alive) }]
       }
       if (node.source !== "adapter") return []
       const adapter = node.adapter ? this.options.adapters[node.adapter] : undefined
@@ -335,16 +346,17 @@ export class Watcher {
       const place = `${flow.id}/${node.id}/${adapter.id}/${event}`
       const memory = () => {
         if (!trigger.carryMemory) return this.memoryFor(this.options.memory?.(scope), flow.id, node.id)
-        const kept = this.carried.get(place) ?? processMemory()
+        // Kept wrapped, so a replacement trigger is handed the very same memory.
+        const kept = this.carried.get(place) ?? this.memoryFor(processMemory(), flow.id, node.id)!
         this.carried.set(place, kept)
 
-        return this.memoryFor(kept, flow.id, node.id)
+        return kept
       }
 
       return [{
         node, key, adapter,
         what: `${adapter.id} ${event}${shown.length ? ` (${shown.join(", ")})` : ""}${overlap}`,
-        start: () => ({ stop: trigger.watch(config, payload => this.fire(flow.id, node, payload), memory()), line: `(${adapter.id} ${event})` }),
+        start: alive => ({ stop: trigger.watch(config, payload => (alive() ? this.fire(flow.id, node, payload) : undefined), memory()), line: `(${adapter.id} ${event})` }),
       }]
     })
   }
@@ -368,12 +380,22 @@ export class Watcher {
     const started: HeldTrigger[] = []
     for (const spec of specs) {
       if (triggers.has(spec.key)) continue
-      const { stop, line } = spec.start()
-      const t = { nodeId: spec.node.id, what: spec.what, stop }
+      let live = true
+      let begun: { stop: () => void; line: string }
+      try {
+        begun = spec.start(() => live && !this.stopping)
+      } catch (err) {
+        this.held.get(flow.id)!.incomplete = true
+        this.print(`✗ ${flow.id}/${spec.node.id}: could not start watching: ${(err as Error).message}; tried again on the next change`)
+        continue
+      }
+      const t = { nodeId: spec.node.id, what: spec.what, stop: () => ((live = false), begun.stop()) }
       triggers.set(spec.key, t)
       started.push(t)
-      if (!held) this.note("info", "watching", `watching ${flow.id}@v${flow.version}/${spec.node.id} ${line}`, { flowId: flow.id, trigger: spec.node.id })
+      if (!held) this.note("info", "watching", `watching ${flow.id}@v${flow.version}/${spec.node.id} ${begun.line}`, { flowId: flow.id, trigger: spec.node.id })
     }
+    // A raised maxRuns gives the Runs waiting their room now, not when one ends.
+    this.next(flow.id)
     if (!held && !specs.length) this.print(`watching ${flow.id}@v${flow.version} (no adapter or cron trigger)`)
     if (!held) return
 
@@ -399,13 +421,14 @@ export class Watcher {
   }
 
   // A tick while the trigger's last run is still going is skipped; one missed while not watching is made up only within the trigger's catchupMin.
-  private startCron(flowId: string, node: TriggerNode, cron: string): { stop: () => void; line: string } {
+  private startCron(flowId: string, node: TriggerNode, cron: string, alive: () => boolean): { stop: () => void; line: string } {
     const schedule = this.options.schedule ?? cronSchedule
     const now = this.options.now ?? (() => new Date())
     const where = `${flowId}/${node.id}`
     const memory = this.options.memory?.(memoryScope(flowId, node.id, "cron", "tick", { cron }))
     // Remembers a tick as the trigger's last once it is run or skipped for a Run still going; one the stopping watcher never ran is offered again.
     const fire = (tick: Date | undefined, payload: object) => {
+      if (!alive()) return
       const done = this.fire(flowId, node, { firedAt: now().toISOString(), cron, ...payload }, `cron ${where}`)
       if (!memory || !tick || (!done && this.stopping)) return
       lastFired(memory, tick)

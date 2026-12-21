@@ -287,6 +287,9 @@ async function readyTellingSkips(plan: Plan, cfg: { project: string; state: z.in
   return ready
 }
 
+// The tickets a queue's Runs are working, by the memory its replacements are handed, and the trigger now watching.
+const inFlight = new WeakMap<TriggerMemory, { running: Set<string>; wake?: () => Promise<void> }>()
+
 // Keeps up to `concurrency` Runs going on the queue's next ready tickets; a Run's end, or the interval when idle, starts the next look.
 function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<typeof QueueConfig, typeof QueuePayload> {
   const name = "issue.queue"
@@ -296,7 +299,10 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
     carryMemory: true,
     watch(raw, fire, memory = processMemory()) {
       const cfg = QueueConfig.parse(raw)
-      const running = new Set<string>()
+      // Shared with the trigger this one replaces, so its Runs still count toward concurrency and their ends wake this one.
+      const going = inFlight.get(memory) ?? { running: new Set<string>() }
+      inFlight.set(memory, going)
+      const running = going.running
       // Tickets this watcher ran that have not left the queue since: they are not picked again until they leave and come back.
       const worked = memory
       const logged = new Set<string>()
@@ -343,7 +349,7 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
             running.add(issue.key)
             void done.catch(() => {}).finally(() => {
               running.delete(issue.key)
-              void look()
+              void going.wake?.()
             })
           }
         } catch (error) {
@@ -357,10 +363,12 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
         if (failed || running.size < cfg.concurrency) later()
       }
 
+      going.wake = look
       void look()
       return () => {
         stopped = true
         clearTimeout(timer)
+        if (going.wake === look) going.wake = undefined
       }
     },
   }

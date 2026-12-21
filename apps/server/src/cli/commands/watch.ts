@@ -64,14 +64,8 @@ async function watch(files: string[]): Promise<number> {
 
     return 1
   }
-  // Named files can't gain a Flow, but the folder can, so it is watched even with no trigger yet.
-  if (count === 0 && named.length) {
-    console.log("no adapter or cron triggers to watch")
-    await stopWatching(watcher, waits)
-
-    return 0
-  }
-  if (count === 0) console.log(`watching ${flowsDir} for Flows; none has a trigger yet`)
+  // A save can add a trigger, or a named file appear, so it goes on watching with none yet.
+  if (count === 0) console.log(`watching ${named.length ? named.join(", ") : flowsDir} for Flows; none has a trigger yet`)
 
   console.log(release ? `fl0 ${release} (pinned) watching for ${workRepo}` : `fl0 from ${repoRoot} watching for ${workRepo}`)
   note("start", `fl0 watch started: ${count} trigger${count === 1 ? "" : "s"} in ${watcher.watched().length} Flow${watcher.watched().length === 1 ? "" : "s"}`)
