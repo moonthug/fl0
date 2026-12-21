@@ -1,10 +1,10 @@
 import { existsSync, mkdirSync, realpathSync } from "node:fs"
 import { dirname, resolve } from "node:path"
 import Database from "better-sqlite3"
-import { and, eq, isNull, or, sql } from "drizzle-orm"
+import { eq } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/better-sqlite3"
 import { migrate } from "drizzle-orm/better-sqlite3/migrator"
-import { runSubject } from "./run-subject.ts"
+import { catchUpRuns, fillRunSubjects, lastEventSeq } from "./runs-table.ts"
 import * as schema from "./schema.ts"
 
 const migrationsFolder = resolve(import.meta.dirname, "../migrations")
@@ -27,27 +27,17 @@ export function openDb(path: string, { folder }: OpenOptions = {}) {
 
   const db = drizzle(sqlite, { schema })
   migrate(db, { migrationsFolder })
-  fillRunSubjects(db)
+  // Subjects the migration's SQL fill can't set, and events an older fl0 appended since this table's mark (ADR 0020).
+  db.transaction(tx => {
+    fillRunSubjects(tx)
+    catchUpRuns(tx, lastEventSeq(tx))
+  }, { behavior: "immediate" })
   if (folder && path !== ":memory:") claim(db, path, real(folder))
 
   return db
 }
 
 export type Db = ReturnType<typeof openDb>
-
-// Sets the subject the runs_summary migration left out, as runSubject is TypeScript; after that, only Runs whose trigger names nothing are looked at again.
-export function fillRunSubjects(db: Pick<Db, "select" | "update" | "transaction">) {
-  const { runs, events } = schema
-  const trigger = (path: string) => sql`json_extract(${events.payload}, ${`$.trigger.${path}`}) is not null`
-  const rows = db.select({ id: runs.id, payload: events.payload }).from(runs).innerJoin(events, eq(events.seq, runs.startedSeq))
-    .where(and(isNull(runs.subject), or(trigger("issue"), trigger("number"), trigger("cron")))).all()
-  db.transaction(tx => {
-    for (const { id, payload } of rows) {
-      const subject = runSubject((payload as { trigger?: unknown }).trigger)
-      if (subject) tx.update(runs).set({ subject }).where(eq(runs.id, id)).run()
-    }
-  })
-}
 
 // The folder that owns the database at path, if one has claimed it.
 export function dbOwner(path: string): string | undefined {

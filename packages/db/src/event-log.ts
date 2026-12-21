@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, gt, inArray, isNull, lt, max, sql, type SQL } from "drizzle-orm"
 import { Listeners, type EventLog, type Listener, type RunEvent, type RunParent, type RunStatus, type Stamped } from "@fl0/engine"
 import type { Db } from "./client.ts"
-import { runSubject } from "./run-subject.ts"
-import { events, runs } from "./schema.ts"
+import { catchUpRuns, lastEventSeq } from "./runs-table.ts"
+import { events, runs, runsSeen } from "./schema.ts"
 
 export type RunSummary = {
   id: string
@@ -30,8 +30,6 @@ export type RunFilter = { flowId?: string; runId?: string; runIds?: string[]; be
 
 type Started = Extract<RunEvent, { kind: "run.started" }>
 
-const COSTED = new Set(["node.finished", "node.failed", "node.retrying"])
-
 export class SqliteEventLog implements EventLog {
   private listeners = new Listeners()
 
@@ -46,7 +44,7 @@ export class SqliteEventLog implements EventLog {
         .values({ runId: event.runId, kind: event.kind, nodeId: "nodeId" in event ? event.nodeId : null, payload: event, at })
         .returning({ seq: events.seq })
         .get()
-      keepRun(tx, event, seq, at)
+      catchUpRuns(tx, seq, { event, at })
 
       return seq
     })
@@ -91,6 +89,7 @@ export class SqliteEventLog implements EventLog {
 
   // Read from the runs table append keeps, newest first; runsFromEvents builds the same list from the events alone (ADR 0020).
   runs({ flowId, runId, runIds, before }: RunFilter = {}): RunSummary[] {
+    this.catchUp()
     if (runIds && !runIds.length) return []
     const where = [
       flowId !== undefined && eq(runs.flowId, flowId),
@@ -117,6 +116,7 @@ export class SqliteEventLog implements EventLog {
 
   // Each listed Run's spend, as RunState sums it, and the Run budget its latest run.limits set, from the runs table; spendingFromEvents is the same from the events.
   spending(): Map<string, { spentUsd: number; budgetUsd?: number }> {
+    this.catchUp()
     return new Map(this.db.select({ id: runs.id, spentUsd: runs.spentUsd, budgetUsd: runs.budgetUsd }).from(runs).all().map(({ id, spentUsd, budgetUsd }) =>
       // Rounded, as sums of floats drift.
       [id, { spentUsd: Math.round(spentUsd * 1e6) / 1e6, ...(budgetUsd !== null && { budgetUsd }) }]))
@@ -129,33 +129,14 @@ export class SqliteEventLog implements EventLog {
     return new Set(this.db.selectDistinct({ runId: events.runId }).from(events).where(where).all().map(r => r.runId))
   }
 
+  // Takes in events an older fl0 appended since this table's mark, so a mixed-version window heals as the event-built list did.
+  private catchUp() {
+    const seen = this.db.select({ seq: runsSeen.seq }).from(runsSeen).get()?.seq
+    if (seen !== undefined && seen >= this.lastSeq()) return
+    this.db.transaction(tx => catchUpRuns(tx, lastEventSeq(tx)), { behavior: "immediate" })
+  }
+
   subscribe(runId: string, listener: Listener): () => void {
     return this.listeners.add(runId, listener)
   }
-}
-
-type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0]
-
-// The runs row's share of one event; events of a Run with no run.started change nothing, as such a Run isn't listed.
-function keepRun(tx: Tx, event: RunEvent, seq: number, at: string) {
-  const mine = eq(runs.id, event.runId)
-  if (event.kind === "run.started") {
-    const { runId, flowId, flowVersion, flowHash, trigger, parent } = event
-    tx.insert(runs).values({ id: runId, startedSeq: seq, flowId, flowVersion, flowHash: flowHash ?? null, subject: runSubject(trigger) ?? null, parent: parent ?? null, status: "running", startedAt: at, spentUsd: (event as { costUsd?: number }).costUsd ?? 0 }).onConflictDoNothing().run()
-    return
-  }
-  if (event.kind === "run.finished") {
-    tx.update(runs).set({ status: event.status, finishedAt: at, reason: event.reason ?? null, overspentUsd: event.overspentUsd ?? null }).where(mine).run()
-    return
-  }
-  // A retried Run is going again until it finishes again (ADR 0015).
-  if (event.kind === "run.retried") {
-    tx.update(runs).set({ status: "running", finishedAt: null, reason: null, overspentUsd: null }).where(mine).run()
-    return
-  }
-  if (event.kind === "run.limits" && event.budgetUsd !== undefined) tx.update(runs).set({ budgetUsd: event.budgetUsd }).where(mine).run()
-  const costUsd = COSTED.has(event.kind) ? (event as { costUsd?: number }).costUsd ?? 0 : undefined
-  if (costUsd !== undefined) tx.update(runs).set({ costUsd: sql`coalesce(${runs.costUsd}, 0) + ${costUsd}`, spentUsd: sql`${runs.spentUsd} + ${costUsd}` }).where(mine).run()
-  const status = event.kind === "run.waiting" || event.kind === "node.waiting" ? "waiting" : "running"
-  tx.update(runs).set({ status }).where(and(mine, isNull(runs.finishedAt), sql`${runs.status} <> ${status}`)).run()
 }

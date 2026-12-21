@@ -43,6 +43,12 @@ export const runs = sqliteTable("runs", {
   budgetUsd: real("budget_usd"),
 }, t => [index("runs_started_seq").on(t.startedSeq), index("runs_flow_started_seq").on(t.flowId, t.startedSeq)])
 
+// The last event seq the runs table has taken in, one row; events past it were appended by code that doesn't keep runs, and are replayed.
+export const runsSeen = sqliteTable("runs_seen", {
+  id: integer("id").primaryKey(),
+  seq: integer("seq").notNull(),
+})
+
 export const events = sqliteTable("events", {
   seq: integer("seq").primaryKey({ autoIncrement: true }),
   runId: text("run_id").notNull(),
