@@ -212,7 +212,7 @@ function clip(body: string): string {
 }
 
 // The newest comments, oldest first, so a question reads before its answer.
-async function comments(plan: Plan, issueId: number): Promise<IssueComment[]> {
+export async function comments(plan: Plan, issueId: number): Promise<IssueComment[]> {
   const page = (await plan.client.call("list_issue_activity", {
     issueId, filter: "comments", order: "desc", limit: MAX_COMMENTS,
   })) as { items: RawActivity[] }

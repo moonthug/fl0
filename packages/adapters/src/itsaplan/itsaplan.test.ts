@@ -305,6 +305,19 @@ describe("listIssues, createIssues", () => {
     expect((await run("listIssues", { project: "TST", anonymous: "true" })).issues[0]).not.toHaveProperty("delegate")
   })
 
+  it("reads each listed issue whole when asked, with its description and comments, and no comment author when anonymous", async () => {
+    const { fake, run } = setup()
+    const issue = fake.add({ title: "experiment", labelIds: [206], description: "Version: widgets@4" })
+    fake.add({ title: "other", description: "not this one" })
+    fake.comment(issue, "Measured: widgets@3")
+
+    expect((await run("listIssues", { project: "TST", label: "self-improvement" })).issues[0]).not.toHaveProperty("description")
+    const [whole] = (await run("listIssues", { project: "TST", label: "self-improvement", whole: "true" })).issues
+    expect(whole).toMatchObject({ title: "experiment", description: "Version: widgets@4", comments: [{ author: "alex", body: "Measured: widgets@3" }] })
+    const [anonymous] = (await run("listIssues", { project: "TST", label: "self-improvement", whole: "true", anonymous: "true" })).issues
+    expect(anonymous.comments).toMatchObject([{ author: null, body: "Measured: widgets@3" }])
+  })
+
   it("creates a JSON list of issues in the backlog, in order, with shared labels on top of their own", async () => {
     const { run } = setup()
     const issues = JSON.stringify([

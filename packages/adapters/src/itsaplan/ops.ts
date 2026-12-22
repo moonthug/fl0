@@ -2,7 +2,7 @@ import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
 import { hasMarker, marker, withMarker } from "../idempotency.ts"
-import type { RawActivity } from "./triggers.ts"
+import { comments, type RawActivity } from "./triggers.ts"
 import { Issue, Priority, StateType, type Plan, type RawIssue } from "./plan.ts"
 
 const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
@@ -198,18 +198,29 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
         project: Project,
         state: StateType.optional().meta(fieldHelp(["Only tickets in columns of this kind, such as `backlog`. Left out, every ticket not archived."])),
         label: z.string().min(1).optional().meta(fieldHelp(["Only tickets with this label, such as `self-improvement`. Left out, any label."], ["self-improvement"])),
-        anonymous: z.union([z.boolean(), z.stringbool()]).default(false).meta(fieldHelp(["`true` leaves out who each ticket is handed to, so a report made from the list names no one. Defaults to `false`."])),
+        anonymous: z.union([z.boolean(), z.stringbool()]).default(false).meta(fieldHelp(["`true` leaves out who each ticket is handed to, and who wrote each comment, so a report made from the list names no one. Defaults to `false`."])),
+        whole: z.union([z.boolean(), z.stringbool()]).default(false).meta(fieldHelp(["`true` reads each ticket whole, with its description and newest comments: two calls a ticket, so narrow the list with `label` or `state`. Defaults to `false`."])),
       }),
       output: z.object({ issues: z.array(Issue) }),
-      // Titles, states and labels only: list_issues leaves out descriptions, and a list is for seeing what exists.
-      run: async ({ project, state, label, anonymous }) => {
+      // Titles, states and labels unless read whole: list_issues leaves out descriptions, and a list is for seeing what exists.
+      run: async ({ project, state, label, anonymous, whole }) => {
         const p = await plan()
         const proj = await p.project(project)
         const raw = state
           ? (await Promise.all(proj.columnsOf(state).map(columnId => p.list(project, { columnId })))).flat()
           : await p.list(project, {})
 
-        const issues = raw.filter(i => !i.archived).map(i => proj.toIssue(i)).filter(i => label === undefined || i.labels.includes(label))
+        const listed = raw.filter(i => !i.archived).map(i => proj.toIssue(i)).filter(i => label === undefined || i.labels.includes(label))
+        const issues: Issue[] = []
+        for (const issue of listed) {
+          if (!whole) {
+            issues.push(issue)
+            continue
+          }
+          const read = await p.issue(issue.key)
+          const said = await comments(p, read.raw.id)
+          issues.push({ ...read.project.toIssue(read.raw), comments: anonymous ? said.map(c => ({ ...c, author: null })) : said })
+        }
 
         return { issues: anonymous ? issues.map(({ delegate: _, ...i }) => i) : issues }
       },

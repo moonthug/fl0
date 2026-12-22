@@ -250,7 +250,7 @@
           "room": "#fl0"
         }
       ],
-      "question": "Self Improvement: which fixes are worth trying? An approved code fix becomes a ticket in the backlog for the Dogfood flow; one not approved isn't offered again unless its evidence grows. No answer in 3 days approves none.\n\n{{nodes.keep.output.list}}",
+      "question": "Self Improvement: which fixes are worth trying? An approved fix becomes a ticket in the backlog; one not approved isn't offered again unless its evidence grows. No answer in 3 days approves none.\n\n{{nodes.keep.output.list}}",
       "options": {
         "kind": "pick",
         "choices": "{{nodes.keep.output.titles}}"
@@ -269,27 +269,27 @@
     },
     {
       "id": "approved",
-      "label": "Any code fixes approved?",
+      "label": "Any fixes approved?",
       "x": 3000,
       "y": 75,
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "(\n  $taken := nodes.ask.output.answer;\n  $code := [nodes.keep.output.problems[choice in $taken and kind = \"code\"]];\n  $others := [nodes.keep.output.problems[choice in $taken and kind != \"code\"]];\n  $count($code) > 0 ? {\n    \"tickets\": [$code.{ \"title\": title, \"description\": \"Found by Self Improvement in Flow `\" & flowId & \"`.\\n\\n**Evidence:** \" & evidence & \"\\n\\n**Baseline:** \" & baseline & \"\\n\\n**Proposed fix:** \" & fix & \"\\n\\nFinding `\" & id & \"`, confidence \" & $string(confidence) & \".\" }],\n    \"others\": $count($others) > 0 ? \"Approved but not code, so no ticket: \" & $join($others.choice, \"; \") & \".\" : \"\"\n  } : false\n)"
+      "expr": "(\n  $taken := nodes.ask.output.answer;\n  $approved := [nodes.keep.output.problems[choice in $taken]];\n  $count($approved) > 0 ? {\n    \"tickets\": [$approved.{ \"title\": title, \"description\": \"Found by Self Improvement in Flow `\" & flowId & \"`.\\n\\n**Kind:** \" & kind & \"\\n\\n**Evidence:** \" & evidence & \"\\n\\n**Baseline:** \" & baseline & \"\\n\\n**Proposed fix:** \" & fix & \"\\n\\nFinding `\" & id & \"`, confidence \" & $string(confidence) & \".\" }]\n  } : false\n)"
     },
     {
       "id": "nocode",
-      "label": "No code fixes approved",
+      "label": "Nothing approved",
       "x": 3000,
       "y": 300,
       "join": "any",
       "type": "end",
       "outcome": "succeeded",
-      "reason": "No code fix approved, so no ticket. Approved: {{nodes.ask.output.answer}}"
+      "reason": "Nothing approved, so no ticket."
     },
     {
       "id": "tickets",
-      "label": "Ticket the code fixes",
+      "label": "Ticket the approved fixes",
       "x": 3300,
       "y": 75,
       "join": "any",
@@ -312,7 +312,7 @@
       "join": "any",
       "type": "end",
       "outcome": "succeeded",
-      "reason": "Ticketed the approved code fixes. {{nodes.approved.output.others}}"
+      "reason": "Ticketed the approved fixes."
     }
   ],
   "edges": [
