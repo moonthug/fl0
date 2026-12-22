@@ -246,6 +246,19 @@ describe("RunDetail", () => {
     expect(row("build")!.textContent).toContain("tests red")
   })
 
+  it("sets a retried Run's failure aside: no failed badge, a status that isn't failed, and Stop", async () => {
+    await mount()
+    failedRun()
+    expect(tabNamed("Logs").textContent).toContain("1 failed")
+    send({ kind: "run.retried", from: "build", by: "alex" })
+    await act(async () => {})
+    expect(tabNamed("Logs").textContent).not.toContain("failed")
+    const header = host.querySelector("header")!
+    expect(header.textContent).not.toContain("failed")
+    expect(header.textContent).toContain("running")
+    expect(header.querySelector('button[aria-label="Stop"]')).not.toBeNull()
+  })
+
   it("shows the Flow's name and the Run's subject in its header", async () => {
     await mount()
     const header = host.querySelector("header")!
