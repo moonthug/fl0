@@ -4,7 +4,7 @@ import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import { FINISHED, Run, endSeqOf, runShower, setGoingBy, type Fl0Sources } from "./runs.ts"
 
-export type TriggerDeps = { sources: () => Fl0Sources; onError: (trigger: string, error: unknown) => void }
+export type TriggerDeps = { sources: () => Fl0Sources; onError: (trigger: string, error: unknown) => void; now: () => number }
 
 const trigger = <C extends z.ZodType, P extends z.ZodType>(def: TriggerDef<C, P>) => def
 
@@ -142,14 +142,17 @@ export function fl0Triggers(deps: TriggerDeps) {
         status: statusList(FINISHED).optional().meta(fieldHelp(["Only Runs that ended so, separated by commas: `succeeded`, `failed`, `stuck` or `stopped`. Left out, any."], ["failed,stuck"])),
         ending: z.string().min(1).refine(validPattern, "not a valid pattern").optional()
           .meta(fieldHelp(["Only Runs whose ending matches this pattern (a regular expression, upper or lower case), such as `budget spent` or `^build failed`. Left out, any."], ["budget spent"])),
+        maxAgeMin: z.coerce.number().positive().optional().meta(fieldHelp(["Only Runs that ended in the last so many minutes, such as `1440` for a day, so a Flow switched on again skips older ones. Left out, any age."], [1440])),
         intervalSec: Every,
       }),
       payload: z.object({ run: Run.describe("The Run that ended.") }),
       watch: (c, fire, memory, listener) => {
         const pattern = c.ending === undefined ? undefined : new RegExp(c.ending, "i")
 
+        const tooOld = (run: Run) => c.maxAgeMin !== undefined && run.finishedAt !== undefined && deps.now() - Date.parse(run.finishedAt) > c.maxAgeMin * 60_000
+
         return onRun<{ run: Run }>("run.finished", c, listener?.flowId, fire, memory, run =>
-          (c.status?.length && !(c.status as string[]).includes(run.status)) || (pattern && !pattern.test(run.ending ?? "")) ? undefined : { run })
+          (c.status?.length && !(c.status as string[]).includes(run.status)) || (pattern && !pattern.test(run.ending ?? "")) || tooOld(run) ? undefined : { run })
       },
     }),
 

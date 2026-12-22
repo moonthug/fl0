@@ -26,6 +26,7 @@ export function createFl0(options: Fl0Options): Fl0Adapter {
   let opened: Fl0Sources | undefined
   let retrier: Retrier | undefined
   let switches: FlowSwitch | undefined
+  const now = options.now ?? Date.now
   const sources = () => {
     opened ??= options.open()
 
@@ -42,9 +43,9 @@ export function createFl0(options: Fl0Options): Fl0Adapter {
       prState: options.prState ?? (async () => undefined),
       secrets: options.secrets ?? (() => Fl0Config.none().secretValues(process.env)),
       retrier: () => retrier,
-      now: options.now ?? Date.now,
+      now,
     }),
-    triggers: fl0Triggers({ sources, onError: options.onError ?? ((trigger, error) => console.error(`fl0 ${trigger}: ${(error as Error).message}`)) }),
+    triggers: fl0Triggers({ sources, now, onError: options.onError ?? ((trigger, error) => console.error(`fl0 ${trigger}: ${(error as Error).message}`)) }),
   })
 
   return { ...adapter, retryWith: given => void (retrier = given), switchWith: given => void (switches = given) }

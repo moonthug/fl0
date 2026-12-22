@@ -136,6 +136,38 @@ describe("the fl0 adapter's ops", () => {
     await expect(call(s.fl0, "readRun", { run: "nope" })).rejects.toThrow("no Run nope")
   })
 
+  it("gives what a Run was about as a ticket's key or a pull request's number, ready for a comment op", async () => {
+    s.start("ticket", "widgets", { trigger: { issue: { key: "PROJ-12", title: "Sam's login" } } })
+    s.start("pr", "widgets", { trigger: { number: 41, head: "sam/fix" } })
+    s.start("nightly", "widgets", { trigger: { cron: "0 12 * * *" } })
+    s.start("manual", "widgets")
+    const about = async (run: string) => {
+      const { subject, ticket, pr } = (await call<{ run: { subject?: string; ticket?: string; pr?: number } }>(s.fl0, "readRun", { run })).run
+
+      return { subject, ticket, pr }
+    }
+
+    expect(await about("ticket")).toEqual({ subject: "PROJ-12", ticket: "PROJ-12" })
+    expect(await about("pr")).toEqual({ subject: "#41", pr: 41 })
+    expect(await about("nightly")).toEqual({ subject: "cron 0 12 * * *" })
+    expect(await about("manual")).toEqual({})
+  })
+
+  it("readRun gives the output of a gate that didn't pass, and of no other Node that finished", async () => {
+    const gated = flowOf("gated", 1)
+    s.versions.see(Flow.parse({ ...gated, nodes: gated.nodes.map(n => (n.id === "build" ? { ...n, type: "gate" } : n)), edges: [{ id: "s-b", from: "start", to: "build" }, { id: "b-d", from: "build", port: "pass", to: "done" }, { id: "b-f", from: "build", port: "fail", to: "done" }] }), { source: "file" })
+    for (const [runId, port] of [["red", "fail"], ["green", "pass"]] as const) {
+      s.start(runId, "gated")
+      s.log.append({ kind: "node.started", runId, nodeId: "build" })
+      s.log.append({ kind: "node.finished", runId, nodeId: "build", output: { stdout: "2 tests ran" }, port, costUsd: 0 })
+    }
+
+    expect(await call(s.fl0, "readRun", { run: "red" })).toMatchObject({ nodes: [{ id: "build", status: "finished", port: "fail", output: expect.stringContaining("2 tests ran") }] })
+    const { nodes } = await call<{ nodes: object[] }>(s.fl0, "readRun", { run: "green" })
+    expect(nodes[0]).toMatchObject({ port: "pass" })
+    expect(nodes[0]).not.toHaveProperty("output")
+  })
+
   it("scorecard compares a Flow's versions", async () => {
     s.start("a", "widgets")
     s.log.append({ kind: "node.finished", runId: "a", nodeId: "build", output: { url: "https://github.com/acme/widgets/pull/7" }, costUsd: 1 })
@@ -302,6 +334,15 @@ describe("redaction", () => {
     expect(JSON.stringify([read, listed])).not.toMatch(/sam|kim|roe|lee|hunter2|example\./i)
   })
 
+  it("the redact op hides the Run's names, emails and secrets in text a Flow is about to post", async () => {
+    const s = setUp()
+    s.start("run-0001", "widgets", { trigger: { number: 41, author: "samlee" } })
+    const { text } = await call<{ text: string }>(s.fl0, "redact", { run: "run-0001", text: "@samlee broke `build`; ask kim@example.org, key hunter2hunter2" })
+
+    expect(text).toMatch(/^a person broke `build`; ask a person, key /)
+    expect(text).not.toContain("hunter2")
+  })
+
   it("leaves what isn't a person alone", () => {
     const text = "vitest@5.1.2 failed in git@github.com:acme/widgets, see @acme/ui"
     expect(redactor(namesIn([{ by: "canvas" }, { author: "{{trigger.author}}" }, { by: "Flow doctor" }]))(text)).toBe(text)
@@ -372,6 +413,23 @@ describe("the fl0 adapter's triggers", () => {
     await look()
     expect(w.ids()).toEqual(["yes"])
     expect(s.fl0.triggers["run.finished"]!.config.safeParse({ ending: "(" }).success).toBe(false)
+    w.stop()
+  })
+
+  it("run.finished drops an ending older than maxAgeMin, as one owed while its Flow was off", async () => {
+    vi.setSystemTime(NOW)
+    const s = setUp()
+    let on = false
+    const w = watch(s.fl0, "run.finished", { maxAgeMin: "60" }, { take: () => (on ? Promise.resolve() : Promise.resolve(NOT_STARTED)) })
+    await begin()
+    for (const [id, minutesAgo] of [["old", 61], ["recent", 59]] as const) {
+      s.at(NOW - minutesAgo * 60_000)
+      s.start(id, "widgets")
+      s.finish(id, "failed")
+    }
+    on = true
+    await look()
+    expect(w.ids()).toEqual(["recent"])
     w.stop()
   })
 

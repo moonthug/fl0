@@ -4,7 +4,10 @@
 db: .fl0/fl0.sqlite
 
 # This repo's own Flows; a change is live as soon as it is saved or pulled here, for fl0 watch's next Run too.
-flows: flows
+flows:
+  dir: flows
+  # Off until a person turns them on with `fl0 flows on <id>`: this one comments on tickets and pull requests.
+  off: [run-doctor]
 
 # Inside the folder: a worktree's own .git stops the search for fl0.yaml, and a Node's environment names no database, so neither leads back to this folder's.
 worktrees: .fl0/worktrees

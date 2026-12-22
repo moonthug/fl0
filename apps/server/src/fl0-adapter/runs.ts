@@ -19,6 +19,8 @@ export const Run = z.object({
   status: z.enum(STATUSES).describe("How it stands: succeeded, failed, stuck, stopped, running or waiting."),
   ending: z.string().optional().describe("Why it ended, such as `build failed`, `budget spent` or `stopped by a person`; left out when it gave no reason."),
   subject: z.string().optional().describe("What it was about: a ticket's key, a pull request as `#41`, or its schedule."),
+  ticket: z.string().optional().describe("The key of the ticket it was about, such as `PROJ-12`; left out when it was about none."),
+  pr: z.number().int().optional().describe("The number of the pull request it was about, such as `41`; left out when it was about none."),
   startedAt: z.string().describe("When it started, as an ISO time."),
   finishedAt: z.string().optional().describe("When it ended, as an ISO time."),
   costUsd: z.number().describe("What it cost, in dollars."),
@@ -34,7 +36,14 @@ export function graphOf(versions: FlowVersions, run: RunSummary): Flow | undefin
 }
 
 // A ticket's title and a branch can name someone, so only the key or number is kept.
-const subjectOf = (subject: string) => (subject.startsWith("cron ") ? subject : subject.split(" ")[0]!)
+function subjectOf(text: string): Pick<Run, "subject" | "ticket" | "pr"> {
+  if (text.startsWith("cron ")) return { subject: text }
+
+  const subject = text.split(" ")[0]!
+  const pr = /^#(\d+)$/.exec(subject)?.[1]
+
+  return pr ? { subject, pr: Number(pr) } : { subject, ticket: subject }
+}
 
 // Shows Runs, reading each Flow version's graph once however many of its Runs there are.
 export function runShower(versions: FlowVersions): (run: RunSummary) => Run {
@@ -56,7 +65,7 @@ export function runShower(versions: FlowVersions): (run: RunSummary) => Run {
     version: run.flowVersion,
     status: run.status,
     ...(run.reason && { ending: endingOf(run.reason, idsOf(run)) }),
-    ...(run.subject && { subject: subjectOf(run.subject) }),
+    ...(run.subject && subjectOf(run.subject)),
     startedAt: run.startedAt,
     ...(run.finishedAt && { finishedAt: run.finishedAt }),
     costUsd: run.costUsd ?? 0,
