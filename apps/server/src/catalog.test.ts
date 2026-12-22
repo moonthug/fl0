@@ -1,6 +1,11 @@
 import { createGithub, itsaplan, rocketchat } from "@fl0/adapters"
+import { FlowVersions, openDb } from "@fl0/db"
 import { describe, expect, it } from "vitest"
+import { adapters } from "./adapters.ts"
+import { createApp } from "./app.ts"
 import { channelCatalog, outputCatalog } from "./catalog.ts"
+import { createFl0 } from "./fl0-adapter/index.ts"
+import { FlowFolder } from "./flows.ts"
 
 const properties = (schema: unknown) => Object.keys((schema as { properties?: object }).properties ?? {})
 
@@ -12,7 +17,8 @@ const undescribed = (schemas: Record<string, unknown>) => Object.entries(schemas
 
 describe("outputCatalog", () => {
   const github = createGithub({ repo: "acme/widgets", gh: async () => ({ exitCode: 1, stdout: "", stderr: "" }) })
-  const catalog = outputCatalog({ github, itsaplan, rocketchat })
+  const fl0 = createFl0({ open: () => { throw new Error("not reached") } })
+  const catalog = outputCatalog({ github, itsaplan, rocketchat, fl0 })
 
   it("describes every op's output and trigger's payload as JSON Schema", () => {
     expect(Object.keys(catalog.github!.ops).sort()).toEqual(Object.keys(github.ops).sort())
@@ -45,13 +51,13 @@ describe("outputCatalog", () => {
     expect(properties(catalog.itsaplan!.triggerConfigs!["issue.queue"])).toEqual(["project", "intervalSec", "state", "delegate", "type", "concurrency"])
   })
 
-  it.each(["github", "itsaplan", "rocketchat"])("gives every key of every %s op input and trigger config a description", id => {
+  it.each(["github", "itsaplan", "rocketchat", "fl0"])("gives every key of every %s op input and trigger config a description", id => {
     expect(undescribed(catalog[id]!.opInputs!)).toEqual([])
     expect(undescribed(catalog[id]!.triggerConfigs!)).toEqual([])
   })
 
   // A key typed as text shows its first example, or else its default, as a placeholder; true/false and enums are picked from a list.
-  it.each(["github", "itsaplan", "rocketchat"])("gives every free-text key of every %s op input and trigger config an example or a default", id => {
+  it.each(["github", "itsaplan", "rocketchat", "fl0"])("gives every free-text key of every %s op input and trigger config an example or a default", id => {
     type Key = { type?: unknown; enum?: unknown; anyOf?: Key[]; examples?: unknown[]; default?: unknown }
     const picked = (k: Key): boolean => k.enum !== undefined || [k.type].flat().includes("boolean") || (k.anyOf?.some(picked) ?? false)
     const shown = (k: Key) => !!k.examples?.length || (k.default !== undefined && k.default !== "" && !(Array.isArray(k.default) && !k.default.length))
@@ -67,6 +73,17 @@ describe("outputCatalog", () => {
 
     expect(repo(catalog.github!.opInputs!.comment)).toMatch(/owner\/name/)
     expect(repo(catalog.github!.opInputs!.push)).toEqual(repo(catalog.github!.opInputs!.comment))
+  })
+
+  it("lists fl0's own ops and triggers on /api/catalog, for the canvas", async () => {
+    const app = createApp({ flows: new FlowFolder("/nowhere"), versions: new FlowVersions(openDb(":memory:")), skills: () => [], catalog: outputCatalog(adapters) })
+    const { fl0: listed } = (await (await app.request("/api/catalog")).json()) as typeof catalog
+
+    expect(Object.keys(listed!.ops)).toEqual(["listRuns", "readRun", "scorecard", "flowVersions", "retryRun"])
+    expect(Object.keys(listed!.triggers)).toEqual(["run.finished", "run.overspent", "version.settled"])
+    expect(properties(listed!.triggerConfigs!["run.finished"])).toEqual(["flow", "status", "ending", "intervalSec"])
+    expect(listed!.icon).toBeDefined()
+    expect(Object.entries(adapters.fl0!.ops).map(([name, op]) => [name, op.effect])).toEqual([["listRuns", "read"], ["readRun", "read"], ["scorecard", "read"], ["flowVersions", "read"], ["retryRun", "keyed"]])
   })
 
   it("carries each adapter's icon, and none for an adapter without one", () => {

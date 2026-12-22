@@ -48,7 +48,7 @@ A named set of instructions pinned to an agent **Node**, found in the worked rep
 The **Skills** that fl0 itself provides for any **Flow**.
 
 **Adapter**:
-A connection to an outside system that provides triggers, store operations and **Channels**, such as GitHub or the issue tracker.
+A connection to an outside system that provides triggers, store operations and **Channels**, such as GitHub or the issue tracker. The `fl0` Adapter connects to fl0 itself: its **Runs**, scorecards and **Flow** versions.
 _Avoid_: Integration, connector, plugin
 
 **Channel**:

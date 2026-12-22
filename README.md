@@ -11,7 +11,7 @@ Draw a flow, and run it. Agent nodes run the Claude Agent SDK with the skills yo
 | `apps/claude-plugin` | fl0 in any folder, from Claude Code: an MCP server and the `/fl0` command |
 | `packages/graph` | The flow format: schema, validation, templates. Imported by everything |
 | `packages/engine` | Run events, event log and executor contracts |
-| `packages/adapters` | GitHub and itsaplan adapters |
+| `packages/adapters` | GitHub, itsaplan and Rocket.Chat adapters; the one for fl0 itself is in `apps/server` |
 | `packages/db` | Drizzle schema for SQLite |
 | `flows/` | Flow graphs as JSON |
 | `library/` | The skill library: skills any flow can pin, loaded as the `fl0` plugin |
