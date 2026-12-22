@@ -22,6 +22,7 @@ const NewIssue = z.object({
   labels: csv.default([]).meta(fieldHelp(["Label names to give it, separated by commas, such as `bug,ui`. Defaults to none."], ["bug,ui"])),
   priority: Priority.optional().meta(fieldHelp(["The ticket's priority: `urgent`, `high`, `medium` or `low`."])),
   parent: z.string().optional().meta(fieldHelp(["The key of the ticket it belongs under, such as `PROJ-40`."], ["PROJ-40"])),
+  delegate: z.string().min(1).optional().meta(fieldHelp(["The member it is delegated to, by username, such as `build-bot`. Left out, none."], ["build-bot"])),
 })
 type NewIssue = z.infer<typeof NewIssue>
 
@@ -236,8 +237,9 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       output: z.object({ issue: Issue }),
       run: async ({ project, state, ...input }, { key }) => {
         const p = await plan()
+        const delegateUserId = input.delegate === undefined ? undefined : (await p.project(project)).memberId(input.delegate)
 
-        return { issue: await create(p, project, state, input, key, await p.list(project, {})) }
+        return { issue: await create(p, project, state, input, key, await p.list(project, {}), delegateUserId) }
       },
     }),
 
@@ -245,7 +247,7 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       effect: "keyed",
       input: z.object({
         project: Project,
-        issues: NewIssues.meta(fieldHelp(["The tickets to make, as a JSON list of `{ title, description, type, labels, priority, parent }`, such as an agent's output. Made in the order given.", "`{{nodes.plan.output.tickets}}`", "`[{ \"title\": \"Flaky login test\", \"labels\": \"bug\" }]`"], ["{{nodes.plan.output.tickets}}"])),
+        issues: NewIssues.meta(fieldHelp(["The tickets to make, as a JSON list of `{ title, description, type, labels, priority, parent, delegate }`, such as an agent's output. Made in the order given.", "`{{nodes.plan.output.tickets}}`", "`[{ \"title\": \"Flaky login test\", \"labels\": \"bug\" }]`"], ["{{nodes.plan.output.tickets}}"])),
         labels: csv.default([]).meta(fieldHelp(["Label names added to every ticket in the list, on top of its own, separated by commas, such as `idea`. Defaults to none."], ["idea"])),
         state: StateType.default("backlog").meta(fieldHelp(["The kind of column they start in. Defaults to `backlog`."])),
         delegate: z.string().min(1).optional().meta(fieldHelp(["The member every ticket is delegated to, by username, such as `build-bot`. Left out, none."], ["build-bot"])),
@@ -254,11 +256,13 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       run: async ({ project, issues, labels, state, delegate }, { key }) => {
         const p = await plan()
         // Resolved before any ticket is made, so an unknown member makes none.
-        const delegateUserId = delegate === undefined ? undefined : (await p.project(project)).memberId(delegate)
+        const proj = await p.project(project)
+        // A ticket's own delegate wins over the list's.
+        const delegates = issues.map(issue => issue.delegate ?? delegate).map(name => (name === undefined ? undefined : proj.memberId(name)))
         const listed = await p.list(project, {})
         const created: Issue[] = []
         // One at a time, so the board numbers them in the order given; each has a key of its own, so a retry makes only those still missing.
-        for (const [index, issue] of issues.entries()) created.push(await create(p, project, state, { ...issue, labels: [...new Set([...labels, ...issue.labels])] }, `${key}:${index}`, listed, delegateUserId))
+        for (const [index, issue] of issues.entries()) created.push(await create(p, project, state, { ...issue, labels: [...new Set([...labels, ...issue.labels])] }, `${key}:${index}`, listed, delegates[index]))
 
         return { issues: created }
       },

@@ -250,7 +250,7 @@
           "room": "#fl0"
         }
       ],
-      "question": "Self Improvement: which fixes are worth trying? An approved fix becomes a ticket in the backlog; one not approved isn't offered again unless its evidence grows. No answer in 3 days approves none.\n\n{{nodes.keep.output.list}}",
+      "question": "Self Improvement: which fixes are worth trying? An approved fix becomes a ticket in the backlog: a code fix for the Dogfood flow, any other for a person, as a Run can't change a Flow; one not approved isn't offered again unless its evidence grows. No answer in 3 days approves none.\n\n{{nodes.keep.output.list}}",
       "options": {
         "kind": "pick",
         "choices": "{{nodes.keep.output.titles}}"
@@ -275,7 +275,7 @@
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "(\n  $taken := nodes.ask.output.answer;\n  $approved := [nodes.keep.output.problems[choice in $taken]];\n  $count($approved) > 0 ? {\n    \"tickets\": [$approved.{ \"title\": title, \"description\": \"Found by Self Improvement in Flow `\" & flowId & \"`.\\n\\n**Kind:** \" & kind & \"\\n\\n**Evidence:** \" & evidence & \"\\n\\n**Baseline:** \" & baseline & \"\\n\\n**Proposed fix:** \" & fix & \"\\n\\nFinding `\" & id & \"`, confidence \" & $string(confidence) & \".\" }]\n  } : false\n)"
+      "expr": "(\n  $taken := nodes.ask.output.answer;\n  $approved := [nodes.keep.output.problems[choice in $taken]];\n  $count($approved) > 0 ? {\n    \"tickets\": [$approved.$merge([{ \"title\": title, \"description\": \"Found by Self Improvement in Flow `\" & flowId & \"`.\\n\\n**Kind:** \" & kind & \"\\n\\n**Evidence:** \" & evidence & \"\\n\\n**Baseline:** \" & baseline & \"\\n\\n**Proposed fix:** \" & fix & \"\\n\\nFinding `\" & id & \"`, confidence \" & $string(confidence) & \".\" }, kind = \"code\" ? { \"delegate\": \"fl0-bot\" } : {}])]\n  } : false\n)"
     },
     {
       "id": "nocode",
@@ -300,8 +300,7 @@
         "project": "FL0",
         "issues": "{{nodes.approved.output.tickets}}",
         "labels": "self-improvement",
-        "state": "backlog",
-        "delegate": "fl0-bot"
+        "state": "backlog"
       }
     },
     {

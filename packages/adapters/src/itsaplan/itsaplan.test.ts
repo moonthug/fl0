@@ -240,6 +240,17 @@ describe("comment, label, createIssue", () => {
     expect(fake.issues).toHaveLength(2)
   })
 
+  it("createIssues delegates a ticket that names its own delegate, over the list's, and leaves one naming none to the list", async () => {
+    const { fake, run } = setup()
+    await run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "Bot", delegate: "fl0-bot" }, { title: "Nobody" }]) })
+    await run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "Person", delegate: "alex" }, { title: "Bot too" }]), delegate: "fl0-bot" })
+    await run("createIssue", { project: "TST", title: "One bot", delegate: "fl0-bot" })
+
+    expect(fake.issues.map(i => [i.title, i.delegateUserId])).toEqual([["Bot", "u-bot"], ["Nobody", undefined], ["Person", "u-person"], ["Bot too", "u-bot"], ["One bot", "u-bot"]])
+    await expect(run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "Ghost", delegate: "nobody" }]) })).rejects.toThrow(/no member "nobody"/)
+    expect(fake.issues).toHaveLength(5)
+  })
+
   it("createIssues sent again with the same key makes only the issues it hadn't yet", async () => {
     const { fake, run } = setup()
     await run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "One" }]) }, "run1:make:0")

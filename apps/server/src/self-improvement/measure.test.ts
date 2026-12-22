@@ -37,9 +37,10 @@ afterEach(() => {
   dir = undefined
 })
 
-const experiment = (more: { kind?: string; version?: string } = {}) => [
+// kind null leaves the Kind line out, as on tickets made before step 5 ticketed more than code fixes.
+const experiment = (more: { kind?: string | null; version?: string } = {}) => [
   "Found by Self Improvement in Flow `widgets`.",
-  `**Kind:** ${more.kind ?? "prompt"}`,
+  ...(more.kind === null ? [] : [`**Kind:** ${more.kind ?? "prompt"}`]),
   "**Evidence:** 4 of 10 Runs failed at build on budget spent",
   "**Baseline:** 60% of Runs succeed, at $3.33 a success",
   "**Proposed fix:** Tighten the build prompt",
@@ -158,7 +159,9 @@ describe("self-improvement-measure", () => {
       expect(await settle(4)).toMatchObject({ status: "succeeded" })
       expect(made()).toHaveLength(1)
       const [revert] = made()
-      expect(revert).toMatchObject({ title: "Revert Tighten the build prompt", columnId: 100, labelIds: [206], delegateUserId: "u-bot" })
+      expect(revert).toMatchObject({ title: "Revert Tighten the build prompt", columnId: 100, labelIds: [206] })
+      // A Run can't change a Flow, so reverting a prompt fix waits for a person.
+      expect(revert!.delegateUserId).toBeUndefined()
       expect(revert!.description).toContain(ticket.identifier)
       expect(revert!.description).toContain(figure)
       expect(revert!.description).toContain("**Kind:** prompt")
@@ -280,6 +283,42 @@ describe("self-improvement-measure", () => {
     await settle(4)
     expect(made()).toHaveLength(1)
     expect(made()[0]!.description).toContain("$2.00 → $10.90")
+  })
+
+  it("delegates the revert of a code fix to fl0-bot", async () => {
+    const { plan, play, made, settle } = await setup()
+    plan.add({ title: "Fix the parser", columnId: 103, labelIds: [206], description: experiment({ kind: "code" }) })
+    play(4, 10, 6)
+    play(5, 10, 3)
+
+    await settle(5)
+    expect(made()).toMatchObject([{ title: "Revert Fix the parser", columnId: 100, labelIds: [206], delegateUserId: "u-bot" }])
+    expect(made()[0]!.description).toContain("**Kind:** code")
+  })
+
+  it("measures a Done ticket with no Kind line as a code fix, as every ticket was before step 5 ticketed other kinds", async () => {
+    const { plan, play, said, settle } = await setup()
+    const ticket = plan.add({ title: "Fix the parser", columnId: 103, labelIds: [206], description: experiment({ kind: null }) })
+    play(4, 10, 6)
+    play(5, 10, 8)
+
+    await settle(5)
+    expect(await said(ticket.identifier)).toEqual([expect.stringContaining("Measured: widgets@5")])
+  })
+
+  it("says there is nothing to compare with, and keeps nothing, when no earlier version has Runs", async () => {
+    const { plan, play, prompts, made, said, settle } = await setup()
+    const ticket = plan.add({ title: "Tighten the build prompt", columnId: 103, labelIds: [206], description: experiment({ version: "widgets@4" }) })
+    play(4, 10, 8)
+
+    expect(await settle(4)).toMatchObject({ status: "succeeded", ended: "none" })
+    const comments = await said(ticket.identifier)
+    expect(comments).toHaveLength(1)
+    expect(comments[0]).toContain("no earlier version")
+    expect(comments[0]).not.toContain("kept")
+    expect(comments[0]).not.toContain("Measured:")
+    expect(prompts).toEqual([])
+    expect(made()).toEqual([])
   })
 
   it("ends succeeded with no comment or ticket when no experiment matches the settled version", async () => {
