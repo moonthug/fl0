@@ -57,3 +57,22 @@ The examples are made up (`PROJ-12`, `acme/widgets`, `build-bot`, `sam`); use ge
 - `flows-page/03-switched-off.png`: FL0-193, FL0-195, a Flow switched off: its row dimmed, "off" in its panel, its stats still shown. Also where the money goes, and why Runs don't succeed.
 - `flows-page/04-never-run.png`: FL0-195, a Flow that has never run: "Never run" and Start Run.
 - `flows-page/05-narrow.png`: FL0-195, at 400 wide: the panel below the list, the table scrolling inside its box.
+
+## runs-and-logs: FL0-214 (FL0-216 to FL0-219)
+
+`runs-and-logs/index.html` is the whole design report. **Build design A** with variations 1, 3, 4, 5 and 6, and "Compare in A". B and C are kept for the record; don't build them.
+
+- `runs-and-logs/01-run-logs-tab.png`: FL0-216, a picked Run: header line (status, Flow, subject, time, spend meter, Retry) and the Logs tab: one row per Node, the failing Node opened in place. No Run panel.
+- `runs-and-logs/02-run-flow-tab.png`: FL0-216, FL0-217, the Flow tab: the Run canvas full width; clicking a Node opens its Logs row.
+- `runs-and-logs/03-compare-logs-tab.png`: FL0-219, two Runs ticked A and B: header with both and the version warning; Logs tab as Node · A · B · Δ, an opened row with both outputs and B diffed against A.
+- `runs-and-logs/04-compare-flow-tab.png`: FL0-219, Compare's Flow tab: the two canvases one above the other.
+
+## node-attempt: FL0-215 (FL0-220 to FL0-224)
+
+`node-attempt/index.html` is the whole design report, including what each part holds per Node type. **Build layout i · Tabs.** Layouts ii and iii are kept for the record; don't build them.
+
+- `node-attempt/01-process.png`: FL0-222, a failed agent Node's row opened on Process: attempt chips, Input · Process · Output, filter chips, tool calls with results and durations, the blocked call in the error colour, the token footer.
+- `node-attempt/02-input.png`: FL0-220, FL0-222, the Input part: settings, masked env names, the prompt as sent with filled-in values tinted.
+- `node-attempt/03-output.png`: FL0-222, the Output part of a failure: port and next Node, why, cause and retry policy, structured output.
+- `node-attempt/04-command-process.png`: FL0-222, a Command Node's Process: stdout lines with times, folded test output, exit code.
+- `node-attempt/05-attempt-diff.png`: FL0-223, attempt 3's Input with Δ vs attempt 2: the feedback added to the prompt.
