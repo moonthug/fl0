@@ -118,6 +118,7 @@ export function fakePlan() {
             labelIds: (args.labelIds as number[] | undefined) ?? [],
             priority: (args.priority as string | undefined) ?? null,
             description: args.description as string | undefined,
+            ...(args.delegateUserId === undefined ? {} : { delegateUserId: args.delegateUserId as string }),
           }) }
         case "list_issue_activity": {
           const mine = comments.filter(c => c.issueId === Number(args.issueId))

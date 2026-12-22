@@ -90,6 +90,31 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
       },
     }),
 
+    lastOutputs: op({
+      effect: "read",
+      input: z.object({
+        flow: FlowRef,
+        nodes: z.string().transform(t => t.split(",").map(n => n.trim()).filter(Boolean)).pipe(z.array(z.string()).min(1)).meta(fieldHelp(["The Nodes whose outputs to give, by id, separated by commas, such as `keep, ask`."], ["keep, ask"])),
+      }),
+      output: z.object({
+        run: z.string().nullable().describe("The Run they come from, or null when the Flow has finished none."),
+        outputs: z.record(z.string(), z.unknown()).describe("Each named Node's last output in that Run, by id; one that didn't finish, such as a question that timed out, is left out."),
+      }),
+      run: async ({ flow, nodes }, { key }) => {
+        const { log } = sources()
+        // The newest finished Run other than the one asking, so a Flow can read what it did last time.
+        const asking = askedBy(key)
+        const last = log.runsPage({ flowId: flow, status: ["succeeded", "failed", "stuck", "stopped"] }, { limit: 2 }).items.find(r => r.id !== asking)
+        if (!last) return { run: null, outputs: {} }
+        const events = log.read(last.id)
+        const redact = redactorFor(events, secrets())
+        const outputs: Record<string, unknown> = {}
+        for (const e of events) if (e.kind === "node.finished" && nodes.includes(e.nodeId)) outputs[e.nodeId] = maskDeep(e.output, redact)
+
+        return { run: last.id, outputs }
+      },
+    }),
+
     readRun: op({
       effect: "read",
       input: z.object({

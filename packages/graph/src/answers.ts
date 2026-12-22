@@ -8,6 +8,7 @@ export type Reply = { ok: true; answer: HumanAnswer } | { ok: false; problem: st
 export function readReply(options: HumanOptions | undefined, text: string): Reply {
   if (!options) return { ok: true, answer: text }
   if (options.kind === "choice") return { ok: true, answer: options.choices.find(c => same(c, text)) ?? text }
+  if (options.kind === "pick") return readPick(options.choices as string[], text)
 
   const given = formValues(text)
   const keyOf = (field: { name: string; label: string }) => Object.keys(given).find(k => same(k, field.name) || (field.label !== "" && same(k, field.label)))
@@ -34,4 +35,19 @@ function formValues(text: string): Record<string, string> {
     const m = /^\s*(?:[-*]\s*)?([^:]+):(.*)$/.exec(line)
     return m ? [[m[1]!.trim(), m[2]!.trim()]] : []
   }))
+}
+
+// A pick is answered with the choices' numbers or names, separated by commas or lines, or `none`.
+function readPick(choices: string[], text: string): Reply {
+  const whole = choices.find(c => same(c, text))
+  if (whole !== undefined) return { ok: true, answer: [whole] }
+  if (same(text, "none") || !text.trim()) return { ok: true, answer: [] }
+  const picked: string[] = []
+  for (const part of text.split(/[,\n]/).map(p => p.trim()).filter(Boolean)) {
+    const choice = /^\d+$/.test(part) ? choices[Number(part) - 1] : choices.find(c => same(c, part))
+    if (choice === undefined) return { ok: false, problem: `"${part}" isn't one of 1 to ${choices.length}` }
+    if (!picked.includes(choice)) picked.push(choice)
+  }
+
+  return { ok: true, answer: picked }
 }

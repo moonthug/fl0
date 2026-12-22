@@ -4,11 +4,13 @@ import type { HumanOptions } from "@fl0/graph"
 export function optionsText(options: HumanOptions | undefined): string {
   if (!options) return ""
   if (options.kind === "choice") return `Reply with one of: ${options.choices.join(", ")}\n\n`
+  if (options.kind === "pick") return `Reply with the numbers you approve, such as \`1, 3\`, or \`none\`:\n${(options.choices as string[]).map((c, i) => `${i + 1}. ${c}`).join("\n")}\n\n`
   const line = (f: Extract<HumanOptions, { kind: "form" }>["fields"][number]) =>
     `- ${f.name}${f.label && f.label !== f.name ? `: ${f.label}` : ""}${f.choices ? `${f.label && f.label !== f.name ? "," : ":"} one of: ${f.choices.join(", ")}` : ""}`
 
   return `Reply with one line per field, as name: value\n${options.fields.map(line).join("\n")}\n\n`
 }
 
-// Said back on a typed reply to a form that readReply refused; the question stays open.
-export const couldNotRead = (problem: string) => `Couldn't read that: ${problem}. Reply with one line per field, as name: value.`
+// Said back on a typed reply that readReply refused; the question stays open.
+export const couldNotRead = (problem: string, options?: HumanOptions) =>
+  `Couldn't read that: ${problem}. ${options?.kind === "pick" ? "Reply with the numbers you approve, such as `1, 3`, or `none`." : "Reply with one line per field, as name: value."}`

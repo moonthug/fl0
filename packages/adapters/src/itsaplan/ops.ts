@@ -45,7 +45,7 @@ async function made(p: Plan, listed: RawIssue[], title: string, key: string) {
 }
 
 // Makes the issue unless an earlier attempt with this key did; `listed` is the project's issues, read once per op.
-async function create(p: Plan, projectKey: string, state: z.infer<typeof StateType>, input: NewIssue, key: string, listed: RawIssue[]) {
+async function create(p: Plan, projectKey: string, state: z.infer<typeof StateType>, input: NewIssue, key: string, listed: RawIssue[], delegateUserId?: string) {
   const done = await made(p, listed, input.title, key)
   if (done) return done
   const project = await p.project(projectKey)
@@ -59,6 +59,7 @@ async function create(p: Plan, projectKey: string, state: z.infer<typeof StateTy
     ...(input.type ? { typeId: project.typeId(input.type) } : {}),
     ...(input.priority ? { priority: input.priority } : {}),
     ...(parentId === undefined ? {} : { parentId }),
+    ...(delegateUserId === undefined ? {} : { delegateUserId }),
   })) as RawIssue
 
   return project.toIssue(created)
@@ -236,14 +237,17 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
         issues: NewIssues.meta(fieldHelp(["The tickets to make, as a JSON list of `{ title, description, type, labels, priority, parent }`, such as an agent's output. Made in the order given.", "`{{nodes.plan.output.tickets}}`", "`[{ \"title\": \"Flaky login test\", \"labels\": \"bug\" }]`"], ["{{nodes.plan.output.tickets}}"])),
         labels: csv.default([]).meta(fieldHelp(["Label names added to every ticket in the list, on top of its own, separated by commas, such as `idea`. Defaults to none."], ["idea"])),
         state: StateType.default("backlog").meta(fieldHelp(["The kind of column they start in. Defaults to `backlog`."])),
+        delegate: z.string().min(1).optional().meta(fieldHelp(["The member every ticket is delegated to, by username, such as `build-bot`. Left out, none."], ["build-bot"])),
       }),
       output: z.object({ issues: z.array(Issue) }),
-      run: async ({ project, issues, labels, state }, { key }) => {
+      run: async ({ project, issues, labels, state, delegate }, { key }) => {
         const p = await plan()
+        // Resolved before any ticket is made, so an unknown member makes none.
+        const delegateUserId = delegate === undefined ? undefined : (await p.project(project)).memberId(delegate)
         const listed = await p.list(project, {})
         const created: Issue[] = []
         // One at a time, so the board numbers them in the order given; each has a key of its own, so a retry makes only those still missing.
-        for (const [index, issue] of issues.entries()) created.push(await create(p, project, state, { ...issue, labels: [...new Set([...labels, ...issue.labels])] }, `${key}:${index}`, listed))
+        for (const [index, issue] of issues.entries()) created.push(await create(p, project, state, { ...issue, labels: [...new Set([...labels, ...issue.labels])] }, `${key}:${index}`, listed, delegateUserId))
 
         return { issues: created }
       },

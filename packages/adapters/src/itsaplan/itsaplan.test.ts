@@ -230,6 +230,16 @@ describe("comment, label, createIssue", () => {
     expect(fake.issues).toHaveLength(2)
   })
 
+  it("createIssues delegates every ticket to a member, and refuses one who isn't", async () => {
+    const { fake, run } = setup()
+    const { issues } = await run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "One" }, { title: "Two" }]), delegate: "fl0-bot" })
+
+    expect(issues.map((i: { delegate?: string }) => i.delegate)).toEqual(["fl0-bot", "fl0-bot"])
+    expect(fake.issues.map(i => i.delegateUserId)).toEqual(["u-bot", "u-bot"])
+    await expect(run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "Three" }]), delegate: "nobody" })).rejects.toThrow(/no member "nobody"/)
+    expect(fake.issues).toHaveLength(2)
+  })
+
   it("createIssues sent again with the same key makes only the issues it hadn't yet", async () => {
     const { fake, run } = setup()
     await run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "One" }]) }, "run1:make:0")

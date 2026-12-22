@@ -27,7 +27,7 @@ export class HumanExecutor implements Executor<"human"> {
   async run(node: Parameters<Executor<"human">["run"]>[0], ctx: Parameters<Executor<"human">["run"]>[1]): Promise<NodeResult> {
     const question = renderTemplate(node.question, ctx.data)
     const options = renderOptions(node.options, ctx.data)
-    const emptied = options?.kind === "choice" ? !options.choices.length : options?.fields.some(f => f.choices && !f.choices.length)
+    const emptied = options?.kind === "choice" || options?.kind === "pick" ? !options.choices.length : options?.fields.some(f => f.choices && !f.choices.length)
     if (emptied) return { kind: "failed", reason: "options: every choice rendered empty", cause: "human" }
     const settled = await Promise.allSettled(node.channels.map(async ({ type, ...raw }) => {
       const channel = this.channels[type]

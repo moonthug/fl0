@@ -89,6 +89,32 @@ describe("the fl0 adapter's ops", () => {
     expect(s.fl0.ops.listRuns!.input.safeParse({ status: "broken" }).success).toBe(false)
   })
 
+  it("lastOutputs gives the named Nodes' outputs from the Flow's newest finished Run before the asking one, redacted", async () => {
+    type Last = { run: string | null; outputs: Record<string, unknown> }
+    expect(await call<Last>(s.fl0, "lastOutputs", { flow: "widgets", nodes: "keep" }, "now:last:0")).toEqual({ run: null, outputs: {} })
+
+    s.at(NOW - 8 * DAY)
+    s.start("older", "widgets")
+    s.log.append({ kind: "node.finished", runId: "older", nodeId: "keep", output: { titles: ["Old"] }, costUsd: 0 })
+    s.finish("older")
+    s.at(NOW - 7 * DAY)
+    s.start("last", "widgets")
+    s.log.append({ kind: "node.finished", runId: "last", nodeId: "keep", output: { titles: ["Cap retries"], note: "hunter2hunter2" }, costUsd: 0 })
+    s.log.append({ kind: "node.finished", runId: "last", nodeId: "ask", output: { answer: [], by: "sam" }, costUsd: 0 })
+    s.log.append({ kind: "node.finished", runId: "last", nodeId: "other", output: "not asked for", costUsd: 0 })
+    s.finish("last")
+    s.at(NOW - DAY)
+    s.start("running", "widgets")
+    s.log.append({ kind: "node.finished", runId: "running", nodeId: "keep", output: { titles: ["Unfinished"] }, costUsd: 0 })
+    s.at(NOW)
+    s.start("now", "widgets")
+
+    expect(await call<Last>(s.fl0, "lastOutputs", { flow: "widgets", nodes: "keep, ask" }, "now:last:0")).toEqual({
+      run: "last",
+      outputs: { keep: { titles: ["Cap retries"], note: "****" }, ask: { answer: [], by: "a person" } },
+    })
+  })
+
   it("readRun gives each Node's status, cost and attempts, and the end of a failed Node's output", async () => {
     s.start("run-0001", "widgets")
     for (const kind of ["node.retrying", "node.failed"] as const) {

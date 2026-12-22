@@ -80,7 +80,7 @@ export function itsaplanChannel(plan: () => Promise<Plan>, options: ChannelOptio
                 // A form comment it can't read leaves the question open; fl0 replies once, so a later reply of its own to this question means it already has.
                 if (told.has(reply.id) || oldestFirst.some(a => a.id > reply.id && a.actorName === ask.ref.by && a.replyToId === ask.ref.commentId)) continue
                 told.add(reply.id)
-                await p.client.call("add_comment", { issueId, body: couldNotRead(read.problem), replyToId: ask.ref.commentId })
+                await p.client.call("add_comment", { issueId, body: couldNotRead(read.problem, ask.ref.options), replyToId: ask.ref.commentId })
               }
             }
           }

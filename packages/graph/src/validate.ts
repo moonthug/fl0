@@ -494,6 +494,7 @@ function checkBranch({ workspace }: Flow): Issue[] {
 function optionFields(options: HumanOptions | undefined): [string, string][] {
   if (!options) return []
   if (options.kind === "choice") return options.choices.map((c, i) => [`options.choices.${i}`, c])
+  if (options.kind === "pick") return typeof options.choices === "string" ? [["options.choices", options.choices]] : options.choices.map((c, i) => [`options.choices.${i}`, c])
 
   return options.fields.flatMap((f, i): [string, string][] => [[`options.fields.${i}.label`, f.label], ...(f.choices ?? []).map((c, j): [string, string] => [`options.fields.${i}.choices.${j}`, c])])
 }
