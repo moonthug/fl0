@@ -28,11 +28,12 @@ const real = (path: string) => {
 // The release tag this code runs from, or undefined in a development checkout.
 export const release = dirname(real(repoRoot)) === real(releasesDir) ? repoRoot.split("/").pop() : undefined
 
-// True when flows would work on the repo this code runs from; a release is a clone with its own repo.
+// True when flows would work on the repo this code runs from; a release is a download with no repo at all.
 export function runsOwnRepo(): boolean {
   const common = (path: string) => {
     try {
-      return real(resolve(path, execFileSync("git", ["rev-parse", "--git-common-dir"], { cwd: path, encoding: "utf8" }).trim()))
+      // stderr is dropped: outside a repo git prints "fatal: not a git repository", and that answer is expected here.
+      return real(resolve(path, execFileSync("git", ["rev-parse", "--git-common-dir"], { cwd: path, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()))
     } catch {
       return undefined
     }
