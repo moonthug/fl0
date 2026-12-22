@@ -1,7 +1,9 @@
 import { query as sdkQuery } from "@anthropic-ai/claude-agent-sdk"
 import { AgentExecutor, Engine, JudgeExecutor, FlowWorkspaces, GitWorktrees, HumanExecutor, commitAs, SharedFolder, SkillLibrary, StoreExecutor, SubflowExecutor, basicExecutors, channelRegistry, nodeQuery } from "@fl0/engine"
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
+import { maskSecrets } from "@fl0/graph"
 import { adapters, github } from "./adapters.ts"
+import { config } from "./config/load.ts"
 import { outputCatalog } from "./catalog.ts"
 import { FlowFolder } from "./flows.ts"
 import { dbOptions, dbPath, flowsDir, libraryDir, workRepo, worktreesDir } from "./paths.ts"
@@ -36,7 +38,9 @@ export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = s
     engine: () => engine,
     log,
   })
-  const options = { log, executors: { ...basicExecutors, agent, decision, store: new StoreExecutor(adapters), human: new HumanExecutor(channels), subflow }, workspaces, channels }
+  // What a Node attempt records of its input is masked with fl0's configured secrets too, read once as the canvas's masker does.
+  const secrets = config.secretValues()
+  const options = { mask: (text: string) => maskSecrets(text, secrets), log, executors: { ...basicExecutors, agent, decision, store: new StoreExecutor(adapters), human: new HumanExecutor(channels), subflow }, workspaces, channels }
   const engine: Engine = telemetry ? tracedEngine(options, telemetry.tracer) : new Engine(options)
 
   return { engine, log, ...(telemetry && { telemetry }) }

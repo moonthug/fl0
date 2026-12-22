@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { FLOW_FORMAT, Flow } from "@fl0/graph"
+import { FLOW_FORMAT, Flow, maskSecrets } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createItsaplan, createRocketChat, RocketChatClient } from "@fl0/adapters"
 import { fakeChannel, fakePlan, fakeRocketChat, type FakeChannel } from "@fl0/adapters/testing"
@@ -366,6 +366,63 @@ describe("Engine", () => {
 
     expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "run budget of $2 spent" })
     expect(path(runId)).toEqual(["start", "one"])
+  })
+
+  describe("recording each attempt's input", () => {
+    const start = { id: "start", type: "trigger", label: "Start", source: "manual", ...at }
+    const started = (runId: string, nodeId: string) => log.read(runId).filter(e => e.kind === "node.started" && e.nodeId === nodeId) as Extract<ReturnType<MemoryEventLog["read"]>[number], { kind: "node.started" }>[]
+    const agent = { run: async () => ({ kind: "finished" as const, output: { done: true }, costUsd: 0 }) }
+
+    it("puts an agent's filled-in prompt and its refs on node.started", async () => {
+      engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace) })
+      const build = { id: "build", type: "agent", label: "Build", prompt: "Build {{trigger.ticket}}", output: {}, ...at }
+      const runId = engine.start(flow([start, build], [{ id: "s-b", from: "start", to: "build" }]), { ticket: "PROJ-12" })
+      await engine.run(runId)
+
+      expect(started(runId, "build")[0]!.input?.fields.prompt).toEqual({ template: "Build {{trigger.ticket}}", value: "Build PROJ-12", refs: [{ ref: "trigger.ticket", value: "PROJ-12" }] })
+    })
+
+    it("gives each attempt its own input, so a second attempt shows the feedback the first got", async () => {
+      let checks = 0
+      const gate = { run: async () => ({ kind: "finished" as const, output: { exitCode: ++checks === 1 ? 1 : 0, stderr: checks === 1 ? "lint: 3 errors" : "" }, costUsd: 0 }) }
+      engine = new Engine({ log, executors: { ...basicExecutors, agent, gate }, workspaces: new SharedFolder(workspace) })
+      const f = flow(
+        [start, { id: "build", type: "agent", label: "Build", prompt: "Fix: {{nodes.check.output.stderr}}", output: {}, ...at }, { id: "check", type: "gate", label: "Check", cmd: ["lint"], ...at }],
+        [{ id: "s-b", from: "start", to: "build" }, { id: "b-c", from: "build", to: "check" }, { id: "c-b", from: "check", to: "build", when: "output.exitCode != 0", maxTraversals: 1 }],
+      )
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      expect(started(runId, "build").map(e => e.input?.fields.prompt?.value)).toEqual(["Fix: ", "Fix: lint: 3 errors"])
+    })
+
+    it("records the input of every retried attempt", async () => {
+      let tries = 0
+      const shaky = { run: async () => (++tries === 1 ? { kind: "failed" as const, reason: "flaky", cause: "agent" } : { kind: "finished" as const, output: true, costUsd: 0 }) }
+      engine = new Engine({ log, executors: { ...basicExecutors, agent: shaky }, workspaces: new SharedFolder(workspace), sleep: async () => {} })
+      const build = { id: "build", type: "agent", label: "Build", prompt: "Build {{trigger.ticket}}", output: {}, retry: { maxAttempts: 2, intervalSec: 0, on: ["agent"] }, ...at }
+      const runId = engine.start(flow([start, build], [{ id: "s-b", from: "start", to: "build" }]), { ticket: "PROJ-12" })
+      await engine.run(runId)
+
+      expect(started(runId, "build").map(e => e.input?.settings?.maxAttempts)).toEqual([2, 2])
+    })
+
+    it("masks a secret in the Run's data, and never records an env value", async () => {
+      process.env.ZZ_ENGINE_SENTINEL = "env-value-71c2"
+      try {
+        engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace), mask: text => maskSecrets(text, ["hunter22"]) })
+        const build = { id: "build", type: "agent", label: "Build", prompt: "Use {{trigger.token}} and {{trigger.pass}}", output: {}, ...at }
+        const runId = engine.start(flow([start, build], [{ id: "s-b", from: "start", to: "build" }]), { token: "ghp_abcdefghijklmnopqrstuvwxyz0123", pass: "hunter22" })
+        await engine.run(runId)
+        const input = started(runId, "build")[0]!.input!
+
+        expect(input.fields.prompt!.value).toBe("Use **** and ****")
+        expect(input.env).toContain("ZZ_ENGINE_SENTINEL")
+        expect(JSON.stringify(input)).not.toMatch(/ghp_abc|hunter22|env-value-71c2/)
+      } finally {
+        delete process.env.ZZ_ENGINE_SENTINEL
+      }
+    })
   })
 
   describe("spending inside the run budget", () => {

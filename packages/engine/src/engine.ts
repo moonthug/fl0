@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
+import { isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, NodeLimits, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
+import { nodeInput } from "./node-input.ts"
 import { RunState, endOf, failureKindOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
@@ -37,6 +38,8 @@ export interface EngineOptions {
   nodeScope?: (runId: string, nodeId: string) => NodeScope
   // Where human nodes ask, for listening for answers and closing questions; the same registry the human executor asks on.
   channels?: ChannelRegistry
+  // Masks secrets in what node.started records of an attempt's input; defaults to maskSecrets with no configured values.
+  mask?: (text: string) => string
 }
 
 // Where an answer came from, and who gave it.
@@ -382,7 +385,7 @@ export class Engine {
     // An End needs no executor: it records how its branch went and takes no edge, so the branch closes.
     if (node.type === "end") {
       const reason = node.reason === undefined ? undefined : renderTemplate(node.reason, state.data())
-      log.append({ kind: "node.started", runId, nodeId: node.id })
+      log.append({ kind: "node.started", runId, nodeId: node.id, ...this.inputOf(node, state) })
       log.append({ kind: "node.finished", runId, nodeId: node.id, output: { outcome: node.outcome, reason }, costUsd: 0 })
 
       return undefined
@@ -391,8 +394,10 @@ export class Engine {
     let cause = ""
     // Retries come before the run's error edge, so a transient fault never reaches the fallback while attempts are left.
     for (let attempt = 1, resume: string | undefined; ; attempt++) {
-      log.append({ kind: "node.started", runId, nodeId: node.id })
-      result = await this.execute(node, attempt === 1 ? state : this.state(flow, runId), signal, resume)
+      // From the second attempt on, the Run as it stands now, so the input records what earlier attempts added.
+      const given = attempt === 1 ? state : this.state(flow, runId)
+      log.append({ kind: "node.started", runId, nodeId: node.id, ...this.inputOf(node, given) })
+      result = await this.execute(node, given, signal, resume)
       if (result.kind !== "failed") break
       // Killed by being let go: nothing is logged, so the node's last event is its start and the next engine runs it again.
       if (signal.reason instanceof LetGo) return undefined
@@ -447,6 +452,13 @@ export class Engine {
     log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId, skills: result.skills, port, ...(result.tokens && { tokens: result.tokens }) })
 
     return this.follow(flow, runId, node, result.output, port)
+  }
+
+  // The attempt's input as node.started records it, or nothing for a Node with none.
+  private inputOf(node: FlowNode, state: RunState) {
+    const input = nodeInput(node, state.data(), this.options.mask ?? maskSecrets, state.workspace?.type)
+
+    return input && { input }
   }
 
   private async execute(node: FlowNode, state: RunState, signal: AbortSignal, resumeSession?: string): Promise<NodeResult> {
