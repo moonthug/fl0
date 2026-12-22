@@ -192,6 +192,7 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
           statuses: Counts,
           endings: z.array(z.object({ nodeId: z.string(), runs: z.number().int(), statuses: Counts.partial() })).describe("The Nodes its Runs that didn't succeed ended at."),
           costUsd: Spread,
+          totalCostUsd: z.number().describe("What all its Runs cost together, in dollars."),
           durationMs: Spread,
           prs: z.object({ runs: z.number(), merged: z.number(), closed: z.number(), open: z.number(), unknown: z.number() }),
           versions: z.array(z.number().int()).optional(),

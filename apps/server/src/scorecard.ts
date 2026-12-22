@@ -31,6 +31,8 @@ export type ScorecardRow = {
   // statuses says how the Runs ended there: failed at it, stuck in it, or stopped while on it.
   endings: { nodeId: string; runs: number; statuses: Partial<Record<RunStatus, number>> }[]
   costUsd: Spread
+  // What all its Runs cost together, so a cost per success needn't guess from the median.
+  totalCostUsd: number
   durationMs: Spread
   // runs is how many opened a PR; unknown is how many of those PRs couldn't be read.
   prs: { runs: number; merged: number; closed: number; open: number; unknown: number }
@@ -216,6 +218,7 @@ export async function buildScorecard(runs: ScoredRun[], prState: (url: string) =
       statuses,
       endings: [...endings].map(([nodeId, how]) => ({ nodeId, runs: Object.values(how).reduce((a, b) => a + b, 0), statuses: how })).toSorted((a, b) => b.runs - a.runs),
       costUsd: spread(versionRuns.map(run => run.costUsd)),
+      totalCostUsd: versionRuns.reduce((sum, run) => sum + run.costUsd, 0),
       durationMs: spread(versionRuns.map(run => run.durationMs)),
       prs,
       ...(versions && { versions }),

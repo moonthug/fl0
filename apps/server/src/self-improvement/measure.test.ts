@@ -59,12 +59,12 @@ async function setup() {
   const fl0 = createFl0({ open: () => ({ log, versions, flows: new FlowFolder(dir!), switches: new FlowSwitch(db) }), now: () => clock, secrets: () => [] })
 
   let n = 0
-  // Finished Runs of one version: so many succeeded, each costing costUsd.
-  const play = (flowVersion: number, runs: number, succeeded: number, costUsd = 2) => {
+  // Finished Runs of one version: so many succeeded, each costing costUsd, or the next of a list.
+  const play = (flowVersion: number, runs: number, succeeded: number, cost: number | number[] = 2) => {
     for (let i = 0; i < runs; i++) {
       const runId = `r${n++}`
       log.append({ kind: "run.started", runId, flowId: "widgets", flowVersion, trigger: {} })
-      log.append({ kind: "node.finished", runId, nodeId: "build", output: {}, costUsd })
+      log.append({ kind: "node.finished", runId, nodeId: "build", output: {}, costUsd: typeof cost === "number" ? cost : cost[i]! })
       log.append({ kind: "run.finished", runId, status: i < succeeded ? "succeeded" : "failed" })
       clock += 1000
     }
@@ -100,12 +100,12 @@ async function setup() {
   const settle = async (version: number) => {
     const rows = log.runs({ flowId: "widgets", flowVersion: version })
     const runId = engine.start(flow, { flow: "widgets", version, runs: rows.length, statuses: {}, avgCostUsd: 2 })
-    return { ...(await engine.run(runId)), ended: log.read(runId).filter(e => e.kind === "node.finished").map(e => e.nodeId).at(-1) }
+    return { ...(await engine.run(runId)), runId, ended: log.read(runId).filter(e => e.kind === "node.finished").map(e => e.nodeId).at(-1) }
   }
   // `fl0 run self-improvement-measure flow=widgets version=4` gives text.
   const byHand = async (version: number) => engine.run(engine.start(flow, { flow: "widgets", version: String(version) }))
 
-  return { adapters, plan, play, prompts, made, said, settle, byHand, flow: entry.flow }
+  return { adapters, log, plan, play, prompts, made, said, settle, byHand, flow: entry.flow }
 }
 
 describe("self-improvement-measure", () => {
@@ -192,7 +192,7 @@ describe("self-improvement-measure", () => {
     expect((await said(ticket.identifier))[1]).toContain("kept")
   })
 
-  it("measures a Done code fix with no Version line on the first version saved after it, and only once", async () => {
+  it("measures a Done code fix with no Version line on the first version saved after it was completed, and only once", async () => {
     const { plan, play, prompts, said, settle } = await setup()
     const ticket = plan.add({ title: "Fix the parser", columnId: 103, labelIds: [206], description: experiment({ kind: "code" }) })
     // Not Done, so not yet an experiment.
@@ -206,6 +206,8 @@ describe("self-improvement-measure", () => {
     expect(await settle(4)).toMatchObject({ status: "succeeded" })
     expect(await said(ticket.identifier)).toEqual([])
 
+    // A comment after v5 was saved moves updatedAt, not when it was completed.
+    plan.issues.find(i => i.id === ticket.id)!.updatedAt = "2026-12-12T00:00:00.000Z"
     expect(await settle(5)).toMatchObject({ status: "succeeded" })
     const comments = await said(ticket.identifier)
     expect(comments).toHaveLength(1)
@@ -216,6 +218,68 @@ describe("self-improvement-measure", () => {
     expect(await settle(6)).toMatchObject({ status: "succeeded" })
     expect(await said(ticket.identifier)).toHaveLength(1)
     expect(prompts).toHaveLength(1)
+  })
+
+  it("measures a code fix told too soon by hand once its version settles", async () => {
+    const { plan, play, prompts, said, settle, byHand } = await setup()
+    const ticket = plan.add({ title: "Fix the parser", columnId: 103, labelIds: [206], description: experiment({ kind: "code" }) })
+    play(4, 10, 6)
+    play(5, 6, 6)
+
+    await byHand(5)
+    // Someone answers on the ticket too, after v5 was saved.
+    plan.comment(ticket, "Thanks")
+    plan.issues.find(i => i.id === ticket.id)!.updatedAt = "2026-12-12T00:00:00.000Z"
+    expect(await said(ticket.identifier)).toEqual([expect.stringContaining("too soon"), "Thanks"])
+    expect(prompts).toEqual([])
+
+    play(5, 4, 2)
+    await settle(5)
+    const comments = await said(ticket.identifier)
+    expect(comments).toHaveLength(3)
+    expect(comments[2]).toContain("kept")
+    expect(comments[2]).toContain("Measured: widgets@5")
+  })
+
+  it("measures every code fix completed between the version before and this one, and none completed earlier", async () => {
+    const { plan, play, prompts, said, settle } = await setup()
+    const parser = plan.add({ title: "Fix the parser", columnId: 103, labelIds: [206], description: experiment({ kind: "code" }) })
+    const lexer = plan.add({ title: "Fix the lexer", columnId: 103, labelIds: [206], description: experiment({ kind: "code" }) })
+    // Completed before v4 was saved, so v4 measures it, not v5.
+    const old = plan.add({ title: "Fix the printer", columnId: 103, labelIds: [206], completedAt: "2026-11-10T00:00:00.000Z", description: experiment({ kind: "code" }) })
+    play(4, 10, 6)
+    play(5, 10, 8)
+
+    expect(await settle(5)).toMatchObject({ status: "succeeded" })
+    for (const ticket of [parser, lexer]) {
+      const comments = await said(ticket.identifier)
+      expect(comments).toHaveLength(1)
+      expect(comments[0]).toContain("Measured: widgets@5")
+    }
+    expect(await said(old.identifier)).toEqual([])
+    expect(prompts).toHaveLength(2)
+  })
+
+  it("measures every ticket naming the settled version", async () => {
+    const { plan, play, said, settle } = await setup()
+    const first = plan.add({ title: "Tighten the build prompt", columnId: 103, labelIds: [206], description: experiment({ version: "widgets@4" }) })
+    const second = plan.add({ title: "Raise the build budget", columnId: 103, labelIds: [206], description: experiment({ kind: "limit", version: "widgets@4" }) })
+    play(3, 10, 6)
+    play(4, 10, 8)
+
+    expect(await settle(4)).toMatchObject({ status: "succeeded" })
+    for (const ticket of [first, second]) expect(await said(ticket.identifier)).toEqual([expect.stringContaining("kept")])
+  })
+
+  it("reverts when what was spent per success rose though the median cost fell", async () => {
+    const { plan, play, made, settle } = await setup()
+    plan.add({ title: "Tighten the build prompt", columnId: 103, labelIds: [206], description: experiment({ version: "widgets@4" }) })
+    play(3, 10, 10, 2)
+    play(4, 10, 10, [1, 1, 1, 1, 1, 1, 1, 1, 1, 100])
+
+    await settle(4)
+    expect(made()).toHaveLength(1)
+    expect(made()[0]!.description).toContain("$2.00 → $10.90")
   })
 
   it("ends succeeded with no comment or ticket when no experiment matches the settled version", async () => {
@@ -230,14 +294,18 @@ describe("self-improvement-measure", () => {
     expect(prompts).toEqual([])
   })
 
-  it("names no person in what the agent reads", async () => {
-    const { plan, play, prompts, settle } = await setup()
+  it("reads the experiments without who they are handed to or who commented", async () => {
+    const { log, plan, play, settle } = await setup()
     const ticket = plan.add({ title: "Tighten the build prompt", columnId: 103, labelIds: [206], delegateUserId: "u-person", description: experiment({ version: "widgets@4" }) })
     plan.comment(ticket, "Looks good to me")
     play(3, 10, 6)
     play(4, 10, 8)
 
-    await settle(4)
-    expect(prompts[0]).not.toMatch(/\balex\b/i)
+    const { runId } = await settle(4)
+    const read = log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "experiments")
+    const issues = (read as { output: { issues: { delegate?: string; comments: { author: string | null }[] }[] } }).output.issues
+    const mine = issues.find(i => i.comments.length)!
+    expect(mine).not.toHaveProperty("delegate")
+    expect(mine.comments.map(c => c.author)).toEqual([null])
   })
 })

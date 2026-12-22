@@ -318,6 +318,22 @@ describe("listIssues, createIssues", () => {
     expect(anonymous.comments).toMatchObject([{ author: null, body: "Measured: widgets@3" }])
   })
 
+  it("gives when a ticket was completed, which a later comment doesn't move, listed or read whole", async () => {
+    const { fake, run } = setup()
+    const issue = fake.add({ title: "fix", labelIds: [206] })
+    fake.add({ title: "open", labelIds: [206] })
+    await run("moveIssue", { key: issue.identifier, state: "completed" })
+    const { completedAt } = (await run("listIssues", { project: "TST", label: "self-improvement" })).issues[0]
+    expect(completedAt).toEqual(expect.any(String))
+    fake.comment(issue, "Looks good")
+
+    const [listed, open] = (await run("listIssues", { project: "TST", label: "self-improvement" })).issues
+    expect(listed.completedAt).toBe(completedAt)
+    expect(listed.updatedAt > completedAt).toBe(true)
+    expect(open).not.toHaveProperty("completedAt")
+    expect((await run("listIssues", { project: "TST", label: "self-improvement", whole: "true" })).issues[0].completedAt).toBe(completedAt)
+  })
+
   it("creates a JSON list of issues in the backlog, in order, with shared labels on top of their own", async () => {
     const { run } = setup()
     const issues = JSON.stringify([

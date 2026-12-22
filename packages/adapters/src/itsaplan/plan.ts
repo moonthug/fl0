@@ -34,6 +34,8 @@ export const Issue = z.object({
   delegate: z.string().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
+  // When it entered its completed column, which a later comment or edit doesn't move; left out while it is open.
+  completedAt: z.string().optional(),
   // Only an issue read whole has its comments; lists leave them out to stay one call.
   comments: z.array(IssueComment).optional(),
 })
@@ -56,6 +58,8 @@ export interface RawIssue {
   archived?: boolean
   createdAt: string
   updatedAt: string
+  // When it last entered a completed column; null while open.
+  completedAt?: string | null
 }
 
 interface RawProject {
@@ -167,6 +171,7 @@ export class Project {
       ...(delegate ? { delegate } : {}),
       createdAt: raw.createdAt,
       updatedAt: raw.updatedAt,
+      ...(raw.completedAt ? { completedAt: raw.completedAt } : {}),
     }
   }
 }
