@@ -60,7 +60,7 @@ async function setup() {
     run: async (node, ctx) => {
       prompts.push(renderTemplate(node.prompt, ctx.data))
 
-      return { kind: "finished", output: { node: "checks", cause: "quiet.test.ts expects no output.", evidence: "1 test failed: quiet.test.ts", fix: "Print nothing when --quiet is given." } }
+      return { kind: "finished", output: { node: "checks", cause: "quiet.test.ts expects no output.", evidence: "1 test failed: quiet.test.ts", fix: "Print nothing when --quiet is given, as samlee or sam@example.com can say." } }
     },
   }
   const workspaces: Workspaces = {
@@ -70,11 +70,15 @@ async function setup() {
   const engine = new Engine({ log, workspaces, executors: { ...basicExecutors, agent, store: new StoreExecutor(adapters) } })
   const flow = Flow.parse(flowJson)
 
+  // Stands in for the watcher's maxRuns queue: Runs wait here until let through.
+  let hold: Promise<void> | undefined
+  const queueUntil = (until: Promise<void>) => void (hold = until)
+
   const doctored: Promise<{ status: string }>[] = []
   const { event, config } = flowJson.nodes[0]
   const trigger = fl0.triggers[event]!
   const stop = trigger.watch(trigger.config.parse(config), payload => {
-    const done = engine.run(engine.start(flow, trigger.payload.parse(payload)))
+    const done = Promise.resolve(hold).then(() => engine.run(engine.start(flow, trigger.payload.parse(payload))))
     doctored.push(done)
 
     return done
@@ -97,7 +101,7 @@ async function setup() {
   const onTicket = () => plan.calls.filter(c => c.tool === "add_comment").map(c => withoutMarkers(c.args.body as string))
   const onPr = () => posted.map(c => withoutMarkers(c.find(a => a.startsWith("body="))!.slice(5)))
 
-  return { adapters, log, prompts, ends, look, stop, onTicket, onPr }
+  return { adapters, log, prompts, ends, look, queueUntil, stop, onTicket, onPr }
 }
 
 const TICKET = { trigger: { issue: { key: "TST-1", title: "Add a --quiet flag" }, author: "samlee" } }
@@ -107,8 +111,8 @@ const COMMENT = [
   "**Likely cause:** quiet.test.ts expects no output.",
   "**Evidence:**",
   "````text\n1 test failed: quiet.test.ts\n````",
-  "**Suggested fix:** Print nothing when --quiet is given.",
-  "An agent wrote this from Run `run-0001`, so check it before acting on it.",
+  "**Suggested fix:** Print nothing when --quiet is given, as a person or a person can say.",
+  "An agent's guess from Run `run-0001`, not an answer or a decision: check it before acting on it.",
 ].join("\n\n")
 
 describe("run-doctor", () => {
@@ -125,10 +129,10 @@ describe("run-doctor", () => {
     vi.unstubAllEnvs()
   })
 
-  it("validates against the real adapters, within $1 a Run and with an agent that can only read", () => {
+  it("validates against the real adapters, within $1 a Run and with an agent that can only read its own checkout", () => {
     expect(validateFlow(flowJson, { adapters: s.adapters })).toMatchObject({ ok: true })
     expect(flowJson.policy.budgetUsd).toBe(1)
-    expect(flowJson.nodes.find((n: { type: string }) => n.type === "agent").tools).toEqual(["Read", "Glob", "Grep"])
+    expect(flowJson.nodes.find((n: { type: string }) => n.type === "agent").tools).toEqual(["Read(./**)"])
   })
 
   it("is switched off in this folder until a person turns it on", () => {
@@ -137,7 +141,7 @@ describe("run-doctor", () => {
     expect(new FlowSwitch(undefined, flowsOff).enabled(flowJson.id)).toBe(false)
   })
 
-  it("walks a failed Run to one comment on its ticket", async () => {
+  it("walks a failed Run to one comment on its ticket, with no person's name in what the agent wrote", async () => {
     s.ends("run-0001", TICKET)
 
     expect(await s.look()).toEqual(["succeeded"])
@@ -173,6 +177,29 @@ describe("run-doctor", () => {
 
     expect(await s.look()).toEqual([])
     expect([...s.onTicket(), ...s.onPr()]).toEqual([])
+  })
+
+  it("comments once on a Run retried and failed again while its first ending was queued", async () => {
+    let letThrough!: () => void
+    s.queueUntil(new Promise(resolve => void (letThrough = resolve)))
+    s.ends("run-0001", TICKET)
+    await vi.advanceTimersByTimeAsync(10_000)
+    s.log.append({ kind: "run.retried", runId: "run-0001", from: "checks", by: "samlee" })
+    s.log.append({ kind: "run.finished", runId: "run-0001", status: "failed", reason: "the checks failed" })
+    await vi.advanceTimersByTimeAsync(10_000)
+    letThrough()
+
+    expect(await s.look()).toEqual(["succeeded", "succeeded"])
+    expect(s.onTicket()).toHaveLength(1)
+  })
+
+  it("asks no agent about a Run that failed before any Node started", async () => {
+    s.log.append({ kind: "run.started", runId: "run-0001", flowId: "widgets", flowVersion: 1, ...TICKET })
+    s.log.append({ kind: "run.finished", runId: "run-0001", status: "failed", reason: "no workspace: git fetch failed" })
+
+    expect(await s.look()).toEqual(["succeeded"])
+    expect(s.prompts).toEqual([])
+    expect(s.onTicket()).toEqual([])
   })
 
   it.each([

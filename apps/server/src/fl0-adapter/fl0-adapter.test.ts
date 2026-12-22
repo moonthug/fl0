@@ -215,6 +215,15 @@ describe("redaction", () => {
     expect(JSON.stringify([read, listed])).not.toMatch(/sam|kim|roe|lee|hunter2|example\./i)
   })
 
+  it("the redact op hides the Run's names, emails and secrets in text a Flow is about to post", async () => {
+    const s = setUp()
+    s.start("run-0001", "widgets", { trigger: { number: 41, author: "samlee" } })
+    const { text } = await call<{ text: string }>(s.fl0, "redact", { run: "run-0001", text: "@samlee broke `build`; ask kim@example.org, key hunter2hunter2" })
+
+    expect(text).toMatch(/^a person broke `build`; ask a person, key /)
+    expect(text).not.toContain("hunter2")
+  })
+
   it("leaves what isn't a person alone", () => {
     const text = "vitest@5.1.2 failed in git@github.com:acme/widgets, see @acme/ui"
     expect(redactor(namesIn([{ by: "canvas" }, { author: "{{trigger.author}}" }, { by: "Flow doctor" }]))(text)).toBe(text)
@@ -285,6 +294,23 @@ describe("the fl0 adapter's triggers", () => {
     await look()
     expect(w.ids()).toEqual(["yes"])
     expect(s.fl0.triggers["run.finished"]!.config.safeParse({ ending: "(" }).success).toBe(false)
+    w.stop()
+  })
+
+  it("run.finished drops an ending older than maxAgeMin, as one owed while its Flow was off", async () => {
+    vi.setSystemTime(NOW)
+    const s = setUp()
+    let on = false
+    const w = watch(s.fl0, "run.finished", { maxAgeMin: "60" }, { take: () => (on ? Promise.resolve() : Promise.resolve(NOT_STARTED)) })
+    await begin()
+    for (const [id, minutesAgo] of [["old", 61], ["recent", 59]] as const) {
+      s.at(NOW - minutesAgo * 60_000)
+      s.start(id, "widgets")
+      s.finish(id, "failed")
+    }
+    on = true
+    await look()
+    expect(w.ids()).toEqual(["recent"])
     w.stop()
   })
 

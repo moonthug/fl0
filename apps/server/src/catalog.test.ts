@@ -79,11 +79,11 @@ describe("outputCatalog", () => {
     const app = createApp({ flows: new FlowFolder("/nowhere"), versions: new FlowVersions(openDb(":memory:")), skills: () => [], catalog: outputCatalog(adapters) })
     const { fl0: listed } = (await (await app.request("/api/catalog")).json()) as typeof catalog
 
-    expect(Object.keys(listed!.ops)).toEqual(["listRuns", "readRun", "scorecard", "flowVersions", "retryRun"])
+    expect(Object.keys(listed!.ops)).toEqual(["listRuns", "readRun", "redact", "scorecard", "flowVersions", "retryRun"])
     expect(Object.keys(listed!.triggers)).toEqual(["run.finished", "run.overspent", "version.settled"])
-    expect(properties(listed!.triggerConfigs!["run.finished"])).toEqual(["flow", "status", "ending", "intervalSec"])
+    expect(properties(listed!.triggerConfigs!["run.finished"])).toEqual(["flow", "status", "ending", "maxAgeMin", "intervalSec"])
     expect(listed!.icon).toBeDefined()
-    expect(Object.entries(adapters.fl0!.ops).map(([name, op]) => [name, op.effect])).toEqual([["listRuns", "read"], ["readRun", "read"], ["scorecard", "read"], ["flowVersions", "read"], ["retryRun", "keyed"]])
+    expect(Object.entries(adapters.fl0!.ops).map(([name, op]) => [name, op.effect])).toEqual([["listRuns", "read"], ["readRun", "read"], ["redact", "read"], ["scorecard", "read"], ["flowVersions", "read"], ["retryRun", "keyed"]])
   })
 
   it("carries each adapter's icon, and none for an adapter without one", () => {

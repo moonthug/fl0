@@ -167,6 +167,18 @@ const expected: Record<string, Record<string, Row>> = {
     "ask-review-end-asked": { port: "out" },
     "board-review-end-in-review": { port: "out" },
   },
+  "run-doctor.json": {
+    "failed-read": { port: "out" },
+    "read-where": { port: "out" },
+    "where-yes": { port: "yes" },
+    "where-no": { port: "no" },
+    "clean-ticket": { port: "out" },
+    "diagnose-clean": { port: "out" },
+    "ticket-yes": { port: "yes" },
+    "ticket-no": { port: "no" },
+    "tell-ticket-said": { port: "out" },
+    "tell-pr-said": { port: "out" },
+  },
   "self-check.json": {
     "start-checks": { port: "out" },
     "checks-ok": { port: "pass" },

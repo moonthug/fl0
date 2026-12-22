@@ -115,6 +115,22 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
       },
     }),
 
+    // What an agent writes about a Run can quote anything it read, so a Flow passes it through here before posting it.
+    redact: op({
+      effect: "read",
+      input: z.object({
+        run: RunRef,
+        text: z.string().meta(fieldHelp(["The text to clean, such as a comment about the Run. Names the Run or its Flow records, email addresses and secrets are replaced in it."], ["{{nodes.report.output.summary}}"])),
+      }),
+      output: z.object({ text: z.string().describe("The text with those replaced.") }),
+      run: async ({ run: ref, text }) => {
+        const from = sources()
+        const run = runOf(from, ref)
+
+        return { text: redactor(namesIn([from.log.read(run.id), graphOf(from.versions, run)]), secrets())(text) }
+      },
+    }),
+
     scorecard: op({
       effect: "read",
       input: z.object({
