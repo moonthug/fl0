@@ -43,7 +43,7 @@ describe("ClaudeRunner", () => {
       cwd: "/work", model: "sonnet", maxTurns: 9, maxBudgetUsd: 1.5, permissionMode: "dontAsk", allowedTools: ["Read", "Edit"],
       settingSources: ["project"], plugins: [], outputFormat: { type: "json_schema", schema }, resume: "s0",
     })
-    expect(calls[0]!.options?.hooks?.PreToolUse).toHaveLength(1)
+    expect(calls[0]!.options?.hooks?.PreToolUse).toHaveLength(2)
     expect(calls[0]!.options?.hooks?.PostToolUse).toHaveLength(1)
   })
 
@@ -53,7 +53,7 @@ describe("ClaudeRunner", () => {
     await drain(new ClaudeRunner({ query }).start(request({ shared: true })))
     await drain(new ClaudeRunner({ query }).start(request({ shared: false })))
 
-    expect(calls.map(c => [c.options?.hooks?.PreToolUse?.length, c.options?.hooks?.PostToolUse?.length])).toEqual([[1, undefined], [1, 1]])
+    expect(calls.map(c => [c.options?.hooks?.PreToolUse?.length, c.options?.hooks?.PostToolUse?.length])).toEqual([[2, undefined], [2, 1]])
   })
 
   it("fails with the SDK's subtype as the cause, keeping cost and session", async () => {
