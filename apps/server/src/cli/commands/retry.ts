@@ -1,6 +1,9 @@
 import { userInfo } from "node:os"
 import { FlowVersions, openDb } from "@fl0/db"
+import { fl0 } from "../../adapters.ts"
+import { config } from "../../config/load.ts"
 import { makeEngine } from "../../engine.ts"
+import { FlowSwitch } from "../../flow-switch.ts"
 import { resolveRun } from "../../limits.ts"
 import { dbOptions, dbPath } from "../../paths.ts"
 import { formatRetry, retryRun } from "../../retry.ts"
@@ -16,6 +19,7 @@ async function retry(ref: string, options: LimitOptions & { from?: string; by?: 
   const { engine, log, telemetry } = makeEngine(library)
   const versions = new FlowVersions(openDb(dbPath, dbOptions))
   const load = flowLoader(versions, folder)
+  fl0.switchWith(new FlowSwitch(openDb(dbPath, dbOptions), config.flowsOff))
 
   const resolved = resolveRun(log, ref)
   if (resolved.kind === "unknown") return fail(`no run ${ref} in ${dbPath}`)
