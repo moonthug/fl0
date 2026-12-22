@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fl0 Runs + Logs, one page</title>
+<style>
+:root{color-scheme:dark;--bg:#111113;--b2:#18181b;--b3:#2a2a2f;--ink:#ececf1;--mut:#9a9aa6;--pri:#8592ff;--sec:#4fc1c6;--ok:#7be0a6;--warn:#f7e463;--err:#ff6b4e;--gate:#f5a24b;--hum:#e58fd0}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.band{padding:clamp(28px,4vw,56px) max(4vw,16px)}
+.in{max-width:1400px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,46px);line-height:1.05;margin:0 0 12px;letter-spacing:-.01em}
+h2{font-size:clamp(24px,2.6vw,30px);line-height:1.1;margin:0 0 8px}
+h3{font-size:17px;margin:0 0 8px}
+p{max-width:72ch;margin:0 0 12px}
+.lede{color:var(--mut);font-size:17px}
+.mut{color:var(--mut)} .small{font-size:13px;color:var(--mut)}
+code,.mono{font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+code{background:var(--b3);padding:1px 5px;border-radius:4px}
+nav.toc{position:sticky;top:0;z-index:5;display:flex;gap:18px;overflow-x:auto;padding:12px max(4vw,16px);border-bottom:1px solid var(--b3);background:var(--b2);font-size:14px}
+nav.toc a{flex:none;color:var(--ink);text-decoration:none;opacity:.8}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:1px 7px;border-radius:99px;background:var(--b3);white-space:nowrap}
+.badge.err{background:#3a1d18;color:var(--err)} .badge.ok{background:#173226;color:var(--ok)} .badge.run{background:#1d2140;color:var(--pri)} .badge.wait{background:#3a3418;color:var(--warn)}
+.pick{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--pri);color:#0b0b14;margin-left:8px;vertical-align:middle}
+
+/* app chrome */
+.app{margin-top:22px;border:1px solid var(--b3);border-radius:10px;background:var(--bg);overflow:hidden;box-shadow:0 30px 80px -30px #000;height:640px;display:flex;flex-direction:column;font-size:14px}
+.bar{display:flex;align-items:center;gap:14px;padding:9px 14px;background:var(--b2);border-bottom:1px solid var(--b3);flex:none}
+.logo{font-weight:800;letter-spacing:-.02em}
+.folder{font:12px ui-monospace,Menlo,monospace;background:var(--b3);padding:2px 8px;border-radius:5px}
+.tabs{display:flex;gap:4px}
+.tabs span{padding:5px 11px;border-radius:6px;color:var(--mut)}
+.tabs .on{background:var(--b3);color:var(--ink)}
+.tabs .gone{text-decoration:line-through;opacity:.45}
+.tabs span.cnt{padding:0 6px;color:#0b0b14}
+.cnt{font-size:11px;background:var(--pri);color:#0b0b14;border-radius:99px;padding:0 6px;margin-left:4px;font-weight:700}
+.body{display:flex;flex:1;overflow:hidden}
+
+/* run list */
+.list{width:300px;flex:none;border-right:1px solid var(--b3);background:var(--b2);overflow:auto}
+.list.rail{width:52px}
+.list .hd{padding:9px 12px;border-bottom:1px solid var(--b3);color:var(--mut);font-size:12px;display:flex;justify-content:space-between}
+.r{display:grid;grid-template-columns:16px 1fr auto;gap:8px;padding:9px 12px;border-bottom:1px solid var(--b3);cursor:pointer;align-items:start}
+.r:hover{background:#1c1c21}
+.r.sel{background:#1d1e2b;box-shadow:inset 3px 0 0 var(--pri)}
+.r b{font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r small{color:var(--mut);font-size:12px}
+.r .rt{text-align:right;color:var(--mut);font-size:12px;font-variant-numeric:tabular-nums}
+.dot{width:10px;height:10px;border-radius:99px;margin-top:5px;display:inline-block}
+.d-ok{background:var(--ok)} .d-err{background:var(--err)} .d-run{background:var(--pri);box-shadow:0 0 0 3px #8592ff33} .d-wait{background:var(--warn)} .d-stop{background:var(--mut)}
+.rail .r{grid-template-columns:1fr;justify-items:center;padding:10px 0}
+.rail .r>*:not(.dot){display:none}
+.rail .hd{display:none}
+
+/* run detail */
+.main{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.rh{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--b3);flex:none;flex-wrap:wrap}
+.rh h4{margin:0;font-size:15px}
+.rh .key{font:12px ui-monospace,Menlo,monospace;background:var(--b3);padding:1px 6px;border-radius:4px}
+.rh .sp{margin-left:auto;display:flex;align-items:center;gap:12px;color:var(--mut);font-variant-numeric:tabular-nums}
+.meter{width:90px;height:6px;border-radius:99px;background:var(--b3);overflow:hidden;display:inline-block;vertical-align:middle}
+.meter i{display:block;height:100%;background:var(--warn)}
+.btn{background:var(--b3);border:0;color:var(--ink);font:inherit;font-size:13px;padding:5px 10px;border-radius:6px;cursor:pointer}
+.btn.pri{background:var(--pri);color:#0b0b14;font-weight:600}
+.seg{display:inline-flex;border:1px solid var(--b3);border-radius:7px;overflow:hidden}
+.seg button{background:none;border:0;color:var(--mut);padding:5px 12px;font:inherit;font-size:13px;cursor:pointer;display:flex;gap:6px;align-items:center}
+.seg button.on{background:var(--b3);color:var(--ink)}
+.tabline{display:flex;gap:2px;padding:0 16px;border-bottom:1px solid var(--b3);flex:none}
+.tabline button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:9px 12px;font:inherit;font-size:13px;cursor:pointer}
+.tabline button.on{color:var(--ink);border-color:var(--pri)}
+.tabline .k{font-size:11px;opacity:.6;margin-left:6px;border:1px solid var(--b3);border-radius:4px;padding:0 4px}
+.pane{flex:1;overflow:auto}
+.hide{display:none!important}
+
+/* log rows, as the Logs page draws them */
+.nl{display:grid;grid-template-columns:74px 18px minmax(130px,1.3fr) 70px 70px 34px minmax(0,2.6fr) 16px;gap:10px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--b3);cursor:pointer;font-variant-numeric:tabular-nums}
+.nl:hover{background:#17171c}
+.nl.hl{background:#1d1e2b;box-shadow:inset 3px 0 0 var(--pri)}
+.nl .t{color:var(--mut);font:12px ui-monospace,Menlo,monospace}
+.nl .why{color:var(--err);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nl .ok{color:var(--mut)}
+.ico{width:18px;height:18px;border-radius:4px;display:inline-grid;place-items:center;font-size:11px;font-weight:700;color:#0b0b14;margin-right:6px;vertical-align:-3px}
+.i-ag{background:var(--pri)} .i-gate{background:var(--gate)} .i-st{background:var(--sec)} .i-tr{background:var(--mut)} .i-hum{background:var(--hum)}
+.st{font-size:13px} .st.ok{color:var(--ok)} .st.err{color:var(--err)} .st.run{color:var(--pri)} .st.skip{color:var(--mut)}
+.out{margin:0 16px 12px 118px;border:1px solid var(--b3);border-radius:8px;background:#0d0d10}
+.out .oh{display:flex;justify-content:space-between;padding:7px 12px;border-bottom:1px solid var(--b3);color:var(--mut);font-size:12px}
+.out pre{margin:0;padding:10px 12px;font:12.5px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap;color:#d8d8e0}
+.out pre .e{color:var(--err)}
+.runrow{display:grid;grid-template-columns:74px 18px 1fr auto;gap:10px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--b3);background:#141418;cursor:pointer}
+.runrow .t{color:var(--mut);font:12px ui-monospace,Menlo,monospace}
+.runrow .rr{display:flex;gap:12px;align-items:center;color:var(--mut);font-variant-numeric:tabular-nums}
+.watch{display:grid;grid-template-columns:74px 18px 1fr;gap:10px;padding:7px 16px;border-bottom:1px solid var(--b3);color:var(--mut)}
+.filters{display:flex;gap:8px;padding:8px 16px;border-bottom:1px solid var(--b3);flex:none;flex-wrap:wrap;align-items:center}
+.f{border:1px solid var(--b3);border-radius:6px;padding:3px 9px;font-size:12.5px;color:var(--mut)} .f b{color:var(--ink);font-weight:500;margin-left:6px}
+.f.on{border-color:var(--pri)}
+.live{margin-left:auto;background:#173226;color:var(--ok);border-radius:6px;padding:3px 10px;font-size:12.5px;font-weight:600}
+
+/* canvas */
+.cv{position:relative;height:100%;min-height:260px;background:radial-gradient(circle,#ffffff10 1px,transparent 1px) 0 0/18px 18px}
+.cv svg{position:absolute;inset:0;width:100%;height:100%}
+.node{position:absolute;width:150px;border:1px solid var(--b3);border-left-width:3px;border-radius:8px;background:var(--b2);padding:7px 9px;cursor:pointer;font-size:13px}
+.node small{display:block;color:var(--mut);font-size:11.5px;font-variant-numeric:tabular-nums}
+.node.ok{border-left-color:var(--ok)} .node.err{border-left-color:var(--err);box-shadow:0 0 0 1px #ff6b4e55} .node.skip{opacity:.4} .node.sel{outline:2px solid var(--pri);outline-offset:2px}
+.legend{position:absolute;right:12px;bottom:10px;font-size:12px;color:var(--mut);background:#111113cc;padding:4px 8px;border-radius:6px}
+
+/* fit the canvas to narrower homes */
+.drawer .cv,.split .cv{zoom:.74}
+/* split */
+.split{display:grid;grid-template-rows:42% 6px 1fr;height:100%}
+.grip{background:var(--b3);cursor:row-resize}
+.split .cv{min-height:0}
+
+/* drawer for variant B */
+.drawer{position:absolute;inset:0 0 0 auto;width:62%;background:var(--b2);border-left:1px solid var(--b3);box-shadow:-30px 0 60px -20px #000;display:flex;flex-direction:column}
+.strip{display:inline-flex;gap:3px;align-items:center;margin-left:4px}
+.strip i{width:14px;height:6px;border-radius:2px;display:block}
+
+/* compare */
+.cmp-h{display:flex;align-items:center;gap:10px;padding:9px 16px;border-bottom:1px solid var(--b3);flex:none;flex-wrap:wrap}
+.ab{display:inline-grid;place-items:center;width:18px;height:18px;border-radius:4px;font-size:11px;font-weight:800;color:#0b0b14}
+.ab.a{background:var(--pri)} .ab.b{background:var(--sec)}
+.vwarn{border:1px solid #f7e46366;color:var(--warn);border-radius:6px;padding:2px 8px;font-size:12.5px}
+.cr{display:grid;grid-template-columns:minmax(120px,1.2fr) 1fr 1fr minmax(120px,1.1fr) 16px;gap:10px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--b3);font-variant-numeric:tabular-nums;cursor:pointer}
+.cr.hd{color:var(--mut);font-size:12px;cursor:default}
+.cr:not(.hd):hover{background:#17171c}
+.cr.hl{background:#1d1e2b;box-shadow:inset 3px 0 0 var(--pri)}
+.cr .cell{display:flex;gap:10px;align-items:center;font:12.5px ui-monospace,Menlo,monospace}
+.cr .d{font:12.5px ui-monospace,Menlo,monospace;color:var(--warn)} .cr .d.bad{color:var(--err)} .cr .d.mut{color:var(--mut)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 16px 12px 16px}
+.two .out{margin:0}
+.del{background:#3a1d1888;display:block} .add{background:#17322688;display:block}
+.cvs{display:grid;grid-template-columns:1fr 1fr;height:100%}
+.cvs>div{position:relative;border-right:1px solid var(--b3)}
+.cvs .lab{position:absolute;left:10px;top:8px;z-index:2;display:flex;gap:6px;align-items:center;font-size:12.5px;background:#111113cc;padding:2px 6px;border-radius:6px}
+.cvs .cv{zoom:.5}
+#cmpA .cvs{grid-template-columns:1fr;grid-template-rows:1fr 1fr}
+#cmpA .cvs>div{border-right:0;border-bottom:1px solid var(--b3)}
+#cmpA .cvs .cv{zoom:.95;min-height:0}
+#cmpC .cvs .cv{zoom:.56}
+.ticks .r{grid-template-columns:16px 16px 1fr auto}
+.tick{width:14px;height:14px;border:1.5px solid var(--mut);border-radius:3px;margin-top:4px;display:grid;place-items:center;font-size:10px}
+.tick.on{background:var(--pri);border-color:var(--pri);color:#0b0b14}
+.cmpbar{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;background:var(--b3);border:1px solid #3a3a42;border-radius:10px;padding:8px 12px;box-shadow:0 10px 30px -10px #000}
+.paired{border-left:3px solid var(--pri)} .paired.b{border-left-color:var(--sec)}
+.label-cmp{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--pri);margin:26px 0 0}
+
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;margin-top:16px}
+.card{background:var(--b2);border:1px solid var(--b3);border-radius:10px;padding:16px 18px}
+.card h3 span{color:var(--pri)}
+table.map{border-collapse:collapse;width:100%;margin-top:12px;font-size:14px}
+table.map td,table.map th{padding:9px 10px;border-bottom:1px solid var(--b3);text-align:left;vertical-align:top}
+table.map th{color:var(--mut);font-weight:600;font-size:13px}
+.pro{color:var(--ok)} .con{color:var(--err)}
+ul.pc{margin:6px 0 0;padding-left:18px} ul.pc li{margin:2px 0}
+.mini{display:flex;gap:10px;align-items:center;margin-top:10px;padding:10px;border:1px dashed var(--b3);border-radius:8px;font-size:13px}
+</style>
+</head>
+<body>
+
+<nav class="toc">
+  <a href="#why">Why</a><a href="#map">Where the sidebar goes</a><a href="#a">A · Tabs</a><a href="#b">B · One stream</a><a href="#c">C · Split</a><a href="#vars">Variations</a><a href="#pick">Recommendation</a>
+</nav>
+
+<section class="band" id="why"><div class="in">
+  <h1>Runs and Logs, one page</h1>
+  <p style="border:1px solid var(--pri);background:#1d1e2b;border-radius:8px;padding:10px 14px;max-width:none"><b>Chosen: A · Tabs</b>, with variations 1, 3, 4, 5 and 6, and "Compare in A" (FL0-214). B and C are kept for the record; don't build them.</p>
+  <p class="lede">Today a Run lives in two places: the <b>Runs</b> page (list · canvas · Run panel on the right) and the <b>Logs</b> page (every Node's line, why it failed, and its output). The Logs view reads better; the right-hand Run panel mostly repeats it in a narrower column. These designs drop the Run panel and the separate Logs tab, and let a Run show either its <b>Logs</b> or its <b>Flow</b>.</p>
+  <div class="tabs" style="margin-top:14px"><span>Flows</span><span>Editor</span><span class="on">Runs</span><span class="gone">Logs</span></div>
+  <p class="small" style="margin-top:8px">Examples are made up: <code>ticket-to-pr</code>, <code>PROJ-12</code>.</p>
+</div></section>
+
+<section class="band" id="map" style="background:var(--b2)"><div class="in">
+  <h2>Where the Run panel's parts go</h2>
+  <p class="mut">Nothing it shows is lost; each part moves somewhere wider or already there.</p>
+  <div style="overflow-x:auto"><table class="map">
+    <tr><th>Run panel today</th><th>In the merged page</th></tr>
+    <tr><td>Subject, Run id, status</td><td>The Run's header line, above the tabs</td></tr>
+    <tr><td>Stop · Retry · Open in Logs</td><td>Header buttons; <i>Open in Logs</i> goes, the Logs tab is right there</td></tr>
+    <tr><td>Nodes in order, each with time and cost</td><td>The Logs tab: one row per Node, as the Logs page draws it, plus why it failed</td></tr>
+    <tr><td>Spend meter and Limit form</td><td>A compact meter in the header (<span class="mono">$5.55 / $13</span>); click opens the same Limit form</td></tr>
+    <tr><td>Node log drawer (28rem)</td><td>The Node's row expands in place, full width, as on the Logs page</td></tr>
+    <tr><td>The Logs page's filters</td><td>Above the list when no Run is picked; Level and search stay on a Run's Logs tab</td></tr>
+  </table></div>
+</div></section>
+
+<!-- ============ A ============ -->
+<section class="band" id="a"><div class="in">
+  <h2>A · Tabs: <span class="mut" style="font-weight:400">a Run shows Logs or Flow</span><span class="pick">recommended</span></h2>
+  <p>The Runs list stays on the left. Picking a Run fills the rest with its header and two tabs. <b>Logs</b> is first and default, because it answers "what happened"; <b>Flow</b> is the canvas overlay as today, without the sidebar. Clicking a Node on the Flow tab jumps to its row on the Logs tab, expanded.</p>
+  <p class="small">Try it: switch tabs, click a Node on the canvas, or press <code>L</code> / <code>F</code>.</p>
+
+  <div class="app" id="appA">
+    <div class="bar"><span class="logo">fl0</span><span class="folder">widgets</span>
+      <div class="tabs"><span>Flows</span><span>Editor</span><span class="on">Runs<span class="cnt">2</span></span></div></div>
+    <div class="body">
+      <div class="list" data-list></div>
+      <div class="main">
+        <div class="rh">
+          <span class="dot d-err" style="margin:0"></span>
+          <h4>ticket-to-pr</h4><span class="key">PROJ-12</span><span>Retry uploads on timeout</span><span class="badge err">failed</span>
+          <div class="sp"><span>11m 51s</span><span>$5.55 / $13 <span class="meter"><i style="width:43%"></i></span></span><button class="btn">↻ Retry</button></div>
+        </div>
+        <div class="tabline"><button class="on" data-tab="logs">Logs<span class="k">L</span></button><button data-tab="flow">Flow<span class="k">F</span></button></div>
+        <div class="pane" data-pane="logs"></div>
+        <div class="pane hide" data-pane="flow"><div class="cv" data-canvas></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><h3>Good</h3><ul class="pc"><li class="pro">Smallest change: list and canvas stay, the panel goes</li><li class="pro">Logs get the full width they read best at</li><li class="pro">One URL per view: <code>#/runs/&lt;id&gt;?tab=flow</code></li></ul></div>
+    <div class="card"><h3>Watch for</h3><ul class="pc"><li class="con">You can't see the graph and a Node's output at once; the Node jump helps</li><li class="con">Two Runs' outputs need the width the panel used to take</li></ul></div>
+  </div>
+
+  <p class="label-cmp">Compare in A</p>
+  <p>Tick two Runs in the list and press <b>Compare</b>. The header pairs them as <span class="ab a">A</span> and <span class="ab b">B</span>, and the same two tabs stay. <b>Logs</b> becomes one row per Node with A, B and what changed (Δ). Opening a row shows both outputs side by side, with a line diff. <b>Flow</b> is today's two canvases, with pan and zoom linked.</p>
+  <div class="app" id="cmpA">
+    <div class="bar"><span class="logo">fl0</span><span class="folder">widgets</span>
+      <div class="tabs"><span>Flows</span><span>Editor</span><span class="on">Runs<span class="cnt">2</span></span></div></div>
+    <div class="body">
+      <div class="list ticks" data-ticklist></div>
+      <div class="main">
+        <div class="cmp-h" data-cmphead></div>
+        <div class="tabline"><button class="on" data-tab="logs">Logs<span class="k">L</span></button><button data-tab="flow">Flow<span class="k">F</span></button></div>
+        <div class="pane" data-pane="logs" data-cmprows></div>
+        <div class="pane hide" data-pane="flow" data-cmpcanvas></div>
+      </div>
+    </div>
+  </div>
+</div></section>
+
+<!-- ============ B ============ -->
+<section class="band" id="b" style="background:#0d0d10"><div class="in">
+  <h2>B · One stream: <span class="mut" style="font-weight:400">the Logs page becomes the Runs page</span></h2>
+  <p>No left list. Every Run is a row in one stream, newest first, as on the Logs page, with its filters on top. A row opens to its Node lines in place. Each row has a tiny strip of its Nodes coloured by outcome; <b>Flow</b> on a row slides the canvas in from the right.</p>
+
+  <div class="app" id="appB" style="position:relative">
+    <div class="bar"><span class="logo">fl0</span><span class="folder">widgets</span>
+      <div class="tabs"><span>Flows</span><span>Editor</span><span class="on">Runs<span class="cnt">2</span></span></div></div>
+    <div class="filters"><span class="f">Flow<b>all</b></span><span class="f">Status<b>all</b></span><span class="f">Level<b>everything</b></span><span class="f">Node type<b>all</b></span><span class="f" style="min-width:200px">⌕ search…</span><span class="live">● live</span></div>
+    <div class="pane" data-stream></div>
+    <div class="drawer hide" data-drawer>
+      <div class="rh"><h4>ticket-to-pr</h4><span class="key">PROJ-12</span><span class="badge err">failed</span><div class="sp"><button class="btn" data-close>✕</button></div></div>
+      <div class="pane"><div class="cv" data-canvas></div></div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><h3>Good</h3><ul class="pc"><li class="pro">One place to scan many Runs; filters work across them</li><li class="pro">The Node strip shows where each Run broke without opening it</li></ul></div>
+    <div class="card"><h3>Watch for</h3><ul class="pc"><li class="con">Biggest change; ticking Runs to compare needs a new home (a checkbox per row)</li><li class="con">A long-running Run's lines push others down while live</li></ul></div>
+  </div>
+
+  <p class="label-cmp">Compare in B</p>
+  <p>Each Run row gets a tick box. Ticking two brings up a bar at the bottom: <b>Compare A ↔ B</b>. Pressing it pins the pair at the top of the stream. Under them, one row per Node with A, B and Δ, replacing each Run's own Node rows. <b>⬡ Flow</b> on the pair slides in both canvases, one above the other.</p>
+  <div class="app" id="cmpB1" style="position:relative;height:420px">
+    <div class="bar"><span class="logo">fl0</span><span class="folder">widgets</span>
+      <div class="tabs"><span>Flows</span><span>Editor</span><span class="on">Runs<span class="cnt">2</span></span></div></div>
+    <div class="filters"><span class="f">Flow<b>ticket-to-pr</b></span><span class="f">Status<b>all</b></span><span class="f">Level<b>everything</b></span><span class="f" style="min-width:200px">⌕ search…</span><span class="live">● live</span></div>
+    <div class="pane" data-tickstream></div>
+    <div class="cmpbar"><span class="ab a">A</span><span class="mono">a1b2c3d4</span><span class="mut">↔</span><span class="ab b">B</span><span class="mono">c3d4e5f6</span><button class="btn pri">Compare</button><button class="btn">✕</button></div>
+  </div>
+  <div class="app" id="cmpB2" style="position:relative">
+    <div class="bar"><span class="logo">fl0</span><span class="folder">widgets</span>
+      <div class="tabs"><span>Flows</span><span>Editor</span><span class="on">Runs<span class="cnt">2</span></span></div></div>
+    <div class="cmp-h" data-cmphead style="background:#141418"></div>
+    <div class="pane" data-cmprows></div>
+    <div class="drawer hide" data-drawer>
+      <div class="rh"><span class="ab a">A</span><span class="mut">↔</span><span class="ab b">B</span><h4>ticket-to-pr</h4><div class="sp"><button class="btn" data-close>✕</button></div></div>
+      <div class="pane" style="display:grid;grid-template-rows:1fr 1fr" data-stackcanvas></div>
+    </div>
+  </div>
+</div></section>
+
+<!-- ============ C ============ -->
+<section class="band" id="c"><div class="in">
+  <h2>C · Split: <span class="mut" style="font-weight:400">Flow on top, Logs below, linked</span></h2>
+  <p>Like A, but both at once: a short canvas strip above the Node rows, with a grip to resize. Picking a Node in either half highlights it in the other. A segmented control lets you go all-Logs or all-Flow.</p>
+
+  <div class="app" id="appC">
+    <div class="bar"><span class="logo">fl0</span><span class="folder">widgets</span>
+      <div class="tabs"><span>Flows</span><span>Editor</span><span class="on">Runs<span class="cnt">2</span></span></div></div>
+    <div class="body">
+      <div class="list" data-list></div>
+      <div class="main">
+        <div class="rh">
+          <span class="dot d-err" style="margin:0"></span><h4>ticket-to-pr</h4><span class="key">PROJ-12</span><span class="badge err">failed</span>
+          <div class="sp"><span class="seg"><button>☰ Logs</button><button class="on">⬒ Both</button><button>⬡ Flow</button></span><span>$5.55 / $13 <span class="meter"><i style="width:43%"></i></span></span><button class="btn">↻ Retry</button></div>
+        </div>
+        <div class="pane" style="overflow:hidden"><div class="split"><div class="cv" data-canvas></div><div class="grip"></div><div class="pane" data-pane="logs" style="overflow:auto"></div></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid2">
+    <div class="card"><h3>Good</h3><ul class="pc"><li class="pro">Graph and output together, linked both ways</li><li class="pro">Covers both A's tabs with one control</li></ul></div>
+    <div class="card"><h3>Watch for</h3><ul class="pc"><li class="con">Cramped at 900px tall; the canvas needs a fit-to-strip zoom</li><li class="con">More state to keep in the URL (split size, mode)</li></ul></div>
+  </div>
+
+  <p class="label-cmp">Compare in C</p>
+  <p>The same split, doubled. The top strip holds both canvases side by side, with pan and zoom linked. Below them is the Node-by-Node table. Clicking a Node anywhere highlights it in both canvases and opens its row with both outputs and the diff. Logs / Both / Flow still applies.</p>
+  <div class="app" id="cmpC">
+    <div class="bar"><span class="logo">fl0</span><span class="folder">widgets</span>
+      <div class="tabs"><span>Flows</span><span>Editor</span><span class="on">Runs<span class="cnt">2</span></span></div></div>
+    <div class="body">
+      <div class="list ticks rail" data-ticklist></div>
+      <div class="main">
+        <div class="cmp-h" data-cmphead data-seg></div>
+        <div class="pane" style="overflow:hidden"><div class="split" style="grid-template-rows:38% 6px 1fr"><div data-cmpcanvas style="min-height:0"></div><div class="grip"></div><div class="pane" data-cmprows style="overflow:auto"></div></div></div>
+      </div>
+    </div>
+  </div>
+</div></section>
+
+<!-- ============ variations ============ -->
+<section class="band" id="vars" style="background:var(--b2)"><div class="in">
+  <h2>Variations on any of them</h2>
+  <div class="grid2">
+    <div class="card"><h3><span>1</span> · No Run picked = all Logs</h3><p class="mut">With nothing picked, the right side is today's Logs page: every Run's lines and the watcher's, with its filters. Picking a Run narrows it to that Run. This is what replaces the Logs tab.</p>
+      <div class="mini"><span class="dot d-stop"></span><span class="mono">#/runs</span> → all Logs &nbsp;·&nbsp; <span class="mono">#/runs/a1b2c3d4</span> → one Run</div></div>
+    <div class="card"><h3><span>2</span> · The list folds to a rail</h3><p class="mut">The 300px list folds to a 52px rail of status dots, so a Run's Logs or Flow gets the whole width. Hover shows the Run's subject.</p>
+      <div class="mini"><span class="dot d-run"></span><span class="dot d-err"></span><span class="dot d-ok"></span><span class="dot d-ok"></span><span class="dot d-wait"></span> ‹ fold</div></div>
+    <div class="card"><h3><span>3</span> · Failures open first</h3><p class="mut">On the Logs tab, a failed Run opens with its failing Node expanded and scrolled to, as the Logs page's "failures only" does today. A running Run follows its live Node.</p></div>
+    <div class="card"><h3><span>4</span> · Tab badges</h3><p class="mut">The tabs carry what's inside: <span class="badge err">1 failed</span> on Logs, <span class="badge">6 Nodes</span> on Flow, <span class="badge wait">asks</span> when a Human Node is waiting.</p></div>
+    <div class="card"><h3><span>5</span> · Old links still land</h3><p class="mut"><code>#/logs?flow=…&amp;run=…</code> redirects to <code>#/runs/&lt;run&gt;?tab=logs</code> with the same filters, so links in tickets and PR comments keep working.</p></div>
+    <div class="card"><h3><span>6</span> · Human questions inline</h3><p class="mut">A waiting Human Node shows its question and answer form in its Logs row, rather than in the side panel.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="pick"><div class="in">
+  <h2>Recommendation</h2>
+  <p><b>A (Tabs) with variations 1, 3, 4 and 5.</b> It's the smallest step from today, removes both the Run panel and the Logs tab, and keeps everything the panel held. C can come later as a third mode on the same tabs if seeing both at once turns out to matter.</p>
+  <h3 style="margin-top:20px">Compare, side by side</h3>
+  <div style="overflow-x:auto"><table class="map">
+    <tr><th></th><th>A · Tabs</th><th>B · One stream</th><th>C · Split</th></tr>
+    <tr><td>Pick two</td><td>Tick in the list</td><td>Tick on a Run row; a bar pops up</td><td>Tick in the list (or the rail)</td></tr>
+    <tr><td>Node-by-Node Δ</td><td>Logs tab</td><td>Pinned under the pair</td><td>Bottom half</td></tr>
+    <tr><td>Both canvases</td><td>Flow tab</td><td>Drawer, one above the other</td><td>Top strip, side by side</td></tr>
+    <tr><td>Output diff</td><td>Opens in the row</td><td>Opens in the row</td><td>Opens in the row, Node lit in both canvases</td></tr>
+    <tr><td>Change from today</td><td class="pro">Small: today's view, split into the tabs</td><td class="con">New home for ticking</td><td>Today's view, both halves on screen</td></tr>
+  </table></div>
+  <h3 style="margin-top:20px">Build steps, if you pick A</h3>
+  <ol>
+    <li>The Run view gets a header line and Logs / Flow tabs; the Logs tab reuses the Logs page's Node rows for one Run. The Run panel goes.</li>
+    <li>Spend meter and Limit form move into the header; Stop and Retry beside them.</li>
+    <li>Clicking a Node on the Flow tab opens its row on the Logs tab.</li>
+    <li>With no Run picked, the Runs page shows all Logs with its filters; the Logs tab goes and <code>#/logs</code> redirects.</li>
+  </ol>
+</div></section>
+
+<script>
+const runs=[
+  {s:"run",f:"ticket-to-pr",k:"PROJ-14",t:"Add CSV export",ago:"now",c:"$1.20"},
+  {s:"err",f:"ticket-to-pr",k:"PROJ-12",t:"Retry uploads on timeout",ago:"08:12",c:"$5.55",sel:1},
+  {s:"ok",f:"pr-merge",k:"#88",t:"Merge after approval",ago:"07:58",c:"$0.40"},
+  {s:"ok",f:"ticket-to-pr",k:"PROJ-11",t:"Paginate search results",ago:"07:20",c:"$4.10"},
+  {s:"wait",f:"ticket-to-pr",k:"PROJ-10",t:"Rename billing plans",ago:"06:55",c:"$2.02"},
+  {s:"stop",f:"research",k:"cron",t:"Daily research",ago:"06:00",c:"$0.90"},
+  {s:"ok",f:"pick-next",k:"cron",t:"*/15 * * * *",ago:"05:45",c:"$0.00"}
+]
+const nodes=[
+  {id:"trigger",n:"Ticket ready",i:"tr",ic:"T",x:16,y:110,st:"ok",tm:"0s",c:"—",a:"",why:"PROJ-12 picked up"},
+  {id:"triage",n:"Triage",i:"ag",ic:"✳",x:186,y:110,st:"ok",tm:"1m 10s",c:"$0.42",a:"",why:"clear enough to build"},
+  {id:"build",n:"Build",i:"ag",ic:"✳",x:356,y:110,st:"ok",tm:"6m 02s",c:"$3.80",a:"",why:"3 files changed"},
+  {id:"tests",n:"Tests pass",i:"gate",ic:"⛉",x:526,y:110,st:"ok",tm:"1m 14s",c:"—",a:"",why:"212 passed"},
+  {id:"review",n:"Code review",i:"ag",ic:"✳",x:696,y:110,st:"err",tm:"2m 02s",c:"$0.77",a:"×3",why:"out of tries: still asks for a test of the retry back-off"},
+  {id:"pr",n:"Open PR",i:"st",ic:"⇪",x:866,y:110,st:"skip",tm:"",c:"",a:"",why:"not reached"}
+]
+const edges=[["trigger","build","triage"],["triage","build"],["build","tests"],["tests","review"],["review","pr"]]
+const out=`Not approved.
+
+1. src/upload/retry.ts:42 — the back-off doubles without a ceiling; after 8 tries it waits over 4 minutes.
+2. src/upload/retry.test.ts — no test covers the back-off. Add one that fakes the timer
+   and checks the waits are 1s, 2s, 4s and stop at 30s.
+
+<span class="e">approved: false</span>`
+const stTxt={ok:'<span class="st ok">✓</span>',err:'<span class="st err">✕</span>',skip:'<span class="st skip">–</span>',run:'<span class="st run">●</span>'}
+
+function listHtml(){return '<div class="hd"><span>Runs</span><span>☐ tick two to compare</span></div>'+runs.map(r=>`<div class="r${r.sel?' sel':''}" title="${r.f} ${r.k}"><span class="dot d-${r.s}"></span><div><b>${r.f} <span class="mut" style="font-weight:400">${r.k}</span></b><small>${r.t}</small></div><div class="rt">${r.ago}<br>${r.c}</div></div>`).join('')}
+function rowsHtml(open){return nodes.map(n=>`<div class="nl" data-node="${n.id}"><span class="t">08:${String(12+nodes.indexOf(n)).padStart(2,'0')}:4${nodes.indexOf(n)}</span>${stTxt[n.st]}<span><span class="ico i-${n.i}">${n.ic}</span>${n.n}</span><span class="mono">${n.tm}</span><span class="mono">${n.c}</span><span class="mono mut">${n.a}</span><span class="${n.st==='err'?'why':'ok'}">${n.why}</span><span class="mut">▾</span></div>`+(n.id===open?`<div class="out" data-out="${n.id}"><div class="oh"><span>✳ agent's last message · attempt 3 of 3</span><span>copy</span></div><pre>${out}</pre></div>`:'')).join('')}
+function canvasHtml(){
+  const pos=Object.fromEntries(nodes.map(n=>[n.id,n]))
+  const lines=[["trigger","triage"],["triage","build"],["build","tests"],["tests","review"],["review","pr"]].map(([a,b])=>{const A=pos[a],B=pos[b];return `<path d="M${A.x+150} ${A.y+22} C ${A.x+170} ${A.y+22}, ${B.x-20} ${B.y+22}, ${B.x} ${B.y+22}" stroke="${B.st==='skip'?'#3a3a40':'#5a5a66'}" fill="none" stroke-width="1.5" ${B.st==='skip'?'stroke-dasharray="4 4"':''}/>`}).join('')
+  return `<svg>${lines}</svg>`+nodes.map(n=>`<div class="node ${n.st}" style="left:${n.x}px;top:${n.y}px" data-node="${n.id}"><span class="ico i-${n.i}">${n.ic}</span>${n.n}<small>${n.tm||'not reached'} ${n.c&&n.c!=='—'?'· '+n.c:''} ${n.a}</small></div>`).join('')+'<div class="legend">click a Node → its Logs row</div>'
+}
+function streamHtml(){
+  return runs.slice(0,5).map((r,i)=>{
+    const strip='<span class="strip">'+(r.s==='err'?['ok','ok','ok','ok','err','skip']:r.s==='run'?['ok','ok','run','skip','skip','skip']:r.s==='wait'?['ok','ok','wait','skip','skip','skip']:['ok','ok','ok','ok','ok','ok']).map(s=>`<i class="d-${s==='skip'?'stop':s}" style="${s==='skip'?'opacity:.3':''}"></i>`).join('')+'</span>'
+    const head=`<div class="runrow" data-run="${i}"><span class="t">${r.ago==='now'?'08:31:02':r.ago+':00'}</span><span class="dot d-${r.s}" style="margin:0"></span><span><b>${r.f}</b> <span class="mono" style="background:var(--b3);padding:1px 5px;border-radius:4px">${r.k}</span> ${r.t} ${strip}</span><span class="rr"><span>${r.c}</span><button class="btn" data-flow>⬡ Flow</button>${r.s==='err'?'<button class="btn">↻ Retry</button>':''}</span></div>`
+    return head+(r.sel?rowsHtml('review'):'')
+  }).join('')+'<div class="watch"><span class="mono">08:00:00</span><span>⏻</span><span>watcher · fl0 v0.54 watching</span></div>'
+}
+
+function wire(app,{tabs}={}){
+  app.querySelectorAll('[data-list]').forEach(e=>e.innerHTML=listHtml())
+  app.querySelectorAll('[data-pane=logs]').forEach(e=>e.innerHTML=rowsHtml('review'))
+  app.querySelectorAll('[data-canvas]').forEach(e=>e.innerHTML=canvasHtml())
+  const pick=id=>{
+    app.querySelectorAll('[data-node]').forEach(e=>{e.classList.toggle(e.classList.contains('node')?'sel':'hl',e.dataset.node===id)})
+    const logs=app.querySelector('[data-pane=logs]'); if(logs){logs.innerHTML=rowsHtml(id);logs.querySelector(`.nl[data-node=${id}]`)?.classList.add('hl');rebind()}
+    app.querySelectorAll('.node').forEach(e=>e.classList.toggle('sel',e.dataset.node===id))
+  }
+  const show=t=>{app.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));app.querySelectorAll('[data-pane]').forEach(p=>{if(tabs)p.classList.toggle('hide',p.dataset.pane!==t)})}
+  function rebind(){
+    app.querySelectorAll('.nl').forEach(e=>e.onclick=()=>pick(e.dataset.node))
+    app.querySelectorAll('.node').forEach(e=>e.onclick=()=>{if(tabs)show('logs');pick(e.dataset.node);app.querySelector(`.nl[data-node=${e.dataset.node}]`)?.scrollIntoView({block:'nearest'})})
+  }
+  app.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab))
+  rebind()
+  return {show}
+}
+const A=wire(document.getElementById('appA'),{tabs:true})
+document.addEventListener('keydown',e=>{if(e.target.tagName==='INPUT')return;if(e.key==='l')A.show('logs');if(e.key==='f')A.show('flow')})
+wire(document.getElementById('appC'))
+
+const B=document.getElementById('appB')
+B.querySelector('[data-stream]').innerHTML=streamHtml()
+B.querySelector('[data-drawer] [data-canvas]').innerHTML=canvasHtml()
+B.querySelectorAll('[data-flow]').forEach(b=>b.onclick=e=>{e.stopPropagation();B.querySelector('[data-drawer]').classList.remove('hide')})
+B.querySelector('[data-close]').onclick=()=>B.querySelector('[data-drawer]').classList.add('hide')
+
+/* ---------- compare ---------- */
+const pair={a:{id:"a1b2c3d4",v:"v17",k:"PROJ-7",st:"ok",txt:"succeeded",tm:"14m",c:"$3.10"},b:{id:"c3d4e5f6",v:"v18",k:"PROJ-9",st:"err",txt:"failed",tm:"31m",c:"$9.80"}}
+const cmp=[
+  {id:"trigger",n:"Ticket ready",i:"tr",ic:"T",a:["ok","×1","0.2s","—"],b:["ok","×1","0.2s","—"],d:""},
+  {id:"triage",n:"Triage",i:"ag",ic:"✳",a:["ok","×1","40s","$0.20"],b:["ok","×1","38s","$0.21"],d:""},
+  {id:"build",n:"Build",i:"ag",ic:"✳",a:["ok","×1","6m","$1.90"],b:["ok","×1","9m","$3.40"],d:"+3m · +$1.50"},
+  {id:"tests",n:"Tests pass",i:"gate",ic:"⛉",a:["ok","×1","52s","—"],b:["ok","×1","1m","—"],d:""},
+  {id:"review",n:"Code review",i:"ag",ic:"✳",a:["ok","×1","4m","$0.60"],b:["err","×4","19m","$5.90"],d:"⚠ 3 more visits · +$5.30",bad:1},
+  {id:"pr",n:"Open PR",i:"st",ic:"⇪",a:["ok","×1","3s","—"],b:["skip","","",""],d:"not reached in B",mut:1}
+]
+const outA=`Approved.
+
+The retry back-off is capped at 30s and
+retry.test.ts checks 1s, 2s, 4s … 30s.
+
+approved: true`
+const outB=`<span class="del">Approved.</span><span class="add">Not approved.</span>
+<span class="del">The retry back-off is capped at 30s and</span><span class="add">src/upload/retry.ts:42 — the back-off doubles
+without a ceiling; no test covers it.</span>
+<span class="del">approved: true</span><span class="add">approved: false</span>`
+const cell=s=>s[0]==='skip'?'<span class="mut">— not reached</span>':`${stTxt[s[0]]}<span class="mut">${s[1]}</span><span>${s[2]}</span><span>${s[3]}</span>`
+function cmpHead(seg){return `<span class="ab a">A</span><span class="mono">${pair.a.id}</span><span class="badge">${pair.a.v}</span><span class="badge ok">${pair.a.txt}</span><span class="mut mono">${pair.a.tm} · ${pair.a.c}</span>
+ <span class="mut">↔</span><span class="ab b">B</span><span class="mono">${pair.b.id}</span><span class="badge">${pair.b.v}</span><span class="badge err">${pair.b.txt}</span><span class="mut mono">${pair.b.tm} · ${pair.b.c}</span>
+ <span class="vwarn">⚠ v17 ≠ v18 · compare versions →</span>
+ <span style="margin-left:auto;display:flex;gap:8px;align-items:center">${seg?'<span class="seg"><button>☰ Logs</button><button class="on">⬒ Both</button><button>⬡ Flow</button></span>':''}<button class="btn" data-flowpair>${seg?'⇆ swap':'⬡ Flow'}</button><button class="btn">✕ end compare</button></span>`}
+function cmpRows(open){return `<div class="cr hd"><span>Node</span><span><span class="ab a">A</span> ${pair.a.k}</span><span><span class="ab b">B</span> ${pair.b.k}</span><span>Δ</span><span></span></div>`+cmp.map(r=>`<div class="cr${r.id===open?' hl':''}" data-node="${r.id}"><span><span class="ico i-${r.i}">${r.ic}</span>${r.n}</span><span class="cell">${cell(r.a)}</span><span class="cell">${cell(r.b)}</span><span class="d${r.bad?' bad':''}${r.mut?' mut':''}">${r.d}</span><span class="mut">▾</span></div>`+(r.id===open?`<div class="two"><div class="out"><div class="oh"><span><span class="ab a">A</span> agent's last message</span><span>copy</span></div><pre>${outA}</pre></div><div class="out"><div class="oh"><span><span class="ab b">B</span> attempt 4 of 4 · diff against A</span><span>copy</span></div><pre>${outB}</pre></div></div>`:'')).join('')}
+
+function canvasFor(side){
+  const saved=nodes.map(n=>({...n}))
+  nodes.forEach(n=>{const r=cmp.find(c=>c.id===n.id)[side];n.st=r[0];n.tm=r[2];n.c=r[3];n.a=r[1]==='×1'?'':r[1]})
+  const h=canvasHtml()
+  saved.forEach((o,i)=>Object.assign(nodes[i],o))
+
+  return h
+}
+const canvasA=()=>canvasFor('a'), canvasB=()=>canvasFor('b')
+const twoCanvases=()=>`<div class="cvs"><div><span class="lab"><span class="ab a">A</span>${pair.a.id} · ${pair.a.v}</span><div class="cv">${canvasA()}</div></div><div><span class="lab"><span class="ab b">B</span>${pair.b.id} · ${pair.b.v}</span><div class="cv">${canvasB()}</div></div></div>`
+const tickList=()=>'<div class="hd"><span>Runs</span><span style="color:var(--pri)">2 ticked · <b>Compare</b></span></div>'+[
+  {s:"run",f:"ticket-to-pr",k:"PROJ-14",t:"Add CSV export",ago:"now",c:"$1.20"},
+  {s:"err",f:"ticket-to-pr",k:"PROJ-9",t:"Paginate search",ago:"08:12",c:"$9.80",tk:"b"},
+  {s:"ok",f:"pr-merge",k:"#88",t:"Merge after approval",ago:"07:58",c:"$0.40"},
+  {s:"ok",f:"ticket-to-pr",k:"PROJ-7",t:"Add rate limits",ago:"07:20",c:"$3.10",tk:"a"},
+  {s:"wait",f:"ticket-to-pr",k:"PROJ-10",t:"Rename billing plans",ago:"06:55",c:"$2.02"}
+].map(r=>`<div class="r${r.tk?' paired '+(r.tk==='b'?'b':''):''}"><span class="tick${r.tk?' on':''}">${r.tk?r.tk.toUpperCase():''}</span><span class="dot d-${r.s}"></span><div><b>${r.f} <span class="mut" style="font-weight:400">${r.k}</span></b><small>${r.t}</small></div><div class="rt">${r.ago}<br>${r.c}</div></div>`).join('')
+
+function wireCmp(app,{tabs,seg}={}){
+  app.querySelectorAll('[data-ticklist]').forEach(e=>e.innerHTML=tickList())
+  app.querySelectorAll('[data-cmphead]').forEach(e=>e.innerHTML=cmpHead(seg))
+  app.querySelectorAll('[data-cmpcanvas]').forEach(e=>e.innerHTML=twoCanvases())
+  if(tabs)app.querySelectorAll('[data-flowpair]').forEach(e=>e.remove())
+  const draw=open=>{app.querySelectorAll('[data-cmprows]').forEach(e=>e.innerHTML=cmpRows(open));app.querySelectorAll('.node').forEach(n=>n.classList.toggle('sel',n.dataset.node===open));bind()}
+  const show=t=>{app.querySelectorAll('[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));if(tabs)app.querySelectorAll('[data-pane]').forEach(p=>p.classList.toggle('hide',p.dataset.pane!==t))}
+  function bind(){
+    app.querySelectorAll('.cr[data-node]').forEach(e=>e.onclick=()=>draw(e.dataset.node))
+    app.querySelectorAll('.node').forEach(e=>e.onclick=()=>{if(tabs)show('logs');draw(e.dataset.node)})
+  }
+  app.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>show(b.dataset.tab))
+  draw('review')
+}
+wireCmp(document.getElementById('cmpA'),{tabs:true})
+wireCmp(document.getElementById('cmpC'),{seg:true})
+
+const B1=document.getElementById('cmpB1')
+B1.querySelector('[data-tickstream]').innerHTML=[
+  {s:"run",k:"PROJ-14",t:"Add CSV export",ago:"08:31:02",c:"$1.20"},
+  {s:"err",k:"PROJ-9",t:"Paginate search",ago:"08:12:00",c:"$9.80",tk:"b"},
+  {s:"ok",k:"PROJ-11",t:"Retry uploads",ago:"07:40:10",c:"$4.10"},
+  {s:"ok",k:"PROJ-7",t:"Add rate limits",ago:"07:20:00",c:"$3.10",tk:"a"},
+  {s:"wait",k:"PROJ-10",t:"Rename billing plans",ago:"06:55:00",c:"$2.02"}
+].map(r=>`<div class="runrow${r.tk?' paired '+(r.tk==='b'?'b':''):''}" style="grid-template-columns:18px 74px 18px 1fr auto"><span class="tick${r.tk?' on':''}">${r.tk?r.tk.toUpperCase():''}</span><span class="t">${r.ago}</span><span class="dot d-${r.s}" style="margin:0"></span><span><b>ticket-to-pr</b> <span class="mono" style="background:var(--b3);padding:1px 5px;border-radius:4px">${r.k}</span> ${r.t}</span><span class="rr"><span>${r.c}</span><button class="btn">⬡ Flow</button></span></div>`).join('')
+const B2=document.getElementById('cmpB2')
+wireCmp(B2)
+B2.querySelector('[data-stackcanvas]').innerHTML=`<div style="position:relative;border-bottom:1px solid var(--b3)"><span class="lab" style="position:absolute;left:10px;top:8px;z-index:2;font-size:12.5px"><span class="ab a">A</span> ${pair.a.id}</span><div class="cv" style="zoom:.62">${canvasA()}</div></div><div style="position:relative"><span class="lab" style="position:absolute;left:10px;top:8px;z-index:2;font-size:12.5px"><span class="ab b">B</span> ${pair.b.id}</span><div class="cv" style="zoom:.62">${canvasB()}</div></div>`
+B2.querySelector('[data-flowpair]').onclick=()=>B2.querySelector('[data-drawer]').classList.remove('hide')
+B2.querySelector('[data-close]').onclick=()=>B2.querySelector('[data-drawer]').classList.add('hide')
+</script>
+</body>
+</html>

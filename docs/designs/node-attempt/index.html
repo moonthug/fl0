@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fl0 Node logs: input, process, output</title>
+<style>
+:root{color-scheme:dark;--bg:#111113;--b2:#18181b;--b3:#2a2a2f;--ink:#ececf1;--mut:#9a9aa6;--pri:#8592ff;--sec:#4fc1c6;--ok:#7be0a6;--warn:#f7e463;--err:#ff6b4e;--gate:#f5a24b;--hum:#e58fd0}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.band{padding:clamp(28px,4vw,56px) max(4vw,16px)}
+.in{max-width:1400px;margin:0 auto}
+h1{font-size:clamp(32px,4.4vw,46px);line-height:1.05;margin:0 0 12px;letter-spacing:-.01em}
+h2{font-size:clamp(24px,2.6vw,30px);line-height:1.1;margin:0 0 8px}
+h3{font-size:17px;margin:0 0 8px}
+p{max-width:74ch;margin:0 0 12px}
+.lede{color:var(--mut);font-size:17px}
+.mut{color:var(--mut)} .small{font-size:13px;color:var(--mut)}
+code,.mono{font:13px ui-monospace,SFMono-Regular,Menlo,monospace}
+code{background:var(--b3);padding:1px 5px;border-radius:4px}
+nav.toc{position:sticky;top:0;z-index:5;display:flex;gap:18px;overflow-x:auto;padding:12px max(4vw,16px);border-bottom:1px solid var(--b3);background:var(--b2);font-size:14px}
+nav.toc a{flex:none;color:var(--ink);text-decoration:none;opacity:.8}
+.badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:1px 7px;border-radius:99px;background:var(--b3);white-space:nowrap}
+.badge.err{background:#3a1d18;color:var(--err)} .badge.ok{background:#173226;color:var(--ok)} .badge.wait{background:#3a3418;color:var(--warn)} .badge.new{background:#1d2140;color:var(--pri)}
+.pick{display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px;background:var(--pri);color:#0b0b14;margin-left:8px;vertical-align:middle}
+table.map{border-collapse:collapse;width:100%;margin-top:12px;font-size:14px}
+table.map td,table.map th{padding:9px 10px;border-bottom:1px solid var(--b3);text-align:left;vertical-align:top}
+table.map th{color:var(--mut);font-weight:600;font-size:13px}
+.yes{color:var(--ok)} .no{color:var(--err)}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px;margin-top:16px}
+.card{background:var(--b2);border:1px solid var(--b3);border-radius:10px;padding:16px 18px}
+.card h3 span{color:var(--pri)}
+ul.pc{margin:6px 0 0;padding-left:18px} ul.pc li{margin:2px 0}
+.pro{color:var(--ok)} .con{color:var(--err)}
+
+/* app */
+.app{margin-top:22px;border:1px solid var(--b3);border-radius:10px;background:var(--bg);overflow:hidden;box-shadow:0 30px 80px -30px #000;font-size:14px}
+.bar{display:flex;align-items:center;gap:14px;padding:9px 14px;background:var(--b2);border-bottom:1px solid var(--b3)}
+.logo{font-weight:800;letter-spacing:-.02em}
+.folder{font:12px ui-monospace,Menlo,monospace;background:var(--b3);padding:2px 8px;border-radius:5px}
+.tabs{display:flex;gap:4px} .tabs span{padding:5px 11px;border-radius:6px;color:var(--mut)} .tabs .on{background:var(--b3);color:var(--ink)}
+.rh{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--b3);flex-wrap:wrap}
+.rh h4{margin:0;font-size:15px}
+.key{font:12px ui-monospace,Menlo,monospace;background:var(--b3);padding:1px 6px;border-radius:4px}
+.sp{margin-left:auto;display:flex;align-items:center;gap:12px;color:var(--mut);font-variant-numeric:tabular-nums}
+.btn{background:var(--b3);border:0;color:var(--ink);font:inherit;font-size:13px;padding:5px 10px;border-radius:6px;cursor:pointer}
+.tabline{display:flex;gap:2px;padding:0 16px;border-bottom:1px solid var(--b3)}
+.tabline button{background:none;border:0;border-bottom:2px solid transparent;color:var(--mut);padding:9px 12px;font:inherit;font-size:13px;cursor:pointer}
+.tabline button.on{color:var(--ink);border-color:var(--pri)}
+.dot{width:10px;height:10px;border-radius:99px;display:inline-block}
+.d-ok{background:var(--ok)} .d-err{background:var(--err)}
+
+.nl{display:grid;grid-template-columns:74px 18px minmax(150px,1.3fr) 70px 70px 40px minmax(0,2.6fr) 16px;gap:10px;align-items:center;padding:8px 16px;border-bottom:1px solid var(--b3);cursor:pointer;font-variant-numeric:tabular-nums}
+.nl:hover{background:#17171c}
+.nl.open{background:#1d1e2b;box-shadow:inset 3px 0 0 var(--pri)}
+.nl .t{color:var(--mut);font:12px ui-monospace,Menlo,monospace}
+.why{color:var(--err);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.okt{color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ico{width:18px;height:18px;border-radius:4px;display:inline-grid;place-items:center;font-size:11px;font-weight:700;color:#0b0b14;margin-right:6px;vertical-align:-3px}
+.i-ag{background:var(--pri)} .i-gate{background:var(--gate)} .i-st{background:var(--sec)} .i-tr{background:var(--mut)} .i-hum{background:var(--hum)} .i-dec{background:var(--warn)}
+.st.ok{color:var(--ok)} .st.err{color:var(--err)}
+
+/* the node detail */
+.nd{margin:0 16px 14px 118px;border:1px solid var(--b3);border-radius:10px;background:#0d0d10;overflow:hidden}
+.ndh{display:flex;align-items:center;gap:10px;padding:8px 12px;border-bottom:1px solid var(--b3);flex-wrap:wrap}
+.att{display:inline-flex;border:1px solid var(--b3);border-radius:7px;overflow:hidden}
+.att button{background:none;border:0;color:var(--mut);padding:4px 10px;font:inherit;font-size:12.5px;cursor:pointer;display:flex;gap:5px;align-items:center}
+.att button.on{background:var(--b3);color:var(--ink)}
+.att .x{color:var(--err)} .att .v{color:var(--ok)}
+.iop{display:inline-flex;gap:2px;background:var(--b2);border-radius:8px;padding:2px}
+.iop button{background:none;border:0;color:var(--mut);padding:5px 12px;border-radius:6px;font:inherit;font-size:13px;cursor:pointer;display:flex;gap:6px;align-items:center}
+.iop button.on{background:var(--b3);color:var(--ink)}
+.iop .n{font-size:11px;opacity:.7}
+.ndb{padding:0;max-height:440px;overflow:auto}
+.kv{display:grid;grid-template-columns:150px 1fr;gap:6px 14px;padding:12px;font-size:13px}
+.kv .k{color:var(--mut)}
+.src{font:12px ui-monospace,Menlo,monospace;color:var(--sec);border-bottom:1px dashed #4fc1c688;cursor:pointer}
+.mask{font:12px ui-monospace,Menlo,monospace;background:var(--b3);padding:0 6px;border-radius:4px;color:var(--mut)}
+pre.blk{margin:0;padding:12px;font:12.5px/1.6 ui-monospace,Menlo,monospace;white-space:pre-wrap;color:#d8d8e0;border-top:1px solid var(--b3)}
+pre.blk .v{color:var(--sec);background:#4fc1c61a;border-radius:3px}
+pre.blk .e{color:var(--err)} pre.blk .w{color:var(--warn)} pre.blk .g{color:var(--ok)}
+.sect{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;color:var(--mut);font-size:12px;border-top:1px solid var(--b3);background:#111115}
+.sect:first-child{border-top:0}
+
+/* process timeline */
+.pfilter{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--b3);align-items:center;flex-wrap:wrap}
+.chip{border:1px solid var(--b3);border-radius:99px;padding:1px 9px;font-size:12px;color:var(--mut);cursor:pointer}
+.chip.on{border-color:var(--pri);color:var(--ink)}
+.pe{display:grid;grid-template-columns:58px 22px 1fr 64px;gap:8px;padding:6px 12px;border-bottom:1px solid #1f1f24;align-items:start;font-size:13px}
+.pe .ts{color:var(--mut);font:11.5px ui-monospace,Menlo,monospace;padding-top:2px}
+.pe .dur{color:var(--mut);font:11.5px ui-monospace,Menlo,monospace;text-align:right;padding-top:2px}
+.pe .g{font-size:12px;text-align:center;padding-top:1px}
+.pe.say .g{color:var(--pri)} .pe.tool .g{color:var(--sec)} .pe.err .g{color:var(--err)} .pe.out .g{color:var(--mut)}
+.pe .tl{font:12.5px ui-monospace,Menlo,monospace}
+.pe .tl b{color:var(--sec);font-weight:600}
+.pe .res{margin-top:4px;font:12px/1.5 ui-monospace,Menlo,monospace;color:var(--mut);white-space:pre-wrap;border-left:2px solid var(--b3);padding-left:8px}
+.pe.err .res{color:var(--err);border-color:var(--err)}
+.pe.out .tl{color:#cfcfd8;white-space:pre-wrap}
+.pe.out.stderr .tl{color:var(--err)}
+.fold{padding:5px 12px;color:var(--mut);font-size:12px;border-bottom:1px solid #1f1f24;cursor:pointer}
+.tokbar{display:flex;gap:16px;padding:8px 12px;border-top:1px solid var(--b3);color:var(--mut);font:12px ui-monospace,Menlo,monospace;background:#111115;position:sticky;bottom:0}
+
+/* output */
+.port{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--b3);flex-wrap:wrap}
+.port .to{border:1px solid var(--b3);border-radius:6px;padding:2px 8px;font-size:13px}
+.json .k{color:#b7c0ff} .json .s{color:#c7e8a8} .json .n{color:var(--warn)} .json .b{color:var(--hum)}
+.failbox{margin:12px;border:1px solid #ff6b4e66;background:#2a1512;border-radius:8px;padding:10px 12px}
+.failbox b{color:var(--err)}
+
+/* variant layouts */
+.cols{display:grid;grid-template-columns:1fr 1.5fr 1fr;min-height:320px}
+.cols>div{border-right:1px solid var(--b3);overflow:auto;max-height:420px}
+.cols>div:last-child{border-right:0}
+.colh{padding:7px 12px;border-bottom:1px solid var(--b3);font-size:12px;color:var(--mut);display:flex;justify-content:space-between;background:#111115;position:sticky;top:0}
+.seq .sect{position:sticky;top:0;z-index:1}
+.diff .del{background:#3a1d1888;display:block} .diff .add{background:#17322688;display:block}
+.typesw{display:flex;gap:6px;flex-wrap:wrap;margin-top:14px}
+.typesw button{background:var(--b2);border:1px solid var(--b3);color:var(--ink);border-radius:8px;padding:6px 12px;font:inherit;font-size:14px;cursor:pointer;display:flex;gap:6px;align-items:center}
+.typesw button.on{border-color:var(--pri);background:#1d1e2b}
+</style>
+</head>
+<body>
+<nav class="toc">
+  <a href="#why">Why</a><a href="#data">What's recorded</a><a href="#main">The Node panel</a><a href="#types">Per Node type</a><a href="#layouts">Layouts</a><a href="#attempts">Attempts</a><a href="#details">Details</a><a href="#plan">Build</a>
+</nav>
+
+<section class="band" id="why"><div class="in">
+  <h1>A Node's input, process and output</h1>
+  <p style="border:1px solid var(--pri);background:#1d1e2b;border-radius:8px;padding:10px 14px;max-width:none"><b>Chosen: layout i · Tabs</b> (FL0-215). Layouts ii and iii are kept for the record; don't build them.</p>
+  <p class="lede">On the Run's Logs tab (design A of <i>Runs and Logs, one page</i>), opening a Node's row shows one attempt of that Node in three parts: <b>Input</b>, what it was given, <b>Process</b>, what it did, and <b>Output</b>, what it gave back and where the Run went next. Today the row shows only the last message or command output, so "why did it do that?" means guessing what the prompt said.</p>
+  <div class="grid2">
+    <div class="card"><h3>⇥ Input</h3><p class="mut" style="margin:0">The prompt, command or op exactly as it ran, with every <code>{{template}}</code> filled in and traced to where it came from. Secrets masked.</p></div>
+    <div class="card"><h3>⋯ Process</h3><p class="mut" style="margin:0">What happened, in order: the agent's messages and tool calls, or a command's stdout and stderr, with times, and filters to jump to errors.</p></div>
+    <div class="card"><h3>⇤ Output</h3><p class="mut" style="margin:0">The structured output, the port it took and the Node it went to; or the failure, its cause and what the retry does next. Cost and tokens.</p></div>
+  </div>
+  <p class="small" style="margin-top:14px">Examples are made up: <code>ticket-to-pr</code>, <code>PROJ-12</code>, <code>acme/widgets</code>.</p>
+</div></section>
+
+<section class="band" id="data" style="background:var(--b2)"><div class="in">
+  <h2>What fl0 records today</h2>
+  <table class="map">
+    <tr><th></th><th>Recorded?</th><th>From</th><th>Needs</th></tr>
+    <tr><td>⇥ Input</td><td class="no">✗ no</td><td><code>node.started</code> holds only the Node's id</td><td><span class="badge new">new</span> <code>node.started</code> carries the attempt's resolved input, redacted like the rest of the log</td></tr>
+    <tr><td>⋯ Process</td><td class="yes">✓ yes</td><td><code>node.log</code>: <code>text</code>, <code>tool</code>, <code>tool-result</code>, <code>output</code> (stdout / stderr)</td><td><span class="badge new">new</span> each entry gets its time (<code>at</code> is on the event row already) and a tool call's duration</td></tr>
+    <tr><td>⇤ Output</td><td class="yes">✓ yes</td><td><code>node.finished</code> (output, port, cost, tokens), <code>node.failed</code>, <code>node.retrying</code></td><td>—</td></tr>
+    <tr><td>Attempts</td><td class="yes">✓ partly</td><td><code>node.retrying</code> splits attempts</td><td>input per attempt shows what changed between them</td></tr>
+  </table>
+</div></section>
+
+<section class="band" id="main"><div class="in">
+  <h2>The Node panel<span class="pick">recommended layout</span></h2>
+  <p>The Node's row opens to a panel with its <b>attempts</b> on the left and <b>Input · Process · Output</b> on the right. Which part opens first depends on how the Node ended: a failed Node opens on Process at the error, a finished one on Output, and one still running on Process, following live.</p>
+  <p class="small">Try it: switch parts and attempts, click a cyan <span class="src">{{source}}</span>, or filter the Process.</p>
+
+  <div class="app" id="main-app">
+    <div class="bar"><span class="logo">fl0</span><span class="folder">widgets</span><div class="tabs"><span>Flows</span><span>Editor</span><span class="on">Runs</span></div></div>
+    <div class="rh"><span class="dot d-err"></span><h4>ticket-to-pr</h4><span class="key">PROJ-12</span><span>Retry uploads on timeout</span><span class="badge err">failed</span><div class="sp"><span>11m 51s</span><span>$5.55 / $13</span><button class="btn">↻ Retry</button></div></div>
+    <div class="tabline"><button class="on">Logs</button><button>Flow</button></div>
+    <div data-rows></div>
+  </div>
+</div></section>
+
+<section class="band" id="types" style="background:#0d0d10"><div class="in">
+  <h2>What each part holds, per Node type</h2>
+  <p>The three parts are the same everywhere; what goes in them depends on the Node.</p>
+  <div class="typesw" data-typesw></div>
+  <div class="app" id="type-app"><div data-type-panel></div></div>
+  <table class="map" style="margin-top:22px">
+    <tr><th>Node</th><th>⇥ Input</th><th>⋯ Process</th><th>⇤ Output</th></tr>
+    <tr><td><span class="ico i-ag">✳</span>Agent</td><td>Prompt as sent; model, tools, skills, budget, workspace; rework feedback on later attempts</td><td>Messages, tool calls with their results and times, tokens as they add up</td><td>Structured output against its schema; port; cost, tokens, cache rate</td></tr>
+    <tr><td><span class="ico i-gate">⛉</span>Gate / Command</td><td>Command as run, working directory, env names (values masked), timeout</td><td>stdout and stderr interleaved, with times; exit code</td><td>pass / fail port, exit code, the lines that decided it</td></tr>
+    <tr><td><span class="ico i-st">⇪</span>Store (Adapter op)</td><td>Adapter, op and its input fields, filled in</td><td>Calls made (e.g. <code>gh api …</code>), retries, rate-limit waits</td><td>Op output (e.g. PR number and URL)</td></tr>
+    <tr><td><span class="ico i-dec">?</span>Decision</td><td>The rule and the values it read</td><td>— (instant)</td><td>Which way it went, and why in one line</td></tr>
+    <tr><td><span class="ico i-hum">☺</span>Human</td><td>Question, options, channels asked, deadline</td><td>Asked in Rocket.Chat · itsaplan; reminders</td><td>The answer, who gave it, where, and when</td></tr>
+  </table>
+</div></section>
+
+<section class="band" id="layouts"><div class="in">
+  <h2>Three ways to lay out the parts</h2>
+  <p>The same content, laid out three ways. <b>Tabs</b> (above) is recommended: it's the only one that gives the Process its full width.</p>
+
+  <h3 style="margin-top:26px">i · Tabs <span class="pick">recommended</span></h3>
+  <p class="mut">Shown in the Node panel above. One part at a time, full width; keys <code>1</code> <code>2</code> <code>3</code>.</p>
+  <div class="grid2" style="margin-top:6px"><div class="card"><ul class="pc"><li class="pro">Process gets the whole width, which long logs need</li><li class="pro">The part that matters opens first</li></ul></div><div class="card"><ul class="pc"><li class="con">Input and Output aren't side by side; "why this output?" is two clicks</li></ul></div></div>
+
+  <h3 style="margin-top:30px">ii · Three columns</h3>
+  <p class="mut">Input → Process → Output, left to right, each scrolling on its own.</p>
+  <div class="app"><div class="nd" style="margin:14px"><div class="ndh" data-head-cols></div><div class="cols" data-cols></div></div></div>
+  <div class="grid2" style="margin-top:6px"><div class="card"><ul class="pc"><li class="pro">Everything at once; reads like the Node itself</li></ul></div><div class="card"><ul class="pc"><li class="con">Each column is narrow; stdout and diffs wrap badly</li><li class="con">Doesn't fit below 1280px</li></ul></div></div>
+
+  <h3 style="margin-top:30px">iii · One sequence</h3>
+  <p class="mut">One scroll: the Input at the top, the Process in the middle and the Output at the end, with sticky section headers to jump between them.</p>
+  <div class="app"><div class="nd seq" style="margin:14px"><div class="ndh" data-head-seq></div><div class="ndb" data-seq style="max-height:380px"></div></div></div>
+  <div class="grid2" style="margin-top:6px"><div class="card"><ul class="pc"><li class="pro">Reads as a story; easy to copy whole</li><li class="pro">Ctrl-F finds anything</li></ul></div><div class="card"><ul class="pc"><li class="con">A long Process pushes the Output far down</li></ul></div></div>
+</div></section>
+
+<section class="band" id="attempts" style="background:var(--b2)"><div class="in">
+  <h2>Attempts, and what changed between them</h2>
+  <p>A Node that ran more than once has a chip for each attempt in its header (<span class="mono">1 ✕ · 2 ✕ · 3 ✕</span>). Picking a later attempt adds <b>Δ vs attempt 2</b> to its Input, a line diff of what it was given this time. Usually that's the reviewer's feedback added to the prompt. This is often the quickest way to see why an attempt went round again.</p>
+  <div class="app"><div class="nd" style="margin:14px"><div class="ndh"><span><span class="ico i-ag">✳</span><b>Code review</b></span><span class="att"><button><span class="x">✕</span> 1</button><button><span class="x">✕</span> 2</button><button class="on"><span class="x">✕</span> 3</button></span><span class="iop"><button class="on">⇥ Input</button><button>⋯ Process</button><button>⇤ Output</button></span><span class="sp"><label class="chip on">Δ vs attempt 2</label></span></div>
+  <div class="sect">prompt · 41 lines · <span>2 lines added, 1 changed since attempt 2</span></div>
+  <pre class="blk diff">Review the change on branch <span class="v">fl0/proj-12</span> against the ticket.
+
+Ticket: <span class="v">PROJ-12 Retry uploads on timeout</span>
+…
+<span class="del">Previous review asked for: a ceiling on the back-off.</span><span class="add">Previous review asked for: a ceiling on the back-off, and a test
+that fakes the timer and checks the waits are 1s, 2s, 4s and stop at 30s.</span><span class="add">The builder replied: "added the ceiling; the test is in retry.test.ts".</span>
+Reply with { approved, findings[] }.</pre></div></div>
+</div></section>
+
+<section class="band" id="details"><div class="in">
+  <h2>Details worth getting right</h2>
+  <div class="grid2">
+    <div class="card"><h3><span>1</span> · Trace every value</h3><p class="mut">Filled-in values are tinted. Hovering one names its template, e.g. <span class="src">{{nodes.triage.output.plan}}</span>, and clicking opens that Node's Output. Values from the trigger link to the ticket or PR.</p></div>
+    <div class="card"><h3><span>2</span> · Secrets stay masked</h3><p class="mut">Inputs are recorded through the same redaction as the logs: <span class="mask">GH_TOKEN ••••</span>. Only env <i>names</i> are kept, never values.</p></div>
+    <div class="card"><h3><span>3</span> · Long things fold</h3><p class="mut">Tool results over 12 lines fold to their first and last lines (<i>show all 214 lines</i>). Runs of reads fold to "8 reads" and open on click.</p></div>
+    <div class="card"><h3><span>4</span> · Filters on Process</h3><p class="mut"><span class="chip on">all</span> <span class="chip">said</span> <span class="chip">tools</span> <span class="chip">errors 2</span> <span class="chip">stderr</span>, plus search, and <b>↓ first error</b> to jump straight to it.</p></div>
+    <div class="card"><h3><span>5</span> · Live while running</h3><p class="mut">A running Node's Process follows the newest line. Scrolling up stops following, and a "↓ 6 new" pill brings it back, as the Logs page does now.</p></div>
+    <div class="card"><h3><span>6</span> · Copy as text</h3><p class="mut">Each part has <b>copy</b>, which copies plain text or JSON, ready to paste into a ticket or a prompt. Process copies as a transcript.</p></div>
+    <div class="card"><h3><span>7</span> · Links in</h3><p class="mut"><code>#/runs/&lt;run&gt;?node=review&amp;attempt=3&amp;part=input</code> opens exactly here, so Run doctor and PR comments can link to the line that broke.</p></div>
+    <div class="card"><h3><span>8</span> · Same panel everywhere</h3><p class="mut">The Editor's Inspector (a Node's Run tab) and Compare's opened rows use this same panel, so a Node's attempt looks the same wherever you meet it.</p></div>
+  </div>
+</div></section>
+
+<section class="band" id="plan" style="background:var(--b2)"><div class="in">
+  <h2>Build steps</h2>
+  <ol>
+    <li><b>Engine:</b> <code>node.started</code> records each attempt's resolved input (an agent's prompt and settings, a command and its cwd and env names, an op's input), through the log's redaction. <code>node.log</code> tool calls get their durations. Older Runs show "input not recorded" in the Input tab.</li>
+    <li><b>API:</b> a Node's attempts with their input, log and outcome, a page at a time (ADR 0022).</li>
+    <li><b>Canvas:</b> the Node panel, using tabs (layout i): attempt chips, Input / Process / Output, the part that opens first, and copy.</li>
+    <li><b>Canvas:</b> tracing values to their source, Δ against the previous attempt, Process filters and folding.</li>
+    <li><b>Canvas:</b> the Inspector and Compare use the same panel; links open at a Node, attempt and part.</li>
+  </ol>
+  <p class="small">The input record is a format change that's hard to take back once Runs carry it, so step 1 gets an ADR.</p>
+</div></section>
+
+<script>
+/* ---------- data ---------- */
+const rows=[
+  {id:"triage",t:"08:13:41",st:"ok",i:"ag",ic:"✳",n:"Triage",tm:"1m 10s",c:"$0.42",a:"",why:"clear enough to build"},
+  {id:"build",t:"08:14:51",st:"ok",i:"ag",ic:"✳",n:"Build",tm:"6m 02s",c:"$3.80",a:"",why:"3 files changed"},
+  {id:"tests",t:"08:20:53",st:"ok",i:"gate",ic:"⛉",n:"Tests pass",tm:"1m 14s",c:"—",a:"",why:"212 passed"},
+  {id:"review",t:"08:22:07",st:"err",i:"ag",ic:"✳",n:"Code review",tm:"2m 02s",c:"$0.77",a:"×3",why:"out of tries: still asks for a test of the retry back-off"},
+  {id:"pr",t:"—",st:"skip",i:"st",ic:"⇪",n:"Open PR",tm:"",c:"",a:"",why:"not reached"}
+]
+const P={}
+P.review={
+  head:`<span class="ico i-ag">✳</span><b>Code review</b><span class="mut">agent</span>`,
+  attempts:[["x","1"],["x","2"],["x","3"]],
+  input:`<div class="kv"><span class="k">model</span><span class="mono">claude-sonnet-5-5</span><span class="k">tools</span><span class="mono">Read · Grep · Glob · Bash(git diff:*)</span><span class="k">skills</span><span class="mono">code-review</span><span class="k">budget</span><span class="mono">$1.00 a try · 3 tries</span><span class="k">workspace</span><span class="mono">fl0/proj-12 · read-only</span><span class="k">env</span><span><span class="mask">GH_TOKEN ••••</span> <span class="mask">ITSAPLAN_TOKEN ••••</span></span></div>
+<div class="sect"><span>prompt · 41 lines · as sent</span><span>copy</span></div>
+<pre class="blk">Review the change on branch <span class="v" title="{{run.branch}}">fl0/proj-12</span> against the ticket.
+
+Ticket: <span class="v" title="{{trigger.issue.key}} {{trigger.issue.title}}">PROJ-12 Retry uploads on timeout</span>
+Plan:   <span class="v" title="{{nodes.triage.output.plan}}">cap the upload retry back-off at 30s; add a test for the waits</span>
+
+Changed files:
+<span class="v" title="{{nodes.build.output.files}}">src/upload/retry.ts, src/upload/retry.test.ts, CHANGELOG.md</span>
+
+Previous review asked for: <span class="v" title="{{nodes.review.output.findings}}">a ceiling on the back-off, and a test that fakes the
+timer and checks the waits are 1s, 2s, 4s and stop at 30s.</span>
+
+Reply with { approved, findings[] }.</pre>
+<div class="sect"><span>sources</span><span></span></div>
+<div class="kv"><span class="k">run.branch</span><span class="src">{{run.branch}}</span><span class="k">ticket</span><span class="src">{{trigger.issue}} → PROJ-12 ↗</span><span class="k">plan</span><span class="src">{{nodes.triage.output.plan}} → Triage ⇤</span><span class="k">files</span><span class="src">{{nodes.build.output.files}} → Build ⇤</span><span class="k">feedback</span><span class="src">{{nodes.review.output.findings}} → attempt 2 ⇤</span></div>`,
+  process:`<div class="pfilter"><span class="chip on">all 24</span><span class="chip">said 4</span><span class="chip">tools 18</span><span class="chip">errors 1</span><span class="chip" style="margin-left:auto;border-color:var(--err);color:var(--err)">↓ first error</span><span class="chip">⌕ search</span></div>
+<div class="pe say"><span class="ts">+0.0s</span><span class="g">✳</span><div>I'll check the back-off ceiling and whether a test covers the waits.</div><span class="dur"></span></div>
+<div class="pe tool"><span class="ts">+2.1s</span><span class="g">⚒</span><div class="tl"><b>Bash</b> git diff main -- src/upload<div class="res">@@ retry.ts @@
+-  const wait = base * 2 ** attempt
++  const wait = Math.min(base * 2 ** attempt, MAX_WAIT_MS)
+… 38 more lines</div></div><span class="dur">0.4s</span></div>
+<div class="fold">▸ 8 reads: retry.ts, retry.test.ts, upload.ts, config.ts, …</div>
+<div class="pe tool"><span class="ts">+31s</span><span class="g">⚒</span><div class="tl"><b>Grep</b> "useFakeTimers" in src/upload<div class="res">no matches</div></div><span class="dur">0.1s</span></div>
+<div class="pe tool err"><span class="ts">+33s</span><span class="g">✕</span><div class="tl"><b>Bash</b> pnpm vitest run src/upload/retry.test.ts<div class="res">blocked: Bash(pnpm:*) is not in this Node's tools</div></div><span class="dur">0.0s</span></div>
+<div class="pe say"><span class="ts">+41s</span><span class="g">✳</span><div>The ceiling is there (MAX_WAIT_MS = 30 000), but no test fakes the timer: <span class="mono">retry.test.ts</span> only checks that it retries, not how long it waits.</div><span class="dur"></span></div>
+<div class="pe say"><span class="ts">+1m 58s</span><span class="g">✳</span><div>Not approved: one finding stands from attempt 2.</div><span class="dur"></span></div>
+<div class="tokbar"><span>in 48.2k</span><span>out 1.9k</span><span>cache 71%</span><span>$0.77 of $1.00</span><span style="margin-left:auto">2m 02s</span></div>`,
+  output:`<div class="port"><span class="badge err">failed</span><span>out of tries (3 of 3)</span><span class="mut">→</span><span class="to">fail port → <b>Tell ticket</b></span><span class="sp"><span class="mono">$0.77 · in 48.2k · out 1.9k</span></span></div>
+<div class="failbox"><b>Why:</b> the review still asks for a test of the retry back-off after 3 tries.<br><span class="mut">cause</span> <span class="mono">agent:not-approved</span> · <span class="mut">retry policy</span> <span class="mono">rework ×3, then fail</span></div>
+<div class="sect"><span>structured output · matches its schema ✓</span><span>copy</span></div>
+<pre class="blk json">{
+  <span class="k">"approved"</span>: <span class="b">false</span>,
+  <span class="k">"findings"</span>: [
+    { <span class="k">"file"</span>: <span class="s">"src/upload/retry.test.ts"</span>, <span class="k">"line"</span>: <span class="n">12</span>,
+      <span class="k">"say"</span>: <span class="s">"No test fakes the timer; check the waits are 1s, 2s, 4s and stop at 30s."</span> }
+  ]
+}</pre>`
+}
+P.tests={
+  head:`<span class="ico i-gate">⛉</span><b>Tests pass</b><span class="mut">gate · command</span>`,attempts:[["v","1"]],
+  input:`<div class="kv"><span class="k">command</span><span class="mono">pnpm typecheck &amp;&amp; pnpm test</span><span class="k">cwd</span><span class="mono">~/…/worktrees/fl0-proj-12</span><span class="k">timeout</span><span class="mono">15m</span><span class="k">env</span><span><span class="mask">CI=1</span> <span class="mask">NODE_OPTIONS ••••</span></span><span class="k">passes when</span><span class="mono">exit 0</span></div>`,
+  process:`<div class="pfilter"><span class="chip on">all</span><span class="chip">stdout</span><span class="chip">stderr 0</span><span class="chip" style="margin-left:auto">⌕ search</span></div>
+<div class="pe out"><span class="ts">+0.0s</span><span class="g">›</span><div class="tl">$ turbo run typecheck</div><span class="dur"></span></div>
+<div class="pe out"><span class="ts">+18s</span><span class="g">›</span><div class="tl"> Tasks:    8 successful, 8 total</div><span class="dur"></span></div>
+<div class="fold">▸ 180 lines of test output</div>
+<div class="pe out"><span class="ts">+1m 12s</span><span class="g">›</span><div class="tl"> Test Files  38 passed (38)
+      Tests  212 passed (212)</div><span class="dur"></span></div>
+<div class="tokbar"><span>exit 0</span><span style="margin-left:auto">1m 14s</span></div>`,
+  output:`<div class="port"><span class="badge ok">passed</span><span class="mut">→</span><span class="to">pass port → <b>Code review</b></span></div>
+<div class="sect"><span>output</span><span>copy</span></div><pre class="blk json">{ <span class="k">"exitCode"</span>: <span class="n">0</span>, <span class="k">"stdout"</span>: <span class="s">"… 212 passed (212)"</span> }</pre>`
+}
+P.pr={
+  head:`<span class="ico i-st">⇪</span><b>Open PR</b><span class="mut">store · github.openPullRequest</span>`,attempts:[["v","1"]],
+  input:`<div class="kv"><span class="k">adapter · op</span><span class="mono">github · openPullRequest</span><span class="k">repo</span><span class="mono">acme/widgets</span><span class="k">head</span><span class="v mono" title="{{run.branch}}">fl0/proj-12</span><span class="k">title</span><span class="v" title="{{trigger.issue.key}} {{trigger.issue.title}}">PROJ-12 Retry uploads on timeout</span><span class="k">body</span><span class="mono mut">from {{nodes.build.output.summary}} · 24 lines ▸</span></div>`,
+  process:`<div class="pe tool"><span class="ts">+0.0s</span><span class="g">⚒</span><div class="tl"><b>gh</b> api POST repos/acme/widgets/pulls<div class="res">201 Created</div></div><span class="dur">0.8s</span></div>
+<div class="pe tool"><span class="ts">+0.9s</span><span class="g">⚒</span><div class="tl"><b>gh</b> api POST …/pulls/88/requested_reviewers<div class="res">422 · retried after 2s → 201</div></div><span class="dur">2.6s</span></div>`,
+  output:`<div class="port"><span class="badge ok">finished</span><span class="mut">→</span><span class="to">out → <b>PR opened</b></span></div><pre class="blk json">{ <span class="k">"number"</span>: <span class="n">88</span>, <span class="k">"url"</span>: <span class="s">"https://github.com/acme/widgets/pull/88"</span>, <span class="k">"created"</span>: <span class="b">true</span> }</pre>`
+}
+P.decision={
+  head:`<span class="ico i-dec">?</span><b>Approved?</b><span class="mut">decision</span>`,attempts:[["v","1"]],
+  input:`<div class="kv"><span class="k">rule</span><span class="mono">{{nodes.review.output.approved}} == true</span><span class="k">read</span><span><span class="src">nodes.review.output.approved</span> = <span class="mono">false</span></span></div>`,
+  process:`<p class="mut" style="padding:12px;margin:0">Decided at once; nothing to show.</p>`,
+  output:`<div class="port"><span class="badge">no</span><span>approved was false</span><span class="mut">→</span><span class="to">no port → <b>Code review</b> (attempt 2)</span></div>`
+}
+P.human={
+  head:`<span class="ico i-hum">☺</span><b>Ask</b><span class="mut">human</span>`,attempts:[["v","1"]],
+  input:`<div class="kv"><span class="k">question</span><span>Should the export include archived rows?</span><span class="k">options</span><span class="mono">free text</span><span class="k">asked in</span><span>Rocket.Chat #builds · itsaplan PROJ-12</span><span class="k">waits until</span><span class="mono">25 Dec 10:34</span></div>`,
+  process:`<div class="pe out"><span class="ts">+0.0s</span><span class="g">☺</span><div class="tl">asked in Rocket.Chat #builds</div><span class="dur"></span></div><div class="pe out"><span class="ts">+0.2s</span><span class="g">☺</span><div class="tl">commented on PROJ-12</div><span class="dur"></span></div><div class="pe say"><span class="ts">+2h 21m</span><span class="g">✓</span><div>answered on the canvas by sam</div><span class="dur"></span></div>`,
+  output:`<div class="port"><span class="badge ok">answered</span><span class="mut">→</span><span class="to">answered → <b>Triage</b></span></div><pre class="blk">No: active rows only, and say so in the export's header.</pre>`
+}
+const firstPart=id=>({review:"process",tests:"output",pr:"output",decision:"output",human:"output"})[id]||"output"
+
+/* ---------- render ---------- */
+const st={ok:'<span class="st ok">✓</span>',err:'<span class="st err">✕</span>',skip:'<span class="mut">–</span>'}
+function panel(id,part,att){
+  const p=P[id]; att=att??p.attempts.length-1
+  const chips=p.attempts.length>1?`<span class="att">${p.attempts.map((a,i)=>`<button class="${i===att?'on':''}" data-att="${i}"><span class="${a[0]}">${a[0]==='x'?'✕':'✓'}</span> ${a[1]}</button>`).join('')}</span>`:''
+  const parts=[["input","⇥ Input",""],["process","⋯ Process",id==='review'?'24':''],["output","⇤ Output",""]]
+  return `<div class="nd" data-panel="${id}"><div class="ndh">${p.head}${chips}<span class="iop">${parts.map(([k,l,n])=>`<button class="${k===part?'on':''}" data-part="${k}">${l}${n?`<span class="n">${n}</span>`:''}</button>`).join('')}</span><span class="sp"><span class="small">1 · 2 · 3</span><button class="btn">copy</button></span></div><div class="ndb">${p[part]}</div></div>`
+}
+function rowsHtml(open,part){return rows.map(r=>`<div class="nl${r.id===open?' open':''}" data-row="${r.id}"><span class="t">${r.t}</span>${st[r.st]}<span><span class="ico i-${r.i}">${r.ic}</span>${r.n}</span><span class="mono">${r.tm}</span><span class="mono">${r.c}</span><span class="mono mut">${r.a}</span><span class="${r.st==='err'?'why':'okt'}">${r.why}</span><span class="mut">${r.id===open?'▴':'▾'}</span></div>`+(r.id===open&&P[r.id]?panel(r.id,part):'')).join('')}
+
+const main=document.querySelector('#main-app [data-rows]')
+let state={open:"review",part:"process"}
+function drawMain(){main.innerHTML=rowsHtml(state.open,state.part);bindMain()}
+function bindMain(){
+  main.querySelectorAll('[data-row]').forEach(r=>r.onclick=()=>{const id=r.dataset.row;if(!P[id])return;state=state.open===id?{open:null}:{open:id,part:firstPart(id)};drawMain()})
+  main.querySelectorAll('[data-part]').forEach(b=>b.onclick=()=>{state.part=b.dataset.part;drawMain()})
+  main.querySelectorAll('[data-att]').forEach(b=>b.onclick=()=>{main.querySelectorAll('[data-att]').forEach(x=>x.classList.toggle('on',x===b))})
+  main.querySelectorAll('.src').forEach(s=>s.onclick=()=>{const m=s.textContent.match(/nodes\.(\w+)/);if(m&&P[m[1]]){state={open:m[1],part:'output'};drawMain()}})
+  main.querySelectorAll('.chip').forEach(c=>c.onclick=()=>{c.parentElement.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on',x===c))})
+}
+drawMain()
+document.addEventListener('keydown',e=>{const k={"1":"input","2":"process","3":"output"}[e.key];if(k&&state.open){state.part=k;drawMain()}})
+
+/* per type */
+const types=[["review","✳ Agent"],["tests","⛉ Command"],["pr","⇪ Store"],["decision","? Decision"],["human","☺ Human"]]
+const sw=document.querySelector('[data-typesw]'),tp=document.querySelector('[data-type-panel]')
+let tsel={id:"tests",part:"input"}
+function drawType(){
+  sw.innerHTML=types.map(([id,l])=>`<button class="${id===tsel.id?'on':''}" data-t="${id}">${l}</button>`).join('')
+  tp.innerHTML=`<div style="padding:14px 0">${panel(tsel.id,tsel.part)}</div>`
+  tp.querySelector('.nd').style.margin='0 14px'
+  sw.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tsel={id:b.dataset.t,part:"input"};drawType()})
+  tp.querySelectorAll('[data-part]').forEach(b=>b.onclick=()=>{tsel.part=b.dataset.part;drawType()})
+}
+drawType()
+
+/* layouts */
+const headPlain=`${P.review.head}<span class="att"><button><span class="x">✕</span> 1</button><button><span class="x">✕</span> 2</button><button class="on"><span class="x">✕</span> 3</button></span>`
+document.querySelector('[data-head-cols]').innerHTML=headPlain
+document.querySelector('[data-cols]').innerHTML=`<div><div class="colh"><span>⇥ Input</span><span>copy</span></div>${P.review.input}</div><div><div class="colh"><span>⋯ Process · 24</span><span>copy</span></div>${P.review.process}</div><div><div class="colh"><span>⇤ Output</span><span>copy</span></div>${P.review.output}</div>`
+document.querySelector('[data-head-seq]').innerHTML=headPlain+`<span class="sp"><span class="chip">⇥ Input</span><span class="chip">⋯ Process</span><span class="chip">⇤ Output</span></span>`
+document.querySelector('[data-seq]').innerHTML=`<div class="sect" style="color:var(--ink)">⇥ Input</div>${P.review.input}<div class="sect" style="color:var(--ink)">⋯ Process · 24</div>${P.review.process}<div class="sect" style="color:var(--ink)">⇤ Output</div>${P.review.output}`
+</script>
+</body>
+</html>
