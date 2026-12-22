@@ -2,12 +2,25 @@ import { useCallback, useEffect, useState } from "react"
 
 // Where the app is, kept in the URL's hash so a reload or a shared link lands on the same page.
 export type Route =
-  | { page: "flows"; flowId?: string }
-  | { page: "runs"; runId?: string; compare?: [string, string] }
+  | { page: "flows"; view: FlowsView }
+  | { page: "editor"; flowId?: string }
+  | { page: "runs"; runId?: string; compare?: [string, string]; filter?: RunsFilter }
   | { page: "logs"; filter: LogsFilter }
 
 // What the Logs page shows; node is a failed Node's line to scroll to and open.
 export type LogsFilter = { flow?: string; run?: string; level?: "warn" | "fail"; nodeType?: string; q?: string; node?: string }
+
+// What the Runs page's list narrows to: a Flow, and one of the ways its Runs ended without succeeding.
+export type RunsFilter = { flow?: string; ending?: string }
+
+export const PERIODS = ["7", "30", "all"] as const
+export type Period = (typeof PERIODS)[number]
+
+export const SORTS = ["name", "runs", "success", "time", "cost"] as const
+export type SortKey = (typeof SORTS)[number]
+
+// How the Flows page is set, each left out at its default; reverse turns a column's own order round, and flow is the one in the panel.
+export type FlowsView = { days?: Period; sort?: SortKey; reverse?: boolean; q?: string; flow?: string }
 
 const FILTER_KEYS = ["flow", "run", "level", "nodeType", "q", "node"] as const
 
@@ -25,6 +38,33 @@ function parseFilter(query: string): LogsFilter {
   return filter
 }
 
+function parseView(query: string): FlowsView {
+  const params = new URLSearchParams(query)
+  const days = PERIODS.find(p => p === params.get("days"))
+  const sort = SORTS.find(s => s === params.get("sort"))
+  const q = params.get("q")
+  const flow = params.get("flow")
+
+  return { ...(days && { days }), ...(sort && { sort }), ...(params.has("reverse") && { reverse: true }), ...(q && { q }), ...(flow && { flow }) }
+}
+
+function parseRunsFilter(query: string): { filter?: RunsFilter } {
+  const params = new URLSearchParams(query)
+  const flow = params.get("flow")
+  const ending = params.get("ending")
+  if (!flow) return {}
+
+  // An ending is one of a Flow's, so it means nothing without the Flow.
+  return { filter: { flow, ...(ending && { ending }) } }
+}
+
+// The query of the set values, in the order given, or nothing when none is.
+function queryOf(values: [string, string | undefined][]): string {
+  const query = new URLSearchParams(values.flatMap(([key, value]) => (value ? [[key, value]] : []))).toString()
+
+  return query && `?${query}`
+}
+
 // The hash of the Logs page filtered as given, for a link from a Run or a Node.
 export function logsHref(filter: LogsFilter): string {
   return formatRoute({ page: "logs", filter })
@@ -37,22 +77,28 @@ export function parseRoute(hash: string): Route {
 
   if (page === "logs") return { page, filter: parseFilter(query) }
   if (page === "runs" && id === "compare" && rest[0] && rest[1]) return { page, compare: [decoded(rest[0]), decoded(rest[1])] }
-  if (page === "runs") return named ? { page, runId: named } : { page }
-  if (page === "flows" && named) return { page, flowId: named }
+  if (page === "runs") return { page, ...(named && { runId: named }), ...parseRunsFilter(query) }
+  // #/flows/<id> is the Editor's address from before the Flows page, still in old links.
+  if (page === "flows" && named) return { page: "editor", flowId: named }
+  if (page === "editor") return { page }
+  if (page?.startsWith("editor-")) return { page: "editor", flowId: decoded(page.slice("editor-".length)) }
 
-  return { page: "flows" }
+  return { page: "flows", view: page === "flows" ? parseView(query) : {} }
 }
 
 export function formatRoute(route: Route): string {
   if (route.page === "runs" && route.compare) return `#/runs/compare/${route.compare.map(encodeURIComponent).join("/")}`
-  if (route.page === "logs") {
-    const query = new URLSearchParams(FILTER_KEYS.flatMap(key => (route.filter[key] ? [[key, route.filter[key]!]] : []))).toString()
+  if (route.page === "logs") return `#/logs${queryOf(FILTER_KEYS.map(key => [key, route.filter[key]]))}`
+  if (route.page === "editor") return route.flowId ? `#editor-${encodeURIComponent(route.flowId)}` : "#editor"
+  if (route.page === "flows") {
+    const { days, sort, reverse, q, flow } = route.view
 
-    return query ? `#/logs?${query}` : "#/logs"
+    return `#flows${queryOf([["days", days], ["sort", sort], ["reverse", reverse ? "1" : undefined], ["q", q], ["flow", flow]])}`
   }
-  const id = route.page === "runs" ? route.runId : route.flowId
 
-  return id ? `#/${route.page}/${encodeURIComponent(id)}` : `#/${route.page}`
+  const run = route.runId ? `/${encodeURIComponent(route.runId)}` : ""
+
+  return `#/runs${run}${queryOf([["flow", route.filter?.flow], ["ending", route.filter?.ending]])}`
 }
 
 // The current Route, and a way to go to another; it follows the browser's back and forward.

@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { act } from "react"
+import { act, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { RunSummary } from "../lib/runLog.ts"
+import type { RunsFilter } from "../lib/route.ts"
 import { RunList } from "./RunList.tsx"
 
 // The list draws spend from the summaries, so a read of a Run's limits would be a request too many.
@@ -39,12 +40,18 @@ afterEach(() => {
 })
 
 let rerender: (list: RunSummary[]) => void
-function render(list: RunSummary[], selected?: string) {
+function render(list: RunSummary[], selected?: string, filtered?: RunsFilter) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
   unmount = () => { act(() => root.unmount()); host.remove() }
-  rerender = l => act(() => root.render(<RunList runs={l} flowNames={flowNames} selected={selected} onSelect={onSelect} />))
+  // Keeps the filter as the page's URL does.
+  function Page({ list }: { list: RunSummary[] }) {
+    const [filter, setFilter] = useState(filtered)
+
+    return <RunList runs={list} flowNames={flowNames} selected={selected} onSelect={onSelect} filter={filter} onFilter={setFilter} />
+  }
+  rerender = l => act(() => root.render(<Page list={l} />))
   rerender(list)
 }
 
@@ -200,6 +207,23 @@ describe("RunList", () => {
     })
 
     expect(lines("In progress").map(l => l[0])).toEqual(["PR #71"])
+    expect(count("Ended")).toBe("0")
+  })
+
+  it("lists the Runs behind one ending, until it is cleared", () => {
+    const broke = (id: string, ending: string) => run(id, "failed", "2026-12-17T08:00:00Z", { finishedAt: "2026-12-17T08:01:00Z", ending })
+    render([...runs, broke("spent", "budget spent"), broke("built", "build failed")], undefined, { flow: "ticket", ending: "budget spent" })
+    expect(rows("Ended").map(r => r.getAttribute("data-run"))).toEqual(["spent"])
+
+    click([...host.querySelectorAll("button")].find(b => b.textContent === "budget spent")!)
+    expect(rows("Ended").map(r => r.getAttribute("data-run"))).toEqual(["done", "spent", "built"])
+    expect(host.querySelector("select")!.value).toBe("ticket")
+  })
+
+  it("keeps a Flow picked that has no Runs read", () => {
+    render(runs, undefined, { flow: "quiet" })
+
+    expect(host.querySelector("select")!.value).toBe("quiet")
     expect(count("Ended")).toBe("0")
   })
 

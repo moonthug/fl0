@@ -51,6 +51,7 @@ describe("EditorPage", () => {
     root = createRoot(host)
     onFlow.mockClear()
     flow.mockClear()
+    localStorage.clear()
   })
   afterEach(() => act(() => root.unmount()))
 
@@ -90,6 +91,21 @@ describe("EditorPage", () => {
     await show("b")
     expect(picker().value).toBe("b")
     expect(flow.mock.calls.map(c => c[0])).toEqual(["b"])
+  })
+
+  it("opens the Flow last open when the URL names none, or the first when that one has gone", async () => {
+    await show("b")
+    act(() => root.unmount())
+    root = createRoot(host)
+    onFlow.mockClear()
+    await show()
+    expect(onFlow).toHaveBeenLastCalledWith("b")
+
+    act(() => root.unmount())
+    root = createRoot(host)
+    localStorage.setItem("fl0.lastFlow", "gone")
+    await show()
+    expect(onFlow).toHaveBeenLastCalledWith("a")
   })
 
   it("follows the URL to another Flow, as on back and forward", async () => {

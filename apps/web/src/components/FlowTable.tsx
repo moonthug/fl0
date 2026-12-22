@@ -1,0 +1,146 @@
+import { ArrowDown, ArrowUp } from "lucide-react"
+import { activity, dollars, percent, shortTime, successRate, triggerChip, type TriggerKind } from "../lib/flowStats.ts"
+import type { FlowStats } from "../lib/api.ts"
+import type { FlowsView, SortKey } from "../lib/route.ts"
+
+type Props = {
+  // The Flows shown, already searched and sorted.
+  rows: FlowStats[]
+  // Every Flow, so the sparklines keep one time axis whatever the search finds.
+  all: FlowStats[]
+  view: FlowsView
+  picked?: string
+  onPick(id: string): void
+  onSort(sort: SortKey): void
+  onSwitch(id: string, enabled: boolean): void
+}
+
+// Full class strings, so Tailwind sees them whole.
+const TRIGGER_CHIP: Record<TriggerKind, string> = {
+  cron: "rounded-full bg-base-300 px-[7px] py-0.5 text-xs whitespace-nowrap text-warning",
+  adapter: "rounded-full bg-base-300 px-[7px] py-0.5 text-xs whitespace-nowrap text-secondary",
+  manual: "rounded-full bg-base-300 px-[7px] py-0.5 text-xs whitespace-nowrap text-base-content/60",
+}
+
+const SWITCH = "relative h-[22px] w-[38px] shrink-0 cursor-pointer appearance-none rounded-full bg-base-300 transition-colors before:absolute before:top-[3px] before:left-[3px] before:size-4 before:rounded-full before:bg-base-content/45 before:transition-transform checked:bg-primary/35 checked:before:translate-x-4 checked:before:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none motion-reduce:before:transition-none"
+
+const HEAD = "px-[7px] py-2.5 text-[13px] font-semibold whitespace-nowrap text-base-content/60 sm:px-[9px]"
+const CELL = "px-[7px] py-2.5 align-middle sm:px-[9px]"
+// The columns a phone leaves out, so the ones that matter most need no scrolling.
+const WIDE_ONLY = "max-sm:hidden"
+
+export type Rating = "good" | "fair" | "poor"
+
+export function ratingOf(rate: number): Rating {
+  return rate >= 0.85 ? "good" : rate >= 0.5 ? "fair" : "poor"
+}
+
+const RATE_FILL: Record<Rating, string> = { good: "block h-full bg-success", fair: "block h-full bg-warning", poor: "block h-full bg-error" }
+
+// The Flows page's list: a row for each Flow with its switch and how it is doing; only this box scrolls sideways.
+export function FlowTable({ rows, all, view, picked, onPick, onSort, onSwitch }: Props) {
+  const { days, bars } = activity(all)
+  const head = (sort: SortKey, label: string, className = "") => <SortHead sort={sort} label={label} className={className} view={view} onSort={onSort} />
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full border-collapse text-[13px] tabular-nums sm:text-base">
+        <thead>
+          <tr className="border-b border-base-300">
+            <th scope="col" className={`${HEAD} text-left`}><span className="max-sm:sr-only">On</span></th>
+            {head("name", "Flow", "text-left")}
+            <th scope="col" className={`${HEAD} ${WIDE_ONLY} text-left`}>Runs per day</th>
+            {head("runs", "Runs", "text-right")}
+            {head("success", "Success", "text-right")}
+            {head("time", "Median time", `${WIDE_ONLY} text-right`)}
+            {head("cost", "Avg cost", "text-right")}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(flow => (
+            <FlowRow key={flow.id} flow={flow} bars={bars.get(flow.id) ?? []} days={days} picked={flow.id === picked} onPick={onPick} onSwitch={onSwitch} />
+          ))}
+          {rows.length === 0 && (
+            <tr><td colSpan={7} className="px-2.5 py-10 text-center text-base-content/60">{all.length ? <>No Flow matches “{view.q?.trim()}”.</> : "No Flows yet."}</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function SortHead({ sort, label, className, view, onSort }: { sort: SortKey; label: string; className: string; view: FlowsView; onSort(sort: SortKey): void }) {
+  const active = (view.sort ?? "cost") === sort
+  // Names run from A and figures from the largest, until turned round.
+  const ascending = (sort === "name") !== Boolean(view.reverse)
+  const Arrow = ascending ? ArrowUp : ArrowDown
+
+  return (
+    <th scope="col" className={`${HEAD} ${className}`} aria-sort={active ? (ascending ? "ascending" : "descending") : undefined}>
+      <button type="button" className="inline-flex cursor-pointer items-center gap-0.5 hover:text-base-content" onClick={() => onSort(sort)}>
+        {label}
+        {active && <Arrow className="size-3.5 text-primary" aria-hidden />}
+      </button>
+    </th>
+  )
+}
+
+function FlowRow({ flow, bars, days, picked, onPick, onSwitch }: { flow: FlowStats; bars: number[]; days: number; picked: boolean; onPick(id: string): void; onSwitch(id: string, enabled: boolean): void }) {
+  const rate = successRate(flow)
+  const chip = triggerChip(flow.trigger)
+  const cell = flow.enabled ? CELL : `${CELL} opacity-40`
+
+  return (
+    // A click anywhere on the row picks it; the name is the button the keyboard reaches.
+    <tr
+      data-flow={flow.id}
+      data-off={flow.enabled ? undefined : "true"}
+      onClick={() => onPick(flow.id)}
+      className={picked
+        ? "cursor-pointer border-b border-base-300 bg-primary/10 shadow-[inset_3px_0_0_var(--color-primary)]"
+        : "cursor-pointer border-b border-base-300 hover:bg-base-200"}
+    >
+      <td className={CELL} onClick={e => e.stopPropagation()}>
+        <label className="inline-flex min-h-11 cursor-pointer items-center pl-1" title={flow.enabled ? "On: its trigger starts Runs" : "Off: its trigger starts no Runs"}>
+          <input type="checkbox" role="switch" className={SWITCH} checked={flow.enabled} onChange={e => onSwitch(flow.id, e.target.checked)} aria-label={`${flow.name} on`} />
+        </label>
+      </td>
+      <td className={cell}>
+        <button type="button" className="cursor-pointer rounded-sm text-left font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" aria-pressed={picked}>{flow.name}</button>
+        <span className="block text-[13px] text-base-content/60">v{flow.version} · <span data-trigger={chip.kind} className={TRIGGER_CHIP[chip.kind]} title={chip.title}>{chip.text}</span></span>
+      </td>
+      <td className={`${cell} ${WIDE_ONLY}`}><Sparkline bars={bars} days={days} on={flow.enabled} /></td>
+      <td className={`${cell} text-right`}>{flow.runs.toLocaleString("en-US")}</td>
+      <td className={`${cell} text-right whitespace-nowrap`}>
+        <span className="flex items-center justify-end gap-2">
+          {percent(rate)}
+          <span className="block h-1.5 w-[46px] overflow-hidden rounded-full bg-base-300" aria-hidden>
+            {rate !== null && <span data-rating={ratingOf(rate)} className={RATE_FILL[ratingOf(rate)]} style={{ width: `${rate * 100}%` }} />}
+          </span>
+        </span>
+      </td>
+      <td className={`${cell} ${WIDE_ONLY} text-right whitespace-nowrap`}>{shortTime(flow.timeSec.median)}</td>
+      <td className={`${cell} text-right whitespace-nowrap`}>{dollars(flow.runs ? flow.costUsd.avg : null)}</td>
+    </tr>
+  )
+}
+
+const WIDTH = 80
+const HEIGHT = 24
+
+// Runs per day, oldest first, each Flow against its own busiest day; an empty day keeps a hairline, so gaps read as days.
+function Sparkline({ bars, days, on }: { bars: number[]; days: number; on: boolean }) {
+  const most = Math.max(1, ...bars)
+  const step = WIDTH / bars.length
+  const gap = Math.min(2, step * 0.3)
+
+  return (
+    <svg className="block h-6 w-20" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${bars.reduce((a, b) => a + b, 0)} Runs in ${days} days`}>
+      {bars.map((runs, i) => {
+        const height = runs ? Math.max(2, (runs / most) * HEIGHT) : 1
+
+        return <rect key={i} x={i * step + gap / 2} y={HEIGHT - height} width={step - gap} height={height} rx={runs ? Math.min(1, gap) : 0} className={runs ? (on ? "fill-secondary" : "fill-base-content/60") : "fill-base-300"} />
+      })}
+    </svg>
+  )
+}

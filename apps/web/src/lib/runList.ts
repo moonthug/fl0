@@ -45,7 +45,7 @@ export function flowsOf(runs: RunSummary[], flowNames: Record<string, string>): 
 
 const sameRun = (a: RunSummary, b: RunSummary) =>
   a.id === b.id && a.flowId === b.flowId && a.flowVersion === b.flowVersion && a.status === b.status &&
-  a.startedAt === b.startedAt && a.finishedAt === b.finishedAt && a.subject === b.subject && a.reason === b.reason &&
+  a.startedAt === b.startedAt && a.finishedAt === b.finishedAt && a.subject === b.subject && a.reason === b.reason && a.ending === b.ending &&
   a.spentUsd === b.spentUsd && a.budgetUsd === b.budgetUsd && a.flowBudgetUsd === b.flowBudgetUsd
 
 // prev with each Run of changed put in its place, newest first, keeping the Runs it doesn't name: a page or a poll only adds to the list.

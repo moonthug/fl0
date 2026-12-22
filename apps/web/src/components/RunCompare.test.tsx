@@ -122,7 +122,7 @@ describe("RunCompare", () => {
 
     const badge = host.querySelector("[data-versions]")!
     expect(badge.textContent).toContain("v17 ≠ v18")
-    expect(badge.querySelector("a")!.getAttribute("href")).toBe("#/flows/ticket")
+    expect(badge.querySelector("a")!.getAttribute("href")).toBe("#editor-ticket")
   })
 
   it("has no version badge for two Runs of one version", async () => {

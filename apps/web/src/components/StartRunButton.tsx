@@ -87,20 +87,20 @@ function triggerOf(rows: Row[]): Record<string, unknown> {
 
 type Row = { key: string; value: string; type?: string }
 
-type Props = { flow: Flow; blocked?: string; outputs?: OutputCatalog }
+type Props = { flow: Flow; blocked?: string; outputs?: OutputCatalog; className?: string }
 
 // Starts a Run of the saved Flow with trigger data and optional limits, then opens it.
 // What the Flow sets, or "none" when it sets nothing, so a hint never reads as a bare "$".
 const flowUsd = (usd: number | undefined, $ = "$") => (usd === undefined ? "none" : `${$}${usd}`)
 
-export function StartRunButton({ flow, blocked, outputs }: Props) {
+export function StartRunButton({ flow, blocked, outputs, className = "btn btn-sm btn-success" }: Props) {
   const [open, setOpen] = useState(false)
 
   return (
     <>
       {/* A disabled button gets no hover, so the reason sits on a wrapper. */}
       <span title={blocked ?? "Start a Run of this Flow"} className="inline-flex shrink-0">
-        <button type="button" className="btn btn-sm btn-success" disabled={blocked !== undefined} onClick={() => setOpen(true)}>
+        <button type="button" className={className} disabled={blocked !== undefined} onClick={() => setOpen(true)}>
           <Play size={12} aria-hidden />Start Run
         </button>
       </span>

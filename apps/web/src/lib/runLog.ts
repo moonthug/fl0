@@ -10,6 +10,8 @@ export type RunSummary = {
   finishedAt?: string
   // Why the Run ended as it did, such as who stopped it.
   reason?: string
+  // That reason grouped as the Flow stats group it, for the Runs behind one bar of the Flows page.
+  ending?: string
   overspentUsd?: number
   // What the Run is about, from its trigger: a ticket key and title, a pull request, a schedule.
   subject?: string

@@ -1,7 +1,7 @@
-import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, Inbox, ScrollText } from "lucide-react"
+import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, Inbox, ScrollText, X } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { flowsOf, groupRuns, runDurationMs, timeAgo } from "../lib/runList.ts"
-import { logsHref } from "../lib/route.ts"
+import { logsHref, type RunsFilter } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { formatDuration } from "./RunPanel.tsx"
 import { RetryButton } from "./RetryButton.tsx"
@@ -17,6 +17,9 @@ export type RunListProps = {
   onSelect(runId: string): void
   // A Run was stopped from its row, so the page can read the list again at once.
   onStopped?: () => void
+  // The Flow, and the way its Runs ended, that the list is narrowed to.
+  filter?: RunsFilter
+  onFilter?(filter: RunsFilter | undefined): void
   // Runs ticked to compare, A first; without onTick the rows have no checkbox.
   ticked?: string[]
   onTick?: (runId: string) => void
@@ -31,13 +34,17 @@ export type RunListProps = {
 const PAGE = 50
 
 // The Runs page's left column: in progress first, then ended.
-export function RunList({ runs, flowNames, selected, onSelect, onStopped, ticked = [], onTick, header, more = false, loadingMore = false, onMore }: RunListProps) {
-  const [flowId, setFlowId] = useState("")
+export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter, onFilter, ticked = [], onTick, header, more = false, loadingMore = false, onMore }: RunListProps) {
+  const { flow = "", ending } = filter ?? {}
   const [limit, setLimit] = useState(PAGE)
-  const flows = useMemo(() => flowsOf(runs, flowNames), [runs, flowNames])
-  // A Flow whose Runs have all gone can't stay picked, or the list would be empty with no way back.
-  const filter = flows.some(f => f.id === flowId) ? flowId : ""
-  const { active, ended } = useMemo(() => groupRuns(filter ? runs.filter(r => r.flowId === filter) : runs), [runs, filter])
+  // The picked Flow is always offered, though none of its Runs may be read yet, or ever have been.
+  const flows = useMemo(() => {
+    const known = flowsOf(runs, flowNames)
+
+    return !flow || known.some(f => f.id === flow) ? known : [...known, { id: flow, name: flowNames[flow] ?? flow }]
+  }, [runs, flowNames, flow])
+  const { active, ended } = useMemo(() => groupRuns(runs.filter(r => (!flow || r.flowId === flow) && (!ending || r.ending === ending))), [runs, flow, ending])
+  useEffect(() => setLimit(PAGE), [flow, ending])
   // Each second while a Run is going, so its duration counts up; otherwise only "3m ago" needs to move.
   const now = useNow(active.length ? 1000 : 30_000)
 
@@ -49,20 +56,22 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped, ticked
 
   return (
     <aside className="flex w-80 shrink-0 flex-col border-r border-base-300 bg-base-200" aria-label="Runs">
-      {flows.length > 1 && (
+      {(flows.length > 1 || flow) && (
         <div className="border-b border-base-300 p-2">
           <select
             className="select select-sm w-full"
-            value={filter}
-            onChange={e => {
-              setFlowId(e.target.value)
-              setLimit(PAGE)
-            }}
+            value={flow}
+            onChange={e => onFilter?.(e.target.value ? { flow: e.target.value } : undefined)}
             aria-label="Flow"
           >
             <option value="">All Flows</option>
             {flows.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
           </select>
+          {ending && (
+            <button type="button" className="badge badge-error badge-soft mt-2 max-w-full cursor-pointer gap-1" onClick={() => onFilter?.({ flow })} title="Show every ending">
+              <span className="truncate first-letter:uppercase">{ending}</span><X className="size-3 shrink-0" aria-hidden />
+            </button>
+          )}
         </div>
       )}
       {header}

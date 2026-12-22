@@ -1,0 +1,241 @@
+// @vitest-environment happy-dom
+import { act, useState } from "react"
+import { createRoot } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { FlowEntry, FlowStats, SwitchResult } from "../lib/api.ts"
+import type { FlowsView, Period } from "../lib/route.ts"
+import type { RunSummary } from "../lib/runLog.ts"
+import { FlowsPage } from "./FlowsPage.tsx"
+
+// So act() flushes React's work in this test environment.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const flowStats = vi.fn<(days: Period) => Promise<FlowStats[]>>()
+const setEnabled = vi.fn<(id: string, enabled: boolean) => Promise<SwitchResult>>()
+const readFlow = vi.fn<(id: string) => Promise<FlowEntry>>()
+vi.mock("../lib/api.ts", () => ({
+  api: { flowStats: (d: Period) => flowStats(d), setEnabled: (id: string, on: boolean) => setEnabled(id, on), flow: (id: string) => readFlow(id), catalog: async () => ({}) },
+}))
+let runs: RunSummary[] = []
+vi.mock("../lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
+
+const NONE = { succeeded: 0, failed: 0, stuck: 0, stopped: 0, running: 0, waiting: 0 }
+const ticket: FlowStats = {
+  id: "ticket-to-pr", name: "Ticket to PR", version: 9, enabled: true, trigger: { kind: "adapter", detail: "adapter tracker issue.queue" },
+  runs: 21, byStatus: { ...NONE, succeeded: 8, failed: 9, stopped: 3, running: 1 },
+  timeSec: { median: 942, p90: 2904 }, costUsd: { total: 210, avg: 10, perSuccess: 26.25, wasted: 126 },
+  perDay: [0, 0, 0, 5, 6, 0, 10], lastRunAt: "2026-12-21T09:00:00Z",
+  versions: [
+    { version: 9, runs: 10, successRate: 0.6, medianSec: 600, avgCostUsd: 12 },
+    { version: 8, runs: 2, successRate: 0.5, medianSec: 60, avgCostUsd: 1 },
+    { version: 7, runs: 9, successRate: 0.3, medianSec: 1200, avgCostUsd: 4 },
+  ],
+  nodes: [{ id: "build", type: "agent", costUsd: 200, timeSec: 1, failures: 0 }, { id: "tests", type: "gate", costUsd: 0, timeSec: 1, failures: 2 }],
+  endings: [{ reason: "budget spent", runs: 8 }, { reason: "build failed", runs: 4 }], reworkRuns: 7,
+}
+const research: FlowStats = {
+  ...ticket, id: "research", name: "Research", version: 2, enabled: false, trigger: { kind: "cron", detail: "cron 0 12 * * *" },
+  runs: 40, byStatus: { ...NONE, succeeded: 40 }, timeSec: { median: 12, p90: 20 }, costUsd: { total: 4, avg: 0.1, perSuccess: 0.1, wasted: 0 }, versions: [], nodes: [], endings: [], reworkRuns: 0,
+}
+const selfCheck: FlowStats = {
+  ...research, id: "self-check", name: "Self check", enabled: true, trigger: { kind: "manual", detail: "manual" }, runs: 0, byStatus: NONE,
+  timeSec: { median: null, p90: null }, costUsd: { total: 0, avg: 0, perSuccess: null, wasted: 0 }, perDay: [], lastRunAt: null,
+}
+
+let host: HTMLDivElement
+let unmount = () => {}
+let view: FlowsView
+let again: () => Promise<void>
+
+beforeEach(() => {
+  runs = []
+  flowStats.mockReset().mockResolvedValue([selfCheck, research, ticket])
+  setEnabled.mockReset().mockImplementation(async (_, enabled) => ({ ok: true, enabled }))
+  readFlow.mockReset().mockImplementation(async id => ({ id, ok: true, flow: { id, name: id, version: 9, policy: { budgetUsd: 50 }, nodes: [{ id: "go", type: "trigger", source: "manual" }], edges: [] } } as unknown as FlowEntry))
+})
+afterEach(() => unmount())
+
+async function mount(start: FlowsView = {}) {
+  host = document.createElement("div")
+  document.body.append(host)
+  const root = createRoot(host)
+  unmount = () => { act(() => root.unmount()); host.remove(); unmount = () => {} }
+  // Keeps the view as the URL does.
+  function Url() {
+    const [now, setNow] = useState(start)
+    view = now
+
+    return <FlowsPage view={now} onView={setNow} nav={<nav />} />
+  }
+  // A new element each time, so the page renders again as it does when the feed changes.
+  again = () => act(async () => root.render(<Url />))
+  await again()
+}
+
+const rows = () => [...host.querySelectorAll<HTMLElement>("tr[data-flow]")]
+const ids = () => rows().map(r => r.dataset.flow)
+const row = (id: string) => host.querySelector<HTMLElement>(`tr[data-flow="${id}"]`)!
+const toggle = (id: string) => row(id).querySelector<HTMLInputElement>("input[role=switch]")!
+const button = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent === text)!
+const click = (el: Element) => act(async () => (el as HTMLElement).click())
+const panel = () => host.querySelector("section")!
+const figures = () => Object.fromEntries([...panel().querySelectorAll("dl > div")].map(d => [d.querySelector("dt")!.textContent, d.querySelector("dd")!.textContent]))
+
+describe("the Flows page's list", () => {
+  it("has a row for each Flow, the dearest first, with its trigger and figures", async () => {
+    await mount()
+
+    expect(ids()).toEqual(["ticket-to-pr", "research", "self-check"])
+    expect([...row("ticket-to-pr").querySelectorAll("td")].slice(1).map(c => c.textContent)).toEqual(["Ticket to PRv9 · tracker · issue.queue", "", "21", "40%", "15.7m", "$10.00"])
+    expect(rows().map(r => r.querySelector<HTMLElement>("[data-trigger]")!.dataset.trigger)).toEqual(["adapter", "cron", "manual"])
+    expect(rows().map(r => r.querySelector<HTMLElement>("[data-rating]")?.dataset.rating)).toEqual(["poor", "good", undefined])
+    expect(row("ticket-to-pr").querySelector("svg")!.getAttribute("aria-label")).toBe("21 Runs in 7 days")
+    expect([...row("self-check").querySelectorAll("td")].slice(3).map(c => c.textContent)).toEqual(["0", "—", "—", "—"])
+  })
+
+  it("sorts by a column, and turns it round on a second click", async () => {
+    await mount()
+    await click(button("Runs"))
+    expect(ids()).toEqual(["research", "ticket-to-pr", "self-check"])
+    expect(button("Runs").closest("th")!.getAttribute("aria-sort")).toBe("descending")
+
+    await click(button("Runs"))
+    expect(ids()).toEqual(["self-check", "ticket-to-pr", "research"])
+    expect(view).toMatchObject({ sort: "runs", reverse: true })
+
+    await click(button("Flow"))
+    expect(ids()).toEqual(["research", "self-check", "ticket-to-pr"])
+    expect(button("Flow").closest("th")!.getAttribute("aria-sort")).toBe("ascending")
+  })
+
+  it("lists the Flows the search in the URL finds, and says when none match", async () => {
+    await mount({ q: "check" })
+    expect(ids()).toEqual(["self-check"])
+    unmount()
+
+    await mount({ q: "zzz" })
+    expect(host.textContent).toContain("No Flow matches “zzz”.")
+  })
+
+  it("reads the figures of the period picked, 30 days to begin with", async () => {
+    await mount()
+    expect(flowStats).toHaveBeenLastCalledWith("30")
+    expect(button("30 days").getAttribute("aria-pressed")).toBe("true")
+
+    await click(button("7 days"))
+    expect(flowStats).toHaveBeenLastCalledWith("7")
+    expect(view.days).toBe("7")
+  })
+
+  it("reads the figures again when a Run starts or ends, and not otherwise", async () => {
+    await mount()
+    const reads: number[] = []
+    const poll = async (change: Partial<RunSummary>) => {
+      runs = [{ id: "r1", flowId: "research", flowVersion: 2, status: "running", startedAt: "2026-12-21T10:00:00Z", ...change }]
+      await again()
+      reads.push(flowStats.mock.calls.length)
+    }
+    await poll({})
+    await poll({ spentUsd: 1 })
+    await poll({ status: "succeeded" })
+
+    expect(reads).toEqual([2, 2, 3])
+  })
+
+  it("says why the figures can't be read", async () => {
+    flowStats.mockRejectedValue(new Error("/api/flows/stats: 500"))
+    await mount()
+
+    expect(host.querySelector("[role=alert]")!.textContent).toContain("/api/flows/stats: 500")
+  })
+})
+
+describe("a Flow's switch", () => {
+  it("dims the row at once, posts, and doesn't pick the row", async () => {
+    let answer = (_: SwitchResult) => {}
+    setEnabled.mockReturnValue(new Promise(resolve => { answer = resolve }))
+    await mount({ flow: "research" })
+    expect(row("research").dataset.off).toBe("true")
+
+    await click(toggle("ticket-to-pr"))
+    expect(setEnabled).toHaveBeenCalledWith("ticket-to-pr", false)
+    expect(row("ticket-to-pr").dataset.off).toBe("true")
+    expect(row("ticket-to-pr").querySelectorAll("td")[1]!.className).toContain("opacity-40")
+    expect(view.flow).toBe("research")
+
+    flowStats.mockResolvedValue([selfCheck, research, { ...ticket, enabled: false }])
+    await act(async () => answer({ ok: true, enabled: false }))
+    expect(toggle("ticket-to-pr").checked).toBe(false)
+  })
+
+  it("moves back and says why when the server refuses", async () => {
+    setEnabled.mockResolvedValue({ ok: false, error: "no database to keep the switch in" })
+    await mount()
+    await click(toggle("ticket-to-pr"))
+
+    expect(toggle("ticket-to-pr").checked).toBe(true)
+    expect(host.querySelector("[role=alert]")!.textContent).toBe("no database to keep the switch in")
+  })
+})
+
+describe("the picked Flow's panel", () => {
+  it("shows the first row's until another is picked, by a button the keyboard reaches", async () => {
+    await mount()
+    expect(panel().getAttribute("aria-label")).toBe("Ticket to PR")
+
+    await click(row("research").querySelector("button")!)
+    expect(panel().getAttribute("aria-label")).toBe("Research")
+    expect(panel().textContent).toContain("research · v2 · 1 Node · budget $50.00 a Run · off")
+    expect(row("research").querySelector("button")!.getAttribute("aria-pressed")).toBe("true")
+  })
+
+  it("links to the Editor and to the Flow's Runs", async () => {
+    await mount()
+
+    expect([...panel().querySelectorAll("a")].slice(0, 2).map(a => [a.textContent, a.getAttribute("href")])).toEqual([["Open in Editor", "#editor-ticket-to-pr"], ["Runs", "#/runs?flow=ticket-to-pr"]])
+  })
+
+  it("gives six figures, with what failed Runs cost in the error colour above 30%", async () => {
+    await mount()
+
+    expect(figures()).toEqual({ "Runs": "21", "succeeded": "40%", "median · p90 48.4m": "15.7m", "spent · $10.00 a Run": "$210", "per success": "$26.25", "spent on Runs that failed": "60%" })
+    expect([...panel().querySelectorAll("dd")].at(-1)!.className).toContain("text-error")
+    await click(row("research"))
+    expect([...panel().querySelectorAll("dd")].at(-1)!.className).not.toContain("text-error")
+  })
+
+  it("shows how Runs end, and links each reason to its Runs", async () => {
+    await mount()
+
+    expect([...panel().querySelectorAll("ul")][0]!.textContent).toBe("8 succeeded9 failed3 stopped1 running")
+    expect(panel().querySelectorAll("[data-ends] > span")).toHaveLength(4)
+    expect([...panel().querySelectorAll("[data-reasons] a")].map(a => a.getAttribute("href"))).toEqual(["#/runs?flow=ticket-to-pr&ending=budget+spent", "#/runs?flow=ticket-to-pr&ending=build+failed"])
+    expect(panel().querySelector("[data-money]")!.textContent).toBe("build$200")
+  })
+
+  it("compares versions with 5 Runs or more, marking the best and the live one", async () => {
+    await mount()
+
+    expect([...panel().querySelectorAll("[data-versions] tbody tr")].map(r => [...r.children].map(c => c.textContent))).toEqual([
+      ["v9bestlive", "10", "60%▲2.0×", "10.0m▼50%", "$12.00▲3.0×"],
+      ["v8", "2", "50%", "1.0m", "$1.00"],
+      ["v7", "9", "30%", "20.0m", "$4.00"],
+    ])
+    expect([...panel().querySelectorAll<HTMLElement>("[data-delta]")].map(d => d.dataset.delta)).toEqual(["better", "better", "worse"])
+  })
+
+  it("offers Start Run for a Flow that has never run", async () => {
+    await mount({ flow: "self-check" })
+
+    expect(panel().textContent).toContain("Never run.")
+    expect([...panel().querySelectorAll("button")].map(b => b.textContent)).toEqual(["Start Run"])
+    expect(panel().querySelector("dl")).toBeNull()
+  })
+
+  it("doesn't say never of a Flow that ran before the period", async () => {
+    flowStats.mockResolvedValue([{ ...selfCheck, lastRunAt: "2026-11-01T00:00:00Z" }])
+    await mount({ days: "7" })
+
+    expect(panel().textContent).toContain("No Runs in the last 7 days.")
+  })
+})

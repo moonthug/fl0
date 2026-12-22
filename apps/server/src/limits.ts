@@ -3,6 +3,7 @@ import { RunChanges, RunLeases, type Db, type RunSummary, type SqliteEventLog } 
 import { RunState, type NodeLimits, type RunStatus } from "@fl0/engine"
 import { RETRY_TYPES, type FlowNode } from "@fl0/graph"
 import type { FlowLoader } from "./waiting.ts"
+import { endingOf } from "./flow-stats.ts"
 
 export type LimitChange = { budgetUsd?: number; nodes?: Record<string, NodeLimits> }
 
@@ -23,27 +24,39 @@ export type Limited =
   | Exclude<Resolved, { kind: "run" }>
 
 // A Run as the Runs list shows it: what it spent, the Run budget in force and the Flow's own; no budget when its Flow version can't be found.
-export type RunWithSpend = RunSummary & { spentUsd: number; budgetUsd?: number; flowBudgetUsd?: number }
+// ending is the reason grouped as the Flow stats group it, so the canvas can list the Runs behind each figure.
+export type RunWithSpend = RunSummary & { spentUsd: number; budgetUsd?: number; flowBudgetUsd?: number; ending?: string }
 
 // The Runs given, every Run when none are, with their spend: two queries and one load per Flow version, rather than a replay of each Run.
 export async function runsWithSpend(log: SqliteEventLog, load: FlowLoader, listed?: RunSummary[]): Promise<RunWithSpend[]> {
   const runs = listed ?? log.runs()
   const spending = log.spending(listed?.map(r => r.id))
-  const budgets = new Map<string, Promise<number | undefined>>()
-  const flowBudget = (run: RunSummary) => {
+  const flows = new Map<string, Promise<{ budgetUsd?: number; ids: Set<string> }>>()
+  const flowOf = (run: RunSummary) => {
     // Without a hash the loader falls back to the graph recorded for that Run, which can differ Run to Run.
     const key = `${run.flowId}@${run.flowVersion}#${run.flowHash ?? `run:${run.id}`}`
-    if (!budgets.has(key)) budgets.set(key, load(run.flowId, run.flowVersion, run.id, run.flowHash).then(f => f?.policy.budgetUsd, () => undefined))
+    if (!flows.has(key)) {
+      flows.set(key, load(run.flowId, run.flowVersion, run.id, run.flowHash).then(
+        f => ({ budgetUsd: f?.policy.budgetUsd, ids: new Set([...(f?.nodes ?? []), ...(f?.edges ?? [])].map(x => x.id)) }),
+        () => ({ ids: new Set<string>() }),
+      ))
+    }
 
-    return budgets.get(key)!
+    return flows.get(key)!
   }
 
   return Promise.all(runs.map(async run => {
     const spend = spending.get(run.id)
-    const flowBudgetUsd = await flowBudget(run)
+    const { budgetUsd: flowBudgetUsd, ids } = await flowOf(run)
     const budgetUsd = spend?.budgetUsd ?? flowBudgetUsd
 
-    return { ...run, spentUsd: spend?.spentUsd ?? 0, ...(budgetUsd !== undefined && { budgetUsd }), ...(flowBudgetUsd !== undefined && { flowBudgetUsd }) }
+    return {
+      ...run,
+      spentUsd: spend?.spentUsd ?? 0,
+      ...(budgetUsd !== undefined && { budgetUsd }),
+      ...(flowBudgetUsd !== undefined && { flowBudgetUsd }),
+      ...(run.reason && { ending: endingOf(run.reason, ids) }),
+    }
   }))
 }
 
