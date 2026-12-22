@@ -45,6 +45,7 @@ async function watch(files: string[]): Promise<number> {
   const watcherLines = new WatcherLines(seenDb)
   // Read before each trigger starts a Run, so fl0 flows off takes effect without a restart (ADR 0023).
   const switches = new FlowSwitch(seenDb, config.flowsOff)
+  fl0.switchWith(switches)
   const secrets = config.secretValues()
   const watcher = new Watcher({
     source, adapters,

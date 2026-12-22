@@ -45,11 +45,13 @@ const db = openOwn()
 const waits = processWaits("serve", db, { ...runs, load: flowLoader(versions, flows) })
 // Before any Run goes on, so a Flow's fl0 retryRun op finds this process ready to drive the Run it retries.
 fl0.retryWith({ waits, load: flowLoader(versions, flows) })
+const switches = new FlowSwitch(db, config.flowsOff)
+fl0.switchWith(switches)
 await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()
 
-const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db, limits: config.limits }, switches: new FlowSwitch(db, config.flowsOff), suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters }, secrets: () => config.secretValues(), prState: prStateFrom(github.ops.readPullRequest) })
+const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db, limits: config.limits }, switches, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters }, secrets: () => config.secretValues(), prState: prStateFrom(github.ops.readPullRequest) })
 
 // Its starting and stopping show on the Logs page beside the watcher's lines.
 const serveLines = new WatcherLines(db)
