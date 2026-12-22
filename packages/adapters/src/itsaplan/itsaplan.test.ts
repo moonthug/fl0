@@ -275,6 +275,26 @@ describe("listIssues, createIssues", () => {
     expect((await run("listIssues", { project: "TST", state: "backlog" })).issues).toMatchObject([{ title: "backlog", labels: ["engine"] }])
   })
 
+  it("lists only the issues with a label when asked, with a state too, and none for a label nothing has", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "past experiment", columnId: 103, labelIds: [206] })
+    fake.add({ title: "idea", columnId: 100, labelIds: [206, 200] })
+    fake.add({ title: "other idea", columnId: 100, labelIds: [200] })
+    fake.add({ title: "archived experiment", labelIds: [206], archived: true })
+
+    expect((await run("listIssues", { project: "TST", label: "self-improvement" })).issues.map((i: any) => i.title)).toEqual(["past experiment", "idea"])
+    expect((await run("listIssues", { project: "TST", label: "self-improvement", state: "backlog" })).issues.map((i: any) => i.title)).toEqual(["idea"])
+    expect((await run("listIssues", { project: "TST", label: "nobody-uses-this" })).issues).toEqual([])
+  })
+
+  it("leaves out who each issue is handed to when asked to be anonymous", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "handed over", delegateUserId: "u-person" })
+
+    expect((await run("listIssues", { project: "TST" })).issues[0]).toMatchObject({ delegate: "alex" })
+    expect((await run("listIssues", { project: "TST", anonymous: "true" })).issues[0]).not.toHaveProperty("delegate")
+  })
+
   it("creates a JSON list of issues in the backlog, in order, with shared labels on top of their own", async () => {
     const { run } = setup()
     const issues = JSON.stringify([

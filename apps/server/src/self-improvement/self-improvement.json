@@ -1,0 +1,226 @@
+{
+  "id": "self-improvement",
+  "name": "Self Improvement: the week's costliest problems",
+  "version": 1,
+  "policy": {
+    "budgetUsd": 5,
+    "maxAgents": 1,
+    "maxRuns": 1,
+    "guard": [],
+    "protect": [
+      "flows/self-improvement.json",
+      "library/**",
+      "packages/engine/src/guard*.ts",
+      "packages/engine/src/executors/agent.ts"
+    ]
+  },
+  "workspace": {
+    "type": "shared"
+  },
+  "nodes": [
+    {
+      "id": "monday",
+      "label": "Mondays at 07:00",
+      "x": 0,
+      "y": 0,
+      "join": "any",
+      "type": "trigger",
+      "source": "cron",
+      "cron": "0 7 * * 1"
+    },
+    {
+      "id": "start",
+      "label": "Start Run",
+      "x": 0,
+      "y": 150,
+      "join": "any",
+      "type": "trigger",
+      "source": "manual"
+    },
+    {
+      "id": "stats",
+      "label": "Every Flow's last 7 days",
+      "x": 300,
+      "y": 75,
+      "join": "any",
+      "type": "store",
+      "adapter": "fl0",
+      "op": "flowStats",
+      "args": {
+        "days": "7"
+      }
+    },
+    {
+      "id": "experiments",
+      "label": "Past experiments",
+      "x": 600,
+      "y": 75,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "listIssues",
+      "args": {
+        "project": "FL0",
+        "label": "self-improvement",
+        "anonymous": "true"
+      }
+    },
+    {
+      "id": "backlog",
+      "label": "The open backlog",
+      "x": 900,
+      "y": 75,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "listIssues",
+      "args": {
+        "project": "FL0",
+        "state": "backlog",
+        "anonymous": "true"
+      }
+    },
+    {
+      "id": "diagnose",
+      "label": "Diagnose",
+      "x": 1200,
+      "y": 75,
+      "join": "any",
+      "type": "agent",
+      "prompt": "You review fl0's Flows once a week, read-only: the repo in your working directory runs them, and you may read it (start with AGENTS.md and GLOSSARY.md) but change nothing.\n\nEvery Flow's stats over the last 7 days, with its Runs, how they ended, what they cost and what was wasted on Runs that didn't succeed:\n{{nodes.stats.output.flows}}\n\nPast experiments, tickets labelled `self-improvement` in any state:\n{{nodes.experiments.output.issues}}\n\nThe open backlog:\n{{nodes.backlog.output.issues}}\n\nFind the problems that lose the most money and Runs, and rank them, costliest first. For each, propose exactly one fix of one kind: `flow` (change the Flow's graph), `limit` (a budget, timeout or loop limit), `prompt` (an agent's prompt) or `code` (fl0's own code). Give the Flow's id, the evidence from the stats (figures, endings, Nodes), the fix, what it costs a week in dollars, and your confidence from 1 (a guess) to 3 (the stats show it plainly). Don't propose a fix a past experiment already tried, or one the backlog already has; say so in the evidence when one is close. Fewer well-grounded problems beat many thin ones, and none is a fine answer.\n\nNever name a person: say `a person` or name the Flow, Node or ticket instead.\n\nPut the ranked report in `summary` as Markdown for a chat room: a numbered list with the Flow, the problem, its weekly cost and the fix.",
+      "skills": [],
+      "tools": [
+        "Read",
+        "Glob",
+        "Grep"
+      ],
+      "output": {
+        "type": "object",
+        "required": [
+          "summary",
+          "problems"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "problems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "flowId",
+                "evidence",
+                "fix",
+                "cost",
+                "confidence"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "flow",
+                    "limit",
+                    "prompt",
+                    "code"
+                  ]
+                },
+                "flowId": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "type": "string"
+                },
+                "fix": {
+                  "type": "string"
+                },
+                "cost": {
+                  "type": [
+                    "number",
+                    "string"
+                  ]
+                },
+                "confidence": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 3
+                }
+              }
+            }
+          }
+        }
+      },
+      "maxTurns": 40,
+      "budgetUsd": 4,
+      "session": "fresh"
+    },
+    {
+      "id": "report",
+      "label": "Post the report",
+      "x": 1500,
+      "y": 75,
+      "join": "any",
+      "type": "store",
+      "adapter": "rocketchat",
+      "op": "sendMessage",
+      "args": {
+        "room": "#fl0",
+        "text": "**Self Improvement**, the week's costliest problems:\n\n{{nodes.diagnose.output.summary}}"
+      }
+    },
+    {
+      "id": "end",
+      "label": "Report posted",
+      "x": 1800,
+      "y": 75,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
+    }
+  ],
+  "edges": [
+    {
+      "id": "monday-stats",
+      "from": "monday",
+      "to": "stats",
+      "port": "out"
+    },
+    {
+      "id": "start-stats",
+      "from": "start",
+      "to": "stats",
+      "port": "out"
+    },
+    {
+      "id": "stats-experiments",
+      "from": "stats",
+      "to": "experiments",
+      "port": "out"
+    },
+    {
+      "id": "experiments-backlog",
+      "from": "experiments",
+      "to": "backlog",
+      "port": "out"
+    },
+    {
+      "id": "backlog-diagnose",
+      "from": "backlog",
+      "to": "diagnose",
+      "port": "out"
+    },
+    {
+      "id": "diagnose-report",
+      "from": "diagnose",
+      "to": "report",
+      "port": "out"
+    },
+    {
+      "id": "report-end",
+      "from": "report",
+      "to": "end",
+      "port": "out"
+    }
+  ]
+}

@@ -21,6 +21,7 @@ export function fakePlan() {
       { id: 203, name: "research" },
       { id: 204, name: "canvas" },
       { id: 205, name: "proposed" },
+      { id: 206, name: "self-improvement" },
     ],
     issueTypes: [{ id: 300, name: "Feature", isDefault: true }, { id: 301, name: "Bug", isDefault: false }],
     assignees: [
