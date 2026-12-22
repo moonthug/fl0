@@ -3,7 +3,7 @@ import { TriangleAlert } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { api, type RunFlow } from "../lib/api.ts"
 import type { RunSummary } from "../lib/runLog.ts"
-import { overlayAfterRetries, withRun } from "../lib/runOverlay.ts"
+import { overlayAfterRetries, withRun, type RunOverlay } from "../lib/runOverlay.ts"
 import { useRun } from "../lib/useRun.ts"
 import { runColor } from "../lib/minimap.ts"
 import { ReadOnlyCanvas, type CanvasView } from "./ReadOnlyCanvas.tsx"
@@ -13,7 +13,10 @@ type Loaded = { state: "loading" } | { state: "error"; message: string } | ({ st
 // One Run on the Flow it ran on: a canvas nothing can be changed on, each Node marked with how it went.
 // compact shows the canvas alone, for two side by side; viewport and onViewportChange let them pan and zoom together.
 // onPickNode hears a clicked Node, so the Run's page can open its row on the Logs tab.
+// overlay and loaded are the Run and its Flow where the caller already reads them; without them the canvas reads its own.
 export type RunCanvasProps = {
+  overlay?: RunOverlay
+  loaded?: RunFlow
   run: RunSummary
   compact?: boolean
   viewport?: Viewport
@@ -25,10 +28,13 @@ export { COMPACT_FIT } from "./ReadOnlyCanvas.tsx"
 
 export function RunCanvas(props: RunCanvasProps) {
   // Keyed, so another Run starts with nothing measured or loaded.
-  return <RunView key={props.run.id} {...props} />
+  return props.overlay && props.loaded
+    ? <RunDrawn key={props.run.id} {...props} overlay={props.overlay} loaded={props.loaded} />
+    : <RunView key={props.run.id} {...props} />
 }
 
-function RunView({ run, compact = false, viewport, onViewportChange, onPickNode }: RunCanvasProps) {
+function RunView(props: RunCanvasProps) {
+  const { run } = props
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" })
   const { overlay: streamed, events } = useRun(run.id)
   const flow = loaded.state === "flow" ? loaded.flow : undefined
@@ -46,10 +52,14 @@ function RunView({ run, compact = false, viewport, onViewportChange, onPickNode 
     return () => { live = false }
   }, [run.id])
 
-  const decorate = useCallback((view: CanvasView) => withRun(view, overlay), [overlay])
-
   if (loaded.state === "loading") return <div className="grid h-full min-h-0 flex-1 place-items-center"><span className="loading loading-spinner" aria-label="Loading the Run's Flow" /></div>
   if (loaded.state === "error") return <div className="grid h-full min-h-0 flex-1 place-items-center"><p role="alert" className="text-sm text-error">Could not load this Run's Flow: {loaded.message}</p></div>
+
+  return <RunDrawn {...props} overlay={overlay} loaded={loaded} />
+}
+
+function RunDrawn({ run, overlay, loaded, compact = false, viewport, onViewportChange, onPickNode }: RunCanvasProps & { overlay: RunOverlay; loaded: RunFlow }) {
+  const decorate = useCallback((view: CanvasView) => withRun(view, overlay), [overlay])
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1">

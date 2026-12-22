@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react"
+import { act, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Flow } from "@fl0/graph"
@@ -31,10 +31,13 @@ vi.mock("../lib/api.ts", () => ({
 const logs = vi.fn<() => Promise<LogPage>>()
 vi.mock("../lib/logs.ts", async importOriginal => ({ ...(await importOriginal<typeof import("../lib/logs.ts")>()), fetchLogs: () => logs() }))
 
+const canvasProps = vi.fn()
 vi.mock("./RunCanvas.tsx", () => ({
-  RunCanvas: ({ run, onPickNode }: { run: RunSummary; onPickNode?: (id: string) => void }) => (
-    <div data-testid="canvas">{run.id}<button type="button" onClick={() => onPickNode?.("build")}>pick build</button></div>
-  ),
+  RunCanvas: (props: { run: RunSummary; onPickNode?: (id: string) => void; overlay?: unknown; loaded?: unknown }) => {
+    canvasProps(props)
+
+    return <div data-testid="canvas">{props.run.id}<button type="button" onClick={() => props.onPickNode?.("build")}>pick build</button></div>
+  },
 }))
 
 class FakeSocket {
@@ -78,6 +81,7 @@ beforeEach(() => {
   limits.mockReset().mockReturnValue(new Promise(() => {}))
   logs.mockReset().mockResolvedValue(page("failed", [line("plan", "finished"), line("build", "failed", "tests red")]))
   answer.mockReset()
+  canvasProps.mockReset()
   setLimits.mockReset()
   onTab.mockReset()
   scrolled.mockReset()
@@ -93,7 +97,13 @@ async function mount(tab?: RunTab, props: Partial<RunSummary> = {}) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
-  await act(async () => root.render(<RunDetail run={{ ...run, ...props }} tab={tab} onTab={onTab} flowName="Ticket to PR" />))
+  // Holds the tab as the URL would, so switching tabs re-renders.
+  function Page() {
+    const [shown, setShown] = useState(tab)
+
+    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} flowName="Ticket to PR" />
+  }
+  await act(async () => root.render(<Page />))
   unmount = () => { act(() => root.unmount()); host.remove() }
 }
 
@@ -129,11 +139,36 @@ describe("RunDetail", () => {
     expect(onTab).toHaveBeenCalledWith("flow")
   })
 
-  it("jumps to a Node's row on the Logs tab when it is clicked on the canvas", async () => {
+  it("hands the canvas the Run and Flow it already read, so the Flow tab reads neither again", async () => {
+    await mount("flow")
+    failedRun()
+    const last = canvasProps.mock.calls.at(-1)![0]
+    expect(last.overlay.status).toBe("failed")
+    expect(last.loaded.flow).toEqual(flow)
+    expect(runFlow).toHaveBeenCalledTimes(1)
+  })
+
+  it("jumps to a Node's row on the Logs tab, open and scrolled to, each time it is clicked on the canvas", async () => {
     logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
     await mount("flow")
-    act(() => host.querySelector<HTMLButtonElement>("[data-testid=canvas] button")!.click())
-    expect(onTab).toHaveBeenCalledWith(undefined)
+    const pick = () => act(() => host.querySelector<HTMLButtonElement>("[data-testid=canvas] button")!.click())
+    const expanded = () => row("build")!.querySelector("button[aria-expanded]")!.getAttribute("aria-expanded")
+    pick()
+    await act(async () => {})
+    expect(onTab).toHaveBeenLastCalledWith(undefined)
+    expect(expanded()).toBe("true")
+    expect(row("build")!.dataset.highlight).toBe("true")
+    expect(scrolled).toHaveBeenCalled()
+
+    // Closed by hand, then picked on the canvas again: it opens again.
+    act(() => row("build")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    expect(expanded()).toBe("false")
+    act(() => tabNamed("Flow").click())
+    scrolled.mockClear()
+    pick()
+    await act(async () => {})
+    expect(expanded()).toBe("true")
+    expect(scrolled).toHaveBeenCalled()
   })
 
   it("opens a failed Run with its failing Node's row open and scrolled to", async () => {
@@ -197,6 +232,18 @@ describe("RunDetail", () => {
     send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" })
     expect(row("build")!.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("true")
     expect(row("plan")!.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("reads the Logs once more when the Run finishes, so the rows show how it ended", async () => {
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), line("build", "running")]))
+    await mount(undefined, { status: "running" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" })
+    expect(row("build")!.textContent).not.toContain("tests red")
+
+    logs.mockResolvedValue(page("failed", [line("plan", "finished"), line("build", "failed", "tests red")]))
+    send({ kind: "node.failed", nodeId: "build", error: "tests red" }, { kind: "run.finished", status: "failed" })
+    await act(async () => {})
+    expect(row("build")!.textContent).toContain("tests red")
   })
 
   it("shows the Flow's name and the Run's subject in its header", async () => {

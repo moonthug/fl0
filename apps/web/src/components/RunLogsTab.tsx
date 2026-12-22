@@ -1,6 +1,6 @@
 import type { HumanAnswer } from "@fl0/graph"
 import { Search } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import type { LimitsInForce } from "../lib/api.ts"
 import { pendingQuestions, type Question, type RunEventLite } from "../lib/questions.ts"
 import type { LogsFilter } from "../lib/route.ts"
@@ -36,7 +36,16 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   const [q, setQ] = useState<string>()
   const live = isLive(overlay)
   const filter = useMemo<LogsFilter>(() => ({ run: run.id, ...(level && { level }), ...(q && { q }) }), [run.id, level, q])
-  const { entries, error } = useLogs(filter, live)
+  const { entries, error, refresh } = useLogs(filter, live)
+
+  // The Run's stream says it ended before /ws/logs next looks, so its last lines are read once more.
+  const wasLive = useRef(live)
+  useEffect(() => {
+    if (wasLive.current && !live) void refresh()
+    wasLive.current = live
+    // refresh changes with each render; only the Run ending matters here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live])
   const group = entries.find(e => e.kind === "run" && e.run.id === run.id)
   const nodes = group?.kind === "run" ? group.nodes : []
   const reason = group?.kind === "run" && group.run.status !== "succeeded" && !nodes.some(n => n.state === "failed") ? group.run.reason : undefined

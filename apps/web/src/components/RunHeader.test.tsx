@@ -20,11 +20,11 @@ let host: HTMLDivElement
 let unmount = () => {}
 afterEach(() => unmount())
 
-function mount(status: string, extra: { limits?: LimitsInForce } = {}) {
+function mount(status: string, extra: { limits?: LimitsInForce; listed?: string } = {}) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
-  act(() => root.render(<RunHeader run={{ ...run, status }} flowName="ticket-to-pr" overlay={overlay(status)} now={Date.parse("2026-12-17T10:11:51.000Z")} onLimitsChanged={() => {}} {...extra} />))
+  act(() => root.render(<RunHeader run={{ ...run, status: extra.listed ?? status }} flowName="ticket-to-pr" overlay={overlay(status)} now={Date.parse("2026-12-17T10:11:51.000Z")} onLimitsChanged={() => {}} {...extra} />))
   unmount = () => { act(() => root.unmount()); host.remove() }
 }
 
@@ -50,6 +50,11 @@ describe("RunHeader", () => {
     mount(status)
     expect(button(/Retry/)).toBeDefined()
     expect(button(/Stop/)).toBeUndefined()
+  })
+
+  it("has Stop as soon as a retried Run goes again, while the polled list still says it failed", () => {
+    mount("running", { listed: "failed" })
+    expect(button(/Stop/)).toBeDefined()
   })
 
   it("has neither for a Run that succeeded", () => {

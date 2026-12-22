@@ -11,10 +11,10 @@ export type Route =
 export type LogsFilter = { flow?: string; run?: string; level?: "warn" | "fail"; nodeType?: string; q?: string; node?: string }
 
 // What the Runs page's list narrows to: a Flow, and one of the ways its Runs ended without succeeding, over a period.
+export type RunsFilter = { flow?: string; ending?: string; days?: Period }
+
 // The picked Run's tab; Logs is the default, so only Flow is ever written.
 export type RunTab = "flow"
-
-export type RunsFilter = { flow?: string; ending?: string; days?: Period }
 
 export const PERIODS = ["7", "30", "all"] as const
 export type Period = (typeof PERIODS)[number]

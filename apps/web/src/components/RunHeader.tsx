@@ -49,7 +49,8 @@ export function RunHeader({ run, flowName, overlay, limits, onLimitsChanged, now
       {limits && live
         ? <RunLimitControl limits={limits} onChanged={onLimitsChanged} trigger={meter} />
         : <span className="flex items-center gap-2 font-mono" aria-label="Spent">{meter}</span>}
-      <StopRunButton run={run} flowName={flowName} overlay={overlay} />
+      {/* The stream is ahead of the polled list, so a Run going again after a retry can be stopped at once. */}
+      <StopRunButton run={{ ...run, status: overlay.status }} flowName={flowName} overlay={overlay} />
       {!live && <RetryButton run={{ ...run, status: overlay.status }} variant="panel" />}
     </header>
   )

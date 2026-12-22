@@ -75,5 +75,5 @@ export function useLogs(filter: LogsFilter, live: boolean) {
     setNext(page.next)
   }
 
-  return { entries, next, error, dropped, older }
+  return { entries, next, error, dropped, older, refresh: () => refresh(true) }
 }
