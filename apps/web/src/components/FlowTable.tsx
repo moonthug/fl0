@@ -1,13 +1,15 @@
-import { ArrowDown, ArrowUp } from "lucide-react"
-import { activity, dollars, percent, shortTime, successRate, triggerChip, type TriggerKind } from "../lib/flowStats.ts"
-import type { FlowStats } from "../lib/api.ts"
-import type { FlowsView, SortKey } from "../lib/route.ts"
+import { ArrowDown, ArrowUp, TriangleAlert } from "lucide-react"
+import { activity, dollars, percent, ratingOf, shortTime, successRate, triggerChip, type Rating, type TriggerKind } from "../lib/flowStats.ts"
+import type { FlowStats, FlowSummary } from "../lib/api.ts"
+import { DEFAULT_SORT, formatRoute, type FlowsView, type SortKey } from "../lib/route.ts"
 
 type Props = {
   // The Flows shown, already searched and sorted.
   rows: FlowStats[]
   // Every Flow, so the sparklines keep one time axis whatever the search finds.
   all: FlowStats[]
+  // Flows whose files don't validate, which have no figures and can't run.
+  broken: FlowSummary[]
   view: FlowsView
   picked?: string
   onPick(id: string): void
@@ -29,16 +31,10 @@ const CELL = "px-[7px] py-2.5 align-middle sm:px-[9px]"
 // The columns a phone leaves out, so the ones that matter most need no scrolling.
 const WIDE_ONLY = "max-sm:hidden"
 
-export type Rating = "good" | "fair" | "poor"
-
-export function ratingOf(rate: number): Rating {
-  return rate >= 0.85 ? "good" : rate >= 0.5 ? "fair" : "poor"
-}
-
 const RATE_FILL: Record<Rating, string> = { good: "block h-full bg-success", fair: "block h-full bg-warning", poor: "block h-full bg-error" }
 
 // The Flows page's list: a row for each Flow with its switch and how it is doing; only this box scrolls sideways.
-export function FlowTable({ rows, all, view, picked, onPick, onSort, onSwitch }: Props) {
+export function FlowTable({ rows, all, broken, view, picked, onPick, onSort, onSwitch }: Props) {
   const { days, bars } = activity(all)
   const head = (sort: SortKey, label: string, className = "") => <SortHead sort={sort} label={label} className={className} view={view} onSort={onSort} />
 
@@ -60,7 +56,16 @@ export function FlowTable({ rows, all, view, picked, onPick, onSort, onSwitch }:
           {rows.map(flow => (
             <FlowRow key={flow.id} flow={flow} bars={bars.get(flow.id) ?? []} days={days} picked={flow.id === picked} onPick={onPick} onSwitch={onSwitch} />
           ))}
-          {rows.length === 0 && (
+          {broken.map(flow => (
+            <tr key={flow.id} data-broken={flow.id} className="border-b border-base-300">
+              <td className={`${CELL} pl-4`}><TriangleAlert className="size-5 text-error" aria-hidden /></td>
+              <td className={CELL} colSpan={6}>
+                <a className="font-semibold hover:underline" href={formatRoute({ page: "editor", flowId: flow.id })}>{flow.name}</a>
+                <span className="block text-[13px] text-error">not valid</span>
+              </td>
+            </tr>
+          ))}
+          {rows.length + broken.length === 0 && (
             <tr><td colSpan={7} className="px-2.5 py-10 text-center text-base-content/60">{all.length ? <>No Flow matches “{view.q?.trim()}”.</> : "No Flows yet."}</td></tr>
           )}
         </tbody>
@@ -70,7 +75,7 @@ export function FlowTable({ rows, all, view, picked, onPick, onSort, onSwitch }:
 }
 
 function SortHead({ sort, label, className, view, onSort }: { sort: SortKey; label: string; className: string; view: FlowsView; onSort(sort: SortKey): void }) {
-  const active = (view.sort ?? "cost") === sort
+  const active = (view.sort ?? DEFAULT_SORT) === sort
   // Names run from A and figures from the largest, until turned round.
   const ascending = (sort === "name") !== Boolean(view.reverse)
   const Arrow = ascending ? ArrowUp : ArrowDown

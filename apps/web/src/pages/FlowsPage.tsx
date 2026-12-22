@@ -2,16 +2,16 @@ import type { ReactNode } from "react"
 import { FlowDetail } from "../components/FlowDetail.tsx"
 import { FlowTable } from "../components/FlowTable.tsx"
 import { useCatalog } from "../lib/catalog.ts"
-import { listFlows } from "../lib/flowStats.ts"
-import type { FlowsView, Period, SortKey } from "../lib/route.ts"
+import { listFlows, matches } from "../lib/flowStats.ts"
+import { DEFAULT_SORT, type FlowsView, type Period, type SortKey } from "../lib/route.ts"
 import { useFlowStats } from "../lib/useFlowStats.ts"
 
-const PERIODS: { days: Period; label: string }[] = [{ days: "7", label: "7 days" }, { days: "30", label: "30 days" }, { days: "all", label: "All" }]
+const PERIOD_LABELS: { days: Period; label: string }[] = [{ days: "7", label: "7 days" }, { days: "30", label: "30 days" }, { days: "all", label: "All" }]
 
 // The home page: every Flow with its switch and how it is doing, and the picked one's figures. view is the URL's, so a view is a link.
 export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view: FlowsView): void; nav: ReactNode }) {
   const days = view.days ?? "30"
-  const { stats, error, setEnabled } = useFlowStats(days)
+  const { stats, broken, error, setEnabled } = useFlowStats(days)
   const outputs = useCatalog()
 
   const rows = listFlows(stats ?? [], view)
@@ -19,7 +19,7 @@ export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view:
   const picked = stats?.find(f => f.id === view.flow) ?? rows[0]
 
   function onSort(sort: SortKey) {
-    const reverse = sort === (view.sort ?? "cost") && !view.reverse
+    const reverse = sort === (view.sort ?? DEFAULT_SORT) && !view.reverse
     onView({ ...view, sort, reverse })
   }
 
@@ -29,7 +29,7 @@ export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view:
         <span className="text-xl font-extrabold tracking-tight">fl0</span>
         {nav}
         <div role="group" aria-label="Period" className="join">
-          {PERIODS.map(p => (
+          {PERIOD_LABELS.map(p => (
             <button
               key={p.days}
               type="button"
@@ -52,7 +52,7 @@ export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view:
       {stats && (
         <main className="min-h-0 flex-1 overflow-y-auto min-[1180px]:grid min-[1180px]:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] min-[1180px]:overflow-hidden">
           <div className="min-w-0 min-[1180px]:overflow-y-auto">
-            <FlowTable rows={rows} all={stats} view={view} picked={picked?.id} onPick={flow => onView({ ...view, flow })} onSort={onSort} onSwitch={setEnabled} />
+            <FlowTable rows={rows} all={stats} broken={broken.filter(f => matches(f, view.q))} view={view} picked={picked?.id} onPick={flow => onView({ ...view, flow })} onSort={onSort} onSwitch={setEnabled} />
           </div>
           <div className="min-w-0 border-t border-base-300 bg-base-200 min-[1180px]:overflow-y-auto min-[1180px]:border-t-0 min-[1180px]:border-l">
             {picked && <FlowDetail key={picked.id} flow={picked} days={days} outputs={outputs} />}

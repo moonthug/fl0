@@ -31,6 +31,8 @@ class RunsFeed {
   private next?: string
   private flowNext = new Map<string, string | undefined>()
   private flowReads = new Set<string>()
+  // Bumped when the list is read afresh, so a later page of a list since dropped isn't taken for its first.
+  private epoch = 0
 
   subscribe = (listener: () => void) => {
     this.listeners.add(listener)
@@ -72,16 +74,21 @@ class RunsFeed {
   loadFlow = (query: FlowRunsQuery) => {
     const key = flowRunsKey(query)
     const cursor = this.flowNext.get(key)
-    if (this.flowReads.has(key) || (key in this.state.flowPages && !cursor)) return
-    this.flowReads.add(key)
+    const epoch = this.epoch
+    const reading = `${epoch} ${key}`
+    if (this.flowReads.has(reading) || (key in this.state.flowPages && !cursor)) return
+    this.flowReads.add(reading)
     this.set({ ...this.state, loadingMore: true })
 
     return this.guard(async generation => {
       const page = await api.runs({ ...query, limit: FLOW_PAGE, ...(cursor && { cursor }) })
       if (generation !== this.generation) return
+      if (cursor && epoch !== this.epoch) return
       this.flowNext.set(key, page.next)
-      this.update(mergeRuns(this.state.runs, page.items), { loadingMore: false, flowPages: { ...this.state.flowPages, [key]: Boolean(page.next) } })
-    }, () => this.set({ ...this.state, loadingMore: false })).finally(() => this.flowReads.delete(key))
+      // Polls keep the Runs already held current, so an answer slower than a poll must not put an old one back.
+      const held = new Set(this.state.runs.map(r => r.id))
+      this.update(mergeRuns(this.state.runs, page.items.filter(r => !held.has(r.id))), { loadingMore: false, flowPages: { ...this.state.flowPages, [key]: Boolean(page.next) } })
+    }, () => this.set({ ...this.state, loadingMore: false })).finally(() => this.flowReads.delete(reading))
   }
 
   // A Run named in the URL that no page read yet, such as an old one linked to.
@@ -103,6 +110,7 @@ class RunsFeed {
     this.next = page.next
     // Afresh after a reset too, as a Run held from before could have ended unseen.
     this.flowNext.clear()
+    this.epoch++
     this.update(mergeRuns([], [...page.items, ...active.items]), { flowPages: {} })
   }
 

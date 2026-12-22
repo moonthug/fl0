@@ -1,6 +1,6 @@
 import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, Inbox, ScrollText, X } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { flowsOf, groupRuns, runDurationMs, timeAgo } from "../lib/runList.ts"
+import { flowsOf, groupRuns, periodStart, runDurationMs, timeAgo } from "../lib/runList.ts"
 import { logsHref, type RunsFilter } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { formatDuration } from "./RunPanel.tsx"
@@ -35,7 +35,7 @@ const PAGE = 50
 
 // The Runs page's left column: in progress first, then ended.
 export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter, onFilter, ticked = [], onTick, header, more = false, loadingMore = false, onMore }: RunListProps) {
-  const { flow = "", ending } = filter ?? {}
+  const { flow = "", ending, days } = filter ?? {}
   const [limit, setLimit] = useState(PAGE)
   // The picked Flow is always offered, though none of its Runs may be read yet, or ever have been.
   const flows = useMemo(() => {
@@ -43,8 +43,12 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter
 
     return !flow || known.some(f => f.id === flow) ? known : [...known, { id: flow, name: flowNames[flow] ?? flow }]
   }, [runs, flowNames, flow])
-  const { active, ended } = useMemo(() => groupRuns(runs.filter(r => (!flow || r.flowId === flow) && (!ending || r.ending === ending))), [runs, flow, ending])
-  useEffect(() => setLimit(PAGE), [flow, ending])
+  const { active, ended } = useMemo(() => {
+    const since = periodStart(days, Date.now()) ?? -Infinity
+
+    return groupRuns(runs.filter(r => (!flow || r.flowId === flow) && (!ending || r.ending === ending) && Date.parse(r.startedAt) >= since))
+  }, [runs, flow, ending, days])
+  useEffect(() => setLimit(PAGE), [flow, ending, days])
   // Each second while a Run is going, so its duration counts up; otherwise only "3m ago" needs to move.
   const now = useNow(active.length ? 1000 : 30_000)
 
@@ -69,7 +73,7 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter
           </select>
           {ending && (
             <button type="button" className="badge badge-error badge-soft mt-2 max-w-full cursor-pointer gap-1" onClick={() => onFilter?.({ flow })} title="Show every ending">
-              <span className="truncate first-letter:uppercase">{ending}</span><X className="size-3 shrink-0" aria-hidden />
+              <span className="truncate first-letter:uppercase">{ending}</span>{days && days !== "all" && <span className="shrink-0">· {days} days</span>}<X className="size-3 shrink-0" aria-hidden />
             </button>
           )}
         </div>

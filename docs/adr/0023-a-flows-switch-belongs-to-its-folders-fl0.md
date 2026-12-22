@@ -20,4 +20,4 @@ There were two ways to pause a Flow: edit its file, which on a repo like this on
 
 - Two fl0s on different folders of the same repo can have one Flow on in one and off in the other. That is the point: the switch is local, like the Runs.
 - Losing the database loses who switched what. Every Flow goes back to on, or to `fl0.yaml`'s `flows.off`.
-- The canvas reads `enabled` but has no switch yet. The Flows page adds it (FL0-195).
+- The canvas switches a Flow from its row on the Flows page (FL0-195).

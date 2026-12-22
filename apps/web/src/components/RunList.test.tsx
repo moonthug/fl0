@@ -220,6 +220,13 @@ describe("RunList", () => {
     expect(host.querySelector("select")!.value).toBe("ticket")
   })
 
+  it("keeps an ending's Runs to its period, in whole UTC days", () => {
+    const spent = (id: string, startedAt: string) => run(id, "failed", startedAt, { finishedAt: startedAt, ending: "budget spent" })
+    render([spent("in", "2026-12-11T00:00:00Z"), spent("before", "2026-12-10T23:59:00Z")], undefined, { flow: "ticket", ending: "budget spent", days: "7" })
+
+    expect(rows("Ended").map(r => r.getAttribute("data-run"))).toEqual(["in"])
+  })
+
   it("keeps a Flow picked that has no Runs read", () => {
     render(runs, undefined, { flow: "quiet" })
 

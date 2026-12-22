@@ -1,3 +1,4 @@
+import type { Period } from "./route.ts"
 import type { RunSummary } from "./runLog.ts"
 
 // The Runs page's two lists: Runs still going or waiting on a person, and those that ended, each newest first.
@@ -32,6 +33,13 @@ export function timeAgo(at: string, now: number): string {
   if (s < 86400) return `${Math.floor(s / 3600)}h ago`
 
   return `${Math.floor(s / 86400)}d ago`
+}
+
+// The first moment of a period, counted in UTC days as the Flow stats count it; undefined for all time.
+export function periodStart(days: Period | undefined, now: number): number | undefined {
+  if (!days || days === "all") return undefined
+
+  return (Math.floor(now / 86_400_000) - Number(days) + 1) * 86_400_000
 }
 
 export const shortId = (id: string) => id.slice(0, 8)

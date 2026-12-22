@@ -1,5 +1,5 @@
 import type { FlowStats } from "./api.ts"
-import type { FlowsView, SortKey } from "./route.ts"
+import { DEFAULT_SORT, type FlowsView, type SortKey } from "./route.ts"
 
 export type VersionStats = FlowStats["versions"][number]
 
@@ -11,6 +11,12 @@ export function successRate({ byStatus: s }: Pick<FlowStats, "byStatus">): numbe
   const finished = s.succeeded + s.failed + s.stuck + s.stopped
 
   return finished ? s.succeeded / finished : null
+}
+
+export type Rating = "good" | "fair" | "poor"
+
+export function ratingOf(rate: number): Rating {
+  return rate >= 0.85 ? "good" : rate >= 0.5 ? "fair" : "poor"
 }
 
 // The share of the money that went on Runs that didn't succeed.
@@ -123,10 +129,11 @@ const SORT_VALUE: Record<Exclude<SortKey, "name">, (f: FlowStats) => number | nu
   cost: f => (f.runs ? f.costUsd.avg : null),
 }
 
+export const matches = (f: { id: string; name: string }, q = "") => `${f.name} ${f.id}`.toLowerCase().includes(q.trim().toLowerCase())
+
 // The Flows the search finds, sorted: names from A, figures from the largest, and a Flow without the figure always last.
-export function listFlows(list: FlowStats[], { q = "", sort = "cost", reverse = false }: FlowsView): FlowStats[] {
-  const asked = q.trim().toLowerCase()
-  const found = list.filter(f => `${f.name} ${f.id}`.toLowerCase().includes(asked))
+export function listFlows(list: FlowStats[], { q = "", sort = DEFAULT_SORT, reverse = false }: FlowsView): FlowStats[] {
+  const found = list.filter(f => matches(f, q))
   const turn = reverse ? -1 : 1
   const byName = (a: FlowStats, b: FlowStats) => a.name.localeCompare(b.name)
   if (sort === "name") return found.toSorted((a, b) => turn * byName(a, b))

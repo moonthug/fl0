@@ -42,7 +42,7 @@ describe("formatRoute", () => {
     { page: "flows", view: { days: "all", sort: "name", reverse: true, q: "a & b", flow: "ticket-to-pr" } },
     { page: "editor" },
     { page: "editor", flowId: "ticket-to-pr" },
-    { page: "runs", runId: "r1", filter: { flow: "ticket-to-pr", ending: "no edge out of a matched" } },
+    { page: "runs", runId: "r1", filter: { flow: "ticket-to-pr", ending: "no edge out of a matched", days: "7" } },
     { page: "runs" },
     { page: "runs", runId: "a/b c" },
     { page: "runs", compare: ["a/1", "b 2"] },

@@ -2,7 +2,7 @@
 import { act, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { FlowEntry, FlowStats, SwitchResult } from "../lib/api.ts"
+import type { FlowEntry, FlowStats, FlowSummary, SwitchResult } from "../lib/api.ts"
 import type { FlowsView, Period } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { FlowsPage } from "./FlowsPage.tsx"
@@ -11,10 +11,11 @@ import { FlowsPage } from "./FlowsPage.tsx"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const flowStats = vi.fn<(days: Period) => Promise<FlowStats[]>>()
+const listed = vi.fn<() => Promise<FlowSummary[]>>()
 const setEnabled = vi.fn<(id: string, enabled: boolean) => Promise<SwitchResult>>()
 const readFlow = vi.fn<(id: string) => Promise<FlowEntry>>()
 vi.mock("../lib/api.ts", () => ({
-  api: { flowStats: (d: Period) => flowStats(d), setEnabled: (id: string, on: boolean) => setEnabled(id, on), flow: (id: string) => readFlow(id), catalog: async () => ({}) },
+  api: { flowStats: (d: Period) => flowStats(d), flows: () => listed(), setEnabled: (id: string, on: boolean) => setEnabled(id, on), flow: (id: string) => readFlow(id), catalog: async () => ({}) },
 }))
 let runs: RunSummary[] = []
 vi.mock("../lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
@@ -50,6 +51,7 @@ let again: () => Promise<void>
 beforeEach(() => {
   runs = []
   flowStats.mockReset().mockResolvedValue([selfCheck, research, ticket])
+  listed.mockReset().mockResolvedValue([])
   setEnabled.mockReset().mockImplementation(async (_, enabled) => ({ ok: true, enabled }))
   readFlow.mockReset().mockImplementation(async id => ({ id, ok: true, flow: { id, name: id, version: 9, policy: { budgetUsd: 50 }, nodes: [{ id: "go", type: "trigger", source: "manual" }], edges: [] } } as unknown as FlowEntry))
 })
@@ -142,6 +144,15 @@ describe("the Flows page's list", () => {
     expect(reads).toEqual([2, 2, 3])
   })
 
+  it("lists a Flow whose file isn't valid, with a way to mend it", async () => {
+    listed.mockResolvedValue([{ id: "ticket-to-pr", name: "Ticket to PR", ok: true, enabled: true }, { id: "odd", name: "odd", ok: false, enabled: true }])
+    await mount()
+    const broken = [...host.querySelectorAll("tr[data-broken]")]
+
+    expect(broken.map(r => r.textContent)).toEqual(["oddnot valid"])
+    expect(broken[0]!.querySelector("a")!.getAttribute("href")).toBe("#editor-odd")
+  })
+
   it("says why the figures can't be read", async () => {
     flowStats.mockRejectedValue(new Error("/api/flows/stats: 500"))
     await mount()
@@ -166,6 +177,19 @@ describe("a Flow's switch", () => {
     flowStats.mockResolvedValue([selfCheck, research, { ...ticket, enabled: false }])
     await act(async () => answer({ ok: true, enabled: false }))
     expect(toggle("ticket-to-pr").checked).toBe(false)
+  })
+
+  it("takes one change at a time, and then reads the period on show", async () => {
+    let answer = (_: SwitchResult) => {}
+    setEnabled.mockReturnValue(new Promise(resolve => { answer = resolve }))
+    await mount()
+    await click(toggle("ticket-to-pr"))
+    await click(toggle("ticket-to-pr"))
+    expect(setEnabled).toHaveBeenCalledTimes(1)
+
+    await click(button("7 days"))
+    await act(async () => answer({ ok: true, enabled: false }))
+    expect(flowStats.mock.calls.map(([d]) => d)).toEqual(["30", "7", "7"])
   })
 
   it("moves back and says why when the server refuses", async () => {
@@ -209,7 +233,7 @@ describe("the picked Flow's panel", () => {
 
     expect([...panel().querySelectorAll("ul")][0]!.textContent).toBe("8 succeeded9 failed3 stopped1 running")
     expect(panel().querySelectorAll("[data-ends] > span")).toHaveLength(4)
-    expect([...panel().querySelectorAll("[data-reasons] a")].map(a => a.getAttribute("href"))).toEqual(["#/runs?flow=ticket-to-pr&ending=budget+spent", "#/runs?flow=ticket-to-pr&ending=build+failed"])
+    expect([...panel().querySelectorAll("[data-reasons] a")].map(a => a.getAttribute("href"))).toEqual(["#/runs?flow=ticket-to-pr&ending=budget+spent&days=30", "#/runs?flow=ticket-to-pr&ending=build+failed&days=30"])
     expect(panel().querySelector("[data-money]")!.textContent).toBe("build$200")
   })
 

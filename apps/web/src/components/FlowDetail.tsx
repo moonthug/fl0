@@ -2,16 +2,15 @@ import type { OutputCatalog } from "@fl0/graph"
 import { ArrowRight } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { api, type FlowEntry, type FlowStats } from "../lib/api.ts"
-import { bestVersion, comparedWith, delta, dollars, percent, shortTime, successRate, wastedShare, type Delta } from "../lib/flowStats.ts"
+import { bestVersion, comparedWith, delta, dollars, percent, ratingOf, shortTime, successRate, wastedShare, type Delta, type Rating } from "../lib/flowStats.ts"
 import { formatRoute, type Period } from "../lib/route.ts"
 import { TYPE_FILL } from "../nodes/typeFill.ts"
-import { ratingOf, type Rating } from "./FlowTable.tsx"
 import { StartRunButton } from "./StartRunButton.tsx"
 
 const RATE_TEXT: Record<Rating, string> = { good: "text-success", fair: "text-warning", poor: "text-error" }
 
 // In the order the bar draws them; full class strings, so Tailwind sees them whole.
-const ENDS = [
+const STATUSES = [
   { status: "succeeded", fill: "bg-success" },
   { status: "failed", fill: "bg-error" },
   { status: "stopped", fill: "bg-node-gate" },
@@ -34,7 +33,7 @@ export function FlowDetail({ flow, days, outputs }: { flow: FlowStats; days: Per
   return (
     <section aria-label={flow.name} className="p-[18px]">
       <Heading flow={flow} entry={entry} />
-      {flow.runs ? <Figures flow={flow} /> : <NoRuns flow={flow} entry={entry} days={days} outputs={outputs} />}
+      {flow.runs ? <Figures flow={flow} days={days} /> : <NoRuns flow={flow} entry={entry} days={days} outputs={outputs} />}
     </section>
   )
 }
@@ -85,7 +84,7 @@ function NoRuns({ flow, entry, days, outputs }: { flow: FlowStats; entry?: FlowE
   )
 }
 
-function Figures({ flow }: { flow: FlowStats }) {
+function Figures({ flow, days }: { flow: FlowStats; days: Period }) {
   const rate = successRate(flow)
   const wasted = wastedShare(flow)
   const { total, avg, perSuccess } = flow.costUsd
@@ -104,7 +103,7 @@ function Figures({ flow }: { flow: FlowStats }) {
       <Endings flow={flow} />
       <Versions flow={flow} />
       <Money flow={flow} />
-      <Reasons flow={flow} />
+      <Reasons flow={flow} days={days} />
 
       {flow.reworkRuns > 0 && <p className="text-[13px] text-base-content/60">{flow.reworkRuns} of {flow.runs} Runs went round a loop at least once.</p>}
     </>
@@ -126,7 +125,7 @@ function Heading3({ children }: { children: ReactNode }) {
 }
 
 function Endings({ flow }: { flow: FlowStats }) {
-  const ends = ENDS.filter(e => flow.byStatus[e.status] > 0)
+  const ends = STATUSES.filter(e => flow.byStatus[e.status] > 0)
 
   return (
     <>
@@ -199,6 +198,7 @@ function Money({ flow }: { flow: FlowStats }) {
   const paid = flow.nodes.filter(n => n.costUsd > 0)
   if (!paid.length) return null
   const rest = paid.slice(TOP_NODES)
+  const restUsd = rest.reduce((sum, n) => sum + n.costUsd, 0)
   const most = paid[0]!.costUsd
 
   return (
@@ -206,13 +206,13 @@ function Money({ flow }: { flow: FlowStats }) {
       <Heading3>Where the money goes</Heading3>
       <ul data-money className={BARS}>
         {paid.slice(0, TOP_NODES).map(n => <Bar key={n.id} label={n.id} share={n.costUsd / most} fill={TYPE_FILL[n.type] ?? "bg-base-content/40"} value={dollars(n.costUsd)} />)}
-        {rest.length > 0 && <Bar label={`${rest.length} more`} share={rest.reduce((sum, n) => sum + n.costUsd, 0) / most} fill="bg-base-content/40" value={dollars(rest.reduce((sum, n) => sum + n.costUsd, 0))} />}
+        {rest.length > 0 && <Bar label={`${rest.length} more`} share={restUsd / most} fill="bg-base-content/40" value={dollars(restUsd)} />}
       </ul>
     </>
   )
 }
 
-function Reasons({ flow }: { flow: FlowStats }) {
+function Reasons({ flow, days }: { flow: FlowStats; days: Period }) {
   if (!flow.endings.length) return null
   const most = Math.max(...flow.endings.map(e => e.runs))
 
@@ -221,7 +221,7 @@ function Reasons({ flow }: { flow: FlowStats }) {
       <Heading3>Why Runs don't succeed</Heading3>
       <ul data-reasons className={BARS}>
         {flow.endings.map(e => (
-          <Bar key={e.reason} label={e.reason} share={e.runs / most} fill="bg-error" value={String(e.runs)} href={formatRoute({ page: "runs", filter: { flow: flow.id, ending: e.reason } })} />
+          <Bar key={e.reason} label={e.reason} share={e.runs / most} fill="bg-error" value={String(e.runs)} href={formatRoute({ page: "runs", filter: { flow: flow.id, ending: e.reason, days } })} />
         ))}
       </ul>
     </>

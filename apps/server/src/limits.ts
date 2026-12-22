@@ -23,8 +23,7 @@ export type Limited =
   | { kind: "finished"; runId: string; status: RunStatus }
   | Exclude<Resolved, { kind: "run" }>
 
-// A Run as the Runs list shows it: what it spent, the Run budget in force and the Flow's own; no budget when its Flow version can't be found.
-// ending is the reason grouped as the Flow stats group it, so the canvas can list the Runs behind each figure.
+// A Run as the Runs list shows it, with its reason grouped as the Flow stats group it; no budget when its Flow version can't be found.
 export type RunWithSpend = RunSummary & { spentUsd: number; budgetUsd?: number; flowBudgetUsd?: number; ending?: string }
 
 // The Runs given, every Run when none are, with their spend: two queries and one load per Flow version, rather than a replay of each Run.

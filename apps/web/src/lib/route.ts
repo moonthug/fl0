@@ -10,14 +10,15 @@ export type Route =
 // What the Logs page shows; node is a failed Node's line to scroll to and open.
 export type LogsFilter = { flow?: string; run?: string; level?: "warn" | "fail"; nodeType?: string; q?: string; node?: string }
 
-// What the Runs page's list narrows to: a Flow, and one of the ways its Runs ended without succeeding.
-export type RunsFilter = { flow?: string; ending?: string }
+// What the Runs page's list narrows to: a Flow, and one of the ways its Runs ended without succeeding, over a period.
+export type RunsFilter = { flow?: string; ending?: string; days?: Period }
 
 export const PERIODS = ["7", "30", "all"] as const
 export type Period = (typeof PERIODS)[number]
 
 export const SORTS = ["name", "runs", "success", "time", "cost"] as const
 export type SortKey = (typeof SORTS)[number]
+export const DEFAULT_SORT: SortKey = "cost"
 
 // How the Flows page is set, each left out at its default; reverse turns a column's own order round, and flow is the one in the panel.
 export type FlowsView = { days?: Period; sort?: SortKey; reverse?: boolean; q?: string; flow?: string }
@@ -52,10 +53,11 @@ function parseRunsFilter(query: string): { filter?: RunsFilter } {
   const params = new URLSearchParams(query)
   const flow = params.get("flow")
   const ending = params.get("ending")
+  const days = PERIODS.find(p => p === params.get("days"))
   if (!flow) return {}
 
-  // An ending is one of a Flow's, so it means nothing without the Flow.
-  return { filter: { flow, ...(ending && { ending }) } }
+  // An ending is one of a Flow's, and the period is the ending's, so neither means anything alone.
+  return { filter: { flow, ...(ending && { ending, ...(days && { days }) }) } }
 }
 
 // The query of the set values, in the order given, or nothing when none is.
@@ -98,7 +100,7 @@ export function formatRoute(route: Route): string {
 
   const run = route.runId ? `/${encodeURIComponent(route.runId)}` : ""
 
-  return `#/runs${run}${queryOf([["flow", route.filter?.flow], ["ending", route.filter?.ending]])}`
+  return `#/runs${run}${queryOf([["flow", route.filter?.flow], ["ending", route.filter?.ending], ["days", route.filter?.days]])}`
 }
 
 // The current Route, and a way to go to another; it follows the browser's back and forward.
