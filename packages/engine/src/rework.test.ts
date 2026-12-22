@@ -100,6 +100,8 @@ describe("a rework of a PR that main has moved past", () => {
     const note = await workspaceNote(workspace.path)
     expect(note).toContain("A merge of origin/main is in progress")
     expect(note).toContain("- a.txt")
+    // A Flow with no commit step of its own has its agent conclude the merge.
+    expect(note).toContain("Where your task says to commit or abort the merge yourself, do as it says")
 
     // The build resolves it, and the Flow's commit concludes the merge as the App.
     writeFileSync(join(workspace.path, "a.txt"), "both\n")
