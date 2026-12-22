@@ -38,8 +38,8 @@ export type RunEvent =
   | { kind: "run.failed-over"; runId: string; status: RunStatus; reason: string; cause: string }
   // overspentUsd: how far the run's spend went past the budget in force, set only when it did.
   | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string; overspentUsd?: number }
-  // The finished Run goes on from Node `from`: it and what ran after it are as if never run (ADR 0015). by is who retried it.
-  | { kind: "run.retried"; runId: string; from: string; by: string }
+  // The finished Run goes on from Node `from`: it and what ran after it are as if never run (ADR 0015). by is who retried it; key is the store Node visit that asked, when a Flow did.
+  | { kind: "run.retried"; runId: string; from: string; by: string; key?: string }
   | { kind: "workspace.opened"; runId: string; workspace: Workspace }
   | { kind: "workspace.removed"; runId: string; path: string }
   | { kind: "workspace.kept"; runId: string; path: string; reason: string }

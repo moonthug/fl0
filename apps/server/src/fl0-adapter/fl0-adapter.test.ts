@@ -1,0 +1,367 @@
+import { NOT_STARTED, processMemory, type Adapter, type TriggerMemory } from "@fl0/adapters"
+import { FlowVersions, SqliteEventLog, TriggerSeen, openDb } from "@fl0/db"
+import { Engine, SharedFolder, basicExecutors, type Executor, type RunEvent } from "@fl0/engine"
+import { Flow } from "@fl0/graph"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { HumanWaits } from "../waiting.ts"
+import { Watcher, type StartRun } from "../watch.ts"
+import { createFl0, type Fl0Adapter } from "./index.ts"
+import { namesIn, redactor } from "./redact.ts"
+
+const NOW = Date.parse("2026-12-21T12:00:00.000Z")
+const DAY = 24 * 60 * 60 * 1000
+const at = { x: 0, y: 0 }
+
+const flowOf = (id: string, version: number, cmd = "true") => Flow.parse({
+  id, name: id, version, policy: { budgetUsd: 5 },
+  nodes: [
+    { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+    { id: "build", type: "script", label: "Build", cmd: ["sh", "-c", cmd], ...at },
+    { id: "done", type: "end", label: "Done", ...at },
+  ],
+  edges: [{ id: "s-b", from: "start", to: "build" }, { id: "b-d", from: "build", to: "done" }],
+})
+
+function setUp() {
+  const db = openDb(":memory:")
+  let clock = NOW
+  const log = new SqliteEventLog(db, () => new Date(clock))
+  const versions = new FlowVersions(db)
+  const errors: string[] = []
+  const fl0 = createFl0({
+    open: () => ({ log, versions }), now: () => NOW, secrets: () => ["hunter2hunter2"],
+    prState: async () => "merged", onError: (trigger, err) => errors.push(`${trigger}: ${(err as Error).message}`),
+  })
+
+  const start = (runId: string, flowId: string, more: Partial<Extract<RunEvent, { kind: "run.started" }>> = {}) => {
+    log.append({ kind: "run.started", runId, flowId, flowVersion: 1, trigger: {}, ...more })
+  }
+  const finish = (runId: string, status: "succeeded" | "failed" | "stuck" | "stopped" = "succeeded", more: { reason?: string; overspentUsd?: number } = {}) => {
+    log.append({ kind: "run.finished", runId, status, ...more })
+  }
+
+  return { db, log, versions, fl0, errors, start, finish, at: (ms: number) => void (clock = ms) }
+}
+
+type SetUp = ReturnType<typeof setUp>
+
+const call = async <T = Record<string, unknown>>(fl0: Adapter, name: string, input: Record<string, unknown>, key = "doc-run:retry:0") => {
+  const op = fl0.ops[name]!
+
+  return op.output.parse(await op.run(op.input.parse(input), { key, signal: new AbortController().signal })) as T
+}
+
+describe("the fl0 adapter's ops", () => {
+  let s: SetUp
+  beforeEach(() => {
+    s = setUp()
+    s.versions.see(flowOf("widgets", 1), { source: "file", by: "sam", note: "for sam" })
+    s.versions.see(flowOf("widgets", 2, "echo sam@example.com"), { source: "canvas", by: "sam" })
+  })
+
+  type Listed = { runs: { id: string; ending?: string; subject?: string; costUsd: number }[]; more: boolean }
+
+  it("listRuns filters by Flow, status, version and period, with each Run's ending and cost", async () => {
+    s.at(NOW - 10 * DAY)
+    s.start("old", "widgets")
+    s.finish("old")
+    s.at(NOW - DAY)
+    s.start("red", "widgets", { flowVersion: 2, trigger: { issue: { key: "PROJ-12", title: "Sam's login" } } })
+    s.log.append({ kind: "node.failed", runId: "red", nodeId: "build", reason: "exited 1", costUsd: 2 })
+    s.finish("red", "failed", { reason: "build: exited 1" })
+    s.start("other", "gadgets")
+    const ids = async (input: Record<string, unknown>) => (await call<Listed>(s.fl0, "listRuns", input)).runs.map(r => r.id)
+
+    expect(await ids({})).toEqual(["other", "red", "old"])
+    expect(await ids({ flow: "widgets", days: "7" })).toEqual(["red"])
+    expect(await ids({ status: "succeeded, running" })).toEqual(["other", "old"])
+    expect(await ids({ flow: "widgets", version: "1" })).toEqual(["old"])
+    expect(await call(s.fl0, "listRuns", { flow: "widgets", limit: "1" })).toMatchObject({ runs: [{ id: "red", flow: "widgets", version: 2, status: "failed", ending: "build failed", subject: "PROJ-12", costUsd: 2 }], more: true })
+    expect(s.fl0.ops.listRuns!.input.safeParse({ status: "broken" }).success).toBe(false)
+  })
+
+  it("readRun gives each Node's status, cost and attempts, and the end of a failed Node's output", async () => {
+    s.start("run-0001", "widgets")
+    for (const kind of ["node.retrying", "node.failed"] as const) {
+      s.log.append({ kind: "node.started", runId: "run-0001", nodeId: "build" })
+      if (kind === "node.failed") s.log.append({ kind: "node.log", runId: "run-0001", nodeId: "build", entry: { kind: "output", text: `${"x".repeat(50)}the end` } as never })
+      s.log.append({ runId: "run-0001", nodeId: "build", reason: "exited 1", cause: "script", costUsd: 1, ...(kind === "node.retrying" ? { kind, attempt: 1, delaySec: 0 } : { kind }) } as RunEvent)
+    }
+    s.finish("run-0001", "failed", { reason: "build: exited 1" })
+
+    expect(await call(s.fl0, "readRun", { run: "run-0001", outputChars: "7" })).toMatchObject({
+      run: { id: "run-0001", ending: "build failed", costUsd: 2 },
+      nodes: [{ id: "build", type: "script", status: "failed", costUsd: 2, attempts: 2, reason: "exited ", output: "the end", truncated: true }],
+    })
+    await expect(call(s.fl0, "readRun", { run: "nope" })).rejects.toThrow("no Run nope")
+  })
+
+  it("scorecard compares a Flow's versions", async () => {
+    s.start("a", "widgets")
+    s.log.append({ kind: "node.finished", runId: "a", nodeId: "build", output: { url: "https://github.com/acme/widgets/pull/7" }, costUsd: 1 })
+    s.finish("a")
+    s.start("b", "widgets", { flowVersion: 2 })
+    s.finish("b", "failed")
+
+    expect(await call(s.fl0, "scorecard", { flow: "widgets" })).toMatchObject({ rows: [
+      { flowVersion: 1, runs: 1, statuses: { succeeded: 1 }, costUsd: { median: 1 }, prs: { runs: 1, merged: 1 } },
+      { flowVersion: 2, runs: 1, statuses: { failed: 1 } },
+    ] })
+  })
+
+  it("flowVersions lists versions without who saved them, and what changed between two", async () => {
+    s.start("a", "widgets")
+    s.finish("a")
+    const plain = await call(s.fl0, "flowVersions", { flow: "widgets" })
+    expect(plain).toMatchObject({ versions: [{ version: 2, source: "canvas", runs: 0 }, { version: 1, runs: 1, succeeded: 1 }] })
+    expect(plain).not.toHaveProperty("changes")
+
+    const compared = await call<{ changes: { text: string } }>(s.fl0, "flowVersions", { flow: "widgets", from: "1" })
+    expect(compared.changes).toMatchObject({ from: 1, to: 2, same: false, text: expect.stringContaining("~ build") })
+    expect(JSON.stringify([plain, compared])).not.toMatch(/\bsam\b/i)
+    await expect(call(s.fl0, "flowVersions", { flow: "widgets", from: "9" })).rejects.toThrow("widgets has no version 9")
+    expect(s.fl0.ops.flowVersions!.input.safeParse({ flow: "widgets", to: "2" }).success).toBe(false)
+  })
+
+  describe("retryRun", () => {
+    async function failedRun() {
+      let runs = 0
+      const script: Executor<"script"> = { run: async () => (runs++ ? { kind: "finished", output: {} } : { kind: "failed", reason: "red", cause: "script" }) }
+      const engine = new Engine({ log: s.log, executors: { ...basicExecutors, script }, workspaces: new SharedFolder(process.cwd()) })
+      const flow = flowOf("widgets", 1)
+      const runId = engine.start(flow, {})
+      await engine.run(runId)
+      const load = async () => flow
+      const waits = new HumanWaits({ engine, log: s.log, load })
+      s.start("doc-run", "doctor")
+
+      return { runId, waits, load, runs: () => runs }
+    }
+    const retries = (runId: string) => s.log.read(runId).filter(e => e.kind === "run.retried")
+
+    it("retries a Run once however often the call is repeated, with the budget given", async () => {
+      const { runId, waits, load, runs } = await failedRun()
+      s.fl0.retryWith({ waits, load })
+
+      // Two attempts at once, as when the first was cut off, and one after.
+      const both = await Promise.all([1, 2].map(() => call(s.fl0, "retryRun", { run: runId, from: "build", budgetUsd: "9" })))
+      expect(both.map(r => r.retried).sort()).toEqual([false, true])
+      await vi.waitFor(() => expect(s.log.run(runId)?.status).toBe("succeeded"))
+      expect(await call(s.fl0, "retryRun", { run: runId })).toEqual({ runId, from: "build", retried: false })
+
+      expect(retries(runId)).toMatchObject([{ by: "Flow doctor", key: "doc-run:retry:0" }])
+      expect(runs()).toBe(2)
+      expect(s.log.spending([runId]).get(runId)?.budgetUsd).toBe(9)
+    })
+
+    it("refuses where nothing would drive the Run on, and a Run that succeeded", async () => {
+      const { runId, waits, load } = await failedRun()
+      await expect(call(s.fl0, "retryRun", { run: runId })).rejects.toThrow("only from fl0 watch or fl0 serve")
+      expect(retries(runId)).toEqual([])
+
+      s.fl0.retryWith({ waits, load })
+      s.start("fine", "widgets")
+      s.finish("fine")
+      await expect(call(s.fl0, "retryRun", { run: "fine" })).rejects.toThrow("fl0: ")
+    })
+  })
+})
+
+describe("redaction", () => {
+  it("lets no person's name or email out of any op or payload", async () => {
+    const s = setUp()
+    s.versions.see(flowOf("widgets", 1), { source: "file", by: "samlee" })
+    s.start("run-0001", "widgets", { trigger: { number: 41, head: "samlee/fix", author: "samlee" } })
+    s.log.append({ kind: "node.answered", runId: "run-0001", nodeId: "build", answer: "yes", by: "Kim Roe" } as never)
+    s.log.append({ kind: "node.log", runId: "run-0001", nodeId: "build", entry: { kind: "output", text: "Author: Sam Lee <sam@example.com>\n@samlee and Kim Roe wrote to kim@example.org\nPASSWORD=hunter2hunter2 hunter2hunter2" } as never })
+    s.log.append({ kind: "node.failed", runId: "run-0001", nodeId: "build", reason: "child run 1 stopped: stopped by samlee" })
+    s.finish("run-0001", "stopped", { reason: "stopped by samlee" })
+
+    const read = await call(s.fl0, "readRun", { run: "run-0001" })
+    const listed = await call(s.fl0, "listRuns", {})
+    expect(read).toMatchObject({ run: { ending: "stopped by a person", subject: "#41" }, nodes: [{ reason: "child run 1 stopped: stopped by a person" }] })
+    expect(JSON.stringify([read, listed])).not.toMatch(/sam|kim|roe|lee|hunter2|example\./i)
+  })
+
+  it("leaves what isn't a person alone", () => {
+    const text = "vitest@5.1.2 failed in git@github.com:acme/widgets, see @acme/ui"
+    expect(redactor(namesIn([{ by: "canvas" }, { author: "{{trigger.author}}" }, { by: "Flow doctor" }]))(text)).toBe(text)
+  })
+
+  it("stays quick on one very long line", () => {
+    const began = performance.now()
+    redactor(["sam"])("Aa".repeat(200_000))
+    expect(performance.now() - began).toBeLessThan(2000)
+  })
+})
+
+describe("the fl0 adapter's triggers", () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+
+  // Watches as a Flow would; `take` is what the watcher answers each payload with.
+  function watch(fl0: Fl0Adapter, event: string, config: Record<string, unknown> = {}, { memory = processMemory(), listener = "doctor", take = () => Promise.resolve() as Promise<unknown> | undefined }: { memory?: TriggerMemory; listener?: string; take?: () => Promise<unknown> | undefined } = {}) {
+    const fired: Record<string, any>[] = []
+    const trigger = fl0.triggers[event]!
+    const stop = trigger.watch(trigger.config.parse(config), payload => {
+      fired.push(trigger.payload.parse(payload) as Record<string, any>)
+
+      return take()
+    }, memory, { flowId: listener })
+
+    return { fired, stop, ids: () => fired.map(p => p.run.id as string) }
+  }
+  const look = () => vi.advanceTimersByTimeAsync(10_000)
+  const begin = () => vi.advanceTimersByTimeAsync(0)
+
+  it("run.finished fires once per ended Run, and not for what ended before it was watched", async () => {
+    const s = setUp()
+    s.start("before", "widgets")
+    s.finish("before")
+    const w = watch(s.fl0, "run.finished")
+    await begin()
+    s.start("a", "widgets")
+    await look()
+    expect(w.fired).toEqual([])
+
+    s.finish("a", "failed", { reason: "stopped by sam" })
+    await look()
+    // Its worktree goes after it ends, which touches the Run again.
+    s.log.append({ kind: "workspace.removed", runId: "a", path: "/tmp/a" })
+    s.log.append({ kind: "workspace.removed", runId: "before", path: "/tmp/before" })
+    await look()
+    expect(w.fired).toMatchObject([{ run: { id: "a", flow: "widgets", status: "failed", ending: "stopped by a person" } }])
+
+    s.log.append({ kind: "run.retried", runId: "a", from: "build", by: "sam" })
+    await look()
+    s.finish("a")
+    await look()
+    expect(w.fired.map(p => p.run.status)).toEqual(["failed", "succeeded"])
+    w.stop()
+    expect(s.errors).toEqual([])
+  })
+
+  it("run.finished honours its Flow, status and ending filters", async () => {
+    const s = setUp()
+    const w = watch(s.fl0, "run.finished", { flow: "widgets", status: "failed, stuck", ending: "BUDGET" })
+    await begin()
+    const reason = "run budget of $5 spent"
+    for (const [id, flow, status, why] of [["yes", "widgets", "failed", reason], ["flow", "gadgets", "failed", reason], ["status", "widgets", "stopped", reason], ["ending", "widgets", "failed", "red"]] as const) {
+      s.start(id, flow)
+      s.finish(id, status, { reason: why })
+    }
+    await look()
+    expect(w.ids()).toEqual(["yes"])
+    expect(s.fl0.triggers["run.finished"]!.config.safeParse({ ending: "(" }).success).toBe(false)
+    w.stop()
+  })
+
+  it("never fires for a Run the listening Flow set going, at any remove", async () => {
+    const s = setUp()
+    const w = watch(s.fl0, "run.finished")
+    await begin()
+    s.start("own", "doctor")
+    s.start("child", "widgets", { parent: { runId: "own", nodeId: "sub" } })
+    s.start("grandchild", "widgets", { parent: { runId: "child", nodeId: "sub" } })
+    // Another listener started by the end of doctor's Run: firing on it would send the two round for ever.
+    s.start("answering", "nurse", { trigger: { run: { id: "own" } } })
+    s.start("retried", "widgets")
+    s.finish("retried", "failed")
+    s.log.append({ kind: "run.retried", runId: "retried", from: "build", by: "Flow doctor", key: "own:retry:0" })
+    s.start("free", "widgets")
+    for (const id of ["own", "child", "grandchild", "answering", "retried", "free"]) s.finish(id, "failed")
+    await look()
+    expect(w.ids()).toEqual(["free"])
+
+    s.log.append({ kind: "run.retried", runId: "retried", from: "build", by: "sam" })
+    s.finish("retried", "failed")
+    await look()
+    expect(w.ids()).toEqual(["free", "retried"])
+    w.stop()
+  })
+
+  it("offers an ending again until a Run is taken on for it, across a restart", async () => {
+    const s = setUp()
+    const memory = () => new TriggerSeen(s.db, "doctor/start")
+    const answers: (Promise<unknown> | undefined)[] = [undefined, Promise.resolve(NOT_STARTED), Promise.resolve()]
+    const first = watch(s.fl0, "run.finished", {}, { memory: memory(), take: () => answers.shift() })
+    await begin()
+    s.start("a", "widgets")
+    s.finish("a")
+    await look()
+    await look()
+    expect(first.ids()).toEqual(["a", "a"])
+    first.stop()
+
+    s.start("b", "widgets")
+    s.finish("b")
+    const second = watch(s.fl0, "run.finished", {}, { memory: memory() })
+    await begin()
+    await look()
+    expect(second.ids()).toEqual(["a", "b"])
+    second.stop()
+  })
+
+  it("run.overspent fires only for a Run past its budget", async () => {
+    const s = setUp()
+    const w = watch(s.fl0, "run.overspent")
+    await begin()
+    for (const id of ["within", "over"]) s.start(id, "widgets")
+    s.finish("within")
+    s.finish("over", "succeeded", { overspentUsd: 0.5 })
+    await look()
+    expect(w.fired).toMatchObject([{ run: { id: "over", overspentUsd: 0.5 } }])
+    w.stop()
+  })
+
+  it("version.settled fires once, as a version reaches its Runs, and not for one settled before", async () => {
+    const s = setUp()
+    const play = (id: string, flowVersion: number, status: "succeeded" | "failed" = "succeeded", flow = "widgets") => {
+      s.start(id, flow, { flowVersion })
+      s.log.append({ kind: "node.finished", runId: id, nodeId: "build", output: {}, costUsd: 2 })
+      s.finish(id, status)
+    }
+    play("a1", 1)
+    play("a2", 1)
+    const w = watch(s.fl0, "version.settled", { runs: "2" })
+    await begin()
+    play("a3", 1)
+    play("b1", 2)
+    for (const id of ["d1", "d2"]) play(id, 1, "succeeded", "doctor")
+    await look()
+    expect(w.fired).toEqual([])
+
+    play("b2", 2, "failed")
+    play("b3", 2)
+    await look()
+    play("b4", 2)
+    await look()
+    expect(w.fired).toEqual([{ flow: "widgets", version: 2, runs: 3, statuses: { succeeded: 2, failed: 1, stuck: 0, stopped: 0 }, avgCostUsd: 2 }])
+    w.stop()
+  })
+
+  it("is told by the watcher which Flow is listening", async () => {
+    const s = setUp()
+    const doctor = Flow.parse({
+      id: "doctor", name: "Doctor", version: 1, policy: { budgetUsd: 1 },
+      nodes: [{ id: "start", type: "trigger", label: "Start", source: "adapter", adapter: "fl0", event: "run.finished", config: {}, ...at }], edges: [],
+    })
+    const started: unknown[] = []
+    // Each Run ends at once, so a trigger that fired on its own Runs would go on for ever.
+    const start: StartRun = (flow, trigger) => {
+      const runId = `doctor-${started.push(trigger)}`
+      s.start(runId, flow.id, { trigger })
+      s.finish(runId)
+
+      return { runId, done: Promise.resolve() }
+    }
+    const watcher = new Watcher({ flows: [doctor], adapters: { fl0: s.fl0 }, start, print: () => {} })
+    await watcher.start()
+    await begin()
+    s.start("a", "widgets")
+    s.finish("a")
+    for (let i = 0; i < 3; i++) await look()
+    expect(started).toMatchObject([{ run: { id: "a" } }])
+    await watcher.stop()
+  })
+})

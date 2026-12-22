@@ -3,7 +3,7 @@ import { RunState, retryableOf, type Retryable } from "@fl0/engine"
 import { limitChangeOf, limitProblem, resolveRun, type LimitChange, type Resolved } from "./limits.ts"
 import type { FlowLoader, HumanWaits } from "./waiting.ts"
 
-export type RetryAsk = LimitChange & { from?: string; by: string }
+export type RetryAsk = LimitChange & { from?: string; by: string; key?: string }
 
 type Started = Extract<Awaited<ReturnType<HumanWaits["retry"]>>, { kind: "retrying" }>
 
@@ -28,12 +28,12 @@ async function stateOf(log: SqliteEventLog, load: FlowLoader, ref: string): Prom
 export async function retryRun(log: SqliteEventLog, waits: HumanWaits, load: FlowLoader, ref: string, ask: RetryAsk): Promise<RetryOutcome> {
   const found = await stateOf(log, load, ref)
   if (!("state" in found)) return found
-  const { from, by, ...change } = ask
+  const { from, by, key, ...change } = ask
   const limits = change.budgetUsd !== undefined || Object.keys(change.nodes ?? {}).length ? change : undefined
   const problem = limits && limitProblem(found.state, limits)
   if (problem) return { kind: "refused", reason: problem }
 
-  return waits.retry(found.run, { by, ...(from !== undefined && { from }), ...(limits && { limits }) })
+  return waits.retry(found.run, { by, ...(key && { key }), ...(from !== undefined && { from }), ...(limits && { limits }) })
 }
 
 // Whether the Run can be retried, from which Node by default and keeping how many, as GET /api/runs/:id/retry answers.

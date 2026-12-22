@@ -431,7 +431,7 @@ export class Watcher {
       return [{
         node, key, adapter,
         what: `${adapter.id} ${event}${shown.length ? ` (${shown.join(", ")})` : ""}${overlap}`,
-        start: alive => ({ stop: trigger.watch(config, payload => (alive() ? this.fire(flow.id, { ...node, offersAgain: trigger.carryMemory === true }, payload) : undefined), memory()), line: `(${adapter.id} ${event})` }),
+        start: alive => ({ stop: trigger.watch(config, payload => (alive() ? this.fire(flow.id, { ...node, offersAgain: trigger.carryMemory === true }, payload) : undefined), memory(), { flowId: flow.id }), line: `(${adapter.id} ${event})` }),
       }]
     })
   }

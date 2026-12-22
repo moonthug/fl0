@@ -1,0 +1,95 @@
+import type { FlowVersions, RunSummary, SqliteEventLog } from "@fl0/db"
+import { endOf } from "@fl0/engine"
+import type { Flow } from "@fl0/graph"
+import { z } from "zod"
+import { endingOf } from "../flow-stats.ts"
+
+export type Fl0Sources = { log: SqliteEventLog; versions: FlowVersions }
+
+export const FINISHED = ["succeeded", "failed", "stuck", "stopped"] as const
+export const STATUSES = [...FINISHED, "running", "waiting"] as const
+
+// A Run as every op and trigger gives it: nothing in it is free text, so no name can be in it.
+export const Run = z.object({
+  id: z.string().describe("The Run's id."),
+  flow: z.string().describe("The id of the Flow it ran."),
+  version: z.number().int().describe("The Flow version it ran."),
+  status: z.enum(STATUSES).describe("How it stands: succeeded, failed, stuck, stopped, running or waiting."),
+  ending: z.string().optional().describe("Why it ended, such as `build failed`, `budget spent` or `stopped by a person`; left out when it gave no reason."),
+  subject: z.string().optional().describe("What it was about: a ticket's key, a pull request as `#41`, or its schedule."),
+  startedAt: z.string().describe("When it started, as an ISO time."),
+  finishedAt: z.string().optional().describe("When it ended, as an ISO time."),
+  costUsd: z.number().describe("What it cost, in dollars."),
+  overspentUsd: z.number().optional().describe("How far it went past its budget, in dollars; left out when it didn't."),
+  parentId: z.string().optional().describe("The Run that started it as a child Run."),
+})
+export type Run = z.infer<typeof Run>
+
+export function graphOf(versions: FlowVersions, run: RunSummary): Flow | undefined {
+  return ((run.flowHash && versions.get(run.flowId, run.flowVersion, run.flowHash)) || undefined)?.flow
+    ?? versions.forRun(run.id)
+    ?? versions.get(run.flowId, run.flowVersion)?.flow
+}
+
+// A ticket's title and a branch can name someone, so only the key or number is kept.
+const subjectOf = (subject: string) => (subject.startsWith("cron ") ? subject : subject.split(" ")[0]!)
+
+// Shows Runs, reading each Flow version's graph once however many of its Runs there are.
+export function runShower(versions: FlowVersions): (run: RunSummary) => Run {
+  const known = new Map<string, Set<string>>()
+  const idsOf = (run: RunSummary) => {
+    const key = `${run.flowId}@${run.flowVersion}#${run.flowHash ?? run.id}`
+    let ids = known.get(key)
+    if (!ids) {
+      const graph = graphOf(versions, run)
+      known.set(key, ids = new Set([...(graph?.nodes ?? []), ...(graph?.edges ?? [])].map(x => x.id)))
+    }
+
+    return ids
+  }
+
+  return run => ({
+    id: run.id,
+    flow: run.flowId,
+    version: run.flowVersion,
+    status: run.status,
+    ...(run.reason && { ending: endingOf(run.reason, idsOf(run)) }),
+    ...(run.subject && { subject: subjectOf(run.subject) }),
+    startedAt: run.startedAt,
+    ...(run.finishedAt && { finishedAt: run.finishedAt }),
+    costUsd: run.costUsd ?? 0,
+    ...(run.overspentUsd !== undefined && { overspentUsd: run.overspentUsd }),
+    ...(run.parent && { parentId: run.parent.runId }),
+  })
+}
+
+// Whether the Flow set this Run going: it ran it, started it as a child, retried it last, or started the Run whose ending started it, at any remove.
+// So Flows that listen to each other's Runs can't go round for ever.
+export function setGoingBy(log: SqliteEventLog, flowId: string, runId: string): boolean {
+  const seen = new Set<string>()
+  const queue = [runId]
+  for (let id = queue.pop(); id !== undefined; id = queue.pop()) {
+    if (seen.has(id)) continue
+    seen.add(id)
+    if (log.run(id)?.flowId === flowId) return true
+
+    const events = log.read(id)
+    const started = events.find(e => e.kind === "run.started")
+    const trigger = started?.trigger as { run?: { id?: unknown } } | null | undefined
+    if (started?.parent) queue.push(started.parent.runId)
+    if (typeof trigger?.run?.id === "string") queue.push(trigger.run.id)
+    // Back to the last retry a person made: what they set going again is theirs.
+    for (const retried of events.filter(e => e.kind === "run.retried").reverse()) {
+      if (!retried.key) break
+      queue.push(askedBy(retried.key))
+    }
+  }
+
+  return false
+}
+
+// The Run in an op's key, runId:nodeId:visit.
+export const askedBy = (key: string) => key.split(":")[0]!
+
+// The seq of the event that ended the Run, as its log stands.
+export const endSeqOf = (log: SqliteEventLog, runId: string) => endOf(log.read(runId))?.seq
