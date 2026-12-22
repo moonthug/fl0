@@ -43,8 +43,9 @@ const Node = z.object({
   costUsd: z.number(),
   attempts: z.number().int().describe("How many times it started, retries and later visits included."),
   durationSec: z.number().optional().describe("How long its last attempt took."),
+  port: z.string().optional().describe("The Port it left on, such as `fail` for a gate that didn't pass."),
   reason: z.string().optional().describe("Why it failed or timed out."),
-  output: z.string().optional().describe("The end of a failed Node's output."),
+  output: z.string().optional().describe("The end of the output of a Node that failed, or of a gate that didn't pass."),
   truncated: z.boolean().optional().describe("Set when the output was longer."),
 })
 
@@ -88,7 +89,7 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
       effect: "read",
       input: z.object({
         run: RunRef,
-        outputChars: z.coerce.number().int().positive().max(20_000).default(2000).meta(fieldHelp(["The most characters to give of each failed Node's output, from its end, up to 20000. Defaults to `2000`."])),
+        outputChars: z.coerce.number().int().positive().max(20_000).default(2000).meta(fieldHelp(["The most characters to give of the output of each Node that failed or gate that didn't pass, from its end, up to 20000. Defaults to `2000`."])),
       }),
       output: z.object({ run: Run, nodes: z.array(Node).describe("Each Node the Run reached, in the order it reached them.") }),
       run: async ({ run: ref, outputChars }) => {
@@ -97,11 +98,13 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
         const events = from.log.read(run.id)
         const redact = redactorFor(events, secrets())
         const nodes = nodeLines(events, graphOf(from.versions, run)?.nodes ?? [], redact).map(n => {
-          const output = n.state === "failed" ? nodeOutput(events, n.nodeId, redact) : ""
+          // A gate that didn't pass is finished, not failed, yet its output is often why the Run failed.
+          const output = n.state === "failed" || (n.type === "gate" && n.port === "fail") ? nodeOutput(events, n.nodeId, redact) : ""
 
           return {
             id: n.nodeId, type: n.type, status: n.state, costUsd: n.costUsd, attempts: n.attempts,
             ...(n.durationMs !== undefined && { durationSec: n.durationMs / 1000 }),
+            ...(n.port && { port: n.port }),
             // A reason can quote a whole output too.
             ...(n.reason && { reason: n.reason.slice(0, outputChars) }),
             ...(output && tail(output, outputChars)),
