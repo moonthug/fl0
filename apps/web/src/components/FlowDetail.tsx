@@ -2,10 +2,12 @@ import type { OutputCatalog } from "@fl0/graph"
 import { ArrowRight } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { api, type FlowEntry, type FlowStats } from "../lib/api.ts"
-import { bestVersion, comparedWith, delta, dollars, percent, ratingOf, shortTime, successRate, wastedShare, type Delta, type Rating } from "../lib/flowStats.ts"
+import { bestVersion, cacheRate, comparedWith, delta, dollars, formatTokens, percent, perRun, ratingOf, shortTime, successRate, wastedShare, type Delta, type Rating } from "../lib/flowStats.ts"
 import { formatRoute, type Period } from "../lib/route.ts"
 import { TYPE_FILL } from "../nodes/typeFill.ts"
+import { FlowTrendChart } from "./FlowTrendChart.tsx"
 import { StartRunButton } from "./StartRunButton.tsx"
+import { WeekOnWeek } from "./WeekOnWeek.tsx"
 
 const RATE_TEXT: Record<Rating, string> = { good: "text-success", fair: "text-warning", poor: "text-error" }
 
@@ -91,7 +93,7 @@ function Figures({ flow, days }: { flow: FlowStats; days: Period }) {
 
   return (
     <>
-      <dl className="mb-4 grid grid-cols-3 gap-2">
+      <dl data-figures className="mb-4 grid grid-cols-3 gap-2">
         <Figure value={flow.runs.toLocaleString("en-US")} label={flow.runs === 1 ? "Run" : "Runs"} />
         <Figure value={percent(rate)} label="succeeded" className={rate === null ? undefined : RATE_TEXT[ratingOf(rate)]} />
         <Figure value={shortTime(flow.timeSec.median)} label={`median · p90 ${shortTime(flow.timeSec.p90)}`} />
@@ -99,6 +101,13 @@ function Figures({ flow, days }: { flow: FlowStats; days: Period }) {
         <Figure value={dollars(perSuccess)} label="per success" />
         <Figure value={percent(wasted)} label="spent on Runs that failed" className={wasted > WASTED_HIGH ? "text-error" : undefined} />
       </dl>
+
+      {flow.daily.length > 1 && <FlowTrendChart daily={flow.daily} versions={flow.versions} />}
+      <WeekOnWeek last={flow.weekOnWeek.last} prior={flow.weekOnWeek.prior} />
+      <div className="mb-4 grid gap-2 sm:grid-cols-2">
+        <TokenFigures flow={flow} />
+        <Headroom flow={flow} />
+      </div>
 
       <Endings flow={flow} />
       <Versions flow={flow} />
@@ -116,6 +125,56 @@ function Figure({ value, label, className = "" }: { value: string; label: string
     <div className="flex flex-col-reverse justify-end rounded-box border border-base-300 bg-base-100 px-3 py-2.5">
       <dt className="text-[13px] text-base-content/60">{label}</dt>
       <dd className={`text-[22px] leading-tight font-bold tabular-nums ${className}`}>{value}</dd>
+    </div>
+  )
+}
+
+// Small figures in one box: the label under its figure, as in Figure.
+function MiniFigures({ title, children, ...data }: { title: string; children: ReactNode; [data: `data-${string}`]: boolean }) {
+  return (
+    <div className="rounded-box border border-base-300 bg-base-100 px-3 py-2.5">
+      <h3 className="mb-1.5 text-[13px] font-semibold text-base-content/60">{title}</h3>
+      <dl {...data} className="grid grid-cols-3 gap-2">{children}</dl>
+    </div>
+  )
+}
+
+function Mini({ value, label }: { value: string; label: string }) {
+  return (
+    <div className="flex flex-col-reverse justify-end">
+      <dt className="text-xs text-base-content/60">{label}</dt>
+      <dd className="text-[17px] leading-tight font-bold tabular-nums">{value}</dd>
+    </div>
+  )
+}
+
+// Old Runs recorded no tokens, so these read "—" rather than zero until one has.
+function TokenFigures({ flow }: { flow: FlowStats }) {
+  const { tokens } = flow
+
+  return (
+    <MiniFigures title={tokens ? `Tokens, over ${tokens.runs} ${tokens.runs === 1 ? "Run" : "Runs"} that recorded them` : "Tokens"} data-tokens>
+      <Mini value={formatTokens(perRun(tokens, "input"))} label="input a Run" />
+      <Mini value={formatTokens(perRun(tokens, "output"))} label="output a Run" />
+      <Mini value={cacheRate(tokens)} label="cache hit rate" />
+    </MiniFigures>
+  )
+}
+
+function Headroom({ flow }: { flow: FlowStats }) {
+  const { budget } = flow
+  if (!budget) return null
+
+  return (
+    <div data-budget className="rounded-box border border-base-300 bg-base-100 px-3 py-2.5">
+      <h3 className="mb-1.5 text-[13px] font-semibold text-base-content/60">Budget headroom</h3>
+      <div className="mb-1.5 flex h-2.5 overflow-hidden rounded-full bg-base-300" aria-hidden>
+        <span className={budget.medianUsedPct >= 80 ? "bg-warning" : "bg-success"} style={{ width: `${Math.min(100, budget.medianUsedPct)}%` }} />
+      </div>
+      <p className="text-sm tabular-nums">
+        Median Run uses <b>{budget.medianUsedPct}%</b>, the most {budget.maxUsedPct}%.{" "}
+        <span className={budget.hit ? "text-error" : "text-base-content/60"}>{budget.hit} of {budget.runsWithBudget} hit budget</span>
+      </p>
     </div>
   )
 }

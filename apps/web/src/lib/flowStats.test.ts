@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest"
 import type { FlowStats } from "./api.ts"
-import { activity, bestVersion, comparedWith, cronText, delta, dollars, listFlows, shortTime, successRate, triggerChip, type VersionStats } from "./flowStats.ts"
+import { activity, bestVersion, cacheRate, formatTokens, markersOf, perRun, trendOf, comparedWith, cronText, delta, dollars, listFlows, shortTime, successRate, triggerChip, type VersionStats } from "./flowStats.ts"
 
-const version = (v: number, runs: number, successRate: number | null = 1, avgCostUsd = 1): VersionStats => ({ version: v, runs, successRate, medianSec: 60, avgCostUsd })
+const version = (v: number, runs: number, successRate: number | null = 1, avgCostUsd = 1, liveAt = "2026-01-01T00:00:00Z"): VersionStats => ({ version: v, runs, successRate, medianSec: 60, avgCostUsd, liveAt })
+const WEEK = { runs: 0, successRate: null, costPerRunUsd: null, medianSec: null }
 const NONE = { succeeded: 0, failed: 0, stuck: 0, stopped: 0, running: 0, waiting: 0 }
 
 const flow = (id: string, more: Partial<FlowStats> = {}): FlowStats => ({
   id, name: id, version: 1, enabled: true, trigger: { kind: "manual", detail: "manual" }, runs: 1, byStatus: { ...NONE, succeeded: 1 },
-  timeSec: { median: 60, p90: 60 }, costUsd: { total: 1, avg: 1, perSuccess: 1, wasted: 0 }, perDay: [1], lastRunAt: null, versions: [], nodes: [], endings: [], reworkRuns: 0, ...more,
+  timeSec: { median: 60, p90: 60 }, costUsd: { total: 1, avg: 1, perSuccess: 1, wasted: 0 }, perDay: [1], daily: [], weekOnWeek: { last: WEEK, prior: WEEK }, lastRunAt: null, versions: [], nodes: [], endings: [], reworkRuns: 0, ...more,
 })
 
 describe("figures as they read", () => {
@@ -97,5 +98,46 @@ describe("listFlows", () => {
   it("searches names and ids, whatever the case", () => {
     expect(ids({ q: " NO " })).toEqual(["none"])
     expect(ids({ q: "zzz" })).toEqual([])
+  })
+})
+
+describe("trends", () => {
+  const days = ["2026-12-18", "2026-12-19", "2026-12-20", "2026-12-21"].map(day => ({ day, runs: 1, avgCostUsd: 1, successRate: 1, tokensIn: null, tokensOut: null, cacheRate: null }))
+
+  it("puts each version's marker on the day it went live, and drops those live before the window", () => {
+    const versions = [version(3, 5, 0.9, 0.5, "2026-12-20T23:59:00Z"), version(2, 5, 0.6, 1, "2026-12-18T00:30:00Z"), version(1, 5, 0.5, 1, "2026-11-01T00:00:00Z")]
+    const markers = markersOf(days, versions)
+    expect(markers.map(m => [m.index, m.version.version])).toEqual([[0, 2], [2, 3]])
+    expect(markers[1]!.before?.version).toBe(2)
+    expect(markersOf(days, [version(1, 5, 1, 1, "2026-12-21T08:00:00Z")])[0]).toMatchObject({ index: 3, before: undefined })
+  })
+
+  it.each([
+    [0.9, 0.8, "higher", { up: true, better: true }],
+    [0.7, 0.8, "higher", { up: false, better: false }],
+    [2, 1, "lower", { up: true, better: false }],
+    [30, 60, "lower", { up: false, better: true }],
+  ] as const)("reads %s against %s, better when %s", (last, prior, when, trend) => {
+    expect(trendOf(last, prior, when)).toEqual(trend)
+  })
+
+  it("gives no arrow without both weeks, or for no change", () => {
+    expect(trendOf(null, 1, "higher")).toBeUndefined()
+    expect(trendOf(1, null, "lower")).toBeUndefined()
+    expect(trendOf(1, 1, "lower")).toBeUndefined()
+  })
+
+  it("writes tokens short, and — before any were recorded", () => {
+    expect(formatTokens(undefined)).toBe("—")
+    expect(formatTokens(null)).toBe("—")
+    expect(formatTokens(850)).toBe("850")
+    expect(formatTokens(12_400)).toBe("12.4k")
+    expect(formatTokens(3_200_000)).toBe("3.2M")
+    expect(cacheRate(undefined)).toBe("—")
+    expect(cacheRate({ input: 100, output: 0, cacheRead: 300, cacheWrite: 0, runs: 1 })).toBe("75%")
+    // Cache writes are input too: 3.8M read of 5.4M + 3.8M + 0.2M.
+    expect(cacheRate({ input: 5_400_000, output: 0, cacheRead: 3_800_000, cacheWrite: 200_000, runs: 1 })).toBe("40%")
+    expect(perRun(undefined, "input")).toBeNull()
+    expect(perRun({ input: 100, output: 40, cacheRead: 0, cacheWrite: 0, runs: 2 }, "output")).toBe(20)
   })
 })

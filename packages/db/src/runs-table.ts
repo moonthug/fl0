@@ -1,4 +1,4 @@
-import { type AnyColumn, and, asc, eq, gt, gte, inArray, isNotNull, isNull, lte, max, or, sql } from "drizzle-orm"
+import { type AnyColumn, and, asc, eq, gt, gte, inArray, isNotNull, isNull, lte, max, min, or, sql } from "drizzle-orm"
 import type { RunEvent } from "@fl0/engine"
 import type { Db } from "./client.ts"
 import { ASIDE } from "./runs-from-events.ts"
@@ -209,15 +209,18 @@ export type RunStatsRow = {
   waitingMs: number
   reworked: boolean
   tokens?: Tokens
+  // What counts against the budget, and the budget the latest run.limits set.
+  spentUsd?: number
+  budgetUsd?: number
 }
 
 export type RunNodeRow = { runId: string; nodeId: string; costUsd: number; timeMs: number; failures: number }
 
 // The runs rows, and their run_nodes rows, of Runs started since a time, and each Flow's last start: three queries, no read of events.
-export function runStatsRows(db: Pick<Db, "select">, { since }: { since?: string } = {}): { runs: RunStatsRow[]; nodes: RunNodeRow[]; lastRuns: { flowId: string; at: string }[] } {
+export function runStatsRows(db: Pick<Db, "select">, { since }: { since?: string } = {}): { runs: RunStatsRow[]; nodes: RunNodeRow[]; lastRuns: { flowId: string; at: string }[]; versionStarts: { flowId: string; version: number; at: string }[] } {
   const rows = db.select({
     id: runs.id, flowId: runs.flowId, flowVersion: runs.flowVersion, status: runs.status, startedAt: runs.startedAt, finishedAt: runs.finishedAt, reason: runs.reason,
-    costUsd: runs.costUsd, waitingMs: runs.waitingMs, reworked: runs.reworked,
+    costUsd: runs.costUsd, waitingMs: runs.waitingMs, reworked: runs.reworked, spentUsd: runs.spentUsd, budgetUsd: runs.budgetUsd,
     tokensInput: runs.tokensInput, tokensOutput: runs.tokensOutput, tokensCacheRead: runs.tokensCacheRead, tokensCacheWrite: runs.tokensCacheWrite,
   }).from(runs).where(since === undefined ? undefined : gte(runs.startedAt, since)).all()
   const nodeQuery = db.select({ runId: runNodes.runId, nodeId: runNodes.nodeId, costUsd: runNodes.costUsd, timeMs: runNodes.timeMs, failures: runNodes.failures }).from(runNodes)
@@ -226,13 +229,19 @@ export function runStatsRows(db: Pick<Db, "select">, { since }: { since?: string
   // Each Flow's latest start over all time, whatever the period.
   const lastRuns = db.select({ flowId: runs.flowId, at: max(runs.startedAt) }).from(runs).groupBy(runs.flowId).all().flatMap(l => (l.at ? [{ flowId: l.flowId, at: l.at }] : []))
 
+  // Each version's first start over all time: when it went live, whatever the period.
+  const versionStarts = db.select({ flowId: runs.flowId, version: runs.flowVersion, at: min(runs.startedAt) }).from(runs).groupBy(runs.flowId, runs.flowVersion).all()
+    .flatMap(v => (v.at ? [{ flowId: v.flowId, version: v.version, at: v.at }] : []))
+
   return {
     lastRuns,
+    versionStarts,
     runs: rows.map(r => ({
       id: r.id, flowId: r.flowId, flowVersion: r.flowVersion, status: r.status, startedAt: r.startedAt,
       ...(r.finishedAt && { finishedAt: r.finishedAt }),
       ...(r.reason && { reason: r.reason }),
-      costUsd: r.costUsd ?? 0, waitingMs: r.waitingMs, reworked: r.reworked,
+      costUsd: r.costUsd ?? 0, waitingMs: r.waitingMs, reworked: r.reworked, spentUsd: r.spentUsd,
+      ...(r.budgetUsd !== null && { budgetUsd: r.budgetUsd }),
       ...(r.tokensInput !== null && { tokens: { input: r.tokensInput, output: r.tokensOutput ?? 0, cacheRead: r.tokensCacheRead ?? 0, cacheWrite: r.tokensCacheWrite ?? 0 } }),
     })),
     nodes,
