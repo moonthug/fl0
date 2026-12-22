@@ -184,7 +184,8 @@ describe("Engine", () => {
 
     it("lets other branches finish after a failed End, then fails the run with its rendered reason", async () => {
       const f = flow(
-        [start, script("bad", "disk full"), end("stop", { outcome: "failed", reason: "{{nodes.bad.output.stdout}} broke" }), script("one"), script("two"), end("done")],
+        // one waits so the failed End is always reached first; both branches spawn real processes, and on a slow machine either could win.
+        [start, script("bad", "disk full"), end("stop", { outcome: "failed", reason: "{{nodes.bad.output.stdout}} broke" }), { ...script("one"), cmd: node("setTimeout(() => {}, 500)") }, script("two"), end("done")],
         [
           { id: "s-bad", from: "start", to: "bad" }, { id: "bad-stop", from: "bad", to: "stop" },
           { id: "s-one", from: "start", to: "one" }, { id: "one-two", from: "one", to: "two" }, { id: "two-done", from: "two", to: "done" },
