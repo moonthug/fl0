@@ -80,8 +80,7 @@ const expected: Record<string, Record<string, Row>> = {
     "done-merged": { port: "out" },
     "tell-unresolved-end-unresolved": { port: "out" },
     "tell-failed-end-checks-failed": { port: "out" },
-    "tell-moving-drop": { port: "out" },
-    "drop-end-moving": { port: "out" },
+    "tell-moving-end-moving": { port: "out" },
     "tell-end-not-merged": { port: "out" },
   },
   "fl0-pick-next.json": {

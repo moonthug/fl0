@@ -228,7 +228,7 @@ describe("fl0-pr-merge", () => {
     const { plan, ran, scripts, mergeCalls, pushes, done } = setup({ mergeable: false })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(ran).toEqual(["branch", "update", "checks", "behind", "head"])
+    expect(ran).toEqual(["branch", "update", "confirm", "checks", "behind", "head"])
     expect(scripts.branch!.slice(-2)).toEqual(["fl0/tst-1", "abc1234"])
     expect(scripts.update!.slice(-2)).toEqual(["fl0-app[bot]", "1+fl0-app[bot]@users.noreply.github.com"])
     expect(pushes()).toHaveLength(1)
@@ -252,7 +252,7 @@ describe("fl0-pr-merge", () => {
     const { ran, pushes, mergeCalls, comments, plan, done } = setup({ mergeable: false, mainMoves })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(ran).toEqual(["branch", ...Array(mainMoves + 1).fill(["update", "checks", "behind"]).flat(), "head"])
+    expect(ran).toEqual(["branch", ...Array(mainMoves + 1).fill(["update", "confirm", "checks", "behind"]).flat(), "head"])
     expect(pushes()).toHaveLength(1)
     expect(mergeCalls()).toHaveLength(1)
     expect(comments()).toEqual([])
@@ -389,7 +389,7 @@ describe("fl0-pr-merge", () => {
       const { ran, mergeCalls, done } = run(round => { if (round === 1) moveMain("b.txt") })
 
       expect(await done).toMatchObject({ status: "succeeded" })
-      expect(ran).toEqual(["branch", "update", "resolve", "confirm", "checks", "behind", "update", "checks", "behind", "head"])
+      expect(ran).toEqual(["branch", "update", "resolve", "confirm", "checks", "behind", "update", "confirm", "checks", "behind", "head"])
       expect(contains("refs/heads/fl0/tst-1", approved)).toBe(true)
       expect(contains("refs/heads/fl0/tst-1", git(origin, "rev-parse", "main"))).toBe(true)
       expect(git(origin, "show", "fl0/tst-1:a.txt")).toBe("one, from both")
@@ -403,8 +403,6 @@ describe("fl0-pr-merge", () => {
       expect(branchOnGithub()).toBe(approved)
       expect(mergeCalls()).toEqual([])
       expect(comments()).toHaveLength(1)
-      // Nothing unpushed is left, so the Run's worktree can go.
-      expect(git(workspace, "rev-parse", "HEAD")).toBe(approved)
     })
 
     it("has the agent resolve again when what main gained conflicts too", async () => {
@@ -417,12 +415,12 @@ describe("fl0-pr-merge", () => {
     })
 
     it.each([
-      ["left the merge uncommitted", () => {}, /never committed the merge/],
-      ["aborted the merge", () => void git(workspace, "merge", "--abort"), /never committed the merge/],
+      ["left the merge uncommitted", () => {}, /merge of main was never committed/],
+      ["aborted the merge", () => void git(workspace, "merge", "--abort"), /merge of main was never committed/],
       ["left a fix out of the merge", () => {
         commit(workspace, "a.txt", "one, from both\n", "Merge main")
         writeFileSync(join(workspace, "a.txt"), "one, fixed\n")
-      }, /left changes out of its merge[\s\S]*a\.txt/],
+      }, /changes were left out of the merge[\s\S]*a\.txt/],
     ] as [string, () => void, RegExp][])("stops before the checks when the agent says it resolved the conflicts but %s", async (_, onResolve, said) => {
       const { ran, mergeCalls, comments, done } = run(() => {}, onResolve)
 

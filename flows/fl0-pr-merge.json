@@ -322,15 +322,15 @@
     },
     {
       "id": "confirm",
-      "label": "Is the merge committed?",
+      "label": "Is main merged in?",
       "x": 3000,
-      "y": 420,
+      "y": 300,
       "join": "any",
       "type": "script",
       "cmd": [
         "sh",
         "-c",
-        "if ! git merge-base --is-ancestor refs/worktree/main HEAD; then echo \"the agent said it resolved the conflicts, but never committed the merge of main\"; exit 1; fi\nif [ -n \"$(git status --porcelain)\" ]; then echo \"the agent left changes out of its merge of main:\"; git status --porcelain; exit 1; fi"
+        "if ! git merge-base --is-ancestor refs/worktree/main HEAD; then echo \"the merge of main was never committed\"; exit 1; fi\nif [ -n \"$(git status --porcelain)\" ]; then echo \"changes were left out of the merge of main:\"; git status --porcelain; exit 1; fi"
       ],
       "timeoutSec": 60
     },
@@ -512,22 +512,6 @@
       }
     },
     {
-      "id": "drop",
-      "label": "Drop the unpushed merges",
-      "x": 4500,
-      "y": 560,
-      "join": "any",
-      "type": "script",
-      "cmd": [
-        "sh",
-        "-c",
-        "git reset -q --hard \"$1\"",
-        "drop",
-        "{{trigger.commit}}"
-      ],
-      "timeoutSec": 60
-    },
-    {
       "id": "tell",
       "label": "Say why it didn't merge",
       "x": 5100,
@@ -573,7 +557,7 @@
     {
       "id": "end-moving",
       "label": "Main kept moving",
-      "x": 4800,
+      "x": 4500,
       "y": 560,
       "join": "any",
       "type": "end",
@@ -733,7 +717,7 @@
     {
       "id": "update-clean",
       "from": "update",
-      "to": "checks",
+      "to": "confirm",
       "when": "$contains(output.stdout, \"merged\")",
       "label": "merged",
       "port": "out"
@@ -875,14 +859,8 @@
       "port": "out"
     },
     {
-      "id": "tell-moving-drop",
+      "id": "tell-moving-end-moving",
       "from": "tell-moving",
-      "to": "drop",
-      "port": "out"
-    },
-    {
-      "id": "drop-end-moving",
-      "from": "drop",
       "to": "end-moving",
       "port": "out"
     },
