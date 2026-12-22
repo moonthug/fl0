@@ -1,7 +1,7 @@
 {
   "id": "fl0-pr-merge",
   "name": "FL0 merge approved PRs",
-  "version": 7,
+  "version": 8,
   "policy": {
     "budgetUsd": 4,
     "guard": [
@@ -219,7 +219,7 @@
     {
       "id": "merge",
       "label": "Squash-merge as fl0's GitHub App",
-      "x": 3600,
+      "x": 4800,
       "y": 60,
       "join": "any",
       "type": "store",
@@ -252,8 +252,8 @@
       "args": {}
     },
     {
-      "id": "rebase",
-      "label": "Rebase onto main",
+      "id": "branch",
+      "label": "Check out the PR's branch",
       "x": 2100,
       "y": 300,
       "join": "any",
@@ -261,10 +261,25 @@
       "cmd": [
         "sh",
         "-c",
-        "set -e\ngit fetch -q origin main \"+refs/heads/$1:refs/fl0/pr-head\"\ngit reset -q --hard refs/fl0/pr-head\nif [ \"$(git rev-parse HEAD)\" != \"$2\" ]; then echo \"the PR's head moved since it was approved\"; exit 1; fi\nif git -c user.name=\"$3\" -c user.email=\"$4\" rebase -q origin/main; then echo rebased; else echo conflicts; fi",
-        "rebase",
+        "set -e\ngit fetch -q origin \"refs/heads/$1\"\ngit reset -q --hard FETCH_HEAD\nif [ \"$(git rev-parse HEAD)\" != \"$2\" ]; then echo \"the PR's head moved since it was approved\"; exit 1; fi",
+        "branch",
         "{{trigger.head}}",
-        "{{trigger.commit}}",
+        "{{trigger.commit}}"
+      ],
+      "timeoutSec": 300
+    },
+    {
+      "id": "update",
+      "label": "Merge main into it",
+      "x": 2400,
+      "y": 300,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "sh",
+        "-c",
+        "set -e\ngit fetch -q origin main\ngit update-ref refs/worktree/main origin/main\nif said=$(git -c user.name=\"$1\" -c user.email=\"$2\" merge -q --no-ff --no-edit origin/main 2>&1); then echo merged\nelif git rev-parse -q --verify MERGE_HEAD >/dev/null; then echo conflicts\nelse echo \"$said\"; exit 1; fi",
+        "update",
         "{{nodes.committer.output.name}}",
         "{{nodes.committer.output.email}}"
       ],
@@ -273,11 +288,11 @@
     {
       "id": "resolve",
       "label": "Resolve the conflicts",
-      "x": 2400,
+      "x": 2700,
       "y": 420,
       "join": "any",
       "type": "agent",
-      "prompt": "A rebase of fl0's PR #{{trigger.number}}, \"{{nodes.pr.output.title}}\", onto main has stopped on conflicts in your working directory. A person approved the PR, so finish the rebase without changing what it does.\n\nAt each stop, read `git status` and every conflicted file, and resolve each conflict so that both main's change and the PR's change survive. Then `git add` the files and run `GIT_EDITOR=true git -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" rebase --continue`. Repeat until the rebase is done. Change nothing a conflict doesn't need. Leave pushing and merging to the Flow, and don't commit outside the rebase.\n\nIf a conflict can only be resolved by guessing what someone meant, or it is in a file you may not edit, run `git rebase --abort` instead and say why.\n\nAnswer with resolved (true only when the rebase finished) and summary: file by file, what conflicted and how you resolved it.",
+      "prompt": "Merging main into fl0's PR #{{trigger.number}}, \"{{nodes.pr.output.title}}\", has stopped on conflicts in your working directory. A person approved the PR, so finish the merge without changing what it does.\n\nRead `git status` and every conflicted file, and resolve each conflict so that both main's change and the PR's change survive. Then `git add` the files and commit the merge yourself, as no later step does: `git -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" commit --no-edit`. Change nothing a conflict doesn't need. Leave pushing and merging the PR to the Flow, and make no other commit.\n\nIf a conflict can only be resolved by guessing what someone meant, or it is in a file you may not edit, run `git merge --abort` instead and say why.\n\nAnswer with resolved (true only when the merge is committed) and summary: file by file, what conflicted and how you resolved it.",
       "skills": [],
       "tools": [
         "Read",
@@ -306,9 +321,23 @@
       "session": "fresh"
     },
     {
+      "id": "confirm",
+      "label": "Is the merge committed?",
+      "x": 3000,
+      "y": 420,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "sh",
+        "-c",
+        "if ! git merge-base --is-ancestor refs/worktree/main HEAD; then echo \"the agent said it resolved the conflicts, but never committed the merge of main\"; exit 1; fi\nif [ -n \"$(git status --porcelain)\" ]; then echo \"the agent left changes out of its merge of main:\"; git status --porcelain; exit 1; fi"
+      ],
+      "timeoutSec": 60
+    },
+    {
       "id": "checks",
       "label": "Typecheck, test, validate",
-      "x": 2700,
+      "x": 3300,
       "y": 300,
       "join": "any",
       "type": "gate",
@@ -320,9 +349,42 @@
       "timeoutSec": 1800
     },
     {
+      "id": "behind",
+      "label": "Compare with main now",
+      "x": 3600,
+      "y": 300,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "sh",
+        "-c",
+        "set -e\ngit fetch -q origin main\nif git merge-base --is-ancestor origin/main HEAD; then echo current; else echo moved; fi"
+      ],
+      "timeoutSec": 120,
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "script"
+        ]
+      }
+    },
+    {
+      "id": "main-moved",
+      "label": "Main moved since?",
+      "x": 3900,
+      "y": 300,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$contains(nodes.behind.output.stdout, \"moved\")"
+    },
+    {
       "id": "push",
-      "label": "Force-push as fl0's GitHub App",
-      "x": 3000,
+      "label": "Push as fl0's GitHub App",
+      "x": 4200,
       "y": 300,
       "join": "any",
       "type": "store",
@@ -330,14 +392,13 @@
       "op": "push",
       "args": {
         "path": "{{run.workspace}}",
-        "branch": "{{trigger.head}}",
-        "force": "true"
+        "branch": "{{trigger.head}}"
       }
     },
     {
       "id": "head",
-      "label": "Rebased head",
-      "x": 3300,
+      "label": "Updated head",
+      "x": 4500,
       "y": 300,
       "join": "any",
       "type": "script",
@@ -351,9 +412,9 @@
       "timeoutSec": 120
     },
     {
-      "id": "merge-rebased",
-      "label": "Squash-merge the rebased PR",
-      "x": 3600,
+      "id": "merge-updated",
+      "label": "Squash-merge the updated PR",
+      "x": 4800,
       "y": 300,
       "join": "any",
       "type": "store",
@@ -377,7 +438,7 @@
     {
       "id": "ticket",
       "label": "Ticket in the title?",
-      "x": 3900,
+      "x": 5100,
       "y": 180,
       "join": "any",
       "type": "decision",
@@ -387,7 +448,7 @@
     {
       "id": "done",
       "label": "Ticket to Done",
-      "x": 4200,
+      "x": 5400,
       "y": 100,
       "join": "any",
       "type": "store",
@@ -401,7 +462,7 @@
     {
       "id": "no-ticket",
       "label": "No ticket to move",
-      "x": 4200,
+      "x": 5400,
       "y": 300,
       "join": "any",
       "type": "end",
@@ -411,7 +472,7 @@
     {
       "id": "tell-unresolved",
       "label": "State the conflicts need a person",
-      "x": 2400,
+      "x": 2700,
       "y": 760,
       "join": "any",
       "type": "store",
@@ -419,13 +480,13 @@
       "op": "comment",
       "args": {
         "number": "{{trigger.number}}",
-        "body": "fl0 didn't merge this. Rebasing it onto main hit conflicts it couldn't resolve safely:\n\n{{nodes.resolve.output.summary}}\n\nResolve them on the branch, then approve again."
+        "body": "fl0 didn't merge this. Merging main into it hit conflicts it couldn't resolve safely:\n\n{{nodes.resolve.output.summary}}\n\nResolve them on the branch, then approve again."
       }
     },
     {
       "id": "tell-failed",
       "label": "Say the checks failed",
-      "x": 3000,
+      "x": 3600,
       "y": 560,
       "join": "any",
       "type": "store",
@@ -433,13 +494,43 @@
       "op": "comment",
       "args": {
         "number": "{{trigger.number}}",
-        "body": "fl0 didn't merge this. After rebasing it onto main, typecheck, tests or validate failed, so nothing was pushed:\n\n```\n{{nodes.checks.output.stdout}}\n```\n\nFix it on the branch, then approve again."
+        "body": "fl0 didn't merge this. After merging main into it, typecheck, tests or validate failed, so nothing was pushed:\n\n```\n{{nodes.checks.output.stdout}}\n```\n\nFix it on the branch, then approve again."
       }
+    },
+    {
+      "id": "tell-moving",
+      "label": "Say main kept moving",
+      "x": 4200,
+      "y": 560,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "comment",
+      "args": {
+        "number": "{{trigger.number}}",
+        "body": "fl0 didn't merge this. Main kept moving: each time fl0 had brought the branch up to date and run the checks, main had moved again. Nothing was pushed, so the PR's commits are as they were.\n\nApprove it again and fl0 will try again."
+      }
+    },
+    {
+      "id": "drop",
+      "label": "Drop the unpushed merges",
+      "x": 4500,
+      "y": 560,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "sh",
+        "-c",
+        "git reset -q --hard \"$1\"",
+        "drop",
+        "{{trigger.commit}}"
+      ],
+      "timeoutSec": 60
     },
     {
       "id": "tell",
       "label": "Say why it didn't merge",
-      "x": 3900,
+      "x": 5100,
       "y": 560,
       "join": "any",
       "type": "store",
@@ -453,7 +544,7 @@
     {
       "id": "merged",
       "label": "Merged",
-      "x": 4500,
+      "x": 5700,
       "y": 100,
       "join": "any",
       "type": "end",
@@ -462,7 +553,7 @@
     {
       "id": "end-unresolved",
       "label": "Conflicts need a person",
-      "x": 2700,
+      "x": 3000,
       "y": 760,
       "join": "any",
       "type": "end",
@@ -472,17 +563,27 @@
     {
       "id": "end-checks-failed",
       "label": "Checks failed",
-      "x": 3300,
+      "x": 3900,
       "y": 560,
       "join": "any",
       "type": "end",
       "outcome": "failed",
-      "reason": "the checks failed after the rebase"
+      "reason": "the checks failed after merging main in"
+    },
+    {
+      "id": "end-moving",
+      "label": "Main kept moving",
+      "x": 4800,
+      "y": 560,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "main kept moving, so a new approval will try again"
     },
     {
       "id": "end-not-merged",
       "label": "Didn't merge",
-      "x": 4200,
+      "x": 5400,
       "y": 560,
       "join": "any",
       "type": "end",
@@ -618,22 +719,28 @@
       "port": "yes"
     },
     {
-      "id": "committer-rebase",
+      "id": "committer-branch",
       "from": "committer",
-      "to": "rebase",
+      "to": "branch",
       "port": "out"
     },
     {
-      "id": "rebase-clean",
-      "from": "rebase",
+      "id": "branch-update",
+      "from": "branch",
+      "to": "update",
+      "port": "out"
+    },
+    {
+      "id": "update-clean",
+      "from": "update",
       "to": "checks",
-      "when": "$contains(output.stdout, \"rebased\")",
-      "label": "rebased",
+      "when": "$contains(output.stdout, \"merged\")",
+      "label": "merged",
       "port": "out"
     },
     {
-      "id": "rebase-stuck",
-      "from": "rebase",
+      "id": "update-stuck",
+      "from": "update",
       "to": "resolve",
       "when": "$contains(output.stdout, \"conflicts\")",
       "label": "conflicts",
@@ -642,9 +749,15 @@
     {
       "id": "resolve-yes",
       "from": "resolve",
-      "to": "checks",
+      "to": "confirm",
       "when": "output.resolved = true",
       "label": "resolved",
+      "port": "out"
+    },
+    {
+      "id": "confirm-checks",
+      "from": "confirm",
+      "to": "checks",
       "port": "out"
     },
     {
@@ -658,7 +771,7 @@
     {
       "id": "checks-pass",
       "from": "checks",
-      "to": "push",
+      "to": "behind",
       "label": "pass",
       "port": "pass"
     },
@@ -670,6 +783,36 @@
       "port": "fail"
     },
     {
+      "id": "behind-moved",
+      "from": "behind",
+      "to": "main-moved",
+      "port": "out"
+    },
+    {
+      "id": "moved-again",
+      "from": "main-moved",
+      "to": "update",
+      "port": "yes",
+      "when": "edges.`moved-again`.traversals < 3",
+      "maxTraversals": 3,
+      "label": "moved"
+    },
+    {
+      "id": "moved-out",
+      "from": "main-moved",
+      "to": "tell-moving",
+      "port": "yes",
+      "when": "edges.`moved-again`.traversals >= 3",
+      "label": "kept moving"
+    },
+    {
+      "id": "moved-no",
+      "from": "main-moved",
+      "to": "push",
+      "port": "no",
+      "label": "no"
+    },
+    {
       "id": "push-head",
       "from": "push",
       "to": "head",
@@ -678,7 +821,7 @@
     {
       "id": "head-merge",
       "from": "head",
-      "to": "merge-rebased",
+      "to": "merge-updated",
       "port": "out"
     },
     {
@@ -688,8 +831,8 @@
       "port": "out"
     },
     {
-      "id": "merge-rebased-ticket",
-      "from": "merge-rebased",
+      "id": "merge-updated-ticket",
+      "from": "merge-updated",
       "to": "ticket",
       "port": "out"
     },
@@ -729,6 +872,18 @@
       "id": "tell-failed-end-checks-failed",
       "from": "tell-failed",
       "to": "end-checks-failed",
+      "port": "out"
+    },
+    {
+      "id": "tell-moving-drop",
+      "from": "tell-moving",
+      "to": "drop",
+      "port": "out"
+    },
+    {
+      "id": "drop-end-moving",
+      "from": "drop",
+      "to": "end-moving",
       "port": "out"
     },
     {
