@@ -27,7 +27,8 @@ export type RunSummary = {
 }
 
 // What narrows the Runs listed, in the query, so a filtered page doesn't summarise every Run; runId matches by prefix, runIds exactly.
-export type RunFilter = { flowId?: string; runId?: string; runIds?: string[]; before?: number; status?: string[] }
+// before and since bound when a Run started, in epoch ms: before leaves its own instant out, since keeps it.
+export type RunFilter = { flowId?: string; flowVersion?: number; runId?: string; runIds?: string[]; before?: number; since?: number; status?: string[] }
 
 // A listed Run and the cursor that resumes the list after it.
 export type RunAt = { run: RunSummary; cursor: string }
@@ -167,16 +168,18 @@ export class SqliteEventLog implements EventLog {
       .where(eq(runs.flowId, flowId)).groupBy(runs.flowVersion, runs.flowHash).all()
   }
 
-  private select({ flowId, runId, runIds, before, status }: RunFilter, { below, limit }: { below?: number; limit?: number } = {}): RunRow[] {
+  private select({ flowId, flowVersion, runId, runIds, before, since, status }: RunFilter, { below, limit }: { below?: number; limit?: number } = {}): RunRow[] {
     this.catchUp()
     if (runIds && !runIds.length) return []
     if (status && !status.length) return []
     const where = [
       flowId !== undefined && eq(runs.flowId, flowId),
+      flowVersion !== undefined && eq(runs.flowVersion, flowVersion),
       // A prefix as a range, so it is found on the id's own index.
       runId !== undefined && and(gte(runs.id, runId), lt(runs.id, `${runId}\uffff`)),
       runIds !== undefined && inArray(runs.id, runIds),
       before !== undefined && lt(runs.startedAt, new Date(before).toISOString()),
+      since !== undefined && gte(runs.startedAt, new Date(since).toISOString()),
       status !== undefined && inArray(runs.status, status),
       below !== undefined && lt(runs.startedSeq, below),
     ].filter((w): w is SQL => Boolean(w))

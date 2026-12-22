@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { FlowVersions, TriggerSeen, WatcherLines, openDb } from "@fl0/db"
-import { adapterErrors, adapters } from "../../adapters.ts"
+import { adapterErrors, adapters, fl0 } from "../../adapters.ts"
 import { namedFlows } from "../../flows.ts"
 import { config } from "../../config/load.ts"
 import { makeEngine } from "../../engine.ts"
@@ -36,6 +36,8 @@ async function watch(files: string[]): Promise<number> {
   // Runs this watcher leaves waiting on a person stay its own while it runs, and are picked up again after a restart.
   const versions = new FlowVersions(openDb(dbPath, dbOptions))
   const waits = processWaits("watch", openDb(dbPath, dbOptions), { engine, log, load: flowLoader(versions, folder), follow })
+  // A Run that a Flow retries is driven on here, as the watcher outlives the Run that asked.
+  fl0.retryWith({ waits, load: flowLoader(versions, folder) })
   // What each trigger has fired for is kept in this folder's database, so what arrived while nothing watched fires now.
   const seenDb = openDb(dbPath, dbOptions)
   // A cancelRunning trigger stops a run the way fl0 stop does, so it ends on its error port and is recorded stopped.

@@ -38,12 +38,15 @@ export function processMemory(): TriggerMemory {
   }
 }
 
+// The Flow whose trigger is watching, so a trigger on fl0's own Runs can leave out the ones that Flow set going.
+export type Listener = { flowId: string }
+
 export interface TriggerDef<C extends z.ZodType = z.ZodType, P extends z.ZodType = z.ZodType> {
   config: C
   payload: P
   // `fire` gives the Run's end, or undefined when no Run started (its ticket is busy, or the watcher is stopping).
   // `memory` is this trigger's own; a trigger that keeps nothing between looks ignores it.
-  watch(config: z.infer<C>, fire: (payload: z.infer<P>) => Promise<unknown> | undefined, memory?: TriggerMemory): () => void
+  watch(config: z.infer<C>, fire: (payload: z.infer<P>) => Promise<unknown> | undefined, memory?: TriggerMemory, listener?: Listener): () => void
   // Its memory lasts while the watcher runs and carries over to the trigger that replaces it when its config changes.
   carryMemory?: true
 }
