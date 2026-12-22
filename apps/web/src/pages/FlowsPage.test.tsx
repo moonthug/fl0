@@ -26,10 +26,12 @@ const ticket: FlowStats = {
   runs: 21, byStatus: { ...NONE, succeeded: 8, failed: 9, stopped: 3, running: 1 },
   timeSec: { median: 942, p90: 2904 }, costUsd: { total: 210, avg: 10, perSuccess: 26.25, wasted: 126 },
   perDay: [0, 0, 0, 5, 6, 0, 10], lastRunAt: "2026-12-21T09:00:00Z",
+  daily: [0, 0, 0, 5, 6, 0, 10].map((runs, i) => ({ day: `2026-12-${15 + i}`, runs, avgCostUsd: runs ? 10 : null, successRate: runs ? 0.4 : null, tokensIn: null, tokensOut: null, cacheRate: null })),
+  weekOnWeek: { last: { runs: 21, successRate: 0.4, costPerRunUsd: 10, medianSec: 942 }, prior: { runs: 0, successRate: null, costPerRunUsd: null, medianSec: null } },
   versions: [
-    { version: 9, runs: 10, successRate: 0.6, medianSec: 600, avgCostUsd: 12 },
-    { version: 8, runs: 2, successRate: 0.5, medianSec: 60, avgCostUsd: 1 },
-    { version: 7, runs: 9, successRate: 0.3, medianSec: 1200, avgCostUsd: 4 },
+    { version: 9, runs: 10, successRate: 0.6, medianSec: 600, avgCostUsd: 12, liveAt: "2026-12-19T10:00:00Z" },
+    { version: 8, runs: 2, successRate: 0.5, medianSec: 60, avgCostUsd: 1, liveAt: "2026-12-18T10:00:00Z" },
+    { version: 7, runs: 9, successRate: 0.3, medianSec: 1200, avgCostUsd: 4, liveAt: "2026-11-01T10:00:00Z" },
   ],
   nodes: [{ id: "build", type: "agent", costUsd: 200, timeSec: 1, failures: 0 }, { id: "tests", type: "gate", costUsd: 0, timeSec: 1, failures: 2 }],
   endings: [{ reason: "budget spent", runs: 8 }, { reason: "build failed", runs: 4 }], reworkRuns: 7,
@@ -81,7 +83,7 @@ const toggle = (id: string) => row(id).querySelector<HTMLInputElement>("input[ro
 const button = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent === text)!
 const click = (el: Element) => act(async () => (el as HTMLElement).click())
 const panel = () => host.querySelector("section")!
-const figures = () => Object.fromEntries([...panel().querySelectorAll("dl > div")].map(d => [d.querySelector("dt")!.textContent, d.querySelector("dd")!.textContent]))
+const figures = () => Object.fromEntries([...panel().querySelectorAll("[data-figures] > div")].map(d => [d.querySelector("dt")!.textContent, d.querySelector("dd")!.textContent]))
 
 describe("the Flows page's list", () => {
   it("has a row for each Flow, the dearest first, with its trigger and figures", async () => {
@@ -223,9 +225,9 @@ describe("the picked Flow's panel", () => {
     await mount()
 
     expect(figures()).toEqual({ "Runs": "21", "succeeded": "40%", "median · p90 48.4m": "15.7m", "spent · $10.00 a Run": "$210", "per success": "$26.25", "spent on Runs that failed": "60%" })
-    expect([...panel().querySelectorAll("dd")].at(-1)!.className).toContain("text-error")
+    expect([...panel().querySelectorAll("[data-figures] dd")].at(-1)!.className).toContain("text-error")
     await click(row("research"))
-    expect([...panel().querySelectorAll("dd")].at(-1)!.className).not.toContain("text-error")
+    expect([...panel().querySelectorAll("[data-figures] dd")].at(-1)!.className).not.toContain("text-error")
   })
 
   it("shows how Runs end, and links each reason to its Runs", async () => {
@@ -248,12 +250,39 @@ describe("the picked Flow's panel", () => {
     expect([...panel().querySelectorAll<HTMLElement>("[data-delta]")].map(d => d.dataset.delta)).toEqual(["better", "better", "worse"])
   })
 
+  it("draws the daily trend with a dot for each version that went live in the period", async () => {
+    await mount()
+
+    expect([...panel().querySelectorAll<SVGElement>("[data-marker]")].map(m => m.dataset.marker)).toEqual(["v8", "v9"])
+    expect(panel().querySelector("[data-week=success]")!.textContent).toContain("40%")
+  })
+
+  it("shows tokens as — before any were recorded, and per Run once they are", async () => {
+    await mount()
+    const tokens = () => Object.fromEntries([...panel().querySelectorAll("[data-tokens] > div")].map(d => [d.querySelector("dt")!.textContent, d.querySelector("dd")!.textContent]))
+    expect(tokens()).toEqual({ "input a Run": "—", "output a Run": "—", "cache hit rate": "—" })
+
+    unmount()
+    flowStats.mockResolvedValue([{ ...ticket, tokens: { input: 20_000, output: 3000, cacheRead: 60_000, cacheWrite: 0, runs: 2 } }])
+    await mount()
+    expect(tokens()).toEqual({ "input a Run": "10.0k", "output a Run": "1.5k", "cache hit rate": "75%" })
+  })
+
+  it("says how close Runs come to their budget, and how many hit it", async () => {
+    flowStats.mockResolvedValue([{ ...ticket, budget: { runsWithBudget: 20, hit: 8, maxUsedPct: 100, medianUsedPct: 64 } }])
+    await mount()
+
+    expect(panel().querySelector("[data-budget]")!.textContent).toContain("8 of 20 hit budget")
+    expect(panel().querySelector("[data-budget]")!.textContent).toContain("64%")
+  })
+
   it("offers Start Run for a Flow that has never run", async () => {
     await mount({ flow: "self-check" })
 
     expect(panel().textContent).toContain("Never run.")
     expect([...panel().querySelectorAll("button")].map(b => b.textContent)).toEqual(["Start Run"])
     expect(panel().querySelector("dl")).toBeNull()
+    expect(panel().querySelector("svg[role=img]")).toBeNull()
   })
 
   it("doesn't say never of a Flow that ran before the period", async () => {

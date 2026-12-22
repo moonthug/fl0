@@ -11,6 +11,9 @@ export type Health = { ok: boolean; dir?: string; home?: string }
 // enabled is the Flow's switch: off, its triggers start no Runs (ADR 0023).
 export type FlowSummary = { id: string; name: string; ok: boolean; enabled: boolean }
 
+export type DayStats = { day: string; runs: number; avgCostUsd: number | null; successRate: number | null; tokensIn: number | null; tokensOut: number | null; cacheRate: number | null }
+export type WeekStats = { runs: number; successRate: number | null; costPerRunUsd: number | null; medianSec: number | null }
+
 // One Flow's figures over a period, as GET /api/flows/stats gives them; mirrors the server's, which the web does not import.
 export type FlowStats = {
   id: string
@@ -23,10 +26,18 @@ export type FlowStats = {
   byStatus: Record<"succeeded" | "failed" | "stuck" | "stopped" | "running" | "waiting", number>
   timeSec: { median: number | null; p90: number | null }
   costUsd: { total: number; avg: number; perSuccess: number | null; wasted: number }
+  // Summed over the Runs that recorded tokens; runs counts those.
+  tokens?: { input: number; output: number; cacheRead: number; cacheWrite: number; runs: number }
   // Oldest first, ending today; over all time it starts at the Flow's own first Run.
   perDay: number[]
+  // The same days as perDay, day as a UTC YYYY-MM-DD; null where no Run of the day says.
+  daily: DayStats[]
+  // The last 7 UTC days and the 7 before, whatever the period.
+  weekOnWeek: { last: WeekStats; prior: WeekStats }
+  budget?: { runsWithBudget: number; hit: number; maxUsedPct: number; medianUsedPct: number }
   lastRunAt: string | null
-  versions: { version: number; runs: number; successRate: number | null; medianSec: number | null; avgCostUsd: number }[]
+  // liveAt is the version's first Run's start.
+  versions: { version: number; runs: number; successRate: number | null; medianSec: number | null; avgCostUsd: number; liveAt: string }[]
   nodes: { id: string; type: string; costUsd: number; timeSec: number; failures: number }[]
   endings: { reason: string; runs: number }[]
   reworkRuns: number

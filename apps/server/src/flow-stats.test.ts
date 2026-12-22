@@ -4,6 +4,7 @@ import { Flow } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { endingOf, flowStats, parseDays, readFlowStats, type FlowStats } from "./flow-stats.ts"
 import type { FlowEntry } from "./flows.ts"
+import type { RunStatsRow } from "@fl0/db"
 
 const MIN = 60_000
 const DAY = 24 * 60 * MIN
@@ -84,8 +85,9 @@ function fixture() {
 
 const statsOf = (log: SqliteEventLog, days: 7 | 30 | "all", now = NOW) => {
   const { since, stats } = parseDays(String(days), new Date(now))!
-  const { runs, nodes, lastRuns } = log.stats({ since })
-  return { since, list: flowStats(FLOWS, runs, nodes, { days: stats, now: new Date(now), lastRuns }) }
+  // Every row: flowStats cuts the period itself, and reads the week before last too.
+  const { runs, nodes, lastRuns, versionStarts } = log.stats()
+  return { since, list: flowStats(FLOWS, runs, nodes, { days: stats, now: new Date(now), lastRuns, versionStarts }) }
 }
 const entry = (list: FlowStats[], id: string) => list.find(s => s.id === id)!
 
@@ -113,8 +115,8 @@ describe("flowStats", () => {
     expect(alpha.perDay.reduce((a, b) => a + b, 0)).toBe(5)
     expect(alpha.perDay.slice(-3)).toEqual([1, 1, 2])
     expect(alpha.versions).toEqual([
-      { version: 2, runs: 4, successRate: 1 / 3, medianSec: 660, avgCostUsd: expect.closeTo(0.75) },
-      { version: 1, runs: 1, successRate: 1, medianSec: 600, avgCostUsd: 1 },
+      { version: 2, runs: 4, successRate: 1 / 3, medianSec: 660, avgCostUsd: expect.closeTo(0.75), liveAt: expect.any(String) },
+      { version: 1, runs: 1, successRate: 1, medianSec: 600, avgCostUsd: 1, liveAt: expect.any(String) },
     ])
     expect(alpha.nodes).toEqual([{ id: "build", type: "script", costUsd: expect.closeTo(4), timeSec: (10 + 5 + 5 + 10 + 11 + 5) * 60, failures: 1 }])
     expect(alpha.endings).toEqual(expect.arrayContaining([{ reason: "budget spent", runs: 1 }, { reason: "stopped by a person", runs: 1 }]))
@@ -124,7 +126,7 @@ describe("flowStats", () => {
     expect(beta).toMatchObject({ trigger: { kind: "manual", detail: "manual" }, runs: 3, byStatus: { stuck: 1, failed: 1, running: 1 }, reworkRuns: 0 })
     expect(beta.nextRunAt).toBeUndefined()
     // v2's only Run is still going: no success rate yet, rather than none succeeded.
-    expect(beta.versions[0]).toEqual({ version: 2, runs: 1, successRate: null, medianSec: null, avgCostUsd: expect.closeTo(0.2) })
+    expect(beta.versions[0]).toEqual({ version: 2, runs: 1, successRate: null, medianSec: null, avgCostUsd: expect.closeTo(0.2), liveAt: expect.any(String) })
     expect(beta.versions[1]).toMatchObject({ version: 1, runs: 2, successRate: 0 })
     expect(beta.endings).toEqual([{ reason: "build failed", runs: 1 }, { reason: "no edge out of build matched", runs: 1 }])
     expect(beta.costUsd.perSuccess).toBeNull()
@@ -197,7 +199,7 @@ describe("flowStats", () => {
   it("leaves tokens out until a Run records them", () => {
     expect(entry(statsOf(log, "all").list, "alpha")).not.toHaveProperty("tokens")
     const withTokens = flowStats(FLOWS, [{ id: "t", flowId: "beta", flowVersion: 1, status: "succeeded", startedAt: new Date(NOW).toISOString(), costUsd: 0, waitingMs: 0, reworked: false, tokens: { input: 3, output: 2, cacheRead: 1, cacheWrite: 0 } }], [], { days: 7, now: new Date(NOW) })
-    expect(entry(withTokens, "beta").tokens).toEqual({ input: 3, output: 2, cacheRead: 1, cacheWrite: 0 })
+    expect(entry(withTokens, "beta").tokens).toEqual({ input: 3, output: 2, cacheRead: 1, cacheWrite: 0, runs: 1 })
   })
 })
 
@@ -207,5 +209,57 @@ describe("parseDays", () => {
     expect(parseDays("all", new Date(NOW))).toEqual({ stats: "all" })
     expect(parseDays("7", new Date(NOW))?.since).toBe("2026-12-15T00:00:00.000Z")
     expect(parseDays("14", new Date(NOW))).toBeUndefined()
+  })
+})
+
+describe("flowStats trends", () => {
+  const iso = (daysAgo: number, hour = 10) => new Date(Date.parse("2026-12-21T00:00:00.000Z") - daysAgo * DAY + hour * 60 * MIN).toISOString()
+  const run = (id: string, daysAgo: number, over: Partial<RunStatsRow> = {}): RunStatsRow => ({
+    id, flowId: "beta", flowVersion: 1, status: "succeeded", startedAt: iso(daysAgo), finishedAt: iso(daysAgo, 11), costUsd: 1, waitingMs: 0, reworked: false, ...over,
+  })
+  const statsOfRows = (rows: RunStatsRow[], days: 7 | 30 | "all" = 7, versionStarts?: { flowId: string; version: number; at: string }[]) =>
+    entry(flowStats(FLOWS, rows, [], { days, now: new Date(NOW), versionStarts }), "beta")
+
+  it("gives each day's Runs, average cost and success rate, null on a day with none finished", () => {
+    const beta = statsOfRows([run("a", 0, { costUsd: 2 }), run("b", 0, { status: "failed" }), run("c", 2, { status: "running", finishedAt: undefined })])
+    expect(beta.daily).toHaveLength(7)
+    expect(beta.daily.at(-1)).toMatchObject({ day: "2026-12-21", runs: 2, avgCostUsd: 1.5, successRate: 0.5 })
+    expect(beta.daily.at(-3)).toMatchObject({ day: "2026-12-19", runs: 1, successRate: null })
+    expect(beta.daily[0]).toMatchObject({ day: "2026-12-15", runs: 0, avgCostUsd: null, successRate: null })
+  })
+
+  it("marks each version live on the day its first Run started, from all time when it is known", () => {
+    const beta = statsOfRows([run("a", 5), run("b", 3, { flowVersion: 2 }), run("c", 1, { flowVersion: 2 })], 7, [{ flowId: "beta", version: 1, at: iso(40) }])
+    expect(beta.versions.find(v => v.version === 2)!.liveAt).toBe(iso(3))
+    expect(beta.versions.find(v => v.version === 1)!.liveAt).toBe(iso(40))
+  })
+
+  it("splits the last 7 days from the 7 before, whatever the period", () => {
+    const beta = statsOfRows([run("a", 0, { costUsd: 3 }), run("b", 6, { costUsd: 1, status: "failed" }), run("c", 7, { costUsd: 1 }), run("d", 13, { costUsd: 1 }), run("e", 14, { costUsd: 9 })])
+    expect(beta.runs).toBe(2)
+    expect(beta.weekOnWeek).toEqual({
+      last: { runs: 2, successRate: 0.5, costPerRunUsd: 2, medianSec: 3600 },
+      prior: { runs: 2, successRate: 1, costPerRunUsd: 1, medianSec: 3600 },
+    })
+  })
+
+  it("counts Runs that recorded tokens, and leaves a day without them null", () => {
+    const none = statsOfRows([run("a", 0)])
+    expect(none.tokens).toBeUndefined()
+    expect(none.daily.at(-1)).toMatchObject({ tokensIn: null, tokensOut: null, cacheRate: null })
+    const some = statsOfRows([run("a", 0, { tokens: { input: 100, output: 40, cacheRead: 300, cacheWrite: 0 } }), run("b", 0)])
+    expect(some.tokens).toEqual({ input: 100, output: 40, cacheRead: 300, cacheWrite: 0, runs: 1 })
+    expect(some.daily.at(-1)).toMatchObject({ tokensIn: 100, tokensOut: 40, cacheRate: 0.75 })
+  })
+
+  it("gives budget headroom over the Runs that had a budget, and counts those that hit it", () => {
+    expect(statsOfRows([run("a", 0)]).budget).toBeUndefined()
+    const beta = statsOfRows([
+      run("a", 0, { budgetUsd: 4, spentUsd: 1 }),
+      run("b", 0, { budgetUsd: 4, spentUsd: 4 }),
+      run("c", 0, { budgetUsd: 4, spentUsd: 2, status: "failed", reason: "run budget of $4.00 spent" }),
+      run("d", 0),
+    ])
+    expect(beta.budget).toEqual({ runsWithBudget: 3, hit: 2, maxUsedPct: 100, medianUsedPct: 50 })
   })
 })

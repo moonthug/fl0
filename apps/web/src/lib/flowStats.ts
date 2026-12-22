@@ -1,4 +1,4 @@
-import type { FlowStats } from "./api.ts"
+import type { DayStats, FlowStats } from "./api.ts"
 import { DEFAULT_SORT, type FlowsView, type SortKey } from "./route.ts"
 
 export type VersionStats = FlowStats["versions"][number]
@@ -145,4 +145,48 @@ export function listFlows(list: FlowStats[], { q = "", sort = DEFAULT_SORT, reve
 
     return turn * (y - x) || byName(a, b)
   })
+}
+
+export type Marker = { index: number; version: VersionStats; before?: VersionStats }
+
+// Where each version went live on the chart's days, by UTC day; one live before the first day has no marker.
+export function markersOf(days: Pick<DayStats, "day">[], versions: VersionStats[]): Marker[] {
+  const index = new Map(days.map((d, i) => [d.day, i]))
+  const oldestFirst = versions.toSorted((a, b) => a.version - b.version)
+
+  return oldestFirst.flatMap((version, i) => {
+    const at = index.get(version.liveAt.slice(0, 10))
+
+    return at === undefined ? [] : [{ index: at, version, before: oldestFirst[i - 1] }]
+  })
+}
+
+export type Trend = { up: boolean; better: boolean }
+
+// Which way the last 7 days went from the 7 before; nothing without both, or with no change.
+export function trendOf(last: number | null, prior: number | null, betterWhen: "higher" | "lower"): Trend | undefined {
+  if (last === null || prior === null || last === prior) return undefined
+  const up = last > prior
+
+  return { up, better: up === (betterWhen === "higher") }
+}
+
+type Tokens = NonNullable<FlowStats["tokens"]>
+
+export function formatTokens(count: number | null | undefined): string {
+  if (count === null || count === undefined) return "—"
+  if (count >= 1e6) return `${(count / 1e6).toFixed(1)}M`
+  if (count >= 1e3) return `${(count / 1e3).toFixed(1)}k`
+
+  return String(Math.round(count))
+}
+
+// Per Run that recorded tokens; an older Run without them doesn't count as zero.
+export const perRun = (tokens: Tokens | undefined, key: "input" | "output") => (tokens?.runs ? tokens[key] / tokens.runs : null)
+
+// Cache read ÷ all input.
+export function cacheRate(tokens: Tokens | undefined): string {
+  const all = tokens ? tokens.input + tokens.cacheRead : 0
+
+  return percent(tokens && all ? tokens.cacheRead / all : null)
 }

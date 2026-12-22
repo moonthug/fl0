@@ -19,21 +19,41 @@ export type FlowStats = {
   byStatus: Record<Status, number>
   timeSec: { median: number | null; p90: number | null }
   costUsd: { total: number; avg: number; perSuccess: number | null; wasted: number }
-  tokens?: Tokens
+  // Summed over the Runs that recorded tokens; runs counts those, for averages per Run.
+  tokens?: Tokens & { runs: number }
+  // Per UTC day, the same days as perDay; null where no Run of the day says.
+  daily: DayStats[]
+  // The last 7 UTC days and the 7 before, whatever the period.
+  weekOnWeek: { last: WeekStats; prior: WeekStats }
+  // spent ÷ budget over Runs that had one; hit counts those that spent it.
+  budget?: { runsWithBudget: number; hit: number; maxUsedPct: number; medianUsedPct: number }
   // Runs per UTC day, oldest first, not the viewer's local day.
   perDay: number[]
   lastRunAt: string | null
   nextRunAt?: string
-  versions: { version: number; runs: number; successRate: number | null; medianSec: number | null; avgCostUsd: number }[]
+  // liveAt is the version's first Run's start.
+  versions: { version: number; runs: number; successRate: number | null; medianSec: number | null; avgCostUsd: number; liveAt: string }[]
   nodes: { id: string; type: string; costUsd: number; timeSec: number; failures: number }[]
   endings: { reason: string; runs: number }[]
   reworkRuns: number
 }
 
+export type DayStats = {
+  day: string
+  runs: number
+  avgCostUsd: number | null
+  successRate: number | null
+  tokensIn: number | null
+  tokensOut: number | null
+  cacheRate: number | null
+}
+
+export type WeekStats = { runs: number; successRate: number | null; costPerRunUsd: number | null; medianSec: number | null }
+
 const startOfDay = (ms: number) => Math.floor(ms / DAY) * DAY
 
 // The start of the period's first UTC day; none for all.
-const sinceOf = (days: StatsDays, now: Date) => (days === "all" ? undefined : new Date(startOfDay(now.getTime()) - (days - 1) * DAY).toISOString())
+const sinceOf = (days: number | "all", now: Date) => (days === "all" ? undefined : new Date(startOfDay(now.getTime()) - (days - 1) * DAY).toISOString())
 
 // ?days= as the route takes it: 7, 30 or all, 30 when left out.
 export function parseDays(asked: string | undefined, now: Date): { stats: StatsDays; since?: string } | undefined {
@@ -92,23 +112,71 @@ function nextRunOf(trigger: TriggerNode | undefined, now: Date): string | undefi
   }
 }
 
-function perDayOf(runs: RunStatsRow[], days: StatsDays, now: Date): number[] {
+// The period's Runs by UTC day, oldest first.
+function byDay(runs: RunStatsRow[], days: StatsDays, now: Date): { day: number; runs: RunStatsRow[] }[] {
   const today = startOfDay(now.getTime())
   const first = days === "all" ? (runs.length ? startOfDay(runs.reduce((min, r) => Math.min(min, Date.parse(r.startedAt)), Infinity)) : today + DAY) : today - (days - 1) * DAY
-  const counts = Array.from({ length: Math.max(0, Math.round((today - first) / DAY) + 1) }, () => 0)
+  const buckets = Array.from({ length: Math.max(0, Math.round((today - first) / DAY) + 1) }, (_, i) => ({ day: first + i * DAY, runs: [] as RunStatsRow[] }))
   for (const run of runs) {
     const i = Math.round((startOfDay(Date.parse(run.startedAt)) - first) / DAY)
-    if (i >= 0 && i < counts.length) counts[i]!++
+    if (i >= 0 && i < buckets.length) buckets[i]!.runs.push(run)
   }
 
-  return counts
+  return buckets
 }
 
-function tokensOf(runs: RunStatsRow[]): Tokens | undefined {
+function tokensOf(runs: RunStatsRow[]): (Tokens & { runs: number }) | undefined {
   const recorded = runs.flatMap(r => (r.tokens ? [r.tokens] : []))
   if (!recorded.length) return undefined
 
-  return { input: sum(recorded.map(t => t.input)), output: sum(recorded.map(t => t.output)), cacheRead: sum(recorded.map(t => t.cacheRead)), cacheWrite: sum(recorded.map(t => t.cacheWrite)) }
+  return { input: sum(recorded.map(t => t.input)), output: sum(recorded.map(t => t.output)), cacheRead: sum(recorded.map(t => t.cacheRead)), cacheWrite: sum(recorded.map(t => t.cacheWrite)), runs: recorded.length }
+}
+
+const finishedOf = (runs: RunStatsRow[]) => runs.filter(r => r.finishedAt)
+const rateOf = (runs: RunStatsRow[]) => {
+  const finished = finishedOf(runs)
+  return finished.length ? finished.filter(r => r.status === "succeeded").length / finished.length : null
+}
+
+function dayStats(day: number, runs: RunStatsRow[]): DayStats {
+  const tokens = tokensOf(runs)
+  const allIn = tokens ? tokens.input + tokens.cacheRead : 0
+
+  return {
+    day: new Date(day).toISOString().slice(0, 10),
+    runs: runs.length,
+    avgCostUsd: finishedOf(runs).length ? sum(finishedOf(runs).map(r => r.costUsd)) / finishedOf(runs).length : null,
+    successRate: rateOf(runs),
+    tokensIn: tokens ? tokens.input / tokens.runs : null,
+    tokensOut: tokens ? tokens.output / tokens.runs : null,
+    cacheRate: tokens && allIn ? tokens.cacheRead / allIn : null,
+  }
+}
+
+function weekStats(runs: RunStatsRow[]): WeekStats {
+  return {
+    runs: runs.length,
+    successRate: rateOf(runs),
+    costPerRunUsd: runs.length ? sum(runs.map(r => r.costUsd)) / runs.length : null,
+    medianSec: percentile(sortedTimes(runs), 0.5),
+  }
+}
+
+function weekOnWeekOf(runs: RunStatsRow[], now: Date): FlowStats["weekOnWeek"] {
+  const lastStart = startOfDay(now.getTime()) - 6 * DAY
+  const priorStart = lastStart - 7 * DAY
+  const at = (r: RunStatsRow) => Date.parse(r.startedAt)
+
+  return { last: weekStats(runs.filter(r => at(r) >= lastStart)), prior: weekStats(runs.filter(r => at(r) >= priorStart && at(r) < lastStart)) }
+}
+
+function budgetOf(runs: RunStatsRow[], ids: ReadonlySet<string>): FlowStats["budget"] {
+  const budgeted = runs.filter(r => r.budgetUsd)
+  if (!budgeted.length) return undefined
+  const used = budgeted.map(r => ((r.spentUsd ?? r.costUsd) / r.budgetUsd!) * 100).toSorted((a, b) => a - b)
+  const hit = budgeted.filter(r => (r.spentUsd ?? r.costUsd) >= r.budgetUsd! || (r.reason && endingOf(r.reason, ids) === "budget spent")).length
+
+  return { runsWithBudget: budgeted.length, hit, maxUsedPct: Math.round(used.at(-1)!), medianUsedPct: Math.round(percentile(used, 0.5)!) }
 }
 
 const sortedTimes = (runs: RunStatsRow[]) => runs.filter(r => r.finishedAt).map(timeSecOf).toSorted((a, b) => a - b)
@@ -119,9 +187,16 @@ export function flowStats(
   entries: FlowEntry[],
   rows: RunStatsRow[],
   nodeRows: RunNodeRow[],
-  { days, now, graphOf, lastRuns = [], enabled = () => true }: { days: StatsDays; now: Date; graphOf?: (flowId: string, version: number) => Flow | undefined; lastRuns?: { flowId: string; at: string }[]; enabled?: (flowId: string) => boolean },
+  { days, now, graphOf, lastRuns = [], versionStarts = [], enabled = () => true }: {
+    days: StatsDays; now: Date; graphOf?: (flowId: string, version: number) => Flow | undefined; lastRuns?: { flowId: string; at: string }[]
+    versionStarts?: { flowId: string; version: number; at: string }[]; enabled?: (flowId: string) => boolean
+  },
 ): FlowStats[] {
-  const runsOf = groupBy(rows, r => r.flowId)
+  // Rows may reach back further than the period, for the week before last.
+  const since = sinceOf(days, now)
+  const allOf = groupBy(rows, r => r.flowId)
+  const runsOf = groupBy(since ? rows.filter(r => r.startedAt >= since) : rows, r => r.flowId)
+  const liveOf = new Map(versionStarts.map(v => [`${v.flowId} ${v.version}`, v.at]))
   const nodesOf = groupBy(nodeRows, n => n.runId)
   const lastOf = new Map(lastRuns.map(l => [l.flowId, [l.at]]))
 
@@ -139,12 +214,12 @@ export function flowStats(
     const nextRunAt = nextRunOf(trigger, now)
 
     const versions = [...groupBy(runs, r => r.flowVersion)].toSorted(([a], [b]) => b - a).map(([version, of]) => {
-      const finished = of.filter(r => r.finishedAt)
       return {
         version, runs: of.length,
-        successRate: finished.length ? finished.filter(r => r.status === "succeeded").length / finished.length : null,
+        successRate: rateOf(of),
         medianSec: percentile(sortedTimes(of), 0.5),
         avgCostUsd: sum(of.map(r => r.costUsd)) / of.length,
+        liveAt: liveOf.get(`${flow.id} ${version}`) ?? of.map(r => r.startedAt).toSorted()[0]!,
       }
     })
 
@@ -168,6 +243,9 @@ export function flowStats(
       .map(([reason, of]) => ({ reason, runs: of.length }))
       .toSorted((a, b) => b.runs - a.runs || a.reason.localeCompare(b.reason))
 
+    const dayRuns = byDay(runs, days, now)
+    const budget = budgetOf(runs, ids)
+
     return [{
       id: flow.id,
       name: flow.name,
@@ -179,7 +257,10 @@ export function flowStats(
       timeSec: { median: percentile(times, 0.5), p90: percentile(times, 0.9) },
       costUsd: { total, avg: runs.length ? total / runs.length : 0, perSuccess: byStatus.succeeded ? total / byStatus.succeeded : null, wasted },
       ...(tokens && { tokens }),
-      perDay: perDayOf(runs, days, now),
+      daily: dayRuns.map(d => dayStats(d.day, d.runs)),
+      weekOnWeek: weekOnWeekOf(allOf.get(flow.id) ?? [], now),
+      ...(budget && { budget }),
+      perDay: dayRuns.map(d => d.runs.length),
       // Over all time, so a Flow that last ran before the period doesn't read as never run.
       lastRunAt: [...runs.map(r => r.startedAt), ...(lastOf.get(flow.id) ?? [])].toSorted().at(-1) ?? null,
       ...(nextRunAt && { nextRunAt }),
@@ -196,7 +277,9 @@ export type StatsSources = { flows: Pick<FlowFolder, "list">; log?: Pick<SqliteE
 
 // What GET /api/flows/stats answers, unmasked, so the route and the fl0 adapter's flowStats op give the same figures.
 export async function readFlowStats({ flows, log, versions, enabled }: StatsSources, days: StatsDays, now = new Date()): Promise<FlowStats[]> {
-  const { runs, nodes, lastRuns } = log ? log.stats({ since: sinceOf(days, now) }) : { runs: [], nodes: [], lastRuns: [] }
+  // At least 14 days, for week on week.
+  const since = days === "all" ? undefined : sinceOf(Math.max(days, 14), now)
+  const { runs, nodes, lastRuns, versionStarts } = log ? log.stats({ since }) : { runs: [], nodes: [], lastRuns: [], versionStarts: [] }
 
-  return flowStats(await flows.list(), runs, nodes, { days, now, lastRuns, enabled, graphOf: (id, version) => versions?.get(id, version)?.flow })
+  return flowStats(await flows.list(), runs, nodes, { days, now, lastRuns, versionStarts, enabled, graphOf: (id, version) => versions?.get(id, version)?.flow })
 }
