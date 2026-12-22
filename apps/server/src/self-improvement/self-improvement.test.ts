@@ -69,7 +69,7 @@ const diagnosis = {
 }
 
 // The real Flow and store Nodes over a fake board, a fake Rocket.Chat and fl0's own stats; the diagnosing agent is a stand-in.
-async function setup(weeks: { problems: Problem[] }[] = [diagnosis]) {
+async function setup(weeks: ({ problems: Problem[] } | { fail: true })[] = [diagnosis]) {
   const plan = fakePlan()
   const jane = "u-person"
   plan.add({ title: "Cap the widgets retries (tried in week 48)", columnId: 103, labelIds: [206], delegateUserId: jane })
@@ -90,7 +90,10 @@ async function setup(weeks: { problems: Problem[] }[] = [diagnosis]) {
     run: async (node, ctx): Promise<NodeResult> => {
       prompts.push(renderTemplate(node.prompt, ctx.data))
 
-      return { kind: "finished", output: { summary: diagnosis.summary, ...weeks[prompts.length - 1] }, sessionId: ctx.runId }
+      const week = weeks[prompts.length - 1]!
+      if ("fail" in week) return { kind: "failed", reason: "budget spent", cause: "agent" }
+
+      return { kind: "finished", output: { summary: diagnosis.summary, ...week }, sessionId: ctx.runId }
     },
   }
   const workspaces: Workspaces = { open: async () => ({ type: "shared", path: process.cwd() }), close: async () => ({ removed: false }) }
@@ -224,6 +227,16 @@ describe("self-improvement", () => {
     // Two weeks on, with no other finding, it is still remembered.
     expect((await nextWeek()).outcome).toMatchObject({ status: "succeeded" })
     expect((await nextWeek()).asked).toMatchObject({ options: { choices: ["Fix declined"] } })
+  })
+
+  it("still remembers a declined finding after a week whose Run failed at Diagnose", async () => {
+    const declined = problem("declined", { cost: 22 })
+    const weeks = [{ problems: [problem("parser", { cost: 40 }), declined] }, { fail: true as const }, { problems: [declined, problem("fresh", { cost: 30 })] }]
+    const { engine, nextWeek, done } = await setup(weeks)
+    await engine.answer((await done).runId, "ask", ["Fix parser"])
+
+    expect((await nextWeek()).outcome).toMatchObject({ status: "failed" })
+    expect((await nextWeek()).asked).toMatchObject({ options: { choices: ["Fix fresh"] } })
   })
 
   it("makes no tickets when no one answers in 3 days, and counts that as none approved", async () => {

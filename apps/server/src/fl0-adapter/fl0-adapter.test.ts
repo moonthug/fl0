@@ -89,7 +89,7 @@ describe("the fl0 adapter's ops", () => {
     expect(s.fl0.ops.listRuns!.input.safeParse({ status: "broken" }).success).toBe(false)
   })
 
-  it("lastOutputs gives the named Nodes' outputs from the Flow's newest finished Run before the asking one, redacted", async () => {
+  it("lastOutputs gives the named Nodes' outputs from the Flow's newest finished Run before the asking one in which the first of them finished, redacted", async () => {
     type Last = { run: string | null; outputs: Record<string, unknown> }
     expect(await call<Last>(s.fl0, "lastOutputs", { flow: "widgets", nodes: "keep" }, "now:last:0")).toEqual({ run: null, outputs: {} })
 
@@ -103,6 +103,11 @@ describe("the fl0 adapter's ops", () => {
     s.log.append({ kind: "node.finished", runId: "last", nodeId: "ask", output: { answer: [], by: "sam" }, costUsd: 0 })
     s.log.append({ kind: "node.finished", runId: "last", nodeId: "other", output: "not asked for", costUsd: 0 })
     s.finish("last")
+    // A Run that failed before its first named Node finished is passed over, so what last time remembered isn't lost.
+    s.at(NOW - 2 * DAY)
+    s.start("broke", "widgets")
+    s.log.append({ kind: "node.finished", runId: "broke", nodeId: "other", output: "got this far", costUsd: 0 })
+    s.finish("broke", "failed", { reason: "diagnose: budget spent" })
     s.at(NOW - DAY)
     s.start("running", "widgets")
     s.log.append({ kind: "node.finished", runId: "running", nodeId: "keep", output: { titles: ["Unfinished"] }, costUsd: 0 })
