@@ -2,6 +2,7 @@ import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/
 import type { NodeLogEntry } from "../executor.ts"
 import { Guard } from "../guard.ts"
 import { Transcript } from "../executors/transcript.ts"
+import { ReadScope } from "../read-scope.ts"
 import { withWorkspaceNote } from "../workspaces/note.ts"
 import type { AgentRunner, RunnerRequest, RunnerResult, Tokens } from "./runner.ts"
 
@@ -49,8 +50,9 @@ export class ClaudeRunner implements AgentRunner {
 
   private hooks(req: RunnerRequest): Options["hooks"] {
     const guard = new Guard(req.policy, req.cwd)
+    const pre = [guard.hook(), new ReadScope(req.cwd).hook()]
 
-    return req.shared ? { PreToolUse: [guard.hook()] } : { PreToolUse: [guard.hook()], PostToolUse: [guard.afterBash()] }
+    return req.shared ? { PreToolUse: pre } : { PreToolUse: pre, PostToolUse: [guard.afterBash()] }
   }
 
   private sdkOptions(req: RunnerRequest, abortController: AbortController): Options {
