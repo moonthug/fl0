@@ -2,6 +2,7 @@
 import { act, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { FlowsView, RunsFilter } from "./lib/route.ts"
 import type { Folder } from "./lib/folder.ts"
 import type { RunSummary } from "./lib/runLog.ts"
 import { App } from "./App.tsx"
@@ -14,7 +15,8 @@ const run = (id: string, status: string): RunSummary => ({ id, flowId: "f", flow
 let runs: RunSummary[] = []
 let folder: Folder | undefined
 let editor: { flowId?: string; onFlow(id: string | undefined): void } | undefined
-let runsPage: { runId?: string; compare?: [string, string]; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
+let flowsPage: { view: FlowsView; onView(view: FlowsView): void } | undefined
+let runsPage: { filter?: RunsFilter; runId?: string; compare?: [string, string]; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
 
 vi.mock("./lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
 vi.mock("./lib/useFolder.ts", () => ({ useFolder: () => folder }))
@@ -22,6 +24,12 @@ vi.mock("./components/HumanQuestions.tsx", () => ({ HumanQuestions: () => <i dat
 vi.mock("./pages/EditorPage.tsx", () => ({
   EditorPage: (props: { flowId?: string; onFlow(id: string | undefined): void; nav: ReactNode }) => {
     editor = props
+    return <main data-page="editor">{props.nav}</main>
+  },
+}))
+vi.mock("./pages/FlowsPage.tsx", () => ({
+  FlowsPage: (props: { view: FlowsView; onView(view: FlowsView): void; nav: ReactNode }) => {
+    flowsPage = props
     return <main data-page="flows">{props.nav}</main>
   },
 }))
@@ -52,18 +60,51 @@ describe("App", () => {
     host = document.createElement("div")
     runs = []
     folder = undefined
-    editor = runsPage = undefined
+    editor = flowsPage = runsPage = undefined
   })
   afterEach(() => unmount())
 
-  it("opens the editor on an empty URL, on the Flow the URL names if any", () => {
-    mount("")
-    expect(page()).toBe("flows")
-    expect(editor?.flowId).toBeUndefined()
-    unmount()
+  it("opens on the Flows page, set as the URL says", () => {
+    for (const hash of ["", "#flows", "#/flows"]) {
+      mount(hash)
+      expect(page()).toBe("flows")
+      expect(flowsPage?.view).toEqual({})
+      unmount()
+    }
 
-    mount("#/flows/f1")
-    expect(editor?.flowId).toBe("f1")
+    mount("#flows?days=7&flow=f1")
+    expect(flowsPage?.view).toEqual({ days: "7", flow: "f1" })
+  })
+
+  it("opens the Editor on the Flow the URL names, by its address or the one from before the Flows page", () => {
+    for (const hash of ["#editor-f1", "#/flows/f1"]) {
+      mount(hash)
+      expect(page()).toBe("editor")
+      expect(editor?.flowId).toBe("f1")
+      unmount()
+    }
+  })
+
+  it("keeps the list's settings in the URL without adding to the history, and comes back to them", () => {
+    mount("#flows")
+    const entries = history.length
+    act(() => flowsPage!.onView({ days: "7", sort: "runs" }))
+    expect(location.hash).toBe("#flows?days=7&sort=runs")
+    expect(history.length).toBe(entries)
+
+    act(() => tab(3).click())
+    settle()
+    act(() => tab(0).click())
+    settle()
+    expect(location.hash).toBe("#flows?days=7&sort=runs")
+  })
+
+  it("keeps the Runs page's filter while a Run is picked", () => {
+    mount("#/runs?flow=f1")
+    expect(runsPage?.filter).toEqual({ flow: "f1" })
+    act(() => runsPage!.onSelect("r7"))
+    settle()
+    expect(location.hash).toBe("#/runs/r7?flow=f1")
   })
 
   it("opens the Runs page on the Run the URL names", () => {
@@ -81,9 +122,9 @@ describe("App", () => {
     expect(host.querySelector("[data-questions]")).not.toBeNull()
   })
 
-  it("shows the server's folder before the tabs on both pages", () => {
+  it("shows the server's folder before the tabs on every page", () => {
     folder = { name: "widgets", path: "~/widgets" }
-    for (const hash of ["#/flows", "#/runs"]) {
+    for (const hash of ["#flows", "#editor", "#/runs"]) {
       mount(hash)
       const badge = host.querySelector("[data-tip]")!
       expect(badge.getAttribute("data-tip")).toBe("~/widgets")
@@ -95,15 +136,15 @@ describe("App", () => {
 
   it("badges the Runs tab with the Runs running or waiting", () => {
     runs = [run("a", "running"), run("b", "waiting"), run("c", "succeeded"), run("d", "stuck")]
-    mount("#/flows")
-    expect(tab(1).textContent).toBe("Runs2")
+    mount("#flows")
+    expect(tab(2).textContent).toBe("Runs2")
   })
 
   it("fills in the Flow the editor opened without adding to the history", () => {
-    mount("#/flows")
+    mount("#editor")
     const entries = history.length
     act(() => editor!.onFlow("f1"))
-    expect(location.hash).toBe("#/flows/f1")
+    expect(location.hash).toBe("#editor-f1")
     expect(history.length).toBe(entries)
     expect(editor?.flowId).toBe("f1")
   })
@@ -117,18 +158,18 @@ describe("App", () => {
   })
 
   it("comes back from a tab to the Flow and the Run that were showing", () => {
-    mount("#/flows/f2")
-    act(() => tab(1).click())
+    mount("#editor-f2")
+    act(() => tab(2).click())
     settle()
     expect(page()).toBe("runs")
 
     act(() => runsPage!.onSelect("r7"))
     settle()
-    act(() => tab(0).click())
-    settle()
-    expect(location.hash).toBe("#/flows/f2")
-
     act(() => tab(1).click())
+    settle()
+    expect(location.hash).toBe("#editor-f2")
+
+    act(() => tab(2).click())
     settle()
     expect(location.hash).toBe("#/runs/r7")
   })
@@ -148,7 +189,7 @@ describe("App", () => {
     settle()
     act(() => tab(0).click())
     settle()
-    act(() => tab(1).click())
+    act(() => tab(2).click())
     settle()
     expect(location.hash).toBe("#/runs/r7")
   })

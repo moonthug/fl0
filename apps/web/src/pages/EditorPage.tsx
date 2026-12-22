@@ -19,6 +19,7 @@ import { api, type FlowEntry, type FlowSummary } from "../lib/api.ts"
 import { emptyFlow, newEdge, newNode, placeNodes, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
 import { issueTargets, markedIssues, resolveTarget } from "../lib/issues.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "../lib/grid.ts"
+import { loadLastFlow, saveLastFlow } from "../lib/lastFlow.ts"
 import { estimatedSize, layoutFlow } from "../lib/layout.ts"
 import { SELECTED_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
@@ -179,8 +180,10 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
       .then(flows => {
         if (left) return
         setList(flows)
-        // A Flow named in the URL is already loading; otherwise the first one opens.
-        if (!current.current && flows[0]) load(flows[0].id)
+        // A Flow named in the URL is already loading; otherwise the last one open does, or the first.
+        const last = loadLastFlow()
+        const next = flows.find(f => f.id === last) ?? flows[0]
+        if (!current.current && next) load(next.id)
       })
       .catch(err => setError(String(err)))
 
@@ -196,6 +199,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   function show(id: string | undefined) {
     current.current = id
     setCurrentId(id)
+    if (id) saveLastFlow(id)
     onFlow(id)
   }
 

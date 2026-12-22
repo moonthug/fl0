@@ -70,7 +70,7 @@ describe("the plugin's files", () => {
 
     for (const toolName of ["up", "list_flows", "save_flow"]) expect(body).toContain(`\`${toolName}\` tool`)
     expect(body).toContain('"version": 0')
-    expect(body).toContain("#/flows/<id>")
+    expect(body).toContain("#editor-<id>")
     expect(body).not.toMatch(/workflow|pipeline/i)
   })
 

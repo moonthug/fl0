@@ -4,21 +4,26 @@ import { RunCanvas } from "../components/RunCanvas.tsx"
 import { RunCompare } from "../components/RunCompare.tsx"
 import { RunList, SIDE_BADGE } from "../components/RunList.tsx"
 import { api, type FlowSummary } from "../lib/api.ts"
-import { useRuns } from "../lib/useRuns.ts"
+import type { RunsFilter } from "../lib/route.ts"
+import { flowRunsKey, useRuns } from "../lib/useRuns.ts"
 
 // The Runs page: the list of Runs on the left, the picked Run on its Flow's canvas on the right.
-// nav is the header's folder badge and its Flows and Runs tabs, which the app shell owns.
-// compare is two Runs in the URL to show side by side instead of the list.
+// nav is the header's folder badge and its tabs, which the app shell owns.
+// compare is two Runs in the URL to show side by side instead of the list; filter is what the list narrows to, from the URL too.
 type Props = {
   runId?: string
   compare?: [string, string]
+  filter?: RunsFilter
   onSelect(runId: string | undefined): void
+  onFilter?(filter: RunsFilter | undefined): void
   onCompare(ids: [string, string] | undefined): void
   nav: ReactNode
 }
 
-export function RunsPage({ runId, compare, onSelect, onCompare, nav }: Props) {
-  const { runs, loading, error, refresh, more, loadingMore, loadMore, include } = useRuns()
+const ENDED_BADLY = ["failed", "stuck", "stopped"]
+
+export function RunsPage({ runId, compare, filter, onSelect, onFilter = () => {}, onCompare, nav }: Props) {
+  const { runs, loading, error, refresh, more, loadingMore, loadMore, loadFlow, flowPages, include } = useRuns()
   const [flows, setFlows] = useState<FlowSummary[]>([])
   const [ticked, setTicked] = useState<string[]>([])
   // Two at most: a third tick lets go of the oldest.
@@ -36,6 +41,15 @@ export function RunsPage({ runId, compare, onSelect, onCompare, nav }: Props) {
   useEffect(() => {
     if (runId && !run && !loading) include(runId)
   }, [runId, run, loading, include])
+
+  // One Flow's Runs may lie past the pages read, so its own newest are read too; an ending is only ever that of a Run that didn't succeed.
+  const { flow, ending } = filter ?? {}
+  const narrowed = useMemo(() => (flow ? { flow, ...(ending && { status: ENDED_BADLY }) } : undefined), [flow, ending])
+  const moreNarrowed = narrowed && flowPages[flowRunsKey(narrowed)]
+  const failing = Boolean(error)
+  useEffect(() => {
+    if (narrowed && moreNarrowed === undefined && !loading) loadFlow(narrowed)
+  }, [narrowed, moreNarrowed, loading, failing, loadFlow])
 
   // Only two Runs of one Flow, maybe on two versions of it, share the Nodes a compare lines up.
   const flowsTicked = new Set(ticked.map(id => runs.find(r => r.id === id)?.flowId))
@@ -83,7 +97,7 @@ export function RunsPage({ runId, compare, onSelect, onCompare, nav }: Props) {
         : <main className="flex min-h-0 flex-1">
         {loading
           ? <aside className="grid w-80 shrink-0 place-items-center border-r border-base-300 bg-base-200" aria-label="Runs"><span className="loading loading-spinner" /></aside>
-          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={tick} header={header} more={more} loadingMore={loadingMore} onMore={loadMore} />}
+          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={tick} header={header} filter={filter} onFilter={onFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} />}
         <section className="flex min-w-0 flex-1">
           {run && <RunCanvas key={run.id} run={run} />}
           {!run && !loading && (

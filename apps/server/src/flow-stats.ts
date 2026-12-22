@@ -119,7 +119,7 @@ export function flowStats(
   entries: FlowEntry[],
   rows: RunStatsRow[],
   nodeRows: RunNodeRow[],
-  { days, now, graphOf, lastRuns = [] }: { days: StatsDays; now: Date; graphOf?: (flowId: string, version: number) => Flow | undefined; lastRuns?: { flowId: string; at: string }[] },
+  { days, now, graphOf, lastRuns = [], enabled = () => true }: { days: StatsDays; now: Date; graphOf?: (flowId: string, version: number) => Flow | undefined; lastRuns?: { flowId: string; at: string }[]; enabled?: (flowId: string) => boolean },
 ): FlowStats[] {
   const runsOf = groupBy(rows, r => r.flowId)
   const nodesOf = groupBy(nodeRows, n => n.runId)
@@ -172,8 +172,7 @@ export function flowStats(
       id: flow.id,
       name: flow.name,
       version: flow.version ?? 0,
-      // The on/off switch is FL0-191 step 2; until it lands every Flow is on.
-      enabled: true,
+      enabled: enabled(flow.id),
       trigger: trigger ? { kind: trigger.source, detail: describeTrigger(trigger) } : { kind: "none", detail: "no trigger" },
       runs: runs.length,
       byStatus,
@@ -192,11 +191,12 @@ export function flowStats(
   })
 }
 
-export type StatsSources = { flows: Pick<FlowFolder, "list">; log?: Pick<SqliteEventLog, "stats">; versions?: Pick<FlowVersions, "get"> }
+// enabled reads each Flow's switch (ADR 0023); without it every Flow is on.
+export type StatsSources = { flows: Pick<FlowFolder, "list">; log?: Pick<SqliteEventLog, "stats">; versions?: Pick<FlowVersions, "get">; enabled?: (flowId: string) => boolean }
 
 // What GET /api/flows/stats answers, unmasked, so the route and the fl0 adapter's flowStats op give the same figures.
-export async function readFlowStats({ flows, log, versions }: StatsSources, days: StatsDays, now = new Date()): Promise<FlowStats[]> {
+export async function readFlowStats({ flows, log, versions, enabled }: StatsSources, days: StatsDays, now = new Date()): Promise<FlowStats[]> {
   const { runs, nodes, lastRuns } = log ? log.stats({ since: sinceOf(days, now) }) : { runs: [], nodes: [], lastRuns: [] }
 
-  return flowStats(await flows.list(), runs, nodes, { days, now, lastRuns, graphOf: (id, version) => versions?.get(id, version)?.flow })
+  return flowStats(await flows.list(), runs, nodes, { days, now, lastRuns, enabled, graphOf: (id, version) => versions?.get(id, version)?.flow })
 }
