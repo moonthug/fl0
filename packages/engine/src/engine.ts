@@ -456,7 +456,8 @@ export class Engine {
 
   // The attempt's input as node.started records it, or nothing for a Node with none.
   private inputOf(node: FlowNode, state: RunState) {
-    const input = nodeInput(node, state.data(), this.options.mask ?? maskSecrets, state.workspace?.type)
+    // The Node as its executor is handed it, with the limits in force for this Run.
+    const input = nodeInput(state.nodeInForce(node), state.data(), this.options.mask ?? maskSecrets, state.workspace?.type)
 
     return input && { input }
   }

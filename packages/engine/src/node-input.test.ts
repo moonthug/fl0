@@ -60,6 +60,40 @@ describe("nodeInput", () => {
       expect(input.env).not.toContain("FL0_TEST_SENTINEL")
       expect(JSON.stringify(input)).not.toContain("sentinel-value-9f3a")
     })
+
+    it("lists the names each kind of Node is given: the command's own for a script, the git config names for both", () => {
+      const script = nodeInput(parse({ id: "s", type: "script", cmd: ["true"] }), data(), mask, "shared")!
+      const agent = nodeInput(parse({ id: "a", type: "agent", prompt: "go", output: {} }), data(), mask, "shared")!
+
+      expect(script.env).toEqual(expect.arrayContaining(["FL0_RUN_ID", "FORCE_COLOR", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]))
+      expect(agent.env).toEqual(expect.arrayContaining(["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0"]))
+      expect(agent.env).not.toContain("FL0_RUN_ID")
+      expect(agent.env).not.toContain("FORCE_COLOR")
+    })
+  })
+
+  it("makes a field of each of a Human's choices and form labels, and of a pick's whole template", () => {
+    const human = (options: unknown) => nodeInput(parse({ id: "h", type: "human", channels: [{ type: "ui" }], question: "Which?", timeoutMin: 60, options }), data({ nodes: { list: { output: { names: ["a", "b"] } } } }), mask, "shared")!.fields
+
+    expect(human({ kind: "choice", choices: ["Ship {{run.branch}}", "Hold"] })["options.choices.0"]!.value).toBe("Ship fl0/proj-12")
+    expect(human({ kind: "pick", choices: "{{nodes.list.output.names}}" })["options.choices"]).toEqual({ template: "{{nodes.list.output.names}}", value: '["a","b"]', refs: [{ ref: "nodes.list.output.names", value: '["a","b"]' }] })
+    const form = human({ kind: "form", fields: [{ name: "why", label: "Why {{run.branch}}?", choices: ["x"] }] })
+    expect(form["options.fields.0.label"]!.value).toBe("Why fl0/proj-12?")
+    expect(form["options.fields.0.choices.0"]!.value).toBe("x")
+  })
+
+  it("leaves a subflow's {{item}} and {{index}} as written when it runs once per item, since each child fills them in", () => {
+    const node = parse({ id: "sub", type: "subflow", flow: "child", each: "nodes.list.output", input: { title: "{{item.title}} on {{run.branch}}" } })
+
+    expect(nodeInput(node, data(), mask, "shared")!.fields["input.title"]).toEqual({ template: "{{item.title}} on {{run.branch}}", value: "{{item.title}} on fl0/proj-12", refs: [{ ref: "run.branch", value: "fl0/proj-12" }] })
+  })
+
+  it("masks a value under a secret's name, and one inside an object a ref names, though the masker doesn't know it", () => {
+    const node = parse({ id: "build", type: "agent", prompt: "Log in with {{trigger.password}}; all: {{trigger}}", output: {} })
+    const input = nodeInput(node, data({ trigger: { password: "plain-words-77" } }), mask, "shared")!
+
+    expect(input.fields.prompt!.refs[0]).toEqual({ ref: "trigger.password", value: "****" })
+    expect(JSON.stringify(input)).not.toContain("plain-words-77")
   })
 
   it("masks a secret in the data, and a value the masker is given, in value and refs", () => {
