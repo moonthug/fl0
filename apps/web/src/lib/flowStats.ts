@@ -184,9 +184,9 @@ export function formatTokens(count: number | null | undefined): string {
 // Per Run that recorded tokens; an older Run without them doesn't count as zero.
 export const perRun = (tokens: Tokens | undefined, key: "input" | "output") => (tokens?.runs ? tokens[key] / tokens.runs : null)
 
-// Cache read ÷ all input.
+// Cache read ÷ all input; the SDK's input leaves out cache reads and writes, and both are input.
 export function cacheRate(tokens: Tokens | undefined): string {
-  const all = tokens ? tokens.input + tokens.cacheRead : 0
+  const all = tokens ? tokens.input + tokens.cacheRead + tokens.cacheWrite : 0
 
   return percent(tokens && all ? tokens.cacheRead / all : null)
 }

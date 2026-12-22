@@ -140,7 +140,8 @@ const rateOf = (runs: RunStatsRow[]) => {
 
 function dayStats(day: number, runs: RunStatsRow[]): DayStats {
   const tokens = tokensOf(runs)
-  const allIn = tokens ? tokens.input + tokens.cacheRead : 0
+  // Cache reads and writes are input too; the SDK's input counts neither.
+  const allIn = tokens ? tokens.input + tokens.cacheRead + tokens.cacheWrite : 0
 
   return {
     day: new Date(day).toISOString().slice(0, 10),

@@ -17,11 +17,11 @@ const version = (v: number, liveAt: string, successRate: number, avgCostUsd: num
 let unmount = () => {}
 afterEach(() => unmount())
 
-function mount(versions: VersionStats[]) {
+function mount(versions: VersionStats[], days = daily) {
   const host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
-  act(() => root.render(<FlowTrendChart daily={daily} versions={versions} />))
+  act(() => root.render(<FlowTrendChart daily={days} versions={versions} />))
   unmount = () => { act(() => root.unmount()); host.remove() }
 
   return host
@@ -46,6 +46,24 @@ describe("FlowTrendChart", () => {
     expect(Number(dots[0]!.getAttribute("cx"))).toBeCloseTo(barX(2))
     expect(Number(dots[1]!.getAttribute("cx"))).toBeCloseTo(barX(5))
     expect(dots[1]!.querySelector("title")!.textContent).toMatch(/^v3 went live.*success ▲50%.*cost ▼50%/)
+  })
+
+  it("gives versions live on the same day a dot each, side by side within that day", () => {
+    const host = mount([version(3, "2026-12-20T15:00:00Z", 0.9, 0.4), version(2, "2026-12-20T09:00:00Z", 0.6, 0.8)])
+    const dots = [...host.querySelectorAll<SVGElement>("[data-marker]")]
+    expect(dots.map(d => d.dataset.marker)).toEqual(["v2", "v3"])
+    const [a, b] = dots.map(d => Number(d.getAttribute("cx")))
+    const bar = host.querySelectorAll<SVGRectElement>("[data-bar]")[5]!
+    const centre = Number(bar.getAttribute("x")) + Number(bar.getAttribute("width")) / 2
+    expect(b! - a!).toBeGreaterThanOrEqual(10)
+    expect((a! + b!) / 2).toBeCloseTo(centre)
+  })
+
+  it("draws a point for a day whose neighbours have no figure, so a lone value shows", () => {
+    const lone = daily.map((d, i) => ({ ...d, runs: i === 3 ? 2 : 0, avgCostUsd: i === 3 ? 1 : null, successRate: i === 3 ? 0.5 : null }))
+    const host = mount([], lone)
+    expect(host.querySelectorAll("[data-point=cost]")).toHaveLength(1)
+    expect(host.querySelectorAll("[data-point=success]")).toHaveLength(1)
   })
 
   it("names the version and its change on hover", () => {

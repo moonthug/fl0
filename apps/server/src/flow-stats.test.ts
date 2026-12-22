@@ -250,6 +250,9 @@ describe("flowStats trends", () => {
     const some = statsOfRows([run("a", 0, { tokens: { input: 100, output: 40, cacheRead: 300, cacheWrite: 0 } }), run("b", 0)])
     expect(some.tokens).toEqual({ input: 100, output: 40, cacheRead: 300, cacheWrite: 0, runs: 1 })
     expect(some.daily.at(-1)).toMatchObject({ tokensIn: 100, tokensOut: 40, cacheRate: 0.75 })
+    // Cache writes count as input in the hit rate.
+    const writes = statsOfRows([run("a", 0, { tokens: { input: 100, output: 40, cacheRead: 300, cacheWrite: 100 } })])
+    expect(writes.daily.at(-1)!.cacheRate).toBe(0.6)
   })
 
   it("gives budget headroom over the Runs that had a budget, and counts those that hit it", () => {

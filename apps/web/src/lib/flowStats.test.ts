@@ -135,6 +135,8 @@ describe("trends", () => {
     expect(formatTokens(3_200_000)).toBe("3.2M")
     expect(cacheRate(undefined)).toBe("—")
     expect(cacheRate({ input: 100, output: 0, cacheRead: 300, cacheWrite: 0, runs: 1 })).toBe("75%")
+    // Cache writes are input too: 3.8M read of 5.4M + 3.8M + 0.2M.
+    expect(cacheRate({ input: 5_400_000, output: 0, cacheRead: 3_800_000, cacheWrite: 200_000, runs: 1 })).toBe("40%")
     expect(perRun(undefined, "input")).toBeNull()
     expect(perRun({ input: 100, output: 40, cacheRead: 0, cacheWrite: 0, runs: 2 }, "output")).toBe(20)
   })

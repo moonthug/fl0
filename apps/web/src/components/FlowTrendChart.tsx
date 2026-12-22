@@ -57,6 +57,12 @@ function pathOf(values: (number | null)[], x: (i: number) => number, y: (v: numb
   }).join(" ").trim()
 }
 
+// The days with a figure but none either side, which a path alone wouldn't draw.
+const loneOf = (values: (number | null)[]) => values.flatMap((v, i) => (v !== null && values[i - 1] == null && values[i + 1] == null ? [i] : []))
+
+// Gap between dots of versions live on the same day.
+const MARKER_GAP = 12
+
 // Runs per day as bars, average cost and success rate as lines over them, and a dot under the day each version went live.
 export function FlowTrendChart({ daily, versions }: { daily: DayStats[]; versions: VersionStats[] }) {
   const [ref, width] = useWidth()
@@ -73,6 +79,13 @@ export function FlowTrendChart({ daily, versions }: { daily: DayStats[]; version
   const costY = (usd: number) => plotBottom - (usd / maxCost) * plotH
   const rateY = (rate: number) => plotBottom - rate * plotH
   const markers = markersOf(daily, versions)
+  // Versions live on the same day sit side by side, centred on it, so each can be hovered.
+  const markerX = markers.map((m, i) => {
+    const sameDay = markers.filter(o => o.index === m.index)
+    const nth = markers.slice(0, i).filter(o => o.index === m.index).length
+
+    return mid(m.index) + (nth - (sameDay.length - 1) / 2) * MARKER_GAP
+  })
   const shown = active === undefined ? undefined : markers[active]
   // Every few days, so the dates never run into each other.
   const every = Math.max(1, Math.ceil(daily.length / Math.max(1, Math.floor(plotW / 56))))
@@ -101,6 +114,8 @@ export function FlowTrendChart({ daily, versions }: { daily: DayStats[]; version
           })}
           <path data-line="success" d={pathOf(daily.map(d => d.successRate), mid, rateY)} className="fill-none stroke-success" strokeWidth={2} strokeLinejoin="round" />
           <path data-line="cost" d={pathOf(daily.map(d => d.avgCostUsd), mid, costY)} className="fill-none stroke-warning" strokeWidth={2} strokeLinejoin="round" />
+          {loneOf(daily.map(d => d.successRate)).map(i => <circle key={`s${i}`} data-point="success" cx={mid(i)} cy={rateY(daily[i]!.successRate!)} r={2.5} className="fill-success" />)}
+          {loneOf(daily.map(d => d.avgCostUsd)).map(i => <circle key={`c${i}`} data-point="cost" cx={mid(i)} cy={costY(daily[i]!.avgCostUsd!)} r={2.5} className="fill-warning" />)}
           <line x1={LEFT} x2={width - RIGHT} y1={plotBottom} y2={plotBottom} className="stroke-base-content/30" />
           {daily.map((d, i) => ((daily.length - 1 - i) % every === 0
             ? <text key={d.day} x={mid(i)} y={HEIGHT - 6} textAnchor="middle" className="fill-base-content/60 text-[11px]">{dayLabel(d.day)}</text>
@@ -109,7 +124,7 @@ export function FlowTrendChart({ daily, versions }: { daily: DayStats[]; version
             <circle
               key={m.version.version}
               data-marker={`v${m.version.version}`}
-              cx={mid(m.index)}
+              cx={markerX[i]}
               cy={plotBottom + 9}
               r={5}
               tabIndex={0}
@@ -129,7 +144,7 @@ export function FlowTrendChart({ daily, versions }: { daily: DayStats[]; version
           <div
             role="tooltip"
             className="pointer-events-none absolute z-10 w-max max-w-[260px] -translate-x-1/2 rounded-box border border-base-300 bg-base-100 px-2.5 py-1.5 text-xs shadow"
-            style={{ left: Math.min(width - 130, Math.max(130, mid(shown.index))), bottom: BOTTOM - 2 }}
+            style={{ left: Math.min(width - 130, Math.max(130, markerX[active!]!)), bottom: BOTTOM - 2 }}
           >
             <b>v{shown.version.version}</b> {describeMarker(shown).replace(/^v\d+ /, "")}
             <div className="text-base-content/60">{percent(shown.version.successRate)} succeeded · {dollars(shown.version.avgCostUsd)} a Run · {shortTime(shown.version.medianSec)} median</div>
