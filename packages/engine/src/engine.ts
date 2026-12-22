@@ -13,7 +13,8 @@ export type RunOutcome = { status: RunStatus | "waiting" | "let-go"; reason?: st
 // The abort reason of a process that stops but leaves its runs to be resumed, as fl0 serve does on a stop signal.
 export class LetGo extends Error {}
 
-export type RetryRequest = { from?: string; by: string; limits?: { budgetUsd?: number; nodes?: Record<string, NodeLimits> } }
+// key names the store Node visit that asks, so its next attempt finds this retry instead of making another.
+export type RetryRequest = { from?: string; by: string; key?: string; limits?: { budgetUsd?: number; nodes?: Record<string, NodeLimits> } }
 
 // Whether a finished Run can be retried, from which Node by default, and how many Nodes it keeps; `needs` is what it lacks, as more budget.
 export type Retryable = { ok: true; from: string; kept: number } | { ok: false; reason: string; from?: string; kept?: number; needs?: "budget" }
@@ -123,9 +124,9 @@ export class Engine {
         }
       }
 
-      const { limits, by } = request
+      const { limits, by, key } = request
       if (limits && (limits.budgetUsd !== undefined || Object.keys(limits.nodes ?? {}).length)) this.options.log.append({ kind: "run.limits", runId, ...limits, by })
-      this.options.log.append({ kind: "run.retried", runId, from: can.from, by })
+      this.options.log.append({ kind: "run.retried", runId, from: can.from, by, ...(key && { key }) })
 
       return { kind: "retrying", runId, from: can.from, kept: can.kept, budget: { before: before.budgetUsd, after: this.state(flow, runId).budgetUsd }, spentUsd: before.spentUsd }
     })

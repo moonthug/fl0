@@ -1,0 +1,16 @@
+# Flows read fl0 through an Adapter
+
+A Flow that looks after other Flows, such as one that explains a failed Run, had to shell out to `fl0 scorecard` or call the API from a script. fl0 now has an Adapter of its own, `fl0`, so its Runs, scorecards and versions are store ops, and a Run ending is a trigger, like anything on GitHub or the tracker.
+
+## Decision
+
+- **It lives in `apps/server`, not `packages/adapters`.** It reads the event log and the scorecard, which the other Adapters know nothing of.
+- **A trigger never fires on a Run its own Flow set going.** That is more than the Flow's own Runs. It covers a child Run, a Run the Flow retried, and a Run started by the ending of one of the Flow's Runs, at any remove. Two Flows that listen to each other would otherwise start each other for ever. A retry made by a person clears what came before it. Triggers are told which Flow is listening so they can apply this.
+- **Each ending fires once.** The trigger's memory holds how far it has read the event log, and the endings it still owes a Run. A restart, a switched-off Flow or a stopping watcher therefore loses none. A Run that is retried and ends again has a new ending.
+- **No person leaves the Adapter.** A Run's reason is given only as one of the endings Flow stats counts, and its subject only as a ticket key, pull request number or schedule. Who saved a version, and their note, are left out. A failed Node's output and a version diff are free text, so secrets, email addresses and every name the Run or Flow records are replaced in them.
+- **`retryRun` runs only under `fl0 watch` and `fl0 serve`.** The process that retries a Run drives it to its end, and `fl0 run` ends with its own Run. `run.retried` carries the key of the store Node visit that asked, so a repeated attempt finds the retry already made.
+
+## Consequences
+
+- A Flow that retries a Run isn't told how that retry ended. It can read the Run later with `readRun`.
+- A name that appears only in prose, in no field that names a person, can't be recognised and would stay in a failed Node's output.

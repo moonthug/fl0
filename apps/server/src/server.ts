@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { serve } from "@hono/node-server"
 import { DbOwnedElsewhere, FlowVersions, WatcherLines, openDb } from "@fl0/db"
 import { SkillLibrary, channelRegistry } from "@fl0/engine"
-import { adapters, github } from "./adapters.ts"
+import { adapters, fl0, github } from "./adapters.ts"
 import { createServer } from "./app.ts"
 import { prStateFrom } from "./scorecard.ts"
 import { outputCatalog } from "./catalog.ts"
@@ -43,6 +43,8 @@ const runs = makeEngine(library)
 // runs left running by a fl0 that is gone go on from their event logs, the node they were in running again.
 const db = openOwn()
 const waits = processWaits("serve", db, { ...runs, load: flowLoader(versions, flows) })
+// Before any Run goes on, so a Flow's fl0 retryRun op finds this process ready to drive the Run it retries.
+fl0.retryWith({ waits, load: flowLoader(versions, flows) })
 await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()
