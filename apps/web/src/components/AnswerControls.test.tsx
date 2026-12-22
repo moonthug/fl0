@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest"
 import type { Question } from "../lib/questions.ts"
 import { AnswerControls } from "./AnswerControls.tsx"
 
-type Props = { className?: string; onClick?: () => void; onChange?: (e: { target: { value: string } }) => void; children?: ReactNode; value?: string }
+type Props = { className?: string; checked?: boolean; onClick?: () => void; onChange?: (e: { target: { value: string } }) => void; children?: ReactNode; value?: string }
 
 // Every host element the controls draw, calling function components on the way; no DOM needed as they hold no hooks.
 function elements(node: ReactNode): ReactElement<Props>[] {
@@ -42,6 +42,26 @@ describe("AnswerControls", () => {
     expect(onValue).toHaveBeenCalledWith("env", "prod")
     els.find(e => e.type === "button" && text(e) === "Submit")!.props.onClick!()
     expect(onSend).toHaveBeenCalledWith({ env: "dev", note: "x" })
+  })
+
+  it("draws a checkbox per choice of a pick, and Submit sends those ticked, maybe none", () => {
+    const onSend = vi.fn()
+    const onValue = vi.fn()
+    const q = question({ kind: "pick", choices: ["Cap retries", "Fix the parser"] })
+    const els = elements(<AnswerControls q={q} small={false} values={{ "Fix the parser": "yes" }} onValue={onValue} onSend={onSend} sending={false} />)
+
+    const boxes = els.filter(e => e.type === "input")
+    expect(boxes.map(b => [b.props.className, b.props.checked])).toEqual([["checkbox", false], ["checkbox", true]])
+    boxes[0]!.props.onChange!({ target: { value: "" } })
+    expect(onValue).toHaveBeenCalledWith("Cap retries", "yes")
+    els.find(e => e.type === "button" && text(e) === "Submit")!.props.onClick!()
+    expect(onSend).toHaveBeenCalledWith(["Fix the parser"])
+  })
+
+  it("draws the toast's checkboxes in the neutral colour, so box and tick show on its yellow", () => {
+    const els = elements(<AnswerControls q={question({ kind: "pick", choices: ["a"] })} small values={{}} onValue={() => {}} onSend={() => {}} sending={false} />)
+
+    expect(els.find(e => e.type === "input")!.props.className).toBe("checkbox checkbox-sm checkbox-neutral")
   })
 
   it("draws nothing for free text, which the modal's box takes", () => {

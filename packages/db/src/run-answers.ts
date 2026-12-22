@@ -10,6 +10,7 @@ function parse(text: string): HumanAnswer {
   try {
     const value: unknown = JSON.parse(text)
     if (typeof value === "string") return value
+    if (Array.isArray(value) && value.every(v => typeof v === "string")) return value as string[]
     if (typeof value === "object" && value !== null && !Array.isArray(value) && Object.values(value).every(v => typeof v === "string")) return value as Record<string, string>
   } catch {}
 

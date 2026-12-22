@@ -12,7 +12,7 @@ type Props = {
   sending: boolean
 }
 
-// A choice question's buttons, or a form's fields and Submit; free text is the modal's own box. No hooks, so a test can call it.
+// A choice question's buttons, a pick's checkboxes and Submit, or a form's fields and Submit; free text is the modal's own box. No hooks, so a test can call it.
 export function AnswerControls({ q, small, values, onValue, onSend, sending }: Props) {
   if (q.options?.kind === "choice") {
     return (
@@ -20,6 +20,21 @@ export function AnswerControls({ q, small, values, onValue, onSend, sending }: P
         {q.options.choices.map(choice => (
           <button key={choice} type="button" className={small ? "btn btn-sm btn-neutral" : "btn btn-primary"} disabled={sending} onClick={() => onSend(choice)}>{choice}</button>
         ))}
+      </div>
+    )
+  }
+  if (q.options?.kind === "pick") {
+    // A ticked choice's value is "yes"; the toast's yellow hides the default box, so it is neutral there.; the answer is the ticked choices in their order.
+    const choices = q.options.choices as string[]
+    return (
+      <div className="mt-2 flex flex-col gap-2">
+        {choices.map(choice => (
+          <label key={choice} className="flex items-start gap-2">
+            <input type="checkbox" className={small ? "checkbox checkbox-sm checkbox-neutral" : "checkbox"} checked={values[choice] === "yes"} onChange={() => onValue(choice, values[choice] === "yes" ? "" : "yes")} />
+            <span className={small ? "text-xs" : "text-sm"}>{choice}</span>
+          </label>
+        ))}
+        <button type="button" className={small ? "btn btn-sm btn-neutral self-end" : "btn btn-primary self-end"} disabled={sending} onClick={() => onSend(choices.filter(c => values[c] === "yes"))}>Submit</button>
       </div>
     )
   }

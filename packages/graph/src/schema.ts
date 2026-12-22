@@ -228,9 +228,13 @@ const Choices = z.array(z.string().min(1)).min(1).superRefine((choices, ctx) => 
   })
 })
 
-// How a human node may be answered: one of some choices, or a form whose fields are each text or one of some choices; left out, free text.
+// A pick's choices may be one whole {{…}} template, rendered to a list when the node runs, so they can change from Run to Run.
+const WholeTemplate = z.string().regex(/^\{\{[^}]+\}\}$/, "must be one whole {{…}} template that names a list")
+
+// How a human node may be answered: one of some choices, any number of them, or a form whose fields are each text or one of some choices; left out, free text.
 export const HumanOptions = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("choice"), choices: Choices }),
+  z.object({ kind: z.literal("pick"), choices: z.union([Choices, WholeTemplate]) }),
   z.object({
     kind: z.literal("form"),
     fields: z.array(z.object({ name: z.string().min(1), label: z.string(), choices: Choices.optional() })).min(1).superRefine((fields, ctx) => {
@@ -242,8 +246,8 @@ export const HumanOptions = z.discriminatedUnion("kind", [
 ])
 export type HumanOptions = z.infer<typeof HumanOptions>
 
-// A string for free text or a choice; a form gives its values by field name.
-export type HumanAnswer = string | Record<string, string>
+// A string for free text or a choice; a pick gives the choices taken, maybe none; a form gives its values by field name.
+export type HumanAnswer = string | string[] | Record<string, string>
 
 export const HumanNode = Base.extend({
   type: z.literal("human"),
@@ -263,6 +267,7 @@ export const HumanNode = Base.extend({
     "How the question may be answered. Left out, any text answers it. Choices and field labels take `{{…}}` templates.",
     "",
     "`{ \"kind\": \"choice\", \"choices\": [\"yes\", \"no\"] }`",
+    "`{ \"kind\": \"pick\", \"choices\": \"{{nodes.keep.output.titles}}\" }`: any number of them, ticked as checkboxes; the answer is a list, maybe empty.",
     "`{ \"kind\": \"form\", \"fields\": [{ \"name\": \"reason\", \"label\": \"Why?\" }] }`",
   ], [{ kind: "choice", choices: ["yes", "no"] }])),
   timeoutMin: z.number().positive().meta(fieldHelp([

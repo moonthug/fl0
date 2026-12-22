@@ -81,13 +81,27 @@
       }
     },
     {
-      "id": "diagnose",
-      "label": "Diagnose",
+      "id": "declined",
+      "label": "Last week's offer and answer",
       "x": 1200,
       "y": 75,
       "join": "any",
+      "type": "store",
+      "adapter": "fl0",
+      "op": "lastOutputs",
+      "args": {
+        "flow": "self-improvement",
+        "nodes": "keep, ask"
+      }
+    },
+    {
+      "id": "diagnose",
+      "label": "Diagnose",
+      "x": 1500,
+      "y": 75,
+      "join": "any",
       "type": "agent",
-      "prompt": "You review fl0's Flows once a week, read-only: the repo in your working directory runs them, and you may read it (start with AGENTS.md and GLOSSARY.md) but change nothing.\n\nEvery Flow's stats over the last 7 days, with its Runs, how they ended, what they cost and what was wasted on Runs that didn't succeed:\n{{nodes.stats.output.flows}}\n\nPast experiments, tickets labelled `self-improvement` in any state:\n{{nodes.experiments.output.issues}}\n\nThe open backlog:\n{{nodes.backlog.output.issues}}\n\nFind the problems that lose the most money and Runs, and rank them, costliest first. For each, propose exactly one fix of one kind: `flow` (change the Flow's graph), `limit` (a budget, timeout or loop limit), `prompt` (an agent's prompt) or `code` (fl0's own code). Give the Flow's id, the evidence from the stats (figures, endings, Nodes), the fix, what it costs a week in dollars, and your confidence from 1 (a guess) to 3 (the stats show it plainly). Don't propose a fix a past experiment already tried, or one the backlog already has; say so in the evidence when one is close. Fewer well-grounded problems beat many thin ones, and none is a fine answer.\n\nNever name a person: say `a person` or name the Flow, Node or ticket instead.\n\nPut the ranked report in `summary` as Markdown for a chat room: a numbered list with the Flow, the problem, its weekly cost and the fix.",
+      "prompt": "You review fl0's Flows once a week, read-only: the repo in your working directory runs them, and you may read it (start with AGENTS.md and GLOSSARY.md) but change nothing.\n\nEvery Flow's stats over the last 7 days, with its Runs, how they ended, what they cost and what was wasted on Runs that didn't succeed:\n{{nodes.stats.output.flows}}\n\nPast experiments, tickets labelled `self-improvement` in any state:\n{{nodes.experiments.output.issues}}\n\nThe open backlog:\n{{nodes.backlog.output.issues}}\n\nFindings a person was offered last week:\n{{nodes.declined.output.outputs.keep.problems}}\n\nThe titles they approved, if they answered:\n{{nodes.declined.output.outputs.ask.answer}}\n\nFindings declined before then:\n{{nodes.declined.output.outputs.keep.declined}}\n\nA declined finding isn't offered again unless its cost or Runs grow, so reuse its id when it recurs.\n\nFind the problems that lose the most money and Runs, and rank them, costliest first. For each, propose exactly one fix of one kind: `flow` (change the Flow's graph), `limit` (a budget, timeout or loop limit), `prompt` (an agent's prompt) or `code` (fl0's own code). Give the Flow's id; an `id` of the form `<flowId>:<kind>:<short-slug>`, reusing last week's id when it is the same problem; a short ticket `title`; the evidence from the stats (figures, endings, Nodes); the `baseline`, the figure the fix should move, such as `$31/week on 9 failed Runs`; the fix; what it costs a week in dollars as a number; `runs`, how many of the Flow's Runs it hit this week, and `share`, those Runs over all the Flow's Runs, from 0 to 1; and your confidence from 1 (a guess) to 3 (the stats show it plainly). Don't propose a fix a past experiment already tried, or one the backlog already has; say so in the evidence when one is close. Fewer well-grounded problems beat many thin ones, and none is a fine answer.\n\nNever name a person: say `a person` or name the Flow, Node or ticket instead.\n\nPut the ranked report in `summary` as Markdown for a chat room: a numbered list with the Flow, the problem, its weekly cost and the fix.",
       "skills": [],
       "tools": [
         "Read",
@@ -109,14 +123,25 @@
             "items": {
               "type": "object",
               "required": [
+                "id",
+                "title",
                 "kind",
                 "flowId",
                 "evidence",
+                "baseline",
                 "fix",
                 "cost",
+                "runs",
+                "share",
                 "confidence"
               ],
               "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
                 "kind": {
                   "type": "string",
                   "enum": [
@@ -132,14 +157,24 @@
                 "evidence": {
                   "type": "string"
                 },
+                "baseline": {
+                  "type": "string"
+                },
                 "fix": {
                   "type": "string"
                 },
                 "cost": {
-                  "type": [
-                    "number",
-                    "string"
-                  ]
+                  "type": "number",
+                  "minimum": 0
+                },
+                "runs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "share": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
                 },
                 "confidence": {
                   "type": "integer",
@@ -158,7 +193,7 @@
     {
       "id": "report",
       "label": "Post the report",
-      "x": 1500,
+      "x": 1800,
       "y": 75,
       "join": "any",
       "type": "store",
@@ -170,13 +205,114 @@
       }
     },
     {
+      "id": "keep",
+      "label": "Keep the findings worth a look",
+      "x": 2100,
+      "y": 75,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "(\n  $last := nodes.declined.output.outputs;\n  $offered := [$last.keep.problems];\n  $newly := [$offered[$not(choice in $last.ask.answer)].{ \"id\": id, \"title\": title, \"cost\": cost, \"runs\": runs }];\n  $carried := [$last.keep.declined[$not(id in $offered.id)]];\n  $declined := $append($carried, $newly);\n  $passing := [nodes.diagnose.output.problems[(cost > 20 or share > 0.05) and confidence >= 2]];\n  $kept := [$filter($passing, function($p) { $not($exists($declined[id = $p.id and $p.cost <= cost and $p.runs <= runs])) }).$merge([$, { \"choice\": title & \" (\" & id & \")\" }])];\n  {\n    \"titles\": [$kept.choice],\n    \"problems\": $kept,\n    \"declined\": [$declined[$not(id in $kept.id)]],\n    \"list\": $join($map($kept, function($p, $i) { ($i + 1) & \". \" & $p.choice & \", in \" & $p.flowId & \" (\" & $p.kind & \"): $\" & $string($p.cost) & \"/week, \" & $string($p.runs) & \" Runs, confidence \" & $string($p.confidence) & \".\\n   Evidence: \" & $p.evidence & \"\\n   Baseline: \" & $p.baseline & \"\\n   Fix: \" & $p.fix }), \"\\n\")\n  }\n)"
+    },
+    {
+      "id": "any",
+      "label": "Anything to approve?",
+      "x": 2400,
+      "y": 75,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$count(nodes.keep.output.titles) > 0"
+    },
+    {
+      "id": "nothing",
+      "label": "Nothing to approve",
+      "x": 2400,
+      "y": 300,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "No finding cost more than $20 or 5% of Runs at confidence 2 or more, or it was declined last week with the same evidence."
+    },
+    {
+      "id": "ask",
+      "label": "Approve fixes",
+      "x": 2700,
+      "y": 75,
+      "join": "any",
+      "type": "human",
+      "channels": [
+        {
+          "type": "ui"
+        },
+        {
+          "type": "rocketchat",
+          "room": "#fl0"
+        }
+      ],
+      "question": "Self Improvement: which fixes are worth trying? An approved code fix becomes a ticket in the backlog for the Dogfood flow; one not approved isn't offered again unless its evidence grows. No answer in 3 days approves none.\n\n{{nodes.keep.output.list}}",
+      "options": {
+        "kind": "pick",
+        "choices": "{{nodes.keep.output.titles}}"
+      },
+      "timeoutMin": 4320
+    },
+    {
+      "id": "unanswered",
+      "label": "None approved",
+      "x": 2700,
+      "y": 300,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "No answer in 3 days, so none approved."
+    },
+    {
+      "id": "approved",
+      "label": "Any code fixes approved?",
+      "x": 3000,
+      "y": 75,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "(\n  $taken := nodes.ask.output.answer;\n  $code := [nodes.keep.output.problems[choice in $taken and kind = \"code\"]];\n  $others := [nodes.keep.output.problems[choice in $taken and kind != \"code\"]];\n  $count($code) > 0 ? {\n    \"tickets\": [$code.{ \"title\": title, \"description\": \"Found by Self Improvement in Flow `\" & flowId & \"`.\\n\\n**Evidence:** \" & evidence & \"\\n\\n**Baseline:** \" & baseline & \"\\n\\n**Proposed fix:** \" & fix & \"\\n\\nFinding `\" & id & \"`, confidence \" & $string(confidence) & \".\" }],\n    \"others\": $count($others) > 0 ? \"Approved but not code, so no ticket: \" & $join($others.choice, \"; \") & \".\" : \"\"\n  } : false\n)"
+    },
+    {
+      "id": "nocode",
+      "label": "No code fixes approved",
+      "x": 3000,
+      "y": 300,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "No code fix approved, so no ticket. Approved: {{nodes.ask.output.answer}}"
+    },
+    {
+      "id": "tickets",
+      "label": "Ticket the code fixes",
+      "x": 3300,
+      "y": 75,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "createIssues",
+      "args": {
+        "project": "FL0",
+        "issues": "{{nodes.approved.output.tickets}}",
+        "labels": "self-improvement",
+        "state": "backlog",
+        "delegate": "fl0-bot"
+      }
+    },
+    {
       "id": "end",
-      "label": "Report posted",
-      "x": 1800,
+      "label": "Tickets made",
+      "x": 3600,
       "y": 75,
       "join": "any",
       "type": "end",
-      "outcome": "succeeded"
+      "outcome": "succeeded",
+      "reason": "Ticketed the approved code fixes. {{nodes.approved.output.others}}"
     }
   ],
   "edges": [
@@ -205,8 +341,14 @@
       "port": "out"
     },
     {
-      "id": "backlog-diagnose",
+      "id": "backlog-declined",
       "from": "backlog",
+      "to": "declined",
+      "port": "out"
+    },
+    {
+      "id": "declined-diagnose",
+      "from": "declined",
       "to": "diagnose",
       "port": "out"
     },
@@ -217,8 +359,56 @@
       "port": "out"
     },
     {
-      "id": "report-end",
+      "id": "report-keep",
       "from": "report",
+      "to": "keep",
+      "port": "out"
+    },
+    {
+      "id": "keep-any",
+      "from": "keep",
+      "to": "any",
+      "port": "yes"
+    },
+    {
+      "id": "any-ask",
+      "from": "any",
+      "to": "ask",
+      "port": "yes"
+    },
+    {
+      "id": "any-nothing",
+      "from": "any",
+      "to": "nothing",
+      "port": "no"
+    },
+    {
+      "id": "ask-approved",
+      "from": "ask",
+      "to": "approved",
+      "port": "answered"
+    },
+    {
+      "id": "ask-unanswered",
+      "from": "ask",
+      "to": "unanswered",
+      "port": "timeout"
+    },
+    {
+      "id": "approved-tickets",
+      "from": "approved",
+      "to": "tickets",
+      "port": "yes"
+    },
+    {
+      "id": "approved-nocode",
+      "from": "approved",
+      "to": "nocode",
+      "port": "no"
+    },
+    {
+      "id": "tickets-end",
+      "from": "tickets",
       "to": "end",
       "port": "out"
     }

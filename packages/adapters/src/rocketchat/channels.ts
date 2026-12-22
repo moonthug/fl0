@@ -1,4 +1,4 @@
-import { HumanOptions, readReply, fieldHelp } from "@fl0/graph"
+import { HumanOptions, readReply, fieldHelp, type HumanAnswer } from "@fl0/graph"
 import { z } from "zod"
 import type { AskRef, ChannelDef } from "../adapter.ts"
 import { couldNotRead, optionsText } from "../channels/options.ts"
@@ -14,7 +14,7 @@ const Ref = z.object({ roomId: z.string(), msgId: z.string(), options: HumanOpti
 const ANSWER_BLOCK = "fl0.answer:"
 const AppAnswer = z.object({ value: z.union([z.string(), z.record(z.string(), z.string())]), by: z.string().min(1) })
 
-const shown = (answer: string | Record<string, string>) => (typeof answer === "string" ? answer : Object.entries(answer).map(([k, v]) => `${k}: ${v}`).join(", "))
+const shown = (answer: HumanAnswer) => (typeof answer === "string" ? answer : Array.isArray(answer) ? answer.join(", ") || "none" : Object.entries(answer).map(([k, v]) => `${k}: ${v}`).join(", "))
 
 function appAnswer(message: Message) {
   for (const block of message.blocks ?? []) {
@@ -42,7 +42,8 @@ function rocketChatChannel(client: () => Promise<RocketChatClient>, app: () => P
     // Lists any choices, then reads the typed reply against them: see readReply for one it can't read.
     // With options and the fl0 App, the App posts the question with buttons; a typed reply still answers.
     async ask({ question, options, config }) {
-      const a = options && (await app())
+      // The App has no checkboxes, so a pick is asked as a numbered list to reply to.
+      const a = options && options.kind !== "pick" && (await app())
       if (a) return { ...(await a.ask({ room: config.room, question, options })), options, app: true }
       const c = await client()
       const roomId = await c.room(config.room)
@@ -72,7 +73,7 @@ function rocketChatChannel(client: () => Promise<RocketChatClient>, app: () => P
         const reply = readReply(question.options, message.msg)
         // An unreadable reply leaves the question open; only a live one is told, as catch-up may meet it again.
         if (!reply.ok) {
-          if (live) await c.send(message.rid, couldNotRead(reply.problem), message.tmid)
+          if (live) await c.send(message.rid, couldNotRead(reply.problem, question.options), message.tmid)
           return
         }
         // Taken before the name lookup, so a second reply can't answer too.

@@ -12,11 +12,13 @@ import { retryRun } from "../retry.ts"
 import { SMALL_SAMPLE, scorecardOf, type PrOutcome } from "../scorecard.ts"
 import type { FlowLoader, HumanWaits } from "../waiting.ts"
 import { namesIn, redactor, redactorFor } from "./redact.ts"
-import { Run, STATUSES, askedBy, graphOf, runShower, type Fl0Sources } from "./runs.ts"
+import { FINISHED, Run, STATUSES, askedBy, graphOf, runShower, type Fl0Sources } from "./runs.ts"
 import { Stats } from "./stats.ts"
 import { statusList } from "./triggers.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
+// How many of a Flow's finished Runs lastOutputs looks back through for one that reached its first named Node.
+const MAX_LOOKBACK = 200
 
 // What drives a retried Run on: the waits of a process that outlives the Run that asked, and how it finds a Run's Flow.
 export type Retrier = { waits: HumanWaits; load: FlowLoader }
@@ -88,6 +90,43 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
         }, { limit })
 
         return { runs: items.map(runShower(versions)), more: next !== undefined }
+      },
+    }),
+
+    lastOutputs: op({
+      effect: "read",
+      input: z.object({
+        flow: FlowRef,
+        nodes: z.string().transform(t => t.split(",").map(n => n.trim()).filter(Boolean)).pipe(z.array(z.string()).min(1)).meta(fieldHelp(["The Nodes whose outputs to give, by id, separated by commas, such as `keep, ask`. They come from the newest finished Run in which the first of them finished."], ["keep, ask"])),
+      }),
+      output: z.object({
+        run: z.string().nullable().describe("The Run they come from: the newest finished one in which the first named Node finished, or null when there is none."),
+        outputs: z.record(z.string(), z.unknown()).describe("Each named Node's last output in that Run, by id; one that didn't finish, such as a question that timed out, is left out."),
+      }),
+      run: async ({ flow, nodes }, { key }) => {
+        const { log } = sources()
+        // The newest finished Run, other than the one asking, in which the first named Node finished: one that failed before it would lose what last time remembered.
+        const asking = askedBy(key)
+        const filter = { flowId: flow, status: [...FINISHED] }
+        let cursor: string | undefined
+        for (let scanned = 0; scanned < MAX_LOOKBACK; ) {
+          const page = log.runsAfter(filter, { limit: 20, cursor })
+          for (const { run } of page) {
+            scanned++
+            if (run.id === asking) continue
+            const events = log.read(run.id)
+            if (!events.some(e => e.kind === "node.finished" && e.nodeId === nodes[0])) continue
+            const redact = redactorFor(events, secrets())
+            const outputs: Record<string, unknown> = {}
+            for (const e of events) if (e.kind === "node.finished" && nodes.includes(e.nodeId)) outputs[e.nodeId] = maskDeep(e.output, redact)
+
+            return { run: run.id, outputs }
+          }
+          if (page.length < 20) break
+          cursor = page.at(-1)!.cursor
+        }
+
+        return { run: null, outputs: {} }
       },
     }),
 
