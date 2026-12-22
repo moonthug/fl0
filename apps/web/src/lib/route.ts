@@ -4,13 +4,16 @@ import { useCallback, useEffect, useState } from "react"
 export type Route =
   | { page: "flows"; view: FlowsView }
   | { page: "editor"; flowId?: string }
-  | { page: "runs"; runId?: string; compare?: [string, string]; filter?: RunsFilter }
+  | { page: "runs"; runId?: string; compare?: [string, string]; filter?: RunsFilter; tab?: RunTab }
   | { page: "logs"; filter: LogsFilter }
 
 // What the Logs page shows; node is a failed Node's line to scroll to and open.
 export type LogsFilter = { flow?: string; run?: string; level?: "warn" | "fail"; nodeType?: string; q?: string; node?: string }
 
 // What the Runs page's list narrows to: a Flow, and one of the ways its Runs ended without succeeding, over a period.
+// The picked Run's tab; Logs is the default, so only Flow is ever written.
+export type RunTab = "flow"
+
 export type RunsFilter = { flow?: string; ending?: string; days?: Period }
 
 export const PERIODS = ["7", "30", "all"] as const
@@ -79,7 +82,7 @@ export function parseRoute(hash: string): Route {
 
   if (page === "logs") return { page, filter: parseFilter(query) }
   if (page === "runs" && id === "compare" && rest[0] && rest[1]) return { page, compare: [decoded(rest[0]), decoded(rest[1])] }
-  if (page === "runs") return { page, ...(named && { runId: named }), ...parseRunsFilter(query) }
+  if (page === "runs") return { page, ...(named && { runId: named }), ...parseRunsFilter(query), ...(named && new URLSearchParams(query).get("tab") === "flow" && { tab: "flow" as const }) }
   // #/flows/<id> is the Editor's address from before the Flows page, still in old links.
   if (page === "flows" && named) return { page: "editor", flowId: named }
   if (page === "editor") return { page }
@@ -100,7 +103,7 @@ export function formatRoute(route: Route): string {
 
   const run = route.runId ? `/${encodeURIComponent(route.runId)}` : ""
 
-  return `#/runs${run}${queryOf([["flow", route.filter?.flow], ["ending", route.filter?.ending], ["days", route.filter?.days]])}`
+  return `#/runs${run}${queryOf([["flow", route.filter?.flow], ["ending", route.filter?.ending], ["days", route.filter?.days], ["tab", route.runId ? route.tab : undefined]])}`
 }
 
 // The current Route, and a way to go to another; it follows the browser's back and forward.

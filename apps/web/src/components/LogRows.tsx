@@ -1,0 +1,122 @@
+import { Asterisk, CircleCheck, CircleDot, CircleUser, CircleX, Database, GitBranch, Loader, Plug, Scale, ShieldCheck, SquareTerminal, User, Workflow, type LucideIcon } from "lucide-react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { fetchNodeOutput, formatCost, type NodeLine } from "../lib/logs.ts"
+import { formatDuration } from "../lib/duration.ts"
+import { TYPE_FILL } from "../nodes/typeFill.ts"
+
+// The rows the Logs page draws, shared with a Run's Logs tab.
+
+const TYPE_ICON: Record<string, LucideIcon> = {
+  trigger: Plug, agent: Asterisk, script: SquareTerminal, gate: ShieldCheck, decision: Scale, store: Database, human: User, subflow: Workflow, end: GitBranch,
+}
+
+export const STATE_ICON: Record<NodeLine["state"], { Icon: LucideIcon; className: string }> = {
+  finished: { Icon: CircleCheck, className: "size-4 shrink-0 text-success" },
+  failed: { Icon: CircleX, className: "size-4 shrink-0 text-error" },
+  running: { Icon: Loader, className: "size-4 shrink-0 animate-spin text-info" },
+  waiting: { Icon: CircleUser, className: "size-4 shrink-0 text-warning" },
+}
+
+export const RUN_ICON: Record<string, { Icon: LucideIcon; className: string }> = {
+  succeeded: { Icon: CircleCheck, className: "size-4 text-success" },
+  failed: { Icon: CircleX, className: "size-4 text-error" },
+  running: { Icon: Loader, className: "size-4 animate-spin text-info" },
+  waiting: { Icon: CircleUser, className: "size-4 text-warning" },
+  stopped: { Icon: CircleDot, className: "size-4 text-base-content/60" },
+}
+
+export const STATUS_BADGE: Record<string, string> = {
+  succeeded: "badge badge-xs badge-success badge-soft", failed: "badge badge-xs badge-error badge-soft", running: "badge badge-xs badge-neutral",
+  waiting: "badge badge-xs badge-warning badge-soft", stopped: "badge badge-xs badge-ghost",
+}
+
+const clock = (at: number | string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
+
+export const duration = (ms?: number) => (ms === undefined ? "" : ms < 10000 ? `${(ms / 1000).toFixed(1)}s` : formatDuration(ms))
+
+export function Time({ at }: { at: number | string }) {
+  return <time className="w-20 shrink-0 font-mono text-xs text-base-content/60" dateTime={new Date(at).toISOString()}>{clock(at)}</time>
+}
+
+type NodeRowProps = {
+  runId: string
+  node: NodeLine
+  picked: boolean
+  // Any row opens, showing children full width; without it only a failed row opens, to its output.
+  expandable?: boolean
+  // Which row is open, when the caller decides.
+  open?: boolean
+  onToggle?(): void
+  children?: ReactNode
+}
+
+export function NodeRow({ runId, node, picked, expandable = false, open: shown, onToggle, children }: NodeRowProps) {
+  const [own, setOwn] = useState(picked)
+  const open = shown ?? own
+  const [full, setFull] = useState<string>()
+  const [fullFailed, setFullFailed] = useState(false)
+  const ref = useRef<HTMLLIElement>(null)
+  const { Icon, className } = STATE_ICON[node.state]
+  const failed = node.state === "failed"
+  const opens = expandable || failed
+
+  // Picked by a link, the line opens and comes into view, even when the page already showed it.
+  useEffect(() => {
+    if (!picked) return
+    setOwn(true)
+    ref.current?.scrollIntoView?.({ block: "center" })
+  }, [picked])
+
+  const highlight = !picked ? "" : failed || !expandable ? "rounded bg-error/10 outline outline-error/40" : "rounded bg-base-200 outline outline-primary/40"
+
+  return (
+    <li ref={ref} data-node={node.nodeId} data-highlight={picked ? "true" : undefined} className={highlight}>
+      <button type="button" className="grid w-full grid-cols-[1rem_12rem_5rem_6rem_1fr] items-center gap-3 py-1 text-left text-sm" onClick={() => opens && (onToggle ? onToggle() : setOwn(o => !o))} aria-expanded={opens ? open : undefined} disabled={!opens}>
+        <Icon className={className} role="img" aria-label={node.state} />
+        <span className="flex min-w-0 items-center gap-2">
+          <TypeChip type={node.type} />
+          <span className="truncate font-medium">{node.label}</span>
+        </span>
+        <span className="text-right font-mono text-xs">{duration(node.durationMs)}</span>
+        <span className="font-mono text-xs text-base-content/70">{formatCost(node.costUsd)} {node.attempts > 1 ? `×${node.attempts}` : node.port ? `→ ${node.port}` : ""}</span>
+        <span className={failed ? "text-error" : "text-base-content/60"}>{node.reason}</span>
+      </button>
+      {expandable && open && <div className="mb-2 flex flex-col gap-3 rounded-box border border-base-300 bg-base-200 p-3">{children}</div>}
+      {!expandable && failed && open && (node.output || full) && (
+        <div className="mb-2 ml-7 rounded bg-base-200 p-2">
+          <pre className="max-h-96 overflow-auto font-mono text-xs whitespace-pre-wrap">{full ?? node.output}</pre>
+          {node.truncated && full === undefined && (
+            <button type="button" aria-label="Show all" className="btn btn-xs btn-ghost mt-1" onClick={() => {
+              setFullFailed(false)
+              fetchNodeOutput(runId, node.nodeId).then(setFull).catch(() => setFullFailed(true))
+            }}>show all</button>
+          )}
+          {fullFailed && <span role="alert" className="badge badge-error badge-sm ml-2">couldn't load the whole output</span>}
+        </div>
+      )}
+    </li>
+  )
+}
+
+export function TypeChip({ type }: { type: string }) {
+  const Icon = TYPE_ICON[type] ?? CircleDot
+
+  return (
+    <span className={`flex size-5 shrink-0 items-center justify-center rounded text-base-100 ${TYPE_FILL[type] ?? "bg-base-300"}`} title={type} aria-hidden>
+      <Icon className="size-3.5" strokeWidth={2.5} />
+    </span>
+  )
+}
+
+export function Picker({ label, value, options, all = "all", onChange }: { label: string; value?: string; options: [string, string][]; all?: string; onChange(value: string | undefined): void }) {
+  return (
+    <label className="select select-sm w-auto">
+      <span className="label">{label}</span>
+      <select aria-label={label} value={value ?? ""} onChange={e => onChange(e.target.value || undefined)}>
+        <option value="">{all}</option>
+        {options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}
+        {value && !options.some(([v]) => v === value) && <option value={value}>{value}</option>}
+      </select>
+    </label>
+  )
+}

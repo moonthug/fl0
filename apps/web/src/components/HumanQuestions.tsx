@@ -5,6 +5,9 @@ import { AnswerControls } from "./AnswerControls.tsx"
 import type { HumanAnswer } from "@fl0/graph"
 import { alsoAskedOn, pendingQuestions, type Question, type RunEventLite } from "../lib/questions.ts"
 
+// Posts an answer; a server that can't be reached is a refusal like any other.
+export const sendAnswer = (q: Question, answer: HumanAnswer) => api.answer(q.runId, q.nodeId, answer).catch((err: Error) => ({ ok: false as const, error: err.message }))
+
 const keyOf = (q: Question) => `${q.runId}/${q.nodeId}`
 
 // Human nodes' questions from every unfinished run: a toast for each, answerable there when it has choices or a form, and a modal to answer it in.
@@ -67,7 +70,7 @@ export function HumanQuestions() {
   // A choice posts its string, a form its fields by name, and free text what was typed.
   const send = async (q: Question, answer: HumanAnswer) => {
     setSending(true)
-    const result = await api.answer(q.runId, q.nodeId, answer).catch((err: Error) => ({ ok: false as const, error: err.message }))
+    const result = await sendAnswer(q, answer)
     setSending(false)
     if (result.ok) {
       setOpen(undefined)
