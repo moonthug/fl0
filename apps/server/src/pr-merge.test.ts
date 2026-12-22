@@ -1,4 +1,5 @@
-import { mkdtempSync, readFileSync } from "node:fs"
+import { execFileSync, spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type GhResult, type GithubOptions, createGithub, createItsaplan, withoutMarkers } from "@fl0/adapters"
@@ -23,32 +24,45 @@ type Setup = {
   state?: string
   commit?: string
   permission?: string
-  rebase?: "rebased" | "conflicts"
+  update?: "merged" | "conflicts"
+  // How many times main has moved by the end of the checks, one round after another.
+  mainMoves?: number
   resolved?: boolean
   checksExit?: number
   merge?: GhResult[]
   review?: "APPROVED" | "CHANGES_REQUESTED"
   delegate?: string | null
+  real?: RealGit
 }
 
-// The real Flow and store nodes on a stubbed gh and git; the rebase script, the checks gate and the agent answer by node id.
+// A clone the scripts and the push really run git in, and what happens while a node runs.
+type RealGit = { gitBase: string; workspace: string; onChecks: (round: number) => void; onResolve: () => void }
+
+// The real Flow and store nodes on a stubbed gh and git; the scripts, the checks gate and the agent answer by node id, unless the test brings real git.
 function setup(o: Setup = {}) {
   const plan = fakePlan()
   plan.add({ title: "Add a --quiet flag", columnId: 105, delegateUserId: o.delegate === null ? null : "u-bot" })
   const ghCalls: string[][] = []
   const gitCalls: string[][] = []
+  let checked = 0
   const merges = [...(o.merge ?? [ok({ sha: "m1", merged: true })])]
   const app = { token: async () => "ghs_test", identity: async () => ({ name: "fl0-app[bot]", email: "1+fl0-app[bot]@users.noreply.github.com" }) }
   const pr = {
     number: 7, title: "TST-1 Add a --quiet flag", html_url: "https://github.com/moonthug/fl0/pull/7", state: o.state ?? "open", merged: false,
     mergeable: o.mergeable === undefined ? true : o.mergeable, user: { login: o.author ?? "fl0-app[bot]" },
-    head: { ref: "fl0/tst-1", sha: "abc1234" }, base: { ref: "main" },
+    head: { ref: "fl0/tst-1", sha: o.real ? o.commit! : "abc1234" }, base: { ref: "main" },
   }
   const github = createGithub({
     repo: "moonthug/fl0",
     app: app as unknown as NonNullable<GithubOptions["app"]>,
-    git: async args => {
+    ...(o.real && { gitBase: o.real.gitBase }),
+    git: async (args, env) => {
       gitCalls.push(args)
+      if (o.real) {
+        const { status, stdout, stderr } = spawnSync("git", args, { encoding: "utf8", env: { ...process.env, ...env } })
+
+        return { exitCode: status ?? 1, stdout, stderr }
+      }
 
       return { exitCode: 0, stdout: "", stderr: "" }
     },
@@ -75,28 +89,37 @@ function setup(o: Setup = {}) {
     run: async (node, ctx) => {
       ran.push(node.id)
       prompts.push(renderTemplate(node.prompt, ctx.data))
+      o.real?.onResolve()
 
       return { kind: "finished", output: { resolved: o.resolved ?? true, summary: "cli.ts: kept both flags" } }
     },
   }
   const script: Executor<"script"> = {
-    run: async (node, ctx) => {
+    run: async (node, ctx, signal) => {
       ran.push(node.id)
       scripts[node.id] = node.cmd.map(part => renderTemplate(part, ctx.data))
-      const stdout = node.id === "rebase" ? (o.rebase ?? "rebased") : node.id === "head" ? "def5678" : ""
+      if (o.real) return basicExecutors.script!.run(node, ctx, signal)
 
-      return { kind: "finished", output: { exitCode: 0, stdout, durationMs: 1 } }
+      const answers: Record<string, string> = {
+        update: o.update ?? "merged",
+        behind: checked <= (o.mainMoves ?? 0) ? "moved" : "current",
+        head: "def5678",
+      }
+
+      return { kind: "finished", output: { exitCode: 0, stdout: answers[node.id] ?? "", durationMs: 1 } }
     },
   }
   const gate: Executor<"gate"> = {
     run: async node => {
       ran.push(node.id)
+      checked++
+      o.real?.onChecks(checked)
 
       return { kind: "finished", output: { exitCode: o.checksExit ?? 0, stdout: "1 test failed: quiet.test.ts", durationMs: 1 } }
     },
   }
   const workspaces: Workspaces = {
-    open: async ({ runId }) => ({ type: "worktree", path: mkdtempSync(join(tmpdir(), `fl0-${runId}-`)), branch: "fl0/merge-r1", base: "abc", baseRef: "origin/main", baseCommit: "abc" }),
+    open: async ({ runId }) => ({ type: "worktree", path: o.real?.workspace ?? mkdtempSync(join(tmpdir(), `fl0-${runId}-`)), branch: "fl0/merge-r1", base: "abc", baseRef: "origin/main", baseCommit: "abc" }),
     close: async () => ({ removed: true }),
   }
 
@@ -201,44 +224,79 @@ describe("fl0-pr-merge", () => {
     expect(comments()).toEqual([])
   })
 
-  it("rebases a conflicting PR as fl0's GitHub App, checks it, force-pushes it and merges the rebased head", async () => {
+  it("merges main into a conflicting PR as fl0's GitHub App, checks it, pushes it and merges the updated head", async () => {
     const { plan, ran, scripts, mergeCalls, pushes, done } = setup({ mergeable: false })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(ran).toEqual(["rebase", "checks", "head"])
-    expect(scripts.rebase!.slice(-4)).toEqual(["fl0/tst-1", "abc1234", "fl0-app[bot]", "1+fl0-app[bot]@users.noreply.github.com"])
+    expect(ran).toEqual(["branch", "update", "confirm", "checks", "behind", "head"])
+    expect(scripts.branch!.slice(-2)).toEqual(["fl0/tst-1", "abc1234"])
+    expect(scripts.update!.slice(-2)).toEqual(["fl0-app[bot]", "1+fl0-app[bot]@users.noreply.github.com"])
     expect(pushes()).toHaveLength(1)
-    expect(pushes()[0]).toEqual(expect.arrayContaining(["HEAD:refs/heads/fl0/tst-1", "--force-with-lease=refs/heads/fl0/tst-1:"]))
+    expect(pushes()[0]).toContain("HEAD:refs/heads/fl0/tst-1")
     expect(mergeCalls()[0]).toContain("sha=def5678")
     expect(plan.issues[0]!.columnId).toBe(SHIPPED)
   })
 
-  it("has an agent resolve conflicts git can't, keeping both sides, before the checks", async () => {
-    const { ran, prompts, mergeCalls, done } = setup({ mergeable: false, rebase: "conflicts" })
+  it("never pushes with force, nor rewrites the branch", async () => {
+    const { pushes, done } = setup({ mergeable: false, mainMoves: 1 })
+    await done
+
+    expect(pushes().flat().filter(arg => /force|^\+/.test(arg))).toEqual([])
+    const pushNodes = flowJson.nodes.filter((n: { op?: string }) => n.op === "push")
+    expect(pushNodes).toHaveLength(1)
+    expect(pushNodes[0].args).not.toHaveProperty("force")
+    expect(flowJson.nodes.filter((n: { cmd?: string[] }) => /\brebase\b|--amend|--force/.test(n.cmd?.join(" ") ?? ""))).toEqual([])
+  })
+
+  it.each([1, 3])("brings the branch up to date again each time main moves during the checks, %i in all, then merges", async mainMoves => {
+    const { ran, pushes, mergeCalls, comments, plan, done } = setup({ mergeable: false, mainMoves })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(ran).toEqual(["rebase", "resolve", "checks", "head"])
+    expect(ran).toEqual(["branch", ...Array(mainMoves + 1).fill(["update", "confirm", "checks", "behind"]).flat(), "head"])
+    expect(pushes()).toHaveLength(1)
+    expect(mergeCalls()).toHaveLength(1)
+    expect(comments()).toEqual([])
+    expect(plan.issues[0]!.columnId).toBe(SHIPPED)
+  })
+
+  it("stops when main has moved again after three more rounds, says a new approval will try again, and pushes nothing", async () => {
+    const { ran, pushes, mergeCalls, comments, plan, done } = setup({ mergeable: false, mainMoves: Infinity })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(ran.filter(id => id === "checks")).toHaveLength(4)
+    expect(pushes()).toEqual([])
+    expect(mergeCalls()).toEqual([])
+    expect(comments()).toEqual([expect.stringMatching(/Main kept moving[\s\S]*Nothing was pushed[\s\S]*Approve it again/)])
+    expect(plan.issues[0]!.columnId).toBe(105)
+  })
+
+  it("has an agent resolve conflicts git can't, keeping both sides, before the checks", async () => {
+    const { ran, prompts, mergeCalls, done } = setup({ mergeable: false, update: "conflicts" })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(ran).toEqual(["branch", "update", "resolve", "confirm", "checks", "behind", "head"])
     expect(prompts[0]).toMatch(/PR #7, "TST-1 Add a --quiet flag"/)
     expect(prompts[0]).toMatch(/both main's change and the PR's change survive/)
     expect(prompts[0]).toContain('user.name="fl0-app[bot]"')
+    expect(prompts[0]).not.toMatch(/rebase/)
     expect(mergeCalls()).toHaveLength(1)
   })
 
   it("says so on the PR, neither pushes nor merges, and fails the run when the agent can't resolve the conflicts", async () => {
-    const { ran, pushes, mergeCalls, comments, plan, done } = setup({ mergeable: false, rebase: "conflicts", resolved: false })
+    const { ran, pushes, mergeCalls, comments, plan, done } = setup({ mergeable: false, update: "conflicts", resolved: false })
 
     expect(await done).toEqual({ status: "failed", reason: "the agent couldn't resolve the conflicts" })
-    expect(ran).toEqual(["rebase", "resolve"])
+    expect(ran).toEqual(["branch", "update", "resolve"])
     expect(pushes()).toEqual([])
     expect(mergeCalls()).toEqual([])
     expect(comments()[0]).toMatch(/couldn't resolve safely:\n\ncli.ts: kept both flags/)
     expect(plan.issues[0]!.columnId).toBe(105)
   })
 
-  it("says so on the PR, neither pushes nor merges, and fails the run when the checks fail after the rebase", async () => {
+  it("says so on the PR, neither pushes nor merges, and fails the run when the checks fail after merging main in", async () => {
     const { pushes, mergeCalls, comments, done } = setup({ mergeable: false, checksExit: 1 })
 
-    expect(await done).toEqual({ status: "failed", reason: "the checks failed after the rebase" })
+    expect(await done).toEqual({ status: "failed", reason: "the checks failed after merging main in" })
     expect(pushes()).toEqual([])
     expect(mergeCalls()).toEqual([])
     expect(comments()[0]).toMatch(/typecheck, tests or validate failed[\s\S]*1 test failed: quiet.test.ts/)
@@ -275,5 +333,113 @@ describe("fl0-pr-merge", () => {
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(mergeCalls()).toHaveLength(2)
     expect(plan.issues[0]!.columnId).toBe(SHIPPED)
+  })
+
+  // The Flow's own scripts and the push op on real git, with a bare repo as GitHub.
+  describe("on real git", () => {
+    const APP = { name: "fl0-app[bot]", email: "1+fl0-app[bot]@users.noreply.github.com" }
+    let dir: string
+    let origin: string
+    let workspace: string
+    let other: string
+    let approved: string
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim()
+    const commit = (cwd: string, file: string, text: string, message: string) => {
+      writeFileSync(join(cwd, file), text)
+      git(cwd, "add", file)
+      git(cwd, "commit", "-q", "-m", message)
+    }
+    const moveMain = (file: string, text = "x\n") => {
+      commit(other, file, text, `Someone else's ${file}`)
+      git(other, "push", "-q", "origin", "main")
+    }
+    const branchOnGithub = () => git(origin, "rev-parse", "refs/heads/fl0/tst-1")
+    const contains = (ref: string, sha: string) => git(origin, "merge-base", sha, ref) === sha
+
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), "fl0-pr-merge-"))
+      writeFileSync(join(dir, "gitconfig"), `[user]\n\tname = ${APP.name}\n\temail = ${APP.email}\n[init]\n\tdefaultBranch = main\n`)
+      vi.stubEnv("GIT_CONFIG_GLOBAL", join(dir, "gitconfig"))
+      vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1")
+      origin = join(dir, "moonthug", "fl0.git")
+      workspace = join(dir, "workspace")
+      other = join(dir, "other")
+      mkdirSync(join(dir, "moonthug"))
+      git(dir, "init", "-q", "--bare", origin)
+      git(dir, "clone", "-q", origin, other)
+      commit(other, "a.txt", "one\n", "first")
+      git(other, "push", "-q", "origin", "main")
+
+      git(other, "checkout", "-q", "-b", "fl0/tst-1")
+      commit(other, "a.txt", "one, from the PR\n", "TST-1 Add a --quiet flag")
+      git(other, "push", "-q", "origin", "fl0/tst-1")
+      approved = git(other, "rev-parse", "HEAD")
+
+      git(other, "checkout", "-q", "main")
+      moveMain("a.txt", "one, from main\n")
+      git(dir, "clone", "-q", origin, workspace)
+      git(workspace, "checkout", "-q", "-b", "fl0/merge-r1")
+    })
+    afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+    const run = (onChecks: RealGit["onChecks"], onResolve = () => commit(workspace, "a.txt", "one, from both\n", "Merge main")) =>
+      setup({ mergeable: false, commit: approved, real: { gitBase: dir, workspace, onChecks, onResolve } })
+
+    it("adds main's new commits to the branch when main moves during the checks, and merges a head that has them", async () => {
+      const { ran, mergeCalls, done } = run(round => { if (round === 1) moveMain("b.txt") })
+
+      expect(await done).toMatchObject({ status: "succeeded" })
+      expect(ran).toEqual(["branch", "update", "resolve", "confirm", "checks", "behind", "update", "confirm", "checks", "behind", "head"])
+      expect(contains("refs/heads/fl0/tst-1", approved)).toBe(true)
+      expect(contains("refs/heads/fl0/tst-1", git(origin, "rev-parse", "main"))).toBe(true)
+      expect(git(origin, "show", "fl0/tst-1:a.txt")).toBe("one, from both")
+      expect(mergeCalls()[0]).toContain(`sha=${branchOnGithub()}`)
+    })
+
+    it("leaves the PR's commits as they were when main never stands still", async () => {
+      const { mergeCalls, comments, done } = run(round => moveMain(`${round}.txt`))
+
+      expect(await done).toMatchObject({ status: "succeeded" })
+      expect(branchOnGithub()).toBe(approved)
+      expect(mergeCalls()).toEqual([])
+      expect(comments()).toHaveLength(1)
+    })
+
+    it("has the agent resolve again when what main gained conflicts too", async () => {
+      const { ran, done } = run(round => { if (round === 1) moveMain("a.txt", "two, from main\n") })
+
+      expect(await done).toMatchObject({ status: "succeeded" })
+      expect(ran.filter(id => id === "resolve")).toHaveLength(2)
+      expect(contains("refs/heads/fl0/tst-1", approved)).toBe(true)
+      expect(contains("refs/heads/fl0/tst-1", git(origin, "rev-parse", "main"))).toBe(true)
+    })
+
+    it.each([
+      ["left the merge uncommitted", () => {}, /merge of main was never committed/],
+      ["aborted the merge", () => void git(workspace, "merge", "--abort"), /merge of main was never committed/],
+      ["left a fix out of the merge", () => {
+        commit(workspace, "a.txt", "one, from both\n", "Merge main")
+        writeFileSync(join(workspace, "a.txt"), "one, fixed\n")
+      }, /changes were left out of the merge[\s\S]*a\.txt/],
+    ] as [string, () => void, RegExp][])("stops before the checks when the agent says it resolved the conflicts but %s", async (_, onResolve, said) => {
+      const { ran, mergeCalls, comments, done } = run(() => {}, onResolve)
+
+      expect((await done).status).toBe("failed")
+      expect(ran).toEqual(["branch", "update", "resolve", "confirm"])
+      expect(branchOnGithub()).toBe(approved)
+      expect(mergeCalls()).toEqual([])
+      expect(comments()).toEqual([expect.stringMatching(said)])
+    })
+
+    it("stops when the PR's head moved since it was approved", async () => {
+      git(other, "checkout", "-q", "fl0/tst-1")
+      commit(other, "c.txt", "c\n", "One more")
+      git(other, "push", "-q", "origin", "fl0/tst-1")
+      const { ran, comments, done } = run(() => {})
+
+      expect((await done).status).toBe("failed")
+      expect(ran).toEqual(["branch"])
+      expect(comments()).toEqual([expect.stringMatching(/head moved since it was approved/)])
+    })
   })
 })

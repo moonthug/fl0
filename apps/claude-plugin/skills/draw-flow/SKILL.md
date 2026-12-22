@@ -12,7 +12,7 @@ Turn the user's description into a fl0 Flow, save it through the fl0 MCP server'
 3. Write the whole Flow as JSON, following the contract and the example below. Set `"version": 0`, which is what a Flow that was never saved has.
 4. Call the `save_flow` tool with it.
 5. If it returns an error, the Flow was not saved. Each line `- <path>: <message>` is one issue: `nodes.<id>…` and `edges.<id>…` name the Node or Edge at fault, and a number in a path is an index into a list. Fix exactly those parts, keep `"version": 0` and save again. Many messages list what is allowed, such as the adapters or Channels this server knows: choose from that list. After four saves that fail, stop and show the issues that remain rather than guess on.
-6. When it saves, reply with the Flow's id, one line that outlines its Nodes in order, and the link `<canvas address>#/flows/<id>`.
+6. When it saves, reply with the Flow's id, one line that outlines its Nodes in order, and the link `<canvas address>#editor-<id>`.
 
 Draw only what was described. Where the description leaves a choice open, take the simplest one and say in the reply what you chose, rather than ask first.
 
@@ -107,4 +107,4 @@ Text fields (an agent's `prompt`, a human's `question`, a script's `cmd` parts, 
 }
 ```
 
-The reply for it: `bug-triage` saved: New bug → Triage the bug → Clear? → (no) Ask me → Triaged, with the link `<canvas address>#/flows/bug-triage`.
+The reply for it: `bug-triage` saved: New bug → Triage the bug → Clear? → (no) Ask me → Triaged, with the link `<canvas address>#editor-bug-triage`.

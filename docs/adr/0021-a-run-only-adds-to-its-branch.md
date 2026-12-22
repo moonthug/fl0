@@ -15,7 +15,8 @@ There were two ways to bring a branch up to date: merge the base into it, or reb
 - **The same rule joins two copies of the branch.** Commits only this machine has and commits only GitHub has are merged, not replayed. If they conflict, the worktree doesn't open and a person sorts it out.
 - **A merge of the base that conflicts is left in progress** for the Run's agent to resolve; the Flow's commit concludes it.
 - **Agents are told, and the push op checks.** Every agent Node in a Run's worktree has the rule added to its prompt. The github `push` op refuses a branch whose head doesn't contain its head on GitHub, unless the Flow asked for `force`.
-- **A Flow that rebases on purpose still can.** `fl0-pr-merge` rebases an approved pull request before merging it, with `force` on its push. While a rebase is in progress the agent is told to finish it instead.
+- **Merging an approved pull request follows the rule too.** `fl0-pr-merge` first rebased a conflicting pull request and pushed it with `force`. When `main` moved during the checks, the branch had been rewritten and still couldn't be merged. It now merges `main` in, checks, and pushes only once `main` has stood still, bringing the branch up to date again up to three times. If `main` keeps moving, it says so on the pull request and pushes nothing.
+- **A Flow that rebases on purpose still can**, with `force` on its push; none of fl0's own does. While a rebase is in progress the agent is told to finish it instead.
 
 ## Consequences
 

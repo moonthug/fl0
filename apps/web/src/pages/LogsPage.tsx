@@ -4,15 +4,10 @@ import { api, type FlowSummary } from "../lib/api.ts"
 import { entryKey, fetchLogs, fetchNodeOutput, formatCost, logsSocketUrl, mergeEntries, type LiveLogs, type LogEntry, type NodeLine, type RunGroup, type WatcherLine } from "../lib/logs.ts"
 import { formatRoute, logsHref, type LogsFilter } from "../lib/route.ts"
 import { formatDuration } from "../components/RunPanel.tsx"
+import { TYPE_FILL } from "../nodes/typeFill.ts"
 
 
 const NODE_TYPES = ["trigger", "agent", "script", "gate", "decision", "store", "human", "subflow", "end"]
-
-// Full class strings, so Tailwind sees them whole (see nodes/NodeCard.tsx).
-const TYPE_CHIP: Record<string, string> = {
-  trigger: "bg-node-trigger", agent: "bg-node-agent", script: "bg-node-script", gate: "bg-node-gate", decision: "bg-node-decision",
-  store: "bg-node-store", human: "bg-node-human", subflow: "bg-node-subflow", end: "bg-node-end",
-}
 
 const TYPE_ICON: Record<string, LucideIcon> = {
   trigger: Plug, agent: Asterisk, script: SquareTerminal, gate: ShieldCheck, decision: Scale, store: Database, human: User, subflow: Workflow, end: GitBranch,
@@ -271,7 +266,7 @@ function TypeChip({ type }: { type: string }) {
   const Icon = TYPE_ICON[type] ?? CircleDot
 
   return (
-    <span className={`flex size-5 shrink-0 items-center justify-center rounded text-base-100 ${TYPE_CHIP[type] ?? "bg-base-300"}`} title={type} aria-hidden>
+    <span className={`flex size-5 shrink-0 items-center justify-center rounded text-base-100 ${TYPE_FILL[type] ?? "bg-base-300"}`} title={type} aria-hidden>
       <Icon className="size-3.5" strokeWidth={2.5} />
     </span>
   )

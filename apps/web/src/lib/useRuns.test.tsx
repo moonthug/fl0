@@ -121,6 +121,44 @@ describe("useRuns", () => {
     expect(seen.runs.map(r => r.id)).toEqual(["r2", "r1"])
   })
 
+  it("pages through one Flow's Runs beside the main list", async () => {
+    serve({ first: { items: [run("r9", "running", at(50))], next: "c1", since: "s1" } })
+    await mount()
+
+    runs.mockResolvedValueOnce({ items: [run("r5", "failed", at(20))], next: "f1", since: "s1" })
+    await act(async () => seen.loadFlow({ flow: "f" }))
+    expect(runs).toHaveBeenLastCalledWith({ flow: "f", limit: 200 })
+    expect(seen.flowPages).toEqual({ f: true })
+
+    runs.mockResolvedValueOnce({ items: [run("r4", "failed", at(10))], since: "s1" })
+    await act(async () => seen.loadFlow({ flow: "f" }))
+    expect(runs).toHaveBeenLastCalledWith({ flow: "f", limit: 200, cursor: "f1" })
+    expect(seen.runs.map(r => r.id)).toEqual(["r9", "r5", "r4"])
+    expect(seen).toMatchObject({ flowPages: { f: false }, more: true, loadingMore: false })
+
+    // The last page was read, so there is nothing to ask for.
+    const reads = runs.mock.calls.length
+    await act(async () => seen.loadFlow({ flow: "f" }))
+    expect(runs).toHaveBeenCalledTimes(reads)
+  })
+
+  it("starts one Flow's Runs again when the list is read afresh while a later page of them is on its way", async () => {
+    serve({ first: { items: [run("r9", "running", at(50))], since: "s1" } })
+    await mount()
+    runs.mockResolvedValueOnce({ items: [run("r5", "failed", at(20))], next: "f1", since: "s1" })
+    await act(async () => seen.loadFlow({ flow: "f" }))
+
+    let late = (_: RunsPage) => {}
+    runs.mockReturnValueOnce(new Promise(resolve => { late = resolve }))
+    await act(async () => seen.loadFlow({ flow: "f" }))
+    runsSince.mockResolvedValueOnce({ items: [], since: "s2", reset: true })
+    await poll()
+    await act(async () => late({ items: [run("r4", "failed", at(10))], since: "s1" }))
+
+    expect(seen.flowPages).toEqual({})
+    expect(seen.runs.map(r => r.id)).toEqual(["r9"])
+  })
+
   it("polls at once when asked to, without waiting for the next poll", async () => {
     serve({ first: { items: [run("r1")], since: "s1" } })
     await mount()

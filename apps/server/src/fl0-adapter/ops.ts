@@ -4,13 +4,16 @@ import { diffFlows, fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import { formatFlowDiff, shortHash } from "../flow-diff.ts"
 import { historyOf } from "../flow-history.ts"
+import { readFlowStats } from "../flow-stats.ts"
 import { resolveRun } from "../limits.ts"
 import { nodeLines, nodeOutput } from "../logs.ts"
+import { maskDeep, maskSecrets } from "../mask.ts"
 import { retryRun } from "../retry.ts"
 import { SMALL_SAMPLE, scorecardOf, type PrOutcome } from "../scorecard.ts"
 import type { FlowLoader, HumanWaits } from "../waiting.ts"
 import { namesIn, redactor, redactorFor } from "./redact.ts"
 import { Run, STATUSES, askedBy, graphOf, runShower, type Fl0Sources } from "./runs.ts"
+import { Stats } from "./stats.ts"
 import { statusList } from "./triggers.ts"
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -56,6 +59,9 @@ function runOf({ log }: Fl0Sources, ref: string): RunSummary {
 
   return found.run
 }
+
+// The Flow whose store Node asked, as a change it made is recorded; never a person.
+const askingFlow = ({ log }: Pick<Fl0Sources, "log">, key: string) => `Flow ${log.run(askedBy(key))?.flowId ?? "unknown"}`
 
 // The end of the text, where a failure usually says why.
 const tail = (text: string, max: number) => (text.length > max ? { output: text.slice(-max), truncated: true } : { output: text })
@@ -204,6 +210,55 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
       },
     }),
 
+    flowStats: op({
+      effect: "read",
+      input: z.object({
+        flow: z.string().min(1).optional().meta(fieldHelp(["Only this Flow, by id, such as `bug-to-pr`. Left out, every valid Flow in the folder."], ["bug-to-pr"])),
+        days: z.enum(["7", "30", "all"]).default("30").meta(fieldHelp(["The period: Runs that started in the last `7` or `30` days, today included, or `all` of them. Defaults to `30`."])),
+      }),
+      output: z.object({ flows: z.array(Stats).describe("One entry per Flow, those with no Runs included.") }),
+      run: async ({ flow, days }) => {
+        const { flows, log, versions, switches } = sources()
+        const entries = (await flows.list()).filter(e => flow === undefined || e.id === flow)
+        if (flow !== undefined && !entries.length) throw new Error(`fl0: no Flow ${flow} in the folder`)
+        if (flow !== undefined && !entries[0]!.ok) throw new Error(`fl0: Flow ${flow} isn't valid, so it has no stats; see fl0 validate`)
+
+        const stats = await readFlowStats({ flows: { list: async () => entries }, log, versions, switches }, days === "all" ? days : days === "7" ? 7 : 30, new Date(now()))
+        // The name and trigger are the only free text: a trigger's config can say whose tickets it takes.
+        const named = stats.map(s => {
+          const redact = redactor(namesIn(entries.find(e => e.id === s.id)), secrets())
+
+          return { ...s, name: redact(s.name), trigger: { ...s.trigger, detail: redact(s.trigger.detail) } }
+        })
+
+        return { flows: maskDeep(named, text => maskSecrets(text, secrets())) }
+      },
+    }),
+
+    setFlowEnabled: op({
+      effect: "idempotent",
+      input: z.object({
+        flow: FlowRef,
+        enabled: Flag.meta(fieldHelp(["`true` lets the Flow's triggers start Runs; `false` stops them. Runs going or waiting carry on."])),
+      }),
+      output: z.object({
+        flow: z.string(),
+        enabled: z.boolean(),
+        at: z.string().describe("When it was last switched, as an ISO time."),
+      }),
+      run: async ({ flow, enabled }, { key }) => {
+        const { flows, log, switches } = sources()
+        if (!(await flows.list()).some(e => e.id === flow)) throw new Error(`fl0: no Flow ${flow} in the folder`)
+
+        // Already switched so: the record keeps who did it, on a repeated attempt too.
+        const was = switches.state(flow)
+        if (was.at !== null && was.enabled === enabled) return { flow, enabled, at: was.at }
+        const { at } = switches.set(flow, enabled, `${askingFlow({ log }, key)}, Run ${askedBy(key)}`)
+
+        return { flow, enabled, at }
+      },
+    }),
+
     retryRun: op({
       effect: "keyed",
       input: z.object({
@@ -229,7 +284,7 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
 
         const driver = retrier()
         if (!driver) throw new Error("fl0: a Run is retried only from fl0 watch or fl0 serve, as this process ends with its own Run")
-        const by = `Flow ${log.run(askedBy(key))?.flowId ?? "unknown"}`
+        const by = askingFlow({ log }, key)
         const outcome = await retryRun(log, driver.waits, driver.load, run.id, { by, key, ...(from !== undefined && { from }), ...(budgetUsd !== undefined && { budgetUsd }) })
         if (outcome.kind === "retrying") return { runId: run.id, from: outcome.from, retried: true }
 

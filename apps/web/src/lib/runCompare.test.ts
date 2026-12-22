@@ -261,7 +261,7 @@ describe("versionsDiffer", () => {
   })
 
   it("links to the Flow's versions", () => {
-    expect(versionsCompareHref("f", 17, 18)).toBe("#/flows/f")
+    expect(versionsCompareHref("f", 17, 18)).toBe("#editor-f")
   })
 })
 

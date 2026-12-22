@@ -240,6 +240,20 @@ describe("the Runs list's spend", () => {
     expect(runs.find(r => r.id === "b")).toMatchObject({ budgetUsd: 7, flowBudgetUsd: 7 })
   })
 
+  it("groups why a Run ended as the Flow stats do, and leaves it out for one with no reason", async () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    const ended = (runId: string, reason?: string) => {
+      log.append({ kind: "run.started", runId, flowId: "chain", flowVersion: 1, flowHash: "h1", trigger: {} })
+      log.append({ kind: "run.finished", runId, status: reason ? "failed" : "succeeded", ...(reason && { reason }) })
+    }
+    ended("spent", "run budget of $5 spent")
+    ended("broke", "n1: exit 1")
+    ended("fine")
+
+    const runs = await runsWithSpend(log, load)
+    expect(Object.fromEntries(runs.map(r => [r.id, r.ending]))).toEqual({ spent: "budget spent", broke: "n1 failed", fine: undefined })
+  })
+
   it("still lists a Run whose Flow version can't be found, with its spend and no budget", async () => {
     const log = new SqliteEventLog(openDb(":memory:"))
     log.append({ kind: "run.started", runId: "lost", flowId: "gone", flowVersion: 9, trigger: {} })

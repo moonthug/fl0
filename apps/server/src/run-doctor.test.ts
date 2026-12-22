@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { Fl0Config } from "./config/config.ts"
 import { createFl0 } from "./fl0-adapter/index.ts"
 import { FlowSwitch } from "./flow-switch.ts"
+import { FlowFolder } from "./flows.ts"
 
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/run-doctor.json", import.meta.url), "utf8"))
 const ok = (value: unknown): GhResult => ({ exitCode: 0, stdout: JSON.stringify(value), stderr: "" })
@@ -52,7 +53,7 @@ async function setup() {
   const log = new SqliteEventLog(db)
   const versions = new FlowVersions(db)
   versions.see(widgets, { source: "file" })
-  const fl0 = createFl0({ open: () => ({ log, versions }), secrets: () => [] })
+  const fl0 = createFl0({ open: () => ({ log, versions, flows: new FlowFolder("/nowhere"), switches: new FlowSwitch(db) }), secrets: () => [] })
   const adapters = { github, fl0, itsaplan: createItsaplan({ client: async () => plan.client }) }
 
   const prompts: string[] = []

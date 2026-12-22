@@ -1,3 +1,4 @@
+import { formatRoute } from "./route.ts"
 import type { RunDetail, RunEventView, RunSummary } from "./runLog.ts"
 import { applyEvent, emptyOverlay } from "./runOverlay.ts"
 
@@ -247,7 +248,7 @@ export function versionsLabel(a: RunSummary, b: RunSummary): string {
 
 // Where the badge sends a person to compare two versions; the Flow until FL0-178 gives versions a route of their own.
 export function versionsCompareHref(flowId: string, _a: number, _b: number): string {
-  return `#/flows/${encodeURIComponent(flowId)}`
+  return formatRoute({ page: "editor", flowId })
 }
 
 export function outputText(output: unknown): string {

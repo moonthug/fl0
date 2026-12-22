@@ -4,16 +4,22 @@ import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { FlowSummary } from "../lib/api.ts"
 import type { RunSummary } from "../lib/runLog.ts"
+import type { RunsFilter } from "../lib/route.ts"
 import { RunsPage } from "./RunsPage.tsx"
 
 // So act() flushes React's work in this test environment.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const runs = vi.fn<() => Promise<RunSummary[]>>()
+const asked = vi.fn()
 const flows = vi.fn<() => Promise<FlowSummary[]>>()
 // Every read of the Runs, a page, the Runs still going or a poll, answers the list the test gives.
 vi.mock("../lib/api.ts", () => {
-  const listed = async () => ({ items: await runs(), since: "s" })
+  const listed = async (query?: unknown) => {
+    asked(query)
+
+    return { items: await runs(), since: "s" }
+  }
 
   return { api: { runs: listed, runsSince: listed, flows: () => flows(), limits: () => new Promise(() => {}) } }
 })
@@ -47,6 +53,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date("2026-12-17T10:00:00Z"))
   runs.mockReset().mockResolvedValue(list)
+  asked.mockReset()
   flows.mockReset().mockResolvedValue([{ id: "ticket", name: "Ticket to PR", ok: true, enabled: true }])
   onSelect.mockReset()
   onCompare.mockReset()
@@ -59,12 +66,12 @@ afterEach(() => {
 })
 
 let rerender: (runId?: string) => Promise<void>
-async function mount(runId?: string, compare?: [string, string]) {
+async function mount(runId?: string, compare?: [string, string], filter?: RunsFilter) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
   unmount = () => { act(() => root.unmount()); host.remove() }
-  rerender = id => act(async () => root.render(<RunsPage runId={id} compare={compare} onSelect={onSelect} onCompare={onCompare} nav={<nav>tabs</nav>} />))
+  rerender = id => act(async () => root.render(<RunsPage runId={id} compare={compare} filter={filter} onSelect={onSelect} onCompare={onCompare} nav={<nav>tabs</nav>} />))
   await rerender(runId)
 }
 
@@ -174,6 +181,19 @@ describe("RunsPage", () => {
     await tick("r9")
     expect(compare().disabled).toBe(true)
     expect(host.querySelector("[data-different-flows]")?.getAttribute("title")).toContain("same Flow")
+  })
+
+  it("reads the Runs of the Flow it is filtered to, once, as they may lie past the pages read", async () => {
+    await mount(undefined, undefined, { flow: "ticket" })
+    await poll()
+
+    expect(asked.mock.calls.filter(([q]) => q?.flow)).toEqual([[{ flow: "ticket", limit: 200 }]])
+  })
+
+  it("reads only Runs that didn't succeed for an ending", async () => {
+    await mount(undefined, undefined, { flow: "ticket", ending: "budget spent" })
+
+    expect(asked).toHaveBeenCalledWith({ flow: "ticket", status: ["failed", "stuck", "stopped"], limit: 200 })
   })
 
   it("shows the compare view for two Runs in the URL", async () => {

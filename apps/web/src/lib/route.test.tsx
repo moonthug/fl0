@@ -9,18 +9,25 @@ import { formatRoute, parseRoute, useRoute, type Route } from "./route.ts"
 
 describe("parseRoute", () => {
   it.each<[string, Route]>([
-    ["", { page: "flows" }],
-    ["#", { page: "flows" }],
-    ["#/flows", { page: "flows" }],
-    ["#/flows/", { page: "flows" }],
-    ["#/flows/ticket-to-pr", { page: "flows", flowId: "ticket-to-pr" }],
+    ["", { page: "flows", view: {} }],
+    ["#", { page: "flows", view: {} }],
+    ["#flows", { page: "flows", view: {} }],
+    ["#/flows/", { page: "flows", view: {} }],
+    ["#flows?days=7&sort=runs&reverse=1&q=pr&flow=f1", { page: "flows", view: { days: "7", sort: "runs", reverse: true, q: "pr", flow: "f1" } }],
+    ["#flows?days=14&sort=bogus", { page: "flows", view: {} }],
+    ["#editor", { page: "editor" }],
+    ["#editor-ticket-to-pr", { page: "editor", flowId: "ticket-to-pr" }],
+    // The Editor's address before the Flows page, in old links.
+    ["#/flows/ticket-to-pr", { page: "editor", flowId: "ticket-to-pr" }],
+    ["#/runs?flow=ticket-to-pr&ending=budget+spent", { page: "runs", filter: { flow: "ticket-to-pr", ending: "budget spent" } }],
+    ["#/runs?ending=budget+spent", { page: "runs" }],
     ["#/runs", { page: "runs" }],
     ["#/runs/r1", { page: "runs", runId: "r1" }],
     ["#/runs/a%2Fb%20c", { page: "runs", runId: "a/b c" }],
     ["#/runs/100%", { page: "runs", runId: "100%" }],
     ["#/runs/compare/a1/b%2F2", { page: "runs", compare: ["a1", "b/2"] }],
     ["#/runs/compare/a1", { page: "runs", runId: "compare" }],
-    ["#/settings/x", { page: "flows" }],
+    ["#/settings/x", { page: "flows", view: {} }],
     ["#/logs", { page: "logs", filter: {} }],
     ["#/logs?run=r1&level=fail&node=tests", { page: "logs", filter: { run: "r1", level: "fail", node: "tests" } }],
     ["#/logs?flow=ticket-to-pr&nodeType=agent&q=PROJ-12&bogus=1", { page: "logs", filter: { flow: "ticket-to-pr", nodeType: "agent", q: "PROJ-12" } }],
@@ -31,8 +38,11 @@ describe("parseRoute", () => {
 
 describe("formatRoute", () => {
   it.each<Route>([
-    { page: "flows" },
-    { page: "flows", flowId: "ticket-to-pr" },
+    { page: "flows", view: {} },
+    { page: "flows", view: { days: "all", sort: "name", reverse: true, q: "a & b", flow: "ticket-to-pr" } },
+    { page: "editor" },
+    { page: "editor", flowId: "ticket-to-pr" },
+    { page: "runs", runId: "r1", filter: { flow: "ticket-to-pr", ending: "no edge out of a matched", days: "7" } },
     { page: "runs" },
     { page: "runs", runId: "a/b c" },
     { page: "runs", compare: ["a/1", "b 2"] },
@@ -44,6 +54,11 @@ describe("formatRoute", () => {
 
   it("keeps the Logs filters in the hash's query, so a filtered view is a link", () => {
     expect(formatRoute({ page: "logs", filter: { run: "r1", level: "fail" } })).toBe("#/logs?run=r1&level=fail")
+  })
+
+  it("gives the home page and the Editor their short addresses", () => {
+    expect(formatRoute({ page: "flows", view: {} })).toBe("#flows")
+    expect(formatRoute({ page: "editor", flowId: "ticket-to-pr" })).toBe("#editor-ticket-to-pr")
   })
 
   it("encodes an id, so it stays one part of the path", () => {
@@ -90,8 +105,8 @@ describe("useRoute", () => {
     mount()
     hashTo("#/runs")
     expect(seen).toEqual({ page: "runs" })
-    hashTo("#/flows/f1")
-    expect(seen).toEqual({ page: "flows", flowId: "f1" })
+    hashTo("#editor-f1")
+    expect(seen).toEqual({ page: "editor", flowId: "f1" })
   })
 
   it("writes the hash when going somewhere", () => {
@@ -103,10 +118,10 @@ describe("useRoute", () => {
   it("replaces the history entry when asked, and shows the new Route at once", () => {
     mount()
     const entries = history.length
-    act(() => go({ page: "flows", flowId: "f1" }, true))
-    expect(location.hash).toBe("#/flows/f1")
+    act(() => go({ page: "editor", flowId: "f1" }, true))
+    expect(location.hash).toBe("#editor-f1")
     expect(history.length).toBe(entries)
-    expect(seen).toEqual({ page: "flows", flowId: "f1" })
+    expect(seen).toEqual({ page: "editor", flowId: "f1" })
   })
 
   it("stops listening once unmounted", () => {

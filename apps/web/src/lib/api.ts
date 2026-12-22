@@ -1,6 +1,7 @@
 import type { ChangedTrigger, Flow, FlowSuggestEvent, FlowSuggestRequest, HumanAnswer, Issue, OutputCatalog, SuggestRequest } from "@fl0/graph"
 import { readNdjson } from "./flowSuggest.ts"
 import type { RetryInfo } from "./retryForm.ts"
+import type { Period } from "./route.ts"
 import type { RunDetail, RunSummary } from "./runLog.ts"
 import type { SkillInfo } from "./skills.ts"
 
@@ -9,6 +10,29 @@ export type Health = { ok: boolean; dir?: string; home?: string }
 
 // enabled is the Flow's switch: off, its triggers start no Runs (ADR 0023).
 export type FlowSummary = { id: string; name: string; ok: boolean; enabled: boolean }
+
+// One Flow's figures over a period, as GET /api/flows/stats gives them; mirrors the server's, which the web does not import.
+export type FlowStats = {
+  id: string
+  name: string
+  version: number
+  enabled: boolean
+  // detail is what fl0 flows prints: manual, cron <expression>, or adapter <name> <event> (config).
+  trigger: { kind: string; detail: string }
+  runs: number
+  byStatus: Record<"succeeded" | "failed" | "stuck" | "stopped" | "running" | "waiting", number>
+  timeSec: { median: number | null; p90: number | null }
+  costUsd: { total: number; avg: number; perSuccess: number | null; wasted: number }
+  // Oldest first, ending today; over all time it starts at the Flow's own first Run.
+  perDay: number[]
+  lastRunAt: string | null
+  versions: { version: number; runs: number; successRate: number | null; medianSec: number | null; avgCostUsd: number }[]
+  nodes: { id: string; type: string; costUsd: number; timeSec: number; failures: number }[]
+  endings: { reason: string; runs: number }[]
+  reworkRuns: number
+}
+
+export type SwitchResult = { ok: true; enabled: boolean } | { ok: false; error: string }
 
 // The Flow a Run ran on. exact is false when that version was never recorded, and the Flow's current file stands in.
 export type RunFlow = { flow: Flow; exact: boolean }
@@ -79,6 +103,19 @@ async function postAnswer(runId: string, nodeId: string, answer: HumanAnswer): P
   const body = (await res.json().catch(() => ({}))) as { error?: string }
 
   return { ok: false, error: body.error ?? `answer failed: ${res.status}` }
+}
+
+// Switches a Flow's triggers on or off in this fl0.
+async function postEnabled(id: string, enabled: boolean): Promise<SwitchResult> {
+  const res = await fetch(`/api/flows/${encodeURIComponent(id)}/enabled`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ enabled }),
+  })
+  const body = (await res.json().catch(() => ({}))) as { enabled?: boolean; error?: string }
+  if (res.ok) return { ok: true, enabled: body.enabled ?? enabled }
+
+  return { ok: false, error: body.error ?? `the switch failed: ${res.status}` }
 }
 
 // What a stop answers: the Run's owner was asked or it was recorded stopped, it had finished already, or why the server refused.
@@ -232,6 +269,8 @@ export const api = {
   version: (id: string, version: number, hash?: string | null) => getJson<VersionDetail>(versionPath(id, version, hash)),
   health: () => getJson<Health>("/api/health"),
   flows: () => getJson<FlowSummary[]>("/api/flows"),
+  flowStats: (days: Period) => getJson<FlowStats[]>(`/api/flows/stats?days=${days}`),
+  setEnabled: postEnabled,
   flow: (id: string) => getJson<FlowEntry>(`/api/flows/${id}`),
   save: putFlow,
   copyVersion: postCopy,

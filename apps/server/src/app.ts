@@ -156,7 +156,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     const now = new Date()
     const period = parseDays(c.req.query("days"), now)
     if (!period) return c.json({ error: `days takes 7, 30 or all, not ${c.req.query("days")}` }, 400)
-    const stats = await readFlowStats({ flows, log: runs?.log, versions }, period.stats, now)
+    const stats = await readFlowStats({ flows, log: runs?.log, versions, switches }, period.stats, now)
 
     return c.json(maskDeep(stats, masker(secrets)))
   })

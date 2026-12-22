@@ -12,7 +12,7 @@ const git = async (cwd: string, args: string[]) => {
 export async function workspaceNote(cwd: string): Promise<string> {
   if ((await git(cwd, ["rev-parse", "--show-toplevel"])) === undefined) return ""
 
-  // A Flow that rebases on purpose, as one that merges an approved PR does, has its own agent finish the rebase.
+  // A Flow that rebases on purpose has its own agent finish the rebase.
   const rebasing = (await Promise.all(["rebase-merge", "rebase-apply"].map(async dir => inGitDir(cwd, dir)))).some(Boolean)
   const lines = [
     "About your working directory: it is a git worktree whose branch the Flow commits and pushes, and its commits may already be on a pull request.",
@@ -28,7 +28,7 @@ export async function workspaceNote(cwd: string): Promise<string> {
     lines.push(
       `- A merge of ${name} is in progress, started by the Flow to bring the branch up to date.${files.length ? " It conflicts in:" : " Nothing in it conflicts any more."}`,
       ...files.map(file => `  - ${file}`),
-      "  If you may edit files, resolve each conflict and `git add` it; the Flow's next commit concludes the merge. Never `git merge --abort` it.",
+      "  If you may edit files, resolve each conflict and `git add` it; the Flow's next commit concludes the merge. Never `git merge --abort` it. Where your task says to commit or abort the merge yourself, do as it says.",
     )
   }
 

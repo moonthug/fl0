@@ -323,6 +323,13 @@ describe("runs", () => {
       expect((await listed()).find(f => f.id === "demo")?.enabled).toBe(true)
     })
 
+    it("gives each Flow's switch in the stats", async () => {
+      await switchTo("demo", { enabled: false })
+      const stats = (await (await app.request("/api/flows/stats")).json()) as { id: string; enabled: boolean }[]
+
+      expect(Object.fromEntries(stats.map(f => [f.id, f.enabled]))).toMatchObject({ demo: false, own: true })
+    })
+
     it("refuses a body without a boolean enabled, and a Flow it doesn't have", async () => {
       expect((await switchTo("demo", { enabled: "no" })).status).toBe(400)
       expect((await switchTo("nope", { enabled: false })).status).toBe(404)

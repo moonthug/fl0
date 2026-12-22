@@ -58,7 +58,8 @@ describe.skipIf(!chromium)("browse", () => {
     const out = scratch()
     let nodes = 0
 
-    const { shots, errors } = await browse(async ({ page, shot }) => {
+    const { shots, errors } = await browse(async ({ page, url, shot }) => {
+      await page.goto(`${url}#editor`)
       await page.waitForSelector(".react-flow__node")
       nodes = await page.locator(".react-flow__node").count()
       await shot("canvas")
@@ -76,7 +77,8 @@ describe.skipIf(!chromium)("browse", () => {
     const numbers: number[] = []
     const count = (page: import("playwright-core").Page) => page.locator("[data-fl0-mark]").count()
 
-    const { shots } = await browse(async ({ page, shot, mark }) => {
+    const { shots } = await browse(async ({ page, url, shot, mark }) => {
+      await page.goto(`${url}#editor`)
       await page.waitForSelector(".react-flow__node")
       numbers.push(await mark(".react-flow__node", "first node"))
       numbers.push(await mark({ x: 10, y: 10, width: 50, height: 20 }, "a corner"))
