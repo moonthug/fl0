@@ -1,8 +1,14 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { NOT_STARTED, processMemory, type Adapter, type TriggerMemory } from "@fl0/adapters"
 import { FlowVersions, SqliteEventLog, TriggerSeen, openDb } from "@fl0/db"
 import { Engine, SharedFolder, basicExecutors, type Executor, type RunEvent } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { createApp } from "../app.ts"
+import { FlowSwitch } from "../flow-switch.ts"
+import { FlowFolder, formatFlow } from "../flows.ts"
 import { HumanWaits } from "../waiting.ts"
 import { Watcher, type StartRun } from "../watch.ts"
 import { createFl0, type Fl0Adapter } from "./index.ts"
@@ -27,9 +33,12 @@ function setUp() {
   let clock = NOW
   const log = new SqliteEventLog(db, () => new Date(clock))
   const versions = new FlowVersions(db)
+  const switches = new FlowSwitch(db)
+  // A folder with no Flows; the tests that need Flow files make their own.
+  const flows = new FlowFolder(join(tmpdir(), "fl0-no-flows"))
   const errors: string[] = []
   const fl0 = createFl0({
-    open: () => ({ log, versions }), now: () => NOW, secrets: () => ["hunter2hunter2"],
+    open: () => ({ log, versions, flows, switches }), now: () => NOW, secrets: () => ["hunter2hunter2"],
     prState: async () => "merged", onError: (trigger, err) => errors.push(`${trigger}: ${(err as Error).message}`),
   })
 
@@ -121,6 +130,85 @@ describe("the fl0 adapter's ops", () => {
     expect(JSON.stringify([plain, compared])).not.toMatch(/\bsam\b/i)
     await expect(call(s.fl0, "flowVersions", { flow: "widgets", from: "9" })).rejects.toThrow("widgets has no version 9")
     expect(s.fl0.ops.flowVersions!.input.safeParse({ flow: "widgets", to: "2" }).success).toBe(false)
+  })
+
+  describe("with Flow files", () => {
+    let dir: string
+    let flows: FlowFolder
+    let fl0: Fl0Adapter
+    let switches: FlowSwitch
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: NOW })
+      dir = mkdtempSync(join(tmpdir(), "fl0-flows-"))
+      for (const flow of [flowOf("widgets", 2), flowOf("gadgets", 1)]) writeFileSync(join(dir, `${flow.id}.json`), formatFlow(flow))
+      writeFileSync(join(dir, "broken.json"), "{}")
+      flows = new FlowFolder(dir)
+      switches = new FlowSwitch(s.db, ["gadgets"])
+      fl0 = createFl0({ open: () => ({ log: s.log, versions: s.versions, flows, switches: new FlowSwitch(s.db) }), now: () => NOW, secrets: () => ["hunter2hunter2"] })
+      fl0.switchWith(switches)
+      s.start("doc-run", "doctor")
+    })
+    afterEach(() => {
+      vi.useRealTimers()
+      rmSync(dir, { recursive: true, force: true })
+    })
+
+    type Stats = { flows: { id: string; enabled: boolean; runs: number; name: string; trigger: { detail: string }; endings: unknown[]; tokens?: unknown }[] }
+
+    it("flowStats matches GET /api/flows/stats for the same period", async () => {
+      const usage = { input: 3, output: 2, cacheRead: 1, cacheWrite: 0 }
+      for (const [id, daysAgo, version] of [["old", 40, 1], ["mid", 20, 1], ["new", 1, 2]] as const) {
+        s.at(NOW - daysAgo * DAY)
+        s.start(id, "widgets", { flowVersion: version })
+        s.log.append({ kind: "node.started", runId: id, nodeId: "build" })
+        s.log.append({ kind: "node.finished", runId: id, nodeId: "build", output: {}, costUsd: 2, usage } as never)
+        s.finish(id, id === "new" ? "stopped" : "succeeded", id === "new" ? { reason: "stopped by sam" } : {})
+      }
+      const app = createApp({ flows, versions: s.versions, skills: () => [], switches, runs: { engine: new Engine({ log: s.log, executors: basicExecutors, workspaces: new SharedFolder(dir) }), log: s.log } })
+
+      for (const [days, runs] of [["7", 1], ["30", 2], ["all", 3]] as const) {
+        const given = await call<Stats>(fl0, "flowStats", { days })
+        expect(given.flows).toEqual(await (await app.request(`/api/flows/stats?days=${days}`)).json())
+        expect(given.flows.map(f => [f.id, f.runs, f.enabled])).toEqual([["gadgets", 0, false], ["widgets", runs, true]])
+      }
+      const [widgets] = (await call<Stats>(fl0, "flowStats", { flow: "widgets" })).flows
+      expect(widgets).toMatchObject({ id: "widgets", runs: 2, tokens: { input: 6 }, endings: [{ reason: "stopped by a person", runs: 1 }] })
+    })
+
+    it("flowStats refuses a period it doesn't take, and a Flow that is missing or not valid", async () => {
+      expect(fl0.ops.flowStats!.input.safeParse({ days: "14" }).success).toBe(false)
+      await expect(call(fl0, "flowStats", { flow: "nope" })).rejects.toThrow("no Flow nope")
+      await expect(call(fl0, "flowStats", { flow: "broken" })).rejects.toThrow("broken isn't valid")
+    })
+
+    it("flowStats names no person a Flow's trigger names, and no secret", async () => {
+      const queue = { ...flowOf("queue", 1), name: "Sam's queue hunter2hunter2" }
+      queue.nodes[0] = { ...queue.nodes[0]!, source: "adapter", adapter: "tracker", event: "issue.queue", config: { delegate: "sam", project: "PROJ" } } as never
+      writeFileSync(join(dir, "queue.json"), formatFlow(queue))
+
+      const { flows: [given] } = await call<Stats>(fl0, "flowStats", { flow: "queue" })
+      expect(given!.trigger.detail).toBe("adapter tracker issue.queue (delegate=a person, project=PROJ)")
+      expect(JSON.stringify(given)).not.toMatch(/\bsam\b|hunter2/i)
+    })
+
+    it("setFlowEnabled switches a Flow, recorded as done by the Flow and Run that asked", async () => {
+      expect(await call(fl0, "setFlowEnabled", { flow: "widgets", enabled: "false" })).toEqual({ flow: "widgets", enabled: false, at: expect.any(String) })
+      expect(switches.state("widgets")).toMatchObject({ enabled: false, by: "Flow doctor, Run doc-run" })
+      expect((await call<Stats>(fl0, "flowStats", { flow: "widgets" })).flows[0]!.enabled).toBe(false)
+
+      await call(fl0, "setFlowEnabled", { flow: "gadgets", enabled: "true" })
+      expect(switches.enabled("gadgets")).toBe(true)
+      await expect(call(fl0, "setFlowEnabled", { flow: "nope", enabled: "false" })).rejects.toThrow("no Flow nope")
+      expect(switches.state("nope").at).toBeNull()
+    })
+
+    it("setFlowEnabled leaves a Flow already switched so as it was, without saying who did it", async () => {
+      const { at } = switches.set("widgets", false, "sam")
+      vi.setSystemTime(NOW + DAY)
+
+      expect(await call(fl0, "setFlowEnabled", { flow: "widgets", enabled: "false" })).toEqual({ flow: "widgets", enabled: false, at })
+      expect(switches.state("widgets").by).toBe("sam")
+    })
   })
 
   describe("retryRun", () => {

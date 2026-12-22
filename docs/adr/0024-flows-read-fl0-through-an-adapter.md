@@ -9,6 +9,8 @@ A Flow that looks after other Flows, such as one that explains a failed Run, had
 - **Each ending fires once.** The trigger's memory holds how far it has read the event log, and the endings it still owes a Run. A restart, a switched-off Flow or a stopping watcher therefore loses none. A Run that is retried and ends again has a new ending.
 - **No person leaves the Adapter.** A Run's reason is given only as one of the endings Flow stats counts, and its subject only as a ticket key, pull request number or schedule. Who saved a version, and their note, are left out. A failed Node's output and a version diff are free text, so secrets, email addresses and every name the Run or Flow records are replaced in them.
 - **`retryRun` runs only under `fl0 watch` and `fl0 serve`.** The process that retries a Run drives it to its end, and `fl0 run` ends with its own Run. `run.retried` carries the key of the store Node visit that asked, so a repeated attempt finds the retry already made.
+- **`flowStats` gives what `GET /api/flows/stats` gives.** Both call the same function, so a Flow and the canvas read the same figures. The op also replaces the names in a Flow's name and trigger, such as whose tickets it takes.
+- **`setFlowEnabled` uses the Flow's own switch ([ADR 0023](0023-a-flows-switch-belongs-to-its-folders-fl0.md)).** `by` names the Flow and Run that asked, as `Flow doctor, Run <id>`. A Flow already switched that way is left as it was, so the record still says who did it.
 
 ## Consequences
 

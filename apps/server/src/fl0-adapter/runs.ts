@@ -3,8 +3,10 @@ import { endOf } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { z } from "zod"
 import { endingOf } from "../flow-stats.ts"
+import type { FlowSwitch } from "../flow-switch.ts"
+import type { FlowFolder } from "../flows.ts"
 
-export type Fl0Sources = { log: SqliteEventLog; versions: FlowVersions }
+export type Fl0Sources = { log: SqliteEventLog; versions: FlowVersions; flows: Pick<FlowFolder, "list">; switches: FlowSwitch }
 
 export const FINISHED = ["succeeded", "failed", "stuck", "stopped"] as const
 export const STATUSES = [...FINISHED, "running", "waiting"] as const
