@@ -212,7 +212,7 @@
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "(\n  $last := nodes.declined.output.outputs;\n  $offered := [$last.keep.problems];\n  $newly := [$offered[$not(title in $last.ask.answer)].{ \"id\": id, \"title\": title, \"cost\": cost, \"runs\": runs }];\n  $carried := [$last.keep.declined[$not(id in $offered.id)]];\n  $declined := $append($carried, $newly);\n  $passing := [nodes.diagnose.output.problems[(cost > 20 or share >= 0.05) and confidence >= 2]];\n  $kept := [$filter($passing, function($p) { $not($exists($declined[id = $p.id and $p.cost <= cost and $p.runs <= runs])) })];\n  {\n    \"titles\": [$kept.title],\n    \"problems\": $kept,\n    \"declined\": [$declined[$not(id in $kept.id)]],\n    \"list\": $join($map($kept, function($p, $i) { ($i + 1) & \". **\" & $p.title & \"** (\" & $p.flowId & \", \" & $p.kind & \"): $\" & $string($p.cost) & \"/week, \" & $string($p.runs) & \" Runs, confidence \" & $string($p.confidence) & \". \" & $p.evidence }), \"\\n\")\n  }\n)"
+      "expr": "(\n  $last := nodes.declined.output.outputs;\n  $offered := [$last.keep.problems];\n  $newly := [$offered[$not(choice in $last.ask.answer)].{ \"id\": id, \"title\": title, \"cost\": cost, \"runs\": runs }];\n  $carried := [$last.keep.declined[$not(id in $offered.id)]];\n  $declined := $append($carried, $newly);\n  $passing := [nodes.diagnose.output.problems[(cost > 20 or share > 0.05) and confidence >= 2]];\n  $kept := [$filter($passing, function($p) { $not($exists($declined[id = $p.id and $p.cost <= cost and $p.runs <= runs])) }).$merge([$, { \"choice\": title & \" (\" & id & \")\" }])];\n  {\n    \"titles\": [$kept.choice],\n    \"problems\": $kept,\n    \"declined\": [$declined[$not(id in $kept.id)]],\n    \"list\": $join($map($kept, function($p, $i) { ($i + 1) & \". \" & $p.choice & \", in \" & $p.flowId & \" (\" & $p.kind & \"): $\" & $string($p.cost) & \"/week, \" & $string($p.runs) & \" Runs, confidence \" & $string($p.confidence) & \".\\n   Evidence: \" & $p.evidence & \"\\n   Baseline: \" & $p.baseline & \"\\n   Fix: \" & $p.fix }), \"\\n\")\n  }\n)"
     },
     {
       "id": "any",
@@ -250,7 +250,7 @@
           "room": "#fl0"
         }
       ],
-      "question": "**Self Improvement**: which fixes are worth trying? An approved code fix becomes a ticket in the backlog for the Dogfood flow; one not approved isn't offered again unless its evidence grows. No answer in 3 days approves none.\n\n{{nodes.keep.output.list}}",
+      "question": "Self Improvement: which fixes are worth trying? An approved code fix becomes a ticket in the backlog for the Dogfood flow; one not approved isn't offered again unless its evidence grows. No answer in 3 days approves none.\n\n{{nodes.keep.output.list}}",
       "options": {
         "kind": "pick",
         "choices": "{{nodes.keep.output.titles}}"
@@ -275,7 +275,7 @@
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "(\n  $taken := nodes.ask.output.answer;\n  $code := [nodes.keep.output.problems[title in $taken and kind = \"code\"]];\n  $others := [nodes.keep.output.problems[title in $taken and kind != \"code\"]];\n  $count($code) > 0 ? {\n    \"tickets\": [$code.{ \"title\": title, \"description\": \"Found by Self Improvement in Flow `\" & flowId & \"`.\\n\\n**Evidence:** \" & evidence & \"\\n\\n**Baseline:** \" & baseline & \"\\n\\n**Proposed fix:** \" & fix & \"\\n\\nFinding `\" & id & \"`, confidence \" & $string(confidence) & \".\" }],\n    \"others\": $count($others) > 0 ? \"Approved but not code, so no ticket: \" & $join($others.title, \"; \") & \".\" : \"\"\n  } : false\n)"
+      "expr": "(\n  $taken := nodes.ask.output.answer;\n  $code := [nodes.keep.output.problems[choice in $taken and kind = \"code\"]];\n  $others := [nodes.keep.output.problems[choice in $taken and kind != \"code\"]];\n  $count($code) > 0 ? {\n    \"tickets\": [$code.{ \"title\": title, \"description\": \"Found by Self Improvement in Flow `\" & flowId & \"`.\\n\\n**Evidence:** \" & evidence & \"\\n\\n**Baseline:** \" & baseline & \"\\n\\n**Proposed fix:** \" & fix & \"\\n\\nFinding `\" & id & \"`, confidence \" & $string(confidence) & \".\" }],\n    \"others\": $count($others) > 0 ? \"Approved but not code, so no ticket: \" & $join($others.choice, \"; \") & \".\" : \"\"\n  } : false\n)"
     },
     {
       "id": "nocode",

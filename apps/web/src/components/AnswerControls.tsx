@@ -24,13 +24,13 @@ export function AnswerControls({ q, small, values, onValue, onSend, sending }: P
     )
   }
   if (q.options?.kind === "pick") {
-    // A ticked choice's value is "yes"; the answer is the ticked choices in their order.
+    // A ticked choice's value is "yes"; the toast's yellow hides the default box, so it is neutral there.; the answer is the ticked choices in their order.
     const choices = q.options.choices as string[]
     return (
       <div className="mt-2 flex flex-col gap-2">
         {choices.map(choice => (
           <label key={choice} className="flex items-start gap-2">
-            <input type="checkbox" className={small ? "checkbox checkbox-sm" : "checkbox"} checked={values[choice] === "yes"} onChange={() => onValue(choice, values[choice] === "yes" ? "" : "yes")} />
+            <input type="checkbox" className={small ? "checkbox checkbox-sm checkbox-neutral" : "checkbox"} checked={values[choice] === "yes"} onChange={() => onValue(choice, values[choice] === "yes" ? "" : "yes")} />
             <span className={small ? "text-xs" : "text-sm"}>{choice}</span>
           </label>
         ))}

@@ -63,6 +63,8 @@ const problem = (id: string, more: Partial<Problem>): Problem => ({
   id: `widgets:${id}`, title: `Fix ${id}`, kind: "code", flowId: "widgets", evidence: `${id}: 2 Runs failed on budget spent`, baseline: `${id}: $8.50/week on 2 failed Runs`,
   fix: `Change ${id}`, cost: 8.5, runs: 2, share: 0.01, confidence: 2, ...more,
 })
+// How a finding is offered: its title and id, so two findings with one title are still told apart.
+const choice = (id: string, title = `Fix ${id}`) => `${title} (widgets:${id})`
 const diagnosis = {
   summary: "**1. widgets** spent $8.50 on two failed Runs: raise its build budget.",
   problems: [problem("budget", { kind: "limit", title: "Raise the build Node's budget" })],
@@ -164,15 +166,19 @@ describe("self-improvement", () => {
 
   it("offers only findings costing more than $20 or 5% of Runs, at confidence 2 or more", async () => {
     const week = [
-      problem("dear", { cost: 25 }), problem("common", { share: 0.06 }),
+      problem("dear", { cost: 25 }), problem("common", { share: 0.06 }), problem("edge", { cost: 20, share: 0.05, confidence: 3 }),
       problem("cheap", { cost: 10, share: 0.02, confidence: 3 }), problem("guess", { cost: 50, confidence: 1 }),
     ]
     const { engine, done } = await setup([{ problems: week }])
 
     expect(await done).toMatchObject({ status: "waiting" })
     const [ask] = engine.waiting((await done).runId)
-    expect(ask).toMatchObject({ nodeId: "ask", options: { kind: "pick", choices: ["Fix dear", "Fix common"] } })
+    expect(ask).toMatchObject({ nodeId: "ask", options: { kind: "pick", choices: [choice("dear"), choice("common")] } })
     expect(ask!.question).toContain("dear: 2 Runs failed on budget spent")
+    expect(ask!.question).toContain("Change dear")
+    expect(ask!.question).toContain("dear: $8.50/week on 2 failed Runs")
+    // The canvas shows the question as plain text.
+    expect(ask!.question).not.toContain("**")
   })
 
   it("ends with nothing to approve when no finding passes", async () => {
@@ -187,7 +193,7 @@ describe("self-improvement", () => {
     const { engine, made, done } = await setup([{ problems: week }])
     const { runId } = await done
 
-    expect(await engine.answer(runId, "ask", ["Fix parser", "Fix wording"])).toMatchObject({ status: "succeeded" })
+    expect(await engine.answer(runId, "ask", [choice("parser"), choice("wording")])).toMatchObject({ status: "succeeded" })
     expect(made()).toHaveLength(1)
     const [ticket] = made()
     expect(ticket).toMatchObject({ title: "Fix parser", columnId: 100, delegateUserId: "u-bot" })
@@ -196,12 +202,23 @@ describe("self-improvement", () => {
     expect(ticket!.description).toContain("parser: $8.50/week on 2 failed Runs")
   })
 
+  it("tells apart two findings with one title, so ticking one tickets only it", async () => {
+    const week = [problem("parser", { cost: 40, title: "Fix the parser" }), problem("lexer", { cost: 30, title: "Fix the parser" })]
+    const { engine, made, done } = await setup([{ problems: week }])
+    const { runId } = await done
+
+    expect(engine.waiting(runId)[0]).toMatchObject({ options: { choices: [choice("parser", "Fix the parser"), choice("lexer", "Fix the parser")] } })
+    await engine.answer(runId, "ask", [choice("lexer", "Fix the parser")])
+    expect(made()).toHaveLength(1)
+    expect(made()[0]!.description).toContain("lexer: 2 Runs failed")
+  })
+
   it("takes the same answer as a numbered reply in the Rocket.Chat thread", async () => {
     const week = [problem("parser", { cost: 40 }), problem("declined", { cost: 22 })]
     const { engine, rc, sent, made, done } = await setup([{ problems: week }])
     const { runId } = await done
     const thread = sent().find(m => m.msg.includes("Fix parser"))!
-    expect(thread.msg).toContain("1. Fix parser")
+    expect(thread.msg).toContain(`1. ${choice("parser")}`)
 
     const outcome = new Promise(resolve => engine.listen(runId, "ask", resolve))
     rc.replyInThread("u-person", thread._id, "1")
@@ -218,25 +235,25 @@ describe("self-improvement", () => {
       { problems: [{ ...declined, cost: 35, runs: 4 }] },
     ]
     const { engine, nextWeek, done } = await setup(weeks)
-    await engine.answer((await done).runId, "ask", ["Fix parser"])
+    await engine.answer((await done).runId, "ask", [choice("parser")])
 
     const second = await nextWeek()
-    expect(second.asked).toMatchObject({ options: { choices: ["Fix fresh"] } })
+    expect(second.asked).toMatchObject({ options: { choices: [choice("fresh")] } })
     await engine.answer(second.runId, "ask", [])
 
     // Two weeks on, with no other finding, it is still remembered.
     expect((await nextWeek()).outcome).toMatchObject({ status: "succeeded" })
-    expect((await nextWeek()).asked).toMatchObject({ options: { choices: ["Fix declined"] } })
+    expect((await nextWeek()).asked).toMatchObject({ options: { choices: [choice("declined")] } })
   })
 
   it("still remembers a declined finding after a week whose Run failed at Diagnose", async () => {
     const declined = problem("declined", { cost: 22 })
     const weeks = [{ problems: [problem("parser", { cost: 40 }), declined] }, { fail: true as const }, { problems: [declined, problem("fresh", { cost: 30 })] }]
     const { engine, nextWeek, done } = await setup(weeks)
-    await engine.answer((await done).runId, "ask", ["Fix parser"])
+    await engine.answer((await done).runId, "ask", [choice("parser")])
 
     expect((await nextWeek()).outcome).toMatchObject({ status: "failed" })
-    expect((await nextWeek()).asked).toMatchObject({ options: { choices: ["Fix fresh"] } })
+    expect((await nextWeek()).asked).toMatchObject({ options: { choices: [choice("fresh")] } })
   })
 
   it("makes no tickets when no one answers in 3 days, and counts that as none approved", async () => {

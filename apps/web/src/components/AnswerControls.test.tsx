@@ -58,6 +58,12 @@ describe("AnswerControls", () => {
     expect(onSend).toHaveBeenCalledWith(["Fix the parser"])
   })
 
+  it("draws the toast's checkboxes in the neutral colour, so box and tick show on its yellow", () => {
+    const els = elements(<AnswerControls q={question({ kind: "pick", choices: ["a"] })} small values={{}} onValue={() => {}} onSend={() => {}} sending={false} />)
+
+    expect(els.find(e => e.type === "input")!.props.className).toBe("checkbox checkbox-sm checkbox-neutral")
+  })
+
   it("draws nothing for free text, which the modal's box takes", () => {
     expect(elements(<AnswerControls q={question(undefined)} small values={{}} onValue={() => {}} onSend={() => {}} sending={false} />)).toEqual([])
   })
