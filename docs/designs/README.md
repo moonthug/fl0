@@ -76,3 +76,13 @@ The examples are made up (`PROJ-12`, `acme/widgets`, `build-bot`, `sam`); use ge
 - `node-attempt/03-output.png`: FL0-222, the Output part of a failure: port and next Node, why, cause and retry policy, structured output.
 - `node-attempt/04-command-process.png`: FL0-222, a Command Node's Process: stdout lines with times, folded test output, exit code.
 - `node-attempt/05-attempt-diff.png`: FL0-223, attempt 3's Input with Δ vs attempt 2: the feedback added to the prompt.
+
+## retry-loops: FL0-231
+
+Designs for FL0-231's investigation, option A: a loop's limit is one of a Run's limits. They sit on FL0-165's Retry form and FL0-164's Run limits. The investigation may change them; the tickets it splits off say which screens to build.
+
+- `retry-loops/01-out-of-tries.png`: a Run that ended out of tries: the loop's edge reads 2 / 2, and the Run panel names the loop that ran out and lists each loop's count.
+- `retry-loops/02-retry-form-loops.png`: the Retry form after out of tries: From defaults to the top of the loop; each loop back to From is listed with its count, a new max and +1.
+- `retry-loops/03-retry-same-path.png`: a retry from where the loop ran out with no more rounds would end the same way: the form says so, holds Retry back, and offers "+1 round, from Build".
+- `retry-loops/04-after-retry.png`: after the retry: the loop reads 2 / 3 with a "this Run" badge, the Flow's value and who raised it.
+- `retry-loops/05-edge-condition.png`: in the editor, a loop's condition reads `edges.<id>.left`, and the Inspector says what the migration rewrote.
