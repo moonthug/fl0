@@ -8,7 +8,7 @@ import { CommandEditor } from "./CommandEditor.tsx"
 import { FieldLegend } from "./FieldLegend.tsx"
 import { RetryEditor } from "./RetryEditor.tsx"
 import { SuggestButton } from "./SuggestButton.tsx"
-import { DEFAULT_HINT, TemplateEditor } from "./TemplateEditor.tsx"
+import { DEFAULT_HINT, EXPRESSION_HINT, TemplateEditor } from "./TemplateEditor.tsx"
 import { ToolsPicker } from "./ToolsPicker.tsx"
 
 type Props = {
@@ -81,6 +81,10 @@ function Widget({ id, raw, error, change, field, tall, templates }: WidgetProps)
       // The example first, then how to reach the run's values, which an empty box would otherwise say alone.
       if (templates) return <TemplateEditor id={id} label={labelOf(field.key)} value={raw as string} context={templates} invalid={!!error} tall={tall} hint={field.placeholder ? `${field.placeholder}\n\n${DEFAULT_HINT}` : undefined} onChange={change} />
     // falls through: without a node to suggest from, a template is plain text.
+    case "expression":
+      // `each` was a one-line box, so it starts one line high.
+      if (field.kind === "expression" && templates) return <TemplateEditor id={id} label={labelOf(field.key)} value={raw as string} context={templates} invalid={!!error} tall={tall} mode="expression" size={field.key === "each" ? "grow" : "box"} hint={EXPRESSION_HINT} onChange={change} />
+    // falls through: without a node, an expression is plain text.
     case "textarea":
     case "json":
       return (

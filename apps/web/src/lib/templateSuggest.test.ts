@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Flow, type OutputCatalog } from "@fl0/graph"
-import { closesBraces, emptyTemplate, fieldsAt, openTemplate, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
+import { closesBraces, emptyTemplate, fieldsAt, openExpression, openTemplate, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
 
 const at = { x: 0, y: 0 }
 
@@ -52,6 +52,30 @@ describe("openTemplate", () => {
 
   it.each(["Fix it", "{{run.id}} done", "{{ a b", "{{nodes.x}"])("is outside a template in %j", before => {
     expect(openTemplate(before)).toBeUndefined()
+  })
+})
+
+describe("openExpression", () => {
+  it.each([
+    ["", ""],
+    ["nodes.", "nodes."],
+    ["$exists(nodes.pr.out", "nodes.pr.out"],
+    ["nodes.a.output.n > 1 and trigger.", "trigger."],
+    ["nodes.`pick-model`.", "nodes.pick-model."],
+    ["$count(nodes", "nodes"],
+  ])("reads %j as the path %j", (before, path) => {
+    expect(openExpression(before)).toBe(path)
+  })
+
+  it.each([`"nodes.`, `'a' & 'nodes.`, "$nodes.", "foo.nodes.", "nodes.`pick-", "nodes.plan.output.items[0]."])("is outside a path in %j", before => {
+    expect(openExpression(before)).toBeUndefined()
+  })
+})
+
+describe("quoteName", () => {
+  it("backticks a name JSONata can't read bare", () => {
+    expect(quoteName("plan")).toBe("plan")
+    expect(quoteName("pick-model")).toBe("`pick-model`")
   })
 })
 

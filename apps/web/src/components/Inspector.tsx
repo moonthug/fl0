@@ -183,8 +183,8 @@ type FormProps<T> = {
   onSelect(selection: Selection): void
 }
 
-// Fields whose text the engine renders with {{…}} before it is used, so their editors suggest references.
-const TEMPLATED = new Set(["template", "model"])
+// Fields that read the Run's values, as {{…}} templates or JSONata expressions, so their editors suggest references.
+const TEMPLATED = new Set(["template", "model", "expression"])
 
 function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormProps<FlowNode> & { node: FlowNode; flowIds: string[] }) {
   const catalog = useCatalog()
@@ -211,7 +211,7 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
       check={field.key === "id" ? v => checkId("node", v as string, node.id, flow) : undefined}
       issues={issues.get(field.key)}
       tall={tall}
-      // A decision's expression and rubric aren't templated, but take the node for their ✨ suggestion.
+      // A decision's rubric isn't templated, but takes the node for its ✨ suggestion.
       templates={TEMPLATED.has(field.kind) || field.key === "cmd" || suggestKindOf(node.type, field.key) ? templates : undefined}
     />
   )
@@ -265,8 +265,11 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
 const POSITION = new Set(["x", "y"])
 
 function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowEdge> & { edge: FlowEdge }) {
+  const catalog = useCatalog()
   if (tab === "run") return <LastRun />
 
+  // A `when` is checked once the edge's source has finished, so it reads what its target could: the source and all before it.
+  const templates = { flow, nodeId: edge.to, catalog }
   const nodeIds = flow.nodes.map(n => n.id)
   // An edge's ends are node ids, so offer the nodes that exist rather than free text.
   const fields = edgeFields().map(f =>
@@ -296,6 +299,7 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
           onCommit={commit(field.key)}
           check={field.key === "id" ? v => checkId("edge", v as string, edge.id, flow) : undefined}
           issues={issues.get(field.key)}
+          templates={field.kind === "expression" ? templates : undefined}
         />
       ))}
     </>

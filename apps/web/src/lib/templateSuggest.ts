@@ -1,4 +1,4 @@
-import { outputSchemaOf, RUN_FIELDS, triggerSchemaOf, upstreamOf, type Flow, type JsonSchema, type OutputCatalog } from "@fl0/graph"
+import { endsInLiteral, outputSchemaOf, RUN_FIELDS, TEMPLATE_ROOTS, triggerSchemaOf, upstreamOf, type Flow, type JsonSchema, type OutputCatalog, type TemplateRoot } from "@fl0/graph"
 
 // `more` means the suggestion has fields of its own, so picking it goes on to a "." rather than closing the template.
 export type Suggestion = { label: string; detail?: string; info?: string; more: boolean }
@@ -17,11 +17,30 @@ export function openTemplate(before: string): string | undefined {
   return /^[\w.-]*$/.test(path) ? path : undefined
 }
 
-export const ROOTS: Suggestion[] = [
-  { label: "trigger", detail: "payload", info: "What started this Run", more: true },
-  { label: "nodes", detail: "upstream", info: "The output of a node that ran before this one", more: true },
-  { label: "run", detail: "run", info: "This Run's id and branch", more: true },
-]
+// The bare path a JSONata expression has typed up to the cursor, backticks taken off its names; undefined in a string or after `$` or a predicate.
+export function openExpression(before: string): string | undefined {
+  if (endsInLiteral(before)) return undefined
+  const m = /((?:(?:[A-Za-z_]\w*|`[^`]+`)\.)*)(\w*)$/.exec(before)!
+  if (/[\w$.`\]]$/.test(before.slice(0, m.index))) return undefined
+
+  const path = m[1]!.replaceAll("`", "") + m[2]!
+  const root = path.split(".")[0]!
+
+  return path.includes(".") && !(TEMPLATE_ROOTS as readonly string[]).includes(root) ? undefined : path
+}
+
+// JSONata reads a name with a dash, as a node id may have, only in backticks.
+export function quoteName(name: string): string {
+  return /^[A-Za-z_]\w*$/.test(name) ? name : `\`${name}\``
+}
+
+const ROOT_ABOUT: Record<TemplateRoot, Omit<Suggestion, "label" | "more">> = {
+  trigger: { detail: "payload", info: "What started this Run" },
+  nodes: { detail: "upstream", info: "The output of a node that ran before this one" },
+  run: { detail: "run", info: "This Run's id and branch" },
+}
+
+export const ROOTS: Suggestion[] = TEMPLATE_ROOTS.map(label => ({ label, ...ROOT_ABOUT[label], more: true }))
 
 // Typing the second "{" of "{{" closes the template, unless a "}" already follows.
 export function closesBraces(before: string, after: string): boolean {
