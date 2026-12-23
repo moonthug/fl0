@@ -1,7 +1,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { FLOW_FORMAT, Flow } from "@fl0/graph"
+import { FLOW_FORMAT, Flow, maskSecrets } from "@fl0/graph"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { createItsaplan, createRocketChat, RocketChatClient } from "@fl0/adapters"
 import { fakeChannel, fakePlan, fakeRocketChat, type FakeChannel } from "@fl0/adapters/testing"
@@ -367,6 +367,84 @@ describe("Engine", () => {
 
     expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "run budget of $2 spent" })
     expect(path(runId)).toEqual(["start", "one"])
+  })
+
+  describe("recording each attempt's input", () => {
+    const start = { id: "start", type: "trigger", label: "Start", source: "manual", ...at }
+    const started = (runId: string, nodeId: string) => log.read(runId).filter(e => e.kind === "node.started" && e.nodeId === nodeId) as Extract<ReturnType<MemoryEventLog["read"]>[number], { kind: "node.started" }>[]
+    const agent = { run: async () => ({ kind: "finished" as const, output: { done: true }, costUsd: 0 }) }
+
+    it("puts an agent's filled-in prompt and its refs on node.started", async () => {
+      engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace) })
+      const build = { id: "build", type: "agent", label: "Build", prompt: "Build {{trigger.ticket}}", output: {}, ...at }
+      const runId = engine.start(flow([start, build], [{ id: "s-b", from: "start", to: "build" }]), { ticket: "PROJ-12" })
+      await engine.run(runId)
+
+      expect(started(runId, "build")[0]!.input?.fields.prompt).toEqual({ template: "Build {{trigger.ticket}}", value: "Build PROJ-12", refs: [{ ref: "trigger.ticket", value: "PROJ-12" }] })
+    })
+
+    it("gives each attempt its own input, so a second attempt shows the feedback the first got", async () => {
+      let checks = 0
+      const gate = { run: async () => ({ kind: "finished" as const, output: { exitCode: ++checks === 1 ? 1 : 0, stderr: checks === 1 ? "lint: 3 errors" : "" }, costUsd: 0 }) }
+      engine = new Engine({ log, executors: { ...basicExecutors, agent, gate }, workspaces: new SharedFolder(workspace) })
+      const f = flow(
+        [start, { id: "build", type: "agent", label: "Build", prompt: "Fix: {{nodes.check.output.stderr}}", output: {}, ...at }, { id: "check", type: "gate", label: "Check", cmd: ["lint"], ...at }],
+        [{ id: "s-b", from: "start", to: "build" }, { id: "b-c", from: "build", to: "check" }, { id: "c-b", from: "check", to: "build", when: "output.exitCode != 0", maxTraversals: 1 }],
+      )
+      const runId = engine.start(f, {})
+      await engine.run(runId)
+
+      expect(started(runId, "build").map(e => e.input?.fields.prompt?.value)).toEqual(["Fix: ", "Fix: lint: 3 errors"])
+    })
+
+    it("gives a retried attempt the Run's data as it stands then, so it records a value the first attempt didn't have", async () => {
+      const wait = (ms: number) => new Promise(r => setTimeout(r, ms))
+      const script = { run: async () => (await wait(10), { kind: "finished" as const, output: { note: "use pnpm" }, costUsd: 0 }) }
+      let tries = 0
+      // The first attempt fails only once the parallel branch has finished, so the second starts with its output in the Run's data.
+      const shaky = {
+        run: async (_n: unknown, ctx: { runId: string }) => {
+          if (++tries > 1) return { kind: "finished" as const, output: true, costUsd: 0 }
+          while (!log.read(ctx.runId).some(e => e.kind === "node.finished" && e.nodeId === "side")) await wait(5)
+
+          return { kind: "failed" as const, reason: "flaky", cause: "agent" }
+        },
+      }
+      engine = new Engine({ log, executors: { ...basicExecutors, script, agent: shaky }, workspaces: new SharedFolder(workspace), sleep: async () => {} })
+      const build = { id: "build", type: "agent", label: "Build", prompt: "Build: {{nodes.side.output.note}}", output: {}, retry: { maxAttempts: 2, intervalSec: 0, on: ["agent"] }, ...at }
+      const side = { id: "side", type: "script", label: "Side", cmd: ["x"], ...at }
+      const runId = engine.start(flow([start, build, side], [{ id: "s-b", from: "start", to: "build" }, { id: "s-s", from: "start", to: "side" }]), {})
+      await engine.run(runId)
+
+      expect(started(runId, "build").map(e => e.input?.fields.prompt?.value)).toEqual(["Build: ", "Build: use pnpm"])
+    })
+
+    it("records the limits in force for the Run, not only the Flow's", async () => {
+      engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace) })
+      const build = { id: "build", type: "agent", label: "Build", prompt: "go", output: {}, budgetUsd: 1, ...at }
+      const runId = engine.start(flow([start, build], [{ id: "s-b", from: "start", to: "build" }]), {})
+      log.append({ kind: "run.limits", runId, nodes: { build: { budgetUsd: 3, maxAttempts: 4 } }, by: "test" })
+      await engine.run(runId)
+
+      expect(started(runId, "build")[0]!.input?.settings).toMatchObject({ budgetUsd: 3, maxAttempts: 4 })
+    })
+
+    it("masks a secret in the Run's data, and never records an env value", async () => {
+      process.env.ZZ_ENGINE_SENTINEL = "env-value-71c2"
+      try {
+        engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace), mask: text => maskSecrets(text, ["hunter22"]) })
+        const build = { id: "build", type: "agent", label: "Build", prompt: "Use {{trigger.token}} and {{trigger.pass}}", output: {}, ...at }
+        const runId = engine.start(flow([start, build], [{ id: "s-b", from: "start", to: "build" }]), { token: "ghp_abcdefghijklmnopqrstuvwxyz0123", pass: "hunter22" })
+        await engine.run(runId)
+        const input = started(runId, "build")[0]!.input!
+
+        expect(input.fields.prompt!.value).toBe("Use **** and ****")
+        expect(input.env).toContain("ZZ_ENGINE_SENTINEL")
+        expect(JSON.stringify(input)).not.toMatch(/ghp_abc|hunter22|env-value-71c2/)
+      } finally {
+        delete process.env.ZZ_ENGINE_SENTINEL
+      }
+    })
   })
 
   describe("spending inside the run budget", () => {
