@@ -32,6 +32,8 @@ const defined = <T extends object>(o: T): T => Object.fromEntries(Object.entries
 function wholeAttempts(events: Stamped[], nodeId: string): Whole[] {
   const out: Whole[] = []
   let open: Whole | undefined
+  // The attempt a node.timed-out closed, which a node.failed straight after it may still turn into a failure.
+  let timedOut: Whole | undefined
   const close = (at: string, outcome: Outcome) => {
     if (!open) return
     open.endedAt = at
@@ -75,9 +77,15 @@ function wholeAttempts(events: Stamped[], nodeId: string): Whole[] {
           current.outcome = defined({ ...current.outcome, kind: "failed", reason: e.reason, cause: e.cause })
           break
         }
+        // Timed out with no timeout edge to take: the engine logs node.timed-out on port timeout, then this failure, which decides the outcome.
+        if (!open && current && current === timedOut) {
+          current.outcome = defined({ kind: "failed", reason: e.reason, cause: e.cause, costUsd: e.costUsd, tokens: e.tokens })
+          break
+        }
         close(e.at, { kind: "failed", reason: e.reason, cause: e.cause, costUsd: e.costUsd, tokens: e.tokens })
         break
       case "node.timed-out":
+        timedOut = open
         close(e.at, e.port ? { kind: "finished", port: e.port, reason: e.reason } : { kind: "failed", reason: e.reason })
         break
     }

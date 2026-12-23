@@ -140,6 +140,23 @@ describe("GET /api/runs/:id/nodes/:nodeId/attempts", () => {
     expect(items[0]).toMatchObject({ endedAt: at(2), outcome: { kind: "failed", reason: "429", cause: "rate-limit", costUsd: 0.3 } })
   })
 
+  it("fails a human Node that timed out with no timeout edge to take, and finishes one that took it", async () => {
+    const waited = (nodeId: string): RunEvent[] => [
+      { kind: "node.started", runId: "r1", nodeId },
+      { kind: "node.waiting", runId: "r1", nodeId, until: "2026-01-02T00:00:00Z" },
+      { kind: "node.timed-out", runId: "r1", nodeId, reason: "no answer within 5 min", port: "timeout" },
+    ]
+    const { attempts, at } = setup([
+      begin,
+      ...waited("unhandled"),
+      { kind: "node.failed", runId: "r1", nodeId: "unhandled", reason: "no answer within 5 min", cause: "timeout" },
+      ...waited("handled"),
+    ])
+
+    expect((await attempts("unhandled")).items).toEqual([expect.objectContaining({ endedAt: at(3), outcome: { kind: "failed", reason: "no answer within 5 min", cause: "timeout" } })])
+    expect((await attempts("handled")).items).toEqual([expect.objectContaining({ endedAt: at(7), outcome: { kind: "finished", port: "timeout", reason: "no answer within 5 min" } })])
+  })
+
   it("closes an attempt cut off when its Node was let go and started again", async () => {
     const { attempts, at } = setup([
       begin,
