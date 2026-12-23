@@ -63,8 +63,9 @@ export function App() {
               filter={route.filter}
               tab={route.tab}
               // Switching tab replaces the entry, so back leaves the Run rather than flipping tabs.
-              onTab={tab => go({ page: "runs", runId: route.runId, filter: route.filter, tab }, true)}
-              onSelect={runId => go({ page: "runs", runId, filter: route.filter })}
+              onTab={tab => go(route.compare ? { page: "runs", compare: route.compare, tab } : { page: "runs", runId: route.runId, filter: route.filter, tab }, true)}
+              // The Node to open belongs to the Run it was opened in, so it goes when another Run, or none, is picked.
+              onSelect={runId => go({ page: "runs", runId, filter: withoutNode(route.filter) })}
               // A changed filter replaces the entry, so back leaves the page instead of undoing each filter.
               onFilter={filter => go({ page: "runs", runId: route.runId, filter, tab: route.tab }, true)}
               onCompare={compare => go(compare ? { page: "runs", compare } : runsAsLeft())}
@@ -75,4 +76,11 @@ export function App() {
       <HumanQuestions />
     </ReactFlowProvider>
   )
+}
+
+function withoutNode(filter: RunsFilter | undefined): RunsFilter | undefined {
+  if (!filter?.node) return filter
+  const { node: _node, ...rest } = filter
+
+  return Object.keys(rest).length ? rest : undefined
 }

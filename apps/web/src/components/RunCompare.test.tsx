@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act } from "react"
+import { act, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { RunDetail, RunEventView } from "../lib/runLog.ts"
@@ -21,7 +21,7 @@ const live = new Map<string, RunEventView[]>()
 vi.mock("../lib/useRun.ts", () => ({
   useRun: (id: string) => ({ overlay: { runId: id }, events: live.get(id) ?? [] }),
 }))
-type CanvasProps = { run: { id: string }; viewport?: { x: number; y: number; zoom: number }; onViewportChange?(v: { x: number; y: number; zoom: number }): void }
+type CanvasProps = { run: { id: string }; viewport?: { x: number; y: number; zoom: number }; onViewportChange?(v: { x: number; y: number; zoom: number }): void; onPickNode?(id: string): void }
 // The last props each canvas got, by Run id, so a test can pan one and see the other follow.
 const canvases = new Map<string, CanvasProps>()
 vi.mock("./RunCanvas.tsx", () => ({
@@ -44,8 +44,19 @@ const detail = (id: string, flowVersion: number, status: string, events: RunEven
 let host: HTMLDivElement
 let unmount = () => {}
 const onClose = vi.fn()
+const onTab = vi.fn()
+
+// Holds the tab as the app's URL would, so a switch shows.
+function Harness({ ids, start }: { ids: [string, string]; start?: "flow" }) {
+  const [tab, setTab] = useState<"flow" | undefined>(start)
+
+  return <RunCompare ids={ids} tab={tab} onTab={t => { onTab(t); setTab(t) }} onClose={onClose} />
+}
 
 beforeEach(() => {
+  onClose.mockReset()
+  onTab.mockReset()
+  canvases.clear()
   details.clear()
   live.clear()
   details.set("a1b2c3d4", detail("a1b2c3d4", 17, "succeeded", [
@@ -69,29 +80,81 @@ afterEach(() => {
   unmount = () => {}
 })
 
-async function mount(ids: [string, string] = ["a1b2c3d4", "c3d4e5f6"]) {
+async function mount(ids: [string, string] = ["a1b2c3d4", "c3d4e5f6"], start?: "flow") {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
   unmount = () => { act(() => root.unmount()); host.remove() }
-  rerender = () => act(async () => root.render(<RunCompare ids={ids} onClose={onClose} />))
+  rerender = () => act(async () => root.render(<Harness ids={ids} start={start} />))
   await rerender()
 }
 let rerender = async () => {}
 
 const row = (label: string) => [...host.querySelectorAll("tbody tr[data-node]")].find(r => r.querySelector("th")?.textContent?.includes(label))!
 const delta = (label: string) => row(label).querySelector("[data-delta]")!
+const tabNamed = (name: string) => [...host.querySelectorAll<HTMLButtonElement>("[role=tab]")].find(t => t.textContent?.startsWith(name))!
+const key = (k: string) => act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: k })))
 
 describe("RunCompare", () => {
-  it("shows both Runs on their canvases, with id, version, status, time and cost", async () => {
+  it("heads the view with both Runs' id, version, status, time and cost", async () => {
     await mount()
 
-    expect([...host.querySelectorAll("[data-testid=canvas]")].map(c => c.textContent)).toEqual(["a1b2c3d4", "c3d4e5f6"])
     const a = host.querySelector("[data-run-header=a]")!.textContent
     expect(a).toContain("a1b2c3d4")
     expect(a).toContain("v17")
+    expect(a).toContain("succeeded")
+    expect(a).toContain("17m")
     expect(a).toContain("$2.50")
-    expect(host.querySelector("[data-run-header=b]")!.textContent).toContain("v18")
+    const b = host.querySelector("[data-run-header=b]")!.textContent
+    expect(b).toContain("c3d4e5f6")
+    expect(b).toContain("v18")
+    expect(b).toContain("failed")
+  })
+
+  it("opens on Logs, with a row per Node and what differs", async () => {
+    await mount()
+
+    expect(tabNamed("Logs").getAttribute("aria-selected")).toBe("true")
+    expect(tabNamed("Flow").getAttribute("aria-selected")).toBe("false")
+    expect([...host.querySelectorAll("thead th")].map(th => th.textContent?.trim())).toEqual(["Node", "Aa1b2c3d4v17", "Bc3d4e5f6v18", "Δ"])
+    expect(host.querySelectorAll("tbody tr[data-node]")).toHaveLength(4)
+    expect(host.querySelector("[data-testid=canvas]")).toBeNull()
+  })
+
+  it("ends the compare", async () => {
+    await mount()
+    act(() => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("end compare"))!.click())
+
+    expect(onClose).toHaveBeenCalled()
+  })
+
+  it("switches tabs with L and F", async () => {
+    await mount()
+    key("f")
+    expect(onTab).toHaveBeenLastCalledWith("flow")
+    expect(tabNamed("Flow").getAttribute("aria-selected")).toBe("true")
+    key("l")
+    expect(onTab).toHaveBeenLastCalledWith(undefined)
+    expect(tabNamed("Logs").getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("stacks both Runs' canvases on Flow, A above B", async () => {
+    await mount(undefined, "flow")
+
+    const stack = host.querySelector("[data-canvases]")!
+    expect(stack.className).toContain("flex-col")
+    expect([...stack.querySelectorAll("[data-pane]")].map(p => p.getAttribute("data-pane"))).toEqual(["a", "b"])
+    expect([...stack.querySelectorAll("[data-testid=canvas]")].map(c => c.textContent)).toEqual(["a1b2c3d4", "c3d4e5f6"])
+    expect(stack.querySelector("[data-pane=a]")!.textContent).toContain("a1b2c3d4 · v17")
+  })
+
+  it("opens a Node's row on Logs when it is clicked on a canvas", async () => {
+    await mount(undefined, "flow")
+    act(() => canvases.get("c3d4e5f6")!.onPickNode!("review"))
+
+    expect(onTab).toHaveBeenLastCalledWith(undefined)
+    expect(row("Code review").querySelector("button[aria-expanded]")!.getAttribute("aria-expanded")).toBe("true")
+    expect(row("Code review").nextElementSibling!.querySelector("[aria-label='Node outputs']")).not.toBeNull()
   })
 
   it("marks a Node one Run reached and the other didn't", async () => {
@@ -154,8 +217,8 @@ describe("RunCompare", () => {
     act(() => button.click())
   }
 
-  it("pans and zooms both canvases together", async () => {
-    await mount()
+  it("pans and zooms both canvases together, and keeps where they look across tabs", async () => {
+    await mount(undefined, "flow")
     const [a, b] = [...canvases.values()].slice(-2)
     expect(a!.viewport).toEqual(b!.viewport)
 
@@ -163,18 +226,19 @@ describe("RunCompare", () => {
     expect(canvases.get(b!.run.id)!.viewport).toEqual({ x: 12, y: -3, zoom: 0.5 })
     act(() => canvases.get(b!.run.id)!.onViewportChange!({ x: 1, y: 2, zoom: 2 }))
     expect(canvases.get(a!.run.id)!.viewport).toEqual({ x: 1, y: 2, zoom: 2 })
+
+    key("l")
+    key("f")
+    expect([...host.querySelectorAll("[data-testid=canvas]")].map(c => c.getAttribute("data-zoom"))).toEqual(["2", "2"])
   })
 
-  it("keeps both canvases, and where they look, while a Node's outputs are open", async () => {
-    await mount()
-    const [a] = [...canvases.values()].slice(-2)
-    act(() => a!.onViewportChange!({ x: 5, y: 5, zoom: 0.7 }))
-    const first = host.querySelector("[data-testid=canvas]")
-    act(() => row("Code review").dispatchEvent(new MouseEvent("click", { bubbles: true })))
-    act(() => row("Code review").dispatchEvent(new MouseEvent("click", { bubbles: true })))
+  it("opens a Node's outputs under its row, B's diffed against A, keeping the other rows", async () => {
+    const panel = await openReview()
 
-    expect(host.querySelector("[data-testid=canvas]")).toBe(first)
-    expect([...host.querySelectorAll("[data-testid=canvas]")].map(c => c.getAttribute("data-zoom"))).toEqual(["0.7", "0.7"])
+    expect(row("Code review").nextElementSibling!.contains(panel)).toBe(true)
+    expect(host.querySelectorAll("tbody tr[data-node]")).toHaveLength(4)
+    expect([...panel.querySelectorAll("[data-output=a] [data-line=removed]")].map(l => l.textContent).join()).toContain("Looks fine.")
+    expect(panel.querySelector("[data-output=b] [data-line=added]")!.textContent).toContain("Gave up.")
   })
 
   it("opens each Run's last visit, its badge and its words from that same visit", async () => {

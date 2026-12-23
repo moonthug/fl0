@@ -12,7 +12,7 @@ export type LogsFilter = { flow?: string; run?: string; level?: "warn" | "fail";
 // What the Runs page narrows to: a Flow, shared by the list and the Logs; one of the ways its Runs ended without succeeding, over a period, for the list; and the Logs' own filters.
 export type RunsFilter = { flow?: string; ending?: string; days?: Period } & Omit<LogsFilter, "flow" | "run">
 
-// The picked Run's tab; Logs is the default, so only Flow is ever written.
+// The picked Run's or compare's tab; Logs is the default, so only Flow is ever written.
 export type RunTab = "flow"
 
 export const PERIODS = ["7", "30", "all"] as const
@@ -84,8 +84,9 @@ export function parseRoute(hash: string): Route {
 
     return { page: "runs", ...(run && { runId: run }), ...parseRunsFilter(query) }
   }
-  if (page === "runs" && id === "compare" && rest[0] && rest[1]) return { page, compare: [decoded(rest[0]), decoded(rest[1])] }
-  if (page === "runs") return { page, ...(named && { runId: named }), ...parseRunsFilter(query), ...(named && new URLSearchParams(query).get("tab") === "flow" && { tab: "flow" as const }) }
+  const flowTab = new URLSearchParams(query).get("tab") === "flow"
+  if (page === "runs" && id === "compare" && rest[0] && rest[1]) return { page, compare: [decoded(rest[0]), decoded(rest[1])], ...(flowTab && { tab: "flow" as const }) }
+  if (page === "runs") return { page, ...(named && { runId: named }), ...parseRunsFilter(query), ...(named && flowTab && { tab: "flow" as const }) }
   // #/flows/<id> is the Editor's address from before the Flows page, still in old links.
   if (page === "flows" && named) return { page: "editor", flowId: named }
   if (page === "editor") return { page }
@@ -95,7 +96,7 @@ export function parseRoute(hash: string): Route {
 }
 
 export function formatRoute(route: Route): string {
-  if (route.page === "runs" && route.compare) return `#/runs/compare/${route.compare.map(encodeURIComponent).join("/")}`
+  if (route.page === "runs" && route.compare) return `#/runs/compare/${route.compare.map(encodeURIComponent).join("/")}${queryOf([["tab", route.tab]])}`
   if (route.page === "editor") return route.flowId ? `#editor-${encodeURIComponent(route.flowId)}` : "#editor"
   if (route.page === "flows") {
     const { days, sort, reverse, q, flow } = route.view

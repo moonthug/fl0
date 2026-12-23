@@ -16,7 +16,7 @@ let runs: RunSummary[] = []
 let folder: Folder | undefined
 let editor: { flowId?: string; onFlow(id: string | undefined): void } | undefined
 let flowsPage: { view: FlowsView; onView(view: FlowsView): void } | undefined
-let runsPage: { filter?: RunsFilter; runId?: string; tab?: string; compare?: [string, string]; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
+let runsPage: { filter?: RunsFilter; runId?: string; compare?: [string, string]; tab?: string; onTab(tab: "flow" | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
 
 vi.mock("./lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
 vi.mock("./lib/useFolder.ts", () => ({ useFolder: () => folder }))
@@ -34,7 +34,7 @@ vi.mock("./pages/FlowsPage.tsx", () => ({
   },
 }))
 vi.mock("./pages/RunsPage.tsx", () => ({
-  RunsPage: (props: { runId?: string; compare?: [string, string]; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void; nav: ReactNode }) => {
+  RunsPage: (props: { runId?: string; compare?: [string, string]; tab?: string; onTab(tab: "flow" | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void; nav: ReactNode }) => {
     runsPage = props
     return <main data-page="runs">{props.nav}</main>
   },
@@ -105,6 +105,17 @@ describe("App", () => {
     act(() => runsPage!.onSelect("r7"))
     settle()
     expect(location.hash).toBe("#/runs/r7?flow=f1")
+  })
+
+  it("drops the Node to open, which belongs to one Run, when another Run is picked or none", () => {
+    mount("#/runs/r1?level=warn&q=x&nodeType=agent&node=build")
+    act(() => runsPage!.onSelect("r7"))
+    settle()
+    expect(location.hash).toBe("#/runs/r7?level=warn&nodeType=agent&q=x")
+
+    act(() => runsPage!.onSelect(undefined))
+    settle()
+    expect(location.hash).toBe("#/runs?level=warn&nodeType=agent&q=x")
   })
 
   it("has no Logs tab", () => {
@@ -222,5 +233,18 @@ describe("App", () => {
     act(() => tab(2).click())
     settle()
     expect(location.hash).toBe("#/runs/r7")
+  })
+
+  it("opens a compare on the tab its URL names, and keeps the compare when the tab changes", () => {
+    mount("#/runs/compare/a/b?tab=flow")
+    expect(runsPage?.compare).toEqual(["a", "b"])
+    expect(runsPage?.tab).toBe("flow")
+
+    act(() => runsPage!.onTab(undefined))
+    settle()
+    expect(location.hash).toBe("#/runs/compare/a/b")
+    act(() => runsPage!.onTab("flow"))
+    settle()
+    expect(location.hash).toBe("#/runs/compare/a/b?tab=flow")
   })
 })

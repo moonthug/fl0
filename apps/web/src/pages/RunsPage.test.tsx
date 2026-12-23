@@ -31,17 +31,25 @@ vi.mock("../components/RunDetail.tsx", async () => {
   const { useEffect } = await import("react")
 
   return {
-    RunDetail: ({ run, logs }: { run: RunSummary; logs?: unknown }) => {
+    RunDetail: ({ run, logs, onLogs, onClose }: { run: RunSummary; logs?: unknown; onLogs?(logs: { level?: string; q?: string }): void; onClose?(): void }) => {
       useEffect(() => { mounted.push(run.id) }, [])
       detailLogs = logs
 
-      return <div data-testid="canvas">{run.id} {run.status}</div>
+      return (
+        <div data-testid="canvas">
+          {run.id} {run.status}
+          {onClose && <button type="button" data-close onClick={onClose} />}
+          {onLogs && <button type="button" data-warn onClick={() => onLogs({ level: "warn", q: "red" })} />}
+        </div>
+      )
     },
   }
 })
 
 vi.mock("../components/RunCompare.tsx", () => ({
-  RunCompare: ({ ids }: { ids: [string, string] }) => <div data-testid="compare">{ids.join(" vs ")}</div>,
+  RunCompare: ({ ids, tab, onClose }: { ids: [string, string]; tab?: string; onClose(): void }) => (
+    <div data-testid="compare" data-tab={tab}>{ids.join(" vs ")}<button type="button" onClick={onClose}>end compare</button></div>
+  ),
 }))
 
 const run = (id: string, status: string, startedAt: string): RunSummary => ({ id, flowId: "ticket", flowVersion: 2, status, startedAt })
@@ -206,11 +214,82 @@ describe("RunsPage", () => {
     expect(detailLogs).toEqual({ level: "fail", q: "x", node: "build" })
   })
 
-  it("drops an old link's Level, search and Node from the URL once the Run's Logs start on them, so the next Run picked doesn't", async () => {
+  it("keeps an old link's Level, search and Node in the URL once the Run shows, so a reload shows the same", async () => {
     await mount("r2", undefined, { flow: "ticket", ending: "budget spent", level: "fail", q: "x", node: "build" })
+    await poll()
 
-    expect(onFilter).toHaveBeenCalledTimes(1)
-    expect(onFilter).toHaveBeenLastCalledWith({ flow: "ticket", ending: "budget spent" })
+    expect(canvas()).not.toBeNull()
+    expect(detailLogs).toEqual({ level: "fail", q: "x", node: "build" })
+    expect(onFilter).not.toHaveBeenCalled()
+  })
+
+  it("gives the picked Run's Logs the Node type in the URL, as an old Logs link with a Run and one has", async () => {
+    await mount("r2", undefined, { nodeType: "script" })
+
+    expect(detailLogs).toEqual({ nodeType: "script" })
+  })
+
+  it("puts the picked Run's own Level and search in the URL, keeping the rest", async () => {
+    await mount("r2", undefined, { flow: "ticket", ending: "budget spent", nodeType: "agent", node: "build" })
+    act(() => host.querySelector<HTMLButtonElement>("[data-warn]")!.click())
+
+    expect(onFilter).toHaveBeenLastCalledWith({ flow: "ticket", ending: "budget spent", nodeType: "agent", node: "build", level: "warn", q: "red" })
+  })
+
+  it("goes back from a picked Run to every Run's Logs, their filters kept", async () => {
+    const filter: RunsFilter = { flow: "ticket", level: "warn" }
+    await mount("r2", undefined, filter)
+    act(() => host.querySelector<HTMLButtonElement>("[data-close]")!.click())
+    expect(onSelect).toHaveBeenLastCalledWith(undefined)
+    expect(onFilter).not.toHaveBeenCalled()
+
+    await rerender(undefined)
+    expect(canvas()).toBeNull()
+    expect(allLogs()).not.toBeNull()
+    expect(logsAsked.at(-1)).toContain("level=warn")
+    expect(logsAsked.at(-1)).toContain("flow=ticket")
+  })
+
+  it("keeps every Run's Logs' Level and search when a Run is picked from the list, the Run picker or a link", async () => {
+    await mount(undefined, undefined, { level: "warn", q: "PROJ" })
+    act(() => [...host.querySelectorAll("aside button")].at(-1)!.dispatchEvent(new MouseEvent("click", { bubbles: true })))
+    const pick = allLogs()!.querySelector<HTMLSelectElement>('select[aria-label="Run"]')!
+    await act(async () => {
+      pick.value = "r2"
+      pick.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    act(() => allLogs()!.querySelector<HTMLAnchorElement>("a[href^='#/runs/']")?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })))
+    expect(onSelect).toHaveBeenCalledWith("r2")
+
+    await rerender("r2")
+    await poll()
+    act(() => host.querySelector<HTMLButtonElement>("[data-close]")!.click())
+    await rerender(undefined)
+
+    expect(onFilter).not.toHaveBeenCalled()
+    expect(logsAsked.at(-1)).toContain("level=warn")
+  })
+
+  it("doesn't say a Run is missing when it couldn't ask the server, and asks again once it can", async () => {
+    runs.mockResolvedValueOnce(list).mockResolvedValueOnce(list).mockRejectedValueOnce(new Error("down")).mockResolvedValue(list)
+    await mount("gone")
+
+    expect(host.textContent).not.toContain("not found")
+    expect(host.querySelector("main section .loading")).not.toBeNull()
+
+    await poll()
+    await poll()
+    expect(asked.mock.calls.filter(([q]) => (q as { run?: string } | undefined)?.run === "gone")).toHaveLength(2)
+    expect(host.textContent).toContain("Run gone not found")
+  })
+
+  it("doesn't take a shortened id for the one Run the list holds when it couldn't ask the server", async () => {
+    const held = [...list, run("a1b2c3d4e5", "failed", "2026-12-17T08:00:00Z")]
+    runs.mockResolvedValueOnce(held).mockResolvedValueOnce(held).mockRejectedValueOnce(new Error("down")).mockReturnValue(new Promise(() => {}))
+    await mount("a1b2c3")
+
+    expect(canvas()).toBeNull()
+    expect(host.querySelector("main section .loading")).not.toBeNull()
   })
 
   it("leaves the URL alone when a picked Run has no Logs filters to start on", async () => {
@@ -317,10 +396,21 @@ describe("RunsPage", () => {
     expect(asked).toHaveBeenCalledWith({ flow: "ticket", status: ["failed", "stuck", "stopped"], limit: 200 })
   })
 
-  it("shows the compare view for two Runs in the URL", async () => {
-    await mount(undefined, ["r1", "r2"])
+  it("shows the compare view for two Runs in the URL beside the list, labelling them A and B", async () => {
+    await mount(undefined, ["r2", "r1"])
 
-    expect(host.querySelector("[data-testid=compare]")?.textContent).toBe("r1 vs r2")
-    expect(host.querySelector("aside[aria-label=Runs]")).toBeNull()
+    expect(host.querySelector("[data-testid=compare]")?.textContent).toContain("r2 vs r1")
+    expect(host.querySelector("aside[aria-label=Runs]")).not.toBeNull()
+    expect(host.querySelector("[data-tick-label=r2]")!.textContent).toBe("A")
+    expect(host.querySelector("[data-tick-label=r1]")!.textContent).toBe("B")
+    expect(canvas()).toBeNull()
+  })
+
+  it("ends a compare through onCompare", async () => {
+    await mount(undefined, ["r1", "r2"])
+    const end = [...host.querySelectorAll("button")].find(b => b.textContent === "end compare")!
+    act(() => end.click())
+
+    expect(onCompare).toHaveBeenCalledWith(undefined)
   })
 })

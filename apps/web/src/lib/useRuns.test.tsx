@@ -121,6 +121,20 @@ describe("useRuns", () => {
     expect(seen.runs.map(r => r.id)).toEqual(["r2", "r1"])
   })
 
+  it("says whether reading a Run worked", async () => {
+    serve({ first: { items: [run("r2", "running", at(20))], since: "s1" } })
+    await mount()
+
+    runs.mockResolvedValueOnce({ items: [run("r1", "failed", at(10))], since: "s1" })
+    let read: boolean | undefined
+    await act(async () => { read = await seen.include("r1") })
+    expect(read).toBe(true)
+
+    runs.mockRejectedValueOnce(new Error("down"))
+    await act(async () => { read = await seen.include("r0") })
+    expect(read).toBe(false)
+  })
+
   it("pages through one Flow's Runs beside the main list", async () => {
     serve({ first: { items: [run("r9", "running", at(50))], next: "c1", since: "s1" } })
     await mount()

@@ -1,3 +1,4 @@
+import { X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { api, type RunFlow } from "../lib/api.ts"
 import type { LogsFilter, RunTab } from "../lib/route.ts"
@@ -8,6 +9,7 @@ import { useRun } from "../lib/useRun.ts"
 import { RunCanvas } from "./RunCanvas.tsx"
 import { RunHeader } from "./RunHeader.tsx"
 import { RunLogsTab } from "./RunLogsTab.tsx"
+import { RunTabs } from "./RunTabs.tsx"
 
 type Props = {
   run: RunSummary
@@ -15,15 +17,16 @@ type Props = {
   tab?: RunTab
   onTab(tab: RunTab | undefined): void
   flowName?: string
-  // What the Logs tab starts on, from the URL: a level, a search and a Node to open.
-  logs?: Pick<LogsFilter, "level" | "q" | "node">
+  // What the Logs tab starts on, from the URL: a level, a search, a Node type and a Node to open.
+  logs?: Pick<LogsFilter, "level" | "q" | "nodeType" | "node">
+  // The Logs tab's Level or search changed, for the URL to keep.
+  onLogs?(logs: Pick<LogsFilter, "level" | "q">): void
+  // Back to every Run's Logs, when there is a page of them to go back to.
+  onClose?(): void
 }
 
-const TAB = "tab gap-2"
-const TAB_ON = "tab tab-active gap-2"
-
 // The picked Run: its header line, then its Logs or its Flow; the Run is read once here for both.
-export function RunDetail({ run, tab, onTab, flowName, logs }: Props) {
+export function RunDetail({ run, tab, onTab, flowName, logs, onLogs, onClose }: Props) {
   const { overlay: streamed, events } = useRun(run.id)
   const { limits, refresh } = useLimits(run.id, limitsVersion(events))
   const [loaded, setLoaded] = useState<RunFlow | { error: string }>()
@@ -47,34 +50,17 @@ export function RunDetail({ run, tab, onTab, flowName, logs }: Props) {
   const failed = states.filter(kind => kind === "failed").length
   const asks = states.includes("waiting")
 
-  // L and F switch tabs, except while typing.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null
-      if (e.metaKey || e.ctrlKey || e.altKey || el?.closest?.("input, textarea, select, [contenteditable=true]")) return
-      if (e.key === "l" || e.key === "L") onTab(undefined)
-      if (e.key === "f" || e.key === "F") onTab("flow")
-    }
-    window.addEventListener("keydown", onKey)
-
-    return () => window.removeEventListener("keydown", onKey)
-  }, [onTab])
-
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <RunHeader run={run} flowName={flowName || flow?.flow.name || run.flowId} overlay={overlay} limits={limits} onLimitsChanged={refresh} />
-      <div role="tablist" className="tabs tabs-border border-b border-base-300 px-2 text-sm">
-        <button type="button" role="tab" aria-selected={tab !== "flow"} className={tab !== "flow" ? TAB_ON : TAB} onClick={() => onTab(undefined)}>
-          Logs<kbd className="kbd kbd-xs">L</kbd>
-          {failed > 0 && <span className="badge badge-xs badge-error">{failed} failed</span>}
-          {asks && <span className="badge badge-xs badge-warning">asks</span>}
-        </button>
-        <button type="button" role="tab" aria-selected={tab === "flow"} className={tab === "flow" ? TAB_ON : TAB} onClick={() => onTab("flow")}>
-          Flow<kbd className="kbd kbd-xs">F</kbd>
-        </button>
-      </div>
+      <RunTabs tab={tab} onTab={onTab} logsBadges={<>
+        {failed > 0 && <span className="badge badge-xs badge-error">{failed} failed</span>}
+        {asks && <span className="badge badge-xs badge-warning">asks</span>}
+      </>} end={onClose && (
+        <button type="button" className="btn btn-sm gap-1" aria-label="Back to every Run's Logs" onClick={onClose}><X size={14} aria-hidden />All Logs</button>
+      )} />
       {tab !== "flow"
-        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} level={logs?.level} q={logs?.q} />
+        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} level={logs?.level} q={logs?.q} nodeType={logs?.nodeType} onFilter={onLogs} />
         : flow
           ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); onTab(undefined) }} />
           : loaded

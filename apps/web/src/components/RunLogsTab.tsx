@@ -22,9 +22,12 @@ type Props = {
   focus?: { id: string; n: number }
   // The Flow's Nodes, so a picked Node the Run never reached still gets a row.
   flowNodes?: { id: string; label?: string; type: string }[]
-  // The level and search to start on, as an old Logs link gives them.
+  // The level and search to start on, from the URL, and the Node type to read only, as an old Logs link may give it.
   level?: LogsFilter["level"]
   q?: string
+  nodeType?: string
+  // Level or search changed here, for the URL to keep.
+  onFilter?(filter: Pick<LogsFilter, "level" | "q">): void
 }
 
 // The Node the Run is on now: the newest step still going, or the newest step.
@@ -38,11 +41,20 @@ const failedNode = (overlay: RunOverlay) => overlay.steps.findLast(s => s.status
 
 // One Run's Node rows, as the Logs page draws them; any row opens in place to what the Node did.
 // The open row is the live Node while the Run goes, else the one that failed; a row picked by hand or on the canvas stays open until the live Node moves on or the Run fails.
-export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, level: startLevel, q: startQ }: Props) {
-  const [level, setLevel] = useState<LogsFilter["level"]>(startLevel)
-  const [q, setQ] = useState<string | undefined>(startQ)
+export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, level: startLevel, q: startQ, nodeType, onFilter }: Props) {
+  const [level, setLevelHere] = useState<LogsFilter["level"]>(startLevel)
+  const [q, setQHere] = useState<string | undefined>(startQ)
+  const tell = (next: Pick<LogsFilter, "level" | "q">) => onFilter?.({ ...(next.level && { level: next.level }), ...(next.q && { q: next.q }) })
+  const setLevel = (next: LogsFilter["level"]) => {
+    setLevelHere(next)
+    if (next !== level) tell({ level: next, q })
+  }
+  const setQ = (next: string | undefined) => {
+    setQHere(next)
+    if (next !== q) tell({ level, q: next })
+  }
   const live = isLive(overlay)
-  const filter = useMemo<LogsFilter>(() => ({ run: run.id, ...(level && { level }), ...(q && { q }) }), [run.id, level, q])
+  const filter = useMemo<LogsFilter>(() => ({ run: run.id, ...(level && { level }), ...(nodeType && { nodeType }), ...(q && { q }) }), [run.id, level, nodeType, q])
   const { entries, error, refresh } = useLogs(filter, live)
 
   // The Run's stream says it ended before /ws/logs next looks, so its last lines are read once more.
