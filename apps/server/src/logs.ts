@@ -30,6 +30,8 @@ export type NodeLine = {
   label: string
   type: string
   state: "running" | "finished" | "failed" | "waiting"
+  // When the visit the line shows started.
+  startedAt?: string
   durationMs?: number
   costUsd: number
   attempts: number
@@ -42,7 +44,8 @@ export type NodeLine = {
 
 export type RunGroup = Pick<RunSummary, "id" | "flowId" | "status" | "subject" | "startedAt" | "finishedAt" | "reason"> & { durationMs?: number; costUsd: number; quiet: boolean }
 
-export type LogEntry = { kind: "run"; at: number; run: RunGroup; nodes: NodeLine[] } | { kind: "watcher"; at: number; line: WatcherLine }
+// A Run's seq is its newest event's, so the page keeps the newer of two copies.
+export type LogEntry = { kind: "run"; at: number; seq?: number; run: RunGroup; nodes: NodeLine[] } | { kind: "watcher"; at: number; line: WatcherLine }
 
 export const OUTPUT_MAX = 2000
 // How many new watcher lines a live tick sends at most.
@@ -94,6 +97,7 @@ export function nodeLines(events: Stamped[], nodes: NodeInfo[], mask: (text: str
       // A new visit: the line shows this one, keeping cost and attempts from the visits before.
       line.attempts++
       line.from = at
+      line.startedAt = e.at
       line.state = "running"
       delete line.reason
       delete line.port
@@ -155,7 +159,9 @@ function runEntry(sources: LogSources, run: RunSummary, filter: LogFilter): LogE
     ...(end !== undefined && { durationMs: end - at }),
   }
 
-  return { kind: "run", at, run: group, nodes }
+  const seq = events.at(-1)?.seq
+
+  return { kind: "run", at, ...(seq !== undefined && { seq }), run: group, nodes }
 }
 
 // The events that make a Run a failure or a warning, besides its status; see runLevel.

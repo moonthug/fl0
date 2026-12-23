@@ -6,6 +6,7 @@ export type NodeLine = {
   label: string
   type: string
   state: "running" | "finished" | "failed" | "waiting"
+  startedAt?: string
   durationMs?: number
   costUsd: number
   attempts: number
@@ -19,7 +20,8 @@ export type RunGroup = { id: string; flowId: string; status: string; subject?: s
 
 export type WatcherLine = { id?: number; at: number; level: "info" | "warn" | "error"; kind: string; flowId?: string; trigger?: string; ticket?: string; runId?: string; message: string }
 
-export type LogEntry = { kind: "run"; at: number; run: RunGroup; nodes: NodeLine[] } | { kind: "watcher"; at: number; line: WatcherLine }
+// A Run's seq is its newest event's, so of two copies the newer one is kept.
+export type LogEntry = { kind: "run"; at: number; seq?: number; run: RunGroup; nodes: NodeLine[] } | { kind: "watcher"; at: number; line: WatcherLine }
 
 // One page of GET /api/logs; next is the cursor for the older page after it.
 export type LogPage = { items: LogEntry[]; next?: string }
@@ -54,12 +56,19 @@ export async function fetchNodeOutput(runId: string, nodeId: string): Promise<st
 // What tells entries apart: a Run by its id, a watcher line by the id the database gave it.
 export const entryKey = (e: LogEntry) => (e.kind === "run" ? `run:${e.run.id}` : `w:${e.line.id ?? `${e.at}:${e.line.message}`}`)
 
-// Each entry once, newest first: a live line can be a newer copy of a Run the page already holds.
-export function mergeEntries(newer: LogEntry[], older: LogEntry[]): LogEntry[] {
-  const key = entryKey
-  const seen = new Set(newer.map(key))
+const seqOf = (e: LogEntry) => (e.kind === "run" ? e.seq ?? -1 : -1)
 
-  return [...newer, ...older.filter(e => !seen.has(key(e)))].sort((a, b) => b.at - a.at)
+// Each entry once, newest first; of two copies of a Run the one further along wins, else the one in newer.
+export function mergeEntries(newer: LogEntry[], older: LogEntry[]): LogEntry[] {
+  const had = new Map(older.map(e => [entryKey(e), e]))
+  const seen = new Set(newer.map(entryKey))
+  const kept = newer.map(e => {
+    const old = had.get(entryKey(e))
+
+    return old && seqOf(old) > seqOf(e) ? old : e
+  })
+
+  return [...kept, ...older.filter(e => !seen.has(entryKey(e)))].sort((a, b) => b.at - a.at)
 }
 
 // The live stream of new lines for the same filters as the page.

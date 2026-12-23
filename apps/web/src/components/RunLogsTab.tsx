@@ -10,7 +10,7 @@ import { useLogs } from "../lib/useLogs.ts"
 import { AnswerControls } from "./AnswerControls.tsx"
 import { sendAnswer } from "./HumanQuestions.tsx"
 import { NodeLogDetail } from "./NodeLogDetail.tsx"
-import { NodeRow, Picker } from "./LogRows.tsx"
+import { NodeRow, Picker, type RowLine } from "./LogRows.tsx"
 
 type Props = {
   run: RunSummary
@@ -18,8 +18,10 @@ type Props = {
   events: RunEventView[]
   limits?: LimitsInForce
   onLimitsChanged(): void
-  // A Node picked on the Flow tab, whose row opens here.
-  focus?: string
+  // A Node picked on the Flow tab, whose row opens here; n tells one pick of a Node from the next.
+  focus?: { id: string; n: number }
+  // The Flow's Nodes, so a picked Node the Run never reached still gets a row.
+  flowNodes?: { id: string; label?: string; type: string }[]
 }
 
 // The Node the Run is on now: the newest step still going, or the newest step.
@@ -29,9 +31,11 @@ function liveNode(overlay: RunOverlay): string | undefined {
   return (going ?? overlay.steps.at(-1))?.nodeId
 }
 
+const failedNode = (overlay: RunOverlay) => overlay.steps.findLast(s => s.status.kind === "failed")?.nodeId
+
 // One Run's Node rows, as the Logs page draws them; any row opens in place to what the Node did.
-// Until a row is opened by hand, the open one is the Node picked on the canvas, else the live Node while the Run goes, else the one that failed.
-export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus }: Props) {
+// The open row is the live Node while the Run goes, else the one that failed; a row picked by hand or on the canvas stays open until the live Node moves on or the Run fails.
+export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes }: Props) {
   const [level, setLevel] = useState<LogsFilter["level"]>()
   const [q, setQ] = useState<string>()
   const live = isLive(overlay)
@@ -50,9 +54,29 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   const nodes = group?.kind === "run" ? group.nodes : []
   const reason = group?.kind === "run" && group.run.status !== "succeeded" && !nodes.some(n => n.state === "failed") ? group.run.reason : undefined
 
-  const [chosen, setChosen] = useState<{ id?: string }>()
-  const auto = focus ?? (live ? liveNode(overlay) : nodes.find(n => n.state === "failed")?.nodeId)
+  const auto = live ? liveNode(overlay) : failedNode(overlay) ?? nodes.find(n => n.state === "failed")?.nodeId
+  const [chosen, setChosen] = useState<{ id?: string; picked?: boolean } | undefined>(focus && { id: focus.id, picked: true })
+
+  // When what the tab follows moves on, a row chosen before gives way to it.
+  const following = live ? `live:${liveNode(overlay)}` : `ended:${failedNode(overlay)}`
+  const [followed, setFollowed] = useState(following)
+  if (followed !== following) {
+    setFollowed(following)
+    setChosen(undefined)
+  }
+
+  // Each pick on the canvas opens its row, the same Node picked again included.
+  const [focused, setFocused] = useState(focus)
+  if (focused !== focus) {
+    setFocused(focus)
+    if (focus) setChosen({ id: focus.id, picked: true })
+  }
+
   const open = chosen ? chosen.id : auto
+  const unreached = focus && !nodes.some(n => n.nodeId === focus.id) ? flowNodes?.find(n => n.id === focus.id) : undefined
+  const rows: RowLine[] = unreached
+    ? [...nodes, { nodeId: unreached.id, label: unreached.label || unreached.id, type: unreached.type, state: "unreached", reason: "not reached", costUsd: 0, attempts: 0 }]
+    : nodes
   const questions = pendingQuestions({ [run.id]: events as RunEventLite[] })
 
   return (
@@ -67,14 +91,15 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
         {error && <div role="alert" className="alert alert-error">{error}</div>}
         {reason && <p className="mb-1 text-sm text-error">{reason}</p>}
-        {!error && !nodes.length && <p className="p-8 text-center text-base-content/50">Nothing logged for this Run{level || q ? " for these filters" : " yet"}.</p>}
+        {!error && !rows.length && <p className="p-8 text-center text-base-content/50">Nothing logged for this Run{level || q ? " for these filters" : " yet"}.</p>}
         <ul>
-          {nodes.map(node => {
+          {rows.map(node => {
             const question = questions.find(x => x.nodeId === node.nodeId)
 
             return (
-              <NodeRow key={node.nodeId} runId={run.id} node={node} picked={!chosen && node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => setChosen({ id: node.nodeId === open ? undefined : node.nodeId })}>
-                {question && <NodeQuestion q={question} />}
+              <NodeRow key={node.nodeId} runId={run.id} node={node} picked={chosen ? chosen.picked === true && node.nodeId === chosen.id : node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => setChosen({ id: node.nodeId === open ? undefined : node.nodeId })}>
+                {/* Keyed by the question, so an answer typed for one never carries over to the next pass's. */}
+                {question && <NodeQuestion key={`${question.nodeId}/${question.until}/${question.question}`} q={question} />}
                 <NodeLogDetail
                   nodeId={node.nodeId}
                   attempts={nodeAttempts(events, node.nodeId)}

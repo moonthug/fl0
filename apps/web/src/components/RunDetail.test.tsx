@@ -8,7 +8,9 @@ import { emptyFlow } from "../lib/draft.ts"
 import type { LogPage, NodeLine } from "../lib/logs.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import type { RunTab } from "../lib/route.ts"
+import { emptyOverlay } from "../lib/runOverlay.ts"
 import { RunDetail } from "./RunDetail.tsx"
+import { RunLogsTab } from "./RunLogsTab.tsx"
 
 // So act() flushes React's work in this test environment.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -36,7 +38,13 @@ vi.mock("./RunCanvas.tsx", () => ({
   RunCanvas: (props: { run: RunSummary; onPickNode?: (id: string) => void; overlay?: unknown; loaded?: unknown }) => {
     canvasProps(props)
 
-    return <div data-testid="canvas">{props.run.id}<button type="button" onClick={() => props.onPickNode?.("build")}>pick build</button></div>
+    return (
+      <div data-testid="canvas">
+        {props.run.id}
+        <button type="button" onClick={() => props.onPickNode?.("build")}>pick build</button>
+        <button type="button" onClick={() => props.onPickNode?.("ask")}>pick ask</button>
+      </div>
+    )
   },
 }))
 
@@ -108,6 +116,8 @@ async function mount(tab?: RunTab, props: Partial<RunSummary> = {}) {
 }
 
 const runSocket = () => FakeSocket.all.find(s => s.url.includes("/ws/runs/"))!
+const logsSocket = () => FakeSocket.all.findLast(s => s.url.includes("/ws/logs"))!
+const expanded = (id: string) => row(id)!.querySelector("button[aria-expanded]")!.getAttribute("aria-expanded")
 const send = (...events: Record<string, unknown>[]) => act(() => {
   for (const e of events) runSocket().send(e)
   vi.advanceTimersByTime(20)
@@ -259,6 +269,70 @@ describe("RunDetail", () => {
     expect(header.querySelector('button[aria-label="Stop"]')).not.toBeNull()
   })
 
+  it("follows the live Node again once it moves on from a row opened by hand, and opens the failing Node when the Run fails", async () => {
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), line("build", "running"), line("ask", "running")]))
+    await mount(undefined, { status: "running" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" })
+    expect(expanded("build")).toBe("true")
+
+    act(() => row("plan")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    expect(expanded("plan")).toBe("true")
+    expect(expanded("build")).toBe("false")
+
+    send({ kind: "node.finished", nodeId: "build" }, { kind: "node.started", nodeId: "ask" })
+    expect(expanded("ask")).toBe("true")
+    expect(expanded("plan")).toBe("false")
+
+    act(() => row("plan")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    send({ kind: "node.failed", nodeId: "ask", error: "no answer" }, { kind: "run.finished", status: "failed" })
+    expect(expanded("ask")).toBe("true")
+    expect(expanded("plan")).toBe("false")
+  })
+
+  it("opens a row for a Node the Run never reached when it is picked on the canvas", async () => {
+    await mount("flow")
+    failedRun()
+    act(() => [...host.querySelectorAll<HTMLButtonElement>("[data-testid=canvas] button")].find(b => b.textContent === "pick ask")!.click())
+    await act(async () => {})
+    expect(expanded("ask")).toBe("true")
+    expect(row("ask")!.textContent).toContain("not reached")
+    expect(row("ask")!.textContent).toContain("Not reached in this Run.")
+  })
+
+  it("starts the question's form afresh when a Human Node asks again on a later pass", async () => {
+    logs.mockResolvedValue(page("waiting", [{ ...line("ask", "waiting"), type: "human" }]))
+    await mount(undefined, { status: "waiting" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "ask" }, { kind: "node.waiting", nodeId: "ask", question: "Ship it?", until: "2026-12-18T10:00:00.000Z" })
+    const answer = () => row("ask")!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your answer"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(answer(), "yes, ship")
+      answer().dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(answer().value).toBe("yes, ship")
+
+    send({ kind: "node.finished", nodeId: "ask" }, { kind: "node.started", nodeId: "ask" }, { kind: "node.waiting", nodeId: "ask", question: "Ship it?", until: "2026-12-19T10:00:00.000Z" })
+    expect(answer().value).toBe("")
+  })
+
+  it("folds a retried Run's events: its header, failed badge and Logs show the pass after the retry", async () => {
+    await mount()
+    failedRun()
+    expect(tabNamed("Logs").textContent).toContain("1 failed")
+    expect(expanded("build")).toBe("true")
+
+    send({ kind: "run.retried", from: "plan", by: "sam" }, { kind: "node.started", nodeId: "plan" })
+    await act(async () => {})
+    const header = host.querySelector("header")!
+    expect(header.querySelector(".badge-xs")?.textContent).toBe("running")
+    expect(tabNamed("Logs").textContent).not.toContain("failed")
+    expect(expanded("plan")).toBe("true")
+
+    // The Logs stream sends the Run as it goes again, which replaces the failed copy.
+    act(() => logsSocket().send({ entries: [{ ...page("running", [line("plan", "running")]).items[0]!, seq: 99 }] } as never))
+    expect(row("build")).toBeNull()
+    expect(expanded("plan")).toBe("true")
+  })
+
   it("shows the Flow's name and the Run's subject in its header", async () => {
     await mount()
     const header = host.querySelector("header")!
@@ -356,5 +430,25 @@ describe("a Node's row on the Logs tab", () => {
     toggle("plan")
     expect(row("build")!.querySelector(":scope > div")).toBeNull()
     expect(attempts("plan").value).toBe("5")
+  })
+})
+
+describe("RunLogsTab", () => {
+  it("opens a picked Node's row each time it is picked, the same Node again included", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    const overlay = { ...emptyOverlay("r1"), status: "succeeded" }
+    const show = (n: number) => act(async () => root.render(<RunLogsTab run={{ ...run, status: "succeeded" }} overlay={overlay} events={[]} onLimitsChanged={() => {}} focus={{ id: "build", n }} />))
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    await show(1)
+    expect(expanded("build")).toBe("true")
+
+    act(() => row("build")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    expect(expanded("build")).toBe("false")
+
+    await show(2)
+    expect(expanded("build")).toBe("true")
   })
 })

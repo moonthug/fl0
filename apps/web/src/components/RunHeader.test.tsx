@@ -20,11 +20,11 @@ let host: HTMLDivElement
 let unmount = () => {}
 afterEach(() => unmount())
 
-function mount(status: string, extra: { limits?: LimitsInForce; listed?: string } = {}) {
+function mount(status: string, extra: { limits?: LimitsInForce; listed?: string; subject?: string } = {}) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
-  act(() => root.render(<RunHeader run={{ ...run, status: extra.listed ?? status }} flowName="ticket-to-pr" overlay={overlay(status)} now={Date.parse("2026-12-17T10:11:51.000Z")} onLimitsChanged={() => {}} {...extra} />))
+  act(() => root.render(<RunHeader run={{ ...run, status: extra.listed ?? status, ...(extra.subject && { subject: extra.subject }) }} flowName="ticket-to-pr" overlay={overlay(status)} now={Date.parse("2026-12-17T10:11:51.000Z")} onLimitsChanged={() => {}} {...extra} />))
   unmount = () => { act(() => root.unmount()); host.remove() }
 }
 
@@ -38,6 +38,12 @@ describe("RunHeader", () => {
     expect(host.textContent).toContain("Retry uploads on timeout")
     expect(host.textContent).toContain("failed")
     expect(host.textContent).toContain("11m 51s")
+  })
+
+  it.each(["#88 widgets/retry-uploads", "cron */15 * * * *"])("shows a subject that isn't a ticket, %s, plainly with no key badge", subject => {
+    mount("failed", { subject })
+    expect(host.querySelector(".badge.font-mono")).toBeNull()
+    expect(host.textContent).toContain(subject)
   })
 
   it.each(["running", "waiting"])("has Stop and no Retry while the Run is %s", status => {

@@ -15,4 +15,12 @@ describe("mergeEntries", () => {
 
     expect(merged.map(e => (e.kind === "run" ? `${e.run.id} ${e.run.status}` : ""))).toEqual(["r2 running", "r1 succeeded", "r0 failed"])
   })
+
+  it("keeps the copy of a Run further along, even when it is the older argument", () => {
+    const run = (status: string, seq: number): LogEntry => ({ kind: "run", at: 1, seq, run: { id: "r1", flowId: "f", status, startedAt: "", costUsd: 0, quiet: false }, nodes: [] })
+    const status = (entries: LogEntry[]) => entries.map(e => (e.kind === "run" ? e.run.status : ""))
+
+    expect(status(mergeEntries([run("running", 4)], [run("failed", 9)]))).toEqual(["failed"])
+    expect(status(mergeEntries([run("failed", 9)], [run("running", 4)]))).toEqual(["failed"])
+  })
 })

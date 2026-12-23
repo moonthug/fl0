@@ -7,10 +7,16 @@ const RECONNECT_MS = 2000
 
 // The log lines a filter picks, newest first; while live, new lines come over /ws/logs, and on resuming or reconnecting what was missed is fetched first.
 export function useLogs(filter: LogsFilter, live: boolean) {
-  const [entries, setEntries] = useState<LogEntry[]>([])
+  const key = JSON.stringify({ ...filter, node: undefined })
+  // The filters the entries were read for: lines for others are replaced, lines for these merged, so a snapshot never drops what the socket sent first.
+  const [held, setHeld] = useState<{ key: string; entries: LogEntry[] }>({ key, entries: [] })
   const [next, setNext] = useState<string>()
   const [error, setError] = useState<string>()
-  const key = JSON.stringify({ ...filter, node: undefined })
+  const add = useCallback((items: LogEntry[], older = false) => setHeld(old => {
+    if (old.key !== key) return { key, entries: items }
+
+    return { key, entries: older ? mergeEntries(old.entries, items) : mergeEntries(items, old.entries) }
+  }), [key])
 
   // The filters now shown, so an answer to filters since changed is dropped rather than shown.
   const current = useRef(key)
@@ -20,7 +26,7 @@ export function useLogs(filter: LogsFilter, live: boolean) {
     try {
       const page = await fetchLogs(filter)
       if (current.current !== key) return
-      setEntries(old => (keep ? mergeEntries(page.items, old) : page.items))
+      add(page.items)
       if (!keep) setNext(page.next)
       setError(undefined)
     } catch (err) {
@@ -28,7 +34,7 @@ export function useLogs(filter: LogsFilter, live: boolean) {
     }
     // key stands for filter without the Node it picks, which doesn't change what is fetched.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key])
+  }, [key, add])
 
   useEffect(() => void refresh(false), [refresh])
 
@@ -47,7 +53,7 @@ export function useLogs(filter: LogsFilter, live: boolean) {
     let done = false
     // Shown as live again only once the stream is open.
     socket.onopen = () => setDropped(false)
-    socket.onmessage = m => setEntries(old => mergeEntries((JSON.parse(String(m.data)) as LiveLogs).entries, old))
+    socket.onmessage = m => add((JSON.parse(String(m.data)) as LiveLogs).entries)
     socket.onclose = () => {
       if (done) return
       setDropped(true)
@@ -71,9 +77,10 @@ export function useLogs(filter: LogsFilter, live: boolean) {
     const asked = key
     const page = await fetchLogs(filter, next)
     if (current.current !== asked) return
-    setEntries(old => mergeEntries(old, page.items))
+    add(page.items, true)
     setNext(page.next)
   }
 
-  return { entries, next, error, dropped, older, refresh: () => refresh(true) }
+  // Lines for the filters before stay shown until the new ones arrive.
+  return { entries: held.entries, next, error, dropped, older, refresh: () => refresh(true) }
 }

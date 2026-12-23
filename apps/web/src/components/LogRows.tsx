@@ -1,4 +1,4 @@
-import { Asterisk, CircleCheck, CircleDot, CircleUser, CircleX, Database, GitBranch, Loader, Plug, Scale, ShieldCheck, SquareTerminal, User, Workflow, type LucideIcon } from "lucide-react"
+import { Asterisk, CircleCheck, CircleDot, CircleUser, CircleX, Database, GitBranch, Loader, Minus, Plug, Scale, ShieldCheck, SquareTerminal, User, Workflow, type LucideIcon } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { fetchNodeOutput, formatCost, type NodeLine } from "../lib/logs.ts"
 import { formatDuration } from "../lib/duration.ts"
@@ -10,11 +10,15 @@ const TYPE_ICON: Record<string, LucideIcon> = {
   trigger: Plug, agent: Asterisk, script: SquareTerminal, gate: ShieldCheck, decision: Scale, store: Database, human: User, subflow: Workflow, end: GitBranch,
 }
 
-export const STATE_ICON: Record<NodeLine["state"], { Icon: LucideIcon; className: string }> = {
+// A row is a Node the Run reached, or one it didn't that the page was asked to show.
+export type RowLine = Omit<NodeLine, "state"> & { state: NodeLine["state"] | "unreached" }
+
+export const STATE_ICON: Record<RowLine["state"], { Icon: LucideIcon; className: string }> = {
   finished: { Icon: CircleCheck, className: "size-4 shrink-0 text-success" },
   failed: { Icon: CircleX, className: "size-4 shrink-0 text-error" },
   running: { Icon: Loader, className: "size-4 shrink-0 animate-spin text-info" },
   waiting: { Icon: CircleUser, className: "size-4 shrink-0 text-warning" },
+  unreached: { Icon: Minus, className: "size-4 shrink-0 text-base-content/40" },
 }
 
 export const RUN_ICON: Record<string, { Icon: LucideIcon; className: string }> = {
@@ -40,7 +44,7 @@ export function Time({ at }: { at: number | string }) {
 
 type NodeRowProps = {
   runId: string
-  node: NodeLine
+  node: RowLine
   picked: boolean
   // Any row opens, showing children full width; without it only a failed row opens, to its output.
   expandable?: boolean
@@ -71,7 +75,8 @@ export function NodeRow({ runId, node, picked, expandable = false, open: shown, 
 
   return (
     <li ref={ref} data-node={node.nodeId} data-highlight={picked ? "true" : undefined} className={highlight}>
-      <button type="button" className="grid w-full grid-cols-[1rem_12rem_5rem_6rem_1fr] items-center gap-3 py-1 text-left text-sm" onClick={() => opens && (onToggle ? onToggle() : setOwn(o => !o))} aria-expanded={opens ? open : undefined} disabled={!opens}>
+      <button type="button" className="grid w-full grid-cols-[5rem_1rem_12rem_5rem_6rem_1fr] items-center gap-3 py-1 text-left text-sm" onClick={() => opens && (onToggle ? onToggle() : setOwn(o => !o))} aria-expanded={opens ? open : undefined} disabled={!opens}>
+        {node.startedAt ? <Time at={node.startedAt} /> : <span />}
         <Icon className={className} role="img" aria-label={node.state} />
         <span className="flex min-w-0 items-center gap-2">
           <TypeChip type={node.type} />

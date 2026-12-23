@@ -24,11 +24,16 @@ type Props = {
   now?: number
 }
 
+// A ticket key like PROJ-12; a pull request's "#12 head" or a schedule's "cron …" is shown as it is.
+const TICKET = /^[A-Z][A-Z0-9_]*-\d+$/
+
 // The picked Run in one line: what it is and how it went on the left, its time, spend and what can be done to it on the right.
 export function RunHeader({ run, flowName, overlay, limits, onLimitsChanged, now }: Props) {
   const live = isLive(overlay)
   const clock = useClock(now === undefined && live)
-  const [ticket, ...title] = (run.subject ?? "").split(" ")
+  const [first = "", ...rest] = (run.subject ?? "").split(" ")
+  const ticket = TICKET.test(first) ? first : undefined
+  const title = ticket ? rest.join(" ") : run.subject ?? ""
   const spent = limits?.spentUsd ?? overlay.costUsd
   const meter = (
     <>
@@ -42,7 +47,7 @@ export function RunHeader({ run, flowName, overlay, limits, onLimitsChanged, now
       <span className={DOT[overlay.status] ?? "status"} aria-hidden />
       <b className="shrink-0">{flowName}</b>
       {ticket && <span className="badge badge-sm badge-neutral font-mono">{ticket}</span>}
-      {title.length > 0 && <span className="min-w-0 truncate" title={`${run.subject} · Run ${run.id}`}>{title.join(" ")}</span>}
+      {title && <span className="min-w-0 truncate" title={`${run.subject} · Run ${run.id}`}>{title}</span>}
       <span className={STATUS_BADGE[overlay.status] ?? "badge badge-xs"}>{overlay.status}</span>
       <span className="flex-1" />
       <span className="font-mono text-xs text-base-content/60">{formatDuration(runDurationMs(overlay, now ?? clock))}</span>

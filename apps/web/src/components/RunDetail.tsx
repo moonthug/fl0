@@ -72,7 +72,7 @@ export function RunDetail({ run, tab, onTab, flowName }: Props) {
         </button>
       </div>
       {tab !== "flow"
-        ? <RunLogsTab key={pick?.n} run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick?.id} />
+        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} />
         : flow
           ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); onTab(undefined) }} />
           : loaded
