@@ -206,6 +206,30 @@ describe("RunsPage", () => {
     expect(detailLogs).toEqual({ level: "fail", q: "x", node: "build" })
   })
 
+  it("drops an old link's Level, search and Node from the URL once the Run's Logs start on them, so the next Run picked doesn't", async () => {
+    await mount("r2", undefined, { flow: "ticket", ending: "budget spent", level: "fail", q: "x", node: "build" })
+
+    expect(onFilter).toHaveBeenCalledTimes(1)
+    expect(onFilter).toHaveBeenLastCalledWith({ flow: "ticket", ending: "budget spent" })
+  })
+
+  it("leaves the URL alone when a picked Run has no Logs filters to start on", async () => {
+    await mount("r2", undefined, { flow: "ticket" })
+
+    expect(onFilter).not.toHaveBeenCalled()
+  })
+
+  it("asks the server before taking a shortened id for the one Run the list holds that starts with it", async () => {
+    const older = run("a1b2c3ff", "failed", "2026-12-16T08:00:00Z")
+    const held = [...list, run("a1b2c3d4e5", "failed", "2026-12-17T08:00:00Z")]
+    runs.mockResolvedValueOnce(held).mockResolvedValueOnce(held).mockResolvedValue([...held, older])
+    await mount("a1b2c3")
+
+    expect(asked).toHaveBeenCalledWith({ run: "a1b2c3", limit: 2 })
+    expect(canvas()).toBeNull()
+    expect(host.textContent).toContain("a1b2c3 matches more than one Run")
+  })
+
   it("waits for the list before saying a Run is missing", async () => {
     runs.mockReturnValue(new Promise(() => {}))
     await mount("r1")

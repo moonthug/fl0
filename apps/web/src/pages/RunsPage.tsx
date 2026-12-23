@@ -1,5 +1,5 @@
 import { GitCompareArrows, SearchX, TriangleAlert } from "lucide-react"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { AllLogs } from "../components/AllLogs.tsx"
 import { RunDetail } from "../components/RunDetail.tsx"
 import { RunCompare } from "../components/RunCompare.tsx"
@@ -40,18 +40,20 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onSele
 
   const flowNames = useMemo(() => Object.fromEntries(flows.map(f => [f.id, f.name])), [flows])
   // The Run in the URL, by its id or, as old Logs links had, the start of it when that starts one Run only.
-  const starting = runId && !runs.some(r => r.id === runId) ? runs.filter(r => r.id.startsWith(runId)) : []
-  const run = runs.find(r => r.id === runId) ?? (starting.length === 1 ? starting[0] : undefined)
+  // The start is taken only once the server has been asked, as Runs past the pages read may start with it too.
+  const exact = runs.find(r => r.id === runId)
+  const [readFor, setReadFor] = useState<string>()
+  const starting = runId && !exact ? runs.filter(r => r.id.startsWith(runId)) : []
+  const run = exact ?? (readFor === runId && starting.length === 1 ? starting[0] : undefined)
 
   // A Run linked to from before the pages read reach it is read on its own; until then the page waits rather than say it's missing.
-  const [readFor, setReadFor] = useState<string>()
   useEffect(() => {
-    if (!runId || run || loading) return
+    if (!runId || exact || loading) return
     let live = true
     include(runId).finally(() => live && setReadFor(runId))
 
     return () => { live = false }
-  }, [runId, run, loading, include])
+  }, [runId, exact, loading, include])
 
   // One Flow's Runs may lie past the pages read, so its own newest are read too; an ending is only ever that of a Run that didn't succeed.
   const { flow, ending } = filter ?? {}
@@ -71,6 +73,15 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onSele
   // An old Logs link's filters, for the picked Run's Logs tab to start on.
   const { level, q, node } = logsFilter
   const runLogs = useMemo(() => (level || q || node ? { ...(level && { level }), ...(q && { q }), ...(node && { node }) } : undefined), [level, q, node])
+  // They start that one Run only, so once its Logs tab has them they leave the URL, and the next Run picked starts afresh.
+  const shownId = run?.id
+  const latest = useRef({ filter, onFilter })
+  latest.current = { filter, onFilter }
+  useEffect(() => {
+    if (!shownId || !runLogs) return
+    const { level: _l, q: _q, node: _n, ...rest } = latest.current.filter ?? {}
+    latest.current.onFilter(Object.keys(rest).length ? rest : undefined)
+  }, [shownId, runLogs])
 
   // The list sets only its own filters, so the Logs' own are kept across it.
   const { flow: _flow, ...logsOwn } = logsFilter
