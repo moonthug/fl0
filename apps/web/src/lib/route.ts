@@ -5,13 +5,12 @@ export type Route =
   | { page: "flows"; view: FlowsView }
   | { page: "editor"; flowId?: string }
   | { page: "runs"; runId?: string; compare?: [string, string]; filter?: RunsFilter; tab?: RunTab }
-  | { page: "logs"; filter: LogsFilter }
 
-// What the Logs page shows; node is a failed Node's line to scroll to and open.
+// What a view of the Logs shows; node is a failed Node's line to scroll to and open.
 export type LogsFilter = { flow?: string; run?: string; level?: "warn" | "fail"; nodeType?: string; q?: string; node?: string }
 
-// What the Runs page's list narrows to: a Flow, and one of the ways its Runs ended without succeeding, over a period.
-export type RunsFilter = { flow?: string; ending?: string; days?: Period }
+// What the Runs page narrows to: a Flow, shared by the list and the Logs; one of the ways its Runs ended without succeeding, over a period, for the list; and the Logs' own filters.
+export type RunsFilter = { flow?: string; ending?: string; days?: Period } & Omit<LogsFilter, "flow" | "run">
 
 // The picked Run's tab; Logs is the default, so only Flow is ever written.
 export type RunTab = "flow"
@@ -26,12 +25,11 @@ export const DEFAULT_SORT: SortKey = "cost"
 // How the Flows page is set, each left out at its default; reverse turns a column's own order round, and flow is the one in the panel.
 export type FlowsView = { days?: Period; sort?: SortKey; reverse?: boolean; q?: string; flow?: string }
 
-const FILTER_KEYS = ["flow", "run", "level", "nodeType", "q", "node"] as const
+const LOG_KEYS = ["level", "nodeType", "q", "node"] as const
 
-function parseFilter(query: string): LogsFilter {
-  const params = new URLSearchParams(query)
-  const filter: LogsFilter = {}
-  for (const key of FILTER_KEYS) {
+function parseLogFilters(params: URLSearchParams): Omit<LogsFilter, "flow" | "run"> {
+  const filter: Omit<LogsFilter, "flow" | "run"> = {}
+  for (const key of LOG_KEYS) {
     const value = params.get(key)
     if (!value) continue
     if (key === "level") {
@@ -57,10 +55,10 @@ function parseRunsFilter(query: string): { filter?: RunsFilter } {
   const flow = params.get("flow")
   const ending = params.get("ending")
   const days = PERIODS.find(p => p === params.get("days"))
-  if (!flow) return {}
-
   // An ending is one of a Flow's, and the period is the ending's, so neither means anything alone.
-  return { filter: { flow, ...(ending && { ending, ...(days && { days }) }) } }
+  const filter: RunsFilter = { ...(flow && { flow, ...(ending && { ending, ...(days && { days }) }) }), ...parseLogFilters(params) }
+
+  return Object.keys(filter).length ? { filter } : {}
 }
 
 // The query of the set values, in the order given, or nothing when none is.
@@ -70,9 +68,9 @@ function queryOf(values: [string, string | undefined][]): string {
   return query && `?${query}`
 }
 
-// The hash of the Logs page filtered as given, for a link from a Run or a Node.
-export function logsHref(filter: LogsFilter): string {
-  return formatRoute({ page: "logs", filter })
+// The hash of the Logs filtered as given: the Run's own when there is one, else every Run's on the Runs page.
+export function logsHref({ run, ...filter }: LogsFilter): string {
+  return formatRoute({ page: "runs", ...(run && { runId: run }), ...(Object.keys(filter).length && { filter }) })
 }
 
 export function parseRoute(hash: string): Route {
@@ -80,7 +78,12 @@ export function parseRoute(hash: string): Route {
   const [page, id, ...rest] = path.split("/")
   const named = id ? decoded(id) : undefined
 
-  if (page === "logs") return { page, filter: parseFilter(query) }
+  // #/logs is the Logs page's address from before it joined the Runs page, still in old links.
+  if (page === "logs") {
+    const run = new URLSearchParams(query).get("run")
+
+    return { page: "runs", ...(run && { runId: run }), ...parseRunsFilter(query) }
+  }
   if (page === "runs" && id === "compare" && rest[0] && rest[1]) return { page, compare: [decoded(rest[0]), decoded(rest[1])] }
   if (page === "runs") return { page, ...(named && { runId: named }), ...parseRunsFilter(query), ...(named && new URLSearchParams(query).get("tab") === "flow" && { tab: "flow" as const }) }
   // #/flows/<id> is the Editor's address from before the Flows page, still in old links.
@@ -93,7 +96,6 @@ export function parseRoute(hash: string): Route {
 
 export function formatRoute(route: Route): string {
   if (route.page === "runs" && route.compare) return `#/runs/compare/${route.compare.map(encodeURIComponent).join("/")}`
-  if (route.page === "logs") return `#/logs${queryOf(FILTER_KEYS.map(key => [key, route.filter[key]]))}`
   if (route.page === "editor") return route.flowId ? `#editor-${encodeURIComponent(route.flowId)}` : "#editor"
   if (route.page === "flows") {
     const { days, sort, reverse, q, flow } = route.view
@@ -103,16 +105,18 @@ export function formatRoute(route: Route): string {
 
   const run = route.runId ? `/${encodeURIComponent(route.runId)}` : ""
 
-  return `#/runs${run}${queryOf([["flow", route.filter?.flow], ["ending", route.filter?.ending], ["days", route.filter?.days], ["tab", route.runId ? route.tab : undefined]])}`
+  const { flow, ending, days, level, nodeType, q, node } = route.filter ?? {}
+
+  return `#/runs${run}${queryOf([["flow", flow], ["ending", ending], ["days", days], ["level", level], ["nodeType", nodeType], ["q", q], ["node", node], ["tab", route.runId ? route.tab : undefined]])}`
 }
 
 // The current Route, and a way to go to another; it follows the browser's back and forward.
 // replace swaps the current history entry instead of adding one, for a URL the app filled in itself.
 export function useRoute(): [Route, (route: Route, replace?: boolean) => void] {
-  const [route, setRoute] = useState(() => parseRoute(location.hash))
+  const [route, setRoute] = useState(() => canonical(location.hash))
 
   useEffect(() => {
-    const onHash = () => setRoute(parseRoute(location.hash))
+    const onHash = () => setRoute(canonical(location.hash))
     window.addEventListener("hashchange", onHash)
 
     return () => window.removeEventListener("hashchange", onHash)
@@ -130,6 +134,14 @@ export function useRoute(): [Route, (route: Route, replace?: boolean) => void] {
   }, [])
 
   return [route, go]
+}
+
+// The Route of a hash, with an old address such as #/logs swapped in place for the one it now means, so the address bar and back show it.
+function canonical(hash: string): Route {
+  const route = parseRoute(hash)
+  if (/^#?\/?logs(\/|\?|$)/.test(hash)) history.replaceState(history.state, "", formatRoute(route))
+
+  return route
 }
 
 // A hash typed by hand can hold a bad escape, which is read as it stands.

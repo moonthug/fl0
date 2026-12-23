@@ -1,13 +1,14 @@
-import { GitCompareArrows, MousePointerClick, TriangleAlert } from "lucide-react"
+import { GitCompareArrows, TriangleAlert } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { AllLogs } from "../components/AllLogs.tsx"
 import { RunDetail } from "../components/RunDetail.tsx"
 import { RunCompare } from "../components/RunCompare.tsx"
 import { RunList, SIDE_BADGE } from "../components/RunList.tsx"
 import { api, type FlowSummary } from "../lib/api.ts"
-import type { RunsFilter, RunTab } from "../lib/route.ts"
+import type { LogsFilter, RunsFilter, RunTab } from "../lib/route.ts"
 import { flowRunsKey, useRuns } from "../lib/useRuns.ts"
 
-// The Runs page: the list of Runs on the left, the picked Run's Logs or Flow on the right.
+// The Runs page: the list of Runs on the left, the picked Run's Logs or Flow on the right, or every Run's Logs when none is picked.
 // nav is the header's folder badge and its tabs, which the app shell owns.
 // compare is two Runs in the URL to show side by side instead of the list; filter is what the list narrows to, from the URL too.
 type Props = {
@@ -53,6 +54,19 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onSele
   useEffect(() => {
     if (narrowed && moreNarrowed === undefined && !loading) loadFlow(narrowed)
   }, [narrowed, moreNarrowed, loading, failing, loadFlow])
+
+  // The Logs share the list's Flow; a Run picked from them is picked on the page, so none is kept here.
+  const { ending: _ending, days, ...logsFilter } = filter ?? {}
+  const onLogsFilter = ({ run: _run, ...logs }: LogsFilter) => {
+    const next: RunsFilter = { ...logs, ...(logs.flow && filter?.flow === logs.flow && { ...(ending && { ending }), ...(days && { days }) }) }
+    onFilter(Object.keys(next).length ? next : undefined)
+  }
+  // The list sets only its own filters, so the Logs' own are kept across it.
+  const { flow: _flow, ...logsOwn } = logsFilter
+  const onListFilter = (list: RunsFilter | undefined) => {
+    const next: RunsFilter = { ...list, ...logsOwn }
+    onFilter(Object.keys(next).length ? next : undefined)
+  }
 
   // Only two Runs of one Flow, maybe on two versions of it, share the Nodes a compare lines up.
   const flowsTicked = new Set(ticked.map(id => runs.find(r => r.id === id)?.flowId))
@@ -100,15 +114,10 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onSele
         : <main className="flex min-h-0 flex-1">
         {loading
           ? <aside className="grid w-80 shrink-0 place-items-center border-r border-base-300 bg-base-200" aria-label="Runs"><span className="loading loading-spinner" /></aside>
-          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={tick} header={header} filter={filter} onFilter={onFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} />}
+          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={tick} header={header} filter={filter} onFilter={onListFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} />}
         <section className="flex min-w-0 flex-1">
           {run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} flowName={flowNames[run.flowId]} />}
-          {!run && !loading && (
-            <p className="m-auto flex flex-col items-center gap-2 text-base-content/50">
-              <MousePointerClick className="size-6" aria-hidden />
-              Pick a Run
-            </p>
-          )}
+          {!run && !loading && <AllLogs filter={logsFilter} onFilter={onLogsFilter} onPickRun={onSelect} />}
         </section>
       </main>}
     </div>

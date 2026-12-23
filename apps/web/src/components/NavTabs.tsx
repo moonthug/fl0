@@ -4,10 +4,9 @@ const TABS = [
   { page: "flows", label: "Flows" },
   { page: "editor", label: "Editor" },
   { page: "runs", label: "Runs" },
-  { page: "logs", label: "Logs" },
 ] as const
 
-// The header's Flows, Editor, Runs and Logs tabs; active counts the Runs in progress, shown as a badge on Runs. Text only, so four tabs leave the Editor's header its room.
+// The header's Flows, Editor and Runs tabs; active counts the Runs in progress, shown as a badge on Runs. Text only, so the tabs leave the Editor's header its room.
 export function NavTabs({ page, active = 0, onGo }: { page: Route["page"]; active?: number; onGo(page: Route["page"]): void }) {
   return (
     <nav role="tablist" className="tabs tabs-box tabs-sm shrink-0 flex-nowrap" aria-label="Pages">

@@ -12,12 +12,11 @@ const tabs = (html: string) => [...html.matchAll(/<button[^>]*class="([^"]*)"[^>
   .map(m => ({ on: m[1]!.includes("tab-active"), selected: m[2], text: m[3]!.replace(/<svg.*?<\/svg>/g, "").replace(/<[^>]+>/g, " ").trim() }))
 
 describe("NavTabs", () => {
-  it("shows the four pages, with the current page's tab active", () => {
+  it("shows Flows, Editor and Runs, with the current page's tab active, and no Logs tab", () => {
     expect(tabs(renderToStaticMarkup(<NavTabs page="runs" onGo={() => {}} />))).toEqual([
       { on: false, selected: "false", text: "Flows" },
       { on: false, selected: "false", text: "Editor" },
       { on: true, selected: "true", text: "Runs" },
-      { on: false, selected: "false", text: "Logs" },
     ])
   })
 

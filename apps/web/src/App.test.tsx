@@ -16,7 +16,7 @@ let runs: RunSummary[] = []
 let folder: Folder | undefined
 let editor: { flowId?: string; onFlow(id: string | undefined): void } | undefined
 let flowsPage: { view: FlowsView; onView(view: FlowsView): void } | undefined
-let runsPage: { filter?: RunsFilter; runId?: string; compare?: [string, string]; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
+let runsPage: { filter?: RunsFilter; runId?: string; tab?: string; compare?: [string, string]; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
 
 vi.mock("./lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
 vi.mock("./lib/useFolder.ts", () => ({ useFolder: () => folder }))
@@ -92,7 +92,7 @@ describe("App", () => {
     expect(location.hash).toBe("#flows?days=7&sort=runs")
     expect(history.length).toBe(entries)
 
-    act(() => tab(3).click())
+    act(() => tab(2).click())
     settle()
     act(() => tab(0).click())
     settle()
@@ -105,6 +105,36 @@ describe("App", () => {
     act(() => runsPage!.onSelect("r7"))
     settle()
     expect(location.hash).toBe("#/runs/r7?flow=f1")
+  })
+
+  it("has no Logs tab", () => {
+    mount("#/runs")
+    expect([...host.querySelectorAll("[role=tab]")].map(t => t.textContent)).toEqual(["Flows", "Editor", "Runs"])
+  })
+
+  it("lands an old Logs link on the Runs page with no Run picked, its filters kept", () => {
+    mount("#/logs?level=fail")
+    expect(page()).toBe("runs")
+    expect(runsPage?.runId).toBeUndefined()
+    expect(runsPage?.filter).toEqual({ level: "fail" })
+    expect(location.hash).toBe("#/runs?level=fail")
+  })
+
+  it("lands an old Logs link for a Run on that Run's Logs tab", () => {
+    mount("#/logs?run=r9")
+    expect(page()).toBe("runs")
+    expect(runsPage?.runId).toBe("r9")
+    expect(runsPage?.tab).toBeUndefined()
+    expect(location.hash).toBe("#/runs/r9")
+  })
+
+  it("keeps the Logs filters when leaving the Runs page and coming back", () => {
+    mount("#/runs?level=warn&q=x")
+    act(() => tab(0).click())
+    settle()
+    act(() => tab(2).click())
+    settle()
+    expect(location.hash).toBe("#/runs?level=warn&q=x")
   })
 
   it("opens the Runs page on the Run the URL names", () => {

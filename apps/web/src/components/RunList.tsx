@@ -1,7 +1,7 @@
-import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, Inbox, ScrollText, X } from "lucide-react"
+import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, Inbox, X } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { flowsOf, groupRuns, periodStart, runDurationMs, timeAgo } from "../lib/runList.ts"
-import { logsHref, type RunsFilter } from "../lib/route.ts"
+import type { RunsFilter } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { formatDuration } from "../lib/duration.ts"
 import { RetryButton } from "./RetryButton.tsx"
@@ -178,9 +178,6 @@ function RunRow({ run, flowName, selected, now, onSelect, onStopped, tick }: { r
           <RunSpend run={run} />
         </span>
       </button>
-      <a className="btn btn-ghost btn-xs btn-square" href={logsHref({ run: run.id })} data-logs={run.id} aria-label={`Logs for ${title}`} title="Logs">
-        <ScrollText className="size-3.5" aria-hidden />
-      </a>
       <StopRunButton run={run} flowName={flowName} onStopped={onStopped} />
       <RetryButton run={run} />
     </div>

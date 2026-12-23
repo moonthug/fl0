@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { FlowSummary } from "../lib/api.ts"
 import type { RunSummary } from "../lib/runLog.ts"
+import type { LogEntry } from "../lib/logs.ts"
 import type { RunsFilter } from "../lib/route.ts"
 import { RunsPage } from "./RunsPage.tsx"
 
@@ -48,6 +49,18 @@ let host: HTMLDivElement
 let unmount = () => {}
 const onSelect = vi.fn()
 const onCompare = vi.fn()
+const onFilter = vi.fn()
+
+// Every Run's Logs, as /api/logs answers them: two Runs and a watcher line.
+const logs: LogEntry[] = [
+  { kind: "run", at: 3, run: { id: "r1", flowId: "ticket", status: "running", startedAt: "2026-12-17T09:50:00Z", costUsd: 0, quiet: false }, nodes: [{ nodeId: "triage", label: "Triage", type: "agent", state: "running", costUsd: 0, attempts: 1 }] },
+  { kind: "watcher", at: 2, line: { at: 2, level: "warn", kind: "queue-skip", flowId: "ticket", message: "ticket: queue skipped PROJ-44" } },
+  { kind: "run", at: 1, run: { id: "r2", flowId: "ticket", status: "succeeded", startedAt: "2026-12-17T09:00:00Z", costUsd: 1, quiet: false }, nodes: [] },
+]
+const logsAsked: string[] = []
+class Socket {
+  close() {}
+}
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -57,12 +70,20 @@ beforeEach(() => {
   flows.mockReset().mockResolvedValue([{ id: "ticket", name: "Ticket to PR", ok: true, enabled: true }])
   onSelect.mockReset()
   onCompare.mockReset()
+  onFilter.mockReset()
+  logsAsked.length = 0
+  vi.stubGlobal("WebSocket", Socket)
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    logsAsked.push(url)
+    return new Response(JSON.stringify({ items: logs }))
+  }))
   mounted.length = 0
 })
 afterEach(() => {
   unmount()
   unmount = () => {}
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 let rerender: (runId?: string) => Promise<void>
@@ -71,11 +92,12 @@ async function mount(runId?: string, compare?: [string, string], filter?: RunsFi
   document.body.append(host)
   const root = createRoot(host)
   unmount = () => { act(() => root.unmount()); host.remove() }
-  rerender = id => act(async () => root.render(<RunsPage runId={id} compare={compare} filter={filter} onSelect={onSelect} onCompare={onCompare} nav={<nav>tabs</nav>} />))
+  rerender = id => act(async () => root.render(<RunsPage runId={id} compare={compare} filter={filter} onSelect={onSelect} onFilter={onFilter} onCompare={onCompare} nav={<nav>tabs</nav>} />))
   await rerender(runId)
 }
 
 const canvas = () => host.querySelector("[data-testid=canvas]")
+const allLogs = () => host.querySelector("[data-all-logs]")
 const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(3000) })
 
 describe("RunsPage", () => {
@@ -86,12 +108,55 @@ describe("RunsPage", () => {
     expect(header.textContent).toBe("fl0tabs")
   })
 
-  it("lists the Runs under their Flow's name and asks for one to be picked", async () => {
+  it("lists the Runs under their Flow's name and, with none picked, shows every Run's Logs and the watcher's lines", async () => {
     await mount()
 
     expect(host.querySelector("aside")!.textContent).toContain("Ticket to PR")
-    expect(host.querySelector("main")!.textContent).toContain("Pick a Run")
     expect(canvas()).toBeNull()
+    expect([...allLogs()!.querySelectorAll("[data-entry]")].map(e => e.getAttribute("data-entry"))).toEqual(["run:r1", "watcher", "run:r2"])
+    expect(allLogs()!.textContent).toContain("queue skipped PROJ-44")
+    for (const label of ["Flow", "Run", "Level", "Node type"]) expect(allLogs()!.querySelector(`select[aria-label="${label}"]`)).not.toBeNull()
+    expect(allLogs()!.querySelector('input[aria-label="Search"]')).not.toBeNull()
+    expect(allLogs()!.querySelector('button[aria-label="Live"]')).not.toBeNull()
+  })
+
+  it("reads the Logs for the filters in the URL, the Flow one shared with the list", async () => {
+    await mount(undefined, undefined, { flow: "ticket", level: "fail", q: "PROJ" })
+
+    expect(logsAsked.find(u => u.startsWith("/api/logs"))).toBe("/api/logs?flow=ticket&level=fail&q=PROJ")
+  })
+
+  it("puts a changed Logs filter in the Runs filter, keeping the list's ending and period", async () => {
+    await mount(undefined, undefined, { flow: "ticket", ending: "budget spent", days: "7" })
+    const level = allLogs()!.querySelector<HTMLSelectElement>('select[aria-label="Level"]')!
+    await act(async () => {
+      level.value = "warn"
+      level.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+
+    expect(onFilter).toHaveBeenLastCalledWith({ flow: "ticket", ending: "budget spent", days: "7", level: "warn" })
+  })
+
+  it("keeps the Logs' own filters when the list's Flow changes", async () => {
+    await mount(undefined, undefined, { flow: "ticket", level: "fail", q: "PROJ" })
+    const pick = host.querySelector<HTMLSelectElement>('aside select')!
+    await act(async () => {
+      pick.value = ""
+      pick.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+
+    expect(onFilter).toHaveBeenLastCalledWith({ level: "fail", q: "PROJ" })
+  })
+
+  it("narrows to a Run picked in the Logs' Run picker", async () => {
+    await mount()
+    const pick = allLogs()!.querySelector<HTMLSelectElement>('select[aria-label="Run"]')!
+    await act(async () => {
+      pick.value = "r2"
+      pick.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+
+    expect(onSelect).toHaveBeenCalledWith("r2")
   })
 
   it("shows the Run in the URL on its canvas, selected in the list", async () => {
@@ -99,21 +164,21 @@ describe("RunsPage", () => {
 
     expect(canvas()!.textContent).toBe("r2 succeeded")
     expect(host.querySelectorAll("[aria-current]")).toHaveLength(1)
-    expect(host.textContent).not.toContain("Pick a Run")
+    expect(allLogs()).toBeNull()
   })
 
-  it("asks for a Run to be picked when the one in the URL is not in the list", async () => {
+  it("shows every Run's Logs when the Run in the URL is not in the list", async () => {
     await mount("gone")
 
     expect(canvas()).toBeNull()
-    expect(host.textContent).toContain("Pick a Run")
+    expect(allLogs()).not.toBeNull()
   })
 
   it("waits for the list before saying a Run is missing", async () => {
     runs.mockReturnValue(new Promise(() => {}))
     await mount("r1")
 
-    expect(host.textContent).not.toContain("Pick a Run")
+    expect(allLogs()).toBeNull()
     expect(host.querySelector(".loading")).not.toBeNull()
   })
 

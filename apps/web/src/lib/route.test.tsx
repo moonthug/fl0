@@ -31,9 +31,14 @@ describe("parseRoute", () => {
     ["#/runs/compare/a1/b%2F2", { page: "runs", compare: ["a1", "b/2"] }],
     ["#/runs/compare/a1", { page: "runs", runId: "compare" }],
     ["#/settings/x", { page: "flows", view: {} }],
-    ["#/logs", { page: "logs", filter: {} }],
-    ["#/logs?run=r1&level=fail&node=tests", { page: "logs", filter: { run: "r1", level: "fail", node: "tests" } }],
-    ["#/logs?flow=ticket-to-pr&nodeType=agent&q=PROJ-12&bogus=1", { page: "logs", filter: { flow: "ticket-to-pr", nodeType: "agent", q: "PROJ-12" } }],
+    ["#/runs?level=fail&nodeType=agent&q=PROJ&node=tests", { page: "runs", filter: { level: "fail", nodeType: "agent", q: "PROJ", node: "tests" } }],
+    ["#/runs?level=bogus", { page: "runs" }],
+    // The Logs page's addresses, from before it joined the Runs page, in old links.
+    ["#/logs", { page: "runs" }],
+    ["#/logs?flow=f&level=warn&nodeType=agent&q=x", { page: "runs", filter: { flow: "f", level: "warn", nodeType: "agent", q: "x" } }],
+    ["#/logs?run=r1", { page: "runs", runId: "r1" }],
+    ["#/logs?run=r1&level=fail&node=tests", { page: "runs", runId: "r1", filter: { level: "fail", node: "tests" } }],
+    ["#/logs?flow=ticket-to-pr&nodeType=agent&q=PROJ-12&bogus=1", { page: "runs", filter: { flow: "ticket-to-pr", nodeType: "agent", q: "PROJ-12" } }],
   ])("reads %j", (hash, route) => {
     expect(parseRoute(hash)).toEqual(route)
   })
@@ -51,8 +56,8 @@ describe("formatRoute", () => {
     { page: "runs", runId: "r1", tab: "flow" },
     { page: "runs", runId: "r1", tab: "flow", filter: { flow: "ticket-to-pr" } },
     { page: "runs", compare: ["a/1", "b 2"] },
-    { page: "logs", filter: {} },
-    { page: "logs", filter: { flow: "ticket-to-pr", run: "r1", level: "warn", nodeType: "script", q: "out of tries & more", node: "code-review" } },
+    { page: "runs", filter: { flow: "ticket-to-pr", level: "warn", nodeType: "script", q: "out of tries & more", node: "code-review" } },
+    { page: "runs", runId: "r1", filter: { flow: "ticket-to-pr", ending: "budget spent", days: "30", level: "fail" } },
   ])("is read back by parseRoute: %j", route => {
     expect(parseRoute(formatRoute(route))).toEqual(route)
   })
@@ -63,7 +68,7 @@ describe("formatRoute", () => {
   })
 
   it("keeps the Logs filters in the hash's query, so a filtered view is a link", () => {
-    expect(formatRoute({ page: "logs", filter: { run: "r1", level: "fail" } })).toBe("#/logs?run=r1&level=fail")
+    expect(formatRoute({ page: "runs", filter: { level: "fail", q: "x" } })).toBe("#/runs?level=fail&q=x")
   })
 
   it("gives the home page and the Editor their short addresses", () => {
@@ -132,6 +137,22 @@ describe("useRoute", () => {
     expect(location.hash).toBe("#editor-f1")
     expect(history.length).toBe(entries)
     expect(seen).toEqual({ page: "editor", flowId: "f1" })
+  })
+
+  it("swaps an old Logs link for the Runs address it now means, without adding to the history", () => {
+    location.hash = "#/logs?flow=f"
+    const entries = history.length
+    mount()
+    expect(location.hash).toBe("#/runs?flow=f")
+    expect(history.length).toBe(entries)
+    expect(seen).toEqual({ page: "runs", filter: { flow: "f" } })
+  })
+
+  it("swaps an old Logs link followed to, too", () => {
+    mount()
+    hashTo("#/logs?run=r1")
+    expect(location.hash).toBe("#/runs/r1")
+    expect(seen).toEqual({ page: "runs", runId: "r1" })
   })
 
   it("stops listening once unmounted", () => {

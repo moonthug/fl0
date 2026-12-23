@@ -62,12 +62,10 @@ const count = (name: string) => section(name).querySelector(".badge")?.textConte
 const click = (el: Element) => act(() => el.dispatchEvent(new MouseEvent("click", { bubbles: true })))
 
 describe("RunList", () => {
-  it("links each Run to the Logs page filtered to it", () => {
+  it("has no Logs link beside each Run, since picking a Run opens its Logs", () => {
     render(runs)
-    const link = host.querySelector('a[data-logs="done"]')!
 
-    expect(link.getAttribute("href")).toBe("#/logs?run=done")
-    expect(link.getAttribute("aria-label")).toBe("Logs for FL0-12 Runs page")
+    expect(host.querySelector("a[data-logs]")).toBeNull()
   })
 
   it("lists Runs in progress first, then ended, newest first with a count each", () => {

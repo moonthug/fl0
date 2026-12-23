@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { LogEntry } from "../lib/logs.ts"
 import type { LogsFilter } from "../lib/route.ts"
-import { LogsPage } from "./LogsPage.tsx"
+import { AllLogs } from "./AllLogs.tsx"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -38,10 +38,12 @@ let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 let fetched: string[]
 let onFilter: ReturnType<typeof vi.fn<(f: LogsFilter) => void>>
+let onPickRun: ReturnType<typeof vi.fn<(id: string) => void>>
 
 beforeEach(() => {
   fetched = []
   onFilter = vi.fn()
+  onPickRun = vi.fn()
   FakeSocket.all = []
   vi.stubGlobal("WebSocket", FakeSocket)
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
@@ -61,13 +63,39 @@ afterEach(() => {
 })
 
 async function render(filter: LogsFilter) {
-  await act(async () => root.render(<LogsPage filter={filter} onFilter={onFilter} nav={null} />))
+  await act(async () => root.render(<AllLogs filter={filter} onFilter={onFilter} onPickRun={onPickRun} />))
   await act(async () => {})
 }
 
 const click = (el: Element) => act(async () => void el.dispatchEvent(new MouseEvent("click", { bubbles: true })))
 
-describe("LogsPage", () => {
+describe("AllLogs", () => {
+  it("picks a Run from the Run picker, rather than filtering to it", async () => {
+    await render({})
+    const pick = host.querySelector<HTMLSelectElement>('select[aria-label="Run"]')!
+    await act(async () => {
+      pick.value = "cron1"
+      pick.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+
+    expect(onPickRun).toHaveBeenCalledWith("cron1")
+    expect(onFilter).not.toHaveBeenCalled()
+  })
+
+  it("opens a Run from its entry by picking it", async () => {
+    await render({})
+    await click([...host.querySelectorAll('[data-entry="run:a1b2c3d4e5"] a')].find(a => a.textContent === "Open Run →")!)
+
+    expect(onPickRun).toHaveBeenCalledWith("a1b2c3d4e5")
+  })
+
+  it("links to this view on the Runs page", async () => {
+    await render({ level: "fail", q: "x" })
+    const link = [...host.querySelectorAll("a")].find(a => a.textContent === "/runs")!
+
+    expect(link.getAttribute("href")).toBe("#/runs?level=fail&q=x")
+  })
+
   it("groups lines by Run, newest first, with watcher lines and a quiet Run on one line", async () => {
     await render({})
 
