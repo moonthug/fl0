@@ -1,5 +1,6 @@
 import type { HumanAnswer, HumanOptions } from "@fl0/graph"
 import type { Ask, NodeLogEntry, NodeSkill } from "./executor.ts"
+import type { NodeInput } from "./node-input.ts"
 import type { Tokens } from "./providers/runner.ts"
 import type { Workspace } from "./workspaces.ts"
 
@@ -16,7 +17,8 @@ export type RunEvent =
   | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; flowHash?: string; trigger: unknown; parent?: RunParent; startedWhileOff?: true }
   // Limits for this Run alone, over the Flow's; each one set wins over earlier ones, field by field. by is who set them.
   | { kind: "run.limits"; runId: string; budgetUsd?: number; nodes?: Record<string, NodeLimits>; by: string }
-  | { kind: "node.started"; runId: string; nodeId: string }
+  // input is what this attempt was given, masked (ADR 0025); Runs from before it have none.
+  | { kind: "node.started"; runId: string; nodeId: string; input?: NodeInput }
   // One line of what a node did as it ran, for people to read back; it changes no state.
   | { kind: "node.log"; runId: string; nodeId: string; entry: NodeLogEntry }
   | { kind: "node.waiting"; runId: string; nodeId: string; until: string; question?: string; options?: HumanOptions; asks?: Ask[] }

@@ -15,7 +15,7 @@ import { FlowSwitch } from "../flow-switch.ts"
 import { FlowFolder, formatFlow } from "../flows.ts"
 import { bump, fixFlow, fixWorld } from "./fix.test-helper.ts"
 
-const file = fileURLToPath(new URL("./self-improvement.json", import.meta.url))
+const file = fileURLToPath(new URL("../../../../flows/self-improvement.json", import.meta.url))
 const NOW = Date.parse("2026-12-21T07:00:00.000Z")
 const DAY = 24 * 60 * 60 * 1000
 const PERSON = /jane[ .]example/i
@@ -147,12 +147,12 @@ describe("self-improvement", () => {
     expect(validateFlow(entry!.ok && entry!.flow, { adapters, outputs: outputCatalog(adapters) })).toMatchObject({ ok: true })
   })
 
-  it("runs Mondays at 07:00 and by hand, read-only, within a $10 budget and one Run at a time", async () => {
+  it("runs daily at 12:00 and by hand, read-only, within a $10 budget and one Run at a time", async () => {
     const [entry] = await flowEntries([file])
     const flow = entry!.ok ? entry!.flow : undefined
 
     const triggers = flow!.nodes.filter(n => n.type === "trigger")
-    expect(triggers).toMatchObject([{ source: "cron", cron: "0 7 * * 1" }, { source: "manual" }])
+    expect(triggers).toMatchObject([{ source: "cron", cron: "0 12 * * *" }, { source: "manual" }])
     expect(flow!.policy).toMatchObject({ budgetUsd: 10, maxAgents: 1, maxRuns: 1 })
     expect(flow!.policy.protect).toEqual(["flows/self-improvement*.json", "library/**", "packages/engine/src/guard*.ts", "packages/engine/src/executors/agent.ts"])
 

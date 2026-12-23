@@ -26,7 +26,7 @@ export const widgets = (version: number, id = "widgets") => Flow.parse({
 
 // The fix Flow as fl0 validate loads it.
 export async function fixFlow() {
-  const [entry] = await flowEntries([fileURLToPath(new URL("./fix.json", import.meta.url))])
+  const [entry] = await flowEntries([fileURLToPath(new URL("../../../../flows/self-improvement-fix.json", import.meta.url))])
   if (!entry?.ok) throw new Error(`fix.json isn't valid: ${JSON.stringify(entry)}`)
 
   return entry.flow

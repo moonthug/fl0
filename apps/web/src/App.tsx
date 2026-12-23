@@ -70,7 +70,7 @@ export function App() {
               tab={route.tab}
               node={route.node}
               // Switching tab replaces the entry, so back leaves the Run rather than flipping tabs.
-              onTab={tab => go({ page: "runs", runId: route.runId, filter: route.filter, tab, node: route.node }, true)}
+              onTab={tab => go(route.compare ? { page: "runs", compare: route.compare, tab } : { page: "runs", runId: route.runId, filter: route.filter, tab, node: route.node }, true)}
               // An open Node is on the Logs tab, and opening rows replaces the entry so back still leaves the Run.
               onNode={node => go({ page: "runs", runId: route.runId, filter: route.filter, node }, true)}
               onSelect={runId => go({ page: "runs", runId, filter: route.filter })}

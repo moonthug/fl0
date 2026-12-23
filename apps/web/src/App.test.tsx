@@ -216,4 +216,17 @@ describe("App", () => {
     settle()
     expect(location.hash).toBe("#/runs/r7")
   })
+
+  it("opens a compare on the tab its URL names, and keeps the compare when the tab changes", () => {
+    mount("#/runs/compare/a/b?tab=flow")
+    expect(runsPage?.compare).toEqual(["a", "b"])
+    expect(runsPage?.tab).toBe("flow")
+
+    act(() => runsPage!.onTab(undefined))
+    settle()
+    expect(location.hash).toBe("#/runs/compare/a/b")
+    act(() => runsPage!.onTab("flow"))
+    settle()
+    expect(location.hash).toBe("#/runs/compare/a/b?tab=flow")
+  })
 })

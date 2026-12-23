@@ -13,7 +13,7 @@ export type LogsFilter = { flow?: string; run?: string; level?: "warn" | "fail";
 // What the Runs page's list narrows to: a Flow, and one of the ways its Runs ended without succeeding, over a period.
 export type RunsFilter = { flow?: string; ending?: string; days?: Period }
 
-// The picked Run's tab; Logs is the default, so only Flow is ever written.
+// The picked Run's or compare's tab; Logs is the default, so only Flow is ever written.
 export type RunTab = "flow"
 
 export const PERIODS = ["7", "30", "all"] as const
@@ -81,13 +81,14 @@ export function parseRoute(hash: string): Route {
   const named = id ? decoded(id) : undefined
 
   if (page === "logs") return { page, filter: parseFilter(query) }
-  if (page === "runs" && id === "compare" && rest[0] && rest[1]) return { page, compare: [decoded(rest[0]), decoded(rest[1])] }
+  const params = new URLSearchParams(query)
+  const flowTab = params.get("tab") === "flow"
+  if (page === "runs" && id === "compare" && rest[0] && rest[1]) return { page, compare: [decoded(rest[0]), decoded(rest[1])], ...(flowTab && { tab: "flow" as const }) }
   if (page === "runs") {
-    const params = new URLSearchParams(query)
     const node = params.get("node")
 
     // The tab and the open Node are a picked Run's, so neither means anything without one.
-    return { page, ...(named && { runId: named }), ...parseRunsFilter(query), ...(named && params.get("tab") === "flow" && { tab: "flow" as const }), ...(named && node && { node }) }
+    return { page, ...(named && { runId: named }), ...parseRunsFilter(query), ...(named && flowTab && { tab: "flow" as const }), ...(named && node && { node }) }
   }
   // #/flows/<id> is the Editor's address from before the Flows page, still in old links.
   if (page === "flows" && named) return { page: "editor", flowId: named }
@@ -98,7 +99,7 @@ export function parseRoute(hash: string): Route {
 }
 
 export function formatRoute(route: Route): string {
-  if (route.page === "runs" && route.compare) return `#/runs/compare/${route.compare.map(encodeURIComponent).join("/")}`
+  if (route.page === "runs" && route.compare) return `#/runs/compare/${route.compare.map(encodeURIComponent).join("/")}${queryOf([["tab", route.tab]])}`
   if (route.page === "logs") return `#/logs${queryOf(FILTER_KEYS.map(key => [key, route.filter[key]]))}`
   if (route.page === "editor") return route.flowId ? `#editor-${encodeURIComponent(route.flowId)}` : "#editor"
   if (route.page === "flows") {

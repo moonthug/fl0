@@ -8,6 +8,7 @@ import { useRun } from "../lib/useRun.ts"
 import { RunCanvas } from "./RunCanvas.tsx"
 import { RunHeader } from "./RunHeader.tsx"
 import { RunLogsTab } from "./RunLogsTab.tsx"
+import { RunTabs } from "./RunTabs.tsx"
 
 type Props = {
   run: RunSummary
@@ -19,9 +20,6 @@ type Props = {
   onNode?(id: string | undefined): void
   flowName?: string
 }
-
-const TAB = "tab gap-2"
-const TAB_ON = "tab tab-active gap-2"
 
 // The picked Run: its header line, then its Logs or its Flow; the Run is read once here for both.
 export function RunDetail({ run, tab, onTab, node, onNode: toUrl, flowName }: Props) {
@@ -64,32 +62,13 @@ export function RunDetail({ run, tab, onTab, node, onNode: toUrl, flowName }: Pr
   const failed = states.filter(kind => kind === "failed").length
   const asks = states.includes("waiting")
 
-  // L and F switch tabs, except while typing.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement | null
-      if (e.metaKey || e.ctrlKey || e.altKey || el?.closest?.("input, textarea, select, [contenteditable=true]")) return
-      if (e.key === "l" || e.key === "L") onTab(undefined)
-      if (e.key === "f" || e.key === "F") onTab("flow")
-    }
-    window.addEventListener("keydown", onKey)
-
-    return () => window.removeEventListener("keydown", onKey)
-  }, [onTab])
-
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <RunHeader run={run} flowName={flowName || flow?.flow.name || run.flowId} overlay={overlay} limits={limits} onLimitsChanged={refresh} />
-      <div role="tablist" className="tabs tabs-border border-b border-base-300 px-2 text-sm">
-        <button type="button" role="tab" aria-selected={tab !== "flow"} className={tab !== "flow" ? TAB_ON : TAB} onClick={() => onTab(undefined)}>
-          Logs<kbd className="kbd kbd-xs">L</kbd>
-          {failed > 0 && <span className="badge badge-xs badge-error">{failed} failed</span>}
-          {asks && <span className="badge badge-xs badge-warning">asks</span>}
-        </button>
-        <button type="button" role="tab" aria-selected={tab === "flow"} className={tab === "flow" ? TAB_ON : TAB} onClick={() => onTab("flow")}>
-          Flow<kbd className="kbd kbd-xs">F</kbd>
-        </button>
-      </div>
+      <RunTabs tab={tab} onTab={onTab} logsBadges={<>
+        {failed > 0 && <span className="badge badge-xs badge-error">{failed} failed</span>}
+        {asks && <span className="badge badge-xs badge-warning">asks</span>}
+      </>} />
       {tab !== "flow"
         ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} onOpen={report} replayed={replayed} />
         : flow

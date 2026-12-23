@@ -1,28 +1,27 @@
 import { ReactFlowProvider, type Viewport } from "@xyflow/react"
-import { ArrowLeft, ArrowRight, CircleCheck, CircleStop, CircleUser, CircleX, Link2, Loader, Minus, TriangleAlert, X } from "lucide-react"
-import { useEffect, useMemo, useState } from "react"
+import { ArrowLeftRight, ArrowRight, CircleCheck, CircleStop, CircleUser, CircleX, Link2, Loader, Minus, TriangleAlert, X } from "lucide-react"
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { api, type RunFlow } from "../lib/api.ts"
 import {
   compareRuns, deltaTone, nodeVisits, formatDelta, lineDiff, outputText, shortDuration, versionsCompareHref, versionsDiffer, versionsLabel, withLiveEvents,
   type CompareRow, type DeltaTone, type DiffLine, type NodeCompareStatus, type NodeStats, type Side, type VisitView,
 } from "../lib/runCompare.ts"
+import type { RunTab } from "../lib/route.ts"
 import { runDurationMs } from "../lib/runList.ts"
 import type { RunDetail } from "../lib/runLog.ts"
 import { useRun } from "../lib/useRun.ts"
 import { RunCanvas } from "./RunCanvas.tsx"
 import { SIDE_BADGE } from "./RunList.tsx"
+import { RunTabs } from "./RunTabs.tsx"
 
 type Loaded = { run: RunDetail } & RunFlow
 type State = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; a: Loaded; b: Loaded }
 
 const SIDES = ["a", "b"] as const
 
-// With a Node's outputs open, the table keeps the picked row and those that cost more or went round more, so the outputs stay in view.
-const OPENED_ROWS = new Set<DeltaTone>(["warn", "bad"])
-
 // Full class strings, so Tailwind sees them whole.
 const CANVASES = {
-  shown: "grid h-[45%] min-h-56 shrink-0 grid-cols-2 divide-x divide-base-300 border-b border-base-300",
+  shown: "flex min-h-0 flex-1 flex-col divide-y divide-base-300",
   hidden: "hidden",
 }
 
@@ -32,11 +31,25 @@ async function load(id: string): Promise<Loaded> {
   return { run, ...flow }
 }
 
-// Two Runs side by side: each on its canvas, then what every Node did in each, and what differs.
-export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose(): void }) {
+type Props = {
+  ids: [string, string]
+  // Logs when left out.
+  tab?: RunTab
+  onTab(tab: RunTab | undefined): void
+  onClose(): void
+}
+
+// Two Runs, A and B: what every Node did in each and what differs on Logs, both canvases one above the other on Flow.
+export function RunCompare({ ids, tab, onTab, onClose }: Props) {
   const [loaded, setLoaded] = useState<State>({ state: "loading" })
   const [picked, setPicked] = useState<string>()
+  // Held here, not in the Flow tab, so switching tabs keeps where both canvases look.
   const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, zoom: 1 })
+  // The canvases mount on the first visit to Flow, then stay, hidden on Logs, so coming back doesn't refit them.
+  const [flowSeen, setFlowSeen] = useState(tab === "flow")
+  useEffect(() => {
+    if (tab === "flow") setFlowSeen(true)
+  }, [tab])
 
   useEffect(() => {
     let live = true
@@ -56,13 +69,15 @@ export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose():
   const runB = useMemo(() => (loaded.state === "ready" ? withLiveEvents(loaded.b.run, liveB) : undefined), [loaded, liveB])
   const rows = useMemo(() => (loaded.state === "ready" && runA && runB ? compareRuns(runA, runB, loaded.a.flow, loaded.b.flow) : []), [loaded, runA, runB])
 
+  const endCompare = <button type="button" className="btn btn-sm shrink-0 gap-1" onClick={onClose}><X size={14} aria-hidden />end compare</button>
+
   if (loaded.state === "loading") return <div className="grid min-h-0 flex-1 place-items-center"><span className="loading loading-spinner" aria-label="Loading the Runs" /></div>
   if (loaded.state === "error") {
     return (
       <div className="grid min-h-0 flex-1 place-items-center">
         <p role="alert" className="flex items-center gap-2 text-sm text-error">
           Could not compare: {loaded.message}
-          <button type="button" className="btn btn-ghost btn-xs" onClick={onClose}><ArrowLeft size={14} />Runs</button>
+          {endCompare}
         </p>
       </div>
     )
@@ -70,15 +85,16 @@ export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose():
 
   const a = { ...loaded.a, run: runA! }
   const b = { ...loaded.b, run: runB! }
-  const pickedRow = rows.find(r => r.nodeId === picked)
 
   return (
-    <main className="flex min-h-0 flex-1 flex-col" aria-label="Compare Runs">
-      <div className="flex items-center gap-3 border-b border-base-300 px-4 py-2 text-sm">
-        <button type="button" className="btn btn-ghost btn-sm gap-1" onClick={onClose}><ArrowLeft size={14} aria-hidden />Runs</button>
-        <span className="font-semibold">{a.flow.name || a.run.flowId}</span>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" role="region" aria-label="Compare Runs">
+      <div className="flex items-center gap-2 overflow-x-auto whitespace-nowrap border-b border-base-300 px-4 py-2 text-sm">
+        <RunHeader side="a" run={a.run} />
+        <ArrowLeftRight size={14} className="shrink-0 text-base-content/50" aria-hidden />
+        <RunHeader side="b" run={b.run} />
+        <span className="flex-1" />
         {versionsDiffer(a.run, b.run) && (
-          <span className="badge badge-warning badge-outline gap-2" data-versions>
+          <span className="badge badge-warning badge-outline shrink-0 gap-2" data-versions>
             <TriangleAlert size={12} aria-hidden />
             {versionsLabel(a.run, b.run)}
             <a className="link link-info no-underline" href={versionsCompareHref(a.run.flowId, a.run.flowVersion, b.run.flowVersion)}>
@@ -86,35 +102,47 @@ export function RunCompare({ ids, onClose }: { ids: [string, string]; onClose():
             </a>
           </span>
         )}
-        <span className="flex-1" />
-        <span className="badge badge-ghost gap-1" title="Panning or zooming one canvas moves the other"><Link2 size={12} aria-hidden />pan &amp; zoom linked</span>
-        <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Close"><X size={16} /></button>
+        {endCompare}
       </div>
 
-      {/* Hidden, not unmounted, while outputs are open, so closing them doesn't refit and lose where both canvases look. */}
-      <div className={pickedRow ? CANVASES.hidden : CANVASES.shown}>
+      <RunTabs tab={tab} onTab={onTab} />
+
+      {tab !== "flow" && (
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
+          <CompareTable
+            rows={rows} a={a.run} b={b.run} picked={picked}
+            onPick={id => setPicked(p => (p === id ? undefined : id))}
+            outputs={row => <NodeOutputs key={row.nodeId} row={row} a={a.run} b={b.run} onClose={() => setPicked(undefined)} />}
+          />
+        </div>
+      )}
+
+      {flowSeen && (
+        <div className={tab === "flow" ? CANVASES.shown : CANVASES.hidden} data-canvases>
           {SIDES.map(side => {
             const it = side === "a" ? a : b
 
             return (
-              <div key={side} className="flex min-h-0 flex-col">
-                <RunHeader side={side} run={it.run} />
+              <div key={side} className="relative flex min-h-0 flex-1 flex-col" data-pane={side}>
+                <div className="flex items-center gap-2 px-3 py-1 font-mono text-sm">
+                  <SideMark side={side} />
+                  <span>{`${it.run.id.slice(0, 8)} · v${it.run.flowVersion}`}</span>
+                  <span className="flex-1" />
+                  {side === "a" && <span className="badge badge-ghost badge-sm gap-1 font-sans" title="Panning or zooming one canvas moves the other"><Link2 size={12} aria-hidden />pan &amp; zoom linked</span>}
+                </div>
                 <div className="flex min-h-0 flex-1">
                   {/* Each canvas keeps its own store, so fitting one doesn't move the other's Nodes. */}
                   <ReactFlowProvider>
-                    <RunCanvas run={it.run} compact viewport={viewport} onViewportChange={setViewport} />
+                    <RunCanvas run={it.run} compact viewport={viewport} onViewportChange={setViewport} onPickNode={id => { setPicked(id); onTab(undefined) }} />
                   </ReactFlowProvider>
                 </div>
+                <span className="pointer-events-none absolute bottom-6 right-3 text-xs text-base-content/50">click a Node → its Logs row</span>
               </div>
             )
           })}
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
-        <CompareTable rows={pickedRow ? rows.filter(r => r === pickedRow || OPENED_ROWS.has(deltaTone(r.delta))) : rows} a={a.run} b={b.run} picked={picked} onPick={id => setPicked(p => (p === id ? undefined : id))} />
-        {pickedRow && <NodeOutputs key={pickedRow.nodeId} row={pickedRow} a={a.run} b={b.run} onClose={() => setPicked(undefined)} />}
-      </div>
-    </main>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -126,15 +154,15 @@ function RunHeader({ side, run }: { side: Side; run: RunDetail }) {
   const duration = runDurationMs(run, Date.now())
   const cost = compareCost(run)
 
+  // The subject shows in the list beside the Run's A or B, so the header stays one line.
   return (
-    <div className="flex items-center gap-2 px-3 py-2 font-mono text-sm" data-run-header={side}>
+    <div className="flex shrink-0 items-center gap-2 font-mono text-sm" data-run-header={side} title={run.subject}>
       <SideMark side={side} />
       <span className="font-semibold">{run.id.slice(0, 8)}</span>
       <span className="badge badge-sm badge-neutral">v{run.flowVersion}</span>
       <RunStatus status={run.status} />
       {duration !== undefined && <span className="text-base-content/60">{shortDuration(duration)}</span>}
       <span className="text-base-content/60">· ${cost.toFixed(2)}</span>
-      {run.subject && <span className="truncate text-base-content/50" title={run.subject}>{run.subject}</span>}
     </div>
   )
 }
@@ -206,7 +234,12 @@ const TONE: Record<DeltaTone, string> = {
   bad: "text-error",
 }
 
-function CompareTable({ rows, a, b, picked, onPick }: { rows: CompareRow[]; a: RunDetail; b: RunDetail; picked?: string; onPick(nodeId: string): void }) {
+// outputs is what opens under the picked row.
+function CompareTable({ rows, a, b, picked, onPick, outputs }: { rows: CompareRow[]; a: RunDetail; b: RunDetail; picked?: string; onPick(nodeId: string): void; outputs(row: CompareRow): ReactNode }) {
+  const pickedRef = useRef<HTMLTableRowElement>(null)
+  // A Node picked on a canvas may be far down the table.
+  useEffect(() => { pickedRef.current?.scrollIntoView?.({ block: "nearest" }) }, [picked])
+
   return (
     <table className="table table-sm font-mono">
       <thead>
@@ -221,9 +254,12 @@ function CompareTable({ rows, a, b, picked, onPick }: { rows: CompareRow[]; a: R
         {rows.map(row => {
           const tone = deltaTone(row.delta)
 
+          const open = row.nodeId === picked
+
           return (
+            <Fragment key={row.nodeId}>
             <tr
-              key={row.nodeId}
+              ref={open ? pickedRef : undefined}
               data-node={row.nodeId}
               className={row.nodeId === picked ? "cursor-pointer bg-base-200" : "cursor-pointer hover:bg-base-200/60"}
               onClick={() => onPick(row.nodeId)}
@@ -244,6 +280,8 @@ function CompareTable({ rows, a, b, picked, onPick }: { rows: CompareRow[]; a: R
                 </span>
               </td>
             </tr>
+            {open && <tr data-outputs-for={row.nodeId}><td colSpan={4} className="pb-3">{outputs(row)}</td></tr>}
+            </Fragment>
           )
         })}
       </tbody>
@@ -296,7 +334,7 @@ function NodeOutputs({ row, a, b, onClose }: { row: CompareRow; a: RunDetail; b:
   const lines = { a: diff.filter(l => l.kind !== "added"), b: diff.filter(l => l.kind !== "removed") }
 
   return (
-    <section className="mt-3 flex flex-col gap-2" aria-label="Node outputs">
+    <section className="flex flex-col gap-2 font-sans" aria-label="Node outputs">
       <div className="flex items-center gap-2">
         <h2 className="font-bold">{row.label}</h2>
         <span className="text-sm text-base-content/50">output · {picked ? `visit ${picked}` : "last visit of each"}</span>

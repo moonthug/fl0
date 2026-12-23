@@ -23,6 +23,9 @@ export async function commitIdentity(): Promise<CommitIdentity | undefined> {
   return lastKnown
 }
 
+// Whether Nodes are given the App's identity as GIT_AUTHOR_* and GIT_COMMITTER_*, for recording the names they get.
+export const commitsAsSomeone = () => committer !== undefined
+
 export const identityEnv = (identity: CommitIdentity | undefined) =>
   identity && { GIT_AUTHOR_NAME: identity.name, GIT_AUTHOR_EMAIL: identity.email, GIT_COMMITTER_NAME: identity.name, GIT_COMMITTER_EMAIL: identity.email }
 

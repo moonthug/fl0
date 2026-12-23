@@ -9,7 +9,7 @@ import { flowRunsKey, useRuns } from "../lib/useRuns.ts"
 
 // The Runs page: the list of Runs on the left, the picked Run's Logs or Flow on the right.
 // nav is the header's folder badge and its tabs, which the app shell owns.
-// compare is two Runs in the URL to show side by side instead of the list; filter is what the list narrows to, from the URL too.
+// compare is two Runs in the URL to show beside the list instead of one Run; filter is what the list narrows to, from the URL too.
 type Props = {
   runId?: string
   compare?: [string, string]
@@ -31,7 +31,11 @@ const ENDED_BADLY = ["failed", "stuck", "stopped"]
 export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, node, onNode, onSelect, onFilter = () => {}, onCompare, nav }: Props) {
   const { runs, loading, error, refresh, more, loadingMore, loadMore, loadFlow, flowPages, include } = useRuns()
   const [flows, setFlows] = useState<FlowSummary[]>([])
-  const [ticked, setTicked] = useState<string[]>([])
+  // A compare's two Runs are its ticks, A and B, even when it came straight from a link.
+  const [ticked, setTicked] = useState<string[]>(compare ?? [])
+  useEffect(() => {
+    if (compare) setTicked(compare)
+  }, [compare?.[0], compare?.[1]])
   // Two at most: a third tick lets go of the oldest.
   const tick = (id: string) => setTicked(t => (t.includes(id) ? t.filter(x => x !== id) : [...t, id].slice(-2)))
 
@@ -98,22 +102,21 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, node, 
 
       {error && <div role="alert" className="alert alert-error alert-soft mx-4 mt-2 py-2 text-sm">{error}. Is the server running?</div>}
 
-      {compare
-        ? <RunCompare key={compare.join("/")} ids={compare} onClose={() => onCompare(undefined)} />
-        : <main className="flex min-h-0 flex-1">
+      <main className="flex min-h-0 flex-1">
         {loading
           ? <aside className="grid w-80 shrink-0 place-items-center border-r border-base-300 bg-base-200" aria-label="Runs"><span className="loading loading-spinner" /></aside>
           : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={tick} header={header} filter={filter} onFilter={onFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} />}
         <section className="flex min-w-0 flex-1">
-          {run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} node={node} onNode={onNode} flowName={flowNames[run.flowId]} />}
-          {!run && !loading && (
+          {compare && <RunCompare key={compare.join("/")} ids={compare} tab={tab} onTab={onTab} onClose={() => onCompare(undefined)} />}
+          {!compare && run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} node={node} onNode={onNode} flowName={flowNames[run.flowId]} />}
+          {!compare && !run && !loading && (
             <p className="m-auto flex flex-col items-center gap-2 text-base-content/50">
               <MousePointerClick className="size-6" aria-hidden />
               Pick a Run
             </p>
           )}
         </section>
-      </main>}
+      </main>
     </div>
   )
 }
