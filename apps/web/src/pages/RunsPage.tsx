@@ -1,19 +1,22 @@
 import { GitCompareArrows, MousePointerClick, TriangleAlert } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { RunCanvas } from "../components/RunCanvas.tsx"
+import { RunDetail } from "../components/RunDetail.tsx"
 import { RunCompare } from "../components/RunCompare.tsx"
 import { RunList, SIDE_BADGE } from "../components/RunList.tsx"
 import { api, type FlowSummary } from "../lib/api.ts"
-import type { RunsFilter } from "../lib/route.ts"
+import type { RunsFilter, RunTab } from "../lib/route.ts"
 import { flowRunsKey, useRuns } from "../lib/useRuns.ts"
 
-// The Runs page: the list of Runs on the left, the picked Run on its Flow's canvas on the right.
+// The Runs page: the list of Runs on the left, the picked Run's Logs or Flow on the right.
 // nav is the header's folder badge and its tabs, which the app shell owns.
 // compare is two Runs in the URL to show side by side instead of the list; filter is what the list narrows to, from the URL too.
 type Props = {
   runId?: string
   compare?: [string, string]
   filter?: RunsFilter
+  // The picked Run's tab, Logs when left out.
+  tab?: RunTab
+  onTab?(tab: RunTab | undefined): void
   onSelect(runId: string | undefined): void
   onFilter?(filter: RunsFilter | undefined): void
   onCompare(ids: [string, string] | undefined): void
@@ -22,7 +25,7 @@ type Props = {
 
 const ENDED_BADLY = ["failed", "stuck", "stopped"]
 
-export function RunsPage({ runId, compare, filter, onSelect, onFilter = () => {}, onCompare, nav }: Props) {
+export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onSelect, onFilter = () => {}, onCompare, nav }: Props) {
   const { runs, loading, error, refresh, more, loadingMore, loadMore, loadFlow, flowPages, include } = useRuns()
   const [flows, setFlows] = useState<FlowSummary[]>([])
   const [ticked, setTicked] = useState<string[]>([])
@@ -99,7 +102,7 @@ export function RunsPage({ runId, compare, filter, onSelect, onFilter = () => {}
           ? <aside className="grid w-80 shrink-0 place-items-center border-r border-base-300 bg-base-200" aria-label="Runs"><span className="loading loading-spinner" /></aside>
           : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={tick} header={header} filter={filter} onFilter={onFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} />}
         <section className="flex min-w-0 flex-1">
-          {run && <RunCanvas key={run.id} run={run} />}
+          {run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} flowName={flowNames[run.flowId]} />}
           {!run && !loading && (
             <p className="m-auto flex flex-col items-center gap-2 text-base-content/50">
               <MousePointerClick className="size-6" aria-hidden />

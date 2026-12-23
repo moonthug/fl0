@@ -10,7 +10,7 @@ import { LogsPage } from "./LogsPage.tsx"
 
 const entries: LogEntry[] = [
   { kind: "run", at: 3, run: { id: "a1b2c3d4e5", flowId: "ticket-to-pr", status: "failed", subject: "PROJ-12 Retry uploads", startedAt: "2026-12-19T08:12:42Z", durationMs: 711000, costUsd: 5.55, quiet: false }, nodes: [
-    { nodeId: "triage", label: "Triage", type: "agent", state: "finished", durationMs: 68000, costUsd: 0.68, attempts: 1, port: "out" },
+    { nodeId: "triage", label: "Triage", type: "agent", state: "finished", startedAt: new Date(2026, 11, 19, 8, 13, 41).toISOString(), durationMs: 68000, costUsd: 0.68, attempts: 1, port: "out" },
     { nodeId: "code-review", label: "Code review", type: "agent", state: "failed", durationMs: 122000, costUsd: 0.77, attempts: 3, reason: "out of tries: still asks for a test", output: "the last message", truncated: true },
   ] },
   { kind: "watcher", at: 2, line: { at: 2, level: "warn", kind: "queue-skip", flowId: "ticket-to-pr", trigger: "tracker", ticket: "PROJ-44", message: "ticket-to-pr: queue skipped PROJ-44: blocked by an open ticket" } },
@@ -81,6 +81,13 @@ describe("LogsPage", () => {
     expect(host.querySelector('[data-entry="watcher"]')!.textContent).toContain("queue skipped PROJ-44")
     expect(host.querySelector('[data-entry="run:cron1"] [data-node]')).toBeNull()
     expect(host.querySelector('[data-entry="run:cron1"]')!.textContent).toContain("nothing to do")
+  })
+
+  it("shows when each Node started, in its row's time column", async () => {
+    await render({})
+
+    expect(host.querySelector('[data-node="triage"] time')!.textContent).toBe("08:13:41")
+    expect(host.querySelector('[data-node="code-review"] time')).toBeNull()
   })
 
   it("loads the older page on request, from the cursor the last page gave, until there is none", async () => {

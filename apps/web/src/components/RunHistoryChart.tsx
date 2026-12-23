@@ -2,7 +2,7 @@ import { useState } from "react"
 import { formatRoute } from "../lib/route.ts"
 import { formatCost, OUTCOME_CLASS, outcomeClass, OUTCOMES, rise, spread, type RunPoint } from "../lib/runHistory.ts"
 import { shortId } from "../lib/runList.ts"
-import { formatDuration } from "./RunPanel.tsx"
+import { formatDuration } from "../lib/duration.ts"
 
 // The SVG's own units; it scales to the inspector's width.
 const WIDTH = 320

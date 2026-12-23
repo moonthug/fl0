@@ -1,5 +1,5 @@
 import { CircleAlert, Pencil, TriangleAlert, X } from "lucide-react"
-import { useRef, useState } from "react"
+import { useRef, useState, type ReactNode } from "react"
 import { api, type LimitsInForce } from "../lib/api.ts"
 import { usd } from "../lib/useLimits.ts"
 import { NOT_APPLIED, usePendingLimit } from "../lib/usePendingLimit.ts"
@@ -8,25 +8,27 @@ type ControlProps = {
   limits: LimitsInForce
   // A change was applied, so the caller reads the limits again.
   onChanged(): void
+  // Shown on the button in place of "Limit", as the Run header's spend meter is.
+  trigger?: ReactNode
 }
 
 const PENDING = "Pending: waiting for the process driving the Run"
 
 // The Run panel's Limit button and its form; a change queued for another process shows as pending until the limits show it.
-export function RunLimitControl({ limits, onChanged }: ControlProps) {
+export function RunLimitControl({ limits, onChanged, trigger }: ControlProps) {
   const [open, setOpen] = useState(false)
   const { pending, notApplied, queue, dismiss } = usePendingLimit<number>(String(limits.budget.usd), want => limits.budget.usd === want)
   const waiting = pending !== undefined && limits.budget.usd !== pending
 
   return (
     <div className="relative shrink-0">
-      <button type="button" className="btn btn-outline btn-xs gap-1" aria-label="Limit" aria-expanded={open} onClick={() => { setOpen(o => !o); dismiss() }}>
+      <button type="button" className={trigger ? "btn btn-ghost btn-sm gap-2 font-mono font-normal" : "btn btn-outline btn-xs gap-1"} aria-label={trigger ? "Spend" : "Limit"} title={trigger ? "Change this Run's limit" : undefined} aria-expanded={open} onClick={() => { setOpen(o => !o); dismiss() }}>
         {waiting
           ? <span className="loading loading-spinner loading-xs text-warning" aria-label={PENDING} title={PENDING} />
           : notApplied
             ? <TriangleAlert size={12} className="text-warning" aria-label={NOT_APPLIED}><title>{NOT_APPLIED}</title></TriangleAlert>
-            : <Pencil size={12} aria-hidden />}
-        Limit
+            : !trigger && <Pencil size={12} aria-hidden />}
+        {trigger ?? "Limit"}
       </button>
       {open && (
         <RunLimitForm

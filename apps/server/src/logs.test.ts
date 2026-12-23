@@ -64,6 +64,14 @@ describe("buildLogs", () => {
     expect(ok.nodes[0]).toMatchObject({ nodeId: "triage", label: "Triage", type: "agent", state: "finished", port: "out", costUsd: 0.68 })
   })
 
+  it("stamps each Node line with when it started, and each Run with its newest event's seq", () => {
+    const s = sources()
+    const ok = runOf(buildLogs(s, parseLogFilter({ run: "r-ok" })).items[0])
+
+    expect(ok.nodes[0]!.startedAt).toBe(s.log.read("r-ok").find(e => e.kind === "node.started")!.at)
+    expect(ok.seq).toBe(s.log.read("r-ok").at(-1)!.seq)
+  })
+
   it("shows a failed Node's reason and its output, masked and cut", () => {
     const tests = runOf(buildLogs(sources(), parseLogFilter({ run: "r-bad" })).items[0]).nodes.find(n => n.nodeId === "tests")
 
@@ -178,7 +186,7 @@ describe("buildLogs", () => {
     expect(running.durationMs).toBeUndefined()
 
     const done = nodeLines([...events, { kind: "node.finished", runId: "r", nodeId: "build", output: {}, port: "out", costUsd: 2, seq: 4, at: at(8) }] as never, [{ id: "build", type: "agent" }])[0]!
-    expect(done).toMatchObject({ state: "finished", port: "out", attempts: 2, costUsd: 3, durationMs: 3000 })
+    expect(done).toMatchObject({ state: "finished", port: "out", attempts: 2, costUsd: 3, durationMs: 3000, startedAt: at(5) })
     expect(done.reason).toBeUndefined()
   })
 

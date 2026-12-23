@@ -25,11 +25,11 @@ vi.mock("../lib/api.ts", () => {
 })
 
 const mounted: string[] = []
-vi.mock("../components/RunCanvas.tsx", async () => {
+vi.mock("../components/RunDetail.tsx", async () => {
   const { useEffect } = await import("react")
 
   return {
-    RunCanvas: ({ run }: { run: RunSummary }) => {
+    RunDetail: ({ run }: { run: RunSummary }) => {
       useEffect(() => { mounted.push(run.id) }, [])
 
       return <div data-testid="canvas">{run.id} {run.status}</div>

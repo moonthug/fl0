@@ -67,8 +67,11 @@ export function App() {
               runId={route.runId}
               compare={route.compare}
               filter={route.filter}
+              tab={route.tab}
+              // Switching tab replaces the entry, so back leaves the Run rather than flipping tabs.
+              onTab={tab => go({ page: "runs", runId: route.runId, filter: route.filter, tab }, true)}
               onSelect={runId => go({ page: "runs", runId, filter: route.filter })}
-              onFilter={filter => go({ page: "runs", runId: route.runId, filter }, true)}
+              onFilter={filter => go({ page: "runs", runId: route.runId, filter, tab: route.tab }, true)}
               onCompare={compare => go(compare ? { page: "runs", compare } : runsAsLeft())}
               nav={nav}
             />
