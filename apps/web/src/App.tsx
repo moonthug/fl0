@@ -68,6 +68,8 @@ export function App() {
               onSelect={runId => go({ page: "runs", runId, filter: withoutNode(route.filter) })}
               // A changed filter replaces the entry, so back leaves the page instead of undoing each filter.
               onFilter={filter => go({ page: "runs", runId: route.runId, filter, tab: route.tab }, true)}
+              // An open Node is on the Logs tab, and opening rows replaces the entry so back still leaves the Run.
+              onNode={node => go({ page: "runs", runId: route.runId, filter: withNode(route.filter, node) }, true)}
               onCompare={compare => go(compare ? { page: "runs", compare } : runsAsLeft())}
               nav={nav}
             />
@@ -83,4 +85,8 @@ function withoutNode(filter: RunsFilter | undefined): RunsFilter | undefined {
   const { node: _node, ...rest } = filter
 
   return Object.keys(rest).length ? rest : undefined
+}
+
+function withNode(filter: RunsFilter | undefined, node: string | undefined): RunsFilter | undefined {
+  return node ? { ...filter, node } : withoutNode(filter)
 }

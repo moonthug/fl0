@@ -16,6 +16,8 @@ type Props = {
   // Logs when left out.
   tab?: RunTab
   onTab(tab: RunTab | undefined): void
+  // Opens a Node's row on the Logs tab, or closes it, for the URL's node to follow.
+  onNode?(id: string | undefined): void
   flowName?: string
   // What the Logs tab starts on, from the URL: a level, a search, a Node type and a Node to open.
   logs?: Pick<LogsFilter, "level" | "q" | "nodeType" | "node">
@@ -26,17 +28,28 @@ type Props = {
 }
 
 // The picked Run: its header line, then its Logs or its Flow; the Run is read once here for both.
-export function RunDetail({ run, tab, onTab, flowName, logs, onLogs, onClose }: Props) {
-  const { overlay: streamed, events } = useRun(run.id)
+export function RunDetail({ run, tab, onTab, onNode: toUrl, flowName, logs, onLogs, onClose }: Props) {
+  const node = logs?.node
+  // Without a URL to hold the open Node, opening one is only a switch to Logs.
+  const onNode = toUrl ?? (() => onTab(undefined))
+  const { overlay: streamed, events, replayed } = useRun(run.id)
   const { limits, refresh } = useLimits(run.id, limitsVersion(events))
   const [loaded, setLoaded] = useState<RunFlow | { error: string }>()
-  // A Node picked on the canvas, counted so picking the same one again opens its row again.
-  const [pick, setPick] = useState<{ id: string; n: number } | undefined>(() => logs?.node ? { id: logs.node, n: 0 } : undefined)
-  // Another link to this Run may name another Node to open.
-  const [linkedNode, setLinkedNode] = useState(logs?.node)
-  if (linkedNode !== logs?.node) {
-    setLinkedNode(logs?.node)
-    if (logs?.node) setPick(p => ({ id: logs.node!, n: (p?.n ?? 0) + 1 }))
+  // A Node picked on the canvas or named in the URL, counted so picking the same one again opens its row again.
+  const [pick, setPick] = useState<{ id: string; n: number } | undefined>(() => (node ? { id: node, n: 0 } : undefined))
+
+  // The Node this tab last put in the URL, so only a Node from elsewhere (a link, back) opens again.
+  const [reported, setReported] = useState<{ id?: string }>()
+  const report = (id: string | undefined) => { setReported({ id }); onNode(id) }
+
+  // Back on Logs from Flow, or sent to another Node, the URL's Node is the one open.
+  const [shown, setShown] = useState({ tab, node })
+  if (shown.tab !== tab || shown.node !== node) {
+    const back = shown.tab === "flow" && tab !== "flow"
+    const moved = shown.node !== node && !(reported && reported.id === node)
+    setShown({ tab, node })
+    if (reported) setReported(undefined)
+    if (tab !== "flow" && (moved || (toUrl && back))) setPick(p => (node ? { id: node, n: (p?.n ?? 0) + 1 } : undefined))
   }
 
   useEffect(() => {
@@ -66,9 +79,9 @@ export function RunDetail({ run, tab, onTab, flowName, logs, onLogs, onClose }: 
         <button type="button" className="btn btn-sm gap-1" aria-label="Back to every Run's Logs" onClick={onClose}><X size={14} aria-hidden />All Logs</button>
       )} />
       {tab !== "flow"
-        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} level={logs?.level} q={logs?.q} nodeType={logs?.nodeType} onFilter={onLogs} />
+        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} level={logs?.level} q={logs?.q} nodeType={logs?.nodeType} onFilter={onLogs} onOpen={report} replayed={replayed} />
         : flow
-          ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); onTab(undefined) }} />
+          ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); report(id) }} />
           : loaded
             ? <div className="grid min-h-0 flex-1 place-items-center"><p role="alert" className="text-sm text-error">Could not load this Run's Flow: {"error" in loaded && loaded.error}</p></div>
             : <div className="grid min-h-0 flex-1 place-items-center"><span className="loading loading-spinner" aria-label="Loading the Run's Flow" /></div>}

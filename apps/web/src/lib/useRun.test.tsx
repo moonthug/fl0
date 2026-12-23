@@ -22,7 +22,7 @@ class FakeSocket {
   drop() { this.onclose?.() }
 }
 
-let seen: { overlay: RunOverlay; events: RunEventView[] }
+let seen: { overlay: RunOverlay; events: RunEventView[]; replayed: boolean }
 let renders = 0
 function Probe({ runId }: { runId: string }) {
   seen = useRun(runId)
@@ -55,6 +55,32 @@ const wait = () => act(() => { vi.advanceTimersByTime(2000) })
 const urls = () => FakeSocket.all.map(s => s.url)
 
 describe("useRun", () => {
+  it("says the replay is in once a frame passes with no new Events, however many frames the replay takes", () => {
+    mount()
+    const socket = FakeSocket.all[0]!
+    expect(seen.replayed).toBe(false)
+    socket.send({ kind: "run.started" })
+    act(() => { vi.advanceTimersByTime(16) })
+    expect(seen.events).toHaveLength(1)
+    expect(seen.replayed).toBe(false)
+    socket.send({ kind: "node.started", nodeId: "plan" })
+    act(() => { vi.advanceTimersByTime(16) })
+    expect(seen.events).toHaveLength(2)
+    expect(seen.replayed).toBe(false)
+    act(() => { vi.advanceTimersByTime(16) })
+    expect(seen.replayed).toBe(true)
+  })
+
+  it("says the replay is in when the socket closes after an ended Run's Events", () => {
+    mount()
+    const socket = FakeSocket.all[0]!
+    socket.send({ kind: "run.started" })
+    socket.send({ kind: "run.finished", status: "succeeded" })
+    act(() => socket.drop())
+    act(() => { vi.advanceTimersByTime(16) })
+    expect(seen.replayed).toBe(true)
+  })
+
   it("folds the Run's Events and keeps them for the node log", () => {
     mount()
 

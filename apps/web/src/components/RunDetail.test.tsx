@@ -80,6 +80,9 @@ const run: RunSummary = { id: "r1", flowId: "f", flowVersion: 3, status: "failed
 let host: HTMLDivElement
 let unmount = () => {}
 const onTab = vi.fn()
+const onNode = vi.fn()
+// Sets the URL's Node from outside, as a link or the browser's back would, without remounting.
+let urlNode: (id: string | undefined) => void = () => {}
 const scrolled = vi.fn()
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
@@ -92,6 +95,7 @@ beforeEach(() => {
   canvasProps.mockReset()
   setLimits.mockReset()
   onTab.mockReset()
+  onNode.mockReset()
   scrolled.mockReset()
   Element.prototype.scrollIntoView = scrolled
 })
@@ -110,8 +114,16 @@ async function mount(tab?: RunTab, props: Partial<RunSummary> = {}, logsFilter?:
   // Holds the tab as the URL would, so switching tabs re-renders.
   function Page({ logs }: { logs?: Omit<LogsFilter, "flow" | "run"> }) {
     const [shown, setShown] = useState(tab)
+    // The URL's Node: a link sets it, and so does opening a row.
+    const [open, setOpen] = useState(logs?.node)
+    const [linked, setLinked] = useState(logs)
+    if (linked !== logs) {
+      setLinked(logs)
+      setOpen(logs?.node)
+    }
+    urlNode = setOpen
 
-    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} flowName="Ticket to PR" logs={logs} {...more} />
+    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} logs={{ ...logs, node: open }} onNode={id => { onNode(id); setOpen(id); setShown(undefined) }} flowName="Ticket to PR" {...more} />
   }
   relink = next => act(async () => root.render(<Page logs={next} />))
   await relink(logsFilter)
@@ -121,10 +133,14 @@ async function mount(tab?: RunTab, props: Partial<RunSummary> = {}, logsFilter?:
 const runSocket = () => FakeSocket.all.find(s => s.url.includes("/ws/runs/"))!
 const logsSocket = () => FakeSocket.all.findLast(s => s.url.includes("/ws/logs"))!
 const expanded = (id: string) => row(id)!.querySelector("button[aria-expanded]")!.getAttribute("aria-expanded")
-const send = (...events: Record<string, unknown>[]) => act(() => {
-  for (const e of events) runSocket().send(e)
-  vi.advanceTimersByTime(20)
-})
+// A frame to render them, then a quiet one, so each batch reads as caught up; one act each, as a browser renders each frame.
+const send = (...events: Record<string, unknown>[]) => {
+  act(() => {
+    for (const e of events) runSocket().send(e)
+    vi.advanceTimersByTime(20)
+  })
+  act(() => { vi.advanceTimersByTime(20) })
+}
 const tabNamed = (name: string) => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith(name))!
 const row = (id: string) => host.querySelector<HTMLElement>(`li[data-node="${id}"]`)
 const failedRun = () => send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" }, { kind: "node.failed", nodeId: "build", error: "tests red" }, { kind: "run.finished", status: "failed" })
@@ -257,7 +273,8 @@ describe("RunDetail", () => {
     const expanded = () => row("build")!.querySelector("button[aria-expanded]")!.getAttribute("aria-expanded")
     pick()
     await act(async () => {})
-    expect(onTab).toHaveBeenLastCalledWith(undefined)
+    expect(onNode).toHaveBeenLastCalledWith("build")
+    expect(tabNamed("Logs").getAttribute("aria-selected")).toBe("true")
     expect(expanded()).toBe("true")
     expect(row("build")!.dataset.highlight).toBe("true")
     expect(scrolled).toHaveBeenCalled()
@@ -271,6 +288,118 @@ describe("RunDetail", () => {
     await act(async () => {})
     expect(expanded()).toBe("true")
     expect(scrolled).toHaveBeenCalled()
+  })
+
+  it("opens the row of the Node in the URL, scrolled to", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    await mount(undefined, {}, { node: "plan" })
+    await act(async () => {})
+    expect(expanded("plan")).toBe("true")
+    expect(expanded("build")).toBe("false")
+    expect(scrolled).toHaveBeenCalled()
+  })
+
+  it("puts a row opened by hand in the URL, and takes it out when closed", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    await mount()
+    const toggle = () => act(() => row("plan")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    toggle()
+    expect(onNode).toHaveBeenLastCalledWith("plan")
+    toggle()
+    expect(onNode).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it("keeps the open Node's row open across a trip to the Flow tab", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    await mount()
+    act(() => row("plan")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    act(() => tabNamed("Flow").click())
+    act(() => tabNamed("Logs").click())
+    await act(async () => {})
+    expect(expanded("plan")).toBe("true")
+  })
+
+  it("takes a hand-opened row out of the URL when the live Node moves on, so a trip to Flow and back follows the live Node", async () => {
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), line("build", "running"), line("ask", "running")]))
+    await mount(undefined, { status: "running" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" })
+    act(() => row("plan")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    expect(onNode).toHaveBeenLastCalledWith("plan")
+
+    send({ kind: "node.finished", nodeId: "build" }, { kind: "node.started", nodeId: "ask" })
+    expect(onNode).toHaveBeenLastCalledWith(undefined)
+
+    act(() => tabNamed("Flow").click())
+    act(() => tabNamed("Logs").click())
+    await act(async () => {})
+    expect(expanded("ask")).toBe("true")
+    expect(expanded("plan")).toBe("false")
+  })
+
+  it("keeps the URL's Node open while a live Run's past Events replay over several frames", async () => {
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), line("build", "running"), line("ask", "running")]))
+    await mount(undefined, { status: "running" }, { node: "plan" })
+    // One frame each, with no quiet frame between: still the replay.
+    const inFrame = (...events: Record<string, unknown>[]) => act(() => {
+      for (const e of events) runSocket().send(e)
+      vi.advanceTimersByTime(16)
+    })
+    inFrame({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" })
+    inFrame({ kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" })
+    inFrame({ kind: "node.finished", nodeId: "build" }, { kind: "node.started", nodeId: "ask" })
+    act(() => { vi.advanceTimersByTime(40) })
+    await act(async () => {})
+    expect(expanded("plan")).toBe("true")
+    expect(onNode).not.toHaveBeenCalledWith(undefined)
+  })
+
+  it("keeps the URL's Node open while the Run's past Events replay", async () => {
+    await mount(undefined, {}, { node: "plan" })
+    failedRun()
+    await act(async () => {})
+    expect(expanded("plan")).toBe("true")
+    expect(expanded("build")).toBe("false")
+    expect(onNode).not.toHaveBeenCalledWith(undefined)
+  })
+
+  it("opens the row of a Node the URL changes to, and closes it when the URL drops it", async () => {
+    await mount(undefined, {}, { node: "plan" })
+    failedRun()
+    act(() => urlNode("build"))
+    await act(async () => {})
+    expect(expanded("build")).toBe("true")
+    expect(expanded("plan")).toBe("false")
+
+    act(() => urlNode(undefined))
+    act(() => row("build")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    act(() => urlNode("plan"))
+    expect(expanded("plan")).toBe("true")
+    act(() => urlNode(undefined))
+    expect(expanded("plan")).toBe("false")
+  })
+
+  it("switches tabs with L and F", async () => {
+    await mount()
+    const press = (key: string) => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })) })
+    press("f")
+    expect(onTab).toHaveBeenLastCalledWith("flow")
+    expect(tabNamed("Flow").getAttribute("aria-selected")).toBe("true")
+    press("l")
+    expect(onTab).toHaveBeenLastCalledWith(undefined)
+    press("F")
+    expect(onTab).toHaveBeenLastCalledWith("flow")
+    press("L")
+    expect(onTab).toHaveBeenLastCalledWith(undefined)
+    expect(tabNamed("Logs").getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("leaves the tab alone while typing L or F in a field", async () => {
+    await mount()
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search"]')!
+    search.focus()
+    for (const key of ["f", "l", "F", "L"]) act(() => { search.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })) })
+    expect(onTab).not.toHaveBeenCalled()
+    expect(tabNamed("Logs").getAttribute("aria-selected")).toBe("true")
   })
 
   it("opens a failed Run with its failing Node's row open and scrolled to", async () => {
