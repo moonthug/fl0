@@ -48,6 +48,8 @@ function wholeAttempts(events: Stamped[], nodeId: string): Whole[] {
     const current = out.at(-1)
     switch (e.kind) {
       case "node.started":
+        // An engine that lets a Node go logs nothing, so this start cut the last attempt off.
+        close(e.at, { kind: "failed", reason: "cut off: the Node was started again before this attempt ended" })
         open = { attempt: out.length + 1, startedAt: e.at, ...(e.input !== undefined && { input: e.input }), entries: [], outcome: { kind: "running" } }
         out.push(open)
         break
@@ -68,6 +70,11 @@ function wholeAttempts(events: Stamped[], nodeId: string): Whole[] {
         close(e.at, { kind: "finished", output: e.output, port: e.port, costUsd: e.costUsd, tokens: e.tokens })
         break
       case "node.failed":
+        // Stopped while waiting to retry: no new start came, so the retried attempt is the failure, its cost already counted by node.retrying.
+        if (!open && current?.outcome.kind === "retrying") {
+          current.outcome = defined({ ...current.outcome, kind: "failed", reason: e.reason, cause: e.cause })
+          break
+        }
         close(e.at, { kind: "failed", reason: e.reason, cause: e.cause, costUsd: e.costUsd, tokens: e.tokens })
         break
       case "node.timed-out":
@@ -84,7 +91,8 @@ function wholeAttempts(events: Stamped[], nodeId: string): Whole[] {
 function timeTools(entries: Logged[]) {
   const pending: AttemptLogEntry[] = []
   for (const { entry } of entries) {
-    if (entry.kind === "tool") pending.push(entry)
+    // ChatGPT logs a command's call again beside its result; the first one says when it started.
+    if (entry.kind === "tool" && !pending.some(t => t.kind === "tool" && t.tool === entry.tool && t.input === entry.input)) pending.push(entry)
     if (entry.kind !== "tool-result") continue
     const i = pending.findLastIndex(t => entry.tool === undefined || (t.kind === "tool" && t.tool === entry.tool))
     if (i < 0) continue
@@ -112,7 +120,8 @@ export function attemptsOf(events: Stamped[], nodeId: string, mask: (text: strin
 export function attemptLogPage(events: Stamped[], nodeId: string, mask: (text: string) => string, ask: PageAsk & { cursor: string }): LogPage {
   const { a, s } = decodeCursor<{ a: number; s: number }>(ask.cursor, (k): k is { a: number; s: number } => isWhole(k.a) && isWhole(k.s))
   const attempt = wholeAttempts(events, nodeId)[a - 1]
-  if (!attempt) throw new BadCursor(ask.cursor)
+  // Only a place this list handed out: a line of that attempt's log.
+  if (!attempt?.entries.some(l => l.seq === s)) throw new BadCursor(ask.cursor)
 
   return maskDeep(pageFrom(attempt, s, ask.limit), mask)
 }

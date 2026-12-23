@@ -126,6 +126,59 @@ describe("GET /api/runs/:id/nodes/:nodeId/attempts", () => {
     expect((await attempts("a")).items[0]).toMatchObject({ endedAt: at(2), outcome: { kind: "failed", reason: "stopped by alex" } })
   })
 
+  it("fails the last attempt of a Node stopped while it waited to retry, keeping the cost its retry counted", async () => {
+    const { attempts, at } = setup([
+      begin,
+      { kind: "node.started", runId: "r1", nodeId: "a" },
+      { kind: "node.retrying", runId: "r1", nodeId: "a", attempt: 1, cause: "rate-limit", delaySec: 60, reason: "429", costUsd: 0.3 },
+      { kind: "node.failed", runId: "r1", nodeId: "a", reason: "429", cause: "rate-limit" },
+      { kind: "run.finished", runId: "r1", status: "stopped", reason: "stopped" },
+    ])
+
+    const { items } = await attempts("a")
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({ endedAt: at(2), outcome: { kind: "failed", reason: "429", cause: "rate-limit", costUsd: 0.3 } })
+  })
+
+  it("closes an attempt cut off when its Node was let go and started again", async () => {
+    const { attempts, at } = setup([
+      begin,
+      { kind: "node.started", runId: "r1", nodeId: "a" },
+      { kind: "node.started", runId: "r1", nodeId: "a" },
+      { kind: "node.finished", runId: "r1", nodeId: "a", output: 1, costUsd: 0 },
+      { kind: "run.finished", runId: "r1", status: "succeeded" },
+    ])
+
+    const { items } = await attempts("a")
+    expect(items.map(a => a.outcome.kind)).toEqual(["failed", "finished"])
+    expect(items[0]).toMatchObject({ endedAt: at(2), outcome: { reason: expect.stringContaining("started again") } })
+  })
+
+  it("times a tool from its first entry when the provider logs the call again beside its result", async () => {
+    const { attempts } = setup([
+      begin,
+      { kind: "node.started", runId: "r1", nodeId: "a" },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool", tool: "Bash", input: "make" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "text", text: "waiting" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool", tool: "Bash", input: "make" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool-result", tool: "Bash", text: "done" } },
+    ])
+
+    expect((await attempts("a")).items[0]!.log.entries.at(-1)).toMatchObject({ kind: "tool-result", durationMs: 3000 })
+  })
+
+  it("turns away a cursor whose place isn't a line of that attempt's log", async () => {
+    const { attempts, get } = setup([
+      begin,
+      { kind: "node.started", runId: "r1", nodeId: "a" },
+      ...Array.from({ length: 3 }, (): RunEvent => ({ kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "text", text: "x" } })),
+    ])
+
+    expect((await attempts("a", "?limit=1")).items[0]!.log.cursor).toBeDefined()
+    expect((await get(`/api/runs/r1/nodes/a/attempts?cursor=${encodeCursor({ a: 1, s: 999 })}`)).status).toBe(400)
+    expect((await get(`/api/runs/r1/nodes/a/attempts?cursor=${encodeCursor({ a: 1, s: 1 })}`)).status).toBe(400)
+  })
+
   it("masks secrets in what it answers", async () => {
     const { attempts } = setup([
       begin,
