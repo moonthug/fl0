@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react"
 import { api, type RunFlow } from "../lib/api.ts"
-import type { RunTab } from "../lib/route.ts"
+import type { LogsFilter, RunTab } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { overlayAfterRetries } from "../lib/runOverlay.ts"
 import { limitsVersion, useLimits } from "../lib/useLimits.ts"
@@ -15,18 +15,20 @@ type Props = {
   tab?: RunTab
   onTab(tab: RunTab | undefined): void
   flowName?: string
+  // What the Logs tab starts on, from the URL: a level, a search and a Node to open.
+  logs?: Pick<LogsFilter, "level" | "q" | "node">
 }
 
 const TAB = "tab gap-2"
 const TAB_ON = "tab tab-active gap-2"
 
 // The picked Run: its header line, then its Logs or its Flow; the Run is read once here for both.
-export function RunDetail({ run, tab, onTab, flowName }: Props) {
+export function RunDetail({ run, tab, onTab, flowName, logs }: Props) {
   const { overlay: streamed, events } = useRun(run.id)
   const { limits, refresh } = useLimits(run.id, limitsVersion(events))
   const [loaded, setLoaded] = useState<RunFlow | { error: string }>()
   // A Node picked on the canvas, counted so picking the same one again opens its row again.
-  const [pick, setPick] = useState<{ id: string; n: number }>()
+  const [pick, setPick] = useState<{ id: string; n: number } | undefined>(() => logs?.node ? { id: logs.node, n: 0 } : undefined)
 
   useEffect(() => {
     let live = true
@@ -72,7 +74,7 @@ export function RunDetail({ run, tab, onTab, flowName }: Props) {
         </button>
       </div>
       {tab !== "flow"
-        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} />
+        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} level={logs?.level} q={logs?.q} />
         : flow
           ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); onTab(undefined) }} />
           : loaded

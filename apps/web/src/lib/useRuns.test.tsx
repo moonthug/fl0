@@ -117,7 +117,7 @@ describe("useRuns", () => {
 
     await act(async () => seen.include("r1"))
 
-    expect(runs).toHaveBeenLastCalledWith({ run: "r1", limit: 1 })
+    expect(runs).toHaveBeenLastCalledWith({ run: "r1", limit: 2 })
     expect(seen.runs.map(r => r.id)).toEqual(["r2", "r1"])
   })
 

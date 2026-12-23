@@ -101,7 +101,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mount(tab?: RunTab, props: Partial<RunSummary> = {}) {
+async function mount(tab?: RunTab, props: Partial<RunSummary> = {}, logsFilter?: { level?: "warn" | "fail"; q?: string; node?: string }) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
@@ -109,7 +109,7 @@ async function mount(tab?: RunTab, props: Partial<RunSummary> = {}) {
   function Page() {
     const [shown, setShown] = useState(tab)
 
-    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} flowName="Ticket to PR" />
+    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} flowName="Ticket to PR" logs={logsFilter} />
   }
   await act(async () => root.render(<Page />))
   unmount = () => { act(() => root.unmount()); host.remove() }
@@ -134,6 +134,16 @@ describe("RunDetail", () => {
     expect(row("plan")).not.toBeNull()
     expect(row("build")?.textContent).toContain("tests red")
     expect(host.querySelector("[data-testid=canvas]")).toBeNull()
+  })
+
+  it("starts the Logs tab on the filters and the Node the URL gives, as an old Logs link does", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    await mount(undefined, {}, { level: "fail", q: "tests", node: "plan" })
+    await act(async () => {})
+
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Level"]')!.value).toBe("fail")
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Search"]')!.value).toBe("tests")
+    expect(expanded("plan")).toBe("true")
   })
 
   it("shows the canvas and no Node rows on the Flow tab", async () => {

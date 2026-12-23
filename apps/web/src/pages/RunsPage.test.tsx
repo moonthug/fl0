@@ -26,12 +26,14 @@ vi.mock("../lib/api.ts", () => {
 })
 
 const mounted: string[] = []
+let detailLogs: unknown
 vi.mock("../components/RunDetail.tsx", async () => {
   const { useEffect } = await import("react")
 
   return {
-    RunDetail: ({ run }: { run: RunSummary }) => {
+    RunDetail: ({ run, logs }: { run: RunSummary; logs?: unknown }) => {
       useEffect(() => { mounted.push(run.id) }, [])
+      detailLogs = logs
 
       return <div data-testid="canvas">{run.id} {run.status}</div>
     },
@@ -167,11 +169,41 @@ describe("RunsPage", () => {
     expect(allLogs()).toBeNull()
   })
 
-  it("shows every Run's Logs when the Run in the URL is not in the list", async () => {
+  it("says the Run in the URL wasn't found, rather than showing every Run's Logs", async () => {
     await mount("gone")
 
     expect(canvas()).toBeNull()
-    expect(allLogs()).not.toBeNull()
+    expect(allLogs()).toBeNull()
+    expect(host.textContent).toContain("Run gone not found")
+  })
+
+  it("waits while it reads the Run in the URL on its own", async () => {
+    runs.mockResolvedValueOnce(list).mockResolvedValueOnce(list).mockReturnValue(new Promise(() => {}))
+    await mount("gone")
+
+    expect(allLogs()).toBeNull()
+    expect(host.textContent).not.toContain("not found")
+    expect(host.querySelector("main section .loading")).not.toBeNull()
+  })
+
+  it("opens the one Run a shortened id in the URL starts, as old Logs links had", async () => {
+    runs.mockResolvedValue([...list, run("a1b2c3d4e5", "failed", "2026-12-17T08:00:00Z")])
+    await mount("a1b2c3")
+
+    expect(canvas()!.textContent).toBe("a1b2c3d4e5 failed")
+  })
+
+  it("says so when a shortened id starts more than one Run", async () => {
+    await mount("r")
+
+    expect(canvas()).toBeNull()
+    expect(host.textContent).toContain("r matches more than one Run")
+  })
+
+  it("gives the picked Run's Logs the filters in the URL", async () => {
+    await mount("r2", undefined, { flow: "ticket", ending: "budget spent", level: "fail", q: "x", node: "build" })
+
+    expect(detailLogs).toEqual({ level: "fail", q: "x", node: "build" })
   })
 
   it("waits for the list before saying a Run is missing", async () => {

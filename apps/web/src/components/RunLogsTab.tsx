@@ -22,6 +22,9 @@ type Props = {
   focus?: { id: string; n: number }
   // The Flow's Nodes, so a picked Node the Run never reached still gets a row.
   flowNodes?: { id: string; label?: string; type: string }[]
+  // The level and search to start on, as an old Logs link gives them.
+  level?: LogsFilter["level"]
+  q?: string
 }
 
 // The Node the Run is on now: the newest step still going, or the newest step.
@@ -35,9 +38,9 @@ const failedNode = (overlay: RunOverlay) => overlay.steps.findLast(s => s.status
 
 // One Run's Node rows, as the Logs page draws them; any row opens in place to what the Node did.
 // The open row is the live Node while the Run goes, else the one that failed; a row picked by hand or on the canvas stays open until the live Node moves on or the Run fails.
-export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes }: Props) {
-  const [level, setLevel] = useState<LogsFilter["level"]>()
-  const [q, setQ] = useState<string>()
+export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, level: startLevel, q: startQ }: Props) {
+  const [level, setLevel] = useState<LogsFilter["level"]>(startLevel)
+  const [q, setQ] = useState<string | undefined>(startQ)
   const live = isLive(overlay)
   const filter = useMemo<LogsFilter>(() => ({ run: run.id, ...(level && { level }), ...(q && { q }) }), [run.id, level, q])
   const { entries, error, refresh } = useLogs(filter, live)
@@ -85,7 +88,7 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
         <Picker label="Level" value={level} all="everything" options={[["warn", "warnings and failures"], ["fail", "failures only"]]} onChange={value => setLevel(value as LogsFilter["level"])} />
         <label className="input input-sm w-64">
           <Search className="size-4 opacity-50" aria-hidden />
-          <input type="search" aria-label="Search" placeholder="search…" onKeyDown={e => e.key === "Enter" && setQ(e.currentTarget.value.trim() || undefined)} onBlur={e => setQ(e.currentTarget.value.trim() || undefined)} />
+          <input type="search" aria-label="Search" placeholder="search…" defaultValue={startQ} onKeyDown={e => e.key === "Enter" && setQ(e.currentTarget.value.trim() || undefined)} onBlur={e => setQ(e.currentTarget.value.trim() || undefined)} />
         </label>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">

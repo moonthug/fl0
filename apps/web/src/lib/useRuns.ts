@@ -91,14 +91,14 @@ class RunsFeed {
     }, () => this.set({ ...this.state, loadingMore: false })).finally(() => this.flowReads.delete(reading))
   }
 
-  // A Run named in the URL that no page read yet, such as an old one linked to.
-  include = (runId: string) => {
-    if (this.state.runs.some(r => r.id === runId)) return
+  // A Run named in the URL that no page read yet, such as an old one linked to; a shortened id, as old Logs links had, reads up to two, so one that starts more than one Run can be told apart.
+  include = (runId: string): Promise<void> => {
+    if (this.state.runs.some(r => r.id === runId)) return Promise.resolve()
 
     return this.guard(async generation => {
-      const page = await api.runs({ run: runId, limit: 1 })
+      const page = await api.runs({ run: runId, limit: 2 })
       if (generation !== this.generation) return
-      this.update(mergeRuns(this.state.runs, page.items.filter(r => r.id === runId)))
+      this.update(mergeRuns(this.state.runs, page.items.filter(r => r.id.startsWith(runId))))
     })
   }
 
@@ -160,9 +160,9 @@ const feed = new RunsFeed()
 const refresh = () => void feed.read()
 const loadMore = () => void feed.loadMore()
 const loadFlow = (query: FlowRunsQuery) => void feed.loadFlow(query)
-const include = (runId: string) => void feed.include(runId)
+const include = (runId: string) => feed.include(runId)
 
-export type RunsFeedView = State & { refresh(): void; loadMore(): void; loadFlow(query: FlowRunsQuery): void; include(runId: string): void }
+export type RunsFeedView = State & { refresh(): void; loadMore(): void; loadFlow(query: FlowRunsQuery): void; include(runId: string): Promise<void> }
 
 // The newest Runs and every one still going, polled so a new one or a change of status shows without a reload. error is set while the server can't be read.
 // refresh polls now, for a change the page knows of before the next poll; loadMore reads the next older page; loadFlow the next of one Flow's; include reads one Run the pages haven't reached.

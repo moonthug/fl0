@@ -1,4 +1,4 @@
-import { GitCompareArrows, TriangleAlert } from "lucide-react"
+import { GitCompareArrows, SearchX, TriangleAlert } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { AllLogs } from "../components/AllLogs.tsx"
 import { RunDetail } from "../components/RunDetail.tsx"
@@ -39,11 +39,18 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onSele
   }, [])
 
   const flowNames = useMemo(() => Object.fromEntries(flows.map(f => [f.id, f.name])), [flows])
-  const run = runs.find(r => r.id === runId)
+  // The Run in the URL, by its id or, as old Logs links had, the start of it when that starts one Run only.
+  const starting = runId && !runs.some(r => r.id === runId) ? runs.filter(r => r.id.startsWith(runId)) : []
+  const run = runs.find(r => r.id === runId) ?? (starting.length === 1 ? starting[0] : undefined)
 
-  // A Run linked to from before the pages read reach it is read on its own.
+  // A Run linked to from before the pages read reach it is read on its own; until then the page waits rather than say it's missing.
+  const [readFor, setReadFor] = useState<string>()
   useEffect(() => {
-    if (runId && !run && !loading) include(runId)
+    if (!runId || run || loading) return
+    let live = true
+    include(runId).finally(() => live && setReadFor(runId))
+
+    return () => { live = false }
   }, [runId, run, loading, include])
 
   // One Flow's Runs may lie past the pages read, so its own newest are read too; an ending is only ever that of a Run that didn't succeed.
@@ -61,6 +68,10 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onSele
     const next: RunsFilter = { ...logs, ...(logs.flow && filter?.flow === logs.flow && { ...(ending && { ending }), ...(days && { days }) }) }
     onFilter(Object.keys(next).length ? next : undefined)
   }
+  // An old Logs link's filters, for the picked Run's Logs tab to start on.
+  const { level, q, node } = logsFilter
+  const runLogs = useMemo(() => (level || q || node ? { ...(level && { level }), ...(q && { q }), ...(node && { node }) } : undefined), [level, q, node])
+
   // The list sets only its own filters, so the Logs' own are kept across it.
   const { flow: _flow, ...logsOwn } = logsFilter
   const onListFilter = (list: RunsFilter | undefined) => {
@@ -116,8 +127,14 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onSele
           ? <aside className="grid w-80 shrink-0 place-items-center border-r border-base-300 bg-base-200" aria-label="Runs"><span className="loading loading-spinner" /></aside>
           : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={tick} header={header} filter={filter} onFilter={onListFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} />}
         <section className="flex min-w-0 flex-1">
-          {run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} flowName={flowNames[run.flowId]} />}
-          {!run && !loading && <AllLogs filter={logsFilter} onFilter={onLogsFilter} onPickRun={onSelect} />}
+          {run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} flowName={flowNames[run.flowId]} logs={runLogs} />}
+          {!runId && !loading && <AllLogs filter={logsFilter} onFilter={onLogsFilter} onPickRun={onSelect} />}
+          {runId && !run && !loading && (readFor === runId
+            ? <p className="m-auto flex flex-col items-center gap-2 text-base-content/50" role="status">
+                <SearchX className="size-6" aria-hidden />
+                {starting.length > 1 ? `${runId} matches more than one Run` : `Run ${runId} not found`}
+              </p>
+            : <span className="loading loading-spinner m-auto" />)}
         </section>
       </main>}
     </div>
