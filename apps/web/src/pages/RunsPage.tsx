@@ -17,6 +17,9 @@ type Props = {
   // The picked Run's tab, Logs when left out.
   tab?: RunTab
   onTab?(tab: RunTab | undefined): void
+  // The Node whose row is open on the Logs tab, from the URL.
+  node?: string
+  onNode?(node: string | undefined): void
   onSelect(runId: string | undefined): void
   onFilter?(filter: RunsFilter | undefined): void
   onCompare(ids: [string, string] | undefined): void
@@ -25,7 +28,7 @@ type Props = {
 
 const ENDED_BADLY = ["failed", "stuck", "stopped"]
 
-export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onSelect, onFilter = () => {}, onCompare, nav }: Props) {
+export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, node, onNode, onSelect, onFilter = () => {}, onCompare, nav }: Props) {
   const { runs, loading, error, refresh, more, loadingMore, loadMore, loadFlow, flowPages, include } = useRuns()
   const [flows, setFlows] = useState<FlowSummary[]>([])
   // A compare's two Runs are its ticks, A and B, even when it came straight from a link.
@@ -105,7 +108,7 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onSele
           : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={tick} header={header} filter={filter} onFilter={onFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} />}
         <section className="flex min-w-0 flex-1">
           {compare && <RunCompare key={compare.join("/")} ids={compare} tab={tab} onTab={onTab} onClose={() => onCompare(undefined)} />}
-          {!compare && run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} flowName={flowNames[run.flowId]} />}
+          {!compare && run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} node={node} onNode={onNode} flowName={flowNames[run.flowId]} />}
           {!compare && !run && !loading && (
             <p className="m-auto flex flex-col items-center gap-2 text-base-content/50">
               <MousePointerClick className="size-6" aria-hidden />

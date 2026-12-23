@@ -22,6 +22,10 @@ type Props = {
   focus?: { id: string; n: number }
   // The Flow's Nodes, so a picked Node the Run never reached still gets a row.
   flowNodes?: { id: string; label?: string; type: string }[]
+  // A row opened or closed by hand, so the URL holds it; rows opened for the live or failing Node aren't reported.
+  onOpen?(id: string | undefined): void
+  // Whether the Run's past Events are all in; until then what the tab follows changes only because they arrive.
+  replayed?: boolean
 }
 
 // The Node the Run is on now: the newest step still going, or the newest step.
@@ -35,7 +39,7 @@ const failedNode = (overlay: RunOverlay) => overlay.steps.findLast(s => s.status
 
 // One Run's Node rows, as the Logs page draws them; any row opens in place to what the Node did.
 // The open row is the live Node while the Run goes, else the one that failed; a row picked by hand or on the canvas stays open until the live Node moves on or the Run fails.
-export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes }: Props) {
+export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, onOpen = () => {}, replayed = true }: Props) {
   const [level, setLevel] = useState<LogsFilter["level"]>()
   const [q, setQ] = useState<string>()
   const live = isLive(overlay)
@@ -60,16 +64,27 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   // When what the tab follows moves on, a row chosen before gives way to it.
   const following = live ? `live:${liveNode(overlay)}` : `ended:${failedNode(overlay)}`
   const [followed, setFollowed] = useState(following)
+  // Counts the rows given way, so the URL stops naming one that is no longer open.
+  const [gaveWay, setGaveWay] = useState(0)
   if (followed !== following) {
     setFollowed(following)
-    setChosen(undefined)
+    // The replay of the Run's past is not it moving on, so a row the URL names stays open through it.
+    if (replayed) {
+      if (chosen?.id) setGaveWay(n => n + 1)
+      setChosen(undefined)
+    }
   }
+  useEffect(() => {
+    if (gaveWay) onOpen(undefined)
+    // onOpen changes with each render; only a row giving way matters here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gaveWay])
 
   // Each pick on the canvas opens its row, the same Node picked again included.
   const [focused, setFocused] = useState(focus)
   if (focused !== focus) {
     setFocused(focus)
-    if (focus) setChosen({ id: focus.id, picked: true })
+    setChosen(focus && { id: focus.id, picked: true })
   }
 
   const open = chosen ? chosen.id : auto
@@ -97,7 +112,7 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
             const question = questions.find(x => x.nodeId === node.nodeId)
 
             return (
-              <NodeRow key={node.nodeId} runId={run.id} node={node} picked={chosen ? chosen.picked === true && node.nodeId === chosen.id : node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => setChosen({ id: node.nodeId === open ? undefined : node.nodeId })}>
+              <NodeRow key={node.nodeId} runId={run.id} node={node} picked={chosen ? chosen.picked === true && node.nodeId === chosen.id : node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => { const id = node.nodeId === open ? undefined : node.nodeId; setChosen({ id }); onOpen(id) }}>
                 {/* Keyed by the question, so an answer typed for one never carries over to the next pass's. */}
                 {question && <NodeQuestion key={`${question.nodeId}/${question.until}/${question.question}`} q={question} />}
                 <NodeLogDetail
