@@ -14,7 +14,7 @@ import { RunMarker } from "../nodes/RunMarker.tsx"
 const nodeTypes = { step: NodeCard, run: RunMarker }
 const edgeTypes = { loop: LoopEdge, bend: BendEdge, run: RunEdge, smoothstep: SmoothBendableEdge }
 
-// A side-by-side pane is narrow, so the compact fit leaves room for every Node; xyflow reads a bare number as pixels.
+// A stacked compare pane is short, so the compact fit leaves room for every Node; xyflow reads a bare number as pixels.
 export const COMPACT_FIT = { padding: "10%" } as const
 
 export type CanvasView = { nodes: CanvasNode[]; edges: Edge[] }
@@ -29,7 +29,7 @@ type Props = {
   // Given both, the viewport is held outside, so two canvases can pan and zoom together.
   viewport?: Viewport
   onViewport?(viewport: Viewport): void
-  // One of two side-by-side Runs: fitted with room around it, and zoomable further out.
+  // One of two stacked Runs: fitted with room around it, and zoomable further out.
   compact?: boolean
   children?: ReactNode
 }
@@ -93,7 +93,7 @@ export function ReadOnlyCanvas({ flow, decorate, picked, onPick, nodeColor, view
       fitView={compact || !viewport}
       {...(compact ? { fitViewOptions: COMPACT_FIT } : {})}
       // Lower than the editor's: the whole of a long Flow has to fit beside two side columns.
-      // Half the width again in a side-by-side compare, so a long Flow can still be seen whole.
+      // Half the height again in a stacked compare, so a long Flow can still be seen whole.
       minZoom={compact ? 0.03 : 0.1}
       onNodeClick={(_, n) => n.type === "step" && onPick?.(n.id)}
       onPaneClick={() => onPick?.(undefined)}

@@ -11,7 +11,7 @@ import { ReadOnlyCanvas, type CanvasView } from "./ReadOnlyCanvas.tsx"
 type Loaded = { state: "loading" } | { state: "error"; message: string } | ({ state: "flow" } & RunFlow)
 
 // One Run on the Flow it ran on: a canvas nothing can be changed on, each Node marked with how it went.
-// compact shows the canvas alone, for two side by side; viewport and onViewportChange let them pan and zoom together.
+// compact shows the canvas alone, for two stacked in a compare; viewport and onViewportChange let them pan and zoom together.
 // onPickNode hears a clicked Node, so the Run's page can open its row on the Logs tab.
 // overlay and loaded are the Run and its Flow where the caller already reads them; without them the canvas reads its own.
 export type RunCanvasProps = {
@@ -67,7 +67,7 @@ function RunDrawn({ run, overlay, loaded, compact = false, viewport, onViewportC
         <ReadOnlyCanvas
           flow={loaded.flow}
           decorate={decorate}
-          onPick={compact || !onPickNode ? undefined : id => id && onPickNode(id)}
+          onPick={onPickNode ? id => id && onPickNode(id) : undefined}
           nodeColor={compact ? undefined : runColor}
           compact={compact}
           {...(viewport && onViewportChange ? { viewport, onViewport: onViewportChange } : {})}

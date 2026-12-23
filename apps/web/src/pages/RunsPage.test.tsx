@@ -38,7 +38,9 @@ vi.mock("../components/RunDetail.tsx", async () => {
 })
 
 vi.mock("../components/RunCompare.tsx", () => ({
-  RunCompare: ({ ids }: { ids: [string, string] }) => <div data-testid="compare">{ids.join(" vs ")}</div>,
+  RunCompare: ({ ids, tab, onClose }: { ids: [string, string]; tab?: string; onClose(): void }) => (
+    <div data-testid="compare" data-tab={tab}>{ids.join(" vs ")}<button type="button" onClick={onClose}>end compare</button></div>
+  ),
 }))
 
 const run = (id: string, status: string, startedAt: string): RunSummary => ({ id, flowId: "ticket", flowVersion: 2, status, startedAt })
@@ -196,10 +198,21 @@ describe("RunsPage", () => {
     expect(asked).toHaveBeenCalledWith({ flow: "ticket", status: ["failed", "stuck", "stopped"], limit: 200 })
   })
 
-  it("shows the compare view for two Runs in the URL", async () => {
-    await mount(undefined, ["r1", "r2"])
+  it("shows the compare view for two Runs in the URL beside the list, labelling them A and B", async () => {
+    await mount(undefined, ["r2", "r1"])
 
-    expect(host.querySelector("[data-testid=compare]")?.textContent).toBe("r1 vs r2")
-    expect(host.querySelector("aside[aria-label=Runs]")).toBeNull()
+    expect(host.querySelector("[data-testid=compare]")?.textContent).toContain("r2 vs r1")
+    expect(host.querySelector("aside[aria-label=Runs]")).not.toBeNull()
+    expect(host.querySelector("[data-tick-label=r2]")!.textContent).toBe("A")
+    expect(host.querySelector("[data-tick-label=r1]")!.textContent).toBe("B")
+    expect(canvas()).toBeNull()
+  })
+
+  it("ends a compare through onCompare", async () => {
+    await mount(undefined, ["r1", "r2"])
+    const end = [...host.querySelectorAll("button")].find(b => b.textContent === "end compare")!
+    act(() => end.click())
+
+    expect(onCompare).toHaveBeenCalledWith(undefined)
   })
 })

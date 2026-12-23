@@ -30,6 +30,8 @@ describe("parseRoute", () => {
     ["#/runs/100%", { page: "runs", runId: "100%" }],
     ["#/runs/compare/a1/b%2F2", { page: "runs", compare: ["a1", "b/2"] }],
     ["#/runs/compare/a1", { page: "runs", runId: "compare" }],
+    ["#/runs/compare/a/b?tab=flow", { page: "runs", compare: ["a", "b"], tab: "flow" }],
+    ["#/runs/compare/a/b?tab=logs", { page: "runs", compare: ["a", "b"] }],
     ["#/settings/x", { page: "flows", view: {} }],
     ["#/logs", { page: "logs", filter: {} }],
     ["#/logs?run=r1&level=fail&node=tests", { page: "logs", filter: { run: "r1", level: "fail", node: "tests" } }],
@@ -51,6 +53,7 @@ describe("formatRoute", () => {
     { page: "runs", runId: "r1", tab: "flow" },
     { page: "runs", runId: "r1", tab: "flow", filter: { flow: "ticket-to-pr" } },
     { page: "runs", compare: ["a/1", "b 2"] },
+    { page: "runs", compare: ["a", "b"], tab: "flow" },
     { page: "logs", filter: {} },
     { page: "logs", filter: { flow: "ticket-to-pr", run: "r1", level: "warn", nodeType: "script", q: "out of tries & more", node: "code-review" } },
   ])("is read back by parseRoute: %j", route => {
@@ -60,6 +63,8 @@ describe("formatRoute", () => {
   it("writes the Flow tab only, so a Run's Logs tab is its plain address", () => {
     expect(formatRoute({ page: "runs", runId: "abc", tab: "flow" })).toBe("#/runs/abc?tab=flow")
     expect(formatRoute({ page: "runs", runId: "abc" })).toBe("#/runs/abc")
+    expect(formatRoute({ page: "runs", compare: ["a", "b"], tab: "flow" })).toBe("#/runs/compare/a/b?tab=flow")
+    expect(formatRoute({ page: "runs", compare: ["a", "b"] })).toBe("#/runs/compare/a/b")
   })
 
   it("keeps the Logs filters in the hash's query, so a filtered view is a link", () => {
