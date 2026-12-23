@@ -4,9 +4,8 @@ import { api, type FlowSummary } from "../lib/api.ts"
 import { entryKey, formatCost, type NodeLine, type RunGroup, type WatcherLine } from "../lib/logs.ts"
 import { formatRoute, logsHref, type LogsFilter } from "../lib/route.ts"
 import { useLogs } from "../lib/useLogs.ts"
-import { NodeRow, Picker, RUN_ICON, STATUS_BADGE, Time, duration } from "./LogRows.tsx"
+import { NodeRow, Picker, RUN_ICON, STATUS_BADGE, Time, duration, NODE_TYPES } from "./LogRows.tsx"
 
-const NODE_TYPES = ["trigger", "agent", "script", "gate", "decision", "store", "human", "subflow", "end"]
 
 const LEVEL_ICON: Record<WatcherLine["level"], { Icon: LucideIcon; className: string }> = {
   info: { Icon: Info, className: "size-4 shrink-0 text-base-content/60" },

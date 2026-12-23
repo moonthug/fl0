@@ -101,17 +101,20 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// Renders the same Run again with other Logs filters, as following another link to it does.
+let relink: (logs?: Omit<LogsFilter, "flow" | "run">) => Promise<void>
 async function mount(tab?: RunTab, props: Partial<RunSummary> = {}, logsFilter?: Omit<LogsFilter, "flow" | "run">, more: Partial<Parameters<typeof RunDetail>[0]> = {}) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
   // Holds the tab as the URL would, so switching tabs re-renders.
-  function Page() {
+  function Page({ logs }: { logs?: Omit<LogsFilter, "flow" | "run"> }) {
     const [shown, setShown] = useState(tab)
 
-    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} flowName="Ticket to PR" logs={logsFilter} {...more} />
+    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} flowName="Ticket to PR" logs={logs} {...more} />
   }
-  await act(async () => root.render(<Page />))
+  relink = next => act(async () => root.render(<Page logs={next} />))
+  await relink(logsFilter)
   unmount = () => { act(() => root.unmount()); host.remove() }
 }
 
@@ -169,6 +172,46 @@ describe("RunDetail", () => {
       search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
     })
     expect(onLogs).toHaveBeenLastCalledWith({ level: "warn", q: "red" })
+  })
+
+  it("shows the Node type it reads, and clears it like Level and search", async () => {
+    const onLogs = vi.fn()
+    await mount(undefined, {}, { nodeType: "agent", level: "fail" }, { onLogs })
+    const type = host.querySelector<HTMLSelectElement>('select[aria-label="Node type"]')!
+    expect(type.value).toBe("agent")
+
+    act(() => {
+      type.value = ""
+      type.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    expect(onLogs).toHaveBeenLastCalledWith({ level: "fail" })
+    expect(logs).toHaveBeenLastCalledWith({ run: "r1", level: "fail" })
+  })
+
+  it("follows another link to the same Run, with other filters and another Node to open", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    await mount(undefined, {}, { level: "fail", q: "tests", node: "plan" })
+    await act(async () => {})
+    expect(expanded("plan")).toBe("true")
+
+    await relink({ level: "warn", q: "lint", nodeType: "script", node: "build" })
+    await act(async () => {})
+
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Level"]')!.value).toBe("warn")
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Search"]')!.value).toBe("lint")
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Node type"]')!.value).toBe("script")
+    expect(logs).toHaveBeenLastCalledWith({ run: "r1", level: "warn", nodeType: "script", q: "lint" })
+    expect(expanded("build")).toBe("true")
+  })
+
+  it("doesn't call a Node the filters leave out not reached when the Run reached it", async () => {
+    logs.mockResolvedValue(page("failed", [line("build", "failed", "tests red")]))
+    await mount(undefined, {}, { level: "fail", node: "plan" })
+    await failedRun()
+    await act(async () => {})
+
+    expect(row("build")).not.toBeNull()
+    expect(host.textContent).not.toContain("not reached")
   })
 
   it("goes back to every Run's Logs from its All Logs button", async () => {

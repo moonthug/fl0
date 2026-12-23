@@ -78,10 +78,10 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onSele
   // The Logs' filters, for the picked Run's Logs tab to start on; they stay in the URL, so a reload or a shared link shows the same.
   const { level, q, node, nodeType } = logsFilter
   const runLogs = useMemo(() => (level || q || node || nodeType ? { ...(level && { level }), ...(q && { q }), ...(nodeType && { nodeType }), ...(node && { node }) } : undefined), [level, q, nodeType, node])
-  // The Run's Logs tab changes Level and search in place, and the URL follows.
-  const onRunLogs = (logs: Pick<LogsFilter, "level" | "q">) => {
-    const { level: _l, q: _q, ...rest } = filter ?? {}
-    const next: RunsFilter = { ...rest, ...(logs.level && { level: logs.level }), ...(logs.q && { q: logs.q }) }
+  // The Run's Logs tab changes Level, search and Node type in place, and the URL follows.
+  const onRunLogs = (logs: Pick<LogsFilter, "level" | "q" | "nodeType">) => {
+    const { level: _l, q: _q, nodeType: _t, ...rest } = filter ?? {}
+    const next: RunsFilter = { ...rest, ...(logs.level && { level: logs.level }), ...(logs.q && { q: logs.q }), ...(logs.nodeType && { nodeType: logs.nodeType }) }
     onFilter(Object.keys(next).length ? next : undefined)
   }
 

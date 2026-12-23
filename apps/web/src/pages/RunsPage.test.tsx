@@ -31,7 +31,7 @@ vi.mock("../components/RunDetail.tsx", async () => {
   const { useEffect } = await import("react")
 
   return {
-    RunDetail: ({ run, logs, onLogs, onClose }: { run: RunSummary; logs?: unknown; onLogs?(logs: { level?: string; q?: string }): void; onClose?(): void }) => {
+    RunDetail: ({ run, logs, onLogs, onClose }: { run: RunSummary; logs?: unknown; onLogs?(logs: { level?: string; q?: string; nodeType?: string }): void; onClose?(): void }) => {
       useEffect(() => { mounted.push(run.id) }, [])
       detailLogs = logs
 
@@ -39,7 +39,7 @@ vi.mock("../components/RunDetail.tsx", async () => {
         <div data-testid="canvas">
           {run.id} {run.status}
           {onClose && <button type="button" data-close onClick={onClose} />}
-          {onLogs && <button type="button" data-warn onClick={() => onLogs({ level: "warn", q: "red" })} />}
+          {onLogs && <button type="button" data-warn onClick={() => onLogs({ level: "warn", q: "red", nodeType: "script" })} />}
         </div>
       )
     },
@@ -229,11 +229,11 @@ describe("RunsPage", () => {
     expect(detailLogs).toEqual({ nodeType: "script" })
   })
 
-  it("puts the picked Run's own Level and search in the URL, keeping the rest", async () => {
+  it("puts the picked Run's own Level, search and Node type in the URL, keeping the rest", async () => {
     await mount("r2", undefined, { flow: "ticket", ending: "budget spent", nodeType: "agent", node: "build" })
     act(() => host.querySelector<HTMLButtonElement>("[data-warn]")!.click())
 
-    expect(onFilter).toHaveBeenLastCalledWith({ flow: "ticket", ending: "budget spent", nodeType: "agent", node: "build", level: "warn", q: "red" })
+    expect(onFilter).toHaveBeenLastCalledWith({ flow: "ticket", ending: "budget spent", node: "build", level: "warn", q: "red", nodeType: "script" })
   })
 
   it("goes back from a picked Run to every Run's Logs, their filters kept", async () => {

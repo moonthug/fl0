@@ -10,7 +10,10 @@ import { useLogs } from "../lib/useLogs.ts"
 import { AnswerControls } from "./AnswerControls.tsx"
 import { sendAnswer } from "./HumanQuestions.tsx"
 import { NodeLogDetail } from "./NodeLogDetail.tsx"
-import { NodeRow, Picker, type RowLine } from "./LogRows.tsx"
+import { NODE_TYPES, NodeRow, Picker, type RowLine } from "./LogRows.tsx"
+
+// What a Run's Logs tab filters by, kept in the URL.
+export type RunLogsFilter = Pick<LogsFilter, "level" | "q" | "nodeType">
 
 type Props = {
   run: RunSummary
@@ -22,12 +25,12 @@ type Props = {
   focus?: { id: string; n: number }
   // The Flow's Nodes, so a picked Node the Run never reached still gets a row.
   flowNodes?: { id: string; label?: string; type: string }[]
-  // The level and search to start on, from the URL, and the Node type to read only, as an old Logs link may give it.
+  // The level, search and Node type from the URL; following another link to the Run changes them.
   level?: LogsFilter["level"]
   q?: string
   nodeType?: string
-  // Level or search changed here, for the URL to keep.
-  onFilter?(filter: Pick<LogsFilter, "level" | "q">): void
+  // A filter changed here, for the URL to keep.
+  onFilter?(filter: RunLogsFilter): void
 }
 
 // The Node the Run is on now: the newest step still going, or the newest step.
@@ -41,18 +44,28 @@ const failedNode = (overlay: RunOverlay) => overlay.steps.findLast(s => s.status
 
 // One Run's Node rows, as the Logs page draws them; any row opens in place to what the Node did.
 // The open row is the live Node while the Run goes, else the one that failed; a row picked by hand or on the canvas stays open until the live Node moves on or the Run fails.
-export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, level: startLevel, q: startQ, nodeType, onFilter }: Props) {
-  const [level, setLevelHere] = useState<LogsFilter["level"]>(startLevel)
-  const [q, setQHere] = useState<string | undefined>(startQ)
-  const tell = (next: Pick<LogsFilter, "level" | "q">) => onFilter?.({ ...(next.level && { level: next.level }), ...(next.q && { q: next.q }) })
-  const setLevel = (next: LogsFilter["level"]) => {
-    setLevelHere(next)
-    if (next !== level) tell({ level: next, q })
+export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, level: urlLevel, q: urlQ, nodeType: urlNodeType, onFilter }: Props) {
+  const fromUrl: RunLogsFilter = { level: urlLevel, q: urlQ, nodeType: urlNodeType }
+  const [shown, setShown] = useState(fromUrl)
+  // Another link to this Run brings its own filters, which replace those set here.
+  const [linked, setLinked] = useState(fromUrl)
+  if (linked.level !== urlLevel || linked.q !== urlQ || linked.nodeType !== urlNodeType) {
+    setLinked(fromUrl)
+    setShown(fromUrl)
   }
-  const setQ = (next: string | undefined) => {
-    setQHere(next)
-    if (next !== q) tell({ level, q: next })
+  const { level, q, nodeType } = shown
+  const change = (part: RunLogsFilter) => {
+    const next = { ...shown, ...part }
+    if (next.level === level && next.q === q && next.nodeType === nodeType) return
+    setShown(next)
+    onFilter?.({ ...(next.level && { level: next.level }), ...(next.q && { q: next.q }), ...(next.nodeType && { nodeType: next.nodeType }) })
   }
+  const setQ = (next: string | undefined) => change({ q: next })
+  // The search box is typed in, so a search from another link is put into it by hand.
+  const search = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (search.current && document.activeElement !== search.current) search.current.value = q ?? ""
+  }, [q])
   const live = isLive(overlay)
   const filter = useMemo<LogsFilter>(() => ({ run: run.id, ...(level && { level }), ...(nodeType && { nodeType }), ...(q && { q }) }), [run.id, level, nodeType, q])
   const { entries, error, refresh } = useLogs(filter, live)
@@ -88,7 +101,8 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   }
 
   const open = chosen ? chosen.id : auto
-  const unreached = focus && !nodes.some(n => n.nodeId === focus.id) ? flowNodes?.find(n => n.id === focus.id) : undefined
+  // A Node the filters leave out may still have run, so only one the Run never reached gets a row of its own.
+  const unreached = focus && !nodes.some(n => n.nodeId === focus.id) && !overlay.nodes[focus.id] ? flowNodes?.find(n => n.id === focus.id) : undefined
   const rows: RowLine[] = unreached
     ? [...nodes, { nodeId: unreached.id, label: unreached.label || unreached.id, type: unreached.type, state: "unreached", reason: "not reached", costUsd: 0, attempts: 0 }]
     : nodes
@@ -97,10 +111,11 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-base-300 px-4 py-2">
-        <Picker label="Level" value={level} all="everything" options={[["warn", "warnings and failures"], ["fail", "failures only"]]} onChange={value => setLevel(value as LogsFilter["level"])} />
+        <Picker label="Level" value={level} all="everything" options={[["warn", "warnings and failures"], ["fail", "failures only"]]} onChange={value => change({ level: value as LogsFilter["level"] })} />
+        <Picker label="Node type" value={nodeType} options={NODE_TYPES.map(t => [t, t])} onChange={value => change({ nodeType: value })} />
         <label className="input input-sm w-64">
           <Search className="size-4 opacity-50" aria-hidden />
-          <input type="search" aria-label="Search" placeholder="search…" defaultValue={startQ} onKeyDown={e => e.key === "Enter" && setQ(e.currentTarget.value.trim() || undefined)} onBlur={e => setQ(e.currentTarget.value.trim() || undefined)} />
+          <input ref={search} type="search" aria-label="Search" placeholder="search…" defaultValue={q} onKeyDown={e => e.key === "Enter" && setQ(e.currentTarget.value.trim() || undefined)} onBlur={e => setQ(e.currentTarget.value.trim() || undefined)} />
         </label>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">

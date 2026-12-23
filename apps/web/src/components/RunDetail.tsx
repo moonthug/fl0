@@ -8,7 +8,7 @@ import { limitsVersion, useLimits } from "../lib/useLimits.ts"
 import { useRun } from "../lib/useRun.ts"
 import { RunCanvas } from "./RunCanvas.tsx"
 import { RunHeader } from "./RunHeader.tsx"
-import { RunLogsTab } from "./RunLogsTab.tsx"
+import { RunLogsTab, type RunLogsFilter } from "./RunLogsTab.tsx"
 import { RunTabs } from "./RunTabs.tsx"
 
 type Props = {
@@ -19,8 +19,8 @@ type Props = {
   flowName?: string
   // What the Logs tab starts on, from the URL: a level, a search, a Node type and a Node to open.
   logs?: Pick<LogsFilter, "level" | "q" | "nodeType" | "node">
-  // The Logs tab's Level or search changed, for the URL to keep.
-  onLogs?(logs: Pick<LogsFilter, "level" | "q">): void
+  // The Logs tab's filters changed, for the URL to keep.
+  onLogs?(logs: RunLogsFilter): void
   // Back to every Run's Logs, when there is a page of them to go back to.
   onClose?(): void
 }
@@ -32,6 +32,12 @@ export function RunDetail({ run, tab, onTab, flowName, logs, onLogs, onClose }: 
   const [loaded, setLoaded] = useState<RunFlow | { error: string }>()
   // A Node picked on the canvas, counted so picking the same one again opens its row again.
   const [pick, setPick] = useState<{ id: string; n: number } | undefined>(() => logs?.node ? { id: logs.node, n: 0 } : undefined)
+  // Another link to this Run may name another Node to open.
+  const [linkedNode, setLinkedNode] = useState(logs?.node)
+  if (linkedNode !== logs?.node) {
+    setLinkedNode(logs?.node)
+    if (logs?.node) setPick(p => ({ id: logs.node!, n: (p?.n ?? 0) + 1 }))
+  }
 
   useEffect(() => {
     let live = true
