@@ -68,6 +68,8 @@ group("nodeFields", () => {
     expect(field(nodeFields("trigger"), "config").kind).toBe("map")
     expect(field(nodeFields("store"), "args").kind).toBe("map")
     expect(field(nodeFields("decision"), "rubric").kind).toBe("textarea")
+    expect(field(nodeFields("decision"), "expr").kind).toBe("expression")
+    expect(field(nodeFields("subflow"), "each").kind).toBe("expression")
     expect(field(nodeFields("script"), "cmd").kind).toBe("list")
   })
 })
@@ -76,7 +78,7 @@ group("edgeFields", () => {
   it("covers when, maxTraversals and label, leaving the port to the handle it was drawn from", () => {
     const edge = edgeFields()
     expect(edge.map(f => f.key)).toEqual(["label", "id", "from", "to", "when", "maxTraversals"])
-    expect(field(edge, "when").kind).toBe("textarea")
+    expect(field(edge, "when").kind).toBe("expression")
     expect(field(edge, "maxTraversals")).toMatchObject({ kind: "number", integer: true, optional: true })
   })
 })

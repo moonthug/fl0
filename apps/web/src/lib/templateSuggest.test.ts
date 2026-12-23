@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { Flow, type OutputCatalog } from "@fl0/graph"
-import { closesBraces, emptyTemplate, fieldsAt, openTemplate, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
+import { Flow, outputSchemaOf, type OutputCatalog } from "@fl0/graph"
+import { closesBraces, edgeReads, emptyTemplate, fieldsAt, openExpression, openTemplate, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
 
 const at = { x: 0, y: 0 }
 
@@ -52,6 +52,71 @@ describe("openTemplate", () => {
 
   it.each(["Fix it", "{{run.id}} done", "{{ a b", "{{nodes.x}"])("is outside a template in %j", before => {
     expect(openTemplate(before)).toBeUndefined()
+  })
+})
+
+describe("openExpression", () => {
+  it.each<[string, string[]]>([
+    ["", [""]],
+    ["nodes.", ["nodes", ""]],
+    ["$exists(nodes.pr.out", ["nodes", "pr", "out"]],
+    ["nodes.a.output.n > 1 and trigger.", ["trigger", ""]],
+    ["nodes.`pick-model`.", ["nodes", "pick-model", ""]],
+    ["$count(nodes", ["nodes"]],
+    ["nodes . plan .out", ["nodes", "plan", "out"]],
+    ["nodes.plan.output.`build.info`.", ["nodes", "plan", "output", "build.info", ""]],
+  ])("reads %j as the segments %j", (before, segments) => {
+    expect(openExpression(before)).toEqual(segments)
+  })
+
+  it.each([`"nodes.`, `'a' & 'nodes.`, "$nodes.", "foo.nodes.", "nodes.`pick-", "nodes.plan.output.items[0].", "output."])("is outside a path in %j", before => {
+    expect(openExpression(before)).toBeUndefined()
+  })
+
+  it("reads a root it is given, such as an edge's output", () => {
+    expect(openExpression("output.appr", ["output"])).toEqual(["output", "appr"])
+  })
+})
+
+describe("suggest by segments", () => {
+  const dotted = Flow.parse({
+    id: "dotted", name: "Dotted", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "build", type: "agent", label: "Build", prompt: "", output: { type: "object", properties: { "build.info": { type: "object", properties: { sha: { type: "string" } } } } }, ...at },
+      { id: "ship", type: "agent", label: "Ship", prompt: "", output: {}, ...at },
+    ],
+    edges: [{ id: "a", from: "build", to: "ship" }],
+  })
+
+  it("keeps a quoted name with a dot as one field", () => {
+    expect(suggest({ flow: dotted, nodeId: "ship" }, ["nodes", "build", "output", "build.info", ""]).options.map(o => o.label)).toEqual(["sha"])
+  })
+
+  it("offers an edge's output as a root, with its source's fields", () => {
+    const context = { flow: dotted, nodeId: "build", output: { schema: outputSchemaOf(dotted.nodes[0]!) } }
+    expect(suggest(context, [""]).options.map(o => o.label)).toEqual(["trigger", "nodes", "run", "output"])
+    expect(suggest(context, ["output", ""]).options.map(o => o.label)).toEqual(["build.info"])
+    expect(suggest(context, ["output", "build.info", ""]).options.map(o => o.label)).toEqual(["sha"])
+    expect(suggest({ flow: dotted, nodeId: "build" }, ["output", ""]).options).toEqual([])
+  })
+})
+
+describe("quoteName", () => {
+  it("backticks a name JSONata can't read bare", () => {
+    expect(quoteName("plan")).toBe("plan")
+    expect(quoteName("pick-model")).toBe("`pick-model`")
+    expect(["and", "or", "in", "true", "false", "null", "function"].map(quoteName)).toEqual(["`and`", "`or`", "`in`", "`true`", "`false`", "`null`", "`function`"])
+  })
+})
+
+describe("suggest for an edge", () => {
+  it("offers only the nodes an edge's source can have run after, not another branch into its target", () => {
+    expect(suggest({ flow, nodeId: "post", nodes: edgeReads(flow, "fix") }, "nodes.").options.map(o => o.label)).toEqual(["start", "plan", "fix", "test"])
+    expect(suggest({ flow, nodeId: "post", nodes: edgeReads(flow, "pick") }, "nodes.").options.map(o => o.label)).toEqual(["pick"])
+  })
+
+  it("offers every node on the Run's error edge, which any of them can fail into", () => {
+    expect(edgeReads(flow, "run")).toEqual(flow.nodes.map(n => n.id))
   })
 })
 
