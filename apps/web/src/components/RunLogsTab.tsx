@@ -24,6 +24,8 @@ type Props = {
   flowNodes?: { id: string; label?: string; type: string }[]
   // A row opened or closed by hand, so the URL holds it; rows opened for the live or failing Node aren't reported.
   onOpen?(id: string | undefined): void
+  // Whether the Run's past Events are all in; until then what the tab follows changes only because they arrive.
+  replayed?: boolean
 }
 
 // The Node the Run is on now: the newest step still going, or the newest step.
@@ -37,7 +39,7 @@ const failedNode = (overlay: RunOverlay) => overlay.steps.findLast(s => s.status
 
 // One Run's Node rows, as the Logs page draws them; any row opens in place to what the Node did.
 // The open row is the live Node while the Run goes, else the one that failed; a row picked by hand or on the canvas stays open until the live Node moves on or the Run fails.
-export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, onOpen = () => {} }: Props) {
+export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, onOpen = () => {}, replayed = true }: Props) {
   const [level, setLevel] = useState<LogsFilter["level"]>()
   const [q, setQ] = useState<string>()
   const live = isLive(overlay)
@@ -67,8 +69,7 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   if (followed !== following) {
     setFollowed(following)
     // The replay of the Run's past is not it moving on, so a row the URL names stays open through it.
-    const replaying = followed.endsWith(":undefined") || (followed.startsWith("ended:") && following.startsWith("ended:"))
-    if (!replaying) {
+    if (replayed) {
       if (chosen?.id) setGaveWay(n => n + 1)
       setChosen(undefined)
     }

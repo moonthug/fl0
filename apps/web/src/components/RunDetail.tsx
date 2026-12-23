@@ -27,7 +27,7 @@ const TAB_ON = "tab tab-active gap-2"
 export function RunDetail({ run, tab, onTab, node, onNode: toUrl, flowName }: Props) {
   // Without a URL to hold the open Node, opening one is only a switch to Logs.
   const onNode = toUrl ?? (() => onTab(undefined))
-  const { overlay: streamed, events } = useRun(run.id)
+  const { overlay: streamed, events, replayed } = useRun(run.id)
   const { limits, refresh } = useLimits(run.id, limitsVersion(events))
   const [loaded, setLoaded] = useState<RunFlow | { error: string }>()
   // A Node picked on the canvas or named in the URL, counted so picking the same one again opens its row again.
@@ -91,7 +91,7 @@ export function RunDetail({ run, tab, onTab, node, onNode: toUrl, flowName }: Pr
         </button>
       </div>
       {tab !== "flow"
-        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} onOpen={report} />
+        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} onOpen={report} replayed={replayed} />
         : flow
           ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); report(id) }} />
           : loaded

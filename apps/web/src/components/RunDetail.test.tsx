@@ -124,10 +124,14 @@ async function mount(tab?: RunTab, props: Partial<RunSummary> = {}, node?: strin
 const runSocket = () => FakeSocket.all.find(s => s.url.includes("/ws/runs/"))!
 const logsSocket = () => FakeSocket.all.findLast(s => s.url.includes("/ws/logs"))!
 const expanded = (id: string) => row(id)!.querySelector("button[aria-expanded]")!.getAttribute("aria-expanded")
-const send = (...events: Record<string, unknown>[]) => act(() => {
-  for (const e of events) runSocket().send(e)
-  vi.advanceTimersByTime(20)
-})
+// A frame to render them, then a quiet one, so each batch reads as caught up; one act each, as a browser renders each frame.
+const send = (...events: Record<string, unknown>[]) => {
+  act(() => {
+    for (const e of events) runSocket().send(e)
+    vi.advanceTimersByTime(20)
+  })
+  act(() => { vi.advanceTimersByTime(20) })
+}
 const tabNamed = (name: string) => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith(name))!
 const row = (id: string) => host.querySelector<HTMLElement>(`li[data-node="${id}"]`)
 const failedRun = () => send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" }, { kind: "node.failed", nodeId: "build", error: "tests red" }, { kind: "run.finished", status: "failed" })
@@ -232,6 +236,23 @@ describe("RunDetail", () => {
     await act(async () => {})
     expect(expanded("ask")).toBe("true")
     expect(expanded("plan")).toBe("false")
+  })
+
+  it("keeps the URL's Node open while a live Run's past Events replay over several frames", async () => {
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), line("build", "running"), line("ask", "running")]))
+    await mount(undefined, { status: "running" }, "plan")
+    // One frame each, with no quiet frame between: still the replay.
+    const inFrame = (...events: Record<string, unknown>[]) => act(() => {
+      for (const e of events) runSocket().send(e)
+      vi.advanceTimersByTime(16)
+    })
+    inFrame({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" })
+    inFrame({ kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" })
+    inFrame({ kind: "node.finished", nodeId: "build" }, { kind: "node.started", nodeId: "ask" })
+    act(() => { vi.advanceTimersByTime(40) })
+    await act(async () => {})
+    expect(expanded("plan")).toBe("true")
+    expect(onNode).not.toHaveBeenCalledWith(undefined)
   })
 
   it("keeps the URL's Node open while the Run's past Events replay", async () => {
