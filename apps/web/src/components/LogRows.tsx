@@ -113,6 +113,9 @@ export function TypeChip({ type }: { type: string }) {
   )
 }
 
+// The Node types the Logs filter by.
+export const NODE_TYPES = ["trigger", "agent", "script", "gate", "decision", "store", "human", "subflow", "end"]
+
 export function Picker({ label, value, options, all = "all", onChange }: { label: string; value?: string; options: [string, string][]; all?: string; onChange(value: string | undefined): void }) {
   return (
     <label className="select select-sm w-auto">

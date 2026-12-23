@@ -1,13 +1,14 @@
+import { X } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { api, type RunFlow } from "../lib/api.ts"
-import type { RunTab } from "../lib/route.ts"
+import type { LogsFilter, RunTab } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { overlayAfterRetries } from "../lib/runOverlay.ts"
 import { limitsVersion, useLimits } from "../lib/useLimits.ts"
 import { useRun } from "../lib/useRun.ts"
 import { RunCanvas } from "./RunCanvas.tsx"
 import { RunHeader } from "./RunHeader.tsx"
-import { RunLogsTab } from "./RunLogsTab.tsx"
+import { RunLogsTab, type RunLogsFilter } from "./RunLogsTab.tsx"
 import { RunTabs } from "./RunTabs.tsx"
 
 type Props = {
@@ -15,14 +16,20 @@ type Props = {
   // Logs when left out.
   tab?: RunTab
   onTab(tab: RunTab | undefined): void
-  // The Node whose row is open on Logs, kept in the URL; onNode opens one on the Logs tab, or closes it.
-  node?: string
+  // Opens a Node's row on the Logs tab, or closes it, for the URL's node to follow.
   onNode?(id: string | undefined): void
   flowName?: string
+  // What the Logs tab starts on, from the URL: a level, a search, a Node type and a Node to open.
+  logs?: Pick<LogsFilter, "level" | "q" | "nodeType" | "node">
+  // The Logs tab's filters changed, for the URL to keep.
+  onLogs?(logs: RunLogsFilter): void
+  // Back to every Run's Logs, when there is a page of them to go back to.
+  onClose?(): void
 }
 
 // The picked Run: its header line, then its Logs or its Flow; the Run is read once here for both.
-export function RunDetail({ run, tab, onTab, node, onNode: toUrl, flowName }: Props) {
+export function RunDetail({ run, tab, onTab, onNode: toUrl, flowName, logs, onLogs, onClose }: Props) {
+  const node = logs?.node
   // Without a URL to hold the open Node, opening one is only a switch to Logs.
   const onNode = toUrl ?? (() => onTab(undefined))
   const { overlay: streamed, events, replayed } = useRun(run.id)
@@ -42,7 +49,7 @@ export function RunDetail({ run, tab, onTab, node, onNode: toUrl, flowName }: Pr
     const moved = shown.node !== node && !(reported && reported.id === node)
     setShown({ tab, node })
     if (reported) setReported(undefined)
-    if (toUrl && tab !== "flow" && (back || moved)) setPick(p => (node ? { id: node, n: (p?.n ?? 0) + 1 } : undefined))
+    if (tab !== "flow" && (moved || (toUrl && back))) setPick(p => (node ? { id: node, n: (p?.n ?? 0) + 1 } : undefined))
   }
 
   useEffect(() => {
@@ -68,9 +75,11 @@ export function RunDetail({ run, tab, onTab, node, onNode: toUrl, flowName }: Pr
       <RunTabs tab={tab} onTab={onTab} logsBadges={<>
         {failed > 0 && <span className="badge badge-xs badge-error">{failed} failed</span>}
         {asks && <span className="badge badge-xs badge-warning">asks</span>}
-      </>} />
+      </>} end={onClose && (
+        <button type="button" className="btn btn-sm gap-1" aria-label="Back to every Run's Logs" onClick={onClose}><X size={14} aria-hidden />All Logs</button>
+      )} />
       {tab !== "flow"
-        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} onOpen={report} replayed={replayed} />
+        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} level={logs?.level} q={logs?.q} nodeType={logs?.nodeType} onFilter={onLogs} onOpen={report} replayed={replayed} />
         : flow
           ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); report(id) }} />
           : loaded

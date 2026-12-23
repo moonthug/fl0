@@ -7,7 +7,7 @@ import type { LimitChange, LimitsInForce, RunFlow, SetLimitsResult } from "../li
 import { emptyFlow } from "../lib/draft.ts"
 import type { LogPage, NodeLine } from "../lib/logs.ts"
 import type { RunSummary } from "../lib/runLog.ts"
-import type { RunTab } from "../lib/route.ts"
+import type { LogsFilter, RunTab } from "../lib/route.ts"
 import { emptyOverlay } from "../lib/runOverlay.ts"
 import { RunDetail } from "./RunDetail.tsx"
 import { RunLogsTab } from "./RunLogsTab.tsx"
@@ -30,8 +30,8 @@ vi.mock("../lib/api.ts", () => ({
   socketUrl: (id: string) => `ws://test/ws/runs/${id}`,
 }))
 
-const logs = vi.fn<() => Promise<LogPage>>()
-vi.mock("../lib/logs.ts", async importOriginal => ({ ...(await importOriginal<typeof import("../lib/logs.ts")>()), fetchLogs: () => logs() }))
+const logs = vi.fn<(filter?: LogsFilter) => Promise<LogPage>>()
+vi.mock("../lib/logs.ts", async importOriginal => ({ ...(await importOriginal<typeof import("../lib/logs.ts")>()), fetchLogs: (filter: LogsFilter) => logs(filter) }))
 
 const canvasProps = vi.fn()
 vi.mock("./RunCanvas.tsx", () => ({
@@ -105,19 +105,28 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mount(tab?: RunTab, props: Partial<RunSummary> = {}, node?: string) {
+// Renders the same Run again with other Logs filters, as following another link to it does.
+let relink: (logs?: Omit<LogsFilter, "flow" | "run">) => Promise<void>
+async function mount(tab?: RunTab, props: Partial<RunSummary> = {}, logsFilter?: Omit<LogsFilter, "flow" | "run">, more: Partial<Parameters<typeof RunDetail>[0]> = {}) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
   // Holds the tab as the URL would, so switching tabs re-renders.
-  function Page() {
+  function Page({ logs }: { logs?: Omit<LogsFilter, "flow" | "run"> }) {
     const [shown, setShown] = useState(tab)
-    const [open, setOpen] = useState(node)
+    // The URL's Node: a link sets it, and so does opening a row.
+    const [open, setOpen] = useState(logs?.node)
+    const [linked, setLinked] = useState(logs)
+    if (linked !== logs) {
+      setLinked(logs)
+      setOpen(logs?.node)
+    }
     urlNode = setOpen
 
-    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} node={open} onNode={id => { onNode(id); setOpen(id); setShown(undefined) }} flowName="Ticket to PR" />
+    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} logs={{ ...logs, node: open }} onNode={id => { onNode(id); setOpen(id); setShown(undefined) }} flowName="Ticket to PR" {...more} />
   }
-  await act(async () => root.render(<Page />))
+  relink = next => act(async () => root.render(<Page logs={next} />))
+  await relink(logsFilter)
   unmount = () => { act(() => root.unmount()); host.remove() }
 }
 
@@ -144,6 +153,95 @@ describe("RunDetail", () => {
     expect(row("plan")).not.toBeNull()
     expect(row("build")?.textContent).toContain("tests red")
     expect(host.querySelector("[data-testid=canvas]")).toBeNull()
+  })
+
+  it("starts the Logs tab on the filters and the Node the URL gives, as an old Logs link does", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    await mount(undefined, {}, { level: "fail", q: "tests", node: "plan" })
+    await act(async () => {})
+
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Level"]')!.value).toBe("fail")
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Search"]')!.value).toBe("tests")
+    expect(expanded("plan")).toBe("true")
+  })
+
+  it("reads only the Node type the URL gives, as an old Logs link with one does", async () => {
+    await mount(undefined, {}, { nodeType: "script" })
+    await act(async () => {})
+
+    expect(logs).toHaveBeenLastCalledWith(expect.objectContaining({ run: "r1", nodeType: "script" }))
+  })
+
+  it("tells the page when its Level or search changes, so the URL keeps them", async () => {
+    const onLogs = vi.fn()
+    await mount(undefined, {}, undefined, { onLogs })
+    const level = host.querySelector<HTMLSelectElement>('select[aria-label="Level"]')!
+    act(() => {
+      level.value = "warn"
+      level.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    expect(onLogs).toHaveBeenLastCalledWith({ level: "warn" })
+
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search"]')!
+    act(() => {
+      search.value = "red"
+      search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }))
+    })
+    expect(onLogs).toHaveBeenLastCalledWith({ level: "warn", q: "red" })
+  })
+
+  it("shows the Node type it reads, and clears it like Level and search", async () => {
+    const onLogs = vi.fn()
+    await mount(undefined, {}, { nodeType: "agent", level: "fail" }, { onLogs })
+    const type = host.querySelector<HTMLSelectElement>('select[aria-label="Node type"]')!
+    expect(type.value).toBe("agent")
+
+    act(() => {
+      type.value = ""
+      type.dispatchEvent(new Event("change", { bubbles: true }))
+    })
+    expect(onLogs).toHaveBeenLastCalledWith({ level: "fail" })
+    expect(logs).toHaveBeenLastCalledWith({ run: "r1", level: "fail" })
+  })
+
+  it("follows another link to the same Run, with other filters and another Node to open", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    await mount(undefined, {}, { level: "fail", q: "tests", node: "plan" })
+    await act(async () => {})
+    expect(expanded("plan")).toBe("true")
+
+    await relink({ level: "warn", q: "lint", nodeType: "script", node: "build" })
+    await act(async () => {})
+
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Level"]')!.value).toBe("warn")
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="Search"]')!.value).toBe("lint")
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Node type"]')!.value).toBe("script")
+    expect(logs).toHaveBeenLastCalledWith({ run: "r1", level: "warn", nodeType: "script", q: "lint" })
+    expect(expanded("build")).toBe("true")
+  })
+
+  it("doesn't call a Node the filters leave out not reached when the Run reached it", async () => {
+    logs.mockResolvedValue(page("failed", [line("build", "failed", "tests red")]))
+    await mount(undefined, {}, { level: "fail", node: "plan" })
+    await failedRun()
+    await act(async () => {})
+
+    expect(row("build")).not.toBeNull()
+    expect(host.textContent).not.toContain("not reached")
+  })
+
+  it("goes back to every Run's Logs from its All Logs button", async () => {
+    const onClose = vi.fn()
+    await mount(undefined, {}, undefined, { onClose })
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Back to every Run\'s Logs"]')!.click())
+
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it("has no All Logs button where there is nothing to go back to", async () => {
+    await mount()
+
+    expect(host.querySelector('button[aria-label="Back to every Run\'s Logs"]')).toBeNull()
   })
 
   it("shows the canvas and no Node rows on the Flow tab", async () => {
@@ -194,7 +292,7 @@ describe("RunDetail", () => {
 
   it("opens the row of the Node in the URL, scrolled to", async () => {
     logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
-    await mount(undefined, {}, "plan")
+    await mount(undefined, {}, { node: "plan" })
     await act(async () => {})
     expect(expanded("plan")).toBe("true")
     expect(expanded("build")).toBe("false")
@@ -240,7 +338,7 @@ describe("RunDetail", () => {
 
   it("keeps the URL's Node open while a live Run's past Events replay over several frames", async () => {
     logs.mockResolvedValue(page("running", [line("plan", "finished"), line("build", "running"), line("ask", "running")]))
-    await mount(undefined, { status: "running" }, "plan")
+    await mount(undefined, { status: "running" }, { node: "plan" })
     // One frame each, with no quiet frame between: still the replay.
     const inFrame = (...events: Record<string, unknown>[]) => act(() => {
       for (const e of events) runSocket().send(e)
@@ -256,7 +354,7 @@ describe("RunDetail", () => {
   })
 
   it("keeps the URL's Node open while the Run's past Events replay", async () => {
-    await mount(undefined, {}, "plan")
+    await mount(undefined, {}, { node: "plan" })
     failedRun()
     await act(async () => {})
     expect(expanded("plan")).toBe("true")
@@ -265,7 +363,7 @@ describe("RunDetail", () => {
   })
 
   it("opens the row of a Node the URL changes to, and closes it when the URL drops it", async () => {
-    await mount(undefined, {}, "plan")
+    await mount(undefined, {}, { node: "plan" })
     failedRun()
     act(() => urlNode("build"))
     await act(async () => {})
