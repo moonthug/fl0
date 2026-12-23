@@ -24,18 +24,27 @@ const TAB = "tab gap-2"
 const TAB_ON = "tab tab-active gap-2"
 
 // The picked Run: its header line, then its Logs or its Flow; the Run is read once here for both.
-export function RunDetail({ run, tab, onTab, node, onNode = () => onTab(undefined), flowName }: Props) {
+export function RunDetail({ run, tab, onTab, node, onNode: toUrl, flowName }: Props) {
+  // Without a URL to hold the open Node, opening one is only a switch to Logs.
+  const onNode = toUrl ?? (() => onTab(undefined))
   const { overlay: streamed, events } = useRun(run.id)
   const { limits, refresh } = useLimits(run.id, limitsVersion(events))
   const [loaded, setLoaded] = useState<RunFlow | { error: string }>()
   // A Node picked on the canvas or named in the URL, counted so picking the same one again opens its row again.
   const [pick, setPick] = useState<{ id: string; n: number } | undefined>(() => (node ? { id: node, n: 0 } : undefined))
 
-  // Back on Logs from Flow, the Node in the URL opens again.
-  const [shownTab, setShownTab] = useState(tab)
-  if (shownTab !== tab) {
-    setShownTab(tab)
-    if (tab !== "flow" && node) setPick(p => ({ id: node, n: (p?.n ?? 0) + 1 }))
+  // The Node this tab last put in the URL, so only a Node from elsewhere (a link, back) opens again.
+  const [reported, setReported] = useState<{ id?: string }>()
+  const report = (id: string | undefined) => { setReported({ id }); onNode(id) }
+
+  // Back on Logs from Flow, or sent to another Node, the URL's Node is the one open.
+  const [shown, setShown] = useState({ tab, node })
+  if (shown.tab !== tab || shown.node !== node) {
+    const back = shown.tab === "flow" && tab !== "flow"
+    const moved = shown.node !== node && !(reported && reported.id === node)
+    setShown({ tab, node })
+    if (reported) setReported(undefined)
+    if (toUrl && tab !== "flow" && (back || moved)) setPick(p => (node ? { id: node, n: (p?.n ?? 0) + 1 } : undefined))
   }
 
   useEffect(() => {
@@ -82,9 +91,9 @@ export function RunDetail({ run, tab, onTab, node, onNode = () => onTab(undefine
         </button>
       </div>
       {tab !== "flow"
-        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} onOpen={onNode} />
+        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} onOpen={report} />
         : flow
-          ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); onNode(id) }} />
+          ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); report(id) }} />
           : loaded
             ? <div className="grid min-h-0 flex-1 place-items-center"><p role="alert" className="text-sm text-error">Could not load this Run's Flow: {"error" in loaded && loaded.error}</p></div>
             : <div className="grid min-h-0 flex-1 place-items-center"><span className="loading loading-spinner" aria-label="Loading the Run's Flow" /></div>}

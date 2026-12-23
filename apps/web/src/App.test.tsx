@@ -16,7 +16,7 @@ let runs: RunSummary[] = []
 let folder: Folder | undefined
 let editor: { flowId?: string; onFlow(id: string | undefined): void } | undefined
 let flowsPage: { view: FlowsView; onView(view: FlowsView): void } | undefined
-let runsPage: { filter?: RunsFilter; runId?: string; compare?: [string, string]; tab?: RunTab; node?: string; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
+let runsPage: { filter?: RunsFilter; runId?: string; compare?: [string, string]; tab?: RunTab; node?: string; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined): void; onFilter(filter: RunsFilter | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
 
 vi.mock("./lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
 vi.mock("./lib/useFolder.ts", () => ({ useFolder: () => folder }))
@@ -34,7 +34,7 @@ vi.mock("./pages/FlowsPage.tsx", () => ({
   },
 }))
 vi.mock("./pages/RunsPage.tsx", () => ({
-  RunsPage: (props: { runId?: string; compare?: [string, string]; tab?: RunTab; node?: string; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void; nav: ReactNode }) => {
+  RunsPage: (props: { runId?: string; compare?: [string, string]; tab?: RunTab; node?: string; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined): void; onFilter(filter: RunsFilter | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void; nav: ReactNode }) => {
     runsPage = props
     return <main data-page="runs">{props.nav}</main>
   },
@@ -128,6 +128,12 @@ describe("App", () => {
     act(() => runsPage!.onNode(undefined))
     expect(location.hash).toBe("#/runs/r1")
     expect(history.length).toBe(entries)
+  })
+
+  it("keeps a Run's open Node when the list's filter changes", () => {
+    mount("#/runs/r1?node=build")
+    act(() => runsPage!.onFilter({ flow: "f1" }))
+    expect(location.hash).toBe("#/runs/r1?flow=f1&node=build")
   })
 
   it("keeps the questions on both pages", () => {

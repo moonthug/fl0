@@ -81,6 +81,8 @@ let host: HTMLDivElement
 let unmount = () => {}
 const onTab = vi.fn()
 const onNode = vi.fn()
+// Sets the URL's Node from outside, as a link or the browser's back would, without remounting.
+let urlNode: (id: string | undefined) => void = () => {}
 const scrolled = vi.fn()
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
@@ -111,6 +113,7 @@ async function mount(tab?: RunTab, props: Partial<RunSummary> = {}, node?: strin
   function Page() {
     const [shown, setShown] = useState(tab)
     const [open, setOpen] = useState(node)
+    urlNode = setOpen
 
     return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} node={open} onNode={id => { onNode(id); setOpen(id); setShown(undefined) }} flowName="Ticket to PR" />
   }
@@ -212,6 +215,48 @@ describe("RunDetail", () => {
     act(() => tabNamed("Logs").click())
     await act(async () => {})
     expect(expanded("plan")).toBe("true")
+  })
+
+  it("takes a hand-opened row out of the URL when the live Node moves on, so a trip to Flow and back follows the live Node", async () => {
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), line("build", "running"), line("ask", "running")]))
+    await mount(undefined, { status: "running" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" })
+    act(() => row("plan")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    expect(onNode).toHaveBeenLastCalledWith("plan")
+
+    send({ kind: "node.finished", nodeId: "build" }, { kind: "node.started", nodeId: "ask" })
+    expect(onNode).toHaveBeenLastCalledWith(undefined)
+
+    act(() => tabNamed("Flow").click())
+    act(() => tabNamed("Logs").click())
+    await act(async () => {})
+    expect(expanded("ask")).toBe("true")
+    expect(expanded("plan")).toBe("false")
+  })
+
+  it("keeps the URL's Node open while the Run's past Events replay", async () => {
+    await mount(undefined, {}, "plan")
+    failedRun()
+    await act(async () => {})
+    expect(expanded("plan")).toBe("true")
+    expect(expanded("build")).toBe("false")
+    expect(onNode).not.toHaveBeenCalledWith(undefined)
+  })
+
+  it("opens the row of a Node the URL changes to, and closes it when the URL drops it", async () => {
+    await mount(undefined, {}, "plan")
+    failedRun()
+    act(() => urlNode("build"))
+    await act(async () => {})
+    expect(expanded("build")).toBe("true")
+    expect(expanded("plan")).toBe("false")
+
+    act(() => urlNode(undefined))
+    act(() => row("build")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    act(() => urlNode("plan"))
+    expect(expanded("plan")).toBe("true")
+    act(() => urlNode(undefined))
+    expect(expanded("plan")).toBe("false")
   })
 
   it("switches tabs with L and F", async () => {

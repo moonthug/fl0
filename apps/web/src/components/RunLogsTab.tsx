@@ -62,16 +62,28 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   // When what the tab follows moves on, a row chosen before gives way to it.
   const following = live ? `live:${liveNode(overlay)}` : `ended:${failedNode(overlay)}`
   const [followed, setFollowed] = useState(following)
+  // Counts the rows given way, so the URL stops naming one that is no longer open.
+  const [gaveWay, setGaveWay] = useState(0)
   if (followed !== following) {
     setFollowed(following)
-    setChosen(undefined)
+    // The replay of the Run's past is not it moving on, so a row the URL names stays open through it.
+    const replaying = followed.endsWith(":undefined") || (followed.startsWith("ended:") && following.startsWith("ended:"))
+    if (!replaying) {
+      if (chosen?.id) setGaveWay(n => n + 1)
+      setChosen(undefined)
+    }
   }
+  useEffect(() => {
+    if (gaveWay) onOpen(undefined)
+    // onOpen changes with each render; only a row giving way matters here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gaveWay])
 
   // Each pick on the canvas opens its row, the same Node picked again included.
   const [focused, setFocused] = useState(focus)
   if (focused !== focus) {
     setFocused(focus)
-    if (focus) setChosen({ id: focus.id, picked: true })
+    setChosen(focus && { id: focus.id, picked: true })
   }
 
   const open = chosen ? chosen.id : auto
