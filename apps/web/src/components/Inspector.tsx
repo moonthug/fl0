@@ -3,6 +3,7 @@ import { Edge, portOf, RUN_SOURCE, providerOf, suggestKindOf, type Flow, type Fl
 import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
+import { edgeReads } from "../lib/templateSuggest.ts"
 import type { FlowPatch, RestoredFrom } from "../lib/draft.ts"
 import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type NodeLog, type RunSummary } from "../lib/runLog.ts"
 import { isActive } from "../lib/runList.ts"
@@ -268,8 +269,7 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
   const catalog = useCatalog()
   if (tab === "run") return <LastRun />
 
-  // A `when` is checked once the edge's source has finished, so it reads what its target could: the source and all before it.
-  const templates = { flow, nodeId: edge.to, catalog }
+  const templates = { flow, nodeId: edge.from, catalog, nodes: edgeReads(flow, edge.from) }
   const nodeIds = flow.nodes.map(n => n.id)
   // An edge's ends are node ids, so offer the nodes that exist rather than free text.
   const fields = edgeFields().map(f =>

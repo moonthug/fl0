@@ -38,13 +38,20 @@ describe("expressionSpans", () => {
     expect(refs("nodes.a.output.n+nodes.b.output.n")).toEqual(["nodes.a.output.n", "nodes.b.output.n"])
   })
 
+  it("skips a regex literal, quotes and all, but not division", () => {
+    expect(refs("$contains('text', /nodes.typo.output/)")).toEqual([])
+    expect(refs(`$match(run.id, /a"b/i) and nodes.a.output`)).toEqual(["run.id", "nodes.a.output"])
+    expect(refs("nodes.a.output.n / nodes.b.output.n")).toEqual(["nodes.a.output.n", "nodes.b.output.n"])
+    expect(refs("(nodes.a.output.n)/2 and /x/ ~> $f and nodes.b.output")).toEqual(["nodes.a.output.n", "nodes.b.output"])
+  })
+
   it("skips comments", () => {
     expect(refs("/* nodes.x.output */ run.id")).toEqual(["run.id"])
   })
 })
 
 describe("endsInLiteral", () => {
-  it.each([[`"nodes.`, true], [`"a" = 'b`, true], ["/* nodes", true], ["nodes.`pick-", true], [`"a" = nodes.`, false], ["nodes.`a-b`.", false], ["", false]])("reads %j as %j", (text, inside) => {
+  it.each([[`"nodes.`, true], [`"a" = 'b`, true], ["/* nodes", true], ["nodes.`pick-", true], ["$match(x, /nodes.", true], ["nodes.a.output.n / nodes.", false], [`"a" = nodes.`, false], ["nodes.`a-b`.", false], ["", false]])("reads %j as %j", (text, inside) => {
     expect(endsInLiteral(text)).toBe(inside)
   })
 })

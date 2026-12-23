@@ -16,7 +16,7 @@ vi.mock("../lib/api.ts", () => ({
 }))
 
 const at = { x: 0, y: 0 }
-// plan → pick → loop, with an edge from pick to loop that carries a `when`.
+// plan → pick → loop, with an edge from pick to loop that carries a `when`, and another branch, other → loop.
 const flow = Flow.parse({
   id: "expr",
   name: "Expr",
@@ -26,10 +26,12 @@ const flow = Flow.parse({
     { id: "plan", type: "agent", label: "Plan", prompt: "", output: { type: "object", properties: { files: { type: "number" }, items: { type: "array" } } }, ...at },
     { id: "pick", type: "decision", label: "Pick", mode: "expr", expr: "", ...at },
     { id: "loop", type: "subflow", label: "Loop", flow: "child", ...at },
+    { id: "other", type: "script", label: "Other", cmd: ["true"], ...at },
   ],
   edges: [
     { id: "a", from: "plan", to: "pick" },
     { id: "b", from: "pick", to: "loop", when: "" },
+    { id: "c", from: "other", to: "loop" },
   ],
 })
 
@@ -67,17 +69,20 @@ const setDoc = (view: EditorView, text: string) => act(() => view.dispatch({ cha
 const pause = () => new Promise(resolve => setTimeout(resolve, 150))
 
 describe("the expression editor", () => {
-  it.each<[string, Selection, string]>([
-    ["a Decision's Expression", { kind: "node", id: "pick" }, "Expression"],
-    ["an edge's when", { kind: "edge", id: "b" }, "When (JSONata)"],
-    ["a Subflow's each", { kind: "node", id: "loop" }, "Each"],
-  ])("edits %s in a CodeMirror box that says it's JSONata", async (_, selection, label) => {
+  it.each<[string, Selection, string, string]>([
+    ["a Decision's Expression", { kind: "node", id: "pick" }, "Expression", "nodes.review.output.approved"],
+    ["an edge's when", { kind: "edge", id: "b" }, "When (JSONata)", "output.approved = true"],
+    ["a Subflow's each", { kind: "node", id: "loop" }, "Each", "nodes.list.output.issues"],
+  ])("edits %s in a CodeMirror box that shows its own example and says it's JSONata", async (_, selection, label, example) => {
     const host = await render(selection)
     const view = editorOf(host, label)
 
     expect(view).toBeTruthy()
     expect(host.querySelector(`textarea#${view!.contentDOM.id}, input#${view!.contentDOM.id}`)).toBeNull()
-    expect(view!.dom.querySelector(".cm-placeholder")?.textContent).toContain("JSONata")
+    const hint = view!.dom.querySelector(".cm-placeholder")?.textContent
+    expect(hint).toContain(example)
+    expect(hint).toContain("JSONata")
+    expect(hint).not.toContain("files > 10")
   })
 
   it("marks a real node's path as known, a missing node's as unknown, and nothing in strings or JSONata's own words", async () => {
@@ -87,6 +92,7 @@ describe("the expression editor", () => {
 
     const marked = [...view.dom.querySelectorAll(".cm-template")].map(m => [m.textContent, m.classList.contains("cm-template-unknown")])
     expect(marked).toEqual([["nodes.plan.output.files", false], ["nodes.typo.output", true]])
+    expect(view.dom.querySelector(".cm-template-unknown")!.getAttribute("title")).toBe("No node typo in this Flow, so this reads nothing")
   })
 
   it("suggests the Flow's node ids after nodes. and picks one without braces", async () => {
@@ -118,6 +124,17 @@ describe("the expression editor", () => {
     })
 
     expect(currentCompletions(view.state).map(c => c.label).sort()).toEqual(["nodes", "run", "trigger"])
+  })
+
+  it("suggests on an edge's when the nodes its source can have run after, not another branch into its target", async () => {
+    const host = await render({ kind: "edge", id: "b" })
+    const view = editorOf(host, "When (JSONata)")!
+    await act(async () => {
+      view.dispatch({ changes: { from: 0, insert: "nodes." }, selection: { anchor: 6 }, userEvent: "input.type" })
+      await pause()
+    })
+
+    expect(currentCompletions(view.state).map(c => c.label).sort()).toEqual(["pick", "plan"])
   })
 
   it.each<[string, Selection, string, (f: FlowDraft["flow"]) => unknown]>([

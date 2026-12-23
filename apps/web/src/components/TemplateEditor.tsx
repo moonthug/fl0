@@ -31,6 +31,8 @@ const fromDraft = Annotation.define<boolean>()
 const recheck = StateEffect.define<null>()
 
 export const DEFAULT_HINT = "{{ for values from the run, Ctrl+Space for suggestions"
+// Follows a field's own example; a field without one gets the generic example in front.
+export const EXPRESSION_TAIL = "JSONata · Ctrl+Space for values"
 export const EXPRESSION_HINT = "JSONata, e.g. nodes.fix.output.files > 10 · Ctrl+Space for values"
 
 // A CodeMirror prompt editor with {{…}} suggestions, or with bare-path ones for a JSONata expression. It keeps no history of its own: the draft's undo covers it, one step per focus.
@@ -63,7 +65,7 @@ export function TemplateEditor({ id, label, value, context, invalid, tall, size 
         expression ? [] : autoClose,
         // On the body, so the inspector's later fields can't paint over the suggestions.
         tooltips({ parent: document.body }),
-        marks(() => new Set(latest.current.context.flow.nodes.map(n => n.id)), expression ? expressionSpans : templateSpans),
+        marks(() => new Set(latest.current.context.flow.nodes.map(n => n.id)), expression ? expressionSpans : templateSpans, expression ? missingNode : () => unknown),
         EditorView.updateListener.of(u => {
           if (u.docChanged && !u.transactions.some(t => t.annotation(fromDraft))) latest.current.onChange(u.state.doc.toString())
         }),
@@ -219,12 +221,14 @@ function deleteEmptyTemplate(view: EditorView): boolean {
 
 const reference = Decoration.mark({ class: "cm-template" })
 const unknown = Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: "validateFlow rejects this reference: no such node" } })
+// JSONata reads a missing node as nothing rather than failing, so the mark says what it reads, not what validation does.
+const missingNode = (ref: string) => Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: `No node ${ref.split(".")[1]} in this Flow, so this reads nothing` } })
 
-function marks(nodeIds: () => ReadonlySet<string>, spans: typeof templateSpans): Extension {
+function marks(nodeIds: () => ReadonlySet<string>, spans: typeof templateSpans, unknownMark: (ref: string) => Decoration): Extension {
   const build = (view: EditorView) => {
     const ids = nodeIds()
     const builder = new RangeSetBuilder<Decoration>()
-    for (const span of spans(view.state.doc.toString())) builder.add(span.from, span.to, isKnownRef(span.ref, ids) ? reference : unknown)
+    for (const span of spans(view.state.doc.toString())) builder.add(span.from, span.to, isKnownRef(span.ref, ids) ? reference : unknownMark(span.ref))
 
     return builder.finish()
   }

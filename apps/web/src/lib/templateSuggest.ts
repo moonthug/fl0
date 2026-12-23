@@ -1,4 +1,4 @@
-import { endsInLiteral, outputSchemaOf, RUN_FIELDS, TEMPLATE_ROOTS, triggerSchemaOf, upstreamOf, type Flow, type JsonSchema, type OutputCatalog, type TemplateRoot } from "@fl0/graph"
+import { endsInLiteral, outputSchemaOf, RUN_FIELDS, RUN_SOURCE, TEMPLATE_ROOTS, triggerSchemaOf, upstreamOf, type Flow, type JsonSchema, type OutputCatalog, type TemplateRoot } from "@fl0/graph"
 
 // `more` means the suggestion has fields of its own, so picking it goes on to a "." rather than closing the template.
 export type Suggestion = { label: string; detail?: string; info?: string; more: boolean }
@@ -6,7 +6,16 @@ export type Suggestion = { label: string; detail?: string; info?: string; more: 
 // `from` is where in the path the part being typed starts: what the suggestions replace.
 export type Suggestions = { from: number; options: Suggestion[] }
 
-export type TemplateContext = { flow: Flow; nodeId: string; catalog?: OutputCatalog }
+// `nodes` names the nodes a reference may read when they aren't those upstream of `nodeId`, as on an edge.
+export type TemplateContext = { flow: Flow; nodeId: string; catalog?: OutputCatalog; nodes?: readonly string[] }
+
+// An edge's `when` is weighed once its source has finished, so it reads the source and what ran before it; the Run's error edge can follow any node.
+export function edgeReads(flow: Flow, from: string): string[] {
+  if (from === RUN_SOURCE) return flow.nodes.map(n => n.id)
+  const before = new Set(upstreamOf(flow, from).map(n => n.id))
+
+  return flow.nodes.filter(n => n.id === from || before.has(n.id)).map(n => n.id)
+}
 
 // The path typed so far inside an unclosed {{ before the cursor, or undefined when the cursor isn't in one.
 export function openTemplate(before: string): string | undefined {
@@ -29,10 +38,12 @@ export function openExpression(before: string): string | undefined {
   return path.includes(".") && !(TEMPLATE_ROOTS as readonly string[]).includes(root) ? undefined : path
 }
 
-// JSONata reads a name with a dash, as a node id may have, only in backticks.
+// JSONata reads a name with a dash, as a node id may have, or one of its own words, only in backticks.
 export function quoteName(name: string): string {
-  return /^[A-Za-z_]\w*$/.test(name) ? name : `\`${name}\``
+  return /^[A-Za-z_]\w*$/.test(name) && !JSONATA_WORDS.has(name) ? name : `\`${name}\``
 }
+
+const JSONATA_WORDS = new Set(["and", "or", "in", "true", "false", "null", "function"])
 
 const ROOT_ABOUT: Record<TemplateRoot, Omit<Suggestion, "label" | "more">> = {
   trigger: { detail: "payload", info: "What started this Run" },
@@ -77,7 +88,7 @@ export function infoOf(type: string | undefined, about: string | undefined): str
 }
 
 // What may follow `path` (everything up to its last dot) for the node being edited.
-export function suggest({ flow, nodeId, catalog = {} }: TemplateContext, path: string): Suggestions {
+export function suggest({ flow, nodeId, catalog = {}, nodes }: TemplateContext, path: string): Suggestions {
   const parts = path.split(".")
   const from = path.length - parts.at(-1)!.length
   const [root, ...rest] = parts.slice(0, -1)
@@ -91,7 +102,9 @@ export function suggest({ flow, nodeId, catalog = {} }: TemplateContext, path: s
 
     const [id, key, ...inside] = rest
     if (id === undefined) {
-      return upstreamOf(flow, nodeId).map(n => ({ label: n.id, detail: n.type, info: `${n.label || n.id} · ${n.type} node`, more: true }))
+      const readable = nodes ? flow.nodes.filter(n => nodes.includes(n.id)) : upstreamOf(flow, nodeId)
+
+      return readable.map(n => ({ label: n.id, detail: n.type, info: `${n.label || n.id} · ${n.type} node`, more: true }))
     }
 
     const node = flow.nodes.find(n => n.id === id)

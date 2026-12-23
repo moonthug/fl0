@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Flow, type OutputCatalog } from "@fl0/graph"
-import { closesBraces, emptyTemplate, fieldsAt, openExpression, openTemplate, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
+import { closesBraces, edgeReads, emptyTemplate, fieldsAt, openExpression, openTemplate, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
 
 const at = { x: 0, y: 0 }
 
@@ -76,6 +76,18 @@ describe("quoteName", () => {
   it("backticks a name JSONata can't read bare", () => {
     expect(quoteName("plan")).toBe("plan")
     expect(quoteName("pick-model")).toBe("`pick-model`")
+    expect(["and", "or", "in", "true", "false", "null", "function"].map(quoteName)).toEqual(["`and`", "`or`", "`in`", "`true`", "`false`", "`null`", "`function`"])
+  })
+})
+
+describe("suggest for an edge", () => {
+  it("offers only the nodes an edge's source can have run after, not another branch into its target", () => {
+    expect(suggest({ flow, nodeId: "post", nodes: edgeReads(flow, "fix") }, "nodes.").options.map(o => o.label)).toEqual(["start", "plan", "fix", "test"])
+    expect(suggest({ flow, nodeId: "post", nodes: edgeReads(flow, "pick") }, "nodes.").options.map(o => o.label)).toEqual(["pick"])
+  })
+
+  it("offers every node on the Run's error edge, which any of them can fail into", () => {
+    expect(edgeReads(flow, "run")).toEqual(flow.nodes.map(n => n.id))
   })
 })
 
