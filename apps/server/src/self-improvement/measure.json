@@ -1,0 +1,355 @@
+{
+  "id": "self-improvement-measure",
+  "name": "Self Improvement: measure each experiment",
+  "version": 1,
+  "policy": {
+    "budgetUsd": 2,
+    "maxAgents": 1,
+    "maxRuns": 1,
+    "guard": [],
+    "protect": [
+      "flows/self-improvement*.json",
+      "library/**",
+      "packages/engine/src/guard*.ts",
+      "packages/engine/src/executors/agent.ts"
+    ]
+  },
+  "workspace": {
+    "type": "shared"
+  },
+  "nodes": [
+    {
+      "id": "settled",
+      "label": "A version reaches 10 Runs",
+      "x": 0,
+      "y": 0,
+      "join": "any",
+      "type": "trigger",
+      "source": "adapter",
+      "adapter": "fl0",
+      "event": "version.settled",
+      "config": {
+        "runs": "10"
+      }
+    },
+    {
+      "id": "start",
+      "label": "Measure by hand: flow=<id> version=<n>",
+      "x": 0,
+      "y": 150,
+      "join": "any",
+      "type": "trigger",
+      "source": "manual"
+    },
+    {
+      "id": "scorecard",
+      "label": "The Flow's scorecard",
+      "x": 300,
+      "y": 75,
+      "join": "any",
+      "type": "store",
+      "adapter": "fl0",
+      "op": "scorecard",
+      "args": {
+        "flow": "{{trigger.flow}}"
+      }
+    },
+    {
+      "id": "versions",
+      "label": "When each version was saved",
+      "x": 600,
+      "y": 75,
+      "join": "any",
+      "type": "store",
+      "adapter": "fl0",
+      "op": "flowVersions",
+      "args": {
+        "flow": "{{trigger.flow}}",
+        "limit": "100"
+      }
+    },
+    {
+      "id": "experiments",
+      "label": "The experiments, read whole",
+      "x": 900,
+      "y": 75,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "listIssues",
+      "args": {
+        "project": "FL0",
+        "label": "self-improvement",
+        "whole": "true",
+        "anonymous": "true"
+      }
+    },
+    {
+      "id": "pick",
+      "label": "The experiment this version measures",
+      "x": 1200,
+      "y": 75,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "(\n  $flow := $string(trigger.flow);\n  $v := $number($string(trigger.version));\n  $tag := $flow & \"@\" & $string($v);\n  $lines := function($s) { [$map($split($exists($s) ? $s : \"\", \"\\n\"), function($l) { $trim($replace($l, /[*`]/, \"\")) })] };\n  $field := function($s, $name) { $substringAfter($lines($s)[$substring($, 0, $length($name) + 2) = $name & \": \"][0], $name & \": \") };\n  $measured := function($i, $what) { $count($i.comments[$what in $lines(body)]) > 0 };\n  $rows := nodes.scorecard.output.rows;\n  $combine := function($rs) { $count($rs) > 0 ? {\n    \"flowVersion\": $rs[0].flowVersion,\n    \"runs\": $sum($rs.runs),\n    \"succeeded\": $sum($rs.statuses.succeeded),\n    \"totalCostUsd\": $sum($rs.totalCostUsd),\n    \"rows\": $rs\n  } };\n  $after := $combine([$rows[flowVersion = $v]]);\n  $before := $combine([$rows[flowVersion = $max($rows[flowVersion < $v].flowVersion)]]);\n  $runs := $after ? $after.runs : 0;\n  $vs := nodes.versions.output.versions;\n  $saved := $vs[version = $v].savedAt;\n  $savedBefore := $vs[version = $max($vs[version < $v].version)].savedAt;\n  /* Tickets made before step 5 ticketed other kinds have no Kind line, and were all code fixes. */\n  $kindOf := function($i) { $exists($field($i.description, \"Kind\")) ? $field($i.description, \"Kind\") : \"code\" };\n  $done := function($i) { $measured($i, \"Measured: \" & $tag) or $measured($i, \"Not compared: \" & $tag) or ($runs < 10 and $measured($i, \"Too soon: \" & $tag)) };\n  $issues := nodes.experiments.output.issues;\n  $byVersion := [$issues[(\"Version: \" & $tag) in $lines(description) and $not($done($))]];\n  $byDone := [$issues[\n    state = \"completed\"\n    and $kindOf($) = \"code\"\n    and (\"Found by Self Improvement in Flow \" & $flow & \".\") in $lines(description)\n    and $count($lines(description)[$substring($, 0, 9) = \"Version: \"]) = 0\n    and $exists($saved) and $exists(completedAt) and completedAt < $saved\n    and ($not($exists($savedBefore)) or completedAt > $savedBefore)\n    and $not($done($))\n  ]];\n  $ticket := $count($byVersion) > 0 ? $byVersion[0] : $sort($byDone, function($a, $b) { $a.completedAt > $b.completedAt })[0];\n  $success := function($r) { $r.runs > 0 ? $round($r.succeeded / $r.runs, 4) : 0 };\n  $cps := function($r) { $r.succeeded > 0 ? $round($r.totalCostUsd / $r.succeeded, 4) : null };\n  $pct := function($x) { $formatNumber($x * 100, \"0\") & \"%\" };\n  $usd := function($x) { $type($x) = \"number\" ? \"$\" & $formatNumber($x, \"0.00\") : \"no success\" };\n  $sb := $before ? $success($before) : null;\n  $sa := $after ? $success($after) : 0;\n  $cb := $before ? $cps($before) : null;\n  $ca := $after ? $cps($after) : null;\n  $worse := $exists($before) and (\n    $sa < $sb\n    or ($type($ca) != \"number\" and $type($cb) = \"number\")\n    or ($type($ca) = \"number\" and $type($cb) = \"number\" and $ca > $cb)\n  );\n  $ticket ? {\n    \"key\": $ticket.key,\n    \"title\": $ticket.title,\n    \"kind\": $kindOf($ticket),\n    \"comparable\": $exists($before),\n    \"baseline\": $field($ticket.description, \"Baseline\"),\n    \"evidence\": $field($ticket.description, \"Evidence\"),\n    \"flow\": $flow,\n    \"version\": $v,\n    \"tag\": $tag,\n    \"runs\": $runs,\n    \"settled\": $after.rows,\n    \"previous\": $before.rows,\n    \"successBefore\": $sb,\n    \"successAfter\": $sa,\n    \"costPerSuccessBefore\": $cb,\n    \"costPerSuccessAfter\": $ca,\n    \"worse\": $worse,\n    \"figures\": $before\n      ? \"success \" & $pct($sb) & \" → \" & $pct($sa) & \", cost per success \" & $usd($cb) & \" → \" & $usd($ca) & \", over \" & $string($runs) & \" Runs of v\" & $string($v) & \" against v\" & $string($before.flowVersion) & \".\"\n      : \"success \" & $pct($sa) & \", cost per success \" & $usd($ca) & \", over \" & $string($runs) & \" Runs of v\" & $string($v) & \", with no earlier version to compare.\"\n  } : false\n)"
+    },
+    {
+      "id": "none",
+      "label": "Nothing left to measure",
+      "x": 1200,
+      "y": 300,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "No experiment left to measure on {{trigger.flow}}@{{trigger.version}}."
+    },
+    {
+      "id": "enough",
+      "label": "10 Runs or more?",
+      "x": 1500,
+      "y": 75,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.pick.output.runs >= 10"
+    },
+    {
+      "id": "soon",
+      "label": "Too soon",
+      "x": 1500,
+      "y": 300,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{nodes.pick.output.key}}",
+        "body": "Self Improvement: too soon to measure `{{nodes.pick.output.tag}}`: {{nodes.pick.output.runs}} of 10 Runs have finished.\n\nToo soon: {{nodes.pick.output.tag}}"
+      }
+    },
+    {
+      "id": "comparable",
+      "label": "An earlier version to compare?",
+      "x": 1800,
+      "y": 75,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.pick.output.comparable"
+    },
+    {
+      "id": "uncompared",
+      "label": "Nothing to compare",
+      "x": 1800,
+      "y": 300,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{nodes.pick.output.key}}",
+        "body": "Self Improvement: can't measure `{{nodes.pick.output.tag}}` yet: there is no earlier version with Runs to compare it with. {{nodes.pick.output.figures}}\n\nNot compared: {{nodes.pick.output.tag}}"
+      }
+    },
+    {
+      "id": "compare",
+      "label": "Compare with the baseline",
+      "x": 1800,
+      "y": 75,
+      "join": "any",
+      "type": "agent",
+      "prompt": "You measure one experiment of fl0's Self Improvement: a fix to the Flow `{{nodes.pick.output.flow}}`, shipped in or before version {{nodes.pick.output.version}}, which has now finished {{nodes.pick.output.runs}} Runs.\n\nThe ticket's evidence, from before the fix:\n{{nodes.pick.output.evidence}}\n\nThe ticket's baseline, the figure the fix should move:\n{{nodes.pick.output.baseline}}\n\nThe settled version's scorecard row:\n{{nodes.pick.output.settled}}\n\nThe row of the version before it, if any:\n{{nodes.pick.output.previous}}\n\nSuccess is succeeded Runs over Runs; cost per success is what all its Runs cost over succeeded Runs. Measured: {{nodes.pick.output.figures}} The verdict is already set by those figures: revert when success fell or cost per success rose, else kept. It is `{{nodes.pick.output.worse}}` that this version is worse.\n\nWrite `summary`: two or three sentences in Markdown on what changed against the baseline, which endings grew or shrank, and how far 10 Runs can be trusted. Never name a person: say `a person` or name the Flow, Node or ticket instead.",
+      "skills": [],
+      "tools": [],
+      "output": {
+        "type": "object",
+        "required": [
+          "summary"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "maxTurns": 2,
+      "budgetUsd": 0.25,
+      "session": "fresh"
+    },
+    {
+      "id": "verdict",
+      "label": "Worse than before?",
+      "x": 2100,
+      "y": 75,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "(\n  $p := nodes.pick.output;\n  $p.worse ? {\n    \"issues\": [$merge([{\n      \"title\": \"Revert \" & $p.title,\n      \"description\": \"Self Improvement measured experiment \" & $p.key & \" on \" & $p.tag & \", and it made the Flow worse: \" & $p.figures & \"\\n\\n\" & nodes.compare.output.summary & \"\\n\\n**Kind:** \" & $p.kind & \"\\n\\n**Flow:** `\" & $p.flow & \"`\\n\\n**Experiment:** \" & $p.key\n    }, $p.kind = \"code\" ? { \"delegate\": \"fl0-bot\" } : {}])]\n  } : false\n)"
+    },
+    {
+      "id": "kept",
+      "label": "Comment kept",
+      "x": 2100,
+      "y": 300,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{nodes.pick.output.key}}",
+        "body": "Self Improvement: kept. {{nodes.pick.output.figures}}\n\n{{nodes.compare.output.summary}}\n\nMeasured: {{nodes.pick.output.tag}}"
+      }
+    },
+    {
+      "id": "revert",
+      "label": "Ticket the revert",
+      "x": 2400,
+      "y": 75,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "createIssues",
+      "args": {
+        "project": "FL0",
+        "issues": "{{nodes.verdict.output.issues}}",
+        "labels": "self-improvement",
+        "state": "backlog"
+      }
+    },
+    {
+      "id": "reverted",
+      "label": "Comment revert",
+      "x": 2700,
+      "y": 75,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{nodes.pick.output.key}}",
+        "body": "Self Improvement: revert. {{nodes.pick.output.figures}}\n\n{{nodes.compare.output.summary}}\n\nRevert ticket: {{nodes.revert.output.issues.0.key}}\n\nMeasured: {{nodes.pick.output.tag}}"
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "settled-scorecard",
+      "from": "settled",
+      "to": "scorecard",
+      "port": "out"
+    },
+    {
+      "id": "start-scorecard",
+      "from": "start",
+      "to": "scorecard",
+      "port": "out"
+    },
+    {
+      "id": "scorecard-versions",
+      "from": "scorecard",
+      "to": "versions",
+      "port": "out"
+    },
+    {
+      "id": "versions-experiments",
+      "from": "versions",
+      "to": "experiments",
+      "port": "out"
+    },
+    {
+      "id": "experiments-pick",
+      "from": "experiments",
+      "to": "pick",
+      "port": "out"
+    },
+    {
+      "id": "pick-enough",
+      "from": "pick",
+      "to": "enough",
+      "port": "yes"
+    },
+    {
+      "id": "pick-none",
+      "from": "pick",
+      "to": "none",
+      "port": "no"
+    },
+    {
+      "id": "enough-comparable",
+      "from": "enough",
+      "to": "comparable",
+      "port": "yes"
+    },
+    {
+      "id": "comparable-compare",
+      "from": "comparable",
+      "to": "compare",
+      "port": "yes"
+    },
+    {
+      "id": "comparable-uncompared",
+      "from": "comparable",
+      "to": "uncompared",
+      "port": "no"
+    },
+    {
+      "id": "enough-soon",
+      "from": "enough",
+      "to": "soon",
+      "port": "no"
+    },
+    {
+      "id": "compare-verdict",
+      "from": "compare",
+      "to": "verdict",
+      "port": "out"
+    },
+    {
+      "id": "verdict-revert",
+      "from": "verdict",
+      "to": "revert",
+      "port": "yes"
+    },
+    {
+      "id": "verdict-kept",
+      "from": "verdict",
+      "to": "kept",
+      "port": "no"
+    },
+    {
+      "id": "revert-reverted",
+      "from": "revert",
+      "to": "reverted",
+      "port": "out"
+    },
+    {
+      "id": "soon-experiments",
+      "from": "soon",
+      "to": "experiments",
+      "port": "out",
+      "maxTraversals": 20
+    },
+    {
+      "id": "uncompared-experiments",
+      "from": "uncompared",
+      "to": "experiments",
+      "port": "out",
+      "maxTraversals": 20
+    },
+    {
+      "id": "kept-experiments",
+      "from": "kept",
+      "to": "experiments",
+      "port": "out",
+      "maxTraversals": 20
+    },
+    {
+      "id": "reverted-experiments",
+      "from": "reverted",
+      "to": "experiments",
+      "port": "out",
+      "maxTraversals": 20
+    }
+  ]
+}

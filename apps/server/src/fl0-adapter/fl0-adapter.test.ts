@@ -176,8 +176,8 @@ describe("the fl0 adapter's ops", () => {
     s.finish("b", "failed")
 
     expect(await call(s.fl0, "scorecard", { flow: "widgets" })).toMatchObject({ rows: [
-      { flowVersion: 1, runs: 1, statuses: { succeeded: 1 }, costUsd: { median: 1 }, prs: { runs: 1, merged: 1 } },
-      { flowVersion: 2, runs: 1, statuses: { failed: 1 } },
+      { flowVersion: 1, runs: 1, statuses: { succeeded: 1 }, costUsd: { median: 1 }, totalCostUsd: 1, prs: { runs: 1, merged: 1 } },
+      { flowVersion: 2, runs: 1, statuses: { failed: 1 }, totalCostUsd: 0 },
     ] })
   })
 

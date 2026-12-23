@@ -1,0 +1,454 @@
+// @vitest-environment happy-dom
+import { act, useState } from "react"
+import { createRoot } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Flow } from "@fl0/graph"
+import type { LimitChange, LimitsInForce, RunFlow, SetLimitsResult } from "../lib/api.ts"
+import { emptyFlow } from "../lib/draft.ts"
+import type { LogPage, NodeLine } from "../lib/logs.ts"
+import type { RunSummary } from "../lib/runLog.ts"
+import type { RunTab } from "../lib/route.ts"
+import { emptyOverlay } from "../lib/runOverlay.ts"
+import { RunDetail } from "./RunDetail.tsx"
+import { RunLogsTab } from "./RunLogsTab.tsx"
+
+// So act() flushes React's work in this test environment.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const runFlow = vi.fn<(id: string) => Promise<RunFlow>>()
+const limits = vi.fn<(id: string) => Promise<LimitsInForce>>()
+const answer = vi.fn()
+const setLimits = vi.fn<(id: string, change: LimitChange) => Promise<SetLimitsResult>>()
+vi.mock("../lib/api.ts", () => ({
+  api: {
+    runFlow: (id: string) => runFlow(id),
+    catalog: () => new Promise(() => {}),
+    limits: (id: string) => limits(id),
+    answer: (...args: unknown[]) => answer(...args),
+    setLimits: (id: string, change: LimitChange) => setLimits(id, change),
+  },
+  socketUrl: (id: string) => `ws://test/ws/runs/${id}`,
+}))
+
+const logs = vi.fn<() => Promise<LogPage>>()
+vi.mock("../lib/logs.ts", async importOriginal => ({ ...(await importOriginal<typeof import("../lib/logs.ts")>()), fetchLogs: () => logs() }))
+
+const canvasProps = vi.fn()
+vi.mock("./RunCanvas.tsx", () => ({
+  RunCanvas: (props: { run: RunSummary; onPickNode?: (id: string) => void; overlay?: unknown; loaded?: unknown }) => {
+    canvasProps(props)
+
+    return (
+      <div data-testid="canvas">
+        {props.run.id}
+        <button type="button" onClick={() => props.onPickNode?.("build")}>pick build</button>
+        <button type="button" onClick={() => props.onPickNode?.("ask")}>pick ask</button>
+      </div>
+    )
+  },
+}))
+
+class FakeSocket {
+  static all: FakeSocket[] = []
+  onmessage?: (m: { data: string }) => void
+  onopen?: () => void
+  onclose?: () => void
+  constructor(readonly url: string) { FakeSocket.all.push(this) }
+  close() {}
+  send(e: Record<string, unknown>) { this.onmessage?.({ data: JSON.stringify({ runId: "r1", seq: 0, at: "2026-12-17T10:00:00.000Z", ...e }) }) }
+}
+
+const flow: Flow = {
+  ...emptyFlow(),
+  id: "f",
+  name: "Ticket to PR",
+  nodes: [
+    { id: "plan", type: "script", label: "Plan it", cmd: ["true"], x: 0, y: 0 },
+    { id: "build", type: "script", label: "Build it", cmd: ["true"], x: 300, y: 0 },
+    { id: "ask", type: "human", label: "Ask", question: "Ship it?", x: 600, y: 0 },
+  ] as Flow["nodes"],
+  edges: [],
+}
+
+const line = (nodeId: string, state: NodeLine["state"], reason?: string): NodeLine => ({ nodeId, label: nodeId, type: "script", state, costUsd: 0.1, attempts: 1, ...(reason && { reason }) })
+const page = (status: string, nodes: NodeLine[]): LogPage => ({
+  items: [{ kind: "run", at: 1, run: { id: "r1", flowId: "f", status, startedAt: "2026-12-17T10:00:00.000Z", costUsd: 0.2, quiet: false }, nodes }],
+})
+
+const run: RunSummary = { id: "r1", flowId: "f", flowVersion: 3, status: "failed", startedAt: "2026-12-17T10:00:00.000Z", subject: "FL0-35 Live run overlay" }
+
+let host: HTMLDivElement
+let unmount = () => {}
+const onTab = vi.fn()
+const scrolled = vi.fn()
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
+  vi.stubGlobal("WebSocket", FakeSocket)
+  FakeSocket.all = []
+  runFlow.mockReset().mockResolvedValue({ flow, exact: true } as RunFlow)
+  limits.mockReset().mockReturnValue(new Promise(() => {}))
+  logs.mockReset().mockResolvedValue(page("failed", [line("plan", "finished"), line("build", "failed", "tests red")]))
+  answer.mockReset()
+  canvasProps.mockReset()
+  setLimits.mockReset()
+  onTab.mockReset()
+  scrolled.mockReset()
+  Element.prototype.scrollIntoView = scrolled
+})
+afterEach(() => {
+  unmount()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+async function mount(tab?: RunTab, props: Partial<RunSummary> = {}) {
+  host = document.createElement("div")
+  document.body.append(host)
+  const root = createRoot(host)
+  // Holds the tab as the URL would, so switching tabs re-renders.
+  function Page() {
+    const [shown, setShown] = useState(tab)
+
+    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} flowName="Ticket to PR" />
+  }
+  await act(async () => root.render(<Page />))
+  unmount = () => { act(() => root.unmount()); host.remove() }
+}
+
+const runSocket = () => FakeSocket.all.find(s => s.url.includes("/ws/runs/"))!
+const logsSocket = () => FakeSocket.all.findLast(s => s.url.includes("/ws/logs"))!
+const expanded = (id: string) => row(id)!.querySelector("button[aria-expanded]")!.getAttribute("aria-expanded")
+const send = (...events: Record<string, unknown>[]) => act(() => {
+  for (const e of events) runSocket().send(e)
+  vi.advanceTimersByTime(20)
+})
+const tabNamed = (name: string) => [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith(name))!
+const row = (id: string) => host.querySelector<HTMLElement>(`li[data-node="${id}"]`)
+const failedRun = () => send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" }, { kind: "node.failed", nodeId: "build", error: "tests red" }, { kind: "run.finished", status: "failed" })
+
+describe("RunDetail", () => {
+  it("opens on the Logs tab, with the Run's Node rows", async () => {
+    await mount()
+    expect(tabNamed("Logs").getAttribute("aria-selected")).toBe("true")
+    expect(tabNamed("Flow").getAttribute("aria-selected")).toBe("false")
+    expect(row("plan")).not.toBeNull()
+    expect(row("build")?.textContent).toContain("tests red")
+    expect(host.querySelector("[data-testid=canvas]")).toBeNull()
+  })
+
+  it("shows the canvas and no Node rows on the Flow tab", async () => {
+    await mount("flow")
+    expect(tabNamed("Flow").getAttribute("aria-selected")).toBe("true")
+    expect(host.querySelector("[data-testid=canvas]")).not.toBeNull()
+    expect(row("plan")).toBeNull()
+  })
+
+  it("asks for the other tab when one is clicked", async () => {
+    await mount()
+    act(() => tabNamed("Flow").click())
+    expect(onTab).toHaveBeenCalledWith("flow")
+  })
+
+  it("hands the canvas the Run and Flow it already read, so the Flow tab reads neither again", async () => {
+    await mount("flow")
+    failedRun()
+    const last = canvasProps.mock.calls.at(-1)![0]
+    expect(last.overlay.status).toBe("failed")
+    expect(last.loaded.flow).toEqual(flow)
+    expect(runFlow).toHaveBeenCalledTimes(1)
+  })
+
+  it("jumps to a Node's row on the Logs tab, open and scrolled to, each time it is clicked on the canvas", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    await mount("flow")
+    const pick = () => act(() => host.querySelector<HTMLButtonElement>("[data-testid=canvas] button")!.click())
+    const expanded = () => row("build")!.querySelector("button[aria-expanded]")!.getAttribute("aria-expanded")
+    pick()
+    await act(async () => {})
+    expect(onTab).toHaveBeenLastCalledWith(undefined)
+    expect(expanded()).toBe("true")
+    expect(row("build")!.dataset.highlight).toBe("true")
+    expect(scrolled).toHaveBeenCalled()
+
+    // Closed by hand, then picked on the canvas again: it opens again.
+    act(() => row("build")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    expect(expanded()).toBe("false")
+    act(() => tabNamed("Flow").click())
+    scrolled.mockClear()
+    pick()
+    await act(async () => {})
+    expect(expanded()).toBe("true")
+    expect(scrolled).toHaveBeenCalled()
+  })
+
+  it("opens a failed Run with its failing Node's row open and scrolled to", async () => {
+    await mount()
+    failedRun()
+    const build = row("build")!
+    expect(build.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("true")
+    expect(build.dataset.highlight).toBe("true")
+    expect(scrolled).toHaveBeenCalled()
+    // The Node log drawer's content, in the row: what the Node's attempt did.
+    expect(build.querySelector(":scope > div")?.textContent).toContain("failed")
+    expect(row("plan")!.querySelector(":scope > div")).toBeNull()
+    expect(row("plan")!.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("opens and closes any Node's row in place", async () => {
+    await mount()
+    failedRun()
+    const plan = row("plan")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!
+    act(() => plan.click())
+    expect(plan.getAttribute("aria-expanded")).toBe("true")
+    act(() => plan.click())
+    expect(plan.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("has no Run panel and no Node log drawer", async () => {
+    await mount()
+    failedRun()
+    expect(host.querySelector('[aria-label="Run"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Node log"]')).toBeNull()
+  })
+
+  it("badges the Logs tab with how many Nodes failed", async () => {
+    await mount()
+    failedRun()
+    expect(tabNamed("Logs").textContent).toContain("1 failed")
+  })
+
+  it("badges the Logs tab when a Human Node asks, and shows its question with a way to answer in its row", async () => {
+    logs.mockResolvedValue(page("waiting", [line("plan", "finished"), { ...line("ask", "waiting"), type: "human" }]))
+    await mount(undefined, { status: "waiting" })
+    send(
+      { kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 },
+      { kind: "node.started", nodeId: "ask" },
+      { kind: "node.waiting", nodeId: "ask", question: "Ship it?", until: "2026-12-18T10:00:00.000Z", options: { kind: "choice", choices: ["yes", "no"] } },
+    )
+    expect(tabNamed("Logs").textContent).toContain("asks")
+    expect(tabNamed("Logs").textContent).not.toContain("failed")
+    const ask = row("ask")!
+    expect(ask.textContent).toContain("Ship it?")
+    const yes = [...ask.querySelectorAll("button")].find(b => b.textContent === "yes")
+    expect(yes).toBeDefined()
+    answer.mockResolvedValue({ ok: true })
+    await act(async () => yes!.click())
+    expect(answer).toHaveBeenCalledWith("r1", "ask", "yes")
+  })
+
+  it("follows the live Node while the Run goes", async () => {
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), line("build", "running")]))
+    await mount(undefined, { status: "running" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" })
+    expect(row("build")!.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("true")
+    expect(row("plan")!.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("false")
+  })
+
+  it("reads the Logs once more when the Run finishes, so the rows show how it ended", async () => {
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), line("build", "running")]))
+    await mount(undefined, { status: "running" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" })
+    expect(row("build")!.textContent).not.toContain("tests red")
+
+    logs.mockResolvedValue(page("failed", [line("plan", "finished"), line("build", "failed", "tests red")]))
+    send({ kind: "node.failed", nodeId: "build", error: "tests red" }, { kind: "run.finished", status: "failed" })
+    await act(async () => {})
+    expect(row("build")!.textContent).toContain("tests red")
+  })
+
+  it("sets a retried Run's failure aside: no failed badge, a status that isn't failed, and Stop", async () => {
+    await mount()
+    failedRun()
+    expect(tabNamed("Logs").textContent).toContain("1 failed")
+    send({ kind: "run.retried", from: "build", by: "alex" })
+    await act(async () => {})
+    expect(tabNamed("Logs").textContent).not.toContain("failed")
+    const header = host.querySelector("header")!
+    expect(header.textContent).not.toContain("failed")
+    expect(header.textContent).toContain("running")
+    expect(header.querySelector('button[aria-label="Stop"]')).not.toBeNull()
+  })
+
+  it("follows the live Node again once it moves on from a row opened by hand, and opens the failing Node when the Run fails", async () => {
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), line("build", "running"), line("ask", "running")]))
+    await mount(undefined, { status: "running" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" })
+    expect(expanded("build")).toBe("true")
+
+    act(() => row("plan")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    expect(expanded("plan")).toBe("true")
+    expect(expanded("build")).toBe("false")
+
+    send({ kind: "node.finished", nodeId: "build" }, { kind: "node.started", nodeId: "ask" })
+    expect(expanded("ask")).toBe("true")
+    expect(expanded("plan")).toBe("false")
+
+    act(() => row("plan")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    send({ kind: "node.failed", nodeId: "ask", error: "no answer" }, { kind: "run.finished", status: "failed" })
+    expect(expanded("ask")).toBe("true")
+    expect(expanded("plan")).toBe("false")
+  })
+
+  it("opens a row for a Node the Run never reached when it is picked on the canvas", async () => {
+    await mount("flow")
+    failedRun()
+    act(() => [...host.querySelectorAll<HTMLButtonElement>("[data-testid=canvas] button")].find(b => b.textContent === "pick ask")!.click())
+    await act(async () => {})
+    expect(expanded("ask")).toBe("true")
+    expect(row("ask")!.textContent).toContain("not reached")
+    expect(row("ask")!.textContent).toContain("Not reached in this Run.")
+  })
+
+  it("starts the question's form afresh when a Human Node asks again on a later pass", async () => {
+    logs.mockResolvedValue(page("waiting", [{ ...line("ask", "waiting"), type: "human" }]))
+    await mount(undefined, { status: "waiting" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "ask" }, { kind: "node.waiting", nodeId: "ask", question: "Ship it?", until: "2026-12-18T10:00:00.000Z" })
+    const answer = () => row("ask")!.querySelector<HTMLTextAreaElement>('textarea[aria-label="Your answer"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(answer(), "yes, ship")
+      answer().dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(answer().value).toBe("yes, ship")
+
+    send({ kind: "node.finished", nodeId: "ask" }, { kind: "node.started", nodeId: "ask" }, { kind: "node.waiting", nodeId: "ask", question: "Ship it?", until: "2026-12-19T10:00:00.000Z" })
+    expect(answer().value).toBe("")
+  })
+
+  it("folds a retried Run's events: its header, failed badge and Logs show the pass after the retry", async () => {
+    await mount()
+    failedRun()
+    expect(tabNamed("Logs").textContent).toContain("1 failed")
+    expect(expanded("build")).toBe("true")
+
+    send({ kind: "run.retried", from: "plan", by: "sam" }, { kind: "node.started", nodeId: "plan" })
+    await act(async () => {})
+    const header = host.querySelector("header")!
+    expect(header.querySelector(".badge-xs")?.textContent).toBe("running")
+    expect(tabNamed("Logs").textContent).not.toContain("failed")
+    expect(expanded("plan")).toBe("true")
+
+    // The Logs stream sends the Run as it goes again, which replaces the failed copy.
+    act(() => logsSocket().send({ entries: [{ ...page("running", [line("plan", "running")]).items[0]!, seq: 99 }] } as never))
+    expect(row("build")).toBeNull()
+    expect(expanded("plan")).toBe("true")
+  })
+
+  it("shows the Flow's name and the Run's subject in its header", async () => {
+    await mount()
+    const header = host.querySelector("header")!
+    expect(header.textContent).toContain("Ticket to PR")
+    expect(header.textContent).toContain("FL0-35")
+    expect(header.textContent).toContain("Live run overlay")
+  })
+})
+
+// A going Run's rows: plan finished, build failed once and is running again; ship's row is for a Node not reached.
+describe("a Node's row on the Logs tab", () => {
+  const own = { budgetUsd: 2, maxAttempts: 5, flow: { budgetUsd: 2, maxAttempts: 5 } }
+  const inForce: LimitsInForce = { runId: "r1", spentUsd: 0.5, budget: { usd: 13, flowUsd: 13 }, nodes: { build: own, plan: own } }
+  const detail = (id: string) => row(id)!.querySelector<HTMLElement>(":scope > div")!
+  const toggle = (id: string) => act(() => row(id)!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+  const attempts = (id: string) => detail(id).querySelector<HTMLInputElement>('input[aria-label="Attempts"]')!
+  const type = (input: HTMLInputElement, value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value)
+    input.dispatchEvent(new Event("input", { bubbles: true }))
+  })
+  const going = async (...events: Record<string, unknown>[]) => {
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), line("build", "running"), line("ship", "finished")]))
+    await mount(undefined, { status: "running" })
+    send({ kind: "run.started" }, ...events)
+    await act(async () => {})
+  }
+  const replay = () => going(
+    { kind: "node.started", nodeId: "plan" },
+    { kind: "node.log", nodeId: "plan", entry: { kind: "output", stream: "stdout", text: "planned" } },
+    { kind: "node.finished", nodeId: "plan", costUsd: 0.5 },
+    { kind: "node.started", nodeId: "build" },
+    { kind: "node.log", nodeId: "build", entry: { kind: "output", stream: "stderr", text: "first try" } },
+    { kind: "node.retrying", nodeId: "build", reason: "tests red" },
+    { kind: "node.started", nodeId: "build" },
+    { kind: "node.log", nodeId: "build", entry: { kind: "output", stream: "stdout", text: "second try" } },
+  )
+
+  it("shows the newest attempt first, and another when it is picked", async () => {
+    await replay()
+    expect(detail("build").textContent).toContain("second try")
+    expect(detail("build").textContent).not.toContain("first try")
+    act(() => detail("build").querySelector<HTMLButtonElement>('[aria-label="Attempt"] button')!.click())
+    expect(detail("build").textContent).toContain("first try")
+  })
+
+  it("says so when the Run never reached the Node", async () => {
+    await replay()
+    toggle("ship")
+    expect(detail("ship").textContent).toContain("Not reached in this Run.")
+  })
+
+  it("shows a Node's limits in a going Run, and Apply posts them for that Node", async () => {
+    limits.mockResolvedValue(inForce)
+    setLimits.mockResolvedValue({ kind: "applied", limits: inForce })
+    await replay()
+    expect(detail("build").querySelector('[aria-label="Limits"]')?.textContent).toContain("attempt 2 of 5")
+    type(attempts("build"), "6")
+    await act(async () => { [...detail("build").querySelectorAll("button")].find(b => b.textContent === "Apply to this Run")!.click() })
+    expect(setLimits).toHaveBeenCalledWith("r1", { nodes: { build: { maxAttempts: 6 } } })
+  })
+
+  it("checks a Node's budget against its current attempt, as the budget caps each attempt and not their total", async () => {
+    limits.mockResolvedValue(inForce)
+    setLimits.mockResolvedValue({ kind: "applied", limits: inForce })
+    await going(
+      { kind: "node.started", nodeId: "build" }, { kind: "node.failed", nodeId: "build", reason: "tests red", costUsd: 2 },
+      { kind: "node.started", nodeId: "build" }, { kind: "node.failed", nodeId: "build", reason: "tests red", costUsd: 2 },
+      { kind: "node.started", nodeId: "build" },
+    )
+    type(detail("build").querySelector<HTMLInputElement>('input[aria-label="Node budget"]')!, "3")
+    expect(detail("build").querySelector('[role="alert"]')).toBeNull()
+    await act(async () => { [...detail("build").querySelectorAll("button")].find(b => b.textContent === "Apply to this Run")!.click() })
+    expect(setLimits).toHaveBeenCalledWith("r1", { nodes: { build: { budgetUsd: 3 } } })
+  })
+
+  it("counts the attempts of a looped Node's current pass, as the engine counts them again on each pass", async () => {
+    const three = { budgetUsd: 2, maxAttempts: 3, flow: { budgetUsd: 2, maxAttempts: 3 } }
+    limits.mockResolvedValue({ ...inForce, nodes: { build: three, plan: three } })
+    await going({ kind: "node.started", nodeId: "build" }, { kind: "node.finished", nodeId: "build", costUsd: 1 }, { kind: "node.started", nodeId: "build" })
+    expect(detail("build").querySelector('[aria-label="Limits"]')?.textContent).toContain("attempt 1 of 3")
+  })
+
+  it("keeps a paid retry's cost in the Node's spend once its next attempt starts", async () => {
+    limits.mockResolvedValue(inForce)
+    await going({ kind: "node.started", nodeId: "build" }, { kind: "node.retrying", nodeId: "build", reason: "tests red", costUsd: 1.5 }, { kind: "node.started", nodeId: "build" })
+    const card = detail("build").querySelector('[aria-label="Limits"]')!.textContent
+    expect(card).toContain("$0 this attempt")
+    expect(card).toContain("$1.50 in all")
+  })
+
+  it("starts afresh on another Node, so a value typed for one is never posted for the next", async () => {
+    limits.mockResolvedValue(inForce)
+    await replay()
+    type(attempts("build"), "9")
+    toggle("plan")
+    expect(row("build")!.querySelector(":scope > div")).toBeNull()
+    expect(attempts("plan").value).toBe("5")
+  })
+})
+
+describe("RunLogsTab", () => {
+  it("opens a picked Node's row each time it is picked, the same Node again included", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    const overlay = { ...emptyOverlay("r1"), status: "succeeded" }
+    const show = (n: number) => act(async () => root.render(<RunLogsTab run={{ ...run, status: "succeeded" }} overlay={overlay} events={[]} onLimitsChanged={() => {}} focus={{ id: "build", n }} />))
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    await show(1)
+    expect(expanded("build")).toBe("true")
+
+    act(() => row("build")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    expect(expanded("build")).toBe("false")
+
+    await show(2)
+    expect(expanded("build")).toBe("true")
+  })
+})

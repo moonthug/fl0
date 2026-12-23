@@ -2,7 +2,7 @@ import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
 import { hasMarker, marker, withMarker } from "../idempotency.ts"
-import type { RawActivity } from "./triggers.ts"
+import { comments, type RawActivity } from "./triggers.ts"
 import { Issue, Priority, StateType, type Plan, type RawIssue } from "./plan.ts"
 
 const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
@@ -22,6 +22,7 @@ const NewIssue = z.object({
   labels: csv.default([]).meta(fieldHelp(["Label names to give it, separated by commas, such as `bug,ui`. Defaults to none."], ["bug,ui"])),
   priority: Priority.optional().meta(fieldHelp(["The ticket's priority: `urgent`, `high`, `medium` or `low`."])),
   parent: z.string().optional().meta(fieldHelp(["The key of the ticket it belongs under, such as `PROJ-40`."], ["PROJ-40"])),
+  delegate: z.string().min(1).optional().meta(fieldHelp(["The member it is delegated to, by username, such as `build-bot`. Left out, none."], ["build-bot"])),
 })
 type NewIssue = z.infer<typeof NewIssue>
 
@@ -175,6 +176,27 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       },
     }),
 
+    // Adds a paragraph to the end of a ticket's description, once: a line that is already there isn't added again.
+    addToDescription: op({
+      effect: "idempotent",
+      input: IssueRef.extend({
+        text: z.string().trim().min(1).meta(fieldHelp(["The paragraph to add, in Markdown, such as `Version: widgets@4`. Left out when the description already has it."], ["Version: widgets@4"])),
+      }),
+      output: z.object({ issue: Issue, added: z.boolean() }),
+      run: async ({ key, text }) => {
+        const p = await plan()
+        const { project, raw } = await p.issue(key)
+        const description = raw.description ?? ""
+        // A whole line must match, so `widgets@4` isn't taken as there when `widgets@40` is.
+        const there = text.includes("\n") ? description.includes(text) : description.split("\n").some(line => line.trim() === text)
+        if (there) return { issue: project.toIssue(raw), added: false }
+
+        const updated = (await p.client.call("update_issue", { issueId: raw.id, description: description ? `${description}\n\n${text}` : text })) as RawIssue
+
+        return { issue: project.toIssue(updated), added: true }
+      },
+    }),
+
     label: op({
       effect: "idempotent",
       input: IssueRef.extend({
@@ -198,18 +220,29 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
         project: Project,
         state: StateType.optional().meta(fieldHelp(["Only tickets in columns of this kind, such as `backlog`. Left out, every ticket not archived."])),
         label: z.string().min(1).optional().meta(fieldHelp(["Only tickets with this label, such as `self-improvement`. Left out, any label."], ["self-improvement"])),
-        anonymous: z.union([z.boolean(), z.stringbool()]).default(false).meta(fieldHelp(["`true` leaves out who each ticket is handed to, so a report made from the list names no one. Defaults to `false`."])),
+        anonymous: z.union([z.boolean(), z.stringbool()]).default(false).meta(fieldHelp(["`true` leaves out who each ticket is handed to, and who wrote each comment, so a report made from the list names no one. Defaults to `false`."])),
+        whole: z.union([z.boolean(), z.stringbool()]).default(false).meta(fieldHelp(["`true` reads each ticket whole, with its description and newest comments: two calls a ticket, so narrow the list with `label` or `state`. Defaults to `false`."])),
       }),
       output: z.object({ issues: z.array(Issue) }),
-      // Titles, states and labels only: list_issues leaves out descriptions, and a list is for seeing what exists.
-      run: async ({ project, state, label, anonymous }) => {
+      // Titles, states and labels unless read whole: list_issues leaves out descriptions, and a list is for seeing what exists.
+      run: async ({ project, state, label, anonymous, whole }) => {
         const p = await plan()
         const proj = await p.project(project)
         const raw = state
           ? (await Promise.all(proj.columnsOf(state).map(columnId => p.list(project, { columnId })))).flat()
           : await p.list(project, {})
 
-        const issues = raw.filter(i => !i.archived).map(i => proj.toIssue(i)).filter(i => label === undefined || i.labels.includes(label))
+        const listed = raw.filter(i => !i.archived).map(i => proj.toIssue(i)).filter(i => label === undefined || i.labels.includes(label))
+        const issues: Issue[] = []
+        for (const issue of listed) {
+          if (!whole) {
+            issues.push(issue)
+            continue
+          }
+          const read = await p.issue(issue.key)
+          const said = await comments(p, read.raw.id)
+          issues.push({ ...read.project.toIssue(read.raw), comments: anonymous ? said.map(c => ({ ...c, author: null })) : said })
+        }
 
         return { issues: anonymous ? issues.map(({ delegate: _, ...i }) => i) : issues }
       },
@@ -225,8 +258,9 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       output: z.object({ issue: Issue }),
       run: async ({ project, state, ...input }, { key }) => {
         const p = await plan()
+        const delegateUserId = input.delegate === undefined ? undefined : (await p.project(project)).memberId(input.delegate)
 
-        return { issue: await create(p, project, state, input, key, await p.list(project, {})) }
+        return { issue: await create(p, project, state, input, key, await p.list(project, {}), delegateUserId) }
       },
     }),
 
@@ -234,7 +268,7 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       effect: "keyed",
       input: z.object({
         project: Project,
-        issues: NewIssues.meta(fieldHelp(["The tickets to make, as a JSON list of `{ title, description, type, labels, priority, parent }`, such as an agent's output. Made in the order given.", "`{{nodes.plan.output.tickets}}`", "`[{ \"title\": \"Flaky login test\", \"labels\": \"bug\" }]`"], ["{{nodes.plan.output.tickets}}"])),
+        issues: NewIssues.meta(fieldHelp(["The tickets to make, as a JSON list of `{ title, description, type, labels, priority, parent, delegate }`, such as an agent's output. Made in the order given.", "`{{nodes.plan.output.tickets}}`", "`[{ \"title\": \"Flaky login test\", \"labels\": \"bug\" }]`"], ["{{nodes.plan.output.tickets}}"])),
         labels: csv.default([]).meta(fieldHelp(["Label names added to every ticket in the list, on top of its own, separated by commas, such as `idea`. Defaults to none."], ["idea"])),
         state: StateType.default("backlog").meta(fieldHelp(["The kind of column they start in. Defaults to `backlog`."])),
         delegate: z.string().min(1).optional().meta(fieldHelp(["The member every ticket is delegated to, by username, such as `build-bot`. Left out, none."], ["build-bot"])),
@@ -243,11 +277,13 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       run: async ({ project, issues, labels, state, delegate }, { key }) => {
         const p = await plan()
         // Resolved before any ticket is made, so an unknown member makes none.
-        const delegateUserId = delegate === undefined ? undefined : (await p.project(project)).memberId(delegate)
+        const proj = await p.project(project)
+        // A ticket's own delegate wins over the list's.
+        const delegates = issues.map(issue => issue.delegate ?? delegate).map(name => (name === undefined ? undefined : proj.memberId(name)))
         const listed = await p.list(project, {})
         const created: Issue[] = []
         // One at a time, so the board numbers them in the order given; each has a key of its own, so a retry makes only those still missing.
-        for (const [index, issue] of issues.entries()) created.push(await create(p, project, state, { ...issue, labels: [...new Set([...labels, ...issue.labels])] }, `${key}:${index}`, listed, delegateUserId))
+        for (const [index, issue] of issues.entries()) created.push(await create(p, project, state, { ...issue, labels: [...new Set([...labels, ...issue.labels])] }, `${key}:${index}`, listed, delegates[index]))
 
         return { issues: created }
       },

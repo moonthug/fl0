@@ -48,6 +48,7 @@ export function fakePlan() {
       labelIds: [],
       createdAt: now,
       updatedAt: now,
+      ...(fields.columnId === 103 ? { completedAt: now } : {}),
       ...fields,
     }
     nextId++
@@ -93,10 +94,12 @@ export function fakePlan() {
             .map(({ description: _, ...i }) => ({ ...i }))
         case "update_issue": {
           const issue = find(args.issueId)
+          if (args.columnId !== undefined && Number(args.columnId) !== issue.columnId) issue.completedAt = Number(args.columnId) === 103 ? tick() : null
           if (args.columnId !== undefined) issue.columnId = Number(args.columnId)
           if (args.labelIds !== undefined) issue.labelIds = (args.labelIds as number[]).map(Number)
           if (args.assigneeUserId !== undefined) issue.assigneeUserId = args.assigneeUserId as string | null
           if (args.delegateUserId !== undefined) issue.delegateUserId = args.delegateUserId as string | null
+          if (args.description !== undefined) issue.description = args.description as string
           issue.updatedAt = tick()
           return { ...issue }
         }
