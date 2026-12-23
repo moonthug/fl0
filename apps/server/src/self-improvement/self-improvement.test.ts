@@ -188,18 +188,22 @@ describe("self-improvement", () => {
     expect(made()).toEqual([])
   })
 
-  it("makes one ticket per approved code fix, in Backlog, labelled, delegated to fl0-bot, with its evidence and baseline", async () => {
+  it("makes one ticket per approved fix of any kind, in Backlog, labelled, with its kind, evidence and baseline; only a code fix is delegated to fl0-bot", async () => {
     const week = [problem("parser", { cost: 40 }), problem("wording", { kind: "prompt", cost: 30 }), problem("declined", { cost: 22 })]
     const { engine, made, done } = await setup([{ problems: week }])
     const { runId } = await done
 
     expect(await engine.answer(runId, "ask", [choice("parser"), choice("wording")])).toMatchObject({ status: "succeeded" })
-    expect(made()).toHaveLength(1)
-    const [ticket] = made()
-    expect(ticket).toMatchObject({ title: "Fix parser", columnId: 100, delegateUserId: "u-bot" })
-    expect(ticket!.labelIds).toEqual([206])
-    expect(ticket!.description).toContain("parser: 2 Runs failed on budget spent")
-    expect(ticket!.description).toContain("parser: $8.50/week on 2 failed Runs")
+    expect(made().map(t => t.title)).toEqual(["Fix parser", "Fix wording"])
+    // A Run can't change a Flow, so a flow, prompt or limit fix waits for a person.
+    expect(made().map(t => t.delegateUserId)).toEqual(["u-bot", undefined])
+    for (const [ticket, id, kind] of [[made()[0]!, "parser", "code"], [made()[1]!, "wording", "prompt"]] as const) {
+      expect(ticket).toMatchObject({ columnId: 100 })
+      expect(ticket.labelIds).toEqual([206])
+      expect(ticket.description).toContain(`${id}: 2 Runs failed on budget spent`)
+      expect(ticket.description).toContain(`${id}: $8.50/week on 2 failed Runs`)
+      expect(ticket.description).toContain(`**Kind:** ${kind}`)
+    }
   })
 
   it("tells apart two findings with one title, so ticking one tickets only it", async () => {

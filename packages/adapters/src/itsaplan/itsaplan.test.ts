@@ -240,6 +240,17 @@ describe("comment, label, createIssue", () => {
     expect(fake.issues).toHaveLength(2)
   })
 
+  it("createIssues delegates a ticket that names its own delegate, over the list's, and leaves one naming none to the list", async () => {
+    const { fake, run } = setup()
+    await run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "Bot", delegate: "fl0-bot" }, { title: "Nobody" }]) })
+    await run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "Person", delegate: "alex" }, { title: "Bot too" }]), delegate: "fl0-bot" })
+    await run("createIssue", { project: "TST", title: "One bot", delegate: "fl0-bot" })
+
+    expect(fake.issues.map(i => [i.title, i.delegateUserId])).toEqual([["Bot", "u-bot"], ["Nobody", undefined], ["Person", "u-person"], ["Bot too", "u-bot"], ["One bot", "u-bot"]])
+    await expect(run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "Ghost", delegate: "nobody" }]) })).rejects.toThrow(/no member "nobody"/)
+    expect(fake.issues).toHaveLength(5)
+  })
+
   it("createIssues sent again with the same key makes only the issues it hadn't yet", async () => {
     const { fake, run } = setup()
     await run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "One" }]) }, "run1:make:0")
@@ -303,6 +314,35 @@ describe("listIssues, createIssues", () => {
 
     expect((await run("listIssues", { project: "TST" })).issues[0]).toMatchObject({ delegate: "alex" })
     expect((await run("listIssues", { project: "TST", anonymous: "true" })).issues[0]).not.toHaveProperty("delegate")
+  })
+
+  it("reads each listed issue whole when asked, with its description and comments, and no comment author when anonymous", async () => {
+    const { fake, run } = setup()
+    const issue = fake.add({ title: "experiment", labelIds: [206], description: "Version: widgets@4" })
+    fake.add({ title: "other", description: "not this one" })
+    fake.comment(issue, "Measured: widgets@3")
+
+    expect((await run("listIssues", { project: "TST", label: "self-improvement" })).issues[0]).not.toHaveProperty("description")
+    const [whole] = (await run("listIssues", { project: "TST", label: "self-improvement", whole: "true" })).issues
+    expect(whole).toMatchObject({ title: "experiment", description: "Version: widgets@4", comments: [{ author: "alex", body: "Measured: widgets@3" }] })
+    const [anonymous] = (await run("listIssues", { project: "TST", label: "self-improvement", whole: "true", anonymous: "true" })).issues
+    expect(anonymous.comments).toMatchObject([{ author: null, body: "Measured: widgets@3" }])
+  })
+
+  it("gives when a ticket was completed, which a later comment doesn't move, listed or read whole", async () => {
+    const { fake, run } = setup()
+    const issue = fake.add({ title: "fix", labelIds: [206] })
+    fake.add({ title: "open", labelIds: [206] })
+    await run("moveIssue", { key: issue.identifier, state: "completed" })
+    const { completedAt } = (await run("listIssues", { project: "TST", label: "self-improvement" })).issues[0]
+    expect(completedAt).toEqual(expect.any(String))
+    fake.comment(issue, "Looks good")
+
+    const [listed, open] = (await run("listIssues", { project: "TST", label: "self-improvement" })).issues
+    expect(listed.completedAt).toBe(completedAt)
+    expect(listed.updatedAt > completedAt).toBe(true)
+    expect(open).not.toHaveProperty("completedAt")
+    expect((await run("listIssues", { project: "TST", label: "self-improvement", whole: "true" })).issues[0].completedAt).toBe(completedAt)
   })
 
   it("creates a JSON list of issues in the backlog, in order, with shared labels on top of their own", async () => {
