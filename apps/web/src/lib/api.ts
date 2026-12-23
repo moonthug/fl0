@@ -76,6 +76,13 @@ function runsPath({ flow, run, status, limit, cursor }: RunsQuery): string {
   return query ? `/api/runs?${query}` : "/api/runs"
 }
 
+// A ticket in a Flow's queue; url opens it on its board, when the server knows how.
+export type QueuedTicket = { key: string; title: string; url?: string }
+export type QueueHold = { kind: "blocked"; by: { key: string; url?: string }[] } | { kind: "label"; label: string }
+export type FlowQueue = { ready: QueuedTicket[]; skipped: (QueuedTicket & { hold: QueueHold })[] }
+// null when no queue starts the Flow; an error when its board couldn't be read.
+export type QueueAnswer = { queue: FlowQueue | null } | { error: string }
+
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(path)
   if (!res.ok) throw new Error(`${path}: ${res.status}`)
@@ -283,6 +290,7 @@ export const api = {
   flowStats: (days: Period) => getJson<FlowStats[]>(`/api/flows/stats?days=${days}`),
   setEnabled: postEnabled,
   flow: (id: string) => getJson<FlowEntry>(`/api/flows/${id}`),
+  flowQueue: (id: string) => getJson<QueueAnswer>(`/api/flows/${encodeURIComponent(id)}/queue`),
   save: putFlow,
   copyVersion: postCopy,
   skills: () => getJson<SkillInfo[]>("/api/skills"),

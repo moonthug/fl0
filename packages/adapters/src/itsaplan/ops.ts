@@ -23,6 +23,7 @@ const NewIssue = z.object({
   priority: Priority.optional().meta(fieldHelp(["The ticket's priority: `urgent`, `high`, `medium` or `low`."])),
   parent: z.string().optional().meta(fieldHelp(["The key of the ticket it belongs under, such as `PROJ-40`."], ["PROJ-40"])),
   delegate: z.string().min(1).optional().meta(fieldHelp(["The member it is delegated to, by username, such as `build-bot`. Left out, none."], ["build-bot"])),
+  blockedBy: csv.optional().meta(fieldHelp(["Keys of the tickets that block this one, separated by commas, such as `PROJ-15`. In createIssues, `#0` names the first ticket of the same list."], ["PROJ-15"])),
 })
 type NewIssue = z.infer<typeof NewIssue>
 
@@ -45,10 +46,52 @@ async function made(p: Plan, listed: RawIssue[], title: string, key: string) {
   }
 }
 
-// Makes the issue unless an earlier attempt with this key did; `listed` is the project's issues, read once per op.
+// A `#n` names a ticket of the same createIssues list, which only an earlier one of that list can be.
+const LIST_PLACE = /^#(\d+)$/
+
+// Swaps each `#n` for the key of ticket n of the list, which must come before `index`.
+function placed(blockedBy: string[] | undefined, index: number, keys: (string | undefined)[]): string[] | undefined {
+  return blockedBy?.map(ref => {
+    const place = LIST_PLACE.exec(ref)
+    if (!place) return ref
+    const n = Number(place[1])
+    if (n >= index) throw new Error(`itsaplan: ticket #${index}'s blockedBy names ${ref}, which isn't an earlier ticket of the list`)
+    return keys[n]!
+  })
+}
+
+// Every blocker exists and none is a list place, checked before a ticket is made.
+async function blockerIds(p: Plan, blockedBy: string[] = []) {
+  const ids: { key: string; id: number }[] = []
+  for (const key of blockedBy) {
+    if (LIST_PLACE.test(key)) throw new Error(`itsaplan: blockedBy ${key} names a ticket of a createIssues list, so it can't be used here`)
+    ids.push({ key, id: (await p.issue(key)).raw.id })
+  }
+  return ids
+}
+
+// Links the ticket blocked by each blocker it isn't linked to yet, so a retry adds none twice.
+async function link(p: Plan, issueId: number, blockers: { key: string; id: number }[], fresh: boolean) {
+  if (!blockers.length) return
+  const linked = new Set<string>()
+  if (!fresh) {
+    const full = (await p.client.call("get_issue", { issueId })) as { links?: { kind: string; direction: string; issue: { identifier: string } }[] }
+    for (const l of full.links ?? []) if (l.kind === "blocks" && l.direction === "inward") linked.add(l.issue.identifier)
+  }
+  for (const blocker of blockers) {
+    if (linked.has(blocker.key)) continue
+    await p.client.call("link_issues", { issueId, targetIssueId: blocker.id, kind: "blocked_by" })
+  }
+}
+
+// Makes the issue, blocked by its blockers, unless an earlier attempt with this key did; `listed` is the project's issues, read once per op.
 async function create(p: Plan, projectKey: string, state: z.infer<typeof StateType>, input: NewIssue, key: string, listed: RawIssue[], delegateUserId?: string) {
+  const blockers = await blockerIds(p, input.blockedBy)
   const done = await made(p, listed, input.title, key)
-  if (done) return done
+  if (done) {
+    await link(p, (await p.issue(done.key)).raw.id, blockers, false)
+    return done
+  }
   const project = await p.project(projectKey)
   const parentId = input.parent ? (await p.issue(input.parent)).raw.id : undefined
   const created = (await p.client.call("create_issue", {
@@ -62,6 +105,7 @@ async function create(p: Plan, projectKey: string, state: z.infer<typeof StateTy
     ...(parentId === undefined ? {} : { parentId }),
     ...(delegateUserId === undefined ? {} : { delegateUserId }),
   })) as RawIssue
+  await link(p, created.id, blockers, true)
 
   return project.toIssue(created)
 }
@@ -268,7 +312,7 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       effect: "keyed",
       input: z.object({
         project: Project,
-        issues: NewIssues.meta(fieldHelp(["The tickets to make, as a JSON list of `{ title, description, type, labels, priority, parent, delegate }`, such as an agent's output. Made in the order given.", "`{{nodes.plan.output.tickets}}`", "`[{ \"title\": \"Flaky login test\", \"labels\": \"bug\" }]`"], ["{{nodes.plan.output.tickets}}"])),
+        issues: NewIssues.meta(fieldHelp(["The tickets to make, as a JSON list of `{ title, description, type, labels, priority, parent, delegate, blockedBy }`, such as an agent's output. Made in the order given; `blockedBy: [\"#0\"]` makes a ticket wait for the first of the list.", "`{{nodes.plan.output.tickets}}`", "`[{ \"title\": \"Flaky login test\", \"labels\": \"bug\" }]`"], ["{{nodes.plan.output.tickets}}"])),
         labels: csv.default([]).meta(fieldHelp(["Label names added to every ticket in the list, on top of its own, separated by commas, such as `idea`. Defaults to none."], ["idea"])),
         state: StateType.default("backlog").meta(fieldHelp(["The kind of column they start in. Defaults to `backlog`."])),
         delegate: z.string().min(1).optional().meta(fieldHelp(["The member every ticket is delegated to, by username, such as `build-bot`. Left out, none."], ["build-bot"])),
@@ -280,10 +324,15 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
         const proj = await p.project(project)
         // A ticket's own delegate wins over the list's.
         const delegates = issues.map(issue => issue.delegate ?? delegate).map(name => (name === undefined ? undefined : proj.memberId(name)))
+        // Checked before any ticket is made, so a bad place makes none.
+        issues.forEach((issue, index) => placed(issue.blockedBy, index, []))
         const listed = await p.list(project, {})
         const created: Issue[] = []
         // One at a time, so the board numbers them in the order given; each has a key of its own, so a retry makes only those still missing.
-        for (const [index, issue] of issues.entries()) created.push(await create(p, project, state, { ...issue, labels: [...new Set([...labels, ...issue.labels])] }, `${key}:${index}`, listed, delegates[index]))
+        for (const [index, issue] of issues.entries()) {
+          const blockedBy = placed(issue.blockedBy, index, created.map(i => i.key))
+          created.push(await create(p, project, state, { ...issue, blockedBy, labels: [...new Set([...labels, ...issue.labels])] }, `${key}:${index}`, listed, delegates[index]))
+        }
 
         return { issues: created }
       },

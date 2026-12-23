@@ -1,4 +1,5 @@
 import { Hono } from "hono"
+import type { Adapter } from "@fl0/adapters"
 import { z } from "zod"
 import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
 import { HTTPException } from "hono/http-exception"
@@ -25,6 +26,7 @@ import { formatRetry, readRetryable, retryAskOf, retryRun } from "./retry.ts"
 import { checkFlowRequest, generateFlow, type FlowSuggestFn } from "./suggest-flow.ts"
 import { SuggestError, kindOf, parseSuggestion, systemPrompt, userPrompt, type SuggestFn } from "./suggest.ts"
 import { HumanWaits, flowLoader } from "./waiting.ts"
+import { queueOf } from "./queue.ts"
 
 // skills is read on each request, so a skill added to the repo shows up without a restart.
 export type AppDeps = {
@@ -56,6 +58,8 @@ export type AppDeps = {
   prState?: (url: string) => Promise<PrOutcome | undefined>
   // Each Flow's on/off switch (ADR 0023); left out, it is kept in runs.db and no Flow starts off.
   switches?: FlowSwitch
+  // The adapters a Flow's triggers use, so the Flows page can show a queue's next tickets; left out, no Flow has a queue.
+  adapters?: Record<string, Adapter>
 }
 
 // Who stopped a Run when the canvas gives no name.
@@ -109,7 +113,7 @@ function masker(secrets: AppDeps["secrets"] = () => Fl0Config.none().secretValue
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
-export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, home, runs, suggest, suggestFlow, secrets, prState = async () => undefined, switches = new FlowSwitch(runs?.db) }: AppDeps): Hono {
+export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, home, runs, suggest, suggestFlow, secrets, prState = async () => undefined, switches = new FlowSwitch(runs?.db), adapters = {} }: AppDeps): Hono {
   const app = new Hono()
   const readPr = cachedPrState(prState)
 
@@ -166,6 +170,19 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     if (entry?.ok) versions.see(entry.flow, { source: "file" })
 
     return entry ? c.json(entry) : c.json({ error: "not found" }, 404)
+  })
+
+  // The first queue trigger's tickets, as its watcher would take them; a board it can't read is an answer, so the page still shows.
+  app.get("/api/flows/:id/queue", async c => {
+    const entry = await flows.get(c.req.param("id"))
+    if (!entry) return c.json({ error: "not found" }, 404)
+    const read = entry.ok ? queueOf(entry.flow, adapters) : undefined
+    if (!read) return c.json({ queue: null })
+    try {
+      return c.json({ queue: await read() })
+    } catch (err) {
+      return c.json({ error: masker(secrets)((err as Error).message ?? String(err)) })
+    }
   })
 
   // The history outlives the file, so an id with no file still lists what was saved under it; a page at a time, newest first.

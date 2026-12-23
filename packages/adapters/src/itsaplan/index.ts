@@ -39,6 +39,11 @@ export function createItsaplan(options: ItsaplanOptions = {}) {
 
     return (options.connectClient ?? connectPlanClient)(await resolvePlanConfig(env, options.claudeConfigPath))
   }
+  // FL0_ITSAPLAN_TICKET_URL or ticketUrl, read on use like the rest; left out or invalid, keys have no links.
+  const ticketUrl = () => {
+    const resolved = resolveSettings(itsaplanSettings, options.settings, options.env ?? process.env)
+    return resolved.invalid.some(i => i.key === "ticketUrl") ? undefined : resolved.values.ticketUrl
+  }
   const connect = () => {
     plan ??= (options.client ?? openClient)().then(c => new Plan(c))
     // A failed connect is retried on next use instead of poisoning the adapter.
@@ -58,6 +63,7 @@ export function createItsaplan(options: ItsaplanOptions = {}) {
     ops: itsaplanOps(connect),
     triggers: itsaplanTriggers(connect, {
       defaultIntervalSec: intervalSec,
+      ticketUrl,
       log: options.log ?? console.log,
       onError,
     }),

@@ -49,7 +49,15 @@ export interface TriggerDef<C extends z.ZodType = z.ZodType, P extends z.ZodType
   watch(config: z.infer<C>, fire: (payload: z.infer<P>) => Promise<unknown> | undefined, memory?: TriggerMemory, listener?: Listener): () => void
   // Its memory lasts while the watcher runs and carries over to the trigger that replaces it when its config changes.
   carryMemory?: true
+  // A queue's tickets as the watcher would take them, and what holds the rest, so the Flows page can show them.
+  queue?(config: unknown): Promise<TriggerQueue>
 }
+
+// A ticket in a queue; url opens it on its board, when the adapter knows how.
+export type QueuedTicket = { key: string; title: string; url?: string }
+// Why a queue holds a ticket back: the open tickets blocking it, none when they couldn't be read, or a hold label.
+export type QueueHold = { kind: "blocked"; by: { key: string; url?: string }[] } | { kind: "label"; label: string }
+export type TriggerQueue = { ready: QueuedTicket[]; skipped: (QueuedTicket & { hold: QueueHold })[] }
 
 // What running an op again does, so validate can tell whether a store node's retry is safe.
 export type OpEffect =
