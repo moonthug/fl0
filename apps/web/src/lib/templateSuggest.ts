@@ -7,7 +7,8 @@ export type Suggestion = { label: string; detail?: string; info?: string; more: 
 export type Suggestions = { from: number; options: Suggestion[] }
 
 // `nodes` names the nodes a reference may read when they aren't those upstream of `nodeId`, as on an edge.
-export type TemplateContext = { flow: Flow; nodeId: string; catalog?: OutputCatalog; nodes?: readonly string[] }
+// `output` is set where `output` reads what an edge's source finished with, as in its `when`; its schema is undefined when the source declares none.
+export type TemplateContext = { flow: Flow; nodeId: string; catalog?: OutputCatalog; nodes?: readonly string[]; output?: { schema: JsonSchema | undefined } }
 
 // An edge's `when` is weighed once its source has finished, so it reads the source and what ran before it; the Run's error edge can follow any node.
 export function edgeReads(flow: Flow, from: string): string[] {
@@ -26,16 +27,17 @@ export function openTemplate(before: string): string | undefined {
   return /^[\w.-]*$/.test(path) ? path : undefined
 }
 
-// The bare path a JSONata expression has typed up to the cursor, backticks taken off its names; undefined in a string or after `$` or a predicate.
-export function openExpression(before: string): string | undefined {
+// The names of the bare path a JSONata expression has typed up to the cursor, the last one being typed; undefined in a literal, after `$` or a predicate, or past an unknown root.
+export function openExpression(before: string, roots: readonly string[] = TEMPLATE_ROOTS): string[] | undefined {
   if (endsInLiteral(before)) return undefined
-  const m = /((?:(?:[A-Za-z_]\w*|`[^`]+`)\.)*)(\w*)$/.exec(before)!
+  const m = /((?:(?:[A-Za-z_]\w*|`[^`]+`)\s*\.\s*)*)(\w*)$/.exec(before)!
   if (/[\w$.`\]]$/.test(before.slice(0, m.index))) return undefined
 
-  const path = m[1]!.replaceAll("`", "") + m[2]!
-  const root = path.split(".")[0]!
+  // Backticks quote a name whole, so a dot inside one doesn't split it.
+  const names = [...m[1]!.matchAll(/[A-Za-z_]\w*|`([^`]+)`/g)].map(n => n[1] ?? n[0])
+  if (names.length && !roots.includes(names[0]!)) return undefined
 
-  return path.includes(".") && !(TEMPLATE_ROOTS as readonly string[]).includes(root) ? undefined : path
+  return [...names, m[2]!]
 }
 
 // JSONata reads a name with a dash, as a node id may have, or one of its own words, only in backticks.
@@ -52,6 +54,7 @@ const ROOT_ABOUT: Record<TemplateRoot, Omit<Suggestion, "label" | "more">> = {
 }
 
 export const ROOTS: Suggestion[] = TEMPLATE_ROOTS.map(label => ({ label, ...ROOT_ABOUT[label], more: true }))
+const OUTPUT_ROOT: Suggestion = { label: "output", detail: "source", info: "What this edge's source node finished with", more: true }
 
 // Typing the second "{" of "{{" closes the template, unless a "}" already follows.
 export function closesBraces(before: string, after: string): boolean {
@@ -87,15 +90,16 @@ export function infoOf(type: string | undefined, about: string | undefined): str
   return [type, about].filter(Boolean).join(" · ") || undefined
 }
 
-// What may follow `path` (everything up to its last dot) for the node being edited.
-export function suggest({ flow, nodeId, catalog = {}, nodes }: TemplateContext, path: string): Suggestions {
-  const parts = path.split(".")
-  const from = path.length - parts.at(-1)!.length
+// What may follow `path` (everything up to its last dot, or all but the last of its names) for the node being edited.
+export function suggest({ flow, nodeId, catalog = {}, nodes, output }: TemplateContext, path: string | string[]): Suggestions {
+  const parts = typeof path === "string" ? path.split(".") : path
+  const from = typeof path === "string" ? path.length - parts.at(-1)!.length : 0
   const [root, ...rest] = parts.slice(0, -1)
 
-  return { from, options: root === undefined ? ROOTS : below(root, rest) }
+  return { from, options: root === undefined ? (output ? [...ROOTS, OUTPUT_ROOT] : ROOTS) : below(root, rest) }
 
   function below(root: string, rest: string[]): Suggestion[] {
+    if (root === "output") return output ? fieldsAt(output.schema, rest) : []
     if (root === "run") return fieldsAt(RUN_FIELDS, rest)
     if (root === "trigger") return fieldsAt(triggerSchema(), rest)
     if (root !== "nodes") return []

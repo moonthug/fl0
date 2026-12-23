@@ -123,7 +123,29 @@ describe("the expression editor", () => {
       await pause()
     })
 
-    expect(currentCompletions(view.state).map(c => c.label).sort()).toEqual(["nodes", "run", "trigger"])
+    expect(currentCompletions(view.state).map(c => c.label).sort()).toEqual(["nodes", "output", "run", "trigger"])
+  })
+
+  it("reads output on an edge's when as its source's output: suggested, and marked as known", async () => {
+    const host = await render({ kind: "edge", id: "a" })
+    const view = editorOf(host, "When (JSONata)")!
+    await act(async () => {
+      view.dispatch({ changes: { from: 0, insert: "output." }, selection: { anchor: 7 }, userEvent: "input.type" })
+      await pause()
+    })
+    expect(currentCompletions(view.state).map(c => c.label).sort()).toEqual(["files", "items"])
+
+    await setDoc(view, "output.files > 1 and nodes . typo . output")
+    const marked = [...view.dom.querySelectorAll(".cm-template")].map(m => [m.textContent, m.classList.contains("cm-template-unknown")])
+    expect(marked).toEqual([["output.files", false], ["nodes . typo . output", true]])
+  })
+
+  it("leaves output alone in a Decision's Expression, where it reads nothing", async () => {
+    const host = await render({ kind: "node", id: "pick" })
+    const view = editorOf(host, "Expression")!
+    await setDoc(view, "output.files > 1")
+
+    expect(view.dom.querySelectorAll(".cm-template")).toHaveLength(0)
   })
 
   it("suggests on an edge's when the nodes its source can have run after, not another branch into its target", async () => {

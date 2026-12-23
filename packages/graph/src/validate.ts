@@ -2,7 +2,7 @@ import { Cron } from "croner"
 import jsonata from "jsonata"
 import { z } from "zod"
 import { Flow, isFailure, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode, type HumanOptions } from "./schema.ts"
-import { isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
+import { FAILURE_OUTPUT, isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
 import { templateRefs } from "./templates.ts"
 import { providerOf } from "./providers.ts"
 
@@ -360,8 +360,6 @@ function checkTemplates(flow: Flow, outputs?: OutputCatalog): Issue[] {
   return issues
 }
 
-// What every node finishes with when it fails or times out, whatever its schema says.
-const FAILURE_OUTPUT: JsonSchema = { type: "object", properties: { reason: { type: "string" }, kind: { type: "string" } } }
 const OPEN: JsonSchema = {}
 
 type ReadOptions = { arrays: "index" | "map"; self?: boolean; output?: JsonSchema }

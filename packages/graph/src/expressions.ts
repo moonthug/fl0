@@ -1,16 +1,16 @@
 import { TEMPLATE_ROOTS } from "./references.ts"
 
-export type ExpressionSpan = { from: number; to: number; ref: string }
-
-const ROOT_NAMES: ReadonlySet<string> = new Set(TEMPLATE_ROOTS)
+// `segments` keeps a backticked name with a dot in it whole, which `ref` can't.
+export type ExpressionSpan = { from: number; to: number; ref: string; segments: string[] }
 const NAME_START = /[A-Za-z_]/
 const NAME = /\w/
 
 // Where each bare reference to the Run's data sits in a JSONata expression, for an editor to mark as it marks {{…}}.
-export function expressionSpans(text: string): ExpressionSpan[] {
+// `roots` are the names a reference may start at: the templates' own, plus `output` on an edge's `when`.
+export function expressionSpans(text: string, roots: readonly string[] = TEMPLATE_ROOTS): ExpressionSpan[] {
   const spans: ExpressionSpan[] = []
-  scan(text, (from, path) => {
-    if (path.segments.length > 1 && ROOT_NAMES.has(path.segments[0]!)) spans.push({ from, to: path.end, ref: path.segments.join(".") })
+  scan(text, (from, { segments, end }) => {
+    if (segments.length > 1 && roots.includes(segments[0]!)) spans.push({ from, to: end, ref: segments.join("."), segments })
   })
 
   return spans
@@ -80,7 +80,7 @@ function skipBackticks(text: string, start: number): number {
   return end < 0 ? Infinity : end + 1
 }
 
-// A dotted path of names, where JSONata quotes a name that isn't an identifier, such as a node id with a dash, in backticks.
+// A dotted path of names, where JSONata quotes a name that isn't an identifier, such as a node id with a dash, in backticks; space may sit around a dot.
 function readPath(text: string, start: number): { segments: string[]; end: number } {
   const segments: string[] = []
   let i = start
@@ -89,8 +89,9 @@ function readPath(text: string, start: number): { segments: string[]; end: numbe
     if (!segment) break
     segments.push(segment.name)
     i = segment.end
-    if (text[i] !== "." || !readName(text, i + 1)) break
-    i++
+    const dot = /^\s*\.\s*/.exec(text.slice(i))
+    if (!dot || !readName(text, i + dot[0].length)) break
+    i += dot[0].length
   }
 
   return { segments, end: i }

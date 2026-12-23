@@ -3,7 +3,7 @@ import { autocompletion, pickedCompletion, startCompletion, type Completion, typ
 import { standardKeymap } from "@codemirror/commands"
 import { Annotation, Compartment, Prec, RangeSetBuilder, StateEffect, type Extension } from "@codemirror/state"
 import { Decoration, EditorView, keymap, placeholder, tooltips, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view"
-import { expressionSpans, isKnownRef, templateSpans } from "@fl0/graph"
+import { expressionSpans, isKnownRef, TEMPLATE_ROOTS, templateSpans, type ExpressionSpan } from "@fl0/graph"
 import type { PlainSuggestions } from "../lib/commandSuggest.ts"
 import { closesBraces, emptyTemplate, openExpression, openTemplate, pinnedSkills, quoteName, ROOTS, skillQuery, suggest, type Suggestion, type TemplateContext } from "../lib/templateSuggest.ts"
 
@@ -65,7 +65,13 @@ export function TemplateEditor({ id, label, value, context, invalid, tall, size 
         expression ? [] : autoClose,
         // On the body, so the inspector's later fields can't paint over the suggestions.
         tooltips({ parent: document.body }),
-        marks(() => new Set(latest.current.context.flow.nodes.map(n => n.id)), expression ? expressionSpans : templateSpans, expression ? missingNode : () => unknown),
+        marks(() => {
+          const { context } = latest.current
+          const ids = new Set(context.flow.nodes.map(n => n.id))
+          const doc = (text: string) => (expression ? expressionSpans(text, rootsOf(context)) : templateSpans(text))
+
+          return { spans: doc, known: expression ? knownIn(context, ids) : span => isKnownRef(span.ref, ids), unknown: expression ? missingNode : () => unknown }
+        }),
         EditorView.updateListener.of(u => {
           if (u.docChanged && !u.transactions.some(t => t.annotation(fromDraft))) latest.current.onChange(u.state.doc.toString())
         }),
@@ -125,11 +131,18 @@ function paths(context: TemplateContext, c: CompletionContext): CompletionResult
 
 // In JSONata a path is bare: typed after a root's "." or asked for, it offers what the templates would.
 function expressionPaths(context: TemplateContext, c: CompletionContext): CompletionResult | null {
-  const path = openExpression(c.state.sliceDoc(0, c.pos))
-  if (path === undefined || (!c.explicit && !path.includes("."))) return null
-  const { from, options } = suggest(context, path)
+  const names = openExpression(c.state.sliceDoc(0, c.pos), rootsOf(context))
+  if (names === undefined || (!c.explicit && names.length < 2)) return null
 
-  return { from: c.pos - path.length + from, options: options.map(bareCompletion), validFor: /^\w*$/ }
+  return { from: c.pos - names.at(-1)!.length, options: suggest(context, names).options.map(bareCompletion), validFor: /^\w*$/ }
+}
+
+// An edge's `when` also reads `output`, what its source finished with.
+const rootsOf = (context: TemplateContext): readonly string[] => (context.output ? [...TEMPLATE_ROOTS, "output"] : TEMPLATE_ROOTS)
+
+// A reference to a node must name one that exists; `output` is there whenever the box offers it.
+function knownIn(context: TemplateContext, ids: ReadonlySet<string>) {
+  return (span: ExpressionSpan) => span.segments[0] === "output" || isKnownRef(span.ref, ids)
 }
 
 // A name goes in as JSONata reads it; one with fields of its own goes on with "." and asks again.
@@ -224,11 +237,15 @@ const unknown = Decoration.mark({ class: "cm-template cm-template-unknown", attr
 // JSONata reads a missing node as nothing rather than failing, so the mark says what it reads, not what validation does.
 const missingNode = (ref: string) => Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: `No node ${ref.split(".")[1]} in this Flow, so this reads nothing` } })
 
-function marks(nodeIds: () => ReadonlySet<string>, spans: typeof templateSpans, unknownMark: (ref: string) => Decoration): Extension {
+type Span = { from: number; to: number; ref: string }
+type Marking<S extends Span> = { spans(text: string): S[]; known(span: S): boolean; unknown(ref: string): Decoration }
+
+// Asked for afresh on each build, so a rename or a new node in the Flow shows at once.
+function marks<S extends Span>(marking: () => Marking<S>): Extension {
   const build = (view: EditorView) => {
-    const ids = nodeIds()
+    const { spans, known, unknown } = marking()
     const builder = new RangeSetBuilder<Decoration>()
-    for (const span of spans(view.state.doc.toString())) builder.add(span.from, span.to, isKnownRef(span.ref, ids) ? reference : unknownMark(span.ref))
+    for (const span of spans(view.state.doc.toString())) builder.add(span.from, span.to, known(span) ? reference : unknown(span.ref))
 
     return builder.finish()
   }

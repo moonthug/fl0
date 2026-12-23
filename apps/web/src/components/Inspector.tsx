@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Edge, portOf, RUN_SOURCE, providerOf, suggestKindOf, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { Edge, FAILURE_OUTPUT, isFailure, outputSchemaOf, portOf, RUN_SOURCE, providerOf, suggestKindOf, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
 import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
@@ -269,7 +269,10 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowE
   const catalog = useCatalog()
   if (tab === "run") return <LastRun />
 
-  const templates = { flow, nodeId: edge.from, catalog, nodes: edgeReads(flow, edge.from) }
+  // As the engine weighs a `when`: `output` is what the source finished with, or { reason, kind } on an error edge.
+  const source = flow.nodes.find(n => n.id === edge.from)
+  const output = { schema: isFailure(edge) ? FAILURE_OUTPUT : source && outputSchemaOf(source, catalog) }
+  const templates = { flow, nodeId: edge.from, catalog, nodes: edgeReads(flow, edge.from), output }
   const nodeIds = flow.nodes.map(n => n.id)
   // An edge's ends are node ids, so offer the nodes that exist rather than free text.
   const fields = edgeFields().map(f =>
