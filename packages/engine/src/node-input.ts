@@ -1,4 +1,4 @@
-import { maskDeep, renderTemplate, templateSpans, type FlowNode } from "@fl0/graph"
+import { maskDeep, renderTemplate, SECRET, snakeUpper, templateSpans, type FlowNode } from "@fl0/graph"
 import type { TemplateData } from "./executor.ts"
 import { commitsAsSomeone, draftCommitEnv, identityEnv } from "./git-env.ts"
 import { nodeEnv } from "./node-env.ts"
@@ -18,9 +18,9 @@ const PER_ITEM = new Set(["item", "index"])
 export function nodeInput(node: FlowNode, data: TemplateData, mask: (text: string) => string, workspace?: string): NodeInput | undefined {
   const templates = templatesOf(node)
   // Masked before filling in, so a value under a secret's name, or inside an object a ref names, is hidden though the masker doesn't know it.
-  const context = maskDeep(data, mask) as unknown as Record<string, unknown>
+  const context = maskData(data, mask) as Record<string, unknown>
   const keep = node.type === "subflow" && node.each !== undefined ? (ref: string) => PER_ITEM.has(ref.split(".")[0]!) : () => false
-  const fields = Object.fromEntries(Object.entries(templates).map(([name, template]) => [name, fill(template, context, keep)]))
+  const fields = Object.fromEntries(Object.entries(templates).map(([name, template]) => [name, fill(name, template, context, keep, mask)]))
   // JSONata, not a template: recorded as written.
   if (node.type === "decision" && node.mode === "expr" && node.expr !== undefined) fields.expr = { template: node.expr, value: node.expr, refs: [] }
 
@@ -32,18 +32,34 @@ export function nodeInput(node: FlowNode, data: TemplateData, mask: (text: strin
 }
 
 // Refs keep() picks are left as written, and aren't listed, as their values aren't known here.
-function fill(template: string, context: Record<string, unknown>, keep: (ref: string) => boolean): InputField {
+// A field named as a secret, such as a Store's `password` arg, is masked whole; a ref's value is masked wherever the filled-in field masks it, as after `PASSWORD=`.
+function fill(name: string, template: string, context: Record<string, unknown>, keep: (ref: string) => boolean, mask: (text: string) => string): InputField {
   const spans = templateSpans(template)
-  let value = ""
+  let raw = ""
   let from = 0
   for (const span of spans) {
     const text = template.slice(span.from, span.to)
-    value += template.slice(from, span.from) + (keep(span.ref) ? text : renderTemplate(text, context))
+    raw += template.slice(from, span.from) + (keep(span.ref) ? text : renderTemplate(text, context))
     from = span.to
   }
-  const refs = [...new Set(spans.map(s => s.ref).filter(ref => !keep(ref)))].map(ref => ({ ref, value: renderTemplate(`{{${ref}}}`, context) }))
+  raw += template.slice(from)
+  const refs = [...new Set(spans.map(s => s.ref).filter(ref => !keep(ref)))].map(ref => ({ ref, value: mask(renderTemplate(`{{${ref}}}`, context)) }))
+  if (isSecret(name.split(".").at(-1)!)) return { template: spans.length ? template : "****", value: "****", refs: refs.map(r => ({ ...r, value: "****" })) }
 
-  return { template, value: value + template.slice(from), refs }
+  const value = mask(raw)
+
+  return { template, value, refs: refs.map(r => (r.value && raw.includes(r.value) && !value.includes(r.value) ? { ...r, value: "****" } : r)) }
+}
+
+const isSecret = (key: string) => SECRET.test(snakeUpper(key))
+
+// The Run's data with every string masked, and any value under a secret's name hidden, be it text, a number or a list; objects are looked into.
+function maskData(value: unknown, mask: (text: string) => string): unknown {
+  if (typeof value === "string") return mask(value)
+  if (Array.isArray(value)) return value.map(v => maskData(v, mask))
+  if (!value || typeof value !== "object") return value
+
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, isSecret(k) && (typeof v !== "object" || v === null || Array.isArray(v)) ? "****" : maskData(v, mask)]))
 }
 
 // The env names a process Node is given, as nodeEnv(), the git config draftCommitEnv() adds, the App's identity, and a command's own.
@@ -51,7 +67,14 @@ function envNames(node: FlowNode): string[] | undefined {
   if (node.type !== "agent" && node.type !== "script" && node.type !== "gate") return undefined
   const identity = commitsAsSomeone() ? Object.keys(identityEnv({ name: "", email: "" })!) : []
 
-  return [...new Set([...Object.keys(nodeEnv()), ...Object.keys(draftCommitEnv()), ...identity, ...(node.type === "agent" ? [] : COMMAND_ENV)])].sort()
+  return [...new Set([...Object.keys(nodeEnv()), ...Object.keys(draftCommitEnv()), ...identity, ...(node.type === "agent" ? providerEnv(node) : COMMAND_ENV)])].sort()
+}
+
+// What the ChatGPT provider adds: CODEX_HOME always, and CODEX_API_KEY when there is a key to give it.
+function providerEnv(node: Extract<FlowNode, { type: "agent" }>): string[] {
+  if (node.provider !== "chatgpt") return []
+
+  return ["CODEX_HOME", ...(process.env.OPENAI_API_KEY || process.env.CODEX_API_KEY ? ["CODEX_API_KEY"] : [])]
 }
 
 // Every field of a Node that takes {{…}} templates, by a name the canvas can show.

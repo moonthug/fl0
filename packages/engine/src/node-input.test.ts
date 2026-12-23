@@ -62,13 +62,21 @@ describe("nodeInput", () => {
     })
 
     it("lists the names each kind of Node is given: the command's own for a script, the git config names for both", () => {
-      const script = nodeInput(parse({ id: "s", type: "script", cmd: ["true"] }), data(), mask, "shared")!
-      const agent = nodeInput(parse({ id: "a", type: "agent", prompt: "go", output: {} }), data(), mask, "shared")!
+      // An agent inherits whatever fl0 runs with, as a test runner's FORCE_COLOR, so only the names the command executor adds are cleared here.
+      const inherited = { FORCE_COLOR: process.env.FORCE_COLOR, FL0_RUN_ID: process.env.FL0_RUN_ID }
+      delete process.env.FORCE_COLOR
+      delete process.env.FL0_RUN_ID
+      try {
+        const script = nodeInput(parse({ id: "s", type: "script", cmd: ["true"] }), data(), mask, "shared")!
+        const agent = nodeInput(parse({ id: "a", type: "agent", prompt: "go", output: {} }), data(), mask, "shared")!
 
-      expect(script.env).toEqual(expect.arrayContaining(["FL0_RUN_ID", "FORCE_COLOR", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]))
-      expect(agent.env).toEqual(expect.arrayContaining(["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0"]))
-      expect(agent.env).not.toContain("FL0_RUN_ID")
-      expect(agent.env).not.toContain("FORCE_COLOR")
+        expect(script.env).toEqual(expect.arrayContaining(["FL0_RUN_ID", "FORCE_COLOR", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]))
+        expect(agent.env).toEqual(expect.arrayContaining(["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0"]))
+        expect(agent.env).not.toContain("FL0_RUN_ID")
+        expect(agent.env).not.toContain("FORCE_COLOR")
+      } finally {
+        for (const [name, value] of Object.entries(inherited)) if (value !== undefined) process.env[name] = value
+      }
     })
   })
 
@@ -104,5 +112,42 @@ describe("nodeInput", () => {
     expect(input.fields.prompt!.value).toBe("Use **** and ****")
     expect(input.fields.prompt!.refs.map(r => r.value)).toEqual(["****", "****"])
     expect(JSON.stringify(input)).not.toMatch(/ghp_abc|hunter22/)
+  })
+
+  it("masks a field named as a secret, whatever its value: a Store arg, and a channel setting", () => {
+    const store = nodeInput(parse({ id: "st", type: "store", adapter: "x", op: "login", args: { password: "{{nodes.vault.output.pw}}", apiToken: "plain-literal-41" } }), data({ nodes: { vault: { output: { pw: "ordinary-words-12" } } } }), mask, "shared")!
+
+    expect(store.fields["args.password"]).toEqual({ template: "{{nodes.vault.output.pw}}", value: "****", refs: [{ ref: "nodes.vault.output.pw", value: "****" }] })
+    expect(store.fields["args.apiToken"]).toEqual({ template: "****", value: "****", refs: [] })
+    const human = nodeInput(parse({ id: "h", type: "human", channels: [{ type: "rocketchat", authToken: "{{trigger.t}}" }], question: "?", timeoutMin: 1 }), data({ trigger: { t: "ordinary-words-12" } }), mask, "shared")!
+    expect(JSON.stringify(human)).not.toContain("ordinary-words-12")
+    expect(JSON.stringify(store)).not.toMatch(/ordinary-words-12|plain-literal-41/)
+  })
+
+  it("masks a ref's value when the filled-in field masks it, as after PASSWORD=", () => {
+    const node = parse({ id: "s", type: "script", cmd: ["env", "PASSWORD={{trigger.value}}"] })
+    const input = nodeInput(node, data({ trigger: { value: "ordinary-words-12" } }), mask, "shared")!
+
+    expect(input.fields["cmd.1"]).toEqual({ template: "PASSWORD=****", value: "PASSWORD=****", refs: [{ ref: "trigger.value", value: "****" }] })
+  })
+
+  it("masks a value named as a secret that isn't text, such as a number or a list", () => {
+    const node = parse({ id: "build", type: "agent", prompt: "{{trigger.password}} {{trigger.credentials}} {{trigger}}", output: {} })
+    const input = nodeInput(node, data({ trigger: { password: 987654, credentials: ["listed-secret-5"] } }), mask, "shared")!
+
+    expect(JSON.stringify(input)).not.toMatch(/987654|listed-secret-5/)
+  })
+
+  it("lists the env names the ChatGPT provider adds, never their values", () => {
+    process.env.OPENAI_API_KEY = "sk-not-recorded-0000000000"
+    try {
+      const input = nodeInput(parse({ id: "a", type: "agent", prompt: "go", output: {}, provider: "chatgpt" }), data(), mask, "shared")!
+
+      expect(input.env).toEqual(expect.arrayContaining(["CODEX_HOME", "CODEX_API_KEY"]))
+      expect(JSON.stringify(input)).not.toContain("sk-not-recorded")
+      expect(nodeInput(parse({ id: "a", type: "agent", prompt: "go", output: {} }), data(), mask, "shared")!.env).not.toContain("CODEX_HOME")
+    } finally {
+      delete process.env.OPENAI_API_KEY
+    }
   })
 })
