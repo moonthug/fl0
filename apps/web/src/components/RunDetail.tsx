@@ -14,6 +14,9 @@ type Props = {
   // Logs when left out.
   tab?: RunTab
   onTab(tab: RunTab | undefined): void
+  // The Node whose row is open on Logs, kept in the URL; onNode opens one on the Logs tab, or closes it.
+  node?: string
+  onNode?(id: string | undefined): void
   flowName?: string
 }
 
@@ -21,12 +24,19 @@ const TAB = "tab gap-2"
 const TAB_ON = "tab tab-active gap-2"
 
 // The picked Run: its header line, then its Logs or its Flow; the Run is read once here for both.
-export function RunDetail({ run, tab, onTab, flowName }: Props) {
+export function RunDetail({ run, tab, onTab, node, onNode = () => onTab(undefined), flowName }: Props) {
   const { overlay: streamed, events } = useRun(run.id)
   const { limits, refresh } = useLimits(run.id, limitsVersion(events))
   const [loaded, setLoaded] = useState<RunFlow | { error: string }>()
-  // A Node picked on the canvas, counted so picking the same one again opens its row again.
-  const [pick, setPick] = useState<{ id: string; n: number }>()
+  // A Node picked on the canvas or named in the URL, counted so picking the same one again opens its row again.
+  const [pick, setPick] = useState<{ id: string; n: number } | undefined>(() => (node ? { id: node, n: 0 } : undefined))
+
+  // Back on Logs from Flow, the Node in the URL opens again.
+  const [shownTab, setShownTab] = useState(tab)
+  if (shownTab !== tab) {
+    setShownTab(tab)
+    if (tab !== "flow" && node) setPick(p => ({ id: node, n: (p?.n ?? 0) + 1 }))
+  }
 
   useEffect(() => {
     let live = true
@@ -72,9 +82,9 @@ export function RunDetail({ run, tab, onTab, flowName }: Props) {
         </button>
       </div>
       {tab !== "flow"
-        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} />
+        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} onOpen={onNode} />
         : flow
-          ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); onTab(undefined) }} />
+          ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); onNode(id) }} />
           : loaded
             ? <div className="grid min-h-0 flex-1 place-items-center"><p role="alert" className="text-sm text-error">Could not load this Run's Flow: {"error" in loaded && loaded.error}</p></div>
             : <div className="grid min-h-0 flex-1 place-items-center"><span className="loading loading-spinner" aria-label="Loading the Run's Flow" /></div>}

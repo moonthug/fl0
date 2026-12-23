@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react"
 export type Route =
   | { page: "flows"; view: FlowsView }
   | { page: "editor"; flowId?: string }
-  | { page: "runs"; runId?: string; compare?: [string, string]; filter?: RunsFilter; tab?: RunTab }
+  | { page: "runs"; runId?: string; compare?: [string, string]; filter?: RunsFilter; tab?: RunTab; node?: string }
   | { page: "logs"; filter: LogsFilter }
 
 // What the Logs page shows; node is a failed Node's line to scroll to and open.
@@ -82,7 +82,13 @@ export function parseRoute(hash: string): Route {
 
   if (page === "logs") return { page, filter: parseFilter(query) }
   if (page === "runs" && id === "compare" && rest[0] && rest[1]) return { page, compare: [decoded(rest[0]), decoded(rest[1])] }
-  if (page === "runs") return { page, ...(named && { runId: named }), ...parseRunsFilter(query), ...(named && new URLSearchParams(query).get("tab") === "flow" && { tab: "flow" as const }) }
+  if (page === "runs") {
+    const params = new URLSearchParams(query)
+    const node = params.get("node")
+
+    // The tab and the open Node are a picked Run's, so neither means anything without one.
+    return { page, ...(named && { runId: named }), ...parseRunsFilter(query), ...(named && params.get("tab") === "flow" && { tab: "flow" as const }), ...(named && node && { node }) }
+  }
   // #/flows/<id> is the Editor's address from before the Flows page, still in old links.
   if (page === "flows" && named) return { page: "editor", flowId: named }
   if (page === "editor") return { page }
@@ -103,7 +109,7 @@ export function formatRoute(route: Route): string {
 
   const run = route.runId ? `/${encodeURIComponent(route.runId)}` : ""
 
-  return `#/runs${run}${queryOf([["flow", route.filter?.flow], ["ending", route.filter?.ending], ["days", route.filter?.days], ["tab", route.runId ? route.tab : undefined]])}`
+  return `#/runs${run}${queryOf([["flow", route.filter?.flow], ["ending", route.filter?.ending], ["days", route.filter?.days], ["tab", route.runId ? route.tab : undefined], ["node", route.runId ? route.node : undefined]])}`
 }
 
 // The current Route, and a way to go to another; it follows the browser's back and forward.

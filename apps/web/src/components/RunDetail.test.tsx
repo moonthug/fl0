@@ -80,6 +80,7 @@ const run: RunSummary = { id: "r1", flowId: "f", flowVersion: 3, status: "failed
 let host: HTMLDivElement
 let unmount = () => {}
 const onTab = vi.fn()
+const onNode = vi.fn()
 const scrolled = vi.fn()
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] })
@@ -92,6 +93,7 @@ beforeEach(() => {
   canvasProps.mockReset()
   setLimits.mockReset()
   onTab.mockReset()
+  onNode.mockReset()
   scrolled.mockReset()
   Element.prototype.scrollIntoView = scrolled
 })
@@ -101,15 +103,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-async function mount(tab?: RunTab, props: Partial<RunSummary> = {}) {
+async function mount(tab?: RunTab, props: Partial<RunSummary> = {}, node?: string) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
   // Holds the tab as the URL would, so switching tabs re-renders.
   function Page() {
     const [shown, setShown] = useState(tab)
+    const [open, setOpen] = useState(node)
 
-    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} flowName="Ticket to PR" />
+    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} node={open} onNode={id => { onNode(id); setOpen(id); setShown(undefined) }} flowName="Ticket to PR" />
   }
   await act(async () => root.render(<Page />))
   unmount = () => { act(() => root.unmount()); host.remove() }
@@ -165,7 +168,8 @@ describe("RunDetail", () => {
     const expanded = () => row("build")!.querySelector("button[aria-expanded]")!.getAttribute("aria-expanded")
     pick()
     await act(async () => {})
-    expect(onTab).toHaveBeenLastCalledWith(undefined)
+    expect(onNode).toHaveBeenLastCalledWith("build")
+    expect(tabNamed("Logs").getAttribute("aria-selected")).toBe("true")
     expect(expanded()).toBe("true")
     expect(row("build")!.dataset.highlight).toBe("true")
     expect(scrolled).toHaveBeenCalled()
@@ -179,6 +183,59 @@ describe("RunDetail", () => {
     await act(async () => {})
     expect(expanded()).toBe("true")
     expect(scrolled).toHaveBeenCalled()
+  })
+
+  it("opens the row of the Node in the URL, scrolled to", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    await mount(undefined, {}, "plan")
+    await act(async () => {})
+    expect(expanded("plan")).toBe("true")
+    expect(expanded("build")).toBe("false")
+    expect(scrolled).toHaveBeenCalled()
+  })
+
+  it("puts a row opened by hand in the URL, and takes it out when closed", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    await mount()
+    const toggle = () => act(() => row("plan")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    toggle()
+    expect(onNode).toHaveBeenLastCalledWith("plan")
+    toggle()
+    expect(onNode).toHaveBeenLastCalledWith(undefined)
+  })
+
+  it("keeps the open Node's row open across a trip to the Flow tab", async () => {
+    logs.mockResolvedValue(page("succeeded", [line("plan", "finished"), line("build", "finished")]))
+    await mount()
+    act(() => row("plan")!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    act(() => tabNamed("Flow").click())
+    act(() => tabNamed("Logs").click())
+    await act(async () => {})
+    expect(expanded("plan")).toBe("true")
+  })
+
+  it("switches tabs with L and F", async () => {
+    await mount()
+    const press = (key: string) => act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })) })
+    press("f")
+    expect(onTab).toHaveBeenLastCalledWith("flow")
+    expect(tabNamed("Flow").getAttribute("aria-selected")).toBe("true")
+    press("l")
+    expect(onTab).toHaveBeenLastCalledWith(undefined)
+    press("F")
+    expect(onTab).toHaveBeenLastCalledWith("flow")
+    press("L")
+    expect(onTab).toHaveBeenLastCalledWith(undefined)
+    expect(tabNamed("Logs").getAttribute("aria-selected")).toBe("true")
+  })
+
+  it("leaves the tab alone while typing L or F in a field", async () => {
+    await mount()
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search"]')!
+    search.focus()
+    for (const key of ["f", "l", "F", "L"]) act(() => { search.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })) })
+    expect(onTab).not.toHaveBeenCalled()
+    expect(tabNamed("Logs").getAttribute("aria-selected")).toBe("true")
   })
 
   it("opens a failed Run with its failing Node's row open and scrolled to", async () => {
