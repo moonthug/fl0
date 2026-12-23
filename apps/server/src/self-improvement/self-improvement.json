@@ -3,12 +3,12 @@
   "name": "Self Improvement: the week's costliest problems",
   "version": 1,
   "policy": {
-    "budgetUsd": 5,
+    "budgetUsd": 10,
     "maxAgents": 1,
     "maxRuns": 1,
     "guard": [],
     "protect": [
-      "flows/self-improvement.json",
+      "flows/self-improvement*.json",
       "library/**",
       "packages/engine/src/guard*.ts",
       "packages/engine/src/executors/agent.ts"
@@ -250,7 +250,7 @@
           "room": "#fl0"
         }
       ],
-      "question": "Self Improvement: which fixes are worth trying? An approved fix becomes a ticket in the backlog: a code fix for the Dogfood flow, any other for a person, as a Run can't change a Flow; one not approved isn't offered again unless its evidence grows. No answer in 3 days approves none.\n\n{{nodes.keep.output.list}}",
+      "question": "Self Improvement: which fixes are worth trying? An approved fix becomes a ticket in the backlog: a code fix for the Dogfood flow; any other also a pull request to its Flow, for a person to merge, one a Flow a week; one not approved isn't offered again unless its evidence grows. No answer in 3 days approves none.\n\n{{nodes.keep.output.list}}",
       "options": {
         "kind": "pick",
         "choices": "{{nodes.keep.output.titles}}"
@@ -304,14 +304,44 @@
       }
     },
     {
+      "id": "fixes",
+      "label": "Any Flow fixes?",
+      "x": 3600,
+      "y": 75,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "(\n  $made := nodes.tickets.output.issues;\n  /* The approved findings, in the order their tickets were made. */\n  $taken := nodes.ask.output.answer;\n  $approved := [nodes.keep.output.problems[choice in $taken]];\n  $all := $map($approved, function($p, $i) { $merge([$p, { \"key\": $made[$i].key }]) });\n  $flows := [$filter($all, function($p) { $p.kind != \"code\" })];\n  /* One change per Flow: its costliest, as findings come ranked. */\n  $first := [$filter($flows, function($p, $i) { $not($p.flowId in $flows[[0..$i - 1]].flowId) })];\n  $count($first) > 0 ? {\n    \"fixes\": [$first.{ \"key\": key, \"flowId\": flowId, \"kind\": kind, \"title\": title, \"evidence\": evidence, \"baseline\": baseline, \"fix\": fix, \"finding\": id }]\n  } : false\n)"
+    },
+    {
+      "id": "fix",
+      "label": "A pull request for each",
+      "x": 3900,
+      "y": 75,
+      "join": "any",
+      "type": "subflow",
+      "flow": "self-improvement-fix",
+      "each": "nodes.fixes.output.fixes"
+    },
+    {
+      "id": "opened",
+      "label": "Pull requests opened",
+      "x": 4200,
+      "y": -75,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "Ticketed the approved fixes, and opened a pull request for each Flow fix due one."
+    },
+    {
       "id": "end",
       "label": "Tickets made",
-      "x": 3600,
+      "x": 4200,
       "y": 75,
       "join": "any",
       "type": "end",
       "outcome": "succeeded",
-      "reason": "Ticketed the approved fixes."
+      "reason": "Ticketed the approved fixes, with no Flow fix to open a pull request for."
     }
   ],
   "edges": [
@@ -406,9 +436,27 @@
       "port": "no"
     },
     {
-      "id": "tickets-end",
+      "id": "tickets-fixes",
       "from": "tickets",
+      "to": "fixes",
+      "port": "out"
+    },
+    {
+      "id": "fixes-fix",
+      "from": "fixes",
+      "to": "fix",
+      "port": "yes"
+    },
+    {
+      "id": "fixes-end",
+      "from": "fixes",
       "to": "end",
+      "port": "no"
+    },
+    {
+      "id": "fix-opened",
+      "from": "fix",
+      "to": "opened",
       "port": "out"
     }
   ]

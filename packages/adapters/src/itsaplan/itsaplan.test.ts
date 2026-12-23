@@ -259,6 +259,34 @@ describe("comment, label, createIssue", () => {
     expect(fake.issues).toHaveLength(2)
   })
 
+  it("adds a paragraph to the end of a ticket's description once, and keeps what was there", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "a", description: "**Kind:** prompt\n\n<!-- fl0:run0:tickets:0 -->" })
+
+    expect(await run("addToDescription", { key: "TST-1", text: "Version: widgets@4" })).toMatchObject({ added: true, issue: { key: "TST-1" } })
+    expect(fake.issues[0]!.description).toBe("**Kind:** prompt\n\n<!-- fl0:run0:tickets:0 -->\n\nVersion: widgets@4")
+    expect(await run("addToDescription", { key: "TST-1", text: "Version: widgets@4" })).toMatchObject({ added: false })
+    expect(fake.calls.filter(c => c.tool === "update_issue")).toHaveLength(1)
+  })
+
+  it("adds a line that only starts like one already there, and a paragraph of several lines once", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "a", description: "Version: widgets@40" })
+
+    expect(await run("addToDescription", { key: "TST-1", text: "Version: widgets@4" })).toMatchObject({ added: true })
+    expect(await run("addToDescription", { key: "TST-1", text: "Tried:\n- once" })).toMatchObject({ added: true })
+    expect(await run("addToDescription", { key: "TST-1", text: "Tried:\n- once" })).toMatchObject({ added: false })
+    expect(fake.issues[0]!.description).toBe("Version: widgets@40\n\nVersion: widgets@4\n\nTried:\n- once")
+  })
+
+  it("gives a ticket with no description the paragraph alone", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "a" })
+
+    await run("addToDescription", { key: "TST-1", text: "Version: widgets@4" })
+    expect(fake.issues[0]!.description).toBe("Version: widgets@4")
+  })
+
   it("adds and removes labels by name, keeping the others", async () => {
     const { fake, run } = setup()
     fake.add({ title: "a", labelIds: [200, 201] })

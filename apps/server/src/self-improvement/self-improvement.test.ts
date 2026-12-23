@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { RocketChatClient, createItsaplan, createRocketChat } from "@fl0/adapters"
 import { fakePlan, fakeRocketChat } from "@fl0/adapters/testing"
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
-import { Engine, type Executor, HumanExecutor, type NodeResult, StoreExecutor, type Workspaces, basicExecutors, channelRegistry } from "@fl0/engine"
+import { Engine, type Executor, HumanExecutor, type NodeResult, StoreExecutor, SubflowExecutor, basicExecutors, channelRegistry } from "@fl0/engine"
 import { Flow, renderTemplate, validateFlow } from "@fl0/graph"
 import { afterEach, describe, expect, it } from "vitest"
 import { outputCatalog } from "../catalog.ts"
@@ -13,6 +13,7 @@ import { flowEntries } from "../cli/context.ts"
 import { createFl0 } from "../fl0-adapter/index.ts"
 import { FlowSwitch } from "../flow-switch.ts"
 import { FlowFolder, formatFlow } from "../flows.ts"
+import { bump, fixFlow, fixWorld } from "./fix.test-helper.ts"
 
 const file = fileURLToPath(new URL("./self-improvement.json", import.meta.url))
 const NOW = Date.parse("2026-12-21T07:00:00.000Z")
@@ -30,9 +31,12 @@ const flowOf = (id: string, name: string, trigger: Record<string, unknown>) => F
 })
 
 let dir: string | undefined
+let world: ReturnType<typeof fixWorld> | undefined
 afterEach(() => {
   if (dir) rmSync(dir, { recursive: true, force: true })
   dir = undefined
+  world?.close()
+  world = undefined
 })
 
 // The real fl0 adapter over two Flows, one whose trigger names a person, and a week of their Runs.
@@ -70,7 +74,7 @@ const diagnosis = {
   problems: [problem("budget", { kind: "limit", title: "Raise the build Node's budget" })],
 }
 
-// The real Flow and store Nodes over a fake board, a fake Rocket.Chat and fl0's own stats; the diagnosing agent is a stand-in.
+// The real Flows and store Nodes over a fake board, a fake Rocket.Chat, fl0's own stats and a stand-in gh; the diagnosing and editing agents are stand-ins.
 async function setup(weeks: ({ problems: Problem[] } | { fail: true })[] = [diagnosis]) {
   const plan = fakePlan()
   const jane = "u-person"
@@ -79,7 +83,10 @@ async function setup(weeks: ({ problems: Problem[] } | { fail: true })[] = [diag
   plan.add({ title: "Shipped and not an experiment", columnId: 103 })
 
   const rc = fakeRocketChat()
+  world = fixWorld()
+  const w = world
   const adapters = {
+    github: w.github,
     itsaplan: createItsaplan({ client: async () => plan.client }),
     rocketchat: createRocketChat({ client: async () => new RocketChatClient({ url: rc.url, userId: rc.userId, token: rc.token }, rc.fetch, rc.socket), onError: () => {} }),
     fl0: undefined as unknown as ReturnType<typeof fl0Stats>["fl0"],
@@ -88,8 +95,16 @@ async function setup(weeks: ({ problems: Problem[] } | { fail: true })[] = [diag
   adapters.fl0 = stats.fl0
 
   const prompts: string[] = []
+  const edits: string[] = []
   const agent: Executor<"agent"> = {
     run: async (node, ctx): Promise<NodeResult> => {
+      // The fix Flow's agent bumps widgets, the only Flow the findings name.
+      if (node.id === "edit") {
+        edits.push(renderTemplate(node.prompt, ctx.data))
+        bump(w, "flows/widgets.json", 2)
+
+        return { kind: "finished", output: { file: "flows/widgets.json", version: 2, summary: "Raised the build Node's budget." }, sessionId: ctx.runId }
+      }
       prompts.push(renderTemplate(node.prompt, ctx.data))
 
       const week = weeks[prompts.length - 1]!
@@ -98,9 +113,10 @@ async function setup(weeks: ({ problems: Problem[] } | { fail: true })[] = [diag
       return { kind: "finished", output: { summary: diagnosis.summary, ...week }, sessionId: ctx.runId }
     },
   }
-  const workspaces: Workspaces = { open: async () => ({ type: "shared", path: process.cwd() }), close: async () => ({ removed: false }) }
   const channels = channelRegistry(adapters)
-  const engine = new Engine({ log: stats.log, workspaces, channels, executors: { ...basicExecutors, agent, human: new HumanExecutor(channels), store: new StoreExecutor(adapters) } })
+  const fix = await fixFlow()
+  const subflow = new SubflowExecutor({ flows: id => (id === fix.id ? fix : undefined), engine: () => engine, log: stats.log })
+  const engine: Engine = new Engine({ log: stats.log, workspaces: w.workspaces, channels, executors: { ...basicExecutors, agent, subflow, human: new HumanExecutor(channels), store: new StoreExecutor(adapters) } })
 
   const [entry] = await flowEntries([file])
   if (!entry?.ok) throw new Error("self-improvement.json isn't valid")
@@ -119,7 +135,7 @@ async function setup(weeks: ({ problems: Problem[] } | { fail: true })[] = [diag
     return { runId, outcome, asked }
   }
 
-  return { adapters, prompts, sent, made, plan, rc, engine, nextWeek, done: nextWeek().then(w => ({ ...w.outcome, runId: w.runId })) }
+  return { adapters, prompts, edits, opened: w.opened, sent, made, plan, rc, engine, nextWeek, done: nextWeek().then(w => ({ ...w.outcome, runId: w.runId })) }
 }
 
 describe("self-improvement", () => {
@@ -131,14 +147,14 @@ describe("self-improvement", () => {
     expect(validateFlow(entry!.ok && entry!.flow, { adapters, outputs: outputCatalog(adapters) })).toMatchObject({ ok: true })
   })
 
-  it("runs Mondays at 07:00 and by hand, read-only, within a $5 budget and one Run at a time", async () => {
+  it("runs Mondays at 07:00 and by hand, read-only, within a $10 budget and one Run at a time", async () => {
     const [entry] = await flowEntries([file])
     const flow = entry!.ok ? entry!.flow : undefined
 
     const triggers = flow!.nodes.filter(n => n.type === "trigger")
     expect(triggers).toMatchObject([{ source: "cron", cron: "0 7 * * 1" }, { source: "manual" }])
-    expect(flow!.policy).toMatchObject({ budgetUsd: 5, maxAgents: 1, maxRuns: 1 })
-    expect(flow!.policy.protect).toEqual(["flows/self-improvement.json", "library/**", "packages/engine/src/guard*.ts", "packages/engine/src/executors/agent.ts"])
+    expect(flow!.policy).toMatchObject({ budgetUsd: 10, maxAgents: 1, maxRuns: 1 })
+    expect(flow!.policy.protect).toEqual(["flows/self-improvement*.json", "library/**", "packages/engine/src/guard*.ts", "packages/engine/src/executors/agent.ts"])
 
     const agents = flow!.nodes.filter(n => n.type === "agent")
     expect(agents).toHaveLength(1)
@@ -195,7 +211,7 @@ describe("self-improvement", () => {
 
     expect(await engine.answer(runId, "ask", [choice("parser"), choice("wording")])).toMatchObject({ status: "succeeded" })
     expect(made().map(t => t.title)).toEqual(["Fix parser", "Fix wording"])
-    // A Run can't change a Flow, so a flow, prompt or limit fix waits for a person.
+    // A flow, prompt or limit fix becomes a pull request to its Flow, for a person to merge.
     expect(made().map(t => t.delegateUserId)).toEqual(["u-bot", undefined])
     for (const [ticket, id, kind] of [[made()[0]!, "parser", "code"], [made()[1]!, "wording", "prompt"]] as const) {
       expect(ticket).toMatchObject({ columnId: 100 })
@@ -204,6 +220,35 @@ describe("self-improvement", () => {
       expect(ticket.description).toContain(`${id}: $8.50/week on 2 failed Runs`)
       expect(ticket.description).toContain(`**Kind:** ${kind}`)
     }
+  })
+
+  it("opens one pull request a Flow, for its costliest approved fix, with its evidence and baseline, and names the version on its ticket; a code fix opens none", async () => {
+    const week = [problem("parser", { cost: 40 }), problem("wording", { kind: "prompt", cost: 30 }), problem("budget", { kind: "limit", cost: 25 })]
+    const { engine, made, edits, opened, done } = await setup([{ problems: week }])
+    const { runId } = await done
+
+    expect(await engine.answer(runId, "ask", [choice("parser"), choice("wording"), choice("budget")])).toMatchObject({ status: "succeeded" })
+    expect(made().map(t => t.title)).toEqual(["Fix parser", "Fix wording", "Fix budget"])
+    expect(edits).toHaveLength(1)
+    expect(edits[0]).toContain("Change wording")
+
+    expect(opened).toHaveLength(1)
+    const wording = made()[1]!
+    expect(opened[0]).toMatchObject({ head: `self-improvement/widgets/${wording.identifier}`, title: `${wording.identifier} Fix wording`, labels: ["self-improvement"] })
+    expect(opened[0]!.body).toContain("wording: 2 Runs failed on budget spent")
+    expect(opened[0]!.body).toContain("wording: $8.50/week on 2 failed Runs")
+
+    // The line step 3 reads to find the ticket when widgets@2 settles.
+    expect(wording.description!.split("\n")).toContain("Version: widgets@2")
+    expect(made().filter(t => t.description!.includes("Version:"))).toEqual([wording])
+  })
+
+  it("opens no pull request when only code fixes are approved", async () => {
+    const { engine, edits, opened, done } = await setup([{ problems: [problem("parser", { cost: 40 })] }])
+
+    expect(await engine.answer((await done).runId, "ask", [choice("parser")])).toMatchObject({ status: "succeeded" })
+    expect(edits).toEqual([])
+    expect(opened).toEqual([])
   })
 
   it("tells apart two findings with one title, so ticking one tickets only it", async () => {

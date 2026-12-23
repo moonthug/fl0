@@ -176,6 +176,27 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       },
     }),
 
+    // Adds a paragraph to the end of a ticket's description, once: a line that is already there isn't added again.
+    addToDescription: op({
+      effect: "idempotent",
+      input: IssueRef.extend({
+        text: z.string().trim().min(1).meta(fieldHelp(["The paragraph to add, in Markdown, such as `Version: widgets@4`. Left out when the description already has it."], ["Version: widgets@4"])),
+      }),
+      output: z.object({ issue: Issue, added: z.boolean() }),
+      run: async ({ key, text }) => {
+        const p = await plan()
+        const { project, raw } = await p.issue(key)
+        const description = raw.description ?? ""
+        // A whole line must match, so `widgets@4` isn't taken as there when `widgets@40` is.
+        const there = text.includes("\n") ? description.includes(text) : description.split("\n").some(line => line.trim() === text)
+        if (there) return { issue: project.toIssue(raw), added: false }
+
+        const updated = (await p.client.call("update_issue", { issueId: raw.id, description: description ? `${description}\n\n${text}` : text })) as RawIssue
+
+        return { issue: project.toIssue(updated), added: true }
+      },
+    }),
+
     label: op({
       effect: "idempotent",
       input: IssueRef.extend({

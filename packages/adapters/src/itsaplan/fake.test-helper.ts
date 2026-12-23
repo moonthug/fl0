@@ -99,6 +99,7 @@ export function fakePlan() {
           if (args.labelIds !== undefined) issue.labelIds = (args.labelIds as number[]).map(Number)
           if (args.assigneeUserId !== undefined) issue.assigneeUserId = args.assigneeUserId as string | null
           if (args.delegateUserId !== undefined) issue.delegateUserId = args.delegateUserId as string | null
+          if (args.description !== undefined) issue.description = args.description as string
           issue.updatedAt = tick()
           return { ...issue }
         }

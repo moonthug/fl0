@@ -159,6 +159,13 @@ describe("openPullRequest", () => {
     expect(calls.some(c => c.args[1] === "create")).toBe(false)
   })
 
+  it("gives a new PR its labels", async () => {
+    const { github, calls } = adapter([["pr list", ok([])], ["pr create", ok("https://github.com/acme/widgets/pull/42\n")]])
+
+    await runOp(github, "openPullRequest", { head: "b", title: "t", labels: "self-improvement, experiment" })
+    expect(calls.find(c => c.args[1] === "create")!.args.slice(-4)).toEqual(["--label", "self-improvement", "--label", "experiment"])
+  })
+
   it("reports gh's error", async () => {
     const { github } = adapter([["pr list", ok([])], ["pr create", fail("head branch not found")]])
 
@@ -176,6 +183,13 @@ describe("openPullRequest on a PR that's already open", () => {
     expect(await runOp(github, "openPullRequest", args)).toEqual({ number: 7, url: "https://github.com/acme/widgets/pull/7", created: false })
     expect(calls.map(c => c.args)).toContainEqual(["pr", "ready", "7", "--repo", REPO, "--undo"])
     expect(calls.map(c => c.args)).toContainEqual(["api", "--method", "PATCH", "repos/acme/widgets/pulls/7", "-f", "title=New title", "-f", "body=The whole change"])
+  })
+
+  it("adds the labels to a PR already open", async () => {
+    const { github, calls } = adapter([["pr list", ok(open(true))], ["pr edit", ok("")]])
+
+    await runOp(github, "openPullRequest", { ...args, update: "false", labels: "self-improvement" })
+    expect(calls.map(c => c.args)).toContainEqual(["pr", "edit", "7", "--repo", REPO, "--add-label", "self-improvement"])
   })
 
   it("leaves a draft a draft, and the description alone unless told to update it", async () => {

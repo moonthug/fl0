@@ -234,6 +234,7 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
         body: z.string().default("").meta(fieldHelp(["The pull request's description, in Markdown. Defaults to empty.", "`{{nodes.build.output.summary}}`"], ["{{nodes.build.output.summary}}"])),
         draft: Flag.default(false).meta(fieldHelp(["`true` opens it as a draft, and puts a PR already open back to draft too. Defaults to `false`."])),
         update: Flag.default(false).meta(fieldHelp(["`true` gives a PR already open this title and body. Defaults to `false`, leaving it as it is."])),
+        labels: List.default([]).meta(fieldHelp(["Label names to give it, separated by commas, such as `self-improvement`; each must already exist in the repo. Defaults to none.", "A PR already open gets them too."], ["self-improvement"])),
       }),
       output: PullRequestRef.extend({ created: z.boolean() }),
       run: async input => {
@@ -245,11 +246,12 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
           const { number, url } = existing
           if (input.draft && !existing.isDraft) await client.run(["pr", "ready", String(number), "--repo", repo, "--undo"])
           if (input.update) await client.run(["api", "--method", "PATCH", `repos/${repo}/pulls/${number}`, "-f", `title=${input.title}`, "-f", `body=${input.body}`])
+          if (input.labels.length) await client.run(["pr", "edit", String(number), "--repo", repo, "--add-label", input.labels.join(",")])
 
           return { number, url, created: false }
         }
 
-        const args = ["pr", "create", "--repo", repo, "--head", input.head, "--base", input.base, "--title", input.title, "--body", input.body]
+        const args = ["pr", "create", "--repo", repo, "--head", input.head, "--base", input.base, "--title", input.title, "--body", input.body, ...input.labels.flatMap(l => ["--label", l])]
         const url = (await client.run(input.draft ? [...args, "--draft"] : args)).trim().split("\n").pop()!
         const number = Number(/\/pull\/(\d+)/.exec(url)?.[1])
         if (!number) throw new Error(`github: gh pr create printed no PR url: ${url}`)

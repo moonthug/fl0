@@ -1,0 +1,417 @@
+{
+  "id": "self-improvement-fix",
+  "name": "Self Improvement: an approved Flow fix becomes a pull request",
+  "version": 1,
+  "policy": {
+    "budgetUsd": 3,
+    "maxAgents": 1,
+    "maxRuns": 1,
+    "guard": [
+      "git push\\b.*\\bmain\\b",
+      "--force",
+      "gh pr merge",
+      "gh release"
+    ],
+    "protect": [
+      "flows/self-improvement*.json",
+      "library/**",
+      "packages/engine/src/guard*.ts",
+      "packages/engine/src/executors/agent.ts"
+    ]
+  },
+  "workspace": {
+    "type": "worktree",
+    "branch": "self-improvement/{{trigger.flowId}}/{{trigger.key}}"
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "Fix by hand: key=<ticket> flowId=<id> title=… evidence=… baseline=… fix=…",
+      "x": 0,
+      "y": 0,
+      "join": "any",
+      "type": "trigger",
+      "source": "manual"
+    },
+    {
+      "id": "open",
+      "label": "Self Improvement's open pull requests",
+      "x": 300,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "listPullRequests",
+      "args": {
+        "label": "self-improvement",
+        "state": "open",
+        "limit": "100"
+      }
+    },
+    {
+      "id": "versions",
+      "label": "The Flow's newest version",
+      "x": 600,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "fl0",
+      "op": "flowVersions",
+      "args": {
+        "flow": "{{trigger.flowId}}",
+        "limit": "1"
+      }
+    },
+    {
+      "id": "due",
+      "label": "Unchanged for a week, with no fix open?",
+      "x": 900,
+      "y": 0,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "(\n  $prefix := \"self-improvement/\" & trigger.flowId & \"/\";\n  $open := [nodes.open.output.pullRequests[$substring(head, 0, $length($prefix)) = $prefix]];\n  $saved := nodes.versions.output.versions[0].savedAt;\n  /* One change per Flow per week: none while a fix to it is open, or its last version is under 7 days old. */\n  $count($open) = 0 and ($not($exists($saved)) or $toMillis($saved) <= $millis() - 7 * 24 * 60 * 60 * 1000)\n)"
+    },
+    {
+      "id": "wait",
+      "label": "Say it waits a week",
+      "x": 900,
+      "y": 300,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{trigger.key}}",
+        "body": "Self Improvement didn't open a pull request for this fix: `{{trigger.flowId}}` changed in the last 7 days, or already has a fix open, and a Flow takes one change a week so each can be measured. A person can make it by hand."
+      }
+    },
+    {
+      "id": "waited",
+      "label": "Waits a week",
+      "x": 1200,
+      "y": 300,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "{{trigger.flowId}} changed in the last week, or has a fix open."
+    },
+    {
+      "id": "install",
+      "label": "Install",
+      "x": 1200,
+      "y": 0,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "pnpm",
+        "install",
+        "--frozen-lockfile"
+      ],
+      "timeoutSec": 600
+    },
+    {
+      "id": "edit",
+      "label": "Edit the Flow",
+      "x": 1500,
+      "y": 0,
+      "join": "any",
+      "type": "agent",
+      "prompt": "You make one approved fix to one of fl0's Flows, in the repo in your working directory. Read AGENTS.md and GLOSSARY.md first.\n\nThe Flow: `{{trigger.flowId}}`, whose file is in `flows/`; find it by its `id`.\n\nThe fix, approved by a person on ticket {{trigger.key}}, {{trigger.title}}:\n{{trigger.fix}}\n\nWhy, from the Flow's last 7 days: {{trigger.evidence}}\n\nThe figure it should move: {{trigger.baseline}}\n\nChange that Flow's JSON file and nothing else: no code, no tests and no other Flow, and never `flows/self-improvement*.json`. Make the smallest change that does the fix, keep the file's format, and add 1 to its `version`. Leave committing and pushing to the Flow.\n\nIf the checks failed last time, their output; fix what they say: {{nodes.gate.output.stdout}}\n\nGive the file's path from the repo's root in `file`, its new `version`, and in `summary` what you changed and why, in Markdown, for the pull request.",
+      "skills": [],
+      "tools": [
+        "Read",
+        "Edit",
+        "Glob",
+        "Grep"
+      ],
+      "output": {
+        "type": "object",
+        "required": [
+          "file",
+          "version",
+          "summary"
+        ],
+        "properties": {
+          "file": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "summary": {
+            "type": "string"
+          }
+        }
+      },
+      "maxTurns": 40,
+      "budgetUsd": 2,
+      "session": "resume"
+    },
+    {
+      "id": "gate",
+      "label": "One Flow changed, version bumped, valid, tests pass",
+      "x": 1800,
+      "y": 0,
+      "join": "any",
+      "type": "gate",
+      "cmd": [
+        "sh",
+        "-c",
+        "f=\"$1\"; id=\"$2\"; v=\"$3\"\nbase=$(git merge-base HEAD origin/main) || { echo \"Can't find where this branch left origin/main.\"; exit 1; }\ngit add -A\nchanged=$(git diff --cached --name-only \"$base\")\ncase \"$f\" in\n  flows/self-improvement*.json) echo \"$f is Self Improvement's own Flow, which its Runs may never change.\"; exit 1 ;;\n  flows/*.json) ;;\n  *) echo \"$f is not a Flow's file in flows/.\"; exit 1 ;;\nesac\n[ -n \"$changed\" ] || { echo \"Nothing changed; change $f.\"; exit 1; }\n[ \"$changed\" = \"$f\" ] || { echo \"Change $f and nothing else; the change touches:\"; echo \"$changed\"; exit 1; }\nnode -e '\nconst [f, id, v, base] = process.argv.slice(1)\nconst { readFileSync } = require(\"node:fs\")\nconst { execFileSync } = require(\"node:child_process\")\nconst read = text => { try { return JSON.parse(text) } catch { return undefined } }\nconst now = read(readFileSync(f, \"utf8\"))\nlet was\ntry { was = read(execFileSync(\"git\", [\"show\", `${base}:${f}`], { encoding: \"utf8\", stdio: [\"ignore\", \"pipe\", \"ignore\"] })) } catch {}\nconst problems = []\nif (!now) problems.push(`${f} is not JSON.`)\nelse if (!was) problems.push(`${f} is new; change the Flow that is already there.`)\nelse {\n  if (now.id !== id) problems.push(`${f} is the Flow ${now.id}, not ${id}.`)\n  if (now.version !== was.version + 1) problems.push(`${f} is version ${now.version}; bump it once, from ${was.version} to ${was.version + 1}.`)\n  if (String(now.version) !== v) problems.push(`You said version ${v}, but ${f} is version ${now.version}.`)\n}\nif (problems.length) { console.log(problems.join(\"\\n\")); process.exit(1) }\n' \"$f\" \"$id\" \"$v\" \"$base\" || exit 1\npnpm fl0 validate || exit 1\ncd apps/server || exit 1\ntests=$(grep -rlF --include=\"*.test.ts\" \"$f\" src)\n[ -z \"$tests\" ] || pnpm exec vitest run $tests || exit 1\necho \"$f passes: one change, version $v, valid, and its tests pass.\"",
+        "gate",
+        "{{nodes.edit.output.file}}",
+        "{{trigger.flowId}}",
+        "{{nodes.edit.output.version}}"
+      ],
+      "timeoutSec": 1800
+    },
+    {
+      "id": "failed",
+      "label": "Say the checks failed twice",
+      "x": 1800,
+      "y": 300,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{trigger.key}}",
+        "body": "Self Improvement tried this fix to `{{trigger.flowId}}` twice and its checks failed both times, so it opened no pull request. A person can make it by hand.\n\n{{nodes.gate.output.stdout}}"
+      }
+    },
+    {
+      "id": "stopped",
+      "label": "Checks failed twice",
+      "x": 2100,
+      "y": 300,
+      "join": "any",
+      "type": "end",
+      "outcome": "failed",
+      "reason": "The fix to {{trigger.flowId}} failed its checks twice."
+    },
+    {
+      "id": "committer",
+      "label": "fl0's GitHub App identity",
+      "x": 2100,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "identity",
+      "args": {}
+    },
+    {
+      "id": "publish",
+      "label": "Commit as fl0's GitHub App",
+      "x": 2400,
+      "y": 0,
+      "join": "any",
+      "type": "script",
+      "cmd": [
+        "sh",
+        "-c",
+        "git add -A && (git diff --cached --quiet || git -c user.name=\"$3\" -c user.email=\"$4\" commit -q -m \"$1\" -m \"$2\")",
+        "publish",
+        "{{trigger.key}} {{trigger.title}}",
+        "{{nodes.edit.output.summary}}",
+        "{{nodes.committer.output.name}}",
+        "{{nodes.committer.output.email}}"
+      ],
+      "timeoutSec": 120
+    },
+    {
+      "id": "push",
+      "label": "Push as fl0's GitHub App",
+      "x": 2700,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "push",
+      "args": {
+        "path": "{{run.workspace}}",
+        "branch": "{{run.branch}}"
+      }
+    },
+    {
+      "id": "pr",
+      "label": "Open the pull request",
+      "x": 3000,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "openPullRequest",
+      "args": {
+        "head": "{{run.branch}}",
+        "title": "{{trigger.key}} {{trigger.title}}",
+        "labels": "self-improvement",
+        "body": "{{nodes.edit.output.summary}}\n\n**Evidence:** {{trigger.evidence}}\n\n**Baseline:** {{trigger.baseline}}\n\n**Approved fix:** {{trigger.fix}}\n\nOpened by Self Improvement for {{trigger.key}}, an experiment on `{{trigger.flowId}}` version {{nodes.edit.output.version}}: once it has 10 Runs, Self Improvement measures it against the baseline. A person merges it."
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "version",
+      "label": "Name the version on the ticket",
+      "x": 3300,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "addToDescription",
+      "args": {
+        "key": "{{trigger.key}}",
+        "text": "Version: {{trigger.flowId}}@{{nodes.edit.output.version}}"
+      }
+    },
+    {
+      "id": "link",
+      "label": "Link the pull request on the ticket",
+      "x": 3600,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{trigger.key}}",
+        "body": "Pull request: {{nodes.pr.output.url}}"
+      }
+    },
+    {
+      "id": "end",
+      "label": "Pull request opened",
+      "x": 3900,
+      "y": 0,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "Opened a pull request for {{trigger.flowId}}@{{nodes.edit.output.version}}."
+    }
+  ],
+  "edges": [
+    {
+      "id": "start-open",
+      "from": "start",
+      "to": "open",
+      "port": "out"
+    },
+    {
+      "id": "open-versions",
+      "from": "open",
+      "to": "versions",
+      "port": "out"
+    },
+    {
+      "id": "versions-due",
+      "from": "versions",
+      "to": "due",
+      "port": "out"
+    },
+    {
+      "id": "due-install",
+      "from": "due",
+      "to": "install",
+      "port": "yes"
+    },
+    {
+      "id": "due-wait",
+      "from": "due",
+      "to": "wait",
+      "port": "no"
+    },
+    {
+      "id": "wait-waited",
+      "from": "wait",
+      "to": "waited",
+      "port": "out"
+    },
+    {
+      "id": "install-edit",
+      "from": "install",
+      "to": "edit",
+      "port": "out"
+    },
+    {
+      "id": "edit-gate",
+      "from": "edit",
+      "to": "gate",
+      "port": "out"
+    },
+    {
+      "id": "gate-retry",
+      "from": "gate",
+      "to": "edit",
+      "port": "fail",
+      "when": "edges.`gate-retry`.traversals < 1",
+      "maxTraversals": 1,
+      "label": "once more"
+    },
+    {
+      "id": "gate-stop",
+      "from": "gate",
+      "to": "failed",
+      "port": "fail",
+      "when": "edges.`gate-retry`.traversals >= 1",
+      "label": "failed twice"
+    },
+    {
+      "id": "failed-stopped",
+      "from": "failed",
+      "to": "stopped",
+      "port": "out"
+    },
+    {
+      "id": "gate-committer",
+      "from": "gate",
+      "to": "committer",
+      "port": "pass"
+    },
+    {
+      "id": "committer-publish",
+      "from": "committer",
+      "to": "publish",
+      "port": "out"
+    },
+    {
+      "id": "publish-push",
+      "from": "publish",
+      "to": "push",
+      "port": "out"
+    },
+    {
+      "id": "push-pr",
+      "from": "push",
+      "to": "pr",
+      "port": "out"
+    },
+    {
+      "id": "pr-version",
+      "from": "pr",
+      "to": "version",
+      "port": "out"
+    },
+    {
+      "id": "version-link",
+      "from": "version",
+      "to": "link",
+      "port": "out"
+    },
+    {
+      "id": "link-end",
+      "from": "link",
+      "to": "end",
+      "port": "out"
+    }
+  ]
+}
