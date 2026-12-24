@@ -106,6 +106,20 @@ describe("api.stop", () => {
   })
 })
 
+describe("api.flowQueue", () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it("reads a Flow's queue by its URL-encoded id, and passes on a board's error as an answer", async () => {
+    const queue = { ready: [{ key: "PROJ-1", title: "One" }], skipped: [] }
+    const fetch = answer(200, { queue })
+
+    expect(await api.flowQueue("a b")).toEqual({ queue })
+    expect((fetch.mock.calls[0] as unknown[])[0]).toBe("/api/flows/a%20b/queue")
+    answer(200, { error: "itsaplan get_project failed (502)" })
+    expect(await api.flowQueue("a")).toEqual({ error: "itsaplan get_project failed (502)" })
+  })
+})
+
 describe("api.runs and api.run", () => {
   afterEach(() => vi.unstubAllGlobals())
 

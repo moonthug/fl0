@@ -259,6 +259,44 @@ describe("comment, label, createIssue", () => {
     expect(fake.issues).toHaveLength(2)
   })
 
+  it("createIssues files a ticket blocked by an earlier one of the same list, named by its place", async () => {
+    const { fake, run, plan } = setup()
+    const { issues } = await run("createIssues", { project: "TST", state: "unstarted", issues: JSON.stringify([{ title: "A" }, { title: "B", blockedBy: ["#0"] }]) })
+    const [a, b] = issues as { key: string }[]
+
+    const linked = (await fake.client.call("get_issue", { issueId: fake.issues[1]!.id })) as { links: { kind: string; direction: string; issue: { identifier: string } }[] }
+    expect(linked.links).toMatchObject([{ kind: "blocks", direction: "inward", issue: { identifier: a!.key } }])
+    const { ready, skipped } = await plan.readyWithSkips("TST", "unstarted")
+    expect(ready.map(i => i.key)).toEqual([a!.key])
+    expect(skipped).toMatchObject([{ issue: { key: b!.key }, reason: { key: `blocked:${a!.key}` } }])
+  })
+
+  it("createIssue files a ticket blocked by an existing one, by key", async () => {
+    const { fake, run } = setup()
+    const first = fake.add({ title: "first" })
+    await run("createIssue", { project: "TST", title: "second", blockedBy: "TST-1" } as never)
+
+    expect(fake.calls.filter(c => c.tool === "link_issues").map(c => c.args)).toEqual([{ issueId: 2, targetIssueId: first.id, kind: "blocked_by" }])
+  })
+
+  it("refuses a list place that isn't an earlier ticket of the list, before making any", async () => {
+    const { fake, run } = setup()
+    await expect(run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "A", blockedBy: ["#5"] }]) })).rejects.toThrow(/#5/)
+    await expect(run("createIssues", { project: "TST", issues: JSON.stringify([{ title: "A", blockedBy: ["#0"] }]) })).rejects.toThrow(/#0/)
+    await expect(run("createIssue", { project: "TST", title: "A", blockedBy: "#0" } as never)).rejects.toThrow(/#0/)
+    expect(fake.issues).toHaveLength(0)
+  })
+
+  it("createIssues sent again with the same key links each ticket only once", async () => {
+    const { fake, run } = setup()
+    const list = JSON.stringify([{ title: "A" }, { title: "B", blockedBy: ["#0"] }])
+    await run("createIssues", { project: "TST", issues: list }, "run1:make:0")
+    await run("createIssues", { project: "TST", issues: list }, "run1:make:0")
+
+    expect(fake.issues).toHaveLength(2)
+    expect(fake.calls.filter(c => c.tool === "link_issues")).toHaveLength(1)
+  })
+
   it("adds a paragraph to the end of a ticket's description once, and keeps what was there", async () => {
     const { fake, run } = setup()
     fake.add({ title: "a", description: "**Kind:** prompt\n\n<!-- fl0:run0:tickets:0 -->" })
@@ -986,6 +1024,48 @@ describe("issue.queue", () => {
     q.fake.add({ title: "after stop" })
     await vi.advanceTimersByTimeAsync(30_000)
     expect(q.fired).toEqual([])
+  })
+})
+
+describe("a queue trigger's queue", () => {
+  it("lists the ready tickets in queue order, then the held ones with what holds them", async () => {
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, env: { FL0_ITSAPLAN_TICKET_URL: "https://plan.example.com/browse/{key}" } })
+    const first = fake.add({ title: "first" })
+    fake.add({ title: "second" })
+    const blocked = fake.add({ title: "waits" })
+    fake.block(first, blocked)
+    fake.add({ title: "old idea", labelIds: [201] })
+
+    const queue = await adapter.triggers["issue.queue"]!.queue!({ project: "TST", state: "unstarted" })
+
+    expect(queue.ready).toEqual([
+      { key: "TST-1", title: "first", url: "https://plan.example.com/browse/TST-1" },
+      { key: "TST-2", title: "second", url: "https://plan.example.com/browse/TST-2" },
+    ])
+    expect(queue.skipped).toEqual([
+      { key: "TST-3", title: "waits", url: "https://plan.example.com/browse/TST-3", hold: { kind: "blocked", by: [{ key: "TST-1", url: "https://plan.example.com/browse/TST-1" }] } },
+      { key: "TST-4", title: "old idea", url: "https://plan.example.com/browse/TST-4", hold: { kind: "label", label: "parked" } },
+    ])
+  })
+
+  it("leaves the urls out without a ticket url, and reads a poll trigger's queue too", async () => {
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, env: {} })
+    fake.add({ title: "first", columnId: 100 })
+
+    expect(await adapter.triggers["queue.poll"]!.queue!({ project: "TST", state: "backlog" })).toEqual({ ready: [{ key: "TST-1", title: "first" }], skipped: [] })
+  })
+
+  it("keeps a blocked ticket's blockers between reads, so a page left open doesn't read them each time", async () => {
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, env: {} })
+    fake.block(fake.add({ title: "first" }), fake.add({ title: "waits" }))
+    const queue = adapter.triggers["issue.queue"]!.queue!
+    await queue({ project: "TST" })
+    await queue({ project: "TST" })
+
+    expect(fake.calls.filter(c => c.tool === "get_issue")).toHaveLength(1)
   })
 })
 

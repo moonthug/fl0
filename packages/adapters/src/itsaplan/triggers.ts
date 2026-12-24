@@ -1,6 +1,6 @@
 import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
-import { NOT_STARTED, processMemory, type SkipReason, type TriggerDef, type TriggerMemory } from "../adapter.ts"
+import { NOT_STARTED, processMemory, type QueueHold, type QueuedTicket, type SkipReason, type TriggerDef, type TriggerMemory, type TriggerQueue } from "../adapter.ts"
 import { Issue, StateType, type IssueComment, type Plan, type Project, type RawIssue } from "./plan.ts"
 
 // One poll of a trigger: what to fire this time. Triggers poll until FL0-52 brings webhooks.
@@ -10,6 +10,8 @@ export interface PollOptions {
   onError: (trigger: string, error: unknown) => void
   defaultIntervalSec: number
   log: (line: string) => void
+  // The page of a ticket on its board, with {key} where its key goes; left out, a queue's tickets have no url.
+  ticketUrl?: () => string | undefined
 }
 
 const Base = z.object({
@@ -395,7 +397,33 @@ export function itsaplanTriggers(plan: () => Promise<Plan>, options: PollOptions
       }),
       tickers["issue.assigned"], plan, options,
     ),
-    "issue.queue": queue(plan, options),
-    "queue.poll": poll("queue.poll", ReadyConfig, z.object({ issue: Issue }), tickers["queue.poll"], plan, options),
+    "issue.queue": { ...queue(plan, options), queue: readQueue(plan, QueueConfig, options) },
+    "queue.poll": { ...poll("queue.poll", ReadyConfig, z.object({ issue: Issue }), tickers["queue.poll"], plan, options), queue: readQueue(plan, ReadyConfig, options) },
+  }
+}
+
+// A skip reason's key back to what holds the ticket: blocked:K1,K2 by those, bare blocked by ones not read, label:x by that label.
+function holdOf(reason: SkipReason, url: (key: string) => string | undefined): QueueHold {
+  if (reason.key.startsWith("label:")) return { kind: "label", label: reason.key.slice("label:".length) }
+  const by = reason.key.startsWith("blocked:") ? reason.key.slice("blocked:".length).split(",").filter(Boolean) : []
+
+  return { kind: "blocked", by: by.map(key => ({ key, ...withUrl(key, url) })) }
+}
+
+const withUrl = (key: string, url: (key: string) => string | undefined) => {
+  const href = url(key)
+  return href === undefined ? {} : { url: href }
+}
+
+// The queue as the watcher reads it, through the adapter's one Plan, so the blockers it keeps stay warm between reads.
+function readQueue(plan: () => Promise<Plan>, config: z.ZodType<{ project: string; state: StateType; delegate?: string; type?: string }>, options: PollOptions): (raw: unknown) => Promise<TriggerQueue> {
+  return async raw => {
+    const cfg = config.parse(raw)
+    const template = options.ticketUrl?.()
+    const url = (key: string) => template?.replaceAll("{key}", encodeURIComponent(key))
+    const { ready, skipped } = await (await plan()).readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type)
+    const ticket = (issue: Issue): QueuedTicket => ({ key: issue.key, title: issue.title, ...withUrl(issue.key, url) })
+
+    return { ready: ready.map(ticket), skipped: skipped.map(({ issue, reason }) => ({ ...ticket(issue), hold: holdOf(reason, url) })) }
   }
 }

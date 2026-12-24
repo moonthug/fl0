@@ -1,3 +1,4 @@
+import { z } from "zod"
 import { defineSettings, httpUrl, setting } from "../settings.ts"
 
 // What the itsaplan adapter reads, under `adapters.itsaplan` in fl0.yaml; the token lives in .fl0/.env.
@@ -5,6 +6,7 @@ export interface ItsaplanSettings {
   url?: string
   token?: string
   server?: string
+  ticketUrl?: string
 }
 
 export const itsaplanSettings = defineSettings({
@@ -30,6 +32,13 @@ export const itsaplanSettings = defineSettings({
       description: "Without url, the name of the MCP server in Claude Code's config whose url and headers fl0 uses.",
       example: "plan",
       default: "plan",
+    }),
+    setting({
+      key: "ticketUrl",
+      env: "FL0_ITSAPLAN_TICKET_URL",
+      description: "The address of a ticket's page on the board, with `{key}` where its key goes, so the Flows page can link to it. Left out, a ticket links to its Logs in fl0.",
+      example: "https://plan.example.com/browse/{key}",
+      schema: z.string().includes("{key}", { message: "ticketUrl needs {key} where the ticket's key goes" }),
     }),
   ],
   guide: {

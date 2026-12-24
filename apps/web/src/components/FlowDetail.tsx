@@ -5,6 +5,7 @@ import { api, type FlowEntry, type FlowStats } from "../lib/api.ts"
 import { bestVersion, cacheRate, comparedWith, delta, dollars, formatTokens, percent, perRun, ratingOf, shortTime, successRate, wastedShare, type Delta, type Rating } from "../lib/flowStats.ts"
 import { formatRoute, type Period } from "../lib/route.ts"
 import { TYPE_FILL } from "../nodes/typeFill.ts"
+import { FlowQueue } from "./FlowQueue.tsx"
 import { FlowTrendChart } from "./FlowTrendChart.tsx"
 import { StartRunButton } from "./StartRunButton.tsx"
 import { WeekOnWeek } from "./WeekOnWeek.tsx"
@@ -35,6 +36,7 @@ export function FlowDetail({ flow, days, outputs }: { flow: FlowStats; days: Per
   return (
     <section aria-label={flow.name} className="p-[18px]">
       <Heading flow={flow} entry={entry} />
+      <FlowQueue flowId={flow.id} />
       {flow.runs ? <Figures flow={flow} days={days} /> : <NoRuns flow={flow} entry={entry} days={days} outputs={outputs} />}
     </section>
   )

@@ -123,6 +123,15 @@ export function fakePlan() {
             description: args.description as string | undefined,
             ...(args.delegateUserId === undefined ? {} : { delegateUserId: args.delegateUserId as string }),
           }) }
+        // Like the real link_issues: kind is read from issueId, so blocked_by makes the target its blocker.
+        case "link_issues": {
+          const issue = find(args.issueId)
+          const target = find(args.targetIssueId)
+          if (args.kind === "blocked_by") blocks.push([target.id, issue.id])
+          else if (args.kind === "blocks") blocks.push([issue.id, target.id])
+          else throw new Error(`fake itsaplan link_issues has no kind ${String(args.kind)}`)
+          return { id: 900 + blocks.length }
+        }
         case "list_issue_activity": {
           const mine = comments.filter(c => c.issueId === Number(args.issueId))
           const ordered = args.order === "asc" ? mine : mine.reverse()
