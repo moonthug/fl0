@@ -40,6 +40,19 @@ export const RUN_FIELDS: JsonSchema = {
   },
 }
 
+// What every node finishes with when it fails or times out, whatever its schema says: an error edge's `output`.
+export const FAILURE_OUTPUT: JsonSchema = {
+  type: "object",
+  properties: {
+    reason: { type: "string", description: "why it failed" },
+    kind: { type: "string", description: "the cause, such as script or adapter, or run:budget" },
+  },
+}
+
+// The Run data a {{…}} template or a JSONata expression starts a reference at.
+export const TEMPLATE_ROOTS = ["trigger", "nodes", "run"] as const
+export type TemplateRoot = (typeof TEMPLATE_ROOTS)[number]
+
 // A template may read the trigger, the run, or a node that exists; validateFlow also checks a node's field path and that it is upstream.
 export function isKnownRef(ref: string, nodeIds: ReadonlySet<string>): boolean {
   const [root, id] = ref.split(".")

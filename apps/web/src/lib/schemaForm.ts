@@ -11,7 +11,7 @@ export type Schema = {
 type Def = { type: string; innerType?: Schema; element?: Schema; valueType?: Schema; entries?: Record<string, string>; shape?: Record<string, Schema> }
 const def = (s: Schema) => (s as unknown as { def: Def }).def
 
-export type FieldKind = "text" | "textarea" | "template" | "number" | "enum" | "toggle" | "list" | "map" | "json" | "channels" | "retry" | "model" | "tools"
+export type FieldKind = "text" | "textarea" | "template" | "expression" | "number" | "enum" | "toggle" | "list" | "map" | "json" | "channels" | "retry" | "model" | "tools"
 
 export type Field = {
   key: string
@@ -33,8 +33,10 @@ export type Raw = string | boolean | string[] | [string, string][]
 
 export type Read = { ok: true; value: unknown } | { ok: false; error: string }
 
-// Prose and expressions get a multi-line box; the rest of the strings fit on one line.
-const LONG_TEXT = new Set(["rubric", "expr", "when"])
+// Prose gets a multi-line box; the rest of the strings fit on one line.
+const LONG_TEXT = new Set(["rubric"])
+// JSONata the engine evaluates against the Run, so its editor suggests the same values a template reads.
+const EXPRESSION = new Set(["expr", "when", "each"])
 // Prose the engine renders with {{…}} before an agent or a person reads it.
 const TEMPLATE_TEXT = new Set(["prompt", "question", "reason"])
 // The base fields every node shares, shown around the type's own fields in this order.
@@ -94,7 +96,7 @@ export function describe(key: string, schema: Schema): Field | undefined {
   const example = exampleOf(schema)
   const base = { key, optional, integer: false, options: [] as string[], schema, description: descriptionOf(schema), example, placeholder: placeholderOf(example) }
   switch (d.type) {
-    case "string": return { ...base, kind: TEMPLATE_TEXT.has(key) ? "template" : LONG_TEXT.has(key) ? "textarea" : "text" }
+    case "string": return { ...base, kind: TEMPLATE_TEXT.has(key) ? "template" : EXPRESSION.has(key) ? "expression" : LONG_TEXT.has(key) ? "textarea" : "text" }
     case "number": return { ...base, kind: "number", integer: (inner as { format?: string | null }).format === "safeint" }
     case "boolean": return { ...base, kind: "toggle" }
     // A retry gets a form of its own; other nested settings are edited as JSON and checked against their schema.
@@ -292,6 +294,7 @@ function parseRaw(field: Field, raw: Raw): Read {
     case "text":
     case "textarea":
     case "template":
+    case "expression":
     case "enum":
     case "model":
       // An empty optional string means the field is unset, so it drops out of the saved Flow.

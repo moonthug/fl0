@@ -1,9 +1,11 @@
 {
   "id": "self-improvement",
-  "name": "Self Improvement: the week's costliest problems",
-  "version": 1,
+  "name": "Self Improvement",
+  "version": 2,
+  "format": 2,
   "policy": {
     "budgetUsd": 10,
+    "minNodeUsd": 1,
     "maxAgents": 1,
     "maxRuns": 1,
     "guard": [],
@@ -20,13 +22,14 @@
   "nodes": [
     {
       "id": "monday",
-      "label": "Mondays at 07:00",
+      "label": "Everyday at 12",
       "x": 0,
       "y": 0,
       "join": "any",
       "type": "trigger",
       "source": "cron",
-      "cron": "0 7 * * 1"
+      "cron": "0 12 * * *",
+      "config": {}
     },
     {
       "id": "start",
@@ -35,7 +38,8 @@
       "y": 150,
       "join": "any",
       "type": "trigger",
-      "source": "manual"
+      "source": "manual",
+      "config": {}
     },
     {
       "id": "stats",

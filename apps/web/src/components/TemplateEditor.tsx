@@ -3,9 +3,9 @@ import { autocompletion, pickedCompletion, startCompletion, type Completion, typ
 import { standardKeymap } from "@codemirror/commands"
 import { Annotation, Compartment, Prec, RangeSetBuilder, StateEffect, type Extension } from "@codemirror/state"
 import { Decoration, EditorView, keymap, placeholder, tooltips, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view"
-import { isKnownRef, templateSpans } from "@fl0/graph"
+import { expressionSpans, isKnownRef, TEMPLATE_ROOTS, templateSpans, type ExpressionSpan } from "@fl0/graph"
 import type { PlainSuggestions } from "../lib/commandSuggest.ts"
-import { closesBraces, emptyTemplate, openTemplate, pinnedSkills, ROOTS, skillQuery, suggest, type Suggestion, type TemplateContext } from "../lib/templateSuggest.ts"
+import { closesBraces, emptyTemplate, openExpression, openTemplate, pinnedSkills, quoteName, ROOTS, skillQuery, suggest, type Suggestion, type TemplateContext } from "../lib/templateSuggest.ts"
 
 type Props = {
   id: string
@@ -18,6 +18,8 @@ type Props = {
   size?: "box" | "grow"
   // Shown while the box is empty.
   hint?: string
+  // "expression" edits JSONata: references are bare paths, and nothing adds braces.
+  mode?: "template" | "expression"
   // More suggestions outside a {{…}}, given the text before the cursor and whether they were asked for.
   complete?(before: string, explicit: boolean): PlainSuggestions | undefined
   onChange(text: string): void
@@ -29,15 +31,20 @@ const fromDraft = Annotation.define<boolean>()
 const recheck = StateEffect.define<null>()
 
 export const DEFAULT_HINT = "{{ for values from the run, Ctrl+Space for suggestions"
+// Follows a field's own example; a field without one gets the generic example in front.
+export const EXPRESSION_TAIL = "JSONata · Ctrl+Space for values"
+export const EXPRESSION_HINT = "JSONata, e.g. nodes.fix.output.files > 10 · Ctrl+Space for values"
 
-// A CodeMirror prompt editor with {{…}} suggestions. It keeps no history of its own: the draft's undo covers it, one step per focus.
-export function TemplateEditor({ id, label, value, context, invalid, tall, size = "box", hint = DEFAULT_HINT, complete, onChange }: Props) {
+// A CodeMirror prompt editor with {{…}} suggestions, or with bare-path ones for a JSONata expression. It keeps no history of its own: the draft's undo covers it, one step per focus.
+export function TemplateEditor({ id, label, value, context, invalid, tall, size = "box", mode = "template", hint = mode === "expression" ? EXPRESSION_HINT : DEFAULT_HINT, complete, onChange }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView>(null)
   // Label and hint change without remounting, so a box keeps its focus when its neighbours change.
   const attributes = useRef(new Compartment())
   const latest = useRef({ context, complete, onChange })
   latest.current = { context, complete, onChange }
+
+  const expression = mode === "expression"
 
   useEffect(() => {
     const editor = new EditorView({
@@ -49,16 +56,22 @@ export function TemplateEditor({ id, label, value, context, invalid, tall, size 
           // macOS takes Ctrl+Space for switching input source.
           { key: "Alt-Space", run: startCompletion },
           { key: "Mod-i", run: startCompletion },
-          { key: "Backspace", run: deleteEmptyTemplate },
+          ...(expression ? [] : [{ key: "Backspace", run: deleteEmptyTemplate }]),
         ])),
         keymap.of(standardKeymap),
         EditorView.lineWrapping,
         attributes.current.of(attributesOf(id, label, hint)),
-        autocompletion({ override: sources(() => latest.current), icons: false }),
-        autoClose,
+        autocompletion({ override: expression ? [c => expressionPaths(latest.current.context, c)] : sources(() => latest.current), icons: false }),
+        expression ? [] : autoClose,
         // On the body, so the inspector's later fields can't paint over the suggestions.
         tooltips({ parent: document.body }),
-        marks(() => new Set(latest.current.context.flow.nodes.map(n => n.id))),
+        marks(() => {
+          const { context } = latest.current
+          const ids = new Set(context.flow.nodes.map(n => n.id))
+          const doc = (text: string) => (expression ? expressionSpans(text, rootsOf(context)) : templateSpans(text))
+
+          return { spans: doc, known: expression ? knownIn(context, ids) : span => isKnownRef(span.ref, ids), unknown: expression ? missingNode : () => unknown }
+        }),
         EditorView.updateListener.of(u => {
           if (u.docChanged && !u.transactions.some(t => t.annotation(fromDraft))) latest.current.onChange(u.state.doc.toString())
         }),
@@ -69,7 +82,7 @@ export function TemplateEditor({ id, label, value, context, invalid, tall, size 
     view.current = editor
 
     return () => editor.destroy()
-  }, [size])
+  }, [size, mode])
 
   useEffect(() => {
     view.current!.dispatch({ effects: attributes.current.reconfigure(attributesOf(id, label, hint)) })
@@ -114,6 +127,37 @@ function paths(context: TemplateContext, c: CompletionContext): CompletionResult
   const { from, options } = suggest(context, path)
 
   return { from: c.pos - path.length + from, options: options.map(toCompletion), validFor: /^[\w-]*$/ }
+}
+
+// In JSONata a path is bare: typed after a root's "." or asked for, it offers what the templates would.
+function expressionPaths(context: TemplateContext, c: CompletionContext): CompletionResult | null {
+  const names = openExpression(c.state.sliceDoc(0, c.pos), rootsOf(context))
+  if (names === undefined || (!c.explicit && names.length < 2)) return null
+
+  return { from: c.pos - names.at(-1)!.length, options: suggest(context, names).options.map(bareCompletion), validFor: /^\w*$/ }
+}
+
+// An edge's `when` also reads `output`, what its source finished with.
+const rootsOf = (context: TemplateContext): readonly string[] => (context.output ? [...TEMPLATE_ROOTS, "output"] : TEMPLATE_ROOTS)
+
+// A reference to a node must name one that exists; `output` is there whenever the box offers it.
+function knownIn(context: TemplateContext, ids: ReadonlySet<string>) {
+  return (span: ExpressionSpan) => span.segments[0] === "output" || isKnownRef(span.ref, ids)
+}
+
+// A name goes in as JSONata reads it; one with fields of its own goes on with "." and asks again.
+function bareCompletion(s: Suggestion): Completion {
+  return {
+    label: s.label,
+    detail: s.detail,
+    info: s.info,
+    type: s.more ? "namespace" : "property",
+    apply: (view, completion, from, to) => {
+      const insert = quoteName(s.label) + (s.more ? "." : "")
+      view.dispatch({ changes: { from, to, insert }, selection: { anchor: from + insert.length }, annotations: pickedCompletion.of(completion), userEvent: "input.complete" })
+      if (s.more) startCompletion(view)
+    },
+  }
 }
 
 // A field with fields of its own goes on with "." and asks again; a leaf closes the template.
@@ -190,12 +234,18 @@ function deleteEmptyTemplate(view: EditorView): boolean {
 
 const reference = Decoration.mark({ class: "cm-template" })
 const unknown = Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: "validateFlow rejects this reference: no such node" } })
+// JSONata reads a missing node as nothing rather than failing, so the mark says what it reads, not what validation does.
+const missingNode = (ref: string) => Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: `No node ${ref.split(".")[1]} in this Flow, so this reads nothing` } })
 
-function marks(nodeIds: () => ReadonlySet<string>): Extension {
+type Span = { from: number; to: number; ref: string }
+type Marking<S extends Span> = { spans(text: string): S[]; known(span: S): boolean; unknown(ref: string): Decoration }
+
+// Asked for afresh on each build, so a rename or a new node in the Flow shows at once.
+function marks<S extends Span>(marking: () => Marking<S>): Extension {
   const build = (view: EditorView) => {
-    const ids = nodeIds()
+    const { spans, known, unknown } = marking()
     const builder = new RangeSetBuilder<Decoration>()
-    for (const span of templateSpans(view.state.doc.toString())) builder.add(span.from, span.to, isKnownRef(span.ref, ids) ? reference : unknown)
+    for (const span of spans(view.state.doc.toString())) builder.add(span.from, span.to, known(span) ? reference : unknown(span.ref))
 
     return builder.finish()
   }
