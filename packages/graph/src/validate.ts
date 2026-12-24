@@ -50,7 +50,16 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...deadEnds(flow),
   ]
 
-  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...unsafeRetries(flow, context.adapters)] }
+  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...unsafeRetries(flow, context.adapters), ...inheritWithTrigger(flow)] }
+}
+
+// A Flow in its parent's workspace has none when a cron or adapter trigger starts it; a subflow node starts it as if manually.
+function inheritWithTrigger(flow: Flow): Issue[] {
+  if (flow.workspace.type !== "inherit") return []
+
+  return flow.nodes.flatMap(n => (n.type === "trigger" && n.source !== "manual"
+    ? [{ path: `nodes.${n.id}`, message: `${n.id}: this Flow works in its parent's workspace, so it fails when its trigger starts it on its own` }]
+    : []))
 }
 
 const SAFE_TO_REPEAT = new Set(["read", "idempotent", "keyed"])

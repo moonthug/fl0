@@ -42,7 +42,8 @@ export type RunEvent =
   | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string; overspentUsd?: number }
   // The finished Run goes on from Node `from`: it and what ran after it are as if never run (ADR 0015). by is who retried it; key is the store Node visit that asked, when a Flow did.
   | { kind: "run.retried"; runId: string; from: string; by: string; key?: string }
-  | { kind: "workspace.opened"; runId: string; workspace: Workspace }
+  // `inherited`: a child Run's, taken from its parent, which alone closes it.
+  | { kind: "workspace.opened"; runId: string; workspace: Workspace; inherited?: true }
   | { kind: "workspace.removed"; runId: string; path: string }
   | { kind: "workspace.kept"; runId: string; path: string; reason: string }
 

@@ -8,6 +8,8 @@ type Props = {
   label: string
   value: string
   options: string[]
+  // What each option reads as, when it isn't its value.
+  labels?: Record<string, string>
   // The empty choice's name, such as "(default)"; left out, there is no empty choice.
   none?: string
   // Offers "Custom…" for a value typed by hand, with {{…}} suggestions when there is a node to suggest from.
@@ -22,7 +24,7 @@ type Props = {
 const CUSTOM = "\u0000custom"
 
 // One select that looks the same everywhere; a value outside its options shows as itself, or as the custom text when custom is on.
-export function ChoiceInput({ id, label, value, options, none, custom, context, invalid, placeholder, onChange }: Props) {
+export function ChoiceInput({ id, label, value, options, labels, none, custom, context, invalid, placeholder, onChange }: Props) {
   const [typing, setTyping] = useState(() => !!custom && isCustom(value, options))
   const showText = !!custom && (typing || isCustom(value, options))
   const pick = (next: string) => {
@@ -38,7 +40,7 @@ export function ChoiceInput({ id, label, value, options, none, custom, context, 
         {/* A required value not chosen yet says so, rather than showing the first option as if it were set. */}
         {none === undefined && value === "" && !showText && <option value="" disabled>Choose…</option>}
         {!custom && isCustom(value, options) && <option value={value}>{value} (not found)</option>}
-        {options.map(o => <option key={o} value={o}>{o}</option>)}
+        {options.map(o => <option key={o} value={o}>{labels?.[o] ?? o}</option>)}
         {custom && <option value={CUSTOM}>Custom…</option>}
       </select>
       {showText && (context

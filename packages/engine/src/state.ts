@@ -1,5 +1,5 @@
 import { RETRY_TYPES, Retry, cutOnRetry, keptOnRetry, type Flow, type FlowNode, type HumanOptions, type NodeType, type RetryPolicy } from "@fl0/graph"
-import type { NodeLimits, Stamped, RunEvent } from "./events.ts"
+import type { NodeLimits, RunEvent, RunParent, Stamped } from "./events.ts"
 import type { Ask, TemplateData } from "./executor.ts"
 import type { Workspace } from "./workspaces.ts"
 
@@ -24,9 +24,16 @@ export class RunState {
 
   // None once it was removed, so a retried Run opens it again on its branch; a kept one is taken up as it is.
   get workspace(): Workspace | undefined {
-    const last = this.events.filter(e => e.kind === "workspace.opened" || e.kind === "workspace.removed").at(-1)
+    return workspaceOf(this.events)
+  }
 
-    return last?.kind === "workspace.opened" ? last.workspace : undefined
+  // Taken from its parent Run, so this Run never closes it.
+  get workspaceInherited(): boolean {
+    return this.events.filter(e => e.kind === "workspace.opened").at(-1)?.inherited === true
+  }
+
+  get parent(): RunParent | undefined {
+    return this.ofKind("run.started")[0]?.parent
   }
 
   get finished(): boolean {
@@ -220,3 +227,10 @@ export function endOf(events: Stamped[]): Of<"run.finished"> | undefined {
 }
 
 const defined = (limits: NodeLimits | undefined): NodeLimits => Object.fromEntries(Object.entries(limits ?? {}).filter(([, v]) => v !== undefined))
+
+// The workspace a Run's events say it has open: none once it was removed.
+export function workspaceOf(events: readonly RunEvent[]): Workspace | undefined {
+  const last = events.filter(e => e.kind === "workspace.opened" || e.kind === "workspace.removed").at(-1)
+
+  return last?.kind === "workspace.opened" ? last.workspace : undefined
+}

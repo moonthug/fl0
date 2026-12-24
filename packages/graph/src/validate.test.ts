@@ -765,3 +765,25 @@ describe("reference field paths and reachability", () => {
     ])
   })
 })
+
+describe("a Flow that works in its parent's workspace", () => {
+  const flow = (trigger: Record<string, unknown>) => ({
+    id: "child", name: "Child", version: 1, policy: { budgetUsd: 1 }, workspace: { type: "inherit" },
+    nodes: [{ id: "start", type: "trigger", label: "Start", x: 0, y: 0, ...trigger }],
+    edges: [],
+  })
+  const warnings = (f: unknown) => {
+    const result = validateFlow(f)
+    if (!result.ok) throw new Error(JSON.stringify(result.issues))
+    return result.warnings.map(w => w.message)
+  }
+
+  it("warns when a cron or adapter trigger would start it on its own", () => {
+    expect(warnings(flow({ source: "cron", cron: "0 12 * * *" }))).toEqual(["start: this Flow works in its parent's workspace, so it fails when its trigger starts it on its own"])
+    expect(warnings(flow({ source: "adapter", adapter: "github", event: "issue.queue" }))).toHaveLength(1)
+  })
+
+  it("doesn't warn with only a manual trigger, which is how a subflow node starts it", () => {
+    expect(warnings(flow({ source: "manual" }))).toEqual([])
+  })
+})

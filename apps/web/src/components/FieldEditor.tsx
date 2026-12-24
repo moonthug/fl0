@@ -103,7 +103,7 @@ function Widget({ id, raw, error, change, field, tall, templates }: WidgetProps)
       if (field.key === "provider") return <ProviderSelect id={id} value={raw as string} options={field.options} none={field.optional ? "claude (default)" : undefined} invalid={!!error} onChange={change} />
       if (field.key === "source") return <SourceSelect id={id} value={raw as string} options={field.options} invalid={!!error} onChange={change} />
 
-      return <ChoiceInput id={id} label={labelOf(field.key)} value={raw as string} options={field.options} none={field.optional ? "(none)" : undefined} invalid={!!error} onChange={change} />
+      return <ChoiceInput id={id} label={labelOf(field.key)} value={raw as string} options={field.options} labels={field.optionLabels} none={field.optional ? "(none)" : undefined} invalid={!!error} onChange={change} />
     case "model":
       return <ChoiceInput id={id} label={labelOf(field.key)} value={raw as string} options={field.options} none="(default)" custom context={templates} invalid={!!error} placeholder={field.placeholder} onChange={change} />
     case "tools":

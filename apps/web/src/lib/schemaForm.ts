@@ -19,6 +19,8 @@ export type Field = {
   optional: boolean
   integer: boolean
   options: string[]
+  // What an option reads as, where its value alone says too little.
+  optionLabels?: Record<string, string>
   schema: Schema
   // The schema's first example, which a list or map editor spreads over its rows.
   example?: unknown
@@ -189,6 +191,7 @@ const workspaceType: Field = {
   optional: false,
   integer: false,
   options: WORKSPACE_TYPES,
+  optionLabels: { inherit: "⇡ parent's" },
   schema: { safeParse: v => (WORKSPACE_TYPES.includes(v as never) ? { success: true } : { success: false, error: { issues: [{ message: `must be one of ${WORKSPACE_TYPES.join(", ")}` }] } }) },
 }
 

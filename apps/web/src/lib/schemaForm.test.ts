@@ -224,6 +224,15 @@ group("flowFields", () => {
     expect(readField(cap, "0")).toMatchObject({ ok: false })
   })
 
+  it("offers a parent's workspace, labelled as such, with no branch", () => {
+    const fields = flowFields({ type: "inherit" })
+    const type = field(fields, "workspace")
+    expect(type.options).toEqual(["shared", "worktree", "inherit"])
+    expect(type.optionLabels?.inherit).toBe("⇡ parent's")
+    expect(readField(type, "inherit")).toEqual({ ok: true, value: "inherit" })
+    expect(fields.some(f => f.key === "branch")).toBe(false)
+  })
+
   it("adds the branch for a worktree", () => {
     const branch = field(flowFields({ type: "worktree", branch: "x" }), "branch")
     expect(branch.group).toBe("workspace")

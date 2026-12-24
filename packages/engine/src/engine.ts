@@ -5,7 +5,7 @@ import type { EventLog, NodeLimits, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { nodeInput } from "./node-input.ts"
-import { RunState, endOf, failureKindOf } from "./state.ts"
+import { RunState, endOf, failureKindOf, workspaceOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
 // "let-go" is a run its engine stopped driving without finishing it: it stays running in the log for the next engine.
@@ -119,7 +119,7 @@ export class Engine {
       if (!can.ok) return { kind: "refused", reason: can.reason }
       const flow = this.flowOf(runId)
       const before = this.state(flow, runId)
-      if (!before.workspace) {
+      if (!before.workspace || before.workspaceInherited) {
         try {
           await this.open(flow, runId)
         } catch (err) {
@@ -274,7 +274,7 @@ export class Engine {
     }
 
     const outcome = (first && (await first())) || (await this.loop(flow, runId, signal))
-    if (outcome.status !== "waiting" && outcome.status !== "let-go") await this.close(runId, workspace)
+    if (outcome.status !== "waiting" && outcome.status !== "let-go" && !this.state(flow, runId).workspaceInherited) await this.close(runId, workspace)
 
     return outcome
   }
@@ -539,10 +539,25 @@ export class Engine {
   // A run resumed after waiting keeps the workspace it opened first.
   private async open(flow: Flow, runId: string): Promise<Workspace> {
     const state = this.state(flow, runId)
+    if (flow.workspace.type === "inherit" || state.workspaceInherited) return this.inherit(flow, runId)
     if (state.workspace) return state.workspace
 
     const workspace = await this.options.workspaces.open({ runId, flow, trigger: state.trigger })
     this.options.log.append({ kind: "workspace.opened", runId, workspace })
+
+    return workspace
+  }
+
+  // A child Run takes its parent's workspace as it is now, path and branch, and logs it as inherited so it never closes it.
+  private inherit(flow: Flow, runId: string): Workspace {
+    const state = this.state(flow, runId)
+    const parent = state.parent?.runId
+    if (!parent) throw new Error(`flow ${flow.id} works in its parent's workspace ("inherit"), but this Run has no parent: start it from a subflow node`)
+    const workspace = workspaceOf(this.options.log.read(parent))
+    if (!workspace) throw new Error(`flow ${flow.id} works in its parent's workspace ("inherit"), but its parent's workspace is closed`)
+    if (state.workspace && JSON.stringify(state.workspace) === JSON.stringify(workspace)) return workspace
+
+    this.options.log.append({ kind: "workspace.opened", runId, workspace, inherited: true })
 
     return workspace
   }

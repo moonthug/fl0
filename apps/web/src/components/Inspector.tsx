@@ -151,7 +151,7 @@ function FlowSettings({ flow, flowIds, issues, update }: FlowProps) {
     if (f.group === "policy") return update({ policy: { ...flow.policy, [f.key]: value } })
     if (f.key === "branch") return update({ workspace: { type: "worktree", branch: value as string } })
     if (value === flow.workspace.type) return
-    update({ workspace: value === "worktree" ? { type: "worktree", branch: DEFAULT_BRANCH } : { type: "shared" } })
+    update({ workspace: value === "worktree" ? { type: "worktree", branch: DEFAULT_BRANCH } : { type: value === "inherit" ? "inherit" : "shared" } })
   }
 
   return (
