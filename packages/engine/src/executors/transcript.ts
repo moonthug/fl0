@@ -24,12 +24,12 @@ export class Transcript {
     if (block.type === "tool_use" && block.name) {
       if (block.id) this.tools.set(block.id, block.name)
 
-      return [{ kind: "tool", tool: block.name, input: cut(JSON.stringify(block.input ?? {})) }]
+      return [{ kind: "tool", ...(block.id ? { id: block.id } : {}), tool: block.name, input: cut(JSON.stringify(block.input ?? {})) }]
     }
     if (block.type === "tool_result") {
       const tool = block.tool_use_id ? this.tools.get(block.tool_use_id) : undefined
 
-      return [{ kind: "tool-result", ...(tool ? { tool } : {}), text: cut(resultText(block.content)), ...(block.is_error ? { error: true } : {}) }]
+      return [{ kind: "tool-result", ...(block.tool_use_id ? { id: block.tool_use_id } : {}), ...(tool ? { tool } : {}), text: cut(resultText(block.content)), ...(block.is_error ? { error: true } : {}) }]
     }
 
     return []

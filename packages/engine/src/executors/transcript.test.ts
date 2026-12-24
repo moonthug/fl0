@@ -16,9 +16,19 @@ describe("Transcript", () => {
 
     expect(entries).toEqual([
       { kind: "text", text: "Reading it." },
-      { kind: "tool", tool: "Read", input: '{"file_path":"a.ts"}' },
-      { kind: "tool-result", tool: "Read", text: "export {}" },
-      { kind: "tool-result", text: "denied", error: true },
+      { kind: "tool", id: "t1", tool: "Read", input: '{"file_path":"a.ts"}' },
+      { kind: "tool-result", id: "t1", tool: "Read", text: "export {}" },
+      { kind: "tool-result", id: "t9", text: "denied", error: true },
+    ])
+  })
+
+  it("leaves the id out of a call and result that have none", () => {
+    const transcript = new Transcript()
+    const entries = [...transcript.entries(assistant({ type: "tool_use", name: "Read", input: {} })), ...transcript.entries(user({ type: "tool_result", content: "ok" }))]
+
+    expect(entries).toEqual([
+      { kind: "tool", tool: "Read", input: "{}" },
+      { kind: "tool-result", text: "ok" },
     ])
   })
 

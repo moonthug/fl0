@@ -126,6 +126,20 @@ describe("GET /api/runs/:id/nodes/:nodeId/attempts", () => {
     expect((await attempts("a")).items[0]).toMatchObject({ endedAt: at(2), outcome: { kind: "failed", reason: "stopped by alex" } })
   })
 
+  it("fails an attempt left open when its Run failed over, not when the handler later finished", async () => {
+    const { attempts, at } = setup([
+      begin,
+      { kind: "node.started", runId: "r1", nodeId: "a" },
+      { kind: "run.failed-over", runId: "r1", status: "stopped", reason: "stopped by alex", cause: "run:stopped" },
+      { kind: "edge.taken", runId: "r1", edgeId: "e-fail", traversal: 1 },
+      { kind: "node.started", runId: "r1", nodeId: "handler" },
+      { kind: "node.finished", runId: "r1", nodeId: "handler", output: 1, costUsd: 0 },
+      { kind: "run.finished", runId: "r1", status: "stopped" },
+    ])
+
+    expect((await attempts("a")).items).toEqual([expect.objectContaining({ endedAt: at(2), outcome: { kind: "failed", reason: "stopped by alex", cause: "run:stopped" } })])
+  })
+
   it("fails the last attempt of a Node stopped while it waited to retry, keeping the cost its retry counted", async () => {
     const { attempts, at } = setup([
       begin,
@@ -182,6 +196,47 @@ describe("GET /api/runs/:id/nodes/:nodeId/attempts", () => {
     ])
 
     expect((await attempts("a")).items[0]!.log.entries.at(-1)).toMatchObject({ kind: "tool-result", durationMs: 3000 })
+  })
+
+  it("pairs overlapping calls of the same tool with their own results by id", async () => {
+    const { attempts } = setup([
+      begin,
+      { kind: "node.started", runId: "r1", nodeId: "a" },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool", id: "a", tool: "Bash", input: "make" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool", id: "b", tool: "Bash", input: "make" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool-result", id: "b", tool: "Bash", text: "b done" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "text", text: "waiting" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool-result", id: "a", tool: "Bash", text: "a done" } },
+    ])
+
+    const results = (await attempts("a")).items[0]!.log.entries.filter(e => e.kind === "tool-result")
+    expect(results.map(e => [e.text, e.durationMs])).toEqual([["b done", 1000], ["a done", 4000]])
+  })
+
+  it("times a tool by id from its first entry when the provider repeats the call", async () => {
+    const { attempts } = setup([
+      begin,
+      { kind: "node.started", runId: "r1", nodeId: "a" },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool", id: "x", tool: "Bash", input: "make" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool", id: "x", tool: "Bash", input: "make" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool-result", id: "x", tool: "Bash", text: "done" } },
+    ])
+
+    expect((await attempts("a")).items[0]!.log.entries.at(-1)).toMatchObject({ kind: "tool-result", durationMs: 2000 })
+  })
+
+  it("pairs an older log's results with the oldest unanswered call of that name", async () => {
+    const { attempts } = setup([
+      begin,
+      { kind: "node.started", runId: "r1", nodeId: "a" },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool", tool: "Read", input: "a.ts" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool", tool: "Read", input: "b.ts" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool-result", tool: "Read", text: "a" } },
+      { kind: "node.log", runId: "r1", nodeId: "a", entry: { kind: "tool-result", text: "b" } },
+    ])
+
+    const results = (await attempts("a")).items[0]!.log.entries.filter(e => e.kind === "tool-result")
+    expect(results.map(e => e.durationMs)).toEqual([2000, 2000])
   })
 
   it("turns away a cursor whose place isn't a line of that attempt's log", async () => {

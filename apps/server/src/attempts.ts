@@ -46,6 +46,11 @@ function wholeAttempts(events: Stamped[], nodeId: string): Whole[] {
       if (open) close(e.at, { kind: "failed", reason: e.reason })
       continue
     }
+    // The Run fails over before it finishes, so its handler's finish must not decide this attempt.
+    if (e.kind === "run.failed-over") {
+      if (open) close(e.at, { kind: "failed", reason: e.reason, cause: e.cause })
+      continue
+    }
     if (!("nodeId" in e) || e.nodeId !== nodeId) continue
     const current = out.at(-1)
     switch (e.kind) {
@@ -95,14 +100,18 @@ function wholeAttempts(events: Stamped[], nodeId: string): Whole[] {
   return out
 }
 
-// Pairs each tool-result with the latest unanswered tool call before it, by name when the result has one, over the whole attempt so paging can't split a pair.
+// Pairs each tool-result with its call by id, or in an older log without ids with the oldest unanswered call of its name, over the whole attempt so paging can't split a pair.
 function timeTools(entries: Logged[]) {
-  const pending: AttemptLogEntry[] = []
+  const pending: Extract<AttemptLogEntry, { kind: "tool" }>[] = []
   for (const { entry } of entries) {
-    // ChatGPT logs a command's call again beside its result; the first one says when it started.
-    if (entry.kind === "tool" && !pending.some(t => t.kind === "tool" && t.tool === entry.tool && t.input === entry.input)) pending.push(entry)
+    if (entry.kind === "tool") {
+      // ChatGPT logs a command's call again beside its result; the first one says when it started.
+      const repeat = entry.id !== undefined ? pending.some(t => t.id === entry.id) : pending.some(t => t.id === undefined && t.tool === entry.tool && t.input === entry.input)
+      if (!repeat) pending.push(entry)
+      continue
+    }
     if (entry.kind !== "tool-result") continue
-    const i = pending.findLastIndex(t => entry.tool === undefined || (t.kind === "tool" && t.tool === entry.tool))
+    const i = entry.id !== undefined ? pending.findIndex(t => t.id === entry.id) : pending.findIndex(t => t.id === undefined && (entry.tool === undefined || t.tool === entry.tool))
     if (i < 0) continue
     const [call] = pending.splice(i, 1)
     entry.durationMs = Date.parse(entry.at) - Date.parse(call!.at)

@@ -221,9 +221,10 @@ function entries(type: string, item: Item): NodeLogEntry[] {
   if (type === "item.completed" && item.type === "agent_message" && item.text?.trim()) return [{ kind: "text", text: cut(item.text) }]
   if (type === "item.completed" && item.type === "reasoning" && item.text?.trim()) return [{ kind: "text", text: cut(item.text) }]
   if (item.type === "command_execution") {
-    const input: NodeLogEntry = { kind: "tool", tool: "Bash", input: cut(unwrap(item.command ?? "")) }
+    const id = item.id ? { id: item.id } : {}
+    const input: NodeLogEntry = { kind: "tool", ...id, tool: "Bash", input: cut(unwrap(item.command ?? "")) }
     if (type === "item.started") return [input]
-    if (type === "item.completed") return [input, { kind: "tool-result", tool: "Bash", text: cut(item.aggregated_output ?? ""), error: (item.exit_code ?? 0) !== 0 }]
+    if (type === "item.completed") return [input, { kind: "tool-result", ...id, tool: "Bash", text: cut(item.aggregated_output ?? ""), error: (item.exit_code ?? 0) !== 0 }]
   }
   if (type === "item.completed" && item.type === "file_change") return (item.changes ?? []).map(c => ({ kind: "tool", tool: "Edit", input: `${c.kind} ${c.path}` }))
   if (type === "item.completed" && item.type === "web_search") return [{ kind: "tool", tool: "WebSearch", input: cut(item.query ?? "") }]
