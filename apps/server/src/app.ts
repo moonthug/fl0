@@ -7,6 +7,7 @@ import { BadCursor, WatcherLines, openDb, versionSummary, type Db, type FlowVers
 import { channelRegistry, endOf, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
 import { SuggestRequest, type AdapterCatalog, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
+import { attemptLogPage, attemptsOf } from "./attempts.ts"
 import { LogFollower, buildLogs, nodeOutput, parseLogFilter, type LogSources, type NodeInfo } from "./logs.ts"
 import { channelCatalog } from "./catalog.ts"
 import { Fl0Config } from "./config/config.ts"
@@ -480,6 +481,17 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       if (!events.length) return c.json({ error: "not found" }, 404)
 
       return c.json({ output: nodeOutput(events, c.req.param("nodeId"), mask) })
+    })
+
+    // A Node's attempts, oldest first, each with its input, outcome and first page of log; ?cursor= answers the next page of one attempt's log.
+    app.get("/api/runs/:id/nodes/:nodeId/attempts", c => {
+      const events = log.read(c.req.param("id"))
+      if (!events.length) return c.json({ error: "not found" }, 404)
+      const ask = pageAsk(c.req.query())
+      const nodeId = c.req.param("nodeId")
+      if (ask.cursor) return c.json(attemptLogPage(events, nodeId, mask, { ...ask, cursor: ask.cursor }))
+
+      return c.json({ items: attemptsOf(events, nodeId, mask, ask.limit) })
     })
 
     app.get("/api/runs/:id", c => {

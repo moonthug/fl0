@@ -21,3 +21,4 @@ The canvas polls `/api/runs` every 3 seconds, and the endpoint sent every Run ev
 - A client of these endpoints reads `.items`. The Claude Code plugin asks for the newest 10 Runs this way.
 - A page's Runs carry spend and budget for that page's Runs only. A Run from before ADR 0018 has no hash, so it still loads its own Flow to find the budget. A deep page of such Runs costs about 95 ms per 50 on fl0's own database.
 - The Logs page used to end each page at a time and pull in every entry tied with that time. Its cursor now holds an exact place in each list, so ties no longer need handling. To bound a page whose filters match little, the page reads at most 1,000 Runs; it can then come back short, with a `next`.
+- A Node's attempts (`GET /api/runs/:id/nodes/:nodeId/attempts`) come whole, but each attempt's log is paged by `?cursor=`, and oldest first, since a log reads forward.

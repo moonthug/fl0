@@ -164,8 +164,19 @@ describe("ChatGptRunner", () => {
       const { result, log } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
 
       expect(result.kind).toBe("finished")
-      expect(log).toContainEqual({ kind: "tool", tool: "Bash", input: "rg -n foo src | head -5" })
-      expect(log).toContainEqual({ kind: "tool-result", tool: "Bash", text: "src/a.ts:1:foo", error: false })
+      expect(log).toContainEqual({ kind: "tool", id: "i1", tool: "Bash", input: "rg -n foo src | head -5" })
+      expect(log).toContainEqual({ kind: "tool-result", id: "i1", tool: "Bash", text: "src/a.ts:1:foo", error: false })
+    })
+
+    it("gives a command's call, its repeat and its result the command's id", async () => {
+      const codex = fakeCodex([
+        { type: "item.started", item: { id: "i7", type: "command_execution", command: "bash -lc 'ls'" } },
+        { type: "item.completed", item: { id: "i7", type: "command_execution", command: "bash -lc 'ls'", aggregated_output: "a.ts", exit_code: 0 } },
+        ...finished({ summary: "read" }),
+      ])
+      const { log } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+      expect(log.filter(e => e.kind === "tool" || e.kind === "tool-result").map(e => [e.kind, "id" in e && e.id])).toEqual([["tool", "i7"], ["tool", "i7"], ["tool-result", "i7"]])
     })
   })
 

@@ -18,8 +18,9 @@ export type NodeResult =
 // One line of what a node did, for people to read back: agent text and tool use, or a command's output.
 export type NodeLogEntry =
   | { kind: "text"; text: string }
-  | { kind: "tool"; tool: string; input: string }
-  | { kind: "tool-result"; tool?: string; text: string; error?: boolean }
+  // id is the provider's call id, so a result can be paired with its own call.
+  | { kind: "tool"; id?: string; tool: string; input: string }
+  | { kind: "tool-result"; id?: string; tool?: string; text: string; error?: boolean }
   | { kind: "output"; stream: "stdout" | "stderr"; text: string }
 
 // What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}, {{run.branch}}, {{run.workspace}}, {{run.failure.kind}}, {{edges.<id>.traversals}}.
