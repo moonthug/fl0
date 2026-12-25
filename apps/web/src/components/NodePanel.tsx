@@ -1,0 +1,139 @@
+import type { Flow } from "@fl0/graph"
+import { useEffect, useState, type KeyboardEvent } from "react"
+import { asTranscript, fetchAttempts, firstPart, processRows, type Attempt, type Outcome, type Part } from "../lib/attempts.ts"
+import { TypeChip } from "./LogRows.tsx"
+import { InputPart } from "./node-panel/InputPart.tsx"
+import { OutputPart } from "./node-panel/OutputPart.tsx"
+import { ProcessPart } from "./node-panel/ProcessPart.tsx"
+
+// What each part holds per Node type, after the design's table; a type leaves out what it doesn't record.
+export type TypeParts = { tokens?: boolean; exitCode?: boolean; schema?: boolean; instant?: boolean; process: string }
+const BY_TYPE: Record<string, TypeParts> = {
+  agent: { tokens: true, schema: true, process: "No messages or tool calls yet." },
+  script: { exitCode: true, schema: true, process: "No stdout or stderr yet." },
+  gate: { exitCode: true, schema: true, process: "No stdout or stderr yet." },
+  store: { schema: true, process: "No calls logged." },
+  decision: { instant: true, process: "Instant: a Decision reads its rule and goes." },
+  human: { process: "Nothing logged yet." },
+}
+const OTHER: TypeParts = { process: "Nothing logged." }
+
+const PARTS: { part: Part; label: string; glyph: string }[] = [
+  { part: "input", label: "Input", glyph: "⇥" },
+  { part: "process", label: "Process", glyph: "⋯" },
+  { part: "output", label: "Output", glyph: "⇤" },
+]
+
+const CHIP: Record<Outcome["kind"], string> = { finished: "✓", failed: "✕", retrying: "✕", running: "●", waiting: "…" }
+
+type Props = {
+  runId: string
+  nodeId: string
+  label: string
+  type: string
+  flow?: Flow
+  // Whether the Run is still going, so a running attempt's Process follows its newest line.
+  live?: boolean
+  // Changes when the Node logs or moves on, so its attempts are read again.
+  version?: number
+}
+
+// A Node's attempts in a Run, one at a time, as Input, Process and Output (design node-attempt, layout i · Tabs).
+export function NodePanel({ runId, nodeId, label, type, flow, live = false, version = 0 }: Props) {
+  const [attempts, setAttempts] = useState<Attempt[]>()
+  const [error, setError] = useState<string>()
+  const [picked, setPicked] = useState<number>()
+  const [tab, setTab] = useState<Part>()
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    let gone = false
+    fetchAttempts(runId, nodeId).then(
+      a => { if (!gone) { setAttempts(a); setError(undefined) } },
+      (e: Error) => { if (!gone) setError(e.message) },
+    )
+
+    return () => { gone = true }
+  }, [runId, nodeId, version])
+
+  if (error && !attempts) return <p role="alert" className="text-sm text-error">{error}</p>
+  if (!attempts) return <p className="text-sm opacity-50">Loading…</p>
+  if (!attempts.length) return <p className="text-sm opacity-50">Not reached in this Run.</p>
+
+  const index = Math.min(picked ?? attempts.length - 1, attempts.length - 1)
+  const attempt = attempts[index]!
+  const part = tab ?? firstPart(attempt)
+  const node = flow?.nodes.find(n => n.id === nodeId)
+  const parts = BY_TYPE[type] ?? OTHER
+  const budgetUsd = node && "budgetUsd" in node && typeof node.budgetUsd === "number" ? node.budgetUsd : undefined
+
+  const copy = async () => {
+    const text = part === "process"
+      ? asTranscript(processRows(attempt.log.entries), attempt.startedAt)
+      : JSON.stringify(part === "input" ? attempt.input ?? null : attempt.outcome, null, 2)
+    await navigator.clipboard?.writeText(text)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+  const onKey = (e: KeyboardEvent) => {
+    if ((e.target as HTMLElement).closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return
+    const next = PARTS[Number(e.key) - 1]
+    if (next) setTab(next.part)
+  }
+
+  return (
+    <section data-node-panel tabIndex={0} onKeyDown={onKey} aria-label={`${label}, attempt ${attempt.attempt}`} className="rounded-box border border-base-300 bg-base-100 outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+      <header className="flex flex-wrap items-center gap-3 border-b border-base-300 px-3 py-2">
+        <TypeChip type={type} />
+        <span className="font-semibold">{label}</span>
+        <span className="text-sm opacity-60">{type}</span>
+        {attempts.length > 1 && (
+          <div role="group" aria-label="Attempt" className="join">
+            {attempts.map((a, i) => (
+              <button
+                key={a.attempt}
+                type="button"
+                title={`attempt ${a.attempt}: ${a.outcome.kind}`}
+                aria-pressed={i === index}
+                className={i === index ? CHIP_ON[a.outcome.kind] : CHIP_OFF[a.outcome.kind]}
+                onClick={() => { setPicked(i); setTab(undefined) }}
+              >
+                {`${CHIP[a.outcome.kind]} ${a.attempt}`}
+              </button>
+            ))}
+          </div>
+        )}
+        <div role="tablist" className="tabs tabs-box tabs-sm">
+          {PARTS.map(p => (
+            <button key={p.part} type="button" role="tab" aria-selected={p.part === part} className={p.part === part ? "tab tab-active gap-1" : "tab gap-1"} onClick={() => setTab(p.part)}>
+              <span aria-hidden>{p.glyph}</span> {p.label}
+              {p.part === "process" && <span className="text-xs opacity-60">{processRows(attempt.log.entries).length}</span>}
+            </button>
+          ))}
+        </div>
+        <span className="ml-auto font-mono text-xs opacity-50" title="Keys 1, 2 and 3 switch parts">1 · 2 · 3</span>
+        <button type="button" className="btn btn-sm" onClick={() => void copy()}>{copied ? "copy ✓" : "copy"}</button>
+      </header>
+      <div role="tabpanel" aria-label={PARTS.find(p => p.part === part)!.label}>
+        {part === "input" && <InputPart attempt={attempt} />}
+        {part === "process" && <ProcessPart key={`${index}:${attempt.attempt}`} runId={runId} nodeId={nodeId} attempt={attempt} live={live} parts={parts} budgetUsd={budgetUsd} />}
+        {part === "output" && <OutputPart attempt={attempt} node={node} flow={flow} parts={parts} />}
+      </div>
+    </section>
+  )
+}
+
+const CHIP_ON: Record<Outcome["kind"], string> = {
+  finished: "join-item btn btn-xs btn-active text-success",
+  failed: "join-item btn btn-xs btn-active text-error",
+  retrying: "join-item btn btn-xs btn-active text-error",
+  running: "join-item btn btn-xs btn-active text-info",
+  waiting: "join-item btn btn-xs btn-active text-warning",
+}
+const CHIP_OFF: Record<Outcome["kind"], string> = {
+  finished: "join-item btn btn-xs btn-ghost text-success",
+  failed: "join-item btn btn-xs btn-ghost text-error",
+  retrying: "join-item btn btn-xs btn-ghost text-error",
+  running: "join-item btn btn-xs btn-ghost text-info",
+  waiting: "join-item btn btn-xs btn-ghost text-warning",
+}
