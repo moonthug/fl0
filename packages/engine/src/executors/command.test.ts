@@ -1,4 +1,6 @@
+import { mkdtemp, readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { COMMAND_OUTPUT } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { decisionExecutor, gateExecutor, scriptExecutor } from "./basic.ts"
@@ -56,6 +58,18 @@ describe("scriptExecutor", () => {
     const node = { id: "s", type: "script" as const, label: "S", cmd: ["node", "-e", "process.exit(3)"], timeoutSec: 10, join: "any" as const, x: 0, y: 0 }
 
     expect(await scriptExecutor.run(node, ctx, new AbortController().signal)).toMatchObject({ kind: "failed", cause: "script", reason: expect.stringMatching(/^exited 3/) })
+  })
+
+  // The ticket title reaches sh as "$1", so $(…) in it is text, not a command.
+  it("runs a shell and script with each value as its own argument", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fl0-script-"))
+    const title = "$(touch pwned) ; echo x `touch pwned2` 'q\""
+    const node = { id: "s", type: "script" as const, label: "S", shell: "sh" as const, script: "printf %s {{trigger.title}}", timeoutSec: 10, join: "any" as const, x: 0, y: 0 }
+
+    const result = await scriptExecutor.run(node, { ...ctx, workspace: dir, data: { ...ctx.data, trigger: { title } } }, new AbortController().signal)
+
+    expect(result).toMatchObject({ kind: "finished", output: { exitCode: 0, stdout: title } })
+    expect(await readdir(dir)).toEqual([])
   })
 })
 

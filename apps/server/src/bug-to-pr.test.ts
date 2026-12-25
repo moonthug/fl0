@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Engine, type Executor, MemoryEventLog, type Workspaces, basicExecutors } from "@fl0/engine"
-import { Flow, renderTemplate } from "@fl0/graph"
+import { commandOf, Flow, renderTemplate } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/bug-to-pr.json", import.meta.url), "utf8"))
@@ -23,7 +23,7 @@ async function run() {
   const script: Executor<"script"> = {
     run: async (node, ctx) => {
       ran.push(node.id)
-      scripts[node.id] = node.cmd.map(part => renderTemplate(part, ctx.data))
+      scripts[node.id] = commandOf(node).map(part => renderTemplate(part, ctx.data))
 
       return { kind: "finished", output: { exitCode: 0, stdout: "", durationMs: 1 } }
     },

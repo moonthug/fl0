@@ -1,6 +1,7 @@
 export * from "./schema.ts"
 export * from "./providers.ts"
 export * from "./migrations.ts"
+export * from "./script-argv.ts"
 export * from "./templates.ts"
 export * from "./expressions.ts"
 export * from "./validate.ts"

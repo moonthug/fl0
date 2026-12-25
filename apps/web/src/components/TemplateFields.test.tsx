@@ -28,8 +28,10 @@ const flow = Flow.parse({
   nodes: [
     { id: "trigger", type: "trigger", source: "manual", ...at },
     { id: "agent", type: "agent", prompt: MISSING, model: MISSING, output: list, ...at },
-    { id: "script", type: "script", cmd: [MISSING], ...at },
-    { id: "gate", type: "gate", cmd: [MISSING], ...at },
+    { id: "script", type: "script", shell: "sh", script: MISSING, ...at },
+    { id: "script-cmd", type: "script", cmd: [MISSING], ...at },
+    { id: "gate", type: "gate", shell: "bash", script: MISSING, ...at },
+    { id: "gate-cmd", type: "gate", cmd: [MISSING], ...at },
     { id: "decision", type: "decision", mode: "judge", rubric: MISSING, ...at },
     { id: "store", type: "store", adapter: "a", op: "b", args: { key: MISSING }, ...at },
     { id: "human", type: "human", question: MISSING, channels: [{ type: "chat", room: MISSING }], options: { kind: "choice", choices: [MISSING] }, timeoutMin: 1, ...at },
@@ -87,15 +89,16 @@ async function suggestions(view: EditorView, text: string) {
 const BOXES: { [T in NodeType]: Record<(typeof TEMPLATE_FIELDS)[T][number], string> } = {
   trigger: {},
   agent: { prompt: "Prompt", model: "Model (custom)" },
-  script: { cmd: "Program" },
-  gate: { cmd: "Program" },
+  script: { script: "Script", cmd: "Program" },
+  gate: { script: "Script", cmd: "Program" },
   decision: { rubric: "Rubric" },
   store: { args: "Value 1" },
   human: { question: "Question", options: "Options", channels: "Room" },
   subflow: { input: "Value 1" },
   end: { reason: "Reason" },
 }
-const fields = NODE_TYPES.flatMap(type => TEMPLATE_FIELDS[type].map((field): [NodeType, string, string] => [type, field, (BOXES[type] as Record<string, string>)[field]!]))
+// A command is a shell and script or a cmd, never both, so its cmd is on a node of its own.
+const fields = NODE_TYPES.flatMap(type => TEMPLATE_FIELDS[type].map((field): [string, string, string] => [field === "cmd" ? `${type}-cmd` : type, field, (BOXES[type] as Record<string, string>)[field]!]))
 
 describe("every field the engine fills in", () => {
   it.each(fields)("marks a missing node in a %s's %s", async (type, _, label) => {

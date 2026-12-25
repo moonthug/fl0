@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { type GhResult, type GithubOptions, RocketChatClient, createGithub, createItsaplan, createRocketChat, withoutMarkers } from "@fl0/adapters"
 import { fakePlan, fakeRocketChat } from "@fl0/adapters/testing"
 import { Engine, type Executor, HumanExecutor, MemoryEventLog, type NodeResult, type RunOutcome, StoreExecutor, type Workspaces, basicExecutors, channelRegistry } from "@fl0/engine"
-import { Flow, renderTemplate, validateFlow } from "@fl0/graph"
+import { commandOf, Flow, renderTemplate, validateFlow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/fl0-ticket-to-pr.json", import.meta.url), "utf8"))
@@ -179,7 +179,7 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   }
   const script: Executor<"script"> = {
     run: async (node, ctx) => {
-      commands.push(node.cmd.map(part => renderTemplate(part, ctx.data)))
+      commands.push(commandOf(node).map(part => renderTemplate(part, ctx.data)))
       scripts.push(node.id)
 
       // The model picker is the Flow's real command, so its score-to-model mapping is what's tested.

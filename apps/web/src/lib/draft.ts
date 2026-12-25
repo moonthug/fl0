@@ -6,8 +6,8 @@ import { portOfHandle } from "./ports.ts"
 const REQUIRED: Record<NodeType, Record<string, unknown>> = {
   trigger: { source: "manual" },
   agent: { prompt: "", output: {} },
-  script: { cmd: ["true"] },
-  gate: { cmd: ["true"] },
+  script: { shell: "sh", script: "" },
+  gate: { shell: "sh", script: "" },
   decision: { mode: "expr", expr: "true" },
   store: { adapter: "", op: "" },
   human: { channels: [{ type: "ui" }], question: "", timeoutMin: 60 },

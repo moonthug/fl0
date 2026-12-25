@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { type GhResult, type GithubOptions, createGithub, createItsaplan, withoutMarkers } from "@fl0/adapters"
 import { fakePlan } from "@fl0/adapters/testing"
 import { Engine, type Executor, MemoryEventLog, StoreExecutor, type Workspaces, basicExecutors } from "@fl0/engine"
-import { Flow, renderTemplate, validateFlow } from "@fl0/graph"
+import { commandOf, Flow, renderTemplate, validateFlow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/fl0-pr-merge.json", import.meta.url), "utf8"))
@@ -97,7 +97,7 @@ function setup(o: Setup = {}) {
   const script: Executor<"script"> = {
     run: async (node, ctx, signal) => {
       ran.push(node.id)
-      scripts[node.id] = node.cmd.map(part => renderTemplate(part, ctx.data))
+      scripts[node.id] = commandOf(node).map(part => renderTemplate(part, ctx.data))
       if (o.real) return basicExecutors.script!.run(node, ctx, signal)
 
       const answers: Record<string, string> = {
@@ -245,7 +245,7 @@ describe("fl0-pr-merge", () => {
     const pushNodes = flowJson.nodes.filter((n: { op?: string }) => n.op === "push")
     expect(pushNodes).toHaveLength(1)
     expect(pushNodes[0].args).not.toHaveProperty("force")
-    expect(flowJson.nodes.filter((n: { cmd?: string[] }) => /\brebase\b|--amend|--force/.test(n.cmd?.join(" ") ?? ""))).toEqual([])
+    expect(flowJson.nodes.filter((n: { cmd?: string[]; script?: string }) => /\brebase\b|--amend|--force/.test(n.cmd?.join(" ") ?? n.script ?? ""))).toEqual([])
   })
 
   it.each([1, 3])("brings the branch up to date again each time main moves during the checks, %i in all, then merges", async mainMoves => {

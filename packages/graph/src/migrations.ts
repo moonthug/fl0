@@ -1,4 +1,6 @@
 // Each migration is frozen as written: it reads the format it migrates from, so it imports nothing from today's schema.
+// The shell and script migration checks its answer against scriptArgv, as the argv the engine runs today is what it must keep.
+import { scriptArgv, shellQuoting, type Shell } from "./script-argv.ts"
 
 type Raw = Record<string, unknown>
 type RawEdge = Raw & { from?: unknown; on?: unknown; when?: unknown; port?: unknown }
@@ -89,8 +91,91 @@ function channelsAndPorts(flow: Raw): Raw {
   return { ...flow, nodes, edges: flow.edges.map(e => dropRedundantWhen(onToPort(e, typeOf(e)), typeOf(e))) }
 }
 
+const ONE_REF = /^\{\{\s*([^}]+?)\s*\}\}$/
+// Positional uses sh can't swap one for one: every argument, the count, shifting, two-digit numbers and ${n…} with an operator.
+const UNREADABLE_SH = /\$[@*#]|\$\{[@*#]|\bshift\b|\$\d\d|\$\{\d+[^}\d]|\$\{\d\d/
+const SH_REF = /\$\{(\d)\}|\$(\d)/g
+const NODE_REF = /process\.argv\[(\d)\]/g
+
+type Read = { shell: Shell; script: string }
+
+// Reads an old script or gate cmd back as a shell and script only when the result runs the same argv; anything else is null and stays cmd.
+export function readCommand(cmd: unknown): Read | null {
+  if (!Array.isArray(cmd) || !cmd.every(part => typeof part === "string")) return null
+  const [program, flag, script, ...rest] = cmd as string[]
+  if (script === undefined || script.includes("{{")) return null
+  const node = program === "node"
+  if (node ? flag !== "-e" : (program !== "sh" && program !== "bash") || flag !== "-c") return null
+  // sh's $0 must be the shell's own name, as scriptArgv passes it.
+  if (!node && rest.length > 0 && rest[0] !== program) return null
+  const values = node ? rest : rest.slice(1)
+  if (!values.every(v => ONE_REF.test(v))) return null
+  if (node ? (script.match(/process\.argv/g)?.length ?? 0) !== (script.match(NODE_REF)?.length ?? 0) : UNREADABLE_SH.test(script)) return null
+
+  const quoting = node ? [] : shellQuoting(script)
+  const used = new Set<number>()
+  let bad = false
+  const rewritten = script.replace(node ? NODE_REF : SH_REF, (match, a: string | undefined, b: string | undefined, offset: number) => {
+    const n = Number(a ?? b)
+    if (n === 0) return match
+    if (n > values.length) bad = true
+    used.add(n)
+    if (node) return values[n - 1] ?? match
+    // Only inside double quotes does a $n stay one word; bare it splits, and in single quotes it's text.
+    if (quoting[offset] !== "double") bad = true
+
+    return values[n - 1] ?? match
+  })
+  if (bad || used.size !== values.length) return null
+  // A "$n" that is the whole quoted word reads as {{ref}} alone, which scriptArgv quotes back.
+  const unquoted = node ? rewritten : rewritten.replace(/"(\{\{\s*[^}]+?\s*\}\})"/g, (m, ref: string, offset: number) => (values.includes(ref) && quotedWordAt(rewritten, offset) ? ref : m))
+  const read = { shell: program as Shell, script: unquoted }
+
+  return sameArgv(scriptArgv(read.shell, read.script), cmd as string[]) ? read : null
+}
+
+// Whether the quote at `offset` opens a double-quoted string rather than closing one.
+function quotedWordAt(text: string, offset: number): boolean {
+  const quoting = shellQuoting(text)
+
+  return quoting[offset] === "double" && (offset === 0 || quoting[offset - 1] !== "double")
+}
+
+// The same argv, but for which number each value takes.
+function sameArgv(next: string[], old: string[]): boolean {
+  const node = old[0] === "node"
+  const values = node ? old.slice(3) : old.slice(4)
+  const order: number[] = []
+  const script = old[2]!.replace(node ? NODE_REF : SH_REF, (match, a: string | undefined, b: string | undefined) => {
+    const n = Number(a ?? b)
+    if (n === 0) return match
+    if (!order.includes(n)) order.push(n)
+
+    return match.replace(String(n), String(order.indexOf(n) + 1))
+  })
+  const expected = [old[0]!, old[1]!, script, ...(node || values.length === 0 ? [] : [old[0]!]), ...order.map(n => values[n - 1]!)]
+
+  return next.length === expected.length && next.every((part, i) => part === expected[i])
+}
+
+// Format 2 to 3: a script or gate node's sh, bash or node cmd becomes a shell and a script with {{…}} in place of its $n, where that runs the same argv.
+function cmdToScript(flow: Raw): Raw {
+  if (!Array.isArray(flow.nodes)) return flow
+
+  return {
+    ...flow,
+    nodes: flow.nodes.map(node => {
+      if (!isObject(node) || (node.type !== "script" && node.type !== "gate") || "shell" in node || "script" in node) return node
+      const read = readCommand(node.cmd)
+      if (!read) return node
+
+      return Object.fromEntries(Object.entries(node).flatMap(([key, value]) => (key === "cmd" ? [["shell", read.shell], ["script", read.script]] : [[key, value]])))
+    }),
+  }
+}
+
 // In order: entry i takes a Flow from format i + 1 to i + 2. Each is pure and returns a new Flow; append, never edit one that has shipped.
-export const MIGRATIONS: readonly ((flow: Record<string, unknown>) => Record<string, unknown>)[] = [channelsAndPorts]
+export const MIGRATIONS: readonly ((flow: Record<string, unknown>) => Record<string, unknown>)[] = [channelsAndPorts, cmdToScript]
 
 // The format this fl0 writes. A Flow with no `format` is format 1.
 export const FLOW_FORMAT = MIGRATIONS.length + 1

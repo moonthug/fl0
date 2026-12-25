@@ -6,8 +6,8 @@ type NodeOf<T extends NodeType> = Extract<FlowNode, { type: T }>
 export const TEMPLATE_FIELDS = {
   trigger: [],
   agent: ["prompt", "model"],
-  script: ["cmd"],
-  gate: ["cmd"],
+  script: ["script", "cmd"],
+  gate: ["script", "cmd"],
   decision: ["rubric"],
   store: ["args"],
   human: ["question", "options", "channels"],
