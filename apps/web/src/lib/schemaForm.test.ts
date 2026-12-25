@@ -67,7 +67,7 @@ group("nodeFields", () => {
     expect(field(agent, "budgetUsd")).toMatchObject({ kind: "number", integer: false })
     expect(field(nodeFields("trigger"), "config").kind).toBe("map")
     expect(field(nodeFields("store"), "args").kind).toBe("map")
-    expect(field(nodeFields("decision"), "rubric").kind).toBe("textarea")
+    expect(field(nodeFields("decision"), "rubric").kind).toBe("template")
     expect(field(nodeFields("decision"), "expr").kind).toBe("expression")
     expect(field(nodeFields("subflow"), "each").kind).toBe("expression")
     expect(field(nodeFields("script"), "cmd").kind).toBe("list")

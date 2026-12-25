@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react"
-import { Edge, FAILURE_OUTPUT, isFailure, outputSchemaOf, portOf, RUN_SOURCE, providerOf, suggestKindOf, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { Edge, FAILURE_OUTPUT, isFailure, outputSchemaOf, portOf, RUN_SOURCE, providerOf, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
 import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
-import { edgeReads } from "../lib/templateSuggest.ts"
+import { edgeReads, inputContext } from "../lib/templateSuggest.ts"
 import type { FlowPatch, RestoredFrom } from "../lib/draft.ts"
 import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type NodeLog, type RunSummary } from "../lib/runLog.ts"
 import { isActive } from "../lib/runList.ts"
@@ -138,6 +138,7 @@ function FlowRuns({ flowId }: { flowId: string }) {
 }
 
 function FlowSettings({ flow, flowIds, issues, update }: FlowProps) {
+  const catalog = useCatalog()
   const saved = flow.version > 0
   const fields = flowFields(flow.workspace)
   const valueOf = (f: FlowField): unknown => {
@@ -167,6 +168,8 @@ function FlowSettings({ flow, flowIds, issues, update }: FlowProps) {
               onCommit={commit(f)}
               check={f.key === "id" ? v => checkFlowId(v as string, flow.id, saved, flowIds) : undefined}
               issues={f.key === "id" && !saved && flowIds.includes(flow.id) ? [checkFlowId(flow.id, flow.id, saved, flowIds)!, ...issues.get("id") ?? []] : issues.get(f.key)}
+              // No node is being edited: the branch is named before any runs.
+              templates={f.templated ? { flow, nodeId: "", catalog, branch: true } : undefined}
               readOnly={f.key === "id" && saved ? "A saved Flow keeps its id." : undefined}
             />
           ))}
@@ -184,9 +187,6 @@ type FormProps<T> = {
   onSelect(selection: Selection): void
 }
 
-// Fields that read the Run's values, as {{…}} templates or JSONata expressions, so their editors suggest references.
-const TEMPLATED = new Set(["template", "model", "expression"])
-
 function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormProps<FlowNode> & { node: FlowNode; flowIds: string[] }) {
   const catalog = useCatalog()
   // Keys with a list to pick from, such as an adapter's events, become selects.
@@ -199,6 +199,11 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
     return options ? { ...f, kind: "enum" as const, options } : f
   })
   const templates = { flow, nodeId: node.id, catalog }
+  const contextOf = (field: Field) => {
+    if (node.type === "subflow" && field.key === "input") return inputContext(templates, node.each)
+
+    return field.templated || field.kind === "expression" ? templates : undefined
+  }
   const commit = (key: string) => (value: unknown) => {
     update(node.id, (key === "adapter" ? adapterPatch(node, value as string | undefined, catalog) : { [key]: value }) as Partial<FlowNode>)
     if (key === "id") onSelect({ kind: "node", id: value as string })
@@ -212,8 +217,7 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
       check={field.key === "id" ? v => checkId("node", v as string, node.id, flow) : undefined}
       issues={issues.get(field.key)}
       tall={tall}
-      // A decision's rubric isn't templated, but takes the node for its ✨ suggestion.
-      templates={TEMPLATED.has(field.kind) || field.key === "cmd" || suggestKindOf(node.type, field.key) ? templates : undefined}
+      templates={contextOf(field)}
     />
   )
   // A trigger's config and a store's args get a field per key once the catalog says what the adapter takes.

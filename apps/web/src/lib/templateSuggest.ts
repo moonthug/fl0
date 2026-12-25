@@ -1,4 +1,4 @@
-import { endsInLiteral, outputSchemaOf, RUN_FIELDS, RUN_SOURCE, TEMPLATE_ROOTS, triggerSchemaOf, upstreamOf, type Flow, type JsonSchema, type OutputCatalog, type TemplateRoot } from "@fl0/graph"
+import { endsInLiteral, isBranchRef, isItemRef, isKnownRef, outputSchemaOf, RUN_FIELDS, RUN_SOURCE, TEMPLATE_ROOTS, triggerSchemaOf, upstreamOf, type Flow, type JsonSchema, type OutputCatalog, type TemplateRoot } from "@fl0/graph"
 
 // `more` means the suggestion has fields of its own, so picking it goes on to a "." rather than closing the template.
 export type Suggestion = { label: string; detail?: string; info?: string; more: boolean }
@@ -8,7 +8,17 @@ export type Suggestions = { from: number; options: Suggestion[] }
 
 // `nodes` names the nodes a reference may read when they aren't those upstream of `nodeId`, as on an edge.
 // `output` is set where `output` reads what an edge's source finished with, as in its `when`; its schema is undefined when the source declares none.
-export type TemplateContext = { flow: Flow; nodeId: string; catalog?: OutputCatalog; nodes?: readonly string[]; output?: { schema: JsonSchema | undefined } }
+// `item` is set where a subflow's input reads {{item}} and {{index}}, with the item's schema when its list declares one.
+// `branch` is set for the worktree's branch, named before any node runs, so it reads only the trigger and the run's id.
+export type TemplateContext = {
+  flow: Flow
+  nodeId: string
+  catalog?: OutputCatalog
+  nodes?: readonly string[]
+  output?: { schema: JsonSchema | undefined }
+  item?: { schema: JsonSchema | undefined }
+  branch?: boolean
+}
 
 // An edge's `when` is weighed once its source has finished, so it reads the source and what ran before it; the Run's error edge can follow any node.
 export function edgeReads(flow: Flow, from: string): string[] {
@@ -56,6 +66,38 @@ const ROOT_ABOUT: Record<TemplateRoot, Omit<Suggestion, "label" | "more">> = {
 export const ROOTS: Suggestion[] = TEMPLATE_ROOTS.map(label => ({ label, ...ROOT_ABOUT[label], more: true }))
 const OUTPUT_ROOT: Suggestion = { label: "output", detail: "source", info: "What this edge's source node finished with", more: true }
 
+const BRANCH_RUN: JsonSchema = { type: "object", properties: { id: (RUN_FIELDS.properties as Record<string, JsonSchema>).id } }
+
+// What a reference in this box can start with.
+function rootsIn({ output, item, branch }: TemplateContext): Suggestion[] {
+  if (branch) return ROOTS.filter(r => r.label !== "nodes").map(r => (r.label === "run" ? { ...r, info: "This Run's id" } : r))
+
+  return [
+    ...ROOTS,
+    ...(output ? [OUTPUT_ROOT] : []),
+    ...(item ? [
+      { label: "item", detail: typeOf(item.schema) ?? "each", info: "The item of the list this child Run is for", more: hasFields(item.schema) },
+      { label: "index", detail: "integer", info: "The item's place in the list, from 0", more: false },
+    ] : []),
+  ]
+}
+
+// Whether a {{ref}} can be filled in where this box is read.
+export function isKnownIn(context: TemplateContext, ref: string, nodeIds: ReadonlySet<string>): boolean {
+  if (context.branch) return isBranchRef(ref)
+
+  return isKnownRef(ref, nodeIds) || (!!context.item && isItemRef(ref))
+}
+
+// What a subflow's input can read: with `each`, the item too, whose fields are known when `each` is a plain path to a list that declares them.
+export function inputContext(context: TemplateContext, each: string | undefined): TemplateContext {
+  if (each === undefined) return context
+  const names = openExpression(each.trim())
+  const plain = names && names.length > 1 && /^[\w.`\s-]+$/.test(each)
+
+  return { ...context, item: { schema: plain ? itemsOf(schemaAt(context, names)) : undefined } }
+}
+
 // Typing the second "{" of "{{" closes the template, unless a "}" already follows.
 export function closesBraces(before: string, after: string): boolean {
   return before.endsWith("{") && !before.endsWith("{{") && !after.startsWith("}")
@@ -91,20 +133,19 @@ export function infoOf(type: string | undefined, about: string | undefined): str
 }
 
 // What may follow `path` (everything up to its last dot, or all but the last of its names) for the node being edited.
-export function suggest({ flow, nodeId, catalog = {}, nodes, output }: TemplateContext, path: string | string[]): Suggestions {
+export function suggest(context: TemplateContext, path: string | string[]): Suggestions {
+  const { flow, nodeId, catalog, nodes } = context
   const parts = typeof path === "string" ? path.split(".") : path
   const from = typeof path === "string" ? path.length - parts.at(-1)!.length : 0
   const [root, ...rest] = parts.slice(0, -1)
 
-  return { from, options: root === undefined ? (output ? [...ROOTS, OUTPUT_ROOT] : ROOTS) : below(root, rest) }
+  return { from, options: root === undefined ? rootsIn(context) : below(root, rest) }
 
   function below(root: string, rest: string[]): Suggestion[] {
-    if (root === "output") return output ? fieldsAt(output.schema, rest) : []
-    if (root === "run") return fieldsAt(RUN_FIELDS, rest)
-    if (root === "trigger") return fieldsAt(triggerSchema(), rest)
-    if (root !== "nodes") return []
+    if (root !== "nodes") return fieldsAt(schemaAt(context, [root, ...rest]), [])
+    if (context.branch) return []
 
-    const [id, key, ...inside] = rest
+    const [id, key] = rest
     if (id === undefined) {
       const readable = nodes ? flow.nodes.filter(n => nodes.includes(n.id)) : upstreamOf(flow, nodeId)
 
@@ -113,26 +154,44 @@ export function suggest({ flow, nodeId, catalog = {}, nodes, output }: TemplateC
 
     const node = flow.nodes.find(n => n.id === id)
     if (!node) return []
+    if (key !== undefined) return fieldsAt(schemaAt(context, [root, ...rest]), [])
     const schema = outputSchemaOf(node, catalog)
-    if (key === undefined) return [{ label: "output", detail: typeOf(schema), info: infoOf(typeOf(schema), `What ${node.label || node.id} finished with`), more: hasFields(schema) }]
 
-    return key === "output" ? fieldsAt(schema, inside) : []
+    return [{ label: "output", detail: typeOf(schema), info: infoOf(typeOf(schema), `What ${node.label || node.id} finished with`), more: hasFields(schema) }]
   }
+}
 
-  // Any trigger can start the Run, so {{trigger.…}} offers the fields of every adapter trigger's payload.
-  function triggerSchema(): JsonSchema | undefined {
-    const schemas = flow.nodes.flatMap(n => triggerSchemaOf(n, catalog) ?? [])
+// The schema of what a reference's names lead to; undefined where nothing declares it.
+function schemaAt({ flow, catalog, output, item, branch }: TemplateContext, [root, ...rest]: string[]): JsonSchema | undefined {
+  switch (root) {
+    case "output": return walk(output?.schema, rest)
+    case "item": return walk(item?.schema, rest)
+    case "run": return walk(branch ? BRANCH_RUN : RUN_FIELDS, rest)
+    // Any trigger can start the Run, so {{trigger.…}} offers the fields of every adapter trigger's payload.
+    case "trigger": return walk({ anyOf: flow.nodes.flatMap(n => triggerSchemaOf(n, catalog) ?? []) }, rest)
+    case "nodes": {
+      const [id, key, ...inside] = rest
+      const node = flow.nodes.find(n => n.id === id)
 
-    return schemas.length ? { anyOf: schemas } : undefined
+      return node && key === "output" ? walk(outputSchemaOf(node, catalog), inside) : undefined
+    }
+    default: return undefined
   }
+}
+
+const walk = (schema: JsonSchema | undefined, path: string[]) => path.reduce<JsonSchema | undefined>((at, key) => propertiesOf(at)[key], schema)
+
+// The schema of a list's items, through a nullable list's members.
+function itemsOf(schema: JsonSchema | undefined): JsonSchema | undefined {
+  if (!schema) return undefined
+  if (schema.items && typeof schema.items === "object") return schema.items as JsonSchema
+
+  return [schema.anyOf, schema.oneOf].flatMap(m => (Array.isArray(m) ? m as JsonSchema[] : [])).map(itemsOf).find(Boolean)
 }
 
 // The fields of the object at `path` inside `schema`; none where the schema doesn't say.
 export function fieldsAt(schema: JsonSchema | undefined, path: string[]): Suggestion[] {
-  let at = schema
-  for (const key of path) at = propertiesOf(at)[key]
-
-  return Object.entries(propertiesOf(at)).map(([label, s]) => ({
+  return Object.entries(propertiesOf(walk(schema, path))).map(([label, s]) => ({
     label,
     detail: typeOf(s),
     info: infoOf(typeOf(s), typeof s.description === "string" ? s.description : undefined),

@@ -1,5 +1,5 @@
 import type { Adapter, ChannelDef } from "@fl0/adapters"
-import { renderOptions, renderTemplate } from "@fl0/graph"
+import { renderOptions, renderTemplate, templateOf } from "@fl0/graph"
 import { z } from "zod"
 import type { Executor, NodeResult } from "../executor.ts"
 
@@ -25,11 +25,11 @@ export class HumanExecutor implements Executor<"human"> {
   constructor(private readonly channels: ChannelRegistry = { ui: uiChannel }) {}
 
   async run(node: Parameters<Executor<"human">["run"]>[0], ctx: Parameters<Executor<"human">["run"]>[1]): Promise<NodeResult> {
-    const question = renderTemplate(node.question, ctx.data)
-    const options = renderOptions(node.options, ctx.data)
+    const question = renderTemplate(templateOf(node, "question"), ctx.data)
+    const options = renderOptions(templateOf(node, "options"), ctx.data)
     const emptied = options?.kind === "choice" || options?.kind === "pick" ? !options.choices.length : options?.fields.some(f => f.choices && !f.choices.length)
     if (emptied) return { kind: "failed", reason: "options: every choice rendered empty", cause: "human" }
-    const settled = await Promise.allSettled(node.channels.map(async ({ type, ...raw }) => {
+    const settled = await Promise.allSettled(templateOf(node, "channels").map(async ({ type, ...raw }) => {
       const channel = this.channels[type]
       if (!channel) throw new Error(`no channel "${type}"`)
       const rendered = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, renderTemplate(v, ctx.data)]))

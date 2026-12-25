@@ -1,4 +1,5 @@
 import jsonata from "jsonata"
+import { templateOf } from "@fl0/graph"
 import type { Executor, Executors } from "../executor.ts"
 import { runCommand } from "./command.ts"
 import { humanExecutor } from "./human.ts"
@@ -9,7 +10,7 @@ export const triggerExecutor: Executor<"trigger"> = {
 
 export const scriptExecutor: Executor<"script"> = {
   run: async (node, ctx, signal) => {
-    const output = await runCommand(node.cmd, node.timeoutSec, ctx, signal)
+    const output = await runCommand(templateOf(node, "cmd"), node.timeoutSec, ctx, signal)
 
     return output.exitCode === 0
       ? { kind: "finished", output }
@@ -19,7 +20,7 @@ export const scriptExecutor: Executor<"script"> = {
 
 // A gate never fails its node: the exit code is its output, and the edges decide.
 export const gateExecutor: Executor<"gate"> = {
-  run: async (node, ctx, signal) => ({ kind: "finished", output: await runCommand(node.cmd, node.timeoutSec, ctx, signal) }),
+  run: async (node, ctx, signal) => ({ kind: "finished", output: await runCommand(templateOf(node, "cmd"), node.timeoutSec, ctx, signal) }),
 }
 
 export const decisionExecutor: Executor<"decision"> = {

@@ -1,9 +1,9 @@
 import { Cron } from "croner"
 import jsonata from "jsonata"
 import { z } from "zod"
-import { Flow, isFailure, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode, type HumanOptions } from "./schema.ts"
-import { FAILURE_OUTPUT, isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
-import { templateRefs } from "./templates.ts"
+import { Flow, isFailure, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode } from "./schema.ts"
+import { FAILURE_OUTPUT, isBranchRef, isItemRef, isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
+import { templateRefs, templatesOf } from "./templates.ts"
 import { providerOf } from "./providers.ts"
 
 export type Issue = { path: string; message: string }
@@ -345,10 +345,11 @@ function checkTemplates(flow: Flow, outputs?: OutputCatalog): Issue[] {
   const issues: Issue[] = []
 
   for (const node of flow.nodes) {
-    for (const [field, text] of templatedFields(node)) {
+    const perItem = node.type === "subflow" && node.each !== undefined
+    for (const [field, text] of Object.entries(templatesOf(node))) {
       for (const ref of templateRefs(text)) {
         const path = `nodes.${node.id}.${field}`
-        if (!isKnownRef(ref, ids) && !isItemRef(node, ref)) issues.push({ path, message: `unknown reference {{${ref}}}` })
+        if (!isKnownRef(ref, ids) && !(perItem && isItemRef(ref))) issues.push({ path, message: `unknown reference {{${ref}}}` })
         else {
           const message = reads(ref.split("."), `{{${ref}}}`, node.id, { arrays: "index" })
           if (message) issues.push({ path, message })
@@ -481,42 +482,12 @@ function plainPaths(node: unknown): string[][] {
   return Object.values(node).flatMap(plainPaths)
 }
 
-// A subflow node with `each` gives its input the item and its place in the list.
-function isItemRef(node: FlowNode, ref: string): boolean {
-  const root = ref.split(".")[0]
-
-  return node.type === "subflow" && node.each !== undefined && (root === "item" || ref === "index")
-}
-
-// The branch is named before any node runs, so it can read only the trigger and the run id.
 function checkBranch({ workspace }: Flow): Issue[] {
   if (workspace.type !== "worktree") return []
 
   return templateRefs(workspace.branch)
-    .filter(ref => !ref.startsWith("trigger.") && ref !== "run.id")
+    .filter(ref => !isBranchRef(ref))
     .map(ref => ({ path: "workspace.branch", message: `a branch can only use {{trigger.…}} and {{run.id}}, not {{${ref}}}` }))
-}
-
-// Field names aren't templated: they key the answer.
-function optionFields(options: HumanOptions | undefined): [string, string][] {
-  if (!options) return []
-  if (options.kind === "choice") return options.choices.map((c, i) => [`options.choices.${i}`, c])
-  if (options.kind === "pick") return typeof options.choices === "string" ? [["options.choices", options.choices]] : options.choices.map((c, i) => [`options.choices.${i}`, c])
-
-  return options.fields.flatMap((f, i): [string, string][] => [[`options.fields.${i}.label`, f.label], ...(f.choices ?? []).map((c, j): [string, string] => [`options.fields.${i}.choices.${j}`, c])])
-}
-
-function templatedFields(node: FlowNode): [string, string][] {
-  switch (node.type) {
-    case "agent": return [["prompt", node.prompt], ...(node.model === undefined ? [] : [["model", node.model] as [string, string]])]
-    case "human": return [["question", node.question], ...node.channels.flatMap((c, i) => Object.entries(c).filter(([k]) => k !== "type").map(([k, v]): [string, string] => [`channels.${i}.${k}`, v])), ...optionFields(node.options)]
-    case "store": return Object.entries(node.args).map(([k, v]) => [`args.${k}`, v])
-    case "subflow": return Object.entries(node.input ?? {}).map(([k, v]) => [`input.${k}`, v])
-    case "script":
-    case "gate": return node.cmd.map((part, i) => [`cmd.${i}`, part])
-    case "end": return node.reason === undefined ? [] : [["reason", node.reason]]
-    default: return []
-  }
 }
 
 export function outgoing(flow: Flow, nodeId: string): FlowEdge[] {
