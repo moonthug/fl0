@@ -209,14 +209,51 @@ describe("NodePanel", () => {
     const writeText = vi.fn(async (_text: string) => {})
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
     const lines = reviewLog(3)
-    pages = { c1: { entries: lines.slice(4) } }
-    await mount([{ ...failed(3), log: { entries: lines.slice(0, 4), cursor: "c1" } }])
+    pages = { c1: { entries: lines.slice(7) } }
+    await mount([{ ...failed(3), log: { entries: lines.slice(0, 7), cursor: "c1" } }])
     expect(part().textContent).not.toContain("Not approved")
     await act(async () => button("load more").click())
     expect(part().textContent).toContain("Not approved")
     expect([...host.querySelectorAll("button")].some(b => b.textContent === "load more")).toBe(false)
     await act(async () => button("copy").click())
     expect(writeText.mock.calls[0]![0]).toContain("said: Not approved")
+  })
+
+  it("reads a failed attempt's log on to its first error, and opens there", async () => {
+    const lines = reviewLog(3)
+    pages = { c1: { entries: lines.slice(3, 5), cursor: "c2" }, c2: { entries: lines.slice(5) } }
+    await mount([{ ...failed(3), log: { entries: lines.slice(0, 3), cursor: "c1" } }])
+    await act(async () => {})
+    const error = part().querySelector<HTMLElement>("[data-first-error]")!
+    expect(error.textContent).toContain("blocked")
+    expect(scrolled.mock.contexts).toContain(error)
+    expect(button("first error")).toBeDefined()
+    expect(button("errors").textContent).toContain("1")
+  })
+
+  it("reads a followed attempt's last page once more when it ends, so its last lines show", async () => {
+    const lines = reviewLog(1)
+    const running: Attempt = { attempt: 1, startedAt: start, log: { entries: lines.slice(0, 1), cursor: "c1" }, outcome: { kind: "running" } }
+    pages = { c1: { entries: lines.slice(1, 3) } }
+    await mount([running], { version: 1, live: true })
+    expect(part().textContent).not.toContain("Not approved")
+
+    // Its last lines and its failure come in one read.
+    pages = { c1: { entries: lines.slice(1) } }
+    answer = [{ ...running, endedAt: at(122), outcome: { kind: "failed", reason: "out of tries" } }]
+    await act(async () => root.render(<NodePanel runId="r1" nodeId="review" label="Code review" type="agent" flow={flow} version={2} live />))
+    await act(async () => {})
+    expect(part().textContent).toContain("blocked")
+    expect(part().textContent).toContain("Not approved")
+  })
+
+  it("stays on the part it opened on when a running Node finishes", async () => {
+    const running: Attempt = { attempt: 1, startedAt: start, log: { entries: reviewLog(1) }, outcome: { kind: "running" } }
+    await mount([running], { version: 1, live: true })
+    expect(selected()).toContain("Process")
+    answer = [{ ...running, endedAt: at(122), outcome: { kind: "finished", port: "out", output: { approved: true } } }]
+    await act(async () => root.render(<NodePanel runId="r1" nodeId="review" label="Code review" type="agent" flow={flow} version={2} live />))
+    expect(selected()).toContain("Process")
   })
 
   it("copies the part shown", async () => {

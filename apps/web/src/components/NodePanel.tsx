@@ -44,7 +44,8 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
   const [attempts, setAttempts] = useState<Attempt[]>()
   const [error, setError] = useState<string>()
   const [picked, setPicked] = useState<number>()
-  const [tab, setTab] = useState<Part>()
+  // The part shown, picked once per attempt, so a Node finishing doesn't move the reader off it.
+  const [shown, setShown] = useState<{ attempt: number; part: Part }>()
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -66,7 +67,9 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
   if (!attempts) return <p className="text-sm opacity-50">Loading…</p>
   if (!attempt) return <p className="text-sm opacity-50">Not reached in this Run.</p>
 
-  const part = tab ?? firstPart(attempt)
+  if (shown?.attempt !== attempt.attempt) setShown({ attempt: attempt.attempt, part: firstPart(attempt) })
+  const part = shown?.attempt === attempt.attempt ? shown.part : firstPart(attempt)
+  const setTab = (p: Part) => setShown({ attempt: attempt.attempt, part: p })
   const node = flow?.nodes.find(n => n.id === nodeId)
   const parts = BY_TYPE[type] ?? OTHER
   const budgetUsd = node && "budgetUsd" in node && typeof node.budgetUsd === "number" ? node.budgetUsd : undefined
@@ -100,7 +103,7 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
                 title={`attempt ${a.attempt}: ${a.outcome.kind}`}
                 aria-pressed={i === index}
                 className={i === index ? CHIP_ON[a.outcome.kind] : CHIP_OFF[a.outcome.kind]}
-                onClick={() => { setPicked(i); setTab(undefined) }}
+                onClick={() => { setPicked(i); setShown({ attempt: a.attempt, part: firstPart(a) }) }}
               >
                 {`${CHIP[a.outcome.kind]} ${a.attempt}`}
               </button>

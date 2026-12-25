@@ -22,8 +22,19 @@ export function ProcessPart({ attempt, entries, hasMore, onLoadMore, following, 
   const shown = foldRows(filterRows(rows, filter, query))
   const firstError = rows[firstErrorIndex(rows)]
 
-  // Opens at the first error, which is what a failed Node is opened for.
-  useEffect(() => { errorRow.current?.scrollIntoView({ block: "center" }) }, [])
+  // Opens at the first error, which is what a failed Node is opened for, once it has been read.
+  const atError = useRef(false)
+  useEffect(() => {
+    if (atError.current || following || !errorRow.current) return
+    atError.current = true
+    errorRow.current.scrollIntoView({ block: "center" })
+  })
+  // A Node still going opens at its newest line.
+  useLayoutEffect(() => {
+    if (following && list.current) list.current.scrollTop = list.current.scrollHeight
+    // Only on open; after that new lines decide.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   // A running Node follows its newest line, unless scrolled up to read, when the new lines are counted instead.
   const seen = useRef(rows.length)

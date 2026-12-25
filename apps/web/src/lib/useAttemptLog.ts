@@ -4,6 +4,8 @@ import { fetchAttemptLogPage, type Attempt, type AttemptLogEntry } from "./attem
 // One page read past an attempt's first: the cursor that asked for it and the one after it, if the log went on.
 type Page = { from: string; entries: AttemptLogEntry[]; next?: string }
 
+const isError = (e: AttemptLogEntry) => e.kind === "tool-result" && e.error === true
+
 export type AttemptLog = { entries: AttemptLogEntry[]; hasMore: boolean; loadMore(): Promise<void> }
 
 // An attempt's whole log as read so far. A Node still going is followed: each new read of its attempts reads its last page again and any after it, since lines land on later pages once the first fills.
@@ -36,21 +38,33 @@ export function useAttemptLog(runId: string, nodeId: string, attempt: Attempt | 
     return from ? [...current, await fetchFrom(from)] : current
   })
 
-  useEffect(() => {
-    if (!following || !attempt) return
-    void queue(async current => {
-      // The last page read may have grown, so it is read again in place.
-      const kept = current.slice(0, -1)
-      let from = current.length ? current.at(-1)!.from : attempt.log.cursor
-      const out = [...kept]
-      while (from) {
-        const page = await fetchFrom(from)
-        out.push(page)
-        from = page.next
-      }
+  // Reads on from the last page read, that page again included as it may have grown, until stop says enough or the log ends.
+  const readOn = (stop: (page: Page) => boolean) => queue(async current => {
+    const out = current.slice(0, -1)
+    let from = current.length ? current.at(-1)!.from : attempt?.log.cursor
+    while (from) {
+      const page = await fetchFrom(from)
+      out.push(page)
+      if (stop(page)) break
+      from = page.next
+    }
 
-      return out
-    })
+    return out
+  })
+
+  const wasFollowing = useRef(following)
+  const searched = useRef(new Set<number>())
+  useEffect(() => {
+    const ended = wasFollowing.current && !following
+    wasFollowing.current = following
+    if (!attempt) return
+    // A Node still going, or one that just ended, is read to the end: its last lines may have landed after the last read.
+    if (following || ended) return void readOn(() => false)
+    // A failure is opened for its first error, which a long log puts past the first page.
+    const failed = attempt.outcome.kind === "failed" || attempt.outcome.kind === "retrying"
+    if (!failed || searched.current.has(attempt.attempt)) return
+    searched.current.add(attempt.attempt)
+    if (!attempt.log.entries.some(isError)) void readOn(page => page.entries.some(isError))
     // A new read of the attempts is what brings new lines; the rest only says where to read.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt, following])
