@@ -1,4 +1,4 @@
-import { CLAUDE_MODELS as GRAPH_CLAUDE_MODELS, Edge, Node, FlowFields, Policy, Workspace, type Flow, type FlowEdge, type FlowNode, type Issue, type NodeType } from "@fl0/graph"
+import { CLAUDE_MODELS as GRAPH_CLAUDE_MODELS, Edge, Node, FlowFields, Policy, Workspace, isTemplateField, WORKSPACE_TEMPLATE_FIELDS, type Flow, type FlowEdge, type FlowNode, type Issue, type NodeType } from "@fl0/graph"
 
 // The parts of a Zod schema this module reads, so the web app needn't depend on zod itself.
 export type Schema = {
@@ -11,7 +11,7 @@ export type Schema = {
 type Def = { type: string; innerType?: Schema; element?: Schema; valueType?: Schema; entries?: Record<string, string>; shape?: Record<string, Schema> }
 const def = (s: Schema) => (s as unknown as { def: Def }).def
 
-export type FieldKind = "text" | "textarea" | "template" | "expression" | "number" | "enum" | "toggle" | "list" | "map" | "json" | "channels" | "retry" | "model" | "tools"
+export type FieldKind = "text" | "template" | "expression" | "number" | "enum" | "toggle" | "list" | "map" | "json" | "channels" | "retry" | "model" | "tools"
 
 export type Field = {
   key: string
@@ -26,6 +26,8 @@ export type Field = {
   example?: unknown
   // An example to start from, shown while the field is empty: the schema's first example, or its default.
   placeholder?: string
+  // The engine fills {{…}} in here, so its editor suggests references.
+  templated?: boolean
   // What the field does, from the schema's .describe(); shown in the field's info popover.
   description?: string
 }
@@ -35,12 +37,8 @@ export type Raw = string | boolean | string[] | [string, string][]
 
 export type Read = { ok: true; value: unknown } | { ok: false; error: string }
 
-// Prose gets a multi-line box; the rest of the strings fit on one line.
-const LONG_TEXT = new Set(["rubric"])
 // JSONata the engine evaluates against the Run, so its editor suggests the same values a template reads.
 const EXPRESSION = new Set(["expr", "when", "each"])
-// Prose the engine renders with {{…}} before an agent or a person reads it.
-const TEMPLATE_TEXT = new Set(["prompt", "question", "reason"])
 // The base fields every node shares, shown around the type's own fields in this order.
 const FIRST = ["label", "id"]
 const LAST = ["join", "x", "y"]
@@ -98,7 +96,7 @@ export function describe(key: string, schema: Schema): Field | undefined {
   const example = exampleOf(schema)
   const base = { key, optional, integer: false, options: [] as string[], schema, description: descriptionOf(schema), example, placeholder: placeholderOf(example) }
   switch (d.type) {
-    case "string": return { ...base, kind: TEMPLATE_TEXT.has(key) ? "template" : EXPRESSION.has(key) ? "expression" : LONG_TEXT.has(key) ? "textarea" : "text" }
+    case "string": return { ...base, kind: EXPRESSION.has(key) ? "expression" : "text" }
     case "number": return { ...base, kind: "number", integer: (inner as { format?: string | null }).format === "safeint" }
     case "boolean": return { ...base, kind: "toggle" }
     // A retry gets a form of its own; other nested settings are edited as JSON and checked against their schema.
@@ -114,6 +112,9 @@ export function describe(key: string, schema: Schema): Field | undefined {
   }
 }
 
+// A field the engine fills in gets an editor that knows {{…}}, whatever shape its value has.
+const asTemplate = <F extends Field>(f: F): F => ({ ...f, templated: true, kind: f.kind === "text" ? "template" : f.kind })
+
 function fieldsOf(shape: Record<string, Schema>): Field[] {
   const keys = Object.keys(shape)
   const ordered = [...FIRST, ...keys.filter(k => !FIRST.includes(k) && !LAST.includes(k)), ...LAST].filter(k => k in shape)
@@ -124,7 +125,7 @@ function fieldsOf(shape: Record<string, Schema>): Field[] {
 const nodeSchemas = new Map(Node.options.map(o => [o.shape.type.value as NodeType, o]))
 
 export function nodeFields(type: NodeType): Field[] {
-  return fieldsOf(nodeSchemas.get(type)!.shape).map(f => {
+  return fieldsOf(nodeSchemas.get(type)!.shape).map(f => (isTemplateField(type, f.key) ? asTemplate(f) : f)).map(f => {
     if (f.key === "retry") return { ...f, options: RETRY_KINDS[type] ?? [] }
     if (type === "agent" && f.key === "model") return { ...f, kind: "model", options: CLAUDE_MODELS }
     if (type === "agent" && f.key === "tools") return { ...f, kind: "tools", options: CLAUDE_TOOLS }
@@ -203,7 +204,7 @@ export function flowFields(workspace: Flow["workspace"]): FlowField[] {
     ...of("flow", FlowFields.shape, ["id", "name"]),
     ...of("policy", Policy.shape, ["budgetUsd", "maxAgents", "maxRuns", "guard", "protect"]),
     { ...workspaceType, group: "workspace" },
-    ...(workspace.type === "worktree" ? of("workspace", worktree.shape, ["branch"]) : []),
+    ...(workspace.type === "worktree" ? of("workspace", worktree.shape, [...WORKSPACE_TEMPLATE_FIELDS]).map(asTemplate) : []),
   ]
 }
 
@@ -295,7 +296,6 @@ function parseRaw(field: Field, raw: Raw): Read {
       }
     }
     case "text":
-    case "textarea":
     case "template":
     case "expression":
     case "enum":

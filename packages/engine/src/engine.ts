@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
+import { isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, NodeLimits, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
@@ -384,7 +384,8 @@ export class Engine {
     const runId = state.runId
     // An End needs no executor: it records how its branch went and takes no edge, so the branch closes.
     if (node.type === "end") {
-      const reason = node.reason === undefined ? undefined : renderTemplate(node.reason, state.data())
+      const template = templateOf(node, "reason")
+      const reason = template === undefined ? undefined : renderTemplate(template, state.data())
       log.append({ kind: "node.started", runId, nodeId: node.id, ...this.inputOf(node, state) })
       log.append({ kind: "node.finished", runId, nodeId: node.id, output: { outcome: node.outcome, reason }, costUsd: 0 })
 

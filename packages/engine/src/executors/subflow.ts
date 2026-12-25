@@ -1,5 +1,5 @@
 import jsonata from "jsonata"
-import { renderTemplate, type Flow } from "@fl0/graph"
+import { renderTemplate, templateOf, type Flow } from "@fl0/graph"
 import type { Engine } from "../engine.ts"
 import type { EventLog, RunEvent, RunParent, Stamped } from "../events.ts"
 import type { Executor, NodeResult } from "../executor.ts"
@@ -85,8 +85,9 @@ export class SubflowExecutor implements Executor<"subflow"> {
         if (!version) return failed(`no Flow "${node.flow}" v${was!.flowVersion} to go on with child run ${was!.runId}`, costUsd)
 
         const context = items ? { ...ctx.data, item, index } : ctx.data
-        const trigger = node.input
-          ? Object.fromEntries(Object.entries(node.input).map(([key, text]) => [key, renderValue(text, context)]))
+        const input = templateOf(node, "input")
+        const trigger = input
+          ? Object.fromEntries(Object.entries(input).map(([key, text]) => [key, renderValue(text, context)]))
           : items ? item : ctx.data.trigger
         // Hashed before the budget is cut, so it names the graph as the history keeps it.
         const hash = this.options.hashOf?.(version)

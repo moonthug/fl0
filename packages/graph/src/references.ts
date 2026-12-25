@@ -60,6 +60,16 @@ export function isKnownRef(ref: string, nodeIds: ReadonlySet<string>): boolean {
   return root === "trigger" || root === "run" || (root === "nodes" && id !== undefined && nodeIds.has(id))
 }
 
+// A subflow with `each` also gives its input the item and its place in the list.
+export function isItemRef(ref: string): boolean {
+  return ref.split(".")[0] === "item" || ref === "index"
+}
+
+// The branch is named before any node runs, so it can read only the trigger and the run id.
+export function isBranchRef(ref: string): boolean {
+  return ref.startsWith("trigger.") || ref === "run.id"
+}
+
 // Every node a run can have finished before `nodeId` starts: reachable backwards along edges, so a loop brings in its later nodes, and the node itself only if it loops.
 export function upstreamOf(flow: Flow, nodeId: string): FlowNode[] {
   const seen = new Set<string>()

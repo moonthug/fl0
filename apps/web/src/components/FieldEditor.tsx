@@ -79,14 +79,15 @@ function Widget({ id, raw, error, change, field, tall, templates }: WidgetProps)
   switch (field.kind) {
     case "template":
       // The example first, then how to reach the run's values, which an empty box would otherwise say alone.
-      if (templates) return <TemplateEditor id={id} label={labelOf(field.key)} value={raw as string} context={templates} invalid={!!error} tall={tall} hint={field.placeholder ? `${field.placeholder}\n\n${DEFAULT_HINT}` : undefined} onChange={change} />
+      if (templates) return <TemplateEditor id={id} label={labelOf(field.key)} value={raw as string} context={templates} invalid={!!error} tall={tall} size={field.key === "branch" ? "grow" : "box"} hint={field.key === "branch" ? field.placeholder : field.placeholder ? `${field.placeholder}\n\n${DEFAULT_HINT}` : undefined} onChange={change} />
     // falls through: without a node to suggest from, a template is plain text.
     case "expression":
       // `each` was a one-line box, so it starts one line high.
       if (field.kind === "expression" && templates) return <TemplateEditor id={id} label={labelOf(field.key)} value={raw as string} context={templates} invalid={!!error} tall={tall} mode="expression" size={field.key === "each" ? "grow" : "box"} hint={field.placeholder ? `${field.placeholder}\n\n${EXPRESSION_TAIL}` : EXPRESSION_HINT} onChange={change} />
     // falls through: without a node, an expression is plain text.
-    case "textarea":
     case "json":
+      if (field.kind === "json" && field.templated && templates) return <TemplateEditor id={id} label={labelOf(field.key)} value={raw as string} context={templates} invalid={!!error} tall={tall} hint={field.placeholder ? `${field.placeholder}\n\n${DEFAULT_HINT}` : undefined} onChange={change} />
+
       return (
         <textarea
           id={id}
@@ -117,7 +118,7 @@ function Widget({ id, raw, error, change, field, tall, templates }: WidgetProps)
 
       return <ListEditor id={id} items={raw as string[]} error={error} examples={exampleRows(field.example)} change={change} />
     case "map":
-      return <MapEditor id={id} rows={raw as [string, string][]} error={error} examples={exampleEntries(field.example)} change={change} />
+      return <MapEditor id={id} rows={raw as [string, string][]} error={error} examples={exampleEntries(field.example)} templates={field.templated ? templates : undefined} change={change} />
     default:
       return (
         <input
@@ -164,29 +165,34 @@ function ListEditor({ id, items, error, examples, change }: { id: string; items:
   )
 }
 
-function MapEditor({ id, rows, error, examples, change }: { id: string; rows: [string, string][]; error?: string; examples: [string, string][]; change(next: [string, string][]): void }) {
+// With templates, each value takes {{…}} and grows with its text; keys are plain names either way.
+function MapEditor({ id, rows, error, examples, templates, change }: { id: string; rows: [string, string][]; error?: string; examples: [string, string][]; templates?: TemplateContext; change(next: [string, string][]): void }) {
   const set = (i: number, k: string, v: string) => change(rows.map((row, j) => (j === i ? [k, v] : row)))
 
   return (
     <div className="flex flex-col gap-1">
       {rows.map(([k, v], i) => (
-        <div key={i} className="join w-full">
+        <div key={i} className={templates ? "flex w-full items-start gap-1" : "join w-full"}>
           <input
             id={i === 0 ? id : undefined}
-            className={`input input-sm join-item w-2/5 font-mono ${error ? "input-error" : ""}`}
+            className={`input input-sm ${templates ? "" : "join-item"} w-2/5 font-mono ${error ? "input-error" : ""}`}
             value={k}
             placeholder={nth(examples, i)?.[0] ?? "key"}
             aria-label={`Key ${i + 1}`}
             onChange={e => set(i, e.target.value, v)}
           />
-          <input
-            className="input input-sm join-item w-3/5 font-mono"
-            value={v}
-            placeholder={nth(examples, i)?.[1] ?? "value"}
-            aria-label={`Value ${i + 1}`}
-            onChange={e => set(i, k, e.target.value)}
-          />
-          <button type="button" className="btn btn-sm join-item" aria-label={`Remove entry ${i + 1}`} onClick={() => change(rows.filter((_, j) => j !== i))}>✕</button>
+          {templates
+            ? <div className="w-3/5 min-w-0"><TemplateEditor id={`${id}-value-${i}`} label={`Value ${i + 1}`} value={v} context={templates} size="grow" hint={nth(examples, i)?.[1] ?? "value"} onChange={text => set(i, k, text)} /></div>
+            : (
+              <input
+                className="input input-sm join-item w-3/5 font-mono"
+                value={v}
+                placeholder={nth(examples, i)?.[1] ?? "value"}
+                aria-label={`Value ${i + 1}`}
+                onChange={e => set(i, k, e.target.value)}
+              />
+            )}
+          <button type="button" className={`btn btn-sm ${templates ? "btn-ghost btn-square" : "join-item"}`} aria-label={`Remove entry ${i + 1}`} onClick={() => change(rows.filter((_, j) => j !== i))}>✕</button>
         </div>
       ))}
       <button type="button" className="btn btn-ghost btn-xs self-start" onClick={() => change([...rows, ["", ""]])}>+ Add</button>

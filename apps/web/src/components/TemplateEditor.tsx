@@ -5,7 +5,7 @@ import { Annotation, Compartment, Prec, RangeSetBuilder, StateEffect, type Exten
 import { Decoration, EditorView, keymap, placeholder, tooltips, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view"
 import { expressionSpans, isKnownRef, TEMPLATE_ROOTS, templateSpans, type ExpressionSpan } from "@fl0/graph"
 import type { PlainSuggestions } from "../lib/commandSuggest.ts"
-import { closesBraces, emptyTemplate, openExpression, openTemplate, pinnedSkills, quoteName, ROOTS, skillQuery, suggest, type Suggestion, type TemplateContext } from "../lib/templateSuggest.ts"
+import { closesBraces, emptyTemplate, isKnownIn, openExpression, openTemplate, pinnedSkills, quoteName, skillQuery, suggest, type Suggestion, type TemplateContext } from "../lib/templateSuggest.ts"
 
 type Props = {
   id: string
@@ -70,7 +70,7 @@ export function TemplateEditor({ id, label, value, context, invalid, tall, size 
           const ids = new Set(context.flow.nodes.map(n => n.id))
           const doc = (text: string) => (expression ? expressionSpans(text, rootsOf(context)) : templateSpans(text))
 
-          return { spans: doc, known: expression ? knownIn(context, ids) : span => isKnownRef(span.ref, ids), unknown: expression ? missingNode : () => unknown }
+          return { spans: doc, known: expression ? knownIn(context, ids) : span => isKnownIn(context, span.ref, ids), unknown: expression ? missingNode : () => (context.branch ? notInBranch : unknown) }
         }),
         EditorView.updateListener.of(u => {
           if (u.docChanged && !u.transactions.some(t => t.annotation(fromDraft))) latest.current.onChange(u.state.doc.toString())
@@ -114,7 +114,7 @@ function sources(latest: () => Sources): CompletionSource[] {
 
   return [
     c => paths(latest().context, c),
-    c => (!c.explicit || openTemplate(before(c)) !== undefined ? null : { from: c.pos, options: ROOTS.map(wholeTemplate) }),
+    c => (!c.explicit || openTemplate(before(c)) !== undefined ? null : { from: c.pos, options: suggest(latest().context, "").options.map(wholeTemplate) }),
     c => skills(latest().context, c),
     c => plain(latest().complete?.(before(c), c.explicit), c),
   ]
@@ -177,17 +177,18 @@ function toCompletion(s: Suggestion): Completion {
   }
 }
 
-// Asked for outside a template, a root opens a whole {{root.}} and goes on to its fields.
+// Asked for outside a template, a root opens a whole {{root.}} and goes on to its fields; one without fields, such as index, is whole as it is.
 function wholeTemplate(s: Suggestion): Completion {
   return {
     label: `{{${s.label}`,
     detail: s.detail,
     info: s.info,
-    type: "namespace",
+    type: s.more ? "namespace" : "property",
     apply: (view, completion, from, to) => {
-      const open = `{{${s.label}.`
-      view.dispatch({ changes: { from, to, insert: `${open}}}` }, selection: { anchor: from + open.length }, annotations: pickedCompletion.of(completion), userEvent: "input.complete" })
-      startCompletion(view)
+      const open = `{{${s.label}${s.more ? "." : ""}`
+      const cursor = from + open.length + (s.more ? 0 : 2)
+      view.dispatch({ changes: { from, to, insert: `${open}}}` }, selection: { anchor: cursor }, annotations: pickedCompletion.of(completion), userEvent: "input.complete" })
+      if (s.more) startCompletion(view)
     },
   }
 }
@@ -234,6 +235,7 @@ function deleteEmptyTemplate(view: EditorView): boolean {
 
 const reference = Decoration.mark({ class: "cm-template" })
 const unknown = Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: "validateFlow rejects this reference: no such node" } })
+const notInBranch = Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: "The branch is named before any node runs, so it reads only {{trigger.…}} and {{run.id}}" } })
 // JSONata reads a missing node as nothing rather than failing, so the mark says what it reads, not what validation does.
 const missingNode = (ref: string) => Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: `No node ${ref.split(".")[1]} in this Flow, so this reads nothing` } })
 
