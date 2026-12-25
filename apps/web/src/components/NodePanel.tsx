@@ -1,5 +1,6 @@
 import type { Flow } from "@fl0/graph"
 import { useEffect, useState, type KeyboardEvent } from "react"
+import { useAttemptLog } from "../lib/useAttemptLog.ts"
 import { asTranscript, fetchAttempts, firstPart, processRows, type Attempt, type Outcome, type Part } from "../lib/attempts.ts"
 import { TypeChip } from "./LogRows.tsx"
 import { InputPart } from "./node-panel/InputPart.tsx"
@@ -56,12 +57,15 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
     return () => { gone = true }
   }, [runId, nodeId, version])
 
+  const index = attempts ? Math.min(picked ?? attempts.length - 1, attempts.length - 1) : -1
+  const attempt = attempts?.[index]
+  const following = live && (attempt?.outcome.kind === "running" || attempt?.outcome.kind === "waiting")
+  const log = useAttemptLog(runId, nodeId, attempt, following)
+
   if (error && !attempts) return <p role="alert" className="text-sm text-error">{error}</p>
   if (!attempts) return <p className="text-sm opacity-50">Loading…</p>
-  if (!attempts.length) return <p className="text-sm opacity-50">Not reached in this Run.</p>
+  if (!attempt) return <p className="text-sm opacity-50">Not reached in this Run.</p>
 
-  const index = Math.min(picked ?? attempts.length - 1, attempts.length - 1)
-  const attempt = attempts[index]!
   const part = tab ?? firstPart(attempt)
   const node = flow?.nodes.find(n => n.id === nodeId)
   const parts = BY_TYPE[type] ?? OTHER
@@ -69,7 +73,7 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
 
   const copy = async () => {
     const text = part === "process"
-      ? asTranscript(processRows(attempt.log.entries), attempt.startedAt)
+      ? asTranscript(processRows(log.entries), attempt.startedAt)
       : JSON.stringify(part === "input" ? attempt.input ?? null : attempt.outcome, null, 2)
     await navigator.clipboard?.writeText(text)
     setCopied(true)
@@ -107,7 +111,7 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
           {PARTS.map(p => (
             <button key={p.part} type="button" role="tab" aria-selected={p.part === part} className={p.part === part ? "tab tab-active gap-1" : "tab gap-1"} onClick={() => setTab(p.part)}>
               <span aria-hidden>{p.glyph}</span> {p.label}
-              {p.part === "process" && <span className="text-xs opacity-60">{processRows(attempt.log.entries).length}</span>}
+              {p.part === "process" && <span className="text-xs opacity-60">{processRows(log.entries).length}</span>}
             </button>
           ))}
         </div>
@@ -116,7 +120,7 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
       </header>
       <div role="tabpanel" aria-label={PARTS.find(p => p.part === part)!.label}>
         {part === "input" && <InputPart attempt={attempt} />}
-        {part === "process" && <ProcessPart key={`${index}:${attempt.attempt}`} runId={runId} nodeId={nodeId} attempt={attempt} live={live} parts={parts} budgetUsd={budgetUsd} />}
+        {part === "process" && <ProcessPart key={`${index}:${attempt.attempt}`} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} following={following} parts={parts} budgetUsd={budgetUsd} />}
         {part === "output" && <OutputPart attempt={attempt} node={node} flow={flow} parts={parts} />}
       </div>
     </section>

@@ -45,6 +45,8 @@ const flow = {
 let host: HTMLDivElement
 let root: Root
 let answer: Attempt[]
+// Later pages of a log, by the cursor that asks for them.
+let pages: Record<string, { entries: AttemptLogEntry[]; cursor?: string }>
 const scrolled = vi.fn()
 
 beforeEach(() => {
@@ -53,7 +55,12 @@ beforeEach(() => {
   root = createRoot(host)
   Element.prototype.scrollIntoView = scrolled
   scrolled.mockClear()
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(answer))))
+  pages = {}
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const cursor = new URL(url, "http://x").searchParams.get("cursor")
+
+    return new Response(JSON.stringify(cursor ? pages[cursor] : { items: answer }))
+  }))
 })
 afterEach(() => {
   act(() => root.unmount())
@@ -179,6 +186,37 @@ describe("NodePanel", () => {
     answer = [{ ...running, log: { entries: reviewLog(1) } }]
     await act(async () => root.render(<NodePanel runId="r1" nodeId="review" label="Code review" type="agent" flow={flow} version={2} live />))
     expect(button("new").textContent).toContain("↓ 4 new")
+  })
+
+  it("follows a running Node's log onto its later pages as they fill", async () => {
+    const lines = reviewLog(1)
+    const running: Attempt = { attempt: 1, startedAt: start, log: { entries: lines.slice(0, 1), cursor: "c1" }, outcome: { kind: "running" } }
+    pages = { c1: { entries: lines.slice(1, 3) } }
+    await mount([running], { version: 1, live: true })
+    expect(part().textContent).toContain("git diff main")
+    expect(part().textContent).not.toContain("useFakeTimers")
+
+    // The page it read last fills up and the lines after it land on the next.
+    pages = { c1: { entries: lines.slice(1, 5), cursor: "c2" }, c2: { entries: lines.slice(5) } }
+    await act(async () => root.render(<NodePanel runId="r1" nodeId="review" label="Code review" type="agent" flow={flow} version={2} live />))
+    await act(async () => {})
+    expect(part().textContent).toContain("useFakeTimers")
+    expect(part().textContent).toContain("Not approved")
+    expect(part().textContent!.match(/git diff main/g)).toHaveLength(1)
+  })
+
+  it("loads the rest of a finished attempt's log a page at a time, and copies all it loaded", async () => {
+    const writeText = vi.fn(async (_text: string) => {})
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+    const lines = reviewLog(3)
+    pages = { c1: { entries: lines.slice(4) } }
+    await mount([{ ...failed(3), log: { entries: lines.slice(0, 4), cursor: "c1" } }])
+    expect(part().textContent).not.toContain("Not approved")
+    await act(async () => button("load more").click())
+    expect(part().textContent).toContain("Not approved")
+    expect([...host.querySelectorAll("button")].some(b => b.textContent === "load more")).toBe(false)
+    await act(async () => button("copy").click())
+    expect(writeText.mock.calls[0]![0]).toContain("said: Not approved")
   })
 
   it("copies the part shown", async () => {

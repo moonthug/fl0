@@ -35,7 +35,7 @@ async function getJson<T>(path: string): Promise<T> {
   return (await res.json()) as T
 }
 
-export const fetchAttempts = (runId: string, nodeId: string) => getJson<Attempt[]>(base(runId, nodeId))
+export const fetchAttempts = (runId: string, nodeId: string) => getJson<{ items: Attempt[] }>(base(runId, nodeId)).then(r => r.items)
 
 export const fetchAttemptLogPage = (runId: string, nodeId: string, cursor: string) => getJson<LogPage>(`${base(runId, nodeId)}?cursor=${encodeURIComponent(cursor)}`)
 
@@ -183,8 +183,18 @@ export function footerStats(attempt: Attempt, budgetUsd?: number, now = Date.now
 
 const typeOf = (value: unknown) => (value === null ? "null" : Array.isArray(value) ? "array" : Number.isInteger(value) ? "integer" : typeof value)
 
-// Enough of JSON Schema for a Node's output: type, required, properties, items and enum.
-export function matchesSchema(value: unknown, schema: JsonSchema): boolean {
+// The keywords matchesSchema checks, or that say nothing about a value; any other leaves it unsure.
+const CHECKED = new Set(["type", "required", "properties", "items", "enum", "description", "title", "default", "examples", "$schema", "$id"])
+
+// Enough of JSON Schema for a Node's output; undefined when the schema asks for more than this checks and nothing it checks fails.
+export function matchesSchema(value: unknown, schema: JsonSchema): boolean | undefined {
+  let unsure = Object.keys(schema).some(k => !CHECKED.has(k))
+  const sub = (v: unknown, s: JsonSchema) => {
+    const r = matchesSchema(v, s)
+    if (r === undefined) unsure = true
+
+    return r !== false
+  }
   const type = schema.type as string | string[] | undefined
   if (type !== undefined) {
     const actual = typeOf(value)
@@ -196,11 +206,11 @@ export function matchesSchema(value: unknown, schema: JsonSchema): boolean {
     const obj = value as Record<string, unknown>
     if (Array.isArray(schema.required) && !schema.required.every(k => k in obj)) return false
     const props = (schema.properties ?? {}) as Record<string, JsonSchema>
-    if (!Object.entries(props).every(([k, s]) => !(k in obj) || matchesSchema(obj[k], s))) return false
+    if (!Object.entries(props).every(([k, s]) => !(k in obj) || sub(obj[k], s))) return false
   }
-  if (Array.isArray(value) && schema.items && typeof schema.items === "object") return value.every(v => matchesSchema(v, schema.items as JsonSchema))
+  if (Array.isArray(value) && schema.items && typeof schema.items === "object" && !value.every(v => sub(v, schema.items as JsonSchema))) return false
 
-  return true
+  return unsure ? undefined : true
 }
 
 export function retryText(retry: Partial<RetryPolicy> | undefined): string {

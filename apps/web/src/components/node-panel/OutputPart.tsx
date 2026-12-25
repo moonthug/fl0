@@ -42,12 +42,17 @@ export function OutputPart({ attempt, node, flow, parts }: { attempt: Attempt; n
       {!failure && outcome.reason && <p className="opacity-70">{outcome.reason}</p>}
       {outcome.output !== undefined && (
         <div>
-          {schema && (matchesSchema(outcome.output, schema)
-            ? <p className="mb-1 text-xs text-success">✓ matches its schema</p>
-            : <p className="mb-1 text-xs text-error">✕ doesn't match its schema</p>)}
+          {schema && <SchemaVerdict ok={matchesSchema(outcome.output, schema)} />}
           <pre className="max-h-96 overflow-auto rounded-box bg-base-200 p-2 font-mono text-xs">{JSON.stringify(outcome.output, null, 2)}</pre>
         </div>
       )}
     </div>
   )
+}
+
+// Whether the output fits its schema, or that the panel can't tell for a schema asking more than it checks.
+function SchemaVerdict({ ok }: { ok: boolean | undefined }) {
+  if (ok === undefined) return <p className="mb-1 text-xs opacity-60">? schema not fully checked here</p>
+
+  return ok ? <p className="mb-1 text-xs text-success">✓ matches its schema</p> : <p className="mb-1 text-xs text-error">✕ doesn't match its schema</p>
 }

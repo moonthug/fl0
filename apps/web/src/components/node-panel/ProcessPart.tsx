@@ -1,15 +1,15 @@
 import { Search } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { elapsed, fetchAttemptLogPage, filterCounts, filterRows, firstErrorIndex, FILTERS, foldRows, footerStats, processRows, sinceStart, type Attempt, type AttemptLogEntry, type Filter, type Row, type Shown, type ToolRow } from "../../lib/attempts.ts"
+import { elapsed, filterCounts, filterRows, firstErrorIndex, FILTERS, foldRows, footerStats, processRows, sinceStart, type Attempt, type AttemptLogEntry, type Filter, type Row, type Shown, type ToolRow } from "../../lib/attempts.ts"
 import type { TypeParts } from "../NodePanel.tsx"
 
-type Props = { runId: string; nodeId: string; attempt: Attempt; live: boolean; parts: TypeParts; budgetUsd?: number }
+// entries is the attempt's log as read so far, its later pages included; following says the Node is still going.
+type Props = { attempt: Attempt; entries: AttemptLogEntry[]; hasMore: boolean; onLoadMore(): Promise<void>; following: boolean; parts: TypeParts; budgetUsd?: number }
 
 const FILTER_LABEL: Record<Filter, string> = { all: "all", said: "said", tools: "tools", errors: "errors", stderr: "stderr" }
 
 // What the attempt did, in order, with its time since the attempt started.
-export function ProcessPart({ runId, nodeId, attempt, live, parts, budgetUsd }: Props) {
-  const [more, setMore] = useState<{ entries: AttemptLogEntry[]; cursor?: string }>({ entries: [], cursor: attempt.log.cursor })
+export function ProcessPart({ attempt, entries, hasMore, onLoadMore, following, parts, budgetUsd }: Props) {
   const [filter, setFilter] = useState<Filter>("all")
   const [query, setQuery] = useState("")
   const [unseen, setUnseen] = useState(0)
@@ -17,17 +17,10 @@ export function ProcessPart({ runId, nodeId, attempt, live, parts, budgetUsd }: 
   const errorRow = useRef<HTMLLIElement>(null)
   const atBottom = useRef(true)
 
-  const rows = processRows([...attempt.log.entries, ...more.entries])
+  const rows = processRows(entries)
   const counts = filterCounts(rows)
   const shown = foldRows(filterRows(rows, filter, query))
   const firstError = rows[firstErrorIndex(rows)]
-  const following = live && (attempt.outcome.kind === "running" || attempt.outcome.kind === "waiting")
-
-  const loadMore = async () => {
-    if (!more.cursor) return
-    const page = await fetchAttemptLogPage(runId, nodeId, more.cursor)
-    setMore(m => ({ entries: [...m.entries, ...page.entries], cursor: page.cursor }))
-  }
 
   // Opens at the first error, which is what a failed Node is opened for.
   useEffect(() => { errorRow.current?.scrollIntoView({ block: "center" }) }, [])
@@ -82,7 +75,7 @@ export function ProcessPart({ runId, nodeId, attempt, live, parts, budgetUsd }: 
         <ul className="divide-y divide-base-300">
           {shown.map((row, i) => <ShownRow key={i} row={row} startedAt={attempt.startedAt} isFirstError={isFirstError} errorRow={errorRow} />)}
         </ul>
-        {more.cursor && <button type="button" className="btn btn-ghost btn-xs m-2" onClick={() => void loadMore()}>load more</button>}
+        {hasMore && !following && <button type="button" className="btn btn-ghost btn-xs m-2" onClick={() => void onLoadMore()}>load more</button>}
       </div>
       {unseen > 0 && (
         <button type="button" className="btn btn-primary btn-xs absolute bottom-12 left-1/2 -translate-x-1/2 rounded-full shadow" onClick={toBottom}>↓ {unseen} new</button>

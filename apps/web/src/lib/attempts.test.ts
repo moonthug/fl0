@@ -100,6 +100,13 @@ describe("matchesSchema", () => {
     expect(matchesSchema({ approved: "yes" }, schema)).toBe(false)
     expect(matchesSchema({ approved: false, findings: [1] }, schema)).toBe(false)
   })
+
+  it("can't tell when the schema asks for more than it checks", () => {
+    expect(matchesSchema("x", { type: "string", minLength: 5 })).toBeUndefined()
+    // A failure it can see still settles it.
+    expect(matchesSchema(1, { type: "string", minLength: 5 })).toBe(false)
+    expect(matchesSchema({ a: 1 }, { type: "object", description: "d", properties: { a: { type: "integer", title: "t" } } })).toBe(true)
+  })
 })
 
 describe("retryText", () => {
