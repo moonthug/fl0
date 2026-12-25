@@ -397,7 +397,7 @@ export const Policy = z.object({
   }
 })
 
-// Where a run's nodes work: the folder fl0 runs in, or a git worktree of its own on a branch named from the trigger.
+// Where a run's nodes work: the folder fl0 runs in, a git worktree of its own on a branch named from the trigger, or its parent Run's.
 export const Workspace = z.discriminatedUnion("type", [
   z.object({ type: z.literal("shared") }),
   z.object({ type: z.literal("worktree"), branch: z.string().min(1).meta(fieldHelp([
@@ -405,6 +405,9 @@ export const Workspace = z.discriminatedUnion("type", [
     "Takes `{{trigger.…}}` and `{{run.id}}` templates only, as it is named before any node runs.",
     "`run/{{trigger.issue.key}}`, `run/review-{{trigger.number}}`, `run/{{run.id}}` (the default)",
   ], ["run/{{trigger.issue.key}}"])) }),
+  z.object({ type: z.literal("inherit") }).meta(fieldHelp([
+    "Works in the workspace and on the branch of the Run that started it as a subflow; a Flow with this can't run on its own.",
+  ])),
 ])
 
 export const NO_ERROR_PORT = "a node has no error port; give it a retry policy, or handle failures on the run's error port"

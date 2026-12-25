@@ -36,7 +36,10 @@ export class FlowWorkspaces implements Workspaces {
   constructor(private readonly kinds: { shared: Workspaces; worktree?: Workspaces }) {}
 
   open(request: OpenRequest): Promise<Workspace> {
-    return this.of(request.flow.workspace.type).open(request)
+    const { type } = request.flow.workspace
+    if (type === "inherit") throw new Error("inherit is resolved by the engine, from the parent Run's workspace")
+
+    return this.of(type).open(request)
   }
 
   close(workspace: Workspace): Promise<Closed> {
