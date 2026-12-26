@@ -105,6 +105,7 @@ describe("prompts", () => {
     expect(systemPrompt("command")).toMatch(/WITHOUT a shell/)
     expect(systemPrompt("command")).toMatch(/\$0.*\$1/)
     expect(systemPrompt("command")).toMatch(/JSON array of strings/)
+    expect(systemPrompt("script")).toMatch(/its own argument, never as code/)
     expect(systemPrompt("expression")).toMatch(/JSONata, not `\{\{…\}\}` templates/)
     expect(systemPrompt("expression")).toContain("edges.<id>.traversals")
     expect(systemPrompt("question")).toMatch(/picking one, or filling the form in/)
@@ -128,6 +129,8 @@ describe("parseSuggestion", () => {
     expect(parseSuggestion("prompt", "Use {{nodes.later.output.x}}", context)).toMatchObject({ ok: false, error: expect.stringMatching(/nodes\.later\.output\.x/) })
     expect(parseSuggestion("command", "[\"echo\", \"{{nodes.ghost.output}}\"]", context)).toMatchObject({ ok: false })
     expect(parseSuggestion("question", "Ship {{run.branch}}?", context)).toEqual({ ok: true, value: "Ship {{run.branch}}?" })
+    expect(parseSuggestion("script", "git push origin {{run.branch}}", context)).toEqual({ ok: true, value: "git push origin {{run.branch}}" })
+    expect(parseSuggestion("script", "echo {{nodes.ghost.output}}", context)).toMatchObject({ ok: false })
   })
 })
 

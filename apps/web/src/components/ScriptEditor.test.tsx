@@ -82,6 +82,14 @@ describe.each([["script", "push", "sh"], ["gate", "check", "bash"]])("a %s node'
     expect(host.querySelector('[aria-label="Program"]')).toBeNull()
   })
 
+  it("offers a suggestion for the Script, and for a program's arguments", async () => {
+    const host = await render(id)
+
+    expect(host.querySelector('[aria-label="Suggest a script"]')).not.toBeNull()
+    await choose(shellSelect(host), "")
+    expect(host.querySelector('[aria-label="Suggest a command"]')).not.toBeNull()
+  })
+
   it("highlights and suggests {{…}} in the Script", async () => {
     const host = await render(id)
     const view = scriptBox(host)

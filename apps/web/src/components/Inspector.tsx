@@ -14,6 +14,7 @@ import { useRunHistory } from "../lib/useRunHistory.ts"
 import { AdapterFields } from "./AdapterFields.tsx"
 import { FieldEditor } from "./FieldEditor.tsx"
 import { ScriptEditor, type Command } from "./ScriptEditor.tsx"
+import { SuggestButton } from "./SuggestButton.tsx"
 import { ChannelPicker } from "./ChannelPicker.tsx"
 import { InfoTip } from "./InfoTip.tsx"
 import { NodeRunLimits } from "./NodeLimits.tsx"
@@ -248,7 +249,11 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
 
     return (
       <fieldset key="command" className="fieldset">
-        <FieldLegend htmlFor="field-shell" label="Command" description={descriptionOf(command.cmd ? ScriptNode.shape.cmd : ScriptNode.shape.script)} />
+        <FieldLegend htmlFor="field-shell" label="Command" description={descriptionOf(command.cmd ? ScriptNode.shape.cmd : ScriptNode.shape.script)}>
+          {command.cmd
+            ? <SuggestButton type={node.type} field="cmd" value={command.cmd} context={templates} onAccept={cmd => update(node.id, { cmd } as Partial<FlowNode>)} />
+            : <SuggestButton type={node.type} field="script" value={command.script ?? ""} context={templates} onAccept={script => update(node.id, { script } as Partial<FlowNode>)} />}
+        </FieldLegend>
         <ScriptEditor id="field-shell" command={command} context={templates} error={messages[0]} change={patch => update(node.id, patch as Partial<FlowNode>)} />
         {messages[0] && <p className="label whitespace-normal text-error" role="alert">{messages[0]}</p>}
       </fieldset>

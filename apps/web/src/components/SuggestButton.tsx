@@ -17,7 +17,7 @@ type Props = {
   onAccept(value: Value): void
 }
 
-const NOUN: Record<string, string> = { prompt: "prompt", command: "command", expression: "expression", rubric: "rubric", question: "question" }
+const NOUN: Record<string, string> = { prompt: "prompt", command: "command", script: "script", expression: "expression", rubric: "rubric", question: "question" }
 
 const MODEL_KEY = "fl0.suggest.model"
 
