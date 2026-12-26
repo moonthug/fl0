@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import { templateSpans } from "@fl0/graph"
 import type { Attempt, InputField } from "../../lib/attempts.ts"
 
 const show = (value: unknown) => (Array.isArray(value) ? value.join(", ") : typeof value === "object" && value !== null ? JSON.stringify(value) : String(value))
@@ -6,7 +7,7 @@ const show = (value: unknown) => (Array.isArray(value) ? value.join(", ") : type
 // What the attempt was given: its settings, then each field as it ran, filled-in values tinted.
 export function InputPart({ attempt }: { attempt: Attempt }) {
   const input = attempt.input
-  if (!input) return <p className="p-4 text-sm opacity-60">input not recorded: this Run is older than fl0 recording what each attempt was given.</p>
+  if (!input) return <p className="p-4 text-sm opacity-60">input not recorded</p>
   const settings = Object.entries(input.settings ?? {})
 
   return (
@@ -43,6 +44,37 @@ export function InputPart({ attempt }: { attempt: Attempt }) {
 
 // The filled-in value with each {{ref}}'s value marked, named by its template.
 function tinted(field: InputField): ReactNode[] {
+  return byTemplate(field) ?? bySearch(field)
+}
+
+const mark = (at: number, ref: string, text: string) => <mark key={at} title={`{{${ref}}}`} className="rounded-sm bg-info/15 text-info">{text}</mark>
+
+// Walks the template, so only where a {{ref}} stood is marked, not the same text in the template's own words; null when masking moved the value off the template.
+function byTemplate({ template, value, refs }: InputField): ReactNode[] | null {
+  const filled = new Map(refs.map(r => [r.ref, r.value]))
+  const out: ReactNode[] = []
+  let t = 0
+  let v = 0
+  for (const span of templateSpans(template)) {
+    // A ref the engine kept as written, such as {{item}}, reads as its own text.
+    const fill = filled.get(span.ref) ?? template.slice(span.from, span.to)
+    const literal = template.slice(t, span.from)
+    if (!value.startsWith(literal, v) || !value.startsWith(fill, v + literal.length)) return null
+    out.push(literal)
+    v += literal.length
+    if (fill && filled.has(span.ref) && fill !== "****") out.push(mark(v, span.ref, fill))
+    else out.push(fill)
+    v += fill.length
+    t = span.to
+  }
+  if (value.slice(v) !== template.slice(t)) return null
+  out.push(template.slice(t))
+
+  return out
+}
+
+// Marks wherever a ref's value appears, for a value that no longer lines up with its template.
+function bySearch(field: InputField): ReactNode[] {
   const spans: { from: number; to: number; ref: string }[] = []
   for (const { ref, value } of field.refs) {
     if (!value || value === "****") continue
@@ -54,7 +86,7 @@ function tinted(field: InputField): ReactNode[] {
   for (const s of spans) {
     if (s.from < at) continue
     out.push(field.value.slice(at, s.from))
-    out.push(<mark key={s.from} title={`{{${s.ref}}}`} className="rounded-sm bg-info/15 text-info">{field.value.slice(s.from, s.to)}</mark>)
+    out.push(mark(s.from, s.ref, field.value.slice(s.from, s.to)))
     at = s.to
   }
   out.push(field.value.slice(at))

@@ -46,7 +46,9 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
   const [picked, setPicked] = useState<number>()
   // The part shown, picked once per attempt, so a Node finishing doesn't move the reader off it.
   const [shown, setShown] = useState<{ attempt: number; part: Part }>()
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<"done" | "failed">()
+  // Bumped by retry, to read the attempts again after a failed read.
+  const [again, setAgain] = useState(0)
 
   useEffect(() => {
     let gone = false
@@ -56,14 +58,20 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
     )
 
     return () => { gone = true }
-  }, [runId, nodeId, version])
+  }, [runId, nodeId, version, again])
 
   const index = attempts ? Math.min(picked ?? attempts.length - 1, attempts.length - 1) : -1
   const attempt = attempts?.[index]
   const following = live && (attempt?.outcome.kind === "running" || attempt?.outcome.kind === "waiting")
   const log = useAttemptLog(runId, nodeId, attempt, following)
 
-  if (error && !attempts) return <p role="alert" className="text-sm text-error">{error}</p>
+  const failure = error && (
+    <p role="alert" className="flex items-center gap-2 px-3 py-1 text-sm text-error">
+      ✕ {error}
+      <button type="button" className="btn btn-ghost btn-xs" onClick={() => setAgain(n => n + 1)}>retry</button>
+    </p>
+  )
+  if (!attempts && failure) return failure
   if (!attempts) return <p className="text-sm opacity-50">Loading…</p>
   if (!attempt) return <p className="text-sm opacity-50">Not reached in this Run.</p>
 
@@ -74,13 +82,19 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
   const parts = BY_TYPE[type] ?? OTHER
   const budgetUsd = node && "budgetUsd" in node && typeof node.budgetUsd === "number" ? node.budgetUsd : undefined
 
+  // The Process copies its whole log, read to the end first, and says done only once the clipboard took it.
   const copy = async () => {
-    const text = part === "process"
-      ? asTranscript(processRows(log.entries), attempt.startedAt)
-      : JSON.stringify(part === "input" ? attempt.input ?? null : attempt.outcome, null, 2)
-    await navigator.clipboard?.writeText(text)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
+    try {
+      const text = part === "process"
+        ? asTranscript(processRows(await log.readAll()), attempt.startedAt)
+        : JSON.stringify(part === "input" ? attempt.input ?? null : attempt.outcome, null, 2)
+      if (!navigator.clipboard) throw new Error("no clipboard")
+      await navigator.clipboard.writeText(text)
+      setCopied("done")
+    } catch {
+      setCopied("failed")
+    }
+    setTimeout(() => setCopied(undefined), 1500)
   }
   const onKey = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement).closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return
@@ -119,11 +133,12 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
           ))}
         </div>
         <span className="ml-auto font-mono text-xs opacity-50" title="Keys 1, 2 and 3 switch parts">1 · 2 · 3</span>
-        <button type="button" className="btn btn-sm" onClick={() => void copy()}>{copied ? "copy ✓" : "copy"}</button>
+        <button type="button" className="btn btn-sm" onClick={() => void copy()}>{copied === "done" ? "copy ✓" : copied === "failed" ? "copy ✕" : "copy"}</button>
       </header>
+      {failure}
       <div role="tabpanel" aria-label={PARTS.find(p => p.part === part)!.label}>
         {part === "input" && <InputPart attempt={attempt} />}
-        {part === "process" && <ProcessPart key={`${index}:${attempt.attempt}`} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} following={following} parts={parts} budgetUsd={budgetUsd} />}
+        {part === "process" && <ProcessPart key={`${index}:${attempt.attempt}`} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} error={log.error} onRetry={log.retry} following={following} parts={parts} budgetUsd={budgetUsd} />}
         {part === "output" && <OutputPart attempt={attempt} node={node} flow={flow} parts={parts} />}
       </div>
     </section>

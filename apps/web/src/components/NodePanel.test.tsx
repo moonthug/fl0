@@ -47,6 +47,8 @@ let root: Root
 let answer: Attempt[]
 // Later pages of a log, by the cursor that asks for them.
 let pages: Record<string, { entries: AttemptLogEntry[]; cursor?: string }>
+// Reads that fail once, by cursor, or "attempts" for the list of attempts.
+let failOnce: Set<string>
 const scrolled = vi.fn()
 
 beforeEach(() => {
@@ -56,8 +58,11 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = scrolled
   scrolled.mockClear()
   pages = {}
+  failOnce = new Set()
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     const cursor = new URL(url, "http://x").searchParams.get("cursor")
+    const read = cursor ?? "attempts"
+    if (failOnce.delete(read)) return new Response("{}", { status: 503 })
 
     return new Response(JSON.stringify(cursor ? pages[cursor] : { items: answer }))
   }))
@@ -205,7 +210,7 @@ describe("NodePanel", () => {
     expect(part().textContent!.match(/git diff main/g)).toHaveLength(1)
   })
 
-  it("loads the rest of a finished attempt's log a page at a time, and copies all it loaded", async () => {
+  it("loads the rest of a finished attempt's log a page at a time", async () => {
     const writeText = vi.fn(async (_text: string) => {})
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
     const lines = reviewLog(3)
@@ -254,6 +259,71 @@ describe("NodePanel", () => {
     answer = [{ ...running, endedAt: at(122), outcome: { kind: "finished", port: "out", output: { approved: true } } }]
     await act(async () => root.render(<NodePanel runId="r1" nodeId="review" label="Code review" type="agent" flow={flow} version={2} live />))
     expect(selected()).toContain("Process")
+  })
+
+  it("tints only where a {{ref}} was filled in, not the same text in the template's own words", async () => {
+    const field = { template: "git diff main..{{branch}}", value: "git diff main..main", refs: [{ ref: "branch", value: "main" }] }
+    await mount([{ ...failed(3), input: { fields: { prompt: field } } }])
+    act(() => tab("Input").click())
+    const marks = [...part().querySelectorAll("mark")]
+
+    expect(marks.map(m => m.textContent)).toEqual(["main"])
+    expect(marks[0]!.previousSibling?.textContent).toBe("git diff main..")
+    expect(part().querySelector("pre")!.textContent).toBe("git diff main..main")
+  })
+
+  it("says only that input wasn't recorded, as a Node with nothing to record has none either", async () => {
+    await mount([{ ...failed(1), input: undefined }])
+    act(() => tab("Input").click())
+    expect(part().textContent).toBe("input not recorded")
+  })
+
+  it("shows a log page that failed to load, keeps what it read, and reads on from there on retry", async () => {
+    const lines = reviewLog(3)
+    pages = { c1: { entries: lines.slice(3, 5), cursor: "c2" }, c2: { entries: lines.slice(5) } }
+    failOnce.add("c2")
+    await mount([{ ...failed(3), log: { entries: lines.slice(0, 3), cursor: "c1" } }])
+    await act(async () => {})
+
+    expect(part().querySelector('[role="alert"]')?.textContent).toContain("503")
+    expect(part().textContent).toContain("useFakeTimers")
+    await act(async () => button("retry").click())
+    expect(part().querySelector('[role="alert"]')).toBeNull()
+    expect(part().querySelector("[data-first-error]")?.textContent).toContain("blocked")
+  })
+
+  it("copies the whole Process, pages not yet loaded included, and says so only once the clipboard took it", async () => {
+    const writeText = vi.fn(async (_text: string) => {})
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+    const lines = reviewLog(3)
+    const finished: Attempt = { ...failed(3), log: { entries: lines.slice(0, 2), cursor: "c1" }, outcome: { kind: "finished", port: "out", output: { approved: true } } }
+    pages = { c1: { entries: lines.slice(2, 5), cursor: "c2" }, c2: { entries: [{ kind: "text", text: "the very last line", at: at(200) }] } }
+    await mount([finished])
+    act(() => tab("Process").click())
+    await act(async () => button("copy").click())
+
+    expect(writeText.mock.calls[0]![0]).toContain("said: the very last line")
+    expect(button("copy").textContent).toBe("copy ✓")
+
+    writeText.mockRejectedValueOnce(new Error("denied"))
+    await act(async () => button("copy").click())
+    expect(button("copy").textContent).toBe("copy ✕")
+  })
+
+  it("shows a failed refresh beside what it last read, and reads again on retry", async () => {
+    const running: Attempt = { attempt: 1, startedAt: start, log: { entries: reviewLog(1) }, outcome: { kind: "running" } }
+    await mount([running], { version: 1, live: true })
+    answer = [{ ...running, endedAt: at(122), outcome: { kind: "finished", port: "out", output: { approved: true } } }]
+    failOnce.add("attempts")
+    await act(async () => root.render(<NodePanel runId="r1" nodeId="review" label="Code review" type="agent" flow={flow} version={2} live />))
+    await act(async () => {})
+
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("503")
+    expect(part().textContent).toContain("attempt 1 checks the back-off")
+    await act(async () => button("retry").click())
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    act(() => tab("Output").click())
+    expect(part().textContent).toContain("finished")
   })
 
   it("copies the part shown", async () => {

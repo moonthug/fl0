@@ -4,12 +4,12 @@ import { elapsed, filterCounts, filterRows, firstErrorIndex, FILTERS, foldRows, 
 import type { TypeParts } from "../NodePanel.tsx"
 
 // entries is the attempt's log as read so far, its later pages included; following says the Node is still going.
-type Props = { attempt: Attempt; entries: AttemptLogEntry[]; hasMore: boolean; onLoadMore(): Promise<void>; following: boolean; parts: TypeParts; budgetUsd?: number }
+type Props = { attempt: Attempt; entries: AttemptLogEntry[]; hasMore: boolean; onLoadMore(): Promise<void>; error?: string; onRetry(): Promise<void>; following: boolean; parts: TypeParts; budgetUsd?: number }
 
 const FILTER_LABEL: Record<Filter, string> = { all: "all", said: "said", tools: "tools", errors: "errors", stderr: "stderr" }
 
 // What the attempt did, in order, with its time since the attempt started.
-export function ProcessPart({ attempt, entries, hasMore, onLoadMore, following, parts, budgetUsd }: Props) {
+export function ProcessPart({ attempt, entries, hasMore, onLoadMore, error, onRetry, following, parts, budgetUsd }: Props) {
   const [filter, setFilter] = useState<Filter>("all")
   const [query, setQuery] = useState("")
   const [unseen, setUnseen] = useState(0)
@@ -86,7 +86,14 @@ export function ProcessPart({ attempt, entries, hasMore, onLoadMore, following, 
         <ul className="divide-y divide-base-300">
           {shown.map((row, i) => <ShownRow key={i} row={row} startedAt={attempt.startedAt} isFirstError={isFirstError} errorRow={errorRow} />)}
         </ul>
-        {hasMore && !following && <button type="button" className="btn btn-ghost btn-xs m-2" onClick={() => void onLoadMore()}>load more</button>}
+        {error
+          ? (
+            <p role="alert" className="m-2 flex items-center gap-2 text-sm text-error">
+              ✕ {error}
+              <button type="button" className="btn btn-ghost btn-xs" onClick={() => void onRetry()}>retry</button>
+            </p>
+          )
+          : hasMore && !following && <button type="button" className="btn btn-ghost btn-xs m-2" onClick={() => void onLoadMore()}>load more</button>}
       </div>
       {unseen > 0 && (
         <button type="button" className="btn btn-primary btn-xs absolute bottom-12 left-1/2 -translate-x-1/2 rounded-full shadow" onClick={toBottom}>↓ {unseen} new</button>
