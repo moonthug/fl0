@@ -682,4 +682,23 @@ describe("RunLogsTab", () => {
     await show(2)
     expect(expanded("build")).toBe("true")
   })
+
+  it("opens the source Node's row at its Output when a traced value is clicked", async () => {
+    const traced: Attempt = { ...ran(1, "failed", "tests red"), input: { fields: { prompt: { template: "Build {{nodes.plan.output.plan}}", value: "Build the plan", refs: [{ ref: "nodes.plan.output.plan", value: "the plan" }] } } } }
+    attemptsOf.mockImplementation(async (_, nodeId) => (nodeId === "build" ? [traced] : nodeId === "plan" ? [{ ...ran(1, "failed", "planned"), outcome: { kind: "failed", output: { plan: "the plan" } } }] : []))
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    const opened = vi.fn()
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    await act(async () => root.render(<RunLogsTab run={run} overlay={{ ...emptyOverlay("r1"), status: "failed" }} events={[]} onLimitsChanged={() => {}} flow={flow} flowNodes={flow.nodes.map(n => ({ id: n.id, type: n.type }))} onOpen={opened} />))
+    await act(async () => {})
+    expect(expanded("build")).toBe("true")
+    act(() => [...row("build")!.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.includes("Input"))!.click())
+    act(() => row("build")!.querySelector<HTMLElement>('[title="{{nodes.plan.output.plan}}"]')!.click())
+    await act(async () => {})
+    expect(expanded("plan")).toBe("true")
+    expect(opened).toHaveBeenLastCalledWith("plan")
+    expect(row("plan")!.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain("Output")
+  })
 })

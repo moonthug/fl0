@@ -122,11 +122,21 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   }
 
   const open = chosen ? chosen.id : auto
+  // A row opened by tracing a value to it shows its Output.
+  const [traced, setTraced] = useState<string>()
   // A Node the filters leave out may still have run, so only one the Run never reached gets a row of its own.
   const unreached = focus && !nodes.some(n => n.nodeId === focus.id) && !overlay.nodes[focus.id] ? flowNodes?.find(n => n.id === focus.id) : undefined
   const rows: RowLine[] = unreached
     ? [...nodes, { nodeId: unreached.id, label: unreached.label || unreached.id, type: unreached.type, state: "unreached", reason: "not reached", costUsd: 0, attempts: 0 }]
     : nodes
+  // Only a Node with a row in this Run can be opened.
+  const canTrace = (id: string) => rows.some(r => r.nodeId === id)
+  const trace = (id: string) => {
+    if (!canTrace(id)) return
+    setTraced(id)
+    setChosen({ id })
+    onOpen(id)
+  }
   const questions = pendingQuestions({ [run.id]: events as RunEventLite[] })
 
   return (
@@ -148,13 +158,13 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
             const question = questions.find(x => x.nodeId === node.nodeId)
 
             return (
-              <NodeRow key={node.nodeId} runId={run.id} node={node} picked={chosen ? chosen.picked === true && node.nodeId === chosen.id : node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => { const id = node.nodeId === open ? undefined : node.nodeId; setChosen({ id }); onOpen(id) }}>
+              <NodeRow key={node.nodeId} runId={run.id} node={node} picked={chosen ? chosen.picked === true && node.nodeId === chosen.id : node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => { const id = node.nodeId === open ? undefined : node.nodeId; setTraced(undefined); setChosen({ id }); onOpen(id) }}>
                 {/* Keyed by the question, so an answer typed for one never carries over to the next pass's. */}
                 {question && <NodeQuestion key={`${question.nodeId}/${question.until}/${question.question}`} q={question} />}
                 {limits?.nodes[node.nodeId] && (
                   <NodeLimits key={`${limits.runId}:${node.nodeId}`} runId={limits.runId} nodeId={node.nodeId} limits={limits.nodes[node.nodeId]!} spentUsd={nodeAttempts(events, node.nodeId).at(-1)?.costUsd ?? 0} totalUsd={nodeSpentUsd(events, node.nodeId)} attemptsUsed={passAttempts(events, node.nodeId)} finished={!live} onChanged={onLimitsChanged} />
                 )}
-                {node.nodeId === open && <NodePanel runId={run.id} nodeId={node.nodeId} label={node.label} type={node.type} flow={flow} live={live} version={nodeEvents(events, node.nodeId)} />}
+                {node.nodeId === open && <NodePanel runId={run.id} nodeId={node.nodeId} label={node.label} type={node.type} flow={flow} live={live} version={nodeEvents(events, node.nodeId)} onTrace={trace} canTrace={canTrace} initialPart={traced === node.nodeId ? "output" : undefined} />}
               </NodeRow>
             )
           })}

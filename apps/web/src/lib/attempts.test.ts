@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { asTranscript, filterCounts, filterRows, firstErrorIndex, firstPart, foldRows, footerStats, matchesSchema, processRows, retryText, sinceStart, type Attempt, type AttemptLogEntry } from "./attempts.ts"
+import { asTranscript, diffSummary, filterCounts, filterRows, firstErrorIndex, firstPart, foldRows, footerStats, lineDiff, matchesSchema, processRows, refSource, retryText, sinceStart, type Attempt, type AttemptLogEntry } from "./attempts.ts"
 
 const start = "2026-12-20T08:00:00.000Z"
 const at = (sec: number) => new Date(Date.parse(start) + sec * 1000).toISOString()
@@ -113,5 +113,43 @@ describe("retryText", () => {
   it("says how often and how long it waits", () => {
     expect(retryText({ maxAttempts: 3, intervalSec: 5, backoffRate: 2, maxDelaySec: 60, on: ["agent:error_during_execution"] })).toBe("up to 3 attempts, waiting 5s ×2 (at most 60s), on agent:error_during_execution")
     expect(retryText(undefined)).toBe("no retry")
+  })
+})
+
+describe("lineDiff", () => {
+  it("keeps an identical text the same", () => {
+    expect(lineDiff("a\nb", "a\nb")).toEqual([{ kind: "same", text: "a" }, { kind: "same", text: "b" }])
+  })
+
+  it("marks an added line, a removed line and a changed line", () => {
+    expect(lineDiff("a\nc", "a\nb\nc")).toEqual([{ kind: "same", text: "a" }, { kind: "added", text: "b" }, { kind: "same", text: "c" }])
+    expect(lineDiff("a\nb\nc", "a\nc")).toEqual([{ kind: "same", text: "a" }, { kind: "removed", text: "b" }, { kind: "same", text: "c" }])
+    expect(lineDiff("a\nb\nc", "a\nB\nc")).toEqual([{ kind: "same", text: "a" }, { kind: "removed", text: "b" }, { kind: "added", text: "B" }, { kind: "same", text: "c" }])
+  })
+
+  it("treats an empty text as no lines", () => {
+    expect(lineDiff("", "a")).toEqual([{ kind: "added", text: "a" }])
+  })
+})
+
+describe("diffSummary", () => {
+  it("counts a removed run followed by an added run as changed lines, the rest as added or removed", () => {
+    expect(diffSummary(lineDiff("a\nb\nc", "a\nB\nX\nc\nd"))).toEqual({ added: 2, removed: 0, changed: 1 })
+    expect(diffSummary(lineDiff("a\nb\nc", "c"))).toEqual({ added: 0, removed: 2, changed: 0 })
+    expect(diffSummary(lineDiff("a", "a"))).toEqual({ added: 0, removed: 0, changed: 0 })
+  })
+})
+
+describe("refSource", () => {
+  it("names the Node a nodes.* ref reads", () => {
+    expect(refSource("nodes.x.output.plan", "the plan")).toEqual({ kind: "node", nodeId: "x" })
+  })
+
+  it("links a trigger.* value that is a URL, else the field's trigger URL", () => {
+    expect(refSource("trigger.pr.url", "https://github.com/o/r/pull/7")).toEqual({ kind: "trigger", href: "https://github.com/o/r/pull/7" })
+    const refs = [{ ref: "trigger.key", value: "PROJ-1" }, { ref: "trigger.url", value: "https://x.test/PROJ-1" }]
+    expect(refSource("trigger.key", "PROJ-1", refs)).toEqual({ kind: "trigger", href: "https://x.test/PROJ-1" })
+    expect(refSource("trigger.key", "PROJ-1")).toEqual({ kind: "trigger" })
+    expect(refSource("item", "x")).toEqual({ kind: "other" })
   })
 })
