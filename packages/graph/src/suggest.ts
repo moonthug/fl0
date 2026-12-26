@@ -8,12 +8,12 @@ export type ClaudeModel = (typeof CLAUDE_MODELS)[number]
 export const DEFAULT_SUGGEST_MODEL: ClaudeModel = "claude-sonnet-5-5"
 
 // What kind of value a field holds decides the rules Claude is given and how its answer is read.
-export type SuggestKind = "prompt" | "command" | "expression" | "rubric" | "question"
+export type SuggestKind = "prompt" | "command" | "script" | "expression" | "rubric" | "question"
 
 const SUGGEST_FIELDS: Partial<Record<FlowNode["type"], Record<string, SuggestKind>>> = {
   agent: { prompt: "prompt" },
-  script: { cmd: "command" },
-  gate: { cmd: "command" },
+  script: { script: "script", cmd: "command" },
+  gate: { script: "script", cmd: "command" },
   decision: { expr: "expression", rubric: "rubric" },
   human: { question: "question" },
 }

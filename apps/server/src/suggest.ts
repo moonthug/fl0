@@ -98,6 +98,14 @@ const RULES: Record<SuggestKind, string> = {
     "A script node fails on a non-zero exit; a gate leaves on its pass port with exit code 0 and on fail otherwise. Either finishes with `{ exitCode, stdout, durationMs }`.",
     "Answer with a JSON array of strings and nothing else: no preamble, no explanation, no code fence.",
   ].join("\n\n"),
+  script: [
+    "You write the script for a script or gate node: run by the shell in its settings' `shell` (`sh`, `bash` or `node`) in the run's workspace.",
+    TEMPLATES,
+    "Put each `{{…}}` where its value is used, unquoted: fl0 passes every value to the script as its own argument, never as code, and quotes it for the shell. In `node` a `{{…}}` stands for a string expression.",
+    "Example (sh): git push origin {{run.branch}}",
+    "A script node fails on a non-zero exit; a gate leaves on its pass port with exit code 0 and on fail otherwise. Either finishes with `{ exitCode, stdout, durationMs }`.",
+    ONLY_VALUE,
+  ].join("\n\n"),
   expression: [
     "You write the expression for a decision node in expr mode. It is JSONata, not `{{…}}` templates.",
     "It is evaluated over the run's data: `trigger` (the trigger's payload), `nodes.<id>.output` (an upstream node's output), `edges.<id>.traversals` (how often an edge has been taken) and `run` (`run.id`, `run.branch`).",

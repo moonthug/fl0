@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { Edge, FAILURE_OUTPUT, isFailure, outputSchemaOf, portOf, RUN_SOURCE, providerOf, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { Edge, FAILURE_OUTPUT, isFailure, outputSchemaOf, portOf, RUN_SOURCE, providerOf, ScriptNode, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
 import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
@@ -13,6 +13,8 @@ import {
 import { useRunHistory } from "../lib/useRunHistory.ts"
 import { AdapterFields } from "./AdapterFields.tsx"
 import { FieldEditor } from "./FieldEditor.tsx"
+import { ScriptEditor, type Command } from "./ScriptEditor.tsx"
+import { SuggestButton } from "./SuggestButton.tsx"
 import { ChannelPicker } from "./ChannelPicker.tsx"
 import { InfoTip } from "./InfoTip.tsx"
 import { NodeRunLimits } from "./NodeLimits.tsx"
@@ -241,6 +243,23 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
     )
   }
 
+  // Shell, script and cmd are one command, edited together so switching form is one undo step.
+  const commandInput = (command: Command) => {
+    const messages = [...COMMAND_KEYS].flatMap(key => issues.get(key) ?? [])
+
+    return (
+      <fieldset key="command" className="fieldset">
+        <FieldLegend htmlFor="field-shell" label="Command" description={descriptionOf(command.cmd ? ScriptNode.shape.cmd : ScriptNode.shape.script)}>
+          {command.cmd
+            ? <SuggestButton type={node.type} field="cmd" value={command.cmd} context={templates} onAccept={cmd => update(node.id, { cmd } as Partial<FlowNode>)} />
+            : <SuggestButton type={node.type} field="script" value={command.script ?? ""} context={templates} onAccept={script => update(node.id, { script } as Partial<FlowNode>)} />}
+        </FieldLegend>
+        <ScriptEditor id="field-shell" command={command} context={templates} error={messages[0]} change={patch => update(node.id, patch as Partial<FlowNode>)} />
+        {messages[0] && <p className="label whitespace-normal text-error" role="alert">{messages[0]}</p>}
+      </fieldset>
+    )
+  }
+
   if (tab === "run") return <NodeRun flowId={flow.id} nodeId={node.id} />
   if (tab === "output") {
     const output = fields.find(f => f.key === "output")
@@ -258,6 +277,7 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
         if (f.key === "skills") return <SkillPicker key={f.key} pinned={node.type === "agent" ? node.skills : []} onChange={commit("skills")} issues={issues.get("skills")} description={f.description} />
         if (f.kind === "channels" && node.type === "human") return <ChannelPicker key={f.key} flow={flow} nodeId={node.id} channels={node.channels} onChange={commit("channels")} issues={issues.get("channels")} description={f.description} />
         if ((node.type === "trigger" && f.key === "config") || (node.type === "store" && f.key === "args")) return adapterInput(f)
+        if ((node.type === "script" || node.type === "gate") && COMMAND_KEYS.has(f.key)) return f.key === "shell" ? commandInput(node) : null
 
         return editor(f)
       })}
@@ -268,6 +288,7 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
 }
 
 const POSITION = new Set(["x", "y"])
+const COMMAND_KEYS = new Set(["shell", "script", "cmd"])
 
 function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowEdge> & { edge: FlowEdge }) {
   const catalog = useCatalog()

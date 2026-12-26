@@ -57,6 +57,8 @@ describe("suggestKindOf", () => {
     expect(suggestKindOf("agent", "prompt")).toBe("prompt")
     expect(suggestKindOf("script", "cmd")).toBe("command")
     expect(suggestKindOf("gate", "cmd")).toBe("command")
+    expect(suggestKindOf("script", "script")).toBe("script")
+    expect(suggestKindOf("gate", "script")).toBe("script")
     expect(suggestKindOf("decision", "expr")).toBe("expression")
     expect(suggestKindOf("decision", "rubric")).toBe("rubric")
     expect(suggestKindOf("human", "question")).toBe("question")

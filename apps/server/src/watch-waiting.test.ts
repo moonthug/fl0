@@ -39,7 +39,7 @@ const ask = Flow.parse({
 const slow = Flow.parse({
   ...ask,
   id: "ask-slow",
-  nodes: ask.nodes.map(n => (n.id === "next" ? { ...n, cmd: ["node", "-e", "setTimeout(() => {}, 3000)"] } : n)),
+  nodes: ask.nodes.map(n => (n.id === "next" ? { ...n, shell: "node", script: "setTimeout(() => {}, 3000)", cmd: undefined } : n)),
 })
 // The same, asking on a chat channel too.
 const chatAsk = Flow.parse({

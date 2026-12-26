@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { SHELLS } from "./script-argv.ts"
 import { migrateFlow } from "./migrations.ts"
 import { PROVIDER_IDS } from "./providers.ts"
 
@@ -142,45 +143,52 @@ export const AgentNode = Base.extend({
   retry,
 })
 
+// A script or gate runs a shell and a script, or a program with no shell; never both (ADR 0027).
+const command = (example: { shell: string; script: string }) => ({
+  shell: z.enum(SHELLS).optional().meta(fieldHelp([
+    "The shell that runs the script: `sh`, `bash` or `node`. Leave it out to run a program with no shell, in `cmd`.",
+  ], [example.shell])),
+  script: z.string().optional().meta(fieldHelp([
+    "The script the shell runs in the run's workspace. It takes `{{…}}` templates.",
+    "Each value reaches the script as its own argument, never as code, so a title such as `$(rm -rf ~)` stays text. In `node` a `{{…}}` is a string expression.",
+    "",
+    "`git push origin {{run.branch}}`",
+    "`grep -c {{trigger.issue.key}} CHANGELOG.md`",
+  ], [example.script])),
+  cmd: z.array(z.string()).min(1).optional().meta(fieldHelp([
+    "A program with no shell, one argument per box, in place of `shell` and `script`. Each part takes `{{…}}` templates, and a value stays one argument.",
+  ], [["pnpm", "turbo", "run", "test"]])),
+})
+
+// Exactly one of shell and script, or cmd.
+function oneCommand(node: { shell?: unknown; script?: unknown; cmd?: unknown }, ctx: z.RefinementCtx) {
+  const shell = node.shell !== undefined || node.script !== undefined
+  if (shell && node.cmd !== undefined) ctx.addIssue({ code: "custom", path: ["cmd"], message: "has both shell/script and cmd: keep one" })
+  else if (!shell && node.cmd === undefined) ctx.addIssue({ code: "custom", path: ["script"], message: "needs shell and script, or cmd" })
+  else if (shell && (node.shell === undefined || node.script === undefined)) ctx.addIssue({ code: "custom", path: [node.shell === undefined ? "shell" : "script"], message: "needs shell and script, or cmd" })
+}
+
 export const ScriptNode = Base.extend({
   type: z.literal("script"),
-  cmd: z.array(z.string()).min(1).meta(fieldHelp([
-    "The command to run in the run's workspace: the program, then one argument per box. Each part takes `{{…}}` templates.",
-    "It runs without a shell, so a value from a template stays one argument. For pipes, `&&` or `$VARS`, run `sh` with `-c` and a script; the boxes after the script are its `$0`, `$1`…:",
-    "",
-    "`sh`",
-    "`-c`",
-    "`grep -c \"$1\" CHANGELOG.md`",
-    "`count`",
-    "`{{trigger.issue.key}}`",
-  ], [["make", "test"]])),
+  ...command({ shell: "sh", script: "git push origin {{run.branch}}" }),
   timeoutSec: z.number().int().positive().default(600).meta(fieldHelp([
     "Seconds the command may run before it is stopped. Defaults to `600`.",
     "A non-zero exit, or running out of time, fails the node with cause `script`.",
     "Its output is `{ exitCode, stdout, durationMs }`; `stdout` holds the tail of stdout and stderr together, as `{{nodes.<id>.output.stdout}}`.",
   ], [600])),
   retry,
-})
+}).superRefine(oneCommand)
 
 export const GateNode = Base.extend({
   type: z.literal("gate"),
-  cmd: z.array(z.string()).min(1).meta(fieldHelp([
-    "The command to run in the run's workspace: the program, then one argument per box. Each part takes `{{…}}` templates.",
-    "It runs without a shell, so a value from a template stays one argument. For pipes, `&&` or `$VARS`, run `sh` with `-c` and a script; the boxes after the script are its `$0`, `$1`…:",
-    "",
-    "`sh`",
-    "`-c`",
-    "`grep -c \"$1\" CHANGELOG.md`",
-    "`count`",
-    "`{{trigger.issue.key}}`",
-  ], [["sh", "-c", "npm test && npm run lint"]])),
+  ...command({ shell: "sh", script: "npm test && npm run lint" }),
   timeoutSec: z.number().int().positive().default(1800).meta(fieldHelp([
     "Seconds the command may run before it is stopped. Defaults to `1800`.",
     "Exit code `0` leaves on the pass port; any other, a timeout included, on fail. A gate never fails its node.",
     "Its output is `{ exitCode, stdout, durationMs }`, so a fail edge can pass `{{nodes.<id>.output.stdout}}` back to an agent.",
   ], [1800])),
   retry,
-})
+}).superRefine(oneCommand)
 
 export const DecisionNode = Base.extend({
   type: z.literal("decision"),
