@@ -282,7 +282,7 @@ describe("RunCompare", () => {
     expect(head("a")).toContain("visit 1 of 1")
     expect(head("b")).toContain("visit 4 of 4")
     expect(head("b")).toContain("out of tries")
-    expect(panel.querySelector("[data-output-diff]")!.textContent).toContain("last visit of each")
+    expect(panel.querySelector("[data-output-diff]")!.textContent).toContain("latest attempt of each")
   })
 
   it("says a visit has no output under Output fields, with why", async () => {
@@ -293,17 +293,19 @@ describe("RunCompare", () => {
     expect(panel.querySelector("[data-output-diff]")!.textContent).toContain("approved: true")
   })
 
-  it("picks an earlier visit, a Run with fewer visits showing its last", async () => {
+  it("diffs the attempts the panels show, an earlier one picked in B included", async () => {
     const panel = await openReview()
-    const diff = panel.querySelector("[data-output-diff]")!
-    expect([...diff.querySelectorAll("[aria-label=Visit] button")].map(b => b.textContent)).toEqual(["1", "2", "3", "4"])
-    press(diff, "3")
+    const diff = () => panel.querySelector("[data-output-diff]")!
+    expect(diff().querySelector("[aria-label=Visit]")).toBeNull()
+    const chip = [...panel.querySelectorAll<HTMLButtonElement>("[data-side-panel=b] [aria-label=Attempt] button")].find(b => b.textContent?.endsWith(" 1"))!
+    act(() => chip.click())
 
-    expect(diff.querySelector("[data-visit-head=b]")!.textContent).toContain("visit 3 of 4")
-    expect(diff.querySelector("[data-visit-head=a]")!.textContent).toContain("visit 1 of 1")
-    expect(diff.querySelector("[data-line=removed]")!.textContent).toContain("Looks fine.")
-    expect(diff.querySelector("[data-line=added]")!.textContent).toContain("Pages break.")
-    expect(diff.querySelector("[data-line=same]")!.textContent).toContain("Reviewed.")
+    expect(panel.querySelector("[data-side-panel=b] [data-node-panel]")!.getAttribute("aria-label")).toBe("Code review, attempt 1")
+    expect(diff().querySelector("[data-visit-head=b]")!.textContent).toContain("visit 1 of 4")
+    expect(diff().querySelector("[data-visit-head=a]")!.textContent).toContain("visit 1 of 1")
+    expect(diff().querySelector("[data-line=removed]")!.textContent).toContain("Looks fine.")
+    expect(diff().querySelector("[data-line=added]")!.textContent).toContain("Pages break.")
+    expect(diff().querySelector("[data-line=same]")!.textContent).toContain("Reviewed.")
   })
 
   it("says a Run that never reached the Node didn't, in its panel", async () => {

@@ -3,7 +3,7 @@ import { ArrowLeftRight, ArrowRight, CircleCheck, CircleStop, CircleUser, Circle
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { api, type RunFlow } from "../lib/api.ts"
 import {
-  compareRuns, deltaTone, nodeVisits, formatDelta, lineDiff, outputText, shortDuration, versionsCompareHref, versionsDiffer, versionsLabel, withLiveEvents,
+  compareRuns, deltaTone, nodeVisits, visitOfAttempt, formatDelta, lineDiff, outputText, shortDuration, versionsCompareHref, versionsDiffer, versionsLabel, withLiveEvents,
   type CompareRow, type DeltaTone, type DiffLine, type NodeCompareStatus, type NodeStats, type Side, type VisitView,
 } from "../lib/runCompare.ts"
 import type { Part } from "../lib/attempts.ts"
@@ -326,6 +326,8 @@ function visitText(visit: VisitView | undefined, mode: OutputMode): string | und
 function NodeOutputs({ row, a, b }: { row: CompareRow; a: Loaded; b: Loaded }) {
   // Output first, as what each Run's Node gave is what a compare is for.
   const [part, setPart] = useState<Part>("output")
+  // The attempt each panel was put on; left out, it shows its latest.
+  const [attempts, setAttempts] = useState<{ a?: number; b?: number }>({})
 
   return (
     <section className="grid grid-cols-2 gap-2 font-sans" aria-label="Node outputs">
@@ -342,8 +344,8 @@ function NodeOutputs({ row, a, b }: { row: CompareRow; a: Loaded; b: Loaded }) {
             <NodePanel
               runId={it.run.id} nodeId={row.nodeId} label={row.label} type={type} flow={it.flow}
               live={isActive(it.run)} version={nodeEvents(it.run, row.nodeId)}
-              part={part} onShown={(_, p) => setPart(p)}
-              outputExtra={side === "b" && <OutputDiff row={row} a={a.run} b={b.run} />}
+              part={part} onShown={(attempt, p) => { setPart(p); setAttempts(at => ({ ...at, [side]: attempt })) }}
+              outputExtra={side === "b" && <OutputDiff row={row} a={a.run} b={b.run} attempts={attempts} />}
             />
           </div>
         )
@@ -355,15 +357,16 @@ function NodeOutputs({ row, a, b }: { row: CompareRow; a: Loaded; b: Loaded }) {
 // How many of the Run's Events are the Node's, so its panel reads its attempts again as it logs or moves on.
 const nodeEvents = (run: RunDetail, nodeId: string) => run.events.filter(e => "nodeId" in e && e.nodeId === nodeId).length
 
-// B's output against A's, at the same visit (or a Run's last, if it had fewer); the lines that differ are lit.
-function OutputDiff({ row, a, b }: { row: CompareRow; a: RunDetail; b: RunDetail }) {
+// B's output against A's, each from the visit of the attempt its panel shows, else its last; the lines that differ are lit.
+function OutputDiff({ row, a, b, attempts }: { row: CompareRow; a: RunDetail; b: RunDetail; attempts: { a?: number; b?: number } }) {
   const visits = useMemo(() => ({ a: nodeVisits(a.events, row.nodeId, row.types.a), b: nodeVisits(b.events, row.nodeId, row.types.b) }), [a, b, row])
-  const most = Math.max(visits.a.length, visits.b.length)
-  const [picked, setPicked] = useState<number>()
   const [mode, setMode] = useState<OutputMode>("message")
-  const visit = picked ?? most
-  // A Run that never reached the Node has no visit to show.
-  const shown = { a: Math.min(visit, visits.a.length), b: Math.min(visit, visits.b.length) }
+  const visitOf = (side: Side, run: RunDetail) => {
+    const n = attempts[side]
+    // A Run that never reached the Node has no visit to show.
+    return (n !== undefined && visitOfAttempt(run.events, row.nodeId, n)) || visits[side].length
+  }
+  const shown = { a: visitOf("a", a), b: visitOf("b", b) }
   const text = { a: visitText(visits.a[shown.a - 1], mode), b: visitText(visits.b[shown.b - 1], mode) }
   const diff = text.a === undefined && text.b === undefined ? [] : lineDiff(text.a ?? "", text.b ?? "")
 
@@ -371,21 +374,13 @@ function OutputDiff({ row, a, b }: { row: CompareRow; a: RunDetail; b: RunDetail
     <div className="flex flex-col gap-2 border-t border-base-300 p-3" data-output-diff>
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-sm font-semibold">Against A</span>
-        <span className="text-sm text-base-content/50">{picked ? `visit ${picked}` : "last visit of each"}</span>
+        <span className="text-sm text-base-content/50">{attempts.a || attempts.b ? "the attempts shown" : "latest attempt of each"}</span>
         <span className="flex-1" />
         <div role="group" aria-label="Show" className="join rounded-box border border-base-300">
           {MODES.map(([m, label]) => (
             <button key={m} type="button" className={m === mode ? TOGGLE.on : TOGGLE.off} aria-pressed={m === mode} onClick={() => setMode(m)}>{label}</button>
           ))}
         </div>
-        {most > 1 && (
-          <div role="group" aria-label="Visit" className="join items-center rounded-box border border-base-300">
-            <span className="px-2 text-xs text-base-content/60" aria-hidden>visit</span>
-            {Array.from({ length: most }, (_, i) => i + 1).map(n => (
-              <button key={n} type="button" className={n === visit ? TOGGLE.on : TOGGLE.off} aria-pressed={n === visit} onClick={() => setPicked(n)}>{n}</button>
-            ))}
-          </div>
-        )}
       </div>
       {SIDES.map(side => {
         const run = side === "a" ? a : b

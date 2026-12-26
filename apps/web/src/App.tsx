@@ -89,6 +89,6 @@ function withoutNode(filter: RunsFilter | undefined): RunsFilter | undefined {
   return Object.keys(rest).length ? rest : undefined
 }
 
-function withNode(filter: RunsFilter | undefined, node: string | undefined, at?: { attempt: number; part: Part }): RunsFilter | undefined {
-  return node ? { ...withoutNode(filter), node, ...at } : withoutNode(filter)
+function withNode(filter: RunsFilter | undefined, node: string | undefined, at?: { attempt?: number; part: Part }): RunsFilter | undefined {
+  return node ? { ...withoutNode(filter), node, ...(at?.attempt && { attempt: at.attempt }), ...(at && { part: at.part }) } : withoutNode(filter)
 }

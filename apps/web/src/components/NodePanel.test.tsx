@@ -357,10 +357,21 @@ describe("NodePanel", () => {
     await mount([failed(1), failed(2), failed(3)], { part: "output", onShown })
     expect(selected()).toContain("Output")
     expect(onShown).not.toHaveBeenCalled()
+    // A part tab names no attempt, so the panel still follows the latest.
     act(() => tab("Process").click())
-    expect(onShown).toHaveBeenLastCalledWith(3, "process")
+    expect(onShown).toHaveBeenLastCalledWith(undefined, "process")
     act(() => host.querySelectorAll<HTMLButtonElement>('[aria-label="Attempt"] button')[0]!.click())
     expect(onShown).toHaveBeenLastCalledWith(1, "process")
+    act(() => tab("Input").click())
+    expect(onShown).toHaveBeenLastCalledWith(1, "input")
+  })
+
+  it("moves on to a retry's new attempt after a part tab was clicked on the running one", async () => {
+    const running = (n: number): Attempt => ({ attempt: n, startedAt: start, log: { entries: reviewLog(n).slice(0, 1) }, outcome: { kind: "running" } })
+    await mount([running(1)], { version: 1, live: true })
+    act(() => tab("Input").click())
+    await mount([{ ...failed(1), outcome: { kind: "retrying", reason: "red", costUsd: 0 } }, running(2)], { version: 2, live: true })
+    expect(host.querySelector("[data-node-panel]")!.getAttribute("aria-label")).toBe("Code review, attempt 2")
   })
 
   it("copies a link to the attempt and part shown, only where asked to", async () => {

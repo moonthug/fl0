@@ -20,7 +20,7 @@ type Props = {
   tab?: RunTab
   onTab?(tab: RunTab | undefined): void
   // A row opened or closed on the picked Run's Logs, for the URL's node to follow, with the attempt and part shown in it.
-  onNode?(node: string | undefined, at?: { attempt: number; part: Part }): void
+  onNode?(node: string | undefined, at?: { attempt?: number; part: Part }): void
   onSelect(runId: string | undefined): void
   onFilter?(filter: RunsFilter | undefined): void
   onCompare(ids: [string, string] | undefined): void

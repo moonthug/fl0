@@ -125,6 +125,14 @@ export function nodeStats(events: RunEventView[], nodeId: string, nodeType?: str
 export type VisitView = { status: NodeCompareStatus; output?: unknown; port?: string; reason?: string; lastMessage?: string }
 
 // Each visit in order; as in nodeStats, the start after node.retrying is another try of the same visit.
+// The visit (from 1) a Node's attempt (from 1, one per start, as the attempts API counts) belongs to; a retry's attempts share one.
+export function visitOfAttempt(events: RunEventView[], nodeId: string, attempt: number): number | undefined {
+  let starts = 0
+  const at = events.findIndex(e => e.kind === "node.started" && e.nodeId === nodeId && ++starts === attempt)
+
+  return at < 0 ? undefined : nodeVisits(events.slice(0, at + 1), nodeId).length
+}
+
 export function nodeVisits(events: RunEventView[], nodeId: string, nodeType?: string): VisitView[] {
   const visits: VisitView[] = []
   let retrying = false

@@ -41,8 +41,8 @@ type Props = {
   // The attempt and part to open on, as a link names them; a missing attempt falls back to the latest.
   attempt?: number
   part?: Part
-  // An attempt or a part picked here, for a link or a panel beside this one to follow.
-  onShown?(attempt: number, part: Part): void
+  // A part picked here, and the attempt when one was picked or linked to; without one the panel follows the latest.
+  onShown?(attempt: number | undefined, part: Part): void
   // Offers a link to the attempt and part shown, where the page has an address for it.
   linkable?: boolean
   // Shown under the Output part, such as Compare's diff against the other Run.
@@ -104,7 +104,11 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
     setShown({ attempt: a.attempt, part: p })
     onShown?.(a.attempt, p)
   }
-  const setTab = (p: Part) => show(attempt, p)
+  // A part leaves the attempt as it was, so one followed as the latest still gives way to a retry.
+  const setTab = (p: Part) => {
+    setShown({ attempt: attempt.attempt, part: p })
+    onShown?.(picked ?? (found >= 0 ? wanted : undefined), p)
+  }
   const node = flow?.nodes.find(n => n.id === nodeId)
   const parts = BY_TYPE[type] ?? OTHER
   const budgetUsd = node && "budgetUsd" in node && typeof node.budgetUsd === "number" ? node.budgetUsd : undefined

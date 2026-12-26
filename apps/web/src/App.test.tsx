@@ -17,7 +17,7 @@ let runs: RunSummary[] = []
 let folder: Folder | undefined
 let editor: { flowId?: string; onFlow(id: string | undefined): void } | undefined
 let flowsPage: { view: FlowsView; onView(view: FlowsView): void } | undefined
-let runsPage: { filter?: RunsFilter; runId?: string; compare?: [string, string]; tab?: RunTab; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined, at?: { attempt: number; part: Part }): void; onFilter(filter: RunsFilter | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
+let runsPage: { filter?: RunsFilter; runId?: string; compare?: [string, string]; tab?: RunTab; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined, at?: { attempt?: number; part: Part }): void; onFilter(filter: RunsFilter | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
 
 vi.mock("./lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
 vi.mock("./lib/useFolder.ts", () => ({ useFolder: () => folder }))
@@ -35,7 +35,7 @@ vi.mock("./pages/FlowsPage.tsx", () => ({
   },
 }))
 vi.mock("./pages/RunsPage.tsx", () => ({
-  RunsPage: (props: { runId?: string; compare?: [string, string]; tab?: RunTab; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined, at?: { attempt: number; part: Part }): void; onFilter(filter: RunsFilter | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void; nav: ReactNode }) => {
+  RunsPage: (props: { runId?: string; compare?: [string, string]; tab?: RunTab; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined, at?: { attempt?: number; part: Part }): void; onFilter(filter: RunsFilter | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void; nav: ReactNode }) => {
     runsPage = props
     return <main data-page="runs">{props.nav}</main>
   },

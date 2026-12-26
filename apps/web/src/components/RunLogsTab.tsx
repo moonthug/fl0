@@ -42,7 +42,7 @@ type Props = {
   // The Node a link names, and the attempt and part of it to open on.
   linked?: Pick<LogsFilter, "node" | "attempt" | "part">
   // An attempt or part picked in an open row's panel, for the URL to keep.
-  onShown?(nodeId: string, attempt: number, part: Part): void
+  onShown?(nodeId: string, attempt: number | undefined, part: Part): void
 }
 
 // The Node the Run is on now: the newest step still going, or the newest step.
