@@ -47,10 +47,16 @@ type Props = {
   linkable?: boolean
   // Shown under the Output part, such as Compare's diff against the other Run.
   outputExtra?: ReactNode
+  // Opens another Node's row at its Output, from a value traced to it in the Input.
+  onTrace?(nodeId: string): void
+  // Whether that Node has a row to open.
+  canTrace?(nodeId: string): boolean
+  // The Run's trigger payload, for links from trigger.* values.
+  trigger?: unknown
 }
 
 // A Node's attempts in a Run, one at a time, as Input, Process and Output (design node-attempt, layout i · Tabs).
-export function NodePanel({ runId, nodeId, label, type, flow, live = false, version = 0, attempt: wanted, part: given, onShown, linkable = false, outputExtra }: Props) {
+export function NodePanel({ runId, nodeId, label, type, flow, live = false, version = 0, attempt: wanted, part: given, onShown, linkable = false, outputExtra, onTrace, canTrace, trigger }: Props) {
   const [attempts, setAttempts] = useState<Attempt[]>()
   const [error, setError] = useState<string>()
   // The attempt picked here, by number; until then the one asked for, else the latest.
@@ -179,7 +185,7 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
       </header>
       {failure}
       <div role="tabpanel" aria-label={PARTS.find(p => p.part === part)!.label}>
-        {part === "input" && <InputPart attempt={attempt} />}
+        {part === "input" && <InputPart attempt={attempt} previous={attempts[index - 1]} onTrace={onTrace} canTrace={canTrace} trigger={trigger} labelOf={id => flow?.nodes.find(n => n.id === id)?.label || undefined} />}
         {part === "process" && <ProcessPart key={`${index}:${attempt.attempt}`} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} error={log.error} onRetry={log.retry} following={following} parts={parts} budgetUsd={budgetUsd} />}
         {part === "output" && <OutputPart attempt={attempt} node={node} flow={flow} parts={parts} />}
         {part === "output" && outputExtra}
