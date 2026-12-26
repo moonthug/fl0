@@ -2,6 +2,7 @@
 import { act, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Attempt } from "../lib/attempts.ts"
 import type { RunDetail, RunEventView } from "../lib/runLog.ts"
 import { RunCompare } from "./RunCompare.tsx"
 
@@ -21,6 +22,10 @@ const live = new Map<string, RunEventView[]>()
 vi.mock("../lib/useRun.ts", () => ({
   useRun: (id: string) => ({ overlay: { runId: id }, events: live.get(id) ?? [] }),
 }))
+// Each Run's attempts at a Node, as its Node panel reads them, by Run id and Node id.
+const attempts = new Map<string, Attempt[]>()
+vi.mock("../lib/attempts.ts", async importOriginal => ({ ...(await importOriginal<typeof import("../lib/attempts.ts")>()), fetchAttempts: async (runId: string, nodeId: string) => attempts.get(`${runId}/${nodeId}`) ?? [] }))
+const tried = (n: number, outcome: Attempt["outcome"], text: string): Attempt => ({ attempt: n, startedAt: at(0), input: { fields: { prompt: { template: "Review {{n}}", value: `Review ${n}`, refs: [] } } }, log: { entries: [{ kind: "text", text, at: at(1) }] }, outcome })
 type CanvasProps = { run: { id: string }; viewport?: { x: number; y: number; zoom: number }; onViewportChange?(v: { x: number; y: number; zoom: number }): void; onPickNode?(id: string): void }
 // The last props each canvas got, by Run id, so a test can pan one and see the other follow.
 const canvases = new Map<string, CanvasProps>()
@@ -59,6 +64,9 @@ beforeEach(() => {
   canvases.clear()
   details.clear()
   live.clear()
+  attempts.clear()
+  attempts.set("a1b2c3d4/review", [tried(1, { kind: "finished", port: "out", output: "approved: true", costUsd: 0.6 }, "Looks fine.")])
+  attempts.set("c3d4e5f6/review", [1, 2, 3].map(n => tried(n, { kind: "finished", port: "out", output: "approved: false", costUsd: 1.475 }, "Pages break.")).concat(tried(4, { kind: "failed", reason: "out of tries", costUsd: 0 }, "Gave up.")))
   details.set("a1b2c3d4", detail("a1b2c3d4", 17, "succeeded", [
     ...visit("lint", 0, 0, 0),
     ...visit("build", 0, 360, 1.9),
@@ -197,7 +205,7 @@ describe("RunCompare", () => {
 
   const openReview = async () => {
     await mount()
-    act(() => row("Code review").dispatchEvent(new MouseEvent("click", { bubbles: true })))
+    await act(async () => row("Code review").dispatchEvent(new MouseEvent("click", { bubbles: true })))
 
     return host.querySelector("[aria-label='Node outputs']")!
   }
@@ -232,44 +240,77 @@ describe("RunCompare", () => {
     expect([...host.querySelectorAll("[data-testid=canvas]")].map(c => c.getAttribute("data-zoom"))).toEqual(["2", "2"])
   })
 
-  it("opens a Node's outputs under its row, B's diffed against A, keeping the other rows", async () => {
+  it("opens a Node's row to A's and B's Node panels side by side, keeping the other rows", async () => {
     const panel = await openReview()
 
     expect(row("Code review").nextElementSibling!.contains(panel)).toBe(true)
     expect(host.querySelectorAll("tbody tr[data-node]")).toHaveLength(4)
-    expect([...panel.querySelectorAll("[data-output=a] [data-line=removed]")].map(l => l.textContent).join()).toContain("Looks fine.")
-    expect(panel.querySelector("[data-output=b] [data-line=added]")!.textContent).toContain("Gave up.")
+    const panels = [...panel.querySelectorAll("[data-node-panel]")]
+    expect(panels).toHaveLength(2)
+    expect(panel.querySelector("[data-side-panel=a]")!.textContent).toContain("a1b2c3d4")
+    expect(panel.querySelector("[data-side-panel=a] [data-node-panel]")!.getAttribute("aria-label")).toBe("Code review, attempt 1")
+    expect(panel.querySelector("[data-side-panel=b] [data-node-panel]")!.getAttribute("aria-label")).toBe("Code review, attempt 4")
   })
 
-  it("opens each Run's last visit, its badge and its words from that same visit", async () => {
+  it("keeps both panels on the same part", async () => {
     const panel = await openReview()
-    const head = (side: string) => panel.querySelector(`[data-output=${side}] [data-visit-head]`)!.textContent
+    const selected = (side: string) => panel.querySelector(`[data-side-panel=${side}] [role="tab"][aria-selected="true"]`)!.textContent
+    expect(selected("a")).toContain("Output")
+    expect(selected("b")).toContain("Output")
+
+    const input = [...panel.querySelectorAll<HTMLElement>("[data-side-panel=a] [role=tab]")].find(t => t.textContent?.includes("Input"))!
+    act(() => input.click())
+    expect(selected("a")).toContain("Input")
+    expect(selected("b")).toContain("Input")
+    expect(panel.querySelector("[data-side-panel=b] [role=tabpanel]")!.textContent).toContain("Review 4")
+    expect(panel.querySelector("[data-output-diff]")).toBeNull()
+  })
+
+  it("shows B's output diffed against A's under B's Output part", async () => {
+    const panel = await openReview()
+    const diff = panel.querySelector("[data-side-panel=b] [role=tabpanel] [data-output-diff]")!
+
+    expect([...diff.querySelectorAll("[data-line=removed]")].map(l => l.textContent).join()).toContain("Looks fine.")
+    expect(diff.querySelector("[data-line=added]")!.textContent).toContain("Gave up.")
+    expect(panel.querySelector("[data-side-panel=a] [data-output-diff]")).toBeNull()
+  })
+
+  it("diffs each Run's last visit, its badge and its words from that same visit", async () => {
+    const panel = await openReview()
+    const head = (side: string) => panel.querySelector(`[data-visit-head=${side}]`)!.textContent
 
     expect(head("a")).toContain("visit 1 of 1")
     expect(head("b")).toContain("visit 4 of 4")
     expect(head("b")).toContain("out of tries")
-    expect(panel.textContent).toContain("output · last visit of each")
-    expect(panel.querySelector("[data-output=b]")!.textContent).toContain("Gave up.")
+    expect(panel.querySelector("[data-output-diff]")!.textContent).toContain("last visit of each")
   })
 
   it("says a visit has no output under Output fields, with why", async () => {
     const panel = await openReview()
-    press(panel, "Output fields")
+    press(panel.querySelector("[data-output-diff]")!, "Output fields")
 
-    expect(panel.querySelector("[data-output=b] [data-no-output]")!.textContent).toContain("no output · out of tries")
-    expect(panel.querySelector("[data-output=a]")!.textContent).toContain("approved: true")
+    expect(panel.querySelector("[data-output-diff] [data-no-output=b]")!.textContent).toContain("no output · out of tries")
+    expect(panel.querySelector("[data-output-diff]")!.textContent).toContain("approved: true")
   })
 
   it("picks an earlier visit, a Run with fewer visits showing its last", async () => {
     const panel = await openReview()
-    expect([...panel.querySelectorAll("[aria-label=Visit] button")].map(b => b.textContent)).toEqual(["1", "2", "3", "4"])
-    press(panel, "3")
+    const diff = panel.querySelector("[data-output-diff]")!
+    expect([...diff.querySelectorAll("[aria-label=Visit] button")].map(b => b.textContent)).toEqual(["1", "2", "3", "4"])
+    press(diff, "3")
 
-    expect(panel.querySelector("[data-output=b] [data-visit-head]")!.textContent).toContain("visit 3 of 4")
-    expect(panel.querySelector("[data-output=a] [data-visit-head]")!.textContent).toContain("visit 1 of 1")
-    expect(panel.querySelector("[data-output=a] [data-line=removed]")!.textContent).toContain("Looks fine.")
-    expect(panel.querySelector("[data-output=b] [data-line=added]")!.textContent).toContain("Pages break.")
-    expect(panel.querySelector("[data-output=a] [data-line=same]")!.textContent).toContain("Reviewed.")
+    expect(diff.querySelector("[data-visit-head=b]")!.textContent).toContain("visit 3 of 4")
+    expect(diff.querySelector("[data-visit-head=a]")!.textContent).toContain("visit 1 of 1")
+    expect(diff.querySelector("[data-line=removed]")!.textContent).toContain("Looks fine.")
+    expect(diff.querySelector("[data-line=added]")!.textContent).toContain("Pages break.")
+    expect(diff.querySelector("[data-line=same]")!.textContent).toContain("Reviewed.")
+  })
+
+  it("says a Run that never reached the Node didn't, in its panel", async () => {
+    const panel = await openReview()
+    expect(panel.querySelector("[data-side-panel=a]")!.textContent).not.toContain("Not reached in this Run.")
+    await act(async () => row("Open PR").dispatchEvent(new MouseEvent("click", { bubbles: true })))
+    expect(host.querySelector("[aria-label='Node outputs'] [data-side-panel=b]")!.textContent).toContain("Not reached in this Run.")
   })
 
   it("won't compare Runs of two different Flows", async () => {

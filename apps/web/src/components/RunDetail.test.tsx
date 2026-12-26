@@ -129,7 +129,7 @@ async function mount(tab?: RunTab, props: Partial<RunSummary> = {}, logsFilter?:
     }
     urlNode = setOpen
 
-    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} logs={{ ...logs, node: open }} onNode={id => { onNode(id); setOpen(id); setShown(undefined) }} flowName="Ticket to PR" {...more} />
+    return <RunDetail run={{ ...run, ...props }} tab={shown} onTab={next => { onTab(next); setShown(next) }} logs={{ ...logs, node: open }} onNode={(id, at) => { onNode(id, ...(at ? [at] : [])); setOpen(id); setShown(undefined) }} flowName="Ticket to PR" {...more} />
   }
   relink = next => act(async () => root.render(<Page logs={next} />))
   await relink(logsFilter)
@@ -303,6 +303,22 @@ describe("RunDetail", () => {
     expect(expanded("plan")).toBe("true")
     expect(expanded("build")).toBe("false")
     expect(scrolled).toHaveBeenCalled()
+  })
+
+  it("opens the row of a link's Node at its attempt and part, and keeps what is picked there in the URL", async () => {
+    attemptsOf.mockImplementation(async (_, nodeId) => (nodeId === "build" ? [ran(1, "failed", "flaky"), ran(2, "failed", "tests red")] : []))
+    logs.mockResolvedValue(page("failed", [line("plan", "finished"), line("build", "failed", "tests red")]))
+    await mount(undefined, {}, { node: "build", attempt: 1, part: "process" })
+    await act(async () => {})
+    const panel = row("build")!.querySelector("[data-node-panel]")!
+    expect(panel.getAttribute("aria-label")).toBe("build, attempt 1")
+    expect(panel.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain("Process")
+    expect(panel.querySelector('[role="tabpanel"]')!.textContent).toContain("flaky")
+
+    act(() => [...panel.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.includes("Input"))!.click())
+    expect(onNode).toHaveBeenLastCalledWith("build", { attempt: 1, part: "input" })
+    expect(row("build")!.querySelector("[data-node-panel]")!.getAttribute("aria-label")).toBe("build, attempt 1")
+    expect([...row("build")!.querySelectorAll("button")].some(b => b.textContent === "copy link")).toBe(true)
   })
 
   it("puts a row opened by hand in the URL, and takes it out when closed", async () => {

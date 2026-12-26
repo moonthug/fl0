@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
+import type { Part } from "./attempts.ts"
 
 // Where the app is, kept in the URL's hash so a reload or a shared link lands on the same page.
 export type Route =
@@ -6,8 +7,8 @@ export type Route =
   | { page: "editor"; flowId?: string }
   | { page: "runs"; runId?: string; compare?: [string, string]; filter?: RunsFilter; tab?: RunTab }
 
-// What a view of the Logs shows; node is a failed Node's line to scroll to and open.
-export type LogsFilter = { flow?: string; run?: string; level?: "warn" | "fail"; nodeType?: string; q?: string; node?: string }
+// What a view of the Logs shows; node is a failed Node's line to scroll to and open, at an attempt and a part of it.
+export type LogsFilter = { flow?: string; run?: string; level?: "warn" | "fail"; nodeType?: string; q?: string; node?: string; attempt?: number; part?: Part }
 
 // What the Runs page narrows to: a Flow, shared by the list and the Logs; one of the ways its Runs ended without succeeding, over a period, for the list; and the Logs' own filters.
 export type RunsFilter = { flow?: string; ending?: string; days?: Period } & Omit<LogsFilter, "flow" | "run">
@@ -26,6 +27,7 @@ export const DEFAULT_SORT: SortKey = "cost"
 export type FlowsView = { days?: Period; sort?: SortKey; reverse?: boolean; q?: string; flow?: string }
 
 const LOG_KEYS = ["level", "nodeType", "q", "node"] as const
+const PARTS: Part[] = ["input", "process", "output"]
 
 function parseLogFilters(params: URLSearchParams): Omit<LogsFilter, "flow" | "run"> {
   const filter: Omit<LogsFilter, "flow" | "run"> = {}
@@ -35,6 +37,13 @@ function parseLogFilters(params: URLSearchParams): Omit<LogsFilter, "flow" | "ru
     if (key === "level") {
       if (value === "warn" || value === "fail") filter.level = value
     } else filter[key] = value
+  }
+  // An attempt and a part are the open Node's, so they mean nothing without one.
+  if (filter.node) {
+    const attempt = params.get("attempt")
+    if (attempt && /^[1-9]\d*$/.test(attempt)) filter.attempt = Number(attempt)
+    const part = PARTS.find(p => p === params.get("part"))
+    if (part) filter.part = part
   }
 
   return filter
@@ -106,9 +115,14 @@ export function formatRoute(route: Route): string {
 
   const run = route.runId ? `/${encodeURIComponent(route.runId)}` : ""
 
-  const { flow, ending, days, level, nodeType, q, node } = route.filter ?? {}
+  const { flow, ending, days, level, nodeType, q, node, attempt, part } = route.filter ?? {}
 
-  return `#/runs${run}${queryOf([["flow", flow], ["ending", ending], ["days", days], ["level", level], ["nodeType", nodeType], ["q", q], ["node", node], ["tab", route.runId ? route.tab : undefined]])}`
+  return `#/runs${run}${queryOf([["flow", flow], ["ending", ending], ["days", days], ["level", level], ["nodeType", nodeType], ["q", q], ["node", node], ["attempt", attempt?.toString()], ["part", part], ["tab", route.runId ? route.tab : undefined]])}`
+}
+
+// The hash that opens a Run's Logs at a Node, and at one of its attempts and parts when given.
+export function nodeLink(runId: string, nodeId: string, attempt?: number, part?: Part): string {
+  return formatRoute({ page: "runs", runId, filter: { node: nodeId, ...(attempt && { attempt }), ...(part && { part }) } })
 }
 
 // The current Route, and a way to go to another; it follows the browser's back and forward.

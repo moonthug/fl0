@@ -29,9 +29,9 @@ export type LogPage = { items: LogEntry[]; next?: string }
 // What /ws/logs sends as lines arrive.
 export type LiveLogs = { entries: LogEntry[] }
 
-// The API's query for a filter; node only picks a line on the page, so it isn't sent.
+// The API's query for a filter; node, its attempt and part only pick a line on the page, so they aren't sent.
 export function logsQuery(filter: LogsFilter, cursor?: string): string {
-  const { node: _, ...sent } = filter
+  const { node: _, attempt: _attempt, part: _part, ...sent } = filter
   const params = new URLSearchParams(Object.entries(sent).filter(([, v]) => v) as [string, string][])
   if (cursor !== undefined) params.set("cursor", cursor)
   const query = params.toString()

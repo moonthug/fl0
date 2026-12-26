@@ -17,7 +17,10 @@ vi.mock("../lib/api.ts", () => ({
     runs: async () => ({ items: await runs(), since: "s" }),
     limits: () => new Promise(() => {}),
     run: async (id: string): Promise<RunDetail> => ({
-      ...run(id), events: [{ runId: id, seq: 1, at: "2026-12-17T09:00:00Z", kind: "node.finished", nodeId: "s", costUsd: 0.42 }],
+      ...run(id), events: [
+        { runId: id, seq: 0, at: "2026-12-17T09:00:00Z", kind: "node.started", nodeId: "s" },
+        { runId: id, seq: 1, at: "2026-12-17T09:00:00Z", kind: "node.finished", nodeId: "s", costUsd: 0.42 },
+      ],
     }),
     // The catalog and pickers read these; the Flow's tabs need none of them.
     catalog: async () => ({}), skills: async () => [], channels: async () => [],
@@ -50,7 +53,7 @@ beforeEach(() => {
     host.remove()
   }
 })
-afterEach(() => unmount())
+afterEach(() => { unmount(); vi.unstubAllGlobals() })
 
 const tab = (name: string) => [...host.querySelectorAll('[role="tab"]')].find(t => t.textContent === name) as HTMLElement
 const open = (name: string) => act(async () => tab(name).click())
@@ -111,5 +114,27 @@ describe("the Flow's Last run tab", () => {
 
     expect(tab("Last run").getAttribute("aria-selected")).toBe("true")
     expect(host.querySelector('svg[aria-label="Cost per run"]')).not.toBeNull()
+  })
+})
+
+describe("a Node's Last run tab", () => {
+  it("shows the Node panel of the Run it last ran in, as a Run's Logs tab does", async () => {
+    const asked: string[] = []
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      asked.push(url)
+
+      return new Response(JSON.stringify({ items: [{ attempt: 1, startedAt: "2026-12-17T09:00:00Z", endedAt: "2026-12-17T09:00:02Z", log: { entries: [] }, outcome: { kind: "finished", port: "out", output: { ok: true }, costUsd: 0.42 } }] }))
+    }))
+    runs.mockResolvedValue([run("r1")])
+    await render({ kind: "node", id: "s" })
+    await open("Last run")
+    await act(async () => {})
+
+    const panel = host.querySelector("[data-node-panel]")!
+    expect(panel.getAttribute("aria-label")).toBe("S, attempt 1")
+    expect([...panel.querySelectorAll('[role="tab"]')].map(t => t.textContent?.replace(/[^A-Za-z]/g, ""))).toEqual(["Input", "Process", "Output"])
+    expect(panel.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain("Output")
+    expect(asked).toContain("/api/runs/r1/nodes/s/attempts")
+    expect(host.querySelector('select[aria-label="Run"]')).not.toBeNull()
   })
 })

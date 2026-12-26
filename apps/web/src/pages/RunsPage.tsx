@@ -5,6 +5,7 @@ import { RunDetail } from "../components/RunDetail.tsx"
 import { RunCompare } from "../components/RunCompare.tsx"
 import { RunList, SIDE_BADGE } from "../components/RunList.tsx"
 import { api, type FlowSummary } from "../lib/api.ts"
+import type { Part } from "../lib/attempts.ts"
 import type { LogsFilter, RunsFilter, RunTab } from "../lib/route.ts"
 import { flowRunsKey, useRuns } from "../lib/useRuns.ts"
 
@@ -18,8 +19,8 @@ type Props = {
   // The picked Run's tab, Logs when left out.
   tab?: RunTab
   onTab?(tab: RunTab | undefined): void
-  // A row opened or closed on the picked Run's Logs, for the URL's node to follow.
-  onNode?(node: string | undefined): void
+  // A row opened or closed on the picked Run's Logs, for the URL's node to follow, with the attempt and part shown in it.
+  onNode?(node: string | undefined, at?: { attempt: number; part: Part }): void
   onSelect(runId: string | undefined): void
   onFilter?(filter: RunsFilter | undefined): void
   onCompare(ids: [string, string] | undefined): void
@@ -78,8 +79,11 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
     onFilter(Object.keys(next).length ? next : undefined)
   }
   // The Logs' filters, for the picked Run's Logs tab to start on; they stay in the URL, so a reload or a shared link shows the same.
-  const { level, q, node, nodeType } = logsFilter
-  const runLogs = useMemo(() => (level || q || node || nodeType ? { ...(level && { level }), ...(q && { q }), ...(nodeType && { nodeType }), ...(node && { node }) } : undefined), [level, q, nodeType, node])
+  const { level, q, node, nodeType, attempt, part } = logsFilter
+  const runLogs = useMemo(
+    () => (level || q || node || nodeType ? { ...(level && { level }), ...(q && { q }), ...(nodeType && { nodeType }), ...(node && { node, ...(attempt && { attempt }), ...(part && { part }) }) } : undefined),
+    [level, q, nodeType, node, attempt, part],
+  )
   // The Run's Logs tab changes Level, search and Node type in place, and the URL follows.
   const onRunLogs = (logs: Pick<LogsFilter, "level" | "q" | "nodeType">) => {
     const { level: _l, q: _q, nodeType: _t, ...rest } = filter ?? {}

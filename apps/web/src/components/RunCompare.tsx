@@ -6,10 +6,12 @@ import {
   compareRuns, deltaTone, nodeVisits, formatDelta, lineDiff, outputText, shortDuration, versionsCompareHref, versionsDiffer, versionsLabel, withLiveEvents,
   type CompareRow, type DeltaTone, type DiffLine, type NodeCompareStatus, type NodeStats, type Side, type VisitView,
 } from "../lib/runCompare.ts"
+import type { Part } from "../lib/attempts.ts"
 import type { RunTab } from "../lib/route.ts"
-import { runDurationMs } from "../lib/runList.ts"
+import { isActive, runDurationMs } from "../lib/runList.ts"
 import type { RunDetail } from "../lib/runLog.ts"
 import { useRun } from "../lib/useRun.ts"
+import { NodePanel } from "./NodePanel.tsx"
 import { RunCanvas } from "./RunCanvas.tsx"
 import { SIDE_BADGE } from "./RunList.tsx"
 import { RunTabs } from "./RunTabs.tsx"
@@ -112,7 +114,7 @@ export function RunCompare({ ids, tab, onTab, onClose }: Props) {
           <CompareTable
             rows={rows} a={a.run} b={b.run} picked={picked}
             onPick={id => setPicked(p => (p === id ? undefined : id))}
-            outputs={row => <NodeOutputs key={row.nodeId} row={row} a={a.run} b={b.run} onClose={() => setPicked(undefined)} />}
+            outputs={row => <NodeOutputs key={row.nodeId} row={row} a={a} b={b} />}
           />
         </div>
       )}
@@ -320,8 +322,41 @@ function visitText(visit: VisitView | undefined, mode: OutputMode): string | und
   return visit.output === undefined ? (mode === "message" ? visit.lastMessage : undefined) : outputText(visit.output)
 }
 
-// The picked Node in each Run, at the same visit (or a Run's last, if it had fewer), side by side; the lines that differ are lit.
-function NodeOutputs({ row, a, b, onClose }: { row: CompareRow; a: RunDetail; b: RunDetail; onClose(): void }) {
+// The picked Node in each Run, in the same Node panel as a Run's Logs, side by side and on the same part; each keeps its own attempt.
+function NodeOutputs({ row, a, b }: { row: CompareRow; a: Loaded; b: Loaded }) {
+  // Output first, as what each Run's Node gave is what a compare is for.
+  const [part, setPart] = useState<Part>("output")
+
+  return (
+    <section className="grid grid-cols-2 gap-2 font-sans" aria-label="Node outputs">
+      {SIDES.map(side => {
+        const it = side === "a" ? a : b
+        const type = row.types[side] ?? "unknown"
+
+        return (
+          <div key={side} data-side-panel={side} className="flex min-w-0 flex-col gap-1">
+            <div className="flex items-center gap-2 text-sm">
+              <SideMark side={side} />
+              <span className="font-mono font-semibold">{it.run.id.slice(0, 8)}</span>
+            </div>
+            <NodePanel
+              runId={it.run.id} nodeId={row.nodeId} label={row.label} type={type} flow={it.flow}
+              live={isActive(it.run)} version={nodeEvents(it.run, row.nodeId)}
+              part={part} onShown={(_, p) => setPart(p)}
+              outputExtra={side === "b" && <OutputDiff row={row} a={a.run} b={b.run} />}
+            />
+          </div>
+        )
+      })}
+    </section>
+  )
+}
+
+// How many of the Run's Events are the Node's, so its panel reads its attempts again as it logs or moves on.
+const nodeEvents = (run: RunDetail, nodeId: string) => run.events.filter(e => "nodeId" in e && e.nodeId === nodeId).length
+
+// B's output against A's, at the same visit (or a Run's last, if it had fewer); the lines that differ are lit.
+function OutputDiff({ row, a, b }: { row: CompareRow; a: RunDetail; b: RunDetail }) {
   const visits = useMemo(() => ({ a: nodeVisits(a.events, row.nodeId, row.types.a), b: nodeVisits(b.events, row.nodeId, row.types.b) }), [a, b, row])
   const most = Math.max(visits.a.length, visits.b.length)
   const [picked, setPicked] = useState<number>()
@@ -330,14 +365,13 @@ function NodeOutputs({ row, a, b, onClose }: { row: CompareRow; a: RunDetail; b:
   // A Run that never reached the Node has no visit to show.
   const shown = { a: Math.min(visit, visits.a.length), b: Math.min(visit, visits.b.length) }
   const text = { a: visitText(visits.a[shown.a - 1], mode), b: visitText(visits.b[shown.b - 1], mode) }
-  const diff = lineDiff(text.a ?? "", text.b ?? "")
-  const lines = { a: diff.filter(l => l.kind !== "added"), b: diff.filter(l => l.kind !== "removed") }
+  const diff = text.a === undefined && text.b === undefined ? [] : lineDiff(text.a ?? "", text.b ?? "")
 
   return (
-    <section className="flex flex-col gap-2 font-sans" aria-label="Node outputs">
-      <div className="flex items-center gap-2">
-        <h2 className="font-bold">{row.label}</h2>
-        <span className="text-sm text-base-content/50">output · {picked ? `visit ${picked}` : "last visit of each"}</span>
+    <div className="flex flex-col gap-2 border-t border-base-300 p-3" data-output-diff>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-semibold">Against A</span>
+        <span className="text-sm text-base-content/50">{picked ? `visit ${picked}` : "last visit of each"}</span>
         <span className="flex-1" />
         <div role="group" aria-label="Show" className="join rounded-box border border-base-300">
           {MODES.map(([m, label]) => (
@@ -352,42 +386,38 @@ function NodeOutputs({ row, a, b, onClose }: { row: CompareRow; a: RunDetail; b:
             ))}
           </div>
         )}
-        <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Close outputs"><X size={16} /></button>
       </div>
-      <div className="grid grid-cols-2 divide-x divide-base-300 rounded-box border border-base-300">
-        {SIDES.map(side => {
-          const run = side === "a" ? a : b
-          const at = shown[side]
-          const v = visits[side][at - 1]
+      {SIDES.map(side => {
+        const run = side === "a" ? a : b
+        const at = shown[side]
+        const v = visits[side][at - 1]
 
-          return (
-            <div key={side} data-output={side} className="min-w-0">
-              <div className="flex items-center gap-2 border-b border-base-300 px-3 py-2 text-sm" data-visit-head>
-                <SideMark side={side} />
-                <span className="font-mono font-semibold">{run.id.slice(0, 8)}</span>
-                {v && <span className="text-base-content/60">visit {at} of {visits[side].length}</span>}
-                <span className={OUTCOME[v?.status ?? "not reached"]} title={v?.reason}>{v?.reason ?? (v?.port ? `→ ${v.port}` : v?.status ?? "not reached")}</span>
-              </div>
-              {!v && <p className="p-3 font-mono text-base-content/40">—</p>}
-              {v && text[side] === undefined && (
-                <p className="flex items-center gap-2 p-3 font-mono text-sm text-base-content/50" data-no-output>
-                  <Minus size={14} aria-hidden />no output{v.reason ? ` · ${v.reason}` : ""}
-                </p>
-              )}
-              {v && text[side] !== undefined && (
-                <pre className="overflow-x-auto py-2 font-mono text-sm">
-                  {lines[side].map((line, i) => (
-                    <div key={i} className={LINE[line.kind]} data-line={line.kind}>
-                      <span className="w-10 shrink-0 select-none pr-3 text-right text-base-content/40">{i + 1}</span>
-                      <span className="whitespace-pre-wrap">{line.text}</span>
-                    </div>
-                  ))}
-                </pre>
-              )}
+        return (
+          <div key={side} className="flex flex-wrap items-center gap-2 text-sm" data-visit-head={side}>
+            <SideMark side={side} />
+            <span className="font-mono">{run.id.slice(0, 8)}</span>
+            {v && <span className="text-base-content/60">visit {at} of {visits[side].length}</span>}
+            <span className={OUTCOME[v?.status ?? "not reached"]} title={v?.reason}>{v?.reason ?? (v?.port ? `→ ${v.port}` : v?.status ?? "not reached")}</span>
+            {v && text[side] === undefined && (
+              <span className="flex items-center gap-1 font-mono text-base-content/50" data-no-output={side}>
+                <Minus size={14} aria-hidden />no output{v.reason ? ` · ${v.reason}` : ""}
+              </span>
+            )}
+          </div>
+        )
+      })}
+      {diff.length > 0 && (
+        <pre className="overflow-x-auto rounded-box border border-base-300 py-2 font-mono text-sm">
+          {diff.map((line, i) => (
+            <div key={i} className={LINE[line.kind]} data-line={line.kind}>
+              <span className="w-6 shrink-0 select-none pr-2 text-right text-base-content/40" aria-hidden>{MARK[line.kind]}</span>
+              <span className="whitespace-pre-wrap">{line.text}</span>
             </div>
-          )
-        })}
-      </div>
-    </section>
+          ))}
+        </pre>
+      )}
+    </div>
   )
 }
+
+const MARK: Record<DiffLine["kind"], string> = { same: "", removed: "−", added: "+" }
