@@ -113,6 +113,7 @@ const COMMENT = [
   "**Evidence:**",
   "````text\n1 test failed: quiet.test.ts\n````",
   "**Suggested fix:** Print nothing when --quiet is given, as a person or a person can say.",
+  "**Open where it failed:** `#/runs/run-0001?node=checks&attempt=1&part=process`, after fl0's address",
   "An agent's guess from Run `run-0001`, not an answer or a decision: check it before acting on it.",
 ].join("\n\n")
 
