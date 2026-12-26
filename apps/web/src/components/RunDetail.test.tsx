@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Flow } from "@fl0/graph"
 import type { LimitChange, LimitsInForce, RunFlow, SetLimitsResult } from "../lib/api.ts"
+import type { Attempt } from "../lib/attempts.ts"
 import { emptyFlow } from "../lib/draft.ts"
 import type { LogPage, NodeLine } from "../lib/logs.ts"
 import type { RunSummary } from "../lib/runLog.ts"
@@ -32,6 +33,11 @@ vi.mock("../lib/api.ts", () => ({
 
 const logs = vi.fn<(filter?: LogsFilter) => Promise<LogPage>>()
 vi.mock("../lib/logs.ts", async importOriginal => ({ ...(await importOriginal<typeof import("../lib/logs.ts")>()), fetchLogs: (filter: LogsFilter) => logs(filter) }))
+
+const attemptsOf = vi.fn<(runId: string, nodeId: string) => Promise<Attempt[]>>()
+vi.mock("../lib/attempts.ts", async importOriginal => ({ ...(await importOriginal<typeof import("../lib/attempts.ts")>()), fetchAttempts: (runId: string, nodeId: string) => attemptsOf(runId, nodeId) }))
+const ran = (n: number, kind: Attempt["outcome"]["kind"], text: string): Attempt => ({ attempt: n, startedAt: "2026-12-17T10:00:00.000Z", log: { entries: [{ kind: "output", stream: "stdout", text, at: "2026-12-17T10:00:01.000Z" }] }, outcome: { kind } })
+beforeEach(() => { attemptsOf.mockImplementation(async (_, nodeId) => (nodeId === "build" ? [ran(1, "failed", "tests red")] : nodeId === "plan" ? [ran(1, "finished", "planned")] : [])) })
 
 const canvasProps = vi.fn()
 vi.mock("./RunCanvas.tsx", () => ({
@@ -405,12 +411,13 @@ describe("RunDetail", () => {
   it("opens a failed Run with its failing Node's row open and scrolled to", async () => {
     await mount()
     failedRun()
+    await act(async () => {})
     const build = row("build")!
     expect(build.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("true")
     expect(build.dataset.highlight).toBe("true")
     expect(scrolled).toHaveBeenCalled()
     // The Node log drawer's content, in the row: what the Node's attempt did.
-    expect(build.querySelector(":scope > div")?.textContent).toContain("failed")
+    expect(build.querySelector(":scope > div")?.textContent).toContain("tests red")
     expect(row("plan")!.querySelector(":scope > div")).toBeNull()
     expect(row("plan")!.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("false")
   })
@@ -517,6 +524,7 @@ describe("RunDetail", () => {
     await act(async () => {})
     expect(expanded("ask")).toBe("true")
     expect(row("ask")!.textContent).toContain("not reached")
+    await act(async () => {})
     expect(row("ask")!.textContent).toContain("Not reached in this Run.")
   })
 
@@ -592,6 +600,7 @@ describe("a Node's row on the Logs tab", () => {
   )
 
   it("shows the newest attempt first, and another when it is picked", async () => {
+    attemptsOf.mockImplementation(async (_, nodeId) => (nodeId === "build" ? [ran(1, "retrying", "first try"), ran(2, "running", "second try")] : []))
     await replay()
     expect(detail("build").textContent).toContain("second try")
     expect(detail("build").textContent).not.toContain("first try")
@@ -602,6 +611,7 @@ describe("a Node's row on the Logs tab", () => {
   it("says so when the Run never reached the Node", async () => {
     await replay()
     toggle("ship")
+    await act(async () => {})
     expect(detail("ship").textContent).toContain("Not reached in this Run.")
   })
 

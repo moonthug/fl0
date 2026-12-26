@@ -1,4 +1,4 @@
-import type { HumanAnswer } from "@fl0/graph"
+import type { Flow, HumanAnswer } from "@fl0/graph"
 import { Search } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { LimitsInForce } from "../lib/api.ts"
@@ -9,7 +9,8 @@ import { isLive, type RunOverlay } from "../lib/runOverlay.ts"
 import { useLogs } from "../lib/useLogs.ts"
 import { AnswerControls } from "./AnswerControls.tsx"
 import { sendAnswer } from "./HumanQuestions.tsx"
-import { NodeLogDetail } from "./NodeLogDetail.tsx"
+import { NodeLimits } from "./NodeLimits.tsx"
+import { NodePanel } from "./NodePanel.tsx"
 import { NODE_TYPES, NodeRow, Picker, type RowLine } from "./LogRows.tsx"
 
 // What a Run's Logs tab filters by, kept in the URL.
@@ -25,6 +26,8 @@ type Props = {
   focus?: { id: string; n: number }
   // The Flow's Nodes, so a picked Node the Run never reached still gets a row.
   flowNodes?: { id: string; label?: string; type: string }[]
+  // The Flow the Run ran, so a Node's Output names where it went and its schema.
+  flow?: Flow
   // The level, search and Node type from the URL; following another link to the Run changes them.
   level?: LogsFilter["level"]
   q?: string
@@ -44,11 +47,14 @@ function liveNode(overlay: RunOverlay): string | undefined {
   return (going ?? overlay.steps.at(-1))?.nodeId
 }
 
+// How many of the Run's Events are the Node's, so its attempts are read again as it logs or moves on.
+const nodeEvents = (events: RunEventView[], nodeId: string) => events.filter(e => "nodeId" in e && e.nodeId === nodeId).length
+
 const failedNode = (overlay: RunOverlay) => overlay.steps.findLast(s => s.status.kind === "failed")?.nodeId
 
 // One Run's Node rows, as the Logs page draws them; any row opens in place to what the Node did.
 // The open row is the live Node while the Run goes, else the one that failed; a row picked by hand or on the canvas stays open until the live Node moves on or the Run fails.
-export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, level: urlLevel, q: urlQ, nodeType: urlNodeType, onFilter, onOpen = () => {}, replayed = true }: Props) {
+export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, flow, level: urlLevel, q: urlQ, nodeType: urlNodeType, onFilter, onOpen = () => {}, replayed = true }: Props) {
   const fromUrl: RunLogsFilter = { level: urlLevel, q: urlQ, nodeType: urlNodeType }
   const [shown, setShown] = useState(fromUrl)
   // Another link to this Run brings its own filters, which replace those set here.
@@ -145,15 +151,10 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
               <NodeRow key={node.nodeId} runId={run.id} node={node} picked={chosen ? chosen.picked === true && node.nodeId === chosen.id : node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => { const id = node.nodeId === open ? undefined : node.nodeId; setChosen({ id }); onOpen(id) }}>
                 {/* Keyed by the question, so an answer typed for one never carries over to the next pass's. */}
                 {question && <NodeQuestion key={`${question.nodeId}/${question.until}/${question.question}`} q={question} />}
-                <NodeLogDetail
-                  nodeId={node.nodeId}
-                  attempts={nodeAttempts(events, node.nodeId)}
-                  attemptsUsed={passAttempts(events, node.nodeId)}
-                  totalUsd={nodeSpentUsd(events, node.nodeId)}
-                  limits={limits?.nodes[node.nodeId] && limits}
-                  finished={!live}
-                  onLimitsChanged={onLimitsChanged}
-                />
+                {limits?.nodes[node.nodeId] && (
+                  <NodeLimits key={`${limits.runId}:${node.nodeId}`} runId={limits.runId} nodeId={node.nodeId} limits={limits.nodes[node.nodeId]!} spentUsd={nodeAttempts(events, node.nodeId).at(-1)?.costUsd ?? 0} totalUsd={nodeSpentUsd(events, node.nodeId)} attemptsUsed={passAttempts(events, node.nodeId)} finished={!live} onChanged={onLimitsChanged} />
+                )}
+                {node.nodeId === open && <NodePanel runId={run.id} nodeId={node.nodeId} label={node.label} type={node.type} flow={flow} live={live} version={nodeEvents(events, node.nodeId)} />}
               </NodeRow>
             )
           })}
