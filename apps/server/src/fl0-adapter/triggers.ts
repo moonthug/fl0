@@ -2,7 +2,7 @@ import { NOT_STARTED, processMemory, type TriggerDef, type TriggerMemory } from 
 import type { RunSummary } from "@fl0/db"
 import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
-import { FINISHED, Run, endSeqOf, runShower, setGoingBy, type Fl0Sources } from "./runs.ts"
+import { FINISHED, Run, endSeqOf, failedAtOf, runShower, setGoingBy, type Fl0Sources } from "./runs.ts"
 
 export type TriggerDeps = { sources: () => Fl0Sources; onError: (trigger: string, error: unknown) => void; now: () => number }
 
@@ -127,7 +127,8 @@ export function fl0Triggers(deps: TriggerDeps) {
       return {
         offer: run => {
           if (c.flow !== undefined && run.flowId !== c.flow) return undefined
-          const payload = payloadOf(show(run))
+          const failedAt = run.status === "succeeded" ? undefined : failedAtOf(run.id, log.read(run.id))
+          const payload = payloadOf({ ...show(run), ...(failedAt && { failedAt }) })
           if (payload === undefined || (listener !== undefined && setGoingBy(log, listener, run.id))) return undefined
 
           return { payload }

@@ -401,6 +401,37 @@ describe("the fl0 adapter's triggers", () => {
     expect(s.errors).toEqual([])
   })
 
+  it("run.finished links to where a Run went wrong: the failed Node's last attempt, on its Process, as the web app's links do", async () => {
+    const s = setUp()
+    const w = watch(s.fl0, "run.finished")
+    await begin()
+    s.start("a/1", "widgets")
+    s.log.append({ kind: "node.started", runId: "a/1", nodeId: "build" })
+    s.log.append({ kind: "node.retrying", runId: "a/1", nodeId: "build", attempt: 1, cause: "script", delaySec: 0, reason: "red" })
+    s.log.append({ kind: "node.started", runId: "a/1", nodeId: "build" })
+    s.log.append({ kind: "node.failed", runId: "a/1", nodeId: "build", reason: "red" })
+    s.finish("a/1", "failed", { reason: "build failed" })
+    // A gate that went red finishes, and the Run ends at a failed End: its last Node started is where it went wrong.
+    s.start("b", "widgets")
+    s.log.append({ kind: "node.started", runId: "b", nodeId: "plan" })
+    s.log.append({ kind: "node.finished", runId: "b", nodeId: "plan", output: {}, costUsd: 0 })
+    s.log.append({ kind: "node.started", runId: "b", nodeId: "checks" })
+    s.log.append({ kind: "node.finished", runId: "b", nodeId: "checks", output: {}, port: "fail", costUsd: 0 })
+    s.finish("b", "failed", { reason: "the checks failed" })
+    s.start("c", "widgets")
+    s.log.append({ kind: "node.started", runId: "c", nodeId: "build" })
+    s.log.append({ kind: "node.finished", runId: "c", nodeId: "build", output: {}, costUsd: 0 })
+    s.finish("c")
+    await look()
+
+    expect(w.fired.map(p => p.run.failedAt)).toEqual([
+      { node: "build", attempt: 2, link: "#/runs/a%2F1?node=build&attempt=2&part=process" },
+      { node: "checks", attempt: 1, link: "#/runs/b?node=checks&attempt=1&part=process" },
+      undefined,
+    ])
+    w.stop()
+  })
+
   it("run.finished honours its Flow, status and ending filters", async () => {
     const s = setUp()
     const w = watch(s.fl0, "run.finished", { flow: "widgets", status: "failed, stuck", ending: "BUDGET" })

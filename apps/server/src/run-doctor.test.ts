@@ -160,6 +160,15 @@ describe("run-doctor", () => {
     expect(s.onTicket()).toEqual([])
   })
 
+  it("is handed a link to the failed Node's last attempt, for its comment to point at", async () => {
+    s.ends("run-0001", TICKET)
+    await s.look()
+
+    const doctor = s.log.runs({ flowId: flowJson.id })[0]!
+    const started = s.log.read(doctor.id).find(e => e.kind === "run.started") as { trigger?: { run?: { failedAt?: unknown } } }
+    expect(started.trigger?.run?.failedAt).toEqual({ node: "checks", attempt: 1, link: "#/runs/run-0001?node=checks&attempt=1&part=process" })
+  })
+
   it("shows the agent the red gate's output, and no person's name", async () => {
     s.ends("run-0001", TICKET)
     await s.look()
