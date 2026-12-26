@@ -73,7 +73,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const mount = async (attempts: Attempt[], props: { version?: number; live?: boolean } = {}) => {
+const mount = async (attempts: Attempt[], props: Partial<Parameters<typeof NodePanel>[0]> = {}) => {
   answer = attempts
   await act(async () => root.render(<NodePanel runId="r1" nodeId="review" label="Code review" type="agent" flow={flow} {...props} />))
 }
@@ -335,5 +335,61 @@ describe("NodePanel", () => {
     act(() => tab("Output").click())
     await act(async () => button("copy").click())
     expect(JSON.parse(writeText.mock.calls[1]![0])).toMatchObject({ kind: "failed" })
+  })
+
+  it("opens at the attempt and the part a link names", async () => {
+    await mount([failed(1), failed(2), failed(3)], { attempt: 2, part: "input" })
+    expect(host.querySelector("[data-node-panel]")!.getAttribute("aria-label")).toBe("Code review, attempt 2")
+    expect(selected()).toContain("Input")
+    expect(part().textContent).toContain("Review PROJ-2")
+  })
+
+  it("opens the latest attempt when the one linked to isn't there", async () => {
+    await mount([failed(1), failed(2), failed(3)], { attempt: 7, part: "output" })
+    expect(host.querySelector("[data-node-panel]")!.getAttribute("aria-label")).toBe("Code review, attempt 3")
+    expect(selected()).toContain("Output")
+  })
+
+  it("follows a part given from outside, and says which part and attempt it moved to", async () => {
+    const onShown = vi.fn()
+    await mount([failed(1), failed(2), failed(3)], { part: "input", onShown })
+    expect(selected()).toContain("Input")
+    await mount([failed(1), failed(2), failed(3)], { part: "output", onShown })
+    expect(selected()).toContain("Output")
+    expect(onShown).not.toHaveBeenCalled()
+    // A part tab names no attempt, so the panel still follows the latest.
+    act(() => tab("Process").click())
+    expect(onShown).toHaveBeenLastCalledWith(undefined, "process")
+    act(() => host.querySelectorAll<HTMLButtonElement>('[aria-label="Attempt"] button')[0]!.click())
+    expect(onShown).toHaveBeenLastCalledWith(1, "process")
+    act(() => tab("Input").click())
+    expect(onShown).toHaveBeenLastCalledWith(1, "input")
+  })
+
+  it("moves on to a retry's new attempt after a part tab was clicked on the running one", async () => {
+    const running = (n: number): Attempt => ({ attempt: n, startedAt: start, log: { entries: reviewLog(n).slice(0, 1) }, outcome: { kind: "running" } })
+    await mount([running(1)], { version: 1, live: true })
+    act(() => tab("Input").click())
+    await mount([{ ...failed(1), outcome: { kind: "retrying", reason: "red", costUsd: 0 } }, running(2)], { version: 2, live: true })
+    expect(host.querySelector("[data-node-panel]")!.getAttribute("aria-label")).toBe("Code review, attempt 2")
+  })
+
+  it("copies a link to the attempt and part shown, only where asked to", async () => {
+    await mount([failed(1), failed(2), failed(3)])
+    expect([...host.querySelectorAll("button")].some(b => b.textContent === "copy link")).toBe(false)
+    const writeText = vi.fn(async () => {})
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true })
+    await mount([failed(1), failed(2), failed(3)], { linkable: true })
+    act(() => host.querySelectorAll<HTMLButtonElement>('[aria-label="Attempt"] button')[1]!.click())
+    act(() => tab("Input").click())
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "copy link")!.click())
+    expect(writeText).toHaveBeenLastCalledWith(`${location.origin}${location.pathname}#/runs/r1?node=review&attempt=2&part=input`)
+  })
+
+  it("shows what it is given under the Output part, and only there", async () => {
+    await mount([failed(1), failed(2), failed(3)], { outputExtra: <p data-extra>against A</p> })
+    expect(host.querySelector("[data-extra]")).toBeNull()
+    act(() => tab("Output").click())
+    expect(part().querySelector("[data-extra]")!.textContent).toBe("against A")
   })
 })

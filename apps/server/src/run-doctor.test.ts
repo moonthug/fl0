@@ -113,6 +113,7 @@ const COMMENT = [
   "**Evidence:**",
   "````text\n1 test failed: quiet.test.ts\n````",
   "**Suggested fix:** Print nothing when --quiet is given, as a person or a person can say.",
+  "**Open where it failed:** `#/runs/run-0001?node=checks&attempt=1&part=process`, after fl0's address",
   "An agent's guess from Run `run-0001`, not an answer or a decision: check it before acting on it.",
 ].join("\n\n")
 
@@ -121,6 +122,8 @@ describe("run-doctor", () => {
   beforeEach(async () => {
     // A Run sets these for its gates, which would send the stub gh calls it doesn't answer.
     for (const name of ["FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION"]) vi.stubEnv(name, "")
+    // fl0's own address would add a url beside the link the tests expect.
+    vi.stubEnv("FL0_URL", "")
     vi.useFakeTimers()
     s = await setup()
   })
@@ -158,6 +161,15 @@ describe("run-doctor", () => {
     expect(await s.look()).toEqual(["succeeded"])
     expect(s.onPr()).toEqual([COMMENT])
     expect(s.onTicket()).toEqual([])
+  })
+
+  it("is handed a link to the failed Node's last attempt, for its comment to point at", async () => {
+    s.ends("run-0001", TICKET)
+    await s.look()
+
+    const doctor = s.log.runs({ flowId: flowJson.id })[0]!
+    const started = s.log.read(doctor.id).find(e => e.kind === "run.started") as { trigger?: { run?: { failedAt?: unknown } } }
+    expect(started.trigger?.run?.failedAt).toEqual({ node: "checks", attempt: 1, link: "#/runs/run-0001?node=checks&attempt=1&part=process" })
   })
 
   it("shows the agent the red gate's output, and no person's name", async () => {

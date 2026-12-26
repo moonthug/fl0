@@ -3,6 +3,7 @@ import { useRef } from "react"
 import { FolderBadge } from "./components/FolderBadge.tsx"
 import { HumanQuestions } from "./components/HumanQuestions.tsx"
 import { NavTabs } from "./components/NavTabs.tsx"
+import type { Part } from "./lib/attempts.ts"
 import { useRoute, type FlowsView, type Route, type RunsFilter } from "./lib/route.ts"
 import { useFolder } from "./lib/useFolder.ts"
 import { useRuns } from "./lib/useRuns.ts"
@@ -69,7 +70,7 @@ export function App() {
               // A changed filter replaces the entry, so back leaves the page instead of undoing each filter.
               onFilter={filter => go({ page: "runs", runId: route.runId, filter, tab: route.tab }, true)}
               // An open Node is on the Logs tab, and opening rows replaces the entry so back still leaves the Run.
-              onNode={node => go({ page: "runs", runId: route.runId, filter: withNode(route.filter, node) }, true)}
+              onNode={(node, at) => go({ page: "runs", runId: route.runId, filter: withNode(route.filter, node, at) }, true)}
               onCompare={compare => go(compare ? { page: "runs", compare } : runsAsLeft())}
               nav={nav}
             />
@@ -80,13 +81,14 @@ export function App() {
   )
 }
 
+// The attempt and part are the Node's, so they go with it.
 function withoutNode(filter: RunsFilter | undefined): RunsFilter | undefined {
   if (!filter?.node) return filter
-  const { node: _node, ...rest } = filter
+  const { node: _node, attempt: _attempt, part: _part, ...rest } = filter
 
   return Object.keys(rest).length ? rest : undefined
 }
 
-function withNode(filter: RunsFilter | undefined, node: string | undefined): RunsFilter | undefined {
-  return node ? { ...filter, node } : withoutNode(filter)
+function withNode(filter: RunsFilter | undefined, node: string | undefined, at?: { attempt?: number; part: Part }): RunsFilter | undefined {
+  return node ? { ...withoutNode(filter), node, ...(at?.attempt && { attempt: at.attempt }), ...(at && { part: at.part }) } : withoutNode(filter)
 }

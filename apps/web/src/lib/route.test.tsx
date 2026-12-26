@@ -2,7 +2,7 @@
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { formatRoute, parseRoute, useRoute, type Route } from "./route.ts"
+import { formatRoute, nodeLink, parseRoute, useRoute, type Route } from "./route.ts"
 
 // So act() flushes React's work in this test environment.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -38,6 +38,12 @@ describe("parseRoute", () => {
     ["#/settings/x", { page: "flows", view: {} }],
     ["#/runs?level=fail&nodeType=agent&q=PROJ&node=tests", { page: "runs", filter: { level: "fail", nodeType: "agent", q: "PROJ", node: "tests" } }],
     ["#/runs?level=bogus", { page: "runs" }],
+    ["#/runs/r1?node=review&attempt=3&part=input", { page: "runs", runId: "r1", filter: { node: "review", attempt: 3, part: "input" } }],
+    ["#/runs/r1?node=review&attempt=0&part=logs", { page: "runs", runId: "r1", filter: { node: "review" } }],
+    ["#/runs/r1?node=review&attempt=1.5&part=output", { page: "runs", runId: "r1", filter: { node: "review", part: "output" } }],
+    ["#/runs/r1?node=review&attempt=x", { page: "runs", runId: "r1", filter: { node: "review" } }],
+    // An attempt and a part are a Node's, so without one they mean nothing.
+    ["#/runs/r1?attempt=3&part=input", { page: "runs", runId: "r1" }],
     // The Logs page's addresses, from before it joined the Runs page, in old links.
     ["#/logs", { page: "runs" }],
     ["#/logs?flow=f&level=warn&nodeType=agent&q=x", { page: "runs", filter: { flow: "f", level: "warn", nodeType: "agent", q: "x" } }],
@@ -66,6 +72,7 @@ describe("formatRoute", () => {
     { page: "runs", filter: { flow: "ticket-to-pr", level: "warn", nodeType: "script", q: "out of tries & more", node: "code-review" } },
     { page: "runs", runId: "r1", filter: { flow: "ticket-to-pr", ending: "budget spent", days: "30", level: "fail" } },
     { page: "runs", compare: ["a", "b"], tab: "flow" },
+    { page: "runs", runId: "r1", filter: { node: "review", attempt: 3, part: "input" } },
   ])("is read back by parseRoute: %j", route => {
     expect(parseRoute(formatRoute(route))).toEqual(route)
   })
@@ -79,6 +86,11 @@ describe("formatRoute", () => {
 
   it("keeps the open Node in the query", () => {
     expect(formatRoute({ page: "runs", runId: "abc", filter: { node: "x y" } })).toBe("#/runs/abc?node=x+y")
+  })
+
+  it("links to a Node at an attempt and a part", () => {
+    expect(nodeLink("r 1", "review", 3, "input")).toBe("#/runs/r%201?node=review&attempt=3&part=input")
+    expect(nodeLink("r1", "review")).toBe("#/runs/r1?node=review")
   })
 
   it("keeps the Logs filters in the hash's query, so a filtered view is a link", () => {

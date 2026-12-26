@@ -2,6 +2,7 @@
 import { act, type ReactNode } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { Part } from "./lib/attempts.ts"
 import type { FlowsView, RunsFilter, RunTab } from "./lib/route.ts"
 import type { Folder } from "./lib/folder.ts"
 import type { RunSummary } from "./lib/runLog.ts"
@@ -16,7 +17,7 @@ let runs: RunSummary[] = []
 let folder: Folder | undefined
 let editor: { flowId?: string; onFlow(id: string | undefined): void } | undefined
 let flowsPage: { view: FlowsView; onView(view: FlowsView): void } | undefined
-let runsPage: { filter?: RunsFilter; runId?: string; compare?: [string, string]; tab?: RunTab; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined): void; onFilter(filter: RunsFilter | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
+let runsPage: { filter?: RunsFilter; runId?: string; compare?: [string, string]; tab?: RunTab; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined, at?: { attempt?: number; part: Part }): void; onFilter(filter: RunsFilter | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void } | undefined
 
 vi.mock("./lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
 vi.mock("./lib/useFolder.ts", () => ({ useFolder: () => folder }))
@@ -34,7 +35,7 @@ vi.mock("./pages/FlowsPage.tsx", () => ({
   },
 }))
 vi.mock("./pages/RunsPage.tsx", () => ({
-  RunsPage: (props: { runId?: string; compare?: [string, string]; tab?: RunTab; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined): void; onFilter(filter: RunsFilter | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void; nav: ReactNode }) => {
+  RunsPage: (props: { runId?: string; compare?: [string, string]; tab?: RunTab; onTab(tab: RunTab | undefined): void; onNode(node: string | undefined, at?: { attempt?: number; part: Part }): void; onFilter(filter: RunsFilter | undefined): void; onSelect(id: string | undefined): void; onCompare(ids: [string, string] | undefined): void; nav: ReactNode }) => {
     runsPage = props
     return <main data-page="runs">{props.nav}</main>
   },
@@ -169,6 +170,18 @@ describe("App", () => {
     act(() => runsPage!.onNode(undefined))
     expect(location.hash).toBe("#/runs/r1")
     expect(history.length).toBe(entries)
+  })
+
+  it("keeps the attempt and part picked in an open Node in the URL, and drops them with the Node", () => {
+    mount("#/runs/r1?node=build&attempt=3&part=input")
+    expect(runsPage?.filter).toEqual({ node: "build", attempt: 3, part: "input" })
+    act(() => runsPage!.onNode("build", { attempt: 2, part: "output" }))
+    expect(location.hash).toBe("#/runs/r1?node=build&attempt=2&part=output")
+    act(() => runsPage!.onNode("plan"))
+    expect(location.hash).toBe("#/runs/r1?node=plan")
+    act(() => runsPage!.onNode("build", { attempt: 1, part: "process" }))
+    act(() => runsPage!.onNode(undefined))
+    expect(location.hash).toBe("#/runs/r1")
   })
 
   it("keeps the Run's other filters when a Node opens", () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { compareRuns, deltaTone, formatDelta, lineDiff, nodeStats, nodeVisits, outputText, versionsCompareHref, withLiveEvents, versionsDiffer, versionsLabel } from "./runCompare.ts"
+import { compareRuns, deltaTone, formatDelta, lineDiff, nodeStats, nodeVisits, outputText, visitOfAttempt, versionsCompareHref, withLiveEvents, versionsDiffer, versionsLabel } from "./runCompare.ts"
 import type { RunDetail, RunEventView } from "./runLog.ts"
 
 let seq = 0
@@ -142,6 +142,8 @@ describe("nodeVisits", () => {
       { status: "failed", reason: "out of tries", lastMessage: "Pages break." },
     ])
     expect(nodeVisits(events, "review")).toHaveLength(nodeStats(events, "review").visits)
+    // Attempts count every start, as the attempts API does; a retry's attempts share their visit.
+    expect([1, 2, 3, 4].map(n => visitOfAttempt(events, "review", n))).toEqual([1, 2, 2, undefined])
   })
 })
 

@@ -5,7 +5,7 @@ import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { edgeReads, inputContext } from "../lib/templateSuggest.ts"
 import type { FlowPatch, RestoredFrom } from "../lib/draft.ts"
-import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type NodeLog, type RunSummary } from "../lib/runLog.ts"
+import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type RunSummary } from "../lib/runLog.ts"
 import { isActive } from "../lib/runList.ts"
 import {
   checkFlowId, checkId, DEFAULT_BRANCH, descriptionOf, edgeFields, flowFields, flowIssues, issuesFor, labelOf, nodeFields, shownFields, type Field, type FlowField,
@@ -18,7 +18,7 @@ import { SuggestButton } from "./SuggestButton.tsx"
 import { ChannelPicker } from "./ChannelPicker.tsx"
 import { InfoTip } from "./InfoTip.tsx"
 import { NodeRunLimits } from "./NodeLimits.tsx"
-import { NodeLogView } from "./NodeLogView.tsx"
+import { NodePanel } from "./NodePanel.tsx"
 import { RunHistoryChart } from "./RunHistoryChart.tsx"
 import { FieldLegend } from "./FieldLegend.tsx"
 import { SkillPicker } from "./SkillPicker.tsx"
@@ -260,7 +260,7 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
     )
   }
 
-  if (tab === "run") return <NodeRun flowId={flow.id} nodeId={node.id} />
+  if (tab === "run") return <NodeRun flow={flow} nodeId={node.id} label={node.label || node.id} type={node.type} />
   if (tab === "output") {
     const output = fields.find(f => f.key === "output")
     return output
@@ -367,14 +367,14 @@ type Loaded =
   | { state: "loading" }
   | { state: "error"; message: string }
   | { state: "none" }
-  | { state: "run"; runs: RunSummary[]; run: RunSummary; attempts: NodeLog[] }
+  | { state: "run"; runs: RunSummary[]; run: RunSummary; ran: boolean }
 
-// The selected node's logs, or its agent transcript: from the newest Run it ran in, or the Run picked; fetched afresh on selection or refresh.
-function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
+// The selected node in the newest Run it ran in, or the Run picked, in the same Node panel as a Run's Logs; fetched afresh on selection or refresh.
+function NodeRun({ flow, nodeId, label, type }: { flow: Flow; nodeId: string; label: string; type: string }) {
+  const flowId = flow.id
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" })
   const [refresh, setRefresh] = useState(0)
   const [pickedRun, setPickedRun] = useState<string>()
-  const [pickedAttempt, setPickedAttempt] = useState<number>()
 
   useEffect(() => {
     let live = true
@@ -389,7 +389,7 @@ function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
         ? { run: picked, attempts: nodeAttempts(await read(picked.id), nodeId) }
         : await newestNodeRun(runs, nodeId, read)
 
-      return { state: "run", runs, ...(found ?? { run: runs[0]!, attempts: [] }) }
+      return { state: "run", runs, run: found?.run ?? runs[0]!, ran: Boolean(found?.attempts.length) }
     })()
       .catch((err: Error): Loaded => ({ state: "error", message: err.message }))
       .then(next => live && setLoaded(next))
@@ -401,18 +401,13 @@ function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
   if (loaded.state === "error") return <div role="alert" className="alert alert-error alert-soft text-sm">Could not load runs: {loaded.message}</div>
   if (loaded.state === "none") return <LastRun />
 
-  const { runs, run, attempts } = loaded
+  const { runs, run, ran } = loaded
   const latest = runs[0]!
-  const index = Math.min(pickedAttempt ?? attempts.length - 1, attempts.length - 1)
-  const pick = (id: string) => {
-    setPickedRun(id)
-    setPickedAttempt(undefined)
-  }
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center gap-2 text-xs">
-        <select className="select select-xs min-w-0 flex-1" aria-label="Run" value={run.id} onChange={e => pick(e.target.value)}>
+        <select className="select select-xs min-w-0 flex-1" aria-label="Run" value={run.id} onChange={e => setPickedRun(e.target.value)}>
           {runs.map((r, i) => (
             <option key={r.id} value={r.id}>{runLabel(r, i === 0)}</option>
           ))}
@@ -424,27 +419,8 @@ function NodeRun({ flowId, nodeId }: { flowId: string; nodeId: string }) {
       {!pickedRun && run.id !== latest.id && (
         <p className="text-xs opacity-60">From an earlier Run: the latest Run (<code>{latest.id.slice(0, 8)}</code>, {latest.status}) has not reached this node.</p>
       )}
-      {attempts.length > 1 && (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="opacity-60">Attempt</span>
-          <div role="group" aria-label="Attempt" className="join">
-            {attempts.map((attempt, i) => (
-              <button
-                key={i}
-                type="button"
-                className={i === index ? "join-item btn btn-xs btn-primary" : "join-item btn btn-xs btn-ghost"}
-                title={attempt.status.kind}
-                aria-pressed={i === index}
-                onClick={() => setPickedAttempt(i)}
-              >
-                {i + 1}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-      {attempts.length
-        ? <NodeLogView log={attempts[index]!} />
+      {ran
+        ? <NodePanel key={`${run.id}:${nodeId}`} version={refresh} runId={run.id} nodeId={nodeId} label={label} type={type} flow={flow} live={isActive(run)} />
         : <Empty title="Not in this Run">{pickedRun ? "This node did not run in this Run." : `This node did not run in the Flow's last ${runs.length} Runs.`}</Empty>}
     </div>
   )

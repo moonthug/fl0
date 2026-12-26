@@ -108,7 +108,7 @@
       "op": "redact",
       "args": {
         "run": "{{trigger.run.id}}",
-        "text": "**Run doctor: a Run of `{{trigger.run.flow}}` failed at `{{nodes.diagnose.output.node}}`**\n\n**Likely cause:** {{nodes.diagnose.output.cause}}\n\n**Evidence:**\n\n````text\n{{nodes.diagnose.output.evidence}}\n````\n\n**Suggested fix:** {{nodes.diagnose.output.fix}}\n\nAn agent's guess from Run `{{trigger.run.id}}`, not an answer or a decision: check it before acting on it."
+        "text": "**Run doctor: a Run of `{{trigger.run.flow}}` failed at `{{nodes.diagnose.output.node}}`**\n\n**Likely cause:** {{nodes.diagnose.output.cause}}\n\n**Evidence:**\n\n````text\n{{nodes.diagnose.output.evidence}}\n````\n\n**Suggested fix:** {{nodes.diagnose.output.fix}}\n\n**Open where it failed:** `{{trigger.run.failedAt.link}}`, after fl0's address\n\nAn agent's guess from Run `{{trigger.run.id}}`, not an answer or a decision: check it before acting on it."
       }
     },
     {

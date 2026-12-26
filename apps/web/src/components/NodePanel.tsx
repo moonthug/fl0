@@ -1,5 +1,6 @@
 import type { Flow } from "@fl0/graph"
-import { useEffect, useState, type KeyboardEvent } from "react"
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react"
+import { nodeLink } from "../lib/route.ts"
 import { useAttemptLog } from "../lib/useAttemptLog.ts"
 import { asTranscript, fetchAttempts, firstPart, processRows, type Attempt, type Outcome, type Part } from "../lib/attempts.ts"
 import { TypeChip } from "./LogRows.tsx"
@@ -37,24 +38,40 @@ type Props = {
   live?: boolean
   // Changes when the Node logs or moves on, so its attempts are read again.
   version?: number
+  // The attempt and part to open on, as a link names them; a missing attempt falls back to the latest.
+  attempt?: number
+  part?: Part
+  // A part picked here, and the attempt when one was picked or linked to; without one the panel follows the latest.
+  onShown?(attempt: number | undefined, part: Part): void
+  // Offers a link to the attempt and part shown, where the page has an address for it.
+  linkable?: boolean
+  // Shown under the Output part, such as Compare's diff against the other Run.
+  outputExtra?: ReactNode
   // Opens another Node's row at its Output, from a value traced to it in the Input.
   onTrace?(nodeId: string): void
   // Whether that Node has a row to open.
   canTrace?(nodeId: string): boolean
-  // The part an attempt opens on, in place of the one its outcome picks, as when traced here.
-  initialPart?: Part
   // The Run's trigger payload, for links from trigger.* values.
   trigger?: unknown
 }
 
 // A Node's attempts in a Run, one at a time, as Input, Process and Output (design node-attempt, layout i · Tabs).
-export function NodePanel({ runId, nodeId, label, type, flow, live = false, version = 0, onTrace, canTrace, initialPart, trigger }: Props) {
+export function NodePanel({ runId, nodeId, label, type, flow, live = false, version = 0, attempt: wanted, part: given, onShown, linkable = false, outputExtra, onTrace, canTrace, trigger }: Props) {
   const [attempts, setAttempts] = useState<Attempt[]>()
   const [error, setError] = useState<string>()
+  // The attempt picked here, by number; until then the one asked for, else the latest.
   const [picked, setPicked] = useState<number>()
   // The part shown, picked once per attempt, so a Node finishing doesn't move the reader off it.
   const [shown, setShown] = useState<{ attempt: number; part: Part }>()
   const [copied, setCopied] = useState<"done" | "failed">()
+  const [linked, setLinked] = useState<"done" | "failed">()
+  // An attempt or part asked for afresh, by a link or the panel beside this one, replaces what was picked here.
+  const [asked, setAsked] = useState({ wanted, given })
+  if (asked.wanted !== wanted || asked.given !== given) {
+    if (asked.wanted !== wanted) setPicked(undefined)
+    if (given && asked.given !== given) setShown(s => s && { ...s, part: given })
+    setAsked({ wanted, given })
+  }
   // Bumped by retry, to read the attempts again after a failed read.
   const [again, setAgain] = useState(0)
 
@@ -68,7 +85,8 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
     return () => { gone = true }
   }, [runId, nodeId, version, again])
 
-  const index = attempts ? Math.min(picked ?? attempts.length - 1, attempts.length - 1) : -1
+  const found = attempts?.findIndex(a => a.attempt === (picked ?? wanted)) ?? -1
+  const index = attempts ? (found >= 0 ? found : attempts.length - 1) : -1
   const attempt = attempts?.[index]
   const following = live && (attempt?.outcome.kind === "running" || attempt?.outcome.kind === "waiting")
   const log = useAttemptLog(runId, nodeId, attempt, following)
@@ -83,10 +101,20 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
   if (!attempts) return <p className="text-sm opacity-50">Loading…</p>
   if (!attempt) return <p className="text-sm opacity-50">Not reached in this Run.</p>
 
-  const opening = initialPart ?? firstPart(attempt)
+  // The part asked for holds on whichever attempt shows, so a link's part isn't lost to the attempt's own first part.
+  const opening = given ?? firstPart(attempt)
   if (shown?.attempt !== attempt.attempt) setShown({ attempt: attempt.attempt, part: opening })
   const part = shown?.attempt === attempt.attempt ? shown.part : opening
-  const setTab = (p: Part) => setShown({ attempt: attempt.attempt, part: p })
+  const show = (a: Attempt, p: Part) => {
+    setPicked(a.attempt)
+    setShown({ attempt: a.attempt, part: p })
+    onShown?.(a.attempt, p)
+  }
+  // A part leaves the attempt as it was, so one followed as the latest still gives way to a retry.
+  const setTab = (p: Part) => {
+    setShown({ attempt: attempt.attempt, part: p })
+    onShown?.(picked ?? (found >= 0 ? wanted : undefined), p)
+  }
   const node = flow?.nodes.find(n => n.id === nodeId)
   const parts = BY_TYPE[type] ?? OTHER
   const budgetUsd = node && "budgetUsd" in node && typeof node.budgetUsd === "number" ? node.budgetUsd : undefined
@@ -104,6 +132,16 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
       setCopied("failed")
     }
     setTimeout(() => setCopied(undefined), 1500)
+  }
+  const copyLink = async () => {
+    try {
+      if (!navigator.clipboard) throw new Error("no clipboard")
+      await navigator.clipboard.writeText(`${location.origin}${location.pathname}${nodeLink(runId, nodeId, attempt.attempt, part)}`)
+      setLinked("done")
+    } catch {
+      setLinked("failed")
+    }
+    setTimeout(() => setLinked(undefined), 1500)
   }
   const onKey = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement).closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return
@@ -126,13 +164,14 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
                 title={`attempt ${a.attempt}: ${a.outcome.kind}`}
                 aria-pressed={i === index}
                 className={i === index ? CHIP_ON[a.outcome.kind] : CHIP_OFF[a.outcome.kind]}
-                onClick={() => { setPicked(i); setShown({ attempt: a.attempt, part: firstPart(a) }) }}
+                onClick={() => show(a, firstPart(a))}
               >
                 {`${CHIP[a.outcome.kind]} ${a.attempt}`}
               </button>
             ))}
           </div>
         )}
+        {linkable && <button type="button" className="btn btn-ghost btn-xs" title="Copy a link to this attempt and part" onClick={() => void copyLink()}>{linked === "done" ? "copy link ✓" : linked === "failed" ? "copy link ✕" : "copy link"}</button>}
         <div role="tablist" className="tabs tabs-box tabs-sm">
           {PARTS.map(p => (
             <button key={p.part} type="button" role="tab" aria-selected={p.part === part} className={p.part === part ? "tab tab-active gap-1" : "tab gap-1"} onClick={() => setTab(p.part)}>
@@ -149,6 +188,7 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
         {part === "input" && <InputPart attempt={attempt} previous={attempts[index - 1]} onTrace={onTrace} canTrace={canTrace} trigger={trigger} labelOf={id => flow?.nodes.find(n => n.id === id)?.label || undefined} />}
         {part === "process" && <ProcessPart key={`${index}:${attempt.attempt}`} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} error={log.error} onRetry={log.retry} following={following} parts={parts} budgetUsd={budgetUsd} />}
         {part === "output" && <OutputPart attempt={attempt} node={node} flow={flow} parts={parts} />}
+        {part === "output" && outputExtra}
       </div>
     </section>
   )

@@ -3,6 +3,7 @@ import { Search } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import type { LimitsInForce } from "../lib/api.ts"
 import { pendingQuestions, type Question, type RunEventLite } from "../lib/questions.ts"
+import type { Part } from "../lib/attempts.ts"
 import type { LogsFilter } from "../lib/route.ts"
 import { nodeAttempts, nodeSpentUsd, passAttempts, runTrigger, type RunEventView, type RunSummary } from "../lib/runLog.ts"
 import { isLive, type RunOverlay } from "../lib/runOverlay.ts"
@@ -38,6 +39,10 @@ type Props = {
   onOpen?(id: string | undefined): void
   // Whether the Run's past Events are all in; until then what the tab follows changes only because they arrive.
   replayed?: boolean
+  // The Node a link names, and the attempt and part of it to open on.
+  linked?: Pick<LogsFilter, "node" | "attempt" | "part">
+  // An attempt or part picked in an open row's panel, for the URL to keep.
+  onShown?(nodeId: string, attempt: number | undefined, part: Part): void
 }
 
 // The Node the Run is on now: the newest step still going, or the newest step.
@@ -54,7 +59,7 @@ const failedNode = (overlay: RunOverlay) => overlay.steps.findLast(s => s.status
 
 // One Run's Node rows, as the Logs page draws them; any row opens in place to what the Node did.
 // The open row is the live Node while the Run goes, else the one that failed; a row picked by hand or on the canvas stays open until the live Node moves on or the Run fails.
-export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, flow, level: urlLevel, q: urlQ, nodeType: urlNodeType, onFilter, onOpen = () => {}, replayed = true }: Props) {
+export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focus, flowNodes, flow, level: urlLevel, q: urlQ, nodeType: urlNodeType, onFilter, onOpen = () => {}, replayed = true, linked: link, onShown }: Props) {
   const fromUrl: RunLogsFilter = { level: urlLevel, q: urlQ, nodeType: urlNodeType }
   const [shown, setShown] = useState(fromUrl)
   // Another link to this Run brings its own filters, which replace those set here.
@@ -165,7 +170,15 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
                 {limits?.nodes[node.nodeId] && (
                   <NodeLimits key={`${limits.runId}:${node.nodeId}`} runId={limits.runId} nodeId={node.nodeId} limits={limits.nodes[node.nodeId]!} spentUsd={nodeAttempts(events, node.nodeId).at(-1)?.costUsd ?? 0} totalUsd={nodeSpentUsd(events, node.nodeId)} attemptsUsed={passAttempts(events, node.nodeId)} finished={!live} onChanged={onLimitsChanged} />
                 )}
-                {node.nodeId === open && <NodePanel runId={run.id} nodeId={node.nodeId} label={node.label} type={node.type} flow={flow} live={live} version={nodeEvents(events, node.nodeId)} onTrace={trace} canTrace={canTrace} initialPart={traced === node.nodeId ? "output" : undefined} trigger={trigger} />}
+                {node.nodeId === open && (
+                  <NodePanel
+                    runId={run.id} nodeId={node.nodeId} label={node.label} type={node.type} flow={flow} live={live} version={nodeEvents(events, node.nodeId)} linkable
+                    {...(link?.node === node.nodeId && { attempt: link.attempt, part: link.part })}
+                    {...(traced === node.nodeId && { part: "output" as const })}
+                    onTrace={trace} canTrace={canTrace} trigger={trigger}
+                    onShown={(attempt, part) => onShown?.(node.nodeId, attempt, part)}
+                  />
+                )}
               </NodeRow>
             )
           })}
