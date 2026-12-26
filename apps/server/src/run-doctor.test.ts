@@ -121,6 +121,8 @@ describe("run-doctor", () => {
   beforeEach(async () => {
     // A Run sets these for its gates, which would send the stub gh calls it doesn't answer.
     for (const name of ["FL0_GITHUB_ACCOUNT", "FL0_GITHUB_APP_ID", "FL0_GITHUB_APP_KEY", "FL0_GITHUB_APP_INSTALLATION"]) vi.stubEnv(name, "")
+    // fl0's own address would add a url beside the link the tests expect.
+    vi.stubEnv("FL0_URL", "")
     vi.useFakeTimers()
     s = await setup()
   })

@@ -402,6 +402,7 @@ describe("the fl0 adapter's triggers", () => {
   })
 
   it("run.finished links to where a Run went wrong: the failed Node's last attempt, on its Process, as the web app's links do", async () => {
+    vi.stubEnv("FL0_URL", "")
     const s = setUp()
     const w = watch(s.fl0, "run.finished")
     await begin()
@@ -429,6 +430,23 @@ describe("the fl0 adapter's triggers", () => {
       { node: "checks", attempt: 1, link: "#/runs/b?node=checks&attempt=1&part=process" },
       undefined,
     ])
+    w.stop()
+    vi.unstubAllEnvs()
+  })
+
+  it("run.finished gives the whole address of where a Run went wrong when fl0's address is configured", async () => {
+    vi.stubEnv("FL0_URL", "http://fl0.test:9000/")
+    const s = setUp()
+    const w = watch(s.fl0, "run.finished")
+    await begin()
+    s.start("a", "widgets")
+    s.log.append({ kind: "node.started", runId: "a", nodeId: "build" })
+    s.log.append({ kind: "node.failed", runId: "a", nodeId: "build", reason: "red" })
+    s.finish("a", "failed", { reason: "build failed" })
+    await look()
+    vi.unstubAllEnvs()
+
+    expect(w.fired[0]!.run.failedAt).toEqual({ node: "build", attempt: 1, link: "#/runs/a?node=build&attempt=1&part=process", url: "http://fl0.test:9000/#/runs/a?node=build&attempt=1&part=process" })
     w.stop()
   })
 

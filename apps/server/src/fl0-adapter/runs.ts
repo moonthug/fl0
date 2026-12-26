@@ -30,6 +30,7 @@ export const Run = z.object({
     node: z.string().describe("The Node's id."),
     attempt: z.number().int().describe("Its last attempt, counted from 1 across retries."),
     link: z.string().describe("Where fl0's web app opens that attempt's Process, as `#/runs/<run>?node=<id>&attempt=<n>&part=process`, to put after the app's address."),
+    url: z.string().optional().describe("The link after fl0's address, as FL0_URL sets it, ready for a comment; left out when FL0_URL isn't set."),
   }).optional().describe("Where a Run that didn't succeed went wrong: the Node that failed, or else the last Node it started; given only by the run triggers."),
 })
 export type Run = z.infer<typeof Run>
@@ -39,14 +40,16 @@ export const nodeLink = (runId: string, nodeId: string, attempt: number, part: "
   `#/runs/${encodeURIComponent(runId)}?${new URLSearchParams({ node: nodeId, attempt: String(attempt), part })}`
 
 // Where a Run went wrong: the last Node to fail since the last retry, or else the last Node started, at its last attempt.
-export function failedAtOf(runId: string, events: ReturnType<SqliteEventLog["read"]>): Run["failedAt"] {
+export function failedAtOf(runId: string, events: ReturnType<SqliteEventLog["read"]>, appUrl = process.env.FL0_URL?.trim()): Run["failedAt"] {
   const sinceRetry = events.slice(events.findLastIndex(e => e.kind === "run.retried") + 1)
   const node = (sinceRetry.findLast(e => e.kind === "node.failed") ?? events.findLast(e => e.kind === "node.started")) as { nodeId?: string } | undefined
   if (!node?.nodeId) return undefined
   const attempt = events.filter(e => e.kind === "node.started" && e.nodeId === node.nodeId).length
   if (!attempt) return undefined
 
-  return { node: node.nodeId, attempt, link: nodeLink(runId, node.nodeId, attempt, "process") }
+  const link = nodeLink(runId, node.nodeId, attempt, "process")
+
+  return { node: node.nodeId, attempt, link, ...(appUrl && { url: `${appUrl.replace(/\/+$/, "")}/${link}` }) }
 }
 
 export function graphOf(versions: FlowVersions, run: RunSummary): Flow | undefined {
