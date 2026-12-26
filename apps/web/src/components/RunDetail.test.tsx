@@ -701,4 +701,18 @@ describe("RunLogsTab", () => {
     expect(opened).toHaveBeenLastCalledWith("plan")
     expect(row("plan")!.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain("Output")
   })
+
+  it("links a trigger value in a Node's Input to the URL in the Run's trigger", async () => {
+    const keyed: Attempt = { ...ran(1, "failed", "tests red"), input: { fields: { prompt: { template: "Build {{trigger.issue.key}}", value: "Build PROJ-9", refs: [{ ref: "trigger.issue.key", value: "PROJ-9" }] } } } }
+    attemptsOf.mockImplementation(async (_, nodeId) => (nodeId === "build" ? [keyed] : []))
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    const started = { runId: "r1", seq: 0, at: run.startedAt, kind: "run.started", trigger: { issue: { key: "PROJ-9", url: "https://tracker.test/PROJ-9" } } }
+    await act(async () => root.render(<RunLogsTab run={run} overlay={{ ...emptyOverlay("r1"), status: "failed" }} events={[started]} onLimitsChanged={() => {}} flow={flow} />))
+    await act(async () => {})
+    act(() => [...row("build")!.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.includes("Input"))!.click())
+    expect(row("build")!.querySelector<HTMLAnchorElement>('a[title="{{trigger.issue.key}}"]')!.href).toBe("https://tracker.test/PROJ-9")
+  })
 })

@@ -152,4 +152,11 @@ describe("refSource", () => {
     expect(refSource("trigger.key", "PROJ-1")).toEqual({ kind: "trigger" })
     expect(refSource("item", "x")).toEqual({ kind: "other" })
   })
+
+  it("links a trigger.* value by the Run's trigger payload: the ref's sibling url, then a top-level url, before the field's refs", () => {
+    const trigger = { issue: { key: "PROJ-1", url: "https://tracker.test/PROJ-1" }, url: "https://top.test" }
+    expect(refSource("trigger.issue.key", "PROJ-1", [], trigger)).toEqual({ kind: "trigger", href: "https://tracker.test/PROJ-1" })
+    expect(refSource("trigger.repo", "o/r", [{ ref: "trigger.url", value: "https://field.test" }], trigger)).toEqual({ kind: "trigger", href: "https://top.test" })
+    expect(refSource("trigger.issue.key", "PROJ-1", [{ ref: "trigger.url", value: "https://field.test" }], { issue: { key: "PROJ-1" } })).toEqual({ kind: "trigger", href: "https://field.test" })
+  })
 })

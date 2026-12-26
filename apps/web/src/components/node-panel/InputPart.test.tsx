@@ -51,6 +51,13 @@ describe("InputPart", () => {
     expect(link.target).toBe("_blank")
   })
 
+  it("links a trigger value by the Run's trigger payload when the field has no URL ref", () => {
+    const only: Attempt = { ...first, input: { fields: { prompt: { template: "Review {{trigger.issue.key}}", value: "Review PROJ-9", refs: [{ ref: "trigger.issue.key", value: "PROJ-9" }] } } } }
+    show({ attempt: only, trigger: { issue: { key: "PROJ-9", url: "https://tracker.test/PROJ-9" } } })
+    expect(host.querySelector<HTMLAnchorElement>('pre a[title="{{trigger.issue.key}}"]')!.href).toBe("https://tracker.test/PROJ-9")
+    expect(host.querySelector('[aria-label="sources"] a')!.getAttribute("href")).toBe("https://tracker.test/PROJ-9")
+  })
+
   it("lists each ref under the prompt with where it points", () => {
     const onTrace = vi.fn()
     show({ attempt: first, onTrace, labelOf: id => (id === "triage" ? "Triage" : undefined) })

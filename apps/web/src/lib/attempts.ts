@@ -270,12 +270,18 @@ export type RefSource = { kind: "node"; nodeId: string } | { kind: "trigger"; hr
 
 const isUrl = (s: string | undefined): s is string => !!s && /^https?:\/\/\S+$/.test(s)
 
-// Where a template ref's value came from: a Node's Output, or the trigger, linked by its own URL or the field's trigger URL.
-export function refSource(ref: string, value: string, refs: { ref: string; value: string }[] = []): RefSource {
+// Reads a dotted path in a JSON value, undefined where it stops.
+const at = (value: unknown, path: string[]): unknown => path.reduce<unknown>((v, k) => (typeof v === "object" && v !== null ? (v as Record<string, unknown>)[k] : undefined), value)
+
+// Where a template ref's value came from: a Node's Output, or the trigger, linked by its own URL, else the URL beside it in the Run's trigger, else the field's trigger URL.
+export function refSource(ref: string, value: string, refs: { ref: string; value: string }[] = [], trigger?: unknown): RefSource {
   const node = /^nodes\.([^.]+)\./.exec(ref)
   if (node) return { kind: "node", nodeId: node[1]! }
   if (!ref.startsWith("trigger.")) return { kind: "other" }
   if (isUrl(value)) return { kind: "trigger", href: value }
+  const parent = ref.split(".").slice(1, -1)
+  const fromTrigger = [at(trigger, [...parent, "url"]), at(trigger, ["url"])].find((v): v is string => typeof v === "string" && isUrl(v))
+  if (fromTrigger) return { kind: "trigger", href: fromTrigger }
   const near = `${ref.slice(0, ref.lastIndexOf("."))}.url`
   const href = [near, "trigger.url"].map(r => refs.find(x => x.ref === r)?.value).find(isUrl)
 

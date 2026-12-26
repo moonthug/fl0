@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import type { LimitsInForce } from "../lib/api.ts"
 import { pendingQuestions, type Question, type RunEventLite } from "../lib/questions.ts"
 import type { LogsFilter } from "../lib/route.ts"
-import { nodeAttempts, nodeSpentUsd, passAttempts, type RunEventView, type RunSummary } from "../lib/runLog.ts"
+import { nodeAttempts, nodeSpentUsd, passAttempts, runTrigger, type RunEventView, type RunSummary } from "../lib/runLog.ts"
 import { isLive, type RunOverlay } from "../lib/runOverlay.ts"
 import { useLogs } from "../lib/useLogs.ts"
 import { AnswerControls } from "./AnswerControls.tsx"
@@ -137,6 +137,7 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
     setChosen({ id })
     onOpen(id)
   }
+  const trigger = runTrigger(events)
   const questions = pendingQuestions({ [run.id]: events as RunEventLite[] })
 
   return (
@@ -164,7 +165,7 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
                 {limits?.nodes[node.nodeId] && (
                   <NodeLimits key={`${limits.runId}:${node.nodeId}`} runId={limits.runId} nodeId={node.nodeId} limits={limits.nodes[node.nodeId]!} spentUsd={nodeAttempts(events, node.nodeId).at(-1)?.costUsd ?? 0} totalUsd={nodeSpentUsd(events, node.nodeId)} attemptsUsed={passAttempts(events, node.nodeId)} finished={!live} onChanged={onLimitsChanged} />
                 )}
-                {node.nodeId === open && <NodePanel runId={run.id} nodeId={node.nodeId} label={node.label} type={node.type} flow={flow} live={live} version={nodeEvents(events, node.nodeId)} onTrace={trace} canTrace={canTrace} initialPart={traced === node.nodeId ? "output" : undefined} />}
+                {node.nodeId === open && <NodePanel runId={run.id} nodeId={node.nodeId} label={node.label} type={node.type} flow={flow} live={live} version={nodeEvents(events, node.nodeId)} onTrace={trace} canTrace={canTrace} initialPart={traced === node.nodeId ? "output" : undefined} trigger={trigger} />}
               </NodeRow>
             )
           })}

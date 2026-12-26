@@ -47,6 +47,9 @@ export type RunEventView = Stamp &
     | { kind: string; nodeId?: string }
   )
 
+// The payload the Run started with, as its run.started event records it.
+export const runTrigger = (events: RunEventView[]): unknown => (events.find(e => e.kind === "run.started") as { trigger?: unknown } | undefined)?.trigger
+
 export type RunDetail = RunSummary & { events: RunEventView[] }
 
 export type NodeStatus = { kind: "running" } | { kind: "finished" } | { kind: "failed"; reason: string } | { kind: "waiting"; until: string }

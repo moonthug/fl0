@@ -10,6 +10,8 @@ type Trace = {
   // Whether the Node has a row to open, so a ref to one the Run lacks isn't offered.
   canTrace?(nodeId: string): boolean
   labelOf?(nodeId: string): string | undefined
+  // The Run's trigger payload, so a trigger.* value links to the ticket or PR beside it.
+  trigger?: unknown
 }
 type Props = Trace & {
   attempt: Attempt
@@ -103,7 +105,7 @@ function Sources({ field, trace }: { field: InputField; trace: Trace }) {
     <ul aria-label="sources" className="mt-1 flex flex-col gap-0.5 text-xs">
       <li className="opacity-60">sources</li>
       {refs.map(r => {
-        const source = refSource(r.ref, r.value, field.refs)
+        const source = refSource(r.ref, r.value, field.refs, trace.trigger)
         const name = <span className="font-mono text-info">{`{{${r.ref}}}`}</span>
         if (source.kind === "node") {
           const where = `Node ${trace.labelOf?.(source.nodeId) ?? source.nodeId} · Output`
@@ -140,7 +142,7 @@ type Mark = (at: number, ref: string, text: string) => ReactNode
 // A filled-in value, named by its template ref: a Node's opens that Node's Output, a trigger's links to its ticket or PR.
 function Traced({ name: ref, text, field, trace }: { name: string; text: string; field: InputField; trace: Trace }) {
   const title = `{{${ref}}}`
-  const source = refSource(ref, field.refs.find(r => r.ref === ref)?.value ?? text, field.refs)
+  const source = refSource(ref, field.refs.find(r => r.ref === ref)?.value ?? text, field.refs, trace.trigger)
   if (source.kind === "node" && traceable(trace, source.nodeId)) {
     return <button type="button" title={title} className="inline cursor-pointer rounded-sm bg-info/15 text-left text-info underline decoration-dotted" onClick={() => trace.onTrace?.(source.nodeId)}>{text}</button>
   }

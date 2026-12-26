@@ -43,10 +43,12 @@ type Props = {
   canTrace?(nodeId: string): boolean
   // The part an attempt opens on, in place of the one its outcome picks, as when traced here.
   initialPart?: Part
+  // The Run's trigger payload, for links from trigger.* values.
+  trigger?: unknown
 }
 
 // A Node's attempts in a Run, one at a time, as Input, Process and Output (design node-attempt, layout i · Tabs).
-export function NodePanel({ runId, nodeId, label, type, flow, live = false, version = 0, onTrace, canTrace, initialPart }: Props) {
+export function NodePanel({ runId, nodeId, label, type, flow, live = false, version = 0, onTrace, canTrace, initialPart, trigger }: Props) {
   const [attempts, setAttempts] = useState<Attempt[]>()
   const [error, setError] = useState<string>()
   const [picked, setPicked] = useState<number>()
@@ -144,7 +146,7 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
       </header>
       {failure}
       <div role="tabpanel" aria-label={PARTS.find(p => p.part === part)!.label}>
-        {part === "input" && <InputPart attempt={attempt} previous={attempts[index - 1]} onTrace={onTrace} canTrace={canTrace} labelOf={id => flow?.nodes.find(n => n.id === id)?.label || undefined} />}
+        {part === "input" && <InputPart attempt={attempt} previous={attempts[index - 1]} onTrace={onTrace} canTrace={canTrace} trigger={trigger} labelOf={id => flow?.nodes.find(n => n.id === id)?.label || undefined} />}
         {part === "process" && <ProcessPart key={`${index}:${attempt.attempt}`} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} error={log.error} onRetry={log.retry} following={following} parts={parts} budgetUsd={budgetUsd} />}
         {part === "output" && <OutputPart attempt={attempt} node={node} flow={flow} parts={parts} />}
       </div>
