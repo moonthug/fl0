@@ -37,10 +37,18 @@ type Props = {
   live?: boolean
   // Changes when the Node logs or moves on, so its attempts are read again.
   version?: number
+  // Opens another Node's row at its Output, from a value traced to it in the Input.
+  onTrace?(nodeId: string): void
+  // Whether that Node has a row to open.
+  canTrace?(nodeId: string): boolean
+  // The part an attempt opens on, in place of the one its outcome picks, as when traced here.
+  initialPart?: Part
+  // The Run's trigger payload, for links from trigger.* values.
+  trigger?: unknown
 }
 
 // A Node's attempts in a Run, one at a time, as Input, Process and Output (design node-attempt, layout i · Tabs).
-export function NodePanel({ runId, nodeId, label, type, flow, live = false, version = 0 }: Props) {
+export function NodePanel({ runId, nodeId, label, type, flow, live = false, version = 0, onTrace, canTrace, initialPart, trigger }: Props) {
   const [attempts, setAttempts] = useState<Attempt[]>()
   const [error, setError] = useState<string>()
   const [picked, setPicked] = useState<number>()
@@ -75,8 +83,9 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
   if (!attempts) return <p className="text-sm opacity-50">Loading…</p>
   if (!attempt) return <p className="text-sm opacity-50">Not reached in this Run.</p>
 
-  if (shown?.attempt !== attempt.attempt) setShown({ attempt: attempt.attempt, part: firstPart(attempt) })
-  const part = shown?.attempt === attempt.attempt ? shown.part : firstPart(attempt)
+  const opening = initialPart ?? firstPart(attempt)
+  if (shown?.attempt !== attempt.attempt) setShown({ attempt: attempt.attempt, part: opening })
+  const part = shown?.attempt === attempt.attempt ? shown.part : opening
   const setTab = (p: Part) => setShown({ attempt: attempt.attempt, part: p })
   const node = flow?.nodes.find(n => n.id === nodeId)
   const parts = BY_TYPE[type] ?? OTHER
@@ -137,7 +146,7 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
       </header>
       {failure}
       <div role="tabpanel" aria-label={PARTS.find(p => p.part === part)!.label}>
-        {part === "input" && <InputPart attempt={attempt} />}
+        {part === "input" && <InputPart attempt={attempt} previous={attempts[index - 1]} onTrace={onTrace} canTrace={canTrace} trigger={trigger} labelOf={id => flow?.nodes.find(n => n.id === id)?.label || undefined} />}
         {part === "process" && <ProcessPart key={`${index}:${attempt.attempt}`} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} error={log.error} onRetry={log.retry} following={following} parts={parts} budgetUsd={budgetUsd} />}
         {part === "output" && <OutputPart attempt={attempt} node={node} flow={flow} parts={parts} />}
       </div>

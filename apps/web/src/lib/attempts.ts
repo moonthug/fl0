@@ -219,3 +219,71 @@ export function retryText(retry: Partial<RetryPolicy> | undefined): string {
 
   return `up to ${maxAttempts} attempts, waiting ${intervalSec}s ×${backoffRate}${maxDelaySec !== undefined ? ` (at most ${maxDelaySec}s)` : ""}${on?.length ? `, on ${on.join(", ")}` : ""}`
 }
+
+export type DiffLine = { kind: "same" | "added" | "removed"; text: string }
+
+const lines = (text: string) => (text === "" ? [] : text.split("\n"))
+
+// An LCS line diff, removed lines before added ones where both change, so a prompt's edits read in order.
+export function lineDiff(before: string, after: string): DiffLine[] {
+  const a = lines(before)
+  const b = lines(after)
+  // lcs[i][j]: the longest common run of a[i..] and b[j..].
+  const lcs = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0))
+  for (let i = a.length - 1; i >= 0; i--) {
+    for (let j = b.length - 1; j >= 0; j--) lcs[i]![j] = a[i] === b[j] ? lcs[i + 1]![j + 1]! + 1 : Math.max(lcs[i + 1]![j]!, lcs[i]![j + 1]!)
+  }
+  const out: DiffLine[] = []
+  let i = 0
+  let j = 0
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push({ kind: "same", text: a[i]! }); i++; j++ }
+    else if (lcs[i + 1]![j]! >= lcs[i]![j + 1]!) out.push({ kind: "removed", text: a[i++]! })
+    else out.push({ kind: "added", text: b[j++]! })
+  }
+  while (i < a.length) out.push({ kind: "removed", text: a[i++]! })
+  while (j < b.length) out.push({ kind: "added", text: b[j++]! })
+
+  return out
+}
+
+// Counts the diff's lines; a removed run met by an added run is that many lines changed, the rest added or removed.
+export function diffSummary(diff: DiffLine[]): { added: number; removed: number; changed: number } {
+  const sum = { added: 0, removed: 0, changed: 0 }
+  let k = 0
+  while (k < diff.length) {
+    if (diff[k]!.kind === "same") { k++; continue }
+    let removed = 0
+    let added = 0
+    while (diff[k]?.kind === "removed") { removed++; k++ }
+    while (diff[k]?.kind === "added") { added++; k++ }
+    const changed = Math.min(removed, added)
+    sum.changed += changed
+    sum.removed += removed - changed
+    sum.added += added - changed
+  }
+
+  return sum
+}
+
+export type RefSource = { kind: "node"; nodeId: string } | { kind: "trigger"; href?: string } | { kind: "other" }
+
+const isUrl = (s: string | undefined): s is string => !!s && /^https?:\/\/\S+$/.test(s)
+
+// Reads a dotted path in a JSON value, undefined where it stops.
+const at = (value: unknown, path: string[]): unknown => path.reduce<unknown>((v, k) => (typeof v === "object" && v !== null ? (v as Record<string, unknown>)[k] : undefined), value)
+
+// Where a template ref's value came from: a Node's Output, or the trigger, linked by its own URL, else the URL beside it in the Run's trigger, else the field's trigger URL.
+export function refSource(ref: string, value: string, refs: { ref: string; value: string }[] = [], trigger?: unknown): RefSource {
+  const node = /^nodes\.([^.]+)\./.exec(ref)
+  if (node) return { kind: "node", nodeId: node[1]! }
+  if (!ref.startsWith("trigger.")) return { kind: "other" }
+  if (isUrl(value)) return { kind: "trigger", href: value }
+  const parent = ref.split(".").slice(1, -1)
+  const fromTrigger = [at(trigger, [...parent, "url"]), at(trigger, ["url"])].find((v): v is string => typeof v === "string" && isUrl(v))
+  if (fromTrigger) return { kind: "trigger", href: fromTrigger }
+  const near = `${ref.slice(0, ref.lastIndexOf("."))}.url`
+  const href = [near, "trigger.url"].map(r => refs.find(x => x.ref === r)?.value).find(isUrl)
+
+  return href ? { kind: "trigger", href } : { kind: "trigger" }
+}
