@@ -1,4 +1,51 @@
-import type { HumanOptions } from "./schema.ts"
+import type { FlowNode, HumanOptions, NodeType } from "./schema.ts"
+
+type NodeOf<T extends NodeType> = Extract<FlowNode, { type: T }>
+
+// Every node field the engine fills in with {{…}}: the engine reads them through templateOf, and validation, a Run's recorded input and the canvas go by this list too.
+export const TEMPLATE_FIELDS = {
+  trigger: [],
+  agent: ["prompt", "model"],
+  script: ["cmd"],
+  gate: ["cmd"],
+  decision: ["rubric"],
+  store: ["args"],
+  human: ["question", "options", "channels"],
+  subflow: ["input"],
+  end: ["reason"],
+} as const satisfies { [T in NodeType]: readonly (keyof NodeOf<T>)[] }
+
+// The worktree's branch is the one template outside a node.
+export const WORKSPACE_TEMPLATE_FIELDS = ["branch"] as const
+
+export type TemplateField<T extends NodeType> = (typeof TEMPLATE_FIELDS)[T][number]
+
+// Reads a field to fill in; one that isn't on the list doesn't compile.
+export function templateOf<N extends FlowNode, K extends TemplateField<N["type"]> & keyof N>(node: N, field: K): N[K] {
+  return node[field]
+}
+
+export function isTemplateField(type: NodeType, field: string): boolean {
+  return (TEMPLATE_FIELDS[type] as readonly string[]).includes(field)
+}
+
+// Keys inside a template field that the engine reads as they are: what kind of answer or channel it is, and the name a form's answer is keyed by.
+const LITERAL_KEYS: Record<string, readonly string[]> = { options: ["kind", "name"], channels: ["type"] }
+
+// A node's template texts by path, such as "args.key" or "options.fields.0.label".
+export function templatesOf(node: FlowNode): Record<string, string> {
+  // Only a judge reads the rubric.
+  if (node.type === "decision" && node.mode !== "judge") return {}
+
+  return Object.fromEntries(TEMPLATE_FIELDS[node.type].flatMap(field => textsAt((node as Record<string, unknown>)[field], field, LITERAL_KEYS[field] ?? [])))
+}
+
+function textsAt(value: unknown, path: string, literal: readonly string[]): [string, string][] {
+  if (typeof value === "string") return [[path, value]]
+  if (!value || typeof value !== "object") return []
+
+  return Object.entries(value).flatMap(([key, v]) => (literal.includes(key) ? [] : textsAt(v, `${path}.${key}`, literal)))
+}
 
 const TEMPLATE = /\{\{\s*([^}]+?)\s*\}\}/g
 

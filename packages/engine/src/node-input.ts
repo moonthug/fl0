@@ -1,4 +1,4 @@
-import { maskDeep, renderTemplate, SECRET, snakeUpper, templateSpans, type FlowNode } from "@fl0/graph"
+import { isItemRef, maskDeep, renderTemplate, SECRET, snakeUpper, templatesOf, templateSpans, type FlowNode } from "@fl0/graph"
 import type { TemplateData } from "./executor.ts"
 import { commitsAsSomeone, draftCommitEnv, identityEnv } from "./git-env.ts"
 import { nodeEnv } from "./node-env.ts"
@@ -11,15 +11,16 @@ export type NodeInput = { fields: Record<string, InputField>; settings?: Record<
 
 // The names the command executor adds for a script or gate, on top of what an agent gets too.
 const COMMAND_ENV = ["FL0_RUN_ID", "FORCE_COLOR"]
-// A subflow run once per item fills these in for each child Run, so one record can't hold their values.
-const PER_ITEM = new Set(["item", "index"])
 
 // The attempt's input from the Node's config and the Run's data as they stand, masked as it is written; undefined for a Node with nothing to record.
 export function nodeInput(node: FlowNode, data: TemplateData, mask: (text: string) => string, workspace?: string): NodeInput | undefined {
   const templates = templatesOf(node)
+  // A model picked by name is a setting, which settingsOf records.
+  if (!templates.model?.includes("{{")) delete templates.model
   // Masked before filling in, so a value under a secret's name, or inside an object a ref names, is hidden though the masker doesn't know it.
   const context = maskData(data, mask) as Record<string, unknown>
-  const keep = node.type === "subflow" && node.each !== undefined ? (ref: string) => PER_ITEM.has(ref.split(".")[0]!) : () => false
+  // A subflow run once per item fills these in for each child Run, so one record can't hold their values.
+  const keep = node.type === "subflow" && node.each !== undefined ? isItemRef : () => false
   const fields = Object.fromEntries(Object.entries(templates).map(([name, template]) => [name, fill(name, template, context, keep, mask)]))
   // JSONata, not a template: recorded as written.
   if (node.type === "decision" && node.mode === "expr" && node.expr !== undefined) fields.expr = { template: node.expr, value: node.expr, refs: [] }
@@ -75,38 +76,6 @@ function providerEnv(node: Extract<FlowNode, { type: "agent" }>): string[] {
   if (node.provider !== "chatgpt") return []
 
   return ["CODEX_HOME", ...(process.env.OPENAI_API_KEY || process.env.CODEX_API_KEY ? ["CODEX_API_KEY"] : [])]
-}
-
-// Every field of a Node that takes {{…}} templates, by a name the canvas can show.
-function templatesOf(node: FlowNode): Record<string, string> {
-  switch (node.type) {
-    case "agent":
-      return { prompt: node.prompt, ...(node.model?.includes("{{") && { model: node.model }) }
-    case "script":
-    case "gate":
-      return Object.fromEntries(node.cmd.map((part, i) => [`cmd.${i}`, part]))
-    case "store":
-      return Object.fromEntries(Object.entries(node.args).map(([k, v]) => [`args.${k}`, v]))
-    case "human":
-      return { question: node.question, ...optionTemplates(node.options), ...Object.fromEntries(node.channels.flatMap((c, i) => Object.entries(c).filter(([k]) => k !== "type").map(([k, v]) => [`channels.${i}.${k}`, v]))) }
-    case "decision":
-      return node.mode === "judge" && node.rubric !== undefined ? { rubric: node.rubric } : {}
-    case "subflow":
-      return Object.fromEntries(Object.entries(node.input ?? {}).map(([k, v]) => [`input.${k}`, v]))
-    case "end":
-      return node.reason === undefined ? {} : { reason: node.reason }
-    default:
-      return {}
-  }
-}
-
-// A Human's choices and form labels, which are filled in as the question is; a pick's choices may be one whole template naming a list.
-function optionTemplates(options: Extract<FlowNode, { type: "human" }>["options"]): Record<string, string> {
-  if (!options) return {}
-  const list = (prefix: string, choices: string[] = []) => Object.fromEntries(choices.map((c, i) => [`${prefix}.${i}`, c]))
-  if (options.kind !== "form") return typeof options.choices === "string" ? { "options.choices": options.choices } : list("options.choices", options.choices)
-
-  return Object.assign({}, ...options.fields.map((f, i) => ({ [`options.fields.${i}.label`]: f.label, ...list(`options.fields.${i}.choices`, f.choices) })))
 }
 
 function settingsOf(node: FlowNode): Record<string, unknown> {

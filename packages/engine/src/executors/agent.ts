@@ -1,4 +1,4 @@
-import { DEFAULT_PROVIDER, renderTemplate } from "@fl0/graph"
+import { DEFAULT_PROVIDER, renderTemplate, templateOf } from "@fl0/graph"
 import type { Executor, NodeResult, NodeSkill, RunContext } from "../executor.ts"
 import { ProtectedFiles } from "../guard-files.ts"
 import { ChatGptRunner, type ChatGptRunnerOptions } from "../providers/chatgpt.ts"
@@ -44,7 +44,7 @@ export class AgentExecutor implements Executor<"agent"> {
     let result: RunnerResult
     try {
       result = await drain(runner.start({
-        prompt: renderTemplate(node.prompt, ctx.data),
+        prompt: renderTemplate(templateOf(node, "prompt"), ctx.data),
         model: this.model(node, ctx),
         tools: node.tools,
         skills,
@@ -72,9 +72,9 @@ export class AgentExecutor implements Executor<"agent"> {
 
   // A templated model can pick itself from an earlier node's output; one that renders empty falls back to the default model.
   private model(node: AgentNode, ctx: RunContext): string | undefined {
-    const model = node.model && renderTemplate(node.model, ctx.data).trim()
+    const template = templateOf(node, "model")
 
-    return model || undefined
+    return (template && renderTemplate(template, ctx.data).trim()) || undefined
   }
 
   // Spending the run's budget rather than the node's reads differently, whichever provider ran out.

@@ -1,5 +1,5 @@
 import { query as sdkQuery, type Options } from "@anthropic-ai/claude-agent-sdk"
-import { PORTS, renderTemplate } from "@fl0/graph"
+import { PORTS, renderTemplate, templateOf } from "@fl0/graph"
 import type { Executor, NodeResult, RunContext } from "../executor.ts"
 import type { QueryFn } from "../providers/claude.ts"
 import { decisionExecutor } from "./basic.ts"
@@ -25,14 +25,15 @@ export class JudgeExecutor implements Executor<"decision"> {
 
   async run(node: DecisionNode, ctx: RunContext, signal: AbortSignal): Promise<NodeResult> {
     if (node.mode !== "judge") return decisionExecutor.run(node, ctx, signal)
-    if (!node.rubric?.trim()) return { kind: "failed", reason: "a judge decision needs a rubric to choose by", cause: "decision" }
+    const rubric = templateOf(node, "rubric")
+    if (!rubric?.trim()) return { kind: "failed", reason: "a judge decision needs a rubric to choose by", cause: "decision" }
 
     const choices = choicesOf(ctx)
     if (!choices.length) return { kind: "failed", reason: "a judge decision needs an Edge out to choose", cause: "decision" }
 
     const abortController = new AbortController()
     signal.addEventListener("abort", () => abortController.abort(), { once: true })
-    const messages = this.query({ prompt: promptOf(node.rubric, ctx, choices), options: sdkOptions(ctx, choices, abortController) })
+    const messages = this.query({ prompt: promptOf(rubric, ctx, choices), options: sdkOptions(ctx, choices, abortController) })
 
     const transcript = new Transcript()
     for await (const message of messages) {

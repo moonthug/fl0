@@ -1,5 +1,5 @@
 import type { Adapter } from "@fl0/adapters"
-import { renderTemplate, templateRefs } from "@fl0/graph"
+import { renderTemplate, templateOf, templateRefs } from "@fl0/graph"
 import type { z } from "zod"
 import type { Executor, NodeResult } from "../executor.ts"
 
@@ -18,7 +18,7 @@ export class StoreExecutor implements Executor<"store"> {
     if (!op) return { kind: "failed", cause: "adapter", reason: `adapter "${node.adapter}" has no op "${node.op}"` }
 
     // A template that renders empty is left out, so the op's default applies rather than "".
-    const args = Object.fromEntries(Object.entries(node.args).flatMap(([key, text]) => {
+    const args = Object.fromEntries(Object.entries(templateOf(node, "args")).flatMap(([key, text]) => {
       const value = renderTemplate(text, ctx.data)
 
       return value === "" && templateRefs(text).length ? [] : [[key, value]]
