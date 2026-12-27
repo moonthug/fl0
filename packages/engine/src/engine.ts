@@ -468,16 +468,14 @@ export class Engine {
     const parent = state.parent
     if (!parent) return undefined
     const visit = parent.visit ?? 0
-    const earlier = this.options.log
+    const previous = this.options.log
       .children(parent.runId)
       .filter(c => c.runId !== state.runId && c.parent?.nodeId === parent.nodeId && (c.parent.index ?? 0) === (parent.index ?? 0) && (c.parent.visit ?? 0) < visit)
-      .sort((a, b) => (b.parent?.visit ?? 0) - (a.parent?.visit ?? 0) || b.seq - a.seq)
-    for (const child of earlier) {
-      const finished = this.options.log.read(child.runId).filter(e => e.kind === "node.finished" && e.nodeId === nodeId).at(-1)
-      if (finished?.kind === "node.finished" && finished.sessionId) return finished.sessionId
-    }
+      .sort((a, b) => (b.parent?.visit ?? 0) - (a.parent?.visit ?? 0) || b.seq - a.seq)[0]
+    if (!previous) return undefined
+    const finished = this.options.log.read(previous.runId).filter(e => e.kind === "node.finished" && e.nodeId === nodeId).at(-1)
 
-    return undefined
+    return finished?.kind === "node.finished" ? finished.sessionId : undefined
   }
 
   private async execute(node: FlowNode, state: RunState, signal: AbortSignal, resumeSession?: string): Promise<NodeResult> {
