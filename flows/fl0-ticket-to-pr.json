@@ -63,11 +63,8 @@
       "y": 688,
       "join": "any",
       "type": "script",
-      "cmd": [
-        "pnpm",
-        "install",
-        "--frozen-lockfile"
-      ],
+      "shell": "sh",
+      "script": "pnpm install --frozen-lockfile",
       "timeoutSec": 600
     },
     {
@@ -813,16 +810,8 @@
       "y": 128,
       "join": "any",
       "type": "script",
-      "cmd": [
-        "sh",
-        "-c",
-        "git add -A && (git diff --cached --quiet || git -c user.name=\"$3\" -c user.email=\"$4\" commit -q -m \"$1\" -m \"$2\")",
-        "publish",
-        "{{trigger.issue.key}} {{trigger.issue.title}}",
-        "{{nodes.build.output.summary}}",
-        "{{nodes.committer.output.name}}",
-        "{{nodes.committer.output.email}}"
-      ],
+      "shell": "sh",
+      "script": "git add -A && (git diff --cached --quiet || git -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" commit -q -m \"{{trigger.issue.key}} {{trigger.issue.title}}\" -m \"{{nodes.build.output.summary}}\")",
       "timeoutSec": 120
     },
     {
@@ -1032,13 +1021,8 @@
       "y": 368,
       "join": "any",
       "type": "script",
-      "cmd": [
-        "sh",
-        "-c",
-        "n=$(printf %s \"$1\" | tr -dc 0-9); echo $(( ${n:-0} + 1 ))",
-        "asked",
-        "{{nodes.asked.output.stdout}}"
-      ],
+      "shell": "sh",
+      "script": "n=$(printf %s \"{{nodes.asked.output.stdout}}\" | tr -dc 0-9); echo $(( ${n:-0} + 1 ))",
       "timeoutSec": 60
     },
     {

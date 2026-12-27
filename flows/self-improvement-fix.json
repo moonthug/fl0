@@ -103,11 +103,8 @@
       "y": 0,
       "join": "any",
       "type": "script",
-      "cmd": [
-        "pnpm",
-        "install",
-        "--frozen-lockfile"
-      ],
+      "shell": "sh",
+      "script": "pnpm install --frozen-lockfile",
       "timeoutSec": 600
     },
     {
@@ -156,15 +153,8 @@
       "y": 0,
       "join": "any",
       "type": "gate",
-      "cmd": [
-        "sh",
-        "-c",
-        "f=\"$1\"; id=\"$2\"; v=\"$3\"\nbase=$(git merge-base HEAD origin/main) || { echo \"Can't find where this branch left origin/main.\"; exit 1; }\ngit add -A\nchanged=$(git diff --cached --name-only \"$base\")\ncase \"$f\" in\n  flows/self-improvement*.json) echo \"$f is Self Improvement's own Flow, which its Runs may never change.\"; exit 1 ;;\n  flows/*.json) ;;\n  *) echo \"$f is not a Flow's file in flows/.\"; exit 1 ;;\nesac\n[ -n \"$changed\" ] || { echo \"Nothing changed; change $f.\"; exit 1; }\n[ \"$changed\" = \"$f\" ] || { echo \"Change $f and nothing else; the change touches:\"; echo \"$changed\"; exit 1; }\nnode -e '\nconst [f, id, v, base] = process.argv.slice(1)\nconst { readFileSync } = require(\"node:fs\")\nconst { execFileSync } = require(\"node:child_process\")\nconst read = text => { try { return JSON.parse(text) } catch { return undefined } }\nconst now = read(readFileSync(f, \"utf8\"))\nlet was\ntry { was = read(execFileSync(\"git\", [\"show\", `${base}:${f}`], { encoding: \"utf8\", stdio: [\"ignore\", \"pipe\", \"ignore\"] })) } catch {}\nconst problems = []\nif (!now) problems.push(`${f} is not JSON.`)\nelse if (!was) problems.push(`${f} is new; change the Flow that is already there.`)\nelse {\n  if (now.id !== id) problems.push(`${f} is the Flow ${now.id}, not ${id}.`)\n  if (now.version !== was.version + 1) problems.push(`${f} is version ${now.version}; bump it once, from ${was.version} to ${was.version + 1}.`)\n  if (String(now.version) !== v) problems.push(`You said version ${v}, but ${f} is version ${now.version}.`)\n}\nif (problems.length) { console.log(problems.join(\"\\n\")); process.exit(1) }\n' \"$f\" \"$id\" \"$v\" \"$base\" || exit 1\npnpm fl0 validate || exit 1\ncd apps/server || exit 1\ntests=$(grep -rlF --include=\"*.test.ts\" \"$f\" src)\n[ -z \"$tests\" ] || pnpm exec vitest run $tests || exit 1\necho \"$f passes: one change, version $v, valid, and its tests pass.\"",
-        "gate",
-        "{{nodes.edit.output.file}}",
-        "{{trigger.flowId}}",
-        "{{nodes.edit.output.version}}"
-      ],
+      "shell": "sh",
+      "script": "f=\"{{nodes.edit.output.file}}\"; id=\"{{trigger.flowId}}\"; v=\"{{nodes.edit.output.version}}\"\nbase=$(git merge-base HEAD origin/main) || { echo \"Can't find where this branch left origin/main.\"; exit 1; }\ngit add -A\nchanged=$(git diff --cached --name-only \"$base\")\ncase \"$f\" in\n  flows/self-improvement*.json) echo \"$f is Self Improvement's own Flow, which its Runs may never change.\"; exit 1 ;;\n  flows/*.json) ;;\n  *) echo \"$f is not a Flow's file in flows/.\"; exit 1 ;;\nesac\n[ -n \"$changed\" ] || { echo \"Nothing changed; change $f.\"; exit 1; }\n[ \"$changed\" = \"$f\" ] || { echo \"Change $f and nothing else; the change touches:\"; echo \"$changed\"; exit 1; }\nnode -e '\nconst [f, id, v, base] = process.argv.slice(1)\nconst { readFileSync } = require(\"node:fs\")\nconst { execFileSync } = require(\"node:child_process\")\nconst read = text => { try { return JSON.parse(text) } catch { return undefined } }\nconst now = read(readFileSync(f, \"utf8\"))\nlet was\ntry { was = read(execFileSync(\"git\", [\"show\", `${base}:${f}`], { encoding: \"utf8\", stdio: [\"ignore\", \"pipe\", \"ignore\"] })) } catch {}\nconst problems = []\nif (!now) problems.push(`${f} is not JSON.`)\nelse if (!was) problems.push(`${f} is new; change the Flow that is already there.`)\nelse {\n  if (now.id !== id) problems.push(`${f} is the Flow ${now.id}, not ${id}.`)\n  if (now.version !== was.version + 1) problems.push(`${f} is version ${now.version}; bump it once, from ${was.version} to ${was.version + 1}.`)\n  if (String(now.version) !== v) problems.push(`You said version ${v}, but ${f} is version ${now.version}.`)\n}\nif (problems.length) { console.log(problems.join(\"\\n\")); process.exit(1) }\n' \"$f\" \"$id\" \"$v\" \"$base\" || exit 1\npnpm fl0 validate || exit 1\ncd apps/server || exit 1\ntests=$(grep -rlF --include=\"*.test.ts\" \"$f\" src)\n[ -z \"$tests\" ] || pnpm exec vitest run $tests || exit 1\necho \"$f passes: one change, version $v, valid, and its tests pass.\"",
       "timeoutSec": 1800
     },
     {
@@ -209,16 +199,8 @@
       "y": 0,
       "join": "any",
       "type": "script",
-      "cmd": [
-        "sh",
-        "-c",
-        "git add -A && (git diff --cached --quiet || git -c user.name=\"$3\" -c user.email=\"$4\" commit -q -m \"$1\" -m \"$2\")",
-        "publish",
-        "{{trigger.key}} {{trigger.title}}",
-        "{{nodes.edit.output.summary}}",
-        "{{nodes.committer.output.name}}",
-        "{{nodes.committer.output.email}}"
-      ],
+      "shell": "sh",
+      "script": "git add -A && (git diff --cached --quiet || git -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" commit -q -m \"{{trigger.key}} {{trigger.title}}\" -m \"{{nodes.edit.output.summary}}\")",
       "timeoutSec": 120
     },
     {

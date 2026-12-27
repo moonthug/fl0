@@ -28,14 +28,8 @@
       "y": 100,
       "join": "any",
       "type": "gate",
-      "cmd": [
-        "pnpm",
-        "turbo",
-        "run",
-        "typecheck",
-        "test",
-        "--output-logs=errors-only"
-      ],
+      "shell": "sh",
+      "script": "pnpm turbo run typecheck test --output-logs=errors-only",
       "timeoutSec": 1800
     },
     {

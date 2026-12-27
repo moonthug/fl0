@@ -157,13 +157,8 @@
       "y": 180,
       "join": "any",
       "type": "gate",
-      "cmd": [
-        "pnpm",
-        "turbo",
-        "run",
-        "typecheck",
-        "test"
-      ],
+      "shell": "sh",
+      "script": "pnpm turbo run typecheck test",
       "timeoutSec": 1800
     },
     {
@@ -184,16 +179,8 @@
       "y": 180,
       "join": "any",
       "type": "script",
-      "cmd": [
-        "sh",
-        "-c",
-        "git add -A && (git diff --cached --quiet || git -c user.name=\"$3\" -c user.email=\"$4\" commit -q -m \"$1\" -m \"$2\")",
-        "publish",
-        "{{trigger.issue.key}} {{trigger.issue.title}}",
-        "{{nodes.fix.output.summary}}",
-        "{{nodes.committer.output.name}}",
-        "{{nodes.committer.output.email}}"
-      ],
+      "shell": "sh",
+      "script": "git add -A && (git diff --cached --quiet || git -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" commit -q -m \"{{trigger.issue.key}} {{trigger.issue.title}}\" -m \"{{nodes.fix.output.summary}}\")",
       "timeoutSec": 120
     },
     {

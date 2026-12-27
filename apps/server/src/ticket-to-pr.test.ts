@@ -260,7 +260,8 @@ describe("fl0-ticket-to-pr", () => {
     expect(plan.calls.filter(c => c.tool === "update_issue").map(c => c.args.columnId)).toEqual([102, 105])
     expect(plan.issues[0]!.columnId).toBe(105)
     expect(scripts).toEqual(["install", "publish", "model", "scope"])
-    expect(commands.find(c => c.includes("publish"))).toContain(`${issue.identifier} Add a --quiet flag`)
+    // The commit's subject is the ticket's key and title, each its own argument to the script.
+    expect(commands[scripts.indexOf("publish")]).toEqual(expect.arrayContaining([issue.identifier, "Add a --quiet flag"]))
     expect(ghCalls.find(c => c[1] === "create")).toEqual(expect.arrayContaining(["--head", `fl0/${issue.identifier}`, "--repo", "moonthug/fl0"]))
     expect(withoutMarkers(plan.calls.find(c => c.tool === "add_comment")!.args.body as string)).toBe("Pull request: https://github.com/moonthug/fl0/pull/7")
   })
@@ -273,12 +274,12 @@ describe("fl0-ticket-to-pr", () => {
   })
 
   it("commits as fl0's GitHub App and pushes the run's branch through the github adapter", async () => {
-    const { issue, gitCalls, commands, done } = setup({ triage: clear, build: built, ...reviewers })
+    const { issue, gitCalls, commands, scripts, done } = setup({ triage: clear, build: built, ...reviewers })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    const commit = commands.find(c => c.includes("publish"))!
-    expect(commit.slice(-2)).toEqual(["fl0-app[bot]", "1+fl0-app[bot]@users.noreply.github.com"])
-    expect(commit[2]).toContain('user.name="$3"')
+    const commit = commands[scripts.indexOf("publish")]!
+    expect(commit.slice(4, 6)).toEqual(["fl0-app[bot]", "1+fl0-app[bot]@users.noreply.github.com"])
+    expect(commit[2]).toContain('user.name="$1"')
     expect(commit[2]).not.toContain("git push")
     expect(gitCalls).toEqual([
       // First the remotes naming this repo: what they hold is already on GitHub, and the push is recorded on them.
@@ -637,9 +638,9 @@ describe("fl0-ticket-to-pr", () => {
   it("counts its rounds of questions with a script that adds 1 to its last output", () => {
     const asked = flowJson.nodes.find((n: { id: string }) => n.id === "asked")
     const round = (last: string) => {
-      const [cmd, ...args] = asked.cmd.map((part: string) => renderTemplate(part, { nodes: { asked: { output: { stdout: last } } } }))
+      const [cmd, ...args] = commandOf(asked).map((part: string) => renderTemplate(part, { nodes: { asked: { output: { stdout: last } } } }))
 
-      return execFileSync(cmd, args, { encoding: "utf8" })
+      return execFileSync(cmd!, args, { encoding: "utf8" })
     }
 
     expect(round("")).toBe("1\n")
