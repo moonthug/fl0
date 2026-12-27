@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { alsoAskedOn, formAnswer, pendingQuestions } from "./questions.ts"
+import { alsoAskedOn, formAnswer, ledTo, pendingQuestions, splitSubject, timeLeft } from "./questions.ts"
 
 const waiting = (runId: string, nodeId: string, question = "Ship it?") => ({ kind: "node.waiting", runId, nodeId, until: "2026-12-10T14:00:00.000Z", question })
 
@@ -53,5 +53,42 @@ describe("answer options", () => {
 
     expect(formAnswer(fields, {})).toEqual({ env: "dev", note: "" })
     expect(formAnswer(fields, { env: "prod", note: "x", stale: "y" })).toEqual({ env: "prod", note: "x" })
+  })
+})
+
+describe("what the dock shows", () => {
+  const q = pendingQuestions({ r: [waiting("r", "ask")] })[0]!
+  const at = (iso: string) => new Date(iso).getTime()
+
+  it("gives the time left as minutes, or hours and minutes, and urgent under 15 minutes", () => {
+    expect(timeLeft(q, at("2026-12-10T13:18:00.000Z"))).toEqual({ label: "42m", urgent: false })
+    expect(timeLeft(q, at("2026-12-10T11:55:00.000Z"))).toEqual({ label: "2h 5m", urgent: false })
+    expect(timeLeft(q, at("2026-12-10T12:00:00.000Z"))).toEqual({ label: "2h", urgent: false })
+    expect(timeLeft(q, at("2026-12-10T13:52:00.000Z"))).toEqual({ label: "8m", urgent: true })
+    expect(timeLeft(q, at("2026-12-10T15:00:00.000Z"))).toEqual({ label: "0m", urgent: true })
+  })
+
+  it("splits a subject into its ticket key and title", () => {
+    expect(splitSubject("PROJ-12 Retry uploads on timeout")).toEqual({ key: "PROJ-12", title: "Retry uploads on timeout" })
+    expect(splitSubject("Nightly build")).toEqual({ title: "Nightly build" })
+    expect(splitSubject(undefined)).toEqual({})
+  })
+
+  it("finds what led to the question: the last text of the Node that finished just before it, or else its output", () => {
+    const ev = (kind: string, nodeId: string, more = {}) => ({ kind, runId: "r", nodeId, ...more })
+    const events = [
+      ev("node.started", "plan"), ev("node.log", "plan", { entry: { kind: "text", text: "planned" } }), ev("node.finished", "plan"),
+      ev("node.started", "review"), ev("node.log", "review", { entry: { kind: "text", text: "first" } }), ev("node.log", "review", { entry: { kind: "text", text: "**Approved**" } }),
+      ev("node.log", "review", { entry: { kind: "tool", tool: "Bash", input: "ls" } }), ev("node.finished", "review"),
+      ev("node.started", "ask"), waiting("r", "ask"),
+    ]
+
+    expect(ledTo(events, q)).toBe("**Approved**")
+    expect(ledTo([ev("node.finished", "build", { output: "built" }), ev("node.started", "ask")], q)).toBe("built")
+    expect(ledTo([ev("node.finished", "build", { output: { ok: 1 } }), ev("node.started", "ask")], q)).toBe('{\n  "ok": 1\n}')
+    expect(ledTo([ev("node.finished", "check", { output: { exitCode: 0, stdout: "2 findings", durationMs: 9 } }), ev("node.started", "ask")], q)).toBe("2 findings")
+    expect(ledTo([ev("node.finished", "check", { output: { exitCode: 0, stdout: "" } }), ev("node.started", "ask")], q)).toBe('{\n  "exitCode": 0,\n  "stdout": ""\n}')
+    expect(ledTo([ev("node.started", "ask"), waiting("r", "ask")], q)).toBeUndefined()
+    expect(ledTo([ev("node.finished", "old", { output: "x" }), { kind: "run.retried", runId: "r" }, ev("node.started", "ask")], q)).toBeUndefined()
   })
 })
