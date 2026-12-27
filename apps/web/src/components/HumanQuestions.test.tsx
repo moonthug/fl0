@@ -170,6 +170,17 @@ describe("the question dock", () => {
     expect(dialog(5)).toBeDefined()
   })
 
+  it("folds more chips into +N more while a window is open, so the dock stays one row", async () => {
+    await show([1, 2, 3, 4].map(n => ({ n })))
+    expect(buttons("+1 more")).toHaveLength(0)
+
+    await click(chip(1))
+
+    expect([2, 3].map(n => chip(n) !== null)).toEqual([true, true])
+    expect(chip(4)).toBeNull()
+    expect(buttons("+1 more")).toHaveLength(1)
+  })
+
   it("carries what's typed from the window into the maximised view", async () => {
     await show([{ n: 1 }])
     await click(chip(1))

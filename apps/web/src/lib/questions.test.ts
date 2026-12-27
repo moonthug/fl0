@@ -86,6 +86,8 @@ describe("what the dock shows", () => {
     expect(ledTo(events, q)).toBe("**Approved**")
     expect(ledTo([ev("node.finished", "build", { output: "built" }), ev("node.started", "ask")], q)).toBe("built")
     expect(ledTo([ev("node.finished", "build", { output: { ok: 1 } }), ev("node.started", "ask")], q)).toBe('{\n  "ok": 1\n}')
+    expect(ledTo([ev("node.finished", "check", { output: { exitCode: 0, stdout: "2 findings", durationMs: 9 } }), ev("node.started", "ask")], q)).toBe("2 findings")
+    expect(ledTo([ev("node.finished", "check", { output: { exitCode: 0, stdout: "" } }), ev("node.started", "ask")], q)).toBe('{\n  "exitCode": 0,\n  "stdout": ""\n}')
     expect(ledTo([ev("node.started", "ask"), waiting("r", "ask")], q)).toBeUndefined()
     expect(ledTo([ev("node.finished", "old", { output: "x" }), { kind: "run.retried", runId: "r" }, ev("node.started", "ask")], q)).toBeUndefined()
   })

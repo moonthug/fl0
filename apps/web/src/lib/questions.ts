@@ -62,5 +62,10 @@ export function ledTo(all: RunEventLite[], q: Question): string | undefined {
   if (text) return text
   if (finished.output === undefined || finished.output === null) return undefined
 
-  return typeof finished.output === "string" ? finished.output : JSON.stringify(finished.output, null, 2)
+  if (typeof finished.output === "string") return finished.output
+  // A script or gate's output wraps what it printed, which is what a person reads.
+  const stdout = (finished.output as { stdout?: unknown }).stdout
+  if (typeof stdout === "string" && stdout.trim()) return stdout
+
+  return JSON.stringify(finished.output, null, 2)
 }

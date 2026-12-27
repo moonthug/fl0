@@ -185,13 +185,16 @@ export function HumanQuestions() {
   const open = questions.filter(q => mode[keyOf(q)] === "open")
   const max = questions.find(q => mode[keyOf(q)] === "max")
   const chips = questions.filter(q => !mode[keyOf(q)]).map(q => ({ q, id: keyOf(q), context: contextOf(q) }))
+  // An open window takes the room of about two chips, so more fold into "+N more" while windows are open.
+  const shown = Math.max(1, CHIPS - 2 * open.length)
 
   return (
     <>
-      <div className="fixed right-4 bottom-4 z-20 flex flex-row-reverse items-end gap-2">
+      {/* Wraps upward rather than running off the left edge, so every chip stays in reach with windows open. */}
+      <div className="fixed right-4 bottom-4 z-20 flex max-w-[calc(100vw-2rem)] flex-row-reverse flex-wrap-reverse items-end gap-2">
         {open.map(q => windowOf(q, "open"))}
-        {chips.slice(0, CHIPS).map(c => <QuestionChip key={c.id} q={c.q} id={c.id} context={c.context} now={now} onOpen={() => setModeOf(c.id, "open")} />)}
-        {chips.length > CHIPS && <MoreChip items={chips.slice(CHIPS)} now={now} onOpen={id => setModeOf(id, "open")} />}
+        {chips.slice(0, shown).map(c => <QuestionChip key={c.id} q={c.q} id={c.id} context={c.context} now={now} onOpen={() => setModeOf(c.id, "open")} />)}
+        {chips.length > shown && <MoreChip items={chips.slice(shown)} now={now} onOpen={id => setModeOf(id, "open")} />}
       </div>
       {max && windowOf(max, "max")}
     </>
