@@ -6,7 +6,8 @@ import { renderOptions } from "./templates.ts"
 import { ended } from "./testing.ts"
 import { issueTarget, validateFlow as validateAsIs } from "./validate.ts"
 
-const bugToPr = JSON.parse(readFileSync(new URL("../../../flows/bug-to-pr.json", import.meta.url), "utf8"))
+// A frozen format-1 Flow, so these tests keep going through the migrations however flows/bug-to-pr.json changes.
+const bugToPr = JSON.parse(readFileSync(new URL("./fixtures/bug-to-pr-format-1.json", import.meta.url), "utf8"))
 const clone = () => structuredClone(bugToPr)
 
 // Most of these tests are about something else, so their Flows get an End wherever a branch stops.

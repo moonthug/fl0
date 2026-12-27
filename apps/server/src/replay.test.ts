@@ -25,7 +25,7 @@ async function record(flow: Flow, script: Script = {}, trigger: unknown = {}, li
     },
   }
   const log = new MemoryEventLog()
-  const executors = { agent: scripted, script: scripted, gate: scripted, store: scripted, human: scripted, trigger: basicExecutors.trigger, decision: basicExecutors.decision } as Executors
+  const executors = { agent: scripted, script: scripted, gate: scripted, store: scripted, human: scripted, subflow: scripted, trigger: basicExecutors.trigger, decision: basicExecutors.decision } as Executors
   const engine = new Engine({ log, workspaces, executors, sleep: async () => {} })
   const runId = engine.start(flow, trigger)
   if (limits) log.append({ kind: "run.limits", runId, ...limits, by: "alex" })
@@ -42,14 +42,13 @@ const edges = (events: Stamped[]) => events.flatMap(e => (e.kind === "edge.taken
 describe("replaying a fl0-ticket-to-pr Run", () => {
   const flow = Flow.parse(flowJson)
   // The first review asks for changes and the second approves, so the review loop goes round once.
+  // publish and review are subflow Nodes: each records its child Run's outputs, by child Node id.
+  const approved = { approved: true }
   const script: Script = {
     triage: [out({ clear: true })],
     gates: [out({ exitCode: 0 })],
-    pr: [out({ number: 7 })],
-    "post-review": [out({ approved: false }), out({ approved: true })],
-    "post-code": [out({ approved: true })],
-    "post-gpt": [out({ approved: true })],
-    scope: [out({ stdout: "apps/server/src/cli.ts" })],
+    publish: [out({ output: { pr: { number: 7 }, push: { sha: "abc" } } })],
+    review: [out({ output: { "post-review": { approved: false } } }), out({ output: { "post-review": approved, "post-code": approved, "post-gpt": approved } })],
   }
 
   it("takes the path the Run took, through the Flow as it stands", async () => {
@@ -68,12 +67,12 @@ describe("replaying a fl0-ticket-to-pr Run", () => {
 
   it("names the first Edge that differs once the review loop's `when` sends the recorded outputs another way", async () => {
     const { events } = await record(flow, script)
-    const when: Record<string, string> = { "review-fail": "false", "review-out": "output.approved = false" }
+    const when: Record<string, string> = { "review-fail": "false", "review-out": "output.output.`post-review`.approved = false" }
     const changed = { ...flow, edges: flow.edges.map(e => (when[e.id] ? { ...e, when: when[e.id] } : e)) }
 
     const report = await replayRun(changed, events)
 
-    expect(report.divergence).toBe("edge taken differs after post-review (run 1): recorded review-fail #1, replayed review-out #1")
+    expect(report.divergence).toBe("edge taken differs after review (run 1): recorded review-fail #1, replayed review-out #1")
     expect(describeReplay(report).at(-1)).toBe(`diverged: ${report.divergence}`)
   })
 })

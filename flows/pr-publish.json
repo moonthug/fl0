@@ -1,0 +1,169 @@
+{
+  "id": "pr-publish",
+  "name": "Commit, push and open the PR",
+  "version": 1,
+  "policy": {
+    "budgetUsd": 1,
+    "guard": [
+      "git push\\b.*\\bmain\\b",
+      "--force",
+      "gh pr merge",
+      "gh release"
+    ],
+    "protect": [
+      "flows/**",
+      "library/**",
+      "packages/engine/src/guard*.ts",
+      "packages/engine/src/executors/agent.ts"
+    ]
+  },
+  "workspace": {
+    "type": "inherit"
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "From the parent Run",
+      "x": 0,
+      "y": 144,
+      "join": "any",
+      "type": "trigger",
+      "source": "manual",
+      "config": {}
+    },
+    {
+      "id": "committer",
+      "label": "fl0's GitHub App identity",
+      "x": 300,
+      "y": 144,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "identity",
+      "args": {}
+    },
+    {
+      "id": "publish",
+      "label": "Commit as fl0's GitHub App",
+      "x": 636,
+      "y": 128,
+      "join": "any",
+      "type": "script",
+      "shell": "sh",
+      "script": "git add -A && (git diff --cached --quiet || git -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" commit -q -m \"{{trigger.issue.key}} {{trigger.issue.title}}\" -m \"{{trigger.summary}}\")",
+      "timeoutSec": 120
+    },
+    {
+      "id": "push",
+      "label": "Push as fl0's GitHub App",
+      "x": 1004,
+      "y": 128,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "push",
+      "args": {
+        "path": "{{run.workspace}}",
+        "branch": "{{run.branch}}"
+      }
+    },
+    {
+      "id": "pr",
+      "label": "Open draft PR, or put it back to draft",
+      "x": 1356,
+      "y": 128,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "openPullRequest",
+      "args": {
+        "head": "{{run.branch}}",
+        "title": "{{trigger.issue.key}} {{trigger.issue.title}}",
+        "body": "{{trigger.body}}",
+        "draft": "true",
+        "update": "true"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "reply-fixed",
+      "label": "Reply to what was fixed",
+      "x": 1708,
+      "y": 144,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "replyFixed",
+      "args": {
+        "number": "{{nodes.pr.output.number}}",
+        "commit": "{{nodes.push.output.sha}}",
+        "fixed": "{{trigger.fixed}}"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "end-published",
+      "label": "Published",
+      "x": 2008,
+      "y": 144,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
+    }
+  ],
+  "edges": [
+    {
+      "id": "start-committer",
+      "from": "start",
+      "to": "committer",
+      "port": "out"
+    },
+    {
+      "id": "committer-publish",
+      "from": "committer",
+      "to": "publish",
+      "port": "out"
+    },
+    {
+      "id": "publish-push",
+      "from": "publish",
+      "to": "push",
+      "port": "out"
+    },
+    {
+      "id": "push-pr",
+      "from": "push",
+      "to": "pr",
+      "port": "out"
+    },
+    {
+      "id": "pr-reply-fixed",
+      "from": "pr",
+      "to": "reply-fixed",
+      "port": "out"
+    },
+    {
+      "id": "reply-fixed-end-published",
+      "from": "reply-fixed",
+      "to": "end-published",
+      "port": "out"
+    }
+  ],
+  "format": 3
+}
