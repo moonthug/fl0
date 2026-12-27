@@ -6,6 +6,9 @@ export type Verdict = { allowed: true } | { allowed: false; reason: string }
 
 export type GuardPolicy = { guard: string[]; protect: string[] }
 
+// shared: the workspace is a person's own checkout, which nothing snapshots, so no afterBash puts a change back there.
+export type GuardOptions = { shared?: boolean }
+
 const EDIT_TOOLS: Record<string, string> = {
   Edit: "file_path",
   Write: "file_path",
@@ -23,6 +26,7 @@ export class Guard {
   constructor(
     private readonly policy: GuardPolicy,
     private readonly workspace: string,
+    private readonly options: GuardOptions = {},
   ) {
     this.patterns = policy.guard.map(p => new RegExp(p))
     this.files = ProtectedFiles.take(workspace, policy.protect)
@@ -79,14 +83,17 @@ export class Guard {
     const pattern = this.patterns.find(p => p.test(command))
     if (pattern) return { allowed: false, reason: `the flow's guard policy blocks commands matching /${pattern.source}/` }
 
-    // Bash can write anywhere, so a command that names a protected path is refused outright.
+    // In a worktree a command may read protected paths: afterBash puts back whatever it changed, as text can't tell a read from a write.
+    if (!this.options.shared) return allowed
+
+    // Nothing puts a shared workspace back, so there a command that names a protected path is refused outright.
     const named = this.policy.protect.find(glob => {
       const prefix = literalPrefix(glob)
 
       return prefix !== "" && command.includes(prefix)
     })
 
-    return named ? { allowed: false, reason: `${named} is protected; commands may not touch it` } : allowed
+    return named ? { allowed: false, reason: `${named} is protected; in a shared workspace commands may not name it` } : allowed
   }
 
   private checkPath(path: string): Verdict {
