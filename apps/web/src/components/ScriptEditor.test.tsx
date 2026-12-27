@@ -177,6 +177,16 @@ describe("a Script's highlighting", () => {
     expect(node("push")).toMatchObject({ shell: "ts", script: "const v: string = {{run.branch}}" })
   })
 
+  it("keeps a ts script that reads process.argv another way through a switch to a program and back", async () => {
+    const host = await render("push")
+    await choose(shellSelect(host), "ts")
+    await typeInto(scriptBox(host), "console.log(process.argv.length, {{run.branch}})")
+    await choose(shellSelect(host), "")
+    await choose(shellSelect(host), "ts")
+
+    expect(node("push")).toMatchObject({ shell: "ts", script: "console.log(process.argv.length, {{run.branch}})" })
+  })
+
   it("changes with the shell, in the same editor", async () => {
     const host = await render("check")
     const before = scriptBox(host)
