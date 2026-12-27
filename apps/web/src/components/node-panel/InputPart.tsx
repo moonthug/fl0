@@ -36,7 +36,7 @@ export function InputPart({ attempt, previous, ...trace }: Props) {
           </button>
         </div>
       )}
-      {(settings.length > 0 || input.env?.length) && (
+      {(settings.length > 0 || !!input.env?.length || !!input.inherited) && (
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
           {settings.map(([k, v]) => (
             <div key={k} className="contents">
@@ -44,12 +44,16 @@ export function InputPart({ attempt, previous, ...trace }: Props) {
               <dd className="font-mono">{show(v)}</dd>
             </div>
           ))}
-          {input.env?.length
+          {input.env?.length || input.inherited
             ? (
               <div className="contents">
                 <dt className="opacity-60">env</dt>
                 <dd className="flex flex-wrap gap-1">
-                  {input.env.map(name => <span key={name} className="badge badge-sm badge-ghost font-mono" title="value masked">{name} ••••</span>)}
+                  {input.env?.map(name => <span key={name} className="badge badge-sm badge-ghost font-mono" title="value masked">{name} ••••</span>)}
+                  {/* An older attempt recorded every name in env and has no count. */}
+                  {input.inherited
+                    ? <span className="badge badge-sm badge-ghost opacity-60 font-mono" title="names from the server's environment, not recorded">+{input.inherited} inherited</span>
+                    : null}
                 </dd>
               </div>
             )
