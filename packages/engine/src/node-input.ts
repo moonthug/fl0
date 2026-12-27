@@ -6,14 +6,14 @@ import { nodeEnv } from "./node-env.ts"
 // One template field as an attempt was given it: the template, what it filled in to, and each {{ref}} with its value, so the canvas can trace values.
 export type InputField = { template: string; value: string; refs: { ref: string; value: string }[] }
 
-// What an attempt was given (ADR 0025): its template fields filled in, its settings, and the names, never values, of the env it ran with.
-export type NodeInput = { fields: Record<string, InputField>; settings?: Record<string, unknown>; env?: string[] }
+// What an attempt was given (ADR 0025): its template fields filled in, its settings, the names, never values, of the env fl0 set for it, and how many more it took from the server's environment.
+export type NodeInput = { fields: Record<string, InputField>; settings?: Record<string, unknown>; env?: string[]; inherited?: number }
 
 // The names the command executor adds for a script or gate, on top of what an agent gets too.
 const COMMAND_ENV = ["FL0_RUN_ID", "FORCE_COLOR"]
 
 // The attempt's input from the Node's config and the Run's data as they stand, masked as it is written; undefined for a Node with nothing to record.
-export function nodeInput(node: FlowNode, data: TemplateData, mask: (text: string) => string, workspace?: string): NodeInput | undefined {
+export function nodeInput(node: FlowNode, data: TemplateData, mask: (text: string) => string, workspace?: string, base: NodeJS.ProcessEnv = process.env): NodeInput | undefined {
   const templates = templatesOf(node)
   // A model picked by name is a setting, which settingsOf records; a templated one is a field too, so its value traces to its refs.
   if (!templates.model?.includes("{{")) delete templates.model
@@ -27,10 +27,10 @@ export function nodeInput(node: FlowNode, data: TemplateData, mask: (text: strin
 
   // A templated model is recorded as the executor runs it, trimmed, and left out when empty as the default model then runs.
   const settings = defined({ ...settingsOf(node), ...(fields.model && { model: fields.model.value.trim() || undefined }), maxAttempts: "retry" in node ? node.retry?.maxAttempts : undefined, workspace })
-  const env = envNames(node)
-  if (!Object.keys(fields).length && !Object.keys(settings).length && !env) return undefined
+  const rec = nodeEnvRecord(node, base)
+  if (!Object.keys(fields).length && !Object.keys(settings).length && !rec) return undefined
 
-  return maskDeep({ fields, ...(Object.keys(settings).length && { settings }), ...(env && { env }) }, mask)
+  return maskDeep({ fields, ...(Object.keys(settings).length && { settings }), ...(rec && { env: rec.env, inherited: rec.inherited }) }, mask)
 }
 
 // Refs keep() picks are left as written, and aren't listed, as their values aren't known here.
@@ -64,19 +64,24 @@ function maskData(value: unknown, mask: (text: string) => string): unknown {
   return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, isSecret(k) && (typeof v !== "object" || v === null || Array.isArray(v)) ? "****" : maskData(v, mask)]))
 }
 
-// The env names a process Node is given, as nodeEnv(), the git config draftCommitEnv() adds, the App's identity, and a command's own.
-function envNames(node: FlowNode): string[] | undefined {
+// The env names fl0 sets for a process Node (draftCommitEnv()'s git config, the App's identity, the provider's or the command's own), and a count of the rest it takes from nodeEnv(), whose names would only bury fl0's.
+function nodeEnvRecord(node: FlowNode, base: NodeJS.ProcessEnv): { env: string[]; inherited: number } | undefined {
   if (node.type !== "agent" && node.type !== "script" && node.type !== "gate") return undefined
   const identity = commitsAsSomeone() ? Object.keys(identityEnv({ name: "", email: "" })!) : []
+  // draftCommitEnv() copies the server's GIT_CONFIG_* pairs before adding fl0's: a copied pair stays the server's, one it fills in for a missing name is fl0's.
+  const copied = Number(base.GIT_CONFIG_COUNT) || 0
+  const git = Object.keys(draftCommitEnv(base)).filter(name => Number(name.match(/_(\d+)$/)?.[1] ?? copied) >= copied || base[name] === undefined)
+  const env = [...new Set([...git, ...identity, ...(node.type === "agent" ? providerEnv(node, base) : COMMAND_ENV)])].sort()
+  const own = new Set(env)
 
-  return [...new Set([...Object.keys(nodeEnv()), ...Object.keys(draftCommitEnv()), ...identity, ...(node.type === "agent" ? providerEnv(node) : COMMAND_ENV)])].sort()
+  return { env, inherited: Object.keys(nodeEnv(base)).filter(name => !own.has(name)).length }
 }
 
 // What the ChatGPT provider adds: CODEX_HOME always, and CODEX_API_KEY when there is a key to give it.
-function providerEnv(node: Extract<FlowNode, { type: "agent" }>): string[] {
+function providerEnv(node: Extract<FlowNode, { type: "agent" }>, base: NodeJS.ProcessEnv): string[] {
   if (node.provider !== "chatgpt") return []
 
-  return ["CODEX_HOME", ...(process.env.OPENAI_API_KEY || process.env.CODEX_API_KEY ? ["CODEX_API_KEY"] : [])]
+  return ["CODEX_HOME", ...(base.OPENAI_API_KEY || base.CODEX_API_KEY ? ["CODEX_API_KEY"] : [])]
 }
 
 function settingsOf(node: FlowNode): Record<string, unknown> {

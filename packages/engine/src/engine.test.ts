@@ -439,8 +439,9 @@ describe("Engine", () => {
         const input = started(runId, "build")[0]!.input!
 
         expect(input.fields.prompt!.value).toBe("Use **** and ****")
-        expect(input.env).toContain("ZZ_ENGINE_SENTINEL")
-        expect(JSON.stringify(input)).not.toMatch(/ghp_abc|hunter22|env-value-71c2/)
+        // An inherited name is counted, not listed.
+        expect(input.inherited).toBeGreaterThan(0)
+        expect(JSON.stringify(input)).not.toMatch(/ghp_abc|hunter22|env-value-71c2|ZZ_ENGINE_SENTINEL/)
       } finally {
         delete process.env.ZZ_ENGINE_SENTINEL
       }

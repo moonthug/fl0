@@ -94,4 +94,17 @@ describe("InputPart", () => {
     show({ attempt: { ...second, attempt: 3 }, previous: second })
     expect(host.textContent).toContain("no change since attempt 2")
   })
+
+  it("shows the env fl0 set as chips, then one chip counting the server's own", () => {
+    show({ attempt: { ...first, input: { fields: {}, env: ["FL0_RUN_ID", "GIT_AUTHOR_NAME"], inherited: 57 } } })
+    const chips = [...host.querySelectorAll(".badge")].map(c => c.textContent)
+    expect(chips).toEqual(["FL0_RUN_ID ••••", "GIT_AUTHOR_NAME ••••", "+57 inherited"])
+  })
+
+  it("shows an older attempt's flat env list as it was, with no inherited chip", () => {
+    show({ attempt: { ...first, input: { fields: {}, env: ["HOME", "PATH", "TERM_PROGRAM"] } } })
+    const chips = [...host.querySelectorAll(".badge")].map(c => c.textContent)
+    expect(chips).toEqual(["HOME ••••", "PATH ••••", "TERM_PROGRAM ••••"])
+    expect(host.textContent).not.toContain("inherited")
+  })
 })

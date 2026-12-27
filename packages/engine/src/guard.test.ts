@@ -51,9 +51,27 @@ describe("Guard", () => {
     expect(guard.check("Edit", { file_path: "../other-run/src/a.ts" })).toMatchObject({ allowed: false })
   })
 
-  it("refuses shell commands that name a protected path", () => {
-    expect(bash("sed -i 's/--force//' flows/bug-to-pr.json")).toMatchObject({ allowed: false })
-    expect(bash("rm packages/engine/src/guard.ts")).toMatchObject({ allowed: false })
+  it("lets shell commands read protected paths, as afterBash puts back whatever they change", () => {
+    expect(bash("cat flows/x.json")).toEqual({ allowed: true })
+    expect(bash("grep -r foo flows/")).toEqual({ allowed: true })
+    expect(bash("git diff origin/main -- flows/")).toEqual({ allowed: true })
+    expect(bash("sed -n 1,20p packages/engine/src/guard.ts")).toEqual({ allowed: true })
+  })
+
+  it("still refuses a guard pattern in a command that names a protected path", () => {
+    expect(bash("gh pr merge 3 && cat flows/x.json")).toMatchObject({ allowed: false, reason: expect.stringContaining("gh pr merge") })
+  })
+
+  it("refuses shell commands that name a protected path in a shared workspace, where nothing puts changes back", () => {
+    const shared = new Guard({ guard: [], protect: ["flows/**", "packages/engine/src/guard*.ts"] }, workspace, { shared: true })
+
+    expect(shared.check("Bash", { command: "cat flows/x.json" })).toEqual({ allowed: false, reason: "flows/** is protected; in a shared workspace commands may not name it" })
+    expect(shared.check("Bash", { command: "rm packages/engine/src/guard.ts" })).toMatchObject({ allowed: false })
+    expect(shared.check("Bash", { command: "pnpm test" })).toEqual({ allowed: true })
+  })
+
+  it("still refuses Write to a protected path before it runs", () => {
+    expect(guard.check("Write", { file_path: "flows/x.json" })).toMatchObject({ allowed: false, reason: expect.stringContaining("flows/**") })
   })
 
   it("answers the Agent SDK's PreToolUse hook with a deny only when it objects", async () => {
@@ -91,5 +109,25 @@ describe("Guard", () => {
     })
     expect(readFileSync(join(dir, "packages/engine/src/guard.ts"), "utf8")).toBe("guard")
     expect(await after.hooks[0]!(input, "t2", { signal })).toEqual({})
+  })
+
+  it("lets a command rewrite and delete protected Flow files, then puts both back and tells the agent", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-guard-"))
+    mkdirSync(join(dir, "flows"), { recursive: true })
+    writeFileSync(join(dir, "flows/x.json"), "{\"id\":\"x\"}")
+    writeFileSync(join(dir, "flows/y.json"), "{\"id\":\"y\"}")
+    const guarded = new Guard({ guard: [], protect: ["flows/**"] }, dir)
+    const command = "echo '{}' > flows/x.json && rm flows/y.json"
+    const input = { hook_event_name: "PostToolUse", tool_name: "Bash", tool_input: { command }, tool_response: "", tool_use_id: "t3" } as HookInput
+    const signal = new AbortController().signal
+
+    expect(guarded.check("Bash", { command })).toEqual({ allowed: true })
+    execFileSync("sh", ["-c", command], { cwd: dir })
+
+    expect(await guarded.afterBash().hooks[0]!(input, "t3", { signal })).toEqual({
+      hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: expect.stringContaining("flows/x.json, flows/y.json") },
+    })
+    expect(readFileSync(join(dir, "flows/x.json"), "utf8")).toBe("{\"id\":\"x\"}")
+    expect(readFileSync(join(dir, "flows/y.json"), "utf8")).toBe("{\"id\":\"y\"}")
   })
 })

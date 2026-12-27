@@ -10,7 +10,7 @@ export type AttemptLogEntry = { at: string } & (
 )
 
 export type InputField = { template: string; value: string; refs: { ref: string; value: string }[] }
-export type NodeInput = { fields: Record<string, InputField>; settings?: Record<string, unknown>; env?: string[] }
+export type NodeInput = { fields: Record<string, InputField>; settings?: Record<string, unknown>; env?: string[]; inherited?: number }
 
 export type Outcome = {
   kind: "finished" | "failed" | "retrying" | "running" | "waiting"
