@@ -59,7 +59,7 @@ beforeEach(() => {
 })
 afterEach(() => unmount())
 
-async function mount(start: FlowsView = {}) {
+async function mount(start: FlowsView = { flow: "ticket-to-pr" }) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
@@ -205,7 +205,7 @@ describe("a Flow's switch", () => {
 })
 
 describe("the picked Flow's panel", () => {
-  it("shows the first row's until another is picked, by a button the keyboard reaches", async () => {
+  it("shows the Flow picked until another is, by a button the keyboard reaches", async () => {
     await mount()
     expect(panel().getAttribute("aria-label")).toBe("Ticket to PR")
 
@@ -280,15 +280,33 @@ describe("the picked Flow's panel", () => {
     await mount({ flow: "self-check" })
 
     expect(panel().textContent).toContain("Never run.")
-    expect([...panel().querySelectorAll("button")].map(b => b.textContent)).toEqual(["Start Run"])
+    expect([...panel().querySelectorAll("button")].map(b => b.textContent)).toEqual(["", "Start Run"])
     expect(panel().querySelector("dl")).toBeNull()
     expect(panel().querySelector("svg[role=img]")).toBeNull()
   })
 
   it("doesn't say never of a Flow that ran before the period", async () => {
     flowStats.mockResolvedValue([{ ...selfCheck, lastRunAt: "2026-11-01T00:00:00Z" }])
-    await mount({ days: "7" })
+    await mount({ days: "7", flow: "self-check" })
 
     expect(panel().textContent).toContain("No Runs in the last 7 days.")
+  })
+})
+
+describe("closing the panel", () => {
+  it("clears the Flow picked, and picking one opens it again", async () => {
+    await mount({ flow: "research", sort: "runs" })
+    await click(host.querySelector("[aria-label='Close panel']")!)
+    expect(panel()).toBeNull()
+    expect(view).toEqual({ sort: "runs" })
+    expect(host.querySelector("tr [aria-pressed=true]")).toBeNull()
+
+    await click(row("ticket-to-pr"))
+    expect(panel().getAttribute("aria-label")).toBe("Ticket to PR")
+  })
+
+  it("is closed until a Flow is picked", async () => {
+    await mount({})
+    expect(panel()).toBeNull()
   })
 })

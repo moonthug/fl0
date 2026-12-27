@@ -8,6 +8,9 @@ import type { SkillInfo } from "./skills.ts"
 // dir is the folder this fl0 works on and home the user's home folder; an older server may send neither.
 export type Health = { ok: boolean; dir?: string; home?: string }
 
+// The fl0 release the server runs, absent in a development checkout; latest and its notes' url only when a newer one is out.
+export type VersionInfo = { version?: string; latest?: string; url?: string }
+
 // enabled is the Flow's switch: off, its triggers start no Runs (ADR 0023).
 export type FlowSummary = { id: string; name: string; ok: boolean; enabled: boolean }
 
@@ -286,6 +289,7 @@ export const api = {
     getJson<Scorecard>(`/api/flows/${encodeURIComponent(id)}/scorecard?last=${last}${merged ? "&merged=1" : ""}`),
   version: (id: string, version: number, hash?: string | null) => getJson<VersionDetail>(versionPath(id, version, hash)),
   health: () => getJson<Health>("/api/health"),
+  release: () => getJson<VersionInfo>("/api/version"),
   flows: () => getJson<FlowSummary[]>("/api/flows"),
   flowStats: (days: Period) => getJson<FlowStats[]>(`/api/flows/stats?days=${days}`),
   setEnabled: postEnabled,

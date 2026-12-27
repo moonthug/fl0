@@ -126,7 +126,7 @@ describe("FlowSuggestPanel on the editor", () => {
     await click("Accept")
     expect(canvas()).toBe("pr,test,done")
     expect(draftJson()).toMatchObject({ id: "a", version: 3, name: "PR tests" })
-    expect(host.textContent).toContain("unsaved")
+    expect(host.textContent).toContain("Unsaved")
 
     await click("Undo")
     expect(draftJson().nodes.map(n => n.id)).toEqual(["start"])
@@ -158,7 +158,7 @@ describe("FlowSuggestPanel on the editor", () => {
     await settle()
 
     expect(draftJson()).toMatchObject({ id: "pr-tests", version: 0, name: "PR tests" })
-    expect(host.textContent).toContain("unsaved")
+    expect(host.textContent).toContain("Unsaved")
   })
 
   it("stops: the request is aborted and the exchange marked stopped", async () => {

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { NODE_TYPES } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { bar, contains, lid, SHAPES } from "../nodes/shapes.ts"
-import { CHIP, chipBox, MINI_CORNER, Palette, SHAPE, STROKE, strokeOf } from "./Palette.tsx"
+import { CHIP, chipBox, chipOf, MINI_CORNER, Palette, SHAPE, STROKE, strokeOf } from "./Palette.tsx"
 
 const markup = renderToStaticMarkup(createElement(Palette, { onAdd: () => {} }))
 
@@ -26,7 +26,8 @@ function shapeWrapper(html: string): { open: string; inner: string } {
 describe("Palette chip geometry", () => {
   const box = (type: (typeof NODE_TYPES)[number]) => {
     const { left, top } = chipBox(SHAPES[type].kind)
-    return { left, top, right: left + CHIP.size, bottom: top + CHIP.size }
+    const { size } = chipOf(SHAPES[type].kind)
+    return { left, top, right: left + size, bottom: top + size }
   }
 
   it("is a 20px chip with a 13px icon", () => expect(CHIP).toEqual({ size: 20, radius: 5.5, icon: 13 }))
@@ -41,8 +42,8 @@ describe("Palette chip geometry", () => {
   it.each(NODE_TYPES)("%s chip is centred, a cylinder's 3px lower, under its lid", type => {
     const { left, top, right } = box(type)
     const kind = SHAPES[type].kind
-    expect(left).toBe(21)
-    expect(top).toBe(kind === "cylinder" ? 14 : 11)
+    expect(left).toBe(kind === "decision" ? 22 : 21)
+    expect(top).toBe(kind === "cylinder" ? 14 : kind === "decision" ? 12 : 11)
     // The lid's near rim is lowest mid-width, at the top inset plus the lid's full depth.
     if (kind === "cylinder") expect(top).toBeGreaterThanOrEqual(strokeOf(type) / 2 + 2 * lid(SHAPE.height))
     if (kind === "predefined") {
@@ -58,8 +59,9 @@ describe("Palette rows", () => {
     const { inner } = shapeWrapper(html)
     const { left, top } = chipBox(SHAPES[type].kind)
     expect(inner).toMatch(new RegExp(`<span class="[^"]*\\bbg-node-${type}\\b[^"]*"`))
-    expect(inner).toContain(`style="width:20px;height:20px;border-radius:5.5px;left:${left}px;top:${top}px"`)
-    expect(inner).toMatch(/<svg[^>]*width="13"/)
+    const { size, radius, icon } = chipOf(SHAPES[type].kind)
+    expect(inner).toContain(`style="width:${size}px;height:${size}px;border-radius:${radius}px;left:${left}px;top:${top}px"`)
+    expect(inner).toMatch(new RegExp(`<svg[^>]*width="${icon}"`))
     // The NodeShape svg and the chip's icon.
     expect(html.match(/<svg/g)).toHaveLength(2)
 

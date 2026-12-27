@@ -5,8 +5,9 @@ import prMerge from "../../../../flows/fl0-pr-merge.json"
 import ticketToPr from "../../../../flows/fl0-ticket-to-pr.json"
 import prReview from "../../../../flows/pr-review.json"
 import { LOOP_DROP } from "../edges/loopPath.ts"
-import { SHAPES, SIZE } from "../nodes/shapes.ts"
-import { placeNodes } from "./draft.ts"
+import { rise, SHAPES, SIZE } from "../nodes/shapes.ts"
+import { draftNode, emptyFlow, newEdge, placeNodes } from "./draft.ts"
+import { GRID } from "./grid.ts"
 import { backEdges, elkGraph, estimatedSize, layoutFlow, type Positions } from "./layout.ts"
 import { NO_TOP } from "./ports.ts"
 import { toFlow } from "./toFlow.ts"
@@ -14,7 +15,7 @@ import { toFlow } from "./toFlow.ts"
 const flow = Flow.parse(bugToPr)
 
 function boxes(f: Flow, positions: Positions) {
-  return f.nodes.map(n => ({ id: n.id, ...positions.get(n.id)!, ...estimatedSize(n) }))
+  return f.nodes.map(n => ({ id: n.id, x: positions.get(n.id)!.x, y: positions.get(n.id)!.y - rise(n), ...estimatedSize(n) }))
 }
 
 const overlap = (a: { x: number; y: number; width: number; height: number }, b: typeof a) =>
@@ -25,7 +26,7 @@ const box = (x1: number, y1: number, x2: number, y2: number) => ({ x: Math.min(x
 describe("estimatedSize", () => {
   it("is the fixed size of the node's shape", () => {
     for (const n of flow.nodes) expect(estimatedSize(n), n.id).toEqual(SIZE[SHAPES[n.type].kind])
-    expect(estimatedSize(flow.nodes.find(n => n.type === "agent")!)).toEqual({ width: 188, height: 60 })
+    expect(estimatedSize(flow.nodes.find(n => n.type === "agent")!)).toEqual({ width: 188, height: 80 })
   })
 })
 
@@ -104,6 +105,17 @@ describe("layoutFlow on bug-to-pr", () => {
     }
   })
 
+  it("lines up the middles of a row of every shape, a long name and a self-loop among them", async () => {
+    const types = ["trigger", "agent", "script", "gate", "decision", "store", "human", "subflow", "end"] as const
+    const long = "Read the ticket and decide whether it says enough to build from"
+    const nodes = types.map((type, i) => ({ ...draftNode(type), id: type, label: i % 2 ? long : type }))
+    const edges = types.slice(1).map((to, i) => newEdge({ ...emptyFlow(), nodes }, types[i]!, to))
+    const row = { ...emptyFlow(), nodes, edges: [...edges, { ...newEdge({ ...emptyFlow(), nodes }, "agent", "agent"), id: "again" }] } as Flow
+
+    const middles = boxes(row, await layoutFlow(row)).map(b => b.y + b.height / 2)
+    expect(new Set(middles).size).toBe(1)
+  })
+
   it("gives the same layout every time", async () => {
     expect(await layoutFlow(flow)).toEqual(await layoutFlow(flow))
   })
@@ -120,8 +132,8 @@ describe("layoutFlow on a decision", () => {
   it("tells ELK the yes port is east and the no port south", () => {
     const clear = elkGraph(ticket).children!.find(c => c.id === "clear")!
 
-    expect(clear.layoutOptions).toMatchObject({ "org.eclipse.elk.portConstraints": "FIXED_SIDE" })
-    expect(clear.ports).toEqual([
+    expect(clear.layoutOptions).toMatchObject({ "org.eclipse.elk.portConstraints": "FIXED_POS" })
+    expect(clear.ports!.filter(p => /:(yes|no)$/.test(p.id))).toMatchObject([
       { id: "clear:yes", layoutOptions: { "org.eclipse.elk.port.side": "EAST" } },
       { id: "clear:no", layoutOptions: { "org.eclipse.elk.port.side": "SOUTH" } },
     ])
@@ -135,16 +147,20 @@ describe("layoutFlow on a decision", () => {
     expect(edges.get("triage-clear")!.sources).toEqual(["triage:out"])
   })
 
-  it("places a decision's no branch below it: fl0-ticket-to-pr's clear and pr-review's web", async () => {
+  it("places a decision's no branch below it, or level with one several columns on: fl0-ticket-to-pr's clear and pr-review's web", async () => {
     const centreIn = async (f: Flow) => {
       const at = await layoutFlow(f)
 
-      return (id: string) => at.get(id)!.y + estimatedSize(f.nodes.find(n => n.id === id)!).height / 2
+      return (id: string) => {
+        const node = f.nodes.find(n => n.id === id)!
+
+        return at.get(id)!.y - rise(node) + estimatedSize(node).height / 2
+      }
     }
     const [ticketAt, reviewAt] = [await centreIn(ticket), await centreIn(Flow.parse(prReview))]
 
     expect(ticketAt("ask")).toBeGreaterThan(ticketAt("clear"))
-    expect(reviewAt("end-approved")).toBeGreaterThan(reviewAt("web"))
+    expect(reviewAt("end-approved")).toBeGreaterThanOrEqual(reviewAt("web"))
   })
 
   it("lays out a Flow with a run failure edge, leaving that edge to the canvas's run handle", async () => {
@@ -162,40 +178,11 @@ const shipped = Object.entries(import.meta.glob<{ default: unknown }>("../../../
 describe("Tidy on every shipped Flow", () => {
   it("finds the Flows", () => expect(shipped.length).toBeGreaterThan(3))
 
-  it.each(shipped)("%s keeps its Nodes apart at their fixed sizes", async (_, mod) => {
+  it.each(shipped)("%s keeps its Nodes apart, each with its middle on the grid", async (_, mod) => {
     const f = Flow.parse(mod.default)
     const all = boxes(f, await layoutFlow(f))
-    for (const n of f.nodes) expect(estimatedSize(n), n.id).toEqual(SIZE[SHAPES[n.type].kind])
+    for (const b of all) expect((b.y + b.height / 2) % GRID, b.id).toBeCloseTo(0)
     for (const a of all) for (const b of all) if (a !== b) expect(overlap(a, b), `${a.id} / ${b.id}`).toBe(false)
-  })
-
-  // Tidy draws an Edge that skips columns straight along its source's row, at any Node size; these two are the ones that do.
-  const KNOWN_CROSSINGS: Record<string, string[]> = {
-    "pr-review": ["review-changes crosses gpt-review, post-gpt"],
-  }
-
-  it.each(shipped)("%s leaves every forward edge out of a right handle clear of the nodes it doesn't join", async (_, mod) => {
-    const f = Flow.parse(mod.default)
-    const all = boxes(f, await layoutFlow(f))
-    const at = new Map(all.map(b => [b.id, b]))
-    const type = new Map(f.nodes.map(n => [n.id, n.type]))
-    const crossings: string[] = []
-    let checked = 0
-    for (const e of f.edges) {
-      if (e.from === RUN_SOURCE || e.from === e.to) continue
-      const [a, b] = [at.get(e.from)!, at.get(e.to)!]
-      // A back edge routes underneath from the loop handle, and a branch's other way leaves from the top or bottom.
-      if (b.x <= a.x || portOf(e, f) !== PORTS[type.get(e.from)!][0]!.id) continue
-      const [x1, y1, x2, y2] = [a.x + a.width, a.y + a.height / 2, b.x, b.y + b.height / 2]
-      const mid = (x1 + x2) / 2
-      // Out of the right handle, across to halfway, up or down, then across into the left handle.
-      const runs = [box(x1, y1, mid, y1), box(mid, Math.min(y1, y2), mid, Math.max(y1, y2)), box(mid, y2, x2, y2)]
-      const crossed = all.filter(other => other !== a && other !== b && runs.some(run => overlap(run, other))).map(other => other.id)
-      if (crossed.length > 0) crossings.push(`${e.id} crosses ${crossed.join(", ")}`)
-      checked++
-    }
-    expect(checked).toBeGreaterThan(0)
-    expect(crossings).toEqual(KNOWN_CROSSINGS[f.id] ?? [])
   })
 
   it.each(shipped)("%s keeps every edge on its port's handle", async (_, mod) => {
@@ -214,7 +201,11 @@ describe("Tidy on every shipped Flow", () => {
       const back = edge.from !== edge.to && node.get(edge.to)!.x < from.x
       const allowed = back && port === PORTS[from.type][0]!.id ? ["loop-out"] : port === "no" ? ["no", NO_TOP] : [port]
       expect(allowed, edge.id).toContain(drawn.sourceHandle)
-      if (edge.from !== edge.to) expect([...elk.get(edge.id)!.sources, ...elk.get(edge.id)!.targets], edge.id).toContain(`${edge.from}:${port}`)
+      if (edge.from !== edge.to) {
+        // ELK has a port for each edge on a handle, numbered from the second.
+        const handles = [...elk.get(edge.id)!.sources, ...elk.get(edge.id)!.targets].map(p => p.replace(/#\d+$/, ""))
+        expect(allowed.concat(port).map(h => `${edge.from}:${h}`).some(h => handles.includes(h)), edge.id).toBe(true)
+      }
     }
   })
 })

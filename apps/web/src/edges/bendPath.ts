@@ -1,6 +1,6 @@
 export type Point = { x: number; y: number }
 
-export type BendPath = { path: string; labelX: number; labelY: number; midpoints: Point[] }
+export type BendPath = { path: string; labelX: number; labelY: number }
 
 // How round every Edge's corner is drawn, before short segments cap it; a smoothstep Edge's borderRadius matches it.
 export const BEND_RADIUS = 10
@@ -33,5 +33,5 @@ export function bendPath(source: Point, target: Point, points: readonly Point[],
   // With an even count there is no middle segment, so the label takes the one just after halfway.
   const label = midpoints[Math.floor(midpoints.length / 2)]!
 
-  return { path, labelX: label.x, labelY: label.y, midpoints }
+  return { path, labelX: label.x, labelY: label.y }
 }

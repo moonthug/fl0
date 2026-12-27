@@ -48,9 +48,8 @@ describe("what is drawn on the canvas", () => {
     expect(text).not.toMatch(/#ececf1/i)
   })
 
-  it("draws a selected Edge's bend handles in the select ring", () => {
+  it("draws a selected Edge's handles in the select ring", () => {
     const bend = sources.find(s => s.name === "BendEdge.tsx")!.text
-    expect(bend).toContain("border-[color:var(--select-ring)] bg-base-100 hover:bg-[color:var(--select-ring)]")
     expect(bend).toContain("border-base-100 bg-[color:var(--select-ring)]")
   })
 

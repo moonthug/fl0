@@ -3,10 +3,12 @@ import { useRef } from "react"
 import { FolderBadge } from "./components/FolderBadge.tsx"
 import { HumanQuestions } from "./components/HumanQuestions.tsx"
 import { NavTabs } from "./components/NavTabs.tsx"
+import { VersionBadge } from "./components/VersionBadge.tsx"
 import type { Part } from "./lib/attempts.ts"
 import { useRoute, type FlowsView, type Route, type RunsFilter } from "./lib/route.ts"
 import { useFolder } from "./lib/useFolder.ts"
 import { useRuns } from "./lib/useRuns.ts"
+import { useVersion } from "./lib/useVersion.ts"
 import { EditorPage } from "./pages/EditorPage.tsx"
 import { FlowsPage } from "./pages/FlowsPage.tsx"
 import { RunsPage } from "./pages/RunsPage.tsx"
@@ -20,6 +22,7 @@ export function App() {
   const [route, go] = useRoute()
   const { runs } = useRuns()
   const folder = useFolder()
+  const version = useVersion()
   // What each page last showed, so a tab comes back to where it was left.
   const last = useRef<{ view?: FlowsView; flowId?: string; runId?: string; runsFilter?: RunsFilter }>({})
 
@@ -41,9 +44,10 @@ export function App() {
     }
   }
 
-  // The folder comes first, beside the brand, so two canvases side by side can be told apart at a glance.
+  // The version belongs to the brand; the folder comes next, so two canvases side by side can be told apart at a glance.
   const nav = (
     <>
+      <VersionBadge info={version} />
       <FolderBadge folder={folder} />
       <NavTabs page={route.page} active={runs.filter(r => IN_PROGRESS.has(r.status)).length} onGo={onGo} />
     </>

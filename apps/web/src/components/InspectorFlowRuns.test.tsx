@@ -76,7 +76,7 @@ describe("the Flow's Last run tab", () => {
     await open("Last run")
 
     expect(host.textContent).toContain("No runs yet")
-    expect(host.querySelector("svg")).toBeNull()
+    expect(host.querySelector("svg[aria-label]")).toBeNull()
   })
 
   it("says the same while the Flow's only Run is still going", async () => {
@@ -85,7 +85,7 @@ describe("the Flow's Last run tab", () => {
     await open("Last run")
 
     expect(host.textContent).toContain("No runs yet")
-    expect(host.querySelector("svg")).toBeNull()
+    expect(host.querySelector("svg[aria-label]")).toBeNull()
   })
 
   it("says why when the Runs can't be read", async () => {

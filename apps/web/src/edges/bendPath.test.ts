@@ -33,13 +33,7 @@ describe("bendPath", () => {
     expect(bendPath(source, { x: 100, y: 100 }, [{ x: 100, y: 0 }], BEND_RADIUS)).toMatchObject({ labelX: 100, labelY: 50 })
   })
 
-  it("gives the centre of each segment as a midpoint", () => {
-    const { midpoints } = bendPath(source, target, [{ x: 100, y: 0 }, { x: 100, y: 100 }], BEND_RADIUS)
-
-    expect(midpoints).toEqual([{ x: 50, y: 0 }, { x: 100, y: 50 }, { x: 150, y: 100 }])
-  })
-
-  it("draws a straight line with one midpoint when there are no points", () => {
-    expect(bendPath(source, target, [], BEND_RADIUS)).toEqual({ path: "M 0 0 L 200 100", labelX: 100, labelY: 50, midpoints: [{ x: 100, y: 50 }] })
+  it("draws a straight line when there are no points", () => {
+    expect(bendPath(source, target, [], BEND_RADIUS)).toEqual({ path: "M 0 0 L 200 100", labelX: 100, labelY: 50 })
   })
 })

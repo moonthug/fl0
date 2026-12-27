@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { AllLogs } from "../components/AllLogs.tsx"
 import { RunDetail } from "../components/RunDetail.tsx"
 import { RunCompare } from "../components/RunCompare.tsx"
+import { PageHeader } from "../components/PageHeader.tsx"
 import { RunList, SIDE_BADGE } from "../components/RunList.tsx"
 import { api, type FlowSummary } from "../lib/api.ts"
 import type { Part } from "../lib/attempts.ts"
@@ -132,10 +133,7 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
 
   return (
     <div className="flex h-screen flex-col">
-      <header className="navbar gap-3 border-b border-base-300 bg-base-200 px-4">
-        <span className="text-xl font-extrabold tracking-tight">fl0</span>
-        {nav}
-      </header>
+      <PageHeader nav={nav} />
 
       {error && <div role="alert" className="alert alert-error alert-soft mx-4 mt-2 py-2 text-sm">{error}. Is the server running?</div>}
 

@@ -5,6 +5,7 @@ import { BEND_RADIUS } from "../edges/bendPath.ts"
 import { runRoute, type RunRoute } from "../edges/runPath.ts"
 import type { IssueTargets } from "./issues.ts"
 import { estimatedSize, type Size } from "./layout.ts"
+import { rise } from "../nodes/shapes.ts"
 import { drawnPort, NO_TOP, noSide } from "./ports.ts"
 import type { NodeRunState } from "./runOverlay.ts"
 
@@ -15,8 +16,9 @@ export type StepNode = Node<{ node: FlowNode; invalid: boolean; run?: NodeRunSta
 // The marker the run's failure edge leaves from: not a node of the Flow, so it can't be moved, selected or deleted.
 export type RunNode = Node<Record<string, never>, "run">
 export type CanvasNode = StepNode | RunNode
+// `still` keeps its dots in place, for one a Run didn't take.
 // What an edge component reads: its bend points, its limit with the kind that colours the limit's chip, and a run edge's route.
-export type EdgeData = { points?: { x: number; y: number }[]; limit?: number; kind?: PortKind | "failure"; route?: RunRoute }
+export type EdgeData = { points?: { x: number; y: number }[]; limit?: number; kind?: PortKind | "failure"; route?: RunRoute; still?: boolean }
 
 // How far below its trigger's bottom the run marker sits.
 const RUN_GAP = 32
@@ -44,7 +46,8 @@ export function toFlow(
   const byId = new Map(flow.nodes.map(n => [n.id, n]))
   // The run marker is no node of the Flow, so its edge never runs back.
   const runsBack = (from: string, to: string) => from !== RUN_SOURCE && (byId.get(to)?.x ?? 0) < (byId.get(from)?.x ?? 0)
-  const centreY = (n: FlowNode) => n.y + sizeOf(n).height / 2
+  const topOf = (n: FlowNode) => n.y - rise(n)
+  const centreY = (n: FlowNode) => topOf(n) + sizeOf(n).height / 2
 
   // Worked out from positions on every draw, so the no port follows its target as nodes move.
   const handles = (edge: FlowEdge): Pick<Edge, "sourceHandle" | "targetHandle"> => {
@@ -78,7 +81,7 @@ export function toFlow(
   const steps: StepNode[] = flow.nodes.map(node => ({
     id: node.id,
     type: "step",
-    position: { x: node.x, y: node.y },
+    position: { x: node.x, y: topOf(node) },
     data: { node, invalid: invalid?.nodes.has(node.id) ?? false, ...(limited.has(node.id) && { limited: limited.get(node.id) }) },
   }))
   const marker = flow.nodes.length ? runMarker(flow, sizeOf) : undefined
@@ -89,7 +92,7 @@ export function toFlow(
     const to = byId.get(edge.to)
     if (edge.from !== RUN_SOURCE || !marker || !to) return undefined
     const looped = new Set(flow.edges.filter(e => e.from === e.to).map(e => e.from))
-    const boxes = new Map(flow.nodes.map(n => [n.id, { x: n.x, y: n.y, ...sizeOf(n), loop: looped.has(n.id) }]))
+    const boxes = new Map(flow.nodes.map(n => [n.id, { x: n.x, y: topOf(n), ...sizeOf(n), loop: looped.has(n.id) }]))
 
     return runRoute(marker.position, boxes.get(to.id)!, [...boxes.values()])
   }
@@ -159,5 +162,5 @@ function runMarker(flow: Flow, sizeOf: (node: FlowNode) => Size): RunNode {
   // The lowest of the leftmost, so a trigger stacked under the dock never sits in the failure Edge's drop.
   const dock = (triggers.length ? triggers : flow.nodes).reduce((a, b) => (b.x < a.x || (b.x === a.x && b.y > a.y) ? b : a))
 
-  return { id: RUN_SOURCE, type: "run", position: { x: dock.x, y: dock.y + sizeOf(dock).height + RUN_GAP }, data: {}, draggable: false, selectable: false, deletable: false }
+  return { id: RUN_SOURCE, type: "run", position: { x: dock.x, y: dock.y - rise(dock) + sizeOf(dock).height + RUN_GAP }, data: {}, draggable: false, selectable: false, deletable: false }
 }

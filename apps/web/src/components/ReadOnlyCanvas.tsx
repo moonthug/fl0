@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { Flow } from "@fl0/graph"
 import { estimatedSize } from "../lib/layout.ts"
 import { toFlow, type CanvasNode } from "../lib/toFlow.ts"
+import { OffscreenNames } from "./OffscreenNames.tsx"
 import { useZoomBand } from "../lib/zoom.ts"
 import { BendEdge, SmoothBendableEdge } from "../edges/BendEdge.tsx"
 import { LoopEdge } from "../edges/LoopEdge.tsx"
@@ -98,6 +99,7 @@ export function ReadOnlyCanvas({ flow, decorate, picked, onPick, nodeColor, view
       onNodeClick={(_, n) => n.type === "step" && onPick?.(n.id)}
       onPaneClick={() => onPick?.(undefined)}
     >
+      {!compact && <OffscreenNames minimap={Boolean(nodeColor)} />}
       <Controls showInteractive={false} />
       {nodeColor && <MiniMap pannable zoomable nodeColor={nodeColor} nodeStrokeWidth={0} nodeBorderRadius={4} />}
       {children}

@@ -7,16 +7,19 @@ import type { StepNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { NodeChip } from "./icons.tsx"
 import { DiffMark } from "../components/DiffMark.tsx"
+import { BRANCH_AT, DIAMOND_LOOP } from "./handles.ts"
 import { NodeShape } from "./NodeShape.tsx"
-import { CORNER, PIP_RADIUS, SHAPES, SIZE, TIMEOUT_AT, face, pipAt, sideInset, type Size, type ShapeKind } from "./shapes.ts"
+import { CORNER, PIP_RADIUS, SHAPES, TIMEOUT_AT, face, fit, nodeSize, pipAt, sideInset, type Size, type ShapeKind } from "./shapes.ts"
 import { subtitle } from "./subtitle.ts"
+
+const percent = (share: number) => `${share * 100}%`
 
 const STROKE = 1.5
 // An End's line is twice as heavy, so it and a trigger, the same pill, differ without colour.
 const END_STROKE = 3
-// A quarter of the way in from a corner, the diamond's lower edge is three quarters of the way down.
-const LOOP_OUT_ON_DIAMOND = { left: "25%", top: "75%", bottom: "auto", transform: "translate(-50%, -50%)" }
-const LOOP_IN_ON_DIAMOND = { ...LOOP_OUT_ON_DIAMOND, left: "75%" }
+// Halfway along the diamond's lower sides.
+const LOOP_OUT_ON_DIAMOND = { left: percent(DIAMOND_LOOP.out), top: percent(DIAMOND_LOOP.down), bottom: "auto", transform: "translate(-50%, -50%)" }
+const LOOP_IN_ON_DIAMOND = { ...LOOP_OUT_ON_DIAMOND, left: percent(DIAMOND_LOOP.in) }
 
 // The type word's hue, as full class strings, so Tailwind sees them whole.
 const TYPE_WORD: Record<NodeType, string> = {
@@ -30,6 +33,9 @@ const TYPE_WORD: Record<NodeType, string> = {
   subflow: "text-[11px] leading-[14px] font-medium text-node-subflow",
   end: "text-[11px] leading-[14px] font-medium text-node-end",
 }
+
+// The most lines of name a Node shows at its height, as full class strings, so Tailwind sees them whole.
+const CLAMP: Record<number, string> = { 2: "line-clamp-2", 3: "line-clamp-3", 4: "line-clamp-4" }
 
 // A loop handle, or the no port's spare side, is drawn only while an edge uses it; it still takes a drag.
 const UNSEEN = "handle-unseen"
@@ -49,9 +55,12 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
   const failed = shown ? shown.status.kind === "failed" : !untouched && node.type === "end" && node.outcome === "failed"
   const catalog = useCatalog()
   const { kind } = SHAPES[node.type]
-  const box = SIZE[kind]
-  const { chip, text, centred } = face(kind)
+  const box = nodeSize(node)
+  const { chip, text, centred } = face(kind, box.height)
+  const clamp = CLAMP[fit(kind, node.label).lines]
   const inset = sideInset(kind, box)
+  // A decision's name moves under its diamond while its no leaves from the top, where the name would be.
+  const name = centred && noAtTop ? { ...text, top: box.height - text.top - text.height } : text
 
   return (
     <div className="relative" style={{ width: box.width, height: box.height }}>
@@ -60,13 +69,13 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
       {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} className="handle-in" />}
 
       <NodeChip node={node} catalog={catalog} size={chip.size} icon={chip.icon} radius={chip.radius} className="node-chip absolute" style={{ left: chip.left, top: chip.top }} data-shape={kind} data-testid="node-chip" />
-      <div data-testid="node-text" className="node-text absolute flex flex-col justify-center" style={text}>
+      <div data-testid="node-text" className={`node-text absolute flex flex-col ${!centred ? "justify-center" : noAtTop ? "justify-start" : "justify-end"}`} style={name}>
         {centred ? (
-          // A diamond can't hold left-aligned text, so its name is one centred line and its type is left to its shape.
-          <h3 title={node.label} className="truncate text-center text-[13px] leading-[16px] font-semibold text-base-content">{node.label}</h3>
+          // A diamond's name sits outside it, centred, and its type is left to its shape.
+          <h3 title={node.label} className={`${clamp} text-center text-[13px] leading-[15px] font-semibold break-words text-base-content`}>{node.label}</h3>
         ) : (
           <>
-            <h3 title={node.label} className="line-clamp-2 text-[13px] leading-[15px] font-semibold break-words text-base-content">{node.label}</h3>
+            <h3 title={node.label} className={`${clamp} text-[13px] leading-[15px] font-semibold break-words text-base-content`}>{node.label}</h3>
             {sub ? <span className="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]">{sub}</span> : (
               <div className="flex items-center gap-1 overflow-hidden whitespace-nowrap">
                 <span className={TYPE_WORD[node.type]}>{node.type}</span>
@@ -171,7 +180,7 @@ function RunPip({ run: { status, passes }, kind, box }: { run: NodeRunState; kin
   const title = status.kind === "failed" || status.kind === "timed-out" ? status.reason : status.kind === "waiting" ? `until ${status.until}` : status.kind
   const at = pipAt(kind, box)
   // Zoomed out, the pip is bigger and centred 4px in from the box's top-right corner (app.css).
-  const far = { "--pip-far-left": `${box.width - FAR_PIP_INSET - FAR_PIP_RADIUS}px`, "--pip-far-top": `${FAR_PIP_INSET - FAR_PIP_RADIUS}px` } as CSSProperties
+  const far = { "--pip-far-left": `${box.width - sideInset(kind, box) - FAR_PIP_INSET - FAR_PIP_RADIUS}px`, "--pip-far-top": `${FAR_PIP_INSET - FAR_PIP_RADIUS}px` } as CSSProperties
   const Glyph = PIPS[status.kind]
 
   return (
@@ -192,9 +201,9 @@ type Placement = { position: Position; style?: CSSProperties }
 function placement(node: FlowNode, port: Port, index: number, inset: number): Placement {
   if (index === 0) return { position: Position.Right, style: { right: inset } }
   // Off the top centre, where its name would sit on the Node's own.
-  if (port.kind === "timeout") return { position: Position.Top, style: { left: `${TIMEOUT_AT * 100}%` } }
+  if (port.kind === "timeout") return { position: Position.Top, style: { left: percent(TIMEOUT_AT) } }
   // Off the bottom centre, where a non-diamond node's loop-out handle sits.
-  return { position: Position.Bottom, style: node.type === "decision" ? undefined : { left: "75%" } }
+  return { position: Position.Bottom, style: node.type === "decision" ? undefined : { left: percent(BRANCH_AT) } }
 }
 
 // `named` is false for a node's only port: with one way out, "out" says nothing. Names sit outside the shape, by the handle (app.css).

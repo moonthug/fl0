@@ -5,6 +5,7 @@ import { LOOP_DROP } from "../edges/loopPath.ts"
 import { runPath, type RunRoute } from "../edges/runPath.ts"
 import { emptyFlow } from "./draft.ts"
 import { estimatedSize } from "./layout.ts"
+import { rise } from "../nodes/shapes.ts"
 import { ARROW, SELECTED_ARROW, TAKEN_ARROW, toFlow } from "./toFlow.ts"
 
 const flow: Flow = {
@@ -200,7 +201,7 @@ describe("toFlow with the run's error edge", () => {
 
     expect(marker).toMatchObject({ type: "run", draggable: false, selectable: false, deletable: false })
     // Left edges aligned, 32px under the trigger's bottom.
-    expect(marker.position).toEqual({ x: 40, y: 20 + estimatedSize(trigger).height + 32 })
+    expect(marker.position).toEqual({ x: 40, y: 20 - rise(trigger) + estimatedSize(trigger).height + 32 })
     expect(edges.find(e => e.id === "run-b")).toMatchObject({ source: "run", target: "b", targetHandle: "loop-in", className: "edge-failure" })
     expect(edges.find(e => e.id === "run-b")).not.toHaveProperty("sourceHandle")
   })
@@ -224,7 +225,7 @@ describe("toFlow with the run's error edge", () => {
   it("docks the run marker under the leftmost of several triggers", () => {
     const left = { ...trigger, id: "t2", x: -200, y: 300 }
 
-    expect(markerOf({ ...failing, nodes: [...failing.nodes, left] }).position).toEqual({ x: -200, y: 300 + estimatedSize(left).height + 32 })
+    expect(markerOf({ ...failing, nodes: [...failing.nodes, left] }).position).toEqual({ x: -200, y: 300 - rise(left) + estimatedSize(left).height + 32 })
   })
 
   it("docks under the lower of two triggers stacked at the same x, and its failure edge crosses neither", () => {
@@ -249,7 +250,7 @@ describe("toFlow with the run's error edge", () => {
       })
     }
 
-    expect(marker.position).toEqual({ x: -300, y: lower.y + estimatedSize(lower).height + 32 })
+    expect(marker.position).toEqual({ x: -300, y: lower.y - rise(lower) + estimatedSize(lower).height + 32 })
     expect([upper, lower].filter(crosses).map(n => n.id)).toEqual([])
   })
 
@@ -262,11 +263,11 @@ describe("toFlow with the run's error edge", () => {
   it("puts the run marker under the trigger's drawn height where the canvas knows it", () => {
     const { nodes } = toFlow(failing, undefined, () => ({ width: 100, height: 50 }))
 
-    expect(nodes.find(n => n.id === "run")!.position).toEqual({ x: 40, y: 20 + 50 + 32 })
+    expect(nodes.find(n => n.id === "run")!.position).toEqual({ x: 40, y: 20 - rise(trigger) + 50 + 32 })
   })
 
   it("docks the run marker under the leftmost node of a Flow with no trigger", () => {
-    expect(markerOf(flow).position).toEqual({ x: 0, y: estimatedSize(flow.nodes[0]!).height + 32 })
+    expect(markerOf(flow).position).toEqual({ x: 0, y: estimatedSize(flow.nodes[0]!).height - rise(flow.nodes[0]!) + 32 })
   })
 
   it("offers the run marker on any Flow with nodes, so a run failure edge can be drawn from it", () => {

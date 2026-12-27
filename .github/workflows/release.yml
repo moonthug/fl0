@@ -71,7 +71,7 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @fl0/web build
 
-      # The layout apps/server/src/releases.ts unpacks: the tree at the commit, the built canvas, and release.json naming the commit.
+      # The layout apps/server/src/releases.ts unpacks: the tree at the commit, the built canvas, and release.json naming the commit and repo.
       - name: Pack
         if: steps.next.outputs.skip != 'true'
         env:
@@ -81,7 +81,7 @@ jobs:
           mkdir -p "$out"
           git archive "$SHA" | tar -x -C "$out"
           cp -R apps/web/dist "$out/apps/web/dist"
-          printf '{"tag":"%s","sha":"%s"}\n' "$TAG" "$SHA" > "$out/release.json"
+          printf '{"tag":"%s","sha":"%s","repo":"%s"}\n' "$TAG" "$SHA" "$GITHUB_REPOSITORY" > "$out/release.json"
           tar -czf "$RUNNER_TEMP/fl0-$TAG.tar.gz" -C "$out" .
 
       # Only this step holds the token, so nothing pnpm installed can use it.

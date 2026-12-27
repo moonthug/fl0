@@ -1,11 +1,13 @@
 import { BaseEdge, type EdgeProps } from "@xyflow/react"
-import { BendHandles } from "./BendEdge.tsx"
-import { runPath, type RunRoute } from "./runPath.ts"
+import { StretchHandles } from "./BendEdge.tsx"
+import { EdgeFlow } from "./EdgeFlow.tsx"
+import { runPath, runPoints, type RunRoute } from "./runPath.ts"
 
 // The run's failure edge: a straight line from the marker under the trigger would cut through the Nodes beside it.
 export function RunEdge(props: EdgeProps) {
   const route = props.data?.route as RunRoute
-  const { path, labelX, labelY } = runPath({ x: props.sourceX, y: props.sourceY }, { x: props.targetX, y: props.targetY }, route)
+  const [source, target] = [{ x: props.sourceX, y: props.sourceY }, { x: props.targetX, y: props.targetY }]
+  const { path, labelX, labelY } = runPath(source, target, route)
 
   return (
     <>
@@ -25,8 +27,8 @@ export function RunEdge(props: EdgeProps) {
         markerStart={props.markerStart}
         interactionWidth={props.interactionWidth}
       />
-      {/* The ◦ sits on the run under the Flow, where its label is, so its first bend can be added. */}
-      {props.selected && <BendHandles id={props.id} points={[]} midpoints={[{ x: labelX, y: labelY, insertAt: 0 }]} />}
+      <EdgeFlow line={[source, ...runPoints(source, target, route), target]} label={props.label} labelX={labelX} labelY={labelY} />
+      {props.selected && <StretchHandles id={props.id} line={[source, ...runPoints(source, target, route), target]} />}
     </>
   )
 }

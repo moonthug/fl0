@@ -27,10 +27,13 @@ vi.mock("../components/SaveButton.tsx", () => ({
   },
 }))
 vi.mock("../components/VersionsView.tsx", () => ({ VersionsView: () => <div data-versions /> }))
-vi.mock("../components/Inspector.tsx", () => ({ Inspector: () => null }))
+vi.mock("../components/Inspector.tsx", () => ({
+  // A click stands for its close button.
+  Inspector: (props: { selection?: { id: string }; onClose(): void }) => <div data-inspector={props.selection?.id ?? "flow"} onClick={props.onClose} />,
+}))
 vi.mock("../components/Palette.tsx", () => ({ Palette: () => null, NODE_DRAG_TYPE: "x" }))
 // The canvas needs a real layout engine; what it is given is checked through the page around it.
-vi.mock("@xyflow/react", async original => ({ ...(await original<typeof import("@xyflow/react")>()), ReactFlow: () => <div data-canvas />, Background: () => null, Controls: () => null, MiniMap: () => null }))
+vi.mock("@xyflow/react", async original => ({ ...(await original<typeof import("@xyflow/react")>()), ReactFlow: (props: { onPaneClick?(): void; onNodeClick?(e: unknown, node: { id: string }): void }) => <div data-canvas><i data-pane onClick={props.onPaneClick} /><i data-node onClick={() => props.onNodeClick?.(undefined, { id: "n" })} /></div>, Background: () => null, Controls: () => null, MiniMap: () => null }))
 
 describe("EditorPage", () => {
   let host: HTMLElement
@@ -45,6 +48,9 @@ describe("EditorPage", () => {
 
   const picker = () => host.querySelector<HTMLSelectElement>("select[aria-label=Flow]")!
   const button = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent === text)!
+
+  const viewTab = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("[role=tab]")].find(t => t.textContent!.startsWith(label))!
+  const press = (key: string, on: EventTarget = window) => act(async () => { on.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })) })
 
   beforeEach(() => {
     host = document.createElement("div")
@@ -78,7 +84,7 @@ describe("EditorPage", () => {
 
   it("shows the tabs right after the brand", async () => {
     await show("a")
-    expect(host.querySelector("header span")?.nextElementSibling?.hasAttribute("data-nav")).toBe(true)
+    expect(host.querySelector('header > svg[aria-label="fl0"]')?.nextElementSibling?.hasAttribute("data-nav")).toBe(true)
   })
 
   it("opens the first Flow when the URL names none, and reports it", async () => {
@@ -130,7 +136,7 @@ describe("EditorPage", () => {
 
   it("reports a new Flow as no Flow, then its id on the first save", async () => {
     await show("a")
-    await act(async () => button("New Flow").click())
+    await act(async () => host.querySelector<HTMLElement>("[aria-label='New Flow']")!.click())
     expect(onFlow).toHaveBeenLastCalledWith(undefined)
 
     await show()
@@ -143,15 +149,15 @@ describe("EditorPage", () => {
 
   it("goes back to the canvas for a new Flow, and stays there once it is saved", async () => {
     await show("a")
-    await act(async () => button("Versions").click())
+    await act(async () => viewTab("Versions").click())
     expect(host.querySelector("[data-versions]")).not.toBeNull()
 
-    await act(async () => button("New Flow").click())
+    await act(async () => host.querySelector<HTMLElement>("[aria-label='New Flow']")!.click())
     await show()
     const onCanvas = () => {
       expect(host.querySelector("[data-versions]")).toBeNull()
-      expect(button("Canvas").getAttribute("aria-pressed")).toBe("true")
-      expect(button("Versions").getAttribute("aria-pressed")).toBe("false")
+      expect(viewTab("Canvas").getAttribute("aria-selected")).toBe("true")
+      expect(viewTab("Versions").getAttribute("aria-selected")).toBe("false")
     }
     onCanvas()
 
@@ -174,5 +180,54 @@ describe("EditorPage", () => {
     await act(async () => arrive(list))
     expect(onFlow).not.toHaveBeenCalled()
     root = createRoot(host)
+  })
+
+  const inspector = () => host.querySelector<HTMLElement>("[data-inspector]")
+
+  it("closes the inspector by selecting nothing, and opens it when the canvas, a Node or another Flow is picked", async () => {
+    await show("a")
+    expect(inspector()!.dataset.inspector).toBe("flow")
+
+    const close = () => act(async () => inspector()!.click())
+    await close()
+    expect(inspector()).toBeNull()
+
+    await act(async () => host.querySelector<HTMLElement>("[data-pane]")!.click())
+    expect(inspector()!.dataset.inspector).toBe("flow")
+
+    await close()
+    await act(async () => host.querySelector<HTMLElement>("[data-node]")!.click())
+    expect(inspector()!.dataset.inspector).toBe("n")
+
+    await close()
+    await show("b")
+    expect(inspector()!.dataset.inspector).toBe("flow")
+  })
+
+  it("switches between Canvas and Versions with C and V, but not while typing, and drops the canvas's tools on Versions", async () => {
+    document.body.append(host)
+    await show("a")
+    expect(button("Tidy")).toBeDefined()
+
+    await press("v", picker())
+    expect(viewTab("Canvas").getAttribute("aria-selected")).toBe("true")
+
+    await press("v")
+    expect(viewTab("Versions").getAttribute("aria-selected")).toBe("true")
+    expect(button("Tidy")).toBeUndefined()
+
+    await press("c")
+    expect(viewTab("Canvas").getAttribute("aria-selected")).toBe("true")
+    host.remove()
+  })
+
+  it("has no Versions for a Flow never saved, by click or key", async () => {
+    await show("a")
+    await act(async () => host.querySelector<HTMLElement>("[aria-label='New Flow']")!.click())
+    expect(viewTab("Versions").disabled).toBe(true)
+
+    await press("v")
+    expect(viewTab("Canvas").getAttribute("aria-selected")).toBe("true")
+    expect(host.querySelector("[aria-label=Draft]")!.textContent).toContain("Unsaved")
   })
 })

@@ -62,13 +62,18 @@ export type RunPath = { path: string; labelX: number; labelY: number }
 
 // Out of the marker, straight down beside it, along under the Flow's lowest Node and up into the target from beneath.
 export function runPath(source: Point, target: Point, route: RunRoute, radius = BEND_RADIUS): RunPath {
+  const points = runPoints(source, target, route)
+
+  // The label sits on the long run under the Flow, wherever the corners fall.
+  return { path: bendPath(source, target, points, radius).path, labelX: (points[1]!.x + points[2]!.x) / 2, labelY: route.below }
+}
+
+export function runPoints(source: Point, target: Point, route: RunRoute): Point[] {
   // Never left of the marker's handle, whatever runRoute took the marker's width to be.
   const dropX = Math.max(source.x + RUN_REACH, route.dropX ?? -Infinity)
   const { below, riseX, hopY } = route
   const round = riseX !== undefined && hopY !== undefined
   const rise = round ? [{ x: riseX, y: below }, { x: riseX, y: hopY }, { x: target.x, y: hopY }] : [{ x: target.x, y: below }]
-  const points = [{ x: dropX, y: source.y }, { x: dropX, y: below }, ...rise]
 
-  // The label sits on the long run under the Flow, wherever the corners fall.
-  return { path: bendPath(source, target, points, radius).path, labelX: (dropX + rise[0]!.x) / 2, labelY: below }
+  return [{ x: dropX, y: source.y }, { x: dropX, y: below }, ...rise]
 }
