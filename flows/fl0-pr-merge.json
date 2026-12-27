@@ -258,14 +258,8 @@
       "y": 300,
       "join": "any",
       "type": "script",
-      "cmd": [
-        "sh",
-        "-c",
-        "set -e\ngit fetch -q origin \"refs/heads/$1\"\ngit reset -q --hard FETCH_HEAD\nif [ \"$(git rev-parse HEAD)\" != \"$2\" ]; then echo \"the PR's head moved since it was approved\"; exit 1; fi",
-        "branch",
-        "{{trigger.head}}",
-        "{{trigger.commit}}"
-      ],
+      "shell": "sh",
+      "script": "set -e\ngit fetch -q origin \"refs/heads/{{trigger.head}}\"\ngit reset -q --hard FETCH_HEAD\nif [ \"$(git rev-parse HEAD)\" != \"{{trigger.commit}}\" ]; then echo \"the PR's head moved since it was approved\"; exit 1; fi",
       "timeoutSec": 300
     },
     {
@@ -275,14 +269,8 @@
       "y": 300,
       "join": "any",
       "type": "script",
-      "cmd": [
-        "sh",
-        "-c",
-        "set -e\ngit fetch -q origin main\ngit update-ref refs/worktree/main origin/main\nif said=$(git -c user.name=\"$1\" -c user.email=\"$2\" merge -q --no-ff --no-edit origin/main 2>&1); then echo merged\nelif git rev-parse -q --verify MERGE_HEAD >/dev/null; then echo conflicts\nelse echo \"$said\"; exit 1; fi",
-        "update",
-        "{{nodes.committer.output.name}}",
-        "{{nodes.committer.output.email}}"
-      ],
+      "shell": "sh",
+      "script": "set -e\ngit fetch -q origin main\ngit update-ref refs/worktree/main origin/main\nif said=$(git -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" merge -q --no-ff --no-edit origin/main 2>&1); then echo merged\nelif git rev-parse -q --verify MERGE_HEAD >/dev/null; then echo conflicts\nelse echo \"$said\"; exit 1; fi",
       "timeoutSec": 300
     },
     {
@@ -402,13 +390,8 @@
       "y": 300,
       "join": "any",
       "type": "script",
-      "cmd": [
-        "sh",
-        "-c",
-        "git fetch -q origin \"$1\" && git rev-parse HEAD",
-        "head",
-        "{{trigger.head}}"
-      ],
+      "shell": "sh",
+      "script": "git fetch -q origin \"{{trigger.head}}\" && git rev-parse HEAD",
       "timeoutSec": 120
     },
     {

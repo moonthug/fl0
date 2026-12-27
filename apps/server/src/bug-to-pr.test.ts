@@ -66,7 +66,7 @@ describe("the bug-to-pr Flow", () => {
   it("commits as the GitHub App, under the ticket's key and title, and pushes the Run's branch", async () => {
     const { scripts, stores } = await run()
 
-    expect(scripts.publish!.slice(-4)).toEqual(["PROJ-12 --quiet hides errors", "Errors print again under --quiet.", IDENTITY.name, IDENTITY.email])
+    expect(scripts.publish!.slice(4)).toEqual([IDENTITY.name, IDENTITY.email, "PROJ-12", "--quiet hides errors", "Errors print again under --quiet."])
     expect(stores.push).toMatchObject({ branch: "fl0/PROJ-12" })
     expect(stores.pr).toMatchObject({ head: "fl0/PROJ-12", title: "PROJ-12 --quiet hides errors" })
   })
