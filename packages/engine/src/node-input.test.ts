@@ -1,5 +1,5 @@
 import { Node, maskSecrets } from "@fl0/graph"
-import { afterEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 import type { TemplateData } from "./executor.ts"
 import { nodeInput } from "./node-input.ts"
 
@@ -44,39 +44,57 @@ describe("nodeInput", () => {
   })
 
   describe("env", () => {
-    afterEach(() => {
-      delete process.env.FL0_TEST_SENTINEL
+    const agent = (extra: Record<string, unknown> = {}) => parse({ id: "a", type: "agent", prompt: "go", output: {}, ...extra })
+    const script = parse({ id: "s", type: "script", cmd: ["true"] })
+
+    it("records only the names fl0 sets for an agent, and counts the server's own", () => {
+      const base = { TERM_PROGRAM: "x", LS_COLORS: "x", HOMEBREW_PREFIX: "x", FL0_DB: "secret" }
+      const input = nodeInput(agent(), data(), mask, "shared", base)!
+
+      expect(input.env).toEqual(expect.arrayContaining(["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]))
+      for (const name of ["TERM_PROGRAM", "LS_COLORS", "HOMEBREW_PREFIX", "FL0_DB", "FL0_RUN_ID", "FORCE_COLOR"]) expect(input.env).not.toContain(name)
+      // FL0_DB is fl0's own and never handed to a Node, so it isn't counted.
+      expect(input.inherited).toBe(3)
     })
 
-    it("holds names only, never values", () => {
-      process.env.FL0_TEST_SENTINEL = "sentinel-value-9f3a"
-      process.env.ZZ_SENTINEL_NAME = "sentinel-value-9f3a"
-      const input = nodeInput(parse({ id: "s", type: "script", cmd: ["true"] }), data(), mask, "shared")!
-      delete process.env.ZZ_SENTINEL_NAME
+    it("records a command's own names for a script, counting one the server also has as fl0's", () => {
+      const input = nodeInput(script, data(), mask, "shared", { FL0_RUN_ID: "r", PATH: "/bin" })!
 
-      expect(input.env).toContain("ZZ_SENTINEL_NAME")
-      expect(input.env).toContain("FL0_RUN_ID")
-      // The fl0's own FL0_* names aren't handed to a Node, so they aren't recorded either.
-      expect(input.env).not.toContain("FL0_TEST_SENTINEL")
-      expect(JSON.stringify(input)).not.toContain("sentinel-value-9f3a")
+      expect(input.env).toEqual(expect.arrayContaining(["FL0_RUN_ID", "FORCE_COLOR", "GIT_CONFIG_COUNT"]))
+      expect(input.env).not.toContain("PATH")
+      expect(input.inherited).toBe(1)
     })
 
-    it("lists the names each kind of Node is given: the command's own for a script, the git config names for both", () => {
-      // An agent inherits whatever fl0 runs with, as a test runner's FORCE_COLOR, so only the names the command executor adds are cleared here.
-      const inherited = { FORCE_COLOR: process.env.FORCE_COLOR, FL0_RUN_ID: process.env.FL0_RUN_ID }
-      delete process.env.FORCE_COLOR
-      delete process.env.FL0_RUN_ID
-      try {
-        const script = nodeInput(parse({ id: "s", type: "script", cmd: ["true"] }), data(), mask, "shared")!
-        const agent = nodeInput(parse({ id: "a", type: "agent", prompt: "go", output: {} }), data(), mask, "shared")!
+    it("counts a git config pair the server already has as inherited, recording only the pairs and count fl0 adds", () => {
+      const input = nodeInput(agent(), data(), mask, "shared", { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.editor", GIT_CONFIG_VALUE_0: "vi" })!
 
-        expect(script.env).toEqual(expect.arrayContaining(["FL0_RUN_ID", "FORCE_COLOR", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"]))
-        expect(agent.env).toEqual(expect.arrayContaining(["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0"]))
-        expect(agent.env).not.toContain("FL0_RUN_ID")
-        expect(agent.env).not.toContain("FORCE_COLOR")
-      } finally {
-        for (const [name, value] of Object.entries(inherited)) if (value !== undefined) process.env[name] = value
-      }
+      expect(input.env).toEqual(expect.arrayContaining(["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2"]))
+      expect(input.env).not.toContain("GIT_CONFIG_KEY_0")
+      expect(input.env).not.toContain("GIT_CONFIG_VALUE_0")
+      expect(input.inherited).toBe(2)
+    })
+
+    it("records a git config pair fl0 fills in when the server's count names one it lacks", () => {
+      const input = nodeInput(agent(), data(), mask, "shared", { GIT_CONFIG_COUNT: "1" })!
+
+      expect(input.env).toEqual(expect.arrayContaining(["GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_COUNT"]))
+      expect(input.inherited).toBe(0)
+    })
+
+    it("records the names the ChatGPT provider adds, never their values", () => {
+      const input = nodeInput(agent({ provider: "chatgpt" }), data(), mask, "shared", { OPENAI_API_KEY: "sk-not-recorded-0000000000" })!
+
+      expect(input.env).toEqual(expect.arrayContaining(["CODEX_HOME", "CODEX_API_KEY"]))
+      expect(input.inherited).toBe(1)
+      expect(JSON.stringify(input)).not.toContain("sk-not-recorded")
+      expect(nodeInput(agent(), data(), mask, "shared", {})!.env).not.toContain("CODEX_HOME")
+    })
+
+    it("holds names and a count only, never a value or an inherited name", () => {
+      const input = nodeInput(script, data(), mask, "shared", { ZZ_SENTINEL_NAME: "sentinel-value-9f3a", FL0_TEST_SENTINEL: "sentinel-value-9f3a" })!
+
+      expect(input.inherited).toBe(1)
+      expect(JSON.stringify(input)).not.toMatch(/sentinel-value-9f3a|ZZ_SENTINEL_NAME|FL0_TEST_SENTINEL/)
     })
   })
 
@@ -136,18 +154,5 @@ describe("nodeInput", () => {
     const input = nodeInput(node, data({ trigger: { password: 987654, credentials: ["listed-secret-5"] } }), mask, "shared")!
 
     expect(JSON.stringify(input)).not.toMatch(/987654|listed-secret-5/)
-  })
-
-  it("lists the env names the ChatGPT provider adds, never their values", () => {
-    process.env.OPENAI_API_KEY = "sk-not-recorded-0000000000"
-    try {
-      const input = nodeInput(parse({ id: "a", type: "agent", prompt: "go", output: {}, provider: "chatgpt" }), data(), mask, "shared")!
-
-      expect(input.env).toEqual(expect.arrayContaining(["CODEX_HOME", "CODEX_API_KEY"]))
-      expect(JSON.stringify(input)).not.toContain("sk-not-recorded")
-      expect(nodeInput(parse({ id: "a", type: "agent", prompt: "go", output: {} }), data(), mask, "shared")!.env).not.toContain("CODEX_HOME")
-    } finally {
-      delete process.env.OPENAI_API_KEY
-    }
   })
 })
