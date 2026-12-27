@@ -28,6 +28,7 @@ import { checkFlowRequest, generateFlow, type FlowSuggestFn } from "./suggest-fl
 import { SuggestError, kindOf, parseSuggestion, systemPrompt, userPrompt, type SuggestFn } from "./suggest.ts"
 import { HumanWaits, flowLoader } from "./waiting.ts"
 import { queueOf } from "./queue.ts"
+import type { VersionCheck } from "./version-check.ts"
 
 // skills is read on each request, so a skill added to the repo shows up without a restart.
 export type AppDeps = {
@@ -61,6 +62,8 @@ export type AppDeps = {
   switches?: FlowSwitch
   // The adapters a Flow's triggers use, so the Flows page can show a queue's next tickets; left out, no Flow has a queue.
   adapters?: Record<string, Adapter>
+  // Which fl0 this is, and whether a newer one is out; left out, the canvas shows no version.
+  version?: VersionCheck
 }
 
 // Who stopped a Run when the canvas gives no name.
@@ -114,7 +117,7 @@ function masker(secrets: AppDeps["secrets"] = () => Fl0Config.none().secretValue
 }
 
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
-export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, home, runs, suggest, suggestFlow, secrets, prState = async () => undefined, switches = new FlowSwitch(runs?.db), adapters = {} }: AppDeps): Hono {
+export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, home, runs, suggest, suggestFlow, secrets, prState = async () => undefined, switches = new FlowSwitch(runs?.db), adapters = {}, version }: AppDeps): Hono {
   const app = new Hono()
   const readPr = cachedPrState(prState)
 
@@ -128,6 +131,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
   })
 
   app.get("/api/health", c => c.json({ ok: true, ...(dir && { dir }), ...(dir && home && { home }) }))
+
+  app.get("/api/version", async c => c.json(await version?.read() ?? {}))
 
   app.get("/api/skills", c => c.json(skills()))
 

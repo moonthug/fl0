@@ -127,12 +127,12 @@ export function withRun<V extends { nodes: CanvasNode[]; edges: Edge[] }>(view: 
       const count = o.edges[e.id]
       const dim = untouched.has(e.source) || untouched.has(e.target)
       // An untaken failure Edge's line is noise on a Run; its marker stays, to show the Flow has a failure path.
-      if (!count) return e.source === RUN_SOURCE ? { ...e, hidden: true } : dim ? { ...e, className: withClass(e.className, "run-untouched") } : e
+      if (!count) return e.source === RUN_SOURCE ? { ...e, hidden: true } : { ...e, data: { ...e.data, still: true }, ...(dim && { className: withClass(e.className, "run-untouched") }) }
       // Once is the happy path, so only a loop's count is worth reading.
       const label = count > 1 ? [e.label, `×${count}`].filter(Boolean).join(" · ") : e.label
       const className = withClass(withClass(e.className, "edge-taken"), dim ? "run-untouched" : "")
 
-      // A taken edge's line takes the taken colour whatever its kind, so its head does too; it is solid and still.
+      // Only a taken edge's dots move, so what moves on a Run is where it went.
       return { ...e, label, className, markerEnd: TAKEN_ARROW }
     }),
   }

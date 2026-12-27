@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { draftNode } from "../lib/draft.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { NodeCard } from "./NodeCard.tsx"
-import { face, SHAPES, SIZE, TIMEOUT_AT } from "./shapes.ts"
+import { face, nodeSize, SHAPES, TIMEOUT_AT } from "./shapes.ts"
 
 type HandleTag = { id: string; type: string; tag: string }
 
@@ -247,16 +247,16 @@ describe("the canvas's colours", () => {
     expect(rule(".react-flow__edge.edge-timeout .react-flow__edge-path")).toContain("stroke: var(--state-wait)")
   })
 
-  it("draws a taken Edge in its own colour and a selected one in the select ring, 3px, without a glow", () => {
+  it("draws a taken Edge in its own colour and a selected one in the select ring, 3.5px, without a glow", () => {
     expect(rule(".react-flow__edge.edge-taken .react-flow__edge-path")).toContain("stroke: var(--edge-taken)")
-    expect(rule(".react-flow__edge.edge-taken .react-flow__edge-path")).toContain("stroke-width: 2;")
+    expect(rule(".react-flow__edge.edge-taken .react-flow__edge-path")).toContain("stroke-width: 3;")
     // Solid even on a failure or timeout Edge the Run took.
     expect(rule(".react-flow__edge.edge-taken .react-flow__edge-path")).toContain("stroke-dasharray: none;")
-    expect(rule(".react-flow")).toContain("--xy-edge-stroke-width: 1.5;")
+    expect(rule(".react-flow")).toContain("--xy-edge-stroke-width: 2.5;")
     expect(rule(".react-flow")).toContain("--xy-edge-stroke: var(--edge);")
     expect(rule(".react-flow")).toContain("--xy-edge-stroke-selected: var(--select-ring);")
     const selected = rule(".react-flow__edge.selected .react-flow__edge-path")
-    expect(selected).toContain("stroke-width: 3;")
+    expect(selected).toContain("stroke-width: 3.5;")
     expect(selected).not.toContain("filter")
     expect(rule(".react-flow__edge.selected .react-flow__edge-text")).toContain("fill: var(--select-ring)")
   })
@@ -398,8 +398,8 @@ describe("a node in a live Run", () => {
     const html = card(STATES.running)
     const text = html.slice(html.indexOf('data-testid="node-text"'), html.indexOf("</h3>"))
     expect(text).not.toContain("run-pip")
-    expect(html.match(/^<div class="relative" style="([^"]*)"/)?.[1]).toBe("width:188px;height:60px")
-    expect(card().match(/^<div class="relative" style="([^"]*)"/)?.[1]).toBe("width:188px;height:60px")
+    expect(html.match(/^<div class="relative" style="([^"]*)"/)?.[1]).toBe("width:188px;height:80px")
+    expect(card().match(/^<div class="relative" style="([^"]*)"/)?.[1]).toBe("width:188px;height:80px")
   })
 
   it("marches only a running Node's own line", () => {
@@ -470,24 +470,29 @@ describe("a Node's face", () => {
   // The base content colour is #ececf1; a style prop of the element with this test id.
   const px = (html: string, testid: string, prop: string) => {
     const tag = html.match(new RegExp(`<[^>]*data-testid="${testid}"[^>]*>`))?.[0] ?? ""
-    return Number(tag.match(new RegExp(`[";]${prop}:([\\d.]+)px`))?.[1])
+    return Number(tag.match(new RegExp(`[";]${prop}:(-?[\\d.]+)px`))?.[1])
   }
 
-  it.each(NODE_TYPES)("draws a %s at its shape's size, whatever its label and whether or not a Run is live", type => {
-    const { width, height } = SIZE[SHAPES[type].kind]
+  it.each(NODE_TYPES)("draws a %s at its name's size, whether or not a Run is live", type => {
     const node = draftNode(type)
+    const long = { ...node, label: LONG }
+    const css = ({ width, height }: { width: number; height: number }) => `width:${width}px;height:${height}px`
+    // A decision's name is outside its diamond, so it alone never grows.
+    if (type === "decision") expect(nodeSize(long)).toEqual(nodeSize(node))
+    else expect(nodeSize(long).height).toBeGreaterThan(nodeSize(node).height)
+    expect(size(card(long))).toBe(css(nodeSize(long)))
     expect(LONG.length).toBeGreaterThanOrEqual(58)
-    for (const html of [card(node), card({ ...node, label: `${LONG}!!` }), card(node, { status: { kind: "running" }, passes: 2 })]) {
-      expect(size(html)).toBe(`width:${width}px;height:${height}px`)
+    for (const html of [card(node), card(node, { status: { kind: "running" }, passes: 2 })]) {
+      expect(size(html)).toBe(css(nodeSize(node)))
       expect(html.slice(html.indexOf('data-testid="node-text"'), html.indexOf("</h3>"))).not.toContain("run-pip")
     }
   })
 
-  it.each(NODE_TYPES.filter(t => t !== "decision"))("puts a %s's name 36px right of its chip's left edge, clamped to two lines, with the whole label on hover", type => {
+  it.each(NODE_TYPES.filter(t => t !== "decision"))("puts a %s's name 36px right of its chip's left edge, up to four lines, with the whole label on hover", type => {
     const html = card({ ...draftNode(type), label: LONG })
     expect(px(html, "node-text", "left") - px(html, "node-chip", "left")).toBe(36)
     expect(px(html, "node-chip", "width")).toBe(26)
-    expect(html).toContain(`<h3 title="${LONG}" class="line-clamp-2 text-[13px] leading-[15px] font-semibold break-words text-base-content">${LONG}</h3>`)
+    expect(html).toContain(`<h3 title="${LONG}" class="line-clamp-4 text-[13px] leading-[15px] font-semibold break-words text-base-content">${LONG}</h3>`)
   })
 
   it("names every type in the same place from its chip, and places chip and text where face() says", () => {
@@ -514,12 +519,12 @@ describe("a Node's face", () => {
     expect(html).not.toContain(">trigger</span>")
   })
 
-  it("centres a decision's smaller chip and its one-line name, with no detail line", () => {
+  it("centres a decision's chip, and its name above it, up to four lines, with no detail line", () => {
     const html = card({ ...draftNode("decision"), label: LONG })
-    expect(px(html, "node-chip", "width")).toBe(24)
-    expect(html).toContain(`<h3 title="${LONG}" class="truncate text-center text-[13px] leading-[16px] font-semibold text-base-content">${LONG}</h3>`)
+    expect(px(html, "node-chip", "width")).toBe(28)
+    expect(px(html, "node-text", "top") + 60).toBeLessThan(0)
+    expect(html).toContain(`<h3 title="${LONG}" class="line-clamp-4 text-center text-[13px] leading-[15px] font-semibold break-words text-base-content">${LONG}</h3>`)
     expect(html).not.toContain(">decision</span>")
-    expect(html).not.toContain("line-clamp-2")
   })
 })
 
@@ -566,8 +571,9 @@ describe("zoomed out", () => {
     expect(far('.node-shape[data-type="end"] .node-line')).toMatch(/stroke-width:\s*6.6px;/)
     expect(far(".node-ring")).toMatch(/stroke-width:\s*26px;/)
     expect(far(".node-ring-gap")).toMatch(/stroke-width:\s*16.5px;/)
-    expect(far(".react-flow__edge-path")).toMatch(/stroke-width:\s*3.3;/)
-    expect(far(".react-flow__edge.edge-taken .react-flow__edge-path")).toMatch(/stroke-width:\s*4.4;/)
+    expect(far(".react-flow__edge-path")).toMatch(/stroke-width:\s*5.5;/)
+    expect(far(".edge-flow")).toMatch(/stroke-width:\s*11;/)
+    expect(far(".react-flow__edge.edge-taken .react-flow__edge-path")).toMatch(/stroke-width:\s*6.6;/)
     expect(far(".react-flow__arrowhead polyline")).toMatch(/scale\(2.2\)/)
     expect(far(".react-flow__handle.handle-out")).toMatch(/width:\s*17.6px;/)
   })

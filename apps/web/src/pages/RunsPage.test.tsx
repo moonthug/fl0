@@ -115,7 +115,8 @@ describe("RunsPage", () => {
     await mount()
     const header = host.querySelector("header.navbar")!
 
-    expect(header.textContent).toBe("fl0tabs")
+    expect(header.firstElementChild?.getAttribute("aria-label")).toBe("fl0")
+    expect(header.textContent).toBe("tabs")
   })
 
   it("lists the Runs under their Flow's name and, with none picked, shows every Run's Logs and the watcher's lines", async () => {

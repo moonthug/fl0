@@ -5,6 +5,7 @@ import { api, type FlowEntry, type FlowStats } from "../lib/api.ts"
 import { bestVersion, cacheRate, comparedWith, delta, dollars, formatTokens, percent, perRun, ratingOf, shortTime, successRate, wastedShare, type Delta, type Rating } from "../lib/flowStats.ts"
 import { formatRoute, type Period } from "../lib/route.ts"
 import { TYPE_FILL } from "../nodes/typeFill.ts"
+import { ClosePanelButton } from "./ClosePanelButton.tsx"
 import { FlowQueue } from "./FlowQueue.tsx"
 import { FlowTrendChart } from "./FlowTrendChart.tsx"
 import { StartRunButton } from "./StartRunButton.tsx"
@@ -30,12 +31,12 @@ const WASTED_HIGH = 0.3
 const TOP_NODES = 8
 
 // The Flows page's panel: the picked Flow's figures over the period.
-export function FlowDetail({ flow, days, outputs }: { flow: FlowStats; days: Period; outputs?: OutputCatalog }) {
+export function FlowDetail({ flow, days, outputs, onClose }: { flow: FlowStats; days: Period; outputs?: OutputCatalog; onClose(): void }) {
   const entry = useFlowEntry(flow.id, flow.version)
 
   return (
     <section aria-label={flow.name} className="p-[18px]">
-      <Heading flow={flow} entry={entry} />
+      <Heading flow={flow} entry={entry} onClose={onClose} />
       <FlowQueue flowId={flow.id} />
       {flow.runs ? <Figures flow={flow} days={days} /> : <NoRuns flow={flow} entry={entry} days={days} outputs={outputs} />}
     </section>
@@ -57,7 +58,7 @@ function useFlowEntry(id: string, version: number): FlowEntry | undefined {
   return entry?.id === id ? entry : undefined
 }
 
-function Heading({ flow, entry }: { flow: FlowStats; entry?: FlowEntry }) {
+function Heading({ flow, entry, onClose }: { flow: FlowStats; entry?: FlowEntry; onClose(): void }) {
   const file = entry?.ok ? entry.flow : undefined
   const budget = file?.policy?.budgetUsd
   const facts = [
@@ -75,6 +76,7 @@ function Heading({ flow, entry }: { flow: FlowStats; entry?: FlowEntry }) {
       </div>
       <a className="btn btn-primary px-3.5" href={formatRoute({ page: "editor", flowId: flow.id })}>Open in Editor<ArrowRight className="size-3.5" aria-hidden /></a>
       <a className="btn border-base-300 bg-base-300 px-3.5" href={formatRoute({ page: "runs", filter: { flow: flow.id } })}>Runs</a>
+      <ClosePanelButton onClose={onClose} />
     </div>
   )
 }

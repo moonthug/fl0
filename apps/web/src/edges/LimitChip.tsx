@@ -2,6 +2,9 @@ import { EdgeLabelRenderer } from "@xyflow/react"
 import type { EdgeData } from "../lib/toFlow.ts"
 import type { Point } from "./bendPath.ts"
 
+// Its drawn size, h-5 by w-11.
+export const CHIP = { width: 44, height: 20 }
+
 // Full class strings, so Tailwind sees them whole; each line is its edge's colour token from app.css.
 const LINE: Record<NonNullable<EdgeData["kind"]>, string> = {
   out: "border-[color:var(--edge)]",

@@ -1,3 +1,4 @@
+import { Save } from "lucide-react"
 import { useState } from "react"
 import type { Flow } from "@fl0/graph"
 import { api, type SaveResult } from "../lib/api.ts"
@@ -33,13 +34,13 @@ export function SaveButton({ flow, dirty, issues, onSaved, restoredFrom }: { flo
     <div className="relative shrink-0">
         <button
           type="button"
-          className="btn btn-sm btn-primary"
+          className="btn btn-sm"
           disabled={!dirty || saving || issues > 0 || refusal !== undefined}
           onClick={save}
           title={issues > 0 ? `Fix ${issues} ${issues === 1 ? "issue" : "issues"} to save` : refusal?.error}
         >
-          {saving ? <span className="loading loading-spinner loading-xs" /> : null}
-          Save{dirty ? (restoredFrom ? ` v${flow.version + 1}` : "") : `d · v${flow.version}`}
+          {saving ? <span className="loading loading-spinner loading-xs" /> : <Save size={14} aria-hidden />}
+          Save{dirty && restoredFrom && ` v${flow.version + 1}`}
         </button>
         {refusal && (
           <div role="alert" className="alert alert-error absolute left-0 top-full z-50 mt-2 w-96 flex-col items-start text-sm">

@@ -212,7 +212,8 @@ describe("withRun", () => {
     expect((view.nodes[0]!.data as { run?: unknown }).run).toEqual({ status: { kind: "running" }, passes: 1 })
     expect(view.edges[0]).toMatchObject({ label: "max 3 · ×2", className: "edge-timeout edge-taken", markerEnd: TAKEN_ARROW })
     expect(view.edges[0]!.animated ?? false).toBe(false)
-    expect(view.edges[1]).toBe(edges[1])
+    // Its dots stay in place, so only where the Run went moves.
+    expect(view.edges[1]).toEqual({ ...edges[1], data: { still: true } })
   })
 
   it("stops a finished Run's edges moving", () => {

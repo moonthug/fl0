@@ -19,8 +19,9 @@ export interface ReleasesOptions {
 
 export type ToolPaths = Pick<ReleasesOptions, "pnpm" | "node" | "gh">
 
-// What CI puts in a release beside the code: the commit it was built from, so an install can tell it got the right one.
-export type ReleaseManifest = { tag: string; sha: string }
+// What CI puts in a release beside the code: the commit it was built from, so an install can tell it got the right one, and the repo,
+// so a release can tell where newer ones come from; one made before it was kept has none.
+export type ReleaseManifest = { tag: string; sha: string; repo?: string }
 
 // Where CI-built releases are found: GitHub Releases, or a fake in tests.
 export interface ReleaseSource {
@@ -168,6 +169,18 @@ export class GitHubReleases implements ReleaseSource {
     return new GitHubReleases(slug)
   }
 
+  // For the fl0 in `dir`: an installed release has no git remote, so its manifest says.
+  static forInstall(dir: string, env: NodeJS.ProcessEnv = process.env): GitHubReleases {
+    const repo = env.FL0_RELEASE_REPO || readManifest(dir)?.repo
+
+    return repo ? new GitHubReleases(repo) : GitHubReleases.forRepo(dir, env)
+  }
+
+  // Where a person reads what a release changed.
+  page(tag: string): string {
+    return `https://github.com/${this.slug}/releases/tag/${tag}`
+  }
+
   async latest(): Promise<string> {
     return (await this.get<{ tag_name: string }>("releases/latest", `${this.slug} has no release on GitHub yet`)).tag_name
   }
@@ -196,7 +209,7 @@ export class GitHubReleases implements ReleaseSource {
 
   // GitHub answers 404, or 422 for a ref it can't resolve, when the thing asked for isn't there.
   private async get<T>(path: string, missing?: string): Promise<T> {
-    const res = await fetch(`${this.api}/repos/${this.slug}/${path}`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "fl0" } })
+    const res = await fetch(`${this.api}/repos/${this.slug}/${path}`, { headers: { Accept: "application/vnd.github+json", "User-Agent": "fl0" }, signal: AbortSignal.timeout(10_000) })
     if (missing && (res.status === 404 || res.status === 422)) throw new Error(missing)
     if (!res.ok) throw new Error(`GitHub answered ${res.status} for ${this.slug} ${path.split("?")[0]}`)
 

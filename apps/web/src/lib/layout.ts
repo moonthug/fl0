@@ -1,20 +1,32 @@
+import { Position } from "@xyflow/react"
 import ELK, { type ElkNode } from "elkjs/lib/elk.bundled.js"
-import { PORTS, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type NodeType } from "@fl0/graph"
+import { PORTS, RUN_SOURCE, type Flow, type FlowNode } from "@fl0/graph"
+import type { Point } from "../edges/bendPath.ts"
 import { LOOP_DROP } from "../edges/loopPath.ts"
-import { SHAPES, SIZE, type Size } from "../nodes/shapes.ts"
-import { snap } from "./grid.ts"
+import { handleIn } from "../nodes/handles.ts"
+import { nameRoom, nodeSize, rise, type Size } from "../nodes/shapes.ts"
+import { GRID, snap } from "./grid.ts"
 import { drawnPort } from "./ports.ts"
 
 export type { Size }
 export type Positions = Map<string, { x: number; y: number }>
+// The handle each edge leaves and enters by.
+export type Handles = ReadonlyMap<string, { from: string; to: string }>
+// Where each edge turns, its ends included, from its source to its target.
+export type Routes = Map<string, Point[]>
 
-// Room for a self-loop's label under the loop's bottom run.
-const LOOP_LABEL = 20
+// Room under a Node for its self-loop and the loop's label.
+const LOOP_ROOM = LOOP_DROP + 20
 
-// A Node's size is its shape's, so Tidy knows it before the browser has drawn anything.
+// A Node's size follows from its shape and name, so Tidy knows it before the browser has drawn anything.
 export function estimatedSize(node: FlowNode): Size {
-  return SIZE[SHAPES[node.type].kind]
+  return nodeSize(node)
 }
+
+// Kept clear above and below a Node: for its self-loop, or a decision's name, which can be on either side.
+const roomOf = (node: FlowNode, looped: Set<string>) => Math.max(looped.has(node.id) ? LOOP_ROOM : 0, nameRoom(node))
+
+const loopedNodes = (flow: Flow) => new Set(flow.edges.filter(e => e.from === e.to).map(e => e.from))
 
 // Edges that run back to a node already on the path from a trigger (retry loops), found depth-first in the Flow's own order.
 export function backEdges(flow: Flow): Set<string> {
@@ -51,48 +63,102 @@ const OPTIONS = {
   "elk.layered.nodePlacement.strategy": "NETWORK_SIMPLEX",
   // The canvas draws its own smoothstep edges, not ELK's routes, so an edge that skips a column must pass well clear of the node in it.
   "elk.spacing.edgeNode": "60",
+  // Lines keep a grid square and a half apart, so they stay apart once each is on the grid.
+  "elk.spacing.edgeEdge": String(1.5 * GRID),
+  "elk.layered.spacing.edgeEdgeBetweenLayers": String(1.5 * GRID),
+  // Room to leave a Node before turning, so a line never runs down its side.
+  "elk.layered.spacing.edgeNodeBetweenLayers": String(2 * GRID),
   // Keeps the Flow's own order of nodes and edges where ELK has a free choice, so Tidy is predictable.
   "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
 }
 
-// Each port on the side NodeCard draws it, so Tidy puts a no or fail branch below its node and a timeout above.
-const FIXED_PORTS = { "org.eclipse.elk.portConstraints": "FIXED_SIDE" }
-const portSide = (side: "EAST" | "SOUTH" | "NORTH") => ({ "org.eclipse.elk.port.side": side })
+const FIXED_PORTS = { "org.eclipse.elk.portConstraints": "FIXED_POS" }
+const SIDE: Record<Position, string> = { [Position.Right]: "EAST", [Position.Left]: "WEST", [Position.Bottom]: "SOUTH", [Position.Top]: "NORTH" }
 
-function sideOf(type: NodeType, port: string): "EAST" | "SOUTH" | "NORTH" {
-  if (port === PORTS[type][0]?.id) return "EAST"
+// Each handle where NodeCard draws it, on the edge of ELK's box, so its routes end where the canvas's do and a no or fail branch goes below its Node.
+function elkPort(node: FlowNode, handle: string, id: string, box: Size) {
+  const { x, side } = handleIn(node, handle)
+  const at = {
+    [Position.Right]: { x: box.width, y: box.height / 2 },
+    [Position.Left]: { x: 0, y: box.height / 2 },
+    [Position.Bottom]: { x, y: box.height },
+    [Position.Top]: { x, y: 0 },
+  }[side]
 
-  return port === "timeout" ? "NORTH" : "SOUTH"
+  return { id, ...at, width: 0, height: 0, layoutOptions: { "org.eclipse.elk.port.side": SIDE[side] } }
+}
+
+// Until the Nodes are placed: a back edge on the first port leaves and enters underneath, every other by its own port.
+function firstHandles(flow: Flow, back: Set<string>): Handles {
+  return new Map(flow.edges.filter(e => e.from !== RUN_SOURCE).map(e => {
+    const port = drawnPort(e, flow)!
+    const first = PORTS[flow.nodes.find(n => n.id === e.from)!.type][0]?.id
+
+    return [e.id, { from: back.has(e.id) && port === first ? "loop-out" : port, to: back.has(e.id) ? "loop-in" : "in" }]
+  }))
 }
 
 // Left to right in layers. Back edges are laid out reversed, so their target stays left of their source and
 // toFlow routes them underneath; self-loops are left out and their node made taller, keeping LoopEdge's loop clear.
-export function elkGraph(flow: Flow, sizeOf: (node: FlowNode) => Size = estimatedSize): ElkNode {
+// It is made as much taller above as below, so ELK, which lines Nodes up by their middles, uses its real one.
+export function elkGraph(flow: Flow, sizeOf: (node: FlowNode) => Size = estimatedSize, asked?: Handles): ElkNode {
   const back = backEdges(flow)
-  const looped = new Set(flow.edges.filter(e => e.from === e.to).map(e => e.from))
-  const source = (e: FlowEdge) => `${e.from}:${drawnPort(e, flow)}`
+  const looped = loopedNodes(flow)
+  const handles = asked ?? firstHandles(flow, back)
+  const edges = flow.edges.filter(e => e.from !== e.to && e.from !== RUN_SOURCE)
+  // A port for each edge, though they share a handle: ELK bundles edges that share a port, and bundles their neighbours in with them.
+  const ports = new Map<string, { node: string; handle: string }>()
+  const portFor = (node: string, handle: string) => {
+    let id = `${node}:${handle}`
+    for (let i = 2; ports.has(id); i++) id = `${node}:${handle}#${i}`
+    ports.set(id, { node, handle })
+
+    return id
+  }
+  const joined = edges.map(e => {
+    const { from, to } = handles.get(e.id)!
+    const [source, target] = [portFor(e.from, from), portFor(e.to, to)]
+
+    return back.has(e.id) ? { id: e.id, sources: [target], targets: [source] } : { id: e.id, sources: [source], targets: [target] }
+  })
 
   return {
     id: "root",
     layoutOptions: OPTIONS,
     children: flow.nodes.map(n => {
       const { width, height } = sizeOf(n)
-      const box = { id: n.id, width, height: height + (looped.has(n.id) ? LOOP_DROP + LOOP_LABEL : 0) }
+      const box = { id: n.id, width, height: height + 2 * roomOf(n, looped) }
 
-      return { ...box, layoutOptions: FIXED_PORTS, ports: PORTS[n.type].map(p => ({ id: `${n.id}:${p.id}`, layoutOptions: portSide(sideOf(n.type, p.id)) })) }
+      return { ...box, layoutOptions: FIXED_PORTS, ports: [...ports].filter(([, p]) => p.node === n.id).map(([id, p]) => elkPort(n, p.handle, id, box)) }
     }),
     // The run's failure edge leaves from the canvas's run handle, not a node, so ELK has no shape to start it from.
-    edges: flow.edges
-      .filter(e => e.from !== e.to && e.from !== RUN_SOURCE)
-      .map(e => (back.has(e.id) ? { id: e.id, sources: [e.to], targets: [source(e)] } : { id: e.id, sources: [source(e)], targets: [e.to] })),
+    edges: joined,
   }
 }
 
 export async function layoutFlow(flow: Flow, sizeOf: (node: FlowNode) => Size = estimatedSize): Promise<Positions> {
-  const graph = elkGraph(flow, sizeOf)
+  return (await layout(flow, sizeOf)).positions
+}
+
+export async function layout(flow: Flow, sizeOf: (node: FlowNode) => Size = estimatedSize, handles?: Handles): Promise<{ positions: Positions; routes: Routes }> {
+  const graph = elkGraph(flow, sizeOf, handles)
 
   const laid = await new ELK().layout(graph)
+  const looped = loopedNodes(flow)
+  const byId = new Map(flow.nodes.map(n => [n.id, n]))
+  // From the top of ELK's box to the y a Flow saves.
+  const down = (id: string) => roomOf(byId.get(id)!, looped) + rise(byId.get(id)!)
 
   // On the canvas grid, so a node dragged after Tidy stays in line; ELK's spacing is far wider than the 8px this can move a node.
-  return new Map((laid.children ?? []).map(c => [c.id, { x: snap(c.x ?? 0), y: snap(c.y ?? 0) }]))
+  const positions = new Map((laid.children ?? []).map(c => [c.id, { x: snap(c.x ?? 0), y: snap((c.y ?? 0) + down(c.id)) }]))
+  const back = backEdges(flow)
+  const routes = new Map((laid.edges ?? []).flatMap(e => {
+    const section = e.sections?.[0]
+    if (!section) return []
+    const line = [section.startPoint, ...(section.bendPoints ?? []), section.endPoint].map(({ x, y }) => ({ x, y }))
+
+    return [[e.id, back.has(e.id) ? line.reverse() : line] as const]
+  }))
+
+  return { positions, routes }
 }

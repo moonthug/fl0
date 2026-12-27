@@ -1,4 +1,5 @@
-import type { NodeType } from "@fl0/graph"
+import type { FlowNode, NodeType } from "@fl0/graph"
+import { linesOf } from "./textLines.ts"
 
 // The standard flowchart symbol for each Node type, so a Flow reads as a flow diagram.
 export type ShapeKind = "terminator" | "process" | "preparation" | "decision" | "cylinder" | "manual" | "predefined"
@@ -20,15 +21,45 @@ export const CORNER: Partial<Record<NodeType, number>> = { agent: 14, script: 3,
 
 export type Size = { width: number; height: number }
 
-// One size per shape, whatever the Node says, so Nodes line up and none is wider than 200px on the shipped Flows' 300px grid.
+// Each shape's size for a short name; none is wider than 200px on the shipped Flows' 300px grid.
+// A decision is a small diamond in the middle of its box, which keeps room at its sides for the name above it.
 export const SIZE: Record<ShapeKind, Size> = {
-  terminator: { width: 188, height: 52 },
-  process: { width: 188, height: 60 },
-  preparation: { width: 196, height: 60 },
-  decision: { width: 176, height: 88 },
-  cylinder: { width: 188, height: 70 },
-  manual: { width: 200, height: 60 },
-  predefined: { width: 196, height: 60 },
+  terminator: { width: 188, height: 80 },
+  process: { width: 188, height: 80 },
+  preparation: { width: 196, height: 80 },
+  decision: { width: 176, height: 80 },
+  cylinder: { width: 188, height: 80 },
+  manual: { width: 200, height: 80 },
+  predefined: { width: 196, height: 80 },
+}
+
+type Step = { height: number; lines: number }
+
+// The heights a shape grows through, and the lines of name each holds; four is the most any Node shows.
+const STEPS: Step[] = [{ height: 80, lines: 2 }, { height: 112, lines: 4 }]
+// A decision's name is outside its diamond, so it never grows.
+const DIAMOND_STEPS: Step[] = [{ height: 80, lines: 4 }]
+export const stepsOf = (kind: ShapeKind): Step[] => (kind === "decision" ? DIAMOND_STEPS : STEPS)
+
+// How tall a Node is drawn, and the lines of name it shows: the first step its whole name fits, else the tallest.
+export function fit(kind: ShapeKind, label: string): Step {
+  const steps = stepsOf(kind)
+
+  return steps.find(s => linesOf(label, face(kind, s.height).text.width) <= s.lines) ?? steps.at(-1)!
+}
+
+export function nodeSize(node: Pick<FlowNode, "type" | "label">): Size {
+  const { kind } = SHAPES[node.type]
+
+  return { width: SIZE[kind].width, height: fit(kind, node.label).height }
+}
+
+// From a Node's saved y down to its middle, where its Edges meet it: whole grid squares, so a Node on the grid has its middle on it too, however tall it is drawn.
+export const middleOf = (type: NodeType) => (type === "decision" ? 48 : 32)
+
+// How far above its saved y a Node is drawn: it grows from its middle, so a longer name never bends an Edge that was straight.
+export function rise(node: Pick<FlowNode, "type" | "label">): number {
+  return nodeSize(node).height / 2 - middleOf(node.type)
 }
 
 const BAR = 10
@@ -36,7 +67,7 @@ const BAR = 10
 type Point = { x: number; y: number }
 
 // How far a hexagon's points or a trapezoid's bottom corners step in, kept modest on tall nodes.
-const slant = (height: number) => Math.min(height * 0.3, 20)
+const slant = (height: number) => Math.min(height * 0.3, 18)
 // How far a predefined process's side bars sit in from its sides, closer on small icons.
 export const bar = (width: number) => Math.min(width * 0.12, BAR)
 // The depth of a cylinder's end ellipses, shallower on small icons.
@@ -47,15 +78,22 @@ type Box = { left: number; top: number; width: number; height: number }
 export type Face = { chip: { left: number; top: number; size: number; radius: number; icon: number }; text: Box; centred: boolean }
 
 const CHIP = { size: 26, radius: 7, icon: 16 }
-const DIAMOND_CHIP = { size: 24, radius: 6.5, icon: 15 }
+const DIAMOND_CHIP = { size: 28, radius: 7, icon: 17 }
 // From the shape's side at mid-height to the chip, and from the chip's left edge to the name.
 const CHIP_INSET = 13
 const NAME_OFFSET = 36
-// Two 15px lines of name over a 14px detail line.
-const TEXT_HEIGHT = 44
-// A 30px rise would push the chip's corners through the diamond's line; 24px keeps them inside it.
-const DIAMOND_CHIP_RISE = 24
-const DIAMOND_NAME = { drop: 15, width: 112, height: 16 }
+const NAME_LINE = 15
+const DETAIL_LINE = 14
+// A decision's name keeps this far in from its box's sides, and this far off its diamond.
+const DIAMOND_NAME = { inset: 8, gap: 6 }
+
+// The room a decision's name takes above its diamond, or below it when its no leaves from the top.
+export function nameRoom(node: Pick<FlowNode, "type" | "label">): number {
+  if (node.type !== "decision") return 0
+  const { text } = face("decision")
+
+  return Math.min(linesOf(node.label, text.width), fit("decision", node.label).lines) * NAME_LINE + DIAMOND_NAME.gap
+}
 
 // Where the text stops on the right: short of the round end, the side, a bar, or a port's name inside the shape.
 const TEXT_RIGHT: Record<Exclude<ShapeKind, "decision">, number> = {
@@ -69,12 +107,13 @@ const TEXT_RIGHT: Record<Exclude<ShapeKind, "decision">, number> = {
   manual: 64,
 }
 
-// Where a Node's chip and text sit in its shape: the one geometry NodeCard draws and the tests check.
-export function face(kind: ShapeKind): Face {
-  const { width, height } = SIZE[kind]
+// Where a Node's chip and text sit in its shape at one of its heights: the one geometry NodeCard draws and the tests check.
+export function face(kind: ShapeKind, height = SIZE[kind].height): Face {
+  const { width } = SIZE[kind]
+  const nameHeight = stepsOf(kind).find(s => s.height === height)!.lines * NAME_LINE
   if (kind === "decision") {
-    const chip = { left: (width - DIAMOND_CHIP.size) / 2, top: height / 2 - DIAMOND_CHIP_RISE - DIAMOND_CHIP.size / 2, ...DIAMOND_CHIP }
-    const text = { left: (width - DIAMOND_NAME.width) / 2, top: height / 2 + DIAMOND_NAME.drop - DIAMOND_NAME.height / 2, width: DIAMOND_NAME.width, height: DIAMOND_NAME.height }
+    const chip = { left: (width - DIAMOND_CHIP.size) / 2, top: (height - DIAMOND_CHIP.size) / 2, ...DIAMOND_CHIP }
+    const text = { left: DIAMOND_NAME.inset, top: -nameHeight - DIAMOND_NAME.gap, width: width - 2 * DIAMOND_NAME.inset, height: nameHeight }
 
     return { chip, text, centred: true }
   }
@@ -84,12 +123,18 @@ export function face(kind: ShapeKind): Face {
   const drop = kind === "cylinder" ? 4 : 0
   const chip = { left: CHIP_INSET + past, top: (height - CHIP.size) / 2 + drop, ...CHIP }
   const left = chip.left + NAME_OFFSET
+  const textHeight = nameHeight + DETAIL_LINE
 
-  return { chip, text: { left, top: (height - TEXT_HEIGHT) / 2 + drop, width: width - TEXT_RIGHT[kind] - left, height: TEXT_HEIGHT }, centred: false }
+  return { chip, text: { left, top: (height - textHeight) / 2 + drop, width: width - TEXT_RIGHT[kind] - left, height: textHeight }, centred: false }
 }
+
+// How far a diamond's side points are from its middle: it is as wide as it is tall, in the middle of its box.
+export const diamondReach = ({ width, height }: Size) => Math.min(width, height) / 2
 
 // How far in from the box's left and right sides the shape's edge is at mid-height, where the side handles sit.
 export function sideInset(kind: ShapeKind, size: Size): number {
+  if (kind === "decision") return size.width / 2 - diamondReach(size)
+
   return kind === "manual" ? slant(size.height) / 2 : 0
 }
 
@@ -106,6 +151,23 @@ function box(l: number, t: number, r: number, b: number, radius: number): string
   const arc = (x: number, y: number) => `A ${f(c)} ${f(c)} 0 0 1 ${f(x)} ${f(y)}`
 
   return `M ${f(l + c)} ${f(t)} H ${f(r - c)} ${arc(r, t + c)} V ${f(b - c)} ${arc(r - c, b)} H ${f(l + c)} ${arc(l, b - c)} V ${f(t + c)} ${arc(l + c, t)} Z`
+}
+
+// How far from each point of a diamond its rounding starts, as a share of its side.
+const SOFT = 0.14
+
+// A diamond with its four points rounded.
+function softDiamond(x: number, y: number, reach: number): string {
+  const c = reach * SOFT
+  const corner = (px: number, py: number, qx: number, qy: number, ex: number, ey: number) => `L ${f(px)} ${f(py)} Q ${f(qx)} ${f(qy)} ${f(ex)} ${f(ey)}`
+
+  return [
+    `M ${f(x - c)} ${f(y - reach + c)} Q ${f(x)} ${f(y - reach)} ${f(x + c)} ${f(y - reach + c)}`,
+    corner(x + reach - c, y - c, x + reach, y, x + reach - c, y + c),
+    corner(x + c, y + reach - c, x, y + reach, x - c, y + reach - c),
+    corner(x - reach + c, y + c, x - reach, y, x - reach + c, y - c),
+    "Z",
+  ].join(" ")
 }
 
 // The shape's outline, and any inner lines, drawn inset by half the stroke so it isn't clipped by the box; the radius rounds a box's corners.
@@ -139,8 +201,10 @@ export function outline(kind: ShapeKind, size: Size, stroke: number, radius = 0)
         details: [],
       }
     }
-    case "decision":
-      return { outline: poly([{ x: midX, y: t }, { x: r, y: midY }, { x: midX, y: b }, { x: l, y: midY }]), details: [] }
+    case "decision": {
+      const reach = Math.min(w, h) / 2
+      return { outline: softDiamond(midX, midY, reach), details: [] }
+    }
     case "manual": {
       const k = slant(size.height)
       return { outline: poly([{ x: l, y: t }, { x: r, y: t }, { x: r - k, y: b }, { x: l + k, y: b }]), details: [] }
@@ -183,7 +247,7 @@ export function contains(kind: ShapeKind, size: Size, p: Point, radius = 0): boo
       return p.x >= edge && p.x <= w - edge
     }
     case "decision":
-      return Math.abs(p.x - w / 2) / (w / 2) + dy / (h / 2) <= 1
+      return Math.abs(p.x - w / 2) + dy <= diamondReach(size)
     case "manual": {
       const edge = slant(h) * (p.y / h)
       return p.x >= edge && p.x <= w - edge
@@ -211,7 +275,7 @@ export function pipAt(kind: ShapeKind, { width: w, height: h }: Size): Point {
     case "preparation":
       return { x: w - slant(h) - 2, y: 0 }
     case "decision":
-      return { x: 0.75 * w + 6, y: 0.25 * h - 6 }
+      return { x: w / 2 + h / 4 + 6, y: h / 4 - 6 }
     default:
       return { x: w - 8, y: 0 }
   }

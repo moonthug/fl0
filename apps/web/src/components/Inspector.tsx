@@ -12,6 +12,7 @@ import {
 } from "../lib/schemaForm.ts"
 import { useRunHistory } from "../lib/useRunHistory.ts"
 import { AdapterFields } from "./AdapterFields.tsx"
+import { ClosePanelButton } from "./ClosePanelButton.tsx"
 import { FieldEditor } from "./FieldEditor.tsx"
 import { ScriptEditor, type Command } from "./ScriptEditor.tsx"
 import { SuggestButton } from "./SuggestButton.tsx"
@@ -49,7 +50,7 @@ export function Inspector({ flow, issues, selection, flowIds, restoredFrom, upda
   const [tab, setTab] = useState<Tab>("config")
   const catalog = useCatalog()
 
-  if (!selection) return <FlowInspector tab={tab === "run" ? "run" : "config"} setTab={setTab} flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} restoredFrom={restoredFrom} />
+  if (!selection) return <FlowInspector tab={tab === "run" ? "run" : "config"} setTab={setTab} flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} restoredFrom={restoredFrom} onClose={onClose} />
 
   const list = selection.kind === "node" ? flow.nodes : flow.edges
   const index = list.findIndex(item => item.id === selection.id)
@@ -69,7 +70,7 @@ export function Inspector({ flow, issues, selection, flowIds, restoredFrom, upda
             <span className="min-w-0 truncate">{list[index]!.label || selection.id}</span>
           </h2>
         </div>
-        <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={onClose} aria-label="Close">✕</button>
+        <ClosePanelButton onClose={onClose} />
       </div>
 
       <div role="tablist" className="tabs tabs-border px-2">
@@ -95,7 +96,7 @@ const FLOW_TABS: ["config" | "run", string][] = [["config", "Config"], ["run", "
 type FlowProps = { flow: Flow; flowIds: string[]; issues: Map<string, string[]>; update(patch: FlowPatch): void }
 
 // Nothing selected is about the Flow as a whole: its settings, and how its Runs have gone.
-function FlowInspector({ tab, setTab, restoredFrom, ...settings }: FlowProps & { tab: "config" | "run"; setTab(tab: Tab): void; restoredFrom?: RestoredFrom }) {
+function FlowInspector({ tab, setTab, restoredFrom, onClose, ...settings }: FlowProps & { tab: "config" | "run"; setTab(tab: Tab): void; restoredFrom?: RestoredFrom; onClose(): void }) {
   const { flow } = settings
   // A Flow is saved once the server has given it a version, and the server files it under that id for good.
   const saved = flow.version > 0
@@ -103,8 +104,10 @@ function FlowInspector({ tab, setTab, restoredFrom, ...settings }: FlowProps & {
   return (
     <aside className="flex w-[28rem] shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Inspector">
       <div className="p-4 pb-2">
-        <span className="badge badge-outline badge-sm">flow</span>
-        <h2 className="mt-1 truncate text-lg font-bold">{flow.name || flow.id}</h2>
+        <div className="flex items-center justify-between">
+          <h2 className="min-w-0 truncate text-lg font-bold">{flow.name || flow.id}</h2>
+          <ClosePanelButton onClose={onClose} />
+        </div>
         <p className="text-xs opacity-60">{restoredFrom ? `Draft from v${restoredFrom.version} · live file is v${flow.version}` : `${saved ? `Version ${flow.version}` : "Not saved yet"} · select a node or edge to edit it instead.`}</p>
       </div>
 

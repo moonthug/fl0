@@ -1,8 +1,10 @@
 import { NODE_TYPES } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
-import { CORNER, HANDLE, PIP_RADIUS, SHAPES, SIZE, TIMEOUT_AT, contains, face, lid, outline, pipAt, sideInset, type ShapeKind } from "./shapes.ts"
+import { CORNER, HANDLE, PIP_RADIUS, SHAPES, SIZE, TIMEOUT_AT, contains, face, fit, lid, nameRoom, nodeSize, outline, pipAt, rise, sideInset, stepsOf, type ShapeKind } from "./shapes.ts"
 
 const KINDS = Object.keys(SIZE) as ShapeKind[]
+// Every shape at every height it is drawn.
+const DRAWN = KINDS.flatMap(kind => stepsOf(kind).map(s => ({ kind, height: s.height, lines: s.lines, size: { width: SIZE[kind].width, height: s.height } })))
 
 describe("SHAPES", () => {
   it("gives every node type its flowchart symbol", () => {
@@ -28,23 +30,49 @@ describe("SHAPES", () => {
 })
 
 describe("SIZE", () => {
-  it("gives each shape one size, whatever its content", () => {
+  it("gives each shape its size for a short name", () => {
     expect(SIZE).toEqual({
-      terminator: { width: 188, height: 52 },
-      process: { width: 188, height: 60 },
-      preparation: { width: 196, height: 60 },
-      decision: { width: 176, height: 88 },
-      cylinder: { width: 188, height: 70 },
-      manual: { width: 200, height: 60 },
-      predefined: { width: 196, height: 60 },
+      terminator: { width: 188, height: 80 },
+      process: { width: 188, height: 80 },
+      preparation: { width: 196, height: 80 },
+      decision: { width: 176, height: 80 },
+      cylinder: { width: 188, height: 80 },
+      manual: { width: 200, height: 80 },
+      predefined: { width: 196, height: 80 },
     })
   })
 
   it("steps a hexagon's points in 18px and a trapezoid's corners 18px, and gives a cylinder a 7px lid", () => {
-    expect(outline("preparation", SIZE.preparation, 0).outline).toContain("M 18 0 L 178 0 L 196 30")
-    expect(outline("manual", SIZE.manual, 0).outline).toBe("M 0 0 L 200 0 L 182 60 L 18 60 Z")
+    expect(outline("preparation", SIZE.preparation, 0).outline).toContain("M 18 0 L 178 0 L 196 40")
+    expect(outline("manual", SIZE.manual, 0).outline).toBe("M 0 0 L 200 0 L 182 80 L 18 80 Z")
     expect(sideInset("manual", SIZE.manual)).toBe(9)
     expect(lid(SIZE.cylinder.height)).toBe(7)
+  })
+})
+
+describe("a Node's height", () => {
+  const LONG = "Read the ticket and decide whether it says enough to build from"
+
+  it("puts every shape's middle on the 16px grid at every height, and holds four lines at its tallest", () => {
+    for (const type of NODE_TYPES) for (const label of ["a", LONG]) expect((nodeSize({ type, label }).height / 2 - rise({ type, label })) % 16, type).toBe(0)
+    for (const kind of KINDS) expect(stepsOf(kind).at(-1)!.lines, kind).toBe(4)
+  })
+
+  it("grows only when the name needs the room", () => {
+    expect(nodeSize({ type: "agent", label: "Build it" })).toEqual({ width: 188, height: 80 })
+    expect(nodeSize({ type: "agent", label: LONG })).toEqual({ width: 188, height: 112 })
+    // A decision keeps its size, and takes room above it for its name instead.
+    expect(fit("decision", LONG.repeat(3))).toEqual({ height: 80, lines: 4 })
+    expect(nameRoom({ type: "decision", label: "Clear enough?" })).toBe(21)
+    expect(nameRoom({ type: "decision", label: LONG.repeat(3) })).toBe(66)
+    expect(nameRoom({ type: "agent", label: LONG })).toBe(0)
+  })
+
+  it("grows from the middle, so its Edges stay where they are", () => {
+    for (const type of NODE_TYPES) {
+      const middle = (label: string) => nodeSize({ type, label }).height / 2 - rise({ type, label })
+      expect(middle(LONG), type).toBe(middle("a"))
+    }
   })
 })
 
@@ -58,18 +86,18 @@ const corners = (b: { left: number; top: number; width: number; height: number }
 const RADIUS: Partial<Record<ShapeKind, number>> = { process: 14, predefined: 5 }
 
 describe("face", () => {
-  it.each(KINDS)("puts the %s's chip inside the shape", kind => {
-    const { chip } = face(kind)
-    for (const c of corners({ ...chip, width: chip.size, height: chip.size })) expect(contains(kind, SIZE[kind], c, RADIUS[kind]), JSON.stringify(c)).toBe(true)
+  it.each(DRAWN)("puts the $kind's chip inside the shape at $height px", ({ kind, height, size }) => {
+    const { chip } = face(kind, height)
+    for (const c of corners({ ...chip, width: chip.size, height: chip.size })) expect(contains(kind, size, c, RADIUS[kind]), JSON.stringify(c)).toBe(true)
   })
 
-  it.each(KINDS.filter(k => k !== "decision"))("puts the %s's text box inside the shape, 36px right of the chip's left edge and centred on it", kind => {
-    const { chip, text } = face(kind)
-    for (const c of corners(text)) expect(contains(kind, SIZE[kind], c, RADIUS[kind]), JSON.stringify(c)).toBe(true)
+  it.each(DRAWN.filter(d => d.kind !== "decision"))("puts the $kind's text box inside the shape at $height px, 36px right of the chip's left edge and centred on it", ({ kind, height, lines, size }) => {
+    const { chip, text } = face(kind, height)
+    for (const c of corners(text)) expect(contains(kind, size, c, RADIUS[kind]), JSON.stringify(c)).toBe(true)
     expect(text.left).toBe(chip.left + 36)
     expect(text.top + text.height / 2).toBe(chip.top + chip.size / 2)
-    // Two lines of name and a detail line.
-    expect(text.height).toBe(44)
+    // The name's lines and a detail line.
+    expect(text.height).toBe(lines * 15 + 14)
     expect(text.width).toBeGreaterThanOrEqual(78)
   })
 
@@ -82,19 +110,15 @@ describe("face", () => {
     }
   })
 
-  it("centres a diamond's smaller chip above the middle and its one-line name 15px below, at most 112px wide", () => {
-    const { chip, text, centred } = face("decision")
+  it.each(DRAWN.filter(d => d.kind === "decision"))("centres a diamond's chip in it, and its whole name above it, at $height px", ({ height, lines }) => {
+    const { chip, text, centred } = face("decision", height)
     expect(centred).toBe(true)
-    expect(chip).toMatchObject({ size: 24, radius: 6.5, icon: 15 })
+    expect(chip).toMatchObject({ size: 28, radius: 7, icon: 17 })
     expect(chip.left + chip.size / 2).toBe(88)
-    expect(chip.top + chip.size).toBeLessThan(text.top)
-    expect(text.width).toBe(112)
+    expect(chip.top + chip.size / 2).toBe(height / 2)
+    expect(text.top + text.height).toBeLessThan(0)
     expect(text.left + text.width / 2).toBe(88)
-    const mid = text.top + text.height / 2
-    expect(mid).toBe(44 + 15)
-    // The diamond is wide enough for the name along its middle line.
-    expect(contains("decision", SIZE.decision, { x: text.left, y: mid })).toBe(true)
-    expect(contains("decision", SIZE.decision, { x: text.left + text.width, y: mid })).toBe(true)
+    expect(text.height).toBe(lines * 15)
   })
 
   it("keeps the text clear of the port names drawn inside the shape", () => {
@@ -108,8 +132,7 @@ describe("face", () => {
   })
 })
 
-describe.each(KINDS)("%s", kind => {
-  const box = SIZE[kind]
+describe.each(DRAWN)("$kind at $height px", ({ kind, size: box }) => {
 
   it("puts the side handles on the shape's edge at mid-height", () => {
     const inset = sideInset(kind, box)
@@ -139,8 +162,8 @@ describe.each(KINDS)("%s", kind => {
 })
 
 describe("outline", () => {
-  it("draws a diamond through the midpoints of its box, inset by half the stroke", () => {
-    expect(outline("decision", { width: 100, height: 60 }, 2).outline).toBe("M 50 1 L 99 30 L 50 59 L 1 30 Z")
+  it("draws a diamond as wide as it is tall in the middle of its box, its points rounded", () => {
+    expect(outline("decision", { width: 100, height: 60 }, 2).outline).toBe("M 45.94 5.06 Q 50 1 54.06 5.06 L 74.94 25.94 Q 79 30 74.94 34.06 L 54.06 54.94 Q 50 59 45.94 54.94 L 25.06 34.06 Q 21 30 25.06 25.94 Z")
   })
 
   it("draws a predefined process's side bars inside its box", () => {
@@ -185,9 +208,9 @@ describe("pipAt", () => {
     expect(pipAt("process", SIZE.process)).toEqual({ x: 180, y: 0 })
     expect(pipAt("cylinder", SIZE.cylinder)).toEqual({ x: 180, y: 0 })
     // On the round end, inside the point, on the upper-right edge.
-    expect(pipAt("terminator", SIZE.terminator)).toEqual({ x: 168, y: 0 })
+    expect(pipAt("terminator", SIZE.terminator)).toEqual({ x: 154, y: 0 })
     expect(pipAt("preparation", SIZE.preparation)).toEqual({ x: 176, y: 0 })
-    expect(pipAt("decision", SIZE.decision)).toEqual({ x: 138, y: 16 })
+    expect(pipAt("decision", SIZE.decision)).toEqual({ x: 114, y: 14 })
   })
 
   it("puts a human's pip on its corner like a box's, where the ticket puts it", () => {

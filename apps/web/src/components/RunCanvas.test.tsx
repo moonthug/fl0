@@ -152,8 +152,8 @@ describe("RunCanvas", () => {
     expect(nodes.some(n => n.classList.contains("draggable") || n.classList.contains("selectable"))).toBe(false)
     expect(host.querySelector(".react-flow__controls-interactive")).toBeNull()
 
-    // happy-dom lays nothing out, so no edge is drawn here; the bend handles are checked in the browser.
-    expect(host.querySelector('[aria-label="Add a bend point"], [aria-label="Bend point"]')).toBeNull()
+    // happy-dom lays nothing out, so no edge is drawn here; the handles on it are checked in the browser.
+    expect(host.querySelector('[aria-label^="Move this line"]')).toBeNull()
     expect(host.querySelector("input, select, textarea")).toBeNull()
   })
 

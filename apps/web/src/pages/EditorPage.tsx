@@ -3,24 +3,29 @@ import {
   type Connection, type Dimensions, type EdgeChangeset, type NodeChangeset, type OnDelete,
 } from "@xyflow/react"
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react"
-import { Eye, RotateCcw, Sparkles } from "lucide-react"
+import { Eye, Plus, RotateCcw } from "lucide-react"
 import { Flow as FlowSchema, RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
+import { CanvasTools } from "../components/CanvasTools.tsx"
+import { DraftStatus } from "../components/DraftStatus.tsx"
 import { FlowSuggestPanel, type SuggestTarget } from "../components/FlowSuggestPanel.tsx"
 import { Inspector, type Selection } from "../components/Inspector.tsx"
 import { NODE_DRAG_TYPE, Palette } from "../components/Palette.tsx"
+import { OffscreenNames } from "../components/OffscreenNames.tsx"
+import { PageHeader } from "../components/PageHeader.tsx"
 import { VersionsView } from "../components/VersionsView.tsx"
+import { ViewTabs } from "../components/ViewTabs.tsx"
 import { SaveButton } from "../components/SaveButton.tsx"
 import { StartRunButton, startBlock } from "../components/StartRunButton.tsx"
-import { RestoredBadge } from "../components/RestoredBadge.tsx"
 import { SaveAsNewFlowDialog } from "../components/SaveAsNewFlowDialog.tsx"
 import type { VersionActions } from "../components/VersionsPanel.tsx"
 import type { VersionRef } from "../lib/versions.ts"
 import { api, type FlowEntry, type FlowSummary } from "../lib/api.ts"
-import { emptyFlow, newEdge, newNode, placeNodes, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
+import { emptyFlow, newEdge, newNode, takeLayout, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
 import { issueTargets, markedIssues, resolveTarget } from "../lib/issues.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "../lib/grid.ts"
 import { loadLastFlow, saveLastFlow } from "../lib/lastFlow.ts"
-import { estimatedSize, layoutFlow } from "../lib/layout.ts"
+import { estimatedSize } from "../lib/layout.ts"
+import { tidyFlow } from "../lib/tidy.ts"
 import { SELECTED_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { useFlowSuggest } from "../lib/useFlowSuggest.ts"
@@ -29,16 +34,14 @@ import { useZoomBand } from "../lib/zoom.ts"
 import { BendEdge, EdgeEditingContext, SmoothBendableEdge, type EdgeEditing } from "../edges/BendEdge.tsx"
 import { LoopEdge } from "../edges/LoopEdge.tsx"
 import { RunEdge } from "../edges/RunEdge.tsx"
+import { middleOf, rise, SHAPES, SIZE } from "../nodes/shapes.ts"
 import { NodeCard } from "../nodes/NodeCard.tsx"
 import { RunMarker } from "../nodes/RunMarker.tsx"
 
 const nodeTypes = { step: NodeCard, run: RunMarker }
-// smoothstep replaces React Flow's own, drawn the same, so a selected edge offers a ◦ to add its first bend.
+// smoothstep replaces React Flow's own, drawn the same, so a selected edge offers a bar on each stretch to move it.
 const edgeTypes = { loop: LoopEdge, bend: BendEdge, run: RunEdge, smoothstep: SmoothBendableEdge }
 
-
-// Half a NodeCard, so a dropped node lands centred on the pointer.
-const DROP_OFFSET = { x: 96, y: 36 }
 
 // The editor: one Flow's draft on the canvas, with the palette and the inspector. nav is the header's folder badge and tabs, which the app shell owns.
 export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(flowId: string | undefined): void; nav: ReactNode }) {
@@ -56,8 +59,9 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   const snapNow = snapping(snapOn, altHeld)
   // The Flow the draft starts from: a loaded file, or an empty one from "New Flow".
   const [base, setBase] = useState<Flow>()
-  const [selection, setSelection] = useState<Selection>()
-  const [picked, setPicked] = useState<{ nodes: Set<string>; edges: Set<string> }>({ nodes: new Set(), edges: new Set() })
+  // A Node, an Edge or the whole Flow; nothing selected closes the inspector.
+  const [selection, setSelection] = useState<Selection | "flow">()
+  const [picked, setPicked] = useState<{ nodes: Set<string>; edges: Set<string> }>(NONE_PICKED)
   const [measured, setMeasured] = useState<Map<string, Dimensions>>(new Map())
   const [showJson, setShowJson] = useState(false)
   // The open Flow drawn to edit, or its saved versions compared.
@@ -100,11 +104,11 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   useEffect(() => {
     if (!proposal) return setPreview(undefined)
     let gone = false
-    layoutFlow(proposal.flow, n => previewSizes.get(n.id) ?? estimatedSize(n))
-      .then(positions => {
+    tidyFlow(proposal.flow, n => previewSizes.get(n.id) ?? estimatedSize(n))
+      .then(tidied => {
         if (gone) return
         fitPreview.current = true
-        setPreview(placeNodes(proposal.flow, positions))
+        setPreview(tidied)
       })
       // A Flow ELK can't lay out still previews where Claude put it.
       .catch(() => { if (!gone) setPreview(proposal.flow) })
@@ -254,8 +258,13 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
     // A proposal made against the Flow that was open is dropped with it.
     suggest.clearProposal()
     setBase(flow)
+    setSelection("flow")
+    setPicked(NONE_PICKED)
+  }
+
+  function closeInspector() {
     setSelection(undefined)
-    setPicked({ nodes: new Set(), edges: new Set() })
+    setPicked(NONE_PICKED)
   }
 
   function newFlow() {
@@ -298,7 +307,9 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
 
     for (const c of changes.toArray()) {
       if (c.type === "position" && c.position) {
-        const { x, y } = dropPosition(c.position, snapNow)
+        const node = draft.flow.nodes.find(n => n.id === c.id)
+        // The canvas moves the Node as drawn; its saved y is lower by what a long name adds above it.
+        const { x, y } = dropPosition({ x: c.position.x, y: c.position.y + (node ? rise(node) : 0) }, snapNow)
         draft.moveNode(c.id, x, y, c.dragging)
       }
       else if (c.type === "select") select.push([c.id, c.selected])
@@ -334,16 +345,21 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   async function tidy() {
     setTidying(true)
     try {
-      const positions = await layoutFlow(draft.flow, n => measured.get(n.id) ?? estimatedSize(n))
+      const tidied = await tidyFlow(draft.flow, n => measured.get(n.id) ?? estimatedSize(n))
       // An already tidy Flow doesn't change, so no render follows to fit after.
-      if (placeNodes(draft.flow, positions) === draft.flow) return void fitView({ duration: 300 })
+      if (takeLayout(draft.flow, tidied) === draft.flow) return void fitView({ duration: 300 })
       fitAfterTidy.current = true
-      draft.placeNodes(positions)
+      draft.takeLayout(tidied)
     } catch (err) {
       setError(String(err))
     } finally {
       setTidying(false)
     }
+  }
+
+  function toggleSnap() {
+    setSnapOn(!snapOn)
+    saveSnap(!snapOn)
   }
 
   function onConnect({ source, target, sourceHandle }: Connection) {
@@ -352,7 +368,9 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
 
   function addAt(type: NodeType, screen: { x: number; y: number }) {
     const at = screenToFlowPosition(screen)
-    const { x, y } = dropPosition({ x: at.x - DROP_OFFSET.x, y: at.y - DROP_OFFSET.y }, snapNow)
+    // Centred on the pointer.
+    const { width } = SIZE[SHAPES[type].kind]
+    const { x, y } = dropPosition({ x: at.x - width / 2, y: at.y - middleOf(type) }, snapNow)
     const node = newNode(draft.flow, type, x, y)
     draft.addNode(node)
     setSelection({ kind: "node", id: node.id })
@@ -373,65 +391,43 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
 
   return (
     <div className="flex h-screen flex-col">
-      <header className="navbar gap-3 border-b border-base-300 bg-base-200 px-4">
+      <PageHeader
+        nav={nav}
+        end={(
+          <>
+            <DraftStatus issues={issues.length} dirty={draft.dirty} version={draft.flow.version} restoredFrom={draft.restoredFrom} />
+            <SaveButton flow={draft.flow} dirty={draft.dirty} issues={issues.length} onSaved={onSaved} restoredFrom={draft.restoredFrom} />
+            <StartRunButton flow={draft.flow} outputs={outputs} blocked={startBlock({ issues: issues.length, dirty: draft.dirty })} />
+          </>
+        )}
+      >
         <label htmlFor="palette" className="btn btn-ghost btn-sm btn-square lg:hidden" aria-label="Show node palette">☰</label>
-        <span className="text-xl font-extrabold tracking-tight">fl0</span>
-        {nav}
         <select className="select select-sm w-56 min-w-32 shrink" value={currentId ?? ""} onChange={e => load(e.target.value)} aria-label="Flow">
           {!currentId && <option value="" disabled>{draft.flow.name}</option>}
           {list.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
-        <div role="group" aria-label="View" className="join">
-          <button type="button" className={tab === "canvas" ? "join-item btn btn-sm btn-active" : "join-item btn btn-sm btn-ghost"} aria-pressed={tab === "canvas"} onClick={() => setTab("canvas")}>Canvas</button>
-          <button type="button" className={tab === "versions" ? "join-item btn btn-sm btn-active" : "join-item btn btn-sm btn-ghost"} aria-pressed={tab === "versions"} disabled={!currentId} onClick={() => setTab("versions")}>Versions</button>
-        </div>
-        <button type="button" className="btn btn-sm btn-primary" onClick={() => newFlow()}>New Flow</button>
-        <button
-          type="button"
-          className={`btn btn-sm ${suggesting ? "btn-soft btn-primary" : "btn-ghost"}`}
-          onClick={() => (suggesting ? closeSuggest() : setSuggesting(true))}
-          aria-pressed={suggesting}
-          title="Generate a Flow"
-        >
-          {/* Hidden on a restored draft, so the restored badge and the note input fit the header at 1600px. */}
-          <Sparkles size={14} aria-hidden /><span className={draft.restoredFrom ? "sr-only" : undefined}>Generate</span>
-        </button>
-        <SaveButton flow={draft.flow} dirty={draft.dirty} issues={issues.length} onSaved={onSaved} restoredFrom={draft.restoredFrom} />
-        <div className="join">
-          <button type="button" className="btn btn-sm btn-ghost join-item" onClick={draft.undo} disabled={!draft.canUndo} title="Undo (⌘Z)" aria-label="Undo">↶</button>
-          <button type="button" className="btn btn-sm btn-ghost join-item" onClick={draft.redo} disabled={!draft.canRedo} title="Redo (⇧⌘Z)" aria-label="Redo">↷</button>
-        </div>
-        <button
-          type="button"
-          // A primary tint when on and dimmed text when off, so the state reads at a glance; btn-active barely shows on the header.
-          className={snapOn ? "btn btn-sm btn-soft btn-primary" : "btn btn-sm btn-ghost text-base-content/60"}
-          onClick={() => {
-            const next = !snapOn
-            setSnapOn(next)
-            saveSnap(next)
-          }}
-          aria-pressed={snapOn}
-          title="Snap nodes to a 16px grid (hold Alt to place freely)"
-        >
-          Snap
-        </button>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={tidy} disabled={!base || tidying || draft.flow.nodes.length === 0} title="Lay the Flow out left to right">
-          {tidying && <span className="loading loading-spinner loading-xs" />}
-          Tidy
-        </button>
-        {validation.ok
-          ? <span className="badge badge-success">valid</span>
-          : <span className="badge badge-error">{issues.length} {issues.length === 1 ? "issue" : "issues"}</span>}
-        {/* A restored draft is unsaved by definition, so its badge takes the unsaved one's place; it keeps its text whole, and the Generate label gives way to make room. */}
-        {draft.restoredFrom
-          ? <RestoredBadge version={draft.restoredFrom.version} />
-          : draft.dirty && <span className="badge badge-warning">unsaved</span>}
-        <span className="flex-1" />
-        <StartRunButton flow={draft.flow} outputs={outputs} blocked={startBlock({ issues: issues.length, dirty: draft.dirty })} />
-        <button type="button" className={`btn btn-sm ${showJson ? "btn-active" : "btn-ghost"}`} onClick={() => setShowJson(s => !s)} aria-pressed={showJson}>
-          JSON
-        </button>
-      </header>
+        <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={() => newFlow()} aria-label="New Flow" title="New Flow"><Plus size={16} aria-hidden /></button>
+      </PageHeader>
+
+      <ViewTabs<"canvas" | "versions">
+        tabs={[{ id: "canvas", label: "Canvas", key: "C" }, { id: "versions", label: "Versions", key: "V", disabled: !currentId }]}
+        tab={tab}
+        onTab={setTab}
+        end={tab === "canvas" && (
+          <CanvasTools
+            undo={draft.canUndo ? draft.undo : undefined}
+            redo={draft.canRedo ? draft.redo : undefined}
+            snap={snapOn}
+            onSnap={toggleSnap}
+            tidy={base && !tidying && draft.flow.nodes.length > 0 ? tidy : undefined}
+            tidying={tidying}
+            generating={suggesting}
+            onGenerate={() => (suggesting ? closeSuggest() : setSuggesting(true))}
+            json={showJson}
+            onJson={() => setShowJson(shown => !shown)}
+          />
+        )}
+      />
 
       {error && <div role="alert" className="alert alert-error m-4">{error}. Is the server running?</div>}
 
@@ -493,6 +489,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
                 fitView
                 minZoom={0.2}
               >
+                <OffscreenNames />
                 <Controls showInteractive={false} />
               </ReactFlow>
               <span className="badge badge-primary pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 gap-1 shadow">
@@ -529,10 +526,11 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
                 minZoom={0.2}
                 onNodeClick={(_, n) => setSelection({ kind: "node", id: n.id })}
                 onEdgeClick={(_, e) => setSelection({ kind: "edge", id: e.id })}
-                onPaneClick={() => setSelection(undefined)}
+                onPaneClick={() => setSelection("flow")}
               >
                 {/* No dots with snapping off, so the canvas doesn't suggest a grid nodes won't land on. */}
                 {snapOn && <Background variant={BackgroundVariant.Dots} gap={GRID} className="opacity-40" />}
+                <OffscreenNames minimap />
                 <Controls />
                 <MiniMap pannable zoomable nodeColor={typeColor} nodeStrokeWidth={0} nodeBorderRadius={4} />
               </ReactFlow>
@@ -556,7 +554,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
               onClose={closeSuggest}
             />
           )}
-          {base && !suggesting && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection} flowIds={list.map(f => f.id)} restoredFrom={draft.restoredFrom} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={() => setSelection(undefined)} /></div>}
+          {base && !suggesting && selection && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection === "flow" ? undefined : selection} flowIds={list.map(f => f.id)} restoredFrom={draft.restoredFrom} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={closeInspector} /></div>}
           {showJson && (
             <aside className="w-[28rem] shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
               {!validation.ok && (
@@ -587,6 +585,8 @@ function replaceDraft(draft: FlowDraft, flow: Flow) {
 
 // A stable empty Flow for before anything loads, so the draft isn't restarted every render.
 const EMPTY = emptyFlow()
+
+const NONE_PICKED = { nodes: new Set<string>(), edges: new Set<string>() }
 
 // Alt held anywhere in the window; reset on blur, since an Alt-Tab away never sends its keyup here.
 function useAltHeld() {

@@ -1,10 +1,12 @@
-import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, SmoothStepEdge, useReactFlow, type EdgeProps } from "@xyflow/react"
+import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, SmoothStepEdge, useReactFlow, useViewport, useViewportStore, type EdgeProps } from "@xyflow/react"
 import { createContext, useContext, type PointerEvent as ReactPointerEvent } from "react"
 import { BEND_RADIUS, bendPath, type Point } from "./bendPath.ts"
+import { isHorizontal, middleInView, smoothCorners, squared, stretch } from "./corners.ts"
 import type { EdgeData } from "../lib/toFlow.ts"
+import { EdgeFlow } from "./EdgeFlow.tsx"
 import { chipAt } from "./limitChip.ts"
 import { LimitChip } from "./LimitChip.tsx"
-import { dragPosition, pointDrag, removePoint } from "./pointDrag.ts"
+import { dragPosition } from "./dragPosition.ts"
 
 // A context, not edge data, so toggling snap doesn't rebuild every edge.
 export type EdgeEditing = {
@@ -17,22 +19,27 @@ export type EdgeEditing = {
 
 export const EdgeEditingContext = createContext<EdgeEditing | undefined>(undefined)
 
-// A ◦ inserts a bend point at `insertAt` in the edge's points.
-export type Midpoint = Point & { insertAt: number }
+// Shorter than this, a stretch has no room for a handle of its own.
+const MIN_STRETCH = 24
+// Handles grow as the canvas zooms out, so they can still be grabbed on a long Flow, up to this.
+const MAX_GROWTH = 4
 
-// The ● and ◦ handles of a selected edge; HTML over the canvas, so they stay one size at any zoom and take pointer events.
-export function BendHandles({ id, points, midpoints }: { id: string; points: readonly Point[]; midpoints: readonly Midpoint[] }) {
+// A selected edge's handles, over the canvas so they take pointer events: a bar on each stretch, which drags it sideways.
+// `line` is the edge as drawn, its ends included; `routed` when it was moved by hand or by Tidy, so it can go back to its own route.
+export function StretchHandles({ id, line, routed = false }: { id: string; line: readonly Point[]; routed?: boolean }) {
   const editing = useContext(EdgeEditingContext)
   const { screenToFlowPosition } = useReactFlow()
+  const { x, y, zoom } = useViewport()
+  const width = useViewportStore(s => s.width)
+  const height = useViewportStore(s => s.height)
   if (!editing) return null
   const { snapOn, setPoints, endGroup } = editing
 
   // Window listeners, so the drag carries on when a first bend redraws the edge as a bend edge and this component unmounts.
-  function drag(e: ReactPointerEvent, index: number, insert: boolean) {
+  function drag(e: ReactPointerEvent, moveTo: (p: Point) => Point[]) {
     if (e.button !== 0) return
     e.stopPropagation()
     e.preventDefault()
-    const moveTo = pointDrag(points, index, insert)
 
     const move = (ev: PointerEvent) => {
       const p = dragPosition(screenToFlowPosition({ x: ev.clientX, y: ev.clientY }), snapOn, ev.altKey)
@@ -47,44 +54,43 @@ export function BendHandles({ id, points, midpoints }: { id: string; points: rea
     window.addEventListener("pointerup", up)
   }
 
-  const place = (p: Point) => ({ transform: `translate(-50%, -50%) translate(${p.x}px, ${p.y}px)`, zIndex: 1001 })
+  const growth = Math.min(MAX_GROWTH, Math.max(1, 1 / zoom))
+  const place = (p: Point) => ({ transform: `translate(-50%, -50%) translate(${p.x}px, ${p.y}px) scale(${growth})`, zIndex: 1001 })
+  const from = { x: -x / zoom, y: -y / zoom }
+  const to = { x: from.x + width / zoom, y: from.y + height / zoom }
+  const stretches = line.slice(1).map((b, i) => {
+    const a = line[i]!
+    return { index: i, middle: middleInView(a, b, from, to), length: Math.hypot(b.x - a.x, b.y - a.y), flat: isHorizontal(a, b) }
+  }).filter(s => s.length >= MIN_STRETCH)
 
   return (
     <EdgeLabelRenderer>
-      {/* Bend handles take the select ring's colour, as their edge does while selected. */}
-      {midpoints.map(m => (
+      {/* Handles take the select ring's colour, as their edge does while selected. */}
+      {stretches.map(({ index, middle, flat }) => (
         <div
-          key={`mid-${m.insertAt}`}
-          className="nodrag nopan pointer-events-auto absolute left-0 top-0 size-2.5 cursor-copy rounded-full border border-[color:var(--select-ring)] bg-base-100 hover:bg-[color:var(--select-ring)]"
-          style={place(m)}
-          onPointerDown={e => drag(e, m.insertAt, true)}
-          title="Drag to add a bend point"
-          aria-label="Add a bend point"
-        />
-      ))}
-      {points.map((p, i) => (
-        <div
-          key={`point-${i}`}
-          className="nodrag nopan pointer-events-auto absolute left-0 top-0 size-3.5 cursor-move rounded-full border-2 border-base-100 bg-[color:var(--select-ring)]"
-          style={place(p)}
-          onPointerDown={e => drag(e, i, false)}
+          key={index}
+          className={`nodrag nopan pointer-events-auto absolute left-0 top-0 rounded-full border border-base-100 bg-[color:var(--select-ring)] before:absolute before:-inset-1.5 before:content-[''] ${flat ? "h-2 w-5 cursor-ns-resize" : "h-5 w-2 cursor-ew-resize"}`}
+          style={place(middle)}
+          onPointerDown={e => drag(e, stretch(line, index))}
           onDoubleClick={e => {
             e.stopPropagation()
-            setPoints(id, removePoint(points, i))
+            if (routed) setPoints(id, [])
           }}
-          title="Drag to move; double-click to remove"
-          aria-label="Bend point"
+          title={routed ? "Drag to move this line; double-click to route the edge automatically again" : "Drag to move this line"}
+          aria-label={flat ? "Move this line up or down" : "Move this line left or right"}
         />
       ))}
     </EdgeLabelRenderer>
   )
 }
 
-// An edge routed by hand: straight segments through its bend points, rounded at each corner.
+// An edge routed by hand or by Tidy: through its bend points with square turns, rounded at each corner, whatever has moved since.
 export function BendEdge(props: EdgeProps) {
   const data = props.data as EdgeData | undefined
-  const points = data?.points ?? []
-  const { path, labelX, labelY, midpoints } = bendPath({ x: props.sourceX, y: props.sourceY }, { x: props.targetX, y: props.targetY }, points, BEND_RADIUS)
+  const [source, target] = [{ x: props.sourceX, y: props.sourceY, side: props.sourcePosition }, { x: props.targetX, y: props.targetY, side: props.targetPosition }]
+  const line = squared(source, data?.points ?? [], target)
+  const points = line.slice(1, -1)
+  const { path, labelX, labelY } = bendPath(source, target, points, BEND_RADIUS)
 
   return (
     <>
@@ -104,22 +110,25 @@ export function BendEdge(props: EdgeProps) {
         markerStart={props.markerStart}
         interactionWidth={props.interactionWidth}
       />
-      {data?.limit && <LimitChip at={chipAt({ x: props.sourceX, y: props.sourceY }, props.sourcePosition, points[0])} limit={data.limit} kind={data.kind} />}
-      {props.selected && <BendHandles id={props.id} points={points} midpoints={midpoints.map((m, i) => ({ ...m, insertAt: i }))} />}
+      <EdgeFlow line={line} label={props.label} labelX={labelX} labelY={labelY} still={data?.still} />
+      {data?.limit && <LimitChip at={chipAt(source, props.sourcePosition, points[0])} limit={data.limit} kind={data.kind} />}
+      {props.selected && <StretchHandles id={props.id} line={line} routed />}
     </>
   )
 }
 
-// React Flow's own smoothstep, its corners rounded by the pathOptions toFlow gives it, with a ◦ at its middle once selected so its first bend can be added.
+// React Flow's own smoothstep, its corners rounded by the pathOptions toFlow gives it, with a bar on each stretch once selected, so it can be moved.
 export function SmoothBendableEdge(props: EdgeProps) {
-  const [, x, y] = getSmoothStepPath(props)
   const data = props.data as EdgeData | undefined
+  const line = smoothCorners({ x: props.sourceX, y: props.sourceY, side: props.sourcePosition }, { x: props.targetX, y: props.targetY, side: props.targetPosition })
+  const [, labelX, labelY] = getSmoothStepPath(props)
 
   return (
     <>
       <SmoothStepEdge {...props} />
+      <EdgeFlow line={line} label={props.label} labelX={labelX} labelY={labelY} still={data?.still} />
       {data?.limit && <LimitChip at={chipAt({ x: props.sourceX, y: props.sourceY }, props.sourcePosition)} limit={data.limit} kind={data.kind} />}
-      {props.selected && <BendHandles id={props.id} points={[]} midpoints={[{ x, y, insertAt: 0 }]} />}
+      {props.selected && <StretchHandles id={props.id} line={line} />}
     </>
   )
 }

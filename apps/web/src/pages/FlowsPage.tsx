@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 import { FlowDetail } from "../components/FlowDetail.tsx"
 import { FlowTable } from "../components/FlowTable.tsx"
+import { PageHeader } from "../components/PageHeader.tsx"
 import { useCatalog } from "../lib/catalog.ts"
 import { listFlows, matches } from "../lib/flowStats.ts"
 import { DEFAULT_SORT, type FlowsView, type Period, type SortKey } from "../lib/route.ts"
@@ -15,8 +16,8 @@ export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view:
   const outputs = useCatalog()
 
   const rows = listFlows(stats ?? [], view)
-  // A Flow named in the URL stays in the panel while a search hides its row; otherwise the first row's shows.
-  const picked = stats?.find(f => f.id === view.flow) ?? rows[0]
+  // The panel shows only while a Flow is picked, and keeps it while a search hides its row.
+  const picked = stats?.find(f => f.id === view.flow)
 
   function onSort(sort: SortKey) {
     const reverse = sort === (view.sort ?? DEFAULT_SORT) && !view.reverse
@@ -25,9 +26,10 @@ export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view:
 
   return (
     <div className="flex h-screen flex-col">
-      <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-base-300 bg-base-200 px-4 py-2.5">
-        <span className="text-xl font-extrabold tracking-tight">fl0</span>
-        {nav}
+      <PageHeader
+        nav={nav}
+        end={<input type="search" className="input input-sm w-[260px] min-w-0" aria-label="Find a Flow" placeholder="Find a Flow" value={view.q ?? ""} onChange={e => onView({ ...view, q: e.target.value })} />}
+      >
         <div role="group" aria-label="Period" className="join">
           {PERIOD_LABELS.map(p => (
             <button
@@ -41,8 +43,7 @@ export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view:
             </button>
           ))}
         </div>
-        <input type="search" className="input ml-auto w-full max-w-[260px] text-base" aria-label="Find a Flow" placeholder="Find a Flow" value={view.q ?? ""} onChange={e => onView({ ...view, q: e.target.value })} />
-      </header>
+      </PageHeader>
 
       {error && <div role="alert" className="alert alert-error alert-soft mx-4 mt-2 py-2 text-sm">{error}</div>}
 
@@ -50,13 +51,15 @@ export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view:
 
       {/* Side by side each half scrolls alone; stacked, the page scrolls as one. */}
       {stats && (
-        <main className="min-h-0 flex-1 overflow-y-auto min-[1180px]:grid min-[1180px]:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] min-[1180px]:overflow-hidden">
+        <main className={`min-h-0 flex-1 overflow-y-auto min-[1180px]:grid min-[1180px]:overflow-hidden ${picked ? "min-[1180px]:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]" : ""}`}>
           <div className="min-w-0 min-[1180px]:overflow-y-auto">
             <FlowTable rows={rows} all={stats} broken={broken.filter(f => matches(f, view.q))} view={view} picked={picked?.id} onPick={flow => onView({ ...view, flow })} onSort={onSort} onSwitch={setEnabled} />
           </div>
-          <div className="min-w-0 border-t border-base-300 bg-base-200 min-[1180px]:overflow-y-auto min-[1180px]:border-t-0 min-[1180px]:border-l">
-            {picked && <FlowDetail key={picked.id} flow={picked} days={days} outputs={outputs} />}
-          </div>
+          {picked && (
+            <div className="min-w-0 border-t border-base-300 bg-base-200 min-[1180px]:overflow-y-auto min-[1180px]:border-t-0 min-[1180px]:border-l">
+              <FlowDetail key={picked.id} flow={picked} days={days} outputs={outputs} onClose={() => onView({ ...view, flow: undefined })} />
+            </div>
+          )}
         </main>
       )}
     </div>
