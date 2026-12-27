@@ -3,6 +3,7 @@ import { Flow, PORTS, portOf, RUN_SOURCE, type FlowNode } from "@fl0/graph"
 import bugToPr from "../../../../flows/bug-to-pr.json"
 import prMerge from "../../../../flows/fl0-pr-merge.json"
 import ticketToPr from "../../../../flows/fl0-ticket-to-pr.json"
+import prReview from "../../../../flows/pr-review.json"
 import { LOOP_DROP } from "../edges/loopPath.ts"
 import { SHAPES, SIZE } from "../nodes/shapes.ts"
 import { placeNodes } from "./draft.ts"
@@ -29,8 +30,8 @@ describe("estimatedSize", () => {
 })
 
 describe("backEdges", () => {
-  it("finds bug-to-pr's retry loop and nothing else", () => {
-    expect([...backEdges(flow)]).toEqual(["gates-fail"])
+  it("finds bug-to-pr's loops back to fix and nothing else", () => {
+    expect([...backEdges(flow)].sort()).toEqual(["browser-fail", "gates-fail", "review-fail", "reviews-fail"])
   })
 
   it("leaves self-loops to LoopEdge", () => {
@@ -50,11 +51,14 @@ describe("layoutFlow on bug-to-pr", () => {
     for (const [id, p] of await layoutFlow(flow)) expect([Math.abs(p.x % 16), Math.abs(p.y % 16)], id).toEqual([0, 0])
   })
 
-  it("runs every forward edge left to right, and the retry loop right to left so it routes underneath", async () => {
+  it("runs every forward edge left to right, and the loops right to left so they route underneath", async () => {
     const positions = await layoutFlow(flow)
     const x = (id: string) => positions.get(id)!.x
+    const back = backEdges(flow)
     for (const e of flow.edges) {
-      if (e.id === "gates-fail") expect(x(e.to)).toBeLessThan(x(e.from))
+      // The run's error edge leaves from the canvas's run handle, not a Node.
+      if (e.from === RUN_SOURCE) continue
+      if (back.has(e.id)) expect(x(e.to)).toBeLessThan(x(e.from))
       else expect(x(e.to)).toBeGreaterThan(x(e.from))
     }
   })
@@ -67,8 +71,9 @@ describe("layoutFlow on bug-to-pr", () => {
   it("leaves every forward edge's smoothstep path clear of the nodes it doesn't join", async () => {
     const all = boxes(flow, await layoutFlow(flow))
     const at = new Map(all.map(b => [b.id, b]))
+    const back = backEdges(flow)
     for (const e of flow.edges) {
-      if (e.id === "gates-fail") continue
+      if (back.has(e.id) || e.from === RUN_SOURCE) continue
       const [a, b] = [at.get(e.from)!, at.get(e.to)!]
       const [x1, y1, x2, y2] = [a.x + a.width, a.y + a.height / 2, b.x, b.y + b.height / 2]
       const mid = (x1 + x2) / 2
@@ -130,12 +135,16 @@ describe("layoutFlow on a decision", () => {
     expect(edges.get("triage-clear")!.sources).toEqual(["triage:out"])
   })
 
-  it("places both of fl0-ticket-to-pr's no branches below their decisions", async () => {
-    const at = await layoutFlow(ticket)
-    const centre = (id: string) => at.get(id)!.y + estimatedSize(ticket.nodes.find(n => n.id === id)!).height / 2
+  it("places a decision's no branch below it: fl0-ticket-to-pr's clear and pr-review's web", async () => {
+    const centreIn = async (f: Flow) => {
+      const at = await layoutFlow(f)
 
-    expect(centre("ask")).toBeGreaterThan(centre("clear"))
-    expect(centre("ready-pr")).toBeGreaterThan(centre("web"))
+      return (id: string) => at.get(id)!.y + estimatedSize(f.nodes.find(n => n.id === id)!).height / 2
+    }
+    const [ticketAt, reviewAt] = [await centreIn(ticket), await centreIn(Flow.parse(prReview))]
+
+    expect(ticketAt("ask")).toBeGreaterThan(ticketAt("clear"))
+    expect(reviewAt("end-approved")).toBeGreaterThan(reviewAt("web"))
   })
 
   it("lays out a Flow with a run failure edge, leaving that edge to the canvas's run handle", async () => {
@@ -162,7 +171,7 @@ describe("Tidy on every shipped Flow", () => {
 
   // Tidy draws an Edge that skips columns straight along its source's row, at any Node size; these two are the ones that do.
   const KNOWN_CROSSINGS: Record<string, string[]> = {
-    "fl0-ticket-to-pr": ["review-out crosses gpt-review, post-gpt"],
+    "pr-review": ["review-changes crosses gpt-review, post-gpt"],
   }
 
   it.each(shipped)("%s leaves every forward edge out of a right handle clear of the nodes it doesn't join", async (_, mod) => {

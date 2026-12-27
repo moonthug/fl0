@@ -4,11 +4,13 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type GhResult, type GithubOptions, RocketChatClient, createGithub, createItsaplan, createRocketChat, withoutMarkers } from "@fl0/adapters"
 import { fakePlan, fakeRocketChat } from "@fl0/adapters/testing"
-import { Engine, type Executor, HumanExecutor, MemoryEventLog, type NodeResult, type RunOutcome, StoreExecutor, type Workspaces, basicExecutors, channelRegistry } from "@fl0/engine"
+import { Engine, type Executor, HumanExecutor, MemoryEventLog, type NodeResult, type RunOutcome, StoreExecutor, SubflowExecutor, type Workspaces, basicExecutors, channelRegistry } from "@fl0/engine"
 import { commandOf, Flow, renderTemplate, validateFlow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/fl0-ticket-to-pr.json", import.meta.url), "utf8"))
+// The child Flows it publishes and reviews through, as they are in flows/.
+const children = Object.fromEntries(["pr-publish", "pr-review"].map(id => [id, Flow.parse(JSON.parse(readFileSync(new URL(`../../../flows/${id}.json`, import.meta.url), "utf8")))]))
 const POLL_SEC = 5
 const DEFAULT_COMMENTS = [{ id: 1, body: "Errors still print under --quiet.", author: "alex", createdAt: "2026-12-10T12:00:00Z", replyTo: null }]
 const UPLOADS = "https://uploads.github.com/repos/moonthug/fl0/releases/3/assets"
@@ -207,7 +209,8 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   }
 
   const log = new MemoryEventLog()
-  const engine = new Engine({ log, workspaces, channels, sleep: async () => {}, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters), human: new HumanExecutor(channels) } })
+  const subflow = new SubflowExecutor({ flows: id => children[id], engine: () => engine, log })
+  const engine: Engine = new Engine({ log, workspaces, channels, sleep: async () => {}, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters), human: new HumanExecutor(channels), subflow } })
   const flow = Flow.parse(flowJson)
   const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description, comments } }
   const runId = engine.start(flow, trigger)
@@ -438,7 +441,8 @@ describe("fl0-ticket-to-pr", () => {
   })
 
   it("has the browser review keep its steps and screenshots where the agent may write and git ignores", () => {
-    const prompt = flowJson.nodes.find((n: { id: string }) => n.id === "browser-review").prompt as string
+    const node = children["pr-review"]!.nodes.find(n => n.id === "browser-review")!
+    const prompt = node.type === "agent" ? node.prompt : ""
 
     expect(prompt).toContain("`.fl0/review/`")
     expect(prompt).not.toContain("mktemp")
