@@ -166,6 +166,17 @@ describe("a Script's highlighting", () => {
     expect(tokens(scriptBox(host)).length).toBeGreaterThan(0)
   })
 
+  it("keeps a ts script through a switch to a program and back", async () => {
+    const host = await render("push")
+    await choose(shellSelect(host), "ts")
+    await typeInto(scriptBox(host), "const v: string = {{run.branch}}")
+    await choose(shellSelect(host), "")
+
+    expect(node("push").cmd).toEqual(["node", "--input-type=module-typescript", "-e", "const v: string = process.argv[1]", "--", "{{run.branch}}"])
+    await choose(shellSelect(host), "ts")
+    expect(node("push")).toMatchObject({ shell: "ts", script: "const v: string = {{run.branch}}" })
+  })
+
   it("changes with the shell, in the same editor", async () => {
     const host = await render("check")
     const before = scriptBox(host)

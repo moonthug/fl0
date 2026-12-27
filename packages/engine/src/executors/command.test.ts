@@ -79,6 +79,14 @@ describe("scriptExecutor", () => {
 
     expect(result).toMatchObject({ kind: "finished", output: { exitCode: 0, stdout: "it's $(not) code" } })
   })
+
+  it("hands a ts script a value that looks like a node option, rather than node taking it", async () => {
+    const node = { id: "s", type: "script" as const, label: "S", shell: "ts" as const, script: "process.stdout.write(JSON.stringify([{{trigger.title}}, process.argv.length]))", timeoutSec: 10, join: "any" as const, x: 0, y: 0 }
+
+    const result = await scriptExecutor.run(node, { ...ctx, data: { ...ctx.data, trigger: { title: "--version" } } }, new AbortController().signal)
+
+    expect(result).toMatchObject({ kind: "finished", output: { exitCode: 0, stdout: '["--version",2]' } })
+  })
 })
 
 describe("gateExecutor", () => {

@@ -95,6 +95,8 @@ export function scriptArgv(shell: Shell, script: string): string[] {
   }
   text += script.slice(at)
 
+  // Node reads options after -e, so ts puts its values after -- lest one such as --version run instead of the script.
+  if (shell === "ts") return [...program, text, "--", ...values]
   // sh's $0 is its name, as fl0's commands have always passed it; node and ts take values from argv[1].
   return node ? [...program, text, ...values] : [...program, text, shell, ...values]
 }

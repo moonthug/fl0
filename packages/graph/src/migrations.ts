@@ -1,6 +1,6 @@
 // Each migration is frozen as written: it reads the format it migrates from, so it imports nothing from today's schema.
 // The shell and script migration checks its answer against scriptArgv, as the argv the engine runs today is what it must keep.
-import { scriptArgv, shellQuoting, TS_FLAG, type Shell } from "./script-argv.ts"
+import { scriptArgv, shellQuoting, type Shell } from "./script-argv.ts"
 
 type Raw = Record<string, unknown>
 type RawEdge = Raw & { from?: unknown; on?: unknown; when?: unknown; port?: unknown }
@@ -102,16 +102,7 @@ type Read = { shell: Shell; script: string }
 // Reads an old script or gate cmd back as a shell and script only when the result runs the same argv; anything else is null and stays cmd.
 export function readCommand(cmd: unknown): Read | null {
   if (!Array.isArray(cmd) || !cmd.every(part => typeof part === "string")) return null
-  // A ts argv is a node one with the type-stripping flag after the program.
-  const parts = cmd as string[]
-  const ts = parts[0] === "node" && parts[1] === TS_FLAG
-  const read = readUntyped(ts ? ["node", ...parts.slice(2)] : parts)
-
-  return read && ts ? { ...read, shell: "ts" } : read
-}
-
-function readUntyped(cmd: string[]): Read | null {
-  const [program, flag, script, ...rest] = cmd
+  const [program, flag, script, ...rest] = cmd as string[]
   if (script === undefined || script.includes("{{")) return null
   const node = program === "node"
   if (node ? flag !== "-e" : (program !== "sh" && program !== "bash") || flag !== "-c") return null
@@ -140,7 +131,7 @@ function readUntyped(cmd: string[]): Read | null {
   const unquoted = node ? rewritten : rewritten.replace(/"(\{\{\s*[^}]+?\s*\}\})"/g, (m, ref: string, offset: number) => (values.includes(ref) && quotedWordAt(rewritten, offset) ? ref : m))
   const read = { shell: program as Shell, script: unquoted }
 
-  return sameArgv(scriptArgv(read.shell, read.script), cmd) ? read : null
+  return sameArgv(scriptArgv(read.shell, read.script), cmd as string[]) ? read : null
 }
 
 // Whether the quote at `offset` opens a double-quoted string rather than closing one.
@@ -176,8 +167,7 @@ function cmdToScript(flow: Raw): Raw {
     nodes: flow.nodes.map(node => {
       if (!isObject(node) || (node.type !== "script" && node.type !== "gate") || "shell" in node || "script" in node) return node
       const read = readCommand(node.cmd)
-      // ts came after this migration shipped, so a ts cmd stays cmd as it always did.
-      if (!read || read.shell === "ts") return node
+      if (!read) return node
 
       return Object.fromEntries(Object.entries(node).flatMap(([key, value]) => (key === "cmd" ? [["shell", read.shell], ["script", read.script]] : [[key, value]])))
     }),

@@ -8,10 +8,6 @@ import { validateFlow } from "./validate.ts"
 
 // The argv with each value numbered by first use, as the engine would see after renumbering.
 function canonical(argv: string[]): string[] {
-  if (argv[1] === "--input-type=module-typescript") {
-    const [program, ...rest] = canonical([argv[0]!, ...argv.slice(2)])
-    return [program!, argv[1], ...rest]
-  }
   const [program, flag, script, ...rest] = argv
   if (!script || (flag !== "-c" && flag !== "-e")) return argv
   const node = flag === "-e"
@@ -41,7 +37,6 @@ describe("readCommand", () => {
     ["values used out of order", ["sh", "-c", 'git -c user.name="$2" commit -m "$1"', "sh", "{{a}}", "{{b}}"], { shell: "sh", script: "git -c user.name={{b}} commit -m {{a}}" }],
     ["a $n inside a longer double-quoted string", ["bash", "-c", `echo "no model for score '$1'"`, "bash", "{{a}}"], { shell: "bash", script: `echo "no model for score '{{a}}'"` }],
     ["a script with no values", ["sh", "-c", "pnpm test && pnpm lint"], { shell: "sh", script: "pnpm test && pnpm lint" }],
-    ["ts with process.argv[n]", ["node", "--input-type=module-typescript", "-e", "const n: number = Number(process.argv[1]); console.log(n + 1)", "{{a}}"], { shell: "ts", script: "const n: number = Number({{a}}); console.log(n + 1)" }],
     ["node with process.argv[n]", ["node", "-e", "console.log('recalled', process.argv[1])", "{{nodes.a.output}}"], { shell: "node", script: "console.log('recalled', {{nodes.a.output}})" }],
   ])("reads %s, and the result runs the same argv", (_, cmd, expected) => {
     expect(readCommand(cmd)).toEqual(expected)
@@ -96,7 +91,7 @@ describe("the shell and script migration", () => {
   })
 
   it("keeps a ts cmd as cmd, as it shipped before ts was a shell", () => {
-    const cmd = ["node", "--input-type=module-typescript", "-e", "console.log(process.argv[1])", "{{a}}"]
+    const cmd = ["node", "--input-type=module-typescript", "-e", "console.log(process.argv[1])", "--", "{{a}}"]
     const migrated = migrateFlow(before([{ id: "ts", type: "script", label: "TS", cmd, ...at }]))
     expect((migrated as { flow: { nodes: Record<string, unknown>[] } }).flow.nodes[1]).toMatchObject({ cmd })
   })

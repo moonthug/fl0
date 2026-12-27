@@ -128,7 +128,6 @@ const highlight = HighlightStyle.define([
   { tag: [tags.keyword, tags.controlKeyword, tags.definitionKeyword, tags.moduleKeyword, tags.operatorKeyword, tags.self, tags.null, tags.bool], color: "var(--color-syntax-keyword)" },
   { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--color-syntax-string)" },
   { tag: [tags.number, tags.atom], color: "var(--color-syntax-number)" },
-  { tag: [tags.typeName, tags.className], color: "var(--color-syntax-type)" },
   { tag: [tags.comment, tags.lineComment, tags.blockComment], color: "var(--color-syntax-comment)", fontStyle: "italic" },
   { tag: tags.variableName, color: "var(--color-base-content)" },
 ])

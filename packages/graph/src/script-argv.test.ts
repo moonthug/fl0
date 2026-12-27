@@ -15,8 +15,8 @@ describe("scriptArgv", () => {
     expect(scriptArgv("node", "console.log({{trigger.title}})")).toEqual(["node", "-e", "console.log(process.argv[1])", "{{trigger.title}}"])
   })
 
-  it("runs ts through node with its types stripped, as an ES module, reading values as process.argv[n]", () => {
-    expect(scriptArgv("ts", "const n: number = Number({{a}}); console.log(n + 1)")).toEqual(["node", "--input-type=module-typescript", "-e", "const n: number = Number(process.argv[1]); console.log(n + 1)", "{{a}}"])
+  it("runs ts through node with its types stripped, as an ES module, reading values as process.argv[n] after --", () => {
+    expect(scriptArgv("ts", "const n: number = Number({{a}}); console.log(n + 1)")).toEqual(["node", "--input-type=module-typescript", "-e", "const n: number = Number(process.argv[1]); console.log(n + 1)", "--", "{{a}}"])
     expect(scriptArgv("ts", "console.log(1)")).toEqual(["node", "--input-type=module-typescript", "-e", "console.log(1)"])
   })
 
@@ -45,7 +45,7 @@ describe("scriptArgv", () => {
     expect(node[3]).toBe(evil)
     const ts = scriptArgv("ts", "console.log({{trigger.title}})").map(part => renderTemplate(part, { trigger: { title: evil } }))
     expect(ts[3]).not.toContain("rm")
-    expect(ts[4]).toBe(evil)
+    expect(ts[5]).toBe(evil)
   })
 })
 
