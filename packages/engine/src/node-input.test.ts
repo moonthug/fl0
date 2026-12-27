@@ -65,6 +65,22 @@ describe("nodeInput", () => {
       expect(input.inherited).toBe(1)
     })
 
+    it("counts a git config pair the server already has as inherited, recording only the pairs and count fl0 adds", () => {
+      const input = nodeInput(agent(), data(), mask, "shared", { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.editor", GIT_CONFIG_VALUE_0: "vi" })!
+
+      expect(input.env).toEqual(expect.arrayContaining(["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_1", "GIT_CONFIG_VALUE_1", "GIT_CONFIG_KEY_2", "GIT_CONFIG_VALUE_2"]))
+      expect(input.env).not.toContain("GIT_CONFIG_KEY_0")
+      expect(input.env).not.toContain("GIT_CONFIG_VALUE_0")
+      expect(input.inherited).toBe(2)
+    })
+
+    it("records a git config pair fl0 fills in when the server's count names one it lacks", () => {
+      const input = nodeInput(agent(), data(), mask, "shared", { GIT_CONFIG_COUNT: "1" })!
+
+      expect(input.env).toEqual(expect.arrayContaining(["GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG_KEY_1", "GIT_CONFIG_COUNT"]))
+      expect(input.inherited).toBe(0)
+    })
+
     it("records the names the ChatGPT provider adds, never their values", () => {
       const input = nodeInput(agent({ provider: "chatgpt" }), data(), mask, "shared", { OPENAI_API_KEY: "sk-not-recorded-0000000000" })!
 

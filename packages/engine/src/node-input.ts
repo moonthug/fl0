@@ -67,7 +67,10 @@ function maskData(value: unknown, mask: (text: string) => string): unknown {
 function nodeEnvRecord(node: FlowNode, base: NodeJS.ProcessEnv): { env: string[]; inherited: number } | undefined {
   if (node.type !== "agent" && node.type !== "script" && node.type !== "gate") return undefined
   const identity = commitsAsSomeone() ? Object.keys(identityEnv({ name: "", email: "" })!) : []
-  const env = [...new Set([...Object.keys(draftCommitEnv(base)), ...identity, ...(node.type === "agent" ? providerEnv(node, base) : COMMAND_ENV)])].sort()
+  // draftCommitEnv() copies the server's GIT_CONFIG_* pairs before adding fl0's: a copied pair stays the server's, one it fills in for a missing name is fl0's.
+  const copied = Number(base.GIT_CONFIG_COUNT) || 0
+  const git = Object.keys(draftCommitEnv(base)).filter(name => Number(name.match(/_(\d+)$/)?.[1] ?? copied) >= copied || base[name] === undefined)
+  const env = [...new Set([...git, ...identity, ...(node.type === "agent" ? providerEnv(node, base) : COMMAND_ENV)])].sort()
   const own = new Set(env)
 
   return { env, inherited: Object.keys(nodeEnv(base)).filter(name => !own.has(name)).length }
