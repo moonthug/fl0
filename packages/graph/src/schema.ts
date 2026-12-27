@@ -146,11 +146,11 @@ export const AgentNode = Base.extend({
 // A script or gate runs a shell and a script, or a program with no shell; never both (ADR 0027).
 const command = (example: { shell: string; script: string }) => ({
   shell: z.enum(SHELLS).optional().meta(fieldHelp([
-    "The shell that runs the script: `sh`, `bash` or `node`. Leave it out to run a program with no shell, in `cmd`.",
+    "The shell that runs the script: `sh`, `bash`, `node`, or `ts` for TypeScript that Node runs with its types stripped. Leave it out to run a program with no shell, in `cmd`.",
   ], [example.shell])),
   script: z.string().optional().meta(fieldHelp([
     "The script the shell runs in the run's workspace. It takes `{{…}}` templates.",
-    "Each value reaches the script as its own argument, never as code, so a title such as `$(rm -rf ~)` stays text. In `node` a `{{…}}` is a string expression.",
+    "Each value reaches the script as its own argument, never as code, so a title such as `$(rm -rf ~)` stays text. In `node` and `ts` a `{{…}}` is a string expression.",
     "",
     "`git push origin {{run.branch}}`",
     "`grep -c {{trigger.issue.key}} CHANGELOG.md`",
