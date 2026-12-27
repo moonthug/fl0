@@ -41,7 +41,7 @@ export interface RunContext {
   policy: Flow["policy"]
   // What is left of policy.budgetUsd before this node starts, less policy.reserveUsd (none on the fallback path); a node that spends money keeps under it.
   remainingUsd: number
-  // The agent session this node last finished with, for `session: "resume"`.
+  // The agent session this node last finished with, for `session: "resume"`: in this Run, or else in the previous child Run of the same subflow Node.
   session?: string
   // A session to resume whatever the node's `session` says: set by the engine when it retries an attempt that left one.
   resumeSession?: string
