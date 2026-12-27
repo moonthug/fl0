@@ -1,7 +1,17 @@
 import { templateSpans } from "./templates.ts"
 
-export const SHELLS = ["sh", "bash", "node"] as const
+export const SHELLS = ["sh", "bash", "node", "ts"] as const
 export type Shell = (typeof SHELLS)[number]
+
+// Node 24 runs TypeScript by stripping its types, as an ES module.
+export const TS_FLAG = "--input-type=module-typescript"
+
+const PROGRAM: Record<Shell, string[]> = { sh: ["sh", "-c"], bash: ["bash", "-c"], node: ["node", "-e"], ts: ["node", TS_FLAG, "-e"] }
+
+// node and ts read values as process.argv[n] rather than through a shell.
+export function isNodeLike(shell: Shell): boolean {
+  return shell === "node" || shell === "ts"
+}
 
 export type Quoting = "none" | "single" | "double"
 
@@ -65,11 +75,12 @@ function shellRef(n: number, quoting: Quoting | undefined, next: string | undefi
 // The argv a shell and script run as: each distinct {{ref}} becomes its own argument that the script reads, so a value never becomes code.
 export function scriptArgv(shell: Shell, script: string): string[] {
   const spans = templateSpans(script)
-  const program = shell === "node" ? ["node", "-e"] : [shell, "-c"]
+  const program = PROGRAM[shell]
+  const node = isNodeLike(shell)
   if (spans.length === 0) return [...program, script]
   const numbers = new Map<string, number>()
   const values: string[] = []
-  const quoting = shell === "node" ? [] : shellQuoting(script)
+  const quoting = node ? [] : shellQuoting(script)
   let text = ""
   let at = 0
   for (const span of spans) {
@@ -79,13 +90,13 @@ export function scriptArgv(shell: Shell, script: string): string[] {
       n = values.length
       numbers.set(span.ref, n)
     }
-    text += script.slice(at, span.from) + (shell === "node" ? `process.argv[${n}]` : shellRef(n, quoting[span.from], script[span.to]))
+    text += script.slice(at, span.from) + (node ? `process.argv[${n}]` : shellRef(n, quoting[span.from], script[span.to]))
     at = span.to
   }
   text += script.slice(at)
 
-  // sh's $0 is its name, as fl0's commands have always passed it; node takes values from argv[1].
-  return shell === "node" ? [...program, text, ...values] : [...program, text, shell, ...values]
+  // sh's $0 is its name, as fl0's commands have always passed it; node and ts take values from argv[1].
+  return node ? [...program, text, ...values] : [...program, text, shell, ...values]
 }
 
 // The argv a script or gate node runs, before its {{…}} are filled in.

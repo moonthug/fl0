@@ -48,6 +48,15 @@
   --color-node-end: #8fd49a;
 }
 
+/* A script's syntax colours, drawn from the theme's own so they read on its base whether it is light or dark; secondary is left to {{…}} refs. */
+:root {
+  --color-syntax-keyword: var(--color-primary);
+  --color-syntax-string: var(--color-success);
+  --color-syntax-number: var(--color-warning);
+  --color-syntax-type: var(--color-node-gate);
+  --color-syntax-comment: color-mix(in oklab, var(--color-base-content) 50%, transparent);
+}
+
 /* Each colour on the canvas has one job; a type's hue (--color-node-*) is only ever that Node's own line and tint. */
 .react-flow {
   /* Selection: a selected Node's ring, a selected Edge and its bend handles; also an out handle. */

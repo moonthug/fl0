@@ -36,7 +36,7 @@ export function ScriptEditor({ id, command, context, error, change }: Props) {
         <option value="">Program (no shell)</option>
       </select>
       {shell
-        ? <TemplateEditor id={`${id}-script`} label="Script" value={command.script ?? ""} context={context} invalid={!!error} size="box" hint={HINT} onChange={script => change({ script })} />
+        ? <TemplateEditor id={`${id}-script`} label="Script" value={command.script ?? ""} context={context} invalid={!!error} size="box" hint={HINT} language={shell} onChange={script => change({ script })} />
         : <CommandEditor id={`${id}-cmd`} items={command.cmd ?? []} error={error} context={context} change={cmd => change({ cmd })} />}
     </div>
   )

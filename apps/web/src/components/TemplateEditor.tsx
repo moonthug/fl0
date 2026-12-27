@@ -1,9 +1,13 @@
 import { useEffect, useRef } from "react"
 import { autocompletion, pickedCompletion, startCompletion, type Completion, type CompletionContext, type CompletionResult, type CompletionSource } from "@codemirror/autocomplete"
 import { standardKeymap } from "@codemirror/commands"
+import { javascript } from "@codemirror/lang-javascript"
+import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language"
+import { shell as shellMode } from "@codemirror/legacy-modes/mode/shell"
+import { tags } from "@lezer/highlight"
 import { Annotation, Compartment, Prec, RangeSetBuilder, StateEffect, type Extension } from "@codemirror/state"
 import { Decoration, EditorView, keymap, placeholder, tooltips, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view"
-import { expressionSpans, isKnownRef, TEMPLATE_ROOTS, templateSpans, type ExpressionSpan } from "@fl0/graph"
+import { expressionSpans, isKnownRef, TEMPLATE_ROOTS, templateSpans, type ExpressionSpan, type Shell } from "@fl0/graph"
 import type { PlainSuggestions } from "../lib/commandSuggest.ts"
 import { closesBraces, emptyTemplate, isKnownIn, openExpression, openTemplate, pinnedSkills, quoteName, skillQuery, suggest, type Suggestion, type TemplateContext } from "../lib/templateSuggest.ts"
 
@@ -22,6 +26,8 @@ type Props = {
   mode?: "template" | "expression"
   // More suggestions outside a {{…}}, given the text before the cursor and whether they were asked for.
   complete?(before: string, explicit: boolean): PlainSuggestions | undefined
+  // The shell a script runs in, to highlight it as that language; unset, the text is plain.
+  language?: Shell
   onChange(text: string): void
 }
 
@@ -36,11 +42,13 @@ export const EXPRESSION_TAIL = "JSONata · Ctrl+Space for values"
 export const EXPRESSION_HINT = "JSONata, e.g. nodes.fix.output.files > 10 · Ctrl+Space for values"
 
 // A CodeMirror prompt editor with {{…}} suggestions, or with bare-path ones for a JSONata expression. It keeps no history of its own: the draft's undo covers it, one step per focus.
-export function TemplateEditor({ id, label, value, context, invalid, tall, size = "box", mode = "template", hint = mode === "expression" ? EXPRESSION_HINT : DEFAULT_HINT, complete, onChange }: Props) {
+export function TemplateEditor({ id, label, value, context, invalid, tall, size = "box", mode = "template", hint = mode === "expression" ? EXPRESSION_HINT : DEFAULT_HINT, complete, language, onChange }: Props) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView>(null)
   // Label and hint change without remounting, so a box keeps its focus when its neighbours change.
   const attributes = useRef(new Compartment())
+  // The shell picker changes the language in place, so the script keeps its focus and undo.
+  const syntax = useRef(new Compartment())
   const latest = useRef({ context, complete, onChange })
   latest.current = { context, complete, onChange }
 
@@ -61,17 +69,19 @@ export function TemplateEditor({ id, label, value, context, invalid, tall, size 
         keymap.of(standardKeymap),
         EditorView.lineWrapping,
         attributes.current.of(attributesOf(id, label, hint)),
+        syntax.current.of(languageFor(language)),
         autocompletion({ override: expression ? [c => expressionPaths(latest.current.context, c)] : sources(() => latest.current), icons: false }),
         expression ? [] : autoClose,
         // On the body, so the inspector's later fields can't paint over the suggestions.
         tooltips({ parent: document.body }),
-        marks(() => {
+        // Highest, so a {{…}} inside a string or comment is still marked as a ref over the language's colour.
+        Prec.highest(marks(() => {
           const { context } = latest.current
           const ids = new Set(context.flow.nodes.map(n => n.id))
           const doc = (text: string) => (expression ? expressionSpans(text, rootsOf(context)) : templateSpans(text))
 
           return { spans: doc, known: expression ? knownIn(context, ids) : span => isKnownIn(context, span.ref, ids), unknown: expression ? missingNode : () => (context.branch ? notInBranch : unknown) }
-        }),
+        })),
         EditorView.updateListener.of(u => {
           if (u.docChanged && !u.transactions.some(t => t.annotation(fromDraft))) latest.current.onChange(u.state.doc.toString())
         }),
@@ -87,6 +97,10 @@ export function TemplateEditor({ id, label, value, context, invalid, tall, size 
   useEffect(() => {
     view.current!.dispatch({ effects: attributes.current.reconfigure(attributesOf(id, label, hint)) })
   }, [id, label, hint])
+
+  useEffect(() => {
+    view.current!.dispatch({ effects: syntax.current.reconfigure(languageFor(language)) })
+  }, [language])
 
   useEffect(() => {
     const editor = view.current!
@@ -105,6 +119,25 @@ export function TemplateEditor({ id, label, value, context, invalid, tall, size 
 
 function attributesOf(id: string, label: string, hint: string): Extension {
   return [EditorView.contentAttributes.of({ id, "aria-label": label, spellcheck: "false" }), placeholder(hint)]
+}
+
+const shellLanguage = StreamLanguage.define(shellMode)
+
+// Colours from the theme (app.css), as classes rather than inline styles so they follow it.
+const highlight = HighlightStyle.define([
+  { tag: [tags.keyword, tags.controlKeyword, tags.definitionKeyword, tags.moduleKeyword, tags.operatorKeyword, tags.self, tags.null, tags.bool], color: "var(--color-syntax-keyword)" },
+  { tag: [tags.string, tags.special(tags.string), tags.regexp], color: "var(--color-syntax-string)" },
+  { tag: [tags.number, tags.atom], color: "var(--color-syntax-number)" },
+  { tag: [tags.typeName, tags.className], color: "var(--color-syntax-type)" },
+  { tag: [tags.comment, tags.lineComment, tags.blockComment], color: "var(--color-syntax-comment)", fontStyle: "italic" },
+  { tag: tags.variableName, color: "var(--color-base-content)" },
+])
+
+function languageFor(shell: Shell | undefined): Extension {
+  if (!shell) return []
+  const lang = shell === "sh" || shell === "bash" ? shellLanguage : javascript({ typescript: shell === "ts" })
+
+  return [lang, syntaxHighlighting(highlight)]
 }
 
 type Sources = { context: TemplateContext; complete?: Props["complete"] }
@@ -287,6 +320,8 @@ const theme = EditorView.theme({
     backgroundColor: "color-mix(in oklab, var(--color-secondary) 15%, transparent)",
     borderRadius: "0.25rem",
   },
+  // The ref wraps the language's token spans, so they take its colour rather than a string's or comment's.
+  ".cm-template *": { color: "inherit", fontStyle: "normal" },
   ".cm-template-unknown": {
     color: "var(--color-error)",
     backgroundColor: "color-mix(in oklab, var(--color-error) 15%, transparent)",
