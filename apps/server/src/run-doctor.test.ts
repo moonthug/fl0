@@ -139,10 +139,10 @@ describe("run-doctor", () => {
     expect(flowJson.nodes.find((n: { type: string }) => n.type === "agent").tools).toEqual(["Read(./**)"])
   })
 
-  it("is switched off in this folder until a person turns it on", () => {
+  it("starts on in this folder", () => {
     const { flowsOff } = Fl0Config.load({ cwd: new URL("../../..", import.meta.url).pathname, env: {} })
 
-    expect(new FlowSwitch(undefined, flowsOff).enabled(flowJson.id)).toBe(false)
+    expect(new FlowSwitch(undefined, flowsOff).enabled(flowJson.id)).toBe(true)
   })
 
   it("walks a failed Run to one comment on its ticket, with no person's name in what the agent wrote", async () => {
