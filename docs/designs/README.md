@@ -94,3 +94,14 @@ Questions a Run is waiting on, as a dock of windows at the bottom right, over th
 - `question-dock/01-minimised.png`: one chip per question: ✋, the Node's label, Flow · ticket, time left (red when close).
 - `question-dock/02-open.png`: a chip opened as a window above the dock: header with − minimise and ⤢ maximise; the kit's `Question` with its choices and "Something else…"; "Open the Run ↗". The other questions stay chips beside it.
 - `question-dock/03-maximised.png`: the window centred over a dimmed page: the ticket's key and title, "also asked on Slack", what led to the question as a `Message`, the choices, and a `PromptInput` for an answer in the person's own words. ⤡ restores it to a window.
+
+## stacked-prs: FL0-233
+
+A ticket whose one open blocker is In Review with a ready PR is built on that PR's branch, and its PR targets it. `stacked-prs/index.html` holds the screens; the decisions are in `docs/research/stacked-prs.md`.
+
+- `stacked-prs/01-stacked-run-header.png`: a stacked Run's header with `⤴ on PROJ-15 #1`, its key linking to the base Run and `#1` to the base PR; on hover, the base PR, base Run, the branch and SHA it was built on, and where this PR points.
+- `stacked-prs/02-queue-stacks-on.png`: the queue's Up next: a ticket that will stack is ready, with `⤴ stacks on PROJ-15` instead of 🔒, next to 🔒 rows still blocked (one by a ticket with no PR, one by a ticket that is itself stacked).
+- `stacked-prs/03-runs-list-stack.png`: the Runs list in Stacks view: a base's Runs with those stacked on it nested under a `⤴ Stack · PROJ-15` heading, each stacked Run badged `⤴ on PROJ-15 #1`; a merged stack folded; Flat lists Runs by time, still badged.
+- `stacked-prs/04-base-merged.png`: after the base merges: the badge reads `⤴ was on PROJ-15 #1 · now → main`, and a note says PR #2 was pointed at main and main merged in.
+- `stacked-prs/05-restack-conflict.png`: main doesn't merge in cleanly: nothing pushed, the ticket back in Todo with the conflicting files as a finding.
+- `stacked-prs/06-base-closed.png`: the base closed without merging: the badge reads `· closed`, PR #2 back to draft and the ticket Blocked.
