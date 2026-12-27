@@ -86,3 +86,11 @@ Designs for FL0-231's investigation, option A: a loop's limit is one of a Run's 
 - `retry-loops/03-retry-same-path.png`: a retry from where the loop ran out with no more rounds would end the same way: the form says so, holds Retry back, and offers "+1 round, from Build".
 - `retry-loops/04-after-retry.png`: after the retry: the loop reads 2 / 3 with a "this Run" badge, the Flow's value and who raised it.
 - `retry-loops/05-edge-condition.png`: in the editor, a loop's condition reads `edges.<id>.left`, and the Inspector says what the migration rewrote.
+
+## question-dock: FL0-245
+
+Questions a Run is waiting on, as a dock of windows at the bottom right, over the editor. Each question is a chip, an open window or maximised, and several can be open at once.
+
+- `question-dock/01-minimised.png`: one chip per question: ✋, the Node's label, Flow · ticket, time left (red when close).
+- `question-dock/02-open.png`: a chip opened as a window above the dock: header with − minimise and ⤢ maximise; the kit's `Question` with its choices and "Something else…"; "Open the Run ↗". The other questions stay chips beside it.
+- `question-dock/03-maximised.png`: the window centred over a dimmed page: the ticket's key and title, "also asked on Slack", what led to the question as a `Message`, the choices, and a `PromptInput` for an answer in the person's own words. ⤡ restores it to a window.

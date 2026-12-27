@@ -1,7 +1,7 @@
 import type { HumanOptions } from "@fl0/graph"
 
 // The run events the canvas reads; the server's log has more, which it ignores.
-export type RunEventLite = { kind: string; runId: string; nodeId?: string; until?: string; question?: string; options?: HumanOptions; asks?: Ask[] }
+export type RunEventLite = { kind: string; runId: string; nodeId?: string; until?: string; question?: string; options?: HumanOptions; asks?: Ask[]; output?: unknown; entry?: { kind: string; text?: string } }
 
 // Where a human node's question was posted: the channel, and its ref there.
 export type Ask = { channel: string; ref: unknown }
@@ -33,3 +33,34 @@ export const alsoAskedOn = (q: Question): string[] => q.asks.map(a => a.channel)
 // A form's answer from what's been typed: exactly its fields, a field with choices on its first until one is picked.
 export const formAnswer = (fields: FormField[], values: Record<string, string>): Record<string, string> =>
   Object.fromEntries(fields.map(f => [f.name, values[f.name] ?? f.choices?.[0] ?? ""]))
+
+// Time left to answer, as the dock's badge reads it; under 15 minutes it is urgent.
+export function timeLeft(q: Question, now: number): { label: string; urgent: boolean } {
+  const minutes = Math.max(0, Math.floor((new Date(q.until).getTime() - now) / 60_000))
+  const hours = Math.floor(minutes / 60)
+  const label = hours ? (minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`) : `${minutes}m`
+
+  return { label, urgent: minutes < 15 }
+}
+
+// A Run's subject is a ticket key and title in one string, or only a title.
+export function splitSubject(subject?: string): { key?: string; title?: string } {
+  if (!subject) return {}
+  const m = /^([A-Z][A-Z0-9]+-\d+)\s+(.*)$/s.exec(subject)
+
+  return m ? { key: m[1], title: m[2] } : { title: subject }
+}
+
+// What led to the question: the last text, or else the output, of the Node that finished just before the human Node started.
+export function ledTo(all: RunEventLite[], q: Question): string | undefined {
+  const events = all.slice(all.findLastIndex(e => e.kind === "run.retried") + 1)
+  const started = events.findLastIndex(e => e.nodeId === q.nodeId && e.kind === "node.started")
+  const before = events.slice(0, started < 0 ? events.length : started)
+  const finished = before.findLast(e => e.kind === "node.finished" && e.nodeId !== q.nodeId)
+  if (!finished) return undefined
+  const text = before.findLast(e => e.kind === "node.log" && e.nodeId === finished.nodeId && e.entry?.kind === "text")?.entry?.text
+  if (text) return text
+  if (finished.output === undefined || finished.output === null) return undefined
+
+  return typeof finished.output === "string" ? finished.output : JSON.stringify(finished.output, null, 2)
+}
