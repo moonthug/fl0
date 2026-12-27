@@ -15,7 +15,7 @@ const COMMAND_ENV = ["FL0_RUN_ID", "FORCE_COLOR"]
 // The attempt's input from the Node's config and the Run's data as they stand, masked as it is written; undefined for a Node with nothing to record.
 export function nodeInput(node: FlowNode, data: TemplateData, mask: (text: string) => string, workspace?: string): NodeInput | undefined {
   const templates = templatesOf(node)
-  // A model picked by name is a setting, which settingsOf records.
+  // A model picked by name is a setting, which settingsOf records; a templated one is a field too, so its value traces to its refs.
   if (!templates.model?.includes("{{")) delete templates.model
   // Masked before filling in, so a value under a secret's name, or inside an object a ref names, is hidden though the masker doesn't know it.
   const context = maskData(data, mask) as Record<string, unknown>
@@ -25,7 +25,8 @@ export function nodeInput(node: FlowNode, data: TemplateData, mask: (text: strin
   // JSONata, not a template: recorded as written.
   if (node.type === "decision" && node.mode === "expr" && node.expr !== undefined) fields.expr = { template: node.expr, value: node.expr, refs: [] }
 
-  const settings = defined({ ...settingsOf(node), maxAttempts: "retry" in node ? node.retry?.maxAttempts : undefined, workspace })
+  // A templated model is recorded as the executor runs it, trimmed, and left out when empty as the default model then runs.
+  const settings = defined({ ...settingsOf(node), ...(fields.model && { model: fields.model.value.trim() || undefined }), maxAttempts: "retry" in node ? node.retry?.maxAttempts : undefined, workspace })
   const env = envNames(node)
   if (!Object.keys(fields).length && !Object.keys(settings).length && !env) return undefined
 

@@ -43,6 +43,22 @@ describe("nodeInput", () => {
     expect(nodeInput(node, data(), mask, "worktree")?.settings).toEqual({ model: "claude-x", tools: ["Read", "Edit", "Bash", "Skill"], skills: ["tdd"], budgetUsd: 3, maxTurns: 60, session: "fresh", maxAttempts: 2, workspace: "worktree" })
   })
 
+  it("records a templated model filled in under settings, and its template under fields", () => {
+    const node = parse({ id: "build", type: "agent", prompt: "go", output: {}, model: "{{nodes.model.output.stdout}}" })
+    const input = nodeInput(node, data({ nodes: { model: { output: { stdout: "claude-sonnet-5-5\n" } } } } as Partial<TemplateData>), mask, "worktree")!
+
+    expect(input.settings?.model).toBe("claude-sonnet-5-5")
+    expect(input.fields.model).toEqual({ template: "{{nodes.model.output.stdout}}", value: "claude-sonnet-5-5\n", refs: [{ ref: "nodes.model.output.stdout", value: "claude-sonnet-5-5\n" }] })
+  })
+
+  it("leaves the model out of settings when its template fills in empty, as the default model runs", () => {
+    const node = parse({ id: "build", type: "agent", prompt: "go", output: {}, model: "{{nodes.model.output.stdout}}" })
+    const input = nodeInput(node, data(), mask, "worktree")!
+
+    expect(input.settings).not.toHaveProperty("model")
+    expect(input.fields.model!.value).toBe("")
+  })
+
   describe("env", () => {
     afterEach(() => {
       delete process.env.FL0_TEST_SENTINEL
