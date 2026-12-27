@@ -12,9 +12,13 @@
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-javascript": "^6.2.5",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/legacy-modes": "^6.5.5",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
     "@fl0/graph": "workspace:*",
+    "@lezer/highlight": "^1.2.5",
     "@xyflow/react": "^13.0.3",
     "elkjs": "^0.12.2",
     "lucide-react": "^1.89.0",

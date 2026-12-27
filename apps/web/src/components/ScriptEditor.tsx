@@ -1,4 +1,4 @@
-import { readCommand, scriptArgv, SHELLS, type Shell } from "@fl0/graph"
+import { readScript, scriptArgv, SHELLS, type Shell } from "@fl0/graph"
 import type { TemplateContext } from "../lib/templateSuggest.ts"
 import { CommandEditor } from "./CommandEditor.tsx"
 import { TemplateEditor } from "./TemplateEditor.tsx"
@@ -24,7 +24,7 @@ export function ScriptEditor({ id, command, context, error, change }: Props) {
   function pick(next: string) {
     if (next === (shell ?? "")) return
     if (!next) return change({ cmd: shell ? scriptArgv(shell, command.script ?? "") : ["true"], shell: undefined, script: undefined })
-    const read = command.cmd ? readCommand(command.cmd) : null
+    const read = command.cmd ? readScript(command.cmd) : null
     const script = shell ? command.script ?? "" : read?.shell === next ? read.script : ""
     change({ shell: next as Shell, script, cmd: undefined })
   }
@@ -36,7 +36,7 @@ export function ScriptEditor({ id, command, context, error, change }: Props) {
         <option value="">Program (no shell)</option>
       </select>
       {shell
-        ? <TemplateEditor id={`${id}-script`} label="Script" value={command.script ?? ""} context={context} invalid={!!error} size="box" hint={HINT} onChange={script => change({ script })} />
+        ? <TemplateEditor id={`${id}-script`} label="Script" value={command.script ?? ""} context={context} invalid={!!error} size="box" hint={HINT} language={shell} onChange={script => change({ script })} />
         : <CommandEditor id={`${id}-cmd`} items={command.cmd ?? []} error={error} context={context} change={cmd => change({ cmd })} />}
     </div>
   )

@@ -2,11 +2,13 @@
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { closeCompletion, currentCompletions } from "@codemirror/autocomplete"
+import { language } from "@codemirror/language"
 import { EditorView } from "@codemirror/view"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Flow, type FlowNode } from "@fl0/graph"
 import { useFlowDraft, type FlowDraft } from "../lib/draft.ts"
 import { Inspector } from "./Inspector.tsx"
+import { TemplateEditor } from "./TemplateEditor.tsx"
 
 // So act() flushes React's work in this test environment.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -77,7 +79,7 @@ describe.each([["script", "push", "sh"], ["gate", "check", "bash"]])("a %s node'
     const host = await render(id)
 
     expect(shellSelect(host).value).toBe(shell)
-    expect([...shellSelect(host).options].map(o => o.textContent)).toEqual(["sh", "bash", "node", "Program (no shell)"])
+    expect([...shellSelect(host).options].map(o => o.textContent)).toEqual(["sh", "bash", "node", "ts", "Program (no shell)"])
     expect(scriptBox(host).state.doc.toString()).toBe(node(id).script)
     expect(host.querySelector('[aria-label="Program"]')).toBeNull()
   })
@@ -147,5 +149,72 @@ describe("a program with no shell", () => {
 
     expect(node("plain")).toMatchObject({ shell: "sh", script: "" })
     expect(node("plain").cmd).toBeUndefined()
+  })
+})
+
+const languageOf = (view: EditorView) => view.state.facet(language)?.name
+// Highlighted tokens are spans with a class inside a line; a {{…}} mark alone is not one.
+const tokens = (view: EditorView) => [...view.contentDOM.querySelectorAll(".cm-line span[class]")].filter(s => !s.classList.contains("cm-template"))
+
+describe("a Script's highlighting", () => {
+  it.each([["sh", "shell", "if true; then echo hi; fi"], ["bash", "shell", "if true; then echo hi; fi"], ["node", "javascript", "const a = 1"], ["ts", "typescript", "const a: number = 1"]])("highlights %s as %s", async (shell, name, script) => {
+    const host = await render("push")
+    await choose(shellSelect(host), shell)
+    await typeInto(scriptBox(host), script)
+
+    expect(languageOf(scriptBox(host))).toBe(name)
+    expect(tokens(scriptBox(host)).length).toBeGreaterThan(0)
+  })
+
+  it("keeps a ts script through a switch to a program and back", async () => {
+    const host = await render("push")
+    await choose(shellSelect(host), "ts")
+    await typeInto(scriptBox(host), "const v: string = {{run.branch}}")
+    await choose(shellSelect(host), "")
+
+    expect(node("push").cmd).toEqual(["node", "--input-type=module-typescript", "-e", "const v: string = process.argv[1]", "--", "{{run.branch}}"])
+    await choose(shellSelect(host), "ts")
+    expect(node("push")).toMatchObject({ shell: "ts", script: "const v: string = {{run.branch}}" })
+  })
+
+  it("keeps a ts script that reads process.argv another way through a switch to a program and back", async () => {
+    const host = await render("push")
+    await choose(shellSelect(host), "ts")
+    await typeInto(scriptBox(host), "console.log(process.argv.length, {{run.branch}})")
+    await choose(shellSelect(host), "")
+    await choose(shellSelect(host), "ts")
+
+    expect(node("push")).toMatchObject({ shell: "ts", script: "console.log(process.argv.length, {{run.branch}})" })
+  })
+
+  it("changes with the shell, in the same editor", async () => {
+    const host = await render("check")
+    const before = scriptBox(host)
+    expect(languageOf(before)).toBe("shell")
+
+    await choose(shellSelect(host), "ts")
+    expect(scriptBox(host)).toBe(before)
+    expect(languageOf(before)).toBe("typescript")
+  })
+
+  it("still marks a {{ref}} inside a string", async () => {
+    const host = await render("check")
+    const view = scriptBox(host)
+    await typeInto(view, 'echo "{{run.branch}}" # {{run.id}}')
+
+    expect([...view.dom.querySelectorAll(".cm-template")].map(m => m.textContent)).toEqual(["{{run.branch}}", "{{run.id}}"])
+    expect(tokens(view).length).toBeGreaterThan(0)
+  })
+
+  it("is off in a template box with no language", async () => {
+    const host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    await act(async () => root.render(<TemplateEditor id="p" label="Prompt" value="const a = 1" context={{ flow, nodeId: "push" }} onChange={() => {}} />))
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    const view = EditorView.findFromDOM(host.querySelector<HTMLElement>(".cm-content")!)!
+
+    expect(view.state.facet(language)).toBeNull()
+    expect(tokens(view)).toEqual([])
   })
 })

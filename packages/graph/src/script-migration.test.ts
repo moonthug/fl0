@@ -89,6 +89,12 @@ describe("the shell and script migration", () => {
     const parsed = Flow.safeParse(migrated.ok && migrated.flow)
     expect(parsed.error).toBeUndefined()
   })
+
+  it("keeps a ts cmd as cmd, as it shipped before ts was a shell", () => {
+    const cmd = ["node", "--input-type=module-typescript", "-e", "console.log(process.argv[1])", "--", "{{a}}"]
+    const migrated = migrateFlow(before([{ id: "ts", type: "script", label: "TS", cmd, ...at }]))
+    expect((migrated as { flow: { nodes: Record<string, unknown>[] } }).flow.nodes[1]).toMatchObject({ cmd })
+  })
 })
 
 // Every Flow fl0 ships, and those self-improvement builds, still loads and runs the argv it ran before.
