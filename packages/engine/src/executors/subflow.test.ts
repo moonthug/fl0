@@ -293,4 +293,139 @@ describe("SubflowExecutor", () => {
       expect(started().slice(1).map(c => c.parent)).toEqual([{ runId, nodeId: "sub", index: 0, visit: 0 }, { runId, nodeId: "sub", index: 0, visit: 1 }])
     })
   })
+
+  describe("an agent with session: resume in a child Run", () => {
+    // What each call to build would resume, by the agent executor's rule, and the trigger it ran on.
+    let resumed: { trigger: unknown; resume: string | undefined }[]
+    let n: number
+    let hangOn: unknown
+    // build finishes with no session on this trigger.
+    let sessionless: unknown
+    let reached: Promise<void>
+    const builder = (session: "resume" | "fresh") =>
+      flow(`builder-${session}`, [{ id: "build", type: "agent", label: "Build", prompt: "go", output: { type: "object" }, session, ...at }], [{ id: "s-b", from: "start", to: "build" }])
+
+    // A new engine on the same log, as after a restart; build hangs on the trigger hangOn until it is let go.
+    const restart = () => {
+      let arrive: () => void
+      reached = new Promise(resolve => (arrive = resolve))
+      const agent = {
+        run: async (node: { session: string }, ctx: { data: { trigger: unknown }; session?: string; resumeSession?: string }, signal: AbortSignal) => {
+          if (hangOn !== undefined && JSON.stringify(ctx.data.trigger) === JSON.stringify(hangOn)) {
+            arrive()
+            await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }))
+
+            return { kind: "failed" as const, reason: "killed" }
+          }
+          resumed.push({ trigger: ctx.data.trigger, resume: ctx.resumeSession ?? (node.session === "resume" ? ctx.session : undefined) })
+
+          if (sessionless !== undefined && JSON.stringify(ctx.data.trigger) === JSON.stringify(sessionless)) return { kind: "finished" as const, output: null, costUsd: 0.1 }
+
+          return { kind: "finished" as const, output: null, costUsd: 0.1, sessionId: `s${++n}` }
+        },
+      }
+      const subflow = new SubflowExecutor({ flows: id => flows[id], engine: () => engine, log })
+      engine = new Engine({ log, executors: { ...basicExecutors, subflow, agent }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-subflow-"))) })
+    }
+
+    beforeEach(() => {
+      flows["builder-resume"] = builder("resume")
+      flows["builder-fresh"] = builder("fresh")
+      resumed = []
+      n = 0
+      hangOn = undefined
+      sessionless = undefined
+      restart()
+    })
+
+    const loop = (child: string, sub: Record<string, unknown> = {}) =>
+      parent({ flow: child, input: { visit: "{{edges.back.traversals}}" }, ...sub }, "parent", { edges: [{ id: "back", from: "sub", to: "sub", maxTraversals: 1 }] })
+
+    it("carries on, on the subflow Node's next visit, the session its Node left in the previous child Run", async () => {
+      const { outcome } = await run(loop("builder-resume"), {})
+
+      expect(outcome.status).toBe("succeeded")
+      const children = started().slice(1)
+      expect(new Set(children.map(c => c.runId)).size).toBe(2)
+      expect(resumed).toEqual([{ trigger: { visit: 0 }, resume: undefined }, { trigger: { visit: 1 }, resume: "s1" }])
+    })
+
+    it("carries none with session: fresh", async () => {
+      await run(loop("builder-fresh"), {})
+
+      expect(resumed.map(r => r.resume)).toEqual([undefined, undefined])
+    })
+
+    it("carries none across subflow Nodes, parent Runs, or to a Flow run on its own", async () => {
+      const two = flow(
+        "two",
+        [{ id: "sub-one", type: "subflow", label: "Sub 1", flow: "builder-resume", ...at }, { id: "sub-two", type: "subflow", label: "Sub 2", flow: "builder-resume", ...at }, { id: "done", type: "end", label: "Done", ...at }],
+        [{ id: "s-one", from: "start", to: "sub-one" }, { id: "one-two", from: "sub-one", to: "sub-two" }, { id: "two-d", from: "sub-two", to: "done" }],
+      )
+      await run(two, {})
+      await run(parent({ flow: "builder-resume" }), {})
+      await run(parent({ flow: "builder-resume" }), {})
+      await run(flows["builder-resume"]!, {})
+
+      expect(resumed.map(r => r.resume)).toEqual([undefined, undefined, undefined, undefined, undefined])
+    })
+
+    it("carries the session of its own subflow Node, not one another subflow Node started later", async () => {
+      const crossed = flow(
+        "crossed",
+        [{ id: "sub-one", type: "subflow", label: "Sub 1", flow: "builder-resume", input: { node: "one" }, ...at }, { id: "sub-two", type: "subflow", label: "Sub 2", flow: "builder-resume", input: { node: "two" }, ...at }, { id: "done", type: "end", label: "Done", ...at }],
+        [{ id: "s-two", from: "start", to: "sub-two" }, { id: "two-one", from: "sub-two", to: "sub-one" }, { id: "back", from: "sub-one", to: "sub-two", maxTraversals: 1 }, { id: "one-d", from: "sub-one", to: "done" }],
+      )
+      await run(crossed, {})
+
+      expect(resumed).toEqual([
+        { trigger: { node: "two" }, resume: undefined },
+        { trigger: { node: "one" }, resume: undefined },
+        { trigger: { node: "two" }, resume: "s1" },
+        { trigger: { node: "one" }, resume: "s2" },
+      ])
+    })
+
+    it("carries none when the previous child Run's Node left none, though an earlier one did", async () => {
+      sessionless = { visit: 1 }
+      await run(parent({ flow: "builder-resume", input: { visit: "{{edges.back.traversals}}" } }, "parent", { edges: [{ id: "back", from: "sub", to: "sub", maxTraversals: 2 }] }), {})
+
+      expect(resumed).toEqual([
+        { trigger: { visit: 0 }, resume: undefined },
+        { trigger: { visit: 1 }, resume: "s1" },
+        { trigger: { visit: 2 }, resume: undefined },
+      ])
+    })
+
+    it("carries each item's session to the same item on the next visit", async () => {
+      await run(loop("builder-resume", { each: "trigger.items", input: { item: "{{item}}", visit: "{{edges.back.traversals}}" } }), { items: ["a", "b"] })
+
+      expect(resumed).toEqual([
+        { trigger: { item: "a", visit: 0 }, resume: undefined },
+        { trigger: { item: "b", visit: 0 }, resume: undefined },
+        { trigger: { item: "a", visit: 1 }, resume: "s1" },
+        { trigger: { item: "b", visit: 1 }, resume: "s2" },
+      ])
+    })
+
+    it("still carries it after the engine restarts between the two visits", async () => {
+      hangOn = { visit: 1 }
+      const f = loop("builder-resume")
+      flows.parent = f
+      const runId = engine.start(f, {})
+      const stop = new AbortController()
+      const first = engine.run(runId, stop.signal)
+      await reached
+      stop.abort(new LetGo("fl0 serve stopped"))
+      expect((await first).status).toBe("let-go")
+
+      hangOn = undefined
+      restart()
+      engine.adopt(f, runId)
+      const outcome = await engine.run(runId)
+
+      expect(outcome.status).toBe("succeeded")
+      expect(resumed).toEqual([{ trigger: { visit: 0 }, resume: undefined }, { trigger: { visit: 1 }, resume: "s1" }])
+    })
+  })
 })

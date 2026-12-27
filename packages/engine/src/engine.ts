@@ -463,6 +463,21 @@ export class Engine {
     return input && { input }
   }
 
+  // A loop through a subflow Node starts a new child Run each visit, so without this its agents would lose their sessions.
+  private carriedSession(state: RunState, nodeId: string): string | undefined {
+    const parent = state.parent
+    if (!parent) return undefined
+    const visit = parent.visit ?? 0
+    const previous = this.options.log
+      .children(parent.runId)
+      .filter(c => c.runId !== state.runId && c.parent?.nodeId === parent.nodeId && (c.parent.index ?? 0) === (parent.index ?? 0) && (c.parent.visit ?? 0) < visit)
+      .sort((a, b) => (b.parent?.visit ?? 0) - (a.parent?.visit ?? 0) || b.seq - a.seq)[0]
+    if (!previous) return undefined
+    const finished = this.options.log.read(previous.runId).filter(e => e.kind === "node.finished" && e.nodeId === nodeId).at(-1)
+
+    return finished?.kind === "node.finished" ? finished.sessionId : undefined
+  }
+
   private async execute(node: FlowNode, state: RunState, signal: AbortSignal, resumeSession?: string): Promise<NodeResult> {
     const executor = this.options.executors[node.type] as { run: (...args: unknown[]) => Promise<NodeResult> } | undefined
     if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet`, cause: failureKindOf(node.type) }
@@ -471,7 +486,7 @@ export class Engine {
     const handed = state.nodeInForce(node)
     try {
       const visit = this.options.log.read(state.runId).filter(e => (e.kind === "node.finished" || e.kind === "node.failed") && e.nodeId === node.id).length
-      const ctx = { runId: state.runId, visit, data: state.data(), edges: edgesOut(state.flow, node.id), workspace: state.workspace!.path, shared: state.workspace!.type === "shared", policy: state.policyInForce, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
+      const ctx = { runId: state.runId, visit, data: state.data(), edges: edgesOut(state.flow, node.id), workspace: state.workspace!.path, shared: state.workspace!.type === "shared", policy: state.policyInForce, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id) ?? this.carriedSession(state, node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
 
       const scope = this.options.nodeScope?.(state.runId, node.id)
 
