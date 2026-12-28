@@ -12,6 +12,10 @@ _Avoid_: Factory, software factory, pipeline, workflow
 One step of a **Flow**, of a fixed type: trigger, agent, script, gate, decision, store, human, subflow or end.
 _Avoid_: Step, task, block
 
+**Queued**:
+An agent **Node** that is ready to run but waiting for one of the folder's agent slots (`agents` in `fl0.yaml`). It isn't running yet, and nobody needs to answer it.
+_Avoid_: Pending, blocked
+
 **End**:
 The **Node** that closes a branch of a **Flow** with an outcome: succeeded, or failed with a reason. A **Run** finishes failed if any End it reached failed.
 _Avoid_: Terminator, stop, finish

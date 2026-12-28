@@ -8,6 +8,7 @@ import { MemoryEventLog } from "./events.ts"
 import type { Executor, NodeResult } from "./executor.ts"
 import { basicExecutors } from "./executors/basic.ts"
 import { RunState } from "./state.ts"
+import { AgentSlots } from "./slots.ts"
 import { SharedFolder } from "./workspaces.ts"
 
 const at = { x: 0, y: 0 }
@@ -333,5 +334,59 @@ describe("Engine running ready Nodes in parallel", () => {
     h.release("r1")
     expect(await run).toMatchObject({ status: "waiting" })
     expect(kinds(runId).slice(-2)).toEqual(["node.finished r1", "run.waiting"])
+  })
+})
+
+describe("Engines sharing a folder's agent slots", () => {
+  it("runs at most two agents across two Runs, queues the rest in ready order, and starts them as slots free up", async () => {
+    const log = new MemoryEventLog()
+    const workspaces = new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-slots-")))
+    const slots = new AgentSlots({ max: 2 })
+    const h = held()
+    const engine = () => new Engine({ log, workspaces, slots, executors: { ...basicExecutors, agent: h.executor as Executor<"agent"> } })
+    const pair = (id: string) =>
+      Flow.parse({ id, name: id, version: 1, policy: { budgetUsd: 50, maxAgents: 2 }, nodes: [start, agent(`${id}-a`), agent(`${id}-b`), end("done")], edges: [edge("start", `${id}-a`), edge("start", `${id}-b`), edge(`${id}-a`, "done"), edge(`${id}-b`, "done")] })
+    const one = engine()
+    const two = engine()
+    const first = one.start(pair("one"), {})
+    const second = two.start(pair("two"), {})
+    const outcomes = [one.run(first), two.run(second)]
+    await settle()
+
+    expect(h.started).toEqual(["one-a", "one-b"])
+    const queued = log.read(second).filter(e => e.kind === "node.queued")
+    expect(queued.map(e => "nodeId" in e && e.nodeId)).toEqual(["two-a", "two-b"])
+    expect(queued[0]).toMatchObject({ provider: "claude", holders: [{ runId: first, flowId: "one", nodeId: "one-a" }, { runId: first, flowId: "one", nodeId: "one-b" }] })
+    // A queued Node's clock hasn't started: nothing records it starting until it has a slot.
+    expect(log.read(second).some(e => e.kind === "node.started" && e.nodeId === "two-a")).toBe(false)
+
+    h.release("one-b")
+    await settle()
+    expect(h.started).toEqual(["one-a", "one-b", "two-a"])
+    h.release("one-a")
+    await settle()
+    h.release("two-a")
+    h.release("two-b")
+    expect((await Promise.all(outcomes)).map(o => o.status)).toEqual(["succeeded", "succeeded"])
+    expect(h.peak()).toBe(2)
+    expect(log.read(second).filter(e => e.kind === "node.queued")).toHaveLength(2)
+  })
+
+  it("re-queues a Node whose last Event is node.queued when the Run resumes", async () => {
+    const log = new MemoryEventLog()
+    const workspaces = new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-slots-")))
+    const h = held()
+    const engine = new Engine({ log, workspaces, slots: new AgentSlots({ max: 1 }), executors: { ...basicExecutors, agent: h.executor as Executor<"agent"> } })
+    const f = flow([start, agent("a"), end("done")], [edge("start", "a"), edge("a", "done")])
+    const runId = engine.start(f, {})
+    log.append({ kind: "node.started", runId, nodeId: "start" })
+    log.append({ kind: "node.finished", runId, nodeId: "start", output: {}, costUsd: 0 })
+    log.append({ kind: "edge.taken", runId, edgeId: "start-a", traversal: 1 })
+    log.append({ kind: "node.queued", runId, nodeId: "a", provider: "claude", holders: [] })
+    const outcome = engine.run(runId)
+    await settle()
+    expect(h.started).toEqual(["a"])
+    h.release("a")
+    expect((await outcome).status).toBe("succeeded")
   })
 })

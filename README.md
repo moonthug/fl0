@@ -85,9 +85,12 @@ limits:                         # a Flow's limits for Runs started in this folde
     budgetUsd: 40
     nodes:
       build: { budgetUsd: 8, maxAttempts: 5 }
+agents: { max: 3, claude: 2 }   # agent Nodes running at once across every Run in this folder, in all and per Provider
 ```
 
 `limits` applies to every Run of that Flow started in this folder, by `fl0 watch`, `fl0 run` or the canvas, without changing the Flow file for everyone else who uses it. Each Run logs them as its first `run.limits` event, by `fl0.yaml`. Limits given when the Run starts, such as `fl0 run --budget`, go on top field by field, so `--budget 3` replaces the budget and keeps `build`'s limits. `fl0 limit <run>` shows where each limit came from: the Flow, `fl0.yaml` or a person. `fl0 validate` reports a Flow or Node that isn't in the Flows folder; a Run ignores those entries.
+
+`agents` caps how many agent Nodes run at once across every Run that `fl0 watch` or `fl0 serve` drives, whichever Flow they belong to; `claude` and `chatgpt` cap one Provider within `max`. A Flow's `policy.maxAgents` still limits each of its Runs. An agent Node that is ready when every slot is taken is queued: its Run logs `node.queued`, naming the Runs that hold the slots, and it starts once one frees up, in the order Nodes became ready. Time spent queued doesn't count against the Node's limits. The canvas marks a queued Node with three dots, and the Flows page shows the slots in use. Each process keeps its own slots, so the cap holds per process. Without `agents`, there is no folder limit.
 
 `fl0 flows off <id>` switches a Flow off in this folder's fl0: its triggers start no Runs until `fl0 flows on <id>`, with no change to its file and no restart. What arrives while it is off is offered again once it is on, where its trigger can do that: a GitHub poll or a queue can, a cron tick is let go, and `fl0 validate` names an id in `flows.off` that isn't a Flow. Runs going or waiting carry on, and `fl0 run` or the canvas still start one by hand. To have a Flow start off, write `flows` as `{ dir: .fl0/flows, off: [ticket-to-pr] }`. Once someone switches that Flow, the switch wins over `fl0.yaml` ([ADR 0022](docs/adr/0022-a-flows-switch-belongs-to-its-folders-fl0.md)).
 

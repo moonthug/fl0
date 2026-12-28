@@ -1,7 +1,8 @@
-import type { ReactNode } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { FlowDetail } from "../components/FlowDetail.tsx"
 import { FlowTable } from "../components/FlowTable.tsx"
 import { PageHeader } from "../components/PageHeader.tsx"
+import { api, type AgentSlotsInUse } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { listFlows, matches } from "../lib/flowStats.ts"
 import { DEFAULT_SORT, type FlowsView, type Period, type SortKey } from "../lib/route.ts"
@@ -43,6 +44,7 @@ export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view:
             </button>
           ))}
         </div>
+        <AgentSlotsBadge />
       </PageHeader>
 
       {error && <div role="alert" className="alert alert-error alert-soft mx-4 mt-2 py-2 text-sm">{error}</div>}
@@ -63,5 +65,34 @@ export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view:
         </main>
       )}
     </div>
+  )
+}
+
+// How often the slots in use are read again, since agents start and end without the page hearing of it.
+const SLOTS_EVERY_MS = 5000
+
+// The folder's agent slots in use out of fl0.yaml's max, and each Provider's that has a cap; nothing when there's no limit.
+function AgentSlotsBadge() {
+  const [slots, setSlots] = useState<AgentSlotsInUse>()
+  useEffect(() => {
+    let live = true
+    const read = () => api.agentSlots().then(s => live && setSlots(s), () => {})
+    void read()
+    const timer = setInterval(read, SLOTS_EVERY_MS)
+
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [])
+  if (slots?.max === undefined) return null
+  const capped = Object.entries(slots.byProvider).filter(([, p]) => p.max !== undefined)
+  const label = [`${slots.inUse} / ${slots.max}`, ...capped.map(([id, p]) => `${id} ${p.inUse} / ${p.max}`)].join(" · ")
+  const title = slots.holders.length ? `Held by ${slots.holders.map(h => `${h.nodeId} in ${h.runId} (${h.flowId})`).join(", ")}` : "No agent running"
+
+  return (
+    <span aria-label="Agent slots" title={title} className="ml-3 text-sm text-base-content/70 tabular-nums">
+      Agent slots {label}
+    </span>
   )
 }

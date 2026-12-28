@@ -167,6 +167,13 @@ const PIPS: Record<NodeRunState["status"]["kind"], () => React.JSX.Element> = {
       <Clock ink={LIGHT} />
     </>
   ),
+  // Three dots in a row, a queue: ready but not running, and not waiting on a person either.
+  queued: () => (
+    <>
+      <circle cx={R} cy={R} r={R - 0.5} fill="#24242a" stroke="#8a8a96" strokeWidth={1} />
+      {[5.5, 9, 12.5].map(cx => <circle key={cx} cx={cx} cy={R} r={1.3} fill={LIGHT} />)}
+    </>
+  ),
   stopped: () => (
     <>
       <circle cx={R} cy={R} r={R} fill="#3a3a42" />
@@ -175,9 +182,17 @@ const PIPS: Record<NodeRunState["status"]["kind"], () => React.JSX.Element> = {
   ),
 }
 
+function titleOf(status: NodeRunState["status"]): string {
+  if (status.kind === "failed" || status.kind === "timed-out") return status.reason
+  if (status.kind === "waiting") return `until ${status.until}`
+  if (status.kind === "queued") return `Waiting for an agent slot, held by Runs: ${[...new Map(status.holders.map(h => [h.runId, `${h.runId} (${h.flowId})`])).values()].join(", ") || "none"}`
+
+  return status.kind
+}
+
 // A circle on the shape's corner, half outside it, with the status as its title; absolute, so the Node keeps its size.
 function RunPip({ run: { status, passes }, kind, box }: { run: NodeRunState; kind: ShapeKind; box: Size }) {
-  const title = status.kind === "failed" || status.kind === "timed-out" ? status.reason : status.kind === "waiting" ? `until ${status.until}` : status.kind
+  const title = titleOf(status)
   const at = pipAt(kind, box)
   // Zoomed out, the pip is bigger and centred 4px in from the box's top-right corner (app.css).
   const far = { "--pip-far-left": `${box.width - sideInset(kind, box) - FAR_PIP_INSET - FAR_PIP_RADIUS}px`, "--pip-far-top": `${FAR_PIP_INSET - FAR_PIP_RADIUS}px` } as CSSProperties

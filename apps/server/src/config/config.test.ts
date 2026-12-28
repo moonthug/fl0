@@ -229,3 +229,25 @@ describe("fl0.yaml limits", () => {
     expect(lines).toContainEqual(expect.stringMatching(/^limits\.ticket-to-pr\.nodes\.build\.maxAttempts\s+5\s+fl0\.yaml$/))
   })
 })
+
+describe("fl0.yaml agents", () => {
+  const agents = (body: string) => load(folder({ yaml: `agents: ${body}\n` }))
+
+  it("reads the folder's agent slots, overall and per Provider", () => {
+    expect(agents("{ max: 3, claude: 2 }").agents).toEqual({ max: 3, claude: 2 })
+    expect(load(folder({ yaml: "" })).agents).toEqual({})
+  })
+
+  it("refuses a slot count that isn't a whole number above 0, or a Provider it doesn't know", () => {
+    expect(() => agents("{ max: 0 }")).toThrow(/^fl0\.yaml: agents\.max: /)
+    expect(() => agents("{ max: -1 }")).toThrow(/^fl0\.yaml: agents\.max: /)
+    expect(() => agents("{ max: 3, claude: 1.5 }")).toThrow(/^fl0\.yaml: agents\.claude: /)
+    expect(() => agents("{ max: 3, gemini: 1 }")).toThrow(/^fl0\.yaml: agents\.gemini: unknown key/)
+  })
+
+  it("lists each value in fl0 config", () => {
+    const lines = agents("{ max: 3, claude: 2 }").describe({}, {})
+    expect(lines).toContainEqual(expect.stringMatching(/^agents\.max\s+3\s+fl0\.yaml$/))
+    expect(lines).toContainEqual(expect.stringMatching(/^agents\.claude\s+2\s+fl0\.yaml$/))
+  })
+})
