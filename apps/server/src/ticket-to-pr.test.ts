@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/fl0-ticket-to-pr.json", import.meta.url), "utf8"))
 // The child Flows it publishes and reviews through, as they are in flows/.
-const children = Object.fromEntries(["pr-publish", "pr-review"].map(id => [id, Flow.parse(JSON.parse(readFileSync(new URL(`../../../flows/${id}.json`, import.meta.url), "utf8")))]))
+const children = Object.fromEntries(["build-and-gates", "pr-publish", "pr-review"].map(id => [id, Flow.parse(JSON.parse(readFileSync(new URL(`../../../flows/${id}.json`, import.meta.url), "utf8")))]))
 const POLL_SEC = 5
 const DEFAULT_COMMENTS = [{ id: 1, body: "Errors still print under --quiet.", author: "alex", createdAt: "2026-12-10T12:00:00Z", replyTo: null }]
 const UPLOADS = "https://uploads.github.com/repos/moonthug/fl0/releases/3/assets"
@@ -165,11 +165,15 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const scripts: string[] = []
   const prompts: Record<string, string[]> = {}
   const models: Record<string, string[]> = {}
+  const sessions: Record<string, (string | undefined)[]> = {}
+  const runs: Record<string, string[]> = {}
   const visit = (id: string) => (visits[id] = (visits[id] ?? 0) + 1)
   const agent: Executor<"agent"> = {
     run: async (node, ctx): Promise<NodeResult> => {
       ;(prompts[node.id] ??= []).push(renderTemplate(node.prompt, ctx.data))
       ;(models[node.id] ??= []).push(renderTemplate(node.model ?? "", ctx.data))
+      ;(sessions[node.id] ??= []).push(ctx.session)
+      ;(runs[node.id] ??= []).push(ctx.runId)
       // The browser review saves a screenshot per round, as the real one does in .fl0/review/.
       if (node.id === "browser-review" && !shots.none) {
         mkdirSync(join(ctx.workspace, ".fl0/review"), { recursive: true })
@@ -215,7 +219,7 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description, comments } }
   const runId = engine.start(flow, trigger)
 
-  return { plan, rc, issue, pull, gitCalls, ghCalls, visits, commands, scripts, prompts, models, adapters, engine, runId, done: engine.run(runId) }
+  return { plan, rc, issue, pull, gitCalls, ghCalls, visits, commands, scripts, prompts, models, sessions, runs, adapters, engine, runId, done: engine.run(runId) }
 }
 
 describe("fl0-ticket-to-pr", () => {
@@ -531,10 +535,23 @@ describe("fl0-ticket-to-pr", () => {
     },
   )
 
+  it("has build carry on its session when a review sends the PR back, though each round builds in a new build-and-gates child Run", async () => {
+    const rejectOnce = (visit: number) => (visit === 1 ? reject() : approve())
+    const { sessions, runs, runId, done } = setup({ triage: clear, build: built, ...reviewers, review: rejectOnce })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    // The stub names each session after the Run it was made in, so the second round resumes the first child Run's.
+    const [firstRun, secondRun] = runs.build!
+    expect([firstRun, secondRun]).not.toContain(runId)
+    expect(secondRun).not.toBe(firstRun)
+    expect(sessions.build).toEqual([undefined, firstRun])
+  })
+
   it("says the PR stays a draft when a fix's checks keep failing too", async () => {
     const { plan, pull, done } = setup({ triage: clear, build: built, ...reviewers, review: reject }, [0, 1, 1, 1, 1])
 
-    expect(await done).toMatchObject({ status: "stuck", reason: expect.stringContaining("gates-fail") })
+    // The gates run in the build-and-gates child, so the build Node fails with the child stuck on their limit.
+    expect(await done).toMatchObject({ status: "failed", reason: expect.stringContaining("gates-fail reached its limit of 3") })
     expect(pull.pushes).toBe(1)
     expect(pull.prs[0]).toMatchObject({ isDraft: true })
     expect(pull.conversation).toEqual([expect.stringContaining("gates-fail reached its limit of 3")])
@@ -544,7 +561,7 @@ describe("fl0-ticket-to-pr", () => {
   it("opens no PR and says nothing on GitHub when the checks never pass", async () => {
     const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers }, [1, 1, 1, 1])
 
-    expect(await done).toMatchObject({ status: "stuck" })
+    expect(await done).toMatchObject({ status: "failed", reason: expect.stringContaining("gates-fail reached its limit of 3") })
     // Only the look for its open PR's findings; nothing is written.
     expect(ghCalls.map(c => c.slice(0, 2).join(" "))).toEqual(["repo view", "pr list"])
   })
