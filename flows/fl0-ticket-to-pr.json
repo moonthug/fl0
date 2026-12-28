@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 24,
+  "version": 25,
   "format": 3,
   "policy": {
     "budgetUsd": 50,
@@ -269,64 +269,19 @@
     },
     {
       "id": "build",
-      "label": "Build test-first",
+      "label": "Build and pass the gates",
       "x": 1728,
       "y": 112,
       "join": "any",
-      "type": "agent",
-      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nIf triage asked a question, the last answer: {{nodes.ask.output.answer}}\n\nTriage plan: {{nodes.triage.output.plan}}\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Rework it as the review asks, on top of what is already there.\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nStill open on the pull request from before this Run, each with an `id`; fix them unless the ticket's comments say otherwise, and treat the Second opinion (ChatGPT)'s as advisory:\n{{nodes.findings.output.markdown}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{nodes.review.output.output.post-review.findings}}\nCode and tests: {{nodes.review.output.output.post-code.findings}}\nSecond opinion (ChatGPT), advisory: fix what you agree with, and leave the rest: {{nodes.review.output.output.post-gpt.findings}}\nIn the browser: {{nodes.review.output.output.post-browser.findings}}\nIts marked screenshots, to look at with Read: {{nodes.review.output.output.browser-review.screenshots}}\n\nIn `fixed`, list the id of every finding above, or in a comment on the ticket, that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
-      "skills": [
-        "tdd",
-        "fl0-done"
-      ],
-      "tools": [
-        "Read",
-        "Edit",
-        "Write",
-        "Glob",
-        "Grep",
-        "Bash",
-        "Skill"
-      ],
-      "output": {
-        "type": "object",
-        "required": [
-          "summary",
-          "files",
-          "fixed"
-        ],
-        "properties": {
-          "summary": {
-            "type": "string"
-          },
-          "files": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "fixed": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        }
-      },
-      "maxTurns": 120,
-      "budgetUsd": 5,
-      "session": "resume"
-    },
-    {
-      "id": "gates",
-      "label": "Typecheck, test, validate",
-      "x": 2048,
-      "y": 128,
-      "join": "any",
-      "type": "gate",
-      "shell": "sh",
-      "script": "pnpm typecheck && pnpm test && pnpm fl0 validate",
-      "timeoutSec": 1800
+      "type": "subflow",
+      "flow": "build-and-gates",
+      "input": {
+        "issue": "{{trigger.issue}}",
+        "answer": "{{nodes.ask.output.answer}}",
+        "plan": "{{nodes.triage.output.plan}}",
+        "openFindings": "{{nodes.findings.output.markdown}}",
+        "review": "{{nodes.review.output.output}}"
+      }
     },
     {
       "id": "ready-pr",
@@ -542,9 +497,9 @@
       "flow": "pr-publish",
       "input": {
         "issue": "{{trigger.issue}}",
-        "summary": "{{nodes.build.output.summary}}",
-        "fixed": "{{nodes.build.output.fixed}}",
-        "body": "{{nodes.build.output.summary}}\n\nOpened by the fl0-ticket-to-pr Flow for {{trigger.issue.key}}. It stays a draft until fl0's reviews below pass."
+        "summary": "{{nodes.build.output.output.build.summary}}",
+        "fixed": "{{nodes.build.output.output.build.fixed}}",
+        "body": "{{nodes.build.output.output.build.summary}}\n\nOpened by the fl0-ticket-to-pr Flow for {{trigger.issue.key}}. It stays a draft until fl0's reviews below pass."
       }
     },
     {
@@ -665,20 +620,6 @@
       "port": "out"
     },
     {
-      "id": "build-gates",
-      "from": "build",
-      "to": "gates",
-      "port": "out"
-    },
-    {
-      "id": "gates-fail",
-      "from": "gates",
-      "to": "build",
-      "port": "fail",
-      "maxTraversals": 3,
-      "label": "fail"
-    },
-    {
       "id": "ready-board-pr",
       "from": "ready-pr",
       "to": "board-pr",
@@ -780,10 +721,10 @@
       "port": "out"
     },
     {
-      "id": "gates-publish",
-      "from": "gates",
+      "id": "build-publish",
+      "from": "build",
       "to": "publish",
-      "port": "pass",
+      "port": "out",
       "label": "pass"
     },
     {

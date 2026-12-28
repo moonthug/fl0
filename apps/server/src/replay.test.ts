@@ -46,7 +46,6 @@ describe("replaying a fl0-ticket-to-pr Run", () => {
   const approved = { approved: true }
   const script: Script = {
     triage: [out({ clear: true })],
-    gates: [out({ exitCode: 0 })],
     publish: [out({ output: { pr: { number: 7 }, push: { sha: "abc" } } })],
     review: [out({ output: { "post-review": { approved: false } } }), out({ output: { "post-review": approved, "post-code": approved, "post-gpt": approved } })],
   }

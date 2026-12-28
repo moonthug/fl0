@@ -72,6 +72,10 @@ describe("FlowSuggestPanel on the editor", () => {
   const draftJson = () => JSON.parse(q("aside[aria-label='Draft JSON'] pre")!.textContent!) as Flow
   // Lets the preview's layout (a promise) settle.
   const settle = () => act(async () => { await new Promise(r => setTimeout(r, 50)) })
+  // The preview shows once Tidy has laid the proposed Flow out, which a slow CI runner takes longer than one settle over.
+  async function previewed() {
+    for (let waited = 0; waited < 5000 && !q("[aria-label='Preview of the generated Flow']"); waited += 50) await settle()
+  }
 
   async function type(text: string) {
     const box = q<HTMLTextAreaElement>("textarea[aria-label='Describe the Flow']")!
@@ -118,7 +122,7 @@ describe("FlowSuggestPanel on the editor", () => {
     expect(streams[1]!.request.turns.at(-1)).toEqual({ role: "user", text: "acme/widgets" })
 
     await streams[1]!.push({ type: "flow", flow: proposed, issues: [], summary: "Runs the tests on each pull request" }, { type: "done" })
-    await settle()
+    await previewed()
     expect(q("[aria-label='Preview of the generated Flow']")).not.toBeNull()
     expect(canvas()).toBe("pr,test,done")
     expect(draftJson().nodes.map(n => n.id)).toEqual(["start"])
@@ -136,12 +140,12 @@ describe("FlowSuggestPanel on the editor", () => {
     await type("a Flow")
     expect(streams[0]!.request.flow).toBeUndefined()
     await streams[0]!.push({ type: "flow", flow: proposed, issues: [], summary: "Runs the tests" }, { type: "done" })
-    await settle()
+    await previewed()
 
     await click("Add a human approval")
     expect(streams[1]!.request.flow).toMatchObject({ id: "pr-tests" })
     await streams[1]!.push({ type: "flow", flow: { ...proposed, name: "PR tests v2" }, issues: [], summary: "With an approval" }, { type: "done" })
-    await settle()
+    await previewed()
 
     await click("Discard")
     expect(q("[aria-label='Preview of the generated Flow']")).toBeNull()
@@ -153,7 +157,7 @@ describe("FlowSuggestPanel on the editor", () => {
     await click("New Flow")
     await type("a Flow")
     await streams.at(-1)!.push({ type: "flow", flow: proposed, issues: [], summary: "Runs the tests" }, { type: "done" })
-    await settle()
+    await previewed()
     await click("Accept")
     await settle()
 
