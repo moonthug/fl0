@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Stacked pull requests (design)</title>
+<style>
+:root{--b1:#111113;--b2:#18181b;--b3:#2a2a2f;--bc:#ececf1;--dim:#9a9aa6;--faint:#6b6b76;--pri:#8592ff;--sec:#4fc1c6;--ok:#7be0a6;--warn:#f7e463;--err:#ff6b4e;--neutral:#202024;
+--n-trigger:#dfe4ff;--n-agent:#8592ff;--n-script:#4fc1c6;--n-gate:#f5a24b;--n-decision:#f7e463;--n-store:#56a8f5;--n-human:#e58fd0;--n-subflow:#aab3d8;--n-end:#8fd49a;
+--edge:#5a5a64;--taken:#c3c7ff;--fill:#1a1a1f;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;scrollbar-color:var(--b3) transparent}
+html,body{background:#060607;color:var(--bc);font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.4}
+.doc{padding:24px 0 60px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.doc>h1{font-size:18px;width:1440px}.doc>p.lead{width:1440px;color:var(--dim);margin-bottom:12px}
+.doc>h2{width:1440px;font-size:14px;color:var(--dim);font-weight:600;margin-top:28px}
+.doc>h2 code{color:var(--bc)}
+.screen{width:1440px;height:900px;background:var(--b1);position:relative;overflow:hidden;display:flex;flex-direction:column;border:0}
+.mono{font-family:var(--mono)}.dim{color:var(--dim)}.faint{color:var(--faint)}.ok{color:var(--ok)}.err{color:var(--err)}.warn{color:var(--warn)}.pri{color:var(--pri)}
+.sm{font-size:12px}.xs{font-size:11px}.b{font-weight:600}.row{display:flex;align-items:center;gap:8px}.col{display:flex;flex-direction:column}.grow{flex:1;min-width:0}.trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0;vertical-align:-3px}
+/* nav */
+.nav{height:64px;flex-shrink:0;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--b3);background:var(--b1)}
+.logo{font-weight:800;font-size:21px;letter-spacing:-.5px;margin-right:4px}
+.folder{display:inline-flex;align-items:center;gap:5px;font-family:var(--mono);font-size:12px;padding:3px 8px;border-radius:6px;background:var(--b2);color:var(--bc)}
+.tab{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:6px;color:var(--dim);font-size:14px}
+.tab.on{background:var(--b2);color:var(--bc)}
+.cnt{font-size:11px;background:var(--pri);color:var(--b1);border-radius:5px;padding:0 6px;line-height:16px}
+.sp{flex:1}
+/* controls */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:6px;font-size:13px;font-weight:600;border:1px solid var(--b3);background:var(--b2);color:var(--bc);white-space:nowrap}
+.btn.pri{background:var(--pri);border-color:var(--pri);color:var(--b1)}
+.btn.ghost{background:transparent;border-color:transparent}
+.btn.soft{background:var(--neutral);border-color:var(--neutral)}
+.btn.okb{background:var(--ok);border-color:var(--ok);color:var(--b1)}
+.btn.errout{border-color:color-mix(in oklab,var(--err) 55%,transparent);color:var(--err);background:color-mix(in oklab,var(--err) 8%,transparent)}
+.btn.dis{opacity:.4}
+.btn.sm{height:28px;padding:0 10px;font-size:12px}.btn.xs{height:24px;padding:0 8px;font-size:12px;font-weight:500}
+.btn.sq{width:28px;padding:0}
+.seg{display:inline-flex;border:1px solid var(--b3);border-radius:6px;overflow:hidden}.seg span{padding:0 10px;height:30px;display:inline-flex;align-items:center;gap:5px;font-size:13px;color:var(--dim)}.seg span.on{background:var(--b3);color:var(--bc)}
+.seg.sm span{height:24px;font-size:12px;padding:0 8px}
+.badge{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:6px;font-size:12px;border:1px solid var(--b3);color:var(--bc);white-space:nowrap;font-weight:500}
+.badge.sm{height:18px;font-size:11px;padding:0 6px}
+.badge.ok{background:var(--ok);border-color:var(--ok);color:var(--b1)}.badge.err{background:var(--err);border-color:var(--err);color:var(--b1)}.badge.warn{background:var(--warn);border-color:var(--warn);color:var(--b1)}.badge.pri{background:var(--pri);border-color:var(--pri);color:var(--b1)}
+.badge.okl{color:var(--ok);border-color:color-mix(in oklab,var(--ok) 45%,transparent);background:color-mix(in oklab,var(--ok) 10%,transparent)}
+.badge.errl{color:var(--err);border-color:color-mix(in oklab,var(--err) 45%,transparent);background:color-mix(in oklab,var(--err) 10%,transparent)}
+.badge.warnl{color:var(--warn);border-color:color-mix(in oklab,var(--warn) 45%,transparent);background:color-mix(in oklab,var(--warn) 10%,transparent)}
+.badge.pril{color:#b9c0ff;border-color:color-mix(in oklab,var(--pri) 50%,transparent);background:color-mix(in oklab,var(--pri) 12%,transparent)}
+.badge.ghost{background:var(--b3);border-color:var(--b3)}
+.input,.select{height:36px;border:1px solid var(--b3);background:var(--b1);border-radius:6px;padding:0 12px;display:flex;align-items:center;gap:8px;font-size:14px;color:var(--bc)}
+.input.sm,.select.sm{height:30px;font-size:13px;padding:0 10px}
+.input.bad{border-color:var(--err)}.input.focus{border-color:var(--pri);box-shadow:0 0 0 2px color-mix(in oklab,var(--pri) 30%,transparent)}
+.select::after{content:"";margin-left:auto;border:4px solid transparent;border-top:5px solid var(--bc);transform:translateY(2px)}
+.label{font-size:13px;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:6px}
+.hint{font-size:12px;color:var(--dim);margin-top:5px}.hint.err{color:var(--err)}
+.chk{width:16px;height:16px;border:1.5px solid var(--faint);border-radius:4px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.chk.on{background:var(--pri);border-color:var(--pri);color:var(--b1)}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:13px}
+.card{background:var(--b2);border:1px solid var(--b3);border-radius:8px}
+.tip{position:absolute;background:#2f2f36;color:var(--bc);font-size:12px;padding:6px 9px;border-radius:6px;box-shadow:0 6px 20px rgba(0,0,0,.5);z-index:30;max-width:300px}
+.tip::before{content:"";position:absolute;left:var(--ax,16px);top:-5px;border:5px solid transparent;border-top:0;border-bottom-color:#2f2f36}
+.modal-back{position:absolute;inset:64px 0 0 0;background:rgba(0,0,0,.55);z-index:20}
+.modal{position:absolute;z-index:21;background:var(--b2);border:1px solid var(--b3);border-radius:10px;box-shadow:0 20px 60px rgba(0,0,0,.6);padding:20px}
+.modal h3{font-size:16px;margin-bottom:14px;display:flex;align-items:center;gap:8px}
+.pop{position:absolute;z-index:21;background:var(--b2);border:1px solid #3a3a42;border-radius:8px;box-shadow:0 14px 40px rgba(0,0,0,.6);padding:14px}
+.alert{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border-radius:6px;font-size:12.5px;border:1px solid var(--b3);background:var(--b1)}
+.alert.err{border-color:color-mix(in oklab,var(--err) 45%,transparent);background:color-mix(in oklab,var(--err) 8%,var(--b1));color:#ffb4a5}
+.alert.warn{border-color:color-mix(in oklab,var(--warn) 40%,transparent);background:color-mix(in oklab,var(--warn) 6%,var(--b1));color:#f3eaa6}
+.alert.info{border-color:color-mix(in oklab,var(--pri) 40%,transparent);background:color-mix(in oklab,var(--pri) 7%,var(--b1));color:#c9ceff}
+.strike{text-decoration:line-through;color:var(--faint)}
+/* layout */
+.body{flex:1;display:flex;min-height:0}
+.side{background:var(--b2);border-right:1px solid var(--b3);display:flex;flex-direction:column;min-height:0;flex-shrink:0}
+.rpanel{width:288px;flex-shrink:0;background:var(--b2);border-left:1px solid var(--b3);padding:16px;display:flex;flex-direction:column;gap:12px;position:relative}
+.insp{width:448px;flex-shrink:0;background:var(--b1);border-left:1px solid var(--b3);padding:20px 16px;display:flex;flex-direction:column;gap:12px;position:relative}
+.itabs{display:flex;gap:18px;border-bottom:1px solid var(--b3);margin:2px 0 4px}.itabs span{padding:6px 4px 8px;color:var(--dim);font-size:14px}.itabs span.on{color:var(--bc);border-bottom:2px solid var(--bc)}
+.sechd{position:relative;display:flex;justify-content:space-between;align-items:center;padding:8px 12px;font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;color:color-mix(in oklab,var(--bc) 60%,transparent)}
+.rrow{display:flex;gap:8px;padding:8px 12px;align-items:flex-start;position:relative}
+.rrow.sel{background:var(--b3);box-shadow:inset 3px 0 0 var(--pri)}
+.rrow .t{font-size:14px}.rrow .m{font-size:12px;color:color-mix(in oklab,var(--bc) 50%,transparent)}
+.stats{background:var(--b1);border-radius:8px}.stat{padding:8px 24px;border-bottom:1px solid var(--b3)}.stat:last-child{border:0}
+.stat .st{font-size:12px;color:color-mix(in oklab,var(--bc) 60%,transparent)}.stat .sv{font-size:18px;font-weight:800}
+.steps{list-style:none;display:flex;flex-direction:column}
+.steps li{display:flex;align-items:center;gap:12px;height:56px;position:relative;font-size:14px}
+.steps li::before{content:"";position:absolute;left:15px;top:-28px;height:56px;width:8px;background:var(--ok);z-index:0}
+.steps li:first-child::before{display:none}
+.steps li .dot{width:32px;height:32px;border-radius:50%;background:var(--ok);color:var(--b1);display:flex;align-items:center;justify-content:center;font-size:13px;z-index:1;flex-shrink:0;margin-left:3px}
+.steps li.fail .dot{background:var(--err)}.steps li.run .dot{background:var(--b3);color:var(--bc)}.steps li.todo .dot{background:var(--b3);color:var(--dim)}
+.steps li.run::before,.steps li.todo::before{background:var(--b3)}
+.steps li.pick span.l{color:var(--pri);font-weight:600}
+/* meter */
+.meter{height:8px;border-radius:4px;background:var(--b3);position:relative;overflow:visible}
+.meter>i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--ok)}
+.meter.hot>i{background:var(--err)}
+.meter>b{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--pri);border-radius:1px}
+.meter.thin{height:4px}.meter.thin>b{top:-3px;bottom:-3px}
+/* canvas */
+.cv{flex:1;position:relative;overflow:hidden;background:var(--b1);min-width:0}
+.cv.dots{background-image:radial-gradient(#26262c 1px,transparent 1px);background-size:20px 20px}
+.vp{position:absolute;left:0;top:0;transform-origin:0 0}
+.node{position:absolute}
+.node svg.shape{position:absolute;inset:0;overflow:visible}
+.node .chip{position:absolute;display:flex;align-items:center;justify-content:center;color:#111113}
+.node .chip svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2.3;stroke-linecap:round;stroke-linejoin:round}
+.node .tx{position:absolute;display:flex;flex-direction:column;justify-content:center}
+.node h3{font-size:13px;line-height:15px;font-weight:600;color:var(--bc);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.node .ty{font-size:11px;line-height:14px;font-weight:500}
+.node .pip{position:absolute;width:18px;height:18px}
+.node.un{opacity:.38}
+.node .dbadge{position:absolute;top:-9px;right:-9px;width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:var(--b1)}
+.node .cnt-badge{position:absolute;bottom:-9px;right:14px;font-size:11px;font-weight:700;padding:0 6px;border-radius:9px;line-height:17px;background:var(--err);color:var(--b1)}
+.ctrls{position:absolute;left:16px;bottom:16px;display:flex;flex-direction:column;background:var(--b2);border:1px solid var(--b3);border-radius:4px}
+.ctrls span{width:26px;height:26px;display:flex;align-items:center;justify-content:center;border-bottom:1px solid var(--b3);color:var(--bc)}.ctrls span:last-child{border:0}
+.minimap{position:absolute;right:16px;bottom:16px;width:200px;height:130px;background:var(--b2);border-radius:4px}
+.elabel{position:absolute;font-size:11px;padding:0 5px;border-radius:4px;background:var(--b1);color:var(--bc);white-space:nowrap;transform:translate(-50%,-50%);line-height:16px}
+table.t{width:100%;border-collapse:collapse;font-size:13px}
+table.t th{text-align:left;font-weight:600;color:var(--dim);font-size:12px;padding:7px 10px;border-bottom:1px solid var(--b3)}
+table.t td{padding:8px 10px;border-bottom:1px solid #222227;vertical-align:middle}
+table.t tr.sel td{background:#1f1f25}
+.old{color:#ff9d88;background:color-mix(in oklab,var(--err) 14%,transparent);border-radius:4px;padding:0 4px;font-family:var(--mono);font-size:12px}
+.new{color:#a6f0c4;background:color-mix(in oklab,var(--ok) 14%,transparent);border-radius:4px;padding:0 4px;font-family:var(--mono);font-size:12px}
+.code{font-family:var(--mono);font-size:12px;background:var(--b1);border:1px solid var(--b3);border-radius:6px;padding:10px 12px;white-space:pre;line-height:1.55;color:#d6d6de;overflow:hidden}
+.spin{width:16px;height:16px;border-radius:50%;border:2px solid var(--pri);border-right-color:transparent;flex-shrink:0;display:inline-block}
+.rrow>.lead{margin-top:2px;flex-shrink:0}
+.rmeter{display:flex;align-items:center;gap:8px;margin-top:6px}.rmeter .meter{flex:1}
+.pending{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--warn)}
+.pending::before{content:"";width:10px;height:10px;border-radius:50%;border:1.5px solid var(--warn);border-right-color:transparent}
+.input.bad.focus{border-color:var(--err)}
+.input,.select{white-space:nowrap;overflow:hidden}
+
+
+.spend{background:var(--b1);border:1px solid var(--b3);border-radius:8px;padding:12px 12px 10px}
+.spend .top{display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
+.spend .big{font-size:17px;font-weight:800}
+.fgrid{display:grid;grid-template-columns:110px 1fr;gap:12px 14px;align-items:center}
+.fgrid .k{font-size:13px;font-weight:600}
+.arrow{color:var(--faint)}
+.kvrow{display:grid;grid-template-columns:1fr 1fr 28px;gap:8px;margin-bottom:8px}
+
+.stk{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:6px;font-size:12px;font-weight:500;color:#9fe6e9;border:1px solid color-mix(in oklab,var(--sec) 50%,transparent);background:color-mix(in oklab,var(--sec) 12%,transparent);white-space:nowrap}
+.stk.sm{height:18px;font-size:11px;padding:0 6px}
+.stk a,.lnk{color:inherit;text-decoration:underline;text-decoration-color:color-mix(in oklab,currentColor 40%,transparent);text-underline-offset:2px}
+.hdr{padding:12px 20px;border-bottom:1px solid var(--b3);display:flex;align-items:center;gap:10px;flex-wrap:nowrap}
+.hdr>*{white-space:nowrap;flex-shrink:0}.hdr>.b{flex-shrink:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ltabs{display:flex;gap:18px;padding:0 20px;border-bottom:1px solid var(--b3)}.ltabs span{padding:10px 4px;color:var(--dim)}.ltabs span.on{color:var(--bc);border-bottom:2px solid var(--bc)}
+.lrow{display:grid;grid-template-columns:22px 220px 90px 1fr 80px;gap:10px;align-items:center;padding:9px 20px;border-bottom:1px solid #222227;font-size:13px}
+.dotk{width:10px;height:10px;border-radius:50%;background:var(--ok);display:inline-block}.dotk.run{background:var(--pri)}.dotk.err{background:var(--err)}.dotk.todo{background:var(--b3)}.dotk.warn{background:var(--warn)}
+.nest{margin-left:22px;border-left:2px solid color-mix(in oklab,var(--sec) 50%,transparent)}
+.stackhd{display:flex;align-items:center;gap:6px;padding:6px 12px 2px;font-size:11px;color:#9fe6e9;text-transform:uppercase;letter-spacing:.04em;font-weight:600}
+.qrow{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:13px}
+.qrow .n{width:16px;text-align:right;color:var(--faint)}
+</style></head>
+<body><div class="doc">
+<!--title: Stacked pull requests (design)-->
+<h1>Stacked pull requests</h1>
+<p class="lead">FL0-233. A ticket whose one open blocker is In Review with a ready PR is built on that PR's branch, and its own PR targets it. These screens show where a stack appears: the Run header, the queue and the Runs list, plus what the Run header says when the base merges, conflicts or closes. Each screen is 1440×900; the PNG beside this file is a screenshot of it. See <code>docs/research/stacked-prs.md</code>.</p>
+<h2><code>01-stacked-run-header</code> A stacked Run: its header shows ⤴ on PROJ-15 #1, linking to the base Run and its PR</h2>
+<section class="screen" data-shot="01-stacked-run-header">
+  <header class="nav"><span class="logo">fl0</span><span class="folder">~/acme/widgets</span><span class="tab on">Runs</span><span class="tab ">Flows</span><span class="tab">Logs</span><span class="sp"></span><span class="badge sm ghost">sam</span></header>
+  <div class="body">
+    <aside class="side" style="width:360px">
+      <div class="sechd">Runs<span class="row" style="gap:6px;text-transform:none;font-weight:500"><span class="seg sm"><span class="on">Stacks</span><span>Flat</span></span></span></div>
+      <div class="rrow"><span class="lead"><span class="dotk run"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-21</span><span class="trunc">Rate-limit the search API</span></div><div class="m">fl0-ticket-to-pr · running · 4m</div></div></div>
+      <div class="stackhd">⤴ Stack · PROJ-15 <span class="faint" style="font-weight:500">2 Runs</span></div>
+      <div class="rrow"><span class="lead"><span class="dotk warn"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-15</span><span class="trunc">Export orders as CSV</span></div><div class="m row">fl0-ticket-to-pr · in review · <a class="lnk">PR #1</a> → main</div></div></div>
+      <div class="nest"><div class="rrow sel"><span class="lead"><span class="dotk run"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-16</span><span class="trunc">Add an Export button</span></div><div class="m row">fl0-ticket-to-pr · running <span class="stk sm">⤴ on PROJ-15 #1</span></div></div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-12</span><span class="trunc">Paginate search results</span></div><div class="m">fl0-ticket-to-pr · succeeded · 1h ago</div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk err"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-9</span><span class="trunc">Fix the date filter</span></div><div class="m">pr-review · failed · 2h ago</div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-8</span><span class="trunc">Drop the legacy importer</span></div><div class="m">fl0-pr-merge · succeeded · 3h ago</div></div></div>
+    </aside>
+    <main class="grow col" style="position:relative">
+      <div class="hdr"><span class="badge pril">running</span><span class="dim">fl0-ticket-to-pr</span><span class="b">PROJ-16 Add an Export button</span><span class="stk" title="Built on PROJ-15 at 9e1c4a2"><span>⤴ on</span><a>PROJ-15</a><a>#1</a></span><span class="sp"></span><span class="dim sm">started 12m ago · 12m 40s</span><div style="width:150px" class="col"><div class="row xs dim"><span>$1.84</span><span class="sp"></span><span>$8</span></div><div class="meter thin"><i style="width:23%"></i></div></div><span class="btn sm"><span>↻</span>Retry</span></div>
+      <div class="pop" style="left:470px;top:52px;width:360px"><div class="row sm b" style="margin-bottom:8px"><span class="stk sm">⤴</span>Stacked on PROJ-15 Export orders as CSV</div><div class="kv"><span class="dim">Base PR</span><span><a class="lnk">acme/widgets #1</a> ↗ · in review</span><span class="dim">Base Run</span><span><a class="lnk">fl0-ticket-to-pr · PROJ-15</a></span><span class="dim">Built on</span><span class="mono">fl0/proj-15 @ 9e1c4a2</span><span class="dim">This PR</span><span>#2 → <span class="mono">fl0/proj-15</span></span></div><div class="xs dim" style="margin-top:10px">When #1 merges, fl0-pr-merge points #2 at main and merges main in.</div></div>
+      <div class="ltabs"><span class="on">Logs</span><span>Flow</span></div>
+      <div class="lrow dim xs" style="font-weight:600"><span></span><span>Node</span><span>Status</span><span>Output</span><span>Time</span></div>
+      <div class="lrow"><span class="dotk"></span><span>Pick next ticket</span><span class="ok">done</span><span class="dim trunc">PROJ-16 · stacks on PROJ-15 (PR #1, fl0/proj-15 @ 9e1c4a2)</span><span class="dim">2s</span></div>
+      <div class="lrow"><span class="dotk"></span><span>Worktree</span><span class="ok">done</span><span class="dim trunc">fl0/proj-16 from origin/fl0/proj-15 @ 9e1c4a2</span><span class="dim">11s</span></div>
+      <div class="lrow"><span class="dotk run"></span><span>Build</span><span class="pri">running</span><span class="dim trunc">editing src/export/button.tsx</span><span class="dim">8m</span></div>
+      <div class="lrow"><span class="dotk todo"></span><span>Publish PR</span><span class="faint">waiting</span><span class="dim trunc">opens against fl0/proj-15</span><span class="dim"></span></div>
+      <div class="lrow"><span class="dotk todo"></span><span>Review</span><span class="faint">waiting</span><span class="dim trunc">diffs against origin/fl0/proj-15</span><span class="dim"></span></div>
+    </main></div></section>
+<h2><code>02-queue-stacks-on</code> The queue: a ticket that will stack shows ⤴ stacks on PROJ-15 and is ready; a ticket still blocked keeps 🔒</h2>
+<section class="screen" data-shot="02-queue-stacks-on">
+  <header class="nav"><span class="logo">fl0</span><span class="folder">~/acme/widgets</span><span class="tab ">Runs</span><span class="tab on">Flows</span><span class="tab">Logs</span><span class="sp"></span><span class="badge sm ghost">sam</span></header>
+  <div class="body">
+    <aside class="side" style="width:320px"><div class="sechd">Flows</div><div class="rrow sel"><div class="grow"><div class="t">fl0-ticket-to-pr</div><div class="m">queue · PROJ · build-bot</div></div></div><div class="rrow"><div class="grow"><div class="t">pr-review</div><div class="m">github · pull request</div></div></div><div class="rrow"><div class="grow"><div class="t">fl0-pr-merge</div><div class="m">github · approved</div></div></div></aside>
+    <div class="cv dots"></div>
+    <aside class="insp"><div class="row"><h2 style="font-size:16px" class="grow">fl0-ticket-to-pr</h2><span class="badge sm okl">on</span></div><div class="itabs"><span class="on">Flow</span><span>Versions</span><span>Runs</span></div>
+      <section class="card" style="padding:10px 12px;background:var(--b1)"><div class="xs b dim" style="text-transform:uppercase;margin-bottom:4px">Up next</div>
+        <div class="qrow"><span class="n">1</span><a class="lnk mono">PROJ-21</a><span class="trunc grow">Rate-limit the search API</span></div>
+        <div class="qrow"><span class="n">2</span><a class="lnk mono">PROJ-16</a><span class="trunc grow">Add an Export button</span><span class="stk sm" title="PROJ-15 is in review with PR #1; PROJ-16 will be built on fl0/proj-15">⤴ stacks on <a>PROJ-15</a></span></div>
+        <div class="qrow" style="color:color-mix(in oklab,var(--bc) 70%,transparent)"><span class="n">🔒</span><a class="lnk mono">PROJ-18</a><span class="trunc grow">Import orders from CSV</span><span class="badge sm warn">blocked by <a class="lnk mono">PROJ-17</a></span></div>
+        <div class="qrow" style="color:color-mix(in oklab,var(--bc) 70%,transparent)"><span class="n">🔒</span><a class="lnk mono">PROJ-19</a><span class="trunc grow">Schedule exports</span><span class="badge sm warn">blocked by <a class="lnk mono">PROJ-16</a></span></div>
+      </section>
+      <div class="tip" style="position:relative;max-width:none;margin-top:-2px;--ax:300px">PROJ-15 is In Review with PR #1, so PROJ-16 will be built on <span class="mono">fl0/proj-15</span> and its PR will target it.</div>
+      <div class="xs dim">PROJ-18 waits: PROJ-17 is still in progress, with no PR to stack on. PROJ-19 waits: PROJ-16 is itself stacked, and a stack goes one level deep.</div>
+    </aside>
+  </div></section>
+<h2><code>03-runs-list-stack</code> The Runs list: a stacked badge on a stacked Run, and a stack's Runs grouped under their base</h2>
+<section class="screen" data-shot="03-runs-list-stack">
+  <header class="nav"><span class="logo">fl0</span><span class="folder">~/acme/widgets</span><span class="tab on">Runs</span><span class="tab ">Flows</span><span class="tab">Logs</span><span class="sp"></span><span class="badge sm ghost">sam</span></header>
+  <div class="body">
+    <aside class="side" style="width:520px">
+      <div class="sechd">Runs<span class="row" style="gap:6px;text-transform:none;font-weight:500"><span class="seg sm"><span class="on">Stacks</span><span>Flat</span></span></span></div>
+      <div class="rrow"><span class="lead"><span class="dotk run"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-21</span><span class="trunc">Rate-limit the search API</span></div><div class="m">fl0-ticket-to-pr · running · 4m</div></div><span class="m">$0.40</span></div>
+      <div class="stackhd">▾ ⤴ Stack · PROJ-15 <span class="faint" style="font-weight:500">3 Runs · 2 PRs</span></div>
+      <div class="rrow"><span class="lead"><span class="dotk warn"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-15</span><span class="trunc">Export orders as CSV</span><span class="badge sm ghost">base</span></div><div class="m">fl0-ticket-to-pr · in review · <a class="lnk">PR #1</a> → main · 40m ago</div></div><span class="m">$3.10</span></div>
+      <div class="nest">
+        <div class="rrow sel"><span class="lead"><span class="dotk run"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-16</span><span class="trunc">Add an Export button</span><span class="stk sm">⤴ on PROJ-15 #1</span></div><div class="m">fl0-ticket-to-pr · running · PR #2 → fl0/proj-15 · 12m</div></div><span class="m">$1.84</span></div>
+        <div class="rrow"><span class="lead"><span class="dotk"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-16</span><span class="trunc">pr-review of PR #2</span><span class="stk sm">⤴ on PROJ-15 #1</span></div><div class="m">pr-review · approved · diffed against fl0/proj-15 · 2m</div></div><span class="m">$0.62</span></div>
+      </div>
+      <div class="stackhd" style="color:var(--dim)">▸ ⤴ Stack · PROJ-10 <span class="faint" style="font-weight:500">4 Runs · merged</span></div>
+      <div class="rrow"><span class="lead"><span class="dotk"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-12</span><span class="trunc">Paginate search results</span></div><div class="m">fl0-ticket-to-pr · succeeded · 1h ago</div></div><span class="m">$2.25</span></div>
+      <div class="rrow"><span class="lead"><span class="dotk err"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-9</span><span class="trunc">Fix the date filter</span></div><div class="m">pr-review · failed · 2h ago</div></div><span class="m">$0.80</span></div>
+    </aside>
+    <main class="grow col">
+      <div class="hdr"><span class="badge pril">running</span><span class="dim">fl0-ticket-to-pr</span><span class="b">PROJ-16 Add an Export button</span><span class="stk"><span>⤴ on</span><a>PROJ-15</a><a>#1</a></span><span class="sp"></span><span class="dim sm">started 12m ago · 12m 40s</span><div style="width:150px" class="col"><div class="row xs dim"><span>$1.84</span><span class="sp"></span><span>$8</span></div><div class="meter thin"><i style="width:23%"></i></div></div><span class="btn sm"><span>↻</span>Retry</span></div>
+      <div class="ltabs"><span class="on">Logs</span><span>Flow</span></div>
+      <div class="lrow dim xs" style="font-weight:600"><span></span><span>Node</span><span>Status</span><span>Output</span><span>Time</span></div>
+      <div class="lrow"><span class="dotk"></span><span>Pick next ticket</span><span class="ok">done</span><span class="dim trunc">PROJ-16 · stacks on PROJ-15 (PR #1, fl0/proj-15 @ 9e1c4a2)</span><span class="dim">2s</span></div>
+      <div class="lrow"><span class="dotk"></span><span>Worktree</span><span class="ok">done</span><span class="dim trunc">fl0/proj-16 from origin/fl0/proj-15 @ 9e1c4a2</span><span class="dim">11s</span></div>
+      <div class="lrow"><span class="dotk run"></span><span>Build</span><span class="pri">running</span><span class="dim trunc">editing src/export/button.tsx</span><span class="dim">8m</span></div>
+      <div class="lrow"><span class="dotk todo"></span><span>Publish PR</span><span class="faint">waiting</span><span class="dim trunc">opens against fl0/proj-15</span><span class="dim"></span></div>
+      <div class="lrow"><span class="dotk todo"></span><span>Review</span><span class="faint">waiting</span><span class="dim trunc">diffs against origin/fl0/proj-15</span><span class="dim"></span></div>
+      <div class="xs dim" style="padding:14px 20px">Stacks groups each base with the Runs stacked on it, by ticket; Flat lists every Run by time, each stacked one still badged ⤴. A merged stack starts folded.</div>
+    </main></div></section>
+<h2><code>04-base-merged</code> The base merged: PR #2 now targets main, with main merged in</h2>
+<section class="screen" data-shot="04-base-merged">
+  <header class="nav"><span class="logo">fl0</span><span class="folder">~/acme/widgets</span><span class="tab on">Runs</span><span class="tab ">Flows</span><span class="tab">Logs</span><span class="sp"></span><span class="badge sm ghost">sam</span></header>
+  <div class="body">
+    <aside class="side" style="width:360px">
+      <div class="sechd">Runs<span class="row" style="gap:6px;text-transform:none;font-weight:500"><span class="seg sm"><span class="on">Stacks</span><span>Flat</span></span></span></div>
+      <div class="rrow"><span class="lead"><span class="dotk run"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-21</span><span class="trunc">Rate-limit the search API</span></div><div class="m">fl0-ticket-to-pr · running · 4m</div></div></div>
+      <div class="stackhd">⤴ Stack · PROJ-15 <span class="faint" style="font-weight:500">2 Runs</span></div>
+      <div class="rrow"><span class="lead"><span class="dotk warn"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-15</span><span class="trunc">Export orders as CSV</span></div><div class="m row">fl0-ticket-to-pr · merged · <a class="lnk">PR #1</a> → main</div></div></div>
+      <div class="nest"><div class="rrow sel"><span class="lead"><span class="dotk "></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-16</span><span class="trunc">Add an Export button</span></div><div class="m row">fl0-ticket-to-pr · PR #2 → main <span class="stk sm">⤴ on PROJ-15 #1</span></div></div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-12</span><span class="trunc">Paginate search results</span></div><div class="m">fl0-ticket-to-pr · succeeded · 1h ago</div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk err"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-9</span><span class="trunc">Fix the date filter</span></div><div class="m">pr-review · failed · 2h ago</div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-8</span><span class="trunc">Drop the legacy importer</span></div><div class="m">fl0-pr-merge · succeeded · 3h ago</div></div></div>
+    </aside>
+    <main class="grow col">
+      <div class="hdr"><span class="badge okl">succeeded</span><span class="dim">fl0-ticket-to-pr</span><span class="b">PROJ-16 Add an Export button</span><span class="stk" style="opacity:.75">⤴ was on <a>PROJ-15</a> <a>#1</a> · now → main</span><span class="sp"></span><span class="dim sm">started 12m ago · 12m 40s</span><div style="width:150px" class="col"><div class="row xs dim"><span>$1.84</span><span class="sp"></span><span>$8</span></div><div class="meter thin"><i style="width:23%"></i></div></div><span class="btn sm"><span>↻</span>Retry</span></div>
+      <div style="padding:12px 20px 0"><div class="alert info"><span>ⓘ</span><span><b>PR #1 merged.</b> fl0-pr-merge pointed PR #2 at <span class="mono">main</span> and merged main into <span class="mono">fl0/proj-16</span> (<a class="lnk mono">c41d07e</a>), cleanly. Its checks run again.</span></div></div>
+      <div class="ltabs" style="margin-top:12px"><span class="on">Logs</span><span>Flow</span></div>
+      <div class="lrow"><span class="dotk"></span><span>Publish PR</span><span class="ok">done</span><span class="dim trunc">opened #2 against fl0/proj-15</span><span class="dim">20s</span></div>
+      <div class="lrow"><span class="dotk"></span><span>Review</span><span class="ok">done</span><span class="dim trunc">approved · diffed against origin/fl0/proj-15</span><span class="dim">3m</span></div>
+    </main></div></section>
+<h2><code>05-restack-conflict</code> The base merged but main doesn't merge into PR #2 cleanly: the ticket goes back with a finding</h2>
+<section class="screen" data-shot="05-restack-conflict">
+  <header class="nav"><span class="logo">fl0</span><span class="folder">~/acme/widgets</span><span class="tab on">Runs</span><span class="tab ">Flows</span><span class="tab">Logs</span><span class="sp"></span><span class="badge sm ghost">sam</span></header>
+  <div class="body">
+    <aside class="side" style="width:360px">
+      <div class="sechd">Runs<span class="row" style="gap:6px;text-transform:none;font-weight:500"><span class="seg sm"><span class="on">Stacks</span><span>Flat</span></span></span></div>
+      <div class="rrow"><span class="lead"><span class="dotk run"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-21</span><span class="trunc">Rate-limit the search API</span></div><div class="m">fl0-ticket-to-pr · running · 4m</div></div></div>
+      <div class="stackhd">⤴ Stack · PROJ-15 <span class="faint" style="font-weight:500">2 Runs</span></div>
+      <div class="rrow"><span class="lead"><span class="dotk warn"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-15</span><span class="trunc">Export orders as CSV</span></div><div class="m row">fl0-ticket-to-pr · merged · <a class="lnk">PR #1</a> → main</div></div></div>
+      <div class="nest"><div class="rrow sel"><span class="lead"><span class="dotk err"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-16</span><span class="trunc">Add an Export button</span></div><div class="m row">fl0-ticket-to-pr · sent back <span class="stk sm">⤴ on PROJ-15 #1</span></div></div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-12</span><span class="trunc">Paginate search results</span></div><div class="m">fl0-ticket-to-pr · succeeded · 1h ago</div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk err"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-9</span><span class="trunc">Fix the date filter</span></div><div class="m">pr-review · failed · 2h ago</div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-8</span><span class="trunc">Drop the legacy importer</span></div><div class="m">fl0-pr-merge · succeeded · 3h ago</div></div></div>
+    </aside>
+    <main class="grow col">
+      <div class="hdr"><span class="badge errl">sent back</span><span class="dim">fl0-ticket-to-pr</span><span class="b">PROJ-16 Add an Export button</span><span class="stk">⤴ was on <a>PROJ-15</a> <a>#1</a> · now → main</span><span class="sp"></span><span class="dim sm">started 12m ago · 12m 40s</span><div style="width:150px" class="col"><div class="row xs dim"><span>$1.84</span><span class="sp"></span><span>$8</span></div><div class="meter thin"><i style="width:23%"></i></div></div><span class="btn sm"><span>↻</span>Retry</span></div>
+      <div style="padding:12px 20px 0"><div class="alert err"><span>✕</span><span><b>Merging main after PR #1 merged conflicts</b> in <span class="mono">src/export/csv.ts</span>. Nothing was pushed. PROJ-16 is back in Todo with that finding on PR #2; its next Run opens with the merge in progress to resolve.</span></div></div>
+      <div class="ltabs" style="margin-top:12px"><span class="on">Logs</span><span>Flow</span></div>
+      <div class="lrow"><span class="dotk"></span><span>Publish PR</span><span class="ok">done</span><span class="dim trunc">opened #2 against fl0/proj-15</span><span class="dim">20s</span></div>
+      <div class="lrow"><span class="dotk"></span><span>Review</span><span class="ok">done</span><span class="dim trunc">approved · diffed against origin/fl0/proj-15</span><span class="dim">3m</span></div>
+    </main></div></section>
+<h2><code>06-base-closed</code> The base was closed without merging: PR #2 goes back to draft and PROJ-16 to Blocked</h2>
+<section class="screen" data-shot="06-base-closed">
+  <header class="nav"><span class="logo">fl0</span><span class="folder">~/acme/widgets</span><span class="tab on">Runs</span><span class="tab ">Flows</span><span class="tab">Logs</span><span class="sp"></span><span class="badge sm ghost">sam</span></header>
+  <div class="body">
+    <aside class="side" style="width:360px">
+      <div class="sechd">Runs<span class="row" style="gap:6px;text-transform:none;font-weight:500"><span class="seg sm"><span class="on">Stacks</span><span>Flat</span></span></span></div>
+      <div class="rrow"><span class="lead"><span class="dotk run"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-21</span><span class="trunc">Rate-limit the search API</span></div><div class="m">fl0-ticket-to-pr · running · 4m</div></div></div>
+      <div class="stackhd">⤴ Stack · PROJ-15 <span class="faint" style="font-weight:500">2 Runs</span></div>
+      <div class="rrow"><span class="lead"><span class="dotk warn"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-15</span><span class="trunc">Export orders as CSV</span></div><div class="m row">fl0-ticket-to-pr · closed · <a class="lnk">PR #1</a></div></div></div>
+      <div class="nest"><div class="rrow sel"><span class="lead"><span class="dotk warn"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-16</span><span class="trunc">Add an Export button</span></div><div class="m row">fl0-ticket-to-pr · blocked <span class="stk sm">⤴ on PROJ-15 #1</span></div></div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-12</span><span class="trunc">Paginate search results</span></div><div class="m">fl0-ticket-to-pr · succeeded · 1h ago</div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk err"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-9</span><span class="trunc">Fix the date filter</span></div><div class="m">pr-review · failed · 2h ago</div></div></div>
+      <div class="rrow"><span class="lead"><span class="dotk"></span></span><div class="grow"><div class="t row"><span class="mono">PROJ-8</span><span class="trunc">Drop the legacy importer</span></div><div class="m">fl0-pr-merge · succeeded · 3h ago</div></div></div>
+    </aside>
+    <main class="grow col">
+      <div class="hdr"><span class="badge warnl">blocked</span><span class="dim">fl0-ticket-to-pr</span><span class="b">PROJ-16 Add an Export button</span><span class="stk" style="color:var(--warn);border-color:color-mix(in oklab,var(--warn) 45%,transparent);background:color-mix(in oklab,var(--warn) 10%,transparent)">⤴ on <a>PROJ-15</a> <a>#1</a> · closed</span><span class="sp"></span><span class="dim sm">started 12m ago · 12m 40s</span><div style="width:150px" class="col"><div class="row xs dim"><span>$1.84</span><span class="sp"></span><span>$8</span></div><div class="meter thin"><i style="width:23%"></i></div></div><span class="btn sm"><span>↻</span>Retry</span></div>
+      <div style="padding:12px 20px 0"><div class="alert warn"><span>⚠</span><span><b>PR #1 was closed without merging.</b> PR #2 is back to draft and PROJ-16 is Blocked. Point PR #2 at main by hand, or close it.</span></div></div>
+      <div class="ltabs" style="margin-top:12px"><span class="on">Logs</span><span>Flow</span></div>
+      <div class="lrow"><span class="dotk"></span><span>Publish PR</span><span class="ok">done</span><span class="dim trunc">opened #2 against fl0/proj-15</span><span class="dim">20s</span></div>
+      <div class="lrow"><span class="dotk"></span><span>Review</span><span class="ok">done</span><span class="dim trunc">approved · diffed against origin/fl0/proj-15</span><span class="dim">3m</span></div>
+    </main></div></section>
+</div></body></html>
