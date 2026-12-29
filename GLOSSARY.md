@@ -12,6 +12,10 @@ _Avoid_: Factory, software factory, pipeline, workflow
 One step of a **Flow**, of a fixed type: trigger, agent, script, gate, decision, store, human, subflow or end.
 _Avoid_: Step, task, block
 
+**Subflow**:
+A **Flow** with `kind: subflow`, which only another Flow runs, as a child Run of a subflow **Node**. It declares its inputs on its one manual trigger and its outputs on the Flow, and the parent reads only those, such as `{{nodes.review.output.approved}}` ([ADR 0031](docs/adr/0031-a-subflow-is-a-flow-with-declared-inputs-and-outputs.md)).
+_Avoid_: Child flow, sub-workflow, nested pipeline
+
 **Queued**:
 An agent **Node** that is ready to run but waiting for one of the folder's agent slots (`agents` in `fl0.yaml`). It isn't running yet, and nobody needs to answer it.
 _Avoid_: Pending, blocked

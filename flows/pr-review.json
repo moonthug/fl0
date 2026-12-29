@@ -1,7 +1,7 @@
 {
   "id": "pr-review",
   "name": "Review the PR",
-  "version": 1,
+  "version": 2,
   "policy": {
     "budgetUsd": 10,
     "minNodeUsd": 1,
@@ -173,9 +173,19 @@
       }
     },
     {
+      "id": "ticket-ok",
+      "label": "Ticket review approves?",
+      "x": 1692,
+      "y": 128,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.`post-review`.output.approved = true"
+    },
+    {
       "id": "code-review",
       "label": "Review code and tests",
-      "x": 1692,
+      "x": 2012,
       "y": 144,
       "join": "any",
       "type": "agent",
@@ -231,7 +241,7 @@
     {
       "id": "post-code",
       "label": "Post the code review",
-      "x": 2012,
+      "x": 2332,
       "y": 144,
       "join": "any",
       "type": "store",
@@ -261,7 +271,7 @@
     {
       "id": "gpt-review",
       "label": "Second opinion from ChatGPT",
-      "x": 1692,
+      "x": 2012,
       "y": 352,
       "join": "any",
       "type": "agent",
@@ -318,7 +328,7 @@
     {
       "id": "post-gpt",
       "label": "Post ChatGPT's review",
-      "x": 2012,
+      "x": 2332,
       "y": 368,
       "join": "any",
       "type": "store",
@@ -348,7 +358,7 @@
     {
       "id": "reviews",
       "label": "Code review approves?",
-      "x": 2348,
+      "x": 2668,
       "y": 144,
       "join": "all",
       "type": "decision",
@@ -358,7 +368,7 @@
     {
       "id": "scope",
       "label": "List changed files",
-      "x": 2684,
+      "x": 3004,
       "y": 144,
       "join": "any",
       "type": "script",
@@ -369,7 +379,7 @@
     {
       "id": "web",
       "label": "Touches the canvas?",
-      "x": 3020,
+      "x": 3340,
       "y": 96,
       "join": "any",
       "type": "decision",
@@ -379,7 +389,7 @@
     {
       "id": "browser-review",
       "label": "Review in the browser",
-      "x": 3372,
+      "x": 3692,
       "y": 144,
       "join": "any",
       "type": "agent",
@@ -443,7 +453,7 @@
     {
       "id": "shots",
       "label": "Upload the screenshots",
-      "x": 3692,
+      "x": 4012,
       "y": 144,
       "join": "any",
       "type": "store",
@@ -457,7 +467,7 @@
     {
       "id": "post-browser",
       "label": "Post the browser review",
-      "x": 4028,
+      "x": 4348,
       "y": 144,
       "join": "any",
       "type": "store",
@@ -487,9 +497,19 @@
       }
     },
     {
+      "id": "browser-ok",
+      "label": "Browser review approves?",
+      "x": 4648,
+      "y": 128,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.`post-browser`.output.approved = true"
+    },
+    {
       "id": "end-approved",
       "label": "Approved",
-      "x": 4328,
+      "x": 4968,
       "y": 272,
       "join": "any",
       "type": "end",
@@ -498,7 +518,7 @@
     {
       "id": "end-changes",
       "label": "Changes asked for",
-      "x": 4328,
+      "x": 4968,
       "y": 0,
       "join": "any",
       "type": "end",
@@ -519,19 +539,23 @@
       "port": "out"
     },
     {
-      "id": "review-pass",
+      "id": "post-review-ok",
       "from": "post-review",
+      "to": "ticket-ok",
+      "port": "out"
+    },
+    {
+      "id": "review-pass",
+      "from": "ticket-ok",
       "to": "code-review",
-      "port": "out",
-      "when": "output.approved = true",
+      "port": "yes",
       "label": "approved"
     },
     {
       "id": "review-pass-gpt",
-      "from": "post-review",
+      "from": "ticket-ok",
       "to": "gpt-review",
-      "port": "out",
-      "when": "output.approved = true",
+      "port": "yes",
       "label": "approved"
     },
     {
@@ -604,10 +628,9 @@
     },
     {
       "id": "review-changes",
-      "from": "post-review",
+      "from": "ticket-ok",
       "to": "end-changes",
-      "port": "out",
-      "when": "output.approved = false",
+      "port": "no",
       "label": "changes"
     },
     {
@@ -625,19 +648,23 @@
       "label": "no"
     },
     {
-      "id": "browser-pass",
+      "id": "post-browser-ok",
       "from": "post-browser",
+      "to": "browser-ok",
+      "port": "out"
+    },
+    {
+      "id": "browser-pass",
+      "from": "browser-ok",
       "to": "end-approved",
-      "port": "out",
-      "when": "output.approved = true",
+      "port": "yes",
       "label": "approved"
     },
     {
       "id": "browser-changes",
-      "from": "post-browser",
+      "from": "browser-ok",
       "to": "end-changes",
-      "port": "out",
-      "when": "output.approved = false",
+      "port": "no",
       "label": "changes"
     }
   ],
