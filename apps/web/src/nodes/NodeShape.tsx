@@ -1,5 +1,5 @@
 import type { NodeType } from "@fl0/graph"
-import { SHAPES, outline } from "./shapes.ts"
+import { SHAPES, outline, type ShapeKind } from "./shapes.ts"
 
 // Full class names, so Tailwind can see them: the type's hue as a 6% tint over the body and an 85% line.
 const tone: Record<NodeType, { fill: string; line: string }> = {
@@ -33,11 +33,12 @@ const FAILED_STROKE = 2
 // A running Node's own line dashes and marches; app.css moves it and stills it under reduced motion.
 const MARCH = { dash: { strokeDasharray: "7 4" }, className: "run-march" }
 
-type Props = { type: NodeType; width: number; height: number; stroke: number; radius?: number; selected?: boolean; invalid?: boolean; failed?: boolean; running?: boolean; className?: string }
+// `kind` is for a Node not drawn as its type's own symbol, as a switch.
+type Props = { type: NodeType; kind?: ShapeKind; width: number; height: number; stroke: number; radius?: number; selected?: boolean; invalid?: boolean; failed?: boolean; running?: boolean; className?: string }
 
 // A node type's flowchart symbol in its colour; the selection ring follows the shape, not a box around it.
-export function NodeShape({ type, width, height, stroke, radius = 0, selected = false, invalid = false, failed = false, running = false, className = "" }: Props) {
-  const { outline: path, details } = outline(SHAPES[type].kind, { width, height }, stroke, radius)
+export function NodeShape({ type, kind = SHAPES[type].kind, width, height, stroke, radius = 0, selected = false, invalid = false, failed = false, running = false, className = "" }: Props) {
+  const { outline: path, details } = outline(kind, { width, height }, stroke, radius)
   const colour = failed ? FAILED : tone[type]
   const line = [invalid ? FAIL_LINE : colour.line, running && MARCH.className].filter(Boolean).join(" ")
   // An End stays heavier than 2px when it fails, so it still differs from a trigger.

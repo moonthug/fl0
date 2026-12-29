@@ -190,12 +190,30 @@ export const GateNode = Base.extend({
   retry,
 }).superRefine(oneCommand)
 
+// The way out a switch takes when no case holds.
+export const OTHERWISE = "otherwise"
+
+export const SwitchCase = z.object({
+  id: Id.meta(fieldHelp([
+    "The case's name, and the port its edges leave on: lowercase letters, digits and dashes, starting with a letter.",
+    "`otherwise` is taken: every switch has it, for when no case holds.",
+  ], ["approved"])),
+  when: z.string().meta(fieldHelp([
+    "A JSONata expression over the run: `trigger`, `nodes.<id>.output`, `edges.<id>.traversals` and `run`. JSONata, not `{{…}}` templates.",
+    "The first case that is truthy is taken.",
+    "",
+    "`nodes.review.output.approved`",
+    "`$contains(nodes.update.output.stdout, \"conflicts\")`",
+  ], ["nodes.review.output.approved"])),
+})
+
 export const DecisionNode = Base.extend({
   type: z.literal("decision"),
-  mode: z.enum(["expr", "judge"]).meta(fieldHelp([
+  mode: z.enum(["expr", "switch", "judge"]).meta(fieldHelp([
     "How the decision is made.",
-    "`expr`: evaluates a JSONata expression.",
-    "`judge`: would have an agent weigh a rubric, but no executor runs judge decisions yet, so the node fails.",
+    "`expr`: a boolean. Evaluates a JSONata expression and leaves on yes or no.",
+    "`switch`: takes the first of its cases that holds, or `otherwise`.",
+    "`judge`: has a small Claude model weigh a rubric and choose yes or no.",
   ])),
   expr: z.string().optional().meta(fieldHelp([
     "For expr mode, a JSONata expression over the run: `trigger`, `nodes.<id>.output`, `edges.<id>.traversals` and `run`. JSONata, not `{{…}}` templates.",
@@ -206,8 +224,13 @@ export const DecisionNode = Base.extend({
     "`trigger.state = \"APPROVED\"`",
   ], ["nodes.review.output.approved"])),
   rubric: z.string().optional().meta(fieldHelp([
-    "For judge mode, what the judge would weigh to answer yes or no. Judge decisions don't run yet.",
+    "For judge mode, what the judge weighs to answer yes or no. Takes `{{…}}` templates.",
   ], ["Does the change do what the ticket asks, and nothing more?"])),
+  cases: z.array(SwitchCase).optional().meta(fieldHelp([
+    "For switch mode, the ways out, checked from the top. Each needs an edge, and so does `otherwise`.",
+    "A case whose edges have all been taken as often as their `maxTraversals` allows is skipped, so a loop's limit is all it needs to stop going round.",
+    "The node's output is `{ choice }`, the id of the case taken or `otherwise`.",
+  ], [[{ id: "approved", when: "nodes.review.output.approved" }]])),
 })
 
 export const StoreNode = Base.extend({
@@ -338,7 +361,7 @@ export const Edge = z.object({
   ])),
   to: z.string().meta(fieldHelp(["The id of the node the edge leads to."])),
   port: z.string().optional().meta(fieldHelp([
-    "Which of its source's ways out the edge leaves on, set by the handle it was drawn from: a gate's `pass` or `fail`, a decision's `yes` or `no`, a human node's `answered` or `timeout`, or `out`.",
+    "Which of its source's ways out the edge leaves on, set by the handle it was drawn from: a gate's `pass` or `fail`, a decision's `yes` or `no`, or the case a switch takes, a human node's `answered` or `timeout`, or `out`.",
     "To move it, draw the edge again from the other handle.",
   ])),
   // Kept only on a node's old failure edge, so validation can refuse it by name: no node has an error port.
@@ -355,7 +378,7 @@ export const Edge = z.object({
   ], ["output.approved = true"])),
   maxTraversals: z.number().int().positive().optional().meta(fieldHelp([
     "The most times a run may take this edge, such as a rework loop's limit. Left out, there is no limit.",
-    "Needing it once more stops the run as stuck, taking its error edge if it has one.",
+    "Needing it once more stops the run as stuck, taking its error edge if it has one. A switch moves on to its next case instead.",
     "A loop needs one edge with a limit; `3` lets a failed gate send work back three times.",
   ], [3])),
   label: z.string().optional().meta(fieldHelp(["Text shown on the edge on the canvas. The engine ignores it."], ["changes asked"])),
@@ -461,6 +484,8 @@ export type RetryPolicy = z.infer<typeof Retry>
 export type HumanChannel = z.infer<typeof HumanChannel>
 export type FlowWorkspace = z.infer<typeof Workspace>
 export type NodeType = FlowNode["type"]
+export type DecisionMode = z.infer<typeof DecisionNode>["mode"]
+export type SwitchCase = z.infer<typeof SwitchCase>
 export const NODE_TYPES = Node.options.map(o => o.shape.type.value) as NodeType[]
 // The node types that take a retry policy.
 export const RETRY_TYPES = Node.options.filter(o => "retry" in o.shape).map(o => o.shape.type.value) as NodeType[]
@@ -481,7 +506,7 @@ export const PORTS: Record<NodeType, readonly Port[]> = {
   store: [out],
   subflow: [out],
   gate: [{ id: "pass", kind: "branch", label: "pass" }, { id: "fail", kind: "branch", label: "fail" }],
-  // In expr mode, yes when the output is truthy in JSONata's $boolean sense, else no; in judge mode, whichever the model chose.
+  // In expr mode, yes when the output is truthy in JSONata's $boolean sense, else no; in judge mode, whichever the model chose. A switch has its cases instead: see portsOf.
   decision: [{ id: "yes", kind: "branch", label: "yes" }, { id: "no", kind: "branch", label: "no" }],
   human: [{ id: "answered", kind: "out", label: "answered" }, { id: "timeout", kind: "timeout", label: "timeout" }],
   // An End closes its branch, so it has no way out.
@@ -491,8 +516,18 @@ export const PORTS: Record<NodeType, readonly Port[]> = {
 // The run's one way out, so its kind is out; the id says it is for errors.
 export const RUN_PORTS: readonly Port[] = [{ id: "error", kind: "out", label: "error" }]
 
-export function portsOf(type: NodeType | typeof RUN_SOURCE): readonly Port[] {
-  return type === RUN_SOURCE ? RUN_PORTS : PORTS[type]
+// What a node's ports depend on: its type and, for a decision, whether it is a switch.
+export type PortSource = { type: NodeType; mode?: DecisionMode; cases?: readonly { id: string }[] }
+
+export function isSwitch(node: PortSource): boolean {
+  return node.type === "decision" && node.mode === "switch"
+}
+
+// A node's out ports, the first its default: a switch's are its cases in order, then otherwise; any other's are its type's.
+export function portsOf(node: PortSource): readonly Port[] {
+  if (!isSwitch(node)) return PORTS[node.type]
+
+  return [...(node.cases ?? []).map(c => c.id), OTHERWISE].map(id => ({ id, kind: "branch", label: id }))
 }
 
 // An edge's port, with its source's default filled in; undefined when the source is unknown or has no ports.
@@ -501,7 +536,7 @@ export function portOf(edge: Pick<FlowEdge, "from" | "port">, flow: Pick<Flow, "
   if (edge.from === RUN_SOURCE) return RUN_PORTS[0]!.id
   const node = flow.nodes.find(n => n.id === edge.from)
 
-  return node && PORTS[node.type][0]?.id
+  return node && portsOf(node)[0]?.id
 }
 
 // The ways a decision's `when` tests for false; spacing may vary only where JSONata allows it.

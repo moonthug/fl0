@@ -16,9 +16,10 @@ const MARKER_HEIGHT = 24
 // The marker's drawn width, near enough to find the column its Edge drops down.
 const MARKER_WIDTH = 80
 
+// `floor` is the lowest line it must also pass beneath, such as a switch's way back.
 // Along the bottom of the whole Flow, so the Edge crosses none of its Nodes and never threads between its rows.
-export function runRoute(marker: Point, target: Box, nodes: readonly Box[]): RunRoute {
-  const below = Math.max(marker.y + MARKER_HEIGHT, ...nodes.map(n => n.y + n.height + (n.loop ? LOOP_DROP : 0))) + RUN_CLEAR
+export function runRoute(marker: Point, target: Box, nodes: readonly Box[], floor = -Infinity): RunRoute {
+  const below = Math.max(marker.y + MARKER_HEIGHT, floor, ...nodes.map(n => n.y + n.height + (n.loop ? LOOP_DROP : 0))) + RUN_CLEAR
   const hopY = target.y + target.height + RUN_CLEAR / 2
   const others = nodes.filter(n => n !== target)
   const pad = RUN_CLEAR / 2

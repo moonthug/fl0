@@ -1,8 +1,8 @@
-import type { FlowNode, NodeType } from "@fl0/graph"
+import { isSwitch, portsOf, type FlowNode, type NodeType, type PortSource } from "@fl0/graph"
 import { linesOf } from "./textLines.ts"
 
 // The standard flowchart symbol for each Node type, so a Flow reads as a flow diagram.
-export type ShapeKind = "terminator" | "process" | "preparation" | "decision" | "cylinder" | "manual" | "predefined"
+export type ShapeKind = "terminator" | "process" | "preparation" | "decision" | "switch" | "cylinder" | "manual" | "predefined"
 
 export const SHAPES: Record<NodeType, { kind: ShapeKind }> = {
   trigger: { kind: "terminator" },
@@ -16,10 +16,14 @@ export const SHAPES: Record<NodeType, { kind: ShapeKind }> = {
   end: { kind: "terminator" },
 }
 
+// What a Node is drawn as: its type's symbol, but a switch is a card, as a diamond has no room for a row per case.
+export const shapeOf = (node: PortSource): ShapeKind => (isSwitch(node) ? "switch" : SHAPES[node.type].kind)
+
 // A box's corner radius at node size, so an agent and a script, both a process, differ without colour.
 export const CORNER: Partial<Record<NodeType, number>> = { agent: 14, script: 3, subflow: 5 }
 
 export type Size = { width: number; height: number }
+type Drawn = PortSource & Pick<FlowNode, "label">
 
 // Each shape's size for a short name; none is wider than 200px on the shipped Flows' 300px grid.
 // A decision is a small diamond in the middle of its box, which keeps room at its sides for the name above it.
@@ -28,6 +32,7 @@ export const SIZE: Record<ShapeKind, Size> = {
   process: { width: 188, height: 80 },
   preparation: { width: 196, height: 80 },
   decision: { width: 176, height: 80 },
+  switch: { width: 192, height: 128 },
   cylinder: { width: 188, height: 80 },
   manual: { width: 200, height: 80 },
   predefined: { width: 196, height: 80 },
@@ -39,7 +44,13 @@ type Step = { height: number; lines: number }
 const STEPS: Step[] = [{ height: 80, lines: 2 }, { height: 112, lines: 4 }]
 // A decision's name is outside its diamond, so it never grows.
 const DIAMOND_STEPS: Step[] = [{ height: 80, lines: 4 }]
-export const stepsOf = (kind: ShapeKind): Step[] => (kind === "decision" ? DIAMOND_STEPS : STEPS)
+// A switch's heights are its header's: its rows come below.
+const SWITCH_STEPS: Step[] = [{ height: 64, lines: 2 }, { height: 96, lines: 4 }]
+export const stepsOf = (kind: ShapeKind): Step[] => (kind === "decision" ? DIAMOND_STEPS : kind === "switch" ? SWITCH_STEPS : STEPS)
+
+// Two grid squares a row, so each case's Edge leaves on the grid and can run straight to a Node on it.
+export const ROW = 32
+const SWITCH_CORNER = 10
 
 // How tall a Node is drawn, and the lines of name it shows: the first step its whole name fits, else the tallest.
 export function fit(kind: ShapeKind, label: string): Step {
@@ -48,17 +59,21 @@ export function fit(kind: ShapeKind, label: string): Step {
   return steps.find(s => linesOf(label, face(kind, s.height).text.width) <= s.lines) ?? steps.at(-1)!
 }
 
-export function nodeSize(node: Pick<FlowNode, "type" | "label">): Size {
-  const { kind } = SHAPES[node.type]
+export function nodeSize(node: Drawn): Size {
+  const kind = shapeOf(node)
+  const { height } = fit(kind, node.label)
 
-  return { width: SIZE[kind].width, height: fit(kind, node.label).height }
+  return { width: SIZE[kind].width, height: kind === "switch" ? height + ROW * portsOf(node).length : height }
 }
+
+// Where a switch's nth row starts, from its card's top.
+export const rowTop = (node: Drawn, index: number) => fit("switch", node.label).height + ROW * index
 
 // From a Node's saved y down to its middle, where its Edges meet it: whole grid squares, so a Node on the grid has its middle on it too, however tall it is drawn.
 export const middleOf = (type: NodeType) => (type === "decision" ? 48 : 32)
 
 // How far above its saved y a Node is drawn: it grows from its middle, so a longer name never bends an Edge that was straight.
-export function rise(node: Pick<FlowNode, "type" | "label">): number {
+export function rise(node: Drawn): number {
   return nodeSize(node).height / 2 - middleOf(node.type)
 }
 
@@ -88,8 +103,8 @@ const DETAIL_LINE = 14
 const DIAMOND_NAME = { inset: 8, gap: 6 }
 
 // The room a decision's name takes above its diamond, or below it when its no leaves from the top.
-export function nameRoom(node: Pick<FlowNode, "type" | "label">): number {
-  if (node.type !== "decision") return 0
+export function nameRoom(node: Drawn): number {
+  if (shapeOf(node) !== "decision") return 0
   const { text } = face("decision")
 
   return Math.min(linesOf(node.label, text.width), fit("decision", node.label).lines) * NAME_LINE + DIAMOND_NAME.gap
@@ -99,6 +114,7 @@ export function nameRoom(node: Pick<FlowNode, "type" | "label">): number {
 const TEXT_RIGHT: Record<Exclude<ShapeKind, "decision">, number> = {
   terminator: 26,
   process: CHIP_INSET,
+  switch: CHIP_INSET,
   cylinder: CHIP_INSET,
   predefined: BAR + CHIP_INSET,
   // A gate's pass is named 12px in from its point, and its fail beside the handle at three quarters of its width.
@@ -108,7 +124,8 @@ const TEXT_RIGHT: Record<Exclude<ShapeKind, "decision">, number> = {
 }
 
 // Where a Node's chip and text sit in its shape at one of its heights: the one geometry NodeCard draws and the tests check.
-export function face(kind: ShapeKind, height = SIZE[kind].height): Face {
+// A switch's is in its header, so its height here is the header's.
+export function face(kind: ShapeKind, height = stepsOf(kind)[0]!.height): Face {
   const { width } = SIZE[kind]
   const nameHeight = stepsOf(kind).find(s => s.height === height)!.lines * NAME_LINE
   if (kind === "decision") {
@@ -182,6 +199,8 @@ export function outline(kind: ShapeKind, size: Size, stroke: number, radius = 0)
   switch (kind) {
     case "process":
       return { outline: box(l, t, r, b, radius), details: [] }
+    case "switch":
+      return { outline: box(l, t, r, b, SWITCH_CORNER), details: [] }
     case "predefined":
       return {
         outline: box(l, t, r, b, radius),
@@ -230,9 +249,10 @@ export function contains(kind: ShapeKind, size: Size, p: Point, radius = 0): boo
 
   switch (kind) {
     case "process":
+    case "switch":
     case "predefined": {
       // In a corner's square, the point must lie within the corner's arc.
-      const c = clamp(radius, w, h)
+      const c = clamp(kind === "switch" ? SWITCH_CORNER : radius, w, h)
       const dx = Math.max(c - p.x, p.x - (w - c), 0)
       const dyc = Math.max(c - p.y, p.y - (h - c), 0)
       return dx === 0 || dyc === 0 || Math.hypot(dx, dyc) <= c

@@ -1,4 +1,4 @@
-import type { Flow, FlowNode } from "./schema.ts"
+import { isSwitch, portsOf, type Flow, type FlowNode } from "./schema.ts"
 
 export type JsonSchema = Record<string, unknown>
 
@@ -95,6 +95,7 @@ export function outputSchemaOf(node: FlowNode, catalog: OutputCatalog = {}): Jso
     case "store": return catalog[node.adapter]?.ops[node.op]
     // A trigger node passes its payload on as its output.
     case "trigger": return triggerSchemaOf(node, catalog)
+    case "decision": return isSwitch(node) ? { type: "object", properties: { choice: { enum: portsOf(node).map(p => p.id) } }, required: ["choice"] } : undefined
     default: return undefined
   }
 }
