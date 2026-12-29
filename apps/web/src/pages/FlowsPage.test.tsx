@@ -16,7 +16,7 @@ const setEnabled = vi.fn<(id: string, enabled: boolean) => Promise<SwitchResult>
 const readFlow = vi.fn<(id: string) => Promise<FlowEntry>>()
 const agentSlots = vi.fn<() => Promise<AgentSlotsInUse>>()
 vi.mock("../lib/api.ts", () => ({
-  api: { flowStats: (d: Period) => flowStats(d), flows: () => listed(), setEnabled: (id: string, on: boolean) => setEnabled(id, on), flow: (id: string) => readFlow(id), catalog: async () => ({}), flowQueue: async () => ({ queue: null }), agentSlots: () => agentSlots() },
+  api: { flowStats: (d: Period) => flowStats(d), flows: () => listed(), setEnabled: (id: string, on: boolean) => setEnabled(id, on), flow: (id: string) => readFlow(id), catalog: async () => ({}), agentSlots: () => agentSlots() },
 }))
 let runs: RunSummary[] = []
 vi.mock("../lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
