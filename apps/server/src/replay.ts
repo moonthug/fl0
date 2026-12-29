@@ -1,5 +1,5 @@
-import { Engine, type Executor, type Executors, MemoryEventLog, endOf, type NodeResult, type RunEvent, type RunStatus, type Stamped, type Workspace, type Workspaces } from "@fl0/engine"
-import { PORTS, type Flow } from "@fl0/graph"
+import { basicExecutors, Engine, type Executor, type Executors, MemoryEventLog, endOf, type NodeResult, type RunEvent, type RunStatus, type Stamped, type Workspace, type Workspaces } from "@fl0/engine"
+import { PORTS, type Flow, type FlowNode } from "@fl0/graph"
 
 // Both paths as lines in the order they happened: `node <id>`, `edge <id> #<traversal>`, `run failed over`, and last `finished <status>`.
 export type ReplayReport = { recorded: string[]; replayed: string[]; divergence?: string }
@@ -101,6 +101,9 @@ function divergenceOf(recorded: Folded, replayed: Folded): string | undefined {
 
 export const retriedReason = (runId: string) => `run ${runId} was retried, so its path has two passes; replay compares one`
 
+// A decision made from the Run's data alone costs nothing to make again, so a changed condition shows; a judge keeps its recorded answer.
+const decidesAgain = (node: FlowNode): node is FlowNode & { type: "decision" } => node.type === "decision" && node.mode !== "judge"
+
 // Runs a finished Run's recorded results through the Flow in a fresh engine: no node does anything, and nothing is spent.
 export async function replayRun(flow: Flow, events: Stamped[]): Promise<ReplayReport> {
   const id = events[0]?.runId ?? "?"
@@ -114,7 +117,7 @@ export async function replayRun(flow: Flow, events: Stamped[]): Promise<ReplayRe
   const stop = new AbortController()
   const timingOut = new Set<string>()
   const executor: Executor = {
-    run: async node => {
+    run: async (node, ctx, signal) => {
       const result = recorded.results.get(node.id)?.shift()
       if (!result) {
         // Nothing after this could be compared, so the replay ends here; the step it leaves is the divergence.
@@ -124,6 +127,8 @@ export async function replayRun(flow: Flow, events: Stamped[]): Promise<ReplayRe
       }
       if (result.stops) stop.abort(recorded.reason ?? "aborted")
       if (result.kind === "timed-out") timingOut.add(node.id)
+
+      if (result.kind === "finished" && decidesAgain(node)) return basicExecutors.decision!.run(node, ctx, signal)
 
       // A waiting node logs no result, as a node the recorded Run was stopped at has none.
       return result.kind === "timed-out" || result.kind === "stopped" ? { kind: "waiting", until: new Date(0) } : result

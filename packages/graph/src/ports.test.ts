@@ -33,13 +33,12 @@ const expected: Record<string, Record<string, Row>> = {
     "board-review-end-linked": { port: "out" },
     "gates-publish": { port: "pass" },
     "publish-review": { port: "out" },
-    "review-fail": { port: "out", when: "output.output.`post-review`.approved = false and edges.`review-fail`.traversals < 2" },
-    "review-out": { port: "out", when: "output.output.`post-review`.approved = false and edges.`review-fail`.traversals >= 2" },
-    "reviews-fail": { port: "out", when: "output.output.`post-review`.approved = true and output.output.`post-code`.approved = false and edges.`reviews-fail`.traversals < 2" },
-    "reviews-out": { port: "out", when: "output.output.`post-review`.approved = true and output.output.`post-code`.approved = false and edges.`reviews-fail`.traversals >= 2" },
-    "browser-fail": { port: "out", when: "output.output.`post-browser`.approved = false and edges.`browser-fail`.traversals < 2" },
-    "browser-out": { port: "out", when: "output.output.`post-browser`.approved = false and edges.`browser-fail`.traversals >= 2" },
-    "review-pass": { port: "out", when: "output.output.`post-review`.approved = true and output.output.`post-code`.approved = true and $not(output.output.`post-browser`.approved = false)" },
+    "review-verdict": { port: "out" },
+    "review-fail": { port: "ticket-changes" },
+    "review-out": { port: "otherwise" },
+    "reviews-fail": { port: "code-changes" },
+    "browser-fail": { port: "browser-changes" },
+    "review-pass": { port: "approved" },
     "ready-pr-board-review": { port: "out" },
     "ready-pr-ask-review": { port: "out" },
     "open-yes": { port: "yes" },
@@ -74,8 +73,9 @@ const expected: Record<string, Record<string, Row>> = {
     "conflicts-yes": { port: "yes" },
     "committer-branch": { port: "out" },
     "branch-update": { port: "out" },
-    "update-clean": { port: "out", when: '$contains(output.stdout, "merged")' },
-    "update-stuck": { port: "out", when: '$contains(output.stdout, "conflicts")' },
+    "update-merged": { port: "out" },
+    "update-clean": { port: "yes" },
+    "update-stuck": { port: "no" },
     "resolve-resolved": { port: "out" },
     "resolve-yes": { port: "yes" },
     "confirm-checks": { port: "out" },
@@ -83,9 +83,9 @@ const expected: Record<string, Record<string, Row>> = {
     "checks-pass": { port: "pass" },
     "checks-fail": { port: "fail" },
     "behind-moved": { port: "out" },
-    "moved-again": { port: "yes", when: "edges.`moved-again`.traversals < 3" },
-    "moved-out": { port: "yes", when: "edges.`moved-again`.traversals >= 3" },
-    "moved-no": { port: "no" },
+    "moved-again": { port: "moved" },
+    "moved-out": { port: "otherwise" },
+    "moved-no": { port: "still" },
     "push-head": { port: "out" },
     "head-merge": { port: "out" },
     "merge-ticket": { port: "out" },
@@ -161,13 +161,12 @@ const expected: Record<string, Record<string, Row>> = {
     "board-review-end-in-review": { port: "out" },
     "build-publish": { port: "out" },
     "publish-review": { port: "out" },
-    "review-fail": { port: "out", when: "output.output.`post-review`.approved = false and edges.`review-fail`.traversals < 2" },
-    "review-out": { port: "out", when: "output.output.`post-review`.approved = false and edges.`review-fail`.traversals >= 2" },
-    "reviews-fail": { port: "out", when: "output.output.`post-review`.approved = true and output.output.`post-code`.approved = false and edges.`reviews-fail`.traversals < 2" },
-    "reviews-out": { port: "out", when: "output.output.`post-review`.approved = true and output.output.`post-code`.approved = false and edges.`reviews-fail`.traversals >= 2" },
-    "browser-fail": { port: "out", when: "output.output.`post-browser`.approved = false and edges.`browser-fail`.traversals < 2" },
-    "browser-out": { port: "out", when: "output.output.`post-browser`.approved = false and edges.`browser-fail`.traversals >= 2" },
-    "review-pass": { port: "out", when: "output.output.`post-review`.approved = true and output.output.`post-code`.approved = true and $not(output.output.`post-browser`.approved = false)" },
+    "review-verdict": { port: "out" },
+    "review-fail": { port: "ticket-changes" },
+    "review-out": { port: "otherwise" },
+    "reviews-fail": { port: "code-changes" },
+    "browser-fail": { port: "browser-changes" },
+    "review-pass": { port: "approved" },
   },
   "pr-publish.json": {
     "start-committer": { port: "out" },
@@ -292,12 +291,11 @@ describe("PORTS", () => {
     ["gate", ["pass", "fail"]], ["decision", ["yes", "no"]], ["human", ["answered", "timeout"]], ["end", []],
   ] as const)("gives %s the ports %j, the first the default", (type, ids) => {
     expect(PORTS[type].map(p => p.id)).toEqual(ids)
-    expect(portsOf(type)).toBe(PORTS[type])
+    expect(portsOf({ type })).toBe(PORTS[type])
   })
 
   it("gives no node type an error port, and the run only that one", () => {
     expect(Object.values(PORTS).flat().map(p => p.id)).not.toContain("error")
-    expect(portsOf("run")).toBe(RUN_PORTS)
     expect(RUN_PORTS).toEqual([{ id: "error", kind: "out", label: "error" }])
   })
 

@@ -35,7 +35,7 @@ Every Node has `type`, `id` (the same rule as the Flow's id, and never `run`), `
 | `agent` | Claude does a piece of work | `prompt`, and `output`: a JSON Schema of what it must finish with | `out` |
 | `script` | Runs a command | `cmd`: a list of strings, the program then its arguments | `out` |
 | `gate` | Runs a command as a check | `cmd`, as for a script | `pass` when it exits 0, `fail` otherwise |
-| `decision` | Chooses one of two ways | `mode`: `expr` with `expr`, a JSONata expression; or `judge` with `rubric`, a question for Claude to judge | `yes` when the result is truthy, `no` otherwise |
+| `decision` | Chooses one way | `mode`: `expr` with `expr`, a JSONata expression; `judge` with `rubric`, a question for Claude to judge; or `switch` with `cases`, a list of `{ "id", "when" }` checked from the top, each `when` a JSONata expression | `yes` when the result is truthy, `no` otherwise; a `switch` has each case's `id`, then `otherwise`, and every one needs an Edge |
 | `store` | Reads from or writes to another system | `adapter`, `op`, and `args`, an object of strings | `out` |
 | `human` | Asks a person and waits for the answer | `channels`, `question`, `timeoutMin`; `options` to limit the answer | `answered`, and `timeout` when no answer came in time |
 | `subflow` | Runs another Flow as a child Run, and outputs its result. The child Flow can't wait on a person: a child Run that reaches a human Node is stopped and fails this node. Child Runs spend this Run's budget | `flow`: that Flow's id; `input`: what the child is triggered with; `each`: a list to run it once per item of, read in `input` as `{{item}}` | `out` |

@@ -4,7 +4,7 @@ import {
 } from "@xyflow/react"
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react"
 import { Eye, Plus, RotateCcw } from "lucide-react"
-import { Flow as FlowSchema, RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
+import { Flow as FlowSchema, RUN_SOURCE, validateFlow, type Flow } from "@fl0/graph"
 import { CanvasTools } from "../components/CanvasTools.tsx"
 import { DraftStatus } from "../components/DraftStatus.tsx"
 import { FlowSuggestPanel, type SuggestTarget } from "../components/FlowSuggestPanel.tsx"
@@ -20,7 +20,7 @@ import { SaveAsNewFlowDialog } from "../components/SaveAsNewFlowDialog.tsx"
 import type { VersionActions } from "../components/VersionsPanel.tsx"
 import type { VersionRef } from "../lib/versions.ts"
 import { api, type FlowEntry, type FlowSummary } from "../lib/api.ts"
-import { emptyFlow, newEdge, newNode, takeLayout, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
+import { draftNode, emptyFlow, newEdge, newNode, takeLayout, typeOf, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch, type PaletteKind } from "../lib/draft.ts"
 import { issueTargets, markedIssues, resolveTarget } from "../lib/issues.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "../lib/grid.ts"
 import { loadLastFlow, saveLastFlow } from "../lib/lastFlow.ts"
@@ -34,7 +34,7 @@ import { useZoomBand } from "../lib/zoom.ts"
 import { BendEdge, EdgeEditingContext, SmoothBendableEdge, type EdgeEditing } from "../edges/BendEdge.tsx"
 import { LoopEdge } from "../edges/LoopEdge.tsx"
 import { RunEdge } from "../edges/RunEdge.tsx"
-import { middleOf, rise, SHAPES, SIZE } from "../nodes/shapes.ts"
+import { middleOf, nodeSize, rise } from "../nodes/shapes.ts"
 import { NodeCard } from "../nodes/NodeCard.tsx"
 import { RunMarker } from "../nodes/RunMarker.tsx"
 
@@ -366,27 +366,27 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
     draft.connect(newEdge(draft.flow, source, target, sourceHandle))
   }
 
-  function addAt(type: NodeType, screen: { x: number; y: number }) {
+  function addAt(kind: PaletteKind, screen: { x: number; y: number }) {
     const at = screenToFlowPosition(screen)
     // Centred on the pointer.
-    const { width } = SIZE[SHAPES[type].kind]
-    const { x, y } = dropPosition({ x: at.x - width / 2, y: at.y - middleOf(type) }, snapNow)
-    const node = newNode(draft.flow, type, x, y)
+    const { width } = nodeSize(draftNode(kind))
+    const { x, y } = dropPosition({ x: at.x - width / 2, y: at.y - middleOf(typeOf(kind)) }, snapNow)
+    const node = newNode(draft.flow, kind, x, y)
     draft.addNode(node)
     setSelection({ kind: "node", id: node.id })
   }
 
   function onDrop(e: DragEvent) {
-    const type = e.dataTransfer.getData(NODE_DRAG_TYPE) as NodeType
-    if (!type) return
+    const kind = e.dataTransfer.getData(NODE_DRAG_TYPE) as PaletteKind
+    if (!kind) return
     e.preventDefault()
-    addAt(type, { x: e.clientX, y: e.clientY })
+    addAt(kind, { x: e.clientX, y: e.clientY })
   }
 
-  function addInView(type: NodeType) {
+  function addInView(kind: PaletteKind) {
     const box = canvas.current?.getBoundingClientRect()
     if (!box) return
-    addAt(type, { x: box.left + box.width / 2, y: box.top + box.height / 2 })
+    addAt(kind, { x: box.left + box.width / 2, y: box.top + box.height / 2 })
   }
 
   return (

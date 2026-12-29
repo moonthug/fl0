@@ -2,8 +2,8 @@ import { tmpdir } from "node:os"
 import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import type { SkillInfo } from "@fl0/engine"
 import {
-  FLOW_FORMAT, FLOW_SUGGEST_LIMITS, FlowFields, FlowSuggestRequest, PORTS, RUN_FIELDS, RUN_SOURCE, validateFlow,
-  type AdapterCatalog, type Flow, type FlowSuggestEvent, type Issue, type JsonSchema, type OutputCatalog,
+  FLOW_FORMAT, FLOW_SUGGEST_LIMITS, FlowFields, FlowSuggestRequest, PORTS, portsOf, RUN_FIELDS, RUN_SOURCE, validateFlow,
+  type AdapterCatalog, type Flow, type FlowSuggestEvent, type Issue, type JsonSchema, type OutputCatalog, type PortSource,
 } from "@fl0/graph"
 import { z } from "zod"
 import { SuggestError } from "./suggest.ts"
@@ -144,7 +144,7 @@ function skillsText(skills: SkillInfo[]): string {
 }
 
 const portsText = Object.entries(PORTS)
-  .map(([type, ports]) => `- ${type}: ${ports.length ? ports.map(p => p.id).join(", ") : "none (it closes its branch)"}`)
+  .map(([type, ports]) => `- ${type}: ${ports.length ? ports.map(p => p.id).join(", ") : "none (it closes its branch)"}${type === "decision" ? "; in switch mode, each case's id in order, then otherwise" : ""}`)
   .join("\n")
 
 // The rules validation enforces, and the ones it can't but a run depends on, in a line each.
@@ -154,11 +154,13 @@ const RULES = [
   "- An edge leaves on one of its source's ports (below); set `port` on every edge that leaves a gate, decision or human node. No node has an error port.",
   "- The port alone routes an edge. Give an edge a `when` only for a further condition, never one that restates its port, such as `output = true` on a decision's yes edge: a judge's output never passes it.",
   `- The run has one error edge, \`{ "from": "${RUN_SOURCE}", "port": "error" }\`, taken when a node fails after its retries or the run is stopped. Use it at most once, usually to a failed End. Give a flaky node a \`retry\` instead.`,
+  "- Branch with a decision, not with `when`s on several edges: `expr` for yes or no, `switch` for three or more ways. A switch takes its first case that holds, and every case and `otherwise` needs an edge.",
+  "- To try something a few times and then give up, put `maxTraversals` on the edge of the case that loops back: a switch skips a case whose edges are used up, so no case counts tries itself.",
   "- Every loop needs `maxTraversals` on one of its edges, such as a rework loop back to an agent.",
   "- Node and edge ids are unique, lowercase letters, digits and dashes, starting with a letter. `run` is reserved.",
   "- `{{…}}` templates fill in prompts, commands, args, questions and channel config as text: `{{trigger.<path>}}` (the trigger's payload), `{{nodes.<id>.output.<path>}}` (an upstream node's output), and the run's own fields "
     + `${Object.keys((RUN_FIELDS.properties ?? {}) as object).map(k => `\`{{run.${k}}}\``).join(", ")}. A template may only read a node that always runs before it on every path.`,
-  "- Edge `when` and decision `expr` are JSONata, not templates: `output.approved = true`, ``nodes.`run-tests`.output.exitCode = 0`` (backticks around an id with a dash).",
+  "- Edge `when` and a decision's `expr` and cases are JSONata, not templates: `output.approved = true`, ``nodes.`run-tests`.output.exitCode = 0`` (backticks around an id with a dash).",
   "- Scripts and gates run an argv array without a shell; use `[\"sh\", \"-c\", \"<script>\", \"name\", \"{{…}}\"]` for shell features and pass each template as its own argument, read as \"$1\".",
   "- An agent node's `output` is the JSON Schema of what it must finish with; downstream nodes read those fields. Give it the tools it needs and only skills from the list below.",
   "- A human node asks on at least one channel (the built-in `ui` is the canvas), has a `timeoutMin`, and leaves on `answered` or `timeout`; with `options` it is answered by a choice or a form.",
@@ -359,11 +361,12 @@ export function shapeDraft(raw: Record<string, unknown>, base: Record<string, un
 // A draft's edges that leave a node with several ports without naming one: the default port would be a silent guess, so Claude is asked.
 export function unportedEdges(draft: Record<string, unknown>): Issue[] {
   if (!Array.isArray(draft.nodes) || !Array.isArray(draft.edges)) return []
-  const types = new Map(draft.nodes.filter(isObject).map(n => [n.id, n.type]))
+  const sources = new Map(draft.nodes.filter(isObject).map(n => [n.id, n]))
 
   return draft.edges.filter(isObject).flatMap(edge => {
-    const type = types.get(edge.from)
-    const ports = typeof type === "string" && type in PORTS ? PORTS[type as keyof typeof PORTS] : []
+    const source = sources.get(edge.from)
+    const type = source?.type
+    const ports = typeof type === "string" && type in PORTS ? portsOf(source as unknown as PortSource) : []
     if (edge.port !== undefined || ports.length < 2) return []
 
     return [{ path: `edges.${edge.id}.port`, message: `edge ${edge.id} leaves a ${type} without a port: set its port to ${ports.map(p => p.id).join(" or ")}` }]

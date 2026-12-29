@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
+import { isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, NodeLimits, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
+import { truthy } from "./executors/basic.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { nodeInput } from "./node-input.ts"
 import type { AgentSlots } from "./slots.ts"
@@ -678,11 +679,11 @@ export class Engine {
   }
 }
 
-// The port a finished node's result picks: a judge decision's choice, an expr decision's yes when its output is $boolean-true, a gate's pass on exit code 0, else its type's first port.
-export async function portOfResult(node: { type: NodeType; mode?: "expr" | "judge" }, output: unknown): Promise<string | undefined> {
-  // A judge's output is { choice, reasoning }, always truthy, so its port is the choice itself.
-  if (node.type === "decision" && node.mode === "judge") return (output as { choice?: string } | null)?.choice
-  if (node.type === "decision") return (await jsonata("$boolean(output)").evaluate({ output })) === true ? "yes" : "no"
+// The port a finished node's result picks: a judge's or switch's choice, an expr decision's yes when its output is $boolean-true, a gate's pass on exit code 0, else its type's first port.
+export async function portOfResult(node: PortSource, output: unknown): Promise<string | undefined> {
+  // A judge's and a switch's output is an object, always truthy, so its port is the choice in it.
+  if (node.type === "decision" && (node.mode === "judge" || node.mode === "switch")) return (output as { choice?: string } | null)?.choice
+  if (node.type === "decision") return (await truthy(output)) ? "yes" : "no"
   if (node.type === "gate") return (output as { exitCode?: unknown } | null)?.exitCode === 0 ? "pass" : "fail"
 
   return PORTS[node.type][0]?.id

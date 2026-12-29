@@ -1,12 +1,12 @@
 import { Position } from "@xyflow/react"
 import ELK, { type ElkNode } from "elkjs/lib/elk.bundled.js"
-import { PORTS, RUN_SOURCE, type Flow, type FlowNode } from "@fl0/graph"
+import { RUN_SOURCE, type Flow, type FlowNode } from "@fl0/graph"
 import type { Point } from "../edges/bendPath.ts"
 import { LOOP_DROP } from "../edges/loopPath.ts"
 import { handleIn } from "../nodes/handles.ts"
 import { nameRoom, nodeSize, rise, type Size } from "../nodes/shapes.ts"
 import { GRID, snap } from "./grid.ts"
-import { drawnPort } from "./ports.ts"
+import { backHandle, drawnPort } from "./ports.ts"
 
 export type { Size }
 export type Positions = Map<string, { x: number; y: number }>
@@ -77,9 +77,10 @@ const SIDE: Record<Position, string> = { [Position.Right]: "EAST", [Position.Lef
 
 // Each handle where NodeCard draws it, on the edge of ELK's box, so its routes end where the canvas's do and a no or fail branch goes below its Node.
 function elkPort(node: FlowNode, handle: string, id: string, box: Size) {
-  const { x, side } = handleIn(node, handle)
+  const { x, y, side } = handleIn(node, handle)
   const at = {
-    [Position.Right]: { x: box.width, y: box.height / 2 },
+    // A switch's rows each have a height of their own; ELK's box is as much taller above as below.
+    [Position.Right]: { x: box.width, y: y + (box.height - nodeSize(node).height) / 2 },
     [Position.Left]: { x: 0, y: box.height / 2 },
     [Position.Bottom]: { x, y: box.height },
     [Position.Top]: { x, y: 0 },
@@ -92,9 +93,9 @@ function elkPort(node: FlowNode, handle: string, id: string, box: Size) {
 function firstHandles(flow: Flow, back: Set<string>): Handles {
   return new Map(flow.edges.filter(e => e.from !== RUN_SOURCE).map(e => {
     const port = drawnPort(e, flow)!
-    const first = PORTS[flow.nodes.find(n => n.id === e.from)!.type][0]?.id
+    const from = flow.nodes.find(n => n.id === e.from)!
 
-    return [e.id, { from: back.has(e.id) && port === first ? "loop-out" : port, to: back.has(e.id) ? "loop-in" : "in" }]
+    return [e.id, { from: back.has(e.id) ? backHandle(from, port) : port, to: back.has(e.id) ? "loop-in" : "in" }]
   }))
 }
 

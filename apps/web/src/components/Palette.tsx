@@ -2,11 +2,11 @@ import { NODE_TYPES, type NodeType } from "@fl0/graph"
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
 import { useState } from "react"
 import { useCatalog } from "../lib/catalog.ts"
-import { draftNode } from "../lib/draft.ts"
+import { draftNode, typeOf, type PaletteKind } from "../lib/draft.ts"
 import { loadPaletteOpen, savePaletteOpen } from "../lib/paletteOpen.ts"
 import { NodeChip } from "../nodes/icons.tsx"
 import { NodeShape } from "../nodes/NodeShape.tsx"
-import { SHAPES, type ShapeKind } from "../nodes/shapes.ts"
+import { shapeOf, type ShapeKind } from "../nodes/shapes.ts"
 
 export const NODE_DRAG_TYPE = "application/x-fl0-node"
 
@@ -28,12 +28,16 @@ export function chipBox(kind: ShapeKind): { left: number; top: number } {
   return { left: (SHAPE.width - size) / 2, top: (SHAPE.height - size) / 2 + drop }
 }
 
-const blurb: Record<NodeType, string> = {
+// A switch sits beside the decision it is a kind of.
+export const PALETTE: PaletteKind[] = NODE_TYPES.flatMap((type): PaletteKind[] => (type === "decision" ? [type, "switch"] : [type]))
+
+const blurb: Record<PaletteKind, string> = {
   trigger: "Starts a Run",
   agent: "Claude works a prompt",
   script: "Runs a command",
   gate: "A command that must pass",
-  decision: "Picks the next Edge",
+  decision: "Leaves on yes or no",
+  switch: "Takes the first case that holds",
   store: "Reads or writes an Adapter",
   human: "Asks a person",
   subflow: "Runs another Flow",
@@ -41,7 +45,7 @@ const blurb: Record<NodeType, string> = {
 }
 
 // Drag a type onto the canvas, or click it to drop it in the middle of the view. Shrunk, it is the icons alone, which work the same.
-export function Palette({ onAdd }: { onAdd: (type: NodeType) => void }) {
+export function Palette({ onAdd }: { onAdd: (kind: PaletteKind) => void }) {
   const catalog = useCatalog()
   const [open, setOpen] = useState(loadPaletteOpen)
   const Icon = open ? PanelLeftClose : PanelLeftOpen
@@ -60,28 +64,28 @@ export function Palette({ onAdd }: { onAdd: (type: NodeType) => void }) {
           <Icon size={16} aria-hidden />
         </button>
       </li>
-      {NODE_TYPES.map(type => (
-        <li key={type}>
+      {PALETTE.map(kind => (
+        <li key={kind}>
           <button
             type="button"
             draggable
             onDragStart={e => {
-              e.dataTransfer.setData(NODE_DRAG_TYPE, type)
+              e.dataTransfer.setData(NODE_DRAG_TYPE, kind)
               e.dataTransfer.effectAllowed = "move"
             }}
-            onClick={() => onAdd(type)}
+            onClick={() => onAdd(kind)}
             className={`cursor-grab active:cursor-grabbing ${open ? "" : "justify-center px-1"}`}
-            title={open ? undefined : `${type}: ${blurb[type]}`}
-            aria-label={`Add ${type} node`}
+            title={open ? undefined : `${kind}: ${blurb[kind]}`}
+            aria-label={`Add ${kind} node`}
           >
             <span className="relative shrink-0" style={SHAPE} data-testid="palette-shape">
-              <NodeShape type={type} width={SHAPE.width} height={SHAPE.height} stroke={strokeOf(type)} radius={MINI_CORNER[type]} className="absolute inset-0" />
-              <NodeChip node={draftNode(type)} catalog={catalog} {...chipOf(SHAPES[type].kind)} className="absolute" style={chipBox(SHAPES[type].kind)} />
+              <NodeShape type={typeOf(kind)} kind={shapeOf(draftNode(kind))} width={SHAPE.width} height={SHAPE.height} stroke={strokeOf(typeOf(kind))} radius={MINI_CORNER[typeOf(kind)]} className="absolute inset-0" />
+              <NodeChip node={draftNode(kind)} catalog={catalog} {...chipOf(shapeOf(draftNode(kind)))} className="absolute" style={chipBox(shapeOf(draftNode(kind)))} />
             </span>
             {open && (
               <span className="flex flex-col items-start">
-                <span className="font-semibold">{type}</span>
-                <span className="text-xs opacity-60">{blurb[type]}</span>
+                <span className="font-semibold">{kind}</span>
+                <span className="text-xs opacity-60">{blurb[kind]}</span>
               </span>
             )}
           </button>

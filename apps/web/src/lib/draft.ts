@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { FLOW_FORMAT, Node, PORTS, RUN_SOURCE, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
+import { FLOW_FORMAT, isSwitch, Node, portsOf, RUN_SOURCE, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
 import { portOfHandle } from "./ports.ts"
 
 // The fields each type needs beyond id, label and position; the schema fills in its own defaults.
@@ -39,18 +39,25 @@ export function uniqueId(base: string, taken: Iterable<string>): string {
   return `${base}-${n}`
 }
 
-// The node the palette's `type` entry would create, so the palette shows that node's icon.
-export function draftNode(type: NodeType, id: string = type, x = 0, y = 0): FlowNode {
-  const label = type[0]!.toUpperCase() + type.slice(1)
+// What the palette offers: each type, and a switch, which is a decision by another name.
+export type PaletteKind = NodeType | "switch"
 
-  return Node.parse({ id, label, x: Math.round(x), y: Math.round(y), type, ...REQUIRED[type] })
+export const typeOf = (kind: PaletteKind): NodeType => (kind === "switch" ? "decision" : kind)
+
+// The node the palette's `kind` entry would create, so the palette shows that node's icon.
+export function draftNode(kind: PaletteKind, id: string = kind, x = 0, y = 0): FlowNode {
+  const label = kind[0]!.toUpperCase() + kind.slice(1)
+  const fields = kind === "switch" ? { mode: "switch", cases: [{ id: "first", when: "true" }] } : REQUIRED[kind]
+
+  return Node.parse({ id, label, x: Math.round(x), y: Math.round(y), type: typeOf(kind), ...fields })
 }
 
-// A node of `type` at (x, y) that passes the schema, with an id no node in `flow` has.
-export function newNode(flow: Flow, type: NodeType, x: number, y: number): FlowNode {
-  return draftNode(type, uniqueId(type, flow.nodes.map(n => n.id)), x, y)
+// A node of `kind` at (x, y) that passes the schema, with an id no node in `flow` has.
+export function newNode(flow: Flow, kind: PaletteKind, x: number, y: number): FlowNode {
+  return draftNode(kind, uniqueId(kind, flow.nodes.map(n => n.id)), x, y)
 }
 
+// A switch's rows name its ports, so its edges need no label.
 // The engine routes on the port alone, so a branch's edge carries no `when`: one that restated its port would be a second test, which a judge's output never passes.
 const BRANCH_LABELLED: NodeType[] = ["decision", "gate"]
 
@@ -59,16 +66,16 @@ export function newEdge(flow: Flow, from: string, to: string, handle?: string | 
   const id = uniqueId(`${from}-${to}`, flow.edges.map(e => e.id))
   // The run has only an error port, so an edge drawn from its marker leaves on it.
   if (from === RUN_SOURCE) return { id, from, to, port: "error" }
-  const type = flow.nodes.find(n => n.id === from)?.type
-  if (!type) return { id, from, to }
+  const source = flow.nodes.find(n => n.id === from)
+  if (!source) return { id, from, to }
   const port = portOfHandle(handle)
-  const ports = PORTS[type]
+  const ports = portsOf(source)
 
   // An End has no port, so its edge has none either and validation refuses it.
   if (ports.length === 0) return { id, from, to }
   const chosen = ports.some(p => p.id === port) ? port! : ports[0]!.id
 
-  return { id, from, to, port: chosen, ...(BRANCH_LABELLED.includes(type) && { label: chosen }) }
+  return { id, from, to, port: chosen, ...(BRANCH_LABELLED.includes(source.type) && !isSwitch(source) && { label: chosen }) }
 }
 
 export function addNode(flow: Flow, node: FlowNode): Flow {
@@ -101,17 +108,53 @@ export function removeEdges(flow: Flow, ids: string[]): Flow {
   return { ...flow, edges: flow.edges.filter(e => !gone.has(e.id)) }
 }
 
+// The edges of a decision whose ways out an edit changed: a switch's case renamed takes its edges along, one removed takes them away, and yes and no carry over between a boolean and a switch.
+function reported(edges: Edge[], before: FlowNode, after: FlowNode): Edge[] {
+  if (before.type !== "decision" || after.type !== "decision" || !(isSwitch(before) || isSwitch(after))) return edges
+  const [was, now] = [portsOf(before).map(p => p.id), portsOf(after).map(p => p.id)]
+  const renamed = new Map<string, string>()
+
+  if (isSwitch(before) !== isSwitch(after)) {
+    renamed.set(was[0]!, now[0]!)
+    renamed.set(was.at(-1)!, now.at(-1)!)
+  } else if (was.length === now.length) {
+    const changed = was.flatMap((id, i) => (id === now[i] ? [] : [i]))
+    if (changed.length === 1) renamed.set(was[changed[0]!]!, now[changed[0]!]!)
+  }
+
+  return edges.flatMap(e => {
+    if (e.from !== before.id || e.port === undefined || !was.includes(e.port)) return [e]
+    const port = renamed.get(e.port) ?? e.port
+    if (!now.includes(port)) return []
+    if (port === e.port) return [e]
+    // A label that only said the port's name would now say the old one.
+    const { label, ...rest } = e
+
+    return [{ ...rest, port, ...(label !== undefined && label !== e.port && { label }) }]
+  })
+}
+
+// A boolean made a switch starts with its expression as the first case, so it still decides the same way; made a boolean again, it takes that case's.
+function withMode(before: FlowNode, after: FlowNode): FlowNode {
+  if (before.type !== "decision" || after.type !== "decision" || before.mode === after.mode) return after
+  if (after.mode === "switch" && !after.cases?.length) return { ...after, cases: [{ id: "yes", when: before.expr || "true" }] }
+  if (after.mode === "expr" && !after.expr) return { ...after, expr: before.cases?.[0]?.when ?? "true" }
+
+  return after
+}
+
 // Renaming a node's id carries its edges along with it.
 export function updateNode(flow: Flow, id: string, patch: Partial<FlowNode>): Flow {
   const node = flow.nodes.find(n => n.id === id)
   if (!node) return flow
-  const next = { ...node, ...patch } as FlowNode
+  const next = withMode(node, { ...node, ...patch } as FlowNode)
   const to = next.id
+  const edges = reported(flow.edges, node, next)
 
   return {
     ...flow,
     nodes: flow.nodes.map(n => (n.id === id ? next : n)),
-    edges: to === id ? flow.edges : flow.edges.map(e => ({ ...e, from: e.from === id ? to : e.from, to: e.to === id ? to : e.to })),
+    edges: to === id ? edges : edges.map(e => ({ ...e, from: e.from === id ? to : e.from, to: e.to === id ? to : e.to })),
   }
 }
 
