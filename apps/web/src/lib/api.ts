@@ -283,7 +283,14 @@ export type Scorecard = { smallSample: number; rows: ScorecardRow[] }
 const versionPath = (id: string, version: number, hash?: string | null) =>
   `/api/flows/${encodeURIComponent(id)}/versions/${version}${hash ? `?hash=${encodeURIComponent(hash)}` : ""}`
 
+// One agent Node holding, or waiting for, one of the folder's agent slots.
+export type AgentSlotHolder = { runId: string; flowId: string; nodeId: string; provider: string }
+
+// GET /api/agents/slots: max is left out when fl0.yaml's agents block sets no limit.
+export type AgentSlotsInUse = { inUse: number; max?: number; byProvider: Record<string, { inUse: number; max?: number }>; holders: AgentSlotHolder[]; queued: AgentSlotHolder[] }
+
 export const api = {
+  agentSlots: () => getJson<AgentSlotsInUse>("/api/agents/slots"),
   versions: (id: string, cursor?: string) => getJson<Page<VersionSummary>>(`/api/flows/${encodeURIComponent(id)}/versions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
   scorecard: (id: string, { last, merged }: { last: number; merged: boolean }) =>
     getJson<Scorecard>(`/api/flows/${encodeURIComponent(id)}/scorecard?last=${last}${merged ? "&merged=1" : ""}`),

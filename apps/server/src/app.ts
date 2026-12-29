@@ -17,7 +17,8 @@ import { parseDays, readFlowStats } from "./flow-stats.ts"
 import { osUser, saveAsNewFlow } from "./flow-restore.ts"
 import { PAGE_MAX, listOf, pageAsk } from "./paging.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
-import type { FolderLimits } from "./config/config.ts"
+import type { AgentsLimits, FolderLimits } from "./config/config.ts"
+import { slotsInUse } from "./slots.ts"
 import { SMALL_SAMPLE, cachedPrState, scorecardOf, type PrOutcome } from "./scorecard.ts"
 import { FlowSwitch } from "./flow-switch.ts"
 import { startRun } from "./start-run.ts"
@@ -47,7 +48,7 @@ export type AppDeps = {
   // waits times out and resumes human nodes; the server passes its own so it can resume them at startup.
   // db is fl0.db, so a stop reaches whichever process drives the Run.
   // limits is fl0.yaml's, given to each Run started here.
-  runs?: { engine: Engine; log: SqliteEventLog; pinning?: () => Pinning; waits?: HumanWaits; db?: Db; limits?: FolderLimits }
+  runs?: { engine: Engine; log: SqliteEventLog; pinning?: () => Pinning; waits?: HumanWaits; db?: Db; limits?: FolderLimits; agents?: AgentsLimits }
   // Asks Claude for a field's value; left out, /api/suggest answers that suggestions aren't set up, so no test reaches the real API.
   suggest?: SuggestFn
   // Asks Claude for a whole Flow; left out, /api/suggest/flow answers that it isn't set up. adapters check the draft as a save would.
@@ -460,6 +461,9 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     // A Run's subject and reason can quote a secret, so the list is masked as a Run is.
     const mask = masker(secrets)
     const shown = async (listed: RunSummary[]) => (await runsWithSpend(log, load, listed)).map(r => maskDeep(r, mask))
+    // The folder's agent slots in use, for the Flows page; max is left out when fl0.yaml sets no limit.
+    app.get("/api/agents/slots", c => c.json(slotsInUse({ log, versions }, runs.agents ?? {})))
+
     // A page of Runs, newest first, with since to poll from; ?since= instead answers only the Runs with events after it.
     app.get("/api/runs", async c => {
       const query = c.req.query()

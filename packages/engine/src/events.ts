@@ -1,4 +1,4 @@
-import type { HumanAnswer, HumanOptions } from "@fl0/graph"
+import type { HumanAnswer, HumanOptions, ProviderId } from "@fl0/graph"
 import type { Ask, NodeLogEntry, NodeSkill } from "./executor.ts"
 import type { NodeInput } from "./node-input.ts"
 import type { Tokens } from "./providers/runner.ts"
@@ -19,6 +19,8 @@ export type RunEvent =
   | { kind: "run.limits"; runId: string; budgetUsd?: number; nodes?: Record<string, NodeLimits>; by: string }
   // input is what this attempt was given, masked (ADR 0025); Runs from before it have none.
   | { kind: "node.started"; runId: string; nodeId: string; input?: NodeInput }
+  // Ready, but every agent slot in the folder is taken; the Runs named hold them. It starts once one frees up.
+  | { kind: "node.queued"; runId: string; nodeId: string; provider: ProviderId; holders: { runId: string; flowId: string; nodeId: string }[] }
   // One line of what a node did as it ran, for people to read back; it changes no state.
   | { kind: "node.log"; runId: string; nodeId: string; entry: NodeLogEntry }
   | { kind: "node.waiting"; runId: string; nodeId: string; until: string; question?: string; options?: HumanOptions; asks?: Ask[] }

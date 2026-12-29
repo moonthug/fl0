@@ -53,7 +53,7 @@ await waits.resume()
 // And so do runs `fl0 run` leaves waiting, or whose watcher stops, while the server is up.
 waits.start()
 
-const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db, limits: config.limits }, switches, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters }, secrets: () => config.secretValues(), prState: prStateFrom(github.ops.readPullRequest), adapters, version: new VersionCheck(release, () => GitHubReleases.forInstall(repoRoot)) })
+const { app, injectWebSocket } = createServer({ dir: workRepo, home: homedir(), flows, versions, skills: () => library.list(workRepo), catalog: outputCatalog(adapters), channels: channelRegistry(adapters), runs: { ...runs, waits, db, limits: config.limits, agents: config.agents }, switches, suggest: claudeSuggest(), suggestFlow: { claude: claudeFlowSuggest(), adapters }, secrets: () => config.secretValues(), prState: prStateFrom(github.ops.readPullRequest), adapters, version: new VersionCheck(release, () => GitHubReleases.forInstall(repoRoot)) })
 
 // Its starting and stopping show on the Logs page beside the watcher's lines.
 const serveLines = new WatcherLines(db)

@@ -2,7 +2,7 @@
 import { act, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { FlowEntry, FlowStats, FlowSummary, SwitchResult } from "../lib/api.ts"
+import type { AgentSlotsInUse, FlowEntry, FlowStats, FlowSummary, SwitchResult } from "../lib/api.ts"
 import type { FlowsView, Period } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { FlowsPage } from "./FlowsPage.tsx"
@@ -14,8 +14,9 @@ const flowStats = vi.fn<(days: Period) => Promise<FlowStats[]>>()
 const listed = vi.fn<() => Promise<FlowSummary[]>>()
 const setEnabled = vi.fn<(id: string, enabled: boolean) => Promise<SwitchResult>>()
 const readFlow = vi.fn<(id: string) => Promise<FlowEntry>>()
+const agentSlots = vi.fn<() => Promise<AgentSlotsInUse>>()
 vi.mock("../lib/api.ts", () => ({
-  api: { flowStats: (d: Period) => flowStats(d), flows: () => listed(), setEnabled: (id: string, on: boolean) => setEnabled(id, on), flow: (id: string) => readFlow(id), catalog: async () => ({}), flowQueue: async () => ({ queue: null }) },
+  api: { flowStats: (d: Period) => flowStats(d), flows: () => listed(), setEnabled: (id: string, on: boolean) => setEnabled(id, on), flow: (id: string) => readFlow(id), catalog: async () => ({}), flowQueue: async () => ({ queue: null }), agentSlots: () => agentSlots() },
 }))
 let runs: RunSummary[] = []
 vi.mock("../lib/useRuns.ts", () => ({ useRuns: () => ({ runs, loading: false }) }))
@@ -55,6 +56,7 @@ beforeEach(() => {
   flowStats.mockReset().mockResolvedValue([selfCheck, research, ticket])
   listed.mockReset().mockResolvedValue([])
   setEnabled.mockReset().mockImplementation(async (_, enabled) => ({ ok: true, enabled }))
+  agentSlots.mockReset().mockResolvedValue({ inUse: 0, byProvider: {}, holders: [], queued: [] })
   readFlow.mockReset().mockImplementation(async id => ({ id, ok: true, flow: { id, name: id, version: 9, policy: { budgetUsd: 50 }, nodes: [{ id: "go", type: "trigger", source: "manual" }], edges: [] } } as unknown as FlowEntry))
 })
 afterEach(() => unmount())
@@ -308,5 +310,27 @@ describe("closing the panel", () => {
   it("is closed until a Flow is picked", async () => {
     await mount({})
     expect(panel()).toBeNull()
+  })
+})
+
+describe("the folder's agent slots", () => {
+  it("shows the slots in use out of fl0.yaml's max, and each Provider's with a cap of its own", async () => {
+    agentSlots.mockResolvedValue({ inUse: 2, max: 3, byProvider: { claude: { inUse: 2, max: 2 }, chatgpt: { inUse: 0 } }, holders: [], queued: [] })
+    await mount({})
+    const slots = host.querySelector('[aria-label="Agent slots"]')
+    expect(slots?.textContent).toBe("Agent slots 2 / 3 · claude 2 / 2")
+  })
+
+  it("shows nothing when fl0.yaml sets no limit", async () => {
+    await mount({})
+    expect(host.querySelector('[aria-label="Agent slots"]')).toBeNull()
+  })
+})
+
+describe("the folder's agent slots with only a Provider's cap", () => {
+  it("shows that Provider's slots, with no total", async () => {
+    agentSlots.mockResolvedValue({ inUse: 1, byProvider: { claude: { inUse: 1, max: 2 } }, holders: [], queued: [] })
+    await mount({})
+    expect(host.querySelector('[aria-label="Agent slots"]')?.textContent).toBe("Agent slots claude 1 / 2")
   })
 })

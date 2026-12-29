@@ -5,6 +5,7 @@ import type { EventLog, NodeLimits, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { nodeInput } from "./node-input.ts"
+import type { AgentSlots } from "./slots.ts"
 import { RunState, endOf, failureKindOf, workspaceOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
@@ -40,6 +41,8 @@ export interface EngineOptions {
   channels?: ChannelRegistry
   // Masks secrets in what node.started records of an attempt's input; defaults to maskSecrets with no configured values.
   mask?: (text: string) => string
+  // The folder's agent slots, shared with every other Engine the process drives; none means no folder-wide limit.
+  slots?: AgentSlots
 }
 
 // Where an answer came from, and who gave it.
@@ -341,7 +344,7 @@ export class Engine {
         if (node.type === "agent" && agents++ >= (flow.policy.maxAgents ?? 2)) continue
 
         const ended = (ending?: Ending) => ({ nodeId: node.id, ending })
-        running.set(node.id, this.step(flow, state, node, all).then(ended, (err: unknown) => ended(() => Promise.reject(err))))
+        running.set(node.id, this.slotted(flow, state, node, all).then(ended, (err: unknown) => ended(() => Promise.reject(err))))
       }
 
       if (running.size === 0) {
@@ -375,6 +378,35 @@ export class Engine {
       if (signal.aborted) continue
       const outcome = await ending()
       if (outcome) return outcome
+    }
+  }
+
+  // Steps an agent Node once it holds a folder slot, so the wait comes before node.started and no limit of the Node's counts it.
+  private async slotted(flow: Flow, state: RunState, node: FlowNode, signal: AbortSignal): Promise<Ending | undefined> {
+    const { slots, log } = this.options
+    if (!slots || node.type !== "agent") return this.step(flow, state, node, signal)
+    const holder = { runId: state.runId, flowId: flow.id, nodeId: node.id, provider: node.provider ?? "claude" }
+    let release = slots.tryAcquire(holder)
+    if (!release) {
+      const holders = slots.holders().map(({ runId, flowId, nodeId }) => ({ runId, flowId, nodeId }))
+      log.append({ kind: "node.queued", runId: state.runId, nodeId: node.id, provider: holder.provider, holders })
+      try {
+        release = await slots.acquire(holder, signal)
+      } catch {
+        // Stopped or let go while queued: nothing started, so the next engine queues it again.
+        return undefined
+      }
+    }
+    // Nodes ahead may have spent the budget while this one waited; the loop sees the same and fails the Run over once they're done.
+    const now = signal.aborted ? state : this.state(flow, state.runId)
+    if (!now.failedOver && (now.spentUsd >= now.budgetUsd || Engine.tooLittleFor(node, now))) {
+      release()
+      return undefined
+    }
+    try {
+      return await this.step(flow, now, node, signal)
+    } finally {
+      release()
     }
   }
 
