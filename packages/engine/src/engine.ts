@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
+import { editedFields, isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, NodeLimits, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { truthy } from "./executors/basic.ts"
@@ -146,7 +146,7 @@ export class Engine {
     return this.state(this.flowOf(runId), runId).waiting()
   }
 
-  // Answers a waiting node: its output is { answer, channel, by }, its other channels are closed, and the run goes on from it.
+  // Answers a waiting node: its output is { answer, channel, by }, and a form's adds edited, its other channels are closed, and the run goes on from it.
   // The first answer wins: a later one finds the node no longer waiting.
   async answer(runId: string, nodeId: string, answer: HumanAnswer, signal: AbortSignal = new AbortController().signal, { channel = "ui", by = "someone" }: AnswerSource = {}): Promise<RunOutcome> {
     const flow = this.flowOf(runId)
@@ -184,8 +184,12 @@ export class Engine {
   }
 
   // What follows node.answered: the node finishes with the answer as its output, and its edges are taken.
-  private async answered(flow: Flow, runId: string, nodeId: string, output: { answer: HumanAnswer; channel?: string; by?: string }): Promise<RunOutcome | undefined> {
+  private async answered(flow: Flow, runId: string, nodeId: string, answered: { answer: HumanAnswer; channel?: string; by?: string }): Promise<RunOutcome | undefined> {
     const node = flow.nodes.find(n => n.id === nodeId)!
+    // A form's answer is compared with the values it was asked with, rendered then, so a replay lists the same edits.
+    const asked = this.options.log.read(runId).findLast(e => e.kind === "node.waiting" && e.nodeId === nodeId)
+    const options = asked?.kind === "node.waiting" ? asked.options : undefined
+    const output = options?.kind === "form" ? { ...answered, edited: editedFields(options, answered.answer) } : answered
     const port = await portOfResult(node, output)
     this.options.log.append({ kind: "node.finished", runId, nodeId, output, costUsd: 0, port })
 

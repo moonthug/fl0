@@ -10,19 +10,28 @@ export function readReply(options: HumanOptions | undefined, text: string): Repl
   if (options.kind === "choice") return { ok: true, answer: options.choices.find(c => same(c, text)) ?? text }
   if (options.kind === "pick") return readPick(options.choices as string[], text)
 
-  const given = formValues(text)
+  // A reply of `ok` keeps every prefilled value; a field the reply leaves out keeps its own.
+  const given = same(text, "ok") ? {} : formValues(text)
   const keyOf = (field: { name: string; label: string }) => Object.keys(given).find(k => same(k, field.name) || (field.label !== "" && same(k, field.label)))
-  const missing = options.fields.filter(f => keyOf(f) === undefined).map(f => f.name)
+  const missing = options.fields.filter(f => keyOf(f) === undefined && f.value === undefined).map(f => f.name)
   if (missing.length) return { ok: false, problem: `missing ${missing.join(", ")}` }
   const values: Record<string, string> = {}
   for (const field of options.fields) {
-    const value = given[keyOf(field)!]!
+    const key = keyOf(field)
+    const value = key === undefined ? field.value! : given[key]!
     const picked = field.choices ? field.choices.find(c => same(c, value)) : value
     if (picked === undefined) return { ok: false, problem: `${field.name} must be one of: ${field.choices!.join(", ")}` }
     values[field.name] = picked
   }
 
   return { ok: true, answer: values }
+}
+
+// The fields with a prefilled value whose answer differs from it, ignoring surrounding space; empty for any answer but a form's.
+export function editedFields(options: HumanOptions | undefined, answer: HumanAnswer): string[] {
+  if (options?.kind !== "form" || typeof answer !== "object" || Array.isArray(answer)) return []
+
+  return options.fields.filter(f => f.value !== undefined && (answer[f.name] ?? "").trim() !== f.value.trim()).map(f => f.name)
 }
 
 function formValues(text: string): Record<string, string> {

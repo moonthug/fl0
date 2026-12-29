@@ -1311,8 +1311,13 @@ describe("a Flow changed while watching", () => {
     const changed = new Promise<void>(resolve => {
       const stop = folder.onChange(() => (stop(), resolve()), undefined, 10)
     })
-    write(example(2))
-    await changed
+    // A new watch can miss writes made before the OS starts reporting them, so keep saving until it's told.
+    let told = false
+    void changed.then(() => (told = true))
+    while (!told) {
+      write(example(2))
+      await Promise.race([changed, new Promise(r => setTimeout(r, 200))])
+    }
   })
 
   it("starts a run on the file as saved even before it has noticed the save", async () => {
@@ -1400,8 +1405,11 @@ describe("a Flow changed while watching", () => {
     const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => lines.push(l) })
     await watcher.start()
 
-    write(example(2, { project: "OTHER" }))
-    for (let i = 0; i < 100 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) await new Promise(r => setTimeout(r, 50))
+    // Saved again until noticed, as a new watch can miss writes made before the OS starts reporting them.
+    for (let i = 0; i < 400 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) {
+      if (i % 10 === 0) write(example(2, { project: "OTHER" }))
+      await new Promise(r => setTimeout(r, 50))
+    }
 
     expect(lines.find(l => l.startsWith("example-flow: now v2"))).toMatch(/project=TST.*→.*project=OTHER/)
     await watcher.stop()

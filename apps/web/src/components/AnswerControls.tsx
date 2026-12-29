@@ -47,11 +47,11 @@ export function AnswerControls({ q, small, values, onValue, onSend, sending }: P
         <label key={f.name} className="flex flex-col gap-1">
           <span className={small ? "text-xs" : "text-sm"}>{f.label || f.name}</span>
           {f.choices ? (
-            <select className={small ? "select select-sm w-full" : "select w-full"} value={values[f.name] ?? f.choices[0]} onChange={e => onValue(f.name, e.target.value)}>
+            <select className={small ? "select select-sm w-full" : "select w-full"} value={values[f.name] ?? f.value ?? f.choices[0]} onChange={e => onValue(f.name, e.target.value)}>
               {f.choices.map(c => <option key={c} value={c}>{c}</option>)}
             </select>
           ) : (
-            <input className={small ? "input input-sm w-full" : "input w-full"} value={values[f.name] ?? ""} onChange={e => onValue(f.name, e.target.value)} />
+            <input className={small ? "input input-sm w-full" : "input w-full"} value={values[f.name] ?? f.value ?? ""} onChange={e => onValue(f.name, e.target.value)} />
           )}
         </label>
       ))}

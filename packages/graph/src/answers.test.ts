@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { readReply } from "./answers.ts"
+import { editedFields, readReply } from "./answers.ts"
 
 describe("readReply", () => {
   const choice = { kind: "choice" as const, choices: ["Ship", "Hold"] }
@@ -27,5 +27,37 @@ describe("readReply", () => {
     expect(readReply(form, "hello")).toEqual({ ok: false, problem: "missing env, note" })
     expect(readReply(form, "env: prod")).toEqual({ ok: false, problem: "missing note" })
     expect(readReply(form, "env: test\nnote: x")).toEqual({ ok: false, problem: "env must be one of: dev, prod" })
+  })
+
+  describe("a form with values", () => {
+    const draft = { kind: "form" as const, fields: [{ name: "title", label: "Title", value: "Fix login" }, { name: "go", label: "Go", choices: ["yes", "no"], value: "yes" }, { name: "note", label: "Note" }] }
+    const prefilled = { kind: "form" as const, fields: draft.fields.slice(0, 2) }
+
+    it("keeps every value on a reply of ok", () => {
+      expect(readReply(prefilled, " OK ")).toEqual({ ok: true, answer: { title: "Fix login", go: "yes" } })
+    })
+
+    it("fills fields a reply leaves out from their values", () => {
+      expect(readReply(draft, "title: Fix sign-in\nnote: x")).toEqual({ ok: true, answer: { title: "Fix sign-in", go: "yes", note: "x" } })
+    })
+
+    it("still needs a field without a value", () => {
+      expect(readReply(draft, "ok")).toEqual({ ok: false, problem: "missing note" })
+      expect(readReply(draft, "title: y")).toEqual({ ok: false, problem: "missing note" })
+    })
+  })
+})
+
+describe("editedFields", () => {
+  const options = { kind: "form" as const, fields: [{ name: "title", label: "Title", value: "Fix login" }, { name: "note", label: "Note" }] }
+
+  it("lists the fields with a value whose answer differs from it, ignoring surrounding space", () => {
+    expect(editedFields(options, { title: " Fix login ", note: "x" })).toEqual([])
+    expect(editedFields(options, { title: "Fix sign-in", note: "x" })).toEqual(["title"])
+  })
+
+  it("is empty for answers that aren't a form's", () => {
+    expect(editedFields(undefined, "yes")).toEqual([])
+    expect(editedFields({ kind: "choice", choices: ["a"] }, "a")).toEqual([])
   })
 })

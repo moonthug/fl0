@@ -44,6 +44,17 @@ describe("AnswerControls", () => {
     expect(onSend).toHaveBeenCalledWith({ env: "dev", note: "x" })
   })
 
+  it("opens a form holding each field's value, with its choice selected, and sends them unless changed", () => {
+    const onSend = vi.fn()
+    const q = question({ kind: "form", fields: [{ name: "go", label: "Go", choices: ["yes", "no"], value: "no" }, { name: "title", label: "Title", value: "Fix login" }] })
+    const els = elements(<AnswerControls q={q} small={false} values={{}} onValue={() => {}} onSend={onSend} sending={false} />)
+
+    expect(els.find(e => e.type === "select")!.props.value).toBe("no")
+    expect(els.find(e => e.type === "input")!.props.value).toBe("Fix login")
+    els.find(e => e.type === "button" && text(e) === "Submit")!.props.onClick!()
+    expect(onSend).toHaveBeenCalledWith({ go: "no", title: "Fix login" })
+  })
+
   it("draws a checkbox per choice of a pick, and Submit sends those ticked, maybe none", () => {
     const onSend = vi.fn()
     const onValue = vi.fn()
