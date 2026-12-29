@@ -1,7 +1,7 @@
 {
   "id": "fl0-pr-merge",
   "name": "FL0 merge approved PRs",
-  "version": 8,
+  "version": 9,
   "policy": {
     "budgetUsd": 4,
     "guard": [
@@ -307,6 +307,16 @@
       "maxTurns": 80,
       "budgetUsd": 3,
       "session": "fresh"
+    },
+    {
+      "id": "resolved",
+      "label": "Conflicts resolved?",
+      "x": 2700,
+      "y": 580,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.resolve.output.resolved = true"
     },
     {
       "id": "confirm",
@@ -714,12 +724,17 @@
       "port": "out"
     },
     {
-      "id": "resolve-yes",
+      "id": "resolve-resolved",
       "from": "resolve",
-      "to": "confirm",
-      "when": "output.resolved = true",
-      "label": "resolved",
+      "to": "resolved",
       "port": "out"
+    },
+    {
+      "id": "resolve-yes",
+      "from": "resolved",
+      "to": "confirm",
+      "label": "resolved",
+      "port": "yes"
     },
     {
       "id": "confirm-checks",
@@ -729,11 +744,10 @@
     },
     {
       "id": "resolve-no",
-      "from": "resolve",
+      "from": "resolved",
       "to": "tell-unresolved",
-      "when": "output.resolved != true",
       "label": "unresolved",
-      "port": "out"
+      "port": "no"
     },
     {
       "id": "checks-pass",
