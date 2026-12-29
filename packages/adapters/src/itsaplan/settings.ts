@@ -11,9 +11,12 @@ export interface ItsaplanSettings {
 
 export const itsaplanSettings = defineSettings({
   id: "itsaplan",
+  name: "itsaplan",
   settings: [
     setting({
       key: "url",
+      label: "Address",
+      hint: "Its MCP endpoint, such as https://plan.example.com/mcp",
       env: "FL0_ITSAPLAN_URL",
       description: "The itsaplan server's MCP endpoint. Left out, the url of Claude Code's MCP server named by `server`.",
       example: "https://plan.example.com/mcp",
@@ -21,6 +24,8 @@ export const itsaplanSettings = defineSettings({
     }),
     setting({
       key: "token",
+      label: "API key",
+      hint: "Make one in itsaplan's settings, as the user fl0 acts as",
       env: "FL0_ITSAPLAN_TOKEN",
       secret: true,
       description: "An itsaplan API key for the user fl0 acts as, sent as a Bearer token with url.",
@@ -28,6 +33,8 @@ export const itsaplanSettings = defineSettings({
     }),
     setting({
       key: "server",
+      label: "Claude Code server",
+      hint: "The MCP server to use when there is no address",
       env: "FL0_ITSAPLAN_SERVER",
       description: "Without url, the name of the MCP server in Claude Code's config whose url and headers fl0 uses.",
       example: "plan",
@@ -35,6 +42,8 @@ export const itsaplanSettings = defineSettings({
     }),
     setting({
       key: "ticketUrl",
+      label: "Ticket link",
+      hint: "Such as https://plan.example.com/browse/{key}",
       env: "FL0_ITSAPLAN_TICKET_URL",
       description: "The address of a ticket's page on the board, with `{key}` where its key goes, so the Flows page can link to it. Left out, a ticket links to its Logs in fl0.",
       example: "https://plan.example.com/browse/{key}",

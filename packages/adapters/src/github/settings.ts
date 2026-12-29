@@ -11,9 +11,12 @@ export interface GithubSettings {
 
 export const githubSettings = defineSettings({
   id: "github",
+  name: "GitHub",
   settings: [
     setting({
       key: "repo",
+      label: "Repo",
+      hint: "owner/name",
       env: "FL0_GITHUB_REPO",
       description: "The GitHub repo fl0 works on, as owner/name. Left out, the origin remote of the folder fl0 runs in.",
       example: "acme/widgets",
@@ -21,6 +24,8 @@ export const githubSettings = defineSettings({
     }),
     setting({
       key: "app.id",
+      label: "App id",
+      hint: "At the top of the App's settings page on GitHub",
       env: "FL0_GITHUB_APP_ID",
       description: "The GitHub App's id, from its settings page. With app.keyFile, fl0 commits, pushes and comments as the App's bot.",
       example: "123456",
@@ -29,6 +34,8 @@ export const githubSettings = defineSettings({
     }),
     setting({
       key: "app.keyFile",
+      label: "Key file",
+      hint: "The .pem from the App's settings page, kept outside the repo",
       env: "FL0_GITHUB_APP_KEY",
       description: "The path of the GitHub App's private key, the .pem downloaded from its settings page. Keep the file outside the repo.",
       example: "~/keys/app.pem",
@@ -36,6 +43,8 @@ export const githubSettings = defineSettings({
     }),
     setting({
       key: "app.installation",
+      label: "Installation id",
+      hint: "Empty looks it up from the repo",
       env: "FL0_GITHUB_APP_INSTALLATION",
       description: "The App's installation id, the number at the end of its installation URL. Left out, it is looked up from the repo.",
       example: "7654321",
@@ -43,12 +52,16 @@ export const githubSettings = defineSettings({
     }),
     setting({
       key: "account",
+      label: "Account",
+      offered: false,
       env: "FL0_GITHUB_ACCOUNT",
       description: "Without an App, a gh login to act as when it isn't gh's active one. It can't commit or push as fl0.",
       example: "build-bot",
     }),
     setting({
       key: "signCommits",
+      label: "Signed commits",
+      hint: "github has GitHub sign them as the App; off pushes them as they are",
       env: "FL0_GITHUB_SIGN_COMMITS",
       description: "How a push gets commits to GitHub: `github` has GitHub make and sign them as the App, `off` pushes them as git made them.",
       example: "github",

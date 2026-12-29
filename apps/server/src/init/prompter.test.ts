@@ -1,98 +1,78 @@
 import { PassThrough } from "node:stream"
-import { describe, expect, it, vi } from "vitest"
-import { Interrupted, ttyPrompter } from "./prompter.ts"
+import { stripVTControlCharacters } from "node:util"
+import { describe, expect, it } from "vitest"
+import { clackPrompter, Interrupted } from "./prompter.ts"
 
-// A prompter on streams; as a terminal, readline echoes each key typed, as it does for a person.
-function streams(terminal = false) {
-  const input = Object.assign(new PassThrough(), terminal ? { isTTY: true, setRawMode: () => {} } : {})
-  const output = new PassThrough()
+const DOWN = "\x1b[B"
+
+// Clack on streams that stand in for a terminal.
+function terminal() {
+  const input = Object.assign(new PassThrough(), { isTTY: true, setRawMode: () => {} })
+  const output = Object.assign(new PassThrough(), { columns: 100, rows: 40, isTTY: true })
   let shown = ""
   output.on("data", chunk => (shown += String(chunk)))
-  const onStop = vi.fn()
-  const prompter = ttyPrompter(input, output, onStop)
+  const type = async (...keys: string[]) => {
+    for (const key of keys) {
+      await new Promise(resolve => setTimeout(resolve, 10))
+      input.write(key)
+    }
+  }
 
-  return { input, prompter, onStop, shown: () => shown }
+  return { prompter: clackPrompter({ input, output }), type, shown: () => stripVTControlCharacters(shown) }
 }
 
-const tick = () => new Promise(resolve => setTimeout(resolve, 10))
-
-describe("ttyPrompter", () => {
+describe("clackPrompter", () => {
   it("never shows a secret as it is typed", async () => {
-    const { input, prompter, shown } = streams(true)
-    const answer = prompter.secret("itsaplan token")
-    await tick()
-    for (const key of "s3cret-value") input.write(key)
-    input.write("\r")
+    const { prompter, type, shown } = terminal()
+    const answer = prompter.secret("itsaplan API key", { hint: "Make one in settings" })
+    await type(..."s3cret-value", "\r")
 
     expect(await answer).toBe("s3cret-value")
-    expect(shown()).toContain("itsaplan token")
-    expect(shown()).not.toContain("s3cret")
+    expect(shown()).toContain("itsaplan API key")
+    expect(shown()).toContain("Make one in settings")
+    expect(shown()).not.toContain("s3c")
   })
 
-  it("keeps a secret that is set when the answer is Enter, without showing it", async () => {
-    const { input, prompter, shown } = streams()
-    const answer = prompter.secret("itsaplan token", { hasValue: true })
-    input.write("\n")
+  it("picks an option with the arrow keys, starting from the default", async () => {
+    const { prompter, type } = terminal()
+    const options = ["yes", "change", "cancel"].map(value => ({ value, label: value }))
+    const answer = prompter.select("Set up fl0?", options, "change")
+    await type(DOWN, "\r")
 
-    expect(await answer).toBe("")
-    expect(shown()).toContain("Enter keeps it")
+    expect(await answer).toBe("cancel")
   })
 
-  it("takes numbers separated by commas for several choices, and none for no choice", async () => {
-    const { input, prompter } = streams()
-    const options = [{ value: "github", label: "github" }, { value: "itsaplan", label: "itsaplan" }, { value: "rocketchat", label: "rocketchat" }]
+  it("asks again until an answer is right", async () => {
+    const { prompter, type, shown } = terminal()
+    const answer = prompter.ask("GitHub App id", { validate: v => (/^\d+$/.test(v) ? undefined : "is not a number") })
+    await type("x", "\r", "\x7f", "7", "\r")
 
-    input.write("1,3\n")
-    expect(await prompter.choose("Adapters", options, { multi: true })).toEqual(["github", "rocketchat"])
-    input.write("none\n")
-    expect(await prompter.choose("Adapters", options, { multi: true, defaults: ["github"] })).toEqual([])
-    input.write("\n")
-    expect(await prompter.choose("Adapters", options, { multi: true, defaults: ["itsaplan"] })).toEqual(["itsaplan"])
+    expect(await answer).toBe("7")
+    expect(shown()).toContain("is not a number")
   })
 
-  it("asks a choice again when the number is not one of them", async () => {
-    const { input, prompter, shown } = streams()
-    const options = [{ value: "~/.claude", label: "~/.claude" }, { value: "other", label: "another folder" }]
-    input.write("9\n2\n")
+  it("starts from the value there is, and takes an empty answer", async () => {
+    const { prompter, type } = terminal()
+    const kept = prompter.ask("GitHub Repo", { initial: "acme/widgets" })
+    await type("\r")
+    expect(await kept).toBe("acme/widgets")
 
-    expect(await prompter.choose("Claude settings folder", options)).toEqual(["other"])
-    expect(shown()).toContain("pick a number from 1 to 2")
+    const empty = prompter.ask("GitHub App id")
+    await type("\r")
+    expect(await empty).toBe("")
   })
 
-  it("takes an answer, or the default on Enter", async () => {
-    const { input, prompter } = streams()
-    input.write("acme/gadgets\n\n")
+  it.each([
+    ["ask", (p: ReturnType<typeof clackPrompter>) => p.ask("GitHub Repo")],
+    ["secret", (p: ReturnType<typeof clackPrompter>) => p.secret("itsaplan API key")],
+    ["select", (p: ReturnType<typeof clackPrompter>) => p.select("Settings", [{ value: "save", label: "Save" }], "save")],
+    ["confirm", (p: ReturnType<typeof clackPrompter>) => p.confirm("Copy the Runs?", true)],
+  ])("stops with Interrupted on Ctrl-C: %s", async (_, ask) => {
+    const { prompter, type } = terminal()
+    const answer = ask(prompter)
+    const stopped = expect(answer).rejects.toBeInstanceOf(Interrupted)
+    await type("\x03")
 
-    expect(await prompter.ask("github repo", { default: "acme/widgets" })).toBe("acme/gadgets")
-    expect(await prompter.ask("github repo", { default: "acme/widgets" })).toBe("acme/widgets")
-  })
-
-  it("stops with Interrupted when the input ends", async () => {
-    const { input, prompter } = streams()
-    const answer = prompter.ask("github repo")
-    input.end()
-
-    await expect(answer).rejects.toBeInstanceOf(Interrupted)
-    await expect(prompter.confirm("Go round github again", true)).rejects.toBeInstanceOf(Interrupted)
-  })
-
-  it("stops with Interrupted on Ctrl-C at a question", async () => {
-    const { input, prompter, onStop } = streams(true)
-    const answer = prompter.ask("github repo")
-    await tick()
-    input.write("\x03")
-
-    await expect(answer).rejects.toBeInstanceOf(Interrupted)
-    expect(onStop).not.toHaveBeenCalled()
-  })
-
-  it("ends init on Ctrl-C between questions, as while an adapter check runs", async () => {
-    const { input, prompter, onStop } = streams(true)
-    input.write("acme/gadgets\r")
-    await prompter.ask("github repo")
-    input.write("\x03")
-    await tick()
-
-    expect(onStop).toHaveBeenCalledOnce()
+    await stopped
   })
 })
