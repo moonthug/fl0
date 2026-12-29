@@ -13,8 +13,8 @@ export function triggerFields(flow: Flow, outputs?: OutputCatalog): TriggerField
   const known = [...declared, ...flow.nodes.flatMap(n => leaves(triggerSchemaOf(n, outputs)))]
   const read = [...JSON.stringify(flow).matchAll(/\{\{\s*trigger\.([\w.-]+)\s*\}\}/g)].map(m => m[1] as string)
   // A template reading a whole object, such as {{trigger.issue}}, is already covered by its known fields.
-  // A declared input covers what is read inside it, such as {{trigger.issue.key}} under an issue object.
-  const extra = read.filter(k => !known.some(f => f.key === k || f.key.startsWith(`${k}.`)) && !declared.some(d => k.startsWith(`${d.key}.`))).map(key => ({ key }))
+  // A declared object input covers what is read inside it, such as {{trigger.issue.key}}; any other type leaves that field asked for.
+  const extra = read.filter(k => !known.some(f => f.key === k || f.key.startsWith(`${k}.`)) && !declared.some(d => d.type === "object" && k.startsWith(`${d.key}.`))).map(key => ({ key }))
   const seen = new Set<string>()
 
   return [...known, ...extra].filter(f => !seen.has(f.key) && seen.add(f.key))
@@ -139,10 +139,16 @@ function StartDialog({ flow, outputs, onClose }: { flow: Flow; outputs?: OutputC
   const nodeOf = (id: string) => flow.nodes.find(n => n.id === id) as (Flow["nodes"][number] & { budgetUsd?: number; retry?: { maxAttempts?: number } }) | undefined
   const setRow = (i: number, row: Partial<Row>) => setRows(rs => rs.map((r, j) => (j === i ? { ...r, ...row } : r)))
 
-  const misfits = rows.flatMap(r => {
-    const typed = r.value === "" ? undefined : triggerValue(r.value, r.type)
-    return typed && "error" in typed ? [`${r.key} ${typed.error}`] : []
-  })
+  const given = rows.filter(r => r.key.trim() !== "" && r.value !== "")
+  const misfits = [
+    ...rows.flatMap(r => {
+      const typed = r.value === "" ? undefined : triggerValue(r.value, r.type)
+      return typed && "error" in typed ? [`${r.key} ${typed.error}`] : []
+    }),
+    // Rows that land on the same path would send whichever comes last, past its declared type.
+    ...given.filter((r, i) => given.findIndex(o => o.key.trim() === r.key.trim()) !== i).map(r => `${r.key.trim()} is given twice`),
+    ...given.flatMap(r => rows.filter(d => d.declared && d.type !== "object" && r.key.trim().startsWith(`${d.key}.`)).map(d => `${r.key.trim()} writes over input ${d.key}`)),
+  ]
 
   // A required input's row may not be emptied or renamed away.
   const missing = rows.filter(r => r.required && r.value === "").map(r => r.key)

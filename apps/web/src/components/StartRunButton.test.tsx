@@ -225,3 +225,32 @@ describe("Start Run with declared inputs", () => {
     expect(api.start).toHaveBeenCalledWith("ticket", { trigger: { number: 7, dryRun: true, note: "hi", force: false } })
   })
 })
+
+describe("Start Run's declared inputs and the other fields", () => {
+  const withInputs = (inputs: unknown[]) => ({ ...flow, nodes: [{ id: "start", type: "trigger", label: "Ticket ready", source: "manual", inputs }, ...flow.nodes.slice(1)] }) as unknown as Flow
+  const submit = () => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!
+  const keys = () => [...host.querySelectorAll<HTMLInputElement>('input[aria-label="Key"]')]
+
+  it("still asks for issue.key when issue is declared as a string", async () => {
+    act(() => root.render(<StartRunButton flow={withInputs([{ key: "issue", type: "string", required: false }])} />))
+    act(() => button("Start Run").click())
+    expect(keys().map(i => i.value)).toContain("issue.key")
+  })
+
+  it("won't start when another field writes over a declared input", async () => {
+    act(() => root.render(<StartRunButton flow={withInputs([{ key: "number", type: "number", required: true }])} />))
+    act(() => button("Start Run").click())
+    await type(field("Value of number"), "42")
+    expect(submit().disabled).toBe(false)
+
+    act(() => button("Add field").click())
+    await type(keys().at(-1)!, "number.x")
+    await type(field("Value of number.x"), "abc")
+    expect(submit().disabled).toBe(true)
+    expect(host.textContent).toContain("number.x writes over input number")
+
+    await type(keys().at(-1)!, "number")
+    expect(submit().disabled).toBe(true)
+    expect(host.textContent).toContain("number is given twice")
+  })
+})

@@ -12,6 +12,11 @@ export function readTriggerKeys(flow: Flow): string[] {
   return [...new Set(keys)]
 }
 
+// The top-level keys the Flow reads inside, such as issue in {{trigger.issue.key}}, which only an object input can hold.
+export function nestedTriggerKeys(flow: Flow): Set<string> {
+  return new Set([...JSON.stringify(flow.nodes).matchAll(/\{\{\s*trigger\.([\w-]+)\./g)].map(m => m[1] as string))
+}
+
 // A fresh key, so a new row never collides with one already declared.
 function nextKey(inputs: readonly TriggerInput[]): string {
   let n = inputs.length + 1
@@ -38,6 +43,7 @@ export function TriggerInputs({ flow, inputs = [], issues, onChange }: Props) {
     set(next)
   }
   const undeclared = readTriggerKeys(flow).filter(k => !inputs.some(i => i.key === k))
+  const nested = nestedTriggerKeys(flow)
 
   return (
     <fieldset className="fieldset">
@@ -72,7 +78,7 @@ export function TriggerInputs({ flow, inputs = [], issues, onChange }: Props) {
         <div className="flex flex-wrap items-center gap-1" title="Read as {{trigger.…}} but not declared">
           <TriangleAlert size={12} className="text-warning" aria-label="Read but not declared" />
           {undeclared.map(k => (
-            <button key={k} type="button" className="badge badge-warning badge-sm gap-1 font-mono" aria-label={`Add trigger.${k}`} onClick={() => set([...inputs, { key: k, type: "string", required: false }])}>
+            <button key={k} type="button" className="badge badge-warning badge-sm gap-1 font-mono" aria-label={`Add trigger.${k}`} onClick={() => set([...inputs, { key: k, type: nested.has(k) ? "object" : "string", required: false }])}>
               trigger.{k}<Plus size={10} aria-hidden />
             </button>
           ))}

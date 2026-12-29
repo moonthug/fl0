@@ -63,18 +63,25 @@ const retry = Retry.optional().meta(fieldHelp([
 
 // One value a manual trigger takes, given as text like other canvas fields and converted to its type when a Run starts.
 export const TriggerInput = z.object({
-  key: z.string().min(1).meta(fieldHelp([
-    "The input's name: nodes read it as `{{trigger.<key>}}`, and `fl0 run` and a subflow Node's `input` fill it by this name.",
-  ], ["issue"])),
+  // One top-level name, so fl0 run's dotted keys and Start Run's paths reach it, and never a prototype's.
+  key: z.string()
+    .regex(/^[A-Za-z_][\w-]*$/, "must be one name of letters, digits, _ and -, starting with a letter or _")
+    .refine(k => !["__proto__", "prototype", "constructor"].includes(k), "is reserved")
+    .meta(fieldHelp([
+      "The input's name: nodes read it as `{{trigger.<key>}}`, and `fl0 run` and a subflow Node's `input` fill it by this name.",
+      "One name, with no dots: an `object` input holds the fields inside it.",
+    ], ["issue"])),
   type: z.enum(["string", "number", "boolean", "object"]).default("string").meta(fieldHelp([
     "What the value is: `string` (the default), `number`, `boolean` (`true` or `false`) or `object` (JSON).",
-    "`fl0 run` and Start Run convert the text they're given to it, and refuse a value that doesn't convert.",
+    "Only `fl0 run` and Start Run convert the text they're given to it, and refuse a value that doesn't convert.",
+    "A subflow Node passes its `input` as given: text, or the value of a whole `{{…}}` template.",
   ])),
   required: z.boolean().default(false).meta(fieldHelp([
     "Whether a Run can't start without it. Defaults to `false`.",
   ])),
   default: z.string().optional().meta(fieldHelp([
-    "The value used when none is given, as text, converted to the input's type.",
+    "The value used when none is given, as text, converted to the input's type; only `fl0 run` and Start Run fill it in.",
+    "A subflow Node fills in no defaults, so give the key in its `input`.",
   ], ["false"])),
   description: z.string().optional().meta(fieldHelp([
     "What the input is for, shown where someone fills it in.",

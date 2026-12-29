@@ -116,6 +116,12 @@ describe("a manual trigger's Inputs section", () => {
     expect(el("Add trigger.sha")).toBeNull()
   })
 
+  it("Adds a key the Flow reads inside, such as trigger.issue.key, as an object", async () => {
+    await render(flowWith({ source: "manual" }))
+    await step(() => button("Add trigger.issue"))
+    expect(inputs()).toEqual([{ key: "issue", type: "object", required: false }])
+  })
+
   it("doesn't show on a cron or adapter trigger", async () => {
     await render(flowWith({ source: "cron", cron: "0 12 * * *" }))
     expect(el("Add input")).toBeNull()
