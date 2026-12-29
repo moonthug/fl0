@@ -6,6 +6,7 @@ import { PROVIDER_IDS, type ProviderId } from "@fl0/graph"
 import { z } from "zod"
 import { parseDotenv } from "./dotenv.ts"
 import { ConfigError } from "./errors.ts"
+import { APP_ID, APP_KEY, MACHINE_FILE, readMachineApp } from "./machine.ts"
 import { SECRET } from "../mask.ts"
 
 export const CONFIG_FILE = "fl0.yaml"
@@ -44,12 +45,12 @@ export const fl0YamlSchema = z.strictObject({
 export type Fl0Yaml = z.infer<typeof fl0YamlSchema>
 
 // Where a value in force came from, highest precedence first.
-export type Source = "env" | ".env" | "fl0.yaml" | "default"
+export type Source = "env" | ".env" | "fl0.yaml" | "machine.yaml" | "default"
 
 // One environment variable fl0 sets or reads, and the fl0.yaml key it came from, if any.
 export type Setting = { name: string; value: string; source: Source; key?: string }
 
-export type LoadOptions = { cwd: string; env?: NodeJS.ProcessEnv; home?: string }
+export type LoadOptions = { cwd: string; env?: NodeJS.ProcessEnv; home?: string; fl0Home?: string }
 
 // The variables fl0.yaml's own keys set; everything fl0 reads is still an environment variable underneath.
 export const CLAUDE_CONFIG_DIR = "CLAUDE_CONFIG_DIR"
@@ -91,7 +92,7 @@ export class Fl0Config {
     return new Fl0Config(undefined, undefined, undefined, [])
   }
 
-  static load({ cwd, env = process.env, home = homedir() }: LoadOptions): Fl0Config {
+  static load({ cwd, env = process.env, home = homedir(), fl0Home = env.FL0_HOME ?? join(home, ".fl0") }: LoadOptions): Fl0Config {
     const folder = findFolder(cwd)
     const file = folder && existsSync(join(folder, CONFIG_FILE)) ? join(folder, CONFIG_FILE) : undefined
     const envFile = folder && existsSync(join(folder, ENV_FILE)) ? join(folder, ENV_FILE) : undefined
@@ -100,7 +101,7 @@ export class Fl0Config {
     const fromYaml = file ? yamlSettings(yaml, folder!, home) : []
     const fromDotenv = envFile ? parseDotenv(readFileSync(envFile, "utf8"), ENV_FILE) : {}
 
-    // Precedence: an environment variable, .fl0/.env, fl0.yaml, the default.
+    // Precedence: an environment variable, .fl0/.env, fl0.yaml, the machine's machine.yaml, the default.
     const names = [...new Set([...fromYaml.map(s => s.name), ...Object.keys(fromDotenv)])]
     const settings = names.map((name): Setting => {
       const yaml = fromYaml.find(s => s.name === name)
@@ -109,6 +110,12 @@ export class Fl0Config {
 
       return yaml!
     })
+
+    // The App's id and key belong together, so the machine's pair is used only where nothing nearer sets either.
+    const app = [APP_ID, APP_KEY].some(name => env[name] !== undefined || names.includes(name)) ? undefined : readMachineApp(fl0Home)
+    if (app) {
+      settings.push({ name: APP_ID, value: app.id, source: MACHINE_FILE }, { name: APP_KEY, value: expandPath(app.keyFile, fl0Home, home), source: MACHINE_FILE })
+    }
 
     return new Fl0Config(folder, file, envFile, settings, yaml.limits ?? {}, yaml.flows?.off ?? [], yaml.agents ?? {})
   }

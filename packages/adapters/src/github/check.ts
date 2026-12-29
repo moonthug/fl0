@@ -31,7 +31,7 @@ export function checkGithub(options: GithubOptions = {}): Promise<CheckResult> {
     let env: Record<string, string> = {}
     if (app) {
       const { name } = await step(FIX_REFUSED, () => app.identity())
-      const token = await step(`Install the GitHub App on ${repo} (the App's page → Install App), or fix app.installation.`, () => app.token(repo))
+      const token = await step(`Install the GitHub App on ${repo}: https://github.com/apps/${name.replace(/\[bot\]$/, "")}/installations/new`, () => app.token(repo))
       tokens.push(token)
       who = `the GitHub App ${name} (app ${app.appId})`
       env = { GH_TOKEN: token }

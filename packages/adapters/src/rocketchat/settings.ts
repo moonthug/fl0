@@ -12,9 +12,12 @@ export interface RocketChatSettings {
 
 export const rocketchatSettings = defineSettings({
   id: "rocketchat",
+  name: "Rocket.Chat",
   settings: [
     setting({
       key: "url",
+      label: "Address",
+      hint: "Such as https://chat.example.com",
       env: "FL0_ROCKETCHAT_URL",
       required: true,
       description: "The Rocket.Chat server's address.",
@@ -23,6 +26,8 @@ export const rocketchatSettings = defineSettings({
     }),
     setting({
       key: "userId",
+      label: "Bot user id",
+      hint: "Shown once, with the access token",
       env: "FL0_ROCKETCHAT_USER_ID",
       required: true,
       description: "The bot user's id, shown with its personal access token when the token is made.",
@@ -30,6 +35,8 @@ export const rocketchatSettings = defineSettings({
     }),
     setting({
       key: "token",
+      label: "Access token",
+      hint: "The bot's Account → Personal Access Tokens",
       env: "FL0_ROCKETCHAT_TOKEN",
       required: true,
       secret: true,
@@ -38,12 +45,16 @@ export const rocketchatSettings = defineSettings({
     }),
     setting({
       key: "room",
+      label: "Room",
+      hint: "#name or id; add the bot to it first",
       description: "The room fl0 talks in, as `#name` or its id; the check makes sure the bot can see it. Each node still names its own.",
       example: "#builds",
       schema: z.string().regex(/^(#[^\s#]+|[A-Za-z0-9]+)$/, "is not a room #name or a room id"),
     }),
     setting({
       key: "app.url",
+      label: "App address",
+      hint: "From the fl0 App's details page; gives questions buttons",
       env: "FL0_ROCKETCHAT_APP_URL",
       description: "Optional: the fl0 Rocket.Chat App's endpoint base, …/api/apps/private/<appId>/<hash>, from its details page. With it questions get buttons.",
       example: "https://chat.example.com/api/apps/private/app-id/hash",
@@ -52,6 +63,8 @@ export const rocketchatSettings = defineSettings({
     }),
     setting({
       key: "app.secret",
+      label: "App secret",
+      hint: "As set in the fl0 App's settings",
       env: "FL0_ROCKETCHAT_APP_SECRET",
       secret: true,
       description: "The shared secret set in the fl0 Rocket.Chat App's settings.",

@@ -1,6 +1,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { ignoreLocalFiles } from "../config/gitignore.ts"
+import { machineText } from "../config/machine.ts"
 import { moveDb } from "../move-db.ts"
 import { editDotenv, renderYaml, type InitPlan } from "./plan.ts"
 
@@ -18,6 +19,10 @@ export function applyPlan(plan: InitPlan): void {
   // An existing .env may be readable by others; it holds secrets.
   chmodSync(envFile, 0o600)
 
+  if (plan.machineApp) {
+    mkdirSync(dirname(plan.machineApp.file), { recursive: true })
+    writeWhole(plan.machineApp.file, machineText(plan.machineApp.app), 0o600)
+  }
   if (plan.gitignore !== undefined) writeWhole(join(folder, ".gitignore"), plan.gitignore)
   if (plan.smokeFlow) {
     mkdirSync(dirname(plan.smokeFlow.to), { recursive: true })

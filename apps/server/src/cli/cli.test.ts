@@ -100,6 +100,14 @@ describe("fl0 init", () => {
     expect(out).toMatch(/^ {2}--adapter <id> +/m)
   }, SPAWNS)
 
+  it("points a script to --yes when there is no terminal to ask in", () => {
+    const { code, out, dir } = fl0("init")
+
+    expect(code).toBe(1)
+    expect(out).toContain("fl0 init --yes")
+    expect(readFileSync(join(dir, "fl0.yaml"), "utf8")).toBe("")
+  }, SPAWNS)
+
   it("sets up a folder whose fl0.yaml the loader refuses, keeping what is in it", () => {
     const dir = mkdtempSync(join(tmpdir(), "fl0-cli-init-"))
     mkdirSync(join(dir, "home"))
