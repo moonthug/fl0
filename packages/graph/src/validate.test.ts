@@ -822,6 +822,12 @@ describe("a subflow Node's input against its child's declared inputs", () => {
     ])
   })
 
+  it("warns on a required child input when the node gives no input at all", () => {
+    expect(warnings(parent(), { child: childFlow(declared) })).toEqual([
+      { path: "nodes.sub.input", message: "sub: child needs input number" },
+    ])
+  })
+
   it("doesn't warn when the input fills every required key", () => {
     expect(warnings(parent({ number: "3", dryRun: "true" }), { child: childFlow(declared) })).toEqual([])
   })

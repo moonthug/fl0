@@ -60,10 +60,11 @@ function subflowInputs({ nodes }: Flow, flows?: ValidationContext["flows"]): Iss
   if (!flows) return []
 
   return nodes.flatMap((node): Issue[] => {
-    if (node.type !== "subflow" || node.input === undefined || !Object.hasOwn(flows, node.flow)) return []
+    if (node.type !== "subflow" || !Object.hasOwn(flows, node.flow)) return []
     const declared = manualInputs(flows[node.flow]!)
     if (!declared.length) return []
-    const given = Object.keys(node.input)
+    // No input at all gives the child none of its declared keys.
+    const given = Object.keys(node.input ?? {})
 
     return [
       ...declared.filter(i => i.required && !given.includes(i.key) && i.default === undefined)

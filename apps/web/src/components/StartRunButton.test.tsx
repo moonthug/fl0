@@ -194,6 +194,7 @@ describe("Start Run with declared inputs", () => {
         { key: "number", type: "number", required: true, description: "The PR" },
         { key: "dryRun", type: "boolean", required: false, default: "true" },
         { key: "note", type: "string", required: false, default: "hi" },
+        { key: "force", type: "boolean", required: true },
       ] },
       ...flow.nodes.slice(1),
     ],
@@ -204,7 +205,7 @@ describe("Start Run with declared inputs", () => {
     act(() => root.render(<StartRunButton flow={declared} />))
     act(() => button("Start Run").click())
 
-    expect([...host.querySelectorAll<HTMLInputElement>('input[aria-label="Key"]')].map(i => i.value)).toEqual(["number", "dryRun", "note", "issue.key", "issue.title", "repo"])
+    expect([...host.querySelectorAll<HTMLInputElement>('input[aria-label="Key"]')].map(i => i.value)).toEqual(["number", "dryRun", "note", "force", "issue.key", "issue.title", "repo"])
     expect(field("Value of number").type).toBe("number")
     expect(field("Value of dryRun").type).toBe("checkbox")
     expect(field("Value of dryRun").checked).toBe(true)
@@ -220,6 +221,7 @@ describe("Start Run with declared inputs", () => {
     await type(field("Value of number"), "7")
     expect(submit().disabled).toBe(false)
     await act(async () => submit().click())
-    expect(api.start).toHaveBeenCalledWith("ticket", { trigger: { number: 7, dryRun: true, note: "hi" } })
+    // A required boolean with no default starts off, which already gives it false.
+    expect(api.start).toHaveBeenCalledWith("ticket", { trigger: { number: 7, dryRun: true, note: "hi", force: false } })
   })
 })

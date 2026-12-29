@@ -116,7 +116,11 @@ const LIMIT_ROW = "grid grid-cols-[7rem_1fr_1fr] items-center gap-2"
 
 function StartDialog({ flow, outputs, onClose }: { flow: Flow; outputs?: OutputCatalog; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [rows, setRows] = useState<Row[]>(() => triggerFields(flow, outputs).map(({ default: value = "", ...f }) => ({ ...f, value, declared: f.required !== undefined })))
+  const [rows, setRows] = useState<Row[]>(() => triggerFields(flow, outputs).map(({ default: value, ...f }) => {
+    const declared = f.required !== undefined
+    // A declared boolean's toggle shows off, so off is its value until switched: false is given without a click.
+    return { ...f, value: value ?? (declared && f.type === "boolean" ? "false" : ""), declared }
+  }))
   const agents = flow.nodes.filter(n => n.type === "agent")
   // Only the types the engine retries take attempts.
   const retriable = flow.nodes.filter(n => RETRY_TYPES.includes(n.type))
