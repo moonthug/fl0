@@ -60,14 +60,15 @@ function subflowInputs({ nodes }: Flow, flows?: ValidationContext["flows"]): Iss
   if (!flows) return []
 
   return nodes.flatMap((node): Issue[] => {
-    if (node.type !== "subflow" || !Object.hasOwn(flows, node.flow)) return []
+    // Without input the child gets this Run's trigger or the item, which can't be checked here.
+    if (node.type !== "subflow" || node.input === undefined || !Object.hasOwn(flows, node.flow)) return []
     const declared = manualInputs(flows[node.flow]!)
     if (!declared.length) return []
-    // No input at all gives the child none of its declared keys.
-    const given = Object.keys(node.input ?? {})
+    const given = Object.keys(node.input)
 
+    // A subflow Node fills in no defaults, so a required key left out arrives empty even when it has one.
     return [
-      ...declared.filter(i => i.required && !given.includes(i.key) && i.default === undefined)
+      ...declared.filter(i => i.required && !given.includes(i.key))
         .map(i => ({ path: `nodes.${node.id}.input`, message: `${node.id}: ${node.flow} needs input ${i.key}` })),
       ...given.filter(k => !declared.some(i => i.key === k))
         .map(k => ({ path: `nodes.${node.id}.input.${k}`, message: `${node.id}: ${node.flow} doesn't declare input ${k}` })),

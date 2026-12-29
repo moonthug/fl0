@@ -36,7 +36,12 @@ export function triggerFromInputs(given: Record<string, unknown>, inputs: readon
       delete trigger[input.key]
       continue
     }
-    if (typeof raw !== "string") continue
+    if (typeof raw !== "string") {
+      // Dotted keys build an object, which only an object input takes.
+      if (input.type === "object") continue
+      const typed = parseTriggerInput("", input.type)
+      return { error: `input ${input.key}: ${"error" in typed ? typed.error : "takes text"}` }
+    }
     const typed = parseTriggerInput(raw, input.type)
     if ("error" in typed) return { error: `input ${input.key}: ${typed.error}` }
     trigger[input.key] = typed.value

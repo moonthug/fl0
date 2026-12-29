@@ -25,6 +25,8 @@ describe("fl0 run's trigger", () => {
   it("refuses a missing required input, or a value that doesn't convert, naming the input", () => {
     expect(runTrigger(declared, ["dryRun=true"])).toEqual({ error: "input number: required" })
     expect(runTrigger(declared, ["number=abc"])).toEqual({ error: "input number: takes a number" })
+    // A dotted key would make an object of an input that isn't one.
+    expect(runTrigger(declared, ["number.value=abc"])).toEqual({ error: "input number: takes a number" })
   })
 
   it("passes everything through as text when nothing is declared", () => {

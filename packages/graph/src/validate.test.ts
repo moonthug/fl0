@@ -822,9 +822,13 @@ describe("a subflow Node's input against its child's declared inputs", () => {
     ])
   })
 
-  it("warns on a required child input when the node gives no input at all", () => {
-    expect(warnings(parent(), { child: childFlow(declared) })).toEqual([
-      { path: "nodes.sub.input", message: "sub: child needs input number" },
+  it("doesn't warn when the node gives no input, since the child then gets this Run's trigger or the item", () => {
+    expect(warnings(parent(), { child: childFlow(declared) })).toEqual([])
+  })
+
+  it("warns on a required child input left out even when it has a default, since a subflow Node fills in no defaults", () => {
+    expect(warnings(parent({}), { child: childFlow([{ key: "dryRun", type: "boolean", required: true, default: "false" }]) })).toEqual([
+      { path: "nodes.sub.input", message: "sub: child needs input dryRun" },
     ])
   })
 
