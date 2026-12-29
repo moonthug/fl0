@@ -158,6 +158,8 @@ function applies(node: FlowNode, key: string): boolean {
     if (key === "rubric") return node.mode === "judge"
     if (key === "cases") return node.mode === "switch"
   }
+  // They shape how a subflow goes through its each list, so they show only with one.
+  if (node.type === "subflow" && (key === "concurrency" || key === "toleratedFailures")) return node.each !== undefined
 
   return true
 }

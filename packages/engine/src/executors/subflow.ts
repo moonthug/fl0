@@ -2,7 +2,7 @@ import jsonata from "jsonata"
 import { renderTemplate, templateOf, type Flow } from "@fl0/graph"
 import type { Engine } from "../engine.ts"
 import type { EventLog, RunEvent, RunParent, Stamped } from "../events.ts"
-import type { Executor, NodeResult } from "../executor.ts"
+import type { Executor, NodeResult, SubflowChildStatus } from "../executor.ts"
 import { RunState } from "../state.ts"
 
 export interface SubflowExecutorOptions {
@@ -23,8 +23,19 @@ type Finished = Extract<RunEvent, { kind: "run.finished" }>
 // What a subflow node outputs for one child Run: `output` is each of the child's nodes' outputs, by node id.
 export type ChildResult = { runId: string; status: "succeeded"; output: Record<string, unknown> }
 
+// One item's entry when the node has toleratedFailures: its child's result, or why it failed.
+export type SubflowItem = ChildResult | { runId: string; status: "failed"; failure: string }
+
+// What a subflow node with `each` and toleratedFailures outputs: every item's entry in item order, and how many failed and succeeded.
+export type SubflowItems = { items: SubflowItem[]; failed: number; succeeded: number }
+
 // How one child Run went: its result, or the reason the node fails.
-type Outcome = { costUsd: number } & ({ result: ChildResult } | { reason: string })
+type Outcome = { costUsd: number } & ({ result: ChildResult } | { runId: string; reason: string })
+
+// How many of `count` children may fail: a whole number, or a share of them rounded down.
+export function toleratedOf(tolerated: number | string, count: number): number {
+  return typeof tolerated === "number" ? tolerated : Math.floor((count * parseInt(tolerated, 10)) / 100)
+}
 
 // A value that is one whole {{…}} keeps its type, so a number or an object reaches the child as itself.
 const WHOLE = /^\{\{\s*([^}]+?)\s*\}\}$/
@@ -47,7 +58,7 @@ function within(flow: Flow, leftUsd: number): Flow {
   return { ...flow, policy: { ...policy, budgetUsd: leftUsd, ...(reserveUsd !== undefined && reserveUsd < leftUsd && { reserveUsd }) } }
 }
 
-// Runs a subflow node as child Runs of another Flow: one, or one per item of `each`, in order and one at a time.
+// Runs a subflow node as child Runs of another Flow: one, or one per item of `each`, started in order and `concurrency` at a time.
 export class SubflowExecutor implements Executor<"subflow"> {
   constructor(private readonly options: SubflowExecutorOptions) {}
 
@@ -70,19 +81,38 @@ export class SubflowExecutor implements Executor<"subflow"> {
     const visit = this.options.log.read(ctx.runId).filter(e => "nodeId" in e && e.nodeId === node.id && SETTLED.has(e.kind)).length
     const left = this.options.log.children(ctx.runId).filter(c => c.parent?.nodeId === node.id && c.parent.visit === visit)
 
-    const results: ChildResult[] = []
-    const count = items?.length ?? 1
+    const list = items ?? [undefined]
+    const count = list.length
+    const allowed = items && node.toleratedFailures !== undefined ? toleratedOf(node.toleratedFailures, count) : undefined
+    const entries: SubflowItem[] = []
     let costUsd = 0
-    for (const [index, item] of (items ?? [undefined]).entries()) {
+    let failures = 0
+    // The first reason the node ends early: once set, no more children start and those still going are stopped.
+    let ended: NodeResult | undefined
+    const halt = new AbortController()
+    const childSignal = AbortSignal.any([signal, halt.signal])
+    const end = (result: NodeResult) => {
+      if (ended) return
+      ended = result
+      halt.abort(`stopped: its subflow node ${node.id} failed`)
+    }
+
+    // With `each`, each child's start and end go in the node's log, so the canvas can count them and link to each.
+    const report = (index: number, runId: string, status: SubflowChildStatus) => {
+      if (items) ctx.log?.({ kind: "child", index, total: count, runId, status })
+    }
+
+    const one = async (index: number): Promise<void> => {
+      const item = list[index]
       const was = left.findLast(c => c.parent?.index === index)
       let child = was && this.ended(flow, was.runId)
       if (!child) {
         // Child Runs spend the parent's money, so together they get what the parent had left for this node and no more.
         const leftUsd = ctx.remainingUsd - costUsd
-        if (leftUsd <= 0) return { kind: "failed", cause: "run:budget", reason: `child run ${index + 1} of ${count} not started: its child Runs have spent the $${ctx.remainingUsd.toFixed(2)} this node had left of the run budget`, costUsd }
+        if (leftUsd <= 0) return end({ kind: "failed", cause: "run:budget", reason: `child run ${index + 1} of ${count} not started: its child Runs have spent the $${ctx.remainingUsd.toFixed(2)} this node had left of the run budget`, costUsd })
 
         const version = was ? await this.options.flows(node.flow, { runId: was.runId, version: was.flowVersion, ...(was.flowHash && { hash: was.flowHash }) }) : flow
-        if (!version) return failed(`no Flow "${node.flow}" v${was!.flowVersion} to go on with child run ${was!.runId}`, costUsd)
+        if (!version) return end(failed(`no Flow "${node.flow}" v${was!.flowVersion} to go on with child run ${was!.runId}`, costUsd))
 
         const context = items ? { ...ctx.data, item, index } : ctx.data
         const input = templateOf(node, "input")
@@ -91,20 +121,44 @@ export class SubflowExecutor implements Executor<"subflow"> {
           : items ? item : ctx.data.trigger
         // Hashed before the budget is cut, so it names the graph as the history keeps it.
         const hash = this.options.hashOf?.(version)
-        child = await this.child(within(version, leftUsd), trigger, { runId: ctx.runId, nodeId: node.id, index, visit }, signal, was?.runId, hash)
+        child = await this.child(within(version, leftUsd), trigger, { runId: ctx.runId, nodeId: node.id, index, visit }, childSignal, was?.runId, hash, runId => report(index, runId, "running"))
       }
       costUsd += child.costUsd
-      if ("reason" in child) return failed(child.reason, costUsd)
-      results.push(child.result)
+      if ("result" in child) {
+        entries[index] = child.result
+        return report(index, child.result.runId, "succeeded")
+      }
+      report(index, child.runId, ended || signal.aborted ? "stopped" : "failed")
+      // Stopped because the node already ended, or let go with its parent: not one of the list's failures.
+      if (ended || signal.aborted) return end(failed(child.reason, costUsd))
+      failures++
+      entries[index] = { status: "failed", runId: child.runId, failure: child.reason }
+      if (allowed === undefined) return end(failed(child.reason, costUsd))
+      if (failures > allowed) end(failed(`${failures} of ${count} child runs failed, more than the ${node.toleratedFailures} tolerated; the last: ${child.reason}`, costUsd))
     }
 
-    return { kind: "finished", output: items ? results : results[0], costUsd }
+    let next = 0
+    const worker = async () => {
+      while (!ended && next < count) await one(next++)
+    }
+    const width = items ? Math.max(1, Math.min(node.concurrency ?? 1, count)) : 1
+    await Promise.all(Array.from({ length: width }, worker))
+
+    // A child's cost is added as it ends, so the failure carries what every child spent, including those stopped after it.
+    if (ended) return ended.kind === "failed" ? { ...ended, ...(costUsd && { costUsd }) } : ended
+    const results = entries.filter((e): e is ChildResult => e.status === "succeeded")
+    if (allowed === undefined) return { kind: "finished", output: items ? results : results[0], costUsd }
+
+    const output: SubflowItems = { items: entries, failed: failures, succeeded: results.length }
+
+    return { kind: "finished", output, costUsd }
   }
 
   // Runs one child Run to its end, starting it unless an earlier engine left it; one that doesn't succeed comes back as the reason the node fails.
-  private async child(flow: Flow, trigger: unknown, parent: RunParent, signal: AbortSignal, leftRunId?: string, flowHash?: string): Promise<Outcome> {
+  private async child(flow: Flow, trigger: unknown, parent: RunParent, signal: AbortSignal, leftRunId?: string, flowHash?: string, started?: (runId: string) => void): Promise<Outcome> {
     const engine = this.options.engine()
     const runId = leftRunId ?? engine.start(flow, trigger, { parent, flowHash })
+    started?.(runId)
     if (!engine.knows(runId)) engine.adopt(flow, runId)
     const { status, reason } = await engine.run(runId, signal)
     // Nothing would answer a child left waiting once its node has failed, so it is stopped.
@@ -112,9 +166,9 @@ export class SubflowExecutor implements Executor<"subflow"> {
 
     const called = `child run ${runId} of "${flow.id}"`
     const costUsd = new RunState(flow, runId, this.options.log.read(runId)).spentUsd
-    if (status === "waiting") return { costUsd, reason: `${called} is waiting: ${reason}` }
+    if (status === "waiting") return { costUsd, runId, reason: `${called} is waiting: ${reason}` }
     // Let go with its parent, it stays running in the log for this node's next run to go on with.
-    if (status === "let-go") return { costUsd, reason: `${called} was let go` }
+    if (status === "let-go") return { costUsd, runId, reason: `${called} was let go` }
 
     return this.ended(flow, runId)!
   }
@@ -128,7 +182,7 @@ export class SubflowExecutor implements Executor<"subflow"> {
     const state = new RunState(flow, runId, events)
     const costUsd = state.spentUsd
     const { status, reason } = finished
-    if (status !== "succeeded") return { costUsd, reason: `child run ${runId} of "${flow.id}" ${status}${reason ? `: ${reason}` : ""}` }
+    if (status !== "succeeded") return { costUsd, runId, reason: `child run ${runId} of "${flow.id}" ${status}${reason ? `: ${reason}` : ""}` }
 
     const output = Object.fromEntries(Object.entries(state.data().nodes).map(([id, n]) => [id, n.output]))
 

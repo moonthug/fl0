@@ -39,3 +39,17 @@ describe("NodeLogView", () => {
     expect(text({ status: { kind: "running" }, costUsd: 0, entries: [] })).not.toContain("tokens")
   })
 })
+
+describe("NodeLogView of a subflow with each", () => {
+  it("lists each child Run once, at its latest status, with a link to its own Run", () => {
+    const child = (index: number, runId: string, status: string) => ({ kind: "child", index, total: 2, runId, status }) as const
+    const log = { status: { kind: "running" }, costUsd: 0, entries: [child(0, "c1", "running"), child(1, "c2", "running"), child(0, "c1", "failed")] } as unknown as NodeLog
+    const html = renderToStaticMarkup(<NodeLogView log={log} />)
+
+    expect(text(log)).toContain("item 1 of 2 failed")
+    expect(text(log)).toContain("item 2 of 2 running")
+    expect(text(log).match(/item 1 of 2/g)).toHaveLength(1)
+    expect(html).toMatch(/href="[^"]*c1[^"]*"/)
+    expect(html).toMatch(/href="[^"]*c2[^"]*"/)
+  })
+})

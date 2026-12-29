@@ -317,9 +317,21 @@ export const SubflowNode = Base.extend({
     "Child Runs spend this Run's budget: each gets no more than this Run has left, and once that is spent no more start and the node fails with cause `run:budget`.",
   ], ["run-checks"])),
   each: z.string().optional().meta(fieldHelp([
-    "A list to run the Flow once for each item of, such as `nodes.list.output.issues`, one child Run at a time and in order.",
+    "A list to run the Flow once for each item of, such as `nodes.list.output.issues`; by default one child Run at a time and in order.",
     "`input` reads the item as `{{item}}` and its place in the list as `{{index}}`. The node's output is then the list of the child Runs' results.",
   ], ["nodes.list.output.issues"])),
+  concurrency: z.number().int().min(1).optional().meta(fieldHelp([
+    "How many child Runs go at once, only with `each`. Defaults to `1`.",
+    "Children still share what is left of this Run's budget, and agent nodes in them still count against `maxAgents`.",
+    "A child Flow that works in its parent's workspace can't go side by side.",
+  ], [4])),
+  toleratedFailures: z.union([z.number().int().nonnegative(), z.string().regex(/^\d{1,3}%$/, "a whole number or a percentage such as 20%")]).optional().meta(fieldHelp([
+    "How many child Runs may fail, as a number or a share of the items, only with `each`.",
+    "Once set, a failed child doesn't stop the list: the node fails with cause `subflow` only when more fail than this allows, and then starts no more and stops those still going.",
+    "The output is then `{ items: [{ status, runId, output?, failure? }], failed, succeeded }` in item order, so `{{nodes.<id>.output.failed}}` counts the failures.",
+    "",
+    "`3`, `\"20%\"`",
+  ], [3])),
   input: z.record(z.string(), z.string()).optional().meta(fieldHelp([
     "What the child Run is triggered with, each value given as text that takes `{{…}}` templates. The child reads it as `{{trigger.…}}`.",
     "A value that is one whole template keeps its type, so `{{item}}` passes a number or an object on as it is.",

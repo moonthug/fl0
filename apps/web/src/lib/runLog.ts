@@ -26,6 +26,7 @@ export type NodeLogEntry =
   | { kind: "tool"; tool: string; input: string }
   | { kind: "tool-result"; tool?: string; text: string; error?: boolean }
   | { kind: "output"; stream: "stdout" | "stderr"; text: string }
+  | { kind: "child"; index: number; total: number; runId: string; status: "running" | "succeeded" | "failed" | "stopped" }
 
 // Tokens one attempt used; an event from before they were recorded has none, shown as — rather than 0.
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
