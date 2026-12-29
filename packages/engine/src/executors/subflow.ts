@@ -86,6 +86,10 @@ export class SubflowExecutor implements Executor<"subflow"> {
     const allowed = items && node.toleratedFailures !== undefined ? toleratedOf(node.toleratedFailures, count) : undefined
     const entries: SubflowItem[] = []
     let costUsd = 0
+    // The budgets of the children still going, which their cost replaces once they end.
+    let heldUsd = 0
+    let going = 0
+    const width = items ? Math.max(1, Math.min(node.concurrency ?? 1, count)) : 1
     let failures = 0
     // The first reason the node ends early: once set, no more children start and those still going are stopped.
     let ended: NodeResult | undefined
@@ -107,9 +111,11 @@ export class SubflowExecutor implements Executor<"subflow"> {
       const was = left.findLast(c => c.parent?.index === index)
       let child = was && this.ended(flow, was.runId)
       if (!child) {
-        // Child Runs spend the parent's money, so together they get what the parent had left for this node and no more.
-        const leftUsd = ctx.remainingUsd - costUsd
-        if (leftUsd <= 0) return end({ kind: "failed", cause: "run:budget", reason: `child run ${index + 1} of ${count} not started: its child Runs have spent the $${ctx.remainingUsd.toFixed(2)} this node had left of the run budget`, costUsd })
+        // Child Runs spend the parent's money, so together they get what the parent had left for this node and no more:
+        // what isn't spent or held by a child still going is shared between the slots that may start one alongside this.
+        const freeUsd = ctx.remainingUsd - costUsd - heldUsd
+        const leftUsd = freeUsd / Math.max(1, Math.min(width - going, count - index))
+        if (freeUsd <= 0) return end({ kind: "failed", cause: "run:budget", reason: `child run ${index + 1} of ${count} not started: its child Runs have spent the $${ctx.remainingUsd.toFixed(2)} this node had left of the run budget`, costUsd })
 
         const version = was ? await this.options.flows(node.flow, { runId: was.runId, version: was.flowVersion, ...(was.flowHash && { hash: was.flowHash }) }) : flow
         if (!version) return end(failed(`no Flow "${node.flow}" v${was!.flowVersion} to go on with child run ${was!.runId}`, costUsd))
@@ -121,7 +127,14 @@ export class SubflowExecutor implements Executor<"subflow"> {
           : items ? item : ctx.data.trigger
         // Hashed before the budget is cut, so it names the graph as the history keeps it.
         const hash = this.options.hashOf?.(version)
-        child = await this.child(within(version, leftUsd), trigger, { runId: ctx.runId, nodeId: node.id, index, visit }, childSignal, was?.runId, hash, runId => report(index, runId, "running"))
+        heldUsd += leftUsd
+        going++
+        try {
+          child = await this.child(within(version, leftUsd), trigger, { runId: ctx.runId, nodeId: node.id, index, visit }, childSignal, was?.runId, hash, runId => report(index, runId, "running"))
+        } finally {
+          heldUsd -= leftUsd
+          going--
+        }
       }
       costUsd += child.costUsd
       if ("result" in child) {
@@ -141,7 +154,6 @@ export class SubflowExecutor implements Executor<"subflow"> {
     const worker = async () => {
       while (!ended && next < count) await one(next++)
     }
-    const width = items ? Math.max(1, Math.min(node.concurrency ?? 1, count)) : 1
     await Promise.all(Array.from({ length: width }, worker))
 
     // A child's cost is added as it ends, so the failure carries what every child spent, including those stopped after it.

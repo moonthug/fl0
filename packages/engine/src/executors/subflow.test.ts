@@ -281,6 +281,16 @@ describe("SubflowExecutor", () => {
       expect(outcome.status).toBe("failed")
     })
 
+    it("splits what the parent has left between child Runs going side by side, so together they spend no more", async () => {
+      const { runId } = await run(parent({ flow: "spend", each: "trigger.items", concurrency: 2, toleratedFailures: 2 }, "parent", { policy: { budgetUsd: 0.5, reserveUsd: 0 } }), { items: [1, 2] })
+
+      const children = started().slice(1)
+      expect(children).toHaveLength(2)
+      const spent = children.flatMap(c => of(c.runId, "node.finished")).reduce((sum, e) => sum + e.costUsd, 0)
+      expect(spent).toBeLessThanOrEqual(0.5)
+      expect(of(runId, "node.finished").find(e => e.nodeId === "sub")?.costUsd ?? failure(runId)?.costUsd).toBeLessThanOrEqual(0.5)
+    })
+
     it("gives a child Run no more budget than the parent has left", async () => {
       const { runId } = await run(parent({ flow: "spend" }, "parent", { policy: { budgetUsd: 0.25, reserveUsd: 0 } }), {})
 
