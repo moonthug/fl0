@@ -263,6 +263,43 @@ describe("SubflowExecutor", () => {
     })
   })
 
+  describe("agents in child Runs going side by side", () => {
+    const think = flow("think", [{ id: "ask", type: "agent", label: "Ask", prompt: "hi", output: {}, ...at }], [{ id: "s-a", from: "start", to: "ask" }])
+    let going: number
+    let most: number
+
+    beforeEach(() => {
+      flows.think = think
+      going = 0
+      most = 0
+      // Each agent takes a few ticks, so agents in children started side by side would overlap.
+      const agent = {
+        run: async () => {
+          most = Math.max(most, ++going)
+          for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 1))
+          going--
+          return { kind: "finished" as const, output: null, costUsd: 0 }
+        },
+      }
+      const subflow = new SubflowExecutor({ flows: id => flows[id], engine: () => engine, log })
+      engine = new Engine({ log, executors: { ...basicExecutors, subflow, agent }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-subflow-"))) })
+    })
+
+    it("count against the parent Run's maxAgents", async () => {
+      const { outcome } = await run(parent({ flow: "think", each: "trigger.items", concurrency: 3 }, "parent", { policy: { budgetUsd: 5, maxAgents: 1 } }), { items: [1, 2, 3] })
+
+      expect(outcome.status).toBe("succeeded")
+      expect(started().slice(1)).toHaveLength(3)
+      expect(most).toBe(1)
+    })
+
+    it("go side by side up to the parent's maxAgents", async () => {
+      await run(parent({ flow: "think", each: "trigger.items", concurrency: 3 }, "parent", { policy: { budgetUsd: 5, maxAgents: 2 } }), { items: [1, 2, 3] })
+
+      expect(most).toBe(2)
+    })
+  })
+
   describe("within the parent's budget", () => {
     // Two paid steps in a row, each costing $0.25.
     const spend = flow("spend", [{ id: "pay", type: "script", label: "Pay", cmd: ["true"], ...at }, { id: "more", type: "script", label: "More", cmd: ["true"], ...at }], [{ id: "s-p", from: "start", to: "pay" }, { id: "p-m", from: "pay", to: "more" }])

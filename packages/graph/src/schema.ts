@@ -415,7 +415,7 @@ export const Policy = z.object({
   ], [0.5])),
   // Each agent Node starts a Claude Code process, so a wide fan-out is held to this many at a time.
   maxAgents: z.number().int().positive().default(2).meta(fieldHelp([
-    "The most agent nodes a run has going at once, since each starts a Claude Code process. Defaults to `2`.",
+    "The most agent nodes a run has going at once, counting those in its child Runs, since each starts a Claude Code process. Defaults to `2`.",
     "Further ones wait for a slot, in the Flow's order. Other nodes that are ready all run side by side.",
   ], [2])),
   // Counted by the watcher, over the Runs its triggers start; a Run waiting on a person doesn't count.
