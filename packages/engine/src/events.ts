@@ -19,9 +19,9 @@ export type RunEvent =
   | { kind: "run.limits"; runId: string; budgetUsd?: number; nodes?: Record<string, NodeLimits>; by: string }
   // input is what this attempt was given, masked (ADR 0025); Runs from before it have none.
   | { kind: "node.started"; runId: string; nodeId: string; input?: NodeInput }
-  // One line of what a node did as it ran, for people to read back; it changes no state.
   // Ready, but every agent slot in the folder is taken; the Runs named hold them. It starts once one frees up.
   | { kind: "node.queued"; runId: string; nodeId: string; provider: ProviderId; holders: { runId: string; flowId: string; nodeId: string }[] }
+  // One line of what a node did as it ran, for people to read back; it changes no state.
   | { kind: "node.log"; runId: string; nodeId: string; entry: NodeLogEntry }
   | { kind: "node.waiting"; runId: string; nodeId: string; until: string; question?: string; options?: HumanOptions; asks?: Ask[] }
   // channel and by say where the answer came from and who gave it; older runs have neither.

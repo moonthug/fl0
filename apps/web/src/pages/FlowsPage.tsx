@@ -85,9 +85,10 @@ function AgentSlotsBadge() {
       clearInterval(timer)
     }
   }, [])
-  if (slots?.max === undefined) return null
-  const capped = Object.entries(slots.byProvider).filter(([, p]) => p.max !== undefined)
-  const label = [`${slots.inUse} / ${slots.max}`, ...capped.map(([id, p]) => `${id} ${p.inUse} / ${p.max}`)].join(" · ")
+  const capped = Object.entries(slots?.byProvider ?? {}).filter(([, p]) => p.max !== undefined)
+  // A Provider's cap alone still limits the folder, so only no limit at all hides the badge.
+  if (!slots || (slots.max === undefined && capped.length === 0)) return null
+  const label = [...(slots.max === undefined ? [] : [`${slots.inUse} / ${slots.max}`]), ...capped.map(([id, p]) => `${id} ${p.inUse} / ${p.max}`)].join(" · ")
   const title = slots.holders.length ? `Held by ${slots.holders.map(h => `${h.nodeId} in ${h.runId} (${h.flowId})`).join(", ")}` : "No agent running"
 
   return (

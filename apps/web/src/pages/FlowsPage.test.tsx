@@ -326,3 +326,11 @@ describe("the folder's agent slots", () => {
     expect(host.querySelector('[aria-label="Agent slots"]')).toBeNull()
   })
 })
+
+describe("the folder's agent slots with only a Provider's cap", () => {
+  it("shows that Provider's slots, with no total", async () => {
+    agentSlots.mockResolvedValue({ inUse: 1, byProvider: { claude: { inUse: 1, max: 2 } }, holders: [], queued: [] })
+    await mount({})
+    expect(host.querySelector('[aria-label="Agent slots"]')?.textContent).toBe("Agent slots claude 1 / 2")
+  })
+})

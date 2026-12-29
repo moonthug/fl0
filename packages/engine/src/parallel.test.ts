@@ -390,3 +390,23 @@ describe("Engines sharing a folder's agent slots", () => {
     expect((await outcome).status).toBe("succeeded")
   })
 })
+
+describe("a queued agent Node and the Run's budget", () => {
+  it("doesn't start once the Node ahead of it has spent the budget while it waited", async () => {
+    const log = new MemoryEventLog()
+    const workspaces = new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-slots-")))
+    const h = held()
+    const engine = new Engine({ log, workspaces, slots: new AgentSlots({ max: 1 }), executors: { ...basicExecutors, agent: h.executor as Executor<"agent"> } })
+    const f = flow([start, agent("a"), agent("b"), end("done")], [edge("start", "a"), edge("start", "b"), edge("a", "done"), edge("b", "done")], { budgetUsd: 5, maxAgents: 2 })
+    const runId = engine.start(f, {})
+    const outcome = engine.run(runId)
+    await settle()
+    expect(h.started).toEqual(["a"])
+
+    h.release("a", { kind: "finished", output: "a", costUsd: 5 })
+    const ended = await outcome
+    expect(h.started).toEqual(["a"])
+    expect(ended).toMatchObject({ status: "stopped", reason: expect.stringContaining("budget") })
+    expect(log.read(runId).some(e => e.kind === "node.started" && e.nodeId === "b")).toBe(false)
+  })
+})

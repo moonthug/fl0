@@ -397,8 +397,14 @@ export class Engine {
         return undefined
       }
     }
+    // Nodes ahead may have spent the budget while this one waited; the loop sees the same and fails the Run over once they're done.
+    const now = signal.aborted ? state : this.state(flow, state.runId)
+    if (!now.failedOver && (now.spentUsd >= now.budgetUsd || Engine.tooLittleFor(node, now))) {
+      release()
+      return undefined
+    }
     try {
-      return await this.step(flow, signal.aborted ? state : this.state(flow, state.runId), node, signal)
+      return await this.step(flow, now, node, signal)
     } finally {
       release()
     }
