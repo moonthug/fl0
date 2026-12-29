@@ -1,56 +1,79 @@
-import { createInterface } from "node:readline/promises"
-import { Writable } from "node:stream"
+import type { Readable, Writable } from "node:stream"
+import { styleText } from "node:util"
+import * as clack from "@clack/prompts"
 
-export type Option = { value: string; label: string }
+export type Option = { value: string; label: string; hint?: string }
+export type Tone = "done" | "info" | "warn" | "error"
+// Says why an answer won't do, or nothing.
+type Validate = (answer: string) => string | undefined
 
-// What fl0 init asks a person; every question names its default, so --yes and Enter take the same answer.
+// How fl0 init talks to a person: what it shows, and what it asks.
 export interface Prompter {
   // False when nobody answers, so a question with no good answer fails instead of asking again.
   readonly interactive: boolean
-  ask(question: string, options?: { default?: string; help?: string[]; required?: boolean }): Promise<string>
-  // "" keeps the value there is; the value is never shown.
-  secret(question: string, options?: { hasValue?: boolean; help?: string[]; required?: boolean }): Promise<string>
+  intro(title: string, detail: string): void
+  note(title: string, lines: string[]): void
+  line(tone: Tone, text: string): void
+  outro(text: string): void
+  // Shows that work is going on until it ends.
+  busy<T>(text: string, work: () => Promise<T>): Promise<T>
+  ask(question: string, options?: { initial?: string; hint?: string; validate?: Validate }): Promise<string>
+  // The value is never shown.
+  secret(question: string, options?: { hint?: string; validate?: Validate }): Promise<string>
   confirm(question: string, fallback: boolean): Promise<boolean>
-  choose(question: string, options: Option[], settings?: { multi?: boolean; defaults?: string[] }): Promise<string[]>
+  select(question: string, options: Option[], fallback: string): Promise<string>
 }
 
-// Ctrl-C (or the end of input) part-way: init writes nothing.
+// Ctrl-C or Cancel part-way: init writes nothing.
 export class Interrupted extends Error {
   constructor() {
     super("interrupted")
   }
 }
 
+// Said when init is stopped after it has written.
+export const STOPPED = "Stopped. What was saved stays saved."
+
 // A question with no answer to take under --yes.
 export class NoAnswer extends Error {}
 
-// fl0 init --yes: every default, and a clear failure where there is none.
-export function defaultsPrompter(): Prompter {
+const MARKS: Record<Tone, string> = { done: "✓", info: "-", warn: "!", error: "✗" }
+
+// Bare lines, for a script's log.
+function plainScreen(print: (line: string) => void) {
   return {
+    intro: () => {},
+    note: (_title: string, lines: string[]) => lines.forEach(print),
+    line: (tone: Tone, text: string) => print(`${MARKS[tone]} ${text}`),
+    outro: print,
+    busy: <T>(_text: string, work: () => Promise<T>) => work(),
+  }
+}
+
+// fl0 init --yes: every default, and a clear failure where there is none.
+export function defaultsPrompter(print: (line: string) => void = console.log): Prompter {
+  const none = async (question: string): Promise<string> => {
+    throw new NoAnswer(`${question} needs a value and has no default; run fl0 init without --yes`)
+  }
+
+  return {
+    ...plainScreen(print),
     interactive: false,
-    async ask(question, { default: fallback, required } = {}) {
-      if (fallback === undefined && required) throw new NoAnswer(`${question} needs a value and has no default; run fl0 init without --yes`)
-
-      return fallback ?? ""
-    },
-    async secret(question, { hasValue, required } = {}) {
-      if (!hasValue && required) throw new NoAnswer(`${question} needs a value and has no default; run fl0 init without --yes`)
-
-      return ""
-    },
+    ask: none,
+    secret: none,
     confirm: async (_question, fallback) => fallback,
-    choose: async (_question, _options, { defaults = [] } = {}) => defaults,
+    select: async (_question, _options, fallback) => fallback,
   }
 }
 
 export const INTERRUPT = Symbol("interrupt")
-export type Answer = string | boolean | string[] | typeof INTERRUPT
+export type Answer = string | boolean | typeof INTERRUPT
 
 // What a scripted prompter was asked, for tests to look at.
-export type Asked = { question: string; default?: string; defaults?: string[]; hasValue?: boolean; options?: Option[] }
+export type Asked = { question: string; initial?: string; options?: Option[] }
 
 // For tests: each question takes the first unused answer whose pattern matches it, or its default as Enter would.
-export function scriptedPrompter(answers: [string | RegExp, Answer][]): Prompter & { asked: Asked[] } {
+export function scriptedPrompter(answers: [string | RegExp, Answer][], print: (line: string) => void = () => {}): Prompter & { asked: Asked[] } {
   const left = [...answers]
   const asked: Asked[] = []
   const take = (question: string): Answer | undefined => {
@@ -61,126 +84,87 @@ export function scriptedPrompter(answers: [string | RegExp, Answer][]): Prompter
 
     return answer
   }
+  // A refused answer is asked again, as on a terminal.
+  const typed = (question: string, initial = "", validate?: Validate): string => {
+    for (;;) {
+      const answer = take(question)
+      const text = typeof answer === "string" ? answer : initial
+      const problem = validate?.(text)
+      if (!problem) return text
+      print(problem)
+      if (answer === undefined) throw new Error(`no answer left for ${question}: ${problem}`)
+    }
+  }
 
   return {
+    ...plainScreen(print),
     interactive: true,
     asked,
-    async ask(question, { default: fallback } = {}) {
-      asked.push({ question, default: fallback })
-      const answer = take(question)
+    async ask(question, { initial, validate } = {}) {
+      asked.push({ question, initial })
 
-      return typeof answer === "string" && answer !== "" ? answer : (fallback ?? "")
+      return typed(question, initial, validate)
     },
-    async secret(question, { hasValue } = {}) {
-      asked.push({ question, hasValue })
-      const answer = take(question)
+    async secret(question, { validate } = {}) {
+      asked.push({ question })
 
-      return typeof answer === "string" ? answer : ""
+      return typed(question, "", validate)
     },
     async confirm(question, fallback) {
-      asked.push({ question, default: String(fallback) })
+      asked.push({ question, initial: String(fallback) })
       const answer = take(question)
 
       return typeof answer === "boolean" ? answer : fallback
     },
-    async choose(question, options, { defaults = [] } = {}) {
-      asked.push({ question, defaults, options })
+    async select(question, options, fallback) {
+      asked.push({ question, initial: fallback, options })
       const answer = take(question)
+      if (typeof answer !== "string") return fallback
+      if (!options.some(o => o.value === answer)) throw new Error(`${question} has no option ${answer}`)
 
-      return Array.isArray(answer) ? answer : defaults
+      return answer
     },
   }
 }
 
-// A terminal: readline, with a secret's typing hidden and Ctrl-C turned into Interrupted.
-export function ttyPrompter(
-  input: NodeJS.ReadableStream = process.stdin,
-  output: NodeJS.WritableStream = process.stdout,
-  // Ctrl-C between questions, as while an adapter check runs: readline holds the terminal raw, so no SIGINT reaches the process.
-  onStop: () => void = () => process.exit(130),
-): Prompter {
-  let muted = false
-  const shown = new Writable({
-    write(chunk, encoding, done) {
-      if (!muted) output.write(chunk, encoding)
-      done()
-    },
-  })
-  const rl = createInterface({ input, output: shown, terminal: (input as { isTTY?: boolean }).isTTY ?? false })
-  // Lines are queued as they come, so answers piped in ahead of their questions aren't lost.
-  const lines: string[] = []
-  let waiting: ((line: string | undefined) => void) | undefined
-  let stopped = false
-  const deliver = (line: string | undefined) => {
-    const resolve = waiting
-    waiting = undefined
-    resolve?.(line)
-  }
-  rl.on("line", line => (waiting ? deliver(line) : lines.push(line)))
-  rl.on("SIGINT", () => {
-    stopped = true
-    if (waiting) return deliver(undefined)
-    output.write("\nstopped\n")
-    onStop()
-  })
-  rl.on("close", () => {
-    stopped = true
-    deliver(undefined)
-  })
+// A terminal, drawn by Clack.
+export function clackPrompter(io: { input?: Readable; output?: Writable } = {}): Prompter {
+  const answered = <T>(answer: T): Exclude<T, symbol> => {
+    if (clack.isCancel(answer)) throw new Interrupted()
 
-  const question = async (text: string): Promise<string> => {
-    if (stopped && !lines.length) throw new Interrupted()
-    rl.setPrompt(text)
-    rl.prompt()
-    const line = lines.length ? lines.shift() : stopped ? undefined : await new Promise<string | undefined>(resolve => (waiting = resolve))
-    if (line === undefined) throw new Interrupted()
-    if (!(input as { isTTY?: boolean }).isTTY) output.write("\n")
-
-    return line.trim()
+    return answer as Exclude<T, symbol>
   }
-  const help = (lines: string[] = []) => {
-    for (const line of lines) output.write(`  ${line}\n`)
-  }
+  const message = (question: string, hint?: string) => (hint ? `${question}\n${styleText("dim", hint)}` : question)
+  // The spinner leaves a gap of its own, so the line after it adds none.
+  let spaced = false
+  const check = (validate?: Validate) => (answer: string | undefined) => validate?.(answer?.trim() ?? "")
 
   return {
     interactive: true,
-    async ask(text, { default: fallback, help: lines } = {}) {
-      help(lines)
-      const answer = await question(`${text}${fallback ? ` [${fallback}]` : ""}: `)
-
-      return answer || (fallback ?? "")
+    intro: (title, detail) => clack.intro(`${styleText(["bgCyan", "black"], ` ${title} `)}  ${styleText("dim", detail)}`, io),
+    note: (title, lines) => clack.note(lines.join("\n"), title, { ...io, format: line => line }),
+    line: (tone, text) => {
+      clack.log[tone === "done" ? "success" : tone](text, { ...io, spacing: spaced ? 0 : 1 })
+      spaced = false
     },
-    async secret(text, { hasValue, help: lines } = {}) {
-      help(lines)
-      output.write(`${text}${hasValue ? " [set; Enter keeps it]" : ""} (hidden): `)
-      muted = true
+    outro: text => clack.outro(text, io),
+    async busy(text, work) {
+      const spinner = clack.spinner({ ...io, cancelMessage: STOPPED })
+      // Clack ends the process itself on Ctrl-C here, with 0 as if all went well.
+      const interrupted = () => void (process.exitCode = 130)
+      process.once("exit", interrupted)
+      spinner.start(text)
       try {
-        return await question("")
+        return await work()
       } finally {
-        muted = false
-        output.write("\n")
+        process.off("exit", interrupted)
+        spinner.clear()
+        spaced = true
       }
     },
-    async confirm(text, fallback) {
-      for (;;) {
-        const answer = (await question(`${text} ${fallback ? "[Y/n]" : "[y/N]"} `)).toLowerCase()
-        if (!answer) return fallback
-        if (["y", "yes"].includes(answer)) return true
-        if (["n", "no"].includes(answer)) return false
-      }
-    },
-    async choose(text, options, { multi = false, defaults = [] } = {}) {
-      output.write(`${text}${multi ? " (numbers separated by commas, or none)" : ""}\n`)
-      options.forEach((o, i) => output.write(`  ${i + 1}. ${o.label}\n`))
-      const shownDefault = defaults.map(d => options.findIndex(o => o.value === d) + 1).filter(n => n > 0).join(",")
-      for (;;) {
-        const answer = await question(`> ${shownDefault || multi ? `[${shownDefault || "none"}] ` : ""}`)
-        if (!answer) return defaults
-        if (multi && answer === "none") return []
-        const picked = answer.split(/[\s,]+/).filter(Boolean).map(a => options[Number(a) - 1]?.value ?? options.find(o => o.value === a)?.value)
-        if (picked.every(p => p !== undefined) && (multi || picked.length === 1)) return picked as string[]
-        output.write(`  pick ${multi ? "numbers" : "a number"} from 1 to ${options.length}\n`)
-      }
-    },
+    ask: async (question, { initial, hint, validate } = {}) => (answered(await clack.text({ ...io, message: message(question, hint), initialValue: initial, validate: check(validate) })) ?? "").trim(),
+    secret: async (question, { hint, validate } = {}) => (answered(await clack.password({ ...io, message: message(question, hint), validate: check(validate) })) ?? "").trim(),
+    confirm: async (question, fallback) => answered(await clack.confirm({ ...io, message: question, initialValue: fallback })),
+    select: async (question, options, fallback) => answered(await clack.select({ ...io, message: question, options, initialValue: fallback })),
   }
 }

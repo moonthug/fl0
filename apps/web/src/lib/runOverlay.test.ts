@@ -9,6 +9,15 @@ let seq = 0
 const ev = (e: Record<string, unknown>, at = "2026-12-17T10:00:00.000Z") => ({ runId: "r1", seq: seq++, at, ...e }) as RunEventView
 
 describe("applyEvent", () => {
+  it("shows a Node waiting for an agent slot as queued, naming the Runs that hold them, then running once it starts", () => {
+    const holders = [{ runId: "r2", flowId: "merge", nodeId: "review" }]
+    const queued = overlayOf("r1", [ev({ kind: "node.queued", nodeId: "a", provider: "claude", holders })])
+
+    expect(queued).toMatchObject({ status: "running", nodes: { a: { status: { kind: "queued", holders } } }, steps: [] })
+    expect(applyEvent(queued, ev({ kind: "node.started", nodeId: "a" }))).toMatchObject({ status: "running", nodes: { a: { status: { kind: "running" }, passes: 1 } }, steps: [{ nodeId: "a" }] })
+    expect(applyEvent(queued, ev({ kind: "run.finished", status: "stopped" })).nodes.a!.status).toEqual({ kind: "stopped" })
+  })
+
   it("shows a retried Run going again after the run.finished from before its retry, then as it ends", () => {
     const failed = overlayOf("r1", [
       ev({ kind: "node.started", nodeId: "b" }), ev({ kind: "node.failed", nodeId: "b", reason: "broke" }),

@@ -79,13 +79,6 @@ function runsPath({ flow, run, status, limit, cursor }: RunsQuery): string {
   return query ? `/api/runs?${query}` : "/api/runs"
 }
 
-// A ticket in a Flow's queue; url opens it on its board, when the server knows how.
-export type QueuedTicket = { key: string; title: string; url?: string }
-export type QueueHold = { kind: "blocked"; by: { key: string; url?: string }[] } | { kind: "label"; label: string }
-export type FlowQueue = { ready: QueuedTicket[]; skipped: (QueuedTicket & { hold: QueueHold })[] }
-// null when no queue starts the Flow; an error when its board couldn't be read.
-export type QueueAnswer = { queue: FlowQueue | null } | { error: string }
-
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(path)
   if (!res.ok) throw new Error(`${path}: ${res.status}`)
@@ -283,7 +276,14 @@ export type Scorecard = { smallSample: number; rows: ScorecardRow[] }
 const versionPath = (id: string, version: number, hash?: string | null) =>
   `/api/flows/${encodeURIComponent(id)}/versions/${version}${hash ? `?hash=${encodeURIComponent(hash)}` : ""}`
 
+// One agent Node holding, or waiting for, one of the folder's agent slots.
+export type AgentSlotHolder = { runId: string; flowId: string; nodeId: string; provider: string }
+
+// GET /api/agents/slots: max is left out when fl0.yaml's agents block sets no limit.
+export type AgentSlotsInUse = { inUse: number; max?: number; byProvider: Record<string, { inUse: number; max?: number }>; holders: AgentSlotHolder[]; queued: AgentSlotHolder[] }
+
 export const api = {
+  agentSlots: () => getJson<AgentSlotsInUse>("/api/agents/slots"),
   versions: (id: string, cursor?: string) => getJson<Page<VersionSummary>>(`/api/flows/${encodeURIComponent(id)}/versions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
   scorecard: (id: string, { last, merged }: { last: number; merged: boolean }) =>
     getJson<Scorecard>(`/api/flows/${encodeURIComponent(id)}/scorecard?last=${last}${merged ? "&merged=1" : ""}`),
@@ -294,7 +294,6 @@ export const api = {
   flowStats: (days: Period) => getJson<FlowStats[]>(`/api/flows/stats?days=${days}`),
   setEnabled: postEnabled,
   flow: (id: string) => getJson<FlowEntry>(`/api/flows/${id}`),
-  flowQueue: (id: string) => getJson<QueueAnswer>(`/api/flows/${encodeURIComponent(id)}/queue`),
   save: putFlow,
   copyVersion: postCopy,
   skills: () => getJson<SkillInfo[]>("/api/skills"),

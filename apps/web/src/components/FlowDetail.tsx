@@ -6,7 +6,7 @@ import { bestVersion, cacheRate, comparedWith, delta, dollars, formatTokens, per
 import { formatRoute, type Period } from "../lib/route.ts"
 import { TYPE_FILL } from "../nodes/typeFill.ts"
 import { ClosePanelButton } from "./ClosePanelButton.tsx"
-import { FlowQueue } from "./FlowQueue.tsx"
+import { FlowIcon } from "./Logo.tsx"
 import { FlowTrendChart } from "./FlowTrendChart.tsx"
 import { StartRunButton } from "./StartRunButton.tsx"
 import { WeekOnWeek } from "./WeekOnWeek.tsx"
@@ -37,7 +37,6 @@ export function FlowDetail({ flow, days, outputs, onClose }: { flow: FlowStats; 
   return (
     <section aria-label={flow.name} className="p-[18px]">
       <Heading flow={flow} entry={entry} onClose={onClose} />
-      <FlowQueue flowId={flow.id} />
       {flow.runs ? <Figures flow={flow} days={days} /> : <NoRuns flow={flow} entry={entry} days={days} outputs={outputs} />}
     </section>
   )
@@ -71,7 +70,7 @@ function Heading({ flow, entry, onClose }: { flow: FlowStats; entry?: FlowEntry;
   return (
     <div className="mb-3.5 flex items-start gap-3">
       <div className="min-w-0 flex-1">
-        <h2 className="text-[22px] leading-normal font-bold">{flow.name}</h2>
+        <h2 className="flex items-center gap-2 text-[22px] leading-normal font-bold"><FlowIcon size={24} className="shrink-0" />{flow.name}</h2>
         <p className="text-[13px] text-base-content/60">{facts.join(" · ")} · {flow.enabled ? "on" : <b className="text-node-gate">off</b>}</p>
       </div>
       <a className="btn btn-primary px-3.5" href={formatRoute({ page: "editor", flowId: flow.id })}>Open in Editor<ArrowRight className="size-3.5" aria-hidden /></a>

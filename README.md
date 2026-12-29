@@ -43,9 +43,9 @@ pnpm fl0 release v0.38                    # that release; one already installed 
 ~/.fl0/bin/fl0 run bug-to-pr issue.key=FL0-14
 ```
 
-GitHub makes the releases: every commit on `main` that passes the `ci` check is tagged `v0.N`, with its build attached. `fl0 release` refuses one whose `ci` didn't pass, and runs only `pnpm install` on the machine ([ADR 0019](docs/adr/0019-releases-come-from-github.md)). It reads the releases of the repo's GitHub `origin`; `FL0_RELEASE_REPO=owner/name` names another. `~/.fl0` holds releases, the pinned link and the launcher, and nothing a Run writes; `FL0_HOME` moves it; `FL0_UNPINNED=1` runs such a flow from a development checkout anyway.
+GitHub makes the releases: every commit on `main` that passes the `ci` check is tagged `v0.N`, with its build attached. `fl0 release` refuses one whose `ci` didn't pass, and runs only `pnpm install` on the machine ([ADR 0019](docs/adr/0019-releases-come-from-github.md)). It reads the releases of the repo's GitHub `origin`; `FL0_RELEASE_REPO=owner/name` names another. `~/.fl0` holds releases, the pinned link, the launcher and `machine.yaml`, and nothing a Run writes; `FL0_HOME` moves it; `FL0_UNPINNED=1` runs such a flow from a development checkout anyway.
 
-The GitHub Adapter acts as fl0's GitHub App when `FL0_GITHUB_APP_ID` and `FL0_GITHUB_APP_KEY` (the path to its private key) are set, and `FL0_GITHUB_APP_INSTALLATION` can name the installation. Its `identity` and `push` ops work only as the App, so a Flow that commits and pushes through them needs these. Start `~/.fl0/bin/fl0` with them in its env, and leave `FL0_GITHUB_ACCOUNT` unset: the App wins over it anyway, but the account is what it falls back to if the App settings go missing.
+The GitHub Adapter acts as fl0's GitHub App when `~/.fl0/machine.yaml` names it, or `FL0_GITHUB_APP_ID` and `FL0_GITHUB_APP_KEY` (the path to its private key) are set, and `FL0_GITHUB_APP_INSTALLATION` can name the installation. Its `identity` and `push` ops work only as the App, so a Flow that commits and pushes through them needs these. Leave `FL0_GITHUB_ACCOUNT` unset: the App wins over it anyway, but the account is what it falls back to if the App settings go missing.
 
 A run's local commits are never signed: they are drafts, and `FL0_GITHUB_SIGN_COMMITS` decides how `push` gets them to GitHub. `off`, the default, runs `git push`. `github` has GitHub make each commit through its API as the App, so it comes out Verified with committer `GitHub`, and moves the run's branch onto those commits; no signing key is needed on the machine. `push` reports the mode it used ([ADR 0008](docs/adr/0008-run-commits-are-unsigned-drafts.md)).
 
@@ -54,14 +54,16 @@ A run's local commits are never signed: they are drafts, and `FL0_GITHUB_SIGN_CO
 Put the launcher on your `PATH` once, for example with `ln -s ~/.fl0/bin/fl0 ~/.local/bin/fl0`. Then, in any folder:
 
 ```bash
-fl0 init             # set the folder up by questions: fl0.yaml, .fl0/ and the adapters you want
+fl0 init             # set the folder up: fl0.yaml, .fl0/ and the adapters it finds
 fl0 up               # start the server and canvas, with everything in this folder's own .fl0/; --host opens the canvas to the network
 fl0 run agent-smoke  # run, flows, runs, stop and watch use that .fl0 too, from anywhere inside the folder
 fl0 watch            # start its Flows from their cron and adapter triggers
 fl0 down             # stop the server and canvas
 ```
 
-`fl0 init` asks which Claude settings folder to use and which adapters you want, then walks through each adapter's settings with its description, example and default: secrets go to `.fl0/.env`, the rest to `fl0.yaml`. It checks each adapter and shows who it acts as, or what to fix. It offers what is already in the environment (`FL0_*`) and the folder's GitHub `origin` as defaults, and run again it changes only what you answer differently, comments in `fl0.yaml` and all. Unpick an adapter and it offers to remove its settings, from `fl0.yaml` and `.fl0/.env`. Started in a subfolder of a set-up folder, it sets up that folder unless you choose the subfolder. `fl0 init --yes` takes every default without asking, for scripts; `fl0 init --adapter github` goes straight to one adapter. Stopped before the last question, it writes nothing, and it never leaves a file half-written.
+`fl0 init` looks at the folder, the shell's `FL0_*` variables and Claude Code's config, shows what it found, and asks only for what is missing. Say yes, or pick **Change something** for a menu of every setting. Nothing is written until you do: secrets go to `.fl0/.env`, the rest to `fl0.yaml`. It then checks each adapter and shows who it acts as, or what to fix. Run again, it changes only what you change, comments in `fl0.yaml` and all; an adapter turned off loses its settings. Started in a subfolder of a set-up folder, it sets up that folder unless you choose the subfolder. `fl0 init --adapter github` goes straight to one adapter, and `fl0 init --yes` asks nothing, for scripts.
+
+GitHub always acts as the GitHub App. `fl0 init` asks for the App's id and key file once per machine, and keeps them in `~/.fl0/machine.yaml` for every folder ([ADR 0030](docs/adr/0030-the-github-app-is-set-once-per-machine.md)).
 
 Each folder's fl0 is its own: its database, Flows and worktrees stay in it, and a database that belongs to another folder is refused, naming whose it is ([ADR 0015](docs/adr/0015-each-fl0-is-local-to-its-folder.md)). Outside any folder with a `fl0.yaml` or a `.fl0/server.json`, the folder is the git checkout you are in, or else the current one. `fl0 init` writes a `fl0.yaml` and offers to copy the Runs, waiting questions and trigger memory of the folder's old database into its own: `~/.fl0/fl0.db` in the repo the old launcher sent there, `.fl0/fl0.db` in any other folder. `fl0 move-db` does the same at any time (`--from` names another database), and refuses while a watcher or server still has the old one open. [The Claude Code plugin](apps/claude-plugin/README.md) does the same with `/fl0 up`.
 
@@ -85,13 +87,16 @@ limits:                         # a Flow's limits for Runs started in this folde
     budgetUsd: 40
     nodes:
       build: { budgetUsd: 8, maxAttempts: 5 }
+agents: { max: 3, claude: 2 }   # agent Nodes running at once across every Run in this folder, in all and per Provider
 ```
 
 `limits` applies to every Run of that Flow started in this folder, by `fl0 watch`, `fl0 run` or the canvas, without changing the Flow file for everyone else who uses it. Each Run logs them as its first `run.limits` event, by `fl0.yaml`. Limits given when the Run starts, such as `fl0 run --budget`, go on top field by field, so `--budget 3` replaces the budget and keeps `build`'s limits. `fl0 limit <run>` shows where each limit came from: the Flow, `fl0.yaml` or a person. `fl0 validate` reports a Flow or Node that isn't in the Flows folder; a Run ignores those entries.
 
+`agents` caps how many agent Nodes run at once across every Run that `fl0 watch` or `fl0 serve` drives, whichever Flow they belong to; `claude` and `chatgpt` cap one Provider within `max`. A Flow's `policy.maxAgents` still limits each of its Runs. An agent Node that is ready when every slot is taken is queued: its Run logs `node.queued`, naming the Runs that hold the slots, and it starts once one frees up, in the order Nodes became ready. Time spent queued doesn't count against the Node's limits. The canvas marks a queued Node with three dots, and the Flows page shows the slots in use. Each process keeps its own slots, so the cap holds per process. Without `agents`, there is no folder limit.
+
 `fl0 flows off <id>` switches a Flow off in this folder's fl0: its triggers start no Runs until `fl0 flows on <id>`, with no change to its file and no restart. What arrives while it is off is offered again once it is on, where its trigger can do that: a GitHub poll or a queue can, a cron tick is let go, and `fl0 validate` names an id in `flows.off` that isn't a Flow. Runs going or waiting carry on, and `fl0 run` or the canvas still start one by hand. To have a Flow start off, write `flows` as `{ dir: .fl0/flows, off: [ticket-to-pr] }`. Once someone switches that Flow, the switch wins over `fl0.yaml` ([ADR 0022](docs/adr/0022-a-flows-switch-belongs-to-its-folders-fl0.md)).
 
-Secrets go in `.fl0/.env`, as `NAME=value` lines such as `FL0_ITSAPLAN_TOKEN=…`; git ignores it. An environment variable wins over `.fl0/.env`, which wins over `fl0.yaml`. `fl0 config` shows each value in force and where it came from, with secrets masked ([ADR 0012](docs/adr/0012-a-folder-is-configured-by-fl0-yaml.md)).
+Secrets go in `.fl0/.env`, as `NAME=value` lines such as `FL0_ITSAPLAN_TOKEN=…`; git ignores it. An environment variable wins over `.fl0/.env`, which wins over `fl0.yaml`, which wins over the App in `~/.fl0/machine.yaml`. `fl0 config` shows each value in force and where it came from, with secrets masked ([ADR 0012](docs/adr/0012-a-folder-is-configured-by-fl0-yaml.md)).
 
 ### Run an agent Node on ChatGPT
 

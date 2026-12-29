@@ -113,7 +113,7 @@ describe("checkGithub", () => {
   it("says the App isn't installed on the repo", async () => {
     const result = await checkGithub({ settings: { repo: REPO, app }, env: {}, gh: fakeGh({}).gh, fetch: stubApi(appRoutes({ repo: "acme/other" })).fetch })
 
-    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("isn't installed on acme/widgets"), fix: expect.stringContaining("Install the GitHub App on acme/widgets") })
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining("isn't installed on acme/widgets"), fix: expect.stringMatching(/Install the GitHub App on acme\/widgets: https:\/\/github\.com\/apps\/[\w-]+\/installations\/new/) })
   })
 
   it("says a key file that can't be read, without its contents", async () => {

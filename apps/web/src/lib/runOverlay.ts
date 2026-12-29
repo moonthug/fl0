@@ -1,11 +1,12 @@
 import type { Edge } from "@xyflow/react"
-import type { NodeStatus, RunEventView } from "./runLog.ts"
+import type { NodeStatus, RunEventView, SlotHolderView } from "./runLog.ts"
 import { RUN_SOURCE, retriedView, type Flow } from "@fl0/graph"
 import { TAKEN_ARROW, type CanvasNode } from "./toFlow.ts"
 
 // A wait nobody answered ends in node.timed-out and nothing else, so the overlay needs a status of its own for it.
 // A Node still open when the Run ended gets no Event of its own either, so run.finished marks it stopped.
-export type RunNodeStatus = NodeStatus | { kind: "timed-out"; reason: string } | { kind: "stopped" }
+// A Node ready to run but waiting for one of the folder's agent slots is queued, which neither runs it nor waits on a person.
+export type RunNodeStatus = NodeStatus | { kind: "timed-out"; reason: string } | { kind: "stopped" } | { kind: "queued"; holders: SlotHolderView[] }
 
 // A Node's place in the live Run: its latest status, and how many times a loop has sent the Run through it; retries are not passes.
 export type NodeRunState = { status: RunNodeStatus; passes: number }
@@ -66,6 +67,11 @@ export function applyEvent(o: RunOverlay, e: RunEventView): RunOverlay {
       return resume(setNode(e.nodeId!, { kind: "running" }, true))
     case "node.answered":
       return resume(setNode(e.nodeId!, { kind: "running" }))
+    case "node.queued": {
+      // Not a step yet: node.started makes it one, so the queue adds no line to the Run's steps.
+      const holders = (e as Of<"node.queued">).holders
+      return { ...o, nodes: { ...o.nodes, [e.nodeId!]: { status: { kind: "queued", holders }, passes: o.nodes[e.nodeId!]?.passes ?? 0 } } }
+    }
     case "node.waiting":
       return setNode(e.nodeId!, { kind: "waiting", until: (e as Of<"node.waiting">).until })
     case "node.finished":
@@ -138,7 +144,7 @@ export function withRun<V extends { nodes: CanvasNode[]; edges: Edge[] }>(view: 
   }
 }
 
-const isOpen = (s: RunNodeStatus) => s.kind === "waiting" || s.kind === "running"
+const isOpen = (s: RunNodeStatus) => s.kind === "waiting" || s.kind === "running" || s.kind === "queued"
 
 // Nothing closes a Node the Run ended on, so it and its open step would say waiting or running for ever.
 function settle(o: RunOverlay): RunOverlay {

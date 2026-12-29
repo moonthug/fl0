@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { stringify, type Document } from "yaml"
+import type { MachineApp } from "../config/machine.ts"
 import { oldDatabase, runsIn } from "../move-db.ts"
 
 // git in a folder: its output, or undefined when it fails.
@@ -21,6 +22,8 @@ export interface InitPlan {
   env: Record<string, string>
   // Variables taken out of .fl0/.env, as an adapter no longer wanted leaves.
   envRemove: string[]
+  // The GitHub App for every folder on this machine, when it changes.
+  machineApp?: { file: string; app: MachineApp }
   // The new .gitignore text, when it changes.
   gitignore?: string
   // A database from before, copied to the one fl0 will use.

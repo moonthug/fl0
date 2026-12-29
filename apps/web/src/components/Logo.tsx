@@ -17,11 +17,7 @@ export function Logo({ className }: { className?: string }) {
       </defs>
 
       <g fill="none" stroke="url(#fl0-logo)" strokeWidth="10" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M105 181 L76 197 Q61 206 77 215 L145 252 M178 267 L256 226 Q272 216 257 206 L228 190" />
-        <path d="M154 111 L77 146 Q62 154 77 164 L148 198 Q166 207 184 198 L253 162 Q268 153 253 144 L190 112" />
-        <path d="M228 190 C248 211 207 218 181 230 Q160 239 159 249" />
-        <circle cx="173" cy="106" r="18" />
-        <circle cx="159" cy="268" r="18" />
+        <Layers />
       </g>
 
       <g style={{ fill: LETTERS }}>
@@ -30,5 +26,27 @@ export function Logo({ className }: { className?: string }) {
         <path fillRule="evenodd" d="M424 140 C447 140 459 157 459 185 C459 214 447 232 424 232 C401 232 389 214 389 185 C389 157 401 140 424 140Z M424 157 C414 157 408 167 408 185 C408 204 414 215 424 215 C434 215 440 204 440 185 C440 167 434 157 424 157Z" />
       </g>
     </svg>
+  )
+}
+
+// The logo's layers on their own, in the text's colour: the icon of a Flow. Hidden from assistive tech, as the Flow's name is beside it.
+export function FlowIcon({ size = 20, className }: { size?: number; className?: string }) {
+  return (
+    // Heavier than in the logo, to match the weight of the Nodes' icons at this size.
+    <svg viewBox="57 78 219 219" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="16" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className}>
+      <Layers />
+    </svg>
+  )
+}
+
+function Layers() {
+  return (
+    <>
+      <path d="M105 181 L76 197 Q61 206 77 215 L145 252 M178 267 L256 226 Q272 216 257 206 L228 190" />
+      <path d="M154 111 L77 146 Q62 154 77 164 L148 198 Q166 207 184 198 L253 162 Q268 153 253 144 L190 112" />
+      <path d="M228 190 C248 211 207 218 181 230 Q160 239 159 249" />
+      <circle cx="173" cy="106" r="18" />
+      <circle cx="159" cy="268" r="18" />
+    </>
   )
 }

@@ -8,8 +8,14 @@ export type Env = Record<string, string | undefined>
 export interface Setting {
   // A dot nests it: `app.id` is `app: { id }`.
   key: string
+  // Its name on screen, such as `API key`.
+  label: string
   description: string
   example: string
+  // Where to get the value, in the one line `fl0 init` has room for.
+  hint?: string
+  // False for a setting fl0 still reads but `fl0 init` no longer offers.
+  offered?: boolean
   // Checks the value as text, the way an environment variable holds it; carries the description and example as help.
   schema: z.ZodType<string, string>
   required: boolean
@@ -36,6 +42,8 @@ export interface SetupGuide {
 // Everything `fl0 init` and the config loader need to know about an adapter's settings, without creating it.
 export interface AdapterSettings {
   id: string
+  // The service as its own people write it.
+  name: string
   settings: Setting[]
   guide: SetupGuide
 }
