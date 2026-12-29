@@ -23,6 +23,7 @@ import { NodePanel } from "./NodePanel.tsx"
 import { RunHistoryChart } from "./RunHistoryChart.tsx"
 import { FieldLegend } from "./FieldLegend.tsx"
 import { SkillPicker } from "./SkillPicker.tsx"
+import { SubflowInputKeys, TriggerInputs } from "./TriggerInputs.tsx"
 import { NodeIcon } from "../nodes/icons.tsx"
 
 export type Selection = { kind: "node" | "edge"; id: string }
@@ -281,9 +282,14 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
         if (f.kind === "channels" && node.type === "human") return <ChannelPicker key={f.key} flow={flow} nodeId={node.id} channels={node.channels} onChange={commit("channels")} issues={issues.get("channels")} description={f.description} />
         if ((node.type === "trigger" && f.key === "config") || (node.type === "store" && f.key === "args")) return adapterInput(f)
         if ((node.type === "script" || node.type === "gate") && COMMAND_KEYS.has(f.key)) return f.key === "shell" ? commandInput(node) : null
+        if (f.kind === "inputs" && node.type === "trigger") return <TriggerInputs key={f.key} flow={flow} inputs={node.inputs} issues={issuesWithin(issues, "inputs")} onChange={commit("inputs")} />
+        if (node.type === "subflow" && f.key === "input") {
+          return <div key={f.key}>{editor(f)}<SubflowInputKeys flowId={node.flow} input={node.input} onAdd={key => commit("input")({ ...node.input, [key]: "" })} /></div>
+        }
 
         return editor(f)
       })}
+
       {/* A node's position is one thing, so x and y share a line. */}
       <div className="grid grid-cols-2 gap-3">{shown.filter(f => POSITION.has(f.key)).map(f => editor(f))}</div>
     </>
@@ -345,6 +351,12 @@ const RUN_EDGE = [
 ].join("\n")
 
 // The legend of a field drawn by a widget of its own rather than FieldEditor.
+// Issues on a list field or any of its items, such as inputs.1.key.
+function issuesWithin(issues: Map<string, string[]>, key: string): string[] | undefined {
+  const found = [...issues].flatMap(([k, m]) => (k === key || k.startsWith(`${key}.`) ? m : []))
+  return found.length ? found : undefined
+}
+
 function FieldLegendFor({ field }: { field: Field }) {
   return <FieldLegend label={labelOf(field.key)} optional={field.optional} description={field.description} />
 }

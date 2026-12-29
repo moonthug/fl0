@@ -136,3 +136,23 @@ describe("a Flow file in an older format", () => {
     expect(await readFile(file, "utf8")).toBe(text)
   })
 })
+
+describe("a subflow Node in the folder", () => {
+  it("is warned about when its input leaves out a required input its child declares", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fl0-child-inputs-"))
+    const end = { id: "end", type: "end", label: "End", x: 0, y: 0 }
+    await writeFile(join(dir, "child.json"), JSON.stringify({
+      id: "child", name: "Child", version: 1, policy: { budgetUsd: 1 },
+      nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0, inputs: [{ key: "number", type: "number", required: true }] }, end],
+      edges: [{ id: "a", from: "start", to: "end" }],
+    }))
+    await writeFile(join(dir, "parent.json"), JSON.stringify({
+      id: "parent", name: "Parent", version: 1, policy: { budgetUsd: 1 },
+      nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }, { id: "sub", type: "subflow", label: "Sub", flow: "child", input: {}, x: 0, y: 0 }, end],
+      edges: [{ id: "a", from: "start", to: "sub" }, { id: "b", from: "sub", to: "end" }],
+    }))
+
+    const parent = await new FlowFolder(dir).get("parent")
+    expect(parent?.ok && parent.warnings).toEqual([{ path: "nodes.sub.input", message: "sub: child needs input number" }])
+  })
+})

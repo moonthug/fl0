@@ -1308,10 +1308,13 @@ describe("a Flow changed while watching", () => {
 
   it("is told by the folder when a Flow file changes", async () => {
     const { folder, write } = flowsFolder(example())
+    let again: ReturnType<typeof setInterval> | undefined
     const changed = new Promise<void>(resolve => {
-      const stop = folder.onChange(() => (stop(), resolve()), undefined, 10)
+      const stop = folder.onChange(() => (stop(), clearInterval(again), resolve()), undefined, 10)
     })
     write(example(2))
+    // macOS can drop an event that lands just as a watch starts, so the save is written again until one is seen.
+    again = setInterval(() => write(example(2)), 500)
     await changed
   })
 
@@ -1401,7 +1404,11 @@ describe("a Flow changed while watching", () => {
     await watcher.start()
 
     write(example(2, { project: "OTHER" }))
-    for (let i = 0; i < 100 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) await new Promise(r => setTimeout(r, 50))
+    // macOS can drop an event that lands just as a watch starts, so the save is written again each second until it's taken.
+    for (let i = 0; i < 200 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) {
+      if (i % 20 === 19) write(example(2, { project: "OTHER" }))
+      await new Promise(r => setTimeout(r, 50))
+    }
 
     expect(lines.find(l => l.startsWith("example-flow: now v2"))).toMatch(/project=TST.*→.*project=OTHER/)
     await watcher.stop()

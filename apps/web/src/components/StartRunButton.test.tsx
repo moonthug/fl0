@@ -185,3 +185,41 @@ describe("StartRunButton's typed trigger fields", () => {
     expect(api.start).not.toHaveBeenCalled()
   })
 })
+
+describe("Start Run with declared inputs", () => {
+  const declared = {
+    ...flow,
+    nodes: [
+      { id: "start", type: "trigger", label: "Ticket ready", source: "manual", inputs: [
+        { key: "number", type: "number", required: true, description: "The PR" },
+        { key: "dryRun", type: "boolean", required: false, default: "true" },
+        { key: "note", type: "string", required: false, default: "hi" },
+      ] },
+      ...flow.nodes.slice(1),
+    ],
+  } as unknown as Flow
+  const submit = () => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!
+
+  it("asks for declared inputs first, typed and with defaults, then the keys the Flow reads", () => {
+    act(() => root.render(<StartRunButton flow={declared} />))
+    act(() => button("Start Run").click())
+
+    expect([...host.querySelectorAll<HTMLInputElement>('input[aria-label="Key"]')].map(i => i.value)).toEqual(["number", "dryRun", "note", "issue.key", "issue.title", "repo"])
+    expect(field("Value of number").type).toBe("number")
+    expect(field("Value of dryRun").type).toBe("checkbox")
+    expect(field("Value of dryRun").checked).toBe(true)
+    expect(field("Value of note").value).toBe("hi")
+    expect(host.querySelector('[aria-label="number is required"]')).not.toBeNull()
+  })
+
+  it("won't start until every required input has a value", async () => {
+    act(() => root.render(<StartRunButton flow={declared} />))
+    act(() => button("Start Run").click())
+    expect(submit().disabled).toBe(true)
+
+    await type(field("Value of number"), "7")
+    expect(submit().disabled).toBe(false)
+    await act(async () => submit().click())
+    expect(api.start).toHaveBeenCalledWith("ticket", { trigger: { number: 7, dryRun: true, note: "hi" } })
+  })
+})

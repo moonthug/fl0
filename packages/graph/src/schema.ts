@@ -61,6 +61,28 @@ const retry = Retry.optional().meta(fieldHelp([
   "Left out, a failure isn't retried. A flaky API call is a typical case: 3 attempts on `adapter`, 10 seconds apart.",
 ]))
 
+// One value a manual trigger takes, given as text like other canvas fields and converted to its type when a Run starts.
+export const TriggerInput = z.object({
+  key: z.string().min(1).meta(fieldHelp([
+    "The input's name: nodes read it as `{{trigger.<key>}}`, and `fl0 run` and a subflow Node's `input` fill it by this name.",
+  ], ["issue"])),
+  type: z.enum(["string", "number", "boolean", "object"]).default("string").meta(fieldHelp([
+    "What the value is: `string` (the default), `number`, `boolean` (`true` or `false`) or `object` (JSON).",
+    "`fl0 run` and Start Run convert the text they're given to it, and refuse a value that doesn't convert.",
+  ])),
+  required: z.boolean().default(false).meta(fieldHelp([
+    "Whether a Run can't start without it. Defaults to `false`.",
+  ])),
+  default: z.string().optional().meta(fieldHelp([
+    "The value used when none is given, as text, converted to the input's type.",
+  ], ["false"])),
+  description: z.string().optional().meta(fieldHelp([
+    "What the input is for, shown where someone fills it in.",
+  ], ["The ticket to build"])),
+})
+export type TriggerInput = z.infer<typeof TriggerInput>
+export const TRIGGER_INPUT_TYPES = TriggerInput.shape.type.unwrap().options
+
 export const TriggerNode = Base.extend({
   type: z.literal("trigger"),
   source: z.enum(["manual", "cron", "adapter"]).meta(fieldHelp([
@@ -98,6 +120,11 @@ export const TriggerNode = Base.extend({
     "Not templated: they are read once, when the server starts watching.",
     "`project` = `PROJ`, `delegate` = `build-bot`",
   ], [{ project: "PROJ" }])),
+  inputs: z.array(TriggerInput).optional().meta(fieldHelp([
+    "For a manual trigger, the inputs a Run takes, each read as `{{trigger.<key>}}`.",
+    "Start Run asks for them, `fl0 run <flow> key=value` and a subflow Node's `input` fill them.",
+    "Left out, they are guessed from the `{{trigger.…}}` templates the Flow reads.",
+  ], [[{ key: "issue", type: "object", required: true, description: "The ticket to build" }]])),
 })
 
 export const AgentNode = Base.extend({

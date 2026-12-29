@@ -788,3 +788,67 @@ describe("a Flow that works in its parent's workspace", () => {
     expect(warnings(flow({ source: "manual" }))).toEqual([])
   })
 })
+
+describe("a subflow Node's input against its child's declared inputs", () => {
+  const child = (inputs?: unknown[]) => ({
+    id: "child", name: "Child", version: 1, policy: { budgetUsd: 1 },
+    nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0, ...(inputs && { inputs }) }],
+    edges: [],
+  })
+  const parent = (input?: Record<string, string>) => ({
+    id: "parent", name: "Parent", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+      { id: "sub", type: "subflow", label: "Sub", flow: "child", x: 0, y: 0, ...(input && { input }) },
+    ],
+    edges: [{ id: "a", from: "start", to: "sub" }],
+  })
+  const childFlow = (inputs?: unknown[]) => {
+    const result = validateFlow(child(inputs))
+    if (!result.ok) throw new Error(JSON.stringify(result.issues))
+    return result.flow
+  }
+  const warnings = (f: unknown, flows?: Record<string, ReturnType<typeof childFlow>>) => {
+    const result = validateFlow(f, { flows })
+    if (!result.ok) throw new Error(JSON.stringify(result.issues))
+    return result.warnings
+  }
+  const declared = [{ key: "number", type: "number", required: true }, { key: "dryRun", type: "boolean" }]
+
+  it("warns on a required child input the node leaves out, and a key the child doesn't declare", () => {
+    expect(warnings(parent({ numbr: "3" }), { child: childFlow(declared) })).toEqual([
+      { path: "nodes.sub.input", message: "sub: child needs input number" },
+      { path: "nodes.sub.input.numbr", message: "sub: child doesn't declare input numbr" },
+    ])
+  })
+
+  it("doesn't warn when the input fills every required key", () => {
+    expect(warnings(parent({ number: "3", dryRun: "true" }), { child: childFlow(declared) })).toEqual([])
+  })
+
+  it("doesn't warn when the child declares no inputs, or isn't known", () => {
+    expect(warnings(parent({ anything: "x" }), { child: childFlow() })).toEqual([])
+    expect(warnings(parent({ anything: "x" }))).toEqual([])
+  })
+})
+
+describe("a trigger's declared inputs", () => {
+  const flow = (trigger: Record<string, unknown>) => ({
+    id: "t", name: "T", version: 1, policy: { budgetUsd: 1 },
+    nodes: [{ id: "start", type: "trigger", label: "Start", x: 0, y: 0, ...trigger }],
+    edges: [],
+  })
+  const issues = (f: unknown) => {
+    const result = validateFlow(f)
+    return result.ok ? [] : result.issues
+  }
+
+  it("refuses inputs on a trigger that isn't manual, and a key declared twice", () => {
+    expect(issues(flow({ source: "cron", cron: "0 12 * * *", inputs: [{ key: "a" }] }))).toEqual([
+      { path: "nodes.start.inputs", message: "only a manual trigger declares inputs" },
+    ])
+    expect(issues(flow({ source: "manual", inputs: [{ key: "a" }, { key: "a" }] }))).toEqual([
+      { path: "nodes.start.inputs.1.key", message: "input a is declared twice" },
+    ])
+  })
+})

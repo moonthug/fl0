@@ -1,17 +1,20 @@
-import { RETRY_TYPES, triggerSchemaOf, type Flow, type JsonSchema, type OutputCatalog } from "@fl0/graph"
+import { manualInputs, RETRY_TYPES, triggerSchemaOf, type Flow, type JsonSchema, type OutputCatalog } from "@fl0/graph"
 import { Play, Plus, X } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { api, type RunLimits } from "../lib/api.ts"
 import { formatRoute } from "../lib/route.ts"
+import { InfoTip } from "./InfoTip.tsx"
 
-export type TriggerField = { key: string; type?: string }
+export type TriggerField = { key: string; type?: string; required?: boolean; default?: string; description?: string }
 
-// The trigger's fields: those its adapter's schema declares, with their types, then any other the Flow's {{trigger.…}} templates read.
+// The trigger's fields: a manual trigger's declared inputs, then those its adapter's schema declares, with their types, then any other the Flow's {{trigger.…}} templates read.
 export function triggerFields(flow: Flow, outputs?: OutputCatalog): TriggerField[] {
-  const known = flow.nodes.flatMap(n => leaves(triggerSchemaOf(n, outputs)))
+  const declared = manualInputs(flow).map(({ key, type, required, default: value, description }) => ({ key, type, required, ...(value !== undefined && { default: value }), ...(description && { description }) }))
+  const known = [...declared, ...flow.nodes.flatMap(n => leaves(triggerSchemaOf(n, outputs)))]
   const read = [...JSON.stringify(flow).matchAll(/\{\{\s*trigger\.([\w.-]+)\s*\}\}/g)].map(m => m[1] as string)
   // A template reading a whole object, such as {{trigger.issue}}, is already covered by its known fields.
-  const extra = read.filter(k => !known.some(f => f.key === k || f.key.startsWith(`${k}.`))).map(key => ({ key }))
+  // A declared input covers what is read inside it, such as {{trigger.issue.key}} under an issue object.
+  const extra = read.filter(k => !known.some(f => f.key === k || f.key.startsWith(`${k}.`)) && !declared.some(d => k.startsWith(`${d.key}.`))).map(key => ({ key }))
   const seen = new Set<string>()
 
   return [...known, ...extra].filter(f => !seen.has(f.key) && seen.add(f.key))
@@ -85,7 +88,7 @@ function triggerOf(rows: Row[]): Record<string, unknown> {
   return out
 }
 
-type Row = { key: string; value: string; type?: string }
+type Row = { key: string; value: string; type?: string; required?: boolean; description?: string; declared?: boolean }
 
 type Props = { flow: Flow; blocked?: string; outputs?: OutputCatalog; className?: string }
 
@@ -113,7 +116,7 @@ const LIMIT_ROW = "grid grid-cols-[7rem_1fr_1fr] items-center gap-2"
 
 function StartDialog({ flow, outputs, onClose }: { flow: Flow; outputs?: OutputCatalog; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [rows, setRows] = useState<Row[]>(() => triggerFields(flow, outputs).map(f => ({ ...f, value: "" })))
+  const [rows, setRows] = useState<Row[]>(() => triggerFields(flow, outputs).map(({ default: value = "", ...f }) => ({ ...f, value, declared: f.required !== undefined })))
   const agents = flow.nodes.filter(n => n.type === "agent")
   // Only the types the engine retries take attempts.
   const retriable = flow.nodes.filter(n => RETRY_TYPES.includes(n.type))
@@ -137,8 +140,11 @@ function StartDialog({ flow, outputs, onClose }: { flow: Flow; outputs?: OutputC
     return typed && "error" in typed ? [`${r.key} ${typed.error}`] : []
   })
 
+  // A required input's row may not be emptied or renamed away.
+  const missing = rows.filter(r => r.required && r.value === "").map(r => r.key)
+
   const submit = async () => {
-    if (misfits.length) return
+    if (misfits.length || missing.length) return
     const nodes: NonNullable<RunLimits["nodes"]> = {}
     if (nodeBudget !== "" && budgetNode) nodes[budgetNode] = { budgetUsd: Number(nodeBudget) }
     if (tries !== "" && triesNode) nodes[triesNode] = { ...nodes[triesNode], maxAttempts: Number(tries) }
@@ -168,9 +174,16 @@ function StartDialog({ flow, outputs, onClose }: { flow: Flow; outputs?: OutputC
         <p className="text-sm font-semibold">Trigger data <span className="text-xs font-normal text-base-content/60">from the trigger's outputs</span></p>
         {rows.map((r, i) => (
           <div key={i} className="flex items-center gap-2">
-            <input className="input input-sm flex-1 font-mono" aria-label="Key" placeholder="key" value={r.key} onChange={e => setRow(i, { key: e.target.value, type: undefined })} />
-            <input className="input input-sm flex-1 font-mono" aria-label={`Value of ${r.key}`} placeholder={r.type ? `${r.type} · optional` : "optional"} value={r.value} onChange={e => setRow(i, { value: e.target.value })} />
-            <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label={`Remove ${r.key}`} onClick={() => setRows(rs => rs.filter((_, j) => j !== i))}><X size={14} aria-hidden /></button>
+            <input className="input input-sm w-0 flex-1 font-mono" aria-label="Key" placeholder="key" value={r.key} readOnly={r.required} onChange={e => setRow(i, { key: e.target.value, type: undefined })} />
+            {r.declared && r.type === "boolean"
+              ? <span className="flex w-0 flex-1 items-center"><input type="checkbox" className="toggle toggle-sm" aria-label={`Value of ${r.key}`} checked={r.value === "true"} onChange={e => setRow(i, { value: String(e.target.checked) })} /></span>
+              : <input className="input input-sm w-0 flex-1 font-mono" type={r.declared && r.type === "number" ? "number" : "text"} step="any" aria-label={`Value of ${r.key}`} title={r.description} placeholder={`${r.type ?? ""}${r.type ? " · " : ""}${r.required ? "required" : "optional"}`} value={r.value} onChange={e => setRow(i, { value: e.target.value })} />}
+            <span className="flex w-14 shrink-0 items-center justify-end gap-1">
+            {r.description && <InfoTip label={r.key} text={r.description} />}
+            {r.required
+              ? <span className="badge badge-warning badge-xs" aria-label={`${r.key} is required`} title="required">*</span>
+              : <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label={`Remove ${r.key}`} onClick={() => setRows(rs => rs.filter((_, j) => j !== i))}><X size={14} aria-hidden /></button>}
+            </span>
           </div>
         ))}
         <button type="button" className="btn btn-ghost btn-xs self-start" onClick={() => setRows(rs => [...rs, { key: "", value: "" }])}><Plus size={12} aria-hidden />Add field</button>
@@ -202,7 +215,7 @@ function StartDialog({ flow, outputs, onClose }: { flow: Flow; outputs?: OutputC
         {misfits.map(m => <p key={m} className="text-sm text-error">{m}</p>)}
         {error && <p role="alert" className="text-sm text-error">{error}</p>}
         <div className="flex items-center gap-2">
-          <button type="submit" className="btn btn-sm btn-primary" disabled={sending || misfits.length > 0}>
+          <button type="submit" className="btn btn-sm btn-primary" disabled={sending || misfits.length > 0 || missing.length > 0} title={missing.length ? `Give ${missing.join(", ")}` : undefined}>
             {sending ? <span className="loading loading-spinner loading-xs" aria-hidden /> : <Play size={12} aria-hidden />}Start Run
           </button>
           <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>Cancel</button>

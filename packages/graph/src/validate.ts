@@ -5,6 +5,7 @@ import { Flow, isFailure, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowN
 import { FAILURE_OUTPUT, isBranchRef, isItemRef, isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
 import { templateRefs, templatesOf } from "./templates.ts"
 import { providerOf } from "./providers.ts"
+import { manualInputs } from "./trigger-inputs.ts"
 
 export type Issue = { path: string; message: string }
 
@@ -25,7 +26,8 @@ export const BUILTIN_CHANNELS: Record<string, { config: z.ZodType }> = { ui: { c
 
 // `skills` and `adapters` list what exists; leave them out where they can't be looked up, as in the browser.
 // `outputs` gives store ops' and adapter triggers' output schemas; without it, references into them aren't checked.
-export type ValidationContext = { skills?: readonly string[]; adapters?: AdapterCatalog; outputs?: OutputCatalog }
+// `flows` gives the Flows subflow Nodes start, by id; without it, a subflow Node's input isn't checked against its child's inputs.
+export type ValidationContext = { skills?: readonly string[]; adapters?: AdapterCatalog; outputs?: OutputCatalog; flows?: Readonly<Record<string, Pick<Flow, "nodes">>> }
 
 export function validateFlow(input: unknown, context: ValidationContext = {}): Validation {
   const parsed = Flow.safeParse(input)
@@ -50,7 +52,26 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...deadEnds(flow),
   ]
 
-  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...unsafeRetries(flow, context.adapters), ...inheritWithTrigger(flow)] }
+  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...unsafeRetries(flow, context.adapters), ...inheritWithTrigger(flow), ...subflowInputs(flow, context.flows)] }
+}
+
+// Only warns, and only when the child declares inputs, so Flows written before inputs existed stay valid.
+function subflowInputs({ nodes }: Flow, flows?: ValidationContext["flows"]): Issue[] {
+  if (!flows) return []
+
+  return nodes.flatMap((node): Issue[] => {
+    if (node.type !== "subflow" || node.input === undefined || !Object.hasOwn(flows, node.flow)) return []
+    const declared = manualInputs(flows[node.flow]!)
+    if (!declared.length) return []
+    const given = Object.keys(node.input)
+
+    return [
+      ...declared.filter(i => i.required && !given.includes(i.key) && i.default === undefined)
+        .map(i => ({ path: `nodes.${node.id}.input`, message: `${node.id}: ${node.flow} needs input ${i.key}` })),
+      ...given.filter(k => !declared.some(i => i.key === k))
+        .map(k => ({ path: `nodes.${node.id}.input.${k}`, message: `${node.id}: ${node.flow} doesn't declare input ${k}` })),
+    ]
+  })
 }
 
 // A Flow in its parent's workspace has none when a cron or adapter trigger starts it; a subflow node starts it as if manually.
@@ -249,6 +270,10 @@ function checkTriggers({ nodes, edges }: Flow): Issue[] {
       issues.push({ path: `nodes.${trigger.id}`, message: "a trigger cannot have incoming edges" })
     }
     if (trigger.source === "cron") issues.push(...checkSchedule(trigger.id, trigger.cron))
+    if (trigger.inputs && trigger.source !== "manual") issues.push({ path: `nodes.${trigger.id}.inputs`, message: "only a manual trigger declares inputs" })
+    trigger.inputs?.forEach((input, i) => {
+      if (trigger.inputs!.findIndex(other => other.key === input.key) < i) issues.push({ path: `nodes.${trigger.id}.inputs.${i}.key`, message: `input ${input.key} is declared twice` })
+    })
   }
 
   return issues

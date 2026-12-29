@@ -103,3 +103,29 @@ describe("SubflowNode", () => {
     expect(Node.safeParse({ ...sub, input: { path: 1 } }).success).toBe(false)
   })
 })
+
+describe("a manual trigger's inputs", () => {
+  const trigger = { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }
+
+  it("parses declared inputs, with type string and not required by default", () => {
+    const node = Node.parse({ ...trigger, inputs: [
+      { key: "issue", type: "object", required: true, description: "The ticket to build" },
+      { key: "dryRun", type: "boolean", default: "false" },
+      { key: "sha" },
+    ] }) as { inputs?: unknown[] }
+    expect(node.inputs).toEqual([
+      { key: "issue", type: "object", required: true, description: "The ticket to build" },
+      { key: "dryRun", type: "boolean", required: false, default: "false" },
+      { key: "sha", type: "string", required: false },
+    ])
+  })
+
+  it("still parses a trigger without inputs", () => {
+    expect(Node.parse(trigger)).not.toHaveProperty("inputs")
+  })
+
+  it("refuses an input without a key or with an unknown type", () => {
+    expect(Node.safeParse({ ...trigger, inputs: [{ key: "" }] }).success).toBe(false)
+    expect(Node.safeParse({ ...trigger, inputs: [{ key: "a", type: "date" }] }).success).toBe(false)
+  })
+})
