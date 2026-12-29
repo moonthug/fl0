@@ -346,6 +346,7 @@ describe("a node in a live Run", () => {
     waiting: { status: { kind: "waiting", until: "2026-12-18T00:00:00.000Z" }, passes: 1 },
     "timed-out": { status: { kind: "timed-out", reason: "no answer" }, passes: 1 },
     stopped: { status: { kind: "stopped" }, passes: 1 },
+    queued: { status: { kind: "queued", holders: [{ runId: "r2", flowId: "merge", nodeId: "review" }, { runId: "r3", flowId: "research", nodeId: "read" }] }, passes: 0 },
   }
 
   it("shows a pip for each status, with no text and the reason in its title", () => {
@@ -358,12 +359,17 @@ describe("a node in a live Run", () => {
     expect(pip(card(STATES.failed)).title).toBe("tests red")
     expect(pip(card(STATES["timed-out"])).title).toBe("no answer")
     expect(pip(card(STATES.waiting)).title).toBe("until 2026-12-18T00:00:00.000Z")
+    expect(pip(card(STATES.queued)).title).toBe("Waiting for an agent slot, held by Runs: r2 (merge), r3 (research)")
   })
 
   it("draws each status's pip in its own fill and glyph, so none needs its colour to be told apart", () => {
     const glyphs = Object.values(STATES).map(run => pip(card(run)).inner.replace(/<title>.*?<\/title>/, "").replace(/ fill="[^"]*"/g, "").replace(/ stroke="[^"]*"/g, ""))
     // Waiting and timed out share the clock, one dark on a light pip and the other light on a dark one.
-    expect(new Set(glyphs).size).toBe(5)
+    expect(new Set(glyphs).size).toBe(6)
+    // Queued is neither running's spinner nor a person's clock: three dots in a grey ring.
+    expect(pip(card(STATES.queued)).inner).toMatch(/fill="#24242a" stroke="#8a8a96"/)
+    expect(pip(card(STATES.queued)).inner.match(/r="1.3"/g)).toHaveLength(3)
+    expect(pip(card(STATES.queued)).inner).not.toContain("run-spin")
     expect(pip(card(STATES.waiting)).inner).toMatch(/fill="#f7e463".*stroke="#111113"/)
     expect(pip(card(STATES["timed-out"])).inner).toMatch(/fill="#3a3a42".*stroke="currentColor"/)
     // currentColor is the base content colour, #ececf1.

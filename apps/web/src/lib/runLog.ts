@@ -32,6 +32,9 @@ export type Tokens = { input: number; output: number; cacheRead: number; cacheWr
 
 type Stamp = { runId: string; seq: number; at: string }
 
+// A Run holding one of the folder's agent slots, as node.queued names it.
+export type SlotHolderView = { runId: string; flowId: string; nodeId: string }
+
 export type RunEventView = Stamp &
   (
     | { kind: "node.started"; nodeId: string }
@@ -39,6 +42,7 @@ export type RunEventView = Stamp &
     | { kind: "node.finished"; nodeId: string; costUsd: number; tokens?: Tokens }
     | { kind: "node.failed"; nodeId: string; reason: string; costUsd?: number; tokens?: Tokens }
     | { kind: "node.waiting"; nodeId: string; until: string }
+    | { kind: "node.queued"; nodeId: string; provider: string; holders: SlotHolderView[] }
     | { kind: "node.retrying"; nodeId: string; reason: string; costUsd?: number; tokens?: Tokens }
     | { kind: "node.timed-out"; nodeId: string; reason: string }
     | { kind: "edge.taken"; edgeId: string; traversal: number; nodeId?: undefined }

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, resolve } from "node:path"
 import { parseDocument } from "yaml"
+import { PROVIDER_IDS, type ProviderId } from "@fl0/graph"
 import { z } from "zod"
 import { parseDotenv } from "./dotenv.ts"
 import { ConfigError } from "./errors.ts"
@@ -16,6 +17,10 @@ const pathSetting = z.string().min(1)
 const usd = z.number().positive()
 const nodeLimitsSchema = z.strictObject({ budgetUsd: usd.optional(), maxAttempts: z.number().int().min(1).optional() })
 const flowLimitsSchema = z.strictObject({ budgetUsd: usd.optional(), nodes: z.record(z.string(), nodeLimitsSchema).optional() })
+
+const slotCount = z.number().int().min(1)
+const agentsSchema = z.strictObject({ max: slotCount.optional(), ...Object.fromEntries(PROVIDER_IDS.map(id => [id, slotCount.optional()])) as Record<ProviderId, z.ZodOptional<typeof slotCount>> })
+export type AgentsLimits = { max?: number } & Partial<Record<ProviderId, number>>
 
 // A Flow's limits for Runs started in this folder, by Flow id.
 export type FlowLimits = z.infer<typeof flowLimitsSchema>
@@ -32,6 +37,8 @@ export const fl0YamlSchema = z.strictObject({
   // Opaque until adapters declare their settings (FL0-146); each value is mapped onto the FL0_* variable it reads.
   adapters: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   limits: z.record(z.string(), flowLimitsSchema).optional(),
+  // How many agent Nodes run at once across every Run this folder's process drives, in all and per Provider.
+  agents: agentsSchema.optional(),
 })
 
 export type Fl0Yaml = z.infer<typeof fl0YamlSchema>
@@ -75,6 +82,8 @@ export class Fl0Config {
     readonly limits: FolderLimits = {},
     // Flows whose triggers start no Runs until someone switches them on; the database wins once they have (ADR 0023).
     readonly flowsOff: readonly string[] = [],
+    // The folder's agent slots, shared by every Run the watcher or server drives.
+    readonly agents: AgentsLimits = {},
   ) {}
 
   // No folder and nothing set, for a command that reads the folder itself.
@@ -101,7 +110,7 @@ export class Fl0Config {
       return yaml!
     })
 
-    return new Fl0Config(folder, file, envFile, settings, yaml.limits ?? {}, yaml.flows?.off ?? [])
+    return new Fl0Config(folder, file, envFile, settings, yaml.limits ?? {}, yaml.flows?.off ?? [], yaml.agents ?? {})
   }
 
   // Sets what the environment doesn't already have, so paths.ts, the adapters and every Agent SDK call read it as before.
@@ -136,6 +145,7 @@ export class Fl0Config {
     for (const name of Object.keys(env).filter(n => n.startsWith("FL0_")).sort()) {
       if (!seen.has(name)) add({ name, value: env[name]!, source: "env" })
     }
+    for (const [field, value] of Object.entries(this.agents)) rows.push({ name: `agents.${field}`, value: String(value), source: "fl0.yaml", key: `agents.${field}` })
     for (const [name, value] of limitRows(this.limits)) rows.push({ name, value: String(value), source: "fl0.yaml", key: name })
 
     return rows

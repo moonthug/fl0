@@ -23,6 +23,7 @@ const STATE: Record<RunNodeStatus["kind"], string> = {
   waiting: "#f7e463",
   "timed-out": "#9a9aa6",
   stopped: "#9a9aa6",
+  queued: "#8a8a96",
 }
 
 export const UNTOUCHED = "#3a3a42"
