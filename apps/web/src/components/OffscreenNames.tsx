@@ -1,12 +1,13 @@
 import { Position, useEdges, useNodes, useReactFlow, useViewport, useViewportStore } from "@xyflow/react"
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from "lucide-react"
-import { useMemo } from "react"
+import { useMemo, useRef } from "react"
 import { RUN_SOURCE, type NodeType } from "@fl0/graph"
 import { CHIP } from "../edges/LimitChip.tsx"
 import { chipAt } from "../edges/limitChip.ts"
 import { lineOf, runLineOf } from "../lib/edgeLine.ts"
 import { SIGN_HEIGHT, signsFor, type Rect, type Side, type Sign } from "../lib/offscreen.ts"
 import type { CanvasNode, EdgeData } from "../lib/toFlow.ts"
+import { useHovered, type Hovered } from "../lib/useHovered.ts"
 import { nodeSize } from "../nodes/shapes.ts"
 
 // Full class strings, so Tailwind sees them whole.
@@ -36,9 +37,22 @@ const WAY = { from: 28, to: 14 }
 const nameOf = (n: CanvasNode) => (n.type === "step" ? n.data.node.label : "Run stopped")
 const lineColour = (className = "") => (/edge-(failure|invalid)/.test(className) ? "border-[color:var(--state-fail)]" : className.includes("edge-timeout") ? "border-[color:var(--state-wait)]" : "border-[color:var(--edge)]")
 
-// Where an edge on screen runs to, or comes from, a Node that isn't: the Node's name at the canvas's edge, which takes you there when clicked.
+// Point at an edge, or at a Node for all of its edges, to see the names of the Nodes they join that are off screen; clicking one goes there.
 // `minimap` when the canvas has one, so no name hides under it.
 export function OffscreenNames({ minimap = false }: { minimap?: boolean }) {
+  const root = useRef<HTMLDivElement>(null)
+  const [hovered, clear] = useHovered(root)
+
+  return (
+    <div ref={root} className="pointer-events-none absolute inset-0 z-[4] overflow-hidden">
+      {hovered && <Names hovered={hovered} minimap={minimap} onGone={clear} />}
+    </div>
+  )
+}
+
+const joins = ({ kind, id }: Hovered, edge: { id: string; source: string; target: string }) => (kind === "edge" ? edge.id === id : edge.source === id || edge.target === id)
+
+function Names({ hovered, minimap, onGone }: { hovered: Hovered; minimap: boolean; onGone(): void }) {
   const nodes = useNodes<CanvasNode>()
   const edges = useEdges()
   const { x, y, zoom } = useViewport()
@@ -65,7 +79,7 @@ export function OffscreenNames({ minimap = false }: { minimap?: boolean }) {
   const boxes = new Map([...drawn].map(([id, b]): [string, Rect] => [id, { ...onScreen(b), width: b.width * zoom, height: b.height * zoom }]))
   const chips = lines.flatMap(({ chip }) => (chip ? [{ ...onScreen({ x: chip.x - CHIP.width / 2, y: chip.y - CHIP.height / 2 }), width: CHIP.width * zoom, height: CHIP.height * zoom }] : []))
   const signs = signsFor(
-    lines.map(l => ({ ...l, points: l.points.map(onScreen) })),
+    lines.filter(l => joins(hovered, l)).map(l => ({ ...l, points: l.points.map(onScreen) })),
     boxes,
     { width, height },
     (id, way) => Math.min(nameOf(byId.get(id)!).length * LETTER, MAX_NAME) + AROUND + WAY[way],
@@ -76,12 +90,13 @@ export function OffscreenNames({ minimap = false }: { minimap?: boolean }) {
   function goTo(id: string) {
     const box = drawn.get(id)!
     void setCenter(box.x + box.width / 2, box.y + box.height / 2, { zoom, duration: 400 })
+    onGone()
   }
 
   return (
-    <div className="pointer-events-none absolute inset-0 z-[4] overflow-hidden">
+    <>
       {signs.map(sign => <SignButton key={sign.key} sign={sign} node={byId.get(sign.node)!} border={lineColour(classOf.get(sign.edge))} onGo={() => goTo(sign.node)} />)}
-    </div>
+    </>
   )
 }
 
@@ -93,6 +108,7 @@ function SignButton({ sign, node, border, onGo }: { sign: Sign; node: CanvasNode
   return (
     <button
       type="button"
+      data-keeps-hover
       className={`nodrag nopan pointer-events-auto absolute left-0 top-0 flex cursor-pointer items-center gap-1.5 rounded-full border bg-[#1d1d22] px-2 text-xs font-semibold text-base-content hover:bg-base-300 ${border}`}
       style={{ transform: `translate(${sign.x}px, ${sign.y}px)`, width: sign.width, height: SIGN_HEIGHT }}
       onClick={onGo}

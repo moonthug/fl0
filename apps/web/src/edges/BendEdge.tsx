@@ -69,6 +69,7 @@ export function StretchHandles({ id, line, routed = false }: { id: string; line:
       {stretches.map(({ index, middle, flat }) => (
         <div
           key={index}
+          data-keeps-hover
           className={`nodrag nopan pointer-events-auto absolute left-0 top-0 rounded-full border border-base-100 bg-[color:var(--select-ring)] before:absolute before:-inset-1.5 before:content-[''] ${flat ? "h-2 w-5 cursor-ns-resize" : "h-5 w-2 cursor-ew-resize"}`}
           style={place(middle)}
           onPointerDown={e => drag(e, stretch(line, index))}

@@ -1,3 +1,4 @@
+import { Spline } from "lucide-react"
 import { useEffect, useState } from "react"
 import { Edge, FAILURE_OUTPUT, isFailure, outputSchemaOf, portOf, RUN_SOURCE, providerOf, ScriptNode, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
 import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
@@ -13,6 +14,7 @@ import {
 import { useRunHistory } from "../lib/useRunHistory.ts"
 import { AdapterFields } from "./AdapterFields.tsx"
 import { ClosePanelButton } from "./ClosePanelButton.tsx"
+import { FlowIcon } from "./Logo.tsx"
 import { FieldEditor } from "./FieldEditor.tsx"
 import { ScriptEditor, type Command } from "./ScriptEditor.tsx"
 import { SuggestButton } from "./SuggestButton.tsx"
@@ -63,10 +65,8 @@ export function Inspector({ flow, issues, selection, flowIds, restoredFrom, upda
     <aside className="flex w-[28rem] shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Inspector">
       <div className="flex items-center justify-between p-4 pb-2">
         <div className="min-w-0">
-          {/* A node's icon already says its type; an edge has no icon, so it keeps the badge. */}
-          {selection.kind === "edge" && <span className="badge badge-outline badge-sm">edge</span>}
-          <h2 className={`flex min-w-0 items-center gap-2 text-lg font-bold ${selection.kind === "edge" ? "mt-1" : ""}`}>
-            {selection.kind === "node" && <NodeIcon node={list[index] as FlowNode} catalog={catalog} className="shrink-0" />}
+          <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold">
+            {selection.kind === "node" ? <NodeIcon node={list[index] as FlowNode} catalog={catalog} className="shrink-0" /> : <Spline size={20} aria-hidden className="shrink-0" />}
             <span className="min-w-0 truncate">{list[index]!.label || selection.id}</span>
           </h2>
         </div>
@@ -105,7 +105,10 @@ function FlowInspector({ tab, setTab, restoredFrom, onClose, ...settings }: Flow
     <aside className="flex w-[28rem] shrink-0 flex-col border-l border-base-300 bg-base-200" aria-label="Inspector">
       <div className="p-4 pb-2">
         <div className="flex items-center justify-between">
-          <h2 className="min-w-0 truncate text-lg font-bold">{flow.name || flow.id}</h2>
+          <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold">
+            <FlowIcon className="shrink-0" />
+            <span className="min-w-0 truncate">{flow.name || flow.id}</span>
+          </h2>
           <ClosePanelButton onClose={onClose} />
         </div>
         <p className="text-xs opacity-60">{restoredFrom ? `Draft from v${restoredFrom.version} · live file is v${flow.version}` : `${saved ? `Version ${flow.version}` : "Not saved yet"} · select a node or edge to edit it instead.`}</p>
