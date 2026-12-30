@@ -1,14 +1,15 @@
 import type { HumanOptions } from "@fl0/graph"
 
 // The run events the canvas reads; the server's log has more, which it ignores.
-export type RunEventLite = { kind: string; runId: string; nodeId?: string; until?: string; question?: string; options?: HumanOptions; asks?: Ask[]; output?: unknown; entry?: { kind: string; text?: string } }
+export type RunEventLite = { kind: string; runId: string; seq?: number; nodeId?: string; until?: string; question?: string; options?: HumanOptions; asks?: Ask[]; output?: unknown; entry?: { kind: string; text?: string } }
 
 // Where a human node's question was posted: the channel, and its ref there.
 export type Ask = { channel: string; ref: unknown }
 
 export type RunSummaryLite = { id: string; status: string }
 
-export type Question = { runId: string; nodeId: string; question: string; until: string; options?: HumanOptions; asks: Ask[] }
+// `wait` is the seq of the node.waiting it shows, sent with the answer so the server can tell it from a later visit's question.
+export type Question = { runId: string; nodeId: string; question: string; until: string; options?: HumanOptions; asks: Ask[]; wait?: number }
 
 export type FormField = Extract<HumanOptions, { kind: "form" }>["fields"][number]
 
@@ -22,7 +23,7 @@ export function pendingQuestions(byRun: Record<string, RunEventLite[]>): Questio
     for (const e of events) if (e.nodeId && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
 
     return [...last.values()].flatMap(e =>
-      e.kind === "node.waiting" ? [{ runId, nodeId: e.nodeId!, question: e.question ?? "", until: e.until ?? "", ...(e.options && { options: e.options }), asks: e.asks ?? [] }] : [],
+      e.kind === "node.waiting" ? [{ runId, nodeId: e.nodeId!, question: e.question ?? "", until: e.until ?? "", ...(e.options && { options: e.options }), asks: e.asks ?? [], ...(e.seq !== undefined && { wait: e.seq }) }] : [],
     )
   })
 }

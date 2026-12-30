@@ -8,7 +8,7 @@ import { MoreChip, QuestionChip, type QuestionContext } from "./QuestionChip.tsx
 import { QuestionWindow } from "./QuestionWindow.tsx"
 
 // Posts an answer; a server that can't be reached is a refusal like any other.
-export const sendAnswer = (q: Question, answer: HumanAnswer) => api.answer(q.runId, q.nodeId, answer).catch((err: Error) => ({ ok: false as const, error: err.message }))
+export const sendAnswer = (q: Question, answer: HumanAnswer) => api.answer(q.runId, q.nodeId, answer, q.wait).catch((err: Error) => ({ ok: false as const, error: err.message }))
 
 const keyOf = (q: Question) => `${q.runId}/${q.nodeId}`
 

@@ -138,13 +138,12 @@ export class RunState {
     return [...last.values()].flatMap(e => (e.kind === "node.waiting" && e.seq > since ? [{ nodeId: e.nodeId, until: e.until, question: e.question, ...(e.options && { options: e.options }), asks: e.asks ?? [{ channel: "ui", ref: {} }] }] : []))
   }
 
-  // The End reached while a Node still waits, if any, which finishes the Run; one reached before every wait began, as a side branch closing early, doesn't.
+  // An End a waiting Node leads to, reached since the last retry: the Run went past that Node. Read from the graph, so a side branch's End never counts, whichever branch is faster.
   endReached(): string | undefined {
-    const ends = new Set(this.flow.nodes.filter(n => n.type === "end").map(n => n.id))
-    const waits = this.waiting().map(w => this.waitOf(w.nodeId) ?? Infinity)
-    const since = Math.max(lastRetry(this.events), Math.min(...waits))
+    const ahead = new Set(this.waiting().flatMap(w => [...downstreamOf(this.flow, w.nodeId)]))
+    const retried = lastRetry(this.events)
 
-    return this.ofKind("node.finished").find(e => e.seq > since && ends.has(e.nodeId))?.nodeId
+    return this.ofKind("node.finished").find(e => e.seq > retried && ahead.has(e.nodeId) && this.flow.nodes.find(n => n.id === e.nodeId)?.type === "end")?.nodeId
   }
 
   // The seq of the node.waiting the Node is waiting on now, so an answer can be bound to the wait it was given for.
@@ -240,6 +239,22 @@ export class RunState {
   private ofKind<K extends RunEvent["kind"]>(kind: K, events: Stamped[] = this.view): Of<K>[] {
     return events.filter((e): e is Of<K> => e.kind === kind)
   }
+}
+
+// Every Node some path of Edges leads to from `from`, whatever their ports.
+function downstreamOf(flow: Flow, from: string): Set<string> {
+  const seen = new Set<string>()
+  const next = [from]
+  while (next.length) {
+    const at = next.shift()
+    for (const e of flow.edges) {
+      if (e.from !== at || seen.has(e.to)) continue
+      seen.add(e.to)
+      next.push(e.to)
+    }
+  }
+
+  return seen
 }
 
 // The kind a failure gets when its executor didn't name one, as when it threw.

@@ -150,6 +150,11 @@ export class Engine {
     return this.state(this.flowOf(runId), runId).waiting()
   }
 
+  // The seq of the node.waiting a Node waits on now, for an answer to name the wait it is for.
+  waitOf(runId: string, nodeId: string): number | undefined {
+    return this.state(this.flowOf(runId), runId).waitOf(nodeId)
+  }
+
   // Answers a waiting node: its output is { answer, channel, by }, and a form's adds edited, its other channels are closed, and the run goes on from it.
   // The first answer wins: a later one finds the node no longer waiting, or waiting again on a later visit, which it wasn't given for.
   async answer(runId: string, nodeId: string, answer: HumanAnswer, signal: AbortSignal = new AbortController().signal, { channel = "ui", by = "someone", wait }: AnswerSource = {}): Promise<RunOutcome> {
@@ -160,7 +165,8 @@ export class Engine {
     return this.serial(runId, async () => {
       const state = this.state(flow, runId)
       const waiting = state.waiting().find(w => w.nodeId === nodeId)
-      if (!waiting || (given !== undefined && state.waitOf(nodeId) !== given)) throw new NotWaitingError(`${nodeId} is not waiting in run ${runId}`)
+      // An answer given when nothing waited answers no wait, so a wait that appears meanwhile isn't its to take.
+      if (!waiting || given === undefined || state.waitOf(nodeId) !== given) throw new NotWaitingError(`${nodeId} is not waiting in run ${runId}`)
 
       return this.drive(flow, runId, signal, async () => {
         this.options.log.append({ kind: "node.answered", runId, nodeId, answer, channel, by })
@@ -180,7 +186,7 @@ export class Engine {
     return this.serial(runId, async () => {
       const state = this.state(flow, runId)
       const waiting = state.waiting().find(w => w.nodeId === nodeId)
-      if (!waiting || (given !== undefined && state.waitOf(nodeId) !== given)) return undefined
+      if (!waiting || given === undefined || state.waitOf(nodeId) !== given) return undefined
       const node = flow.nodes.find(n => n.id === nodeId)!
       const reason = `no answer within ${node.type === "human" ? node.timeoutMin : "?"} min`
 

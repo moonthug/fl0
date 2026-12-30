@@ -31,20 +31,33 @@ describe("a human Node and the end of its Run", () => {
     calls = []
   })
 
+  // `slow` Nodes finish only once `release` is called, so a test can order branches.
+  let release: () => void = () => {}
   function engine() {
     const channels = { ui: uiChannel, chat }
-    const script = { run: async (node: FlowNode): Promise<NodeResult> => (calls.push(node.id), { kind: "finished", output: {}, costUsd: 0 }) }
+    const gate = new Promise<void>(r => (release = r))
+    const script = {
+      run: async (node: FlowNode): Promise<NodeResult> => {
+        calls.push(node.id)
+        if (node.id.startsWith("slow")) await gate
+
+        return { kind: "finished", output: {}, costUsd: 0 }
+      },
+    }
 
     return new Engine({ log, executors: { ...basicExecutors, script, human: new HumanExecutor(channels) }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-human-end-"))), channels, sleep: async () => {} })
   }
 
   const of = (runId: string, kind: string, nodeId?: string) => log.read(runId).filter(e => e.kind === kind && (nodeId === undefined || ("nodeId" in e && e.nodeId === nodeId)))
+  const seqOf = (runId: string, kind: string, nodeId: string) => of(runId, kind, nodeId)[0]!.seq
 
-  it("finishes a Run that reaches an End while a human Node on another branch still waits, and closes its asks", async () => {
+  // As in the incident: ask leads on to the End, and the Run reached that End another way while ask still waited.
+  it("finishes a Run that reaches, on another branch, an End its waiting human Node leads to, and closes its asks", async () => {
     const f = flow([ask, script("work"), end("done")], [
       { id: "s-ask", from: "start", to: "ask" },
       { id: "s-work", from: "start", to: "work" },
       { id: "work-done", from: "work", to: "done" },
+      { id: "ask-done", from: "ask", to: "done", port: "answered" },
     ])
     const e = engine()
     const runId = e.start(f, {})
@@ -60,24 +73,46 @@ describe("a human Node and the end of its Run", () => {
     expect(of(runId, "node.finished", "ask")).toEqual([])
   })
 
-  // As fl0-ticket-to-pr's board-start → end-started beside install → … → ask: a side branch that closed before the wait began doesn't end the Run.
-  it("keeps waiting on a human Node whose wait began after another branch had already reached its End", async () => {
-    const f = flow([end("started"), script("work"), ask, end("done")], [
-      { id: "s-started", from: "start", to: "started" },
-      { id: "s-work", from: "start", to: "work" },
-      { id: "work-ask", from: "work", to: "ask" },
-      { id: "ask-done", from: "ask", to: "done", port: "answered" },
-    ])
-    const e = engine()
-    const runId = e.start(f, {})
+  // As fl0-ticket-to-pr's board-start → end-started beside install → … → ask, and bug-to-pr's the same: a side branch's End doesn't end the Run, whichever branch is faster.
+  describe("a side branch's End, which the waiting Node doesn't lead to", () => {
+    // start → side → started, beside start → before → ask → done.
+    const sided = (side: string, before: string) =>
+      flow([script(side), end("started"), script(before), ask, end("done")], [
+        { id: "s-side", from: "start", to: side },
+        { id: "side-started", from: side, to: "started" },
+        { id: "s-before", from: "start", to: before },
+        { id: "before-ask", from: before, to: "ask" },
+        { id: "ask-done", from: "ask", to: "done", port: "answered" },
+      ])
 
-    expect((await e.run(runId)).status).toBe("waiting")
-    const seqOf = (kind: string, nodeId: string) => of(runId, kind, nodeId)[0]!.seq
-    expect(seqOf("node.finished", "started")).toBeLessThan(seqOf("node.waiting", "ask"))
-    expect(chat.closed).toEqual([])
+    it("keeps the Run waiting when it was reached before the wait began", async () => {
+      const f = sided("side", "slow-work")
+      const e = engine()
+      const runId = e.start(f, {})
+      const ran = e.run(runId)
+      await vi.waitFor(() => expect(of(runId, "node.finished", "started")).toHaveLength(1))
+      release()
 
-    expect(await e.answer(runId, "ask", "go")).toMatchObject({ status: "succeeded" })
-    expect(of(runId, "node.finished", "done")).toHaveLength(1)
+      expect((await ran).status).toBe("waiting")
+      expect(seqOf(runId, "node.finished", "started")).toBeLessThan(seqOf(runId, "node.waiting", "ask"))
+      expect(chat.closed).toEqual([])
+      expect(await e.answer(runId, "ask", "go")).toMatchObject({ status: "succeeded" })
+      expect(of(runId, "node.finished", "done")).toHaveLength(1)
+    })
+
+    it("keeps the Run waiting when it was reached after the wait began, as from a slow side branch", async () => {
+      const f = sided("slow-side", "work")
+      const e = engine()
+      const runId = e.start(f, {})
+      const ran = e.run(runId)
+      await vi.waitFor(() => expect(of(runId, "node.waiting", "ask")).toHaveLength(1))
+      release()
+
+      expect((await ran).status).toBe("waiting")
+      expect(seqOf(runId, "node.finished", "started")).toBeGreaterThan(seqOf(runId, "node.waiting", "ask"))
+      expect(chat.closed).toEqual([])
+      expect(await e.answer(runId, "ask", "go")).toMatchObject({ status: "succeeded" })
+    })
   })
 
   it("makes a human Node visited again wait for a new answer, not one given to its earlier wait", async () => {
@@ -114,6 +149,27 @@ describe("a human Node and the end of its Run", () => {
     expect(of(runId, "node.finished", "ask").map(e => (e as { output: { answer: string } }).output.answer)).toEqual(["c", "d"])
   })
 
+  // Answers and timeouts are bound to a wait that existed when they were given, so one sent while the Run is still on its way to the wait takes nothing.
+  it("refuses an answer or a timeout given before the human Node waited, though it waits by the time their turn comes", async () => {
+    const f = flow([script("slow-work"), ask], [{ id: "s-work", from: "start", to: "slow-work" }, { id: "work-ask", from: "slow-work", to: "ask" }])
+    const e = engine()
+    const runId = e.start(f, {})
+    const ran = e.run(runId)
+    await vi.waitFor(() => expect(calls).toEqual(["slow-work"]))
+
+    const early = e.answer(runId, "ask", "too soon")
+    const timedOut = e.timeout(runId, "ask")
+    release()
+
+    expect((await ran).status).toBe("waiting")
+    await expect(early).rejects.toThrow(NotWaitingError)
+    expect(await timedOut).toBeUndefined()
+    expect(of(runId, "node.answered")).toEqual([])
+    expect(of(runId, "node.timed-out")).toEqual([])
+    expect(new RunState(f, runId, log.read(runId)).waiting().map(w => w.nodeId)).toEqual(["ask"])
+  })
+
+  // Pins behaviour that already held: the retry cut drops ask's pass from before the stop. It doesn't reproduce the incident's second start of ask, whose cause is unknown.
   it("waits once at a human Node after a Run stopped there is retried from a Node before it", async () => {
     // start → onpr → ask → work → done
     const f = flow([script("onpr"), ask, script("work"), end("done")], [

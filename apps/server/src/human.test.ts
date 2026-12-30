@@ -104,6 +104,20 @@ describe("human nodes on the server", () => {
     expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "yes", channel: "ui", by: "canvas" } })
   })
 
+  // A stale page, or a POST sent again, names a wait the Node has moved past: it mustn't be taken by the wait the Node has now.
+  it("refuses a canvas answer for an earlier wait than the one the Node is waiting on, and takes one for the current wait", async () => {
+    const { app, log } = boot()
+    const runId = await startWaiting(app, log)
+    const wait = log.read(runId).find(e => e.kind === "node.waiting")!.seq
+
+    const stale = await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "yes", wait: wait - 1 })
+    expect(stale.status).toBe(409)
+    expect(log.read(runId).map(e => e.kind)).not.toContain("node.answered")
+
+    expect((await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "yes", wait })).status).toBe(202)
+    await vi.waitFor(() => expect(log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
+  })
+
   it("outputs the choice picked on the canvas, and refuses one that isn't a choice", async () => {
     const { app, log } = boot()
     const runId = await startWaiting(app, log, askChoice.id)
@@ -209,19 +223,19 @@ describe("human nodes on the server", () => {
     expect(log.read(runId).map(e => e.kind)).not.toContain("node.timed-out")
   })
 
-  it("finishes a Run whose other branch reaches its End after the wait began, and a restart doesn't time the wait out", async () => {
+  it("takes the timeout edge after a restart when another branch finished after the wait began", async () => {
     const first = boot()
-    const { runId } = (await (await post(first.app, `/api/flows/${askSide.id}/runs`, {})).json()) as { runId: string }
-    await vi.waitFor(() => expect(first.log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
-    expect(nodesRun(first.log, runId)).toEqual(["start", "ask", "side", "side-done"])
-    expect(first.log.read(runId).map(e => e.kind)).not.toContain("run.waiting")
+    const runId = await startWaiting(first.app, first.log, askSide.id)
+    // The run reads as waiting from ask's node.waiting on, so the side branch may still be on its way to its End.
+    await vi.waitFor(() => expect(nodesRun(first.log, runId)).toEqual(["start", "ask", "side", "side-done"]))
+    await vi.waitFor(() => expect(first.log.read(runId).at(-1)?.kind).toBe("run.waiting"))
     await first.human.close()
 
     const second = boot(() => Date.now() + 31 * 60_000)
     await second.human.resume()
 
-    expect(nodesRun(second.log, runId)).toEqual(["start", "ask", "side", "side-done"])
-    expect(second.log.read(runId).map(e => e.kind)).not.toContain("node.timed-out")
+    await vi.waitFor(() => expect(second.log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
+    expect(nodesRun(second.log, runId)).toEqual(["start", "ask", "side", "side-done", "late", "timed-out"])
   })
 
   it("refuses with 409 an answer to a run another process is still driving", async () => {

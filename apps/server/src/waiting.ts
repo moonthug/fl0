@@ -115,7 +115,7 @@ export class HumanWaits {
       }
       const changes = this.deps.changes?.take(runId) ?? []
       if (changes.length) await this.applyLimits(runs.find(r => r.id === runId)!, changes)
-      for (const { nodeId, answer } of this.deps.answers?.take(runId) ?? []) void this.answer(runId, nodeId, answer)
+      for (const { nodeId, answer, wait } of this.deps.answers?.take(runId) ?? []) void this.answer(runId, nodeId, answer, { channel: "ui", by: "canvas", ...(wait !== undefined && { wait }) })
     }
     await this.resume(runs)
   }
@@ -173,16 +173,20 @@ export class HumanWaits {
   async offer(runId: string, nodeId: string, answer: HumanAnswer, from?: AnswerSource): Promise<Offered> {
     const waiting = await this.waitingOn(runId, nodeId)
     if (!waiting) return { ok: false, reason: "not waiting" }
+    // An answer for a wait the Node has since moved past, as from a stale page or a retried POST, is too late for the wait it now has.
+    const wait = this.deps.engine.waitOf(runId, nodeId)
+    if (from?.wait !== undefined && from.wait !== wait) return { ok: false, reason: "not waiting" }
     const problem = answerProblem(waiting.options, answer)
     if (problem) return { ok: false, reason: "bad answer", problem }
     if (this.hold(runId)) {
-      void this.answer(runId, nodeId, answer, from)
+      void this.answer(runId, nodeId, answer, { ...from, wait })
 
       return { ok: true, queued: false }
     }
     const owner = this.deps.leases?.holder(runId)
     if (!owner || !this.deps.answers) return { ok: false, reason: "no owner" }
-    this.deps.answers.post(runId, nodeId, answer)
+    // The row names its wait, so the owner, taking it later, refuses it if the Node has waited again since.
+    this.deps.answers.post(runId, nodeId, answer, wait)
 
     return { ok: true, queued: true, owner }
   }

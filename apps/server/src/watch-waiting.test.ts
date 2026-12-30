@@ -287,6 +287,21 @@ describe("fl0 watch with runs waiting on a person", () => {
       expect(nodesRun(w.log, runId)).toEqual(["start", "ask", "next"])
     })
 
+    // As a second submission queued for a wait the Node has since moved past: the owner takes the row, and the engine refuses it.
+    it("leaves a Run waiting when the mailbox hands its owner an answer for an earlier wait", async () => {
+      const w = await watch("watch:a")
+      w.fire("FL0-1")
+      const runId = await waitingRun(w.log)
+      const wait = w.log.read(runId).find(e => e.kind === "node.waiting")!.seq
+      new RunAnswers(openDb(dbPath)).post(runId, "ask", "yes", wait - 1)
+
+      await w.waits.tick()
+      await new Promise(resolve => setTimeout(resolve, 50))
+
+      expect(status(w.log, runId)).toBe("waiting")
+      expect(w.log.read(runId).map(e => e.kind)).not.toContain("node.answered")
+    })
+
     it("refuses with a clear 409 an answer it can't deliver to the run's owner", async () => {
       const w = await watch("watch:a")
       w.fire("FL0-1")

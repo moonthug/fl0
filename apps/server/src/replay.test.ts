@@ -229,8 +229,7 @@ describe("replaying a Run", () => {
 
   it("runs the other branches of a Run stopped while it waited for an answer, then stops", async () => {
     const ask = { id: "ask", type: "human", label: "Ask", channels: [{ type: "ui" }], question: "?", timeoutMin: 1, ...at }
-    // b's branch closes on a Node with no edges, not an End: an End reached while ask waits would finish the Run.
-    const asking = flow([start, ask, script("b"), script("done"), end("late")], [{ id: "s-ask", from: "start", to: "ask" }, { id: "s-b", from: "start", to: "b" }, { id: "b-done", from: "b", to: "done" }, { id: "ask-late", from: "ask", to: "late", port: "timeout" }])
+    const asking = flow([start, ask, script("b"), end("done"), end("late")], [{ id: "s-ask", from: "start", to: "ask" }, { id: "s-b", from: "start", to: "b" }, { id: "b-done", from: "b", to: "done" }, { id: "ask-late", from: "ask", to: "late", port: "timeout" }])
     const { events } = await record(asking, { ask: [{ kind: "waiting", until: new Date(0) }] })
     // As fl0 stop leaves a waiting Run: no answer and no timeout, only its finish.
     const upTo = events.findIndex(e => e.kind === "node.timed-out")

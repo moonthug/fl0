@@ -102,6 +102,8 @@ export const runAnswers = sqliteTable("run_answers", {
   answer: text("answer").notNull(),
   at: text("at").notNull(),
   takenAt: text("taken_at"),
+  // The seq of the node.waiting the answer was given for, so the owner refuses it once the Node waits again; none on rows from before.
+  wait: integer("wait"),
 })
 
 // Requests to stop a run (ADR 0006): fl0 stop records one, the run's lease holder takes it and stops the run.

@@ -48,7 +48,7 @@ async function show(questions: { n: number; until?: string; options?: unknown; a
       const send = (e: object) => FakeSocket.open.get(`r${q.n}`)!.onmessage!({ data: JSON.stringify({ runId: `r${q.n}`, ...e }) })
       for (const e of q.before ?? []) send(e as object)
       send({ kind: "node.started", nodeId: `ask${q.n}` })
-      send({ kind: "node.waiting", nodeId: `ask${q.n}`, question: `Ship PROJ-${q.n}?`, until: q.until ?? inMinutes(120), ...(q.options !== undefined && { options: q.options }), asks: q.asks ?? [] })
+      send({ kind: "node.waiting", seq: 10 * q.n, nodeId: `ask${q.n}`, question: `Ship PROJ-${q.n}?`, until: q.until ?? inMinutes(120), ...(q.options !== undefined && { options: q.options }), asks: q.asks ?? [] })
     }
   })
 }
@@ -136,7 +136,7 @@ describe("the question dock", () => {
     await click(chip(1))
     await click(buttons("Ship it")[0])
 
-    expect(answer).toHaveBeenCalledWith("r1", "ask1", "Ship it")
+    expect(answer).toHaveBeenCalledWith("r1", "ask1", "Ship it", 10)
     expect(dialogs()).toEqual([])
     expect(chip(1)).toBeNull()
     expect(chip(2)).not.toBeNull()
@@ -193,7 +193,7 @@ describe("the question dock", () => {
 
     expect(dialog(1)!.querySelector("textarea")!.value).toBe("Ship it on Monday")
     await click(inside(dialog(1), "Send"))
-    expect(answer).toHaveBeenCalledWith("r1", "ask1", "Ship it on Monday")
+    expect(answer).toHaveBeenCalledWith("r1", "ask1", "Ship it on Monday", 10)
   })
 
   it("shows a refused answer's error in the window", async () => {
