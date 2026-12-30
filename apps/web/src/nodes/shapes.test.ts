@@ -36,6 +36,7 @@ describe("SIZE", () => {
       process: { width: 188, height: 80 },
       preparation: { width: 196, height: 80 },
       decision: { width: 176, height: 80 },
+      switch: { width: 192, height: 128 },
       cylinder: { width: 188, height: 80 },
       manual: { width: 200, height: 80 },
       predefined: { width: 196, height: 80 },
@@ -103,10 +104,10 @@ describe("face", () => {
 
   it("puts a 26px chip 13px in from the shape's side at mid-height, past a point, a slant or a bar", () => {
     const left = Object.fromEntries(KINDS.filter(k => k !== "decision").map(k => [k, face(k).chip.left]))
-    expect(left).toEqual({ terminator: 13, process: 13, preparation: 31, cylinder: 13, manual: 22, predefined: 23 })
+    expect(left).toEqual({ terminator: 13, process: 13, preparation: 31, switch: 13, cylinder: 13, manual: 22, predefined: 23 })
     for (const kind of KINDS.filter(k => k !== "decision")) {
       expect(face(kind).chip).toMatchObject({ size: 26, radius: 7, icon: 16 })
-      expect(face(kind).chip.top).toBe((SIZE[kind].height - 26) / 2 + (kind === "cylinder" ? 4 : 0))
+      expect(face(kind).chip.top).toBe((stepsOf(kind)[0]!.height - 26) / 2 + (kind === "cylinder" ? 4 : 0))
     }
   })
 

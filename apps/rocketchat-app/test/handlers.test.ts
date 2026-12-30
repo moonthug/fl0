@@ -92,6 +92,19 @@ describe("formView", () => {
     ])
   })
 
+  it("prefills each field with its value, ignoring a value that isn't text", async () => {
+    const f = fakes()
+    const fields = [{ name: "go", label: "Go", choices: ["yes", "no"], value: "no" }, { name: "title", label: "Title", value: "Fix login" }, { name: "note", label: "Note", value: 3 }]
+    await ask(f.ports, { room: "#fl0", question: "Move it?", options: { kind: "form", fields } })
+    const view = await formView(f.ports, "msg1")
+
+    expect(view!.blocks.map(b => b.element)).toEqual([
+      expect.objectContaining({ type: "static_select", initialValue: "no" }),
+      expect.objectContaining({ type: "plain_text_input", initialValue: "Fix login" }),
+      expect.not.objectContaining({ initialValue: expect.anything() }),
+    ])
+  })
+
   it("opens nothing for an answered or unknown question", async () => {
     const f = fakes()
     await ask(f.ports, { room: "#fl0", question: "Where?", options: FORM })
@@ -103,6 +116,16 @@ describe("formView", () => {
   it("reads a submitted form's state into a record by field name", () => {
     expect(formValue(FORM, { env: { env: "prod" }, note: { note: "today" } })).toEqual({ env: "prod", note: "today" })
     expect(formValue(FORM, { env: { env: "prod" } })).toEqual({ env: "prod", note: "" })
+  })
+
+  it("reads a prefilled field the submitted state leaves out as its value, so an untouched form sends what it opened with", async () => {
+    const f = fakes()
+    const fields = [{ name: "go", label: "Go", choices: ["yes", "no"], value: "yes" }, { name: "title", label: "Title", value: "Fix login" }, { name: "note", label: "Note" }]
+    await ask(f.ports, { room: "#fl0", question: "Move it?", options: { kind: "form", fields } })
+    const { options } = (await f.ports.store.get("msg1"))!
+
+    expect(formValue(options, {})).toEqual({ go: "yes", title: "Fix login", note: "" })
+    expect(formValue(options, { title: { title: "" } })).toEqual({ go: "yes", title: "", note: "" })
   })
 })
 

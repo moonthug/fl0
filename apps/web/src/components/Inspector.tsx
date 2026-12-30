@@ -13,6 +13,7 @@ import {
 } from "../lib/schemaForm.ts"
 import { useRunHistory } from "../lib/useRunHistory.ts"
 import { AdapterFields } from "./AdapterFields.tsx"
+import { CasesEditor } from "./CasesEditor.tsx"
 import { ClosePanelButton } from "./ClosePanelButton.tsx"
 import { FlowIcon } from "./Logo.tsx"
 import { FieldEditor } from "./FieldEditor.tsx"
@@ -282,6 +283,7 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
       <ItemIssues messages={issues.get("")} />
       {shown.filter(f => !POSITION.has(f.key)).map(f => {
         if (f.key === "skills") return <SkillPicker key={f.key} pinned={node.type === "agent" ? node.skills : []} onChange={commit("skills")} issues={issues.get("skills")} description={f.description} />
+        if (f.kind === "cases" && node.type === "decision") return <CasesEditor key={f.key} cases={node.cases ?? []} onChange={commit("cases")} templates={templates} issues={issues.get("cases")} description={f.description} />
         if (f.kind === "channels" && node.type === "human") return <ChannelPicker key={f.key} flow={flow} nodeId={node.id} channels={node.channels} onChange={commit("channels")} issues={issues.get("channels")} description={f.description} />
         if ((node.type === "trigger" && f.key === "config") || (node.type === "store" && f.key === "args")) return adapterInput(f)
         if ((node.type === "script" || node.type === "gate") && COMMAND_KEYS.has(f.key)) return f.key === "shell" ? commandInput(node) : null

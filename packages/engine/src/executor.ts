@@ -22,6 +22,11 @@ export type NodeLogEntry =
   | { kind: "tool"; id?: string; tool: string; input: string }
   | { kind: "tool-result"; id?: string; tool?: string; text: string; error?: boolean }
   | { kind: "output"; stream: "stdout" | "stderr"; text: string }
+  // A subflow's child Run for item `index` of `total`, logged as it starts and again as it ends.
+  | { kind: "child"; index: number; total: number; runId: string; status: SubflowChildStatus }
+
+// "stopped" is a child ended because its subflow node failed, or let go with its parent: not one of the list's failures.
+export type SubflowChildStatus = "running" | "succeeded" | "failed" | "stopped"
 
 // What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}, {{run.branch}}, {{run.workspace}}, {{run.failure.kind}}, {{edges.<id>.traversals}}.
 // A failed node's output is { reason, kind }.

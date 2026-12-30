@@ -11,7 +11,7 @@ export type Schema = {
 type Def = { type: string; innerType?: Schema; element?: Schema; valueType?: Schema; entries?: Record<string, string>; shape?: Record<string, Schema> }
 const def = (s: Schema) => (s as unknown as { def: Def }).def
 
-export type FieldKind = "text" | "template" | "expression" | "number" | "enum" | "toggle" | "list" | "map" | "json" | "channels" | "inputs" | "retry" | "model" | "tools"
+export type FieldKind = "text" | "template" | "expression" | "number" | "enum" | "toggle" | "list" | "map" | "json" | "channels" | "inputs" | "retry" | "model" | "tools" | "cases"
 
 export type Field = {
   key: string
@@ -104,8 +104,8 @@ export function describe(key: string, schema: Schema): Field | undefined {
     // So is a union of shapes, such as a human node's answer options.
     case "union": return { ...base, kind: "json" }
     case "enum": return { ...base, kind: "enum", options: Object.values(d.entries!).map(String) }
-    // A human node's channels get tick boxes of their own, fed by the server's channel list.
-    case "array": return def(d.element!).type === "string" ? { ...base, kind: "list" } : key === "channels" ? { ...base, kind: "channels" } : key === "inputs" ? { ...base, kind: "inputs" } : undefined
+    // A human node's channels get tick boxes of their own, fed by the server's channel list; a switch's cases and a trigger's inputs get rows.
+    case "array": return def(d.element!).type === "string" ? { ...base, kind: "list" } : key === "channels" || key === "cases" || key === "inputs" ? { ...base, kind: key } : undefined
     case "record": return def(d.valueType!).type === "string" ? { ...base, kind: "map" } : { ...base, kind: "json" }
     // The node type is the discriminator, not a field: changing it makes a different node.
     default: return undefined
@@ -127,6 +127,7 @@ const nodeSchemas = new Map(Node.options.map(o => [o.shape.type.value as NodeTyp
 export function nodeFields(type: NodeType): Field[] {
   return fieldsOf(nodeSchemas.get(type)!.shape).map(f => (isTemplateField(type, f.key) ? asTemplate(f) : f)).map(f => {
     if (f.key === "retry") return { ...f, options: RETRY_KINDS[type] ?? [] }
+    if (type === "decision" && f.key === "mode") return { ...f, optionLabels: { expr: "boolean" } }
     if (type === "agent" && f.key === "model") return { ...f, kind: "model", options: CLAUDE_MODELS }
     if (type === "agent" && f.key === "tools") return { ...f, kind: "tools", options: CLAUDE_TOOLS }
 
@@ -157,7 +158,10 @@ function applies(node: FlowNode, key: string): boolean {
   if (node.type === "decision") {
     if (key === "expr") return node.mode === "expr"
     if (key === "rubric") return node.mode === "judge"
+    if (key === "cases") return node.mode === "switch"
   }
+  // They shape how a subflow goes through its each list, so they show only with one.
+  if (node.type === "subflow" && (key === "concurrency" || key === "toleratedFailures")) return node.each !== undefined
 
   return true
 }
@@ -250,6 +254,7 @@ export function toRaw(field: Field, value: unknown): Raw {
     case "tools": return [...(value as string[] | undefined ?? [])]
     case "channels":
     case "inputs":
+    case "cases":
     case "retry":
     case "json": return value === undefined ? "" : JSON.stringify(value, null, 2)
     default: return value === undefined ? "" : String(value)
@@ -290,6 +295,7 @@ function parseRaw(field: Field, raw: Raw): Read {
     }
     case "channels":
     case "inputs":
+    case "cases":
     case "retry":
     case "json": {
       if ((raw as string).trim() === "") return { ok: true, value: undefined }

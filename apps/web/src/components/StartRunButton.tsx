@@ -56,7 +56,7 @@ export function startBlock({ issues, dirty }: { issues: number; dirty: boolean }
 }
 
 // Dotted keys become nested objects, so issue.key reaches {{trigger.issue.key}}; empty values and ones that don't fit their type are left out.
-function triggerOf(rows: Row[]): Record<string, unknown> {
+function triggerOf(rows: ReturnType<typeof asField>[]): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const row of rows) {
     const { key } = row

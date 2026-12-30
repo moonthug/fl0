@@ -30,9 +30,9 @@ export function pendingQuestions(byRun: Record<string, RunEventLite[]>): Questio
 // The channels besides the canvas that a question went to, for the toast to name.
 export const alsoAskedOn = (q: Question): string[] => q.asks.map(a => a.channel).filter(c => c !== "ui")
 
-// A form's answer from what's been typed: exactly its fields, a field with choices on its first until one is picked.
+// A form's answer from what's been typed: exactly its fields, an untouched one on its prefilled value, else its first choice.
 export const formAnswer = (fields: FormField[], values: Record<string, string>): Record<string, string> =>
-  Object.fromEntries(fields.map(f => [f.name, values[f.name] ?? f.choices?.[0] ?? ""]))
+  Object.fromEntries(fields.map(f => [f.name, values[f.name] ?? f.value ?? f.choices?.[0] ?? ""]))
 
 // Time left to answer, as the dock's badge reads it; under 15 minutes it is urgent.
 export function timeLeft(q: Question, now: number): { label: string; urgent: boolean } {

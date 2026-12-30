@@ -24,6 +24,7 @@ export function nodeInput(node: FlowNode, data: TemplateData, mask: (text: strin
   const fields = Object.fromEntries(Object.entries(templates).map(([name, template]) => [name, fill(name, template, context, keep, mask)]))
   // JSONata, not a template: recorded as written.
   if (node.type === "decision" && node.mode === "expr" && node.expr !== undefined) fields.expr = { template: node.expr, value: node.expr, refs: [] }
+  if (node.type === "decision" && node.mode === "switch") for (const c of node.cases ?? []) fields[`cases.${c.id}`] = { template: c.when, value: c.when, refs: [] }
 
   // A templated model is recorded as the executor runs it, trimmed, and left out when empty as the default model then runs.
   const settings = defined({ ...settingsOf(node), ...(fields.model && { model: fields.model.value.trim() || undefined }), maxAttempts: "retry" in node ? node.retry?.maxAttempts : undefined, workspace })

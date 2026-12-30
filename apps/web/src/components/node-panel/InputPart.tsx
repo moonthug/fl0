@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react"
 import { templateSpans } from "@fl0/graph"
 import { diffSummary, lineDiff, refSource, type Attempt, type DiffLine, type InputField } from "../../lib/attempts.ts"
+import { NodeName, type NodeOf } from "../NodeName.tsx"
 
 const show = (value: unknown) => (Array.isArray(value) ? value.join(", ") : typeof value === "object" && value !== null ? JSON.stringify(value) : String(value))
 
@@ -9,7 +10,7 @@ type Trace = {
   onTrace?(nodeId: string): void
   // Whether the Node has a row to open, so a ref to one the Run lacks isn't offered.
   canTrace?(nodeId: string): boolean
-  labelOf?(nodeId: string): string | undefined
+  nodeOf?: NodeOf
   // The Run's trigger payload, so a trigger.* value links to the ticket or PR beside it.
   trigger?: unknown
 }
@@ -112,11 +113,9 @@ function Sources({ field, trace }: { field: InputField; trace: Trace }) {
         const source = refSource(r.ref, r.value, field.refs, trace.trigger)
         const name = <span className="font-mono text-info">{`{{${r.ref}}}`}</span>
         if (source.kind === "node") {
-          const where = `Node ${trace.labelOf?.(source.nodeId) ?? source.nodeId} · Output`
-
           return (
             <li key={r.ref}>
-              <button type="button" className="link link-hover inline-flex gap-2" disabled={!traceable(trace, source.nodeId)} onClick={() => trace.onTrace?.(source.nodeId)}>{name} <span>→ {where}</span></button>
+              <button type="button" className="link link-hover inline-flex gap-2" disabled={!traceable(trace, source.nodeId)} onClick={() => trace.onTrace?.(source.nodeId)}>{name} <span>→ <NodeName {...(trace.nodeOf?.(source.nodeId) ?? { label: source.nodeId })} /> · Output</span></button>
             </li>
           )
         }

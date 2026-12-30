@@ -1,6 +1,6 @@
 import jsonata from "jsonata"
-import { commandOf } from "@fl0/graph"
-import type { Executor, Executors } from "../executor.ts"
+import { commandOf, OTHERWISE, type SwitchCase } from "@fl0/graph"
+import type { Executor, Executors, RunContext } from "../executor.ts"
 import { runCommand } from "./command.ts"
 import { humanExecutor } from "./human.ts"
 
@@ -25,10 +25,28 @@ export const gateExecutor: Executor<"gate"> = {
 
 export const decisionExecutor: Executor<"decision"> = {
   run: async (node, ctx) => {
+    if (node.mode === "switch") return { kind: "finished", output: { choice: await choose(node.cases ?? [], ctx) } }
     if (node.mode !== "expr" || !node.expr) return { kind: "failed", reason: "judge decisions need the agent executor", cause: "decision" }
 
     return { kind: "finished", output: (await jsonata(node.expr).evaluate(ctx.data)) ?? null }
   },
+}
+
+// True as JSONata sees it, so an empty list or object is false.
+export const truthy = async (output: unknown): Promise<boolean> => (await jsonata("$boolean(output)").evaluate({ output })) === true
+
+// The first case that holds, or otherwise. A case whose Edges are all at their limit is passed over, so a loop that has had its tries moves on.
+async function choose(cases: readonly SwitchCase[], ctx: RunContext): Promise<string> {
+  const taken = (edgeId: string) => ctx.data.edges?.[edgeId]?.traversals ?? 0
+
+  for (const { id, when } of cases) {
+    const edges = (ctx.edges ?? []).filter(e => e.port === id)
+    const spent = edges.length > 0 && edges.every(e => e.maxTraversals !== undefined && taken(e.id) >= e.maxTraversals)
+    if (spent) continue
+    if (await truthy(await jsonata(when).evaluate(ctx.data))) return id
+  }
+
+  return OTHERWISE
 }
 
 export const basicExecutors: Executors = {

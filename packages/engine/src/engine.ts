@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type RetryPolicy } from "@fl0/graph"
+import { editedFields, isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, NodeLimits, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
+import { truthy } from "./executors/basic.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { nodeInput } from "./node-input.ts"
-import type { AgentSlots } from "./slots.ts"
-import { RunState, endOf, failureKindOf, workspaceOf } from "./state.ts"
+import { AgentSlots } from "./slots.ts"
+import { RunState, endOf, failureKindOf, limitReason, workspaceOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
 // "let-go" is a run its engine stopped driving without finishing it: it stays running in the log for the next engine.
@@ -19,7 +20,8 @@ export class LetGo extends Error {}
 export type RetryRequest = { from?: string; by: string; key?: string; limits?: { budgetUsd?: number; nodes?: Record<string, NodeLimits> } }
 
 // Whether a finished Run can be retried, from which Node by default, and how many Nodes it keeps; `needs` is what it lacks, as more budget.
-export type Retryable = { ok: true; from: string; kept: number } | { ok: false; reason: string; from?: string; kept?: number; needs?: "budget" }
+// limitEdge is the Edge whose maxTraversals stopped the Run, when one did.
+export type Retryable = { ok: true; from: string; kept: number; limitEdge?: string } | { ok: false; reason: string; from?: string; kept?: number; needs?: "budget"; limitEdge?: string }
 
 // A retry going on, `done` once the Run ends again; or why it was refused, with nothing logged.
 export type Retried =
@@ -79,6 +81,8 @@ export interface StartOptions {
 export class Engine {
   private readonly flows = new Map<string, Flow>()
   private readonly queues = new Map<string, Promise<unknown>>()
+  // One pool of agent slots per top Run, sized by its maxAgents, so the agents in its child Runs count against it too.
+  private readonly families = new Map<string, AgentSlots>()
 
   constructor(private readonly options: EngineOptions) {}
 
@@ -145,7 +149,7 @@ export class Engine {
     return this.state(this.flowOf(runId), runId).waiting()
   }
 
-  // Answers a waiting node: its output is { answer, channel, by }, its other channels are closed, and the run goes on from it.
+  // Answers a waiting node: its output is { answer, channel, by }, and a form's adds edited, its other channels are closed, and the run goes on from it.
   // The first answer wins: a later one finds the node no longer waiting.
   async answer(runId: string, nodeId: string, answer: HumanAnswer, signal: AbortSignal = new AbortController().signal, { channel = "ui", by = "someone" }: AnswerSource = {}): Promise<RunOutcome> {
     const flow = this.flowOf(runId)
@@ -183,8 +187,12 @@ export class Engine {
   }
 
   // What follows node.answered: the node finishes with the answer as its output, and its edges are taken.
-  private async answered(flow: Flow, runId: string, nodeId: string, output: { answer: HumanAnswer; channel?: string; by?: string }): Promise<RunOutcome | undefined> {
+  private async answered(flow: Flow, runId: string, nodeId: string, answered: { answer: HumanAnswer; channel?: string; by?: string }): Promise<RunOutcome | undefined> {
     const node = flow.nodes.find(n => n.id === nodeId)!
+    // A form's answer is compared with the values it was asked with, rendered then, so a replay lists the same edits.
+    const asked = this.options.log.read(runId).findLast(e => e.kind === "node.waiting" && e.nodeId === nodeId)
+    const options = asked?.kind === "node.waiting" ? asked.options : undefined
+    const output = options?.kind === "form" ? { ...answered, edited: editedFields(options, answered.answer) } : answered
     const port = await portOfResult(node, output)
     this.options.log.append({ kind: "node.finished", runId, nodeId, output, costUsd: 0, port })
 
@@ -381,21 +389,32 @@ export class Engine {
     }
   }
 
-  // Steps an agent Node once it holds a folder slot, so the wait comes before node.started and no limit of the Node's counts it.
+  // Steps an agent Node once it holds a slot of its Run's family and of the folder, so the wait comes before node.started and no limit of the Node's counts it.
   private async slotted(flow: Flow, state: RunState, node: FlowNode, signal: AbortSignal): Promise<Ending | undefined> {
     const { slots, log } = this.options
-    if (!slots || node.type !== "agent") return this.step(flow, state, node, signal)
+    if (node.type !== "agent") return this.step(flow, state, node, signal)
     const holder = { runId: state.runId, flowId: flow.id, nodeId: node.id, provider: node.provider ?? "claude" }
-    let release = slots.tryAcquire(holder)
-    if (!release) {
-      const holders = slots.holders().map(({ runId, flowId, nodeId }) => ({ runId, flowId, nodeId }))
-      log.append({ kind: "node.queued", runId: state.runId, nodeId: node.id, provider: holder.provider, holders })
-      try {
-        release = await slots.acquire(holder, signal)
-      } catch {
-        // Stopped or let go while queued: nothing started, so the next engine queues it again.
-        return undefined
+    const root = this.rootOf(state.runId)
+    const family = this.family(root)
+    const releases: (() => void)[] = []
+    const release = () => {
+      releases.forEach(r => r())
+      if (family.idle()) this.families.delete(root)
+    }
+    for (const pool of slots ? [family, slots] : [family]) {
+      let held = pool.tryAcquire(holder)
+      if (!held) {
+        const holders = pool.holders().map(({ runId, flowId, nodeId }) => ({ runId, flowId, nodeId }))
+        log.append({ kind: "node.queued", runId: state.runId, nodeId: node.id, provider: holder.provider, holders })
+        try {
+          held = await pool.acquire(holder, signal)
+        } catch {
+          // Stopped or let go while queued: nothing started, so the next engine queues it again.
+          release()
+          return undefined
+        }
       }
+      releases.push(held)
     }
     // Nodes ahead may have spent the budget while this one waited; the loop sees the same and fails the Run over once they're done.
     const now = signal.aborted ? state : this.state(flow, state.runId)
@@ -407,6 +426,29 @@ export class Engine {
       return await this.step(flow, now, node, signal)
     } finally {
       release()
+    }
+  }
+
+  // The agent slots a top Run shares with its child Runs; a Run started on its own is its own family.
+  // Sized once from the Flow's maxAgents, as the loop's own cap is: run.limits can't change maxAgents on a going Run.
+  private family(root: string): AgentSlots {
+    let pool = this.families.get(root)
+    if (!pool) {
+      // A stored version from before maxAgents reaches the engine unparsed, so the default is given here too.
+      pool = new AgentSlots({ max: this.flows.get(root)?.policy.maxAgents ?? 2 })
+      this.families.set(root, pool)
+    }
+
+    return pool
+  }
+
+  // The Run at the top of this one's line of parents, read from each one's run.started.
+  private rootOf(runId: string): string {
+    for (let at = runId; ;) {
+      const started = this.options.log.read(at).find(e => e.kind === "run.started")
+      const parent = started?.kind === "run.started" ? started.parent?.runId : undefined
+      if (!parent) return at
+      at = parent
     }
   }
 
@@ -572,7 +614,7 @@ export class Engine {
 
       const traversal = state.traversals(edge.id) + 1
       if (edge.maxTraversals !== undefined && traversal > edge.maxTraversals) {
-        exhausted.push(`${edge.id} reached its limit of ${edge.maxTraversals}`)
+        exhausted.push(limitReason(edge))
         continue
       }
 
@@ -678,11 +720,11 @@ export class Engine {
   }
 }
 
-// The port a finished node's result picks: a judge decision's choice, an expr decision's yes when its output is $boolean-true, a gate's pass on exit code 0, else its type's first port.
-export async function portOfResult(node: { type: NodeType; mode?: "expr" | "judge" }, output: unknown): Promise<string | undefined> {
-  // A judge's output is { choice, reasoning }, always truthy, so its port is the choice itself.
-  if (node.type === "decision" && node.mode === "judge") return (output as { choice?: string } | null)?.choice
-  if (node.type === "decision") return (await jsonata("$boolean(output)").evaluate({ output })) === true ? "yes" : "no"
+// The port a finished node's result picks: a judge's or switch's choice, an expr decision's yes when its output is $boolean-true, a gate's pass on exit code 0, else its type's first port.
+export async function portOfResult(node: PortSource, output: unknown): Promise<string | undefined> {
+  // A judge's and a switch's output is an object, always truthy, so its port is the choice in it.
+  if (node.type === "decision" && (node.mode === "judge" || node.mode === "switch")) return (output as { choice?: string } | null)?.choice
+  if (node.type === "decision") return (await truthy(output)) ? "yes" : "no"
   if (node.type === "gate") return (output as { exitCode?: unknown } | null)?.exitCode === 0 ? "pass" : "fail"
 
   return PORTS[node.type][0]?.id
@@ -716,6 +758,8 @@ export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest
   // The Node that was next when the budget ran out never started, and is where the Run goes on; one named has to have run.
   if (from !== undefined && !state.startedNodes().has(node)) return { ok: false, reason: `${node} never started in this Run, so it can't be retried from` }
   const kept = state.keptCount(node)
+  const limitEdge = state.limitEdge()?.id
+  const where = { from: node, kept, ...(limitEdge && { limitEdge }) }
   // Weighed as the engine will weigh it once retried: with the new limits in force, and `from` about to start.
   const seq = (state.events.at(-1)?.seq ?? 0) + 1
   const after = new RunState(state.flow, state.runId, [
@@ -725,9 +769,9 @@ export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest
   ])
   const budgetUsd = after.budgetUsd
   const fromNode = state.flow.nodes.find(n => n.id === node)
-  if (state.spentUsd >= budgetUsd || (fromNode && Engine.tooLittleFor(fromNode, after))) return { ok: false, reason: `run ${id} stopped on its budget (${usd(state.spentUsd)} of ${usd(budgetUsd)} spent); add --budget to give it more`, from: node, kept, needs: "budget" }
+  if (state.spentUsd >= budgetUsd || (fromNode && Engine.tooLittleFor(fromNode, after))) return { ok: false, reason: `run ${id} stopped on its budget (${usd(state.spentUsd)} of ${usd(budgetUsd)} spent); add --budget to give it more`, ...where, needs: "budget" }
 
-  return { ok: true, from: node, kept }
+  return { ok: true, ...where }
 }
 
 const short = (runId: string) => runId.slice(0, 8)

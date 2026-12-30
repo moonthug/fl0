@@ -220,6 +220,23 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       },
     }),
 
+    setTitle: op({
+      effect: "idempotent",
+      input: IssueRef.extend({
+        title: z.string().trim().min(1).meta(fieldHelp(["The ticket's new title, such as a person's edit of the old one."], ["{{nodes.ask.output.answer.title}}"])),
+      }),
+      output: z.object({ issue: Issue, changed: z.boolean() }),
+      run: async ({ key, title }) => {
+        const p = await plan()
+        const { project, raw } = await p.issue(key)
+        if (raw.title === title) return { issue: project.toIssue(raw), changed: false }
+
+        const updated = (await p.client.call("update_issue", { issueId: raw.id, title })) as RawIssue
+
+        return { issue: project.toIssue(updated), changed: true }
+      },
+    }),
+
     // Adds a paragraph to the end of a ticket's description, once: a line that is already there isn't added again.
     addToDescription: op({
       effect: "idempotent",

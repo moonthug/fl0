@@ -1308,13 +1308,15 @@ describe("a Flow changed while watching", () => {
 
   it("is told by the folder when a Flow file changes", async () => {
     const { folder, write } = flowsFolder(example())
-    let again: ReturnType<typeof setInterval> | undefined
+    let seen = false
     const changed = new Promise<void>(resolve => {
-      const stop = folder.onChange(() => (stop(), clearInterval(again), resolve()), undefined, 10)
+      const stop = folder.onChange(() => (stop(), seen = true, resolve()), undefined, 10)
     })
-    write(example(2))
-    // macOS can drop an event that lands just as a watch starts, so the save is written again until one is seen.
-    again = setInterval(() => write(example(2)), 500)
+    // A watcher still starting under load can miss one save, so the test saves again until it is told.
+    for (let i = 0; i < 100 && !seen; i++) {
+      write(example(2))
+      await Promise.race([changed, new Promise(r => setTimeout(r, 250))])
+    }
     await changed
   })
 
@@ -1403,10 +1405,9 @@ describe("a Flow changed while watching", () => {
     const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => lines.push(l) })
     await watcher.start()
 
-    write(example(2, { project: "OTHER" }))
-    // macOS can drop an event that lands just as a watch starts, so the save is written again each second until it's taken.
-    for (let i = 0; i < 200 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) {
-      if (i % 20 === 19) write(example(2, { project: "OTHER" }))
+    // A watcher still starting under load can miss one save, so the test saves again until it is told.
+    for (let i = 0; i < 100 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) {
+      if (i % 10 === 0) write(example(2, { project: "OTHER" }))
       await new Promise(r => setTimeout(r, 50))
     }
 

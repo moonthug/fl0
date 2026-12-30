@@ -80,6 +80,20 @@ describe("rocketchat channel", () => {
     stop()
   })
 
+  it("shows a form's prefilled values in the question, and a reply of ok keeps them", async () => {
+    const s = setup()
+    const ref = await s.askWith("Move it?", { kind: "form", fields: [{ name: "go", label: "Go", choices: ["yes", "no"], value: "yes" }, { name: "title", label: "Title", value: "Fix login" }] })
+    expect(s.rc.messages.at(-1)!.msg).toBe(
+      "Move it?\n\nReply with one line per field, as name: value\n- go: Go, one of: yes, no (now: yes)\n- title: Title (now: Fix login)\nReply `ok` to keep these, or send only the fields you change.\n\nReply in this thread to answer.",
+    )
+    const stop = await s.listen([ref])
+
+    s.rc.replyInThread("alex", ref.msgId, "ok")
+    await s.settle()
+    expect(s.answers.map(a => a.answer)).toEqual([{ go: "yes", title: "Fix login" }])
+    stop()
+  })
+
   it("leaves a form open on a reply it can't read, saying so in the thread, and takes a later one", async () => {
     const s = setup()
     const ref = await s.askWith("Where?", FORM)
