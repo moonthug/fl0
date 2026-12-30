@@ -143,6 +143,7 @@ export const PullRequest = z.object({
   state: z.string(),
   draft: z.boolean(),
   author: z.string(),
+  fork: z.boolean().optional().describe("True when it comes from a fork, whose branch only shares a name with one in the repo; left out otherwise."),
 })
 
 export const Check = z.object({
@@ -155,7 +156,7 @@ export const Check = z.object({
 
 type GhPullRequest = {
   number: number; title: string; url: string; headRefName: string; baseRefName: string
-  state: string; isDraft: boolean; author: { login: string } | null; body?: string | null
+  state: string; isDraft: boolean; author: { login: string } | null; body?: string | null; isCrossRepository?: boolean
 }
 
 type GhReview = {
@@ -168,11 +169,11 @@ const REVIEW_QUERY = `query($id: ID!) { node(id: $id) { ... on PullRequestReview
   comments(first: 100) { nodes { path line originalLine body } }
 } } }`
 
-const PR_FIELDS = "number,title,url,body,headRefName,baseRefName,state,isDraft,author"
+const PR_FIELDS = "number,title,url,body,headRefName,baseRefName,state,isDraft,author,isCrossRepository"
 
 const toPullRequest = (pr: GhPullRequest): z.infer<typeof PullRequest> => ({
   number: pr.number, title: pr.title, body: pr.body ?? "", url: pr.url, head: pr.headRefName, base: pr.baseRefName,
-  state: pr.state, draft: pr.isDraft, author: pr.author?.login ?? "",
+  state: pr.state, draft: pr.isDraft, author: pr.author?.login ?? "", ...(pr.isCrossRepository ? { fork: true } : {}),
 })
 
 // mergeable is null while GitHub is still working it out, and stays null for a closed PR.

@@ -109,6 +109,11 @@ export class Project {
     return Boolean(column) && column!.stateType !== "completed" && column!.stateType !== "canceled"
   }
 
+  // itsaplan has no review stateType, so review is a column the queue names.
+  isReviewColumn(columnId: number, name: string): boolean {
+    return this.raw.columns.find(c => c.id === columnId)?.name.trim().toLowerCase() === name.trim().toLowerCase()
+  }
+
   columnsOf(state: StateType): number[] {
     return this.raw.columns.filter(c => c.stateType === state).map(c => c.id)
   }
@@ -177,15 +182,33 @@ export class Project {
 }
 
 // Ids are per project, so every lookup goes through get_project once per project key.
-// How long a blocked ticket's blockers are trusted before they are read again.
 // A blocked ticket whose blockers are not known, or not read.
 const UNKNOWN_BLOCKER: SkipReason = { key: "blocked", text: "blocked by an open ticket" }
+// How long a blocked ticket's blockers are trusted before they are read again.
 const BLOCKERS_FRESH_MS = 30 * 60_000
+// How long a branch's open PRs are trusted, so one round of polls asks GitHub once rather than once per trigger.
+export const PRS_FRESH_MS = 20_000
+// The review column a ticket's blocker must be in for the ticket to stack on it, unless the queue names another.
+export const REVIEW_COLUMN = "In Review"
+
+// An open PR as the github adapter lists it, enough to tell whether a ticket may stack on it.
+export interface OpenPullRequest { number: number; url: string; draft: boolean; base: string }
+// The open PRs from a branch; I/O the caller owns, so the adapter can't reach GitHub without it.
+export type OpenPullRequests = (head: string) => Promise<OpenPullRequest[]>
+// The blocker a ready ticket is built on, its branch and its open PR.
+export interface StacksOn { key: string; pr: number; branch: string }
+// What a blocked ticket's blockers make of it: held for a reason, or ready on top of one blocker's PR.
+// unread: held only because its blockers or their PRs couldn't be read, so it may still stack.
+type Outcome = { reason: SkipReason; unread?: boolean; stacksOn?: undefined } | { stacksOn: StacksOn; reason?: undefined; unread?: undefined }
+export type Stacked = { ready: Issue[]; stacks: Map<number, StacksOn>; unread: Set<string> }
+type Selection = Stacked & { skipped: { issue: Issue; reason: SkipReason }[] }
+// A ticket's blockers as get_issue last gave them; stacked marks one that stacked, so its links are read again before a Run starts on it.
+type Kept = { links: RawLink["issue"][]; at: number; stacked: boolean }
 
 export class Plan {
   private projects = new Map<string, Promise<Project>>()
 
-  constructor(readonly client: PlanClient) {}
+  constructor(readonly client: PlanClient, private readonly openPullRequests?: OpenPullRequests) {}
 
   project(key: string): Promise<Project> {
     let project = this.projects.get(key)
@@ -212,20 +235,33 @@ export class Plan {
   }
 
   // Issues in a column of this stateType that nothing open blocks and no hold label parks; with a delegate, only the ones handed to that agent.
+  // Nothing stacks here, as these callers can't pass on the branch a stacked ticket must be built on, so no blockers are read.
   async ready(projectKey: string, state: StateType, delegate?: string, type?: string): Promise<Issue[]> {
-    return (await this.select(projectKey, state, delegate, type, false)).ready
+    return (await this.select(projectKey, state, delegate, type, { explain: false, stack: false })).ready
   }
 
-  // Each blocked ticket's reason, read once while it stays blocked, so a poll doesn't call get_issue for every one.
-  private readonly blockers = new Map<number, { reason: SkipReason; at: number }>()
-
-  // As ready, and the tickets it left out, each with why: blocked by which open tickets, or held by a label.
-  async readyWithSkips(projectKey: string, state: StateType, delegate?: string, type?: string): Promise<{ ready: Issue[]; skipped: { issue: Issue; reason: SkipReason }[] }> {
-    return this.select(projectKey, state, delegate, type, true)
+  // As ready, with the tickets that stack on a blocker's open PR, and the blocker each builds on, so a Run can start from its branch.
+  async readyWithStacks(projectKey: string, state: StateType, delegate?: string, type?: string, reviewColumn?: string): Promise<Stacked> {
+    const { ready, stacks, unread } = await this.select(projectKey, state, delegate, type, { explain: false, stack: true, reviewColumn })
+    return { ready, stacks, unread }
   }
 
-  // The one rule for a ready ticket; explain reads which tickets block each blocked one, else it says only that it is blocked.
-  private async select(projectKey: string, state: StateType, delegate: string | undefined, type: string | undefined, explain: boolean): Promise<{ ready: Issue[]; skipped: { issue: Issue; reason: SkipReason }[] }> {
+  // Each blocked ticket's blockers, read once while it stays blocked and neither it nor they change, so a poll doesn't call get_issue for every one.
+  private readonly blockers = new Map<number, Kept>()
+  // Each branch's open PRs, kept briefly.
+  private readonly prs = new Map<string, { prs: OpenPullRequest[]; at: number }>()
+  // When the blockers were last looked at, so the next look asks only what changed since.
+  private lookedAt: string | undefined
+  // The updatedAt each issue had when the blockers were last looked at, so the minute of overlap doesn't count a change twice.
+  private readonly seen = new Map<number, string>()
+
+  // As readyWithStacks, and the tickets it left out, each with why: blocked by which open tickets, or held by a label.
+  async readyWithSkips(projectKey: string, state: StateType, delegate?: string, type?: string, reviewColumn?: string): Promise<Selection> {
+    return this.select(projectKey, state, delegate, type, { explain: true, stack: true, reviewColumn })
+  }
+
+  // The one rule for a ready ticket; blockers are read to explain a hold or to find a stack, else a blocked ticket is only blocked.
+  private async select(projectKey: string, state: StateType, delegate: string | undefined, type: string | undefined, how: { explain: boolean; stack: boolean; reviewColumn?: string }): Promise<Selection> {
     const project = await this.project(projectKey)
     const handedTo = delegate ? { delegateUserId: project.memberId(delegate) } : {}
     const [columns, blocked] = await Promise.all([
@@ -237,49 +273,111 @@ export class Plan {
     // A type that isn't the project's fails here, so a misspelt one doesn't quietly match nothing.
     const typeId = type ? project.typeId(type) : undefined
     const mine = columns.flat().filter(raw => !raw.archived && (typeId === undefined || raw.typeId === typeId))
-    const reasons = explain ? await this.blockedReasons(project, mine.filter(raw => blockedIds.has(raw.id)), blockedIds) : new Map<number, SkipReason>()
+    const stacking = how.stack && this.openPullRequests !== undefined
+    const outcomes = how.explain || stacking
+      ? await this.blockedOutcomes(project, mine.filter(raw => blockedIds.has(raw.id)), blockedIds, stacking ? how.reviewColumn ?? REVIEW_COLUMN : undefined)
+      : new Map<number, Outcome>()
 
     const ready: Issue[] = []
     const skipped: { issue: Issue; reason: SkipReason }[] = []
+    const stacks = new Map<number, StacksOn>()
+    const unread = new Set<string>()
     for (const raw of mine) {
       const issue = project.toIssue(raw)
       const label = project.labelName(raw.labelIds.find(l => hold.has(l)))
-      const reason: SkipReason | undefined = blockedIds.has(raw.id) ? reasons.get(raw.id) ?? UNKNOWN_BLOCKER
-        : label ? { key: `label:${label.toLowerCase()}`, text: `held by the label ${label}` }
-          : undefined
+      const outcome = blockedIds.has(raw.id) ? outcomes.get(raw.id) ?? { reason: UNKNOWN_BLOCKER, unread: stacking } : undefined
+      const reason: SkipReason | undefined = outcome?.reason
+        ?? (label ? { key: `label:${label.toLowerCase()}`, text: `held by the label ${label}` } : undefined)
+      if (outcome?.unread) unread.add(issue.key)
       if (reason) skipped.push({ issue, reason })
-      else ready.push(issue)
+      else {
+        ready.push(issue)
+        if (outcome?.stacksOn) stacks.set(raw.id, outcome.stacksOn)
+      }
     }
 
-    return { ready: ready.sort(byQueueOrder), skipped }
+    return { ready: ready.sort(byQueueOrder), skipped, stacks, unread }
   }
 
-  // Each blocked ticket's reason, from the kept ones or read afresh; a read that fails gives no reason and is tried again next poll, so it never stops the queue.
-  private async blockedReasons(project: Project, blocked: RawIssue[], blockedIds: Set<number>): Promise<Map<number, SkipReason>> {
-    // A ticket that left the blocked list is read afresh if it comes back; the rest are looked up together.
+  // Each blocked ticket's outcome from its kept blockers, read afresh when missing; a read that fails is not kept and is tried again next poll, so it never stops the queue.
+  // With a review column, the outcome is worked out every time, as the blocker's column and PR can change while the ticket stays blocked.
+  private async blockedOutcomes(project: Project, blocked: RawIssue[], blockedIds: Set<number>, reviewColumn: string | undefined): Promise<Map<number, Outcome>> {
     const now = Date.now()
     for (const [id, kept] of this.blockers) if (!blockedIds.has(id) || now - kept.at >= BLOCKERS_FRESH_MS) this.blockers.delete(id)
-    await Promise.all(blocked.filter(raw => !this.blockers.has(raw.id)).map(async raw => {
-      const reason = await this.blockedReason(project, raw.id).catch(() => undefined)
-      if (reason) this.blockers.set(raw.id, { reason, at: now })
+    if (reviewColumn) await this.forgetChanged(project.key, now)
+    await Promise.all(blocked.filter(raw => !this.blockers.has(raw.id)).map(raw => this.readBlockers(raw.id, now)))
+
+    const outcomes = new Map<number, Outcome>()
+    await Promise.all(blocked.map(async raw => {
+      const kept = this.blockers.get(raw.id)
+      if (!kept) return
+      const outcome = await this.outcomeOf(project, kept.links, reviewColumn)
+      kept.stacked = Boolean(outcome.stacksOn)
+      outcomes.set(raw.id, outcome)
     }))
 
-    return new Map(blocked.flatMap(raw => {
-      const kept = this.blockers.get(raw.id)
-      return kept ? [[raw.id, kept.reason] as const] : []
-    }))
+    return outcomes
   }
 
-  // Which open tickets block this one, from its links; each blocker is in the key, so a new one is a new reason.
-  private async blockedReason(project: Project, issueId: number): Promise<SkipReason> {
-    const full = (await this.client.call("get_issue", { issueId })) as { links?: RawLink[] }
-    const by = (full.links ?? [])
-      .filter(l => l.kind === "blocks" && l.direction === "inward" && !l.issue.archived && project.isOpenColumn(l.issue.columnId))
-      .map(l => l.issue.identifier)
-      .sort()
-    if (!by.length) return UNKNOWN_BLOCKER
+  // Reads a ticket's blockers into the kept ones; triggers polling together share one read.
+  private readonly reading = new Map<number, Promise<void>>()
+  private readBlockers(issueId: number, now: number): Promise<void> {
+    let read = this.reading.get(issueId)
+    if (!read) {
+      read = this.client.call("get_issue", { issueId }).then(full => {
+        const links = ((full as { links?: RawLink[] }).links ?? []).filter(l => l.kind === "blocks" && l.direction === "inward").map(l => l.issue)
+        this.blockers.set(issueId, { links, at: now, stacked: false })
+      }, () => {}).finally(() => this.reading.delete(issueId))
+      this.reading.set(issueId, read)
+    }
+    return read
+  }
 
-    return { key: `blocked:${by.join(",")}`, text: `blocked by ${by.map(key => `${key} (open)`).join(", ")}` }
+  // Drops kept blockers that may be stale: a ticket that stacked, so its links are read again before a Run starts on it, and any ticket that, or whose blocker, changed since the last look.
+  private async forgetChanged(projectKey: string, now: number): Promise<void> {
+    const since = this.lookedAt
+    this.lookedAt = new Date(now).toISOString()
+    for (const [id, kept] of this.blockers) if (kept.stacked) this.blockers.delete(id)
+    if (!since || !this.blockers.size) return
+    // The minute of overlap absorbs clock skew, as the issue triggers do.
+    const changed = await this.list(projectKey, { updatedFrom: new Date(Date.parse(since) - 60_000).toISOString() }).catch(() => undefined)
+    if (!changed) return this.blockers.clear()
+    const moved = changed.filter(i => this.seen.get(i.id) !== i.updatedAt)
+    for (const i of changed) this.seen.set(i.id, i.updatedAt)
+    const ids = new Set(moved.map(i => i.id))
+    const keys = new Set(moved.map(i => i.identifier))
+    for (const [id, kept] of this.blockers) if (ids.has(id) || kept.links.some(l => keys.has(l.identifier))) this.blockers.delete(id)
+  }
+
+  // Which open tickets block this one; each blocker is in the key, so a new one is a new reason.
+  // With a review column, one open blocker in it with a single open, ready PR that isn't itself stacked lets the ticket stack instead.
+  private async outcomeOf(project: Project, links: RawLink["issue"][], reviewColumn: string | undefined): Promise<Outcome> {
+    const open = links.filter(l => !l.archived && project.isOpenColumn(l.columnId)).sort((a, b) => a.identifier.localeCompare(b.identifier))
+    if (!open.length) return { reason: UNKNOWN_BLOCKER }
+    const by = open.map(i => i.identifier)
+    const reason = { key: `blocked:${by.join(",")}`, text: `blocked by ${by.map(key => `${key} (open)`).join(", ")}` }
+    const only = open.length === 1 ? open[0]! : undefined
+    if (!only || !reviewColumn || !project.isReviewColumn(only.columnId, reviewColumn)) return { reason }
+
+    const branch = `fl0/${only.identifier.toLowerCase()}`
+    const prs = await this.openPullRequestsFrom(branch)
+    if (!prs) return { reason, unread: true }
+    const pr = prs.length === 1 ? prs[0]! : undefined
+    // A PR into another fl0/ branch is itself stacked, and stacks go one deep.
+    const stackable = pr && !pr.draft && !pr.base.startsWith("fl0/")
+
+    return stackable ? { stacksOn: { key: only.identifier, pr: pr.number, branch } } : { reason }
+  }
+
+  // A branch's open PRs, kept for PRS_FRESH_MS; a read that fails gives none and is not kept.
+  private async openPullRequestsFrom(branch: string): Promise<OpenPullRequest[] | undefined> {
+    const now = Date.now()
+    const kept = this.prs.get(branch)
+    if (kept && now - kept.at < PRS_FRESH_MS) return kept.prs
+    const prs = await this.openPullRequests!(branch).catch(() => undefined)
+    if (prs) this.prs.set(branch, { prs, at: now })
+    else this.prs.delete(branch)
+    return prs
   }
 }
 

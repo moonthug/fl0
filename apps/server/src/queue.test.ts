@@ -56,6 +56,17 @@ describe("GET /api/flows/:id/queue", () => {
     })
   })
 
+  it("passes on a ready ticket's stack as the adapter gives it", async () => {
+    const plan = fakePlan()
+    plan.block(plan.add({ title: "Show progress", columnId: 105 }), plan.add({ title: "Cancel an import" }))
+    const openPullRequests = async () => [{ number: 15, url: "https://github.com/acme/widgets/pull/15", draft: false, base: "main" }]
+    const queue = setup({ itsaplan: createItsaplan({ client: async () => plan.client, env: { FL0_ITSAPLAN_TICKET_URL: "https://plan.example.com/browse/{key}" }, openPullRequests }) })
+
+    expect((await queue("ticket-to-pr")).body.queue.ready).toEqual([
+      { key: "TST-2", title: "Cancel an import", url: "https://plan.example.com/browse/TST-2", stacksOn: { key: "TST-1", url: "https://plan.example.com/browse/TST-1", pr: 15 } },
+    ])
+  })
+
   it("answers null for a Flow no queue starts, and 404 for no Flow", async () => {
     const queue = setup({ itsaplan: createItsaplan({ client: async () => fakePlan().client, env: {} }) })
 

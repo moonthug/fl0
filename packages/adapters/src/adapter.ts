@@ -54,7 +54,8 @@ export interface TriggerDef<C extends z.ZodType = z.ZodType, P extends z.ZodType
 }
 
 // A ticket in a queue; url opens it on its board, when the adapter knows how.
-export type QueuedTicket = { key: string; title: string; url?: string }
+// stacksOn: the blocker in review whose open PR a ready ticket is built on instead of waiting for it to be Done (ADR 0029).
+export type QueuedTicket = { key: string; title: string; url?: string; stacksOn?: { key: string; url?: string; pr: number } }
 // Why a queue holds a ticket back: the open tickets blocking it, none when they couldn't be read, or a hold label.
 export type QueueHold = { kind: "blocked"; by: { key: string; url?: string }[] } | { kind: "label"; label: string }
 export type TriggerQueue = { ready: QueuedTicket[]; skipped: (QueuedTicket & { hold: QueueHold })[] }
