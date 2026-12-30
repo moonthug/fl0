@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 26,
+  "version": 27,
   "format": 3,
   "policy": {
     "budgetUsd": 50,
@@ -30,7 +30,7 @@
       "id": "ready",
       "label": "Next ticket in Todo",
       "x": 0,
-      "y": 688,
+      "y": 160,
       "join": "any",
       "type": "trigger",
       "source": "adapter",
@@ -45,8 +45,8 @@
     {
       "id": "board-start",
       "label": "Ticket to In Progress",
-      "x": 352,
-      "y": 848,
+      "x": 304,
+      "y": 16,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -59,8 +59,8 @@
     {
       "id": "install",
       "label": "Install",
-      "x": 352,
-      "y": 688,
+      "x": 304,
+      "y": 160,
       "join": "any",
       "type": "script",
       "shell": "sh",
@@ -70,8 +70,8 @@
     {
       "id": "findings",
       "label": "What the PR still asks for",
-      "x": 688,
-      "y": 688,
+      "x": 592,
+      "y": 160,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -92,8 +92,8 @@
     {
       "id": "triage",
       "label": "Triage",
-      "x": 1024,
-      "y": 688,
+      "x": 896,
+      "y": 160,
       "join": "any",
       "type": "agent",
       "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first, and change nothing.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first: {{trigger.issue.comments}}\n\nStill open on this ticket's pull request, from earlier Runs and from people, newest first (a comment on the ticket wins where they differ): {{nodes.findings.output.markdown}}\n\nIf you asked a question about this ticket earlier in this session, the answer: {{nodes.ask.output.answer}} (from {{nodes.ask.output.by}}, on {{nodes.ask.output.channel}})\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Plan only the rework it asks for, keeping the rest of the change; if what it asks is unclear, that is your question.\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. An answer, in the comments or above, settles the question it answers, so never ask that question again. If the ticket still does not say enough, write the one question whose answer would unblock it.",
@@ -130,8 +130,8 @@
     {
       "id": "clear",
       "label": "Clear enough?",
-      "x": 1360,
-      "y": 96,
+      "x": 1200,
+      "y": 144,
       "join": "any",
       "type": "decision",
       "mode": "expr",
@@ -140,8 +140,8 @@
     {
       "id": "board-blocked",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 2400,
-      "y": 560,
+      "x": 2096,
+      "y": 928,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -155,8 +155,8 @@
     {
       "id": "prs",
       "label": "The ticket's open PR",
-      "x": 2736,
-      "y": 576,
+      "x": 2400,
+      "y": 928,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -169,8 +169,8 @@
     {
       "id": "onpr",
       "label": "Has a PR?",
-      "x": 3088,
-      "y": 544,
+      "x": 2704,
+      "y": 912,
       "join": "any",
       "type": "decision",
       "mode": "expr",
@@ -179,8 +179,8 @@
     {
       "id": "pr-question",
       "label": "Ask on the PR too",
-      "x": 3456,
-      "y": 576,
+      "x": 2992,
+      "y": 928,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -193,8 +193,8 @@
     {
       "id": "ask",
       "label": "Ask on Rocket.Chat and the ticket",
-      "x": 3792,
-      "y": 576,
+      "x": 3296,
+      "y": 928,
       "join": "any",
       "type": "human",
       "channels": [
@@ -213,8 +213,8 @@
     {
       "id": "board-answered",
       "label": "Ticket back to In Progress",
-      "x": 4144,
-      "y": 576,
+      "x": 3600,
+      "y": 928,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -227,8 +227,8 @@
     {
       "id": "no-answer",
       "label": "Say no one answered",
-      "x": 4144,
-      "y": 432,
+      "x": 3600,
+      "y": 768,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -241,8 +241,8 @@
     {
       "id": "give-up-note",
       "label": "Say three questions weren't enough",
-      "x": 2400,
-      "y": 352,
+      "x": 2096,
+      "y": 752,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -255,8 +255,8 @@
     {
       "id": "give-up-board",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 2736,
-      "y": 352,
+      "x": 2400,
+      "y": 752,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -270,8 +270,8 @@
     {
       "id": "build",
       "label": "Build and pass the gates",
-      "x": 1728,
-      "y": 112,
+      "x": 1472,
+      "y": 160,
       "join": "any",
       "type": "subflow",
       "flow": "build-and-gates",
@@ -286,8 +286,8 @@
     {
       "id": "ready-pr",
       "label": "Mark the PR ready",
-      "x": 8208,
-      "y": 272,
+      "x": 2704,
+      "y": 224,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -308,8 +308,8 @@
     {
       "id": "ask-review",
       "label": "Ask moonthug to review",
-      "x": 8560,
-      "y": 192,
+      "x": 2992,
+      "y": 384,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -331,8 +331,8 @@
     {
       "id": "board-pr",
       "label": "Link PR on ticket",
-      "x": 8560,
-      "y": 352,
+      "x": 2992,
+      "y": 224,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -345,8 +345,8 @@
     {
       "id": "board-review",
       "label": "Ticket to In Review",
-      "x": 8896,
-      "y": 352,
+      "x": 3296,
+      "y": 224,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -359,8 +359,8 @@
     {
       "id": "open",
       "label": "What is still open?",
-      "x": 8208,
-      "y": 0,
+      "x": 2704,
+      "y": 512,
       "join": "any",
       "type": "decision",
       "mode": "expr",
@@ -369,8 +369,8 @@
     {
       "id": "tell-pr",
       "label": "Say on the PR it stays a draft",
-      "x": 8560,
-      "y": 32,
+      "x": 2992,
+      "y": 528,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -383,8 +383,8 @@
     {
       "id": "tell-ticket",
       "label": "Say on the ticket too",
-      "x": 8896,
-      "y": 32,
+      "x": 3296,
+      "y": 528,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -397,8 +397,8 @@
     {
       "id": "board-open",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 9248,
-      "y": 32,
+      "x": 3600,
+      "y": 528,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -412,8 +412,8 @@
     {
       "id": "end-open",
       "label": "Still a draft",
-      "x": 9584,
-      "y": 32,
+      "x": 3904,
+      "y": 528,
       "join": "any",
       "type": "end",
       "outcome": "failed",
@@ -422,8 +422,8 @@
     {
       "id": "asked",
       "label": "Count the questions",
-      "x": 1728,
-      "y": 368,
+      "x": 1488,
+      "y": 752,
       "join": "any",
       "type": "script",
       "shell": "sh",
@@ -433,8 +433,8 @@
     {
       "id": "too-many",
       "label": "A 4th question?",
-      "x": 2048,
-      "y": 352,
+      "x": 1792,
+      "y": 736,
       "join": "any",
       "type": "decision",
       "mode": "expr",
@@ -443,8 +443,8 @@
     {
       "id": "end-gave-up",
       "label": "Gave up",
-      "x": 3072,
-      "y": 336,
+      "x": 2704,
+      "y": 752,
       "join": "any",
       "type": "end",
       "outcome": "failed",
@@ -453,8 +453,8 @@
     {
       "id": "end-no-answer",
       "label": "No answer yet",
-      "x": 4480,
-      "y": 400,
+      "x": 3904,
+      "y": 768,
       "join": "any",
       "type": "end",
       "outcome": "succeeded",
@@ -463,8 +463,8 @@
     {
       "id": "end-started",
       "label": "Ticket started",
-      "x": 1024,
-      "y": 832,
+      "x": 592,
+      "y": 16,
       "join": "any",
       "type": "end",
       "outcome": "succeeded"
@@ -472,8 +472,8 @@
     {
       "id": "end-asked",
       "label": "Review asked for",
-      "x": 8880,
-      "y": 192,
+      "x": 3296,
+      "y": 384,
       "join": "any",
       "type": "end",
       "outcome": "succeeded"
@@ -481,8 +481,8 @@
     {
       "id": "end-in-review",
       "label": "In Review",
-      "x": 9232,
-      "y": 352,
+      "x": 3600,
+      "y": 224,
       "join": "any",
       "type": "end",
       "outcome": "succeeded"
@@ -490,8 +490,8 @@
     {
       "id": "publish",
       "label": "Commit, push and open the PR",
-      "x": 2400,
-      "y": 144,
+      "x": 1792,
+      "y": 160,
       "join": "any",
       "type": "subflow",
       "flow": "pr-publish",
@@ -505,8 +505,8 @@
     {
       "id": "review",
       "label": "Review the PR",
-      "x": 4144,
-      "y": -96,
+      "x": 2096,
+      "y": 160,
       "join": "any",
       "type": "subflow",
       "flow": "pr-review",
@@ -520,8 +520,8 @@
     {
       "id": "verdict",
       "label": "What did the reviews say?",
-      "x": 4480,
-      "y": -112,
+      "x": 2400,
+      "y": 416,
       "join": "any",
       "type": "decision",
       "mode": "switch",
@@ -614,7 +614,21 @@
       "from": "onpr",
       "to": "ask",
       "port": "no",
-      "label": "no"
+      "label": "no",
+      "points": [
+        {
+          "x": 2792,
+          "y": 1088
+        },
+        {
+          "x": 3216,
+          "y": 1088
+        },
+        {
+          "x": 3216,
+          "y": 960
+        }
+      ]
     },
     {
       "id": "pr-question-ask",
@@ -632,7 +646,17 @@
       "id": "answered-triage",
       "from": "board-answered",
       "to": "triage",
-      "port": "out"
+      "port": "out",
+      "points": [
+        {
+          "x": 3694,
+          "y": 1040
+        },
+        {
+          "x": 990,
+          "y": 1040
+        }
+      ]
     },
     {
       "id": "ask-timeout",
@@ -664,7 +688,29 @@
       "to": "open",
       "port": "error",
       "when": "$exists(nodes.publish.output.output.pr.number)",
-      "label": "once the PR is open"
+      "label": "once the PR is open",
+      "points": [
+        {
+          "x": 99.421875,
+          "y": 275.25
+        },
+        {
+          "x": 99.421875,
+          "y": 1136
+        },
+        {
+          "x": 2656,
+          "y": 1136
+        },
+        {
+          "x": 2656,
+          "y": 704
+        },
+        {
+          "x": 2812,
+          "y": 704
+        }
+      ]
     },
     {
       "id": "open-tell",
@@ -771,7 +817,22 @@
       "from": "verdict",
       "to": "build",
       "port": "ticket-changes",
-      "maxTraversals": 2
+      "maxTraversals": 2,
+      "label": "Ticket Changes",
+      "points": [
+        {
+          "x": 2688,
+          "y": 464
+        },
+        {
+          "x": 2688,
+          "y": 672
+        },
+        {
+          "x": 1570,
+          "y": 672
+        }
+      ]
     },
     {
       "id": "review-out",
@@ -785,20 +846,37 @@
       "from": "verdict",
       "to": "build",
       "port": "code-changes",
-      "maxTraversals": 2
+      "maxTraversals": 2,
+      "label": "Code Changes",
+      "points": [
+        {
+          "x": 2672,
+          "y": 496
+        },
+        {
+          "x": 2672,
+          "y": 640
+        },
+        {
+          "x": 1570,
+          "y": 640
+        }
+      ]
     },
     {
       "id": "browser-fail",
       "from": "verdict",
       "to": "build",
       "port": "browser-changes",
-      "maxTraversals": 2
+      "maxTraversals": 2,
+      "label": "Browser Changes"
     },
     {
       "id": "review-pass",
       "from": "verdict",
       "to": "ready-pr",
-      "port": "approved"
+      "port": "approved",
+      "label": "Approved"
     }
   ]
 }

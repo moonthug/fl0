@@ -1,0 +1,232 @@
+{
+  "id": "debate",
+  "name": "Debate to a result",
+  "version": 1,
+  "format": 2,
+  "policy": {
+    "budgetUsd": 6,
+    "guard": [],
+    "protect": []
+  },
+  "workspace": {
+    "type": "shared"
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "Ask a question",
+      "x": 0,
+      "y": 160,
+      "join": "any",
+      "type": "trigger",
+      "source": "manual",
+      "config": {}
+    },
+    {
+      "id": "proposer",
+      "label": "Propose and defend",
+      "x": 320,
+      "y": 160,
+      "join": "any",
+      "type": "agent",
+      "session": "resume",
+      "prompt": "You are the proposer in a debate with a critic. Reach the best answer to the question, not a win. Read what you need in your working directory, and change nothing.\n\nQuestion: {{trigger.question}}\n\nThe critic's latest reply, empty in the first round: {{nodes.critic.output.reply}}\nWhat it still disputes: {{nodes.critic.output.disputed}}\n\nIn the first round, take a clear position and give your reasons. After that, answer each disputed point: change your position where the critic is right, and hold it with evidence where it is wrong. Never give way only to end the debate.\n\n`position` is your whole current answer, readable by someone who hasn't seen the debate. `reply` is what you say to the critic: what you changed, what you kept, and why.",
+      "skills": [],
+      "provider": "claude",
+      "tools": [
+        "Read",
+        "Glob",
+        "Grep"
+      ],
+      "output": {
+        "type": "object",
+        "required": [
+          "position",
+          "reply"
+        ],
+        "properties": {
+          "position": {
+            "type": "string"
+          },
+          "reply": {
+            "type": "string"
+          }
+        }
+      },
+      "maxTurns": 30,
+      "budgetUsd": 1
+    },
+    {
+      "id": "critic",
+      "label": "Challenge it",
+      "x": 640,
+      "y": 160,
+      "join": "any",
+      "type": "agent",
+      "session": "resume",
+      "prompt": "You are the critic in a debate with a proposer. Reach the best answer to the question, not a win. Read what you need in your working directory, and change nothing.\n\nQuestion: {{trigger.question}}\n\nThe proposer's position: {{nodes.proposer.output.position}}\n\nIts reply to you: {{nodes.proposer.output.reply}}\n\nCheck its claims rather than trusting them. Look for wrong assumptions, missed cases and a better alternative. Drop a point once it is answered, and don't raise nits.\n\nList in `disputed` each point that would change the answer, and leave it empty only when you would put your own name to the position as it is written. A judge reads both sides and decides whether the debate is settled. `reply` is what you say to the proposer, including the answer you would give instead.",
+      "skills": [],
+      "provider": "chatgpt",
+      "tools": [
+        "Read",
+        "Glob",
+        "Grep"
+      ],
+      "output": {
+        "type": "object",
+        "required": [
+          "reply",
+          "disputed"
+        ],
+        "properties": {
+          "reply": {
+            "type": "string"
+          },
+          "disputed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "maxTurns": 30,
+      "budgetUsd": 1
+    },
+    {
+      "id": "judge",
+      "label": "Is it settled?",
+      "x": 960,
+      "y": 160,
+      "join": "any",
+      "type": "decision",
+      "mode": "judge",
+      "rubric": "Decide only whether this debate is settled, not who is right.\n\nQuestion: {{trigger.question}}\n\nThe proposer's position: {{nodes.proposer.output.position}}\n\nThe critic's reply: {{nodes.critic.output.reply}}\nWhat the critic still disputes: {{nodes.critic.output.disputed}}\n\nAnswer yes when the position answers the question and nothing the critic still disputes would change that answer; points of wording or detail don't count. Answer no when a dispute would change the answer, or the position leaves part of the question open."
+    },
+    {
+      "id": "settle",
+      "label": "Settle it",
+      "x": 1280,
+      "y": 320,
+      "join": "any",
+      "type": "human",
+      "channels": [
+        {
+          "type": "ui"
+        }
+      ],
+      "question": "The agents still disagree on: {{trigger.question}}\n\n**Proposer**\n{{nodes.proposer.output.position}}\n\n**Critic**\n{{nodes.critic.output.reply}}\n\n**Why it isn't settled**\n{{nodes.judge.output.reasoning}}\n\nWho is right?",
+      "options": {
+        "kind": "choice",
+        "choices": [
+          "Proposer",
+          "Critic",
+          "Neither"
+        ]
+      },
+      "timeoutMin": 1440
+    },
+    {
+      "id": "end-agreed",
+      "label": "Settled by debate",
+      "x": 1280,
+      "y": 0,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "{{nodes.proposer.output.position}}"
+    },
+    {
+      "id": "end-settled",
+      "label": "Settled by a person",
+      "x": 1600,
+      "y": 240,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "{{nodes.settle.output.answer}}"
+    },
+    {
+      "id": "end-open",
+      "label": "Left open",
+      "x": 1600,
+      "y": 400,
+      "join": "any",
+      "type": "end",
+      "outcome": "failed",
+      "reason": "the agents disagreed and no one settled it within a day"
+    },
+    {
+      "id": "end-error",
+      "label": "Stopped",
+      "x": 320,
+      "y": 400,
+      "join": "any",
+      "type": "end",
+      "outcome": "failed",
+      "reason": "{{run.failure.reason}}"
+    }
+  ],
+  "edges": [
+    {
+      "id": "open",
+      "from": "start",
+      "to": "proposer",
+      "port": "out"
+    },
+    {
+      "id": "propose",
+      "from": "proposer",
+      "to": "critic",
+      "port": "out"
+    },
+    {
+      "id": "challenge",
+      "from": "critic",
+      "to": "judge",
+      "port": "out"
+    },
+    {
+      "id": "agreed",
+      "from": "judge",
+      "to": "end-agreed",
+      "port": "yes",
+      "label": "settled"
+    },
+    {
+      "id": "reply",
+      "from": "judge",
+      "to": "proposer",
+      "port": "no",
+      "when": "edges.reply.traversals < 3",
+      "maxTraversals": 3,
+      "label": "still disputed"
+    },
+    {
+      "id": "deadlock",
+      "from": "judge",
+      "to": "settle",
+      "port": "no",
+      "when": "edges.reply.traversals >= 3",
+      "label": "out of rounds"
+    },
+    {
+      "id": "settled",
+      "from": "settle",
+      "to": "end-settled",
+      "port": "answered"
+    },
+    {
+      "id": "unsettled",
+      "from": "settle",
+      "to": "end-open",
+      "port": "timeout"
+    },
+    {
+      "id": "stopped",
+      "from": "run",
+      "to": "end-error",
+      "port": "error"
+    }
+  ]
+}
