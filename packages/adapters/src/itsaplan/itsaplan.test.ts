@@ -1069,6 +1069,103 @@ describe("a queue trigger's queue", () => {
   })
 })
 
+describe("a ticket that stacks on its blocker's open PR", () => {
+  type Pr = { number: number; url: string; draft: boolean; base: string }
+  const pr = (fields: Partial<Pr> = {}): Pr => ({ number: 15, url: "https://github.com/acme/widgets/pull/15", draft: false, base: "main", ...fields })
+
+  // TST-1 blocks TST-2; the blocker sits in `columnId`, and `prs` answers for its branch.
+  function stack(columnId: number, prs: (head: string) => Promise<Pr[]> | Pr[], more: (fake: ReturnType<typeof fakePlan>) => void = () => {}) {
+    const fake = fakePlan()
+    const heads: string[] = []
+    const openPullRequests = async (head: string) => (heads.push(head), prs(head))
+    const adapter = createItsaplan({
+      client: async () => fake.client, onError: e => { throw e }, log: () => {},
+      env: { FL0_ITSAPLAN_TICKET_URL: "https://plan.example.com/browse/{key}" }, openPullRequests,
+    })
+    const blocker = fake.add({ title: "blocker", columnId })
+    const blocked = fake.add({ title: "stacks", priority: "high" })
+    fake.block(blocker, blocked)
+    more(fake)
+    return { fake, adapter, heads, queue: () => adapter.triggers["issue.queue"]!.queue!({ project: "TST", state: "unstarted" }) }
+  }
+  const heldBy = (keys: string[]) => ({ kind: "blocked", by: keys.map(key => ({ key, url: `https://plan.example.com/browse/${key}` })) })
+
+  it("takes it as ready, with the blocker it stacks on and its PR", async () => {
+    const s = stack(105, () => [pr()])
+    const queue = await s.queue()
+
+    expect(queue.ready).toEqual([{ key: "TST-2", title: "stacks", url: "https://plan.example.com/browse/TST-2", stacksOn: { key: "TST-1", url: "https://plan.example.com/browse/TST-1", pr: 15 } }])
+    expect(queue.skipped).toEqual([])
+    expect(s.heads).toEqual(["fl0/tst-1"])
+  })
+
+  it("orders a stacked ticket among the ready ones by priority then age", async () => {
+    const s = stack(105, () => [pr()], fake => fake.add({ title: "low", priority: "low" }))
+    expect((await s.queue()).ready.map(t => t.key)).toEqual(["TST-2", "TST-3"])
+  })
+
+  it.each([
+    ["its PR is a draft", 105, () => [pr({ draft: true })]],
+    ["it has no PR", 105, () => []],
+    ["it has two open PRs", 105, () => [pr(), pr({ number: 16 })]],
+    ["it is itself stacked", 105, () => [pr({ base: "fl0/tst-9" })]],
+    ["it is In Progress, not in review", 102, () => [pr()]],
+    ["its PR can't be read", 105, () => { throw new Error("gh: unavailable") }],
+  ] as const)("still holds it when %s", async (_, column, prs) => {
+    const s = stack(column, prs as () => Pr[])
+    const queue = await s.queue()
+
+    expect(queue.ready).toEqual([])
+    expect(queue.skipped).toMatchObject([{ key: "TST-2", hold: heldBy(["TST-1"]) }])
+    expect(queue.skipped[0]).not.toHaveProperty("stacksOn")
+  })
+
+  it("still holds it behind two open blockers, even when one could stack", async () => {
+    const s = stack(105, () => [pr()], fake => fake.block(fake.add({ title: "other", columnId: 102 }), fake.issues[1]!))
+    const queue = await s.queue()
+
+    expect(queue.ready).toEqual([])
+    expect(queue.skipped).toMatchObject([{ key: "TST-2", hold: heldBy(["TST-1", "TST-3"]) }])
+    expect(s.heads).toEqual([])
+  })
+
+  it("stacks nothing without a way to read PRs, as before", async () => {
+    const fake = fakePlan()
+    const adapter = createItsaplan({ client: async () => fake.client, env: {} })
+    fake.block(fake.add({ title: "blocker", columnId: 105 }), fake.add({ title: "waits" }))
+
+    expect(await adapter.triggers["issue.queue"]!.queue!({ project: "TST" })).toMatchObject({ ready: [], skipped: [{ key: "TST-2", hold: { kind: "blocked" } }] })
+  })
+
+  it("holds it again on the next read once its PR goes back to draft", async () => {
+    vi.useFakeTimers()
+    let draft = false
+    const s = stack(105, () => [pr({ draft })])
+    expect((await s.queue()).ready.map(t => t.key)).toEqual(["TST-2"])
+    draft = true
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+
+    expect((await s.queue()).ready).toEqual([])
+    vi.useRealTimers()
+  })
+
+  it("is fired by the ready, poll and queue triggers, which read blockers to find it", async () => {
+    vi.useFakeTimers()
+    const s = stack(105, () => [pr()])
+    const fired: Record<string, string[]> = {}
+    const stops = (["issue.ready", "queue.poll", "issue.queue"] as const).map(name => {
+      const trigger = s.adapter.triggers[name]!
+      fired[name] = []
+      return trigger.watch(trigger.config.parse({ project: "TST" }), p => { fired[name]!.push((p as any).issue.key); return undefined }, processMemory())
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    for (const stop of stops) stop()
+
+    expect(fired).toEqual({ "issue.ready": [], "queue.poll": ["TST-2"], "issue.queue": ["TST-2"] })
+    vi.useRealTimers()
+  })
+})
+
 describe("client", () => {
   it("unwraps the {ok, data} envelope and throws on ok: false", () => {
     expect(unwrap("t", { content: [{ type: "text", text: '{"ok":true,"status":200,"data":{"id":1}}' }] })).toEqual({ id: 1 })

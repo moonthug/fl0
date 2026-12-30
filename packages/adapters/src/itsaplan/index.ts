@@ -5,14 +5,14 @@ import { resolveSettings } from "../settings.ts"
 import { checkItsaplan } from "./check.ts"
 import { connectPlanClient, resolvePlanConfig, type PlanClient, type PlanConfig } from "./client.ts"
 import { itsaplanOps } from "./ops.ts"
-import { Plan } from "./plan.ts"
+import { Plan, type OpenPullRequests } from "./plan.ts"
 import { itsaplanSettings, type ItsaplanSettings } from "./settings.ts"
 import { itsaplanTriggers } from "./triggers.ts"
 
 export { resolvePlanConfig, type PlanClient, type PlanConfig } from "./client.ts"
 export { itsaplanSettings, type ItsaplanSettings } from "./settings.ts"
 export { checkItsaplan } from "./check.ts"
-export { Issue, StateType } from "./plan.ts"
+export { Issue, StateType, type OpenPullRequest, type OpenPullRequests } from "./plan.ts"
 
 export interface ItsaplanOptions {
   // `adapters.itsaplan` from fl0.yaml; each FL0_ITSAPLAN_* variable that is set wins over it.
@@ -25,6 +25,8 @@ export interface ItsaplanOptions {
   client?: () => Promise<PlanClient>
   // Opens the MCP connection; tests fake the server here to see the settings it was given.
   connectClient?: (config: PlanConfig) => Promise<PlanClient>
+  // The open PRs from a branch, so the queue can take a ticket that stacks on its blocker's PR; left out, nothing stacks.
+  openPullRequests?: OpenPullRequests
   pollIntervalSec?: number
   onError?: (trigger: string, error: unknown) => void
   log?: (line: string) => void
@@ -45,7 +47,7 @@ export function createItsaplan(options: ItsaplanOptions = {}) {
     return resolved.invalid.some(i => i.key === "ticketUrl") ? undefined : resolved.values.ticketUrl
   }
   const connect = () => {
-    plan ??= (options.client ?? openClient)().then(c => new Plan(c))
+    plan ??= (options.client ?? openClient)().then(c => new Plan(c, options.openPullRequests))
     // A failed connect is retried on next use instead of poisoning the adapter.
     plan.catch(() => (plan = undefined))
     return plan

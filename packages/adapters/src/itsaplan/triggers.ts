@@ -421,9 +421,13 @@ function readQueue(plan: () => Promise<Plan>, config: z.ZodType<{ project: strin
     const cfg = config.parse(raw)
     const template = options.ticketUrl?.()
     const url = (key: string) => template?.replaceAll("{key}", encodeURIComponent(key))
-    const { ready, skipped } = await (await plan()).readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type)
+    const { ready, skipped, stacks } = await (await plan()).readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type)
     const ticket = (issue: Issue): QueuedTicket => ({ key: issue.key, title: issue.title, ...withUrl(issue.key, url) })
+    const stacked = (issue: Issue): QueuedTicket => {
+      const on = stacks.get(issue.id)
+      return on ? { ...ticket(issue), stacksOn: { key: on.key, ...withUrl(on.key, url), pr: on.pr } } : ticket(issue)
+    }
 
-    return { ready: ready.map(ticket), skipped: skipped.map(({ issue, reason }) => ({ ...ticket(issue), hold: holdOf(reason, url) })) }
+    return { ready: ready.map(stacked), skipped: skipped.map(({ issue, reason }) => ({ ...ticket(issue), hold: holdOf(reason, url) })) }
   }
 }
