@@ -273,6 +273,32 @@ describe("fl0 flows on and off", () => {
   }, SPAWNS)
 })
 
+describe("fl0 validate across Flows", () => {
+  const node = (fields: Record<string, unknown>) => ({ x: 0, y: 0, ...fields })
+  const start = node({ type: "trigger", id: "start", label: "Start", source: "manual" })
+  const child = { id: "child", name: "Child", version: 1, policy: { budgetUsd: 1 }, workspace: { type: "inherit" }, nodes: [start, node({ type: "end", id: "done", label: "Done" })], edges: [{ id: "s-d", from: "start", to: "done" }] }
+  const parent = (concurrency: number) => ({ id: "parent", name: "Parent", version: 1, policy: { budgetUsd: 1 }, nodes: [
+    start,
+    node({ type: "subflow", id: "each", label: "Each", flow: "child", each: "trigger.items", concurrency }),
+    node({ type: "end", id: "done", label: "Done" }),
+  ], edges: [{ id: "s-e", from: "start", to: "each" }, { id: "e-d", from: "each", to: "done" }] })
+  const folderWith = (concurrency: number) => {
+    const { dir } = newFolder()
+    writeFileSync(join(dir, ".fl0/flows/child.json"), JSON.stringify(child))
+    writeFileSync(join(dir, ".fl0/flows/parent.json"), JSON.stringify(parent(concurrency)))
+
+    return dir
+  }
+
+  it("refuses concurrency over 1 on a subflow whose child works in its parent's workspace", () => {
+    const { code, out } = fl0In(folderWith(2), "validate")
+
+    expect(code).toBe(1)
+    expect(out).toContain(`parent nodes.each.concurrency: "child" works in its parent's workspace, so its child Runs can't go side by side`)
+    expect(fl0In(folderWith(1), "validate").code).toBe(0)
+  }, SPAWNS)
+})
+
 describe("fl0 run", () => {
   // A Flow that only starts and ends, so a Run of it records its trigger data and succeeds.
   const flow = { id: "t", name: "T", version: 1, policy: { budgetUsd: 1 }, nodes: [

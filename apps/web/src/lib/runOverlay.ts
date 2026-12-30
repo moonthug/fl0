@@ -9,7 +9,21 @@ import { TAKEN_ARROW, type CanvasNode } from "./toFlow.ts"
 export type RunNodeStatus = NodeStatus | { kind: "timed-out"; reason: string } | { kind: "stopped" } | { kind: "queued"; holders: SlotHolderView[] }
 
 // A Node's place in the live Run: its latest status, and how many times a loop has sent the Run through it; retries are not passes.
-export type NodeRunState = { status: RunNodeStatus; passes: number }
+export type NodeRunState = { status: RunNodeStatus; passes: number; progress?: SubflowProgress }
+
+// A subflow Node with `each`, as its child Runs go: how many of `total` have ended, how many failed, and each child's Run.
+export type SubflowChild = { index: number; runId: string; status: "running" | "succeeded" | "failed" | "stopped" }
+export type SubflowProgress = { done: number; total: number; failed: number; children: SubflowChild[] }
+
+// Such as `7/10 · 2 failed`; the failures are left out while there are none.
+export const progressText = ({ done, total, failed }: SubflowProgress) => `${done}/${total}${failed ? ` · ${failed} failed` : ""}`
+
+// The progress with one child's latest status in it, kept in item order.
+export function withChild(progress: SubflowProgress | undefined, total: number, child: SubflowChild): SubflowProgress {
+  const children = [...(progress?.children ?? []).filter(c => c.index !== child.index), child].sort((a, b) => a.index - b.index)
+
+  return { total, children, done: children.filter(c => c.status !== "running").length, failed: children.filter(c => c.status === "failed").length }
+}
 
 // One node.started each, so the run panel shows every pass and every retried attempt.
 export type RunStep = { nodeId: string; status: RunNodeStatus }
@@ -45,7 +59,10 @@ export function applyEvent(o: RunOverlay, e: RunEventView): RunOverlay {
     const steps = started ? [...o.steps, { nodeId, status }] : updateLastStep(o.steps, nodeId, status)
     const retrying = retry ? o.retrying.filter(id => id !== nodeId) : o.retrying
 
-    return { ...o, nodes: { ...o.nodes, [nodeId]: { status, passes } }, steps, retrying }
+    // A new start runs the children again, so its count starts over.
+    const progress = started ? undefined : o.nodes[nodeId]?.progress
+
+    return { ...o, nodes: { ...o.nodes, [nodeId]: { status, passes, ...(progress && { progress }) } }, steps, retrying }
   }
   const cost = (n: number | undefined) => (n ? o.costUsd + n : o.costUsd)
 
@@ -71,6 +88,14 @@ export function applyEvent(o: RunOverlay, e: RunEventView): RunOverlay {
       // Not a step yet: node.started makes it one, so the queue adds no line to the Run's steps.
       const holders = (e as Of<"node.queued">).holders
       return { ...o, nodes: { ...o.nodes, [e.nodeId!]: { status: { kind: "queued", holders }, passes: o.nodes[e.nodeId!]?.passes ?? 0 } } }
+    }
+    case "node.log": {
+      const { nodeId, entry } = e as Of<"node.log">
+      const at = o.nodes[nodeId]
+      if (entry.kind !== "child" || !at) return o
+      const { index, runId, status, total } = entry
+
+      return { ...o, nodes: { ...o.nodes, [nodeId]: { ...at, progress: withChild(at.progress, total, { index, runId, status }) } } }
     }
     case "node.waiting":
       return setNode(e.nodeId!, { kind: "waiting", until: (e as Of<"node.waiting">).until })
@@ -151,7 +176,7 @@ function settle(o: RunOverlay): RunOverlay {
   const settled = Object.keys(o.nodes).filter(id => isOpen(o.nodes[id]!.status))
   if (!settled.length) return o
   const nodes = { ...o.nodes }
-  for (const id of settled) nodes[id] = { status: { kind: "stopped" }, passes: o.nodes[id]!.passes }
+  for (const id of settled) nodes[id] = { ...o.nodes[id]!, status: { kind: "stopped" } }
   // Only a Node's last step can be open, and a retried attempt's is already closed as failed.
   const last = new Set(settled.map(id => o.steps.findLastIndex(s => s.nodeId === id)))
   const steps = o.steps.map((s, i): RunStep => (last.has(i) && isOpen(s.status) ? { nodeId: s.nodeId, status: { kind: "stopped" } } : s))

@@ -49,6 +49,11 @@ export class AgentSlots {
     })
   }
 
+  // Nothing held and nobody waiting, so the pool can be dropped.
+  idle(): boolean {
+    return !this.held.length && !this.queue.length
+  }
+
   holders(): SlotHolder[] {
     return [...this.held]
   }

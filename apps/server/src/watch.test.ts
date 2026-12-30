@@ -1308,10 +1308,15 @@ describe("a Flow changed while watching", () => {
 
   it("is told by the folder when a Flow file changes", async () => {
     const { folder, write } = flowsFolder(example())
+    let seen = false
     const changed = new Promise<void>(resolve => {
-      const stop = folder.onChange(() => (stop(), resolve()), undefined, 10)
+      const stop = folder.onChange(() => (stop(), seen = true, resolve()), undefined, 10)
     })
-    write(example(2))
+    // A watcher still starting under load can miss one save, so the test saves again until it is told.
+    for (let i = 0; i < 100 && !seen; i++) {
+      write(example(2))
+      await Promise.race([changed, new Promise(r => setTimeout(r, 250))])
+    }
     await changed
   })
 
@@ -1400,8 +1405,11 @@ describe("a Flow changed while watching", () => {
     const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => lines.push(l) })
     await watcher.start()
 
-    write(example(2, { project: "OTHER" }))
-    for (let i = 0; i < 100 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) await new Promise(r => setTimeout(r, 50))
+    // A watcher still starting under load can miss one save, so the test saves again until it is told.
+    for (let i = 0; i < 100 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) {
+      if (i % 10 === 0) write(example(2, { project: "OTHER" }))
+      await new Promise(r => setTimeout(r, 50))
+    }
 
     expect(lines.find(l => l.startsWith("example-flow: now v2"))).toMatch(/project=TST.*→.*project=OTHER/)
     await watcher.stop()

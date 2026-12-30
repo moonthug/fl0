@@ -6,7 +6,7 @@ import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { truthy } from "./executors/basic.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { nodeInput } from "./node-input.ts"
-import type { AgentSlots } from "./slots.ts"
+import { AgentSlots } from "./slots.ts"
 import { RunState, endOf, failureKindOf, limitReason, workspaceOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
@@ -81,6 +81,8 @@ export interface StartOptions {
 export class Engine {
   private readonly flows = new Map<string, Flow>()
   private readonly queues = new Map<string, Promise<unknown>>()
+  // One pool of agent slots per top Run, sized by its maxAgents, so the agents in its child Runs count against it too.
+  private readonly families = new Map<string, AgentSlots>()
 
   constructor(private readonly options: EngineOptions) {}
 
@@ -383,21 +385,32 @@ export class Engine {
     }
   }
 
-  // Steps an agent Node once it holds a folder slot, so the wait comes before node.started and no limit of the Node's counts it.
+  // Steps an agent Node once it holds a slot of its Run's family and of the folder, so the wait comes before node.started and no limit of the Node's counts it.
   private async slotted(flow: Flow, state: RunState, node: FlowNode, signal: AbortSignal): Promise<Ending | undefined> {
     const { slots, log } = this.options
-    if (!slots || node.type !== "agent") return this.step(flow, state, node, signal)
+    if (node.type !== "agent") return this.step(flow, state, node, signal)
     const holder = { runId: state.runId, flowId: flow.id, nodeId: node.id, provider: node.provider ?? "claude" }
-    let release = slots.tryAcquire(holder)
-    if (!release) {
-      const holders = slots.holders().map(({ runId, flowId, nodeId }) => ({ runId, flowId, nodeId }))
-      log.append({ kind: "node.queued", runId: state.runId, nodeId: node.id, provider: holder.provider, holders })
-      try {
-        release = await slots.acquire(holder, signal)
-      } catch {
-        // Stopped or let go while queued: nothing started, so the next engine queues it again.
-        return undefined
+    const root = this.rootOf(state.runId)
+    const family = this.family(root)
+    const releases: (() => void)[] = []
+    const release = () => {
+      releases.forEach(r => r())
+      if (family.idle()) this.families.delete(root)
+    }
+    for (const pool of slots ? [family, slots] : [family]) {
+      let held = pool.tryAcquire(holder)
+      if (!held) {
+        const holders = pool.holders().map(({ runId, flowId, nodeId }) => ({ runId, flowId, nodeId }))
+        log.append({ kind: "node.queued", runId: state.runId, nodeId: node.id, provider: holder.provider, holders })
+        try {
+          held = await pool.acquire(holder, signal)
+        } catch {
+          // Stopped or let go while queued: nothing started, so the next engine queues it again.
+          release()
+          return undefined
+        }
       }
+      releases.push(held)
     }
     // Nodes ahead may have spent the budget while this one waited; the loop sees the same and fails the Run over once they're done.
     const now = signal.aborted ? state : this.state(flow, state.runId)
@@ -409,6 +422,29 @@ export class Engine {
       return await this.step(flow, now, node, signal)
     } finally {
       release()
+    }
+  }
+
+  // The agent slots a top Run shares with its child Runs; a Run started on its own is its own family.
+  // Sized once from the Flow's maxAgents, as the loop's own cap is: run.limits can't change maxAgents on a going Run.
+  private family(root: string): AgentSlots {
+    let pool = this.families.get(root)
+    if (!pool) {
+      // A stored version from before maxAgents reaches the engine unparsed, so the default is given here too.
+      pool = new AgentSlots({ max: this.flows.get(root)?.policy.maxAgents ?? 2 })
+      this.families.set(root, pool)
+    }
+
+    return pool
+  }
+
+  // The Run at the top of this one's line of parents, read from each one's run.started.
+  private rootOf(runId: string): string {
+    for (let at = runId; ;) {
+      const started = this.options.log.read(at).find(e => e.kind === "run.started")
+      const parent = started?.kind === "run.started" ? started.parent?.runId : undefined
+      if (!parent) return at
+      at = parent
     }
   }
 

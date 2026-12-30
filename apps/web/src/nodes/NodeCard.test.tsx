@@ -602,3 +602,17 @@ describe("zoomed out", () => {
     expect(card("agent", { run: { status: { kind: "finished" }, passes: 3 } })).toMatch(/class="[^"]*\brun-passes\b/)
   })
 })
+
+describe("NodeCard on a Run of a subflow with each", () => {
+  const card = (progress?: unknown) => {
+    const node = { ...draftNode("subflow"), each: "trigger.items" }
+    const run = { status: { kind: "running" }, passes: 1, ...(progress !== undefined && { progress }) }
+    return renderToStaticMarkup(<ReactFlowProvider><NodeCard {...({ id: node.id, data: { node, invalid: false, run }, selected: false } as unknown as NodeProps<StepNode>)} /></ReactFlowProvider>)
+  }
+
+  it("shows how many of its child Runs have ended, and how many failed", () => {
+    expect(card({ done: 7, total: 10, failed: 2, children: [] })).toContain(">7/10 · 2 failed<")
+    expect(card({ done: 3, total: 10, failed: 0, children: [] })).toContain(">3/10<")
+    expect(card()).not.toMatch(/\d+\/\d+/)
+  })
+})
