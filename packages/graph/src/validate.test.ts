@@ -993,6 +993,8 @@ describe("a Subflow", () => {
         { path: "nodes.sub.input.shaa", message: "sub: review doesn't declare input shaa" },
       ])
       expect(issues(parent({ sha: "1" }), { review: parsed(subflow()) })).toEqual([])
+      // Without input it would get the parent's trigger, which needn't hold what the Subflow requires.
+      expect(issues(parent(undefined), { review: parsed(subflow()) })).toEqual([{ path: "nodes.sub.input", message: "sub: review needs input sha" }])
     })
 
     it("can't run a Flow that says it is kind: flow", () => {

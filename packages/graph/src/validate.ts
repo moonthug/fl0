@@ -78,11 +78,11 @@ function inputProblems({ nodes }: Flow, flows: ValidationContext["flows"], subfl
 
   return nodes.flatMap((node): Issue[] => {
     if (node.type !== "subflow" || !Object.hasOwn(flows, node.flow) || isSubflow(flows[node.flow]!) !== subflows) return []
-    // Without input the child gets this Run's trigger or the item, which can't be checked here.
-    if (node.input === undefined) return []
+    // Without input a kind-less child gets this Run's trigger or the item, which can't be checked here; a Subflow's required inputs must be named on the Node.
+    if (node.input === undefined && !subflows) return []
     const declared = manualInputs(flows[node.flow]!)
     if (!declared.length) return []
-    const given = Object.keys(node.input)
+    const given = Object.keys(node.input ?? {})
 
     // A subflow Node fills in no defaults, so a required key left out arrives empty even when it has one.
     return [
