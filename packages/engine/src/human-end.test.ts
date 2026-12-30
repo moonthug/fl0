@@ -71,6 +71,15 @@ describe("a human Node and the end of its Run", () => {
     chat.answer({ channel: "chat", n: 1 }, "later", "sam")
     expect(of(runId, "node.answered")).toEqual([])
     expect(of(runId, "node.finished", "ask")).toEqual([])
+
+    // Nothing reads the Run as still waiting on ask: not its state, and not an engine that picks it up after a restart.
+    expect(new RunState(f, runId, log.read(runId)).waiting()).toEqual([])
+    const restarted = engine()
+    restarted.adopt(f, runId)
+    expect(restarted.waiting(runId)).toEqual([])
+    expect((await restarted.run(runId)).status).not.toBe("waiting")
+    expect(of(runId, "node.waiting", "ask")).toHaveLength(1)
+    expect(of(runId, "run.waiting")).toEqual([])
   })
 
   // As fl0-ticket-to-pr's board-start → end-started beside install → … → ask, and bug-to-pr's the same: a side branch's End doesn't end the Run, whichever branch is faster.
@@ -169,8 +178,9 @@ describe("a human Node and the end of its Run", () => {
     expect(new RunState(f, runId, log.read(runId)).waiting().map(w => w.nodeId)).toEqual(["ask"])
   })
 
-  // Pins behaviour that already held: the retry cut drops ask's pass from before the stop. It doesn't reproduce the incident's second start of ask, whose cause is unknown.
-  it("waits once at a human Node after a Run stopped there is retried from a Node before it", async () => {
+  // The 8b634a53 sequence: ask waits at 08:10 and again at 08:23, the Run is stopped, retried from onpr, waits, and is answered on the canvas and on chat at once.
+  // Pins behaviour that already held: it passes on the base too, so it doesn't reproduce the incident's second start of ask, whose cause is unknown.
+  it("waits once at a human Node after a Run that waited there twice and was stopped is retried from a Node before it, and doesn't start it again once answered", async () => {
     // start → onpr → ask → work → done
     const f = flow([script("onpr"), ask, script("work"), end("done")], [
       { id: "s-onpr", from: "start", to: "onpr" },
@@ -181,7 +191,12 @@ describe("a human Node and the end of its Run", () => {
     const e = engine()
     const runId = e.start(f, {})
     expect((await e.run(runId)).status).toBe("waiting")
-    // Picked up again by another engine, as after a restart, before it was stopped.
+    // The second wait: stopped and retried from onpr, ask waits again; then a restart picks the Run up before it is stopped once more.
+    expect(await e.stop(runId, "stopped by alex")).toMatchObject({ status: "stopped" })
+    const second = await e.retry(runId, { from: "onpr", by: "alex" })
+    if (second.kind !== "retrying") throw new Error(second.reason)
+    expect(await second.done).toMatchObject({ status: "waiting" })
+    expect(of(runId, "node.waiting", "ask")).toHaveLength(2)
     const later = engine()
     later.adopt(f, runId)
     expect((await later.run(runId)).status).toBe("waiting")
@@ -193,10 +208,21 @@ describe("a human Node and the end of its Run", () => {
     const since = log.read(runId).findLast(e => e.kind === "run.retried")!.seq
     const after = (kind: string) => of(runId, kind, "ask").filter(e => e.seq > since)
     expect(after("node.waiting")).toHaveLength(1)
+    expect(new RunState(f, runId, log.read(runId)).ready().map(n => n.id)).toEqual([])
 
-    expect(await later.answer(runId, "ask", "c")).toMatchObject({ status: "succeeded" })
+    // One answer through the listener and one straight to answer(), as a chat reply and the canvas at once: the first wins, the other is refused.
+    const heard: Promise<unknown>[] = []
+    later.listen(runId, "ask", outcome => heard.push(outcome.catch(err => err)))
+    const ref = (after("node.waiting")[0] as { asks: { ref: unknown }[] }).asks[0]!.ref
+    const canvas = later.answer(runId, "ask", "c").catch(err => err)
+    chat.answer(ref as never, "c", "sam")
+    const outcomes = await Promise.all([canvas, ...heard])
+
+    expect(outcomes.filter(o => o instanceof NotWaitingError)).toHaveLength(1)
+    expect(outcomes).toContainEqual(expect.objectContaining({ status: "succeeded" }))
+    expect(after("node.answered")).toHaveLength(1)
     expect(after("node.started")).toHaveLength(1)
-    expect(calls).toEqual(["onpr", "onpr", "work"])
+    expect(calls).toEqual(["onpr", "onpr", "onpr", "work"])
   })
 })
 
