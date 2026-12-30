@@ -57,6 +57,7 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
   const [readFor, setReadFor] = useState<string>()
   const starting = runId && !exact ? runs.filter(r => r.id.startsWith(runId)) : []
   const run = exact ?? (readFor === runId && starting.length === 1 ? starting[0] : undefined)
+  const parentRun = run?.parent && runs.find(r => r.id === run.parent!.runId)
 
   // A Run linked to from before the pages read reach it is read on its own; until then the page waits rather than say it's missing.
   useEffect(() => {
@@ -154,7 +155,8 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
           : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={picking ? tick : undefined} comparing={picking} onCompare={() => (picking ? stopPicking() : setPicking(true))} header={header} filter={filter} onFilter={onListFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} />}
         <section className="flex min-w-0 flex-1">
           {compare && <RunCompare key={compare.join("/")} ids={compare} tab={tab} onTab={onTab} onClose={() => onCompare(undefined)} />}
-          {!compare && run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} flowName={flowNames[run.flowId]} logs={runLogs} onLogs={onRunLogs} onNode={onNode} onClose={() => onSelect(undefined)} />}
+          {!compare && run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} flowName={flowNames[run.flowId]} logs={runLogs} onLogs={onRunLogs} onNode={onNode} onClose={() => onSelect(undefined)}
+            parentRun={parentRun} parentFlowName={parentRun && flowNames[parentRun.flowId]} onParent={onSelect} />}
           {!compare && !runId && !loading && <AllLogs filter={logsFilter} onFilter={onLogsFilter} onPickRun={onSelect} />}
           {!compare && runId && !run && !loading && (readFor === runId
             ? <p className="m-auto flex flex-col items-center gap-2 text-base-content/50" role="status">
