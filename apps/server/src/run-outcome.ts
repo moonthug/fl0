@@ -1,6 +1,8 @@
 import type { ChildEnd } from "@fl0/db"
 
 const SHORT = 44
+// A label like "Changes asked for" reads as a phrase without its last preposition: "changes asked".
+const DANGLING = /\s+(for|to|by|of|on|with)$/
 const ENDED_BADLY = new Set(["failed", "stuck", "stopped"])
 
 // Cut at a word, so the phrase never ends mid-word.
@@ -19,5 +21,5 @@ export function runOutcome(run: { status: string; reason?: string }, end: ChildE
   if (end.pr !== undefined) return `PR #${end.pr}`
   const label = end.endNodeId && endLabels.get(end.endNodeId)
 
-  return label ? shorten(label.toLowerCase()) : undefined
+  return label ? shorten(label.toLowerCase().replace(DANGLING, "")) : undefined
 }

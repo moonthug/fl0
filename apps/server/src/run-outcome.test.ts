@@ -8,7 +8,7 @@ describe("runOutcome", () => {
     expect(runOutcome({ status: "succeeded" }, { endNodeId: "end-published", pr: 199 }, labels)).toBe("PR #199")
   })
 
-  it.each([["end-approved", "approved"], ["end-changes", "changes asked for"]])("is the End Node %s a review child reached, as %s", (endNodeId, text) => {
+  it.each([["end-approved", "approved"], ["end-changes", "changes asked"]])("is the End Node %s a review child reached, as %s", (endNodeId, text) => {
     expect(runOutcome({ status: "succeeded" }, { endNodeId }, labels)).toBe(text)
   })
 
