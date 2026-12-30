@@ -3,7 +3,8 @@ import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react"
 import { nodeLink } from "../lib/route.ts"
 import { useAttemptLog } from "../lib/useAttemptLog.ts"
 import { asTranscript, fetchAttempts, firstPart, processRows, type Attempt, type Outcome, type Part } from "../lib/attempts.ts"
-import { TypeChip } from "./LogRows.tsx"
+import { nodeIn } from "./NodeName.tsx"
+import { TypeChip } from "./TypeChip.tsx"
 import { InputPart } from "./node-panel/InputPart.tsx"
 import { OutputPart } from "./node-panel/OutputPart.tsx"
 import { ProcessPart } from "./node-panel/ProcessPart.tsx"
@@ -185,7 +186,7 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
       </header>
       {failure}
       <div role="tabpanel" aria-label={PARTS.find(p => p.part === part)!.label}>
-        {part === "input" && <InputPart attempt={attempt} previous={attempts[index - 1]} onTrace={onTrace} canTrace={canTrace} trigger={trigger} labelOf={id => flow?.nodes.find(n => n.id === id)?.label || undefined} />}
+        {part === "input" && <InputPart attempt={attempt} previous={attempts[index - 1]} onTrace={onTrace} canTrace={canTrace} trigger={trigger} nodeOf={nodeIn(flow)} />}
         {part === "process" && <ProcessPart key={`${index}:${attempt.attempt}`} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} error={log.error} onRetry={log.retry} following={following} parts={parts} budgetUsd={budgetUsd} />}
         {part === "output" && <OutputPart attempt={attempt} node={node} flow={flow} parts={parts} />}
         {part === "output" && outputExtra}

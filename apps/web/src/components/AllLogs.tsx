@@ -4,7 +4,8 @@ import { api, type FlowSummary } from "../lib/api.ts"
 import { entryKey, formatCost, type NodeLine, type RunGroup, type WatcherLine } from "../lib/logs.ts"
 import { formatRoute, logsHref, type LogsFilter } from "../lib/route.ts"
 import { useLogs } from "../lib/useLogs.ts"
-import { NodeRow, Picker, RUN_ICON, STATUS_BADGE, Time, duration, NODE_TYPES } from "./LogRows.tsx"
+import { NodeRow, Picker, RowHeadings, RUN_ICON, STATUS_BADGE, Time, duration, NODE_TYPES } from "./LogRows.tsx"
+import { NodeText, type NodeOf } from "./NodeName.tsx"
 
 
 const LEVEL_ICON: Record<WatcherLine["level"], { Icon: LucideIcon; className: string }> = {
@@ -48,6 +49,7 @@ export function AllLogs({ filter, onFilter, onPickRun }: { filter: LogsFilter; o
       <div className="min-h-0 flex-1 overflow-y-auto">
         {error && <div role="alert" className="alert alert-error m-4">{error}</div>}
         {!error && !entries.length && <p className="p-8 text-center text-base-content/50">Nothing logged{Object.keys(filter).length ? " for these filters" : " yet"}.</p>}
+        {entries.length > 0 && <RowHeadings className="px-2" />}
         {entries.map(entry => entry.kind === "run"
           ? <RunEntry key={`run:${entry.run.id}`} onPickRun={onPickRun} run={entry.run} nodes={entry.nodes} picked={entry.run.id === filter.run || entry.run.id.startsWith(filter.run ?? "\0") ? filter.node : undefined} />
           : <WatcherEntry key={entryKey(entry)} line={entry.line} onPickRun={onPickRun} />)}
@@ -59,6 +61,7 @@ export function AllLogs({ filter, onFilter, onPickRun }: { filter: LogsFilter; o
 
 function RunEntry({ run, nodes, picked, onPickRun }: { run: RunGroup; nodes: NodeLine[]; picked?: string; onPickRun(runId: string): void }) {
   const { Icon, className } = RUN_ICON[run.status] ?? RUN_ICON.stopped!
+  const nodeOf: NodeOf = id => nodes.find(n => n.nodeId === id)
   const [ticket, ...title] = (run.subject ?? "").split(" ")
 
   if (run.quiet) {
@@ -74,8 +77,8 @@ function RunEntry({ run, nodes, picked, onPickRun }: { run: RunGroup; nodes: Nod
   }
 
   return (
-    <section data-entry={`run:${run.id}`} className="border-b border-base-300 px-4 py-2">
-      <div className="flex items-center gap-3 text-sm">
+    <section data-entry={`run:${run.id}`} className="border-b border-base-300 px-2 py-2">
+      <div className="flex items-center gap-3 rounded bg-base-200 px-2 py-1.5 text-sm">
         <Time at={run.startedAt} />
         <Icon className={className} role="img" aria-label={run.status} />
         <b>{run.flowId}</b>
@@ -90,9 +93,9 @@ function RunEntry({ run, nodes, picked, onPickRun }: { run: RunGroup; nodes: Nod
         <OpenRun runId={run.id} onPickRun={onPickRun} className="link link-hover text-xs font-medium" />
       </div>
       {/* Only when no failed Node already says why, as when the Run itself or its End failed. */}
-      {run.reason && run.status !== "succeeded" && !nodes.some(n => n.state === "failed") && <p className="mt-1 ml-[6.5rem] text-sm text-error">{run.reason}</p>}
-      <ul className="mt-1 ml-[6.5rem]">
-        {nodes.map(node => <NodeRow key={node.nodeId} runId={run.id} node={node} picked={node.nodeId === picked} />)}
+      {run.reason && run.status !== "succeeded" && !nodes.some(n => n.state === "failed") && <p className="mt-1 ml-[7.5rem] text-sm text-error"><NodeText text={run.reason} nodeOf={nodeOf} /></p>}
+      <ul className="divide-y divide-base-300/60">
+        {nodes.map(node => <NodeRow key={node.nodeId} runId={run.id} node={node} nodeOf={nodeOf} picked={node.nodeId === picked} />)}
       </ul>
     </section>
   )
@@ -103,18 +106,13 @@ function WatcherEntry({ line, onPickRun }: { line: WatcherLine; onPickRun(runId:
   const Group = line.kind === "start" || line.kind === "stop" ? Power : Eye
 
   return (
-    <section data-entry="watcher" className="border-b border-base-300 px-4 py-2 text-sm">
-      <div className="flex items-center gap-3">
-        <Time at={line.at} />
-        <Group className="size-4 text-base-content/60" aria-hidden />
-        <span className="text-base-content/70">watcher</span>
-      </div>
-      <div className="mt-1 ml-[6.5rem] flex items-center gap-3">
-        <Icon className={className} role="img" aria-label={line.level} />
-        <span className="flex-1">{line.message}</span>
-        {line.runId && <OpenRun runId={line.runId} onPickRun={onPickRun} className="link link-hover text-xs" />}
-        <span className="font-mono text-xs text-base-content/40">{[line.flowId, line.trigger].filter(Boolean).join(" · ")}</span>
-      </div>
+    <section data-entry="watcher" className="flex items-center gap-3 border-b border-base-300 px-4 py-1.5 text-sm">
+      <Time at={line.at} />
+      <Icon className={className} role="img" aria-label={line.level} />
+      <Group className="size-4 shrink-0 text-base-content/60" role="img" aria-label="watcher" />
+      <span className="min-w-0 flex-1">{line.message}</span>
+      <span className="font-mono text-xs text-base-content/40">{[line.flowId, line.trigger].filter(Boolean).join(" · ")}</span>
+      {line.runId && <OpenRun runId={line.runId} onPickRun={onPickRun} className="link link-hover text-xs" />}
     </section>
   )
 }

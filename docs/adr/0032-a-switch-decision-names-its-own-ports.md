@@ -16,6 +16,6 @@ An Edge's `when` stays for now, and still runs.
 
 ## Considered Options
 
-- **A new Node type.** Rejected: it decides, as a decision does, and would need its own colour, icon and rules everywhere a decision has them. The palette lists it beside the decision, so it is as easy to find.
+- **A new Node type.** Rejected: it decides, as a decision does, and would need its own colour, icon and rules everywhere a decision has them. The palette has one decision, and its mode makes it a switch.
 - **Take every case that holds.** Rejected: that is what several `when`s do today, and it is why each has to exclude the others.
 - **Make Edges fall back to a sibling once one reaches its limit, with no switch.** Rejected: all of a port's Edges are taken together, so which is the fallback would have to be marked on the Edge, where it can't be seen.

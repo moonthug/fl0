@@ -3,7 +3,7 @@ import { NODE_TYPES } from "@fl0/graph"
 import { act } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { NODE_DRAG_TYPE, PALETTE, Palette } from "./Palette.tsx"
+import { NODE_DRAG_TYPE, Palette } from "./Palette.tsx"
 
 // So act() flushes React's work in this test environment.
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -34,7 +34,7 @@ it("shrinks to icons that still drag and add, and stays shrunk on the next visit
 
   toggle()
   expect(host.textContent).toBe("")
-  expect(nodes()).toHaveLength(PALETTE.length)
+  expect(nodes()).toHaveLength(NODE_TYPES.length)
 
   const setData = vi.fn()
   const drag = Object.assign(new Event("dragstart", { bubbles: true }), { dataTransfer: { setData } })

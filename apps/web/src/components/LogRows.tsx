@@ -1,14 +1,11 @@
-import { Asterisk, CircleCheck, CircleDot, CircleUser, CircleX, Database, GitBranch, Loader, Minus, Plug, Scale, ShieldCheck, SquareTerminal, User, Workflow, type LucideIcon } from "lucide-react"
+import { CircleCheck, CircleDot, CircleUser, CircleX, Loader, Minus, type LucideIcon } from "lucide-react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import { fetchNodeOutput, formatCost, type NodeLine } from "../lib/logs.ts"
 import { formatDuration } from "../lib/duration.ts"
-import { TYPE_FILL } from "../nodes/typeFill.ts"
+import { NodeText, type NodeOf } from "./NodeName.tsx"
+import { TypeChip } from "./TypeChip.tsx"
 
 // The rows the Logs page draws, shared with a Run's Logs tab.
-
-const TYPE_ICON: Record<string, LucideIcon> = {
-  trigger: Plug, agent: Asterisk, script: SquareTerminal, gate: ShieldCheck, decision: Scale, store: Database, human: User, subflow: Workflow, end: GitBranch,
-}
 
 // A row is a Node the Run reached, or one it didn't that the page was asked to show.
 export type RowLine = Omit<NodeLine, "state"> & { state: NodeLine["state"] | "unreached" }
@@ -39,7 +36,28 @@ const clock = (at: number | string) => new Date(at).toLocaleTimeString([], { hou
 export const duration = (ms?: number) => (ms === undefined ? "" : ms < 10000 ? `${(ms / 1000).toFixed(1)}s` : formatDuration(ms))
 
 export function Time({ at }: { at: number | string }) {
-  return <time className="w-20 shrink-0 font-mono text-xs text-base-content/60" dateTime={new Date(at).toISOString()}>{clock(at)}</time>
+  return <time className="w-[4.5rem] shrink-0 font-mono text-xs text-base-content/60" dateTime={new Date(at).toISOString()}>{clock(at)}</time>
+}
+
+// Every row and the headings above them share these columns, so they line up across Runs too: time, state, Node, took, cost, tries, exit, note.
+const COLUMNS = "grid grid-cols-[4.5rem_1rem_minmax(11rem,1fr)_4.5rem_4.5rem_3rem_7.5rem_minmax(0,1.5fr)] items-center gap-x-3 px-2"
+
+// The columns' headings, which stay in view as the rows scroll. Hidden from screen readers, as each cell says what it is.
+export function RowHeadings({ className = "" }: { className?: string }) {
+  return (
+    <div aria-hidden data-row-headings className={`sticky top-0 z-10 border-b border-base-300 bg-base-100 ${className}`}>
+      <div className={`${COLUMNS} py-1.5 text-xs font-medium text-base-content/50`}>
+        <span>Time</span>
+        <span />
+        <span>Node</span>
+        <span className="text-right">Took</span>
+        <span className="text-right">Cost</span>
+        <span className="text-right">Tries</span>
+        <span className="pl-2">Exit</span>
+        <span>Note</span>
+      </div>
+    </div>
+  )
 }
 
 type NodeRowProps = {
@@ -51,10 +69,12 @@ type NodeRowProps = {
   // Which row is open, when the caller decides.
   open?: boolean
   onToggle?(): void
+  // Names the Node a reason opens with.
+  nodeOf?: NodeOf
   children?: ReactNode
 }
 
-export function NodeRow({ runId, node, picked, expandable = false, open: shown, onToggle, children }: NodeRowProps) {
+export function NodeRow({ runId, node, picked, expandable = false, open: shown, onToggle, nodeOf, children }: NodeRowProps) {
   const [own, setOwn] = useState(picked)
   const open = shown ?? own
   const [full, setFull] = useState<string>()
@@ -75,16 +95,19 @@ export function NodeRow({ runId, node, picked, expandable = false, open: shown, 
 
   return (
     <li ref={ref} data-node={node.nodeId} data-highlight={picked ? "true" : undefined} className={highlight}>
-      <button type="button" className="grid w-full grid-cols-[5rem_1rem_12rem_5rem_6rem_1fr] items-center gap-3 py-1 text-left text-sm" onClick={() => opens && (onToggle ? onToggle() : setOwn(o => !o))} aria-expanded={opens ? open : undefined} disabled={!opens}>
+      <button type="button" className={`${COLUMNS} w-full rounded py-1.5 text-left text-sm ${opens ? "cursor-pointer hover:bg-base-200" : ""}`} onClick={() => opens && (onToggle ? onToggle() : setOwn(o => !o))} aria-expanded={opens ? open : undefined} disabled={!opens}>
         {node.startedAt ? <Time at={node.startedAt} /> : <span />}
         <Icon className={className} role="img" aria-label={node.state} />
         <span className="flex min-w-0 items-center gap-2">
           <TypeChip type={node.type} />
-          <span className="truncate font-medium">{node.label}</span>
+          <span className="truncate font-medium" title={node.label}>{node.label}</span>
         </span>
-        <span className="text-right font-mono text-xs">{duration(node.durationMs)}</span>
-        <span className="font-mono text-xs text-base-content/70">{formatCost(node.costUsd)} {node.attempts > 1 ? `×${node.attempts}` : node.port ? `→ ${node.port}` : ""}</span>
-        <span className={failed ? "text-error" : "text-base-content/60"}>{node.reason}</span>
+        <Cell name="took" className="text-right">{duration(node.durationMs)}</Cell>
+        <Cell name="cost" className="text-right">{node.costUsd ? formatCost(node.costUsd) : ""}</Cell>
+        <Cell name="tries" className="text-right text-warning">{node.attempts > 1 ? `×${node.attempts}` : ""}</Cell>
+        {/* "out" is the only way out most Nodes have, so it stays quiet and a branch stands out. */}
+        <Cell name="exit" className={`truncate pl-2 ${node.port === "out" ? "text-base-content/40" : ""}`}>{node.port}</Cell>
+        <span className={failed ? "text-error" : "text-base-content/60"}>{node.reason && <NodeText text={node.reason} nodeOf={nodeOf} />}</span>
       </button>
       {expandable && open && <div className="mb-2 flex flex-col gap-3 rounded-box border border-base-300 bg-base-200 p-3">{children}</div>}
       {!expandable && failed && open && (node.output || full) && (
@@ -103,14 +126,9 @@ export function NodeRow({ runId, node, picked, expandable = false, open: shown, 
   )
 }
 
-export function TypeChip({ type }: { type: string }) {
-  const Icon = TYPE_ICON[type] ?? CircleDot
-
-  return (
-    <span className={`flex size-5 shrink-0 items-center justify-center rounded text-base-100 ${TYPE_FILL[type] ?? "bg-base-300"}`} title={type} aria-hidden>
-      <Icon className="size-3.5" strokeWidth={2.5} />
-    </span>
-  )
+// One figure in a row; one with nothing to say is left blank, not dashed.
+function Cell({ name, className = "", children }: { name: string; className?: string; children?: ReactNode }) {
+  return <span data-cell={name} title={children ? name : undefined} className={`font-mono text-xs ${className}`}>{children}</span>
 }
 
 // The Node types the Logs filter by.

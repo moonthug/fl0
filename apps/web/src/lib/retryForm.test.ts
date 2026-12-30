@@ -66,17 +66,17 @@ describe("retryForm", () => {
     expect(form.attemptsOf("build")).toEqual({ value: 1, flow: 1 })
   })
 
-  it("says what is kept and what runs again", () => {
-    expect(form.keptLine("review")).toBe("Keeps 4 finished Nodes and the Run's worktree. Code review runs again from its start.")
+  it("counts what is kept", () => {
+    expect(form.kept("review")).toBe(4)
     // The server's count, cut as the engine cuts, not one worked out from the log here.
-    expect(form.keptLine("build")).toBe("Keeps 3 finished Nodes and the Run's worktree. Build runs again from its start.")
-    expect(form.keptLine("start")).toBe("Keeps 0 finished Nodes and the Run's worktree. Ticket ready runs again from its start.")
+    expect(form.kept("build")).toBe(3)
+    expect(form.kept("start")).toBe(0)
   })
 
   it("names what the failure path already did, and nothing when it didn't run", () => {
-    expect(form.failurePathNote).toBe("This Run already ran its failure path: Comment on PR, then Move ticket. Retry doesn't undo what they did.")
+    expect(form.failurePath).toEqual(["comment", "blocked"])
     const quiet = retryForm({ retry: { retryable: true, from: "review", kept: 2 }, events: events.slice(0, 8), flow, limits })
-    expect(quiet.failurePathNote).toBeNull()
+    expect(quiet.failurePath).toEqual([])
   })
 
   it("after a retry, names only what each failure path ran, not Nodes the retried Run reached through the Flow", () => {
@@ -93,8 +93,8 @@ describe("retryForm", () => {
       ...ran("review"), ev("node.started", { nodeId: "ship" }), ev("node.failed", { nodeId: "ship", reason: "boom" }), ev("run.finished", { status: "failed" }),
     ]
 
-    expect(retryForm({ retry: { retryable: true, from: "ship" }, events: twice, flow: rejoining, limits }).failurePathNote)
-      .toBe("This Run already ran its failure path: Fix. Retry doesn't undo what they did.")
+    expect(retryForm({ retry: { retryable: true, from: "ship" }, events: twice, flow: rejoining, limits }).failurePath)
+      .toEqual(["fix"])
   })
 
   it("names only the Nodes that finished after the failure, in the order they ran, when the failure path loops back", () => {
@@ -112,10 +112,10 @@ describe("retryForm", () => {
       ev("run.finished", { status: "failed" }),
     ]
 
-    expect(retryForm({ retry: { retryable: true, from: "review", kept: 2 }, events: loopEvents, flow: looping, limits }).failurePathNote)
-      .toBe("This Run already ran its failure path: Fix, then Build. Retry doesn't undo what they did.")
+    expect(retryForm({ retry: { retryable: true, from: "review", kept: 2 }, events: loopEvents, flow: looping, limits }).failurePath)
+      .toEqual(["fix", "build"])
     // Build ran before the failure too, but only its run after it counts; without a failure nothing is named.
-    expect(retryForm({ retry: { retryable: true, from: "review", kept: 2 }, events: loopEvents.slice(0, 5), flow: looping, limits }).failurePathNote).toBeNull()
+    expect(retryForm({ retry: { retryable: true, from: "review", kept: 2 }, events: loopEvents.slice(0, 5), flow: looping, limits }).failurePath).toEqual([])
   })
 
   it("names nothing when only a Node's own failure route ran and the Run's error Edge was never taken", () => {
@@ -134,7 +134,7 @@ describe("retryForm", () => {
       ev("run.finished", { status: "failed" }),
     ]
 
-    expect(retryForm({ retry: { retryable: true, from: "blocked", kept: 4 }, events, flow: routed, limits }).failurePathNote).toBeNull()
+    expect(retryForm({ retry: { retryable: true, from: "blocked", kept: 4 }, events, flow: routed, limits }).failurePath).toEqual([])
   })
 
   it("keeps the server's default when a budget stop came before that Node started", () => {

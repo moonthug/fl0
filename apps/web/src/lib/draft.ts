@@ -39,22 +39,16 @@ export function uniqueId(base: string, taken: Iterable<string>): string {
   return `${base}-${n}`
 }
 
-// What the palette offers: each type, and a switch, which is a decision by another name.
-export type PaletteKind = NodeType | "switch"
+// The node the palette's `type` entry would create, so the palette shows that node's icon.
+export function draftNode(type: NodeType, id: string = type, x = 0, y = 0): FlowNode {
+  const label = type[0]!.toUpperCase() + type.slice(1)
 
-export const typeOf = (kind: PaletteKind): NodeType => (kind === "switch" ? "decision" : kind)
-
-// The node the palette's `kind` entry would create, so the palette shows that node's icon.
-export function draftNode(kind: PaletteKind, id: string = kind, x = 0, y = 0): FlowNode {
-  const label = kind[0]!.toUpperCase() + kind.slice(1)
-  const fields = kind === "switch" ? { mode: "switch", cases: [{ id: "first", when: "true" }] } : REQUIRED[kind]
-
-  return Node.parse({ id, label, x: Math.round(x), y: Math.round(y), type: typeOf(kind), ...fields })
+  return Node.parse({ id, label, x: Math.round(x), y: Math.round(y), type, ...REQUIRED[type] })
 }
 
-// A node of `kind` at (x, y) that passes the schema, with an id no node in `flow` has.
-export function newNode(flow: Flow, kind: PaletteKind, x: number, y: number): FlowNode {
-  return draftNode(kind, uniqueId(kind, flow.nodes.map(n => n.id)), x, y)
+// A node of `type` at (x, y) that passes the schema, with an id no node in `flow` has.
+export function newNode(flow: Flow, type: NodeType, x: number, y: number): FlowNode {
+  return draftNode(type, uniqueId(type, flow.nodes.map(n => n.id)), x, y)
 }
 
 // A switch's rows name its ports, so its edges need no label.

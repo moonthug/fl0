@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { RunSummary } from "../lib/runLog.ts"
 import { RetryButton } from "./RetryButton.tsx"
 
-const api = vi.hoisted(() => ({ retryInfo: vi.fn(), limits: vi.fn(), run: vi.fn(), runFlow: vi.fn(), retry: vi.fn() }))
+const api = vi.hoisted(() => ({ catalog: async () => ({}), retryInfo: vi.fn(), limits: vi.fn(), run: vi.fn(), runFlow: vi.fn(), retry: vi.fn() }))
 vi.mock("../lib/api.ts", () => ({ api }))
 const announceRetry = vi.hoisted(() => vi.fn())
 vi.mock("../lib/useRun.ts", () => ({ announceRetry }))
@@ -58,6 +58,17 @@ const open = async (status = "failed") => {
   await act(async () => button("Retry")!.click())
 }
 
+const fromOptions = async () => {
+  await act(async () => field("From Node").click())
+
+  return [...host.querySelectorAll<HTMLElement>('[role="option"]')]
+}
+
+const pickFrom = async (id: string) => {
+  const option = (await fromOptions()).find(o => o.dataset.value === id)!
+  await act(async () => option.click())
+}
+
 const type = (el: HTMLInputElement, value: string) =>
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value)
@@ -80,8 +91,8 @@ describe("RetryButton", () => {
     await open()
 
     expect(host.textContent).toContain("Retry PROJ-12")
-    expect([...field("From Node").options].map(o => o.value)).toEqual(["review", "start", "build"])
-    expect(field("From Node").value).toBe("review")
+    expect((await fromOptions()).map(o => o.dataset.value)).toEqual(["review", "start", "build"])
+    expect(field("From Node").dataset.value).toBe("review")
     expect(field("Run budget").value).toBe("13")
     expect(host.textContent).toContain("$4.80 spent")
     expect(field("Attempts").value).toBe("3")
@@ -94,15 +105,15 @@ describe("RetryButton", () => {
     api.retryInfo.mockResolvedValue({ retryable: true, from: "build", kept: 1, limitEdge: "review-build" })
     await open("stuck")
 
-    expect(field("From Node").value).toBe("build")
-    expect(field("From Node").options[0]!.textContent).toBe("Build · where the limit stopped it")
+    expect(field("From Node").dataset.value).toBe("build")
+    expect((await fromOptions())[0]!.textContent).toBe("Buildwhere the limit stopped it")
     expect(host.textContent).toContain("Edge counts start again from 0")
   })
 
   it("after any other stop, says only where it stopped", async () => {
     await open()
 
-    expect(field("From Node").options[0]!.textContent).toBe("Code review · where it stopped")
+    expect((await fromOptions())[0]!.textContent).toBe("Code reviewwhere it stopped")
     expect(host.textContent).not.toContain("Edge counts")
   })
 
@@ -123,7 +134,8 @@ describe("RetryButton", () => {
     api.run.mockResolvedValue({ ...run("failed"), events: [...events, ev("edge.taken", { edgeId: "e3", traversal: 1 }), ...ran("comment")] })
     await open()
 
-    expect(host.textContent).toContain("This Run already ran its failure path: Comment on PR.")
+    expect(host.textContent).toContain("This Run already ran its failure path.")
+    expect([...host.querySelectorAll('[aria-label="Failure path"] li')].map(li => li.textContent)).toEqual(["Comment on PR"])
   })
 
   it("shows a refusal from the server in its own words", async () => {
@@ -138,14 +150,17 @@ describe("RetryButton", () => {
   it("sends only the shown Node's attempts, never one left cleared on another Node", async () => {
     await open()
     await type(field("Attempts"), "")
-    await act(async () => {
-      field("From Node").value = "build"
-      field("From Node").dispatchEvent(new Event("change", { bubbles: true }))
-    })
+    await pickFrom("build")
     await type(field("Attempts"), "2")
     await act(async () => button("Retry Run")!.click())
 
     expect(api.retry).toHaveBeenCalledWith("r1", { from: "build", nodes: { build: { maxAttempts: 2 } } })
+  })
+
+  it("shows each Node to start from with its icon", async () => {
+    await open()
+
+    for (const option of await fromOptions()) expect(option.querySelector("[data-node-name]")).not.toBeNull()
   })
 
   it("leaves the server's default From Node to the server", async () => {
@@ -157,10 +172,7 @@ describe("RetryButton", () => {
 
   it("posts the chosen values and goes to the Run", async () => {
     await open()
-    await act(async () => {
-      field("From Node").value = "build"
-      field("From Node").dispatchEvent(new Event("change", { bubbles: true }))
-    })
+    await pickFrom("build")
     await type(field("Run budget"), "18")
     await act(async () => button("Retry Run")!.click())
 
@@ -172,10 +184,7 @@ describe("RetryButton", () => {
   it("hides Attempts for a Node that takes no retries, and still retries from it without them", async () => {
     await open()
     await type(field("Attempts"), "5")
-    await act(async () => {
-      field("From Node").value = "start"
-      field("From Node").dispatchEvent(new Event("change", { bubbles: true }))
-    })
+    await pickFrom("start")
 
     expect(field("Attempts")).toBeNull()
     expect(host.textContent).not.toContain("Attempts")
