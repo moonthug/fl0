@@ -28,6 +28,19 @@ describe("pendingQuestions", () => {
   })
 })
 
+describe("the wait a question shows", () => {
+  // Sent with the answer, so the server refuses it once the Node has moved on to a later wait.
+  it("carries the seq of the node.waiting it shows", () => {
+    const events = [
+      { kind: "node.waiting", runId: "r", seq: 4, nodeId: "ask", question: "?", until: "" },
+      { kind: "node.finished", runId: "r", seq: 5, nodeId: "ask" },
+      { kind: "node.waiting", runId: "r", seq: 9, nodeId: "ask", question: "again?", until: "" },
+    ]
+
+    expect(pendingQuestions({ r: events }).map(q => q.wait)).toEqual([9])
+  })
+})
+
 describe("where else a question was asked", () => {
   it("carries the asks from node.waiting, and names every channel but the canvas", () => {
     const asks = [{ channel: "ui", ref: {} }, { channel: "rocketchat", ref: { event: "$1" } }, { channel: "itsaplan", ref: { key: "FL0-1" } }]

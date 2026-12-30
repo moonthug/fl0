@@ -104,6 +104,20 @@ describe("human nodes on the server", () => {
     expect(log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")).toMatchObject({ output: { answer: "yes", channel: "ui", by: "canvas" } })
   })
 
+  // A stale page, or a POST sent again, names a wait the Node has moved past: it mustn't be taken by the wait the Node has now.
+  it("refuses a canvas answer for an earlier wait than the one the Node is waiting on, and takes one for the current wait", async () => {
+    const { app, log } = boot()
+    const runId = await startWaiting(app, log)
+    const wait = log.read(runId).find(e => e.kind === "node.waiting")!.seq
+
+    const stale = await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "yes", wait: wait - 1 })
+    expect(stale.status).toBe(409)
+    expect(log.read(runId).map(e => e.kind)).not.toContain("node.answered")
+
+    expect((await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "yes", wait })).status).toBe(202)
+    await vi.waitFor(() => expect(log.runs().find(r => r.id === runId)?.status).toBe("succeeded"))
+  })
+
   it("outputs the choice picked on the canvas, and refuses one that isn't a choice", async () => {
     const { app, log } = boot()
     const runId = await startWaiting(app, log, askChoice.id)

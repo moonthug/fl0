@@ -375,11 +375,13 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     // Answers a waiting human node; like a start, the run goes on after the response.
     app.post("/api/runs/:id/answer", async c => {
       const runId = c.req.param("id")
-      const body = (await c.req.json().catch(() => undefined)) as { nodeId?: unknown; answer?: unknown; by?: unknown } | undefined
+      const body = (await c.req.json().catch(() => undefined)) as { nodeId?: unknown; answer?: unknown; by?: unknown; wait?: unknown } | undefined
       const answer = readAnswer(body?.answer)
       if (typeof body?.nodeId !== "string" || answer === undefined) return c.json({ error: "the body needs a nodeId and an answer: text, or an object of text" }, 400)
       if (!log.run(runId)) return c.json({ error: "not found" }, 404)
-      const offered = await waits.offer(runId, body.nodeId, answer, { channel: "ui", by: typeof body.by === "string" && body.by ? body.by : "canvas" })
+      // `wait` is the seq of the node.waiting the canvas showed, so an answer to an earlier visit's question isn't taken by a later one.
+      const wait = Number.isInteger(body.wait) ? (body.wait as number) : undefined
+      const offered = await waits.offer(runId, body.nodeId, answer, { channel: "ui", by: typeof body.by === "string" && body.by ? body.by : "canvas", ...(wait !== undefined && { wait }) })
       if (!offered.ok && offered.reason === "bad answer") return c.json({ error: offered.problem }, 400)
       if (!offered.ok && offered.reason === "not waiting") return c.json({ error: `${body.nodeId} is not waiting for an answer` }, 409)
       if (!offered.ok) return c.json({ error: `the answer to run ${runId} can't be delivered to the fl0 process looking after it; try again in a minute` }, 409)

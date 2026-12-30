@@ -110,11 +110,11 @@ async function putFlow(flow: Flow, note?: string, restoredFrom?: { version: numb
 }
 
 // Answers a waiting human node; the run goes on on the server.
-async function postAnswer(runId: string, nodeId: string, answer: HumanAnswer): Promise<{ ok: true } | { ok: false; error: string }> {
+async function postAnswer(runId: string, nodeId: string, answer: HumanAnswer, wait?: number): Promise<{ ok: true } | { ok: false; error: string }> {
   const res = await fetch(`/api/runs/${runId}/answer`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ nodeId, answer }),
+    body: JSON.stringify({ nodeId, answer, wait }),
   })
   if (res.ok) return { ok: true }
   const body = (await res.json().catch(() => ({}))) as { error?: string }

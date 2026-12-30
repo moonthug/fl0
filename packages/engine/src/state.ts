@@ -138,6 +138,21 @@ export class RunState {
     return [...last.values()].flatMap(e => (e.kind === "node.waiting" && e.seq > since ? [{ nodeId: e.nodeId, until: e.until, question: e.question, ...(e.options && { options: e.options }), asks: e.asks ?? [{ channel: "ui", ref: {} }] }] : []))
   }
 
+  // An End a waiting Node leads to, reached since the last retry: the Run went past that Node. Read from the graph, so a side branch's End never counts, whichever branch is faster.
+  endReached(): string | undefined {
+    const ahead = new Set(this.waiting().flatMap(w => [...downstreamOf(this.flow, w.nodeId)]))
+    const retried = lastRetry(this.events)
+
+    return this.ofKind("node.finished").find(e => e.seq > retried && ahead.has(e.nodeId) && this.flow.nodes.find(n => n.id === e.nodeId)?.type === "end")?.nodeId
+  }
+
+  // The seq of the node.waiting the Node is waiting on now, so an answer can be bound to the wait it was given for.
+  waitOf(nodeId: string): number | undefined {
+    if (!this.waiting().some(w => w.nodeId === nodeId)) return undefined
+
+    return this.ofKind("node.waiting").findLast(e => e.nodeId === nodeId)?.seq
+  }
+
   // Results with nothing after them: none of the node's edges taken, no failure edge, no finish.
   // The engine always logs one of those next, so its process ended in between and what follows the result is still owed.
   unsettled(): Of<"node.finished" | "node.failed" | "node.timed-out" | "node.answered">[] {
@@ -146,6 +161,7 @@ export class RunState {
     const from = new Map(this.flow.edges.map(e => [e.id, e.from]))
     const settles = (e: Stamped, nodeId: string) => e.kind === "run.finished" || e.kind === "run.failed-over" || (e.kind === "edge.taken" && from.get(e.edgeId) === nodeId)
 
+    // Only a Node's last event can be owed, so an answer its Node finished with, or moved past to a new visit, never is.
     return [...last.values()]
       .filter(e => e.kind === "node.finished" || e.kind === "node.failed" || e.kind === "node.timed-out" || e.kind === "node.answered")
       .filter(e => !this.view.some(later => later.seq > e.seq && settles(later, e.nodeId)))
@@ -223,6 +239,22 @@ export class RunState {
   private ofKind<K extends RunEvent["kind"]>(kind: K, events: Stamped[] = this.view): Of<K>[] {
     return events.filter((e): e is Of<K> => e.kind === kind)
   }
+}
+
+// Every Node some path of Edges leads to from `from`, whatever their ports.
+function downstreamOf(flow: Flow, from: string): Set<string> {
+  const seen = new Set<string>()
+  const next = [from]
+  while (next.length) {
+    const at = next.shift()
+    for (const e of flow.edges) {
+      if (e.from !== at || seen.has(e.to)) continue
+      seen.add(e.to)
+      next.push(e.to)
+    }
+  }
+
+  return seen
 }
 
 // The kind a failure gets when its executor didn't name one, as when it threw.

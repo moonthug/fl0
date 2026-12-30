@@ -467,7 +467,7 @@ describe("RunDetail", () => {
     send(
       { kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 },
       { kind: "node.started", nodeId: "ask" },
-      { kind: "node.waiting", nodeId: "ask", question: "Ship it?", until: "2026-12-18T10:00:00.000Z", options: { kind: "choice", choices: ["yes", "no"] } },
+      { kind: "node.waiting", seq: 5, nodeId: "ask", question: "Ship it?", until: "2026-12-18T10:00:00.000Z", options: { kind: "choice", choices: ["yes", "no"] } },
     )
     expect(tabNamed("Logs").textContent).toContain("asks")
     expect(tabNamed("Logs").textContent).not.toContain("failed")
@@ -477,7 +477,8 @@ describe("RunDetail", () => {
     expect(yes).toBeDefined()
     answer.mockResolvedValue({ ok: true })
     await act(async () => yes!.click())
-    expect(answer).toHaveBeenCalledWith("r1", "ask", "yes")
+    // With the seq of the wait it showed, so the server refuses it once ask has moved on.
+    expect(answer).toHaveBeenCalledWith("r1", "ask", "yes", 5)
   })
 
   it("follows the live Node while the Run goes", async () => {

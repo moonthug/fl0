@@ -17,6 +17,14 @@ describe("RunAnswers", () => {
     expect(mine.take("r2")).toEqual([{ nodeId: "ask", answer: "maybe" }])
   })
 
+  it("gives back the wait an answer was posted for, and none for a row without one", () => {
+    const answers = new RunAnswers(openDb(":memory:"))
+    answers.post("r1", "ask", "yes", 7)
+    answers.post("r1", "ask", "no")
+
+    expect(answers.take("r1")).toEqual([{ nodeId: "ask", answer: "yes", wait: 7 }, { nodeId: "ask", answer: "no" }])
+  })
+
   it("gives back a form's object and a string as posted, and reads a plain-text row from before", () => {
     const db = openDb(":memory:")
     const answers = new RunAnswers(db)
