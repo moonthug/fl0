@@ -681,3 +681,74 @@ describe("SubflowExecutor", () => {
     })
   })
 })
+
+describe("SubflowExecutor with a Subflow child", () => {
+  const sub = (outputs: unknown[]) => Flow.parse({
+    id: "halve", name: "halve", version: 1, kind: "subflow", policy: { budgetUsd: 5 },
+    nodes: [{ ...start, inputs: [{ key: "n", type: "number", required: true }, { key: "tag", type: "string" }] },
+      { id: "half", type: "decision", label: "Half", mode: "expr", expr: "trigger.n / 2", ...at }],
+    edges: [{ id: "s-h", from: "start", to: "half" }],
+    outputs,
+  })
+  let log: MemoryEventLog
+  let engine: Engine
+  let flows: Record<string, Flow>
+
+  beforeEach(() => {
+    log = new MemoryEventLog()
+    flows = { halve: sub([{ key: "half", type: "number", value: "{{nodes.half.output}}" }, { key: "label", type: "string", value: "n={{trigger.n}}" }]) }
+    const subflow = new SubflowExecutor({ flows: id => flows[id], engine: () => engine, log })
+    engine = new Engine({ log, executors: { ...basicExecutors, subflow }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-subflow-"))) })
+  })
+
+  const run = async (input: Record<string, string>, trigger: unknown = {}) => {
+    const f = parent({ flow: "halve", input })
+    const runId = engine.start(f, trigger)
+    await engine.run(runId)
+
+    return runId
+  }
+  const node = (runId: string) => log.read(runId).find(e => (e.kind === "node.finished" || e.kind === "node.failed") && e.nodeId === "sub")
+
+  it("fails with subflow:input, naming the key, when a required input is missing", async () => {
+    const runId = await run({ tag: "x" })
+    expect(node(runId)).toMatchObject({ kind: "node.failed", cause: "subflow:input", reason: expect.stringContaining("input n") })
+    expect(log.children(runId)).toHaveLength(0)
+  })
+
+  it("fails with subflow:input for an undeclared key or a value of the wrong type", async () => {
+    expect(node(await run({ n: "4", extra: "1" }))).toMatchObject({ cause: "subflow:input", reason: expect.stringContaining("input extra") })
+    expect(node(await run({ n: "four" }))).toMatchObject({ cause: "subflow:input", reason: expect.stringContaining("input n") })
+  })
+
+  it("outputs the declared outputs, typed, and logs the child Run's id on the node", async () => {
+    const runId = await run({ n: "{{trigger.count}}" }, { count: 8 })
+    const finished = node(runId)
+    expect(finished).toMatchObject({ kind: "node.finished", output: { half: 4, label: "n=8" } })
+    const [child] = log.children(runId)
+    const logged = log.read(runId).flatMap(e => (e.kind === "node.log" && e.nodeId === "sub" ? [e.entry] : []))
+    expect(logged).toContainEqual(expect.objectContaining({ kind: "child", runId: child!.runId, status: "succeeded" }))
+  })
+
+  it("with each, gives each item's entry the declared outputs as its output", async () => {
+    const f = parent({ flow: "halve", each: "trigger.ns", input: { n: "{{item}}" } })
+    const runId = engine.start(f, { ns: [2, 6] })
+    await engine.run(runId)
+    const children = log.children(runId)
+    expect(node(runId)).toMatchObject({ kind: "node.finished", output: [
+      { runId: children[0]!.runId, status: "succeeded", output: { half: 1, label: "n=2" } },
+      { runId: children[1]!.runId, status: "succeeded", output: { half: 3, label: "n=6" } },
+    ] })
+  })
+
+  it("keeps a child with no kind's output as { runId, status, output } by node", async () => {
+    flows.halve = Flow.parse({ ...sub([]), kind: undefined, outputs: undefined })
+    const runId = await run({ n: "{{trigger.count}}" }, { count: 4 })
+    expect(node(runId)).toMatchObject({ kind: "node.finished", output: { runId: log.children(runId)[0]!.runId, status: "succeeded", output: { half: 2 } } })
+  })
+
+  it("fails with subflow:output, naming the key, when an output has the wrong type", async () => {
+    flows.halve = sub([{ key: "ok", type: "boolean", value: "{{nodes.half.output}}" }])
+    expect(node(await run({ n: "4" }))).toMatchObject({ kind: "node.failed", cause: "subflow:output", reason: expect.stringContaining("output ok") })
+  })
+})

@@ -280,6 +280,45 @@ describe("runs", () => {
     expect(log.runs()).toEqual([])
   })
 
+  describe("a Subflow", () => {
+    const subflow = (more: Record<string, unknown> = {}) => ({
+      id: "review", name: "Review", version: 1, kind: "subflow", policy: { budgetUsd: 1 },
+      nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0, inputs: [{ key: "sha", type: "string", required: true }] },
+        { id: "done", type: "end", label: "Done", x: 0, y: 0 }],
+      edges: [{ id: "s-d", from: "start", to: "done" }],
+      outputs: [{ key: "sha", type: "string", value: "{{trigger.sha}}" }],
+      ...more,
+    })
+    const user = {
+      id: "uses", name: "Uses", version: 1, policy: { budgetUsd: 1 },
+      nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+        { id: "sub", type: "subflow", label: "Sub", flow: "review", input: { sha: "x" }, x: 0, y: 0 },
+        { id: "done", type: "end", label: "Done", x: 0, y: 0 }],
+      edges: [{ id: "s-s", from: "start", to: "sub" }, { id: "s-d", from: "sub", to: "done" }],
+    }
+
+    it("is listed with its kind, inputs, outputs and the Flows that use it", async () => {
+      writeFileSync(join(dir, "review.json"), JSON.stringify(subflow()))
+      writeFileSync(join(dir, "uses.json"), JSON.stringify(user))
+      const listed = (await (await app.request("/api/flows")).json()) as Record<string, unknown>[]
+      expect(listed.find(f => f.id === "demo")).toMatchObject({ kind: "flow" })
+      expect(listed.find(f => f.id === "demo")).not.toHaveProperty("usedBy")
+      expect(listed.find(f => f.id === "review")).toMatchObject({
+        kind: "subflow", inputs: [{ key: "sha", type: "string", required: true }], outputs: [{ key: "sha", type: "string" }], usedBy: ["uses"],
+      })
+    })
+
+    it("starts with its inputs to test it, but not when it works in its parent's workspace", async () => {
+      writeFileSync(join(dir, "review.json"), JSON.stringify(subflow()))
+      expect((await start("review", { trigger: { sha: "abc" } })).status).toBe(202)
+
+      writeFileSync(join(dir, "review.json"), JSON.stringify(subflow({ workspace: { type: "inherit" } })))
+      const res = await start("review", { trigger: { sha: "abc" } })
+      expect(res.status).toBe(409)
+      expect(((await res.json()) as { error: string }).error).toBe(`"review" works in its parent's workspace, so it only runs from a subflow Node`)
+    })
+  })
+
   it("fails a run whose engine throws, so it is never left running", async () => {
     const throwing = { start: engine.start.bind(engine), run: () => Promise.reject(new Error("boom")) } as unknown as Engine
     app = make({ engine: throwing })
@@ -305,6 +344,13 @@ describe("runs", () => {
     beforeEach(() => {
       switches = new FlowSwitch(openDb(":memory:"), ["broken"])
       app = createApp({ flows: new FlowFolder(dir, () => [], catalog), versions, skills: () => [], switches, runs: { engine, log, pinning: () => ({ ownRepo: false, unpinned: false }) } })
+    })
+
+    it("has no switch for a Subflow, which no trigger starts", async () => {
+      writeFileSync(join(dir, "review.json"), JSON.stringify({ ...handWritten, id: "review", kind: "subflow" }))
+      const res = await switchTo("review", { enabled: false })
+      expect(res.status).toBe(400)
+      expect(((await res.json()) as { error: string }).error).toMatch(/Subflow/)
     })
 
     it("answers the switch with who switched it and when, and keeps it", async () => {

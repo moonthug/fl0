@@ -15,6 +15,7 @@ export type FlowStats = {
   name: string
   version: number
   enabled: boolean
+  kind: "flow" | "subflow"
   trigger: { kind: string; detail: string }
   runs: number
   byStatus: Record<Status, number>
@@ -257,6 +258,7 @@ export function flowStats(
       name: flow.name,
       version: flow.version ?? 0,
       enabled: enabled(flow.id),
+      kind: flow.kind ?? "flow",
       trigger: trigger ? { kind: trigger.source, detail: describeTrigger(trigger) } : { kind: "none", detail: "no trigger" },
       runs: runs.length,
       byStatus,

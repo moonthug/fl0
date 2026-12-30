@@ -3,7 +3,7 @@ import { existsSync, readFileSync, watch } from "node:fs"
 import { access, link, readdir, readFile, rename, unlink, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { flowHash } from "@fl0/db"
-import { Flow, validateFlow, type AdapterCatalog, type Issue, type OutputCatalog } from "@fl0/graph"
+import { Flow, isSubflow, validateFlow, type AdapterCatalog, type Issue, type OutputCatalog } from "@fl0/graph"
 
 export type FlowEntry =
   | { id: string; file: string; ok: true; flow: Flow; warnings?: Issue[] }
@@ -38,9 +38,15 @@ export function describeTrigger(node: TriggerNode, adapters?: AdapterCatalog): s
 
 // One heading line per flow and one indented line per trigger; an invalid flow is marked, never hidden.
 // enabled, when given, shows each Flow's switch beside its id (ADR 0023).
+// Why a Flow can't start a Run of its own, or undefined when it can: with no parent Run it has no workspace to work in.
+export function cantRunAlone(flow: Flow): string | undefined {
+  return flow.workspace.type === "inherit" ? `"${flow.id}" works in its parent's workspace, so it only runs from a subflow Node` : undefined
+}
+
 export function describeFlows(entries: FlowEntry[], adapters?: AdapterCatalog, enabled?: (id: string) => boolean): string[] {
   return entries.flatMap(entry => [
-    enabled ? `${entry.id}  ${enabled(entry.id) ? "on" : "off"}` : entry.id,
+    // A Subflow has no switch: no trigger starts it.
+    enabled ? `${entry.id}  ${entry.ok && isSubflow(entry.flow) ? "subflow" : enabled(entry.id) ? "on" : "off"}` : entry.id,
     ...(entry.ok
       ? entry.flow.nodes.flatMap(n => (n.type === "trigger" ? [`  ${describeTrigger(n, adapters)}`] : []))
       : ["  ✗ not valid; see pnpm fl0 validate"]),

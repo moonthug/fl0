@@ -1,7 +1,7 @@
 {
   "id": "build-and-gates",
   "name": "Build and pass the gates",
-  "description": "Builds a ticket test-first in its parent's worktree, and builds again with the gates' output until typecheck, tests and validate pass, at most three times more. A test file that fails is first rerun once on its own, so a timing failure under load costs no build.",
+  "description": "Builds a ticket test-first in its parent's worktree, and builds again with the gates' output until typecheck, tests and validate pass, at most three times more.",
   "version": 1,
   "policy": {
     "budgetUsd": 25,
@@ -92,7 +92,7 @@
       "join": "any",
       "type": "gate",
       "shell": "sh",
-      "script": "pnpm typecheck || exit 1\nlog=$(mktemp)\npnpm exec turbo run test --continue > \"$log\" 2>&1\nok=$?\ncat \"$log\"\nif [ \"$ok\" -ne 0 ]; then\n  fails=$(perl -pe 's/\\e\\[[0-9;]*m//g' \"$log\" | grep -E '^@fl0/[a-z0-9-]+:test: +FAIL +' | perl -ne 'print \"$1 $2\\n\" if m{^(\\@fl0/[a-z0-9-]+):test: +FAIL +([^ >\\[]+)}' | sort -u)\n  [ -n \"$fails\" ] || exit 1\n  echo \"== Tests failed. Rerunning each failed file once on its own, as a timing failure under load often passes alone:\"\n  echo \"$fails\" | awk '{print $1}' | sort -u | while read -r pkg; do\n    files=$(echo \"$fails\" | awk -v p=\"$pkg\" '$1 == p { print $2 }' | tr '\\n' ' ')\n    echo \"== $pkg: $files\"\n    pnpm --filter \"$pkg\" exec vitest run $files || exit 1\n  done || exit 1\n  echo \"== Every failed file passed on its own.\"\nfi\npnpm fl0 validate",
+      "script": "pnpm typecheck && pnpm test && pnpm fl0 validate",
       "timeoutSec": 1800
     },
     {

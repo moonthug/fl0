@@ -109,9 +109,14 @@ function FlowRow({ flow, bars, days, picked, onPick, onSwitch }: { flow: FlowSta
         : "cursor-pointer border-b border-base-300 hover:bg-base-200"}
     >
       <td className={CELL} onClick={e => e.stopPropagation()}>
-        <label className="inline-flex min-h-11 cursor-pointer items-center pl-1" title={flow.enabled ? "On: its trigger starts Runs" : "Off: its trigger starts no Runs"}>
-          <input type="checkbox" role="switch" className={SWITCH} checked={flow.enabled} onChange={e => onSwitch(flow.id, e.target.checked)} aria-label={`${flow.name} on`} />
-        </label>
+        {/* A subflow Node runs a Subflow, never a trigger, so it has nothing to switch. */}
+        {flow.kind === "subflow"
+          ? <span className="inline-flex min-h-11 items-center pl-1 text-[13px] text-base-content/60" title="Runs only from a subflow Node">Subflow</span>
+          : (
+            <label className="inline-flex min-h-11 cursor-pointer items-center pl-1" title={flow.enabled ? "On: its trigger starts Runs" : "Off: its trigger starts no Runs"}>
+              <input type="checkbox" role="switch" className={SWITCH} checked={flow.enabled} onChange={e => onSwitch(flow.id, e.target.checked)} aria-label={`${flow.name} on`} />
+            </label>
+          )}
       </td>
       <td className={cell}>
         <button type="button" className="cursor-pointer rounded-sm text-left font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" aria-pressed={picked}>{flow.name}</button>

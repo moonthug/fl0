@@ -845,7 +845,7 @@ describe("a Flow that works in its parent's workspace", () => {
     expect(warnings(flow({ source: "adapter", adapter: "github", event: "issue.queue" }))).toHaveLength(1)
   })
 
-  it("doesn't warn with only a manual trigger, which is how a subflow node starts it", () => {
+  it("doesn't warn with only a manual trigger and no kind, so Flows not yet converted to Subflows stay valid", () => {
     expect(warnings(flow({ source: "manual" }))).toEqual([])
   })
 })
@@ -937,5 +937,67 @@ describe("a trigger's declared inputs", () => {
       { path: "nodes.start.inputs.1.default", message: "input dryRun's default doesn't fit: takes true or false" },
       { path: "nodes.start.inputs.2.default", message: "input issue's default doesn't fit: takes a JSON object" },
     ])
+  })
+})
+
+describe("a Subflow", () => {
+  const trigger = (more: Record<string, unknown> = {}) => ({ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0, inputs: [{ key: "sha", type: "string", required: true }], ...more })
+  const subflow = (more: Record<string, unknown> = {}, nodes: unknown[] = [trigger()]) => ({
+    id: "review", name: "Review", version: 1, kind: "subflow", policy: { budgetUsd: 1 }, workspace: { type: "inherit" },
+    nodes, edges: [], outputs: [{ key: "approved", type: "boolean", value: "{{nodes.start.output.sha}}" }], ...more,
+  })
+  const issues = (f: unknown, flows?: Record<string, Flow>) => {
+    const result = validateFlow(f, { flows })
+    return result.ok ? [] : result.issues
+  }
+  const parsed = (f: unknown) => Flow.parse(ended(f))
+
+  it("is valid with one manual trigger, inputs, outputs and its parent's workspace", () => {
+    const result = validateFlow(subflow())
+    expect(result.ok && result.warnings).toEqual([])
+  })
+
+  it("needs exactly one trigger, a manual one", () => {
+    expect(issues(subflow({}, [trigger({ source: "cron", cron: "0 12 * * *", inputs: undefined })]))).toContainEqual({ path: "nodes.start", message: "start: a Subflow is started only by a manual trigger" })
+    expect(issues(subflow({}, [trigger(), trigger({ id: "again" })]))).toContainEqual({ path: "nodes.again", message: "again: a Subflow has exactly one trigger" })
+  })
+
+  it("has no human Node", () => {
+    expect(issues(subflow({}, [trigger(), { id: "ask", type: "human", label: "Ask", channels: [{ type: "ui" }], question: "?", timeoutMin: 1, x: 0, y: 0 }])))
+      .toContainEqual({ path: "nodes.ask", message: "ask: a Subflow can't wait on a person" })
+  })
+
+  it("names only Nodes that exist in its outputs, and declares each key once", () => {
+    const outputs = [{ key: "a", type: "string", value: "{{nodes.gone.output}}" }, { key: "a", type: "string", value: "x" }]
+    expect(issues(subflow({ outputs }))).toEqual(expect.arrayContaining([
+      { path: "outputs.0.value", message: "output a: unknown reference {{nodes.gone.output}}" },
+      { path: "outputs.1.key", message: "output a is declared twice" },
+    ]))
+  })
+
+  it("is the only Flow that may have outputs or set kind: flow with inherit", () => {
+    expect(issues({ ...subflow(), kind: undefined, workspace: undefined })).toContainEqual({ path: "outputs", message: "only a Subflow (kind: subflow) has outputs" })
+    expect(issues({ ...subflow(), kind: "flow", outputs: undefined })).toContainEqual({ path: "workspace", message: "only a Subflow (kind: subflow) can work in its parent's workspace" })
+  })
+
+  describe("run by a subflow Node", () => {
+    const parent = (input: Record<string, string> | undefined, flow = "review") => ({
+      id: "parent", name: "Parent", version: 1, policy: { budgetUsd: 1 },
+      nodes: [trigger({ inputs: undefined }), { id: "sub", type: "subflow", label: "Sub", flow, x: 0, y: 0, ...(input && { input }) }],
+      edges: [{ id: "a", from: "start", to: "sub" }],
+    })
+
+    it("must give every required input and only declared keys", () => {
+      expect(issues(parent({ shaa: "1" }), { review: parsed(subflow()) })).toEqual([
+        { path: "nodes.sub.input", message: "sub: review needs input sha" },
+        { path: "nodes.sub.input.shaa", message: "sub: review doesn't declare input shaa" },
+      ])
+      expect(issues(parent({ sha: "1" }), { review: parsed(subflow()) })).toEqual([])
+    })
+
+    it("can't run a Flow that says it is kind: flow", () => {
+      expect(issues(parent({ sha: "1" }), { review: parsed({ ...subflow(), kind: "flow", workspace: undefined, outputs: undefined }) }))
+        .toContainEqual({ path: "nodes.sub.flow", message: "sub: review is a Flow, not a Subflow" })
+    })
   })
 })

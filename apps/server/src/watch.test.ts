@@ -84,6 +84,15 @@ describe("fl0 watch", () => {
     expect(lines).toEqual(["watching a@v1/start (stub issue.ready)", "watching b@v1/start (stub issue.labelled)"])
   })
 
+  it("never arms a Subflow, whatever triggers it has", async () => {
+    const stub = stubAdapter()
+    const lines: string[] = []
+    const subflow = Flow.parse({ ...flow("sub"), kind: "subflow" })
+    const watcher = new Watcher({ flows: [subflow, flow("a")], adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => lines.push(l) })
+    expect(await watcher.start()).toBe(1)
+    expect(lines).toEqual(["watching a@v1/start (stub issue.ready)"])
+  })
+
   it("starts a run with the trigger's payload as its trigger", async () => {
     const stub = stubAdapter()
     const { runs, start } = stubRuns()
