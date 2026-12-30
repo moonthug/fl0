@@ -262,6 +262,53 @@ describe("SubflowExecutor", () => {
       expect(started().slice(1)).toHaveLength(1)
     })
 
+    it("stops a child an earlier engine left going when the list is already over its failures", async () => {
+      const slow = flow("slow", [{ id: "work", type: "script", label: "Work", cmd: ["true"], ...at }], [{ id: "s-w", from: "start", to: "work" }])
+      const letGo = new AbortController()
+      // Item 1 fails once item 0 is going; item 0 works until it is let go.
+      const script = {
+        run: async (_node: unknown, ctx: { data: { trigger: unknown } }, signal: AbortSignal) => {
+          if ((ctx.data.trigger as { n: number }).n === 1) {
+            await new Promise(r => setTimeout(r, 20))
+
+            return { kind: "failed" as const, cause: "exit" as const, reason: "bad" }
+          }
+          await new Promise<void>(r => signal.addEventListener("abort", () => r(), { once: true }))
+
+          return { kind: "finished" as const, output: null, costUsd: 0 }
+        },
+      }
+      const restart = () => {
+        const subflow = new SubflowExecutor({ flows: id => flows[id], engine: () => engine, log })
+        engine = new Engine({ log, executors: { ...basicExecutors, subflow, script }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-subflow-"))) })
+      }
+      // The restart lands just as item 1's failure is recorded, before its node can stop item 0.
+      const append = log.append.bind(log)
+      log.append = event => {
+        const stamped = append(event)
+        if (event.kind === "run.finished" && event.status === "failed") letGo.abort(new LetGo("restarting"))
+
+        return stamped
+      }
+      const f = parent({ flow: "slow", each: "trigger.items", concurrency: 2, toleratedFailures: 0 })
+      Object.assign(flows, { slow, [f.id]: f })
+
+      restart()
+      const runId = engine.start(f, { items: [{ n: 0 }, { n: 1 }] })
+      expect((await engine.run(runId, letGo.signal)).status).toBe("let-go")
+      const [first, second] = started().slice(1).map(c => c.runId)
+      expect(of(first!, "run.finished")).toHaveLength(0)
+
+      restart()
+      engine.adopt(f, runId)
+      expect((await engine.run(runId)).status).toBe("failed")
+
+      expect(of(first!, "run.finished").map(e => e.status)).toEqual(["stopped"])
+      expect(of(second!, "run.finished").map(e => e.status)).toEqual(["failed"])
+      expect(failure(runId)).toMatchObject({ cause: "subflow", reason: expect.stringContaining("1 of 2 child runs failed") })
+      expect(of(runId, "node.log").at(-1)?.entry).toMatchObject({ kind: "child", index: 0, status: "stopped" })
+    })
+
     it("fails with cause subflow when a child's run throws, and leaves no other child going", async () => {
       throwFor = 1
       const { runId, outcome } = await run(parent({ ...each, toleratedFailures: 3 }), items([], 6))

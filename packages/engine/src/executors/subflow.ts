@@ -19,6 +19,7 @@ export interface SubflowExecutorOptions {
 
 type Started = Extract<RunEvent, { kind: "run.started" }>
 type Finished = Extract<RunEvent, { kind: "run.finished" }>
+type Left = Pick<Started, "runId" | "flowVersion" | "flowHash">
 
 // What a subflow node outputs for one child Run: `output` is each of the child's nodes' outputs, by node id.
 export type ChildResult = { runId: string; status: "succeeded"; output: Record<string, unknown> }
@@ -190,6 +191,17 @@ export class SubflowExecutor implements Executor<"subflow"> {
     }
     await Promise.all(Array.from({ length: width }, worker))
 
+    // Children an earlier engine left going that none here picked up before the node failed: stopped, since no later run of the node will.
+    if (ended && !signal.aborted) {
+      for (const index of waiting) {
+        const was = left.findLast(c => c.parent?.index === index)
+        const stopped = was && (await this.stopLeft(flow, was, `stopped: its subflow node ${node.id} failed`))
+        if (!stopped) continue
+        costUsd += stopped.costUsd
+        report(index, was.runId, "stopped")
+      }
+    }
+
     // A child's cost is added as it ends, so the failure carries what every child spent, including those stopped after it.
     if (ended) return ended.kind === "failed" ? { ...ended, ...(costUsd && { costUsd }) } : ended
     // Let go with its Run before every item ran: the next engine goes on from what the log holds.
@@ -219,6 +231,18 @@ export class SubflowExecutor implements Executor<"subflow"> {
     if (status === "let-go") return { costUsd, runId, reason: `${called} was let go` }
 
     return this.ended(flow, runId)!
+  }
+
+  // Stops a child Run an earlier engine left going, and says what it spent; undefined when it has already finished.
+  private async stopLeft(flow: Flow, was: Left, why: string): Promise<Outcome | undefined> {
+    if (this.ended(flow, was.runId)) return undefined
+    const engine = this.options.engine()
+    // Stopping needs a graph only to find the child's open questions, so today's does when its own version is gone.
+    const version = (await this.options.flows(flow.id, { runId: was.runId, version: was.flowVersion, ...(was.flowHash && { hash: was.flowHash }) })) ?? flow
+    if (!engine.knows(was.runId)) engine.adopt(version, was.runId)
+    await engine.stop(was.runId, why)
+
+    return this.ended(version, was.runId)
   }
 
   // How a finished child Run went; undefined while it hasn't finished.
