@@ -183,11 +183,16 @@ describe("SubflowExecutor", () => {
     ])
     let going: number
     let most: number
+    // Called as each child's run ends; and the item n whose child's run throws, as an engine that breaks would.
+    let afterChild: (() => void) | undefined
+    let throwFor: number | undefined
 
     beforeEach(() => {
       flows.maybe = maybe
       going = 0
       most = 0
+      afterChild = undefined
+      throwFor = undefined
       // Each child takes a few ticks, so children started side by side overlap.
       const engineOf = () => ({
         start: engine.start.bind(engine), stop: engine.stop.bind(engine), adopt: engine.adopt.bind(engine), knows: engine.knows.bind(engine),
@@ -195,9 +200,11 @@ describe("SubflowExecutor", () => {
           most = Math.max(most, ++going)
           try {
             for (let i = 0; i < 5; i++) await new Promise(r => setTimeout(r, 1))
+            if ((of(runId, "run.started")[0]?.trigger as { n?: number } | undefined)?.n === throwFor) throw new Error("engine broke")
             return await engine.run(runId, signal)
           } finally {
             going--
+            afterChild?.()
           }
         },
       })
@@ -241,6 +248,37 @@ describe("SubflowExecutor", () => {
       expect(indices).not.toContain(5)
       // Every child that started has finished: none is left going.
       for (const c of started().slice(1)) expect(of(c.runId, "run.finished")).toHaveLength(1)
+    })
+
+    it("starts no more children once its parent Run is let go, though the child going succeeds", async () => {
+      const f = parent({ ...each, concurrency: 1 })
+      flows[f.id] = f
+      const runId = engine.start(f, items([]))
+      const letGo = new AbortController()
+      afterChild = () => letGo.abort(new LetGo("restarting"))
+      const outcome = await engine.run(runId, letGo.signal)
+
+      expect(outcome.status).toBe("let-go")
+      expect(started().slice(1)).toHaveLength(1)
+    })
+
+    it("fails with cause subflow when a child's run throws, and leaves no other child going", async () => {
+      throwFor = 1
+      const { runId, outcome } = await run(parent({ ...each, toleratedFailures: 3 }), items([], 6))
+
+      expect(outcome.status).toBe("failed")
+      expect(failure(runId)).toMatchObject({ cause: "subflow", reason: expect.stringContaining("engine broke") })
+      const children = started().slice(1)
+      expect(children.length).toBeLessThan(6)
+      for (const c of children.filter(c => c.trigger && (c.trigger as { n: number }).n !== 1)) expect(of(c.runId, "run.finished")).toHaveLength(1)
+    })
+
+    it("refuses to run children side by side in their parent's workspace", async () => {
+      flows.maybe = Flow.parse({ ...maybe, workspace: { type: "inherit" } })
+      const { runId } = await run(parent(each), items([]))
+
+      expect(failure(runId)).toMatchObject({ cause: "subflow", reason: `"maybe" works in its parent's workspace, so its child Runs can't go side by side` })
+      expect(started()).toHaveLength(1)
     })
 
     it("tolerates a percentage of the items", async () => {
@@ -297,6 +335,33 @@ describe("SubflowExecutor", () => {
       await run(parent({ flow: "think", each: "trigger.items", concurrency: 3 }, "parent", { policy: { budgetUsd: 5, maxAgents: 2 } }), { items: [1, 2, 3] })
 
       expect(most).toBe(2)
+    })
+  })
+
+  describe("money held by a child still going", () => {
+    // One paid step, costing what its trigger says; a slow one takes a few ticks.
+    const pay = flow("pay", [{ id: "pay", type: "script", label: "Pay", cmd: ["true"], ...at }], [{ id: "s-p", from: "start", to: "pay" }])
+
+    beforeEach(() => {
+      flows.pay = pay
+      const script = {
+        run: async (_node: unknown, ctx: { data: { trigger: unknown } }) => {
+          const { cost, slow } = ctx.data.trigger as { cost: number; slow?: boolean }
+          if (slow) for (let i = 0; i < 20; i++) await new Promise(r => setTimeout(r, 1))
+          return { kind: "finished" as const, output: null, costUsd: cost }
+        },
+      }
+      const subflow = new SubflowExecutor({ flows: id => flows[id], engine: () => engine, log })
+      engine = new Engine({ log, executors: { ...basicExecutors, subflow, script }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-subflow-"))) })
+    })
+
+    it("is waited for before the node says its children have spent what it had left", async () => {
+      const items = [{ cost: 0.5 }, { cost: 0.05, slow: true }, { cost: 0.05 }]
+      const { runId, outcome } = await run(parent({ flow: "pay", each: "trigger.items", concurrency: 2 }, "parent", { policy: { budgetUsd: 1, reserveUsd: 0 } }), { items })
+
+      expect(failure(runId)).toBeUndefined()
+      expect(outcome.status).toBe("succeeded")
+      expect(started().slice(1)).toHaveLength(3)
     })
   })
 

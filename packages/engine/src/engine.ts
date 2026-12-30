@@ -425,6 +425,7 @@ export class Engine {
   }
 
   // The agent slots a top Run shares with its child Runs; a Run started on its own is its own family.
+  // Sized once from the Flow's maxAgents, as the loop's own cap is: run.limits can't change maxAgents on a going Run.
   private family(root: string): AgentSlots {
     let pool = this.families.get(root)
     if (!pool) {

@@ -83,13 +83,18 @@ export class SubflowExecutor implements Executor<"subflow"> {
 
     const list = items ?? [undefined]
     const count = list.length
+    const width = items ? Math.max(1, Math.min(node.concurrency ?? 1, count)) : 1
+    // Children side by side in one shared workspace would overwrite each other's files; fl0 validate says so too, but a Flow can run without it.
+    if (width > 1 && flow.workspace.type === "inherit") return failed(`"${node.flow}" works in its parent's workspace, so its child Runs can't go side by side`)
+
     const allowed = items && node.toleratedFailures !== undefined ? toleratedOf(node.toleratedFailures, count) : undefined
     const entries: SubflowItem[] = []
     let costUsd = 0
     // The budgets of the children still going, which their cost replaces once they end.
     let heldUsd = 0
     let going = 0
-    const width = items ? Math.max(1, Math.min(node.concurrency ?? 1, count)) : 1
+    // Workers waiting for a child to end, to see whether the money it held comes back.
+    const wake: (() => void)[] = []
     let failures = 0
     // The first reason the node ends early: once set, no more children start and those still going are stopped.
     let ended: NodeResult | undefined
@@ -106,19 +111,36 @@ export class SubflowExecutor implements Executor<"subflow"> {
       if (items) ctx.log?.({ kind: "child", index, total: count, runId, status })
     }
 
+    // Children that finished before an earlier engine let this Run go count first, so new ones start knowing what they spent and how they went.
+    const waiting: number[] = []
+    const finished: [number, Outcome][] = []
+    for (let index = 0; index < count; index++) {
+      const was = left.findLast(c => c.parent?.index === index)
+      const done = was && this.ended(flow, was.runId)
+      if (done) finished.push([index, done])
+      else waiting.push(index)
+    }
+
     const one = async (index: number): Promise<void> => {
       const item = list[index]
       const was = left.findLast(c => c.parent?.index === index)
-      let child = was && this.ended(flow, was.runId)
-      if (!child) {
-        // Child Runs spend the parent's money, so together they get what the parent had left for this node and no more:
-        // what isn't spent or held by a child still going is shared between the slots that may start one alongside this.
-        const freeUsd = ctx.remainingUsd - costUsd - heldUsd
-        const leftUsd = freeUsd / Math.max(1, Math.min(width - going, count - index))
-        if (freeUsd <= 0) return end({ kind: "failed", cause: "run:budget", reason: `child run ${index + 1} of ${count} not started: its child Runs have spent the $${ctx.remainingUsd.toFixed(2)} this node had left of the run budget`, costUsd })
+      // Money a child still going holds may come back when it ends, so the node waits for that before saying its children spent it.
+      while (ctx.remainingUsd - costUsd - heldUsd <= 0 && going > 0 && !ended) await new Promise<void>(resolve => wake.push(resolve))
+      if (ended || signal.aborted) return
+      // Child Runs spend the parent's money, so together they get what the parent had left for this node and no more:
+      // what isn't spent or held by a child still going is shared between the slots that may start one alongside this.
+      const freeUsd = ctx.remainingUsd - costUsd - heldUsd
+      const leftUsd = freeUsd / Math.max(1, Math.min(width - going, count - index))
+      if (freeUsd <= 0) return end({ kind: "failed", cause: "run:budget", reason: `child run ${index + 1} of ${count} not started: its child Runs have spent the $${ctx.remainingUsd.toFixed(2)} this node had left of the run budget`, costUsd })
 
+      heldUsd += leftUsd
+      going++
+      let child: Outcome
+      try {
         const version = was ? await this.options.flows(node.flow, { runId: was.runId, version: was.flowVersion, ...(was.flowHash && { hash: was.flowHash }) }) : flow
         if (!version) return end(failed(`no Flow "${node.flow}" v${was!.flowVersion} to go on with child run ${was!.runId}`, costUsd))
+        // The node may have ended, or its Run been let go, while the version was looked up.
+        if (ended || signal.aborted) return
 
         const context = items ? { ...ctx.data, item, index } : ctx.data
         const input = templateOf(node, "input")
@@ -127,15 +149,17 @@ export class SubflowExecutor implements Executor<"subflow"> {
           : items ? item : ctx.data.trigger
         // Hashed before the budget is cut, so it names the graph as the history keeps it.
         const hash = this.options.hashOf?.(version)
-        heldUsd += leftUsd
-        going++
-        try {
-          child = await this.child(within(version, leftUsd), trigger, { runId: ctx.runId, nodeId: node.id, index, visit }, childSignal, was?.runId, hash, runId => report(index, runId, "running"))
-        } finally {
-          heldUsd -= leftUsd
-          going--
-        }
+        child = await this.child(within(version, leftUsd), trigger, { runId: ctx.runId, nodeId: node.id, index, visit }, childSignal, was?.runId, hash, runId => report(index, runId, "running"))
+      } finally {
+        heldUsd -= leftUsd
+        going--
+        wake.splice(0).forEach(resolve => resolve())
       }
+      settle(index, child)
+    }
+
+    // Takes in how one child went: its cost, its entry, and whether the node can go on.
+    const settle = (index: number, child: Outcome) => {
       costUsd += child.costUsd
       if ("result" in child) {
         entries[index] = child.result
@@ -150,14 +174,26 @@ export class SubflowExecutor implements Executor<"subflow"> {
       if (failures > allowed) end(failed(`${failures} of ${count} child runs failed, more than the ${node.toleratedFailures} tolerated; the last: ${child.reason}`, costUsd))
     }
 
+    for (const [index, outcome] of finished) settle(index, outcome)
+
     let next = 0
     const worker = async () => {
-      while (!ended && next < count) await one(next++)
+      while (!ended && !signal.aborted && next < waiting.length) {
+        const index = waiting[next++]!
+        try {
+          await one(index)
+        } catch (err) {
+          // A child that breaks stops the others too, and every worker is waited for, so none is left going or uncounted.
+          end(failed(`child run ${index + 1} of ${count}: ${err instanceof Error ? err.message : String(err)}`, costUsd))
+        }
+      }
     }
     await Promise.all(Array.from({ length: width }, worker))
 
     // A child's cost is added as it ends, so the failure carries what every child spent, including those stopped after it.
     if (ended) return ended.kind === "failed" ? { ...ended, ...(costUsd && { costUsd }) } : ended
+    // Let go with its Run before every item ran: the next engine goes on from what the log holds.
+    if (signal.aborted) return failed(`let go after ${entries.filter(Boolean).length} of ${count} child runs`, costUsd)
     const results = entries.filter((e): e is ChildResult => e.status === "succeeded")
     if (allowed === undefined) return { kind: "finished", output: items ? results : results[0], costUsd }
 
