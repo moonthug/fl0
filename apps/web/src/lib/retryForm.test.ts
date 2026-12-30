@@ -51,6 +51,12 @@ describe("retryForm", () => {
     expect(form.from).toBe("review")
   })
 
+  it("says why the default Node is the default, and that counts restart only after a limit stop", () => {
+    expect(form).toMatchObject({ fromNote: "where it stopped", countsNote: null })
+    const limited = retryForm({ retry: { retryable: true, from: "build", kept: 1, limitEdge: "review-build" }, events, flow, limits })
+    expect(limited).toMatchObject({ from: "build", fromNote: "where the limit stopped it", countsNote: "Edge counts start again from 0" })
+  })
+
   it("prefills the budget with what is in force, beside what was spent", () => {
     expect(form).toMatchObject({ budgetUsd: 13, spentUsd: 4.8, budgetRequired: false })
   })

@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from "vitest"
-import { Node, validateFlow, type Flow } from "@fl0/graph"
+import { Node, validateFlow, type Flow, type FlowNode } from "@fl0/graph"
 import {
   checkFlowId, checkId, CLAUDE_MODELS, describe, descriptionOf, type Schema, edgeFields, flowFields, flowIssues, issuesFor, labelOf, newRetry, nodeFields, readField, RETRY_KINDS, sameRaw, shapeOf, shownFields, toRaw, type Field,
 } from "./schemaForm.ts"
@@ -70,6 +70,7 @@ group("nodeFields", () => {
     expect(field(nodeFields("decision"), "rubric").kind).toBe("template")
     expect(field(nodeFields("decision"), "expr").kind).toBe("expression")
     expect(field(nodeFields("subflow"), "each").kind).toBe("expression")
+    expect(field(nodeFields("subflow"), "concurrency")).toMatchObject({ kind: "number", integer: true })
     expect(field(nodeFields("script"), "cmd").kind).toBe("list")
   })
 })
@@ -322,5 +323,16 @@ group("shownFields", () => {
 
   it("still shows a hidden field that validation flags, so its issue can be fixed", () => {
     expect(keys(trigger("manual"), new Map([["cron", ["bad cron"]]]))).toContain("cron")
+  })
+})
+
+group("a subflow's each fields", () => {
+  it("shows concurrency and toleratedFailures right under each, and only once each is set", () => {
+    const fields = nodeFields("subflow")
+    const keys = (node: Record<string, unknown>) => shownFields({ id: "s", type: "subflow", label: "S", flow: "child", x: 0, y: 0, join: "any", ...node } as FlowNode, fields, new Map()).map(f => f.key)
+
+    expect(keys({ each: "trigger.items" }).join(" ")).toContain("each concurrency toleratedFailures")
+    expect(keys({})).not.toContain("concurrency")
+    expect(keys({})).not.toContain("toleratedFailures")
   })
 })

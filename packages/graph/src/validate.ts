@@ -47,10 +47,37 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkAdapters(flow, context.adapters),
     ...checkChannels(flow, context.adapters),
     ...checkGuard(flow),
+    ...checkEach(flow),
     ...deadEnds(flow),
   ]
 
   return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...unsafeRetries(flow, context.adapters), ...inheritWithTrigger(flow)] }
+}
+
+// concurrency and toleratedFailures shape how a subflow goes through its `each` list, so they mean nothing without one.
+function checkEach({ nodes }: Flow): Issue[] {
+  return nodes.flatMap((node): Issue[] => {
+    if (node.type !== "subflow") return []
+    const issues: Issue[] = []
+    for (const field of ["concurrency", "toleratedFailures"] as const) {
+      if (node[field] !== undefined && node.each === undefined) issues.push({ path: `nodes.${node.id}.${field}`, message: `${node.id}: ${field} only works with each` })
+    }
+    const tolerated = node.toleratedFailures
+    if (typeof tolerated === "string" && parseInt(tolerated, 10) > 100) issues.push({ path: `nodes.${node.id}.toleratedFailures`, message: `${node.id}: toleratedFailures can't be over 100%` })
+
+    return issues
+  })
+}
+
+// Child Runs side by side in one shared workspace would overwrite each other's files; checked across the folder, since the child is another Flow.
+export function subflowProblems(flows: readonly Flow[]): Issue[] {
+  const byId = new Map(flows.map(f => [f.id, f]))
+
+  return flows.flatMap(flow => flow.nodes.flatMap((node): Issue[] => {
+    if (node.type !== "subflow" || (node.concurrency ?? 1) <= 1 || byId.get(node.flow)?.workspace.type !== "inherit") return []
+
+    return [{ path: `${flow.id} nodes.${node.id}.concurrency`, message: `"${node.flow}" works in its parent's workspace, so its child Runs can't go side by side` }]
+  }))
 }
 
 // A Flow in its parent's workspace has none when a cron or adapter trigger starts it; a subflow node starts it as if manually.

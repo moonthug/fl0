@@ -96,6 +96,22 @@ describe("retrying a Run in its worktree", () => {
   }, 30_000)
 })
 
+describe("reading how a Run stopped at an Edge's limit can be retried", () => {
+  it("names the Edge, and starts where it led", async () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    const flow = Flow.parse({
+      id: "work", name: "Work", version: 1, policy: { budgetUsd: 5 },
+      nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: ["true"], ...at }, { id: "check", type: "script", label: "Check", cmd: ["true"], ...at }],
+      edges: [{ id: "s-w", from: "start", to: "work" }, { id: "w-c", from: "work", to: "check" }, { id: "again", from: "check", to: "work", maxTraversals: 1 }],
+    })
+    const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-retry-limit-"))) })
+    const runId = engine.start(flow, {})
+    expect(await engine.run(runId)).toEqual({ status: "stuck", reason: "again reached its limit of 1" })
+
+    expect(await readRetryable(log, async () => flow, runId)).toMatchObject({ kind: "found", retryable: { ok: true, from: "work", limitEdge: "again" } })
+  })
+})
+
 describe("two retries of one Run at once", () => {
   it("drives it once, refuses the other, and keeps the lease until the Run ends", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fl0-retry-twice-"))

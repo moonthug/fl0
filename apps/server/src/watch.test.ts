@@ -1308,16 +1308,16 @@ describe("a Flow changed while watching", () => {
 
   it("is told by the folder when a Flow file changes", async () => {
     const { folder, write } = flowsFolder(example())
+    let seen = false
     const changed = new Promise<void>(resolve => {
-      const stop = folder.onChange(() => (stop(), resolve()), undefined, 10)
+      const stop = folder.onChange(() => (stop(), seen = true, resolve()), undefined, 10)
     })
-    // A new watch can miss writes made before the OS starts reporting them, so keep saving until it's told.
-    let told = false
-    void changed.then(() => (told = true))
-    while (!told) {
+    // A watcher still starting under load can miss one save, so the test saves again until it is told.
+    for (let i = 0; i < 100 && !seen; i++) {
       write(example(2))
-      await Promise.race([changed, new Promise(r => setTimeout(r, 200))])
+      await Promise.race([changed, new Promise(r => setTimeout(r, 250))])
     }
+    await changed
   })
 
   it("starts a run on the file as saved even before it has noticed the save", async () => {
@@ -1405,8 +1405,8 @@ describe("a Flow changed while watching", () => {
     const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => lines.push(l) })
     await watcher.start()
 
-    // Saved again until noticed, as a new watch can miss writes made before the OS starts reporting them.
-    for (let i = 0; i < 400 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) {
+    // A watcher still starting under load can miss one save, so the test saves again until it is told.
+    for (let i = 0; i < 100 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) {
       if (i % 10 === 0) write(example(2, { project: "OTHER" }))
       await new Promise(r => setTimeout(r, 50))
     }

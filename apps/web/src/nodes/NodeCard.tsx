@@ -2,7 +2,7 @@ import { useEffect, type CSSProperties } from "react"
 import { Handle, Position, useNodeConnections, useUpdateNodeInternals, type NodeProps } from "@xyflow/react"
 import { OTHERWISE, PORTS, portsOf, type FlowNode, type NodeType, type Port } from "@fl0/graph"
 import { handleClass, NO_TOP, usedPorts } from "../lib/ports.ts"
-import type { NodeRunState } from "../lib/runOverlay.ts"
+import { progressText, type NodeRunState } from "../lib/runOverlay.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { NodeChip } from "./icons.tsx"
@@ -50,8 +50,9 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
   const loopIn = loopsIn ? "handle-in" : UNSEEN
   const skills = node.type === "agent" ? node.skills : []
   // An End the Run never reached has no outcome yet, so it shows its type word, not a design-time result.
-  const sub = node.type === "end" && untouched ? undefined : subtitle(node)
   const shown = run && runState(node, run)
+  // On a Run, a subflow with each counts its child Runs where its subtitle was.
+  const sub = shown?.progress ? progressText(shown.progress) : node.type === "end" && untouched ? undefined : subtitle(node)
   const failed = shown ? shown.status.kind === "failed" : !untouched && node.type === "end" && node.outcome === "failed"
   const catalog = useCatalog()
   const kind = shapeOf(node)

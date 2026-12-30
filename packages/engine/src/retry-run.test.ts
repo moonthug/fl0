@@ -225,7 +225,7 @@ describe("retrying a Run that didn't succeed", () => {
       return new Engine({ log, executors: { ...basicExecutors, script }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-retry-run-"))), sleep: async () => {} })
     }
 
-    it("carries on from the pass that failed, not from the top of the loop", async () => {
+    it("carries on from the pass that failed, with every Edge counted from 0 again", async () => {
       const f = loop()
       const e = loopEngine()
       const runId = e.start(f, {})
@@ -236,10 +236,10 @@ describe("retrying a Run that didn't succeed", () => {
       if (retried.kind !== "retrying") throw new Error(retried.reason)
       expect(await retried.done).toMatchObject({ status: "succeeded" })
 
-      expect(calls).toEqual(["build", "review", "build", "review", "review", "ship"])
+      expect(calls).toEqual(["build", "review", "build", "review", "review", "build", "review", "ship"])
       const state = new RunState(f, runId, log.read(runId))
       expect(state.traversals("review-build")).toBe(1)
-      expect(state.traversals("build-review")).toBe(2)
+      expect(state.traversals("build-review")).toBe(1)
     })
 
     it("runs an earlier Node's last pass again with --from, keeping the passes before it", async () => {
@@ -252,8 +252,99 @@ describe("retrying a Run that didn't succeed", () => {
       if (retried.kind !== "retrying") throw new Error(retried.reason)
       expect(await retried.done).toMatchObject({ status: "succeeded" })
 
-      expect(calls).toEqual(["build", "review", "build", "review", "build", "review", "ship"])
+      expect(calls).toEqual(["build", "review", "build", "review", "build", "review", "build", "review", "ship"])
       expect(new RunState(f, runId, log.read(runId)).traversals("review-build")).toBe(1)
+    })
+  })
+
+  describe("stopped by an Edge at its maxTraversals", () => {
+    // start → build → check, whose fail port sends it back to build, twice at most, and whose pass port ships.
+    const loop = (extraEdges: unknown[] = [], extraNodes: unknown[] = []) =>
+      flow([script("build"), { ...script("check"), type: "gate" }, script("ship"), ...extraNodes], [
+        { id: "s-build", from: "start", to: "build" },
+        { id: "build-check", from: "build", to: "check" },
+        { id: "check-build", from: "check", to: "build", port: "fail", maxTraversals: 2 },
+        { id: "check-ship", from: "check", to: "ship", port: "pass" },
+        ...extraEdges,
+      ])
+    const round = ["build", "check"]
+
+    // The check passes on its passOn-th time, counted across retries.
+    function loopEngine(passOn: number, costUsd = 0) {
+      let checks = 0
+      const run = async (node: FlowNode): Promise<NodeResult> => {
+        calls.push(node.id)
+        const output = node.type === "gate" ? { exitCode: ++checks >= passOn ? 0 : 1 } : {}
+
+        return { kind: "finished", output, costUsd }
+      }
+
+      return new Engine({ log, executors: { ...basicExecutors, script: { run }, gate: { run } }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-retry-run-"))), sleep: async () => {} })
+    }
+
+    it("retries from where that Edge led, and gets the loop's full rounds again", async () => {
+      const f = loop()
+      const e = loopEngine(Infinity)
+      const runId = e.start(f, {})
+      const limit = { status: "stuck", reason: "check-build reached its limit of 2" }
+      expect(await e.run(runId)).toEqual(limit)
+      expect(calls).toEqual([...round, ...round, ...round])
+      expect(e.retryable(runId)).toMatchObject({ ok: true, from: "build", limitEdge: "check-build" })
+
+      calls = []
+      const retried = await e.retry(runId, { by: "alex" })
+      if (retried.kind !== "retrying") throw new Error(retried.reason)
+      expect(retried.from).toBe("build")
+
+      expect(await retried.done).toEqual(limit)
+      expect(calls).toEqual([...round, ...round, ...round])
+      expect(new RunState(f, runId, log.read(runId)).traversals("check-build")).toBe(2)
+    })
+
+    it("does so after the Run took its failure edge, and succeeds once the loop does", async () => {
+      const f = loop([{ id: "run-tell", from: "run", to: "tell", port: "error" }], [script("tell")])
+      const e = loopEngine(6)
+      const runId = e.start(f, {})
+      expect((await e.run(runId)).status).toBe("stuck")
+      expect(e.retryable(runId)).toMatchObject({ ok: true, from: "build", limitEdge: "check-build" })
+
+      const retried = await e.retry(runId, { by: "alex" })
+      if (retried.kind !== "retrying") throw new Error(retried.reason)
+
+      expect(await retried.done).toMatchObject({ status: "succeeded" })
+      expect(calls).toEqual([...round, ...round, ...round, "tell", ...round, ...round, ...round, "ship"])
+    })
+
+    it("names the Edge when the Run needs more budget too", async () => {
+      const e = loopEngine(Infinity, 1)
+      const runId = e.start({ ...loop(), policy: { budgetUsd: 6 } } as Flow, {})
+      await e.run(runId)
+
+      expect(e.retryable(runId)).toMatchObject({ ok: false, needs: "budget", from: "build", limitEdge: "check-build" })
+    })
+
+    it("names the Edge when a human Node ran out of timeouts", async () => {
+      const ask = { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, ...at }
+      const f = flow([ask, script("nudge")], [
+        { id: "s-ask", from: "start", to: "ask" },
+        { id: "ask-nudge", from: "ask", to: "nudge", port: "timeout", maxTraversals: 1 },
+        { id: "nudge-ask", from: "nudge", to: "ask" },
+      ])
+      const e = engine({})
+      const runId = e.start(f, {})
+      await e.run(runId)
+      await e.timeout(runId, "ask")
+      expect(await e.timeout(runId, "ask")).toMatchObject({ status: "stuck" })
+
+      expect(e.retryable(runId)).toMatchObject({ ok: true, from: "nudge", limitEdge: "ask-nudge" })
+    })
+
+    it("names no Edge when a Node's failure stopped the Run", async () => {
+      const e = engine({ b: 1 })
+      const runId = e.start(abc(), {})
+      await e.run(runId)
+
+      expect(e.retryable(runId)).toEqual({ ok: true, from: "b", kept: 2 })
     })
   })
 
@@ -337,12 +428,14 @@ describe("RunState after run.retried", () => {
     expect(new RunState(f, "r", stamp(failed)).stoppedAt()).toBe("b")
   })
 
-  it("sets aside the Node retried from and keeps the traversals before it", () => {
+  it("sets aside the Node retried from and counts every Edge from 0 again", () => {
     const state = new RunState(f, "r", stamp([...failed, ev("run.retried", { from: "b", by: "alex" })]))
 
     expect(state.finished).toBe(false)
     expect(state.ready().map(n => n.id)).toEqual(["b"])
-    expect(state.traversals("a-b")).toBe(1)
+    expect(state.traversals("a-b")).toBe(0)
+    expect(state.data().edges).toMatchObject({ "a-b": { traversals: 0 } })
+    expect(state.data().nodes.a).toBeDefined()
     expect(state.data().nodes.b).toBeUndefined()
     expect(state.spentUsd).toBe(3)
     expect(state.startedNodes()).toEqual(new Set(["start", "a", "b"]))

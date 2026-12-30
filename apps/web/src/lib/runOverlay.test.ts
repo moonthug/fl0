@@ -3,12 +3,29 @@ import { describe, expect, it } from "vitest"
 import type { RunEventView } from "./runLog.ts"
 import { TAKEN_ARROW, type CanvasNode } from "./toFlow.ts"
 import type { Flow } from "@fl0/graph"
-import { applyEvent, emptyOverlay, isLive, overlayAfterRetries, overlayOf, runDurationMs, withRun } from "./runOverlay.ts"
+import { applyEvent, emptyOverlay, isLive, overlayAfterRetries, overlayOf, progressText, runDurationMs, withRun } from "./runOverlay.ts"
 
 let seq = 0
 const ev = (e: Record<string, unknown>, at = "2026-12-17T10:00:00.000Z") => ({ runId: "r1", seq: seq++, at, ...e }) as RunEventView
 
 describe("applyEvent", () => {
+  it("counts a subflow's child Runs from its log, in item order, and starts over when the Node runs again", () => {
+    const child = (index: number, runId: string, status: string) => ev({ kind: "node.log", nodeId: "each", entry: { kind: "child", index, total: 3, runId, status } })
+    const going = overlayOf("r1", [
+      ev({ kind: "node.started", nodeId: "each" }),
+      child(1, "c2", "running"), child(0, "c1", "running"), child(1, "c2", "failed"), child(0, "c1", "succeeded"), child(2, "c3", "running"),
+    ])
+
+    const progress = going.nodes.each!.progress!
+    expect(progress).toEqual({ done: 2, total: 3, failed: 1, children: [
+      { index: 0, runId: "c1", status: "succeeded" }, { index: 1, runId: "c2", status: "failed" }, { index: 2, runId: "c3", status: "running" },
+    ] })
+    expect(progressText(progress)).toBe("2/3 · 1 failed")
+    expect(progressText({ ...progress, failed: 0 })).toBe("2/3")
+    expect(applyEvent(going, ev({ kind: "node.finished", nodeId: "each", costUsd: 0 })).nodes.each!.progress).toEqual(progress)
+    expect(applyEvent(going, ev({ kind: "node.started", nodeId: "each" })).nodes.each!.progress).toBeUndefined()
+  })
+
   it("shows a Node waiting for an agent slot as queued, naming the Runs that hold them, then running once it starts", () => {
     const holders = [{ runId: "r2", flowId: "merge", nodeId: "review" }]
     const queued = overlayOf("r1", [ev({ kind: "node.queued", nodeId: "a", provider: "claude", holders })])
