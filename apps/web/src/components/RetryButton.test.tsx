@@ -90,6 +90,22 @@ describe("RetryButton", () => {
     expect(host.textContent).not.toContain("failure path")
   })
 
+  it("after a limit stop, says the default Node is where the limit stopped it and that Edge counts start again", async () => {
+    api.retryInfo.mockResolvedValue({ retryable: true, from: "build", kept: 1, limitEdge: "review-build" })
+    await open("stuck")
+
+    expect(field("From Node").value).toBe("build")
+    expect(field("From Node").options[0]!.textContent).toBe("Build · where the limit stopped it")
+    expect(host.textContent).toContain("Edge counts start again from 0")
+  })
+
+  it("after any other stop, says only where it stopped", async () => {
+    await open()
+
+    expect(field("From Node").options[0]!.textContent).toBe("Code review · where it stopped")
+    expect(host.textContent).not.toContain("Edge counts")
+  })
+
   it("after a budget stop, needs a budget above what was spent before it retries", async () => {
     api.retryInfo.mockResolvedValue({ retryable: false, from: "review", kept: 2, needs: "budget", reason: "spent its budget" })
     api.limits.mockResolvedValue({ spentUsd: 12.51, budget: { usd: 13, flowUsd: 13 }, nodes: {} })

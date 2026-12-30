@@ -7,7 +7,7 @@ import { truthy } from "./executors/basic.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { nodeInput } from "./node-input.ts"
 import { AgentSlots } from "./slots.ts"
-import { RunState, endOf, failureKindOf, workspaceOf } from "./state.ts"
+import { RunState, endOf, failureKindOf, limitReason, workspaceOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 
 // "let-go" is a run its engine stopped driving without finishing it: it stays running in the log for the next engine.
@@ -20,7 +20,8 @@ export class LetGo extends Error {}
 export type RetryRequest = { from?: string; by: string; key?: string; limits?: { budgetUsd?: number; nodes?: Record<string, NodeLimits> } }
 
 // Whether a finished Run can be retried, from which Node by default, and how many Nodes it keeps; `needs` is what it lacks, as more budget.
-export type Retryable = { ok: true; from: string; kept: number } | { ok: false; reason: string; from?: string; kept?: number; needs?: "budget" }
+// limitEdge is the Edge whose maxTraversals stopped the Run, when one did.
+export type Retryable = { ok: true; from: string; kept: number; limitEdge?: string } | { ok: false; reason: string; from?: string; kept?: number; needs?: "budget"; limitEdge?: string }
 
 // A retry going on, `done` once the Run ends again; or why it was refused, with nothing logged.
 export type Retried =
@@ -609,7 +610,7 @@ export class Engine {
 
       const traversal = state.traversals(edge.id) + 1
       if (edge.maxTraversals !== undefined && traversal > edge.maxTraversals) {
-        exhausted.push(`${edge.id} reached its limit of ${edge.maxTraversals}`)
+        exhausted.push(limitReason(edge))
         continue
       }
 
@@ -753,6 +754,8 @@ export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest
   // The Node that was next when the budget ran out never started, and is where the Run goes on; one named has to have run.
   if (from !== undefined && !state.startedNodes().has(node)) return { ok: false, reason: `${node} never started in this Run, so it can't be retried from` }
   const kept = state.keptCount(node)
+  const limitEdge = state.limitEdge()?.id
+  const where = { from: node, kept, ...(limitEdge && { limitEdge }) }
   // Weighed as the engine will weigh it once retried: with the new limits in force, and `from` about to start.
   const seq = (state.events.at(-1)?.seq ?? 0) + 1
   const after = new RunState(state.flow, state.runId, [
@@ -762,9 +765,9 @@ export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest
   ])
   const budgetUsd = after.budgetUsd
   const fromNode = state.flow.nodes.find(n => n.id === node)
-  if (state.spentUsd >= budgetUsd || (fromNode && Engine.tooLittleFor(fromNode, after))) return { ok: false, reason: `run ${id} stopped on its budget (${usd(state.spentUsd)} of ${usd(budgetUsd)} spent); add --budget to give it more`, from: node, kept, needs: "budget" }
+  if (state.spentUsd >= budgetUsd || (fromNode && Engine.tooLittleFor(fromNode, after))) return { ok: false, reason: `run ${id} stopped on its budget (${usd(state.spentUsd)} of ${usd(budgetUsd)} spent); add --budget to give it more`, ...where, needs: "budget" }
 
-  return { ok: true, from: node, kept }
+  return { ok: true, ...where }
 }
 
 const short = (runId: string) => runId.slice(0, 8)
