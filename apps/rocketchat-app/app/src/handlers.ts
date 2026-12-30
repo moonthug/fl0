@@ -65,11 +65,11 @@ export async function formView(ports: Ports, msgId: string) {
   }
 }
 
-// A submitted modal's state is { [blockId]: { [actionId]: value } }; an empty field reads as "".
+// A submitted modal's state is { [blockId]: { [actionId]: value } }; a field it leaves out reads as its prefilled value, else "".
 export function formValue(options: Options, state: unknown): Record<string, string> {
   const s = (state ?? {}) as Record<string, Record<string, unknown> | undefined>
   const fields = options.kind === "form" ? options.fields : []
-  return Object.fromEntries(fields.map(f => [f.name, typeof s[f.name]?.[f.name] === "string" ? (s[f.name]![f.name] as string) : ""]))
+  return Object.fromEntries(fields.map(f => [f.name, typeof s[f.name]?.[f.name] === "string" ? (s[f.name]![f.name] as string) : (f.value ?? "")]))
 }
 
 export const show = (value: Value) => (typeof value === "string" ? value : Object.entries(value).map(([k, v]) => `${k}: ${v}`).join(", "))

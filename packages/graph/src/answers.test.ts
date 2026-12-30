@@ -53,6 +53,20 @@ describe("readReply", () => {
       expect(readReply(prefilled, '{"og":"no"}')).toEqual({ ok: false, problem: '"og" isn\'t a field or one of the choices' })
     })
 
+    it("keeps a prefilled choice exactly, and matches a typed one exactly before ignoring case", () => {
+      const cased = { kind: "form" as const, fields: [{ name: "region", label: "Region", choices: ["US", "us"], value: "us" }] }
+
+      expect(readReply(cased, "ok")).toEqual({ ok: true, answer: { region: "us" } })
+      expect(readReply(cased, "region: US")).toEqual({ ok: true, answer: { region: "US" } })
+      expect(readReply(cased, "region: us")).toEqual({ ok: true, answer: { region: "us" } })
+    })
+
+    it("refuses a reply that gives one field two different answers, by name, label or a choice on its own", () => {
+      expect(readReply(prefilled, "Go: yes\nno")).toEqual({ ok: false, problem: "go is given two different answers" })
+      expect(readReply(prefilled, '{"go":"yes","Go":"no"}')).toEqual({ ok: false, problem: "go is given two different answers" })
+      expect(readReply(prefilled, "go: yes\nYes")).toEqual({ ok: true, answer: { title: "Fix login", go: "yes" } })
+    })
+
     it("still needs a field without a value", () => {
       expect(readReply(draft, "ok")).toEqual({ ok: false, problem: "missing note" })
       expect(readReply(draft, "title: y")).toEqual({ ok: false, problem: "missing note" })

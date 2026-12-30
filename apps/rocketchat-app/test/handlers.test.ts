@@ -117,6 +117,16 @@ describe("formView", () => {
     expect(formValue(FORM, { env: { env: "prod" }, note: { note: "today" } })).toEqual({ env: "prod", note: "today" })
     expect(formValue(FORM, { env: { env: "prod" } })).toEqual({ env: "prod", note: "" })
   })
+
+  it("reads a prefilled field the submitted state leaves out as its value, so an untouched form sends what it opened with", async () => {
+    const f = fakes()
+    const fields = [{ name: "go", label: "Go", choices: ["yes", "no"], value: "yes" }, { name: "title", label: "Title", value: "Fix login" }, { name: "note", label: "Note" }]
+    await ask(f.ports, { room: "#fl0", question: "Move it?", options: { kind: "form", fields } })
+    const { options } = (await f.ports.store.get("msg1"))!
+
+    expect(formValue(options, {})).toEqual({ go: "yes", title: "Fix login", note: "" })
+    expect(formValue(options, { title: { title: "" } })).toEqual({ go: "yes", title: "", note: "" })
+  })
 })
 
 describe("answer", () => {

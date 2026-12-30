@@ -527,6 +527,7 @@ describe("human answer options", () => {
       { path: "nodes.1.options.fields.0.value", message: 'value "maybe" is not one of the choices' },
     ])
     expect(issues(withOptions({ kind: "form", fields: [{ name: "go", label: "Go?", choices: ["yes", "no"], value: "yes" }] }))).toEqual([])
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "go", label: "Go?", choices: ["{{trigger.go}}", "no"], value: "yes" }] }))).toEqual([])
   })
 })
 

@@ -271,8 +271,9 @@ export const HumanOptions = z.discriminatedUnion("kind", [
     // A field's value is a {{…}} template rendered when the node asks, so the person edits a draft rather than typing it.
     fields: z.array(z.object({ name: z.string().min(1), label: z.string(), choices: Choices.optional(), value: z.string().optional() })).min(1).superRefine((fields, ctx) => {
       fields.forEach((f, i) => {
+        // Templated choices may render to the value, so only an all-literal field is checked here; rendering drops a value that misses.
         if (fields.findIndex(o => o.name === f.name) < i) ctx.addIssue({ code: "custom", path: [i, "name"], message: `field "${f.name}" is listed twice` })
-        if (f.choices && f.value !== undefined && !f.value.includes("{{") && !f.choices.includes(f.value)) ctx.addIssue({ code: "custom", path: [i, "value"], message: `value "${f.value}" is not one of the choices` })
+        if (f.choices && f.value !== undefined && ![f.value, ...f.choices].some(t => t.includes("{{")) && !f.choices.includes(f.value)) ctx.addIssue({ code: "custom", path: [i, "value"], message: `value "${f.value}" is not one of the choices` })
       })
     }),
   }),
