@@ -60,6 +60,26 @@ describe("a human Node and the end of its Run", () => {
     expect(of(runId, "node.finished", "ask")).toEqual([])
   })
 
+  // As fl0-ticket-to-pr's board-start → end-started beside install → … → ask: a side branch that closed before the wait began doesn't end the Run.
+  it("keeps waiting on a human Node whose wait began after another branch had already reached its End", async () => {
+    const f = flow([end("started"), script("work"), ask, end("done")], [
+      { id: "s-started", from: "start", to: "started" },
+      { id: "s-work", from: "start", to: "work" },
+      { id: "work-ask", from: "work", to: "ask" },
+      { id: "ask-done", from: "ask", to: "done", port: "answered" },
+    ])
+    const e = engine()
+    const runId = e.start(f, {})
+
+    expect((await e.run(runId)).status).toBe("waiting")
+    const seqOf = (kind: string, nodeId: string) => of(runId, kind, nodeId)[0]!.seq
+    expect(seqOf("node.finished", "started")).toBeLessThan(seqOf("node.waiting", "ask"))
+    expect(chat.closed).toEqual([])
+
+    expect(await e.answer(runId, "ask", "go")).toMatchObject({ status: "succeeded" })
+    expect(of(runId, "node.finished", "done")).toHaveLength(1)
+  })
+
   it("makes a human Node visited again wait for a new answer, not one given to its earlier wait", async () => {
     // start → ask → work → ask once more, then work → done.
     const f = flow([ask, script("work"), end("done")], [
@@ -125,17 +145,42 @@ describe("a human Node and the end of its Run", () => {
 })
 
 describe("RunState.unsettled", () => {
-  it("owes nothing for an answer its Node has finished with", () => {
-    const f = flow([ask], [{ id: "s-ask", from: "start", to: "ask" }])
-    const events = [
-      { kind: "run.started", runId: "r", flowId: "test", flowVersion: 1, trigger: {} },
-      { kind: "node.started", runId: "r", nodeId: "ask" },
-      { kind: "node.waiting", runId: "r", nodeId: "ask", until: "2027-01-02T00:00:00.000Z" },
-      { kind: "node.answered", runId: "r", nodeId: "ask", answer: "c", channel: "ui", by: "canvas" },
-      { kind: "node.finished", runId: "r", nodeId: "ask", output: { answer: "c" }, costUsd: 0, port: "answered" },
-    ].map((e, i) => ({ ...e, seq: i + 1, at: "2026-12-30T00:00:00.000Z" }))
+  const f = flow([ask, script("work")], [
+    { id: "s-ask", from: "start", to: "ask" },
+    { id: "ask-work", from: "ask", to: "work", port: "answered" },
+    { id: "work-ask", from: "work", to: "ask" },
+  ])
+  const at = (events: Record<string, unknown>[]) => events.map((e, i) => ({ runId: "r", ...e, seq: i + 1, at: "2026-12-30T00:00:00.000Z" })) as never
+  const started = { kind: "run.started", flowId: "test", flowVersion: 1, trigger: {} }
+  const waits = { kind: "node.waiting", nodeId: "ask", until: "2027-01-02T00:00:00.000Z" }
+  const answered = (answer: string) => ({ kind: "node.answered", nodeId: "ask", answer, channel: "ui", by: "canvas" })
+  const owedAnswers = (events: Record<string, unknown>[]) => new RunState(f, "r", at(events)).unsettled().flatMap(e => (e.kind === "node.answered" ? [e.answer] : []))
 
-    const owed = new RunState(f, "r", events as never).unsettled()
-    expect(owed.filter(e => e.kind === "node.answered")).toEqual([])
+  // The incident's shape, pinning what settle() can replay: answered, finished, visited again, then a second answer whose follow-on was never logged.
+  it("owes only the answer to the Node's current visit, not one its earlier visit finished with", () => {
+    const events = [
+      started,
+      { kind: "node.started", nodeId: "ask" }, waits, answered("c"),
+      { kind: "node.finished", nodeId: "ask", output: { answer: "c" }, costUsd: 0, port: "answered" },
+      { kind: "edge.taken", edgeId: "ask-work", traversal: 1 },
+      { kind: "node.started", nodeId: "work" },
+      { kind: "node.finished", nodeId: "work", output: {}, costUsd: 0, port: "out" },
+      { kind: "edge.taken", edgeId: "work-ask", traversal: 1 },
+      { kind: "node.started", nodeId: "ask" }, waits, answered("d"),
+    ]
+
+    expect(owedAnswers(events)).toEqual(["d"])
+  })
+
+  it("owes nothing for an answer its Node then finished with, or moved past to a new visit", () => {
+    const base = [started, { kind: "node.started", nodeId: "ask" }, waits, answered("c")]
+
+    expect(owedAnswers([...base, { kind: "node.finished", nodeId: "ask", output: { answer: "c" }, costUsd: 0, port: "answered" }])).toEqual([])
+    expect(owedAnswers([...base, { kind: "node.started", nodeId: "ask" }])).toEqual([])
+  })
+
+  // So a restart between an answer and its node.finished still replays it.
+  it("still owes an answer nothing followed", () => {
+    expect(owedAnswers([started, { kind: "node.started", nodeId: "ask" }, waits, answered("c")])).toEqual(["c"])
   })
 })

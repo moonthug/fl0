@@ -160,14 +160,12 @@ export class RunState {
     const last = new Map<string, Stamped>()
     for (const e of this.view) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
     const from = new Map(this.flow.edges.map(e => [e.id, e.from]))
-    const settles = (e: Stamped, owed: Stamped & { nodeId: string }) =>
-      e.kind === "run.finished" || e.kind === "run.failed-over" || (e.kind === "edge.taken" && from.get(e.edgeId) === owed.nodeId) ||
-      // An answer belongs to one wait: once its Node finished with it, or went on to a new visit, nothing more is owed.
-      (owed.kind === "node.answered" && "nodeId" in e && e.nodeId === owed.nodeId && (e.kind === "node.finished" || e.kind === "node.started" || e.kind === "node.waiting"))
+    const settles = (e: Stamped, nodeId: string) => e.kind === "run.finished" || e.kind === "run.failed-over" || (e.kind === "edge.taken" && from.get(e.edgeId) === nodeId)
 
+    // Only a Node's last event can be owed, so an answer its Node finished with, or moved past to a new visit, never is.
     return [...last.values()]
-      .filter((e): e is Of<"node.finished" | "node.failed" | "node.timed-out" | "node.answered"> => e.kind === "node.finished" || e.kind === "node.failed" || e.kind === "node.timed-out" || e.kind === "node.answered")
-      .filter(e => !this.view.some(later => later.seq > e.seq && settles(later, e)))
+      .filter(e => e.kind === "node.finished" || e.kind === "node.failed" || e.kind === "node.timed-out" || e.kind === "node.answered")
+      .filter(e => !this.view.some(later => later.seq > e.seq && settles(later, e.nodeId)))
   }
 
   ready(): FlowNode[] {
