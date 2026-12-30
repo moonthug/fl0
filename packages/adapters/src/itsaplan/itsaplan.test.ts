@@ -1272,6 +1272,36 @@ describe("a ticket that stacks on its blocker's open PR", () => {
     expect((await s.queue()).skipped).toMatchObject([{ key: "TST-2", hold: heldBy(["TST-1", "TST-3"]) }])
   })
 
+  it.each([
+    ["its PR can't be read for one look", "prs", 1],
+    ["its blockers can't be read for one look", "get_issue", 1],
+    ["its PR goes back to draft, then ready", "draft", 2],
+  ] as const)("starts the right number of Runs on a ticket already worked when %s", async (_, fault, runs) => {
+    vi.useFakeTimers()
+    let on = false
+    const s = stack(105, () => {
+      if (on && fault === "prs") throw new Error("gh: unavailable")
+      return [pr({ draft: on && fault === "draft" })]
+    })
+    const call = s.fake.client.call.bind(s.fake.client)
+    s.fake.client.call = async (tool, args) => {
+      if (on && fault === tool) throw new Error("itsaplan: unavailable")
+      return call(tool, args)
+    }
+    const fired: string[] = []
+    const trigger = s.adapter.triggers["issue.queue"]!
+    const stop = trigger.watch(trigger.config.parse({ project: "TST", intervalSec: 30 }), p => { fired.push((p as any).issue.key); return Promise.resolve() }, processMemory())
+    await vi.advanceTimersByTimeAsync(31_000)
+    expect(fired).toEqual(["TST-2"])
+    on = true
+    await vi.advanceTimersByTimeAsync(30_000)
+    on = false
+    await vi.advanceTimersByTimeAsync(60_000)
+    stop()
+
+    expect(fired).toHaveLength(runs)
+  })
+
   it("is fired by the poll and queue triggers with the branch and PR it stacks on", async () => {
     vi.useFakeTimers()
     const s = stack(105, () => [pr()], fake => fake.add({ title: "plain", priority: "low" }))

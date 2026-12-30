@@ -1405,8 +1405,8 @@ describe("a Flow changed while watching", () => {
     const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start: stubRuns().start, print: l => lines.push(l) })
     await watcher.start()
 
-    // A watcher still starting under load can miss one save, and macOS can report a folder's change seconds late, so the test saves again for up to 20s until it is told.
-    for (let i = 0; i < 400 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) {
+    // A watcher still starting under load can miss one save, so the test saves again until it is told.
+    for (let i = 0; i < 100 && !lines.some(l => l.startsWith("example-flow: now v2")); i++) {
       if (i % 10 === 0) write(example(2, { project: "OTHER" }))
       await new Promise(r => setTimeout(r, 50))
     }

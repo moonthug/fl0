@@ -198,8 +198,10 @@ export type OpenPullRequests = (head: string) => Promise<OpenPullRequest[]>
 // The blocker a ready ticket is built on, its branch and its open PR.
 export interface StacksOn { key: string; pr: number; branch: string }
 // What a blocked ticket's blockers make of it: held for a reason, or ready on top of one blocker's PR.
-type Outcome = { reason: SkipReason; stacksOn?: undefined } | { stacksOn: StacksOn; reason?: undefined }
-type Selection = { ready: Issue[]; skipped: { issue: Issue; reason: SkipReason }[]; stacks: Map<number, StacksOn> }
+// unread: held only because its blockers or their PRs couldn't be read, so it may still stack.
+type Outcome = { reason: SkipReason; unread?: boolean; stacksOn?: undefined } | { stacksOn: StacksOn; reason?: undefined; unread?: undefined }
+export type Stacked = { ready: Issue[]; stacks: Map<number, StacksOn>; unread: Set<string> }
+type Selection = Stacked & { skipped: { issue: Issue; reason: SkipReason }[] }
 // A ticket's blockers as get_issue last gave them; stacked marks one that stacked, so its links are read again before a Run starts on it.
 type Kept = { links: RawLink["issue"][]; at: number; stacked: boolean }
 
@@ -239,9 +241,9 @@ export class Plan {
   }
 
   // As ready, with the tickets that stack on a blocker's open PR, and the blocker each builds on, so a Run can start from its branch.
-  async readyWithStacks(projectKey: string, state: StateType, delegate?: string, type?: string, reviewColumn?: string): Promise<{ ready: Issue[]; stacks: Map<number, StacksOn> }> {
-    const { ready, stacks } = await this.select(projectKey, state, delegate, type, { explain: false, stack: true, reviewColumn })
-    return { ready, stacks }
+  async readyWithStacks(projectKey: string, state: StateType, delegate?: string, type?: string, reviewColumn?: string): Promise<Stacked> {
+    const { ready, stacks, unread } = await this.select(projectKey, state, delegate, type, { explain: false, stack: true, reviewColumn })
+    return { ready, stacks, unread }
   }
 
   // Each blocked ticket's blockers, read once while it stays blocked and neither it nor they change, so a poll doesn't call get_issue for every one.
@@ -279,12 +281,14 @@ export class Plan {
     const ready: Issue[] = []
     const skipped: { issue: Issue; reason: SkipReason }[] = []
     const stacks = new Map<number, StacksOn>()
+    const unread = new Set<string>()
     for (const raw of mine) {
       const issue = project.toIssue(raw)
       const label = project.labelName(raw.labelIds.find(l => hold.has(l)))
-      const outcome = blockedIds.has(raw.id) ? outcomes.get(raw.id) ?? { reason: UNKNOWN_BLOCKER } : undefined
+      const outcome = blockedIds.has(raw.id) ? outcomes.get(raw.id) ?? { reason: UNKNOWN_BLOCKER, unread: stacking } : undefined
       const reason: SkipReason | undefined = outcome?.reason
         ?? (label ? { key: `label:${label.toLowerCase()}`, text: `held by the label ${label}` } : undefined)
+      if (outcome?.unread) unread.add(issue.key)
       if (reason) skipped.push({ issue, reason })
       else {
         ready.push(issue)
@@ -292,7 +296,7 @@ export class Plan {
       }
     }
 
-    return { ready: ready.sort(byQueueOrder), skipped, stacks }
+    return { ready: ready.sort(byQueueOrder), skipped, stacks, unread }
   }
 
   // Each blocked ticket's outcome from its kept blockers, read afresh when missing; a read that fails is not kept and is tried again next poll, so it never stops the queue.
@@ -357,7 +361,8 @@ export class Plan {
 
     const branch = `fl0/${only.identifier.toLowerCase()}`
     const prs = await this.openPullRequestsFrom(branch)
-    const pr = prs?.length === 1 ? prs[0]! : undefined
+    if (!prs) return { reason, unread: true }
+    const pr = prs.length === 1 ? prs[0]! : undefined
     // A PR into another fl0/ branch is itself stacked, and stacks go one deep.
     const stackable = pr && !pr.draft && !pr.base.startsWith("fl0/")
 
