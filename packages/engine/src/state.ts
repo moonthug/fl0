@@ -138,17 +138,36 @@ export class RunState {
     return [...last.values()].flatMap(e => (e.kind === "node.waiting" && e.seq > since ? [{ nodeId: e.nodeId, until: e.until, question: e.question, ...(e.options && { options: e.options }), asks: e.asks ?? [{ channel: "ui", ref: {} }] }] : []))
   }
 
+  // The End reached while a Node still waits, if any, which finishes the Run; one reached before every wait began, as a side branch closing early, doesn't.
+  endReached(): string | undefined {
+    const ends = new Set(this.flow.nodes.filter(n => n.type === "end").map(n => n.id))
+    const waits = this.waiting().map(w => this.waitOf(w.nodeId) ?? Infinity)
+    const since = Math.max(lastRetry(this.events), Math.min(...waits))
+
+    return this.ofKind("node.finished").find(e => e.seq > since && ends.has(e.nodeId))?.nodeId
+  }
+
+  // The seq of the node.waiting the Node is waiting on now, so an answer can be bound to the wait it was given for.
+  waitOf(nodeId: string): number | undefined {
+    if (!this.waiting().some(w => w.nodeId === nodeId)) return undefined
+
+    return this.ofKind("node.waiting").findLast(e => e.nodeId === nodeId)?.seq
+  }
+
   // Results with nothing after them: none of the node's edges taken, no failure edge, no finish.
   // The engine always logs one of those next, so its process ended in between and what follows the result is still owed.
   unsettled(): Of<"node.finished" | "node.failed" | "node.timed-out" | "node.answered">[] {
     const last = new Map<string, Stamped>()
     for (const e of this.view) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
     const from = new Map(this.flow.edges.map(e => [e.id, e.from]))
-    const settles = (e: Stamped, nodeId: string) => e.kind === "run.finished" || e.kind === "run.failed-over" || (e.kind === "edge.taken" && from.get(e.edgeId) === nodeId)
+    const settles = (e: Stamped, owed: Stamped & { nodeId: string }) =>
+      e.kind === "run.finished" || e.kind === "run.failed-over" || (e.kind === "edge.taken" && from.get(e.edgeId) === owed.nodeId) ||
+      // An answer belongs to one wait: once its Node finished with it, or went on to a new visit, nothing more is owed.
+      (owed.kind === "node.answered" && "nodeId" in e && e.nodeId === owed.nodeId && (e.kind === "node.finished" || e.kind === "node.started" || e.kind === "node.waiting"))
 
     return [...last.values()]
-      .filter(e => e.kind === "node.finished" || e.kind === "node.failed" || e.kind === "node.timed-out" || e.kind === "node.answered")
-      .filter(e => !this.view.some(later => later.seq > e.seq && settles(later, e.nodeId)))
+      .filter((e): e is Of<"node.finished" | "node.failed" | "node.timed-out" | "node.answered"> => e.kind === "node.finished" || e.kind === "node.failed" || e.kind === "node.timed-out" || e.kind === "node.answered")
+      .filter(e => !this.view.some(later => later.seq > e.seq && settles(later, e)))
   }
 
   ready(): FlowNode[] {

@@ -48,8 +48,8 @@ export interface EngineOptions {
   slots?: AgentSlots
 }
 
-// Where an answer came from, and who gave it.
-export type AnswerSource = { channel?: string; by?: string }
+// Where an answer came from, who gave it, and the seq of the node.waiting it answers (left out, the wait current when answer() is called).
+export type AnswerSource = { channel?: string; by?: string; wait?: number }
 
 export type NodeScope = <T>(fn: () => T) => T
 
@@ -151,13 +151,16 @@ export class Engine {
   }
 
   // Answers a waiting node: its output is { answer, channel, by }, and a form's adds edited, its other channels are closed, and the run goes on from it.
-  // The first answer wins: a later one finds the node no longer waiting.
-  async answer(runId: string, nodeId: string, answer: HumanAnswer, signal: AbortSignal = new AbortController().signal, { channel = "ui", by = "someone" }: AnswerSource = {}): Promise<RunOutcome> {
+  // The first answer wins: a later one finds the node no longer waiting, or waiting again on a later visit, which it wasn't given for.
+  async answer(runId: string, nodeId: string, answer: HumanAnswer, signal: AbortSignal = new AbortController().signal, { channel = "ui", by = "someone", wait }: AnswerSource = {}): Promise<RunOutcome> {
     const flow = this.flowOf(runId)
+    // Read before queueing, so an answer held up behind a long drive still belongs to the wait it was given for.
+    const given = wait ?? this.state(flow, runId).waitOf(nodeId)
 
     return this.serial(runId, async () => {
-      const waiting = this.state(flow, runId).waiting().find(w => w.nodeId === nodeId)
-      if (!waiting) throw new NotWaitingError(`${nodeId} is not waiting in run ${runId}`)
+      const state = this.state(flow, runId)
+      const waiting = state.waiting().find(w => w.nodeId === nodeId)
+      if (!waiting || (given !== undefined && state.waitOf(nodeId) !== given)) throw new NotWaitingError(`${nodeId} is not waiting in run ${runId}`)
 
       return this.drive(flow, runId, signal, async () => {
         this.options.log.append({ kind: "node.answered", runId, nodeId, answer, channel, by })
@@ -171,10 +174,13 @@ export class Engine {
   // Nobody answered in time: the node takes its timeout port's edges, or else fails with cause "timeout". Does nothing once it's answered.
   async timeout(runId: string, nodeId: string, signal: AbortSignal = new AbortController().signal): Promise<RunOutcome | undefined> {
     const flow = this.flowOf(runId)
+    // A timer armed for one wait mustn't time out a later visit's.
+    const given = this.state(flow, runId).waitOf(nodeId)
 
     return this.serial(runId, async () => {
-      const waiting = this.state(flow, runId).waiting().find(w => w.nodeId === nodeId)
-      if (!waiting) return undefined
+      const state = this.state(flow, runId)
+      const waiting = state.waiting().find(w => w.nodeId === nodeId)
+      if (!waiting || (given !== undefined && state.waitOf(nodeId) !== given)) return undefined
       const node = flow.nodes.find(n => n.id === nodeId)!
       const reason = `no answer within ${node.type === "human" ? node.timeoutMin : "?"} min`
 
@@ -240,6 +246,7 @@ export class Engine {
   listen(runId: string, nodeId: string, outcome: (result: Promise<RunOutcome>) => void = () => {}, signal: AbortSignal = new AbortController().signal): () => void {
     const waiting = this.waiting(runId).find(w => w.nodeId === nodeId)
     if (!waiting) return () => {}
+    const wait = this.state(this.flowOf(runId), runId).waitOf(nodeId)
     const byChannel = new Map<string, unknown[]>()
     for (const ask of waiting.asks) byChannel.set(ask.channel, [...(byChannel.get(ask.channel) ?? []), ask.ref])
 
@@ -248,7 +255,7 @@ export class Engine {
       if (!channel) return () => {}
 
       return channel.listen(refs, (_ref, answer, by) => {
-        const result = this.answer(runId, nodeId, answer, signal, { channel: type, by })
+        const result = this.answer(runId, nodeId, answer, signal, { channel: type, by, wait })
         // Whoever gets the outcome handles a refusal; without one, a late answer is simply dropped.
         result.catch(() => {})
         outcome(result)
@@ -365,7 +372,10 @@ export class Engine {
         }
 
         const waiting = state.waiting()
-        if (waiting.length) {
+        // Reaching an End finishes the Run: a Node still waiting on another branch is closed, as stop() closes it, not left to keep it open.
+        const end = waiting.length ? state.endReached() : undefined
+        for (const w of end ? waiting : []) this.closeAsks(runId, w.nodeId, w.asks, `Run ended at ${end}`)
+        if (waiting.length && !end) {
           this.options.log.append({ kind: "run.waiting", runId, nodeIds: waiting.map(w => w.nodeId) })
 
           return { status: "waiting", reason: waiting.map(w => `${w.nodeId} is waiting until ${w.until}`).join("; ") }
