@@ -10,13 +10,25 @@ export function readReply(options: HumanOptions | undefined, text: string): Repl
   if (options.kind === "choice") return { ok: true, answer: options.choices.find(c => same(c, text)) ?? text }
   if (options.kind === "pick") return readPick(options.choices as string[], text)
 
-  // A reply of `ok` keeps every prefilled value; a field the reply leaves out keeps its own.
-  const given = same(text, "ok") ? {} : formValues(text)
+  return readForm(options.fields, text)
+}
+
+type FormField = Extract<HumanOptions, { kind: "form" }>["fields"][number]
+
+// A reply of `ok` keeps every prefilled value; a field the reply leaves out keeps its own.
+function readForm(fields: FormField[], text: string): Reply {
+  const keep = same(text, "ok")
+  const { given, unread } = keep ? { given: {}, unread: [] } : formValues(fields, text)
   const keyOf = (field: { name: string; label: string }) => Object.keys(given).find(k => same(k, field.name) || (field.label !== "" && same(k, field.label)))
-  const missing = options.fields.filter(f => keyOf(f) === undefined && f.value === undefined).map(f => f.name)
+  const missing = fields.filter(f => keyOf(f) === undefined && f.value === undefined).map(f => f.name)
   if (missing.length) return { ok: false, problem: `missing ${missing.join(", ")}` }
+  // A line that can't be read may have meant a field left on its value, so `no thanks` never passes for a prefilled yes.
+  if (unread.length && fields.some(f => keyOf(f) === undefined)) return { ok: false, problem: `"${unread[0]}" isn't a field or one of the choices` }
+
+  if (!keep && !Object.keys(given).length) return { ok: false, problem: "it names no field" }
+
   const values: Record<string, string> = {}
-  for (const field of options.fields) {
+  for (const field of fields) {
     const key = keyOf(field)
     const value = key === undefined ? field.value! : given[key]!
     const picked = field.choices ? field.choices.find(c => same(c, value)) : value
@@ -34,16 +46,30 @@ export function editedFields(options: HumanOptions | undefined, answer: HumanAns
   return options.fields.filter(f => f.value !== undefined && (answer[f.name] ?? "").trim() !== f.value.trim()).map(f => f.name)
 }
 
-function formValues(text: string): Record<string, string> {
+// The values a reply gives by field name or label, and what in it names no field.
+function formValues(fields: FormField[], text: string): { given: Record<string, string>; unread: string[] } {
+  const named = (key: string) => fields.some(f => same(key, f.name) || (f.label !== "" && same(key, f.label)))
   try {
     const json: unknown = JSON.parse(text)
-    if (typeof json === "object" && json !== null && !Array.isArray(json)) return Object.fromEntries(Object.entries(json).map(([k, v]) => [k, String(v)]))
+    if (typeof json === "object" && json !== null && !Array.isArray(json)) {
+      const given = Object.fromEntries(Object.entries(json).map(([k, v]) => [k, String(v)]))
+
+      return { given, unread: Object.keys(given).filter(k => !named(k)) }
+    }
   } catch {}
 
-  return Object.fromEntries(text.split("\n").flatMap(line => {
-    const m = /^\s*(?:[-*]\s*)?([^:]+):(.*)$/.exec(line)
-    return m ? [[m[1]!.trim(), m[2]!.trim()]] : []
-  }))
+  const given: Record<string, string> = {}
+  const unread: string[] = []
+  for (const line of text.split("\n").map(l => l.trim().replace(/^[-*]\s*/, "")).filter(Boolean)) {
+    const m = /^([^:]+):(.*)$/.exec(line)
+    // A choice sent on its own, such as `no`, answers the one field that offers it.
+    const offering = fields.filter(f => f.choices?.some(c => same(c, line)))
+    if (m && named(m[1]!)) given[m[1]!.trim()] = m[2]!.trim()
+    else if (offering.length === 1) given[offering[0]!.name] = line
+    else unread.push(line)
+  }
+
+  return { given, unread }
 }
 
 // A pick is answered with the choices' numbers or names, separated by commas or lines, or `none`.

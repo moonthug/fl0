@@ -41,6 +41,18 @@ describe("readReply", () => {
       expect(readReply(draft, "title: Fix sign-in\nnote: x")).toEqual({ ok: true, answer: { title: "Fix sign-in", go: "yes", note: "x" } })
     })
 
+    it("takes a choice sent on its own as the answer to the field that offers it", () => {
+      expect(readReply(prefilled, " No ")).toEqual({ ok: true, answer: { title: "Fix login", go: "no" } })
+      expect(readReply(prefilled, "no\ntitle: Fix sign-in")).toEqual({ ok: true, answer: { title: "Fix sign-in", go: "no" } })
+    })
+
+    it("refuses a reply with a line it can't read, rather than keep the values it may have meant to change", () => {
+      expect(readReply(prefilled, "no thanks")).toEqual({ ok: false, problem: '"no thanks" isn\'t a field or one of the choices' })
+      expect(readReply(prefilled, "og: no")).toEqual({ ok: false, problem: '"og: no" isn\'t a field or one of the choices' })
+      expect(readReply(prefilled, " ")).toEqual({ ok: false, problem: "it names no field" })
+      expect(readReply(prefilled, '{"og":"no"}')).toEqual({ ok: false, problem: '"og" isn\'t a field or one of the choices' })
+    })
+
     it("still needs a field without a value", () => {
       expect(readReply(draft, "ok")).toEqual({ ok: false, problem: "missing note" })
       expect(readReply(draft, "title: y")).toEqual({ ok: false, problem: "missing note" })
