@@ -824,6 +824,27 @@ describe("Engine", () => {
       expect(read("next")).toBe("prod")
     })
 
+    it("prefills a form field from a template, and records which fields the answer edited", async () => {
+      const draft = { id: "draft", type: "script", label: "Draft", cmd: node("console.log('Fix login')"), ...at }
+      const form = { ...ask, options: { kind: "form", fields: [{ name: "title", label: "Title", value: "{{nodes.draft.output.stdout}}" }] } }
+      const f = flow([trigger, draft, form, record("next", "{{nodes.ask.output.edited}}")], [{ id: "s-d", from: "start", to: "draft" }, { id: "d-a", from: "draft", to: "ask" }, { id: "a-n", from: "ask", to: "next" }])
+      const finished = (runId: string) => log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")
+
+      const kept = engine.start(f, {})
+      await engine.run(kept)
+      const value = (engine.waiting(kept)[0]!.options as { fields: { value: string }[] }).fields[0]!.value
+      expect(value).toContain("Fix login")
+      await engine.answer(kept, "ask", { title: value })
+      expect(finished(kept)).toMatchObject({ output: { answer: { title: value }, edited: [] } })
+      expect(read("next")).toBe("[]")
+
+      const changed = engine.start(f, {})
+      await engine.run(changed)
+      await engine.answer(changed, "ask", { title: "Fix sign-in" })
+      expect(finished(changed)).toMatchObject({ output: { answer: { title: "Fix sign-in" }, edited: ["title"] } })
+      expect(read("next")).toBe('["title"]')
+    })
+
     it("rejects an answer to a node that isn't waiting", async () => {
       const f = flow([trigger, ask], [toAsk])
       const runId = engine.start(f, {})

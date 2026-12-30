@@ -517,6 +517,18 @@ describe("human answer options", () => {
       { path: "nodes.ask.options.fields.0.choices.1", message: "unknown reference {{nodes.gone.output}}" },
     ])
   })
+
+  it("takes a field value template, checks its reference, and refuses a literal value outside the field's choices", () => {
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "title", label: "Title", value: "{{trigger.title}}" }] }))).toEqual([])
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "title", label: "Title", value: "{{nodes.nope.output.title}}" }] }))).toEqual([
+      { path: "nodes.ask.options.fields.0.value", message: "unknown reference {{nodes.nope.output.title}}" },
+    ])
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "go", label: "Go?", choices: ["yes", "no"], value: "maybe" }] }))).toEqual([
+      { path: "nodes.1.options.fields.0.value", message: 'value "maybe" is not one of the choices' },
+    ])
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "go", label: "Go?", choices: ["yes", "no"], value: "yes" }] }))).toEqual([])
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "go", label: "Go?", choices: ["{{trigger.go}}", "no"], value: "yes" }] }))).toEqual([])
+  })
 })
 
 describe("renderOptions", () => {
@@ -534,6 +546,15 @@ describe("renderOptions", () => {
 
     expect(renderOptions({ kind: "choice", choices: ["{{trigger.a}}", "A", "{{trigger.none}}", "B"] }, data)).toEqual({ kind: "choice", choices: ["A", "B"] })
     expect(renderOptions({ kind: "form", fields: [{ name: "x", label: "X", choices: ["{{trigger.none}}"] }] }, data)).toEqual({ kind: "form", fields: [{ name: "x", label: "X", choices: [] }] })
+  })
+
+  it("renders a field's value, and drops a choice field's value that isn't one of its rendered choices", () => {
+    const data = { trigger: { t: "Fix login", yes: "yes" } }
+
+    expect(renderOptions({ kind: "form", fields: [{ name: "title", label: "Title", value: "{{trigger.t}}" }, { name: "go", label: "Go", choices: ["yes", "no"], value: "{{trigger.yes}}" }] }, data))
+      .toEqual({ kind: "form", fields: [{ name: "title", label: "Title", value: "Fix login" }, { name: "go", label: "Go", choices: ["yes", "no"], value: "yes" }] })
+    expect(renderOptions({ kind: "form", fields: [{ name: "go", label: "Go", choices: ["yes", "no"], value: "{{trigger.t}}" }] }, data))
+      .toEqual({ kind: "form", fields: [{ name: "go", label: "Go", choices: ["yes", "no"] }] })
   })
 })
 

@@ -325,6 +325,16 @@ describe("comment, label, createIssue", () => {
     expect(fake.issues[0]!.description).toBe("Version: widgets@4")
   })
 
+  it("sets a ticket's title, trimmed, and leaves one that already has it alone", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "Fix login", description: "kept" })
+
+    expect(await run("setTitle", { key: "TST-1", title: " Fix sign-in " })).toMatchObject({ changed: true, issue: { key: "TST-1", title: "Fix sign-in" } })
+    expect(await run("setTitle", { key: "TST-1", title: "Fix sign-in" })).toMatchObject({ changed: false, issue: { title: "Fix sign-in" } })
+    expect(fake.calls.filter(c => c.tool === "update_issue").map(c => c.args)).toEqual([{ issueId: 1, title: "Fix sign-in" }])
+    await expect(run("setTitle", { key: "TST-1", title: " " })).rejects.toThrow()
+  })
+
   it("adds and removes labels by name, keeping the others", async () => {
     const { fake, run } = setup()
     fake.add({ title: "a", labelIds: [200, 201] })

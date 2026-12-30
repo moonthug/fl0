@@ -1,7 +1,7 @@
 {
   "id": "fl0-pick-next",
   "name": "FL0 suggest the next ticket",
-  "version": 2,
+  "version": 3,
   "policy": {
     "budgetUsd": 1.5,
     "guard": [],
@@ -147,12 +147,24 @@
           "key": "{{nodes.pick.output.key}}"
         }
       ],
-      "question": "fl0 suggests building {{nodes.pick.output.key}} ({{nodes.pick.output.title}}) next. {{nodes.pick.output.why}}\n\nMove it to Todo? yes moves it; no parks it.",
+      "question": "fl0 suggests building {{nodes.pick.output.key}} ({{nodes.pick.output.title}}) next. {{nodes.pick.output.why}}\n\nMove it to Todo? yes moves it; no parks it. If the title is off, correct it here and yes saves it to the ticket first.",
       "options": {
-        "kind": "choice",
-        "choices": [
-          "yes",
-          "no"
+        "kind": "form",
+        "fields": [
+          {
+            "name": "move",
+            "label": "Move it to Todo?",
+            "choices": [
+              "yes",
+              "no"
+            ],
+            "value": "yes"
+          },
+          {
+            "name": "title",
+            "label": "Title",
+            "value": "{{nodes.propose.output.issue.title}}"
+          }
         ]
       },
       "timeoutMin": 1440
@@ -165,12 +177,36 @@
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "nodes.ask.output.answer = \"yes\""
+      "expr": "nodes.ask.output.answer.move = \"yes\""
+    },
+    {
+      "id": "retitled",
+      "label": "Title edited?",
+      "x": 3000,
+      "y": 0,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "\"title\" in nodes.ask.output.edited and $trim(nodes.ask.output.answer.title) != \"\""
+    },
+    {
+      "id": "set-title",
+      "label": "Save the edited title",
+      "x": 3300,
+      "y": -220,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "setTitle",
+      "args": {
+        "key": "{{nodes.pick.output.key}}",
+        "title": "{{nodes.ask.output.answer.title}}"
+      }
     },
     {
       "id": "to-todo",
       "label": "Ticket to Todo",
-      "x": 3000,
+      "x": 3600,
       "y": 0,
       "join": "any",
       "type": "store",
@@ -185,7 +221,7 @@
     {
       "id": "unpropose",
       "label": "Drop the proposed label",
-      "x": 3300,
+      "x": 3900,
       "y": 0,
       "join": "any",
       "type": "store",
@@ -199,7 +235,7 @@
     {
       "id": "end-moved",
       "label": "Moved to Todo",
-      "x": 3600,
+      "x": 4200,
       "y": 0,
       "join": "any",
       "type": "end",
@@ -373,11 +409,31 @@
       "port": "timeout"
     },
     {
-      "id": "yes-to-todo",
+      "id": "yes-retitled",
       "from": "yes",
-      "to": "to-todo",
+      "to": "retitled",
       "label": "yes",
       "port": "yes"
+    },
+    {
+      "id": "retitled-set-title",
+      "from": "retitled",
+      "to": "set-title",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "retitled-to-todo",
+      "from": "retitled",
+      "to": "to-todo",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "set-title-to-todo",
+      "from": "set-title",
+      "to": "to-todo",
+      "port": "out"
     },
     {
       "id": "yes-park",
