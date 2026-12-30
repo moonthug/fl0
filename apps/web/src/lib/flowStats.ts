@@ -161,6 +161,22 @@ export function markersOf(days: Pick<DayStats, "day">[], versions: VersionStats[
   })
 }
 
+export const dayLabel = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })
+
+// What changed from the version before, in the words the versions table uses.
+export function describeMarker({ version, before }: Marker): string {
+  const went = `v${version.version} went live ${dayLabel(version.liveAt.slice(0, 10))}`
+  if (!before) return went
+  const changes = [
+    ["success", delta(version.successRate, before.successRate, false)],
+    ["cost", delta(version.avgCostUsd, before.avgCostUsd, true)],
+    ["median", delta(version.medianSec, before.medianSec, true)],
+  ] as const
+  const said = changes.flatMap(([name, d]) => (d ? [`${name} ${d.up ? "▲" : "▼"}${d.text}`] : []))
+
+  return `${went}; against v${before.version}: ${said.length ? said.join(", ") : "about the same"}`
+}
+
 export type Trend = { up: boolean; better: boolean }
 
 // Which way the last 7 days went from the 7 before; nothing without both, or with no change.

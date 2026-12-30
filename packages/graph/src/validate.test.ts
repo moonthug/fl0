@@ -1,10 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Id } from "./schema.ts"
+import { Flow, Id } from "./schema.ts"
 import { renderOptions } from "./templates.ts"
 import { ended } from "./testing.ts"
-import { issueTarget, validateFlow as validateAsIs } from "./validate.ts"
+import { issueTarget, subflowProblems, validateFlow as validateAsIs } from "./validate.ts"
 
 // A frozen format-1 Flow, so these tests keep going through the migrations however flows/bug-to-pr.json changes.
 const bugToPr = JSON.parse(readFileSync(new URL("./fixtures/bug-to-pr-format-1.json", import.meta.url), "utf8"))
@@ -517,6 +517,18 @@ describe("human answer options", () => {
       { path: "nodes.ask.options.fields.0.choices.1", message: "unknown reference {{nodes.gone.output}}" },
     ])
   })
+
+  it("takes a field value template, checks its reference, and refuses a literal value outside the field's choices", () => {
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "title", label: "Title", value: "{{trigger.title}}" }] }))).toEqual([])
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "title", label: "Title", value: "{{nodes.nope.output.title}}" }] }))).toEqual([
+      { path: "nodes.ask.options.fields.0.value", message: "unknown reference {{nodes.nope.output.title}}" },
+    ])
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "go", label: "Go?", choices: ["yes", "no"], value: "maybe" }] }))).toEqual([
+      { path: "nodes.1.options.fields.0.value", message: 'value "maybe" is not one of the choices' },
+    ])
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "go", label: "Go?", choices: ["yes", "no"], value: "yes" }] }))).toEqual([])
+    expect(issues(withOptions({ kind: "form", fields: [{ name: "go", label: "Go?", choices: ["{{trigger.go}}", "no"], value: "yes" }] }))).toEqual([])
+  })
 })
 
 describe("renderOptions", () => {
@@ -534,6 +546,15 @@ describe("renderOptions", () => {
 
     expect(renderOptions({ kind: "choice", choices: ["{{trigger.a}}", "A", "{{trigger.none}}", "B"] }, data)).toEqual({ kind: "choice", choices: ["A", "B"] })
     expect(renderOptions({ kind: "form", fields: [{ name: "x", label: "X", choices: ["{{trigger.none}}"] }] }, data)).toEqual({ kind: "form", fields: [{ name: "x", label: "X", choices: [] }] })
+  })
+
+  it("renders a field's value, and drops a choice field's value that isn't one of its rendered choices", () => {
+    const data = { trigger: { t: "Fix login", yes: "yes" } }
+
+    expect(renderOptions({ kind: "form", fields: [{ name: "title", label: "Title", value: "{{trigger.t}}" }, { name: "go", label: "Go", choices: ["yes", "no"], value: "{{trigger.yes}}" }] }, data))
+      .toEqual({ kind: "form", fields: [{ name: "title", label: "Title", value: "Fix login" }, { name: "go", label: "Go", choices: ["yes", "no"], value: "yes" }] })
+    expect(renderOptions({ kind: "form", fields: [{ name: "go", label: "Go", choices: ["yes", "no"], value: "{{trigger.t}}" }] }, data))
+      .toEqual({ kind: "form", fields: [{ name: "go", label: "Go", choices: ["yes", "no"] }] })
   })
 })
 
@@ -646,6 +667,46 @@ describe("subflow input references", () => {
       { path: "nodes.sub.input.path", message: "unknown reference {{item.path}}" },
       { path: "nodes.sub.input.from", message: "unknown reference {{nodes.nope.output}}" },
     ])
+  })
+
+  it("takes concurrency and toleratedFailures with each", () => {
+    expect(issues(withSub({ each: "trigger.files", concurrency: 2, toleratedFailures: 3 }))).toEqual([])
+    expect(issues(withSub({ each: "trigger.files", toleratedFailures: "20%" }))).toEqual([])
+  })
+
+  it("reports concurrency or toleratedFailures without each", () => {
+    expect(issues(withSub({ concurrency: 2, toleratedFailures: 1 }))).toEqual([
+      { path: "nodes.sub.concurrency", message: "sub: concurrency only works with each" },
+      { path: "nodes.sub.toleratedFailures", message: "sub: toleratedFailures only works with each" },
+    ])
+  })
+
+  it("reports a tolerated percentage over 100%", () => {
+    expect(issues(withSub({ each: "trigger.files", toleratedFailures: "150%" }))).toEqual([
+      { path: "nodes.sub.toleratedFailures", message: "sub: toleratedFailures can't be over 100%" },
+    ])
+  })
+})
+
+describe("subflowProblems", () => {
+  const flowOf = (id: string, nodes: unknown[], workspace?: unknown) => Flow.parse({
+    id, name: id, version: 1, policy: { budgetUsd: 1 }, ...(workspace !== undefined && { workspace }),
+    nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }, ...nodes],
+    edges: [],
+  })
+  const sub = (fields: Record<string, unknown>) => ({ id: "sub", type: "subflow", label: "Sub", flow: "child", each: "trigger.items", x: 0, y: 0, ...fields })
+
+  it("refuses concurrency over 1 on a child that works in its parent's workspace", () => {
+    const child = flowOf("child", [], { type: "inherit" })
+
+    expect(subflowProblems([flowOf("parent", [sub({ concurrency: 2 })]), child])).toEqual([
+      { path: "parent nodes.sub.concurrency", message: `"child" works in its parent's workspace, so its child Runs can't go side by side` },
+    ])
+    expect(subflowProblems([flowOf("parent", [sub({ concurrency: 1 })]), child])).toEqual([])
+  })
+
+  it("lets a child with its own workspace go side by side", () => {
+    expect(subflowProblems([flowOf("parent", [sub({ concurrency: 4 })]), flowOf("child", [])])).toEqual([])
   })
 })
 

@@ -97,6 +97,14 @@ describe("Palette miniatures", () => {
   it.each(NODE_TYPES)("dashes no %s", type => expect(shape(type)).not.toContain("stroke-dasharray"))
 })
 
+describe("Palette's decision entry", () => {
+  it("is the only one for every kind of decision, a switch included", () => {
+    expect(markup.match(/aria-label="Add \w+ node"/g)).toHaveLength(NODE_TYPES.length)
+    expect(markup).not.toContain('aria-label="Add switch node"')
+    expect(row("decision")).toContain("switch or judge")
+  })
+})
+
 describe("Palette's End entry", () => {
   it("adds an End, which closes a branch", () => {
     expect(NODE_TYPES).toContain("end")

@@ -1,11 +1,10 @@
 import { FileDiff, Move, ShieldCheck } from "lucide-react"
 import { Fragment, useState } from "react"
 import { keyedEdges, type FieldChange, type Flow, type FlowDiff, type FlowEdge, type FlowNode } from "@fl0/graph"
-import { useCatalog } from "../lib/catalog.ts"
 import { summary } from "../lib/versions.ts"
-import { NodeIcon } from "../nodes/icons.tsx"
 import { GLYPH, STATE_BADGE } from "../lib/diffStyle.ts"
 import { shown } from "./CompareCanvas.tsx"
+import { nodeIn, NodeName } from "./NodeName.tsx"
 import { TextDiff } from "./TextDiff.tsx"
 
 type Props = { diff: FlowDiff; before: Flow; after: Flow; beforeLabel: string; afterLabel: string }
@@ -53,11 +52,10 @@ export function VersionDiffSummary({ diff, before, after, beforeLabel, afterLabe
 type Row = { id: string; state: "added" | "removed" | "changed"; subject: React.ReactNode; field: string; change?: FieldChange; before?: unknown; after?: unknown }
 
 function ChangeTable({ diff, before, after, beforeLabel, afterLabel }: Props) {
-  const catalog = useCatalog()
   const [open, setOpen] = useState<string>()
-  const label = (id: string) => after.nodes.find(n => n.id === id)?.label ?? before.nodes.find(n => n.id === id)?.label ?? id
-  const node = (n: FlowNode) => <span className="flex items-center gap-1"><NodeIcon node={n} catalog={catalog} className="size-4 shrink-0" /><b>{n.label}</b><span className="opacity-60">{n.type}</span></span>
-  const edge = (e: FlowEdge) => <span>{label(e.from)}{e.port ? ` ${e.port}` : ""} → {label(e.to)}</span>
+  const named = (id: string) => <NodeName {...(nodeIn(after)(id) ?? nodeIn(before)(id) ?? { label: id })} />
+  const node = (n: FlowNode) => <span className="flex items-center gap-1"><NodeName label={n.label} type={n.type} node={n} /><span className="opacity-60">{n.type}</span></span>
+  const edge = (e: FlowEdge) => <span>{named(e.from)}{e.port ? ` ${e.port}` : ""} → {named(e.to)}</span>
   const edgeByKey = keyedEdges(after)
 
   const rows: Row[] = [

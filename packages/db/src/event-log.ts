@@ -1,9 +1,10 @@
-import { and, asc, desc, eq, gt, gte, inArray, lt, max, sql, type SQL } from "drizzle-orm"
+import { and, asc, desc, eq, gt, gte, inArray, lt, max, or, sql, type SQL } from "drizzle-orm"
 import { Listeners, type EventLog, type Listener, type RunEvent, type RunParent, type RunStatus, type Stamped } from "@fl0/engine"
 import type { Db } from "./client.ts"
 import { decodeCursor, encodeCursor, isWhole, pageOf, type Page, type PageAsk } from "./page.ts"
 import { catchUpRuns, lastEventSeq, runStatsRows } from "./runs-table.ts"
 import { events, runs, runsSeen } from "./schema.ts"
+import { contains } from "./watcher-lines.ts"
 
 export type RunSummary = {
   id: string
@@ -30,7 +31,8 @@ export type ChildEnd = { endNodeId?: string; endReason?: string; pr?: number }
 
 // What narrows the Runs listed, in the query, so a filtered page doesn't summarise every Run; runId matches by prefix, runIds exactly.
 // before and since bound when a Run started, in epoch ms: before leaves its own instant out, since keeps it.
-export type RunFilter = { flowId?: string; flowVersion?: number; runId?: string; runIds?: string[]; before?: number; since?: number; status?: string[] }
+// q's words must each be in the Run's subject, id or Flow id, or in its Flow's name where flowNames gives one by id.
+export type RunFilter = { q?: string; flowNames?: Record<string, string>; flowId?: string; flowVersion?: number; runId?: string; runIds?: string[]; before?: number; since?: number; status?: string[] }
 
 // A listed Run and the cursor that resumes the list after it.
 export type RunAt = { run: RunSummary; cursor: string }
@@ -43,6 +45,14 @@ const runCursor = (seq: number) => encodeCursor({ s: seq })
 const runSeq = (cursor: string) => decodeCursor<{ s: number }>(cursor, (k): k is { s: number } => isWhole(k.s)).s
 const sinceToken = (seq: number) => encodeCursor({ e: seq })
 const sinceSeq = (token: string) => decodeCursor<{ e: number }>(token, (k): k is { e: number } => isWhole(k.e)).e
+
+const wordsOf = (q = "") => q.toLowerCase().split(/\s+/).filter(Boolean)
+
+function holds(word: string, flowNames: Record<string, string> = {}): SQL | undefined {
+  const named = Object.keys(flowNames).filter(id => flowNames[id]!.toLowerCase().includes(word))
+
+  return or(...[runs.subject, runs.id, runs.flowId].map(column => sql`lower(${column}) like ${contains(word)} escape '\\'`), named.length ? inArray(runs.flowId, named) : undefined)
+}
 
 type RunRow = typeof runs.$inferSelect
 
@@ -170,7 +180,7 @@ export class SqliteEventLog implements EventLog {
       .where(eq(runs.flowId, flowId)).groupBy(runs.flowVersion, runs.flowHash).all()
   }
 
-  private select({ flowId, flowVersion, runId, runIds, before, since, status }: RunFilter, { below, limit }: { below?: number; limit?: number } = {}): RunRow[] {
+  private select({ q, flowNames, flowId, flowVersion, runId, runIds, before, since, status }: RunFilter, { below, limit }: { below?: number; limit?: number } = {}): RunRow[] {
     this.catchUp()
     if (runIds && !runIds.length) return []
     if (status && !status.length) return []
@@ -184,6 +194,7 @@ export class SqliteEventLog implements EventLog {
       since !== undefined && gte(runs.startedAt, new Date(since).toISOString()),
       status !== undefined && inArray(runs.status, status),
       below !== undefined && lt(runs.startedSeq, below),
+      ...wordsOf(q).map(word => holds(word, flowNames)),
     ].filter((w): w is SQL => Boolean(w))
     const query = this.db.select().from(runs).where(and(...where)).orderBy(desc(runs.startedSeq))
 
@@ -222,6 +233,19 @@ export class SqliteEventLog implements EventLog {
     return new Map(this.db.select({ id: runs.id, spentUsd: runs.spentUsd, budgetUsd: runs.budgetUsd }).from(runs).where(mine).all().map(({ id, spentUsd, budgetUsd }) =>
       // Rounded, as sums of floats drift.
       [id, { spentUsd: Math.round(spentUsd * 1e6) / 1e6, ...(budgetUsd !== null && { budgetUsd }) }]))
+  }
+
+  // When each Run last logged anything, and how many times it was retried, a Run never retried left without a count.
+  activity(runIds: string[]): Map<string, { lastEventAt: string; retries?: number }> {
+    if (!runIds.length) return new Map()
+    const last = this.db.select({ seq: max(events.seq) }).from(events).where(inArray(events.runId, runIds)).groupBy(events.runId)
+    const retries = new Map(this.db.select({ runId: events.runId, count: sql<number>`count(*)` }).from(events).where(eq(events.kind, "run.retried")).groupBy(events.runId).all().map(r => [r.runId, r.count]))
+
+    return new Map(this.db.select({ runId: events.runId, at: events.at }).from(events).where(inArray(events.seq, last)).all().map(({ runId, at }) => {
+      const count = retries.get(runId)
+
+      return [runId, { lastEventAt: at, ...(count && { retries: count }) }]
+    }))
   }
 
   // The Runs with any event of these kinds, such as a failed Node, so a level filter reads only the Runs it may show; runIds bounds the search.

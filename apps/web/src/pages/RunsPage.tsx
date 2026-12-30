@@ -35,8 +35,11 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
   const [flows, setFlows] = useState<FlowSummary[]>([])
   // A compare's two Runs are its ticks, A and B, even when it came straight from a link.
   const [ticked, setTicked] = useState<string[]>(compare ?? [])
+  const [picking, setPicking] = useState(Boolean(compare))
   useEffect(() => {
-    if (compare) setTicked(compare)
+    if (!compare) return
+    setTicked(compare)
+    setPicking(true)
   }, [compare?.[0], compare?.[1]])
   // Two at most: a third tick lets go of the oldest.
   const tick = (id: string) => setTicked(t => (t.includes(id) ? t.filter(x => x !== id) : [...t, id].slice(-2)))
@@ -66,18 +69,25 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
     return () => { live = false }
   }, [runId, exact, loading, failing, include])
 
-  // One Flow's Runs may lie past the pages read, so its own newest are read too; an ending is only ever that of a Run that didn't succeed.
-  const { flow, ending } = filter ?? {}
-  const narrowed = useMemo(() => (flow ? { flow, ...(ending && { status: ENDED_BADLY }) } : undefined), [flow, ending])
+  // The Runs narrowed to may lie past the pages read, so their own newest are read too; an ending is only ever that of a Run that didn't succeed.
+  const { flow, ending, find, status, days, ...logsOwn } = filter ?? {}
+  const statuses = status?.flatMap(s => (s === "running" ? ["running", "waiting"] : [s])).join()
+  const narrowed = useMemo(() => {
+    const only = statuses?.split(",") ?? (ending ? ENDED_BADLY : undefined)
+    const query = { ...(flow && { flow }), ...(only && { status: only }), ...(find && { q: find }), ...(days && days !== "all" && { days }) }
+
+    return Object.keys(query).length ? query : undefined
+  }, [flow, ending, statuses, find, days])
   const moreNarrowed = narrowed && flowPages[flowRunsKey(narrowed)]
   useEffect(() => {
     if (narrowed && moreNarrowed === undefined && !loading) loadFlow(narrowed)
   }, [narrowed, moreNarrowed, loading, failing, loadFlow])
 
   // The Logs share the list's Flow; a Run picked from them is picked on the page, so none is kept here.
-  const { ending: _ending, days, ...logsFilter } = filter ?? {}
+  const logsFilter: LogsFilter = { ...(flow && { flow }), ...logsOwn }
+  const listOwn = { ...(find && { find }), ...(status && { status }), ...(days && { days }) }
   const onLogsFilter = ({ run: _run, ...logs }: LogsFilter) => {
-    const next: RunsFilter = { ...logs, ...(logs.flow && filter?.flow === logs.flow && { ...(ending && { ending }), ...(days && { days }) }) }
+    const next: RunsFilter = { ...logs, ...listOwn, ...(ending && logs.flow === flow && { ending }) }
     onFilter(Object.keys(next).length ? next : undefined)
   }
   // The Logs' filters, for the picked Run's Logs tab to start on; they stay in the URL, so a reload or a shared link shows the same.
@@ -94,7 +104,6 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
   }
 
   // The list sets only its own filters, so the Logs' own are kept across it.
-  const { flow: _flow, ...logsOwn } = logsFilter
   const onListFilter = (list: RunsFilter | undefined) => {
     const next: RunsFilter = { ...list, ...logsOwn }
     onFilter(Object.keys(next).length ? next : undefined)
@@ -104,10 +113,12 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
   const flowsTicked = new Set(ticked.map(id => runs.find(r => r.id === id)?.flowId))
   const differentFlows = ticked.length === 2 && flowsTicked.size > 1
 
-  const header = (
-    <div className="flex min-h-12 items-center gap-2 border-b border-base-300 bg-base-300/40 px-3 py-2 text-sm">
+  const stopPicking = () => { setPicking(false); setTicked([]) }
+
+  const header = picking && (
+    <div className="flex min-h-12 items-center gap-2 border-b border-base-300 bg-base-300/40 px-3 py-2 text-sm" data-compare-bar>
       {ticked.length === 0
-        ? <span className="text-xs text-base-content/50">Tick two Runs to compare</span>
+        ? <span className="text-xs text-base-content/60">Tick two Runs of one Flow</span>
         : (
           <>
             <span className="font-semibold">{ticked.length} ticked</span>
@@ -140,8 +151,8 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
 
       <main className="flex min-h-0 flex-1">
         {loading
-          ? <aside className="grid w-80 shrink-0 place-items-center border-r border-base-300 bg-base-200" aria-label="Runs"><span className="loading loading-spinner" /></aside>
-          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={tick} header={header} filter={filter} onFilter={onListFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} />}
+          ? <aside className="grid w-110 max-w-[40vw] shrink-0 place-items-center border-r border-base-300 bg-base-200" aria-label="Runs"><span className="loading loading-spinner" /></aside>
+          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={picking ? tick : undefined} comparing={picking} onCompare={() => (picking ? stopPicking() : setPicking(true))} header={header} filter={filter} onFilter={onListFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} />}
         <section className="flex min-w-0 flex-1">
           {compare && <RunCompare key={compare.join("/")} ids={compare} tab={tab} onTab={onTab} onClose={() => onCompare(undefined)} />}
           {!compare && run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} flowName={flowNames[run.flowId]} logs={runLogs} onLogs={onRunLogs} onNode={onNode} onClose={() => onSelect(undefined)}

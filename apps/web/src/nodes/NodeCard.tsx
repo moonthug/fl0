@@ -1,15 +1,15 @@
-import type { CSSProperties } from "react"
-import { Handle, Position, useNodeConnections, type NodeProps } from "@xyflow/react"
-import { PORTS, type FlowNode, type NodeType, type Port } from "@fl0/graph"
+import { useEffect, type CSSProperties } from "react"
+import { Handle, Position, useNodeConnections, useUpdateNodeInternals, type NodeProps } from "@xyflow/react"
+import { OTHERWISE, PORTS, portsOf, type FlowNode, type NodeType, type Port } from "@fl0/graph"
 import { handleClass, NO_TOP, usedPorts } from "../lib/ports.ts"
-import type { NodeRunState } from "../lib/runOverlay.ts"
+import { progressText, type NodeRunState } from "../lib/runOverlay.ts"
 import type { StepNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { NodeChip } from "./icons.tsx"
 import { DiffMark } from "../components/DiffMark.tsx"
 import { BRANCH_AT, DIAMOND_LOOP } from "./handles.ts"
 import { NodeShape } from "./NodeShape.tsx"
-import { CORNER, PIP_RADIUS, SHAPES, TIMEOUT_AT, face, fit, nodeSize, pipAt, sideInset, type Size, type ShapeKind } from "./shapes.ts"
+import { CORNER, PIP_RADIUS, ROW, TIMEOUT_AT, face, fit, nodeSize, pipAt, rowTop, shapeOf, sideInset, type Size, type ShapeKind } from "./shapes.ts"
 import { subtitle } from "./subtitle.ts"
 
 const percent = (share: number) => `${share * 100}%`
@@ -43,28 +43,36 @@ const UNSEEN = "handle-unseen"
 export function NodeCard({ id, data: { node, invalid, run, limited = [], untouched = false, diff }, selected }: NodeProps<StepNode>) {
   // The no port has a handle at the top and one at the bottom; only the one its edge uses is drawn.
   const noAtTop = useNodeConnections({ id, handleType: "source", handleId: NO_TOP }).length > 0
-  const used = usedPorts(node.type, useNodeConnections({ id, handleType: "source" }).map(c => c.sourceHandle))
+  const used = usedPorts(node, useNodeConnections({ id, handleType: "source" }).map(c => c.sourceHandle))
   const loopsOut = useNodeConnections({ id, handleType: "source", handleId: "loop-out" }).length > 0
   const loopsIn = useNodeConnections({ id, handleType: "target", handleId: "loop-in" }).length > 0
   const loopOut = loopsOut ? undefined : UNSEEN
   const loopIn = loopsIn ? "handle-in" : UNSEEN
   const skills = node.type === "agent" ? node.skills : []
   // An End the Run never reached has no outcome yet, so it shows its type word, not a design-time result.
-  const sub = node.type === "end" && untouched ? undefined : subtitle(node)
   const shown = run && runState(node, run)
+  // On a Run, a subflow with each counts its child Runs where its subtitle was.
+  const sub = shown?.progress ? progressText(shown.progress) : node.type === "end" && untouched ? undefined : subtitle(node)
   const failed = shown ? shown.status.kind === "failed" : !untouched && node.type === "end" && node.outcome === "failed"
   const catalog = useCatalog()
-  const { kind } = SHAPES[node.type]
+  const kind = shapeOf(node)
+  const ports = portsOf(node)
+  // React Flow finds a Node's handles again only when it changes size, so a case renamed or moved would lose its edge.
+  const remeasure = useUpdateNodeInternals()
+  const rows = kind === "switch" ? JSON.stringify(ports.map(p => p.id)) : ""
+  useEffect(() => { if (rows) remeasure(id) }, [remeasure, id, rows])
+
   const box = nodeSize(node)
-  const { chip, text, centred } = face(kind, box.height)
-  const clamp = CLAMP[fit(kind, node.label).lines]
+  const { height, lines } = fit(kind, node.label)
+  const { chip, text, centred } = face(kind, height)
+  const clamp = CLAMP[lines]
   const inset = sideInset(kind, box)
   // A decision's name moves under its diamond while its no leaves from the top, where the name would be.
   const name = centred && noAtTop ? { ...text, top: box.height - text.top - text.height } : text
 
   return (
     <div className="relative" style={{ width: box.width, height: box.height }}>
-      <NodeShape type={node.type} width={box.width} height={box.height} stroke={node.type === "end" ? END_STROKE : STROKE} radius={CORNER[node.type]} selected={selected} invalid={invalid} failed={failed} running={shown?.status.kind === "running"} className="absolute inset-0" />
+      <NodeShape type={node.type} kind={kind} width={box.width} height={box.height} stroke={node.type === "end" ? END_STROKE : STROKE} radius={CORNER[node.type]} selected={selected} invalid={invalid} failed={failed} running={shown?.status.kind === "running"} className="absolute inset-0" />
 
       {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} className="handle-in" />}
 
@@ -78,19 +86,24 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
             <h3 title={node.label} className={`${clamp} text-[13px] leading-[15px] font-semibold break-words text-base-content`}>{node.label}</h3>
             {sub ? <span className="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]">{sub}</span> : (
               <div className="flex items-center gap-1 overflow-hidden whitespace-nowrap">
-                <span className={TYPE_WORD[node.type]}>{node.type}</span>
+                <span className={TYPE_WORD[node.type]}>{kind === "switch" ? "switch" : node.type}</span>
                 {skills.map(s => <span key={s} className="inline-flex h-[14px] items-center rounded-[4px] bg-[#2a2a32] px-1 text-[10px] text-[#cfd2ff]">{s}</span>)}
               </div>
             )}
           </>
         )}
       </div>
+      {kind === "switch" && ports.map((port, i) => (
+        <div key={port.id} data-testid="switch-row" title={port.id} className={`node-text absolute inset-x-0 flex items-center justify-end border-t border-node-decision/25 pr-3 pl-4 text-xs ${port.id === OTHERWISE ? "text-base-content/50 italic" : "text-base-content"}`} style={{ top: rowTop(node, i), height: ROW }}>
+          <span className="truncate">{port.label}</span>
+        </div>
+      ))}
       {/* Over the corner and out of the text, so a Node is the same size before and during a Run. */}
       {shown && <RunPip run={shown} kind={kind} box={box} />}
       {diff && <DiffMark state={diff} radius={CORNER[node.type] ?? 8} />}
 
       {/* An End has no way out, so no loop either. */}
-      {node.type === "end" ? null : node.type === "decision" ? (
+      {node.type === "end" ? null : kind === "decision" ? (
         <>
           {/* The loop handles sit on the diamond's lower edges, so they stay clear of the no port at its bottom point. */}
           <Handle id="loop-out" type="source" position={Position.Bottom} style={LOOP_OUT_ON_DIAMOND} className={loopOut} />
@@ -102,9 +115,10 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
           <Handle id="loop-in" type="target" position={Position.Bottom} className={loopIn} />
         </>
       )}
-      {PORTS[node.type].map((port, i) => <PortHandle key={port.id} port={port} unseen={noAtTop && node.type === "decision" && port.id === "no"} unused={!used.has(port.id)} limited={limited.includes(port.id)} named={PORTS[node.type].length > 1} {...placement(node, port, i, inset)} />)}
+      {/* A switch names each port in its row. */}
+      {ports.map((port, i) => <PortHandle key={port.id} port={port} unseen={noAtTop && kind === "decision" && port.id === "no"} unused={!used.has(port.id)} limited={limited.includes(port.id)} named={kind !== "switch" && ports.length > 1} {...placement(node, port, i, inset)} />)}
       {/* The no port faces its target, so it has a second handle at the top; toFlow picks between them, and the name goes with the one drawn. */}
-      {node.type === "decision" && <PortHandle id={NO_TOP} port={PORTS.decision[1]!} position={Position.Top} unseen={!noAtTop} unused={!used.has("no")} limited={limited.includes(NO_TOP)} />}
+      {kind === "decision" && <PortHandle id={NO_TOP} port={PORTS.decision[1]!} position={Position.Top} unseen={!noAtTop} unused={!used.has("no")} limited={limited.includes(NO_TOP)} />}
     </div>
   )
 }
@@ -214,6 +228,7 @@ type Placement = { position: Position; style?: CSSProperties }
 
 // The first port leaves right, as the Flow reads; a branch's other way goes down, a timeout up.
 function placement(node: FlowNode, port: Port, index: number, inset: number): Placement {
+  if (shapeOf(node) === "switch") return { position: Position.Right, style: { top: rowTop(node, index) + ROW / 2 } }
   if (index === 0) return { position: Position.Right, style: { right: inset } }
   // Off the top centre, where its name would sit on the Node's own.
   if (port.kind === "timeout") return { position: Position.Top, style: { left: percent(TIMEOUT_AT) } }

@@ -33,7 +33,7 @@ const blurb: Record<NodeType, string> = {
   agent: "Claude works a prompt",
   script: "Runs a command",
   gate: "A command that must pass",
-  decision: "Picks the next Edge",
+  decision: "Yes/no, switch or judge",
   store: "Reads or writes an Adapter",
   human: "Asks a person",
   subflow: "Runs another Flow",

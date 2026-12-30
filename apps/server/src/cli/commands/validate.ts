@@ -1,3 +1,4 @@
+import { subflowProblems } from "@fl0/graph"
 import { config } from "../../config/load.ts"
 import { limitsProblems, offProblems } from "../../config/limits-problems.ts"
 import { flowsDir } from "../../paths.ts"
@@ -28,7 +29,14 @@ export async function validate(files: string[]): Promise<number> {
     for (const problem of problems) console.log(`    ${problem.path}: ${problem.message}`)
   }
 
-  return entries.every(e => e.ok) && !problems.length ? 0 : 1
+  // A subflow node's child is another Flow, so it too is checked only across the whole folder.
+  const subflows = files.length ? [] : subflowProblems(flows)
+  if (subflows.length) {
+    console.log("✗ subflows")
+    for (const problem of subflows) console.log(`    ${problem.path}: ${problem.message}`)
+  }
+
+  return entries.every(e => e.ok) && !problems.length && !subflows.length ? 0 : 1
 }
 
 export const validateCommand: CliCommand = {

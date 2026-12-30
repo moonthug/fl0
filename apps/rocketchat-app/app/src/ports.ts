@@ -1,5 +1,5 @@
 // What the handlers need from Rocket.Chat, so they can be tested without the Apps-Engine.
-export type Options = { kind: "choice"; choices: string[] } | { kind: "form"; fields: { name: string; label: string; choices?: string[] }[] }
+export type Options = { kind: "choice"; choices: string[] } | { kind: "form"; fields: { name: string; label: string; choices?: string[]; value?: string }[] }
 export type Value = string | Record<string, string>
 export type Block = Record<string, unknown>
 

@@ -223,8 +223,8 @@ describe("flowStats trends", () => {
   it("gives each day's Runs, average cost and success rate, null on a day with none finished", () => {
     const beta = statsOfRows([run("a", 0, { costUsd: 2 }), run("b", 0, { status: "failed" }), run("c", 2, { status: "running", finishedAt: undefined })])
     expect(beta.daily).toHaveLength(7)
-    expect(beta.daily.at(-1)).toMatchObject({ day: "2026-12-21", runs: 2, avgCostUsd: 1.5, successRate: 0.5 })
-    expect(beta.daily.at(-3)).toMatchObject({ day: "2026-12-19", runs: 1, successRate: null })
+    expect(beta.daily.at(-1)).toMatchObject({ day: "2026-12-21", runs: 2, finished: 2, avgCostUsd: 1.5, successRate: 0.5 })
+    expect(beta.daily.at(-3)).toMatchObject({ day: "2026-12-19", runs: 1, finished: 0, successRate: null })
     expect(beta.daily[0]).toMatchObject({ day: "2026-12-15", runs: 0, avgCostUsd: null, successRate: null })
   })
 

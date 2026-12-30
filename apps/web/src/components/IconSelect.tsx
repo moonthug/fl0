@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react"
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { useCatalog } from "../lib/catalog.ts"
 import { AdapterGlyph, ProviderGlyph, SourceGlyph } from "../nodes/icons.tsx"
+import { NodeName, type NamedNode } from "./NodeName.tsx"
 
 type Props = {
   id: string
@@ -13,6 +14,8 @@ type Props = {
 }
 
 const SIZE = 16
+const GAP = 4
+const MAX_HEIGHT = 288
 
 // A trigger's or store's adapter, each with its own icon from the catalog.
 export function AdapterSelect(props: Props) {
@@ -31,13 +34,38 @@ export function ProviderSelect(props: Props) {
   return <IconSelect {...props} glyph={provider => <ProviderGlyph provider={provider} size={SIZE} className="shrink-0" />} />
 }
 
+type NodeSelectProps = Pick<Props, "id" | "value" | "onChange"> & {
+  label: string
+  nodes: (NamedNode & { id: string; note?: string })[]
+}
+
+// A Node of the Flow, each by its icon and name, with a note beside it where there is one.
+export function NodeSelect({ nodes, ...props }: NodeSelectProps) {
+  const show = (id: string) => {
+    const { note, ...node } = nodes.find(n => n.id === id) ?? { label: id, note: undefined }
+
+    return <><NodeName {...node} bare className="min-w-0" />{note && <span className="shrink-0 text-xs font-normal text-base-content/60">{note}</span>}</>
+  }
+
+  return <IconSelect {...props} options={nodes.map(n => n.id)} show={show} />
+}
+
 type Choice = { value: string; text: string }
 
 // A native select can't draw an icon in its options, so these get a listbox of their own.
-function IconSelect({ id, value, options, none, invalid, onChange, glyph }: Props & { glyph(value: string): ReactNode }) {
+type IconSelectProps = Props & {
+  // The control's name, where no <label> points at its id.
+  label?: string
+  glyph?(value: string): ReactNode
+  // Draws the whole choice, in place of its icon and text.
+  show?(value: string): ReactNode
+}
+
+function IconSelect({ id, label, value, options, none, invalid, onChange, glyph, show: draw }: IconSelectProps) {
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
   const box = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLUListElement>(null)
   const listId = useId()
 
   const choices: Choice[] = [
@@ -58,6 +86,33 @@ function IconSelect({ id, value, options, none, invalid, onChange, glyph }: Prop
     return () => document.removeEventListener("pointerdown", onDown)
   }, [open])
 
+  // In the top layer, so neither a modal nor the inspector's scroll box can cut the list off.
+  useLayoutEffect(() => {
+    const el = list.current
+    if (!open || !el) return
+    const place = () => {
+      const r = box.current!.getBoundingClientRect()
+      const below = window.innerHeight - r.bottom - GAP * 2
+      const above = r.top - GAP * 2
+      const up = below < Math.min(el.scrollHeight, MAX_HEIGHT) && above > below
+      const height = Math.min(MAX_HEIGHT, up ? above : below)
+      Object.assign(el.style, {
+        left: `${r.left}px`, width: `${r.width}px`, maxHeight: `${height}px`,
+        top: up ? "auto" : `${r.bottom + GAP}px`, bottom: up ? `${window.innerHeight - r.top + GAP}px` : "auto",
+      })
+    }
+    // Absent where the browser, or jsdom, has no popovers: the list is still shown, fixed in place.
+    el.showPopover?.()
+    place()
+    window.addEventListener("resize", place)
+    window.addEventListener("scroll", place, true)
+
+    return () => {
+      window.removeEventListener("resize", place)
+      window.removeEventListener("scroll", place, true)
+    }
+  }, [open])
+
   const show = () => {
     setActive(Math.max(0, choices.findIndex(c => c.value === value)))
     setOpen(true)
@@ -67,13 +122,20 @@ function IconSelect({ id, value, options, none, invalid, onChange, glyph }: Prop
     if (choice.value !== value) onChange(choice.value)
   }
   const onKey = (e: React.KeyboardEvent) => {
-    if (e.key === "Escape" && open) return setOpen(false)
+    if (e.key === "Escape" && open) {
+      // Closes the list alone, not the modal it is in.
+      e.preventDefault()
+
+      return setOpen(false)
+    }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Enter" && e.key !== " ") return
     e.preventDefault()
     if (!open) return show()
     if (e.key === "Enter" || e.key === " ") return pick(choices[active]!)
 
-    setActive((active + (e.key === "ArrowDown" ? 1 : choices.length - 1)) % choices.length)
+    const next = (active + (e.key === "ArrowDown" ? 1 : choices.length - 1)) % choices.length
+    setActive(next)
+    list.current?.children[next]?.scrollIntoView?.({ block: "nearest" })
   }
 
   return (
@@ -82,7 +144,9 @@ function IconSelect({ id, value, options, none, invalid, onChange, glyph }: Prop
         id={id}
         type="button"
         role="combobox"
+        aria-label={label}
         aria-haspopup="listbox"
+        data-value={value}
         aria-expanded={open}
         aria-controls={listId}
         aria-invalid={invalid}
@@ -91,11 +155,15 @@ function IconSelect({ id, value, options, none, invalid, onChange, glyph }: Prop
         onClick={() => (open ? setOpen(false) : show())}
         onKeyDown={onKey}
       >
-        {value !== "" && glyph(value)}
-        <span className={current ? "truncate" : "truncate opacity-50"}>{current?.text ?? "Choose…"}</span>
+        {draw && current ? draw(value) : (
+          <>
+            {value !== "" && glyph?.(value)}
+            <span className={current ? "truncate" : "truncate opacity-50"}>{current?.text ?? "Choose…"}</span>
+          </>
+        )}
       </button>
       {open && (
-        <ul id={listId} role="listbox" className="absolute z-20 mt-1 flex w-full flex-col rounded-field border border-base-300 bg-base-100 p-1 shadow-lg">
+        <ul ref={list} id={listId} role="listbox" popover="manual" className="fixed inset-auto z-20 m-0 flex flex-col overflow-y-auto rounded-field text-base-content border border-base-300 bg-base-100 p-1 shadow-lg">
           {choices.map((c, i) => (
             <li
               key={c.value}
@@ -108,8 +176,7 @@ function IconSelect({ id, value, options, none, invalid, onChange, glyph }: Prop
               onClick={() => pick(c)}
             >
               {/* The empty choice keeps the icon's width, so the names line up. */}
-              {c.value === "" ? <span className="w-4 shrink-0" /> : glyph(c.value)}
-              <span className="truncate">{c.text}</span>
+              {draw ? draw(c.value) : <>{c.value === "" ? <span className="w-4 shrink-0" /> : glyph?.(c.value)}<span className="truncate">{c.text}</span></>}
             </li>
           ))}
         </ul>

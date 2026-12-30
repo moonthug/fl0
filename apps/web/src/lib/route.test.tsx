@@ -21,6 +21,7 @@ describe("parseRoute", () => {
     ["#/flows/ticket-to-pr", { page: "editor", flowId: "ticket-to-pr" }],
     ["#/runs?flow=ticket-to-pr&ending=budget+spent", { page: "runs", filter: { flow: "ticket-to-pr", ending: "budget spent" } }],
     ["#/runs?ending=budget+spent", { page: "runs" }],
+    ["#/runs?find=PROJ-4&status=failed,nonsense,running&days=7", { page: "runs", filter: { find: "PROJ-4", status: ["running", "failed"], days: "7" } }],
     ["#/runs", { page: "runs" }],
     ["#/runs/r1", { page: "runs", runId: "r1" }],
     ["#/runs/r1?tab=flow", { page: "runs", runId: "r1", tab: "flow" }],

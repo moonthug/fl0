@@ -38,27 +38,14 @@ export const OUTCOMES = ["succeeded", "failed", "stuck", "stopped"] as const
 
 export type Outcome = (typeof OUTCOMES)[number]
 
-// Full class strings, so Tailwind sees them whole.
-export const OUTCOME_CLASS: Record<Outcome, string> = {
-  succeeded: "fill-success",
-  failed: "fill-error",
-  stuck: "fill-warning",
-  stopped: "fill-base-content/50",
+export const OUTCOME_COLOR: Record<Outcome, string> = {
+  succeeded: "var(--color-success)",
+  failed: "var(--color-error)",
+  stuck: "var(--color-warning)",
+  stopped: "color-mix(in oklab, var(--color-base-content) 50%, transparent)",
 }
 
 // A status the chart doesn't know takes the neutral colour rather than none.
-export const outcomeClass = (status: string): string => OUTCOME_CLASS[status as Outcome] ?? OUTCOME_CLASS.stopped
-
-// Where count points sit, evenly from one end to the other; a lone point sits in the middle.
-export function spread(count: number, from: number, to: number): number[] {
-  if (count === 1) return [(from + to) / 2]
-
-  return Array.from({ length: count }, (_, i) => from + ((to - from) * i) / (count - 1))
-}
-
-// Where a value sits between the baseline (zero) and the top (the largest value), so heights compare honestly.
-export function rise(value: number, max: number, baseline: number, top: number): number {
-  return max > 0 ? baseline + ((top - baseline) * value) / max : baseline
-}
+export const outcomeColor = (status: string): string => OUTCOME_COLOR[status as Outcome] ?? OUTCOME_COLOR.stopped
 
 export const formatCost = (usd: number): string => `$${usd.toFixed(2)}`

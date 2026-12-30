@@ -73,6 +73,37 @@ describe("GET /api/runs", () => {
     expect(ids(await get("/api/runs?run=r5"))).toEqual(["r5"])
   })
 
+  it("finds Runs by every word asked for, in their subject, id or Flow", async () => {
+    const about = (runId: string, flowId: string, title: string) => log.append({ kind: "run.started", runId, flowId, flowVersion: 1, trigger: { issue: { key: "PROJ-4", title } } })
+    about("a1", "ticket", "Fix 100% of it")
+    about("a2", "ticket", "Add search")
+    start("b1", "nightly")
+
+    expect(ids(await get("/api/runs?q=proj-4+SEARCH"))).toEqual(["a2"])
+    expect(ids(await get("/api/runs?q=night"))).toEqual(["b1"])
+    expect(ids(await get("/api/runs?q=a1"))).toEqual(["a1"])
+    expect(ids(await get(`/api/runs?q=${encodeURIComponent("%")}`))).toEqual(["a1"])
+    expect(await all("/api/runs?q=ticket&limit=1")).toEqual(["a2", "a1"])
+  })
+
+  it("says when each Run last logged anything, and how often it was retried", async () => {
+    startMany(2)
+    log.append({ kind: "run.finished", runId: "r1", status: "failed" })
+    log.append({ kind: "run.retried", runId: "r1", from: "a", by: "someone" })
+    log.append({ kind: "run.finished", runId: "r1", status: "succeeded" })
+    const { items } = await get<{ items: { id: string; lastEventAt: string; retries?: number }[] }>("/api/runs")
+
+    expect(items.find(r => r.id === "r1")).toMatchObject({ lastEventAt: log.read("r1").at(-1)!.at, retries: 1 })
+    expect(items.find(r => r.id === "r2")).not.toHaveProperty("retries")
+  })
+
+  it("keeps to Runs started in the last so many days", async () => {
+    start("r1")
+
+    expect(ids(await get("/api/runs?days=1"))).toEqual(["r1"])
+    expect(ids(await get("/api/runs?days=nonsense"))).toEqual(["r1"])
+  })
+
   it("sends a default page, and no more than the maximum however many are asked for", async () => {
     startMany(PAGE_MAX + 10)
 

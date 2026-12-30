@@ -6,6 +6,7 @@ import { useScorecard } from "../lib/useScorecard.ts"
 import { useVersions, type Pair } from "../lib/useVersions.ts"
 import { ordered, type VersionRef, type VersionRow } from "../lib/versions.ts"
 import { CompareCanvas } from "./CompareCanvas.tsx"
+import { nodeIn, type NodeOf } from "./NodeName.tsx"
 import { OutcomesStrip } from "./OutcomesStrip.tsx"
 import { VersionDiffSummary } from "./VersionDiffSummary.tsx"
 import { GitFork, RotateCcw } from "lucide-react"
@@ -55,9 +56,10 @@ export function VersionsView({ flowId, actions }: { flowId: string; actions?: Ve
   )
   const outcome = (ref: VersionRef) => card && rowFor(card.rows, ref)
   // The newer graph's name wins for a Node in both, as the compare canvas draws it.
-  const labelsOf = (flows: Flow[]) => Object.fromEntries(flows.flatMap(f => f.nodes.map(n => [n.id, n.label || n.id] as const)))
+  // The later version names a Node both have.
+  const namesIn = (flows: Flow[]): NodeOf => id => flows.map(f => nodeIn(f)(id)).findLast(Boolean)
   const strip = (p: Pair, flows: Flow[], headed = false) => card && (
-    <OutcomesStrip smallSample={card.smallSample} labels={labelsOf(flows)} headed={headed} rows={[p.before, p.after].map(ref => ({ label: label(ref), row: outcome(ref) }))} />
+    <OutcomesStrip smallSample={card.smallSample} nodeOf={namesIn(flows)} headed={headed} rows={[p.before, p.after].map(ref => ({ label: label(ref), row: outcome(ref) }))} />
   )
   const note = pair && rows.find(r => r.version === pair.after.version && r.hash === pair.after.hash)?.note
 

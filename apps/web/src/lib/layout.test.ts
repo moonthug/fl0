@@ -5,7 +5,7 @@ import prMerge from "../../../../flows/fl0-pr-merge.json"
 import ticketToPr from "../../../../flows/fl0-ticket-to-pr.json"
 import prReview from "../../../../flows/pr-review.json"
 import { LOOP_DROP } from "../edges/loopPath.ts"
-import { rise, SHAPES, SIZE } from "../nodes/shapes.ts"
+import { rise, shapeOf, SHAPES, SIZE } from "../nodes/shapes.ts"
 import { draftNode, emptyFlow, newEdge, placeNodes } from "./draft.ts"
 import { GRID } from "./grid.ts"
 import { backEdges, elkGraph, estimatedSize, layoutFlow, type Positions } from "./layout.ts"
@@ -24,8 +24,8 @@ const overlap = (a: { x: number; y: number; width: number; height: number }, b: 
 const box = (x1: number, y1: number, x2: number, y2: number) => ({ x: Math.min(x1, x2), y: Math.min(y1, y2), width: Math.abs(x2 - x1) || 1, height: Math.abs(y2 - y1) || 1 })
 
 describe("estimatedSize", () => {
-  it("is the fixed size of the node's shape", () => {
-    for (const n of flow.nodes) expect(estimatedSize(n), n.id).toEqual(SIZE[SHAPES[n.type].kind])
+  it("is the fixed size of the node's shape, but for a switch, which grows with its cases", () => {
+    for (const n of flow.nodes.filter(n => shapeOf(n) !== "switch")) expect(estimatedSize(n), n.id).toEqual(SIZE[SHAPES[n.type].kind])
     expect(estimatedSize(flow.nodes.find(n => n.type === "agent")!)).toEqual({ width: 188, height: 80 })
   })
 })

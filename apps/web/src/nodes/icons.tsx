@@ -1,17 +1,19 @@
-import { CircleCheck, CircleX, Clock, MessageSquare, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow } from "lucide-react"
+import { CircleCheck, CircleX, Clock, MessageSquare, Play, Plug, Scale, ShieldCheck, Signpost, Split, SquareTerminal, User, Workflow } from "lucide-react"
 import { siClaude, siTelegram } from "simple-icons"
 import type { CSSProperties } from "react"
 import type { FlowNode, NodeType, OutputCatalog } from "@fl0/graph"
 
 export type AdapterIcon = NonNullable<OutputCatalog[string]["icon"]>
 
-const LUCIDE = { CircleCheck, CircleX, Clock, MessageSquare, Play, Plug, Scale, ShieldCheck, Split, SquareTerminal, User, Workflow }
+const LUCIDE = { CircleCheck, CircleX, Clock, MessageSquare, Play, Plug, Scale, ShieldCheck, Signpost, Split, SquareTerminal, User, Workflow }
 const BRANDS = { claude: siClaude, telegram: siTelegram }
 
 export type IconDescriptor =
   | { kind: "lucide"; name: keyof typeof LUCIDE }
   | { kind: "brand"; name: keyof typeof BRANDS }
   | { kind: "adapter"; icon: AdapterIcon }
+
+const DECISION = { expr: "Split", switch: "Signpost", judge: "Scale" } as const
 
 const lucide = (name: keyof typeof LUCIDE): IconDescriptor => ({ kind: "lucide", name })
 
@@ -32,7 +34,7 @@ export function iconFor(node: FlowNode, catalog?: OutputCatalog): IconDescriptor
     case "store": return adapterIcon(node.adapter, catalog)
     case "script": return lucide("SquareTerminal")
     case "gate": return lucide("ShieldCheck")
-    case "decision": return lucide(node.mode === "judge" ? "Scale" : "Split")
+    case "decision": return lucide(DECISION[node.mode])
     case "human": return node.channels.some(c => c.type === "telegram") ? { kind: "brand", name: "telegram" } : lucide("User")
     case "subflow": return lucide("Workflow")
     case "end": return lucide(node.outcome === "failed" ? "CircleX" : "CircleCheck")

@@ -21,8 +21,11 @@ export type RunSummary = {
   flowBudgetUsd?: number
   // The Run and subflow Node that started this one as a child Run; visit counts that Node's earlier visits, so 1 is its second round.
   parent?: { runId: string; nodeId: string; index?: number; visit?: number }
-  // A child Run's outcome in a short phrase, such as "PR #199" or "changes asked for", for its row under its parent.
+  // A child Run's outcome in a short phrase, such as "PR #199" or "changes asked", for its row under its parent.
   outcome?: string
+  // When it last logged anything, and how many times it was retried, left out for never; an older server sends neither.
+  lastEventAt?: string
+  retries?: number
 }
 
 export type NodeLogEntry =
@@ -30,6 +33,7 @@ export type NodeLogEntry =
   | { kind: "tool"; tool: string; input: string }
   | { kind: "tool-result"; tool?: string; text: string; error?: boolean }
   | { kind: "output"; stream: "stdout" | "stderr"; text: string }
+  | { kind: "child"; index: number; total: number; runId: string; status: "running" | "succeeded" | "failed" | "stopped" }
 
 // Tokens one attempt used; an event from before they were recorded has none, shown as — rather than 0.
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }

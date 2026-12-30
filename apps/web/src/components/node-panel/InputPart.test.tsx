@@ -37,7 +37,7 @@ const toggle = () => [...host.querySelectorAll("button")].find(b => b.textConten
 describe("InputPart", () => {
   it("names each tinted value's template ref, and clicking a Node's value traces it", () => {
     const onTrace = vi.fn()
-    show({ attempt: first, onTrace, labelOf: id => (id === "triage" ? "Triage" : undefined) })
+    show({ attempt: first, onTrace, nodeOf: id => (id === "triage" ? { label: "Triage", type: "agent" } : undefined) })
     const traced = host.querySelector<HTMLElement>('pre [title="{{nodes.triage.output.plan}}"]')!
     expect(traced.textContent).toBe("fix the back-off")
     act(() => traced.click())
@@ -60,10 +60,10 @@ describe("InputPart", () => {
 
   it("lists each ref under the prompt with where it points", () => {
     const onTrace = vi.fn()
-    show({ attempt: first, onTrace, labelOf: id => (id === "triage" ? "Triage" : undefined) })
+    show({ attempt: first, onTrace, nodeOf: id => (id === "triage" ? { label: "Triage", type: "agent" } : undefined) })
     const sources = host.querySelector<HTMLElement>('[aria-label="sources"]')!
     expect(sources.textContent).toContain("{{nodes.triage.output.plan}}")
-    expect(sources.textContent).toContain("Node Triage · Output")
+    expect(sources.textContent).toContain("Triage · Output")
     expect(sources.textContent).toContain("{{trigger.key}}")
     act(() => [...sources.querySelectorAll("button")].find(b => b.textContent?.includes("Triage"))!.click())
     expect(onTrace).toHaveBeenCalledWith("triage")

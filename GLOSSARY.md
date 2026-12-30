@@ -12,6 +12,10 @@ _Avoid_: Factory, software factory, pipeline, workflow
 One step of a **Flow**, of a fixed type: trigger, agent, script, gate, decision, store, human, subflow or end.
 _Avoid_: Step, task, block
 
+**Subflow**:
+A **Flow** with `kind: subflow`, which only another Flow runs, as a child Run of a subflow **Node**. It declares its inputs on its one manual trigger and its outputs on the Flow, and the parent reads only those, such as `{{nodes.review.output.approved}}` ([ADR 0031](docs/adr/0031-a-subflow-is-a-flow-with-declared-inputs-and-outputs.md)).
+_Avoid_: Child flow, sub-workflow, nested pipeline
+
 **Queued**:
 An agent **Node** that is ready to run but waiting for one of the folder's agent slots (`agents` in `fl0.yaml`). It isn't running yet, and nobody needs to answer it.
 _Avoid_: Pending, blocked
@@ -30,8 +34,12 @@ _Avoid_: Link, connection, transition
 A human Node's way to be answered with any number of its choices, ticked as checkboxes on the canvas or replied to by number in a chat thread; the answer is a list, maybe empty. Its choices may be one `{{…}}` template that names a list, so they can change from Run to Run.
 _Avoid_: Multi-select, multiple choice
 
+**Switch**:
+A decision with named cases, each with a condition. It takes the first case that holds, passing over one whose Edges have reached their limit, or else `otherwise`.
+_Avoid_: Router, multi-way decision, case statement
+
 **Port**:
-One of the fixed ways out of a **Node**, set by its type; the first is the default. A gate has `pass` and `fail`, a decision `yes` and `no`, a human Node `answered` and `timeout`, an **End** none, and every other type `out`. A decision in `judge` mode takes the `yes` or `no` a small model chose against its rubric. No Node has an error Port: the run has the only one, `error`.
+One of the ways out of a **Node**, set by its type; the first is the default. A gate has `pass` and `fail`, a decision `yes` and `no`, a **Switch** its cases, a human Node `answered` and `timeout`, an **End** none, and every other type `out`. A decision in `judge` mode takes the `yes` or `no` a small model chose against its rubric. No Node has an error Port: the run has the only one, `error`.
 _Avoid_: Handle, outlet
 
 **Format**:

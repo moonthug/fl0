@@ -2,8 +2,9 @@ import { RETRY_TYPES, RUN_SOURCE, isFailure, type Flow } from "@fl0/graph"
 import type { RunEventView } from "./runLog.ts"
 
 // What GET /api/runs/:id/retry answers: where a retry would start, and why one can't yet.
+// limitEdge is the Edge whose maxTraversals stopped the Run, when one did.
 // keptBy is the server's count for each Node it could start from, cut as the engine cuts, through loops, parallel branches and earlier retries.
-export type RetryInfo = { retryable: boolean; from?: string; kept?: number; keptBy?: Record<string, number>; needs?: "budget"; reason?: string }
+export type RetryInfo = { retryable: boolean; from?: string; kept?: number; keptBy?: Record<string, number>; needs?: "budget"; limitEdge?: string; reason?: string }
 
 // The parts of GET /api/runs/:id/limits the form reads.
 export type RetryLimits = {
@@ -17,6 +18,10 @@ export type RetryForm = {
   from: string
   // Where the server would start; the form leaves `from` out when this is kept.
   defaultFrom?: string
+  // Beside the default Node in the list: why the retry starts there.
+  fromNote: string
+  // Said after a limit stop, since the loop gets its full rounds again.
+  countsNote: string | null
   spentUsd: number
   currentBudgetUsd: number
   budgetUsd: number
@@ -25,8 +30,10 @@ export type RetryForm = {
   attemptsOf(nodeId: string): { value: number; flow: number }
   // Only these Nodes take an attempts limit; the server refuses one for any other.
   takesAttempts(nodeId: string): boolean
-  keptLine(from: string): string
-  failurePathNote: string | null
+  // How many finished Nodes a retry from there keeps.
+  kept(from: string): number
+  // The ids of the Nodes the Run's failure path ran, in order: a retry doesn't undo them.
+  failurePath: string[]
   // Why no retry can be sent, in the server's words when it gave them; a budget stop is fixed in the form instead.
   refusal?: string
 }
@@ -55,6 +62,8 @@ export function retryForm({ retry, events, flow, limits }: { retry: RetryInfo; e
     startedNodes: [from, ...started.filter(id => id !== from)].filter(Boolean).map(id => ({ id, label: labelOf(id) })),
     from,
     ...(retry.from && { defaultFrom: retry.from }),
+    fromNote: retry.limitEdge ? "where the limit stopped it" : "where it stopped",
+    countsNote: retry.limitEdge ? "Edge counts start again from 0" : null,
     spentUsd,
     currentBudgetUsd: limits.budget.usd,
     budgetUsd,
@@ -70,12 +79,8 @@ export function retryForm({ retry, events, flow, limits }: { retry: RetryInfo; e
 
       return type !== undefined && RETRY_TYPES.includes(type)
     },
-    keptLine: id => {
-      const n = kept(id)
-
-      return `Keeps ${n} finished Node${n === 1 ? "" : "s"} and the Run's worktree. ${labelOf(id)} runs again from its start.`
-    },
-    failurePathNote: failurePathNote(flow, events, labelOf),
+    kept,
+    failurePath: failurePath(flow, events),
     ...(refusalOf(retry, started.length) && { refusal: refusalOf(retry, started.length) }),
   }
 }
@@ -88,7 +93,7 @@ function refusalOf(retry: RetryInfo, started: number): string | undefined {
 }
 
 // What the Run's error Edge (not a Node's own failure route) ran before the next retry, since a retry doesn't undo it.
-function failurePathNote(flow: Flow, events: RunEventView[], labelOf: (id: string) => string): string | null {
+function failurePath(flow: Flow, events: RunEventView[]): string[] {
   const errorEdges = new Map(flow.edges.filter(e => e.from === RUN_SOURCE && isFailure(e)).map(e => [e.id, e.to]))
   const reachedFrom = (start: string) => {
     const reached = new Set<string>()
@@ -112,7 +117,6 @@ function failurePathNote(flow: Flow, events: RunEventView[], labelOf: (id: strin
     else if (e.kind === "run.retried") path = undefined
     else if (path && e.kind === "node.finished" && e.nodeId && path.has(e.nodeId) && acts(e.nodeId) && !ran.includes(e.nodeId)) ran.push(e.nodeId)
   }
-  if (!ran.length) return null
 
-  return `This Run already ran its failure path: ${ran.map(labelOf).join(", then ")}. Retry doesn't undo what they did.`
+  return ran
 }

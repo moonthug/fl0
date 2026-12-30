@@ -64,15 +64,34 @@ describe("replaying a fl0-ticket-to-pr Run", () => {
     expect(describeReplay(report).at(-1)).toBe("same path")
   })
 
-  it("names the first Edge that differs once the review loop's `when` sends the recorded outputs another way", async () => {
+  it("names the first Edge that differs once the review switch sends the recorded outputs another way", async () => {
     const { events } = await record(flow, script)
-    const when: Record<string, string> = { "review-fail": "false", "review-out": "output.output.`post-review`.approved = false" }
-    const changed = { ...flow, edges: flow.edges.map(e => (when[e.id] ? { ...e, when: when[e.id] } : e)) }
+    const changed = { ...flow, nodes: flow.nodes.map(n => (n.type === "decision" && n.id === "verdict" ? { ...n, cases: n.cases?.map(c => (c.id === "ticket-changes" ? { ...c, when: "false" } : c)) } : n)) }
 
     const report = await replayRun(changed, events)
 
-    expect(report.divergence).toBe("edge taken differs after review (run 1): recorded review-fail #1, replayed review-out #1")
+    expect(report.divergence).toBe("edge taken differs after verdict (run 1): recorded review-fail #1, replayed review-out #1")
     expect(describeReplay(report).at(-1)).toBe(`diverged: ${report.divergence}`)
+  })
+})
+
+describe("replaying a boolean decision", () => {
+  const boolean = (expr: string) => Flow.parse({
+    id: "test", name: "Test", version: 1, policy: { budgetUsd: 5 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+      { id: "ok", type: "decision", label: "OK?", mode: "expr", expr, ...at },
+      { id: "good", type: "end", label: "Good", ...at },
+      { id: "bad", type: "end", label: "Bad", ...at },
+    ],
+    edges: [{ id: "s-ok", from: "start", to: "ok" }, { id: "ok-yes", from: "ok", to: "good", port: "yes" }, { id: "ok-no", from: "ok", to: "bad", port: "no" }],
+  })
+
+  it("makes it again, so a changed condition shows", async () => {
+    const { events } = await record(boolean("trigger.n > 1"), {}, { n: 2 })
+
+    expect((await replayRun(boolean("trigger.n > 1"), events)).divergence).toBeUndefined()
+    expect((await replayRun(boolean("trigger.n > 2"), events)).divergence).toBe("edge taken differs after ok (run 1): recorded ok-yes #1, replayed ok-no #1")
   })
 })
 

@@ -1,12 +1,15 @@
 import type { DiffState } from "./versions.ts"
 import { MarkerType, type Edge, type Node } from "@xyflow/react"
-import { PORTS, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type PortKind } from "@fl0/graph"
+import { isSwitch, portsOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type PortKind } from "@fl0/graph"
 import { BEND_RADIUS } from "../edges/bendPath.ts"
+import { backRoutes } from "../edges/backRoute.ts"
+import type { Point } from "../edges/bendPath.ts"
 import { runRoute, type RunRoute } from "../edges/runPath.ts"
 import type { IssueTargets } from "./issues.ts"
 import { estimatedSize, type Size } from "./layout.ts"
+import { handleAt } from "../nodes/handles.ts"
 import { rise } from "../nodes/shapes.ts"
-import { drawnPort, NO_TOP, noSide } from "./ports.ts"
+import { backHandle, drawnPort, NO_TOP, noSide } from "./ports.ts"
 import type { NodeRunState } from "./runOverlay.ts"
 
 // `run` is the live Run's state for the node, laid on by withRun (runOverlay.ts) and never saved.
@@ -58,7 +61,7 @@ export function toFlow(
     const back = runsBack(edge.from, edge.to)
     const targetHandle = back ? "loop-in" : "in"
     if (!from || port === undefined) return { targetHandle }
-    if (from.type === "decision" && port === "no" && edge.from !== edge.to) {
+    if (from.type === "decision" && !isSwitch(from) && port === "no" && edge.from !== edge.to) {
       const to = byId.get(edge.to)
       // A no target in the decision's own column sits above or below it, even when snapping has nudged it left.
       const noLoop = back && to !== undefined && to.x + sizeOf(to).width / 2 < from.x
@@ -66,10 +69,7 @@ export function toFlow(
 
       return { sourceHandle: noSide(centreY(from), centreY(to)) === "top" ? NO_TOP : "no", targetHandle: "in" }
     }
-    // A back edge on the default port leaves underneath; any other port already has a side of its own.
-    const sourceHandle = back && port === PORTS[from.type][0]?.id ? "loop-out" : port
-
-    return { sourceHandle, targetHandle }
+    return { sourceHandle: back ? backHandle(from, port) : port, targetHandle }
   }
 
   const limited = new Map<string, string[]>()
@@ -94,23 +94,37 @@ export function toFlow(
     const looped = new Set(flow.edges.filter(e => e.from === e.to).map(e => e.from))
     const boxes = new Map(flow.nodes.map(n => [n.id, { x: n.x, y: topOf(n), ...sizeOf(n), loop: looped.has(n.id) }]))
 
-    return runRoute(marker.position, boxes.get(to.id)!, [...boxes.values()])
+    return runRoute(marker.position, boxes.get(to.id)!, [...boxes.values()], Math.max(...[...rounds.values()].flat().map(p => p.y)))
   }
+
+  // A switch's edges that run back would cut through its card and lie on top of each other, so they are given a way round; moved by hand, they keep that.
+  const rounds = new Map<string, Point[]>()
+  const boxOf = (n: FlowNode) => ({ x: n.x, y: topOf(n), ...sizeOf(n) })
+  for (const node of flow.nodes.filter(isSwitch)) {
+    const order = portsOf(node).map(p => p.id)
+    const back = flow.edges
+      .filter(e => e.from === node.id && !e.points?.length && byId.has(e.to) && runsBack(e.from, e.to))
+      .sort((a, b) => order.indexOf(drawnPort(a, flow)!) - order.indexOf(drawnPort(b, flow)!))
+    if (!back.length) continue
+    const routes = backRoutes(boxOf(node), back.map(e => ({ y: handleAt(node, drawnPort(e, flow)!).y, to: boxOf(byId.get(e.to)!) })), flow.nodes.map(boxOf))
+    back.forEach((e, i) => rounds.set(e.id, routes[i]!))
+  }
+  const pointsOf = (edge: FlowEdge) => (edge.points?.length ? edge.points : rounds.get(edge.id))
 
   // The run's one port is out by kind, but its edge is the failure path; every other edge is styled by its port's kind.
   const kindOf = (edge: FlowEdge): PortKind | "failure" | undefined => {
     if (edge.from === RUN_SOURCE) return "failure"
-    const type = byId.get(edge.from)?.type
+    const from = byId.get(edge.from)
     const port = drawnPort(edge, flow)
 
-    return type && PORTS[type].find(p => p.id === port)?.kind
+    return from && portsOf(from).find(p => p.id === port)?.kind
   }
 
   // The port's name sits by its handle, so an edge label saying it again is left off.
   const repeatsPort = (edge: FlowEdge): boolean => {
-    const type = byId.get(edge.from)?.type
+    const from = byId.get(edge.from)
     const port = drawnPort(edge, flow)
-    const name = type && PORTS[type].find(p => p.id === port)?.label
+    const name = from && portsOf(from).find(p => p.id === port)?.label
     const label = edge.label?.toLowerCase()
 
     return label !== undefined && (label === name?.toLowerCase() || label === port?.toLowerCase())
@@ -118,7 +132,7 @@ export function toFlow(
 
   // A limit is drawn as a chip by the source (see LimitChip), in the edge's colour, so it needs the kind too.
   const edgeData = (edge: FlowEdge, route: RunRoute | undefined): EdgeData => ({
-    ...(edge.points?.length && { points: edge.points }),
+    ...(pointsOf(edge) && { points: pointsOf(edge) }),
     ...(edge.maxTraversals && { limit: edge.maxTraversals, kind: kindOf(edge) ?? "out" }),
     ...(route && { route }),
   })
@@ -126,7 +140,7 @@ export function toFlow(
   const edges: Edge[] = flow.edges.map((edge): Edge => {
     const route = edge.points?.length ? undefined : routeOf(edge)
     // Bend points win over all; a self-loop routes under its node (see LoopEdge), so its label clears the node's title.
-    const type = edge.points?.length ? "bend" : route ? "run" : edge.from === edge.to ? "loop" : "smoothstep"
+    const type = pointsOf(edge) ? "bend" : route ? "run" : edge.from === edge.to ? "loop" : "smoothstep"
 
     return {
       id: edge.id,
@@ -137,7 +151,7 @@ export function toFlow(
       type,
       // Loop, bend and run edges round their own corners, by the same radius.
       ...(type === "smoothstep" && { pathOptions: { borderRadius: BEND_RADIUS } }),
-      ...(edge.points?.length || edge.maxTraversals || route ? { data: edgeData(edge, route) } : {}),
+      ...(pointsOf(edge) || edge.maxTraversals || route ? { data: edgeData(edge, route) } : {}),
       label: repeatsPort(edge) ? undefined : edge.label || undefined,
       markerEnd: ARROW,
       ...(kindOf(edge) === "failure" && { className: "edge-failure", markerEnd: FAILURE_MARKER }),

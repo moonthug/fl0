@@ -1,5 +1,13 @@
 import { markdownBlocks, type Span } from "../lib/markdown.ts"
 import type { NodeLog, NodeLogEntry, Tokens } from "../lib/runLog.ts"
+import { formatRoute } from "../lib/route.ts"
+
+const CHILD_BADGE = { running: "badge badge-info badge-xs", succeeded: "badge badge-success badge-xs", failed: "badge badge-error badge-xs", stopped: "badge badge-ghost badge-xs" }
+
+// A subflow logs each child Run as it starts and as it ends: only its latest line is shown.
+export function shownEntries(entries: NodeLogEntry[]): NodeLogEntry[] {
+  return entries.filter((e, i) => e.kind !== "child" || !entries.slice(i + 1).some(later => later.kind === "child" && later.index === e.index))
+}
 
 const STATUS_BADGE = { running: "badge badge-info badge-sm", finished: "badge badge-success badge-sm", failed: "badge badge-error badge-sm", waiting: "badge badge-warning badge-sm" }
 
@@ -17,7 +25,7 @@ export function NodeLogView({ log }: { log: NodeLog }) {
       </div>
       {log.entries.length === 0
         ? <p className="text-sm opacity-60">Nothing logged.</p>
-        : <div className="flex flex-col gap-2">{log.entries.map((entry, i) => <LogEntry key={i} entry={entry} />)}</div>}
+        : <div className="flex flex-col gap-2">{shownEntries(log.entries).map((entry, i) => <LogEntry key={i} entry={entry} />)}</div>}
     </>
   )
 }
@@ -45,6 +53,14 @@ export function LogEntry({ entry }: { entry: NodeLogEntry }) {
           {entry.text.trim()
             ? <pre className={entry.error ? "bg-error/10 rounded-box mt-1 max-h-48 overflow-auto p-2 whitespace-pre-wrap break-all" : "bg-base-200 rounded-box mt-1 max-h-48 overflow-auto p-2 whitespace-pre-wrap break-all"}>{entry.text}</pre>
             : <span className="ml-2 italic opacity-50">(no output)</span>}
+        </div>
+      )
+    case "child":
+      return (
+        <div className="flex items-center gap-2 text-xs">
+          <span className="font-mono opacity-70">item {entry.index + 1} of {entry.total}</span>
+          <span className={CHILD_BADGE[entry.status]}>{entry.status}</span>
+          <a className="link link-hover font-mono" href={formatRoute({ page: "runs", runId: entry.runId })}>Open its Run →</a>
         </div>
       )
     case "output":

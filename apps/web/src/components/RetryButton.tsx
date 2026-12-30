@@ -1,10 +1,14 @@
 import { RotateCcw, TriangleAlert, X } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import type { Flow } from "@fl0/graph"
+import { useEffect, useId, useRef, useState } from "react"
 import { api } from "../lib/api.ts"
 import { canRetry, retryForm, type RetryForm } from "../lib/retryForm.ts"
 import { formatRoute } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { announceRetry } from "../lib/useRun.ts"
+import { NodeSelect } from "./IconSelect.tsx"
+import { nodeIn, NodeName, type NamedNode } from "./NodeName.tsx"
+import { NodeStack } from "./NodeStack.tsx"
 
 type Props = {
   run: RunSummary
@@ -32,7 +36,7 @@ export function RetryButton({ run, variant = "list" }: Props) {
   )
 }
 
-type Loaded = { form: RetryForm; failedAt?: string }
+type Loaded = { form: RetryForm; flow: Flow; failedAt?: NamedNode }
 
 function RetryDialog({ run, onClose }: { run: RunSummary; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -51,7 +55,7 @@ function RetryDialog({ run, onClose }: { run: RunSummary; onClose(): void }) {
         if (!live) return
         const form = retryForm({ retry, events: detail.events, flow, limits })
         const failed = detail.events.findLast(e => e.kind === "node.failed")?.nodeId
-        setLoaded({ form, failedAt: failed && form.startedNodes.find(n => n.id === failed)?.label })
+        setLoaded({ form, flow, failedAt: failed ? nodeIn(flow)(failed) : undefined })
       })
       .catch((err: unknown) => live && setLoaded({ error: err instanceof Error ? err.message : String(err) }))
 
@@ -66,13 +70,14 @@ function RetryDialog({ run, onClose }: { run: RunSummary; onClose(): void }) {
         <div className="mb-4 flex items-center gap-2">
           <RotateCcw size={18} aria-hidden />
           <h3 className="text-lg font-bold">Retry {name}</h3>
-          {loaded && "form" in loaded && <span className="badge badge-sm badge-neutral">{run.status}{loaded.failedAt ? ` at ${loaded.failedAt}` : ""}</span>}
+          {loaded && "form" in loaded && <span className="badge badge-sm badge-neutral">{run.status}</span>}
+          {loaded && "form" in loaded && loaded.failedAt && <span className="flex min-w-0 items-center gap-1 text-sm">at <NodeName {...loaded.failedAt} /></span>}
           <span className="flex-1" />
           <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label="Close" onClick={onClose}><X size={16} aria-hidden /></button>
         </div>
         {!loaded && <span className="loading loading-spinner loading-sm" aria-label="Reading the Run" />}
         {loaded && "error" in loaded && <p role="alert" className="text-sm text-error">{loaded.error}</p>}
-        {loaded && "form" in loaded && <Fields runId={run.id} form={loaded.form} onClose={onClose} />}
+        {loaded && "form" in loaded && <Fields runId={run.id} form={loaded.form} flow={loaded.flow} onClose={onClose} />}
       </div>
     </dialog>
   )
@@ -81,14 +86,17 @@ function RetryDialog({ run, onClose }: { run: RunSummary; onClose(): void }) {
 const ROW = "grid grid-cols-[7rem_1fr] items-center gap-3"
 const BOX = "input input-sm w-full"
 
-function Fields({ runId, form, onClose }: { runId: string; form: RetryForm; onClose(): void }) {
+function Fields({ runId, form, flow, onClose }: { runId: string; form: RetryForm; flow: Flow; onClose(): void }) {
   const [from, setFrom] = useState(form.from)
   const [budget, setBudget] = useState(String(form.budgetUsd))
   const [attempts, setAttempts] = useState<Record<string, string>>({})
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string>()
 
-  const fromLabel = form.startedNodes.find(n => n.id === from)?.label ?? from
+  const name = (id: string) => <NodeName {...(nodeIn(flow)(id) ?? { label: id })} />
+  const kept = form.kept(from)
+  const fromId = useId()
+  const fromNodes = form.startedNodes.map(n => ({ ...n, ...nodeIn(flow)(n.id), ...(n.id === form.from && { note: form.fromNote }) }))
   const tries = form.attemptsOf(from)
   const triesText = attempts[from] ?? String(tries.value)
   const budgetUsd = Number(budget)
@@ -118,12 +126,10 @@ function Fields({ runId, form, onClose }: { runId: string; form: RetryForm; onCl
 
   return (
     <form className="flex flex-col gap-3" onSubmit={e => (e.preventDefault(), void submit())}>
-      <label className={ROW}>
+      <div className={ROW}>
         <span className="text-sm font-semibold">From Node</span>
-        <select className="select select-sm w-full" aria-label="From Node" value={from} onChange={e => setFrom(e.target.value)}>
-          {form.startedNodes.map(n => <option key={n.id} value={n.id}>{n.label}{n.id === form.from ? "  · where it stopped" : ""}</option>)}
-        </select>
-      </label>
+        <NodeSelect id={fromId} label="From Node" value={from} onChange={setFrom} nodes={fromNodes} />
+      </div>
       <label className={ROW}>
         <span className="text-sm font-semibold">Run budget</span>
         <span className={`${BOX} ${ok || !form.budgetRequired ? "" : "input-error"}`}>
@@ -137,14 +143,21 @@ function Fields({ runId, form, onClose }: { runId: string; form: RetryForm; onCl
       {takesAttempts && <label className={ROW}>
         <span className="text-sm font-semibold">Attempts</span>
         <span className={BOX}>
-          <span className="text-base-content/60">{fromLabel} ·</span>
+          {name(from)}
           <input type="number" min={1} step={1} aria-label="Attempts" className="grow" value={triesText} onChange={e => setAttempts(a => ({ ...a, [from]: e.target.value }))} />
           <span className="text-xs text-base-content/60">Flow: {tries.flow}</span>
         </span>
       </label>}
-      <p className="text-sm">{form.keptLine(from)}</p>
-      {form.failurePathNote && (
-        <p className="alert alert-warning alert-soft text-sm"><TriangleAlert size={14} aria-hidden />{form.failurePathNote}</p>
+      <p className="text-sm">Keeps {kept} finished Node{kept === 1 ? "" : "s"} and the Run's worktree. {name(from)} runs again from its start.</p>
+      {form.countsNote && <p className="text-sm">{form.countsNote}</p>}
+      {form.failurePath.length > 0 && (
+        <div className="alert alert-warning alert-soft items-start text-sm">
+          <TriangleAlert size={14} className="mt-0.5" aria-hidden />
+          <div className="flex min-w-0 flex-col gap-2">
+            <p>This Run already ran its failure path. Retry doesn't undo it.</p>
+            <NodeStack label="Failure path" nodes={form.failurePath.map(id => ({ id, ...(nodeIn(flow)(id) ?? { label: id }) }))} />
+          </div>
+        </div>
       )}
       {(error ?? form.refusal) && <p role="alert" className="text-sm text-error">{error ?? form.refusal}</p>}
       <div className="flex gap-2">

@@ -14,7 +14,8 @@ export type VersionInfo = { version?: string; latest?: string; url?: string }
 // enabled is the Flow's switch: off, its triggers start no Runs (ADR 0023).
 export type FlowSummary = { id: string; name: string; ok: boolean; enabled: boolean }
 
-export type DayStats = { day: string; runs: number; avgCostUsd: number | null; successRate: number | null; tokensIn: number | null; tokensOut: number | null; cacheRate: number | null }
+// A server older than this canvas gives no finished.
+export type DayStats = { day: string; runs: number; finished?: number; avgCostUsd: number | null; successRate: number | null; tokensIn: number | null; tokensOut: number | null; cacheRate: number | null }
 export type WeekStats = { runs: number; successRate: number | null; costPerRunUsd: number | null; medianSec: number | null }
 
 // One Flow's figures over a period, as GET /api/flows/stats gives them; mirrors the server's, which the web does not import.
@@ -64,14 +65,16 @@ export type RunsPage = Page<RunSummary> & { since: string }
 // The Runs with events since a poll's token; reset when too many changed to send, so the list is read afresh.
 export type RunsSince = { items: RunSummary[]; since: string; reset?: true }
 
-// What GET /api/runs narrows to: a Flow, a Run id or its prefix, and statuses.
-export type RunsQuery = { flow?: string; run?: string; status?: readonly string[]; limit?: number; cursor?: string }
+// What GET /api/runs narrows to: a Flow, a Run id or its prefix, statuses, words to find and how many days back.
+export type RunsQuery = { flow?: string; run?: string; status?: readonly string[]; q?: string; days?: string; limit?: number; cursor?: string }
 
-function runsPath({ flow, run, status, limit, cursor }: RunsQuery): string {
+function runsPath({ flow, run, status, q, days, limit, cursor }: RunsQuery): string {
   const params = new URLSearchParams()
   if (flow) params.set("flow", flow)
   if (run) params.set("run", run)
   if (status?.length) params.set("status", status.join(","))
+  if (q) params.set("q", q)
+  if (days) params.set("days", days)
   if (limit) params.set("limit", String(limit))
   if (cursor) params.set("cursor", cursor)
   const query = params.toString()

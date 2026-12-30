@@ -1,7 +1,7 @@
 import { Cron } from "croner"
 import jsonata from "jsonata"
 import { z } from "zod"
-import { Flow, isFailure, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode } from "./schema.ts"
+import { Flow, isFailure, isSwitch, OTHERWISE, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode } from "./schema.ts"
 import { FAILURE_OUTPUT, isBranchRef, isItemRef, isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
 import { templateRefs, templatesOf } from "./templates.ts"
 import { providerOf } from "./providers.ts"
@@ -47,10 +47,37 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkAdapters(flow, context.adapters),
     ...checkChannels(flow, context.adapters),
     ...checkGuard(flow),
+    ...checkEach(flow),
     ...deadEnds(flow),
   ]
 
   return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...unsafeRetries(flow, context.adapters), ...inheritWithTrigger(flow)] }
+}
+
+// concurrency and toleratedFailures shape how a subflow goes through its `each` list, so they mean nothing without one.
+function checkEach({ nodes }: Flow): Issue[] {
+  return nodes.flatMap((node): Issue[] => {
+    if (node.type !== "subflow") return []
+    const issues: Issue[] = []
+    for (const field of ["concurrency", "toleratedFailures"] as const) {
+      if (node[field] !== undefined && node.each === undefined) issues.push({ path: `nodes.${node.id}.${field}`, message: `${node.id}: ${field} only works with each` })
+    }
+    const tolerated = node.toleratedFailures
+    if (typeof tolerated === "string" && parseInt(tolerated, 10) > 100) issues.push({ path: `nodes.${node.id}.toleratedFailures`, message: `${node.id}: toleratedFailures can't be over 100%` })
+
+    return issues
+  })
+}
+
+// Child Runs side by side in one shared workspace would overwrite each other's files; checked across the folder, since the child is another Flow.
+export function subflowProblems(flows: readonly Flow[]): Issue[] {
+  const byId = new Map(flows.map(f => [f.id, f]))
+
+  return flows.flatMap(flow => flow.nodes.flatMap((node): Issue[] => {
+    if (node.type !== "subflow" || (node.concurrency ?? 1) <= 1 || byId.get(node.flow)?.workspace.type !== "inherit") return []
+
+    return [{ path: `${flow.id} nodes.${node.id}.concurrency`, message: `"${node.flow}" works in its parent's workspace, so its child Runs can't go side by side` }]
+  }))
 }
 
 // A Flow in its parent's workspace has none when a cron or adapter trigger starts it; a subflow node starts it as if manually.
@@ -84,7 +111,7 @@ function unsafeRetries({ nodes }: Flow, catalog?: AdapterCatalog): Issue[] {
 function guessedPorts(flow: Flow): Issue[] {
   return flow.edges.filter(e => e.guessed).map(e => {
     const source = flow.nodes.find(n => n.id === e.from)
-    const ports = source ? portsOf(source.type).map(p => p.id) : []
+    const ports = source ? portsOf(source).map(p => p.id) : []
 
     return { path: `edges.${e.id}.port`, message: `edge ${e.id}: port guessed as ${portOf(e, flow)}; set its port to ${ports.join(" or ")}` }
   })
@@ -211,33 +238,39 @@ function checkIds({ nodes, edges }: Flow): Issue[] {
 
 function checkEdges({ nodes, edges }: Flow): Issue[] {
   const ids = new Set(nodes.map(n => n.id))
-  const types = new Map(nodes.map(n => [n.id, n.type]))
+  const byId = new Map(nodes.map(n => [n.id, n]))
   const issues: Issue[] = []
   let runEdges = 0
 
   if (ids.has(RUN_SOURCE)) issues.push({ path: `nodes.${RUN_SOURCE}`, message: `"${RUN_SOURCE}" is reserved for the run's error edge` })
 
   for (const edge of edges) {
-    const type = types.get(edge.from)
+    const source = byId.get(edge.from)
     if (edge.from === RUN_SOURCE && !ids.has(RUN_SOURCE)) {
       if (!isFailure(edge)) issues.push({ path: `edges.${edge.id}.port`, message: `"${RUN_SOURCE}" takes only error` })
       else if (++runEdges > 1) issues.push({ path: `edges.${edge.id}.from`, message: `a flow can have only one error edge from "${RUN_SOURCE}"` })
-    } else if (!type) issues.push({ path: `edges.${edge.id}.from`, message: `unknown node "${edge.from}"` })
-    else if (type === "end") issues.push({ path: `edges.${edge.id}.from`, message: "an End has no way out" })
-    else if (edge.port !== undefined && !portsOf(type).some(p => p.id === edge.port)) {
-      issues.push({ path: `edges.${edge.id}.port`, message: `no port "${edge.port}": ${type} has ports ${portsOf(type).map(p => p.id).join(", ")}` })
+    } else if (!source) issues.push({ path: `edges.${edge.id}.from`, message: `unknown node "${edge.from}"` })
+    else if (source.type === "end") issues.push({ path: `edges.${edge.id}.from`, message: "an End has no way out" })
+    else if (edge.port !== undefined && !portsOf(source).some(p => p.id === edge.port)) {
+      issues.push({ path: `edges.${edge.id}.port`, message: `no port "${edge.port}": ${isSwitch(source) ? source.id : source.type} has ports ${portsOf(source).map(p => p.id).join(", ")}` })
     }
     if (!ids.has(edge.to)) issues.push({ path: `edges.${edge.id}.to`, message: `unknown node "${edge.to}"` })
-    if (edge.when) {
-      try {
-        jsonata(edge.when)
-      } catch (err) {
-        issues.push({ path: `edges.${edge.id}.when`, message: `invalid JSONata: ${(err as Error).message}` })
-      }
-    }
+    if (edge.when) issues.push(...jsonataError(edge.when).map(message => ({ path: `edges.${edge.id}.when`, message })))
   }
 
   return issues
+}
+
+// Why an expression doesn't parse, or nothing when it does or is blank.
+function jsonataError(text: string): string[] {
+  if (!text.trim()) return []
+  try {
+    jsonata(text)
+  } catch (err) {
+    return [`invalid JSONata: ${(err as Error).message}`]
+  }
+
+  return []
 }
 
 function checkTriggers({ nodes, edges }: Flow): Issue[] {
@@ -255,10 +288,28 @@ function checkTriggers({ nodes, edges }: Flow): Issue[] {
 }
 
 // A judge with no rubric has nothing to choose by, so say so here and not on its first run.
-function checkDecisions({ nodes }: Flow): Issue[] {
-  return nodes.flatMap(n => (n.type === "decision" && n.mode === "judge" && !n.rubric?.trim()
-    ? [{ path: `nodes.${n.id}.rubric`, message: "a judge decision needs a rubric to choose by" }]
-    : []))
+function checkDecisions({ nodes, edges }: Flow): Issue[] {
+  return nodes.flatMap((n): Issue[] => {
+    if (n.type !== "decision") return []
+    if (n.mode === "switch") return checkSwitch(n, edges)
+
+    return n.mode === "judge" && !n.rubric?.trim() ? [{ path: `nodes.${n.id}.rubric`, message: "a judge decision needs a rubric to choose by" }] : []
+  })
+}
+
+// Every way out needs an Edge, or a Run that took it would end its branch without a word.
+function checkSwitch(node: Extract<FlowNode, { type: "decision" }>, edges: FlowEdge[]): Issue[] {
+  const path = `nodes.${node.id}.cases`
+  const ids = (node.cases ?? []).map(c => c.id)
+  if (!ids.length) return [{ path, message: "a switch needs at least one case" }]
+
+  const twice = [...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))].map(id => `case "${id}" is listed twice`)
+  const reserved = ids.includes(OTHERWISE) ? [`"${OTHERWISE}" is every switch's last way out; give the case another name`] : []
+  const empty = node.cases!.filter(c => !c.when.trim()).map(c => `case "${c.id}" needs a condition`)
+  const broken = node.cases!.flatMap(c => jsonataError(c.when).map(message => `case "${c.id}": ${message}`))
+  const loose = [...new Set([...ids, OTHERWISE])].filter(id => !edges.some(e => e.from === node.id && e.port === id)).map(id => `"${id}" has no edge out`)
+
+  return [...twice, ...reserved, ...empty, ...broken, ...loose].map(message => ({ path, message }))
 }
 
 function checkSchedule(id: string, cron: string | undefined): Issue[] {
@@ -357,6 +408,7 @@ function checkTemplates(flow: Flow, outputs?: OutputCatalog): Issue[] {
       }
     }
     if (node.type === "decision" && node.mode === "expr" && node.expr) issues.push(...checkJsonata(node.expr, `nodes.${node.id}.expr`, reads, node.id))
+    if (node.type === "decision" && node.mode === "switch") issues.push(...(node.cases ?? []).flatMap((c, i) => checkJsonata(c.when, `nodes.${node.id}.cases.${i}.when`, reads, node.id)))
   }
 
   for (const edge of flow.edges) {

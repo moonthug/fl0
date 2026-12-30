@@ -20,6 +20,7 @@
     "@fl0/graph": "workspace:*",
     "@lezer/highlight": "^1.2.5",
     "@xyflow/react": "^13.0.3",
+    "apexcharts": "^8.10.2",
     "elkjs": "^0.12.2",
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",

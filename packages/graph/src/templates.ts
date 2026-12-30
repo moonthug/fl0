@@ -75,8 +75,20 @@ export function renderOptions(options: HumanOptions | undefined, context: Record
 
   return options.kind === "choice"
     ? { kind: "choice", choices: render(options.choices)! }
-    : { kind: "form", fields: options.fields.map(f => ({ ...f, label: renderTemplate(f.label, context), ...(f.choices && { choices: render(f.choices) }) })) }
+    : { kind: "form", fields: options.fields.map(f => renderField(f, context, render)) }
 }
+
+// A choice field's value that renders to none of its choices is dropped, so a bad default never shows.
+function renderField(field: FormField, context: Record<string, unknown>, render: (choices?: string[]) => string[] | undefined): FormField {
+  const { value, ...rest } = field
+  const choices = render(field.choices)
+  const rendered = value === undefined ? undefined : renderTemplate(value, context)
+  const kept = rendered !== undefined && (!choices || choices.includes(rendered))
+
+  return { ...rest, label: renderTemplate(field.label, context), ...(choices && { choices }), ...(kept && { value: rendered }) }
+}
+
+type FormField = Extract<HumanOptions, { kind: "form" }>["fields"][number]
 
 // A whole template that names a list of text renders to it, deduplicated; anything else to no choices, which fails the node.
 function listOf(template: string, context: Record<string, unknown>): string[] {

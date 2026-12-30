@@ -1,7 +1,7 @@
 {
   "id": "agent-smoke",
   "name": "Agent smoke test",
-  "version": 3,
+  "version": 4,
   "policy": {
     "budgetUsd": 0.5,
     "guard": [
@@ -59,9 +59,19 @@
       "session": "resume"
     },
     {
+      "id": "seen",
+      "label": "Seen before?",
+      "x": 600,
+      "y": 84,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.remember.output.seen = true"
+    },
+    {
       "id": "done",
       "label": "Show the word",
-      "x": 600,
+      "x": 900,
       "y": 100,
       "join": "any",
       "type": "script",
@@ -76,7 +86,7 @@
     {
       "id": "end",
       "label": "Done",
-      "x": 900,
+      "x": 1200,
       "y": 100,
       "join": "any",
       "type": "end",
@@ -91,20 +101,24 @@
       "port": "out"
     },
     {
-      "id": "again",
+      "id": "r-seen",
       "from": "remember",
-      "to": "remember",
-      "when": "output.seen = false",
-      "maxTraversals": 1,
-      "label": "ask again",
+      "to": "seen",
       "port": "out"
     },
     {
+      "id": "again",
+      "from": "seen",
+      "to": "remember",
+      "maxTraversals": 1,
+      "label": "ask again",
+      "port": "no"
+    },
+    {
       "id": "r-d",
-      "from": "remember",
+      "from": "seen",
       "to": "done",
-      "when": "output.seen = true",
-      "port": "out"
+      "port": "yes"
     },
     {
       "id": "done-end",

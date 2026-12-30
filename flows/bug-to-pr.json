@@ -1,7 +1,7 @@
 {
   "id": "bug-to-pr",
   "name": "Bug to PR",
-  "version": 7,
+  "version": 8,
   "policy": {
     "budgetUsd": 20,
     "guard": [
@@ -267,6 +267,33 @@
       }
     },
     {
+      "id": "verdict",
+      "label": "What did the reviews say?",
+      "x": 2080,
+      "y": 164,
+      "join": "any",
+      "type": "decision",
+      "mode": "switch",
+      "cases": [
+        {
+          "id": "approved",
+          "when": "nodes.review.output.output.`post-review`.approved = true and nodes.review.output.output.`post-code`.approved = true and $not(nodes.review.output.output.`post-browser`.approved = false)"
+        },
+        {
+          "id": "ticket-changes",
+          "when": "nodes.review.output.output.`post-review`.approved = false"
+        },
+        {
+          "id": "code-changes",
+          "when": "nodes.review.output.output.`post-code`.approved = false"
+        },
+        {
+          "id": "browser-changes",
+          "when": "nodes.review.output.output.`post-browser`.approved = false"
+        }
+      ]
+    },
+    {
       "id": "ready-pr",
       "label": "Mark the PR ready",
       "x": 2400,
@@ -410,63 +437,44 @@
       "port": "out"
     },
     {
-      "id": "review-fail",
+      "id": "review-verdict",
       "from": "review",
+      "to": "verdict",
+      "port": "out"
+    },
+    {
+      "id": "review-fail",
+      "from": "verdict",
       "to": "fix",
-      "port": "out",
-      "when": "output.output.`post-review`.approved = false and edges.`review-fail`.traversals < 2",
-      "maxTraversals": 2,
-      "label": "ticket review: changes"
+      "port": "ticket-changes",
+      "maxTraversals": 2
     },
     {
       "id": "review-out",
-      "from": "review",
+      "from": "verdict",
       "to": "open",
-      "port": "out",
-      "when": "output.output.`post-review`.approved = false and edges.`review-fail`.traversals >= 2",
+      "port": "otherwise",
       "label": "out of tries"
     },
     {
       "id": "reviews-fail",
-      "from": "review",
+      "from": "verdict",
       "to": "fix",
-      "port": "out",
-      "when": "output.output.`post-review`.approved = true and output.output.`post-code`.approved = false and edges.`reviews-fail`.traversals < 2",
-      "maxTraversals": 2,
-      "label": "code review: changes"
-    },
-    {
-      "id": "reviews-out",
-      "from": "review",
-      "to": "open",
-      "port": "out",
-      "when": "output.output.`post-review`.approved = true and output.output.`post-code`.approved = false and edges.`reviews-fail`.traversals >= 2",
-      "label": "out of tries"
+      "port": "code-changes",
+      "maxTraversals": 2
     },
     {
       "id": "browser-fail",
-      "from": "review",
+      "from": "verdict",
       "to": "fix",
-      "port": "out",
-      "when": "output.output.`post-browser`.approved = false and edges.`browser-fail`.traversals < 2",
-      "maxTraversals": 2,
-      "label": "browser review: changes"
-    },
-    {
-      "id": "browser-out",
-      "from": "review",
-      "to": "open",
-      "port": "out",
-      "when": "output.output.`post-browser`.approved = false and edges.`browser-fail`.traversals >= 2",
-      "label": "out of tries"
+      "port": "browser-changes",
+      "maxTraversals": 2
     },
     {
       "id": "review-pass",
-      "from": "review",
+      "from": "verdict",
       "to": "ready-pr",
-      "port": "out",
-      "when": "output.output.`post-review`.approved = true and output.output.`post-code`.approved = true and $not(output.output.`post-browser`.approved = false)",
-      "label": "approved"
+      "port": "approved"
     },
     {
       "id": "ready-pr-board-review",

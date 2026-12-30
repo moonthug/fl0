@@ -1,4 +1,4 @@
-import { RETRY_TYPES, Retry, cutOnRetry, keptOnRetry, type Flow, type FlowNode, type HumanOptions, type NodeType, type RetryPolicy } from "@fl0/graph"
+import { RETRY_TYPES, Retry, cutOnRetry, keptOnRetry, type Flow, type FlowEdge, type FlowNode, type HumanOptions, type NodeType, type RetryPolicy } from "@fl0/graph"
 import type { NodeLimits, RunEvent, RunParent, Stamped } from "./events.ts"
 import type { Ask, TemplateData } from "./executor.ts"
 import type { Workspace } from "./workspaces.ts"
@@ -120,8 +120,11 @@ export class RunState {
     return this.ofKind("node.finished").filter(e => e.nodeId === nodeId).at(-1)?.sessionId
   }
 
+  // Counted from the last retry, so a loop that ran out of its maxTraversals gets its full rounds again (ADR 0015).
   traversals(edgeId: string): number {
-    return this.ofKind("edge.taken").filter(e => e.edgeId === edgeId).length
+    const retried = lastRetry(this.events)
+
+    return this.ofKind("edge.taken").filter(e => e.edgeId === edgeId && e.seq > retried).length
   }
 
   // Nodes waiting for an answer: those whose last event is node.waiting, in a run not yet finished.
@@ -179,11 +182,23 @@ export class RunState {
     return new Set(this.ofKind("node.started", this.events).map(e => e.nodeId))
   }
 
-  // Where the Run stopped, for a retry to carry on from: the Node whose failure ended it, else the one that was next when its
-  // budget ran out, else the last one that started, as for a Run that got stuck.
+  // The Edge that needed taking beyond its maxTraversals and so stopped the Run, if one did.
+  limitEdge(): FlowEdge | undefined {
+    const stop = this.stop()
+    // Only a stuck Run stopped there; a Node's own failure could quote the same words.
+    if (stop?.status !== "stuck") return undefined
+    const reasons = stop.reason?.split("; ") ?? []
+
+    return this.flow.edges.find(e => reasons.includes(limitReason(e)))
+  }
+
+  // Where the Run stopped, for a retry to carry on from: where an Edge at its limit led, else the Node whose failure ended it,
+  // else the one that was next when its budget ran out, else the last one that started, as for a Run that got stuck.
   stoppedAt(): string | undefined {
-    const stop = this.ofKind("run.failed-over")[0] ?? this.ofKind("run.finished").at(-1)
+    const stop = this.stop()
     if (!stop) return undefined
+    const limitEdge = this.limitEdge()
+    if (limitEdge) return limitEdge.to
     const before = new RunState(this.flow, this.runId, this.view.filter(e => e.seq < stop.seq))
     const failures = before.view.filter(e => e.kind === "node.failed" || e.kind === "node.timed-out") as Of<"node.failed" | "node.timed-out">[]
     // Siblings stopped beside a failing Node fail too, after it; the reason names the one that ended the Run.
@@ -198,6 +213,11 @@ export class RunState {
   // The Nodes a retry from `from` keeps: those that finished and aren't run again.
   keptCount(from: string): number {
     return keptOnRetry(this.flow, this.view, from).size
+  }
+
+  // What stopped the Run: its failure edge comes before the run.finished that closes the failure path.
+  private stop(): Of<"run.failed-over"> | Of<"run.finished"> | undefined {
+    return this.ofKind("run.failed-over")[0] ?? this.ofKind("run.finished").at(-1)
   }
 
   private ofKind<K extends RunEvent["kind"]>(kind: K, events: Stamped[] = this.view): Of<K>[] {
@@ -221,10 +241,15 @@ function madeUpRetry(type: NodeType, maxAttempts: number): RetryPolicy {
 
 // The run.finished that ends the Run as its log stands: one before the last run.retried ended it only until then (ADR 0015).
 export function endOf(events: Stamped[]): Of<"run.finished"> | undefined {
-  const retried = events.findLast(e => e.kind === "run.retried")?.seq ?? 0
+  const retried = lastRetry(events)
 
   return events.findLast((e): e is Of<"run.finished"> => e.kind === "run.finished" && e.seq > retried)
 }
+
+const lastRetry = (events: Stamped[]): number => events.findLast(e => e.kind === "run.retried")?.seq ?? 0
+
+// How the engine words an Edge at its limit in the Run's reason, which limitEdge() reads back.
+export const limitReason = (edge: FlowEdge): string => `${edge.id} reached its limit of ${edge.maxTraversals}`
 
 const defined = (limits: NodeLimits | undefined): NodeLimits => Object.fromEntries(Object.entries(limits ?? {}).filter(([, v]) => v !== undefined))
 

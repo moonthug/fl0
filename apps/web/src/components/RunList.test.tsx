@@ -74,12 +74,12 @@ describe("RunList", () => {
     expect(count("In progress")).toBe("2")
     expect(count("Ended")).toBe("2")
     expect(lines("In progress")).toEqual([
-      ["Ticket to PR", "v3 · 3m ago · 3m 0s"],
-      ["PR #71", "Review · v1 · 30m ago · 30m 0s"],
+      ["Ticket to PR", "v3 · 3m 0s"],
+      ["PR #71", "Review · v1 · 30m 0s"],
     ])
     expect(lines("Ended")).toEqual([
-      ["FL0-12 Runs page", "Ticket to PR · v3 · 1h ago · 2m 5s"],
-      ["unlisted", "v3 · 2h ago · 40s"],
+      ["FL0-12 Runs page", "Ticket to PR · v3 · 2m 5s"],
+      ["unlisted", "v3 · 40s"],
     ])
   })
 
@@ -137,14 +137,14 @@ describe("RunList", () => {
   it("says who stopped a stopped Run", () => {
     render([run("halted", "stopped", "2026-12-17T09:00:00Z", { finishedAt: "2026-12-17T09:01:00Z", reason: "stopped by alice" })])
 
-    expect(lines("Ended")).toEqual([["Ticket to PR", "v3 · 1h ago · 1m 0s · stopped by alice"]])
+    expect(lines("Ended")).toEqual([["Ticket to PR", "v3 · 1m 0s · stopped by alice"]])
   })
 
   it("counts a running Run's duration up each second", () => {
     render(runs)
     act(() => { vi.advanceTimersByTime(2000) })
 
-    expect(lines("In progress")[0]![1]).toBe("v3 · 3m ago · 3m 2s")
+    expect(lines("In progress")[0]![1]).toBe("v3 · 3m 2s")
   })
 
   it("says so when no Run is in progress", () => {
@@ -232,10 +232,80 @@ describe("RunList", () => {
     expect(count("Ended")).toBe("0")
   })
 
-  it("offers no filter when every Run is of one Flow", () => {
+  it("offers no choice of Flow when every Run is of one", () => {
     render(runs.filter(r => r.flowId === "ticket"))
 
-    expect(host.querySelector("select")).toBeNull()
+    expect(host.querySelector('select[aria-label="Flow"]')).toBeNull()
+  })
+
+  it("finds Runs by words from their subject or Flow, once typing pauses", () => {
+    render(runs)
+    const box = host.querySelector<HTMLInputElement>('input[aria-label="Find a Run"]')!
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, "ticket fl0-12")
+      box.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(rows("Ended")).toHaveLength(2)
+
+    act(() => { vi.advanceTimersByTime(300) })
+    expect(rows("Ended").map(r => r.getAttribute("data-run"))).toEqual(["done"])
+    expect(section("In progress")).toBeNull()
+  })
+
+  it("shows the Runs of any status picked, waiting ones as in progress, and all again with none picked", () => {
+    render(runs)
+    const toggle = (name: string) => click(host.querySelector(`[aria-label="Status"] [aria-label="${name}"]`)!)
+    const shown = () => [...host.querySelectorAll("[data-run]")].map(r => r.getAttribute("data-run"))
+
+    toggle("Failed")
+    expect(shown()).toEqual(["broke"])
+    toggle("In progress")
+    expect(shown()).toEqual(["going", "asking", "broke"])
+    toggle("Failed")
+    toggle("In progress")
+    expect(shown()).toHaveLength(4)
+  })
+
+  it("shows that more matching Runs are on their way, rather than calling the list complete", () => {
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    act(() => root.render(<RunList runs={runs} flowNames={flowNames} onSelect={onSelect} filter={{ find: "nothing like it" }} loadingMore />))
+
+    expect(section("Ended").querySelector('[aria-label="Reading more Runs"]')).not.toBeNull()
+    expect(host.textContent).not.toContain("No Runs match")
+  })
+
+  it("says so when no Run matches", () => {
+    render(runs, undefined, { find: "nothing like it" })
+
+    expect(host.textContent).toContain("No Runs match")
+  })
+
+  it("names a scheduled Run by its Flow, with the schedule in words", () => {
+    render([run("tick", "succeeded", "2026-12-17T09:00:00Z", { finishedAt: "2026-12-17T09:00:01Z", subject: "cron */15 * * * *" })])
+
+    expect(lines("Ended")).toEqual([["Ticket to PR", "every 15 min · v3 · 1s"]])
+  })
+
+  it("says when a Run started and last did anything, how often it was retried and why it failed", () => {
+    // Local times, so the test reads the same in any time zone.
+    const at = (day: number, h: number, m: number) => new Date(2026, 11, day, h, m).toISOString()
+    vi.setSystemTime(new Date(2026, 11, 17, 20))
+    render([run("again", "failed", at(16, 9, 5), { finishedAt: at(17, 11, 30), lastEventAt: at(17, 11, 31), retries: 2, ending: "build failed" })])
+    const row = host.querySelector('[data-run="again"]')!
+
+    expect(row.querySelector("[data-times]")!.textContent).toBe("Started 16 Dec 09:05Last event 11:31")
+    expect(row.querySelector("[data-retries]")!.textContent).toBe("2")
+    expect(row.querySelector("[data-ending]")!.textContent).toBe("build failed")
+  })
+
+  it("shows what an ended Run spent, with no meter", () => {
+    render([run("paid", "succeeded", "2026-12-17T09:00:00Z", { finishedAt: "2026-12-17T09:01:00Z", spentUsd: 1.21, budgetUsd: 10 })])
+
+    expect(host.querySelector('[data-run="paid"]')!.textContent).toContain("$1.21")
+    expect(host.querySelector('[role="meter"]')).toBeNull()
   })
 
   it("shows each Run's spend against the limit in force from its summary, with a thin meter, and reads nothing more", () => {
