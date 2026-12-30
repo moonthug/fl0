@@ -1109,6 +1109,7 @@ describe("a ticket that stacks on its blocker's open PR", () => {
     ["it has no PR", 105, () => []],
     ["it has two open PRs", 105, () => [pr(), pr({ number: 16 })]],
     ["it is itself stacked", 105, () => [pr({ base: "fl0/tst-9" })]],
+    ["its PR goes into a branch other than main", 105, () => [pr({ base: "release" })]],
     ["it is In Progress, not in review", 102, () => [pr()]],
     ["its PR can't be read", 105, () => { throw new Error("gh: unavailable") }],
   ] as const)("still holds it when %s", async (_, column, prs) => {
@@ -1146,6 +1147,42 @@ describe("a ticket that stacks on its blocker's open PR", () => {
     expect((await s.queue()).ready).toEqual([])
   })
 
+  it("stacks it on the very next read once a draft PR is ready, as a hold that could stack isn't kept", async () => {
+    let draft = true
+    const s = stack(105, () => [pr({ draft })])
+    expect((await s.queue()).ready).toEqual([])
+    draft = false
+
+    expect((await s.queue()).ready.map(t => t.key)).toEqual(["TST-2"])
+  })
+
+  it("stacks it on the very next read once its blocker moves into review", async () => {
+    const s = stack(102, () => [pr()])
+    expect((await s.queue()).ready).toEqual([])
+    await s.fake.client.call("update_issue", { issueId: 1, columnId: 105 })
+
+    expect((await s.queue()).ready.map(t => t.key)).toEqual(["TST-2"])
+  })
+
+  it("is left out of ready(), nextIssue and issue.ready, which can't carry the branch it stacks on", async () => {
+    vi.useFakeTimers()
+    const s = stack(102, () => [pr()])
+    const fired: string[] = []
+    const trigger = s.adapter.triggers["issue.ready"]!
+    const stop = trigger.watch(trigger.config.parse({ project: "TST", intervalSec: 5 }), p => { fired.push((p as any).issue.key); return undefined }, processMemory())
+    await vi.advanceTimersByTimeAsync(0)
+    await s.fake.client.call("update_issue", { issueId: 1, columnId: 105 })
+    s.fake.add({ title: "plain" })
+    await vi.advanceTimersByTimeAsync(5000)
+    stop()
+    vi.useRealTimers()
+
+    expect((await s.queue()).ready.map(t => t.key)).toEqual(["TST-2", "TST-3"])
+    expect(fired).toEqual(["TST-3"])
+    const op = s.adapter.ops.nextIssue!
+    expect(await op.run(op.input.parse({ project: "TST" }) as never, { key: "k", signal: new AbortController().signal })).toMatchObject({ issue: { key: "TST-3" } })
+  })
+
   it("holds it again on the very next read once a second blocker opens", async () => {
     const s = stack(105, () => [pr()])
     expect((await s.queue()).ready.map(t => t.key)).toEqual(["TST-2"])
@@ -1158,7 +1195,7 @@ describe("a ticket that stacks on its blocker's open PR", () => {
     vi.useFakeTimers()
     const s = stack(105, () => [pr()], fake => fake.add({ title: "plain", priority: "low" }))
     const fired: Record<string, unknown[]> = {}
-    const stops = (["issue.ready", "queue.poll", "issue.queue"] as const).map(name => {
+    const stops = (["queue.poll", "issue.queue"] as const).map(name => {
       const trigger = s.adapter.triggers[name]!
       fired[name] = []
       return trigger.watch(trigger.config.parse({ project: "TST", concurrency: 2 }), p => { fired[name]!.push(p); return undefined }, processMemory())
@@ -1167,7 +1204,6 @@ describe("a ticket that stacks on its blocker's open PR", () => {
     for (const stop of stops) stop()
 
     const stacksOn = { key: "TST-1", pr: 15, branch: "fl0/tst-1" }
-    expect(fired["issue.ready"]).toEqual([])
     expect(fired["queue.poll"]).toMatchObject([{ issue: { key: "TST-2" }, stacksOn }])
     expect(fired["issue.queue"]).toMatchObject([{ issue: { key: "TST-2" }, stacksOn }, { issue: { key: "TST-3" } }])
     expect(fired["issue.queue"]![1]).not.toHaveProperty("stacksOn")
