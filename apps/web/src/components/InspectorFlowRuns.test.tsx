@@ -59,14 +59,14 @@ const tab = (name: string) => [...host.querySelectorAll('[role="tab"]')].find(t 
 const open = (name: string) => act(async () => tab(name).click())
 
 describe("the Flow's Last run tab", () => {
-  it("charts the Flow's finished Runs, each a link to its Run", async () => {
+  it("charts the Flow's own finished Runs", async () => {
     runs.mockResolvedValue([run("r1"), run("r2", { status: "failed" }), run("r3", { status: "stuck" }), run("r4", { flowId: "g" })])
     await render()
     await open("Last run")
 
-    const cost = host.querySelector('svg[aria-label="Cost per run"]')!
-    expect([...cost.querySelectorAll("a")].map(a => a.getAttribute("href")).sort()).toEqual(["#/runs/r1", "#/runs/r2", "#/runs/r3"])
-    expect(host.querySelector('svg[aria-label="Duration per run"]')).not.toBeNull()
+    expect(host.querySelector('[aria-label="Cost per run"]')).not.toBeNull()
+    expect(host.textContent).toContain("3 runs")
+    expect(host.querySelector('[aria-label="Duration per run"]')).not.toBeNull()
     expect(host.textContent).not.toContain("Policy")
   })
 
@@ -76,7 +76,7 @@ describe("the Flow's Last run tab", () => {
     await open("Last run")
 
     expect(host.textContent).toContain("No runs yet")
-    expect(host.querySelector("svg[aria-label]")).toBeNull()
+    expect(host.querySelector('[aria-label$="per run"]')).toBeNull()
   })
 
   it("says the same while the Flow's only Run is still going", async () => {
@@ -85,7 +85,7 @@ describe("the Flow's Last run tab", () => {
     await open("Last run")
 
     expect(host.textContent).toContain("No runs yet")
-    expect(host.querySelector("svg[aria-label]")).toBeNull()
+    expect(host.querySelector('[aria-label$="per run"]')).toBeNull()
   })
 
   it("says why when the Runs can't be read", async () => {
@@ -103,7 +103,7 @@ describe("the Flow's Last run tab", () => {
     await open("Config")
 
     expect(host.textContent).toContain("Policy")
-    expect(host.querySelector('svg[aria-label="Cost per run"]')).toBeNull()
+    expect(host.querySelector('[aria-label="Cost per run"]')).toBeNull()
   })
 
   it("stays on Last run when the selection is cleared from a node's Last run", async () => {
@@ -113,7 +113,7 @@ describe("the Flow's Last run tab", () => {
     await render()
 
     expect(tab("Last run").getAttribute("aria-selected")).toBe("true")
-    expect(host.querySelector('svg[aria-label="Cost per run"]')).not.toBeNull()
+    expect(host.querySelector('[aria-label="Cost per run"]')).not.toBeNull()
   })
 })
 

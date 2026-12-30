@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Edge, FlowFields, Node, Policy, Retry, Workspace } from "./schema.ts"
+import { Edge, FlowFields, Node, Policy, Retry, TriggerInput, Workspace } from "./schema.ts"
 
 describe("Policy", () => {
   it("defaults minNodeUsd to $1 and leaves reserveUsd for the engine to work out", () => {
@@ -101,5 +101,45 @@ describe("SubflowNode", () => {
     expect(Node.parse({ ...sub, each: "trigger.files", input: { path: "{{item.path}}" } })).toMatchObject({ each: "trigger.files", input: { path: "{{item.path}}" } })
     expect(Node.parse(sub)).not.toHaveProperty("input")
     expect(Node.safeParse({ ...sub, input: { path: 1 } }).success).toBe(false)
+  })
+})
+
+describe("a manual trigger's inputs", () => {
+  const trigger = { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }
+
+  it("parses declared inputs, with type string and not required by default", () => {
+    const node = Node.parse({ ...trigger, inputs: [
+      { key: "issue", type: "object", required: true, description: "The ticket to build" },
+      { key: "dryRun", type: "boolean", default: "false" },
+      { key: "sha" },
+    ] }) as { inputs?: unknown[] }
+    expect(node.inputs).toEqual([
+      { key: "issue", type: "object", required: true, description: "The ticket to build" },
+      { key: "dryRun", type: "boolean", required: false, default: "false" },
+      { key: "sha", type: "string", required: false },
+    ])
+  })
+
+  it("still parses a trigger without inputs", () => {
+    expect(Node.parse(trigger)).not.toHaveProperty("inputs")
+  })
+
+  it("refuses an input without a key or with an unknown type", () => {
+    expect(Node.safeParse({ ...trigger, inputs: [{ key: "" }] }).success).toBe(false)
+    expect(Node.safeParse({ ...trigger, inputs: [{ key: "a", type: "date" }] }).success).toBe(false)
+  })
+})
+
+describe("a trigger input's key and help", () => {
+  it("takes only a top-level name, and none that would reach an object's prototype", () => {
+    for (const key of ["issue", "dry-run", "pr_number"]) expect(TriggerInput.safeParse({ key }).success).toBe(true)
+    for (const key of ["issue.key", "__proto__", "constructor", "prototype", "1st", "a b"]) expect(TriggerInput.safeParse({ key }).success).toBe(false)
+  })
+
+  it("says only fl0 run and Start Run apply the type and default, and a subflow Node passes its input as given", () => {
+    for (const field of [TriggerInput.shape.type, TriggerInput.shape.default]) {
+      expect(field.description).toMatch(/only `fl0 run` and Start Run/i)
+      expect(field.description).toMatch(/subflow Node/)
+    }
   })
 })

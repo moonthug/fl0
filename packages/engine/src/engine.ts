@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
+import { editedFields, isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
 import type { EventLog, NodeLimits, RunParent, RunStatus } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
 import { truthy } from "./executors/basic.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { nodeInput } from "./node-input.ts"
+import { sessionTotalOf } from "./session-cost.ts"
 import { AgentSlots } from "./slots.ts"
 import { RunState, endOf, failureKindOf, limitReason, workspaceOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
@@ -149,7 +150,7 @@ export class Engine {
     return this.state(this.flowOf(runId), runId).waiting()
   }
 
-  // Answers a waiting node: its output is { answer, channel, by }, its other channels are closed, and the run goes on from it.
+  // Answers a waiting node: its output is { answer, channel, by }, and a form's adds edited, its other channels are closed, and the run goes on from it.
   // The first answer wins: a later one finds the node no longer waiting.
   async answer(runId: string, nodeId: string, answer: HumanAnswer, signal: AbortSignal = new AbortController().signal, { channel = "ui", by = "someone" }: AnswerSource = {}): Promise<RunOutcome> {
     const flow = this.flowOf(runId)
@@ -187,8 +188,12 @@ export class Engine {
   }
 
   // What follows node.answered: the node finishes with the answer as its output, and its edges are taken.
-  private async answered(flow: Flow, runId: string, nodeId: string, output: { answer: HumanAnswer; channel?: string; by?: string }): Promise<RunOutcome | undefined> {
+  private async answered(flow: Flow, runId: string, nodeId: string, answered: { answer: HumanAnswer; channel?: string; by?: string }): Promise<RunOutcome | undefined> {
     const node = flow.nodes.find(n => n.id === nodeId)!
+    // A form's answer is compared with the values it was asked with, rendered then, so a replay lists the same edits.
+    const asked = this.options.log.read(runId).findLast(e => e.kind === "node.waiting" && e.nodeId === nodeId)
+    const options = asked?.kind === "node.waiting" ? asked.options : undefined
+    const output = options?.kind === "form" ? { ...answered, edited: editedFields(options, answered.answer) } : answered
     const port = await portOfResult(node, output)
     this.options.log.append({ kind: "node.finished", runId, nodeId, output, costUsd: 0, port })
 
@@ -482,12 +487,12 @@ export class Engine {
       const now = this.state(flow, runId)
       const short = now.failedOver ? undefined : Engine.tooLittleFor(node, now, result.costUsd ?? 0)
       if (short) {
-        log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills, ...(result.tokens && { tokens: result.tokens }) })
+        log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, ...spendOf(result), skills: result.skills })
         return Object.assign(() => this.failOver(flow, runId, "stopped", short, "run:budget"), { sparing: true as const })
       }
 
       const delaySec = Engine.delayOf(retry, attempt)
-      log.append({ kind: "node.retrying", runId, nodeId: node.id, attempt, cause, delaySec, reason: result.reason, costUsd: result.costUsd, sessionId: result.sessionId, ...(result.tokens && { tokens: result.tokens }) })
+      log.append({ kind: "node.retrying", runId, nodeId: node.id, attempt, cause, delaySec, reason: result.reason, ...spendOf(result) })
       await (this.options.sleep ?? sleep)(delaySec * 1000, signal)
       // Let go mid-wait: the node stays at node.retrying, which the next engine also runs again.
       if (signal.reason instanceof LetGo) return undefined
@@ -502,7 +507,7 @@ export class Engine {
     }
 
     if (result.kind === "failed") {
-      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, costUsd: result.costUsd, skills: result.skills, ...(result.tokens && { tokens: result.tokens }) })
+      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, ...spendOf(result), skills: result.skills })
       // Killed because the run was stopped: the run loop records it stopped, with whoever stopped it.
       if (signal.aborted) return undefined
 
@@ -520,7 +525,7 @@ export class Engine {
     }
 
     const port = await portOfResult(node, result.output)
-    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, costUsd: result.costUsd ?? 0, sessionId: result.sessionId, skills: result.skills, port, ...(result.tokens && { tokens: result.tokens }) })
+    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, ...spendOf(result), costUsd: result.costUsd ?? 0, skills: result.skills, port })
 
     return this.follow(flow, runId, node, result.output, port)
   }
@@ -535,17 +540,32 @@ export class Engine {
 
   // A loop through a subflow Node starts a new child Run each visit, so without this its agents would lose their sessions.
   private carriedSession(state: RunState, nodeId: string): string | undefined {
-    const parent = state.parent
-    if (!parent) return undefined
-    const visit = parent.visit ?? 0
-    const previous = this.options.log
-      .children(parent.runId)
-      .filter(c => c.runId !== state.runId && c.parent?.nodeId === parent.nodeId && (c.parent.index ?? 0) === (parent.index ?? 0) && (c.parent.visit ?? 0) < visit)
+    const visit = state.parent?.visit ?? 0
+    const previous = this.siblings(state)
+      .filter(c => (c.parent?.visit ?? 0) < visit)
       .sort((a, b) => (b.parent?.visit ?? 0) - (a.parent?.visit ?? 0) || b.seq - a.seq)[0]
     if (!previous) return undefined
     const finished = this.options.log.read(previous.runId).filter(e => e.kind === "node.finished" && e.nodeId === nodeId).at(-1)
 
     return finished?.kind === "node.finished" ? finished.sessionId : undefined
+  }
+
+  // The other child Runs the same subflow Node started for the same item, which may have shared a session with this one.
+  private siblings(state: RunState) {
+    const { parent } = state
+    if (!parent) return []
+
+    return this.options.log.children(parent.runId).filter(c => c.runId !== state.runId && c.parent?.nodeId === parent.nodeId && (c.parent.index ?? 0) === (parent.index ?? 0))
+  }
+
+  // Read from whole logs, since an attempt a retry set aside still added to its session.
+  private sessionTotal(state: RunState, nodeId: string, sessionId: string): number | undefined {
+    const events = [state.runId, ...this.siblings(state).map(c => c.runId)]
+      .flatMap(runId => this.options.log.read(runId))
+      .filter(e => "nodeId" in e && e.nodeId === nodeId)
+      .sort((a, b) => a.seq - b.seq)
+
+    return sessionTotalOf(events, sessionId)
   }
 
   private async execute(node: FlowNode, state: RunState, signal: AbortSignal, resumeSession?: string): Promise<NodeResult> {
@@ -556,7 +576,7 @@ export class Engine {
     const handed = state.nodeInForce(node)
     try {
       const visit = this.options.log.read(state.runId).filter(e => (e.kind === "node.finished" || e.kind === "node.failed") && e.nodeId === node.id).length
-      const ctx = { runId: state.runId, visit, data: state.data(), edges: edgesOut(state.flow, node.id), workspace: state.workspace!.path, shared: state.workspace!.type === "shared", policy: state.policyInForce, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id) ?? this.carriedSession(state, node.id), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
+      const ctx = { runId: state.runId, visit, data: state.data(), edges: edgesOut(state.flow, node.id), workspace: state.workspace!.path, shared: state.workspace!.type === "shared", policy: state.policyInForce, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id) ?? this.carriedSession(state, node.id), sessionTotalUsd: (sessionId: string) => this.sessionTotal(state, node.id, sessionId), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
 
       const scope = this.options.nodeScope?.(state.runId, node.id)
 
@@ -772,3 +792,7 @@ export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest
 
 const short = (runId: string) => runId.slice(0, 8)
 const usd = (n: number) => `$${Math.round(n * 100) / 100}`
+
+// What an attempt's result records of its cost: the attempt's own, and which session it left at what total.
+const spendOf = ({ costUsd, sessionId, sessionUsd, tokens }: Exclude<NodeResult, { kind: "waiting" }>) =>
+  ({ costUsd, sessionId, ...(sessionUsd !== undefined && { sessionUsd }), ...(tokens && { tokens }) })

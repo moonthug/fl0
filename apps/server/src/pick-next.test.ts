@@ -68,6 +68,7 @@ function setup(fill: (plan: Board) => void, pick: (prompt: string) => Pick = () 
 }
 
 const bots = (plan: Board, title: string, more: object = {}) => plan.add({ title, columnId: BACKLOG, delegateUserId: "u-bot", ...more })
+const retitles = (plan: Board) => plan.calls.filter(c => c.tool === "update_issue" && "title" in c.args)
 const picks = (key: string): Pick => ({ key, title: "Add --quiet", why: "Small and clear; the spike needs a decision first." })
 
 describe("fl0-pick-next", () => {
@@ -93,7 +94,7 @@ describe("fl0-pick-next", () => {
     expect(await done).toMatchObject({ status: "waiting" })
     expect(plan.issues[1]).toMatchObject({ columnId: BACKLOG, labelIds: [PROPOSED] })
     expect(question()!.msg).toBe(
-      "fl0 suggests building TST-2 (Add --quiet) next. Small and clear; the spike needs a decision first.\n\nMove it to Todo? yes moves it; no parks it.\n\nReply with one of: yes, no\n\nReply in this thread to answer.",
+      "fl0 suggests building TST-2 (Add --quiet) next. Small and clear; the spike needs a decision first.\n\nMove it to Todo? yes moves it; no parks it. If the title is off, correct it here and yes saves it to the ticket first.\n\nReply with one line per field, as name: value\n- move: Move it to Todo?, one of: yes, no (now: yes)\n- title: Title (now: Add --quiet)\nReply `ok` to keep these, or send only the fields you change.\n\nReply in this thread to answer.",
     )
     expect(plan.calls.find(c => c.tool === "add_comment")!.args.body).toContain("fl0 suggests building TST-2")
 
@@ -102,21 +103,51 @@ describe("fl0-pick-next", () => {
     expect(prompts[0]).toContain("Undo and redo")
   })
 
-  it("moves the ticket to Todo on a yes, and drops the proposed label", async () => {
+  it.each(["Yes", "ok"])("moves the ticket to Todo on a reply of %s, leaving its title alone, and drops the proposed label", async reply => {
     const { plan, end, answer, done } = setup(plan => bots(plan, "Add --quiet"), () => picks("TST-1"))
     expect(await done).toMatchObject({ status: "waiting" })
 
-    expect(await answer("Yes")).toMatchObject({ status: "succeeded" })
-    expect(plan.issues[0]).toMatchObject({ columnId: TODO, labelIds: [] })
+    expect(await answer(reply)).toMatchObject({ status: "succeeded" })
+    expect(plan.issues[0]).toMatchObject({ title: "Add --quiet", columnId: TODO, labelIds: [] })
+    expect(retitles(plan)).toEqual([])
     expect(end()).toEqual({ id: "end-moved", outcome: "succeeded", reason: "TST-1 to Todo, on Alex's yes" })
   })
 
-  it("parks the ticket on a no, leaving it in the Backlog", async () => {
+  it("saves an edited title to the ticket before moving it to Todo", async () => {
     const { plan, end, answer, done } = setup(plan => bots(plan, "Add --quiet"), () => picks("TST-1"))
     expect(await done).toMatchObject({ status: "waiting" })
 
-    expect(await answer("no")).toMatchObject({ status: "succeeded" })
-    expect(plan.issues[0]).toMatchObject({ columnId: BACKLOG, labelIds: [PARKED] })
+    expect(await answer("title: Add --quiet to fl0 run")).toMatchObject({ status: "succeeded" })
+    expect(plan.issues[0]).toMatchObject({ title: "Add --quiet to fl0 run", columnId: TODO, labelIds: [] })
+    const updates = plan.calls.filter(c => c.tool === "update_issue").map(c => c.args)
+    const titled = updates.findIndex(a => a.title === "Add --quiet to fl0 run")
+    expect(titled).toBeGreaterThan(-1)
+    expect(updates.findIndex(a => a.columnId === TODO)).toBeGreaterThan(titled)
+    expect(end()?.id).toBe("end-moved")
+  })
+
+  it("keeps the ticket's title when the title is cleared", async () => {
+    const { plan, answer, done } = setup(plan => bots(plan, "Add --quiet"), () => picks("TST-1"))
+    expect(await done).toMatchObject({ status: "waiting" })
+
+    expect(await answer("title:")).toMatchObject({ status: "succeeded" })
+    expect(plan.issues[0]).toMatchObject({ title: "Add --quiet", columnId: TODO })
+  })
+
+  it("offers the board's own title to edit, not the agent's wording of it", async () => {
+    const { question, done } = setup(plan => bots(plan, "Add --quiet to run"), () => picks("TST-1"))
+
+    expect(await done).toMatchObject({ status: "waiting" })
+    expect(question()!.msg).toContain("- title: Title (now: Add --quiet to run)")
+  })
+
+  it.each(["no", "move: no\ntitle: Something else"])("parks the ticket on a no (%j), leaving it in the Backlog with its title", async reply => {
+    const { plan, end, answer, done } = setup(plan => bots(plan, "Add --quiet"), () => picks("TST-1"))
+    expect(await done).toMatchObject({ status: "waiting" })
+
+    expect(await answer(reply)).toMatchObject({ status: "succeeded" })
+    expect(plan.issues[0]).toMatchObject({ title: "Add --quiet", columnId: BACKLOG, labelIds: [PARKED] })
+    expect(retitles(plan)).toEqual([])
     expect(end()?.id).toBe("end-parked")
   })
 

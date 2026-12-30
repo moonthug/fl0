@@ -61,6 +61,38 @@ const retry = Retry.optional().meta(fieldHelp([
   "Left out, a failure isn't retried. A flaky API call is a typical case: 3 attempts on `adapter`, 10 seconds apart.",
 ]))
 
+// Keys that would reach an object's prototype.
+export const RESERVED_KEYS: readonly string[] = ["__proto__", "prototype", "constructor"]
+
+// One value a manual trigger takes, given as text like other canvas fields and converted to its type when a Run starts.
+export const TriggerInput = z.object({
+  // One top-level name, so fl0 run's dotted keys and Start Run's paths reach it, and never a prototype's.
+  key: z.string()
+    .regex(/^[A-Za-z_][\w-]*$/, "must be one name of letters, digits, _ and -, starting with a letter or _")
+    .refine(k => !RESERVED_KEYS.includes(k), "is reserved")
+    .meta(fieldHelp([
+      "The input's name: nodes read it as `{{trigger.<key>}}`, and `fl0 run` and a subflow Node's `input` fill it by this name.",
+      "One name, with no dots: an `object` input holds the fields inside it.",
+    ], ["issue"])),
+  type: z.enum(["string", "number", "boolean", "object"]).default("string").meta(fieldHelp([
+    "What the value is: `string` (the default), `number`, `boolean` (`true` or `false`) or `object` (JSON).",
+    "Only `fl0 run` and Start Run convert the text they're given to it, and refuse a value that doesn't convert.",
+    "A subflow Node passes its `input` as given: text, or the value of a whole `{{…}}` template.",
+  ])),
+  required: z.boolean().default(false).meta(fieldHelp([
+    "Whether a Run can't start without it. Defaults to `false`.",
+  ])),
+  default: z.string().optional().meta(fieldHelp([
+    "The value used when none is given, as text, converted to the input's type; only `fl0 run` and Start Run fill it in.",
+    "A subflow Node fills in no defaults, so give the key in its `input`.",
+  ], ["false"])),
+  description: z.string().optional().meta(fieldHelp([
+    "What the input is for, shown where someone fills it in.",
+  ], ["The ticket to build"])),
+})
+export type TriggerInput = z.infer<typeof TriggerInput>
+export const TRIGGER_INPUT_TYPES = TriggerInput.shape.type.unwrap().options
+
 export const TriggerNode = Base.extend({
   type: z.literal("trigger"),
   source: z.enum(["manual", "cron", "adapter"]).meta(fieldHelp([
@@ -98,6 +130,11 @@ export const TriggerNode = Base.extend({
     "Not templated: they are read once, when the server starts watching.",
     "`project` = `PROJ`, `delegate` = `build-bot`",
   ], [{ project: "PROJ" }])),
+  inputs: z.array(TriggerInput).optional().meta(fieldHelp([
+    "For a manual trigger, the inputs a Run takes, each read as `{{trigger.<key>}}`.",
+    "Start Run asks for them, `fl0 run <flow> key=value` and a subflow Node's `input` fill them.",
+    "Left out, they are guessed from the `{{trigger.…}}` templates the Flow reads.",
+  ], [[{ key: "issue", type: "object", required: true, description: "The ticket to build" }]])),
 })
 
 export const AgentNode = Base.extend({
@@ -268,9 +305,12 @@ export const HumanOptions = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pick"), choices: z.union([Choices, WholeTemplate]) }),
   z.object({
     kind: z.literal("form"),
-    fields: z.array(z.object({ name: z.string().min(1), label: z.string(), choices: Choices.optional() })).min(1).superRefine((fields, ctx) => {
+    // A field's value is a {{…}} template rendered when the node asks, so the person edits a draft rather than typing it.
+    fields: z.array(z.object({ name: z.string().min(1), label: z.string(), choices: Choices.optional(), value: z.string().optional() })).min(1).superRefine((fields, ctx) => {
       fields.forEach((f, i) => {
+        // Templated choices may render to the value, so only an all-literal field is checked here; rendering drops a value that misses.
         if (fields.findIndex(o => o.name === f.name) < i) ctx.addIssue({ code: "custom", path: [i, "name"], message: `field "${f.name}" is listed twice` })
+        if (f.choices && f.value !== undefined && ![f.value, ...f.choices].some(t => t.includes("{{")) && !f.choices.includes(f.value)) ctx.addIssue({ code: "custom", path: [i, "value"], message: `value "${f.value}" is not one of the choices` })
       })
     }),
   }),
@@ -300,6 +340,7 @@ export const HumanNode = Base.extend({
     "`{ \"kind\": \"choice\", \"choices\": [\"yes\", \"no\"] }`",
     "`{ \"kind\": \"pick\", \"choices\": \"{{nodes.keep.output.titles}}\" }`: any number of them, ticked as checkboxes; the answer is a list, maybe empty.",
     "`{ \"kind\": \"form\", \"fields\": [{ \"name\": \"reason\", \"label\": \"Why?\" }] }`",
+    "`{ \"kind\": \"form\", \"fields\": [{ \"name\": \"title\", \"label\": \"Title\", \"value\": \"{{nodes.draft.output.title}}\" }] }`: the field opens holding the value; the output's `edited` lists the fields the person changed.",
   ], [{ kind: "choice", choices: ["yes", "no"] }])),
   timeoutMin: z.number().positive().meta(fieldHelp([
     "Minutes to wait for an answer, after which the node leaves on its timeout port, or fails with cause `timeout` if no edge leaves there.",

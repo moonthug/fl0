@@ -10,8 +10,15 @@ export type Route =
 // What a view of the Logs shows; node is a failed Node's line to scroll to and open, at an attempt and a part of it.
 export type LogsFilter = { flow?: string; run?: string; level?: "warn" | "fail"; nodeType?: string; q?: string; node?: string; attempt?: number; part?: Part }
 
-// What the Runs page narrows to: a Flow, shared by the list and the Logs; one of the ways its Runs ended without succeeding, over a period, for the list; and the Logs' own filters.
-export type RunsFilter = { flow?: string; ending?: string; days?: Period } & Omit<LogsFilter, "flow" | "run">
+// The statuses the Runs list filters by; running stands for waiting too, as both are in progress.
+export const RUN_STATUSES = ["running", "succeeded", "failed", "stuck", "stopped"] as const
+export type RunStatusFilter = (typeof RUN_STATUSES)[number]
+
+// What only the Runs list narrows to: words to find, statuses, a period, and one of the ways a Flow's Runs ended without succeeding.
+export type ListFilter = { find?: string; status?: RunStatusFilter[]; days?: Period; ending?: string }
+
+// What the Runs page narrows to: a Flow, shared by the list and the Logs, the list's own filters and the Logs' own.
+export type RunsFilter = { flow?: string } & ListFilter & Omit<LogsFilter, "flow" | "run">
 
 // The picked Run's or compare's tab; Logs is the default, so only Flow is ever written.
 export type RunTab = "flow"
@@ -64,8 +71,11 @@ function parseRunsFilter(query: string): { filter?: RunsFilter } {
   const flow = params.get("flow")
   const ending = params.get("ending")
   const days = PERIODS.find(p => p === params.get("days"))
-  // An ending is one of a Flow's, and the period is the ending's, so neither means anything alone.
-  const filter: RunsFilter = { ...(flow && { flow, ...(ending && { ending, ...(days && { days }) }) }), ...parseLogFilters(params) }
+  const find = params.get("find")
+  const asked = params.get("status")?.split(",") ?? []
+  const status = RUN_STATUSES.filter(s => asked.includes(s))
+  // An ending is one of a Flow's, so it means nothing alone.
+  const filter: RunsFilter = { ...(flow && { flow, ...(ending && { ending }) }), ...(days && { days }), ...(find && { find }), ...(status.length && { status }), ...parseLogFilters(params) }
 
   return Object.keys(filter).length ? { filter } : {}
 }
@@ -115,9 +125,9 @@ export function formatRoute(route: Route): string {
 
   const run = route.runId ? `/${encodeURIComponent(route.runId)}` : ""
 
-  const { flow, ending, days, level, nodeType, q, node, attempt, part } = route.filter ?? {}
+  const { flow, ending, days, find, status, level, nodeType, q, node, attempt, part } = route.filter ?? {}
 
-  return `#/runs${run}${queryOf([["flow", flow], ["ending", ending], ["days", days], ["level", level], ["nodeType", nodeType], ["q", q], ["node", node], ["attempt", attempt?.toString()], ["part", part], ["tab", route.runId ? route.tab : undefined]])}`
+  return `#/runs${run}${queryOf([["flow", flow], ["ending", ending], ["days", days], ["find", find], ["status", status?.join(",")], ["level", level], ["nodeType", nodeType], ["q", q], ["node", node], ["attempt", attempt?.toString()], ["part", part], ["tab", route.runId ? route.tab : undefined]])}`
 }
 
 // The hash that opens a Run's Logs at a Node, and at one of its attempts and parts when given.

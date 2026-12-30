@@ -1,9 +1,12 @@
 {
   "id": "bug-to-pr",
   "name": "Bug to PR",
-  "version": 8,
+  "version": 9,
+  "format": 3,
   "policy": {
     "budgetUsd": 20,
+    "minNodeUsd": 1,
+    "maxAgents": 2,
     "guard": [
       "git push\\b.*\\bmain\\b",
       "--force",
@@ -26,7 +29,7 @@
       "id": "bug",
       "label": "Bug filed",
       "x": 0,
-      "y": 180,
+      "y": 16,
       "join": "any",
       "type": "trigger",
       "source": "adapter",
@@ -40,8 +43,8 @@
     {
       "id": "board-start",
       "label": "Ticket to In Progress",
-      "x": 300,
-      "y": -20,
+      "x": 304,
+      "y": 16,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -54,8 +57,8 @@
     {
       "id": "triage",
       "label": "Triage",
-      "x": 300,
-      "y": 180,
+      "x": 304,
+      "y": 160,
       "join": "any",
       "type": "agent",
       "prompt": "Reproduce {{trigger.issue.key}}: {{trigger.issue.title}}. Say whether it is clear enough to fix, and if not, the one question to ask.",
@@ -92,8 +95,8 @@
     {
       "id": "clear",
       "label": "Clear enough?",
-      "x": 600,
-      "y": 180,
+      "x": 608,
+      "y": 160,
       "join": "any",
       "type": "decision",
       "mode": "expr",
@@ -102,23 +105,23 @@
     {
       "id": "ask",
       "label": "Ask reporter",
-      "x": 600,
-      "y": 360,
+      "x": 896,
+      "y": 304,
       "join": "any",
       "type": "human",
-      "question": "{{nodes.triage.output.question}}",
-      "timeoutMin": 30,
       "channels": [
         {
           "type": "ui"
         }
-      ]
+      ],
+      "question": "{{nodes.triage.output.question}}",
+      "timeoutMin": 30
     },
     {
       "id": "fix",
       "label": "Fix test-first",
-      "x": 900,
-      "y": 180,
+      "x": 1200,
+      "y": 176,
       "join": "any",
       "type": "agent",
       "prompt": "Fix the bug described here, test first.\n\n{{nodes.triage.output.summary}}\n\nReporter's answer, if any: {{nodes.ask.output.answer}}\nLast gate output, if any: {{nodes.gates.output.stdout}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{nodes.review.output.output.post-review.findings}}\nCode and tests: {{nodes.review.output.output.post-code.findings}}\nSecond opinion (ChatGPT), advisory: fix what you agree with, and leave the rest: {{nodes.review.output.output.post-gpt.findings}}\nIn the browser: {{nodes.review.output.output.post-browser.findings}}\nIts marked screenshots, to look at with Read: {{nodes.review.output.output.browser-review.screenshots}}\n\nIn `fixed`, list the id of every finding above that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time.",
@@ -164,8 +167,8 @@
     {
       "id": "gates",
       "label": "Gates pass?",
-      "x": 1200,
-      "y": 180,
+      "x": 1504,
+      "y": 176,
       "join": "any",
       "type": "gate",
       "shell": "sh",
@@ -175,8 +178,8 @@
     {
       "id": "ask-review",
       "label": "Ask moonthug to review",
-      "x": 2700,
-      "y": 180,
+      "x": 3024,
+      "y": 416,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -198,8 +201,8 @@
     {
       "id": "board-review",
       "label": "Link PR on ticket",
-      "x": 2700,
-      "y": 380,
+      "x": 3024,
+      "y": 272,
       "join": "any",
       "type": "store",
       "adapter": "itsaplan",
@@ -212,8 +215,8 @@
     {
       "id": "end-started",
       "label": "Ticket started",
-      "x": 600,
-      "y": -20,
+      "x": 592,
+      "y": 16,
       "join": "any",
       "type": "end",
       "outcome": "succeeded"
@@ -221,8 +224,8 @@
     {
       "id": "end-asked",
       "label": "Review asked for",
-      "x": 3000,
-      "y": 180,
+      "x": 3312,
+      "y": 416,
       "join": "any",
       "type": "end",
       "outcome": "succeeded"
@@ -230,8 +233,8 @@
     {
       "id": "end-linked",
       "label": "PR linked",
-      "x": 3000,
-      "y": 380,
+      "x": 3312,
+      "y": 272,
       "join": "any",
       "type": "end",
       "outcome": "succeeded"
@@ -239,8 +242,8 @@
     {
       "id": "publish",
       "label": "Commit, push and open the PR",
-      "x": 1500,
-      "y": 180,
+      "x": 1808,
+      "y": 176,
       "join": "any",
       "type": "subflow",
       "flow": "pr-publish",
@@ -254,8 +257,8 @@
     {
       "id": "review",
       "label": "Review the PR",
-      "x": 1800,
-      "y": 180,
+      "x": 2112,
+      "y": 176,
       "join": "any",
       "type": "subflow",
       "flow": "pr-review",
@@ -269,8 +272,8 @@
     {
       "id": "verdict",
       "label": "What did the reviews say?",
-      "x": 2080,
-      "y": 164,
+      "x": 2416,
+      "y": 464,
       "join": "any",
       "type": "decision",
       "mode": "switch",
@@ -296,8 +299,8 @@
     {
       "id": "ready-pr",
       "label": "Mark the PR ready",
-      "x": 2400,
-      "y": 180,
+      "x": 2720,
+      "y": 400,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -318,8 +321,8 @@
     {
       "id": "open",
       "label": "What is still open?",
-      "x": 2400,
-      "y": -220,
+      "x": 2736,
+      "y": 560,
       "join": "any",
       "type": "decision",
       "mode": "expr",
@@ -328,8 +331,8 @@
     {
       "id": "tell-pr",
       "label": "Say on the PR it stays a draft",
-      "x": 2700,
-      "y": -220,
+      "x": 3024,
+      "y": 576,
       "join": "any",
       "type": "store",
       "adapter": "github",
@@ -342,8 +345,8 @@
     {
       "id": "end-open",
       "label": "Still a draft",
-      "x": 3000,
-      "y": -220,
+      "x": 3312,
+      "y": 576,
       "join": "any",
       "type": "end",
       "outcome": "failed",
@@ -361,8 +364,8 @@
       "id": "bug-triage",
       "from": "bug",
       "to": "triage",
-      "label": "ticket",
-      "port": "out"
+      "port": "out",
+      "label": "ticket"
     },
     {
       "id": "triage-clear",
@@ -374,22 +377,22 @@
       "id": "clear-yes",
       "from": "clear",
       "to": "fix",
-      "label": "yes",
-      "port": "yes"
+      "port": "yes",
+      "label": "yes"
     },
     {
       "id": "clear-no",
       "from": "clear",
       "to": "ask",
-      "label": "no",
-      "port": "no"
+      "port": "no",
+      "label": "no"
     },
     {
       "id": "ask-fix",
       "from": "ask",
       "to": "fix",
-      "label": "answer",
-      "port": "answered"
+      "port": "answered",
+      "label": "answer"
     },
     {
       "id": "fix-gates",
@@ -401,9 +404,9 @@
       "id": "gates-fail",
       "from": "gates",
       "to": "fix",
+      "port": "fail",
       "maxTraversals": 3,
-      "label": "fail",
-      "port": "fail"
+      "label": "fail"
     },
     {
       "id": "board-start-end-started",
@@ -447,7 +450,8 @@
       "from": "verdict",
       "to": "fix",
       "port": "ticket-changes",
-      "maxTraversals": 2
+      "maxTraversals": 2,
+      "label": "Ticket Changes"
     },
     {
       "id": "review-out",
@@ -461,14 +465,16 @@
       "from": "verdict",
       "to": "fix",
       "port": "code-changes",
-      "maxTraversals": 2
+      "maxTraversals": 2,
+      "label": "Code Changes"
     },
     {
       "id": "browser-fail",
       "from": "verdict",
       "to": "fix",
       "port": "browser-changes",
-      "maxTraversals": 2
+      "maxTraversals": 2,
+      "label": "Browser Changes"
     },
     {
       "id": "review-pass",
@@ -508,6 +514,5 @@
       "when": "$exists(nodes.publish.output.output.pr.number)",
       "label": "once the PR is open"
     }
-  ],
-  "format": 3
+  ]
 }

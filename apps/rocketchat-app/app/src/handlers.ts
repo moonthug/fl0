@@ -15,9 +15,11 @@ function parseOptions(v: unknown): Options | undefined {
   const o = v as { kind?: unknown; choices?: unknown; fields?: unknown } | undefined
   if (o?.kind === "choice" && strings(o.choices)) return { kind: "choice", choices: o.choices }
   if (o?.kind === "form" && Array.isArray(o.fields) && o.fields.length) {
-    const fields = o.fields.map(f => f as { name?: unknown; label?: unknown; choices?: unknown })
+    const fields = o.fields.map(f => f as { name?: unknown; label?: unknown; choices?: unknown; value?: unknown })
     const ok = fields.every(f => typeof f?.name === "string" && f.name && typeof f.label === "string" && (f.choices === undefined || strings(f.choices)))
-    if (ok) return { kind: "form", fields: fields.map(f => ({ name: f.name as string, label: f.label as string, ...(f.choices !== undefined && { choices: f.choices as string[] }) })) }
+    // A prefilled value that isn't text, or isn't one of a field's choices, is dropped rather than refusing the question.
+    const valueOf = (f: (typeof fields)[number]) => (typeof f.value === "string" && (f.choices === undefined || (f.choices as string[]).includes(f.value)) ? { value: f.value } : {})
+    if (ok) return { kind: "form", fields: fields.map(f => ({ name: f.name as string, label: f.label as string, ...(f.choices !== undefined && { choices: f.choices as string[] }), ...valueOf(f) })) }
   }
   return undefined
 }
@@ -42,7 +44,7 @@ export async function ask(ports: Ports, body: unknown): Promise<Reply> {
   return { status: 200, content: { roomId, msgId } }
 }
 
-// The modal a form's Answer button opens: a select for a field with choices, a text input otherwise.
+// The modal a form's Answer button opens: a select for a field with choices, a text input otherwise, each holding its prefilled value.
 export async function formView(ports: Ports, msgId: string) {
   const q = await ports.store.get(msgId)
   if (!q || q.answered || q.options.kind !== "form") return undefined
@@ -57,17 +59,17 @@ export async function formView(ports: Ports, msgId: string) {
       label: plain(f.label || f.name),
       optional: !f.choices,
       element: f.choices
-        ? { type: "static_select", actionId: f.name, placeholder: plain("Choose"), options: f.choices.map(c => ({ value: c, text: plain(c) })) }
-        : { type: "plain_text_input", actionId: f.name },
+        ? { type: "static_select", actionId: f.name, placeholder: plain("Choose"), options: f.choices.map(c => ({ value: c, text: plain(c) })), ...(f.value !== undefined && { initialValue: f.value }) }
+        : { type: "plain_text_input", actionId: f.name, ...(f.value !== undefined && { initialValue: f.value }) },
     })),
   }
 }
 
-// A submitted modal's state is { [blockId]: { [actionId]: value } }; an empty field reads as "".
+// A submitted modal's state is { [blockId]: { [actionId]: value } }; a field it leaves out reads as its prefilled value, else "".
 export function formValue(options: Options, state: unknown): Record<string, string> {
   const s = (state ?? {}) as Record<string, Record<string, unknown> | undefined>
   const fields = options.kind === "form" ? options.fields : []
-  return Object.fromEntries(fields.map(f => [f.name, typeof s[f.name]?.[f.name] === "string" ? (s[f.name]![f.name] as string) : ""]))
+  return Object.fromEntries(fields.map(f => [f.name, typeof s[f.name]?.[f.name] === "string" ? (s[f.name]![f.name] as string) : (f.value ?? "")]))
 }
 
 export const show = (value: Value) => (typeof value === "string" ? value : Object.entries(value).map(([k, v]) => `${k}: ${v}`).join(", "))
