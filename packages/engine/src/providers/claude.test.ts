@@ -63,6 +63,59 @@ describe("ClaudeRunner", () => {
     expect(result).toEqual({ kind: "failed", reason: "agent stopped: error_max_turns", cause: "agent:error_max_turns", costUsd: 0.5, sessionId: "s2" })
   })
 
+  // The SDK's total for a resumed session carries on from its earlier attempts' (total_cost_usd in its sdk.d.ts).
+  describe("what an attempt costs", () => {
+    const attempt = async (total_cost_usd: number, over: Partial<RunnerRequest>, subtype = "success") => {
+      const { query, calls } = stub([{ type: "result", subtype, structured_output: {}, total_cost_usd, session_id: "s1" }])
+      const result = await drain(new ClaudeRunner({ query }).start(request(over)))
+
+      return { result, options: calls[0]!.options }
+    }
+
+    it("is what it added to a resumed session's total, which it reports too", async () => {
+      const { result } = await attempt(4.03, { resume: "s1", resumedUsd: 3.27 })
+
+      expect(result).toMatchObject({ kind: "finished", costUsd: expect.closeTo(0.76), sessionUsd: 4.03 })
+    })
+
+    it("is what it added when the resumed attempt fails", async () => {
+      const { result } = await attempt(4.03, { resume: "s1", resumedUsd: 3.27 }, "error_max_turns")
+
+      expect(result).toMatchObject({ kind: "failed", costUsd: expect.closeTo(0.76), sessionUsd: 4.03 })
+    })
+
+    it("is the whole total when the session's total started again below where it was", async () => {
+      const { result } = await attempt(0.5, { resume: "s1", resumedUsd: 3.27 })
+
+      expect(result).toMatchObject({ costUsd: 0.5, sessionUsd: 0.5 })
+    })
+
+    it("is nothing on a crash's zeroed total, which leaves the session's total where it was", async () => {
+      const { result } = await attempt(0, { resume: "s1", resumedUsd: 3.27 }, "error_during_execution")
+
+      expect(result).toMatchObject({ kind: "failed", costUsd: 0, sessionUsd: 3.27 })
+    })
+
+    it("is nothing, not the whole total again, when the total only differs by rounding", async () => {
+      const { result } = await attempt(3.2699999999999996, { resume: "s1", resumedUsd: 3.27 })
+
+      expect(result).toMatchObject({ costUsd: 0 })
+    })
+
+    it("is the total as it stands for a session with nothing recorded before it", async () => {
+      const { result } = await attempt(0.3, { resume: "s1" })
+
+      expect(result).toMatchObject({ costUsd: 0.3 })
+      expect(result).not.toHaveProperty("sessionUsd")
+    })
+
+    it("doesn't change the budget handed to the SDK, which counts only the new spend", async () => {
+      const { options } = await attempt(4.03, { resume: "s1", resumedUsd: 3.27, budgetUsd: 1.5 })
+
+      expect(options?.maxBudgetUsd).toBe(1.5)
+    })
+  })
+
   it("records the tokens the SDK's result reports for the whole attempt", async () => {
     const usage = { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 300, cache_creation_input_tokens: 50 }
     const { query } = stub([
