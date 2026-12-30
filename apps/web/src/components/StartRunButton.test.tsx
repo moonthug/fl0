@@ -185,3 +185,109 @@ describe("StartRunButton's typed trigger fields", () => {
     expect(api.start).not.toHaveBeenCalled()
   })
 })
+
+describe("Start Run with declared inputs", () => {
+  const declared = {
+    ...flow,
+    nodes: [
+      { id: "start", type: "trigger", label: "Ticket ready", source: "manual", inputs: [
+        { key: "number", type: "number", required: true, description: "The PR" },
+        { key: "dryRun", type: "boolean", required: false, default: "true" },
+        { key: "note", type: "string", required: false, default: "hi" },
+        { key: "force", type: "boolean", required: true },
+      ] },
+      ...flow.nodes.slice(1),
+    ],
+  } as unknown as Flow
+  const submit = () => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!
+
+  it("asks for declared inputs first, typed and with defaults, then the keys the Flow reads", () => {
+    act(() => root.render(<StartRunButton flow={declared} />))
+    act(() => button("Start Run").click())
+
+    expect([...host.querySelectorAll<HTMLInputElement>('input[aria-label="Key"]')].map(i => i.value)).toEqual(["number", "dryRun", "note", "force", "issue.key", "issue.title", "repo"])
+    expect(field("Value of number").type).toBe("number")
+    expect(field("Value of dryRun").type).toBe("checkbox")
+    expect(field("Value of dryRun").checked).toBe(true)
+    expect(field("Value of note").value).toBe("hi")
+    expect(host.querySelector('[aria-label="number is required"]')).not.toBeNull()
+  })
+
+  it("won't start until every required input has a value", async () => {
+    act(() => root.render(<StartRunButton flow={declared} />))
+    act(() => button("Start Run").click())
+    expect(submit().disabled).toBe(true)
+
+    await type(field("Value of number"), "7")
+    expect(submit().disabled).toBe(false)
+    await act(async () => submit().click())
+    // A required boolean with no default starts off, which already gives it false.
+    expect(api.start).toHaveBeenCalledWith("ticket", { trigger: { number: 7, dryRun: true, note: "hi", force: false } })
+  })
+})
+
+describe("Start Run's declared inputs and the other fields", () => {
+  const withInputs = (inputs: unknown[]) => ({ ...flow, nodes: [{ id: "start", type: "trigger", label: "Ticket ready", source: "manual", inputs }, ...flow.nodes.slice(1)] }) as unknown as Flow
+  const submit = () => host.querySelector<HTMLButtonElement>('dialog button[type="submit"]')!
+  const keys = () => [...host.querySelectorAll<HTMLInputElement>('input[aria-label="Key"]')]
+
+  it("still asks for issue.key when issue is declared as a string", async () => {
+    act(() => root.render(<StartRunButton flow={withInputs([{ key: "issue", type: "string", required: false }])} />))
+    act(() => button("Start Run").click())
+    expect(keys().map(i => i.value)).toContain("issue.key")
+  })
+
+  it("won't start when another field writes over a declared input", async () => {
+    act(() => root.render(<StartRunButton flow={withInputs([{ key: "number", type: "number", required: true }])} />))
+    act(() => button("Start Run").click())
+    await type(field("Value of number"), "42")
+    expect(submit().disabled).toBe(false)
+
+    act(() => button("Add field").click())
+    await type(keys().at(-1)!, "number.x")
+    await type(field("Value of number.x"), "abc")
+    expect(submit().disabled).toBe(true)
+    expect(host.textContent).toContain("number.x writes over input number")
+
+    await type(keys().at(-1)!, "number")
+    expect(submit().disabled).toBe(true)
+    expect(host.textContent).toContain("number is given twice")
+  })
+
+  it("keeps an optional input's type when its key is renamed and changed back", async () => {
+    act(() => root.render(<StartRunButton flow={withInputs([{ key: "count", type: "number", required: false }])} />))
+    act(() => button("Start Run").click())
+    await type(keys()[0]!, "counts")
+    await type(field("Value of counts"), "abc")
+    expect(submit().disabled).toBe(false)
+
+    await type(keys()[0]!, " count ")
+    expect(submit().disabled).toBe(true)
+    expect(host.textContent).toContain("count takes a number")
+  })
+
+  it("gives a removed input its type again when its key is added back", async () => {
+    act(() => root.render(<StartRunButton flow={withInputs([{ key: "count", type: "number", required: false }, { key: "dryRun", type: "boolean", required: false }])} />))
+    act(() => button("Start Run").click())
+    for (const [key, value] of [["count", "3"], ["dryRun", undefined]] as const) {
+      act(() => host.querySelector<HTMLButtonElement>(`[aria-label="Remove ${key}"]`)!.click())
+      act(() => button("Add field").click())
+      await type(keys().at(-1)!, key)
+      if (value) await type(field(`Value of ${key}`), value)
+    }
+    expect(field("Value of dryRun").type).toBe("checkbox")
+
+    await act(async () => submit().click())
+    expect(api.start).toHaveBeenCalledWith("ticket", { trigger: { count: 3, dryRun: false } })
+  })
+
+  it("lets a second row for a required input be removed", async () => {
+    act(() => root.render(<StartRunButton flow={withInputs([{ key: "number", type: "number", required: true }])} />))
+    act(() => button("Start Run").click())
+    act(() => button("Add field").click())
+    await type(keys().at(-1)!, "number")
+
+    expect(keys().at(-1)!.readOnly).toBe(false)
+    expect(host.querySelector('[aria-label="Remove number"]')).not.toBeNull()
+  })
+})

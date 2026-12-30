@@ -169,11 +169,30 @@ export class FlowFolder implements FlowSource {
       return { id, file, ok: false, issues: [{ path: "", message: `not valid JSON: ${(err as Error).message}` }] }
     }
 
-    const result = validateFlow(json, { skills: this.skills?.(), adapters: this.adapters, outputs: this.outputs })
+    const result = validateFlow(json, { skills: this.skills?.(), adapters: this.adapters, outputs: this.outputs, flows: this.children(json) })
 
     if (!result.ok) return { id, file, ok: false, issues: result.issues }
 
     return { id, file, ok: true, flow: result.flow, ...(result.warnings.length > 0 && { warnings: result.warnings }) }
+  }
+
+  // The Flows a Flow's subflow Nodes start, from this folder, so a subflow Node's input is checked against its child's inputs.
+  private children(json: unknown): Record<string, Flow> | undefined {
+    const nodes = (json as { nodes?: unknown } | null)?.nodes
+    const ids = Array.isArray(nodes) ? nodes.flatMap(n => (n?.type === "subflow" && typeof n.flow === "string" && /^[a-z][a-z0-9-]*$/.test(n.flow) ? [n.flow as string] : [])) : []
+    // A Flow with no subflow Node validates exactly as before, with nothing read.
+    if (!ids.length) return undefined
+    const flows: Record<string, Flow> = {}
+    for (const id of new Set(ids)) {
+      try {
+        const parsed = Flow.safeParse(JSON.parse(readFileSync(join(this.dir, `${id}.json`), "utf8")))
+        if (parsed.success) flows[id] = parsed.data
+      } catch {
+        // A child that's missing or broken is reported when it's loaded itself.
+      }
+    }
+
+    return flows
   }
 
   // Writes the next version of a flow; `input.version` must be the version on disk, or 0 for a flow with no file yet.
@@ -194,7 +213,7 @@ export class FlowFolder implements FlowSource {
     if (onDisk === null && (input as { version?: unknown } | null)?.version !== 0) return { ok: false, reason: "not found" }
     const current = onDisk === null ? 0 : onDisk
 
-    const result = validateFlow(input, { skills: this.skills?.(), adapters: this.adapters, outputs: this.outputs })
+    const result = validateFlow(input, { skills: this.skills?.(), adapters: this.adapters, outputs: this.outputs, flows: this.children(input) })
     if (!result.ok) return { ok: false, reason: "invalid", issues: result.issues }
     if (result.flow.id !== id) return { ok: false, reason: "invalid", issues: [{ path: "id", message: `must be "${id}", the flow being saved` }] }
     if (result.flow.version !== current) return { ok: false, reason: "stale", version: current }

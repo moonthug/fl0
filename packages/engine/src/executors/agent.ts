@@ -39,6 +39,8 @@ export class AgentExecutor implements Executor<"agent"> {
     const runner = this.runners[provider]
     if (!runner) return { ...notConfigured(`provider ${provider} isn't available in this fl0`), skills: recorded }
 
+    const resume = ctx.resumeSession ?? (node.session === "resume" ? ctx.session : undefined)
+
     // Whatever a provider's own checks miss, no agent node leaves a protected file changed in a folder the run owns.
     const protectedFiles = ProtectedFiles.take(ctx.workspace, ctx.shared ? [] : ctx.policy.protect)
     let result: RunnerResult
@@ -54,7 +56,8 @@ export class AgentExecutor implements Executor<"agent"> {
         // The provider caps one call; the run's total is fl0's to enforce, so a node never gets more than the run has left.
         budgetUsd: Math.min(node.budgetUsd, ctx.remainingUsd),
         maxTurns: node.maxTurns,
-        resume: ctx.resumeSession ?? (node.session === "resume" ? ctx.session : undefined),
+        resume,
+        resumedUsd: resume ? ctx.sessionTotalUsd?.(resume) : undefined,
         policy: ctx.policy,
         signal,
       }), ctx.log)
@@ -94,6 +97,7 @@ function protectedChanged(changed: string[], result: RunnerResult): RunnerResult
     cause: "agent:protected",
     costUsd: result.costUsd,
     sessionId: result.sessionId,
+    ...(result.sessionUsd !== undefined && { sessionUsd: result.sessionUsd }),
     ...(result.tokens && { tokens: result.tokens }),
   }
 }
