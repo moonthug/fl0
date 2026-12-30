@@ -83,3 +83,43 @@ describe("RunHeader", () => {
     expect(host.querySelector('button[aria-label="Spend"]')).toBeNull()
   })
 })
+
+describe("RunHeader of a child Run", () => {
+  const parent: RunSummary = { id: "parent-run-1", flowId: "ticket", flowVersion: 1, status: "running", startedAt: "2026-12-17T09:00:00.000Z", subject: "FL0-251 The header shows the release" }
+  const child: RunSummary = { ...run, subject: undefined, parent: { runId: parent.id, nodeId: "review", visit: 1 } }
+
+  function mountChild(listed?: RunSummary) {
+    const onParent = vi.fn()
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    act(() => root.render(<RunHeader run={child} flowName="Review the PR" parentRun={listed} parentFlowName="Ticket to PR" onParent={onParent} overlay={overlay("running")} now={Date.parse("2026-12-17T10:11:51.000Z")} onLimitsChanged={() => {}} />))
+    unmount = () => { act(() => root.unmount()); host.remove() }
+
+    return onParent
+  }
+
+  it("shows a breadcrumb to its parent, with its round, and opens the parent from it", () => {
+    const onParent = mountChild(parent)
+    const crumb = host.querySelector("nav[aria-label='Parent Run']")!
+
+    expect(crumb.textContent).toContain("FL0-251")
+    expect(crumb.textContent).toContain("Ticket to PR")
+    expect(crumb.textContent).toContain("Review the PR")
+    expect(crumb.textContent).toContain("round 2")
+    act(() => crumb.querySelector("button")!.click())
+    expect(onParent).toHaveBeenCalledWith("parent-run-1")
+  })
+
+  it("names an unloaded parent by its short id", () => {
+    mountChild()
+
+    expect(host.querySelector("nav[aria-label='Parent Run']")!.textContent).toContain("parent-r")
+  })
+
+  it("has no breadcrumb on a Run that isn't a child", () => {
+    mount("running")
+
+    expect(host.querySelector("nav[aria-label='Parent Run']")).toBeNull()
+  })
+})

@@ -192,3 +192,38 @@ describe("runs, narrowed", () => {
     expect([...log.runsWith(["node.failed"], [])]).toEqual([])
   })
 })
+
+describe("childEnds", () => {
+  const started = (runId: string, parent?: { runId: string; nodeId: string }): RunEvent => ({ kind: "run.started", runId, flowId: "f", flowVersion: 1, trigger: {}, ...(parent && { parent }) })
+
+  it("names the End Node a child Run reached, its reason and the last pull request its outputs link to", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append(started("p"))
+    log.append(started("c", { runId: "p", nodeId: "review" }))
+    log.append({ kind: "node.finished", runId: "c", nodeId: "pr", output: { url: "https://github.com/o/r/pull/12" }, costUsd: 0 })
+    log.append({ kind: "node.finished", runId: "c", nodeId: "pr", output: { url: "https://github.com/o/r/pull/199" }, costUsd: 0 })
+    log.append({ kind: "node.finished", runId: "c", nodeId: "end-done", output: { outcome: "succeeded", reason: "all good" }, costUsd: 0 })
+
+    expect(log.childEnds(["p", "c"])).toEqual(new Map([["c", { endNodeId: "end-done", endReason: "all good", pr: 199 }]]))
+  })
+
+  it("leaves out a pull request the child Run was only handed, by its trigger Node", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append(started("c", { runId: "p", nodeId: "review" }))
+    log.append({ kind: "node.started", runId: "c", nodeId: "start" })
+    log.append({ kind: "node.finished", runId: "c", nodeId: "start", output: { url: "https://github.com/o/r/pull/200" }, costUsd: 0 })
+    log.append({ kind: "node.finished", runId: "c", nodeId: "review", output: { said: "looked at https://github.com/o/r/pull/200" }, costUsd: 0 })
+    log.append({ kind: "node.finished", runId: "c", nodeId: "post", output: { url: "https://github.com/o/r/pull/201#pullrequestreview-9" }, costUsd: 0 })
+    log.append({ kind: "node.finished", runId: "c", nodeId: "end-approved", output: { outcome: "succeeded" }, costUsd: 0 })
+
+    expect(log.childEnds(["c"])).toEqual(new Map([["c", { endNodeId: "end-approved" }]]))
+  })
+
+  it("has nothing for a child Run that reached no End Node and linked no pull request", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append(started("c", { runId: "p", nodeId: "review" }))
+    log.append({ kind: "node.finished", runId: "c", nodeId: "build", output: { ok: true }, costUsd: 0 })
+
+    expect(log.childEnds(["c"])).toEqual(new Map([["c", {}]]))
+  })
+})

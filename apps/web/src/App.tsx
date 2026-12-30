@@ -13,9 +13,8 @@ import { EditorPage } from "./pages/EditorPage.tsx"
 import { FlowsPage } from "./pages/FlowsPage.tsx"
 import { RunsPage } from "./pages/RunsPage.tsx"
 
+import { activeFamilies } from "./lib/runList.ts"
 export type { Selection } from "./components/Inspector.tsx"
-
-const IN_PROGRESS = new Set(["running", "waiting"])
 
 // The shell: which page shows, from the URL, and what the pages share.
 export function App() {
@@ -49,7 +48,7 @@ export function App() {
     <>
       <VersionBadge info={version} />
       <FolderBadge folder={folder} />
-      <NavTabs page={route.page} active={runs.filter(r => IN_PROGRESS.has(r.status)).length} onGo={onGo} />
+      <NavTabs page={route.page} active={activeFamilies(runs)} onGo={onGo} />
     </>
   )
 

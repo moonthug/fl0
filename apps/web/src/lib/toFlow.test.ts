@@ -364,10 +364,12 @@ describe("toFlow with a port its source doesn't have", () => {
 })
 
 describe("toFlow's failure edge on fl0-ticket-to-pr", () => {
-  const real = ticketToPr as Flow
+  // Without the points the Flow's author drew, so the edge takes the route toFlow works out.
+  const real = { ...(ticketToPr as Flow), edges: (ticketToPr as Flow).edges.map(({ points: _, ...e }) => e) } as Flow
   const { nodes, edges } = toFlow(real)
   const marker = nodes.find(n => n.id === "run")!
-  const boxes = real.nodes.map(n => ({ id: n.id, x: n.x, y: n.y, ...estimatedSize(n) }))
+  // Each Node's top as the canvas draws it, raised by its shape.
+  const boxes = real.nodes.map(n => ({ id: n.id, x: n.x, y: n.y - rise(n), ...estimatedSize(n) }))
   const failure = edges.find(e => e.source === "run")!
   const target = boxes.find(b => b.id === failure.target)!
   // The pill's right handle, near enough, and the target's loop-in handle under its middle.
