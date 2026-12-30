@@ -7,7 +7,6 @@ import { formatRoute, type Period } from "../lib/route.ts"
 import { TYPE_FILL } from "../nodes/typeFill.ts"
 import { ClosePanelButton } from "./ClosePanelButton.tsx"
 import { FlowIcon } from "./Logo.tsx"
-import { FlowQueue } from "./FlowQueue.tsx"
 import { FlowTrendChart } from "./FlowTrendChart.tsx"
 import { NodeName, NodeText } from "./NodeName.tsx"
 import { StartRunButton } from "./StartRunButton.tsx"
@@ -39,7 +38,6 @@ export function FlowDetail({ flow, days, outputs, onClose }: { flow: FlowStats; 
   return (
     <section aria-label={flow.name} className="p-[18px]">
       <Heading flow={flow} entry={entry} onClose={onClose} />
-      <FlowQueue flowId={flow.id} />
       {flow.runs ? <Figures flow={flow} days={days} /> : <NoRuns flow={flow} entry={entry} days={days} outputs={outputs} />}
     </section>
   )

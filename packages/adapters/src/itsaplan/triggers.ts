@@ -1,7 +1,7 @@
 import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import { NOT_STARTED, processMemory, type QueueHold, type QueuedTicket, type SkipReason, type TriggerDef, type TriggerMemory, type TriggerQueue } from "../adapter.ts"
-import { Issue, StateType, type IssueComment, type Plan, type Project, type RawIssue, type StacksOn } from "./plan.ts"
+import { Issue, REVIEW_COLUMN, StateType, type IssueComment, type Plan, type Project, type RawIssue, type StacksOn } from "./plan.ts"
 
 // One poll of a trigger: what to fire this time. Triggers poll until FL0-52 brings webhooks.
 export type Tick<P> = () => Promise<P[]>
@@ -24,7 +24,11 @@ const ReadyConfig = Base.extend({
   delegate: z.string().min(1).optional().meta(fieldHelp(["Only tickets delegated to this member, by username, such as the bot user fl0 acts as: `build-bot`. Left out, any ticket."], ["build-bot"])),
   type: z.string().min(1).optional().meta(fieldHelp(["Only tickets of this type, by name, such as `Bug`. Left out, every type."], ["Bug"])),
 })
-const QueueConfig = ReadyConfig.extend({
+// The queue triggers can take a ticket that stacks on its blocker's open PR, so they say which column means in review.
+const StackConfig = ReadyConfig.extend({
+  reviewColumn: z.string().min(1).default(REVIEW_COLUMN).meta(fieldHelp([`The column, by name, a blocker must be in for a ticket to be built on its open PR instead of waiting. Defaults to \`${REVIEW_COLUMN}\`.`], ["Code review"])),
+})
+const QueueConfig = StackConfig.extend({
   concurrency: z.coerce.number().int().positive().default(1).meta(fieldHelp(["How many runs may work the queue at once, each on its own ticket. Defaults to `1`."])),
   intervalSec: z.coerce.number().positive().default(60).meta(fieldHelp(["Seconds between looks at an idle queue; a run ending looks at once. Defaults to `60`."])),
 })
@@ -211,8 +215,8 @@ export const tickers = {
   },
 
   // Offers the head of the queue on every poll; the Run it starts is expected to move it on.
-  "queue.poll": (plan: Plan, c: z.infer<typeof ReadyConfig>): Tick<Queued> => async () => {
-    const { ready, stacks } = await plan.readyWithStacks(c.project, c.state, c.delegate, c.type)
+  "queue.poll": (plan: Plan, c: z.infer<typeof StackConfig>): Tick<Queued> => async () => {
+    const { ready, stacks } = await plan.readyWithStacks(c.project, c.state, c.delegate, c.type, c.reviewColumn)
     return ready[0] ? [queued(ready[0], stacks)] : []
   },
 } satisfies Record<string, (plan: Plan, config: never, memory?: TriggerMemory) => Tick<unknown>>
@@ -295,8 +299,8 @@ function poll<C extends z.ZodType, P extends z.ZodType>(
 const TicketRead = Issue.describe("The ticket, read whole with its newest comments, as the other issue triggers give it.")
 const IssuePayload = z.object({ issue: TicketRead })
 
-async function readyTellingSkips(plan: Plan, cfg: { project: string; state: z.infer<typeof StateType>; delegate?: string; type?: string }, skipped: (ticket: string, reason: SkipReason) => void): Promise<{ ready: Issue[]; stacks: Map<number, StacksOn> }> {
-  const { ready, skipped: left, stacks } = await plan.readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type)
+async function readyTellingSkips(plan: Plan, cfg: z.infer<typeof StackConfig>, skipped: (ticket: string, reason: SkipReason) => void): Promise<{ ready: Issue[]; stacks: Map<number, StacksOn> }> {
+  const { ready, skipped: left, stacks } = await plan.readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type, cfg.reviewColumn)
   for (const { issue, reason } of left) skipped(issue.key, reason)
 
   return { ready, stacks }
@@ -340,7 +344,7 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
         let failed = false
         try {
           const planned = await plan()
-          const { ready, stacks } = memory?.skipped ? await readyTellingSkips(planned, cfg, memory.skipped.bind(memory)) : await planned.readyWithStacks(cfg.project, cfg.state, cfg.delegate, cfg.type)
+          const { ready, stacks } = memory?.skipped ? await readyTellingSkips(planned, cfg, memory.skipped.bind(memory)) : await planned.readyWithStacks(cfg.project, cfg.state, cfg.delegate, cfg.type, cfg.reviewColumn)
           // A ticket out of the ready list has left the queue, so its return is new work; a blocked or parked one counts as left too.
           const present = new Set(ready.map(i => i.key))
           for (const key of worked.keys()) {
@@ -411,7 +415,7 @@ export function itsaplanTriggers(plan: () => Promise<Plan>, options: PollOptions
       tickers["issue.assigned"], plan, options,
     ),
     "issue.queue": { ...queue(plan, options), queue: readQueue(plan, QueueConfig, options) },
-    "queue.poll": { ...poll("queue.poll", ReadyConfig, QueuePayload, tickers["queue.poll"], plan, options), queue: readQueue(plan, ReadyConfig, options) },
+    "queue.poll": { ...poll("queue.poll", StackConfig, QueuePayload, tickers["queue.poll"], plan, options), queue: readQueue(plan, StackConfig, options) },
   }
 }
 
@@ -429,12 +433,12 @@ const withUrl = (key: string, url: (key: string) => string | undefined) => {
 }
 
 // The queue as the watcher reads it, through the adapter's one Plan, so the blockers it keeps stay warm between reads.
-function readQueue(plan: () => Promise<Plan>, config: z.ZodType<{ project: string; state: StateType; delegate?: string; type?: string }>, options: PollOptions): (raw: unknown) => Promise<TriggerQueue> {
+function readQueue(plan: () => Promise<Plan>, config: z.ZodType<z.infer<typeof StackConfig>>, options: PollOptions): (raw: unknown) => Promise<TriggerQueue> {
   return async raw => {
     const cfg = config.parse(raw)
     const template = options.ticketUrl?.()
     const url = (key: string) => template?.replaceAll("{key}", encodeURIComponent(key))
-    const { ready, skipped, stacks } = await (await plan()).readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type)
+    const { ready, skipped, stacks } = await (await plan()).readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type, cfg.reviewColumn)
     const ticket = (issue: Issue): QueuedTicket => ({ key: issue.key, title: issue.title, ...withUrl(issue.key, url) })
     const stacked = (issue: Issue): QueuedTicket => {
       const on = stacks.get(issue.id)
