@@ -8,6 +8,7 @@ import { TYPE_FILL } from "../nodes/typeFill.ts"
 import { ClosePanelButton } from "./ClosePanelButton.tsx"
 import { FlowIcon } from "./Logo.tsx"
 import { FlowTrendChart } from "./FlowTrendChart.tsx"
+import { NodeName, NodeText } from "./NodeName.tsx"
 import { StartRunButton } from "./StartRunButton.tsx"
 import { WeekOnWeek } from "./WeekOnWeek.tsx"
 
@@ -267,8 +268,8 @@ function Money({ flow }: { flow: FlowStats }) {
     <>
       <Heading3>Where the money goes</Heading3>
       <ul data-money className={BARS}>
-        {paid.slice(0, TOP_NODES).map(n => <Bar key={n.id} label={n.id} share={n.costUsd / most} fill={TYPE_FILL[n.type] ?? "bg-base-content/40"} value={dollars(n.costUsd)} />)}
-        {rest.length > 0 && <Bar label={`${rest.length} more`} share={restUsd / most} fill="bg-base-content/40" value={dollars(restUsd)} />}
+        {paid.slice(0, TOP_NODES).map(n => <Bar key={n.id} label={<NodeName label={n.id} type={n.type} />} title={n.id} share={n.costUsd / most} fill={TYPE_FILL[n.type] ?? "bg-base-content/40"} value={dollars(n.costUsd)} />)}
+        {rest.length > 0 && <Bar label={`${rest.length} more`} title={`${rest.length} more`} share={restUsd / most} fill="bg-base-content/40" value={dollars(restUsd)} />}
       </ul>
     </>
   )
@@ -283,19 +284,19 @@ function Reasons({ flow, days }: { flow: FlowStats; days: Period }) {
       <Heading3>Why Runs don't succeed</Heading3>
       <ul data-reasons className={BARS}>
         {flow.endings.map(e => (
-          <Bar key={e.reason} label={e.reason} share={e.runs / most} fill="bg-error" value={String(e.runs)} href={formatRoute({ page: "runs", filter: { flow: flow.id, ending: e.reason, days } })} />
+          <Bar key={e.reason} label={<NodeText text={e.reason} nodeOf={id => flow.nodes.find(n => n.id === id) && { label: id, type: flow.nodes.find(n => n.id === id)!.type }} />} title={e.reason} share={e.runs / most} fill="bg-error" value={String(e.runs)} href={formatRoute({ page: "runs", filter: { flow: flow.id, ending: e.reason, days } })} />
         ))}
       </ul>
     </>
   )
 }
 
-function Bar({ label, share, fill, value, href }: { label: string; share: number; fill: string; value: string; href?: string }) {
+function Bar({ label, title, share, fill, value, href }: { label: ReactNode; title: string; share: number; fill: string; value: string; href?: string }) {
   return (
     <li className="contents">
       {href
         ? <a className="break-words first-letter:uppercase hover:underline" href={href} title="Show these Runs">{label}</a>
-        : <span className="truncate" title={label}>{label}</span>}
+        : <span className="truncate" title={title}>{label}</span>}
       <span className={`block h-2.5 rounded-[3px] ${fill}`} style={{ width: `${Math.min(1, share) * 100}%` }} aria-hidden />
       <span className="text-right text-base-content/60 tabular-nums">{value}</span>
     </li>

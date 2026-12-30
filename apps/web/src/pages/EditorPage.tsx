@@ -4,7 +4,7 @@ import {
 } from "@xyflow/react"
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react"
 import { Eye, Plus, RotateCcw } from "lucide-react"
-import { Flow as FlowSchema, RUN_SOURCE, validateFlow, type Flow } from "@fl0/graph"
+import { Flow as FlowSchema, RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
 import { CanvasTools } from "../components/CanvasTools.tsx"
 import { DraftStatus } from "../components/DraftStatus.tsx"
 import { FlowSuggestPanel, type SuggestTarget } from "../components/FlowSuggestPanel.tsx"
@@ -15,12 +15,13 @@ import { PageHeader } from "../components/PageHeader.tsx"
 import { VersionsView } from "../components/VersionsView.tsx"
 import { ViewTabs } from "../components/ViewTabs.tsx"
 import { SaveButton } from "../components/SaveButton.tsx"
+import { IssueText } from "../components/IssueText.tsx"
 import { StartRunButton, startBlock } from "../components/StartRunButton.tsx"
 import { SaveAsNewFlowDialog } from "../components/SaveAsNewFlowDialog.tsx"
 import type { VersionActions } from "../components/VersionsPanel.tsx"
 import type { VersionRef } from "../lib/versions.ts"
 import { api, type FlowEntry, type FlowSummary } from "../lib/api.ts"
-import { draftNode, emptyFlow, newEdge, newNode, takeLayout, typeOf, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch, type PaletteKind } from "../lib/draft.ts"
+import { draftNode, emptyFlow, newEdge, newNode, takeLayout, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
 import { issueTargets, markedIssues, resolveTarget } from "../lib/issues.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "../lib/grid.ts"
 import { loadLastFlow, saveLastFlow } from "../lib/lastFlow.ts"
@@ -366,27 +367,27 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
     draft.connect(newEdge(draft.flow, source, target, sourceHandle))
   }
 
-  function addAt(kind: PaletteKind, screen: { x: number; y: number }) {
+  function addAt(type: NodeType, screen: { x: number; y: number }) {
     const at = screenToFlowPosition(screen)
     // Centred on the pointer.
-    const { width } = nodeSize(draftNode(kind))
-    const { x, y } = dropPosition({ x: at.x - width / 2, y: at.y - middleOf(typeOf(kind)) }, snapNow)
-    const node = newNode(draft.flow, kind, x, y)
+    const { width } = nodeSize(draftNode(type))
+    const { x, y } = dropPosition({ x: at.x - width / 2, y: at.y - middleOf(type) }, snapNow)
+    const node = newNode(draft.flow, type, x, y)
     draft.addNode(node)
     setSelection({ kind: "node", id: node.id })
   }
 
   function onDrop(e: DragEvent) {
-    const kind = e.dataTransfer.getData(NODE_DRAG_TYPE) as PaletteKind
-    if (!kind) return
+    const type = e.dataTransfer.getData(NODE_DRAG_TYPE) as NodeType
+    if (!type) return
     e.preventDefault()
-    addAt(kind, { x: e.clientX, y: e.clientY })
+    addAt(type, { x: e.clientX, y: e.clientY })
   }
 
-  function addInView(kind: PaletteKind) {
+  function addInView(type: NodeType) {
     const box = canvas.current?.getBoundingClientRect()
     if (!box) return
-    addAt(kind, { x: box.left + box.width / 2, y: box.top + box.height / 2 })
+    addAt(type, { x: box.left + box.width / 2, y: box.top + box.height / 2 })
   }
 
   return (
@@ -435,7 +436,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
         <div role="alert" className="alert alert-error mx-4 mt-2 flex-col items-start gap-1 text-sm">
           {issues.map(i => {
             const target = resolveTarget(draft.flow, i)
-            const text = <><code>{i.path || "(root)"}</code> {i.message}</>
+            const text = <IssueText flow={draft.flow} issue={i} />
 
             return target
               ? <button key={i.path + i.message} type="button" className="link text-left" onClick={() => {
@@ -559,7 +560,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
             <aside className="w-[28rem] shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
               {!validation.ok && (
                 <ul className="mb-3 text-xs text-error">
-                  {validation.issues.map(i => <li key={i.path + i.message}><code>{i.path || "(root)"}</code> {i.message}</li>)}
+                  {validation.issues.map(i => <li key={i.path + i.message}><IssueText flow={draft.flow} issue={i} /></li>)}
                 </ul>
               )}
               <pre className="rounded-box bg-base-100 p-3 text-xs">{JSON.stringify(draft.flow, null, 2)}</pre>

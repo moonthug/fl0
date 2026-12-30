@@ -30,8 +30,10 @@ export type RetryForm = {
   attemptsOf(nodeId: string): { value: number; flow: number }
   // Only these Nodes take an attempts limit; the server refuses one for any other.
   takesAttempts(nodeId: string): boolean
-  keptLine(from: string): string
-  failurePathNote: string | null
+  // How many finished Nodes a retry from there keeps.
+  kept(from: string): number
+  // The ids of the Nodes the Run's failure path ran, in order: a retry doesn't undo them.
+  failurePath: string[]
   // Why no retry can be sent, in the server's words when it gave them; a budget stop is fixed in the form instead.
   refusal?: string
 }
@@ -77,12 +79,8 @@ export function retryForm({ retry, events, flow, limits }: { retry: RetryInfo; e
 
       return type !== undefined && RETRY_TYPES.includes(type)
     },
-    keptLine: id => {
-      const n = kept(id)
-
-      return `Keeps ${n} finished Node${n === 1 ? "" : "s"} and the Run's worktree. ${labelOf(id)} runs again from its start.`
-    },
-    failurePathNote: failurePathNote(flow, events, labelOf),
+    kept,
+    failurePath: failurePath(flow, events),
     ...(refusalOf(retry, started.length) && { refusal: refusalOf(retry, started.length) }),
   }
 }
@@ -95,7 +93,7 @@ function refusalOf(retry: RetryInfo, started: number): string | undefined {
 }
 
 // What the Run's error Edge (not a Node's own failure route) ran before the next retry, since a retry doesn't undo it.
-function failurePathNote(flow: Flow, events: RunEventView[], labelOf: (id: string) => string): string | null {
+function failurePath(flow: Flow, events: RunEventView[]): string[] {
   const errorEdges = new Map(flow.edges.filter(e => e.from === RUN_SOURCE && isFailure(e)).map(e => [e.id, e.to]))
   const reachedFrom = (start: string) => {
     const reached = new Set<string>()
@@ -119,7 +117,6 @@ function failurePathNote(flow: Flow, events: RunEventView[], labelOf: (id: strin
     else if (e.kind === "run.retried") path = undefined
     else if (path && e.kind === "node.finished" && e.nodeId && path.has(e.nodeId) && acts(e.nodeId) && !ran.includes(e.nodeId)) ran.push(e.nodeId)
   }
-  if (!ran.length) return null
 
-  return `This Run already ran its failure path: ${ran.map(labelOf).join(", then ")}. Retry doesn't undo what they did.`
+  return ran
 }
