@@ -1,7 +1,7 @@
 import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import { NOT_STARTED, processMemory, type QueueHold, type QueuedTicket, type SkipReason, type TriggerDef, type TriggerMemory, type TriggerQueue } from "../adapter.ts"
-import { Issue, StateType, type IssueComment, type Plan, type Project, type RawIssue } from "./plan.ts"
+import { Issue, StateType, type IssueComment, type Plan, type Project, type RawIssue, type StacksOn } from "./plan.ts"
 
 // One poll of a trigger: what to fire this time. Triggers poll until FL0-52 brings webhooks.
 export type Tick<P> = () => Promise<P[]>
@@ -111,6 +111,20 @@ function changes<V>(plan: Plan, projectKey: string, value: (raw: RawIssue, proje
   }
 }
 
+// A queue's payload: the ticket, and the blocker's branch and PR when it stacks on one, so its Run builds on that branch.
+const StackOf = z.object({
+  key: z.string().describe("The blocker in review this ticket is built on, such as `PROJ-15`."),
+  pr: z.number().int().describe("The blocker's open PR."),
+  branch: z.string().describe("The blocker's branch, such as `fl0/proj-15`: build from it and open the PR against it."),
+})
+const QueuePayload = z.object({ issue: Issue, stacksOn: StackOf.optional() })
+type Queued = z.infer<typeof QueuePayload>
+
+const queued = (issue: Issue, stacks: Map<number, StacksOn>): Queued => {
+  const on = stacks.get(issue.id)
+  return on ? { issue, stacksOn: { key: on.key, pr: on.pr, branch: on.branch } } : { issue }
+}
+
 export const tickers = {
   "issue.ready": (plan: Plan, c: z.infer<typeof ReadyConfig>, memory?: TriggerMemory): Tick<{ issue: Issue }> =>
     arrivals(async () => (await plan.ready(c.project, c.state, c.delegate, c.type)).map(issue => ({ issue })), p => p.issue.id, memory),
@@ -197,9 +211,9 @@ export const tickers = {
   },
 
   // Offers the head of the queue on every poll; the Run it starts is expected to move it on.
-  "queue.poll": (plan: Plan, c: z.infer<typeof ReadyConfig>): Tick<{ issue: Issue }> => async () => {
-    const head = (await plan.ready(c.project, c.state, c.delegate, c.type))[0]
-    return head ? [{ issue: head }] : []
+  "queue.poll": (plan: Plan, c: z.infer<typeof ReadyConfig>): Tick<Queued> => async () => {
+    const { ready, stacks } = await plan.readyWithStacks(c.project, c.state, c.delegate, c.type)
+    return ready[0] ? [queued(ready[0], stacks)] : []
   },
 } satisfies Record<string, (plan: Plan, config: never, memory?: TriggerMemory) => Tick<unknown>>
 
@@ -278,15 +292,14 @@ function poll<C extends z.ZodType, P extends z.ZodType>(
   }
 }
 
-const QueuePayload = z.object({ issue: Issue })
 const TicketRead = Issue.describe("The ticket, read whole with its newest comments, as the other issue triggers give it.")
 const IssuePayload = z.object({ issue: TicketRead })
 
-async function readyTellingSkips(plan: Plan, cfg: { project: string; state: z.infer<typeof StateType>; delegate?: string; type?: string }, skipped: (ticket: string, reason: SkipReason) => void): Promise<Issue[]> {
-  const { ready, skipped: left } = await plan.readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type)
+async function readyTellingSkips(plan: Plan, cfg: { project: string; state: z.infer<typeof StateType>; delegate?: string; type?: string }, skipped: (ticket: string, reason: SkipReason) => void): Promise<{ ready: Issue[]; stacks: Map<number, StacksOn> }> {
+  const { ready, skipped: left, stacks } = await plan.readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type)
   for (const { issue, reason } of left) skipped(issue.key, reason)
 
-  return ready
+  return { ready, stacks }
 }
 
 // The tickets a queue's Runs are working, by the memory its replacements are handed, and the trigger now watching.
@@ -327,7 +340,7 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
         let failed = false
         try {
           const planned = await plan()
-          const ready = memory?.skipped ? await readyTellingSkips(planned, cfg, memory.skipped.bind(memory)) : await planned.ready(cfg.project, cfg.state, cfg.delegate, cfg.type)
+          const { ready, stacks } = memory?.skipped ? await readyTellingSkips(planned, cfg, memory.skipped.bind(memory)) : await planned.readyWithStacks(cfg.project, cfg.state, cfg.delegate, cfg.type)
           // A ticket out of the ready list has left the queue, so its return is new work; a blocked or parked one counts as left too.
           const present = new Set(ready.map(i => i.key))
           for (const key of worked.keys()) {
@@ -343,7 +356,7 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
               logged.add(issue.key)
               continue
             }
-            const whole = QueuePayload.parse(await detailed(planned, { issue }))
+            const whole = QueuePayload.parse(await detailed(planned, queued(issue, stacks)))
             if (stopped) break
             const done = fire(whole)
             if (!done) continue
@@ -398,7 +411,7 @@ export function itsaplanTriggers(plan: () => Promise<Plan>, options: PollOptions
       tickers["issue.assigned"], plan, options,
     ),
     "issue.queue": { ...queue(plan, options), queue: readQueue(plan, QueueConfig, options) },
-    "queue.poll": { ...poll("queue.poll", ReadyConfig, z.object({ issue: Issue }), tickers["queue.poll"], plan, options), queue: readQueue(plan, ReadyConfig, options) },
+    "queue.poll": { ...poll("queue.poll", ReadyConfig, QueuePayload, tickers["queue.poll"], plan, options), queue: readQueue(plan, ReadyConfig, options) },
   }
 }
 

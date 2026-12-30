@@ -16,6 +16,13 @@ describe("openPullRequestsFrom", () => {
     expect(asked).toEqual([{ state: "open", head: "fl0/proj-15", limit: 30 }])
   })
 
+  it("leaves out a PR from a fork, whose branch only shares the name", async () => {
+    const pull = (number: number, fork?: boolean) => ({ number, title: "t", body: "", url: `https://github.com/acme/widgets/pull/${number}`, head: "fl0/proj-15", base: "main", state: "OPEN", draft: false, author: "a", ...(fork ? { fork } : {}) })
+    const op = { ...github.ops.listPullRequests!, run: async () => ({ pullRequests: [pull(15), pull(16, true)] }) }
+
+    expect((await openPullRequestsFrom(op)!("fl0/proj-15")).map(p => p.number)).toEqual([15])
+  })
+
   it("gives nothing to read with when there is no github op", () => {
     expect(openPullRequestsFrom(undefined)).toBeUndefined()
   })

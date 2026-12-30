@@ -191,8 +191,8 @@ const BLOCKERS_FRESH_MS = 30 * 60_000
 export interface OpenPullRequest { number: number; url: string; draft: boolean; base: string }
 // The open PRs from a branch; I/O the caller owns, so the adapter can't reach GitHub without it.
 export type OpenPullRequests = (head: string) => Promise<OpenPullRequest[]>
-// The blocker a ready ticket is built on, and its open PR.
-export interface StacksOn { key: string; pr: number }
+// The blocker a ready ticket is built on, its branch and its open PR.
+export interface StacksOn { key: string; pr: number; branch: string }
 // What a blocked ticket's blockers make of it: held for a reason, or ready on top of one blocker's PR.
 type Outcome = { reason: SkipReason; stacksOn?: undefined } | { stacksOn: StacksOn; reason?: undefined }
 type Selection = { ready: Issue[]; skipped: { issue: Issue; reason: SkipReason }[]; stacks: Map<number, StacksOn> }
@@ -228,7 +228,13 @@ export class Plan {
 
   // Issues in a column of this stateType that nothing open blocks and no hold label parks; with a delegate, only the ones handed to that agent.
   async ready(projectKey: string, state: StateType, delegate?: string, type?: string): Promise<Issue[]> {
-    return (await this.select(projectKey, state, delegate, type, false)).ready
+    return (await this.readyWithStacks(projectKey, state, delegate, type)).ready
+  }
+
+  // As ready, with the blocker each stacked ticket builds on, so a Run can start from its branch.
+  async readyWithStacks(projectKey: string, state: StateType, delegate?: string, type?: string): Promise<{ ready: Issue[]; stacks: Map<number, StacksOn> }> {
+    const { ready, stacks } = await this.select(projectKey, state, delegate, type, false)
+    return { ready, stacks }
   }
 
   // Each blocked ticket's reason, read once while it stays blocked, so a poll doesn't call get_issue for every one.
@@ -307,13 +313,15 @@ export class Plan {
     const only = open.length === 1 ? open[0]! : undefined
     if (!only || !this.openPullRequests || !project.isReviewColumn(only.columnId)) return { outcome: { reason }, keep: true }
 
-    const prs = await this.openPullRequests(`fl0/${only.identifier.toLowerCase()}`).catch(() => undefined)
+    const branch = `fl0/${only.identifier.toLowerCase()}`
+    const prs = await this.openPullRequests(branch).catch(() => undefined)
     if (!prs) return { outcome: { reason }, keep: false }
     const pr = prs.length === 1 ? prs[0]! : undefined
     // A PR into another fl0/ branch is itself stacked, and stacks go one deep.
     const stackable = pr && !pr.draft && !pr.base.startsWith("fl0/")
 
-    return { outcome: stackable ? { stacksOn: { key: only.identifier, pr: pr.number } } : { reason }, keep: true }
+    // A stack starts a Run on the blocker's branch, so it is checked afresh every read rather than kept like a reason.
+    return stackable ? { outcome: { stacksOn: { key: only.identifier, pr: pr.number, branch } }, keep: false } : { outcome: { reason }, keep: true }
   }
 }
 

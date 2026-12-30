@@ -1137,31 +1137,40 @@ describe("a ticket that stacks on its blocker's open PR", () => {
     expect(await adapter.triggers["issue.queue"]!.queue!({ project: "TST" })).toMatchObject({ ready: [], skipped: [{ key: "TST-2", hold: { kind: "blocked" } }] })
   })
 
-  it("holds it again on the next read once its PR goes back to draft", async () => {
-    vi.useFakeTimers()
+  it("holds it again on the very next read once its PR goes back to draft, as a stack is never kept", async () => {
     let draft = false
     const s = stack(105, () => [pr({ draft })])
     expect((await s.queue()).ready.map(t => t.key)).toEqual(["TST-2"])
     draft = true
-    await vi.advanceTimersByTimeAsync(30 * 60_000)
 
     expect((await s.queue()).ready).toEqual([])
-    vi.useRealTimers()
   })
 
-  it("is fired by the ready, poll and queue triggers, which read blockers to find it", async () => {
-    vi.useFakeTimers()
+  it("holds it again on the very next read once a second blocker opens", async () => {
     const s = stack(105, () => [pr()])
-    const fired: Record<string, string[]> = {}
+    expect((await s.queue()).ready.map(t => t.key)).toEqual(["TST-2"])
+    s.fake.block(s.fake.add({ title: "another", columnId: 102 }), s.fake.issues[1]!)
+
+    expect((await s.queue()).skipped).toMatchObject([{ key: "TST-2", hold: heldBy(["TST-1", "TST-3"]) }])
+  })
+
+  it("is fired by the poll and queue triggers with the branch and PR it stacks on", async () => {
+    vi.useFakeTimers()
+    const s = stack(105, () => [pr()], fake => fake.add({ title: "plain", priority: "low" }))
+    const fired: Record<string, unknown[]> = {}
     const stops = (["issue.ready", "queue.poll", "issue.queue"] as const).map(name => {
       const trigger = s.adapter.triggers[name]!
       fired[name] = []
-      return trigger.watch(trigger.config.parse({ project: "TST" }), p => { fired[name]!.push((p as any).issue.key); return undefined }, processMemory())
+      return trigger.watch(trigger.config.parse({ project: "TST", concurrency: 2 }), p => { fired[name]!.push(p); return undefined }, processMemory())
     })
     await vi.advanceTimersByTimeAsync(0)
     for (const stop of stops) stop()
 
-    expect(fired).toEqual({ "issue.ready": [], "queue.poll": ["TST-2"], "issue.queue": ["TST-2"] })
+    const stacksOn = { key: "TST-1", pr: 15, branch: "fl0/tst-1" }
+    expect(fired["issue.ready"]).toEqual([])
+    expect(fired["queue.poll"]).toMatchObject([{ issue: { key: "TST-2" }, stacksOn }])
+    expect(fired["issue.queue"]).toMatchObject([{ issue: { key: "TST-2" }, stacksOn }, { issue: { key: "TST-3" } }])
+    expect(fired["issue.queue"]![1]).not.toHaveProperty("stacksOn")
     vi.useRealTimers()
   })
 })

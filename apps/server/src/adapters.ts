@@ -26,9 +26,10 @@ export function openPullRequestsFrom(op: Adapter["ops"][string] | undefined): Op
   return async head => {
     // A read has no side effect to key, so any key will do.
     const read = { key: `queue:stack:${head}`, signal: AbortSignal.timeout(60_000) }
-    const { pullRequests } = await op.run(op.input.parse({ state: "open", head }) as never, read) as { pullRequests: OpenPullRequest[] }
+    const { pullRequests } = await op.run(op.input.parse({ state: "open", head }) as never, read) as { pullRequests: (OpenPullRequest & { fork?: boolean })[] }
 
-    return pullRequests.map(({ number, url, draft, base }) => ({ number, url, draft, base }))
+    // A fork's branch only shares the name with the one fl0 pushed, so its PR is not the blocker's.
+    return pullRequests.filter(pr => !pr.fork).map(({ number, url, draft, base }) => ({ number, url, draft, base }))
   }
 }
 

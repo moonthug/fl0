@@ -507,6 +507,15 @@ describe("comment, react, requestReviewer, listPullRequests", () => {
     })
     expect(calls.at(-1)!.args).toContain("--label")
   })
+
+  it("marks a pull request from a fork, whose branch only shares a name with one in the repo", async () => {
+    const { github, calls } = adapter([["pr list", ok([
+      { number: 2, title: "B", url: "u", headRefName: "fl0/proj-1", baseRefName: "main", state: "OPEN", isDraft: false, author: { login: "eve" }, isCrossRepository: true },
+    ])]])
+
+    expect((await runOp(github, "listPullRequests", {})).pullRequests).toMatchObject([{ number: 2, fork: true }])
+    expect(calls.at(-1)!.args.join(" ")).toContain("isCrossRepository")
+  })
 })
 
 describe("readPullRequest, mergePullRequest, permission", () => {
