@@ -1,4 +1,4 @@
-import type { Period } from "./route.ts"
+import type { Period, RunsFilter } from "./route.ts"
 import type { RunSummary } from "./runLog.ts"
 
 // The Runs page's two lists: Runs still going or waiting on a person, and those that ended, each newest first.
@@ -35,11 +35,35 @@ export function timeAgo(at: string, now: number): string {
   return `${Math.floor(s / 86400)}d ago`
 }
 
+// "17:13" today, "28 Dec 17:13" on another day, in local time.
+export function clockTime(at: string, now: number): string {
+  const date = new Date(at)
+  const time = date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+
+  return date.toDateString() === new Date(now).toDateString() ? time : `${date.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} ${time}`
+}
+
 // The first moment of a period, counted in UTC days as the Flow stats count it; undefined for all time.
 export function periodStart(days: Period | undefined, now: number): number | undefined {
   if (!days || days === "all") return undefined
 
   return (Math.floor(now / 86_400_000) - Number(days) + 1) * 86_400_000
+}
+
+// Whether a Run is among those a filter narrows to, as GET /api/runs decides it, so the Runs held show before the server answers.
+export function matchesRun({ flow, ending, days, find = "", status = [] }: RunsFilter, flowNames: Record<string, string>, now: number): (run: RunSummary) => boolean {
+  const since = periodStart(days, now) ?? -Infinity
+  const words = find.toLowerCase().split(/\s+/).filter(Boolean)
+
+  return run => {
+    if (flow && run.flowId !== flow) return false
+    if (ending && run.ending !== ending) return false
+    if (status.length && !status.some(s => s === run.status || (s === "running" && isActive(run)))) return false
+    if (Date.parse(run.startedAt) < since) return false
+    const fields = [run.subject, run.id, run.flowId, flowNames[run.flowId]].map(f => f?.toLowerCase() ?? "")
+
+    return words.every(word => fields.some(f => f.includes(word)))
+  }
 }
 
 export const shortId = (id: string) => id.slice(0, 8)
@@ -54,7 +78,8 @@ export function flowsOf(runs: RunSummary[], flowNames: Record<string, string>): 
 const sameRun = (a: RunSummary, b: RunSummary) =>
   a.id === b.id && a.flowId === b.flowId && a.flowVersion === b.flowVersion && a.status === b.status &&
   a.startedAt === b.startedAt && a.finishedAt === b.finishedAt && a.subject === b.subject && a.reason === b.reason && a.ending === b.ending &&
-  a.spentUsd === b.spentUsd && a.budgetUsd === b.budgetUsd && a.flowBudgetUsd === b.flowBudgetUsd
+  a.spentUsd === b.spentUsd && a.budgetUsd === b.budgetUsd && a.flowBudgetUsd === b.flowBudgetUsd &&
+  a.lastEventAt === b.lastEventAt && a.retries === b.retries
 
 // prev with each Run of changed put in its place, newest first, keeping the Runs it doesn't name: a page or a poll only adds to the list.
 // prev itself when nothing changed, so a poll doesn't re-render the list.

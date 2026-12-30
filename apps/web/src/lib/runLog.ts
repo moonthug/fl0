@@ -19,6 +19,9 @@ export type RunSummary = {
   spentUsd?: number
   budgetUsd?: number
   flowBudgetUsd?: number
+  // When it last logged anything, and how many times it was retried, left out for never; an older server sends neither.
+  lastEventAt?: string
+  retries?: number
 }
 
 export type NodeLogEntry =

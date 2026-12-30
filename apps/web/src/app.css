@@ -368,3 +368,11 @@
   width: 26px !important;
   height: 26px !important;
 }
+
+/* ApexCharts' tooltip in the theme's colours; what is inside comes from lib/chartTip.ts. */
+.apexcharts-tooltip.apexcharts-theme-light {
+  --apx-tt-bg: var(--color-base-100);
+  --apx-tt-arrow-bg: var(--color-base-100);
+  --apx-tt-border: var(--color-base-300);
+  --apx-tt-color: var(--color-base-content);
+}

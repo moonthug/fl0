@@ -324,6 +324,9 @@ importers:
       '@xyflow/react':
         specifier: ^13.0.3
         version: 13.0.3(@types/react-dom@19.3.0(@types/react@19.3.3))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      apexcharts:
+        specifier: ^8.10.2
+        version: 8.10.2
       elkjs:
         specifier: ^0.12.2
         version: 0.12.2
@@ -1852,6 +1855,13 @@ packages:
   anymatch@3.1.3:
     resolution: {integrity: sha512-KMReFUr0B4t+D+OBkjR3KYqvocp2XaSzO55UcB6mgQMd3KbcE+mWTyvVV7D/zsdEbNnV6acZUutkiHQXvTr1Rw==}
     engines: {node: '>= 8'}
+
+  apex-commons@0.11.1:
+    resolution: {integrity: sha512-NZSuYHD8Yhag7c9a7eeRoYjd01XaIRQ5bE2KBgZU3J59FSs9CzZa7kzYIIs5ibLfEGES3ShbD8aDYhqrMisKSQ==}
+
+  apexcharts@8.10.2:
+    resolution: {integrity: sha512-Nd4mKvbdZaTG7l6+vNKQT2MbC3vw9mxqDmBfaUAlm2fvafT+lmfU3jW1T4viWO3wXESjPBrU7UWG/m9vjT4udw==}
+    engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
 
   argparse@1.0.10:
     resolution: {integrity: sha512-o5Roy6tNG4SL/FOkCAN6RzjiakZS25RLYFrcMttJqbdd8BWrnA+fGz57iN5Pb06pvBGvl5gQ0B48dJlslXvoTg==}
@@ -5003,6 +5013,12 @@ snapshots:
     dependencies:
       normalize-path: 3.0.0
       picomatch: 2.3.2
+
+  apex-commons@0.11.1: {}
+
+  apexcharts@8.10.2:
+    dependencies:
+      apex-commons: 0.11.1
 
   argparse@1.0.10:
     dependencies:

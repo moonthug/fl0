@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { finishedRuns, formatCost, HISTORY_RUNS, OUTCOME_CLASS, outcomeClass, rise, runPoint, spread } from "./runHistory.ts"
+import { finishedRuns, formatCost, HISTORY_RUNS, OUTCOME_COLOR, outcomeColor, OUTCOMES, runPoint } from "./runHistory.ts"
 import type { RunEventView, RunSummary } from "./runLog.ts"
 
 const run = (id: string, over: Partial<RunSummary> = {}): RunSummary => ({
@@ -54,43 +54,13 @@ describe("runPoint", () => {
   })
 })
 
-describe("outcomeClass", () => {
-  it("gives each way a Run ends a whole class of its own", () => {
-    const classes = ["succeeded", "failed", "stuck", "stopped"].map(outcomeClass)
-
-    expect(new Set(classes).size).toBe(4)
-    for (const c of classes) expect(c).toMatch(/^fill-[a-z-]+(\/\d+)?$/)
-    expect(outcomeClass("failed")).toBe(OUTCOME_CLASS.failed)
+describe("outcomeColor", () => {
+  it("gives each way a Run ends a colour of its own", () => {
+    expect(new Set(OUTCOMES.map(outcomeColor)).size).toBe(4)
   })
 
   it("falls back to the stopped colour for a status it doesn't know", () => {
-    expect(outcomeClass("vanished")).toBe(OUTCOME_CLASS.stopped)
-  })
-})
-
-describe("spread", () => {
-  it("places points evenly from one end to the other", () => {
-    expect(spread(3, 10, 110)).toEqual([10, 60, 110])
-  })
-
-  it("centres a single point", () => {
-    expect(spread(1, 10, 110)).toEqual([60])
-  })
-
-  it("is empty for no points", () => {
-    expect(spread(0, 10, 110)).toEqual([])
-  })
-})
-
-describe("rise", () => {
-  it("places a value between the baseline and the top by its share of the largest", () => {
-    expect(rise(0, 4, 100, 20)).toBe(100)
-    expect(rise(2, 4, 100, 20)).toBe(60)
-    expect(rise(4, 4, 100, 20)).toBe(20)
-  })
-
-  it("stays on the baseline when every value is zero", () => {
-    expect(rise(0, 0, 100, 20)).toBe(100)
+    expect(outcomeColor("vanished")).toBe(OUTCOME_COLOR.stopped)
   })
 })
 

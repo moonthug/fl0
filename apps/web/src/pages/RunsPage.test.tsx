@@ -358,6 +358,7 @@ describe("RunsPage", () => {
     const third = run("r3", "failed", "2026-12-17T08:00:00Z")
     runs.mockResolvedValue([...list, third])
     await mount()
+    await act(() => host.querySelector<HTMLElement>('[aria-label="Pick Runs to compare"]')!.click())
     const compare = () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Compare"))!
     const tick = (id: string) => act(() => host.querySelector(`input[data-tick="${id}"]`)!.dispatchEvent(new MouseEvent("click", { bubbles: true })))
 
@@ -375,6 +376,7 @@ describe("RunsPage", () => {
   it("won't compare Runs of two different Flows, and says why", async () => {
     runs.mockResolvedValue([...list, { ...run("r9", "succeeded", "2026-12-17T07:00:00Z"), flowId: "review" }])
     await mount()
+    await act(() => host.querySelector<HTMLElement>('[aria-label="Pick Runs to compare"]')!.click())
     const compare = () => [...host.querySelectorAll("button")].find(b => b.textContent?.includes("Compare"))!
     const tick = (id: string) => act(() => host.querySelector(`input[data-tick="${id}"]`)!.dispatchEvent(new MouseEvent("click", { bubbles: true })))
 
@@ -389,6 +391,13 @@ describe("RunsPage", () => {
     await poll()
 
     expect(asked.mock.calls.filter(([q]) => q?.flow)).toEqual([[{ flow: "ticket", limit: 200 }]])
+  })
+
+  it("asks the server for the Runs searched and filtered for, as they may lie past the pages read", async () => {
+    await mount(undefined, undefined, { find: "proj-4", status: ["running", "failed"], days: "7", level: "fail" })
+
+    expect(asked).toHaveBeenCalledWith({ status: ["running", "waiting", "failed"], q: "proj-4", days: "7", limit: 200 })
+    expect(logsAsked.find(u => u.startsWith("/api/logs"))).toBe("/api/logs?level=fail")
   })
 
   it("reads only Runs that didn't succeed for an ending", async () => {
