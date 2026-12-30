@@ -262,6 +262,7 @@ export const DecisionNode = Base.extend({
   ], ["nodes.review.output.approved"])),
   rubric: z.string().optional().meta(fieldHelp([
     "For judge mode, what the judge weighs to answer yes or no. Takes `{{…}}` templates.",
+    "It also sees the trigger and every node's latest output, but has no tools.",
   ], ["Does the change do what the ticket asks, and nothing more?"])),
   cases: z.array(SwitchCase).optional().meta(fieldHelp([
     "For switch mode, the ways out, checked from the top. Each needs an edge, and so does `otherwise`.",

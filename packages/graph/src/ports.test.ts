@@ -51,6 +51,17 @@ const expected: Record<string, Record<string, Row>> = {
     "gates-fail": { port: "fail" },
     "gates-pass": { port: "pass" },
   },
+  "debate.json": {
+    open: { port: "out" },
+    propose: { port: "out" },
+    challenge: { port: "out" },
+    agreed: { port: "yes" },
+    reply: { port: "no", when: "edges.reply.traversals < 3" },
+    deadlock: { port: "no", when: "edges.reply.traversals >= 3" },
+    settled: { port: "answered" },
+    unsettled: { port: "timeout" },
+    stopped: { port: "error" },
+  },
   "fl0-pr-merge.json": {
     "approved-pr": { port: "out" },
     "pr-approver": { port: "out" },
