@@ -1,6 +1,6 @@
 import { outputSchemaOf, type Flow, type FlowNode } from "@fl0/graph"
 import { matchesSchema, retryText, type Attempt, type Outcome } from "../../lib/attempts.ts"
-import { TypeChip } from "../LogRows.tsx"
+import { nodeIn, NodeName, NodeText } from "../NodeName.tsx"
 import type { TypeParts } from "../NodePanel.tsx"
 
 const BADGE: Record<Outcome["kind"], string> = {
@@ -25,16 +25,14 @@ export function OutputPart({ attempt, node, flow, parts }: { attempt: Attempt; n
         <span className={BADGE[outcome.kind]}>{outcome.kind}</span>
         {outcome.port !== undefined && <span>port <code className="font-mono">{outcome.port}</code></span>}
         {next?.map(e => {
-          const to = flow?.nodes.find(n => n.id === e.to)
-
-          return <span key={e.id} className="flex items-center gap-1">→ <TypeChip type={to?.type ?? "end"} /> {to?.label || e.to}</span>
+          return <span key={e.id} className="flex items-center gap-1">→ <NodeName {...(nodeIn(flow)(e.to) ?? { label: e.to })} /></span>
         })}
         {exitCode !== undefined && <span className="font-mono">exit {exitCode}</span>}
         {outcome.costUsd !== undefined && <span className="ml-auto font-mono opacity-60">${outcome.costUsd.toFixed(2)}</span>}
       </div>
       {failure && (
         <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
-          {outcome.reason && <><dt className="opacity-60">why</dt><dd className="text-error">{outcome.reason}</dd></>}
+          {outcome.reason && <><dt className="opacity-60">why</dt><dd className="text-error"><NodeText text={outcome.reason} nodeOf={nodeIn(flow)} /></dd></>}
           {outcome.cause && <><dt className="opacity-60">cause</dt><dd className="font-mono">{outcome.cause}</dd></>}
           {node && <><dt className="opacity-60">retry</dt><dd>{retryText("retry" in node ? node.retry : undefined)}{outcome.kind === "retrying" ? ": it ran again" : ""}</dd></>}
         </dl>

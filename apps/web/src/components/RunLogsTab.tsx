@@ -11,8 +11,9 @@ import { useLogs } from "../lib/useLogs.ts"
 import { AnswerControls } from "./AnswerControls.tsx"
 import { sendAnswer } from "./HumanQuestions.tsx"
 import { NodeLimits } from "./NodeLimits.tsx"
+import { nodeIn, NodeText, type NodeOf } from "./NodeName.tsx"
 import { NodePanel } from "./NodePanel.tsx"
-import { NODE_TYPES, NodeRow, Picker, type RowLine } from "./LogRows.tsx"
+import { NODE_TYPES, NodeRow, Picker, RowHeadings, type RowLine } from "./LogRows.tsx"
 
 // What a Run's Logs tab filters by, kept in the URL.
 export type RunLogsFilter = Pick<LogsFilter, "level" | "q" | "nodeType">
@@ -134,6 +135,8 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   const rows: RowLine[] = unreached
     ? [...nodes, { nodeId: unreached.id, label: unreached.label || unreached.id, type: unreached.type, state: "unreached", reason: "not reached", costUsd: 0, attempts: 0 }]
     : nodes
+  // The Flow names every Node; until it loads, the rows name those that ran.
+  const nodeOf: NodeOf = id => nodeIn(flow)(id) ?? rows.find(r => r.nodeId === id)
   // Only a Node with a row in this Run can be opened.
   const canTrace = (id: string) => rows.some(r => r.nodeId === id)
   const trace = (id: string) => {
@@ -155,16 +158,17 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
           <input ref={search} type="search" aria-label="Search" placeholder="search…" defaultValue={q} onKeyDown={e => e.key === "Enter" && setQ(e.currentTarget.value.trim() || undefined)} onBlur={e => setQ(e.currentTarget.value.trim() || undefined)} />
         </label>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {error && <div role="alert" className="alert alert-error">{error}</div>}
-        {reason && <p className="mb-1 text-sm text-error">{reason}</p>}
+        {reason && <p className="px-2 pt-2 text-sm text-error"><NodeText text={reason} nodeOf={nodeOf} /></p>}
         {!error && !rows.length && <p className="p-8 text-center text-base-content/50">Nothing logged for this Run{level || q ? " for these filters" : " yet"}.</p>}
-        <ul>
+        {rows.length > 0 && <RowHeadings />}
+        <ul className="divide-y divide-base-300/60">
           {rows.map(node => {
             const question = questions.find(x => x.nodeId === node.nodeId)
 
             return (
-              <NodeRow key={node.nodeId} runId={run.id} node={node} picked={chosen ? chosen.picked === true && node.nodeId === chosen.id : node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => { const id = node.nodeId === open ? undefined : node.nodeId; setTraced(undefined); setChosen({ id }); onOpen(id) }}>
+              <NodeRow key={node.nodeId} runId={run.id} node={node} nodeOf={nodeOf} picked={chosen ? chosen.picked === true && node.nodeId === chosen.id : node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => { const id = node.nodeId === open ? undefined : node.nodeId; setTraced(undefined); setChosen({ id }); onOpen(id) }}>
                 {/* Keyed by the question, so an answer typed for one never carries over to the next pass's. */}
                 {question && <NodeQuestion key={`${question.nodeId}/${question.until}/${question.question}`} q={question} />}
                 {limits?.nodes[node.nodeId] && (

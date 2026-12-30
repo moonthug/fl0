@@ -76,7 +76,7 @@ describe("EditorPage", () => {
     flow.mockResolvedValueOnce({ ok: true, flow: reads })
     await show("a")
 
-    expect(host.textContent).toContain("nodes.say.cmd.1 nodes.pr.output has no \"headSHA\"; it has: headSha")
+    expect(host.textContent).toContain("Say cmd.1 nodes.pr.output has no \"headSHA\"; it has: headSha")
     const start = [...host.querySelectorAll("button")].find(b => b.textContent === "Start Run")!
     expect(start.disabled).toBe(true)
     expect(start.closest("[title]")?.getAttribute("title")).toMatch(/^Fix the Flow's \d+ issues? before starting a Run$/)

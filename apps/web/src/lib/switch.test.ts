@@ -32,7 +32,7 @@ const ports = (f: Flow) => Object.fromEntries(f.edges.filter(e => e.from === "ve
 describe("a switch on the canvas", () => {
   it.each([1, 2, 3, 5])("keeps its way in and every way out on the grid with %i cases, however long its name", n => {
     for (const label of ["Short", "A much longer name that needs three or even four lines to fit in the card's header"]) {
-      const node = { ...draftNode("switch"), label, cases: Array.from({ length: n }, (_, i) => ({ id: `c${i}`, when: "true" })) } as Flow["nodes"][number]
+      const node = { ...draftNode("decision"), mode: "switch", label, cases: Array.from({ length: n }, (_, i) => ({ id: `c${i}`, when: "true" })) } as Flow["nodes"][number]
       const ys = ["in", ...Array.from({ length: n }, (_, i) => `c${i}`), "otherwise"].map(h => handleAt(node, h).y)
 
       expect(ys.every(y => y % GRID === 0)).toBe(true)
@@ -42,7 +42,7 @@ describe("a switch on the canvas", () => {
   })
 
   it("is a card, and a boolean is still a diamond", () => {
-    expect(shapeOf(draftNode("switch"))).toBe("switch")
+    expect(shapeOf({ ...draftNode("decision"), mode: "switch" } as Flow["nodes"][number])).toBe("switch")
     expect(shapeOf(draftNode("decision"))).toBe("decision")
   })
 
