@@ -11,7 +11,7 @@ export type Schema = {
 type Def = { type: string; innerType?: Schema; element?: Schema; valueType?: Schema; entries?: Record<string, string>; shape?: Record<string, Schema> }
 const def = (s: Schema) => (s as unknown as { def: Def }).def
 
-export type FieldKind = "text" | "template" | "expression" | "number" | "enum" | "toggle" | "list" | "map" | "json" | "channels" | "retry" | "model" | "tools" | "cases"
+export type FieldKind = "text" | "template" | "expression" | "number" | "enum" | "toggle" | "list" | "map" | "json" | "channels" | "inputs" | "retry" | "model" | "tools" | "cases"
 
 export type Field = {
   key: string
@@ -104,8 +104,8 @@ export function describe(key: string, schema: Schema): Field | undefined {
     // So is a union of shapes, such as a human node's answer options.
     case "union": return { ...base, kind: "json" }
     case "enum": return { ...base, kind: "enum", options: Object.values(d.entries!).map(String) }
-    // A human node's channels get tick boxes of their own, fed by the server's channel list; a switch's cases get rows.
-    case "array": return def(d.element!).type === "string" ? { ...base, kind: "list" } : key === "channels" || key === "cases" ? { ...base, kind: key } : undefined
+    // A human node's channels get tick boxes of their own, fed by the server's channel list; a switch's cases and a trigger's inputs get rows.
+    case "array": return def(d.element!).type === "string" ? { ...base, kind: "list" } : key === "channels" || key === "cases" || key === "inputs" ? { ...base, kind: key } : undefined
     case "record": return def(d.valueType!).type === "string" ? { ...base, kind: "map" } : { ...base, kind: "json" }
     // The node type is the discriminator, not a field: changing it makes a different node.
     default: return undefined
@@ -152,6 +152,8 @@ function applies(node: FlowNode, key: string): boolean {
     if (key === "adapter" || key === "event" || key === "config") return node.source === "adapter"
     // Only fl0 watch's runs can overlap; a manual start is never turned away.
     if (key === "overlap") return node.source !== "manual"
+    // An adapter's payload comes from its schema, and a cron tick carries none.
+    if (key === "inputs") return node.source === "manual"
   }
   if (node.type === "decision") {
     if (key === "expr") return node.mode === "expr"
@@ -251,6 +253,7 @@ export function toRaw(field: Field, value: unknown): Raw {
     case "map": return Object.entries(value as Record<string, string> | undefined ?? {})
     case "tools": return [...(value as string[] | undefined ?? [])]
     case "channels":
+    case "inputs":
     case "cases":
     case "retry":
     case "json": return value === undefined ? "" : JSON.stringify(value, null, 2)
@@ -291,6 +294,7 @@ function parseRaw(field: Field, raw: Raw): Read {
       return { ok: true, value: Object.fromEntries(rows.map(([k, v]) => [k.trim(), v])) }
     }
     case "channels":
+    case "inputs":
     case "cases":
     case "retry":
     case "json": {

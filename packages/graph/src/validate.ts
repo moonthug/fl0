@@ -5,6 +5,7 @@ import { Flow, isFailure, isSwitch, OTHERWISE, portOf, portsOf, RUN_SOURCE, type
 import { FAILURE_OUTPUT, isBranchRef, isItemRef, isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
 import { templateRefs, templatesOf } from "./templates.ts"
 import { providerOf } from "./providers.ts"
+import { manualInputs, parseTriggerInput } from "./trigger-inputs.ts"
 
 export type Issue = { path: string; message: string }
 
@@ -25,7 +26,8 @@ export const BUILTIN_CHANNELS: Record<string, { config: z.ZodType }> = { ui: { c
 
 // `skills` and `adapters` list what exists; leave them out where they can't be looked up, as in the browser.
 // `outputs` gives store ops' and adapter triggers' output schemas; without it, references into them aren't checked.
-export type ValidationContext = { skills?: readonly string[]; adapters?: AdapterCatalog; outputs?: OutputCatalog }
+// `flows` gives the Flows subflow Nodes start, by id; without it, a subflow Node's input isn't checked against its child's inputs.
+export type ValidationContext = { skills?: readonly string[]; adapters?: AdapterCatalog; outputs?: OutputCatalog; flows?: Readonly<Record<string, Pick<Flow, "nodes">>> }
 
 export function validateFlow(input: unknown, context: ValidationContext = {}): Validation {
   const parsed = Flow.safeParse(input)
@@ -51,7 +53,28 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...deadEnds(flow),
   ]
 
-  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...unsafeRetries(flow, context.adapters), ...inheritWithTrigger(flow)] }
+  return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...unsafeRetries(flow, context.adapters), ...inheritWithTrigger(flow), ...subflowInputs(flow, context.flows)] }
+}
+
+// Only warns, and only when the child declares inputs, so Flows written before inputs existed stay valid.
+function subflowInputs({ nodes }: Flow, flows?: ValidationContext["flows"]): Issue[] {
+  if (!flows) return []
+
+  return nodes.flatMap((node): Issue[] => {
+    // Without input the child gets this Run's trigger or the item, which can't be checked here.
+    if (node.type !== "subflow" || node.input === undefined || !Object.hasOwn(flows, node.flow)) return []
+    const declared = manualInputs(flows[node.flow]!)
+    if (!declared.length) return []
+    const given = Object.keys(node.input)
+
+    // A subflow Node fills in no defaults, so a required key left out arrives empty even when it has one.
+    return [
+      ...declared.filter(i => i.required && !given.includes(i.key))
+        .map(i => ({ path: `nodes.${node.id}.input`, message: `${node.id}: ${node.flow} needs input ${i.key}` })),
+      ...given.filter(k => !declared.some(i => i.key === k))
+        .map(k => ({ path: `nodes.${node.id}.input.${k}`, message: `${node.id}: ${node.flow} doesn't declare input ${k}` })),
+    ]
+  })
 }
 
 // concurrency and toleratedFailures shape how a subflow goes through its `each` list, so they mean nothing without one.
@@ -282,6 +305,13 @@ function checkTriggers({ nodes, edges }: Flow): Issue[] {
       issues.push({ path: `nodes.${trigger.id}`, message: "a trigger cannot have incoming edges" })
     }
     if (trigger.source === "cron") issues.push(...checkSchedule(trigger.id, trigger.cron))
+    if (trigger.inputs && trigger.source !== "manual") issues.push({ path: `nodes.${trigger.id}.inputs`, message: "only a manual trigger declares inputs" })
+    trigger.inputs?.forEach((input, i) => {
+      if (trigger.inputs!.findIndex(other => other.key === input.key) < i) issues.push({ path: `nodes.${trigger.id}.inputs.${i}.key`, message: `input ${input.key} is declared twice` })
+      // An empty default counts as none.
+      const typed = input.default ? parseTriggerInput(input.default, input.type) : undefined
+      if (typed && "error" in typed) issues.push({ path: `nodes.${trigger.id}.inputs.${i}.default`, message: `input ${input.key}'s default doesn't fit: ${typed.error}` })
+    })
   }
 
   return issues
