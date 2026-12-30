@@ -861,4 +861,20 @@ describe("a trigger's declared inputs", () => {
       { path: "nodes.start.inputs.1.key", message: "input a is declared twice" },
     ])
   })
+
+  it("refuses a default that doesn't fit its input's type", () => {
+    const inputs = [
+      { key: "count", type: "number", default: "abc" },
+      { key: "dryRun", type: "boolean", default: "yes" },
+      { key: "issue", type: "object", default: "[1]" },
+      { key: "ok", type: "number", default: "3" },
+      { key: "empty", type: "number", default: "" },
+      { key: "text", default: "abc" },
+    ]
+    expect(issues(flow({ source: "manual", inputs }))).toEqual([
+      { path: "nodes.start.inputs.0.default", message: "input count's default doesn't fit: takes a number" },
+      { path: "nodes.start.inputs.1.default", message: "input dryRun's default doesn't fit: takes true or false" },
+      { path: "nodes.start.inputs.2.default", message: "input issue's default doesn't fit: takes a JSON object" },
+    ])
+  })
 })

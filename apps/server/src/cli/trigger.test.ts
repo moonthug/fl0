@@ -29,6 +29,24 @@ describe("fl0 run's trigger", () => {
     expect(runTrigger(declared, ["number.value=abc"])).toEqual({ error: "input number: takes a number" })
   })
 
+  it("refuses a key that would reach Object.prototype", () => {
+    for (const key of ["__proto__.polluted", "issue.__proto__.polluted", "constructor.prototype.polluted"]) {
+      expect(runTrigger(declared, ["number=1", `${key}=yes`])).toEqual({ error: `input ${key}: is reserved` })
+    }
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+
+  it("nests under a key that every object inherits", () => {
+    expect(runTrigger(flow(), ["toString.x=1"])).toEqual({ trigger: { toString: { x: "1" } } })
+  })
+
+  it("refuses a value given both whole and by its fields, in either order", () => {
+    const error = { error: "input issue: given both whole and by its fields" }
+    expect(runTrigger(declared, ["number=1", "issue=text", "issue.key=ABC"])).toEqual(error)
+    expect(runTrigger(declared, ["number=1", "issue.key=ABC", "issue=text"])).toEqual(error)
+    expect(runTrigger(flow(), ["a.b=1", "a.b.c=2"])).toEqual({ error: "input a.b: given both whole and by its fields" })
+  })
+
   it("passes everything through as text when nothing is declared", () => {
     expect(runTrigger(flow(), ["a.b=1", "c=x=y"])).toEqual({ trigger: { a: { b: "1" }, c: "x=y" } })
   })

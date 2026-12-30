@@ -253,4 +253,41 @@ describe("Start Run's declared inputs and the other fields", () => {
     expect(submit().disabled).toBe(true)
     expect(host.textContent).toContain("number is given twice")
   })
+
+  it("keeps an optional input's type when its key is renamed and changed back", async () => {
+    act(() => root.render(<StartRunButton flow={withInputs([{ key: "count", type: "number", required: false }])} />))
+    act(() => button("Start Run").click())
+    await type(keys()[0]!, "counts")
+    await type(field("Value of counts"), "abc")
+    expect(submit().disabled).toBe(false)
+
+    await type(keys()[0]!, " count ")
+    expect(submit().disabled).toBe(true)
+    expect(host.textContent).toContain("count takes a number")
+  })
+
+  it("gives a removed input its type again when its key is added back", async () => {
+    act(() => root.render(<StartRunButton flow={withInputs([{ key: "count", type: "number", required: false }, { key: "dryRun", type: "boolean", required: false }])} />))
+    act(() => button("Start Run").click())
+    for (const [key, value] of [["count", "3"], ["dryRun", undefined]] as const) {
+      act(() => host.querySelector<HTMLButtonElement>(`[aria-label="Remove ${key}"]`)!.click())
+      act(() => button("Add field").click())
+      await type(keys().at(-1)!, key)
+      if (value) await type(field(`Value of ${key}`), value)
+    }
+    expect(field("Value of dryRun").type).toBe("checkbox")
+
+    await act(async () => submit().click())
+    expect(api.start).toHaveBeenCalledWith("ticket", { trigger: { count: 3, dryRun: false } })
+  })
+
+  it("lets a second row for a required input be removed", async () => {
+    act(() => root.render(<StartRunButton flow={withInputs([{ key: "number", type: "number", required: true }])} />))
+    act(() => button("Start Run").click())
+    act(() => button("Add field").click())
+    await type(keys().at(-1)!, "number")
+
+    expect(keys().at(-1)!.readOnly).toBe(false)
+    expect(host.querySelector('[aria-label="Remove number"]')).not.toBeNull()
+  })
 })

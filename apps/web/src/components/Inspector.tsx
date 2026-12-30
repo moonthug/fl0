@@ -353,13 +353,13 @@ const RUN_EDGE = [
   "Later nodes read `{{run.failure.reason}}`. A `when` such as `$exists(nodes.pr.output.number)` takes it only once that node has finished.",
 ].join("\n")
 
-// The legend of a field drawn by a widget of its own rather than FieldEditor.
 // Issues on a list field or any of its items, such as inputs.1.key.
 function issuesWithin(issues: Map<string, string[]>, key: string): string[] | undefined {
   const found = [...issues].flatMap(([k, m]) => (k === key || k.startsWith(`${key}.`) ? m : []))
   return found.length ? found : undefined
 }
 
+// The legend of a field drawn by a widget of its own rather than FieldEditor.
 function FieldLegendFor({ field }: { field: Field }) {
   return <FieldLegend label={labelOf(field.key)} optional={field.optional} description={field.description} />
 }

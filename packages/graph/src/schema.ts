@@ -61,12 +61,15 @@ const retry = Retry.optional().meta(fieldHelp([
   "Left out, a failure isn't retried. A flaky API call is a typical case: 3 attempts on `adapter`, 10 seconds apart.",
 ]))
 
+// Keys that would reach an object's prototype.
+export const RESERVED_KEYS: readonly string[] = ["__proto__", "prototype", "constructor"]
+
 // One value a manual trigger takes, given as text like other canvas fields and converted to its type when a Run starts.
 export const TriggerInput = z.object({
   // One top-level name, so fl0 run's dotted keys and Start Run's paths reach it, and never a prototype's.
   key: z.string()
     .regex(/^[A-Za-z_][\w-]*$/, "must be one name of letters, digits, _ and -, starting with a letter or _")
-    .refine(k => !["__proto__", "prototype", "constructor"].includes(k), "is reserved")
+    .refine(k => !RESERVED_KEYS.includes(k), "is reserved")
     .meta(fieldHelp([
       "The input's name: nodes read it as `{{trigger.<key>}}`, and `fl0 run` and a subflow Node's `input` fill it by this name.",
       "One name, with no dots: an `object` input holds the fields inside it.",

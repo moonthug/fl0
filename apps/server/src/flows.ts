@@ -177,9 +177,11 @@ export class FlowFolder implements FlowSource {
   }
 
   // The Flows a Flow's subflow Nodes start, from this folder, so a subflow Node's input is checked against its child's inputs.
-  private children(json: unknown): Record<string, Flow> {
+  private children(json: unknown): Record<string, Flow> | undefined {
     const nodes = (json as { nodes?: unknown } | null)?.nodes
     const ids = Array.isArray(nodes) ? nodes.flatMap(n => (n?.type === "subflow" && typeof n.flow === "string" && /^[a-z][a-z0-9-]*$/.test(n.flow) ? [n.flow as string] : [])) : []
+    // A Flow with no subflow Node validates exactly as before, with nothing read.
+    if (!ids.length) return undefined
     const flows: Record<string, Flow> = {}
     for (const id of new Set(ids)) {
       try {

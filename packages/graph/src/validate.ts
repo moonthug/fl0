@@ -5,7 +5,7 @@ import { Flow, isFailure, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowN
 import { FAILURE_OUTPUT, isBranchRef, isItemRef, isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
 import { templateRefs, templatesOf } from "./templates.ts"
 import { providerOf } from "./providers.ts"
-import { manualInputs } from "./trigger-inputs.ts"
+import { manualInputs, parseTriggerInput } from "./trigger-inputs.ts"
 
 export type Issue = { path: string; message: string }
 
@@ -275,6 +275,9 @@ function checkTriggers({ nodes, edges }: Flow): Issue[] {
     if (trigger.inputs && trigger.source !== "manual") issues.push({ path: `nodes.${trigger.id}.inputs`, message: "only a manual trigger declares inputs" })
     trigger.inputs?.forEach((input, i) => {
       if (trigger.inputs!.findIndex(other => other.key === input.key) < i) issues.push({ path: `nodes.${trigger.id}.inputs.${i}.key`, message: `input ${input.key} is declared twice` })
+      // An empty default counts as none.
+      const typed = input.default ? parseTriggerInput(input.default, input.type) : undefined
+      if (typed && "error" in typed) issues.push({ path: `nodes.${trigger.id}.inputs.${i}.default`, message: `input ${input.key}'s default doesn't fit: ${typed.error}` })
     })
   }
 

@@ -1,6 +1,6 @@
-import { manualInputs, RETRY_TYPES, triggerSchemaOf, type Flow, type JsonSchema, type OutputCatalog } from "@fl0/graph"
+import { manualInputs, parseTriggerInput, RESERVED_KEYS, RETRY_TYPES, triggerSchemaOf, type Flow, type JsonSchema, type OutputCatalog, type TriggerInput } from "@fl0/graph"
 import { Play, Plus, X } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { api, type RunLimits } from "../lib/api.ts"
 import { formatRoute } from "../lib/route.ts"
 import { InfoTip } from "./InfoTip.tsx"
@@ -30,28 +30,20 @@ function leaves(schema: JsonSchema | undefined, prefix = ""): TriggerField[] {
   return Object.entries(shape.properties).flatMap(([k, s]) => leaves(s, prefix ? `${prefix}.${k}` : k))
 }
 
-// A typed value as its schema declares it, so a Run started here gets what its Adapter would send; a string when no type is known.
+// A typed value as its input or schema declares it, so a Run started here gets what its Adapter would send; a string when no type is known.
 export function triggerValue(raw: string, type: string | undefined): { value: unknown } | { error: string } {
-  const json = () => { try { return JSON.parse(raw) as unknown } catch { return undefined } }
   switch (type) {
-    case "integer":
-    case "number": {
-      const n = Number(raw)
-      if (raw.trim() === "" || !Number.isFinite(n) || (type === "integer" && !Number.isInteger(n))) return { error: type === "integer" ? "takes a whole number" : "takes a number" }
-      return { value: n }
+    case "integer": {
+      const typed = parseTriggerInput(raw, "number")
+      return "value" in typed && Number.isInteger(typed.value) ? typed : { error: "takes a whole number" }
     }
-    case "boolean":
-      return raw === "true" || raw === "false" ? { value: raw === "true" } : { error: "takes true or false" }
     case "array": {
-      const v = json()
+      let v: unknown
+      try { v = JSON.parse(raw) } catch { v = undefined }
       return Array.isArray(v) ? { value: v } : { error: 'takes a JSON list, such as ["a", "b"]' }
     }
-    case "object": {
-      const v = json()
-      return v && typeof v === "object" && !Array.isArray(v) ? { value: v } : { error: "takes a JSON object" }
-    }
     default:
-      return { value: raw }
+      return parseTriggerInput(raw, type as TriggerInput["type"] | undefined)
   }
 }
 
@@ -62,8 +54,6 @@ export function startBlock({ issues, dirty }: { issues: number; dirty: boolean }
 
   return undefined
 }
-
-const UNSAFE = new Set(["__proto__", "prototype", "constructor"])
 
 // Dotted keys become nested objects, so issue.key reaches {{trigger.issue.key}}; empty values and ones that don't fit their type are left out.
 function triggerOf(rows: Row[]): Record<string, unknown> {
@@ -76,7 +66,7 @@ function triggerOf(rows: Row[]): Record<string, unknown> {
     const { value } = typed
     const path = key.trim().split(".")
     // A typed key like __proto__.x would otherwise write to every object's prototype.
-    if (path.some(p => UNSAFE.has(p))) continue
+    if (path.some(p => RESERVED_KEYS.includes(p))) continue
     let at = out
     for (const part of path.slice(0, -1)) {
       const own = Object.hasOwn(at, part) ? at[part] : undefined
@@ -88,7 +78,18 @@ function triggerOf(rows: Row[]): Record<string, unknown> {
   return out
 }
 
-type Row = { key: string; value: string; type?: string; required?: boolean; description?: string; declared?: boolean }
+type Row = { key: string; value: string; required?: boolean }
+
+// A row as the field its key names now, so a renamed or re-added key keeps the type it declares.
+function asField(row: Row, fields: TriggerField[]) {
+  const key = row.key.trim()
+  const field = fields.find(f => f.key === key)
+  const declared = field?.required !== undefined
+  // A declared boolean's toggle shows off, so off is its value until switched: false is given without a click.
+  const value = row.value === "" && declared && field?.type === "boolean" ? "false" : row.value
+
+  return { ...row, value, type: field?.type, description: field?.description, declared }
+}
 
 type Props = { flow: Flow; blocked?: string; outputs?: OutputCatalog; className?: string }
 
@@ -116,11 +117,9 @@ const LIMIT_ROW = "grid grid-cols-[7rem_1fr_1fr] items-center gap-2"
 
 function StartDialog({ flow, outputs, onClose }: { flow: Flow; outputs?: OutputCatalog; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [rows, setRows] = useState<Row[]>(() => triggerFields(flow, outputs).map(({ default: value, ...f }) => {
-    const declared = f.required !== undefined
-    // A declared boolean's toggle shows off, so off is its value until switched: false is given without a click.
-    return { ...f, value: value ?? (declared && f.type === "boolean" ? "false" : ""), declared }
-  }))
+  const fields = useMemo(() => triggerFields(flow, outputs), [flow, outputs])
+  const [entered, setRows] = useState<Row[]>(() => fields.map(f => ({ key: f.key, value: f.default ?? "", required: f.required })))
+  const rows = entered.map(r => asField(r, fields))
   const agents = flow.nodes.filter(n => n.type === "agent")
   // Only the types the engine retries take attempts.
   const retriable = flow.nodes.filter(n => RETRY_TYPES.includes(n.type))
@@ -143,11 +142,11 @@ function StartDialog({ flow, outputs, onClose }: { flow: Flow; outputs?: OutputC
   const misfits = [
     ...rows.flatMap(r => {
       const typed = r.value === "" ? undefined : triggerValue(r.value, r.type)
-      return typed && "error" in typed ? [`${r.key} ${typed.error}`] : []
+      return typed && "error" in typed ? [`${r.key.trim()} ${typed.error}`] : []
     }),
     // Rows that land on the same path would send whichever comes last, past its declared type.
     ...given.filter((r, i) => given.findIndex(o => o.key.trim() === r.key.trim()) !== i).map(r => `${r.key.trim()} is given twice`),
-    ...given.flatMap(r => rows.filter(d => d.declared && d.type !== "object" && r.key.trim().startsWith(`${d.key}.`)).map(d => `${r.key.trim()} writes over input ${d.key}`)),
+    ...given.flatMap(r => rows.filter(d => d.declared && d.type !== "object" && r.key.trim().startsWith(`${d.key.trim()}.`)).map(d => `${r.key.trim()} writes over input ${d.key.trim()}`)),
   ]
 
   // A required input's row may not be emptied or renamed away.
@@ -184,7 +183,7 @@ function StartDialog({ flow, outputs, onClose }: { flow: Flow; outputs?: OutputC
         <p className="text-sm font-semibold">Trigger data <span className="text-xs font-normal text-base-content/60">from the trigger's outputs</span></p>
         {rows.map((r, i) => (
           <div key={i} className="flex items-center gap-2">
-            <input className="input input-sm w-0 flex-1 font-mono" aria-label="Key" placeholder="key" value={r.key} readOnly={r.required} onChange={e => setRow(i, { key: e.target.value, type: undefined })} />
+            <input className="input input-sm w-0 flex-1 font-mono" aria-label="Key" placeholder="key" value={r.key} readOnly={r.required} onChange={e => setRow(i, { key: e.target.value })} />
             {r.declared && r.type === "boolean"
               ? <span className="flex w-0 flex-1 items-center"><input type="checkbox" className="toggle toggle-sm" aria-label={`Value of ${r.key}`} checked={r.value === "true"} onChange={e => setRow(i, { value: String(e.target.checked) })} /></span>
               : <input className="input input-sm w-0 flex-1 font-mono" type={r.declared && r.type === "number" ? "number" : "text"} step="any" aria-label={`Value of ${r.key}`} title={r.description} placeholder={`${r.type ?? ""}${r.type ? " · " : ""}${r.required ? "required" : "optional"}`} value={r.value} onChange={e => setRow(i, { value: e.target.value })} />}
