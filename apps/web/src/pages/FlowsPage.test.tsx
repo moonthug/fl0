@@ -95,7 +95,7 @@ describe("the Flows page's list", () => {
     expect([...row("ticket-to-pr").querySelectorAll("td")].slice(1).map(c => c.textContent)).toEqual(["Ticket to PRv9 · tracker · issue.queue", "", "21", "40%", "15.7m", "$10.00"])
     expect(rows().map(r => r.querySelector<HTMLElement>("[data-trigger]")!.dataset.trigger)).toEqual(["adapter", "cron", "manual"])
     expect(rows().map(r => r.querySelector<HTMLElement>("[data-rating]")?.dataset.rating)).toEqual(["poor", "good", undefined])
-    expect(row("ticket-to-pr").querySelector("svg")!.getAttribute("aria-label")).toBe("21 Runs in 7 days")
+    expect(row("ticket-to-pr").querySelector('[role="img"]')!.getAttribute("aria-label")).toBe("21 Runs in 7 days")
     expect([...row("self-check").querySelectorAll("td")].slice(3).map(c => c.textContent)).toEqual(["0", "—", "—", "—"])
   })
 
@@ -235,8 +235,8 @@ describe("the picked Flow's panel", () => {
   it("shows how Runs end, and links each reason to its Runs", async () => {
     await mount()
 
-    expect([...panel().querySelectorAll("ul")][0]!.textContent).toBe("8 succeeded9 failed3 stopped1 running")
-    expect(panel().querySelectorAll("[data-ends] > span")).toHaveLength(4)
+    expect(panel().querySelector("[data-ends]")!.textContent).toBe("8 succeeded9 failed3 stopped1 running")
+    expect(panel().querySelector('[aria-label="8 succeeded, 9 failed, 3 stopped, 1 running"]')).not.toBeNull()
     expect([...panel().querySelectorAll("[data-reasons] a")].map(a => a.getAttribute("href"))).toEqual(["#/runs?flow=ticket-to-pr&ending=budget+spent&days=30", "#/runs?flow=ticket-to-pr&ending=build+failed&days=30"])
     expect(panel().querySelector("[data-money]")!.textContent).toBe("build$200")
   })
@@ -252,10 +252,10 @@ describe("the picked Flow's panel", () => {
     expect([...panel().querySelectorAll<HTMLElement>("[data-delta]")].map(d => d.dataset.delta)).toEqual(["better", "better", "worse"])
   })
 
-  it("draws the daily trend with a dot for each version that went live in the period", async () => {
+  it("draws the daily trend and names each version that went live in the period", async () => {
     await mount()
 
-    expect([...panel().querySelectorAll<SVGElement>("[data-marker]")].map(m => m.dataset.marker)).toEqual(["v8", "v9"])
+    expect([...panel().querySelectorAll("figure li")].map(li => li.textContent!.split(" ")[0])).toEqual(["v8", "v9"])
     expect(panel().querySelector("[data-week=success]")!.textContent).toContain("40%")
   })
 

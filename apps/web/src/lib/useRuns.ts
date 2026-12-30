@@ -8,11 +8,11 @@ const POLL_MS = 3000
 const ACTIVE = ["running", "waiting"]
 const ACTIVE_MAX = 200
 
-// One Flow's Runs, or only those that ended with these statuses, read past what the main list holds.
-export type FlowRunsQuery = { flow: string; status?: readonly string[] }
+// The Runs the list is narrowed to, such as one Flow's, read past what the main list holds.
+export type FlowRunsQuery = { flow?: string; status?: readonly string[]; q?: string; days?: string }
 const FLOW_PAGE = 200
 
-export const flowRunsKey = ({ flow, status = [] }: FlowRunsQuery) => [flow, ...status].join(" ")
+export const flowRunsKey = ({ flow, status = [], q, days }: FlowRunsQuery) => [flow, ...status.map(s => `status:${s}`), days && `days:${days}`, q && `q:${q}`].filter(Boolean).join(" ")
 
 // flowPages holds, for each such list read, whether the server has more of it.
 type State = { runs: RunSummary[]; loading: boolean; error?: string; more: boolean; loadingMore: boolean; flowPages: Record<string, boolean> }
@@ -70,7 +70,7 @@ class RunsFeed {
     }, () => this.set({ ...this.state, loadingMore: false }))
   }
 
-  // The next page of one Flow's Runs, its newest first, merged into the list; polls then keep them current with the rest.
+  // The next page of the Runs a query narrows to, newest first, merged into the list; polls then keep them current with the rest.
   loadFlow = (query: FlowRunsQuery) => {
     const key = flowRunsKey(query)
     const cursor = this.flowNext.get(key)

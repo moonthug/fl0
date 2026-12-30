@@ -1,10 +1,12 @@
 import type { OutputCatalog } from "@fl0/graph"
 import { ArrowRight } from "lucide-react"
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { api, type FlowEntry, type FlowStats } from "../lib/api.ts"
 import { bestVersion, cacheRate, comparedWith, delta, dollars, formatTokens, percent, perRun, ratingOf, shortTime, successRate, wastedShare, type Delta, type Rating } from "../lib/flowStats.ts"
+import { barsOptions, endingsOptions, headroomOptions, OTHER, ROW, type BarRow } from "../lib/flowCharts.ts"
 import { formatRoute, type Period } from "../lib/route.ts"
 import { TYPE_FILL } from "../nodes/typeFill.ts"
+import { Chart } from "./Chart.tsx"
 import { ClosePanelButton } from "./ClosePanelButton.tsx"
 import { FlowIcon } from "./Logo.tsx"
 import { FlowTrendChart } from "./FlowTrendChart.tsx"
@@ -16,12 +18,12 @@ const RATE_TEXT: Record<Rating, string> = { good: "text-success", fair: "text-wa
 
 // In the order the bar draws them; full class strings, so Tailwind sees them whole.
 const STATUSES = [
-  { status: "succeeded", fill: "bg-success" },
-  { status: "failed", fill: "bg-error" },
-  { status: "stopped", fill: "bg-node-gate" },
-  { status: "stuck", fill: "bg-node-human" },
-  { status: "waiting", fill: "bg-warning" },
-  { status: "running", fill: "bg-primary" },
+  { status: "succeeded", fill: "bg-success", color: "var(--color-success)" },
+  { status: "failed", fill: "bg-error", color: "var(--color-error)" },
+  { status: "stopped", fill: "bg-node-gate", color: "var(--color-node-gate)" },
+  { status: "stuck", fill: "bg-node-human", color: "var(--color-node-human)" },
+  { status: "waiting", fill: "bg-warning", color: "var(--color-warning)" },
+  { status: "running", fill: "bg-primary", color: "var(--color-primary)" },
 ] as const
 
 const PERIOD_TEXT: Record<Period, string> = { 7: "in the last 7 days", 30: "in the last 30 days", all: "yet" }
@@ -167,14 +169,17 @@ function TokenFigures({ flow }: { flow: FlowStats }) {
 
 function Headroom({ flow }: { flow: FlowStats }) {
   const { budget } = flow
-  if (!budget) return null
+
+  return budget ? <Budget budget={budget} /> : null
+}
+
+function Budget({ budget }: { budget: NonNullable<FlowStats["budget"]> }) {
+  const options = useMemo(() => headroomOptions(budget, 16), [budget])
 
   return (
     <div data-budget className="rounded-box border border-base-300 bg-base-100 px-3 py-2.5">
       <h3 className="mb-1.5 text-[13px] font-semibold text-base-content/60">Budget headroom</h3>
-      <div className="mb-1.5 flex h-2.5 overflow-hidden rounded-full bg-base-300" aria-hidden>
-        <span className={budget.medianUsedPct >= 80 ? "bg-warning" : "bg-success"} style={{ width: `${Math.min(100, budget.medianUsedPct)}%` }} />
-      </div>
+      <Chart options={options} height={16} label={`The median Run uses ${budget.medianUsedPct}% of its budget`} className="mb-1.5" />
       <p className="text-sm tabular-nums">
         Median Run uses <b>{budget.medianUsedPct}%</b>, the most {budget.maxUsedPct}%.{" "}
         <span className={budget.hit ? "text-error" : "text-base-content/60"}>{budget.hit} of {budget.runsWithBudget} hit budget</span>
@@ -188,16 +193,16 @@ function Heading3({ children }: { children: ReactNode }) {
 }
 
 function Endings({ flow }: { flow: FlowStats }) {
-  const ends = STATUSES.filter(e => flow.byStatus[e.status] > 0)
+  const { byStatus } = flow
+  const ends = useMemo(() => STATUSES.map(e => ({ ...e, runs: byStatus[e.status] })).filter(e => e.runs > 0), [byStatus])
+  const options = useMemo(() => endingsOptions(ends, 28), [ends])
 
   return (
     <>
       <Heading3>How Runs end</Heading3>
-      <div data-ends className="mb-1.5 flex h-3.5 overflow-hidden rounded-full bg-base-300" aria-hidden>
-        {ends.map(e => <span key={e.status} className={e.fill} style={{ width: `${(flow.byStatus[e.status] / flow.runs) * 100}%` }} title={`${e.status}: ${flow.byStatus[e.status]}`} />)}
-      </div>
-      <ul className="mb-4 flex flex-wrap gap-x-3.5 gap-y-1 text-[13px] text-base-content/60">
-        {ends.map(e => <li key={e.status} className="flex items-center gap-1.5"><span className={`size-[9px] rounded-xs ${e.fill}`} aria-hidden />{flow.byStatus[e.status]} {e.status}</li>)}
+      <Chart options={options} height={28} label={ends.map(e => `${e.runs} ${e.status}`).join(", ")} className="mb-1.5" />
+      <ul data-ends className="mb-4 flex flex-wrap gap-x-3.5 gap-y-1 text-[13px] text-base-content/60">
+        {ends.map(e => <li key={e.status} className="flex items-center gap-1.5"><span className={`size-[9px] rounded-xs ${e.fill}`} aria-hidden />{e.runs} {e.status}</li>)}
       </ul>
     </>
   )
@@ -255,50 +260,86 @@ function Change({ change }: { change?: Delta }) {
   return <span data-delta={change.better ? "better" : "worse"} className={change.better ? "ml-1 text-xs text-success" : "ml-1 text-xs text-error"}>{change.up ? "▲" : "▼"}{change.text}</span>
 }
 
-const BARS = "mb-4 grid grid-cols-[minmax(0,8.5em)_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1.5 text-sm"
-
 function Money({ flow }: { flow: FlowStats }) {
-  const paid = flow.nodes.filter(n => n.costUsd > 0)
-  if (!paid.length) return null
-  const rest = paid.slice(TOP_NODES)
-  const restUsd = rest.reduce((sum, n) => sum + n.costUsd, 0)
-  const most = paid[0]!.costUsd
+  const { nodes } = flow
+  const rows = useMemo(() => {
+    const paid = nodes.filter(n => n.costUsd > 0)
+    const total = paid.reduce((sum, n) => sum + n.costUsd, 0)
+    const spent = (usd: number) => [{ name: "Cost", value: dollars(usd) }, { name: "Share of total", value: percent(usd / total) }]
+    const rest = paid.slice(TOP_NODES)
+    const restUsd = rest.reduce((sum, n) => sum + n.costUsd, 0)
+
+    return [
+      ...paid.slice(0, TOP_NODES).map((n): ListRow => ({
+        name: n.id, label: <NodeName label={n.id} type={n.type} />, value: n.costUsd, text: dollars(n.costUsd),
+        color: n.type in TYPE_FILL ? `var(--color-node-${n.type})` : OTHER,
+        figures: [...spent(n.costUsd), { name: "Time running", value: shortTime(n.timeSec) }, ...(n.failures ? [{ name: "Failures", value: String(n.failures) }] : [])],
+      })),
+      ...(rest.length ? [{ name: `${rest.length} more`, label: `${rest.length} more`, value: restUsd, text: dollars(restUsd), color: OTHER, figures: spent(restUsd) }] : []),
+    ]
+  }, [nodes])
+  if (!rows.length) return null
 
   return (
     <>
       <Heading3>Where the money goes</Heading3>
-      <ul data-money className={BARS}>
-        {paid.slice(0, TOP_NODES).map(n => <Bar key={n.id} label={<NodeName label={n.id} type={n.type} />} title={n.id} share={n.costUsd / most} fill={TYPE_FILL[n.type] ?? "bg-base-content/40"} value={dollars(n.costUsd)} />)}
-        {rest.length > 0 && <Bar label={`${rest.length} more`} title={`${rest.length} more`} share={restUsd / most} fill="bg-base-content/40" value={dollars(restUsd)} />}
-      </ul>
+      <BarList data-money rows={rows} label="Cost by Node" />
     </>
   )
 }
 
 function Reasons({ flow, days }: { flow: FlowStats; days: Period }) {
-  if (!flow.endings.length) return null
-  const most = Math.max(...flow.endings.map(e => e.runs))
+  const { id, endings, nodes } = flow
+  const rows = useMemo(() => {
+    const all = endings.reduce((sum, e) => sum + e.runs, 0)
+    const nodeOf = (nodeId: string) => {
+      const node = nodes.find(n => n.id === nodeId)
+
+      return node && { label: node.id, type: node.type }
+    }
+
+    return endings.map((e): ListRow => ({
+      name: e.reason, label: <NodeText text={e.reason} nodeOf={nodeOf} />, value: e.runs, text: String(e.runs), color: "var(--color-error)",
+      figures: [{ name: "Runs", value: `${e.runs} of ${all}` }, { name: "Share", value: percent(e.runs / all) }], hint: "Click to show them",
+      href: formatRoute({ page: "runs", filter: { flow: id, ending: e.reason, days } }),
+    }))
+  }, [id, endings, nodes, days])
+  if (!rows.length) return null
 
   return (
     <>
       <Heading3>Why Runs don't succeed</Heading3>
-      <ul data-reasons className={BARS}>
-        {flow.endings.map(e => (
-          <Bar key={e.reason} label={<NodeText text={e.reason} nodeOf={id => flow.nodes.find(n => n.id === id) && { label: id, type: flow.nodes.find(n => n.id === id)!.type }} />} title={e.reason} share={e.runs / most} fill="bg-error" value={String(e.runs)} href={formatRoute({ page: "runs", filter: { flow: flow.id, ending: e.reason, days } })} />
-        ))}
-      </ul>
+      <BarList data-reasons rows={rows} label="Runs by reason" />
     </>
   )
 }
 
-function Bar({ label, title, share, fill, value, href }: { label: ReactNode; title: string; share: number; fill: string; value: string; href?: string }) {
+type ListRow = BarRow & { label: ReactNode; text: string; href?: string }
+
+// Names, bars and figures in rows of one height: the names stay HTML, so they can be links and Node chips.
+function BarList({ rows, label, ...data }: { rows: ListRow[]; label: string; [data: `data-${string}`]: boolean }) {
+  const options = useMemo(() => {
+    const linked = rows.some(r => r.href)
+
+    return barsOptions(rows, linked ? i => { const href = rows[i]?.href; if (href) location.hash = href } : undefined)
+  }, [rows])
+  const line = { height: ROW }
+
   return (
-    <li className="contents">
-      {href
-        ? <a className="break-words first-letter:uppercase hover:underline" href={href} title="Show these Runs">{label}</a>
-        : <span className="truncate" title={title}>{label}</span>}
-      <span className={`block h-2.5 rounded-[3px] ${fill}`} style={{ width: `${Math.min(1, share) * 100}%` }} aria-hidden />
-      <span className="text-right text-base-content/60 tabular-nums">{value}</span>
-    </li>
+    <div {...data} className="mb-4 grid grid-cols-[minmax(0,12em)_minmax(0,1fr)_auto] gap-x-2.5 text-sm">
+      <ul>
+        {rows.map(r => (
+          <li key={r.name} style={line} className="flex items-center">
+            {r.href
+              ? <a className="truncate first-letter:uppercase hover:underline" href={r.href} title={`${r.name}: show these Runs`}>{r.label}</a>
+              : <span className="truncate" title={r.name}>{r.label}</span>}
+          </li>
+        ))}
+      </ul>
+      <Chart options={options} height={rows.length * ROW} label={label} className={rows.some(r => r.href) ? "min-w-0 cursor-pointer" : "min-w-0"} />
+      <ul className="text-right text-base-content/60 tabular-nums">
+        {rows.map(r => <li key={r.name} style={line} className="flex items-center justify-end">{r.text}</li>)}
+      </ul>
+    </div>
   )
 }

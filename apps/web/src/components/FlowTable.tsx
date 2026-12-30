@@ -1,7 +1,10 @@
 import { ArrowDown, ArrowUp, TriangleAlert } from "lucide-react"
+import { useMemo } from "react"
+import { sparkOptions } from "../lib/flowCharts.ts"
 import { activity, dollars, percent, ratingOf, shortTime, successRate, triggerChip, type Rating, type TriggerKind } from "../lib/flowStats.ts"
 import type { FlowStats, FlowSummary } from "../lib/api.ts"
 import { DEFAULT_SORT, formatRoute, type FlowsView, type SortKey } from "../lib/route.ts"
+import { Chart } from "./Chart.tsx"
 
 type Props = {
   // The Flows shown, already searched and sorted.
@@ -130,22 +133,12 @@ function FlowRow({ flow, bars, days, picked, onPick, onSwitch }: { flow: FlowSta
   )
 }
 
-const WIDTH = 80
-const HEIGHT = 24
+const SPARK_HEIGHT = 24
 
-// Runs per day, oldest first, each Flow against its own busiest day; an empty day keeps a hairline, so gaps read as days.
 function Sparkline({ bars, days, on }: { bars: number[]; days: number; on: boolean }) {
-  const most = Math.max(1, ...bars)
-  const step = WIDTH / bars.length
-  const gap = Math.min(2, step * 0.3)
+  // The page works its bars out afresh on every render, so they are compared by what they hold.
+  const key = bars.join()
+  const options = useMemo(() => sparkOptions(key ? key.split(",").map(Number) : [], on, SPARK_HEIGHT), [key, on])
 
-  return (
-    <svg className="block h-6 w-20" viewBox={`0 0 ${WIDTH} ${HEIGHT}`} role="img" aria-label={`${bars.reduce((a, b) => a + b, 0)} Runs in ${days} days`}>
-      {bars.map((runs, i) => {
-        const height = runs ? Math.max(2, (runs / most) * HEIGHT) : 1
-
-        return <rect key={i} x={i * step + gap / 2} y={HEIGHT - height} width={step - gap} height={height} rx={runs ? Math.min(1, gap) : 0} className={runs ? (on ? "fill-secondary" : "fill-base-content/60") : "fill-base-300"} />
-      })}
-    </svg>
-  )
+  return <Chart options={options} height={SPARK_HEIGHT} className="w-20" label={`${bars.reduce((a, b) => a + b, 0)} Runs in ${days} days`} />
 }

@@ -13,7 +13,7 @@ import { channelCatalog } from "./catalog.ts"
 import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
 import type { FlowFolder } from "./flows.ts"
-import { parseDays, readFlowStats } from "./flow-stats.ts"
+import { parseDays, readFlowStats, startOfPeriod } from "./flow-stats.ts"
 import { osUser, saveAsNewFlow } from "./flow-restore.ts"
 import { PAGE_MAX, listOf, pageAsk } from "./paging.ts"
 import { currentPinning, needsRelease, type Pinning } from "./pinning.ts"
@@ -457,10 +457,14 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       return c.json({ runId: found.runId, retryable: ok, ...rest, keptBy: found.keptBy })
     })
 
-    // With each Run's spend and budget in force, so the Runs list draws its meters without a request per Run.
+    // With each Run's spend, budget in force, last event and retries, so the Runs list draws its meters without a request per Run.
     // A Run's subject and reason can quote a secret, so the list is masked as a Run is.
     const mask = masker(secrets)
-    const shown = async (listed: RunSummary[]) => (await runsWithSpend(log, load, listed)).map(r => maskDeep(r, mask))
+    const shown = async (listed: RunSummary[]) => {
+      const activity = log.activity(listed.map(r => r.id))
+
+      return (await runsWithSpend(log, load, listed)).map(r => maskDeep({ ...r, ...activity.get(r.id) }, mask))
+    }
     // The folder's agent slots in use, for the Flows page; max is left out when fl0.yaml sets no limit.
     app.get("/api/agents/slots", c => c.json(slotsInUse({ log, versions }, runs.agents ?? {})))
 
@@ -468,7 +472,12 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     app.get("/api/runs", async c => {
       const query = c.req.query()
       const status = listOf(query.status)
-      const filter: RunFilter = { ...(query.flow && { flowId: query.flow }), ...(query.run && { runId: query.run }), ...(status && { status }) }
+      const days = Number(query.days)
+      const filter: RunFilter = {
+        ...(query.q && { q: query.q, flowNames: Object.fromEntries((await flows.list()).flatMap(e => (e.ok ? [[e.id, e.flow.name]] : []))) }),
+        ...(Number.isInteger(days) && days > 0 && { since: startOfPeriod(days, new Date()) }),
+        ...(query.flow && { flowId: query.flow }), ...(query.run && { runId: query.run }), ...(status && { status }),
+      }
       if (query.since !== undefined) {
         const changed = log.runsSince(query.since, filter, PAGE_MAX)
 

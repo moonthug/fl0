@@ -26,6 +26,7 @@ export const Stats = z.object({
   daily: z.array(z.object({
     day: z.string().describe("The UTC day, YYYY-MM-DD."),
     runs: Count,
+    finished: Count,
     avgCostUsd: z.number().nullable(),
     successRate: Rate,
     tokensIn: z.number().nullable(),

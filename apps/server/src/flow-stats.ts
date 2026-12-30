@@ -42,6 +42,7 @@ export type FlowStats = {
 export type DayStats = {
   day: string
   runs: number
+  finished: number
   avgCostUsd: number | null
   successRate: number | null
   tokensIn: number | null
@@ -54,7 +55,9 @@ export type WeekStats = { runs: number; successRate: number | null; costPerRunUs
 const startOfDay = (ms: number) => Math.floor(ms / DAY) * DAY
 
 // The start of the period's first UTC day; none for all.
-const sinceOf = (days: number | "all", now: Date) => (days === "all" ? undefined : new Date(startOfDay(now.getTime()) - (days - 1) * DAY).toISOString())
+export const startOfPeriod = (days: number, now: Date) => startOfDay(now.getTime()) - (days - 1) * DAY
+
+const sinceOf = (days: number | "all", now: Date) => (days === "all" ? undefined : new Date(startOfPeriod(days, now)).toISOString())
 
 // ?days= as the route takes it: 7, 30 or all, 30 when left out.
 export function parseDays(asked: string | undefined, now: Date): { stats: StatsDays; since?: string } | undefined {
@@ -147,6 +150,7 @@ function dayStats(day: number, runs: RunStatsRow[]): DayStats {
   return {
     day: new Date(day).toISOString().slice(0, 10),
     runs: runs.length,
+    finished: finishedOf(runs).length,
     avgCostUsd: finishedOf(runs).length ? sum(finishedOf(runs).map(r => r.costUsd)) / finishedOf(runs).length : null,
     successRate: rateOf(runs),
     tokensIn: tokens ? tokens.input / tokens.runs : null,

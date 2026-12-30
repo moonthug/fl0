@@ -24,7 +24,7 @@ export type WatcherLine = {
 export type WatcherLineFilter = { flowId?: string; runId?: string; levels?: WatcherLevel[]; q?: string; before?: number; after?: number; afterId?: number; below?: { at: number; id: number }; limit?: number }
 
 // The text taken as it stands: % and _ in a search mean themselves, not LIKE's wildcards.
-const contains = (text: string) => `%${text.toLowerCase().replace(/[\\%_]/g, c => `\\${c}`)}%`
+export const contains = (text: string) => `%${text.toLowerCase().replace(/[\\%_]/g, c => `\\${c}`)}%`
 
 // The watcher's own lines in fl0.db; a line with a reason is kept once, so a restart doesn't repeat a skip.
 export class WatcherLines {
