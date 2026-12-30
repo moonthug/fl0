@@ -262,6 +262,17 @@ describe("AgentExecutor, whichever provider runs it", () => {
     expect(events(runId, "node.finished").find(ev => ev.kind === "node.finished" && ev.nodeId === "a1")).not.toHaveProperty("tokens")
   })
 
+  it("keeps on node.failed the session, and its total, of an attempt that changed a protected file", async () => {
+    mkdirSync(join(workspace, "flows"), { recursive: true })
+    writeFileSync(join(workspace, "flows/a.json"), "{}")
+    const runner = new FakeRunner([{ act: req => writeFileSync(join(req.cwd, "flows/a.json"), "changed"), result: { ...fakeFinished({ summary: "ok" }, 0.3, "s1"), sessionUsd: 2.3 } }])
+    const e = engine({ claude: runner }, { owned: true })
+    const runId = e.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {})
+    await e.run(runId)
+
+    expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "agent:protected", costUsd: 0.3, sessionId: "s1", sessionUsd: 2.3 })
+  })
+
   it("puts a protected file back when the provider throws after changing it", async () => {
     mkdirSync(join(workspace, "flows"), { recursive: true })
     writeFileSync(join(workspace, "flows/a.json"), "{}")

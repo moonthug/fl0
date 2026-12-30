@@ -39,7 +39,7 @@ export class ClaudeRunner implements AgentRunner {
           }
         }
 
-        if (message.type === "result") return result(message)
+        if (message.type === "result") return result(message, req.resumedUsd)
       }
 
       return { kind: "failed", reason: "the agent ended without a result", cause: "agent" }
@@ -81,9 +81,9 @@ export class ClaudeRunner implements AgentRunner {
   }
 }
 
-function result(message: ResultMessage): RunnerResult {
+function result(message: ResultMessage, resumedUsd?: number): RunnerResult {
   const tokens = tokensOf(message.usage)
-  const base = { costUsd: message.total_cost_usd, sessionId: message.session_id, ...(tokens && { tokens }) }
+  const base = { ...costOf(message.total_cost_usd, resumedUsd), sessionId: message.session_id, ...(tokens && { tokens }) }
 
   if (message.subtype !== "success") return { kind: "failed", reason: `agent stopped: ${message.subtype}`, cause: `agent:${message.subtype}`, ...base }
   if (message.structured_output === undefined) {
@@ -94,6 +94,21 @@ function result(message: ResultMessage): RunnerResult {
   }
 
   return { kind: "finished", output: message.structured_output, ...base }
+}
+
+// Two sums of the same calls can differ in their last digits, which mustn't read as a total that started again.
+const ROUNDING_USD = 1e-6
+
+// total_cost_usd carries on from a resumed session's earlier attempts, so what they came to is taken off.
+function costOf(totalUsd: number, resumedUsd?: number): { costUsd: number; sessionUsd?: number } {
+  if (!resumedUsd) return { costUsd: totalUsd }
+  // A crash can report zero, but the transcript keeps its total for the next resume.
+  if (!totalUsd) return { costUsd: 0, sessionUsd: resumedUsd }
+
+  // Below where it was, the total started again, so all of it is new.
+  const startedAgain = totalUsd < resumedUsd - ROUNDING_USD
+
+  return { costUsd: startedAgain ? totalUsd : Math.max(0, totalUsd - resumedUsd), sessionUsd: totalUsd }
 }
 
 // The result's usage already totals every turn of the query, so the assistant messages' own usage isn't added again.

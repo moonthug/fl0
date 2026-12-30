@@ -19,6 +19,8 @@ export type RunnerRequest = {
   maxTurns: number
   // A session of this provider's to carry on.
   resume?: string
+  // The running total recorded for that session, for a provider that reports a session's whole cost rather than the attempt's.
+  resumedUsd?: number
   policy: Flow["policy"]
   signal: AbortSignal
 }
@@ -27,10 +29,11 @@ export type RunnerRequest = {
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
 
 // What every provider reports the same way, so the canvas, fl0 runs, budgets and traces don't care which ran.
+// costUsd is what this attempt added; sessionUsd is its session's running total, set only when resuming one whose provider reports such a total.
 // A failed cause is agent:<why>: error_during_execution, error_max_turns, error_max_budget_usd, usage_limit, not_configured, tool_denied, protected.
 export type RunnerResult =
-  | { kind: "finished"; output: unknown; costUsd: number; sessionId?: string; tokens?: Tokens }
-  | { kind: "failed"; reason: string; cause: string; costUsd?: number; sessionId?: string; tokens?: Tokens }
+  | { kind: "finished"; output: unknown; costUsd: number; sessionId?: string; sessionUsd?: number; tokens?: Tokens }
+  | { kind: "failed"; reason: string; cause: string; costUsd?: number; sessionId?: string; sessionUsd?: number; tokens?: Tokens }
 
 // One LLM behind an agent node: start yields log entries as the agent works, then returns how it ended.
 export interface AgentRunner {

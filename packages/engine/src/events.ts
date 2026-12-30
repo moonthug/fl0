@@ -31,10 +31,11 @@ export type RunEvent =
   // Nobody answered a waiting node in time; its timeout port's edges, or else its failure, follow.
   // port says which way the node went, for the canvas to show; older runs have none.
   | { kind: "node.timed-out"; runId: string; nodeId: string; reason: string; port?: string }
-  | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string; skills?: NodeSkill[]; port?: string; tokens?: Tokens }
-  | { kind: "node.failed"; runId: string; nodeId: string; reason: string; cause?: string; costUsd?: number; skills?: NodeSkill[]; tokens?: Tokens }
+  // On an attempt's result, costUsd is what that attempt added; sessionUsd is the running total of the session it resumed, from a provider that reports one.
+  | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; port?: string; tokens?: Tokens }
+  | { kind: "node.failed"; runId: string; nodeId: string; reason: string; cause?: string; costUsd?: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; tokens?: Tokens }
   // An attempt failed with a cause its retry policy covers; the node runs again after delaySec. Only the last failure writes node.failed.
-  | { kind: "node.retrying"; runId: string; nodeId: string; attempt: number; cause: string; delaySec: number; reason: string; costUsd?: number; sessionId?: string; tokens?: Tokens }
+  | { kind: "node.retrying"; runId: string; nodeId: string; attempt: number; cause: string; delaySec: number; reason: string; costUsd?: number; sessionId?: string; sessionUsd?: number; tokens?: Tokens }
   // Only waiting nodes are left, so the run is parked until an answer or a timeout; lists it as waiting whatever ran last.
   | { kind: "run.waiting"; runId: string; nodeIds: string[] }
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
