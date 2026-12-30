@@ -121,7 +121,7 @@ function Fields({ runId, form, onClose }: { runId: string; form: RetryForm; onCl
       <label className={ROW}>
         <span className="text-sm font-semibold">From Node</span>
         <select className="select select-sm w-full" aria-label="From Node" value={from} onChange={e => setFrom(e.target.value)}>
-          {form.startedNodes.map(n => <option key={n.id} value={n.id}>{n.label}{n.id === form.from ? "  · where it stopped" : ""}</option>)}
+          {form.startedNodes.map(n => <option key={n.id} value={n.id}>{n.label}{n.id === form.from ? ` · ${form.fromNote}` : ""}</option>)}
         </select>
       </label>
       <label className={ROW}>
@@ -143,6 +143,7 @@ function Fields({ runId, form, onClose }: { runId: string; form: RetryForm; onCl
         </span>
       </label>}
       <p className="text-sm">{form.keptLine(from)}</p>
+      {form.countsNote && <p className="text-sm">{form.countsNote}</p>}
       {form.failurePathNote && (
         <p className="alert alert-warning alert-soft text-sm"><TriangleAlert size={14} aria-hidden />{form.failurePathNote}</p>
       )}

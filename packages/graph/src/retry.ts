@@ -54,7 +54,7 @@ export function keptOnRetry(flow: Flow, view: CutEvent[], from: string): Set<str
 }
 
 // The view after a run.retried: the Run is going again, its failure edge can be taken again, and what was set aside is as if never run,
-// edges taken out of it too. Traversals before `from`'s last pass stand.
+// edges taken out of it too. Edges taken before `from`'s last pass stay in it, though the engine counts traversals from 0 again.
 export function cutOnRetry<E extends CutEvent>(flow: Flow, view: E[], from: string): E[] {
   const dropped = setAside(flow, view, from)
 

@@ -2,8 +2,9 @@ import { RETRY_TYPES, RUN_SOURCE, isFailure, type Flow } from "@fl0/graph"
 import type { RunEventView } from "./runLog.ts"
 
 // What GET /api/runs/:id/retry answers: where a retry would start, and why one can't yet.
+// limitEdge is the Edge whose maxTraversals stopped the Run, when one did.
 // keptBy is the server's count for each Node it could start from, cut as the engine cuts, through loops, parallel branches and earlier retries.
-export type RetryInfo = { retryable: boolean; from?: string; kept?: number; keptBy?: Record<string, number>; needs?: "budget"; reason?: string }
+export type RetryInfo = { retryable: boolean; from?: string; kept?: number; keptBy?: Record<string, number>; needs?: "budget"; limitEdge?: string; reason?: string }
 
 // The parts of GET /api/runs/:id/limits the form reads.
 export type RetryLimits = {
@@ -17,6 +18,10 @@ export type RetryForm = {
   from: string
   // Where the server would start; the form leaves `from` out when this is kept.
   defaultFrom?: string
+  // Beside the default Node in the list: why the retry starts there.
+  fromNote: string
+  // Said after a limit stop, since the loop gets its full rounds again.
+  countsNote: string | null
   spentUsd: number
   currentBudgetUsd: number
   budgetUsd: number
@@ -55,6 +60,8 @@ export function retryForm({ retry, events, flow, limits }: { retry: RetryInfo; e
     startedNodes: [from, ...started.filter(id => id !== from)].filter(Boolean).map(id => ({ id, label: labelOf(id) })),
     from,
     ...(retry.from && { defaultFrom: retry.from }),
+    fromNote: retry.limitEdge ? "where the limit stopped it" : "where it stopped",
+    countsNote: retry.limitEdge ? "Edge counts start again from 0" : null,
     spentUsd,
     currentBudgetUsd: limits.budget.usd,
     budgetUsd,
