@@ -4,6 +4,7 @@ import { RunState, type NodeLimits, type RunStatus } from "@fl0/engine"
 import { RETRY_TYPES, type FlowNode } from "@fl0/graph"
 import type { FlowLoader } from "./waiting.ts"
 import { endingOf } from "./flow-stats.ts"
+import { runOutcome } from "./run-outcome.ts"
 
 export type LimitChange = { budgetUsd?: number; nodes?: Record<string, NodeLimits> }
 
@@ -24,20 +25,26 @@ export type Limited =
   | Exclude<Resolved, { kind: "run" }>
 
 // A Run as the Runs list shows it, with its reason grouped as the Flow stats group it; no budget when its Flow version can't be found.
-export type RunWithSpend = RunSummary & { spentUsd: number; budgetUsd?: number; flowBudgetUsd?: number; ending?: string }
+export type RunWithSpend = RunSummary & { spentUsd: number; budgetUsd?: number; flowBudgetUsd?: number; ending?: string; outcome?: string }
 
 // The Runs given, every Run when none are, with their spend: two queries and one load per Flow version, rather than a replay of each Run.
 export async function runsWithSpend(log: SqliteEventLog, load: FlowLoader, listed?: RunSummary[]): Promise<RunWithSpend[]> {
   const runs = listed ?? log.runs()
   const spending = log.spending(listed?.map(r => r.id))
-  const flows = new Map<string, Promise<{ budgetUsd?: number; ids: Set<string> }>>()
+  // Only ended child Runs have an outcome to show under their parent.
+  const ends = log.childEnds(runs.filter(r => r.parent && r.finishedAt).map(r => r.id))
+  const flows = new Map<string, Promise<{ budgetUsd?: number; ids: Set<string>; endLabels: Map<string, string> }>>()
   const flowOf = (run: RunSummary) => {
     // Without a hash the loader falls back to the graph recorded for that Run, which can differ Run to Run.
     const key = `${run.flowId}@${run.flowVersion}#${run.flowHash ?? `run:${run.id}`}`
     if (!flows.has(key)) {
       flows.set(key, load(run.flowId, run.flowVersion, run.id, run.flowHash).then(
-        f => ({ budgetUsd: f?.policy.budgetUsd, ids: new Set([...(f?.nodes ?? []), ...(f?.edges ?? [])].map(x => x.id)) }),
-        () => ({ ids: new Set<string>() }),
+        f => ({
+          budgetUsd: f?.policy.budgetUsd,
+          ids: new Set([...(f?.nodes ?? []), ...(f?.edges ?? [])].map(x => x.id)),
+          endLabels: new Map((f?.nodes ?? []).filter(n => n.type === "end").map(n => [n.id, n.label])),
+        }),
+        () => ({ ids: new Set<string>(), endLabels: new Map<string, string>() }),
       ))
     }
 
@@ -46,8 +53,10 @@ export async function runsWithSpend(log: SqliteEventLog, load: FlowLoader, liste
 
   return Promise.all(runs.map(async run => {
     const spend = spending.get(run.id)
-    const { budgetUsd: flowBudgetUsd, ids } = await flowOf(run)
+    const { budgetUsd: flowBudgetUsd, ids, endLabels } = await flowOf(run)
     const budgetUsd = spend?.budgetUsd ?? flowBudgetUsd
+    const end = ends.get(run.id)
+    const outcome = end && runOutcome(run, end, endLabels)
 
     return {
       ...run,
@@ -55,6 +64,7 @@ export async function runsWithSpend(log: SqliteEventLog, load: FlowLoader, liste
       ...(budgetUsd !== undefined && { budgetUsd }),
       ...(flowBudgetUsd !== undefined && { flowBudgetUsd }),
       ...(run.reason && { ending: endingOf(run.reason, ids) }),
+      ...(outcome && { outcome }),
     }
   }))
 }

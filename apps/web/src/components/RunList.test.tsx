@@ -283,3 +283,79 @@ describe("RunList ticking", () => {
     expect(host.querySelector("input[type=checkbox]")).toBeNull()
   })
 })
+
+describe("RunList families", () => {
+  const child = (id: string, parent: string, status: string, startedAt: string, more: Partial<RunSummary> = {}) =>
+    run(id, status, startedAt, { flowId: "review", flowVersion: 1, parent: { runId: parent, nodeId: "n" }, ...more })
+  const family = [
+    run("p", "running", "2026-12-17T09:40:00Z", { subject: "FL0-251 The header" }),
+    child("c1", "p", "succeeded", "2026-12-17T09:41:00Z", { finishedAt: "2026-12-17T09:47:10Z", outcome: "PR #199", spentUsd: 3.1, budgetUsd: 50 }),
+    child("c2", "p", "failed", "2026-12-17T09:48:00Z", { finishedAt: "2026-12-17T09:50:00Z", outcome: "changes asked for" }),
+    child("c3", "p", "running", "2026-12-17T09:55:00Z", { parent: { runId: "p", nodeId: "n", visit: 1 } }),
+    run("old", "succeeded", "2026-12-17T08:00:00Z", { finishedAt: "2026-12-17T08:10:00Z", subject: "FL0-249 Panels" }),
+    child("o1", "old", "succeeded", "2026-12-17T08:01:00Z", { finishedAt: "2026-12-17T08:05:00Z" }),
+  ]
+  const childRows = () => [...host.querySelectorAll("button[data-run][data-depth]")].map(b => b.getAttribute("data-run"))
+  const chevron = (id: string) => host.querySelector<HTMLButtonElement>(`button[data-fold="${id}"]`)!
+
+  it("lists a family as one Run, its children under it oldest first, with a ⧉ count", () => {
+    render(family)
+
+    expect(count("In progress")).toBe("1")
+    expect(count("Ended")).toBe("1")
+    expect(rows("In progress").map(b => b.getAttribute("data-run"))).toEqual(["p", "c1", "c2", "c3"])
+    expect(host.querySelector('[data-family-size="p"]')?.textContent).toContain("3")
+    expect(host.querySelector('button[data-run="c1"]')?.textContent).toContain("PR #199")
+  })
+
+  it("starts an in-progress parent unfolded and an ended one folded, and folds and unfolds from its chevron", () => {
+    render(family)
+    expect(childRows()).toEqual(["c1", "c2", "c3"])
+    expect(chevron("old").getAttribute("aria-expanded")).toBe("false")
+
+    click(chevron("p"))
+    expect(childRows()).toEqual([])
+    click(chevron("old"))
+    expect(childRows()).toEqual(["o1"])
+    click(chevron("p"))
+    expect(childRows()).toEqual(["c1", "c2", "c3", "o1"])
+  })
+
+  it("badges a later visit of the subflow Node with its round", () => {
+    render(family)
+
+    expect(host.querySelector('button[data-run="c3"]')?.textContent).toContain("round 2")
+    expect(host.querySelector('button[data-run="c1"]')?.textContent).not.toContain("round")
+  })
+
+  it("unfolds the parent of a selected child", () => {
+    render(family, "o1")
+
+    expect(childRows()).toContain("o1")
+    click(host.querySelector('button[data-run="o1"]')!)
+    expect(onSelect).toHaveBeenCalledWith("o1")
+  })
+
+  it("lists a child whose parent isn't loaded on its own, with a link to the parent", () => {
+    render([child("lost", "gone-parent", "running", "2026-12-17T09:55:00Z")])
+
+    expect(count("In progress")).toBe("1")
+    click(host.querySelector('button[data-parent-link="lost"]')!)
+    expect(onSelect).toHaveBeenCalledWith("gone-parent")
+  })
+
+  it("keeps Stop, Retry and the compare tick on a child row", () => {
+    const onTick = vi.fn()
+    host = document.createElement("div")
+    document.body.append(host)
+    const root = createRoot(host)
+    unmount = () => { act(() => root.unmount()); host.remove() }
+    act(() => root.render(<RunList runs={family} flowNames={flowNames} onSelect={onSelect} ticked={[]} onTick={onTick} />))
+    const rowOf = (id: string) => host.querySelector(`button[data-run="${id}"]`)!.parentElement!
+
+    expect(rowOf("c3").querySelector('button[aria-label="Stop"]')).not.toBeNull()
+    expect([...rowOf("c2").querySelectorAll("button")].some(b => b.textContent === "Retry")).toBe(true)
+    act(() => rowOf("c1").querySelector<HTMLInputElement>("input[type=checkbox]")!.click())
+    expect(onTick).toHaveBeenCalledWith("c1")
+  })
+})

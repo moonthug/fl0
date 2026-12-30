@@ -26,10 +26,14 @@ type Props = {
   onLogs?(logs: RunLogsFilter): void
   // Back to every Run's Logs, when there is a page of them to go back to.
   onClose?(): void
+  // A child Run's parent, when loaded, its Flow's name, and how to open it, for the header's breadcrumb.
+  parentRun?: RunSummary
+  parentFlowName?: string
+  onParent?(runId: string): void
 }
 
 // The picked Run: its header line, then its Logs or its Flow; the Run is read once here for both.
-export function RunDetail({ run, tab, onTab, onNode: toUrl, flowName, logs, onLogs, onClose }: Props) {
+export function RunDetail({ run, tab, onTab, onNode: toUrl, flowName, logs, onLogs, onClose, parentRun, parentFlowName, onParent }: Props) {
   const node = logs?.node
   // Without a URL to hold the open Node, opening one is only a switch to Logs.
   const onNode = toUrl ?? (() => onTab(undefined))
@@ -72,7 +76,7 @@ export function RunDetail({ run, tab, onTab, onNode: toUrl, flowName, logs, onLo
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <RunHeader run={run} flowName={flowName || flow?.flow.name || run.flowId} overlay={overlay} limits={limits} onLimitsChanged={refresh} />
+      <RunHeader run={run} flowName={flowName || flow?.flow.name || run.flowId} overlay={overlay} limits={limits} onLimitsChanged={refresh} parentRun={parentRun} parentFlowName={parentFlowName} onParent={onParent} />
       <RunTabs tab={tab} onTab={onTab} logsBadges={<>
         {failed > 0 && <span className="badge badge-xs badge-error">{failed} failed</span>}
         {asks && <span className="badge badge-xs badge-warning">asks</span>}

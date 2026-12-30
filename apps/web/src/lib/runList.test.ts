@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { flowsOf, groupRuns, mergeRuns, runDurationMs, shortId, timeAgo } from "./runList.ts"
+import { activeFamilies, buildFamilies, familySize, flatten, flowsOf, groupRuns, roundOf, mergeRuns, runDurationMs, shortId, timeAgo } from "./runList.ts"
 import type { RunSummary } from "./runLog.ts"
 
 const run = (id: string, status: string, startedAt: string, more: Partial<RunSummary> = {}): RunSummary => ({ id, flowId: "f", flowVersion: 1, status, startedAt, ...more })
@@ -17,8 +17,8 @@ describe("groupRuns", () => {
       run("f", "stopped", "2026-12-17T07:00:00Z"),
     ])
 
-    expect(groups.active.map(r => r.id)).toEqual(["d", "b"])
-    expect(groups.ended.map(r => r.id)).toEqual(["c", "e", "a", "f"])
+    expect(groups.active.map(f => f.run.id)).toEqual(["d", "b"])
+    expect(groups.ended.map(f => f.run.id)).toEqual(["c", "e", "a", "f"])
   })
 
   it("leaves the list it was given in its order", () => {
@@ -111,5 +111,70 @@ describe("mergeRuns", () => {
 
     expect(mergeRuns(once, [{ ...fresh }, { ...prev[1]! }])).toBe(once)
     expect(mergeRuns(once, [{ ...fresh, status: "succeeded" }]).map(r => r.id)).toEqual(["c", "a", "b"])
+  })
+})
+
+describe("families", () => {
+  const child = (id: string, parent: string, status: string, startedAt: string, visit?: number) =>
+    run(id, status, startedAt, { flowId: "sub", parent: { runId: parent, nodeId: "n", ...(visit !== undefined && { visit }) } })
+  const family = [
+    run("p", "running", "2026-12-17T09:00:00Z"),
+    child("c2", "p", "succeeded", "2026-12-17T09:20:00Z"),
+    child("c1", "p", "succeeded", "2026-12-17T09:10:00Z"),
+    child("c3", "p", "running", "2026-12-17T09:30:00Z", 1),
+  ]
+  const ids = (fs: { run: RunSummary }[]) => fs.map(f => f.run.id)
+
+  it("groups children under their parent, oldest first", () => {
+    const roots = buildFamilies(family)
+
+    expect(ids(roots)).toEqual(["p"])
+    expect(ids(roots[0]!.children)).toEqual(["c1", "c2", "c3"])
+    expect(familySize(roots[0]!)).toBe(3)
+  })
+
+  it("counts a family as in progress while any member is running or waiting", () => {
+    const ended = family.map(r => (r.id === "c3" ? r : { ...r, status: "succeeded" }))
+    expect(ids(groupRuns(ended).active)).toEqual(["p"])
+    const waiting = family.map(r => (r.id === "c1" ? { ...r, status: "waiting" } : { ...r, status: "succeeded" }))
+    expect(ids(groupRuns(waiting).active)).toEqual(["p"])
+    expect(ids(groupRuns(family.map(r => ({ ...r, status: "failed" }))).ended)).toEqual(["p"])
+  })
+
+  it("counts families, not child Runs, as in progress", () => {
+    const runs = [...family, run("q", "waiting", "2026-12-17T09:40:00Z"), child("q1", "q", "running", "2026-12-17T09:41:00Z")]
+
+    expect(groupRuns(runs).active).toHaveLength(2)
+    expect(activeFamilies(runs)).toBe(2)
+  })
+
+  it("keeps a child listed on its own when its parent isn't loaded or is filtered out", () => {
+    const alone = buildFamilies([child("c", "gone", "running", "2026-12-17T09:00:00Z")])
+    expect(alone.map(f => [f.run.id, f.orphan])).toEqual([["c", true]])
+
+    const filtered = buildFamilies(family, r => r.flowId === "sub")
+    expect(filtered.map(f => [f.run.id, f.orphan])).toEqual([["c3", true], ["c2", true], ["c1", true]])
+  })
+
+  it("keeps a filtered-out parent's children with it when the parent is shown", () => {
+    expect(ids(buildFamilies(family, r => r.flowId === "f"))).toEqual(["p"])
+  })
+
+  it("nests a child's own children again, capped at two levels deep", () => {
+    const deep = [
+      run("p", "running", "2026-12-17T09:00:00Z"),
+      child("a", "p", "running", "2026-12-17T09:01:00Z"),
+      child("b", "a", "running", "2026-12-17T09:02:00Z"),
+      child("c", "b", "running", "2026-12-17T09:03:00Z"),
+    ]
+    const [root] = buildFamilies(deep)
+
+    expect(flatten(root!).map(f => [f.run.id, f.depth])).toEqual([["a", 1], ["b", 2], ["c", 2]])
+  })
+
+  it("numbers later visits of a subflow Node as rounds, counted from 1", () => {
+    expect(roundOf(child("c", "p", "running", "2026-12-17T09:00:00Z", 1))).toBe(2)
+    expect(roundOf(child("c", "p", "running", "2026-12-17T09:00:00Z", 0))).toBeUndefined()
+    expect(roundOf(run("p", "running", "2026-12-17T09:00:00Z"))).toBeUndefined()
   })
 })

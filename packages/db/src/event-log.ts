@@ -26,6 +26,8 @@ export type RunSummary = {
   parent?: RunParent
 }
 
+export type ChildEnd = { endNodeId?: string; endReason?: string; pr?: number }
+
 // What narrows the Runs listed, in the query, so a filtered page doesn't summarise every Run; runId matches by prefix, runIds exactly.
 // before and since bound when a Run started, in epoch ms: before leaves its own instant out, since keeps it.
 export type RunFilter = { flowId?: string; flowVersion?: number; runId?: string; runIds?: string[]; before?: number; since?: number; status?: string[] }
@@ -186,6 +188,29 @@ export class SqliteEventLog implements EventLog {
     const query = this.db.select().from(runs).where(and(...where)).orderBy(desc(runs.startedSeq))
 
     return limit === undefined ? query.all() : query.limit(limit).all()
+  }
+
+  // For each listed child Run, the End Node it last reached, that Node's reason, and the last pull request its outputs link to, for its outcome in the Runs list.
+  childEnds(runIds: string[]): Map<string, ChildEnd> {
+    if (!runIds.length) return new Map()
+    this.catchUp()
+    const children = this.db.select({ id: runs.id }).from(runs).where(and(inArray(runs.id, runIds), sql`${runs.parent} is not null`)).all().map(r => r.id)
+    const finished = (run: string, also: SQL) => this.db.select({ payload: events.payload }).from(events)
+      .where(and(eq(events.runId, run), eq(events.kind, "node.finished"), also)).orderBy(desc(events.seq)).limit(1).get()?.payload as { nodeId: string; output?: { reason?: string } } | undefined
+
+    return new Map(children.map(id => {
+      const end = finished(id, sql`json_extract(${events.payload}, '$.output.outcome') is not null`)
+      // Links to the pull request itself, not to a review or comment on it.
+      // A pull request its trigger Node, always its first, hands in is the parent's, however often later Nodes repeat it.
+      const linked = this.db.select({ nodeId: events.nodeId, payload: events.payload }).from(events)
+        .where(and(eq(events.runId, id), eq(events.kind, "node.finished"), sql`json_extract(${events.payload}, '$.output') like '%/pull/%'`)).orderBy(asc(events.seq)).all()
+      const first = this.db.select({ nodeId: events.nodeId }).from(events).where(and(eq(events.runId, id), eq(events.kind, "node.started"))).orderBy(asc(events.seq)).limit(1).get()?.nodeId
+      const prs = (rows: typeof linked) => rows.flatMap(r => [...JSON.stringify((r.payload as { output?: unknown }).output ?? "").matchAll(/\/pull\/(\d+)(?![\d#/])/g)].map(m => Number(m[1])))
+      const handed = new Set(prs(linked.filter(r => r.nodeId === first)))
+      const pr = prs(linked.filter(r => r.nodeId !== first)).filter(n => !handed.has(n)).at(-1)
+
+      return [id, { ...(end && { endNodeId: end.nodeId }), ...(end?.output?.reason && { endReason: end.output.reason }), ...(pr !== undefined && { pr }) }]
+    }))
   }
 
   // Each listed Run's spend, as RunState sums it, and the Run budget its latest run.limits set, from the runs table; spendingFromEvents is the same from the events.

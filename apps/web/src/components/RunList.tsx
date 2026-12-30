@@ -1,6 +1,6 @@
-import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, Inbox, X } from "lucide-react"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
-import { flowsOf, groupRuns, periodStart, runDurationMs, timeAgo } from "../lib/runList.ts"
+import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, CornerLeftUp, Inbox, Workflow, X } from "lucide-react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { familyActive, familySize, flatten, flowsOf, groupRuns, periodStart, roundOf, runDurationMs, shortId, timeAgo, type Family } from "../lib/runList.ts"
 import type { RunsFilter } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { formatDuration } from "../lib/duration.ts"
@@ -46,17 +46,47 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter
   const { active, ended } = useMemo(() => {
     const since = periodStart(days, Date.now()) ?? -Infinity
 
-    return groupRuns(runs.filter(r => (!flow || r.flowId === flow) && (!ending || r.ending === ending) && Date.parse(r.startedAt) >= since))
+    // The filters pick top-level Runs; a child Run goes with its parent, or stands alone when its parent is filtered out.
+    return groupRuns(runs, r => (!flow || r.flowId === flow) && (!ending || r.ending === ending) && Date.parse(r.startedAt) >= since)
   }, [runs, flow, ending, days])
+  // Families folded or unfolded by hand, by their top Run's id, until the page reloads; others are open while in progress.
+  const [folds, setFolds] = useState<Record<string, boolean>>({})
+  const isOpen = (f: Family) => folds[f.run.id] ?? familyActive(f)
+  // A child Run selected, from the list or a URL, shows: its family unfolds.
+  // Once per selection, so a poll doesn't undo folding it again by hand.
+  const unfoldedFor = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!selected || unfoldedFor.current === selected) return
+    const family = [...active, ...ended].find(f => flatten(f).some(c => c.run.id === selected))
+    if (!family) return
+    unfoldedFor.current = selected
+    setFolds(o => (o[family.run.id] ? o : { ...o, [family.run.id]: true }))
+  }, [selected, active, ended])
   useEffect(() => setLimit(PAGE), [flow, ending, days])
   // Each second while a Run is going, so its duration counts up; otherwise only "3m ago" needs to move.
   const now = useNow(active.length ? 1000 : 30_000)
 
-  const row = (run: RunSummary) => (
-    <li key={run.id}>
-      <RunRow run={run} flowName={flowNames[run.flowId] ?? run.flowId} selected={run.id === selected} now={now} onSelect={onSelect} onStopped={onStopped} tick={onTick && { side: ticked.indexOf(run.id), onTick }} />
-    </li>
-  )
+  const rowProps = (run: RunSummary) => ({
+    run, flowName: flowNames[run.flowId] ?? run.flowId, selected: run.id === selected, now, onSelect, onStopped,
+    tick: onTick && { side: ticked.indexOf(run.id), onTick },
+  })
+  const row = (family: Family) => {
+    const open = isOpen(family)
+    const size = familySize(family)
+
+    return [
+      <li key={family.run.id}>
+        <RunRow
+          {...rowProps(family.run)}
+          family={size ? { size, open, onToggle: () => setFolds(o => ({ ...o, [family.run.id]: !open })) } : undefined}
+          orphan={family.orphan}
+        />
+      </li>,
+      ...(open ? flatten(family) : []).map(c => (
+        <li key={c.run.id} className={GUIDE[c.depth]}><ChildRow {...rowProps(c.run)} depth={c.depth} /></li>
+      )),
+    ]
+  }
 
   return (
     <aside className="flex w-80 shrink-0 flex-col border-r border-base-300 bg-base-200" aria-label="Runs">
@@ -87,10 +117,10 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Section title="In progress" count={active.length}>
-            {active.length ? <ul>{active.map(row)}</ul> : <p className="px-3 pb-2 text-sm text-base-content/50">No Runs in progress</p>}
+            {active.length ? <ul>{active.flatMap(row)}</ul> : <p className="px-3 pb-2 text-sm text-base-content/50">No Runs in progress</p>}
           </Section>
           <Section title="Ended" count={ended.length}>
-            <ul>{ended.slice(0, limit).map(row)}</ul>
+            <ul>{ended.slice(0, limit).flatMap(row)}</ul>
             {(ended.length > limit || (more && onMore)) && (
               <div className="p-2">
                 <button
@@ -131,20 +161,14 @@ type Tick = { side: number; onTick(runId: string): void }
 // Full class strings, so Tailwind sees them whole; A and B keep the colours the compare view gives them.
 export const SIDE_BADGE = ["badge badge-xs badge-primary font-mono", "badge badge-xs badge-secondary font-mono"] as const
 
-function RunRow({ run, flowName, selected, now, onSelect, onStopped, tick }: { run: RunSummary; flowName: string; selected: boolean; now: number; onSelect(runId: string): void; onStopped?: () => void; tick?: Tick }) {
-  const title = run.subject ?? flowName
-  const duration = runDurationMs(run, now)
-  const details = [
-    run.subject ? flowName : undefined,
-    `v${run.flowVersion}`,
-    timeAgo(run.startedAt, now),
-    duration === undefined ? undefined : formatDuration(duration),
-    // Who stopped it; other reasons are long, and the Run's own view shows them.
-    run.status === "stopped" ? run.reason : undefined,
-  ].filter(Boolean)
+// Full class strings, so Tailwind sees them whole: a child Run's indent and guide line, by depth.
+const GUIDE = ["", "ml-5 border-l border-base-300", "ml-9 border-l border-base-300"] as const
 
+type RowProps = { run: RunSummary; flowName: string; selected: boolean; now: number; onSelect(runId: string): void; onStopped?: () => void; tick?: Tick }
+
+// The row's frame: compare tick, the button that selects the Run, then Stop and Retry; a div, as a button can't hold another.
+function RowFrame({ run, flowName, selected, onSelect, onStopped, tick, before, after, depth, children }: RowProps & { before?: ReactNode; after?: ReactNode; depth?: number; children: ReactNode }) {
   return (
-    // A div, not one button: the Stop button sits beside the one that selects the Run, as a button can't hold another.
     <div
       // The selected Run keeps a primary edge, so it stands out from a hovered one.
       className={selected
@@ -161,26 +185,100 @@ function RunRow({ run, flowName, selected, now, onSelect, onStopped, tick }: { r
           aria-label={`Tick ${run.subject ?? run.id} to compare`}
         />
       )}
+      {before}
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-start gap-2 py-2 pl-3 text-left"
+        className={depth ? "flex min-w-0 flex-1 items-start gap-2 py-1 pl-2 text-left" : "flex min-w-0 flex-1 items-start gap-2 py-2 pl-3 text-left"}
         data-run={run.id}
+        data-depth={depth}
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(run.id)}
       >
-        <StatusMark status={run.status} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm" title={title}>{title}</span>
-          <span className="flex items-center gap-1 truncate text-xs text-base-content/50" title={new Date(run.startedAt).toLocaleString()}>
-            {tick && tick.side >= 0 && <span className={SIDE_BADGE[tick.side]} data-tick-label={run.id}>{tick.side ? "B" : "A"}</span>}
-            <span className="block truncate">{details.join(" · ")}</span>
-          </span>
-          <RunSpend run={run} />
-        </span>
+        {children}
       </button>
+      {after}
       <StopRunButton run={run} flowName={flowName} onStopped={onStopped} />
       <RetryButton run={run} />
     </div>
+  )
+}
+
+function TickLabel({ run, tick }: { run: RunSummary; tick?: Tick }) {
+  return tick && tick.side >= 0 ? <span className={SIDE_BADGE[tick.side]} data-tick-label={run.id}>{tick.side ? "B" : "A"}</span> : null
+}
+
+type FamilyFold = { size: number; open: boolean; onToggle(): void }
+
+function RunRow({ family, orphan, ...props }: RowProps & { family?: FamilyFold; orphan?: true }) {
+  const { run, flowName, now, onSelect, tick } = props
+  const title = run.subject ?? flowName
+  const duration = runDurationMs(run, now)
+  const details = [
+    run.subject ? flowName : undefined,
+    `v${run.flowVersion}`,
+    timeAgo(run.startedAt, now),
+    duration === undefined ? undefined : formatDuration(duration),
+    // Who stopped it; other reasons are long, and the Run's own view shows them.
+    run.status === "stopped" ? run.reason : undefined,
+  ].filter(Boolean)
+  const Chevron = family?.open ? ChevronDown : ChevronRight
+
+  return (
+    <RowFrame
+      {...props}
+      before={family && (
+        <button type="button" className="btn btn-ghost btn-xs btn-square -mr-2 ml-1" data-fold={run.id} aria-expanded={family.open} aria-label={family.open ? "Fold its child Runs" : "Unfold its child Runs"} onClick={family.onToggle}>
+          <Chevron className="size-3.5" aria-hidden />
+        </button>
+      )}
+      after={orphan && run.parent && (
+        <button type="button" className="btn btn-ghost btn-xs btn-square" data-parent-link={run.id} title={`Open its parent Run ${shortId(run.parent.runId)}`} aria-label="Open its parent Run" onClick={() => onSelect(run.parent!.runId)}>
+          <CornerLeftUp className="size-3.5" aria-hidden />
+        </button>
+      )}
+    >
+      <StatusMark status={run.status} />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1">
+          {orphan && <Workflow className="size-3.5 shrink-0 text-base-content/50" aria-label="Child Run" />}
+          <span className="block min-w-0 flex-1 truncate text-sm" title={title}>{title}</span>
+          {family && <span className="badge badge-xs badge-ghost shrink-0 gap-0.5" data-family-size={run.id} title={`${family.size} child Runs`}><Workflow className="size-3" aria-hidden />{family.size}</span>}
+        </span>
+        <span className="flex items-center gap-1 truncate text-xs text-base-content/50" title={new Date(run.startedAt).toLocaleString()}>
+          <TickLabel run={run} tick={tick} />
+          <span className="block truncate">{details.join(" · ")}</span>
+        </span>
+        <RunSpend run={run} />
+      </span>
+    </RowFrame>
+  )
+}
+
+// A child Run under its parent, smaller: its Flow and round, then its outcome, duration and spend on one line.
+function ChildRow({ depth, ...props }: RowProps & { depth: number }) {
+  const { run, flowName, now, tick } = props
+  const duration = runDurationMs(run, now)
+  const round = roundOf(run)
+  const meta = [
+    run.outcome,
+    duration === undefined ? undefined : formatDuration(duration),
+    run.spentUsd === undefined ? undefined : usd(run.spentUsd),
+  ].filter(Boolean)
+
+  return (
+    <RowFrame {...props} depth={depth}>
+      <StatusMark status={run.status} small />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1">
+          <span className="block min-w-0 truncate text-xs" title={flowName}>{flowName}</span>
+          {round && <span className="badge badge-xs badge-soft shrink-0">round {round}</span>}
+        </span>
+        <span className="flex items-center gap-1 truncate text-xs text-base-content/50" title={new Date(run.startedAt).toLocaleString()}>
+          <TickLabel run={run} tick={tick} />
+          <span className="block truncate">{meta.join(" · ")}</span>
+        </span>
+      </span>
+    </RowFrame>
   )
 }
 
@@ -200,18 +298,20 @@ function RunSpend({ run }: { run: RunSummary }) {
 
 // Full class strings, so Tailwind sees them whole.
 const MARK = "mt-0.5 size-4 shrink-0"
+const SMALL_MARK = "mt-0.5 size-3.5 shrink-0"
 
-function StatusMark({ status }: { status: string }) {
+function StatusMark({ status, small = false }: { status: string; small?: boolean }) {
   const label = { role: "img", "aria-label": status } as const
+  const MARK_SIZE = small ? SMALL_MARK : MARK
 
   switch (status) {
-    case "running": return <span className="loading loading-spinner mt-0.5 size-4 shrink-0 text-info" {...label} />
+    case "running": return <span className={small ? "loading loading-spinner mt-0.5 size-3.5 shrink-0 text-info" : "loading loading-spinner mt-0.5 size-4 shrink-0 text-info"} {...label} />
     // A person's turn, so it takes the one colour that asks for attention.
-    case "waiting": return <CircleUser className={`${MARK} text-warning`} {...label} />
-    case "succeeded": return <CircleCheck className={`${MARK} text-success`} {...label} />
-    case "failed": return <CircleX className={`${MARK} text-error`} {...label} />
-    case "stuck": return <CircleAlert className={`${MARK} text-base-content/50`} {...label} />
-    default: return <CircleStop className={`${MARK} text-base-content/50`} {...label} />
+    case "waiting": return <CircleUser className={`${MARK_SIZE} text-warning`} {...label} />
+    case "succeeded": return <CircleCheck className={`${MARK_SIZE} text-success`} {...label} />
+    case "failed": return <CircleX className={`${MARK_SIZE} text-error`} {...label} />
+    case "stuck": return <CircleAlert className={`${MARK_SIZE} text-base-content/50`} {...label} />
+    default: return <CircleStop className={`${MARK_SIZE} text-base-content/50`} {...label} />
   }
 }
 

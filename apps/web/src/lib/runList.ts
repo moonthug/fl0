@@ -1,8 +1,12 @@
 import type { Period } from "./route.ts"
 import type { RunSummary } from "./runLog.ts"
 
-// The Runs page's two lists: Runs still going or waiting on a person, and those that ended, each newest first.
-export type RunGroups = { active: RunSummary[]; ended: RunSummary[] }
+// A Run with the child Runs its subflow Nodes started, oldest first; depth is how far it's indented, capped at MAX_DEPTH.
+// orphan marks a child Run listed on its own, as its parent isn't loaded or is filtered out.
+export type Family = { run: RunSummary; children: Family[]; depth: number; orphan?: true }
+
+// The Runs page's two lists: families still going or waiting on a person, and those that ended, each newest first.
+export type RunGroups = { active: Family[]; ended: Family[] }
 
 const ACTIVE = new Set(["running", "waiting"])
 
@@ -10,11 +14,58 @@ export const isActive = (run: RunSummary) => ACTIVE.has(run.status)
 
 const newestFirst = (a: RunSummary, b: RunSummary) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0)
 
-export function groupRuns(runs: RunSummary[]): RunGroups {
-  const sorted = [...runs].sort(newestFirst)
+export const MAX_DEPTH = 2
 
-  return { active: sorted.filter(isActive), ended: sorted.filter(r => !isActive(r)) }
+// The top-level rows, newest first: each Run keep passes with its children under it, and a child keep passes whose parent isn't listed.
+// A child stays with a parent that is listed, whether or not keep passes it.
+export function buildFamilies(runs: RunSummary[], keep: (run: RunSummary) => boolean = () => true): Family[] {
+  const byId = new Map(runs.map(r => [r.id, r]))
+  const kids = new Map<string, RunSummary[]>()
+  for (const run of runs) if (run.parent && byId.has(run.parent.runId)) kids.set(run.parent.runId, [...kids.get(run.parent.runId) ?? [], run])
+  const grow = (run: RunSummary, depth: number, seen: Set<string>): Family[] => (kids.get(run.id) ?? [])
+    .filter(c => !seen.has(c.id))
+    .sort((a, b) => -newestFirst(a, b))
+    .map(c => ({ run: c, depth: Math.min(depth, MAX_DEPTH), children: grow(c, depth + 1, new Set([...seen, c.id])) }))
+  // A Run is shown if it's a top-level row or sits under one that is.
+  const memo = new Map<string, boolean>()
+  const shown = (run: RunSummary, seen = new Set<string>()): boolean => {
+    if (memo.has(run.id)) return memo.get(run.id)!
+    const parent = run.parent && byId.get(run.parent.runId)
+    const result = parent && !seen.has(parent.id) && shown(parent, new Set([...seen, run.id])) ? true : keep(run)
+    memo.set(run.id, result)
+
+    return result
+  }
+  const nested = (run: RunSummary) => {
+    const parent = run.parent && byId.get(run.parent.runId)
+
+    return Boolean(parent && shown(parent))
+  }
+
+  return [...runs].sort(newestFirst).filter(r => !nested(r) && keep(r)).map(r => ({
+    run: r, depth: 0, children: grow(r, 1, new Set([r.id])), ...(r.parent && { orphan: true as const }),
+  }))
 }
+
+// The family's descendants in the order the list shows them: each child, then its own.
+export const flatten = (family: Family): Family[] => family.children.flatMap(c => [c, ...flatten(c)])
+
+// What the ⧉ N badge counts: every child Run under the family, at any depth.
+export const familySize = (family: Family) => flatten(family).length
+
+export const familyActive = (family: Family) => isActive(family.run) || flatten(family).some(f => isActive(f.run))
+
+export function groupRuns(runs: RunSummary[], keep?: (run: RunSummary) => boolean): RunGroups {
+  const families = buildFamilies(runs, keep)
+
+  return { active: families.filter(familyActive), ended: families.filter(f => !familyActive(f)) }
+}
+
+// The Runs tab's badge: families in progress, not each child Run.
+export const activeFamilies = (runs: RunSummary[]) => groupRuns(runs).active.length
+
+// A later visit of the same subflow Node is round 2, 3, …; the first has no round.
+export const roundOf = (run: RunSummary): number | undefined => (run.parent?.visit ? run.parent.visit + 1 : undefined)
 
 // How long the Run took, or has been going; undefined for an ended Run that never recorded its end.
 export function runDurationMs(run: RunSummary, now: number): number | undefined {
@@ -54,7 +105,7 @@ export function flowsOf(runs: RunSummary[], flowNames: Record<string, string>): 
 const sameRun = (a: RunSummary, b: RunSummary) =>
   a.id === b.id && a.flowId === b.flowId && a.flowVersion === b.flowVersion && a.status === b.status &&
   a.startedAt === b.startedAt && a.finishedAt === b.finishedAt && a.subject === b.subject && a.reason === b.reason && a.ending === b.ending &&
-  a.spentUsd === b.spentUsd && a.budgetUsd === b.budgetUsd && a.flowBudgetUsd === b.flowBudgetUsd
+  a.spentUsd === b.spentUsd && a.outcome === b.outcome && a.parent?.runId === b.parent?.runId && a.budgetUsd === b.budgetUsd && a.flowBudgetUsd === b.flowBudgetUsd
 
 // prev with each Run of changed put in its place, newest first, keeping the Runs it doesn't name: a page or a poll only adds to the list.
 // prev itself when nothing changed, so a poll doesn't re-render the list.

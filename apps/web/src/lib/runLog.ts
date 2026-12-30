@@ -19,6 +19,10 @@ export type RunSummary = {
   spentUsd?: number
   budgetUsd?: number
   flowBudgetUsd?: number
+  // The Run and subflow Node that started this one as a child Run; visit counts that Node's earlier visits, so 1 is its second round.
+  parent?: { runId: string; nodeId: string; index?: number; visit?: number }
+  // A child Run's outcome in a short phrase, such as "PR #199" or "changes asked for", for its row under its parent.
+  outcome?: string
 }
 
 export type NodeLogEntry =
