@@ -1,28 +1,27 @@
 import { execFileSync } from "node:child_process"
 import type { NodeResult } from "./executor.ts"
 
-// Putting protected files back can't undo a commit, so an agent Node's commits are checked as well, from where HEAD stood when it started.
+// Putting protected files back can't undo a commit, so after an agent Node the branch's commits are checked against the base as well.
 export class ProtectedCommits {
   private constructor(private readonly workspace: string, private readonly globs: string[], private readonly start: string | undefined, private readonly base: string | undefined) {}
 
-  // `base` is what the base branch pointed at, so a protected file main itself changed, merged in, doesn't count.
+  // `base` is what the base branch pointed at once merged in at open, so a protected file main itself changed doesn't count.
   static take(workspace: string, globs: string[], base?: string): ProtectedCommits {
     return new ProtectedCommits(workspace, globs, globs.length ? head(workspace) : undefined, base)
   }
 
-  // Protected paths the Node's commits changed that still differ from the base, sorted.
+  // Protected paths the branch's commits changed from the base, sorted: judged from the base, not the Node's start, so an earlier attempt's commit is caught too.
   committed(): string[] {
     if (!this.start) return []
     const now = head(this.workspace)
-    if (!now || now === this.start) return []
+    if (!now) return []
 
     const guarded = this.globs.map(glob => `:(glob)${glob}`)
     const changed = (from: string) => git(this.workspace, ["diff", "--no-renames", "--name-only", "-z", from, now, "--", ...guarded]).split("\0").filter(Boolean)
     // A base this checkout doesn't have, as one recorded before a fetch, can't be compared with, so the Node's start stands in.
     const base = this.base && known(this.workspace, this.base) ? this.base : this.start
-    const fromBase = new Set(changed(base))
 
-    return changed(this.start).filter(path => fromBase.has(path)).sort()
+    return changed(base).sort()
   }
 
   // A Node that committed a protected path fails naming it, so it never reaches the Node that pushes.
@@ -32,7 +31,7 @@ export class ProtectedCommits {
     if (!committed.length) return result
     const { output: _, kind: __, ...kept } = result
 
-    return { ...kept, kind: "failed", reason: `the agent committed protected files, which the Run must not push: ${committed.join(", ")}`, cause: "agent:protected" }
+    return { ...kept, kind: "failed", reason: `the branch has commits that change protected files, which the Run must not push: ${committed.join(", ")}`, cause: "agent:protected" }
   }
 }
 

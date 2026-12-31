@@ -545,6 +545,21 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
       expect(read(join(path, "a.txt"))).toMatch(/<<<<<<<[\s\S]*main's a[\s\S]*run's a[\s\S]*>>>>>>>|<<<<<<<[\s\S]*run's a[\s\S]*main's a[\s\S]*>>>>>>>/)
       expect(git(path, "merge-base", "--is-ancestor", remoteMain(), "HEAD")).toBe("")
     })
+
+    it("never loses the kept changes when the base merge is left in conflict", async () => {
+      const { worktrees, path } = await keepWork(p => {
+        writeFileSync(join(p, "a.txt"), "run's a\n")
+        git(p, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "run's a")
+        writeFileSync(join(p, "a.txt"), "run's a\nmore\n")
+        writeFileSync(join(p, "notes.txt"), "draft\n")
+      })
+      mainChanges({ "a.txt": "main's a\n" })
+
+      // git won't apply over a path the base merge left unmerged, so the Run stops naming the ref the changes are saved under.
+      await expect(worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })).rejects.toThrow("refs/fl0/kept/fl0/fl0-274")
+      expect(git(path, "show", "refs/fl0/kept/fl0/fl0-274:notes.txt")).toBe("draft")
+      expect(git(path, "show", "refs/fl0/kept/fl0/fl0-274:a.txt")).toBe("run's a\nmore")
+    })
   })
 
   it("leaves a worktree alone while the run that opened it still has it", async () => {

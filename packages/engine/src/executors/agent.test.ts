@@ -235,9 +235,24 @@ describe("AgentExecutor, whichever provider runs it", () => {
       const e = engine({ claude: new FakeRunner([{ act: commitsAll, result: fakeFinished({ summary: "done" }, 0.3) }]) })
       const runId = e.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {})
 
-      expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.stringContaining("committed protected files, which the Run must not push: flows/a.json") })
+      expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.stringContaining("change protected files, which the Run must not push: flows/a.json") })
       expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "agent:protected", costUsd: 0.3 })
       expect(git(workspace, "diff", "--name-only", base, "HEAD")).toContain("flows/a.json")
+    })
+
+    it("still fails a later Run whose own commits are clean while the branch carries an earlier protected commit", async () => {
+      const { engine } = gitWorktree()
+      const first = engine({ claude: new FakeRunner([{ act: commitsAll, result: fakeFinished({ summary: "done" }, 0.3) }]) })
+      expect(await first.run(first.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {}))).toMatchObject({ status: "failed" })
+
+      const clean = (req: { cwd: string }) => {
+        writeFileSync(join(req.cwd, "b.txt"), "b\n")
+        git(req.cwd, "add", "b.txt")
+        git(req.cwd, "commit", "-qm", "more work")
+      }
+      const second = engine({ claude: new FakeRunner([{ act: clean, result: fakeFinished({ summary: "done" }, 0.3) }]) })
+
+      expect(await second.run(second.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {}))).toMatchObject({ status: "failed", reason: expect.stringContaining("must not push: flows/a.json") })
     })
 
     it("passes a node whose commits change only unprotected files", async () => {

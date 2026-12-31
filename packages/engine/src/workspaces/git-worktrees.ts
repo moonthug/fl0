@@ -273,10 +273,14 @@ async function putBack(path: string, saved: Saved, kept: string) {
   // Read untrimmed: a patch's last line may be a blank context line.
   const patch = (await execa("git", ["diff", "--binary", "--full-index", saved.on, saved.commit], { cwd: path, stripFinalNewline: false })).stdout
   if (patch) {
+    const unmerged = async () => (await git(path, ["diff", "--name-only", "--diff-filter=U"])).stdout.split("\n").filter(Boolean)
+    // A base merge left in conflict has unmerged paths already, which say nothing about whether the apply took.
+    const before = new Set(await unmerged())
     const applied = await git(path, ["apply", "--3way", "--binary"], false, undefined, undefined, patch)
-    const conflicts = (await git(path, ["diff", "--name-only", "--diff-filter=U"])).stdout
-    // Conflicts are left marked for the Run's agent, as a conflicting merge of the base is.
-    if (applied.exitCode !== 0 && !conflicts) {
+    const added = (await unmerged()).filter(p => !before.has(p))
+    const conflicts = before.size + added.length > 0
+    // Conflicts the apply made are left marked for the Run's agent, as a conflicting merge of the base is.
+    if (applied.exitCode !== 0 && !added.length) {
       throw new Error(`git refused to put the Run's kept changes back over the new base: ${(applied.stderr || applied.stdout).trim()}; they are saved as ${saved.ref} (${saved.commit.slice(0, 7)}), apply them by hand in ${kept}`)
     }
     // --3way stages what it applies; unstaged, the worktree reads as the Run left it.
