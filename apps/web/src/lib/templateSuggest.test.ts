@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
-import { Flow, outputSchemaOf, type OutputCatalog } from "@fl0/graph"
-import { closesBraces, edgeReads, emptyTemplate, fieldsAt, openExpression, openTemplate, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
+import { Flow, outputSchemaOf, type FlowNode, type OutputCatalog } from "@fl0/graph"
+import { closesBraces, edgeReads, emptyTemplate, fieldsAt, openExpression, openTemplate, outputSchemaIn, outputValueContext, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
 
 const at = { x: 0, y: 0 }
 
@@ -225,5 +225,77 @@ describe("skills", () => {
   it("lists an agent node's pinned skills, and none for other nodes", () => {
     expect(pinnedSkills({ flow, nodeId: "plan" })).toEqual(["tdd", "fl0-done"])
     expect(pinnedSkills({ flow, nodeId: "test" })).toEqual([])
+  })
+})
+
+describe("a subflow Node's outputs", () => {
+  const parent = Flow.parse({
+    id: "parent", name: "Parent", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+      { id: "review", type: "subflow", label: "Review", flow: "pr-review", ...at },
+      { id: "plan", type: "agent", label: "Plan", prompt: "", output: {}, ...at },
+      { id: "done", type: "end", label: "Done", ...at },
+    ],
+    edges: [{ id: "a", from: "start", to: "review" }, { id: "b", from: "review", to: "plan" }, { id: "c", from: "plan", to: "done" }],
+  })
+  const subflowOutputs = { "pr-review": [{ key: "approved", type: "boolean" as const, value: "{{trigger.x}}", description: "Merged" }, { key: "notes", type: "string" as const, value: "" }] }
+  const context = { flow: parent, nodeId: "done", subflowOutputs }
+
+  it("offers them after nodes.<id>.output., with their types", () => {
+    const { options } = suggest(context, "nodes.review.output.")
+    expect(options.map(o => [o.label, o.detail])).toEqual([["approved", "boolean"], ["notes", "string"]])
+    expect(options[0]!.info).toBe("boolean · Merged")
+    expect(suggest(context, "nodes.review.").options[0]).toMatchObject({ label: "output", detail: "object", more: true })
+  })
+
+  it("offers them after output. on an Edge from the subflow Node", () => {
+    const source = parent.nodes[1]!
+    const options = suggest({ ...context, output: { schema: outputSchemaIn(context, source) } }, "output.").options
+    expect(options.map(o => o.label)).toEqual(["approved", "notes"])
+  })
+
+  it("offers none of them for another node", () => {
+    expect(suggest(context, "nodes.plan.output.").options.map(o => o.label)).not.toContain("approved")
+    expect(outputSchemaIn(context, parent.nodes[2]!)).toEqual(outputSchemaOf(parent.nodes[2]!))
+  })
+
+  const declared = { type: "object", properties: { approved: { type: "boolean", description: "Merged" }, notes: { type: "string" } } }
+  const withNode = (extra: object) => {
+    const node = { ...parent.nodes[1]!, ...extra } as FlowNode
+    const flow = { ...parent, nodes: parent.nodes.map(n => (n.id === "review" ? node : n)) } as Flow
+
+    return { node, context: { ...context, flow } }
+  }
+
+  it("is its declared outputs without each", () => {
+    expect(outputSchemaIn(context, parent.nodes[1]!)).toEqual(declared)
+  })
+
+  it("with each, is a list of child results, so output. offers none of the declared keys", () => {
+    const { node, context: ctx } = withNode({ each: "trigger.prs" })
+    const schema = outputSchemaIn(ctx, node)
+    expect(schema).toMatchObject({ type: "array", items: { type: "object", properties: { runId: { type: "string" }, status: { type: "string" }, output: declared } } })
+    // Without toleratedFailures every child succeeded, so no entry has a failure.
+    expect(Object.keys((schema!.items as { properties: object }).properties)).toEqual(["runId", "status", "output"])
+    expect(suggest(ctx, "nodes.review.output.").options.map(o => o.label)).not.toContain("approved")
+    expect(suggest({ ...ctx, output: { schema } }, "output.").options.map(o => o.label)).not.toContain("approved")
+  })
+
+  it("with each and toleratedFailures, offers items, failed and succeeded after output.", () => {
+    const { node, context: ctx } = withNode({ each: "trigger.prs", toleratedFailures: 1 })
+    const schema = outputSchemaIn(ctx, node)
+    expect(schema).toMatchObject({ type: "object", properties: { items: { type: "array", items: { properties: { output: declared } } }, failed: { type: "number" }, succeeded: { type: "number" } } })
+    expect(schema).toMatchObject({ properties: { items: { items: { properties: { failure: { type: "string" } } } } } })
+    expect(suggest(ctx, "nodes.review.output.").options.map(o => o.label)).toEqual(["items", "failed", "succeeded"])
+    expect(suggest({ ...ctx, output: { schema } }, "output.").options.map(o => o.label)).toEqual(["items", "failed", "succeeded"])
+  })
+})
+
+describe("a Subflow output's value", () => {
+  it("reads every Node of the Flow, and their output fields, as the Run has finished", () => {
+    const context = outputValueContext(flow, catalog, {})
+    expect(suggest(context, "nodes.").options.map(o => o.label)).toEqual(flow.nodes.map(n => n.id))
+    expect(suggest(context, "nodes.plan.output.").options.map(o => o.label)).toEqual(["summary", "steps"])
   })
 })

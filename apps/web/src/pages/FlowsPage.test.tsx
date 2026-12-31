@@ -168,10 +168,37 @@ describe("the Flows page's list", () => {
 describe("a Flow's switch", () => {
   it("isn't offered for a Subflow, which no trigger starts", async () => {
     flowStats.mockResolvedValue([selfCheck, { ...research, id: "review", name: "Review", kind: "subflow", enabled: true }, ticket])
+    listed.mockResolvedValue([{
+      id: "review", name: "Review", ok: true, enabled: true, kind: "subflow", usedBy: ["ticket-to-pr"],
+      inputs: [{ key: "pr", type: "number", required: true }], outputs: [{ key: "approved", type: "boolean", value: "{{trigger.pr}}" }],
+    }])
     await mount({ flow: "ticket-to-pr" })
     expect(row("review").querySelector("input[role=switch]")).toBeNull()
-    expect(row("review").querySelector("td")!.textContent).toBe("Subflow")
+    expect(row("review").querySelector("td [data-subflow-mark]")).not.toBeNull()
+    expect(row("review").querySelector("td")!.className).not.toContain("opacity-40")
     expect(toggle("ticket-to-pr")).not.toBeNull()
+  })
+
+  it("groups Subflows below the Flows, under a heading with their count", async () => {
+    flowStats.mockResolvedValue([selfCheck, { ...research, id: "review", name: "Review", kind: "subflow", enabled: true }, ticket])
+    listed.mockResolvedValue([{
+      id: "review", name: "Review", ok: true, enabled: true, kind: "subflow", usedBy: ["ticket-to-pr"],
+      inputs: [{ key: "pr", type: "number", required: true }], outputs: [{ key: "approved", type: "boolean", value: "{{trigger.pr}}" }],
+    }])
+    await mount({ flow: "ticket-to-pr" })
+    expect(ids().at(-1)).toBe("review")
+    const heading = host.querySelector<HTMLElement>("tr[data-group=subflows]")!
+    expect(heading.textContent).toContain("Subflows")
+    expect(heading.textContent).toContain("1")
+    expect(heading.textContent).toContain("run only by another Flow's subflow Node")
+    expect(rows().indexOf(row("review"))).toBeGreaterThan(rows().indexOf(row("ticket-to-pr")))
+    expect(heading.compareDocumentPosition(row("review")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const under = row("review").querySelectorAll("td")[1]!.textContent!
+    expect(under).toContain("pr")
+    expect(under).toContain("approved:boolean")
+    const used = row("review").querySelector<HTMLAnchorElement>("a[data-used-by]")!
+    expect(used.textContent).toBe("ticket-to-pr")
+    expect(used.getAttribute("href")).toContain("ticket-to-pr")
   })
 
   it("dims the row at once, posts, and doesn't pick the row", async () => {

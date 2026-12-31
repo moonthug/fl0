@@ -41,7 +41,7 @@ const CLAMP: Record<number, string> = { 2: "line-clamp-2", 3: "line-clamp-3", 4:
 // A loop handle, or the no port's spare side, is drawn only while an edge uses it; it still takes a drag.
 const UNSEEN = "handle-unseen"
 
-export function NodeCard({ id, data: { node, invalid, run, limited = [], untouched = false, diff }, selected }: NodeProps<StepNode>) {
+export function NodeCard({ id, data: { node, invalid, run, limited = [], untouched = false, diff, subflow }, selected }: NodeProps<StepNode>) {
   // The no port has a handle at the top and one at the bottom; only the one its edge uses is drawn.
   const noAtTop = useNodeConnections({ id, handleType: "source", handleId: NO_TOP }).length > 0
   const used = usedPorts(node, useNodeConnections({ id, handleType: "source" }).map(c => c.sourceHandle))
@@ -51,7 +51,7 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
   // An End the Run never reached has no outcome yet, so it shows its type word, not a design-time result.
   const shown = run && runState(node, run)
   // On a Run, a subflow with each counts its child Runs where its subtitle was.
-  const sub = shown?.progress ? progressText(shown.progress) : node.type === "end" && untouched ? undefined : subtitle(node)
+  const sub = shown?.progress ? progressText(shown.progress) : node.type === "end" && untouched ? undefined : subtitle(node, subflow)
   const failed = shown ? shown.status.kind === "failed" : !untouched && node.type === "end" && node.outcome === "failed"
   const catalog = useCatalog()
   const kind = shapeOf(node)

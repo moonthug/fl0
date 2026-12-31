@@ -37,6 +37,19 @@ describe("uniqueId", () => {
   })
 })
 
+describe("a new Subflow", () => {
+  it("is a Subflow with a manual trigger called Inputs and no outputs yet", () => {
+    const flow = emptyFlow(["new-subflow"], "subflow")
+    expect(flow).toMatchObject({ id: "new-subflow-2", name: "New Subflow", kind: "subflow", outputs: [] })
+    expect(flow.nodes).toEqual([expect.objectContaining({ type: "trigger", source: "manual", label: "Inputs", inputs: [] })])
+    expect(validateFlow(flow).ok).toBe(true)
+  })
+
+  it("leaves a new Flow without a kind", () => {
+    expect(emptyFlow()).not.toHaveProperty("kind")
+  })
+})
+
 describe("a Flow built from empty", () => {
   it("validates once it has a trigger", () => {
     expect(validateFlow(emptyFlow()).ok).toBe(false)

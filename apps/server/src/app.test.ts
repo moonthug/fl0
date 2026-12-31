@@ -303,8 +303,11 @@ describe("runs", () => {
       const listed = (await (await app.request("/api/flows")).json()) as Record<string, unknown>[]
       expect(listed.find(f => f.id === "demo")).toMatchObject({ kind: "flow", version: 1 })
       expect(listed.find(f => f.id === "demo")).not.toHaveProperty("usedBy")
+      // A Flow without kind is listed as a Flow, and marked so a parent's subflow Node isn't told it runs the wrong kind.
+      expect(listed.find(f => f.id === "uses")).toMatchObject({ kind: "flow", kindless: true })
+      expect(listed.find(f => f.id === "review")).not.toHaveProperty("kindless")
       expect(listed.find(f => f.id === "review")).toMatchObject({
-        kind: "subflow", inputs: [{ key: "sha", type: "string", required: true }], outputs: [{ key: "sha", type: "string" }], usedBy: ["uses"],
+        kind: "subflow", inputs: [{ key: "sha", type: "string", required: true }], outputs: [{ key: "sha", type: "string" }], usedBy: ["uses"], version: subflow().version,
       })
     })
 

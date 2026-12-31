@@ -32,8 +32,11 @@ vi.mock("../components/Inspector.tsx", () => ({
   Inspector: (props: { selection?: { id: string }; onClose(): void }) => <div data-inspector={props.selection?.id ?? "flow"} onClick={props.onClose} />,
 }))
 vi.mock("../components/Palette.tsx", () => ({ Palette: () => null, NODE_DRAG_TYPE: "x" }))
+type CanvasProps = { nodes?: { id: string; measured?: unknown }[]; onNodesChange?(changes: { toArray(): unknown[] }): void; onPaneClick?(): void; onNodeClick?(e: unknown, node: { id: string }): void }
+// The props the canvas was last drawn with, so a test can check the nodes it is given.
+const canvas = vi.hoisted(() => ({ props: {} as CanvasProps }))
 // The canvas needs a real layout engine; what it is given is checked through the page around it.
-vi.mock("@xyflow/react", async original => ({ ...(await original<typeof import("@xyflow/react")>()), ReactFlow: (props: { onPaneClick?(): void; onNodeClick?(e: unknown, node: { id: string }): void }) => <div data-canvas><i data-pane onClick={props.onPaneClick} /><i data-node onClick={() => props.onNodeClick?.(undefined, { id: "n" })} /></div>, Background: () => null, Controls: () => null, MiniMap: () => null }))
+vi.mock("@xyflow/react", async original => ({ ...(await original<typeof import("@xyflow/react")>()), ReactFlow: (props: CanvasProps) => (canvas.props = props) && <div data-canvas><i data-pane onClick={props.onPaneClick} /><i data-node onClick={() => props.onNodeClick?.(undefined, { id: "n" })} /><i data-outputs-card onClick={() => props.onNodeClick?.(undefined, { id: "__outputs" })} /></div>, Background: () => null, Controls: () => null, MiniMap: () => null }))
 
 describe("EditorPage", () => {
   let host: HTMLElement
@@ -145,6 +148,52 @@ describe("EditorPage", () => {
 
     await act(async () => saved(flowNamed("fresh")))
     expect(onFlow).toHaveBeenLastCalledWith("fresh")
+  })
+
+  it("offers a new Flow or a new Subflow, and marks a Subflow with a badge and Test run", async () => {
+    await show("a")
+    const menu = host.querySelector<HTMLElement>("[data-new-menu]")!
+    expect([...menu.querySelectorAll("li button")].map(b => b.textContent)).toEqual(["Flow", "Subflow"])
+    expect(host.querySelector("[data-subflow-badge]")).toBeNull()
+
+    await act(async () => host.querySelector<HTMLElement>("[aria-label='New Subflow']")!.click())
+    expect(onFlow).toHaveBeenLastCalledWith(undefined)
+    await show()
+    expect(picker().textContent).toBe("New Subflow")
+    expect(host.querySelector("[data-subflow-badge]")!.textContent).toBe("Subflow")
+    expect(button("Test run")).toBeDefined()
+
+    await act(async () => host.querySelector<HTMLElement>("[aria-label='New Flow']")!.click())
+    expect(picker().textContent).toBe("New Flow")
+    expect(host.querySelector("[data-subflow-badge]")).toBeNull()
+  })
+
+  it("opens the Flow panel when the Outputs card is clicked", async () => {
+    await show("a")
+    await act(async () => host.querySelector<HTMLElement>("[data-node]")!.click())
+    expect(host.querySelector("[data-inspector]")!.getAttribute("data-inspector")).toBe("n")
+    await act(async () => host.querySelector<HTMLElement>("[data-outputs-card]")!.click())
+    expect(host.querySelector("[data-inspector]")!.getAttribute("data-inspector")).toBe("flow")
+  })
+
+  it("keeps the Outputs card's measured size, so the canvas doesn't hide it again", async () => {
+    await show("a")
+    await act(async () => host.querySelector<HTMLElement>("[aria-label='New Subflow']")!.click())
+    await show()
+    const card = () => canvas.props.nodes!.find(n => n.id === "__outputs")!
+    expect(card()).toBeDefined()
+    await act(async () => canvas.props.onNodesChange!({ toArray: () => [{ type: "dimensions", id: "__outputs", dimensions: { width: 180, height: 60 } }] }))
+    expect(card().measured).toEqual({ width: 180, height: 60 })
+  })
+
+  it("counts a required input a subflow Node doesn't give as an issue, as the server would refuse it", async () => {
+    const child = { id: "check", name: "Check", ok: true, enabled: true, kind: "subflow", inputs: [{ key: "ticket", type: "string", required: true }], outputs: [] }
+    flows.mockImplementation(async () => [...list, child] as typeof list)
+    const parent = { ...flowNamed("a"), nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }, { id: "run", type: "subflow", label: "Run", flow: "check", input: {}, x: 0, y: 0 }], edges: [{ id: "e", from: "start", to: "run" }] } as Flow
+    flow.mockResolvedValueOnce({ ok: true, flow: parent })
+    await show("a")
+    expect(host.querySelector("[role=alert]")?.textContent).toContain("needs input ticket")
+    flows.mockImplementation(async () => list)
   })
 
   it("goes back to the canvas for a new Flow, and stays there once it is saved", async () => {

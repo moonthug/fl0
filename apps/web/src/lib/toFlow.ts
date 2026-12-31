@@ -1,6 +1,6 @@
 import type { DiffState } from "./versions.ts"
 import { MarkerType, type Edge, type Node } from "@xyflow/react"
-import { isSwitch, portsOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type PortKind } from "@fl0/graph"
+import { isSwitch, portsOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type PortKind, type SubflowOutput } from "@fl0/graph"
 import { BEND_RADIUS } from "../edges/bendPath.ts"
 import { backRoutes } from "../edges/backRoute.ts"
 import type { Point } from "../edges/bendPath.ts"
@@ -15,10 +15,25 @@ import type { NodeRunState } from "./runOverlay.ts"
 // `run` is the live Run's state for the node, laid on by withRun (runOverlay.ts) and never saved.
 // `diff` is how the Node changed between two versions, laid on by the compare canvas.
 // `limited` names the handles whose edge has a limit, so the port's name moves clear of the limit's chip.
-export type StepNode = Node<{ node: FlowNode; invalid: boolean; run?: NodeRunState; limited?: string[]; untouched?: boolean; diff?: DiffState }, "step">
+// subflow marks a node of a Subflow, whose manual trigger reads as its inputs.
+export type StepNode = Node<{ node: FlowNode; invalid: boolean; run?: NodeRunState; limited?: string[]; untouched?: boolean; diff?: DiffState; subflow?: boolean }, "step">
+// A Subflow's outputs, shown after its last node; drawn on the canvas only, never a node of the Flow.
+export type OutputsNode = Node<{ outputs: SubflowOutput[] }, "outputs">
+export const OUTPUTS_ID = "__outputs"
+
+const OUTPUTS_GAP = 80
+
+// The Outputs card of a Subflow, right of its rightmost node; none for a Flow.
+export function outputsCard(flow: Flow, sizeOf: (n: FlowNode) => Size = estimatedSize): OutputsNode | undefined {
+  if (flow.kind !== "subflow") return undefined
+  const last = flow.nodes.reduce<FlowNode | undefined>((far, n) => (!far || n.x + sizeOf(n).width > far.x + sizeOf(far).width ? n : far), undefined)
+  const position = last ? { x: last.x + sizeOf(last).width + OUTPUTS_GAP, y: last.y } : { x: 0, y: 0 }
+
+  return { id: OUTPUTS_ID, type: "outputs", position, data: { outputs: flow.outputs ?? [] }, draggable: false, selectable: false, deletable: false, connectable: false }
+}
 // The marker the run's failure edge leaves from: not a node of the Flow, so it can't be moved, selected or deleted.
 export type RunNode = Node<Record<string, never>, "run">
-export type CanvasNode = StepNode | RunNode
+export type CanvasNode = StepNode | RunNode | OutputsNode
 // `still` keeps its dots in place, for one a Run didn't take.
 // What an edge component reads: its bend points, its limit with the kind that colours the limit's chip, and a run edge's route.
 export type EdgeData = { points?: { x: number; y: number }[]; limit?: number; kind?: PortKind | "failure"; route?: RunRoute; still?: boolean }
@@ -82,7 +97,7 @@ export function toFlow(
     id: node.id,
     type: "step",
     position: { x: node.x, y: topOf(node) },
-    data: { node, invalid: invalid?.nodes.has(node.id) ?? false, ...(limited.has(node.id) && { limited: limited.get(node.id) }) },
+    data: { node, invalid: invalid?.nodes.has(node.id) ?? false, ...(flow.kind === "subflow" && { subflow: true }), ...(limited.has(node.id) && { limited: limited.get(node.id) }) },
   }))
   const marker = flow.nodes.length ? runMarker(flow, sizeOf) : undefined
   const nodes: CanvasNode[] = marker ? [...steps, marker] : steps

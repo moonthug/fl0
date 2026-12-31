@@ -97,15 +97,20 @@ type Props = { flow: Flow; blocked?: string; outputs?: OutputCatalog; className?
 // What the Flow sets, or "none" when it sets nothing, so a hint never reads as a bare "$".
 const flowUsd = (usd: number | undefined, $ = "$") => (usd === undefined ? "none" : `${$}${usd}`)
 
-export function StartRunButton({ flow, blocked, outputs, className = "btn btn-sm btn-success" }: Props) {
+// A Subflow on workspace: inherit has no workspace of its own until a parent runs it.
+export const INHERIT_BLOCK = "A Subflow on workspace: inherit runs only from a parent's subflow Node"
+
+export function StartRunButton({ flow, blocked: given, outputs, className = "btn btn-sm btn-success" }: Props) {
   const [open, setOpen] = useState(false)
+  const subflow = flow.kind === "subflow"
+  const blocked = given ?? (subflow && flow.workspace?.type === "inherit" ? INHERIT_BLOCK : undefined)
 
   return (
     <>
       {/* A disabled button gets no hover, so the reason sits on a wrapper. */}
-      <span title={blocked ?? "Start a Run of this Flow"} className="inline-flex shrink-0">
+      <span title={blocked ?? (subflow ? "Run this Subflow on its own, with inputs you give" : "Start a Run of this Flow")} className="inline-flex shrink-0">
         <button type="button" className={className} disabled={blocked !== undefined} onClick={() => setOpen(true)}>
-          <Play size={12} aria-hidden />Start Run
+          <Play size={12} aria-hidden />{subflow ? "Test run" : "Start Run"}
         </button>
       </span>
       {open && <StartDialog flow={flow} outputs={outputs} onClose={() => setOpen(false)} />}
@@ -174,7 +179,7 @@ function StartDialog({ flow, outputs, onClose }: { flow: Flow; outputs?: OutputC
       <form className="modal-box flex max-w-lg flex-col gap-3 text-left text-base font-normal text-base-content" onSubmit={e => (e.preventDefault(), void submit())}>
         <div className="flex items-center gap-2">
           <Play size={16} aria-hidden />
-          <h3 className="text-lg font-bold">Start a Run of {flow.id}</h3>
+          <h3 className="text-lg font-bold">{flow.kind === "subflow" ? "Test run" : "Start a Run"} of {flow.id}</h3>
           {"version" in flow && flow.version !== undefined && <span className="badge badge-sm badge-neutral">v{String(flow.version)}</span>}
           <span className="flex-1" />
           <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label="Close" onClick={onClose}><X size={16} aria-hidden /></button>

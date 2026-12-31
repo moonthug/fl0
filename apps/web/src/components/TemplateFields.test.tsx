@@ -94,7 +94,7 @@ const BOXES: { [T in NodeType]: Record<(typeof TEMPLATE_FIELDS)[T][number], stri
   decision: { rubric: "Rubric" },
   store: { args: "Value 1" },
   human: { question: "Question", options: "Options", channels: "Room" },
-  subflow: { input: "Value 1" },
+  subflow: { input: "Input path" },
   end: { reason: "Reason" },
 }
 // A command is a shell and script or a cmd, never both, so its cmd is on a node of its own.
@@ -133,7 +133,7 @@ describe("the worktree's Branch", () => {
 
 describe("a Subflow's input", () => {
   it("offers the item, its fields and its index when it runs once for each", async () => {
-    const view = editorAt(await render("subflow"), "Value 1")
+    const view = editorAt(await render("subflow"), "Input path")
 
     expect(await suggestions(view, "{{")).toEqual(["index", "item", "nodes", "run", "trigger"])
     expect(await suggestions(view, "{{item.")).toEqual(["key"])
@@ -142,11 +142,11 @@ describe("a Subflow's input", () => {
   })
 
   it("marks the item as unknown without each", async () => {
-    expect(marksIn(editorAt(await render("once"), "Value 1"))).toEqual([["{{item}}", true]])
+    expect(marksIn(editorAt(await render("once"), "Input path"))).toEqual([["{{item}}", true]])
   })
 
   it("offers whole templates when asked outside one", async () => {
-    const view = editorAt(await render("subflow"), "Value 1")
+    const view = editorAt(await render("subflow"), "Input path")
     await suggestions(view, "")
     act(() => view.focus())
     await act(async () => {
@@ -158,7 +158,7 @@ describe("a Subflow's input", () => {
   })
 
   it("commits an edit through the draft, which undo takes back", async () => {
-    const view = editorAt(await render("subflow"), "Value 1")
+    const view = editorAt(await render("subflow"), "Input path")
     const input = () => (draft.flow.nodes.find(n => n.id === "subflow") as { input?: Record<string, string> }).input
     await suggestions(view, "{{item.key}}")
     expect(input()).toEqual({ path: "{{item.key}}" })

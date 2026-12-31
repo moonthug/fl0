@@ -4,8 +4,9 @@ import { ReactFlowProvider } from "@xyflow/react"
 import type { NodeProps } from "@xyflow/react"
 import { NODE_TYPES, PORTS, type FlowNode, type NodeType } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
-import { draftNode } from "../lib/draft.ts"
-import type { StepNode } from "../lib/toFlow.ts"
+import { draftNode, emptyFlow } from "../lib/draft.ts"
+import { outputsCard, OUTPUTS_ID, type OutputsNode, type StepNode } from "../lib/toFlow.ts"
+import { OutputsCard } from "./OutputsCard.tsx"
 import { NodeCard } from "./NodeCard.tsx"
 import { typeName } from "./typeName.ts"
 import { face, nodeSize, SHAPES, TIMEOUT_AT } from "./shapes.ts"
@@ -616,5 +617,30 @@ describe("NodeCard on a Run of a subflow with each", () => {
     expect(card({ done: 7, total: 10, failed: 2, children: [] })).toContain(">7/10 · 2 failed<")
     expect(card({ done: 3, total: 10, failed: 0, children: [] })).toContain(">3/10<")
     expect(card()).not.toMatch(/\d+\/\d+/)
+  })
+})
+
+describe("a Subflow on the canvas", () => {
+  const card = (node: FlowNode, subflow?: boolean) => {
+    const props = { id: node.id, data: { node, invalid: false, ...(subflow && { subflow }) }, selected: false } as unknown as NodeProps<StepNode>
+    return renderToStaticMarkup(<ReactFlowProvider><NodeCard {...props} /></ReactFlowProvider>).replace(/<[^>]+>/g, " ")
+  }
+  const trigger = { ...draftNode("trigger", "inputs"), label: "Inputs", inputs: [{ key: "pr", type: "number", required: true }, { key: "dryRun", type: "boolean", required: false }] } as FlowNode
+
+  it("reads Inputs on its trigger, with the input keys", () => {
+    expect(card(trigger, true)).toContain("Inputs: pr, dryRun")
+    expect(card(trigger)).not.toContain("Inputs: pr")
+  })
+
+  it("shows an Outputs card with the output keys", () => {
+    const html = renderToStaticMarkup(<ReactFlowProvider><OutputsCard {...({ id: OUTPUTS_ID, data: { outputs: [{ key: "approved", type: "boolean", value: "" }] }, selected: false } as unknown as NodeProps<OutputsNode>)} /></ReactFlowProvider>)
+    expect(html).toContain("Outputs")
+    expect(html).toContain("approved")
+  })
+
+  it("has an Outputs card only for a Subflow", () => {
+    const flow = { ...emptyFlow([], "subflow"), outputs: [{ key: "approved", type: "boolean" as const, value: "" }] }
+    expect(outputsCard(flow)).toMatchObject({ id: OUTPUTS_ID, type: "outputs", data: { outputs: flow.outputs }, draggable: false, deletable: false, selectable: false })
+    expect(outputsCard(emptyFlow())).toBeUndefined()
   })
 })

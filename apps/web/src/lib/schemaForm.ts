@@ -249,6 +249,8 @@ function flowFieldAt(path: string): string | undefined {
   if (head === "id" || head === "name" || head === "runTitle") return head
   if (head === "policy") return sub
   if (head === "workspace") return sub === "branch" ? "branch" : "workspace"
+  // An output's issue keeps its whole path, so the Outputs editor shows it on the row it names.
+  if (head === "kind" || head === "outputs") return path
 
   return undefined
 }
