@@ -206,6 +206,50 @@ describe("AgentExecutor, whichever provider runs it", () => {
     expect(existsSync(join(workspace, "flows/b.json"))).toBe(false)
   })
 
+  describe("in a worktree a kept Run's changes went back into", () => {
+    const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd, encoding: "utf8" }).trim()
+    // A real git worktree whose stale protected copy sits uncommitted, as a kept Run's did (FL0-264).
+    function gitWorktree() {
+      git(workspace, "init", "-q", "-b", "main")
+      mkdirSync(join(workspace, "flows"), { recursive: true })
+      writeFileSync(join(workspace, "flows/a.json"), "main's\n")
+      writeFileSync(join(workspace, "a.txt"), "a\n")
+      git(workspace, "add", ".")
+      git(workspace, "commit", "-qm", "base")
+      const base = git(workspace, "rev-parse", "HEAD")
+      writeFileSync(join(workspace, "flows/a.json"), "stale\n")
+      // Staged too, so the index guard sees nothing change as the agent commits it.
+      git(workspace, "add", "flows/a.json")
+      const worktree: Workspaces = { open: async () => ({ type: "worktree", path: workspace, branch: "main", base, baseCommit: base }), close: async () => ({ removed: false }) }
+
+      return { base, engine: (runners: Runners) => new Engine({ log, executors: { ...basicExecutors, agent: new AgentExecutor({ library, runners }) }, workspaces: worktree }) }
+    }
+    const commitsAll = (req: { cwd: string }) => {
+      writeFileSync(join(req.cwd, "a.txt"), "run's a\n")
+      git(req.cwd, "add", "-A")
+      git(req.cwd, "commit", "-qm", "work")
+    }
+
+    it("fails a node whose commit carries a protected path, naming it, so it is never pushed", async () => {
+      const { base, engine } = gitWorktree()
+      const e = engine({ claude: new FakeRunner([{ act: commitsAll, result: fakeFinished({ summary: "done" }, 0.3) }]) })
+      const runId = e.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {})
+
+      expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.stringContaining("committed protected files, which the Run must not push: flows/a.json") })
+      expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "agent:protected", costUsd: 0.3 })
+      expect(git(workspace, "diff", "--name-only", base, "HEAD")).toContain("flows/a.json")
+    })
+
+    it("passes a node whose commits change only unprotected files", async () => {
+      const { engine } = gitWorktree()
+      git(workspace, "checkout", "-q", "HEAD", "--", "flows/a.json")
+      const e = engine({ claude: new FakeRunner([{ act: commitsAll, result: fakeFinished({ summary: "done" }, 0.3) }]) })
+      const runId = e.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {})
+
+      expect(await e.run(runId)).toMatchObject({ status: "succeeded" })
+    })
+  })
+
   it("keeps on node.failed the tokens of an attempt that changed a protected file", async () => {
     mkdirSync(join(workspace, "flows"), { recursive: true })
     const tokens = { input: 120, output: 30, cacheRead: 400, cacheWrite: 60 }

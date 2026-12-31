@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Flow } from "@fl0/graph"
@@ -475,6 +475,76 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
     expect(await e.run(second)).toMatchObject({ status: "succeeded" })
     expect(opened(second).path).toBe(opened(first).path)
     expect(stdout(second)).toBe("draft")
+  })
+
+  describe("reopening a kept worktree on a base that moved on", () => {
+    const APP = { name: "fl0-app[bot]", email: "app@example.invalid" }
+    const guarded = Flow.parse({
+      id: "test", name: "Test", version: 1, policy: { budgetUsd: 1, protect: ["flows/**"] },
+      workspace: { type: "worktree", branch: "fl0/{{trigger.issue.key}}" },
+      nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }], edges: [],
+    })
+    const read = (path: string) => readFileSync(path, "utf8")
+
+    // A first Run that leaves uncommitted work behind, as one stopped mid-build does.
+    async function keepWork(write: (path: string) => void) {
+      mkdirSync(join(repo, "flows"), { recursive: true })
+      writeFileSync(join(repo, "flows/x.json"), "old\n")
+      writeFileSync(join(repo, "a.txt"), "a\n")
+      git(repo, "add", ".")
+      git(repo, "commit", "-qm", "files")
+      git(repo, "push", "-q", "origin", "main")
+      const worktrees = new GitWorktrees({ repo, root, install: false, identity: async () => APP })
+      const first = await worktrees.open({ runId: "run-one-123", flow: guarded, trigger: ticket("FL0-274") })
+      write(first.path)
+      expect(await worktrees.close(first)).toMatchObject({ removed: false, reason: expect.stringContaining("uncommitted changes") })
+
+      return { worktrees, path: first.path }
+    }
+
+    function mainChanges(files: Record<string, string>) {
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(repo, name), text)
+      git(repo, "add", ".")
+      git(repo, "commit", "-qm", "main moved")
+      git(repo, "push", "-q", "origin", "main")
+    }
+
+    it("keeps main's copy of a protected file the Run never touched, and the Run's own change", async () => {
+      const { worktrees, path } = await keepWork(p => writeFileSync(join(p, "a.txt"), "run's a\n"))
+      mainChanges({ "flows/x.json": "main's\n" })
+
+      const second = await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(second.path).toBe(path)
+      git(path, "add", "-A")
+      git(path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "work")
+      expect(git(path, "show", "HEAD:flows/x.json")).toBe("main's")
+      expect(git(path, "show", "HEAD:a.txt")).toBe("run's a")
+    })
+
+    it("drops a stale copy of a protected file from the kept changes, takes main's, and says so", async () => {
+      const { worktrees, path } = await keepWork(p => {
+        writeFileSync(join(p, "a.txt"), "run's a\n")
+        writeFileSync(join(p, "flows/x.json"), "stale\n")
+      })
+      mainChanges({ "flows/x.json": "main's\n" })
+
+      const second = await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(read(join(path, "flows/x.json"))).toBe("main's\n")
+      expect(read(join(path, "a.txt"))).toBe("run's a\n")
+      expect(second).toMatchObject({ dropped: ["flows/x.json"] })
+    })
+
+    it("leaves conflict markers for the agent when the Run's change and main's change the same lines", async () => {
+      const { worktrees, path } = await keepWork(p => writeFileSync(join(p, "a.txt"), "run's a\n"))
+      mainChanges({ "a.txt": "main's a\n" })
+
+      await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(read(join(path, "a.txt"))).toMatch(/<<<<<<<[\s\S]*main's a[\s\S]*run's a[\s\S]*>>>>>>>|<<<<<<<[\s\S]*run's a[\s\S]*main's a[\s\S]*>>>>>>>/)
+      expect(git(path, "merge-base", "--is-ancestor", remoteMain(), "HEAD")).toBe("")
+    })
   })
 
   it("leaves a worktree alone while the run that opened it still has it", async () => {
