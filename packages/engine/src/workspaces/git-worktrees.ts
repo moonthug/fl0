@@ -255,8 +255,8 @@ async function setAside(path: string, branch: string, protect: string[]): Promis
     if (dropped.length) await git(path, ["reset", "-q", on, "--", ...dropped.map(p => `:(literal)${p}`)], true, env)
     const tree = (await git(path, ["write-tree"], true, env)).stdout
     const commit = (await git(path, ["-c", "user.name=fl0", "-c", "user.email=fl0@localhost", "commit-tree", tree, "-p", on, "-m", "fl0: kept changes"])).stdout
-    // A ref keeps the saved commit from git's garbage collection until the changes are back in the worktree.
-    const ref = `refs/fl0/kept/${branch}`
+    // A ref per save keeps it from git's garbage collection until it is back, and never overwrites one an earlier failed put-back named.
+    const ref = `refs/fl0/kept/${branch}/${commit.slice(0, 12)}`
     await git(path, ["update-ref", ref, commit])
     // Clean, so the merge brings the base in whole and nothing kept stands in its way.
     await git(path, ["reset", "-q", "--hard", on])

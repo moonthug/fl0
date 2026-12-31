@@ -556,9 +556,34 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
       mainChanges({ "a.txt": "main's a\n" })
 
       // git won't apply over a path the base merge left unmerged, so the Run stops naming the ref the changes are saved under.
-      await expect(worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })).rejects.toThrow("refs/fl0/kept/fl0/fl0-274")
-      expect(git(path, "show", "refs/fl0/kept/fl0/fl0-274:notes.txt")).toBe("draft")
-      expect(git(path, "show", "refs/fl0/kept/fl0/fl0-274:a.txt")).toBe("run's a\nmore")
+      const err = await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") }).then(() => undefined, (e: Error) => e)
+      const ref = err?.message.match(/refs\/fl0\/kept\/fl0\/fl0-274\/[0-9a-f]+/)?.[0]
+      expect(ref).toBeDefined()
+      expect(git(path, "show", `${ref}:notes.txt`)).toBe("draft")
+      expect(git(path, "show", `${ref}:a.txt`)).toBe("run's a\nmore")
+    })
+
+    it("keeps a saved ref a failed put-back named when a later reopen saves new changes", async () => {
+      const { worktrees, path } = await keepWork(p => {
+        writeFileSync(join(p, "a.txt"), "run's a\n")
+        git(p, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "run's a")
+        writeFileSync(join(p, "a.txt"), "run's a\nmore\n")
+        writeFileSync(join(p, "notes.txt"), "draft\n")
+      })
+      mainChanges({ "a.txt": "main's a\n" })
+      const err = await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") }).then(() => undefined, (e: Error) => e)
+      const ref = err?.message.match(/refs\/fl0\/kept\/fl0\/fl0-274\/[0-9a-f]+/)?.[0]
+      expect(ref).toBeDefined()
+
+      // The merge is finished by hand, and the next Run leaves new uncommitted work behind.
+      writeFileSync(join(path, "a.txt"), "resolved\n")
+      git(path, "add", "a.txt")
+      git(path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "merged", "--no-edit")
+      writeFileSync(join(path, "later.txt"), "later\n")
+      await worktrees.open({ runId: "run-three-789", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(read(join(path, "later.txt"))).toBe("later\n")
+      expect(git(path, "show", `${ref}:notes.txt`)).toBe("draft")
     })
   })
 

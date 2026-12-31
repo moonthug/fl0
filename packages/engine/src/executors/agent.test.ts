@@ -255,6 +255,21 @@ describe("AgentExecutor, whichever provider runs it", () => {
       expect(await second.run(second.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {}))).toMatchObject({ status: "failed", reason: expect.stringContaining("must not push: flows/a.json") })
     })
 
+    it("doesn't count a protected file main changed that the branch hasn't merged in", async () => {
+      const { base } = gitWorktree()
+      git(workspace, "checkout", "-q", "HEAD", "--", "flows/a.json")
+      // main moves on from the branch point, changing a protected file, and the branch never merges it.
+      git(workspace, "checkout", "-q", "-b", "newer")
+      writeFileSync(join(workspace, "flows/a.json"), "main's newer\n")
+      git(workspace, "commit", "-qam", "main moved")
+      const newer = git(workspace, "rev-parse", "HEAD")
+      git(workspace, "checkout", "-q", "main")
+      const worktree: Workspaces = { open: async () => ({ type: "worktree", path: workspace, branch: "main", base, baseRef: "origin/main", baseCommit: newer }), close: async () => ({ removed: false }) }
+      const e = new Engine({ log, executors: { ...basicExecutors, agent: new AgentExecutor({ library, runners: { claude: new FakeRunner([{ act: commitsAll, result: fakeFinished({ summary: "done" }, 0.3) }]) } }) }, workspaces: worktree })
+
+      expect(await e.run(e.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {}))).toEqual({ status: "succeeded" })
+    })
+
     it("passes a node whose commits change only unprotected files", async () => {
       const { engine } = gitWorktree()
       git(workspace, "checkout", "-q", "HEAD", "--", "flows/a.json")

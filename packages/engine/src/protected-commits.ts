@@ -17,11 +17,10 @@ export class ProtectedCommits {
     if (!now) return []
 
     const guarded = this.globs.map(glob => `:(glob)${glob}`)
-    const changed = (from: string) => git(this.workspace, ["diff", "--no-renames", "--name-only", "-z", from, now, "--", ...guarded]).split("\0").filter(Boolean)
     // A base this checkout doesn't have, as one recorded before a fetch, can't be compared with, so the Node's start stands in.
     const base = this.base && known(this.workspace, this.base) ? this.base : this.start
-
-    return changed(base).sort()
+    // From where branch and base meet, so main's changes the branch hasn't merged in aren't counted as the branch's.
+    return git(this.workspace, ["diff", "--no-renames", "--name-only", "-z", `${base}...${now}`, "--", ...guarded]).split("\0").filter(Boolean).sort()
   }
 
   // A Node that committed a protected path fails naming it, so it never reaches the Node that pushes.
