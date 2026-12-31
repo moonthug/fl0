@@ -158,6 +158,20 @@ export class SqliteEventLog implements EventLog {
     return pageOf(this.runsAfter(filter, { limit: limit + 1, cursor }), limit, r => r.run, r => r.cursor)
   }
 
+  // Runs with every child Run under them that they leave out, at any depth, so no Run is listed with only some of its rounds.
+  withChildren(listed: RunSummary[]): RunSummary[] {
+    const all = new Map(listed.map(r => [r.id, r]))
+    const parentId = sql<string>`json_extract(${runs.parent}, '$.runId')`
+
+    for (let ids = [...all.keys()]; ids.length;) {
+      const children = this.db.select().from(runs).where(inArray(parentId, ids)).orderBy(desc(runs.startedSeq)).all().map(summaryOf)
+      ids = children.map(r => r.id)
+      for (const run of children) if (!all.has(run.id)) all.set(run.id, run)
+    }
+
+    return [...all.values()]
+  }
+
   // Where the log ends now, for a later runsSince; read before a page, so an event landing during the read is sent again rather than missed.
   sinceNow(): string {
     return sinceToken(this.lastSeq())
@@ -206,16 +220,18 @@ export class SqliteEventLog implements EventLog {
     if (!runIds.length) return new Map()
     this.catchUp()
     const children = this.db.select({ id: runs.id }).from(runs).where(and(inArray(runs.id, runIds), sql`${runs.parent} is not null`)).all().map(r => r.id)
+    // The + keeps SQLite off the kind index, which would search every Run's events rather than this one's.
+    const ofKind = (kind: RunEvent["kind"]) => sql`+${events.kind} = ${kind}`
     const finished = (run: string, also: SQL) => this.db.select({ payload: events.payload }).from(events)
-      .where(and(eq(events.runId, run), eq(events.kind, "node.finished"), also)).orderBy(desc(events.seq)).limit(1).get()?.payload as { nodeId: string; output?: { reason?: string } } | undefined
+      .where(and(eq(events.runId, run), ofKind("node.finished"), also)).orderBy(desc(events.seq)).limit(1).get()?.payload as { nodeId: string; output?: { reason?: string } } | undefined
 
     return new Map(children.map(id => {
       const end = finished(id, sql`json_extract(${events.payload}, '$.output.outcome') is not null`)
       // Links to the pull request itself, not to a review or comment on it.
       // A pull request its trigger Node, always its first, hands in is the parent's, however often later Nodes repeat it.
       const linked = this.db.select({ nodeId: events.nodeId, payload: events.payload }).from(events)
-        .where(and(eq(events.runId, id), eq(events.kind, "node.finished"), sql`json_extract(${events.payload}, '$.output') like '%/pull/%'`)).orderBy(asc(events.seq)).all()
-      const first = this.db.select({ nodeId: events.nodeId }).from(events).where(and(eq(events.runId, id), eq(events.kind, "node.started"))).orderBy(asc(events.seq)).limit(1).get()?.nodeId
+        .where(and(eq(events.runId, id), ofKind("node.finished"), sql`json_extract(${events.payload}, '$.output') like '%/pull/%'`)).orderBy(asc(events.seq)).all()
+      const first = this.db.select({ nodeId: events.nodeId }).from(events).where(and(eq(events.runId, id), ofKind("node.started"))).orderBy(asc(events.seq)).limit(1).get()?.nodeId
       const prs = (rows: typeof linked) => rows.flatMap(r => [...JSON.stringify((r.payload as { output?: unknown }).output ?? "").matchAll(/\/pull\/(\d+)(?![\d#/])/g)].map(m => Number(m[1])))
       const handed = new Set(prs(linked.filter(r => r.nodeId === first)))
       const pr = prs(linked.filter(r => r.nodeId !== first)).filter(n => !handed.has(n)).at(-1)

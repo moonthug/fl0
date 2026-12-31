@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { activeFamilies, buildFamilies, familySize, flatten, flowsOf, groupRuns, roundOf, mergeRuns, runDurationMs, shortId, timeAgo } from "./runList.ts"
+import { activeFamilies, buildFamilies, flatten, flowsOf, groupRuns, roundOf, mergeRuns, roundName, runDurationMs, shortId, subflowsOf, timeAgo, toneOf } from "./runList.ts"
 import type { RunSummary } from "./runLog.ts"
 
 const run = (id: string, status: string, startedAt: string, more: Partial<RunSummary> = {}): RunSummary => ({ id, flowId: "f", flowVersion: 1, status, startedAt, ...more })
@@ -130,7 +130,6 @@ describe("families", () => {
 
     expect(ids(roots)).toEqual(["p"])
     expect(ids(roots[0]!.children)).toEqual(["c1", "c2", "c3"])
-    expect(familySize(roots[0]!)).toBe(3)
   })
 
   it("counts a family as in progress while any member is running or waiting", () => {
@@ -176,5 +175,30 @@ describe("families", () => {
     expect(roundOf(child("c", "p", "running", "2026-12-17T09:00:00Z", 1))).toBe(2)
     expect(roundOf(child("c", "p", "running", "2026-12-17T09:00:00Z", 0))).toBeUndefined()
     expect(roundOf(run("p", "running", "2026-12-17T09:00:00Z"))).toBeUndefined()
+  })
+})
+
+describe("subflows", () => {
+  const of = (id: string, parent: string, nodeId: string, minute: number, more: Partial<RunSummary> = {}, at: { index?: number; visit?: number } = {}): RunSummary =>
+    ({ id, flowId: "sub", flowVersion: 1, status: "succeeded", startedAt: `2026-12-17T09:${minute}:00Z`, parent: { runId: parent, nodeId, ...at }, ...more })
+  const [root] = buildFamilies([
+    { id: "p", flowId: "f", flowVersion: 1, status: "running", startedAt: "2026-12-17T09:00:00Z" },
+    of("b1", "p", "build", 10), of("r1", "p", "review", 11), of("b2", "p", "build", 12, {}, { visit: 1 }), of("deep", "b2", "inner", 13),
+  ])
+
+  it("gives each subflow Node its own rounds, though two Nodes run the same Flow", () => {
+    expect(subflowsOf(root!).map(s => [s.key, s.rounds.map(r => r.run.id)])).toEqual([["p/build/sub", ["b1", "b2"]], ["p/review/sub", ["r1"]]])
+  })
+
+  it("names a round by its visit, or by its item where the Node runs a list", () => {
+    expect(roundName(of("a", "p", "n", 10), false)).toBe("Round 1")
+    expect(roundName(of("a", "p", "n", 10, {}, { index: 2 }), true)).toBe("Item 3")
+    expect(roundName(of("a", "p", "n", 10, {}, { index: 2, visit: 1 }), true)).toBe("Item 3, round 2")
+  })
+
+  it("tells a Run that succeeded by asking for changes from one that is happy", () => {
+    expect(toneOf(of("a", "p", "n", 10, { outcome: "changes asked" }))).toBe("again")
+    expect(toneOf(of("a", "p", "n", 10, { outcome: "no changes needed" }))).toBe("good")
+    expect(toneOf(of("a", "p", "n", 10, { status: "stuck" }))).toBe("idle")
   })
 })
