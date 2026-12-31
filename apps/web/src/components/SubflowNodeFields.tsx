@@ -45,8 +45,8 @@ export function SubflowNodeFields({ node, subflows, plainFlows = [], templates, 
     // An empty input stays: with each it gives every child no inputs, which handing each item over is not.
     onChange({ input: next })
   }
-  // With each and no input, the run checks each item against the inputs, as validate does.
-  const forwarding = node.each !== undefined && node.input === undefined
+  // With each and no input, the run checks each item against the inputs, as validate does; a Flow without kind and no input gets this Run's trigger, which validate skips too.
+  const forwarding = node.input === undefined && (node.each !== undefined || plain !== undefined)
   // Own keys only, so an input named toString isn't read off the prototype.
   const valueOf = (key: string) => (Object.hasOwn(input, key) ? input[key]! : "")
   const missing = forwarding ? [] : declared.filter(d => d.required && !valueOf(d.key))
@@ -77,7 +77,8 @@ export function SubflowNodeFields({ node, subflows, plainFlows = [], templates, 
 
       <fieldset className="fieldset">
         <legend className="fieldset-legend">Input</legend>
-        {forwarding && <p className="text-xs opacity-60">Each item is passed to {chosen?.name ?? node.flow} as its input; fill a key below to map it instead.</p>}
+        {forwarding && node.each === undefined && <p className="text-xs opacity-60">{chosen?.name ?? node.flow} gets this Run's trigger data as its input; fill a key below to map it instead.</p>}
+        {forwarding && node.each !== undefined && <p className="text-xs opacity-60">Each item is passed to {chosen?.name ?? node.flow} as its input; fill a key below to map it instead.</p>}
         {node.each !== undefined && !forwarding && (
           <button type="button" className="btn btn-ghost btn-xs justify-self-start" aria-label="Pass each item as its input" onClick={() => onChange({ input: undefined })}>
             Pass each item as its input instead

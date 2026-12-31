@@ -151,6 +151,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
 
     return c.json(entries.map(e => ({
       id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id, enabled: switches.enabled(e.id), kind: e.ok ? e.flow.kind ?? "flow" : "flow",
+      // A Flow without kind may still be a subflow Node's child (ADR 0031), so the editor mustn't take it for an explicit Flow.
+      ...(e.ok && e.flow.kind === undefined && { kindless: true }),
       ...(e.ok && isSubflow(e.flow) && { version: e.flow.version, inputs: manualInputs(e.flow), outputs: e.flow.outputs ?? [], usedBy: usedBy(e.id) }),
     })))
   })

@@ -255,6 +255,14 @@ describe("a subflow Node's Inspector", () => {
     expect((draft.flow.nodes[1] as { input?: Record<string, string> }).input).toEqual({ key: "{{trigger.k}}", extra: "" })
   })
 
+  it("for a Flow without kind and no input, says it gets this Run's trigger, and asks for no key", async () => {
+    const old = { ...parent, nodes: [parent.nodes[0]!, { ...parent.nodes[1]!, flow: "ticket", input: undefined }] } as Flow
+    await render(old, { kind: "node", id: "review" })
+    expect(host.querySelector("[data-missing]")).toBeNull()
+    expect(host.textContent).toContain("Ticket gets this Run's trigger data as its input")
+    expect(host.textContent).not.toContain("Each item is passed")
+  })
+
   it("lists what it returns, with the path a parent reads", async () => {
     await render(parent, { kind: "node", id: "review" })
     const returns = host.querySelector<HTMLElement>("[data-returns]")!
