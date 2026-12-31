@@ -33,7 +33,7 @@ vi.mock("../components/Inspector.tsx", () => ({
 }))
 vi.mock("../components/Palette.tsx", () => ({ Palette: () => null, NODE_DRAG_TYPE: "x" }))
 // The canvas needs a real layout engine; what it is given is checked through the page around it.
-vi.mock("@xyflow/react", async original => ({ ...(await original<typeof import("@xyflow/react")>()), ReactFlow: (props: { onPaneClick?(): void; onNodeClick?(e: unknown, node: { id: string }): void }) => <div data-canvas><i data-pane onClick={props.onPaneClick} /><i data-node onClick={() => props.onNodeClick?.(undefined, { id: "n" })} /></div>, Background: () => null, Controls: () => null, MiniMap: () => null }))
+vi.mock("@xyflow/react", async original => ({ ...(await original<typeof import("@xyflow/react")>()), ReactFlow: (props: { onPaneClick?(): void; onNodeClick?(e: unknown, node: { id: string }): void }) => <div data-canvas><i data-pane onClick={props.onPaneClick} /><i data-node onClick={() => props.onNodeClick?.(undefined, { id: "n" })} /><i data-outputs-card onClick={() => props.onNodeClick?.(undefined, { id: "__outputs" })} /></div>, Background: () => null, Controls: () => null, MiniMap: () => null }))
 
 describe("EditorPage", () => {
   let host: HTMLElement
@@ -163,6 +163,14 @@ describe("EditorPage", () => {
     await act(async () => host.querySelector<HTMLElement>("[aria-label='New Flow']")!.click())
     expect(picker().selectedOptions[0]!.textContent).toBe("New Flow")
     expect(host.querySelector("[data-subflow-badge]")).toBeNull()
+  })
+
+  it("opens the Flow panel when the Outputs card is clicked", async () => {
+    await show("a")
+    await act(async () => host.querySelector<HTMLElement>("[data-node]")!.click())
+    expect(host.querySelector("[data-inspector]")!.getAttribute("data-inspector")).toBe("n")
+    await act(async () => host.querySelector<HTMLElement>("[data-outputs-card]")!.click())
+    expect(host.querySelector("[data-inspector]")!.getAttribute("data-inspector")).toBe("flow")
   })
 
   it("goes back to the canvas for a new Flow, and stays there once it is saved", async () => {

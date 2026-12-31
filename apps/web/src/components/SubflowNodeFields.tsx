@@ -34,7 +34,9 @@ export function SubflowNodeFields({ node, subflows, templates, issues, onChange 
   }
   // With each and no input, the run checks each item against the inputs, as validate does.
   const forwarding = node.each !== undefined && node.input === undefined
-  const missing = forwarding ? [] : declared.filter(d => d.required && !input[d.key])
+  // Own keys only, so an input named toString isn't read off the prototype.
+  const valueOf = (key: string) => (Object.hasOwn(input, key) ? input[key]! : "")
+  const missing = forwarding ? [] : declared.filter(d => d.required && !valueOf(d.key))
 
   return (
     <>
@@ -67,7 +69,7 @@ export function SubflowNodeFields({ node, subflows, templates, issues, onChange 
               <span className="rounded bg-base-300 px-1 font-mono opacity-70">{d.type}</span>
               {d.description && <span className="truncate opacity-60">{d.description}</span>}
             </span>
-            <TemplateEditor id={`subflow-input-${d.key}`} label={`Input ${d.key}`} value={input[d.key] ?? ""} size="grow" hint={d.default !== undefined ? `default: ${d.default}` : undefined} context={templates} onChange={v => setInput(d.key, v)} />
+            <TemplateEditor id={`subflow-input-${d.key}`} label={`Input ${d.key}`} value={valueOf(d.key)} size="grow" context={templates} onChange={v => setInput(d.key, v)} />
           </div>
         ))}
         {extra.map(key => (
@@ -77,7 +79,7 @@ export function SubflowNodeFields({ node, subflows, templates, issues, onChange 
               <span className="text-warning">not declared by {chosen?.name ?? node.flow}</span>
               <button type="button" className="btn btn-ghost btn-xs btn-square ml-auto" aria-label={`Remove input ${key}`} onClick={() => setInput(key, undefined)}><X size={12} aria-hidden /></button>
             </span>
-            <TemplateEditor id={`subflow-input-${key}`} label={`Input ${key}`} value={input[key] ?? ""} size="grow" context={templates} onChange={v => setInput(key, v)} />
+            <TemplateEditor id={`subflow-input-${key}`} label={`Input ${key}`} value={valueOf(key)} size="grow" context={templates} onChange={v => setInput(key, v)} />
           </div>
         ))}
         {chosen && missing.map(d => <p key={d.key} data-missing={d.key} className="label whitespace-normal text-error">{chosen.name} needs {d.key}</p>)}

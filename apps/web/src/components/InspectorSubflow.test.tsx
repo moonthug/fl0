@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react"
 import { createRoot } from "react-dom/client"
+import { EditorView } from "@codemirror/view"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Flow, validateFlow, type Issue } from "@fl0/graph"
 import type { FlowSummary } from "../lib/api.ts"
@@ -20,7 +21,7 @@ const summaries: FlowSummary[] = [
 ]
 
 vi.mock("../lib/api.ts", () => ({
-  api: { catalog: async () => ({}), skills: async () => [], runs: async () => [], flows: async () => summaries, channels: async () => ({ ui: {} }), flowQueue: async () => ({ queue: null }) },
+  api: { catalog: async () => ({}), skills: async () => [], runs: async () => [], flows: async () => [], channels: async () => ({ ui: {} }), flowQueue: async () => ({ queue: null }) },
 }))
 
 const at = { label: "N", x: 0, y: 0 }
@@ -36,17 +37,17 @@ let unmount = () => {}
 const onSelect = vi.fn<(s: Selection) => void>()
 afterEach(() => { unmount(); onSelect.mockReset() })
 
-function Harness({ flow, selection, issues }: { flow: Flow; selection?: Selection; issues: Issue[] }) {
+function Harness({ flow, selection, issues, list = summaries }: { flow: Flow; selection?: Selection; issues: Issue[]; list?: FlowSummary[] }) {
   draft = useFlowDraft(flow)
   const noop = () => {}
-  return <Inspector flow={draft.flow} issues={issues} selection={selection} flowIds={summaries.map(s => s.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={onSelect} onClose={noop} />
+  return <Inspector flow={draft.flow} issues={issues} selection={selection} flowIds={summaries.map(s => s.id)} flows={list} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={onSelect} onClose={noop} />
 }
 
-async function render(flow: Flow, selection?: Selection, issues: Issue[] = []) {
+async function render(flow: Flow, selection?: Selection, issues: Issue[] = [], list = summaries) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
-  await act(async () => root.render(<Harness flow={flow} selection={selection} issues={issues} />))
+  await act(async () => root.render(<Harness flow={flow} selection={selection} issues={issues} list={list} />))
   await act(async () => new Promise(r => setTimeout(r, 0)))
   unmount = () => { act(() => root.unmount()); host.remove() }
 }
@@ -112,6 +113,22 @@ describe("a subflow Node's Inspector", () => {
     const options = [...el<HTMLSelectElement>("Subflow").options].map(o => o.textContent)
     expect(options).toEqual(["PR review · pr-review · v3"])
     expect(host.querySelector<HTMLAnchorElement>("a[data-open-subflow]")!.getAttribute("href")).toContain("pr-review")
+  })
+
+  it("takes the Subflows it is given, so a list read again after a save shows a new one, and never offers the open Flow", async () => {
+    const fresh = { id: "lint", name: "Lint", ok: true, enabled: true, kind: "subflow", version: 1, inputs: [], outputs: [] } as FlowSummary
+    const self = { ...fresh, id: "parent", name: "Parent" } as FlowSummary
+    await render(parent, { kind: "node", id: "review" }, [], [...summaries, fresh, self])
+    expect([...el<HTMLSelectElement>("Subflow").options].map(o => o.value)).toEqual(["pr-review", "lint"])
+  })
+
+  it("asks for an inherited name such as toString, and gives no default hint a subflow Node wouldn't apply", async () => {
+    const odd = [{ ...summaries[1]!, inputs: [{ key: "toString", type: "string", required: true, default: "x" }] } as FlowSummary]
+    await render({ ...parent, nodes: [parent.nodes[0]!, { ...parent.nodes[1]!, input: {} }] } as Flow, { kind: "node", id: "review" }, [], odd)
+    expect(host.querySelector("[data-missing]")!.textContent).toBe("PR review needs toString")
+    const box = host.querySelector<HTMLElement>(`.cm-content[aria-label="Input toString"]`)!
+    expect(EditorView.findFromDOM(box)!.state.doc.toString()).toBe("")
+    expect(host.querySelector("[data-subflow-input='toString']")!.innerHTML).not.toContain("default: x")
   })
 
   it("has a row for each declared input, and says which required one is missing", async () => {

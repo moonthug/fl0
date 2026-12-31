@@ -539,7 +539,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
                 fitView={base.nodes.length > 0}
                 // React Flow stops at 0.5, too close for a long Flow such as fl0-ticket-to-pr to fit beside the inspector.
                 minZoom={0.2}
-                onNodeClick={(_, n) => setSelection(n.id === OUTPUTS_ID ? undefined : { kind: "node", id: n.id })}
+                onNodeClick={(_, n) => setSelection(n.id === OUTPUTS_ID ? "flow" : { kind: "node", id: n.id })}
                 onEdgeClick={(_, e) => setSelection({ kind: "edge", id: e.id })}
                 onPaneClick={() => setSelection("flow")}
               >
@@ -569,7 +569,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
               onClose={closeSuggest}
             />
           )}
-          {base && !suggesting && selection && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection === "flow" ? undefined : selection} flowIds={list.map(f => f.id)} restoredFrom={draft.restoredFrom} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={closeInspector} /></div>}
+          {base && !suggesting && selection && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection === "flow" ? undefined : selection} flowIds={list.map(f => f.id)} flows={list} restoredFrom={draft.restoredFrom} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={closeInspector} /></div>}
           {showJson && (
             <aside className="w-[28rem] shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
               {!validation.ok && (

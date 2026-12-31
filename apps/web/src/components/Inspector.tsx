@@ -5,7 +5,7 @@ import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { edgeReads, inputContext, outputSchemaIn } from "../lib/templateSuggest.ts"
-import { outputsById, useSubflows } from "../lib/useSubflows.ts"
+import { outputsById } from "../lib/subflowOutputs.ts"
 import type { FlowSummary } from "../lib/api.ts"
 import type { FlowPatch, RestoredFrom } from "../lib/draft.ts"
 import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type RunSummary } from "../lib/runLog.ts"
@@ -45,6 +45,8 @@ type Props = {
   selection?: Selection
   // The ids of the Flows the server lists, which a new Flow's id must not take.
   flowIds: string[]
+  // What /api/flows lists, read again by the Editor after each save, for the Subflows a subflow Node may run.
+  flows?: FlowSummary[]
   // The old version an open-as-draft put in the draft, so the header says the draft isn't the live file.
   restoredFrom?: RestoredFrom
   updateFlow(patch: FlowPatch): void
@@ -56,10 +58,11 @@ type Props = {
 
 type Tab = "config" | "output" | "run"
 
-export function Inspector({ flow, issues, selection, flowIds, restoredFrom, updateFlow, updateNode, updateEdge, onSelect, onClose }: Props) {
+export function Inspector({ flow, issues, selection, flowIds, flows = [], restoredFrom, updateFlow, updateNode, updateEdge, onSelect, onClose }: Props) {
   const [tab, setTab] = useState<Tab>("config")
   const catalog = useCatalog()
-  const subflows = useSubflows()
+  // A Subflow never runs itself, so the open Flow is left out.
+  const subflows = flows.filter(f => f.ok && f.kind === "subflow" && f.id !== flow.id)
 
   if (!selection) return <FlowInspector tab={tab === "run" ? "run" : "config"} setTab={setTab} flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} subflows={subflows} onSelect={onSelect} restoredFrom={restoredFrom} onClose={onClose} />
 
