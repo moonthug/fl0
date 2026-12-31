@@ -366,44 +366,45 @@ describe("RunList families", () => {
     child("o1", "old", "succeeded", "2026-12-17T08:01:00Z", { finishedAt: "2026-12-17T08:05:00Z" }),
   ]
   const childRows = () => [...host.querySelectorAll("button[data-run][data-depth]")].map(b => b.getAttribute("data-run"))
-  const chevron = (id: string) => host.querySelector<HTMLButtonElement>(`button[data-fold="${id}"]`)!
 
-  it("lists a family as one Run, its children under it oldest first, with a ⧉ count", () => {
+  const blocks = () => [...host.querySelectorAll("[data-block]")].map(b => [b.getAttribute("data-block"), b.getAttribute("data-tone")])
+
+  it("lists a family as one Run, with a line per subflow and a block for each of its rounds", () => {
     render(family)
 
     expect(count("In progress")).toBe("1")
     expect(count("Ended")).toBe("1")
-    expect(rows("In progress").map(b => b.getAttribute("data-run"))).toEqual(["p", "c1", "c2", "c3"])
-    expect(host.querySelector('[data-family-size="p"]')?.textContent).toContain("3")
-    expect(host.querySelector('button[data-run="c1"]')?.textContent).toContain("PR #199")
+    expect(rows("In progress").map(b => b.getAttribute("data-run"))).toEqual(["p"])
+    expect(host.querySelectorAll("[data-subflow]")).toHaveLength(2)
+    expect(host.querySelector("[data-subflow]")?.textContent).toContain("Review")
+    expect(blocks()).toEqual([["c1", "good"], ["c2", "bad"], ["c3", "going"], ["o1", "good"]])
   })
 
-  it("starts an in-progress parent unfolded and an ended one folded, and folds and unfolds from its chevron", () => {
+  it("lists no rounds of their own, as each has its block", () => {
     render(family)
-    expect(childRows()).toEqual(["c1", "c2", "c3"])
-    expect(chevron("old").getAttribute("aria-expanded")).toBe("false")
 
-    click(chevron("p"))
     expect(childRows()).toEqual([])
-    click(chevron("old"))
-    expect(childRows()).toEqual(["o1"])
-    click(chevron("p"))
-    expect(childRows()).toEqual(["c1", "c2", "c3", "o1"])
   })
 
-  it("badges a later visit of the subflow Node with its round", () => {
+  it("sets out a Run with subflows as it does any other", () => {
+    render([{ ...family[4]!, id: "with" }, child("k", "with", "succeeded", "2026-12-17T08:01:00Z"), { ...family[4]!, id: "without" }])
+    const html = (id: string) => host.querySelector(`button[data-run="${id}"]`)!.parentElement!.outerHTML.replace(id, "")
+
+    expect(html("with")).toBe(html("without"))
+  })
+
+  it("opens a round from its block", () => {
     render(family)
 
-    expect(host.querySelector('button[data-run="c3"]')?.textContent).toContain("round 2")
-    expect(host.querySelector('button[data-run="c1"]')?.textContent).not.toContain("round")
+    click(host.querySelector('[data-block="c2"]')!)
+    expect(onSelect).toHaveBeenCalledWith("c2")
   })
 
-  it("unfolds the parent of a selected child", () => {
-    render(family, "o1")
+  it("counts the earlier rounds when there are more than fit", () => {
+    render([family[0]!, ...Array.from({ length: 10 }, (_, i) => child(`r${i}`, "p", "succeeded", `2026-12-17T09:4${i}:00Z`))])
 
-    expect(childRows()).toContain("o1")
-    click(host.querySelector('button[data-run="o1"]')!)
-    expect(onSelect).toHaveBeenCalledWith("o1")
+    expect(blocks().map(b => b[0])).toEqual(["r3", "r4", "r5", "r6", "r7", "r8", "r9"])
+    expect(host.querySelector("[data-subflow]")?.textContent).toContain("+3")
   })
 
   it("lists a child whose parent isn't loaded on its own, with a link to the parent", () => {
@@ -414,7 +415,7 @@ describe("RunList families", () => {
     expect(onSelect).toHaveBeenCalledWith("gone-parent")
   })
 
-  it("keeps Stop, Retry and the compare tick on a child row", () => {
+  it("lists the rounds to tick while comparing, with Stop and Retry", () => {
     const onTick = vi.fn()
     host = document.createElement("div")
     document.body.append(host)
@@ -423,6 +424,7 @@ describe("RunList families", () => {
     act(() => root.render(<RunList runs={family} flowNames={flowNames} onSelect={onSelect} ticked={[]} onTick={onTick} />))
     const rowOf = (id: string) => host.querySelector(`button[data-run="${id}"]`)!.parentElement!
 
+    expect(childRows()).toEqual(["c1", "c2", "c3", "o1"])
     expect(rowOf("c3").querySelector('button[aria-label="Stop"]')).not.toBeNull()
     expect([...rowOf("c2").querySelectorAll("button")].some(b => b.textContent === "Retry")).toBe(true)
     act(() => rowOf("c1").querySelector<HTMLInputElement>("input[type=checkbox]")!.click())

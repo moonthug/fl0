@@ -253,7 +253,7 @@ describe("RunsPage", () => {
 
   it("keeps every Run's Logs' Level and search when a Run is picked from the list, the Run picker or a link", async () => {
     await mount(undefined, undefined, { level: "warn", q: "PROJ" })
-    act(() => [...host.querySelectorAll("aside button")].at(-1)!.dispatchEvent(new MouseEvent("click", { bubbles: true })))
+    act(() => [...host.querySelectorAll("aside button[data-run]")].at(-1)!.dispatchEvent(new MouseEvent("click", { bubbles: true })))
     const pick = allLogs()!.querySelector<HTMLSelectElement>('select[aria-label="Run"]')!
     await act(async () => {
       pick.value = "r2"
@@ -320,7 +320,7 @@ describe("RunsPage", () => {
 
   it("answers a click on a row with the Run's id", async () => {
     await mount()
-    const row = [...host.querySelectorAll("aside button")].at(-1)!
+    const row = [...host.querySelectorAll("aside button[data-run]")].at(-1)!
     act(() => row.dispatchEvent(new MouseEvent("click", { bubbles: true })))
 
     expect(onSelect).toHaveBeenCalledWith("r2")

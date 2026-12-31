@@ -26,6 +26,19 @@ describe("SqliteEventLog", () => {
     expect(log.runs()[0]!.status).toBe("succeeded")
   })
 
+  it("fills in the child Runs a page leaves out, at any depth, each once", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    const start = (runId: string, parent?: string) => log.append({ kind: "run.started", runId, flowId: "f", flowVersion: 1, trigger: {}, ...(parent && { parent: { runId: parent, nodeId: "sub" } }) })
+    start("p")
+    start("c1", "p")
+    start("deep", "c1")
+    start("other")
+    start("c2", "p")
+
+    expect(log.withChildren(log.runs({ runIds: ["p", "c2"] })).map(r => r.id).sort()).toEqual(["c1", "c2", "deep", "p"])
+    expect(log.withChildren([])).toEqual([])
+  })
+
   it("keeps a Run's row in step with its events, as the events alone would list it", () => {
     const db = openDb(":memory:")
     const log = new SqliteEventLog(db)

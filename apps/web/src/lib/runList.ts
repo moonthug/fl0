@@ -50,8 +50,47 @@ export function buildFamilies(runs: RunSummary[], keep: (run: RunSummary) => boo
 // The family's descendants in the order the list shows them: each child, then its own.
 export const flatten = (family: Family): Family[] => family.children.flatMap(c => [c, ...flatten(c)])
 
-// What the ⧉ N badge counts: every child Run under the family, at any depth.
-export const familySize = (family: Family) => flatten(family).length
+// A subflow Node's child Runs under one parent: a round for each visit, or for each item where the Node runs a list.
+export type Subflow = { key: string; flowId: string; rounds: Family[]; items: boolean }
+
+// A family's child Runs by the subflow Node that started them, in the order the Nodes first ran.
+export function subflowsOf(family: Family): Subflow[] {
+  const byKey = new Map<string, Subflow>()
+
+  for (const child of family.children) {
+    const { flowId, parent } = child.run
+    const key = `${family.run.id}/${parent?.nodeId}/${flowId}`
+    const subflow = byKey.get(key) ?? { key, flowId, rounds: [], items: false }
+    subflow.rounds.push(child)
+    subflow.items ||= Boolean(parent?.index)
+    byKey.set(key, subflow)
+  }
+
+  return [...byKey.values()]
+}
+
+// What a child Run is called within its subflow: "Round 2", "Item 3", or "Item 3, round 2".
+export function roundName(run: RunSummary, items: boolean): string {
+  const { index = 0, visit = 0 } = run.parent ?? {}
+  if (!items) return `Round ${visit + 1}`
+
+  return visit ? `Item ${index + 1}, round ${visit + 1}` : `Item ${index + 1}`
+}
+
+export type Tone = "going" | "waiting" | "good" | "again" | "bad" | "idle"
+
+// A Run can succeed by asking for more work, which only its outcome's words say.
+const ASKS_AGAIN = /^(changes (asked|requested|needed)|rejected|declined|not approved)/i
+
+export function toneOf(run: RunSummary): Tone {
+  switch (run.status) {
+    case "running": return "going"
+    case "waiting": return "waiting"
+    case "succeeded": return ASKS_AGAIN.test(run.outcome ?? "") ? "again" : "good"
+    case "failed": return "bad"
+    default: return "idle"
+  }
+}
 
 export const familyActive = (family: Family) => isActive(family.run) || flatten(family).some(f => isActive(f.run))
 
