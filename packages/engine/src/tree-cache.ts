@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { copyFile, mkdtemp, rm } from "node:fs/promises"
+import { copyFile, mkdtemp, rm, stat, utimes } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { execa } from "execa"
@@ -11,8 +11,18 @@ export async function worktreeTree(cwd: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "fl0-tree-index-"))
   const index = join(dir, "index")
   try {
-    // Starting from a copy of the real index lets git skip files whose stat hasn't changed.
-    await copyFile(isAbsolute(real) ? real : join(cwd, real), index).catch(() => {})
+    // Starting from a copy of the real index lets git skip files whose stat hasn't changed, and keeps tracked files an ignore rule matches.
+    // Only a missing index (a repo with nothing staged yet) starts empty; any other failure has no key, so the command runs.
+    const from = isAbsolute(real) ? real : join(cwd, real)
+    const copied = await copyFile(from, index).then(() => true, (err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT") throw err
+      return false
+    })
+    // The copy keeps the real index's mtime, or git takes a file edited in the same second for unchanged ("racy git") and skips hashing it.
+    if (copied) {
+      const { atime, mtime } = await stat(from)
+      await utimes(index, atime, mtime)
+    }
     const env = { GIT_INDEX_FILE: index }
     await git(["add", "-A"], env)
 

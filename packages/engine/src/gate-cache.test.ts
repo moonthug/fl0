@@ -17,7 +17,7 @@ const loop = ({ gate = "echo ran >> \"$1\"; echo checked; exit 1", mid = "true",
     id: "loop", name: "loop", version, policy: { budgetUsd: 5 },
     nodes: [
       { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
-      { id: "gate", type: "gate", label: "Gate", shell: "sh", script: gate.replace("\"$1\"", ranLog), cache: "tree", ...at },
+      { id: "gate", type: "gate", label: "Gate", shell: "sh", script: gate.replaceAll("\"$1\"", ranLog), cache: "tree", ...at },
       { id: "mid", type: "script", label: "Mid", shell: "sh", script: mid, ...at },
     ],
     edges: [
@@ -90,6 +90,57 @@ describe("a gate with cache: \"tree\"", () => {
 
     await go(loop({ version: 2 }, ranLog))
     expect(runs()).toBe(2)
+  })
+
+  it("never reuses a visit that ran out of time", async () => {
+    // First visit sleeps past the 1s timeout; the second finds the marker and exits at once.
+    const slow = `echo ran >> "$1"; if [ -e "$1.seen" ]; then exit 1; fi; touch "$1.seen"; sleep 5`
+    const flow = loop({ gate: slow }, ranLog)
+    const timed = { ...flow, nodes: flow.nodes.map(n => (n.id === "gate" ? { ...n, timeoutSec: 1 } : n)) } as Flow
+    const events = await go(timed)
+    const [first, second] = finished(events, "gate")
+
+    expect(runs()).toBe(2)
+    expect(first!.cacheKey).toBeUndefined()
+    expect(second!.cached).toBeUndefined()
+  }, 15_000)
+
+  it("never reuses a command its Run stopped", async () => {
+    const flow = Flow.parse({
+      id: "stops", name: "stops", version: 1, policy: { budgetUsd: 5 },
+      nodes: [
+        { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+        { id: "check", type: "script", label: "Check", shell: "sh", script: `echo ran >> ${ranLog}; sleep 30`, cache: "tree", ...at },
+      ],
+      edges: [{ id: "s-c", from: "start", to: "check" }],
+    })
+    const runId = engine.start(flow, {})
+    const controller = new AbortController()
+    const done = engine.run(runId, controller.signal)
+    await expect.poll(runs).toBe(1)
+    controller.abort("stopped by me")
+    await done
+
+    const failed = log.read(runId).find(e => e.kind === "node.failed")
+    expect(failed).toMatchObject({ nodeId: "check", reason: "stopped by me" })
+    expect(failed && "cacheKey" in failed).toBe(false)
+  }, 15_000)
+
+  it("reuses a script Node's failure when its command exited non-zero, with cause script", async () => {
+    const flow = Flow.parse({
+      id: "fails", name: "fails", version: 1, policy: { budgetUsd: 5 },
+      nodes: [
+        { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+        { id: "check", type: "script", label: "Check", shell: "sh", script: `echo ran >> ${ranLog}; exit 3`, cache: "tree", ...at },
+      ],
+      edges: [{ id: "s-c", from: "start", to: "check" }],
+    })
+    const first = (await go(flow)).find(e => e.kind === "node.failed")
+    const second = (await go(flow)).find(e => e.kind === "node.failed")
+
+    expect(runs()).toBe(1)
+    expect(first).toMatchObject({ cause: "script", cacheKey: expect.any(String) })
+    expect(second).toMatchObject({ cause: "script", reason: (first as { reason: string }).reason, cached: { runId: first!.runId, seq: first!.seq } })
   })
 
   it("runs again on a retry given noCache", async () => {

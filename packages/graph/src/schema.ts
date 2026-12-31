@@ -200,6 +200,7 @@ const command = (example: { shell: string; script: string }) => ({
 // Whether a gate or script Node may reuse an earlier attempt's result instead of running.
 const cache = z.enum(["off", "tree"]).optional().meta(fieldHelp([
   "`tree` reuses the last result when the worktree's git tree (untracked files included), the command after its `{{…}}` values are filled in, and the env fl0 adds are all unchanged: the exit code, output and port of the earlier attempt, in this Run or an earlier Run of the same Flow version.",
+  "The key leaves out `FL0_RUN_ID` and anything outside the worktree, so leave a command whose result depends on them uncached: it would replay an earlier Run's result.",
   "Leave it out, or `off`, to run the command every time. `fl0 run --no-cache` and `fl0 retry --no-cache` run it anyway.",
 ], ["tree"]))
 

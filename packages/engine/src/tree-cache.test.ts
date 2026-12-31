@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -48,5 +48,30 @@ describe("treeKey", () => {
     await key()
     expect(git("diff", "--cached", "--name-only")).toBe("")
     expect(git("status", "--porcelain")).toBe(status)
+  })
+
+  it("keeps a tracked file an ignore rule matches, and gives no key when the index can't be read", async () => {
+    writeFileSync(join(repo, "kept.log"), "one\n")
+    git("add", "kept.log")
+    git("commit", "-qm", "tracked")
+    writeFileSync(join(repo, ".gitignore"), "*.log\n")
+    const before = await key()
+    writeFileSync(join(repo, "kept.log"), "two\n")
+    expect(await key()).not.toBe(before)
+
+    const index = join(repo, ".git", "index")
+    chmodSync(index, 0o000)
+    try {
+      await expect(key()).rejects.toThrow()
+    } finally {
+      chmodSync(index, 0o644)
+    }
+  })
+
+  it("keys a repo with nothing staged yet", async () => {
+    repo = mkdtempSync(join(tmpdir(), "fl0-tree-key-empty-"))
+    git("init", "-q")
+    writeFileSync(join(repo, "a.txt"), "a\n")
+    expect(await key()).toMatch(/^[0-9a-f]{64}$/)
   })
 })
