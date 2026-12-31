@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Flow } from "@fl0/graph"
@@ -9,6 +9,7 @@ import { MemoryEventLog, type Stamped } from "../events.ts"
 import { basicExecutors } from "../executors/basic.ts"
 import { FlowWorkspaces, SharedFolder } from "../workspaces.ts"
 import { GitWorktrees, type GitWorktreesOptions, REMOVING, slugBranch } from "./git-worktrees.ts"
+import { workspaceNote } from "./note.ts"
 
 const at = { x: 0, y: 0 }
 const sh = (script: string) => ["sh", "-c", script]
@@ -475,6 +476,181 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
     expect(await e.run(second)).toMatchObject({ status: "succeeded" })
     expect(opened(second).path).toBe(opened(first).path)
     expect(stdout(second)).toBe("draft")
+  })
+
+  describe("reopening a kept worktree on a base that moved on", () => {
+    const APP = { name: "fl0-app[bot]", email: "app@example.invalid" }
+    const guarded = Flow.parse({
+      id: "test", name: "Test", version: 1, policy: { budgetUsd: 1, protect: ["flows/**"] },
+      workspace: { type: "worktree", branch: "fl0/{{trigger.issue.key}}" },
+      nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }], edges: [],
+    })
+    const read = (path: string) => readFileSync(path, "utf8")
+
+    // A first Run that leaves uncommitted work behind, as one stopped mid-build does.
+    async function keepWork(write: (path: string) => void, aText = "a\n") {
+      mkdirSync(join(repo, "flows"), { recursive: true })
+      writeFileSync(join(repo, "flows/x.json"), "old\n")
+      writeFileSync(join(repo, "a.txt"), aText)
+      git(repo, "add", ".")
+      git(repo, "commit", "-qm", "files")
+      git(repo, "push", "-q", "origin", "main")
+      const worktrees = new GitWorktrees({ repo, root, install: false, identity: async () => APP })
+      const first = await worktrees.open({ runId: "run-one-123", flow: guarded, trigger: ticket("FL0-274") })
+      write(first.path)
+      expect(await worktrees.close(first)).toMatchObject({ removed: false, reason: expect.stringContaining("uncommitted changes") })
+
+      return { worktrees, path: first.path }
+    }
+
+    function mainChanges(files: Record<string, string>) {
+      for (const [name, text] of Object.entries(files)) writeFileSync(join(repo, name), text)
+      git(repo, "add", ".")
+      git(repo, "commit", "-qm", "main moved")
+      git(repo, "push", "-q", "origin", "main")
+    }
+
+    it("keeps main's copy of a protected file the Run never touched, and the Run's own change", async () => {
+      const { worktrees, path } = await keepWork(p => writeFileSync(join(p, "a.txt"), "run's a\n2\n3\n4\n5\n6\n7\n8\n9\n10\n"), "a\n2\n3\n4\n5\n6\n7\n8\n9\n10\n")
+      // main also changes a far line of a.txt, which a plain merge over the dirty worktree refuses.
+      mainChanges({ "flows/x.json": "main's\n", "a.txt": "a\n2\n3\n4\n5\n6\n7\n8\n9\nmain's 10\n" })
+
+      const second = await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(second.path).toBe(path)
+      git(path, "add", "-A")
+      git(path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "work")
+      expect(git(path, "show", "HEAD:flows/x.json")).toBe("main's")
+      expect(git(path, "show", "HEAD:a.txt")).toBe("run's a\n2\n3\n4\n5\n6\n7\n8\n9\nmain's 10")
+      expect(git(path, "for-each-ref", "refs/fl0/kept/")).toBe("")
+    })
+
+    it("drops a stale protected file whose name git would quote", async () => {
+      const { worktrees, path } = await keepWork(p => {
+        writeFileSync(join(p, "a.txt"), "run's a\n")
+        writeFileSync(join(p, "flows/café.json"), "stale\n")
+      })
+      mainChanges({ "flows/x.json": "main's\n" })
+
+      const second = await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(existsSync(join(path, "flows/café.json"))).toBe(false)
+      expect(second).toMatchObject({ dropped: ["flows/café.json"] })
+    })
+
+    it("keeps an ignored file the Run force-added alongside its other changes", async () => {
+      const { worktrees, path } = await keepWork(p => {
+        writeFileSync(join(p, ".gitignore"), "*.log\n")
+        writeFileSync(join(p, "a.txt"), "run's a\n")
+        writeFileSync(join(p, "kept.log"), "forced\n")
+        git(p, "add", "-f", "kept.log")
+      })
+      mainChanges({ "flows/x.json": "main's\n" })
+
+      await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(read(join(path, "kept.log"))).toBe("forced\n")
+      expect(read(join(path, "a.txt"))).toBe("run's a\n")
+      // Still staged, as the Run left it: unstaged, an ignored file is skipped by the next `git add -A`.
+      expect(git(path, "diff", "--cached", "--name-only")).toBe("kept.log")
+    })
+
+    it("drops a stale copy of a protected file from the kept changes, takes main's, and says so", async () => {
+      const { worktrees, path } = await keepWork(p => {
+        writeFileSync(join(p, "a.txt"), "run's a\n")
+        writeFileSync(join(p, "flows/x.json"), "stale\n")
+      })
+      mainChanges({ "flows/x.json": "main's\n" })
+
+      const second = await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(read(join(path, "flows/x.json"))).toBe("main's\n")
+      expect(read(join(path, "a.txt"))).toBe("run's a\n")
+      expect(second).toMatchObject({ dropped: ["flows/x.json"], droppedRef: expect.stringMatching(/^refs\/fl0\/dropped\/fl0\/fl0-274\/[0-9a-f]+$/) })
+      // A script or a person may have made that change on purpose, so the copy left out can still be read.
+      const droppedRef = (second as { droppedRef: string }).droppedRef
+      expect(git(path, "show", `${droppedRef}:flows/x.json`)).toBe("stale")
+    })
+
+    it("puts back a kept edit to a file that isn't UTF-8 byte for byte", async () => {
+      const latin1 = (text: string) => Buffer.from(text, "latin1")
+      const { worktrees, path } = await keepWork(p => writeFileSync(join(p, "a.txt"), latin1("caf\u00e9 run\n")))
+      mainChanges({ "flows/x.json": "main's\n" })
+
+      await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(readFileSync(join(path, "a.txt"))).toEqual(latin1("caf\u00e9 run\n"))
+    })
+
+    it("leaves conflict markers for the agent when the Run's change and main's change the same lines", async () => {
+      const { worktrees, path } = await keepWork(p => writeFileSync(join(p, "a.txt"), "run's a\n"))
+      mainChanges({ "a.txt": "main's a\n" })
+
+      await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(read(join(path, "a.txt"))).toMatch(/<<<<<<<[\s\S]*main's a[\s\S]*run's a[\s\S]*>>>>>>>|<<<<<<<[\s\S]*run's a[\s\S]*main's a[\s\S]*>>>>>>>/)
+      expect(git(path, "merge-base", "--is-ancestor", remoteMain(), "HEAD")).toBe("")
+      const note = await workspaceNote(path)
+      expect(note).toContain("putting the Run's kept changes back")
+      expect(note).toContain("  - a.txt")
+    })
+
+    it("carries on unresolved put-back conflicts as they are when the Run stopped before resolving them", async () => {
+      const { worktrees, path } = await keepWork(p => writeFileSync(join(p, "a.txt"), "run's a\n"))
+      mainChanges({ "a.txt": "main's a\n" })
+      const second = await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+      expect(await worktrees.close(second)).toMatchObject({ removed: false })
+
+      await worktrees.open({ runId: "run-three-789", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(git(path, "diff", "--name-only", "--diff-filter=U")).toBe("a.txt")
+      expect(await workspaceNote(path)).toContain("  - a.txt")
+    })
+
+    it("never loses the kept changes when the base merge is left in conflict", async () => {
+      const { worktrees, path } = await keepWork(p => {
+        writeFileSync(join(p, "a.txt"), "run's a\n")
+        git(p, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "run's a")
+        writeFileSync(join(p, "a.txt"), "run's a\nmore\n")
+        writeFileSync(join(p, "notes.txt"), "draft\n")
+      })
+      mainChanges({ "a.txt": "main's a\n" })
+
+      // git won't apply over a path the base merge left unmerged, so the Run stops naming the ref the changes are saved under.
+      const err = await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") }).then(() => undefined, (e: Error) => e)
+      const ref = err?.message.match(/refs\/fl0\/kept\/fl0\/fl0-274\/[0-9a-f]+/)?.[0]
+      expect(ref).toBeDefined()
+      expect(git(path, "show", `${ref}:notes.txt`)).toBe("draft")
+      expect(git(path, "show", `${ref}:a.txt`)).toBe("run's a\nmore")
+    })
+
+    it("refuses to reopen while a failed put-back's saved ref is left, naming it, until it is applied and deleted by hand", async () => {
+      const { worktrees, path } = await keepWork(p => {
+        writeFileSync(join(p, "a.txt"), "run's a\n")
+        git(p, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "run's a")
+        writeFileSync(join(p, "a.txt"), "run's a\nmore\n")
+        writeFileSync(join(p, "notes.txt"), "draft\n")
+      })
+      mainChanges({ "a.txt": "main's a\n" })
+      const err = await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") }).then(() => undefined, (e: Error) => e)
+      const ref = err?.message.match(/refs\/fl0\/kept\/fl0\/fl0-274\/[0-9a-f]+/)?.[0]
+      expect(ref).toBeDefined()
+
+      // Straight after, with the merge still in progress, a retry would otherwise build without the kept changes.
+      await expect(worktrees.open({ runId: "run-three-789", flow: guarded, trigger: ticket("FL0-274") })).rejects.toThrow(ref!)
+
+      // The merge finished by hand isn't enough: the kept changes are still only under the ref.
+      writeFileSync(join(path, "a.txt"), "resolved\n")
+      git(path, "add", "a.txt")
+      git(path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "merged", "--no-edit")
+      writeFileSync(join(path, "later.txt"), "later\n")
+      await expect(worktrees.open({ runId: "run-four-012", flow: guarded, trigger: ticket("FL0-274") })).rejects.toThrow(ref!)
+      expect(git(path, "show", `${ref}:notes.txt`)).toBe("draft")
+
+      git(path, "update-ref", "-d", ref!)
+      await worktrees.open({ runId: "run-five-345", flow: guarded, trigger: ticket("FL0-274") })
+      expect(read(join(path, "later.txt"))).toBe("later\n")
+    })
   })
 
   it("leaves a worktree alone while the run that opened it still has it", async () => {

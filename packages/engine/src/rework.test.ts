@@ -218,18 +218,20 @@ describe("a rework of a PR that main has moved past", () => {
     await expect(worktrees.open({ runId: "123456abcdef", flow, trigger: { key: "T-1" } })).rejects.toThrow(/fl0\/t-1 doesn't contain the pull request's head on GitHub/)
   })
 
-  it("stops before the build when git refuses to merge the base into a kept worktree, and keeps the work in it", async () => {
+  it("merges the base into a kept worktree with unsaved work on a file main changed, and leaves the clash marked for the agent", async () => {
     const worktrees = new GitWorktrees({ repo, root: join(dir, "worktrees"), install: false, fetchEnv: async () => ({}), identity: async () => APP })
     const first = await worktrees.open({ runId: "abcdef123456", flow, trigger: { key: "T-1" } })
-    // Unsaved work on a file main then changes: git won't merge over it.
+    // Unsaved work on a file main then changes: git alone won't merge over it, so fl0 sets it aside and puts it back as a diff.
     writeFileSync(join(first.path, "README.md"), "unsaved\n")
     expect(await worktrees.close(first)).toMatchObject({ removed: false })
     commit("README.md", "one\ntwo\nthree\n", "Main moves again")
     git(repo, "push", "-q", "origin", "main")
 
-    await expect(worktrees.open({ runId: "123456abcdef", flow, trigger: { key: "T-1" } })).rejects.toThrow(/git refused to merge origin\/main into fl0\/t-1, so the Run would build without it: .*merge it by hand in /s)
+    await worktrees.open({ runId: "123456abcdef", flow, trigger: { key: "T-1" } })
 
-    expect(readFileSync(join(first.path, "README.md"), "utf8")).toBe("unsaved\n")
+    const main = git(origin, "rev-parse", "refs/heads/main")
+    expect(git(first.path, "merge-base", main, "HEAD")).toBe(main)
+    expect(readFileSync(join(first.path, "README.md"), "utf8")).toMatch(/<<<<<<<[\s\S]*unsaved[\s\S]*>>>>>>>/)
   })
 
   it("stops before the build when the App can't be asked who commits, instead of leaving the branch without main", async () => {

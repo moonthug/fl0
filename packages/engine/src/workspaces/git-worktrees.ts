@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { renderTemplate, templateRefs } from "@fl0/graph"
 import { execa } from "execa"
@@ -64,7 +64,15 @@ export class GitWorktrees implements Workspaces {
         : carryOn ? [...add, path, branch] : [...add, existed ? "-B" : "-b", branch, path, base])
 
     // Without an App there is no one to merge as: the run still opens, and the push op refuses any commit that isn't the App's.
+    let saved: Saved | undefined
+    let dropped: string[] = []
+    let droppedRef: string | undefined
     try {
+      // Kept changes a failed put-back left under a ref aren't in the worktree, so no Run builds there until a person applies them.
+      const left = kept ? (await git(path, ["for-each-ref", "--format=%(refname)", `refs/fl0/kept/${branch}/`])).stdout.split("\n").filter(Boolean) : []
+      if (left.length) throw new Error(`the Run's kept changes in ${kept} are still saved only as ${left.join(", ")}, after git refused to put them back; apply each by hand (git diff <ref>^ <ref> | git apply --3way), then delete it (git update-ref -d <ref>)`)
+      // Set aside before any merge, so the Run's changes go back as a diff over the new base, never as whole files over it (ADR 0021).
+      if (kept && identity) ({ saved, dropped, droppedRef } = await setAside(path, branch, flow.policy?.protect ?? []))
       // The PR's head on GitHub joins commits only this machine has, or the push would be rejected after the build.
       if (identity && pushed) {
         const joined = await mergeBase(path, pushed, identity)
@@ -77,13 +85,18 @@ export class GitWorktrees implements Workspaces {
       // A merge, never a rebase, so the branch only moves forward and keeps its commits, authors and messages (ADR 0021).
       const based = identity && (kept || fromRemote || carryOn) ? await mergeBase(path, base, identity) : undefined
       if (typeof based === "object") throw new Error(refusedMerge(branch, baseRef, kept, based.refused))
+      // Back before install, so dependencies the Run changed are installed; after a conflicting merge, only once it is left in progress.
+      if (saved && based !== "conflicts") await putBack(path, saved, kept!).finally(() => { saved = undefined })
       await this.install(path)
       // A merge that conflicts starts again once dependencies are in, from files install could read, and waits for the run's agent to resolve it.
       if (based === "conflicts") {
         const left = await mergeBase(path, base, identity!, true)
         if (typeof left === "object") throw new Error(refusedMerge(branch, baseRef, kept, left.refused))
       }
+      if (saved) await putBack(path, saved, kept!).finally(() => { saved = undefined })
     } catch (err) {
+      // Work set aside and not yet back is put back where it can be, and otherwise stays under its ref.
+      if (saved) await putBack(path, saved, kept!).catch(() => undefined)
       await git(repo, ["worktree", "unlock", path])
       // A kept worktree outlives a failed install: the work in it is why it was kept.
       if (!kept) await git(repo, ["worktree", "remove", "--force", path])
@@ -93,7 +106,7 @@ export class GitWorktrees implements Workspaces {
 
     const start = (await git(path, ["rev-parse", "HEAD"])).stdout
 
-    return { type: "worktree", path, branch, base: start, baseRef, baseCommit: base, ...(fetchError && { fetchError }) }
+    return { type: "worktree", path, branch, base: start, baseRef, baseCommit: base, ...(fetchError && { fetchError }), ...(dropped.length && { dropped }), ...(droppedRef && { droppedRef }) }
   }
 
   // Fetches the base branch from the remote; on failure falls back to its last fetched commit, never to the checkout's HEAD.
@@ -211,6 +224,8 @@ async function mergeBase(path: string, base: string, identity: { name: string; e
   const merging = async () => (await git(path, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], false)).exitCode === 0
   // A merge an earlier run left holds what its agent resolved so far.
   if (await merging()) return undefined
+  // A put-back left in conflict waits for the Run's agent too; git won't merge over unmerged paths.
+  if (await unresolved(path)) return undefined
   if ((await git(path, ["merge-base", "--is-ancestor", base, "HEAD"], false)).exitCode === 0) return undefined
 
   const env = identityEnv(identity)!
@@ -222,6 +237,86 @@ async function mergeBase(path: string, base: string, identity: { name: string; e
   if (!leave) await git(path, ["merge", "--abort"], false)
 
   return "conflicts"
+}
+
+// A kept worktree's uncommitted changes, saved as a commit on the one they were made on.
+type Saved = { on: string; commit: string; ref: string; forced: string[] }
+
+// Saves the worktree's uncommitted changes, minus protected paths, under a ref of fl0's own (never the shared stash), then cleans the worktree.
+async function setAside(path: string, branch: string, protect: string[]): Promise<{ saved?: Saved; dropped: string[]; droppedRef?: string }> {
+  // A merge an earlier run left holds its agent's resolution in the worktree, which is carried on as it is.
+  if ((await git(path, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], false)).exitCode === 0) return { dropped: [] }
+  // So does a put-back an earlier Run left in conflict: saved, its markers would read as resolved content and the note would lose them.
+  if (await unresolved(path)) return { dropped: [] }
+  if (!(await git(path, ["status", "--porcelain"])).stdout) return { dropped: [] }
+
+  const on = (await git(path, ["rev-parse", "HEAD"])).stdout
+  const gitDir = (await git(path, ["rev-parse", "--absolute-git-dir"])).stdout
+  // A scratch index, so neither the worktree's own index nor what it has staged is changed by saving.
+  const env = { ...process.env, GIT_INDEX_FILE: join(gitDir, "fl0-kept-index") } as Record<string, string>
+  const guarded = protect.map(glob => `:(glob)${glob}`)
+  try {
+    // Seeded from the worktree's own index, so an ignored file the Run force-added is saved too, not lost to the clean.
+    const index = join(gitDir, "index")
+    if (existsSync(index)) copyFileSync(index, env.GIT_INDEX_FILE!)
+    else await git(path, ["read-tree", on], true, env)
+    await git(path, ["add", "-A"], true, env)
+    // A Run can't have changed a protected path itself, so one changed in its kept tree is a stale copy and main's is kept.
+    // -z, so a name git would quote, as one with an accent, reaches the reset as it is.
+    const dropped = guarded.length ? (await execa("git", ["diff", "--cached", "--name-only", "-z", on, "--", ...guarded], { cwd: path, env })).stdout.split("\0").filter(Boolean) : []
+    // A script or a person may have changed one on purpose, so the whole tree is kept under a ref of its own before they are left out.
+    let droppedRef: string | undefined
+    if (dropped.length) {
+      const whole = (await git(path, ["write-tree"], true, env)).stdout
+      const kept = (await git(path, ["-c", "user.name=fl0", "-c", "user.email=fl0@localhost", "commit-tree", whole, "-p", on, "-m", "fl0: kept changes with protected paths"])).stdout
+      droppedRef = `refs/fl0/dropped/${branch}/${kept.slice(0, 12)}`
+      await git(path, ["update-ref", droppedRef, kept])
+      await git(path, ["reset", "-q", on, "--", ...dropped.map(p => `:(literal)${p}`)], true, env)
+    }
+    // Ignored files the Run force-added that HEAD lacks, staged again once back: unstaged, `git add -A` would skip them.
+    const ignored = (await execa("git", ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"], { cwd: path, env })).stdout.split("\0").filter(Boolean)
+    const inHead = new Set(ignored.length ? (await execa("git", ["ls-tree", "-r", "-z", "--name-only", on, "--", ...ignored.map(p => `:(literal)${p}`)], { cwd: path })).stdout.split("\0").filter(Boolean) : [])
+    const forced = ignored.filter(p => !inHead.has(p))
+    const tree = (await git(path, ["write-tree"], true, env)).stdout
+    const commit = (await git(path, ["-c", "user.name=fl0", "-c", "user.email=fl0@localhost", "commit-tree", tree, "-p", on, "-m", "fl0: kept changes"])).stdout
+    // A ref per save keeps it from git's garbage collection until it is back, and never overwrites one an earlier failed put-back named.
+    const ref = `refs/fl0/kept/${branch}/${commit.slice(0, 12)}`
+    await git(path, ["update-ref", ref, commit])
+    // Clean, so the merge brings the base in whole and nothing kept stands in its way.
+    await git(path, ["reset", "-q", "--hard", on])
+    await git(path, ["clean", "-fdq"])
+
+    return { saved: { on, commit, ref, forced }, dropped, ...(droppedRef && { droppedRef }) }
+  } finally {
+    rmSync(env.GIT_INDEX_FILE!, { force: true })
+  }
+}
+
+// Applies the saved changes as a 3-way diff over what the worktree has now: a file the Run didn't change keeps the base's copy.
+async function putBack(path: string, saved: Saved, kept: string) {
+  // Read as bytes and untrimmed: a file that isn't UTF-8 would be mangled as text, and a patch's last line may be a blank context line.
+  const patch = (await execa("git", ["diff", "--binary", "--full-index", saved.on, saved.commit], { cwd: path, stripFinalNewline: false, encoding: "buffer" })).stdout
+  if (patch.length) {
+    const unmerged = async () => (await git(path, ["diff", "--name-only", "--diff-filter=U"])).stdout.split("\n").filter(Boolean)
+    // A base merge left in conflict has unmerged paths already, which say nothing about whether the apply took.
+    const before = new Set(await unmerged())
+    const applied = await execa("git", ["apply", "--3way", "--binary"], { cwd: path, input: patch, reject: false })
+    const added = (await unmerged()).filter(p => !before.has(p))
+    const conflicts = before.size + added.length > 0
+    // Conflicts the apply made are left marked for the Run's agent, as a conflicting merge of the base is.
+    if (applied.exitCode !== 0 && !added.length) {
+      throw new Error(`git refused to put the Run's kept changes back over the new base: ${(applied.stderr || applied.stdout).trim()}; they are saved as ${saved.ref} (${saved.commit.slice(0, 7)}), apply them by hand in ${kept}`)
+    }
+    // --3way stages what it applies; unstaged, the worktree reads as the Run left it.
+    if (!conflicts) await git(path, ["reset", "-q"])
+    if (!conflicts && saved.forced.length) await git(path, ["add", "-f", "--", ...saved.forced.map(p => `:(literal)${p}`)])
+  }
+  await git(path, ["update-ref", "-d", saved.ref])
+}
+
+// Paths left unmerged, as by a put-back in conflict, which no merge in progress accounts for.
+async function unresolved(path: string): Promise<boolean> {
+  return (await git(path, ["diff", "--name-only", "--diff-filter=U"])).stdout.length > 0
 }
 
 // Said before the build, so a Run never builds on a branch that lacks the base; a kept worktree stays for the merge by hand.
@@ -292,9 +387,9 @@ function anonymousEnv(url: string): Record<string, string> {
   return env
 }
 
-async function git(cwd: string, args: string[], reject = true, env?: Record<string, string>, timeout?: number) {
+async function git(cwd: string, args: string[], reject = true, env?: Record<string, string>, timeout?: number, input?: string) {
   // A timed git leads its own process group: killing only git would leave its transport (ssh, upload-pack) holding the output open.
-  const subprocess = execa("git", args, { cwd, reject: false, ...(env && { env }), ...(timeout && { detached: true }) })
+  const subprocess = execa("git", args, { cwd, reject: false, ...(env && { env }), ...(timeout && { detached: true }), ...(input !== undefined && { input }) })
   let timedOut = false
   let forceKill: NodeJS.Timeout | undefined
   const timer = timeout
