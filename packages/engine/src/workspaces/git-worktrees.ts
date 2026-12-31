@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs"
+import { copyFileSync, existsSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { renderTemplate, templateRefs } from "@fl0/graph"
 import { execa } from "execa"
@@ -248,10 +248,14 @@ async function setAside(path: string, branch: string, protect: string[]): Promis
   const env = { ...process.env, GIT_INDEX_FILE: join(gitDir, "fl0-kept-index") } as Record<string, string>
   const guarded = protect.map(glob => `:(glob)${glob}`)
   try {
-    await git(path, ["read-tree", on], true, env)
+    // Seeded from the worktree's own index, so an ignored file the Run force-added is saved too, not lost to the clean.
+    const index = join(gitDir, "index")
+    if (existsSync(index)) copyFileSync(index, env.GIT_INDEX_FILE!)
+    else await git(path, ["read-tree", on], true, env)
     await git(path, ["add", "-A"], true, env)
     // A Run can't have changed a protected path itself, so one changed in its kept tree is a stale copy and main's is kept.
-    const dropped = guarded.length ? (await git(path, ["diff", "--cached", "--name-only", on, "--", ...guarded], true, env)).stdout.split("\n").filter(Boolean) : []
+    // -z, so a name git would quote, as one with an accent, reaches the reset as it is.
+    const dropped = guarded.length ? (await execa("git", ["diff", "--cached", "--name-only", "-z", on, "--", ...guarded], { cwd: path, env })).stdout.split("\0").filter(Boolean) : []
     if (dropped.length) await git(path, ["reset", "-q", on, "--", ...dropped.map(p => `:(literal)${p}`)], true, env)
     const tree = (await git(path, ["write-tree"], true, env)).stdout
     const commit = (await git(path, ["-c", "user.name=fl0", "-c", "user.email=fl0@localhost", "commit-tree", tree, "-p", on, "-m", "fl0: kept changes"])).stdout
