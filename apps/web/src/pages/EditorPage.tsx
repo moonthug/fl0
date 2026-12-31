@@ -24,6 +24,7 @@ import type { VersionRef } from "../lib/versions.ts"
 import { api, type FlowEntry, type FlowSummary } from "../lib/api.ts"
 import { draftNode, emptyFlow, newEdge, newNode, takeLayout, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
 import { issueTargets, markedIssues, resolveTarget } from "../lib/issues.ts"
+import { childFlows } from "../lib/subflowOutputs.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "../lib/grid.ts"
 import { loadLastFlow, saveLastFlow } from "../lib/lastFlow.ts"
 import { estimatedSize } from "../lib/layout.ts"
@@ -78,7 +79,9 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
 
   const draft = useFlowDraft(base ?? EMPTY)
   const outputs = useCatalog()
-  const validation = useMemo(() => validateFlow(draft.flow, { outputs }), [draft.flow, outputs])
+  // The Subflows its subflow Nodes run, so a required input left out is an issue here as it is when the server saves.
+  const children = useMemo(() => childFlows(list), [list])
+  const validation = useMemo(() => validateFlow(draft.flow, { outputs, flows: children }), [draft.flow, outputs, children])
   const issues = validation.ok ? [] : validation.issues
   // Marked on the canvas and in the inspector, though only errors block a save.
   const marked = useMemo(() => markedIssues(validation), [validation])

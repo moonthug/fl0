@@ -186,6 +186,16 @@ describe("EditorPage", () => {
     expect(card().measured).toEqual({ width: 180, height: 60 })
   })
 
+  it("counts a required input a subflow Node doesn't give as an issue, as the server would refuse it", async () => {
+    const child = { id: "check", name: "Check", ok: true, enabled: true, kind: "subflow", inputs: [{ key: "ticket", type: "string", required: true }], outputs: [] }
+    flows.mockImplementation(async () => [...list, child] as typeof list)
+    const parent = { ...flowNamed("a"), nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }, { id: "run", type: "subflow", label: "Run", flow: "check", input: {}, x: 0, y: 0 }], edges: [{ id: "e", from: "start", to: "run" }] } as Flow
+    flow.mockResolvedValueOnce({ ok: true, flow: parent })
+    await show("a")
+    expect(host.querySelector("[role=alert]")?.textContent).toContain("needs input ticket")
+    flows.mockImplementation(async () => list)
+  })
+
   it("goes back to the canvas for a new Flow, and stays there once it is saved", async () => {
     await show("a")
     await act(async () => viewTab("Versions").click())

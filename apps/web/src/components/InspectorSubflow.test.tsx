@@ -94,6 +94,35 @@ describe("the Flow panel of a Subflow", () => {
     expect(draft.flow.outputs).toEqual(outputs)
   })
 
+  it("never brings back outputs that were all removed, nor ones set aside in another draft", async () => {
+    await render(emptyFlow([], "subflow"))
+    await click("Add output")
+    await click("Flow")
+    await click("Subflow")
+    await act(async () => host.querySelector<HTMLElement>("[aria-label^='Remove output']")!.click())
+    expect(draft.flow.outputs).toEqual([])
+    await click("Flow")
+    await click("Subflow")
+    expect(draft.flow.outputs).toEqual([])
+
+    await click("Add output")
+    await click("Flow")
+    unmount()
+    await render(emptyFlow([], "subflow"))
+    await click("Flow")
+    await click("Subflow")
+    expect(draft.flow.outputs).toEqual([])
+  })
+
+  it("shows which Kind is on", async () => {
+    await render(emptyFlow([], "subflow"))
+    expect(el("Subflow").className).toContain("border-node-subflow")
+    expect(el("Flow").className).not.toContain("btn-primary")
+    await click("Flow")
+    expect(el("Flow").className).toContain("btn-primary")
+    expect(el("Subflow").className).not.toContain("border-node-subflow")
+  })
+
   it("gives a Subflow on workspace: inherit a shared workspace when it becomes a Flow", async () => {
     await render({ ...emptyFlow([], "subflow"), workspace: { type: "inherit" } })
     await click("Flow")
@@ -170,6 +199,20 @@ describe("a subflow Node's Inspector", () => {
 
     await click("Remove input stale")
     expect((draft.flow.nodes[1] as { input?: Record<string, string> }).input).toEqual({ dryRun: "true" })
+  })
+
+  it("shows validate's missing and undeclared inputs once, on their rows, and other input issues as they come", async () => {
+    const issues = [
+      { path: "nodes.review.input", message: "review: pr-review needs input pr" },
+      { path: "nodes.review.input.stale", message: "review: pr-review doesn't declare input stale" },
+      { path: "nodes.review.input.dryRun", message: "review: dryRun reads nodes.gone" },
+    ]
+    await render(parent, { kind: "node", id: "review" }, issues)
+    expect(host.textContent).not.toContain("review: pr-review needs input pr")
+    expect(host.textContent).not.toContain("doesn't declare input stale")
+    expect(host.querySelector("[data-missing]")!.textContent).toBe("PR review needs pr")
+    expect(host.textContent).toContain("not declared by PR review")
+    expect(host.textContent).toContain("review: dryRun reads nodes.gone")
   })
 
   it("with each and no input, hands each item over and asks for no key", async () => {
