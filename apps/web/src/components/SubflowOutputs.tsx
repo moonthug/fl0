@@ -2,7 +2,7 @@ import { Plus, X } from "lucide-react"
 import { FlowFields, SubflowOutput, type Flow } from "@fl0/graph"
 import type { OutputCatalog } from "@fl0/graph"
 import { descriptionOf } from "../lib/schemaForm.ts"
-import type { SubflowOutputs as Declared } from "../lib/templateSuggest.ts"
+import { outputValueContext, type SubflowOutputs as Declared } from "../lib/templateSuggest.ts"
 import { FieldLegend } from "./FieldLegend.tsx"
 import { TemplateEditor } from "./TemplateEditor.tsx"
 
@@ -46,7 +46,7 @@ export function SubflowOutputs({ flow, catalog, subflowOutputs, issues, onChange
               </select>
               <button type="button" className="btn btn-ghost btn-xs btn-square" aria-label={`Remove output ${n}`} onClick={() => onChange(outputs.filter((_, j) => j !== i))}><X size={12} aria-hidden /></button>
             </div>
-            <TemplateEditor id={`output-${i}-value`} label={`Output ${n} value`} value={output.value} size="grow" invalid={problems.length > 0} context={{ flow, nodeId: "", catalog, subflowOutputs }} onChange={value => edit(i, { value })} />
+            <TemplateEditor id={`output-${i}-value`} label={`Output ${n} value`} value={output.value} size="grow" invalid={problems.length > 0} context={outputValueContext(flow, catalog, subflowOutputs)} onChange={value => edit(i, { value })} />
             {problems.map(m => <p key={m} className="label whitespace-normal text-error" role="alert">{m}</p>)}
           </div>
         )

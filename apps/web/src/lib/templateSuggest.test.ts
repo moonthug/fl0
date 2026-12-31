@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Flow, outputSchemaOf, type OutputCatalog } from "@fl0/graph"
-import { closesBraces, edgeReads, emptyTemplate, fieldsAt, openExpression, openTemplate, outputSchemaIn, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
+import { closesBraces, edgeReads, emptyTemplate, fieldsAt, openExpression, openTemplate, outputSchemaIn, outputValueContext, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
 
 const at = { x: 0, y: 0 }
 
@@ -258,5 +258,13 @@ describe("a subflow Node's outputs", () => {
   it("offers none of them for another node", () => {
     expect(suggest(context, "nodes.plan.output.").options.map(o => o.label)).not.toContain("approved")
     expect(outputSchemaIn(context, parent.nodes[2]!)).toEqual(outputSchemaOf(parent.nodes[2]!))
+  })
+})
+
+describe("a Subflow output's value", () => {
+  it("reads every Node of the Flow, and their output fields, as the Run has finished", () => {
+    const context = outputValueContext(flow, catalog, {})
+    expect(suggest(context, "nodes.").options.map(o => o.label)).toEqual(flow.nodes.map(n => n.id))
+    expect(suggest(context, "nodes.plan.output.").options.map(o => o.label)).toEqual(["summary", "steps"])
   })
 })

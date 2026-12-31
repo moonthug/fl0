@@ -24,6 +24,11 @@ export type TemplateContext = {
 
 export type SubflowOutputs = Readonly<Record<string, readonly SubflowOutput[]>>
 
+// An output's value is read once the Subflow's Run has finished, so every Node is readable.
+export function outputValueContext(flow: Flow, catalog: OutputCatalog | undefined, subflowOutputs: SubflowOutputs | undefined): TemplateContext {
+  return { flow, nodeId: "", catalog, subflowOutputs, nodes: flow.nodes.map(n => n.id) }
+}
+
 // A node's output schema; a subflow Node's is the object its Subflow's declared outputs make (ADR 0031).
 export function outputSchemaIn({ catalog, subflowOutputs }: Pick<TemplateContext, "catalog" | "subflowOutputs">, node: FlowNode): JsonSchema | undefined {
   const declared = node.type === "subflow" ? subflowOutputs?.[node.flow] : undefined
