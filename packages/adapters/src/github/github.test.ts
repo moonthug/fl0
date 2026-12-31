@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Gh, GhResult } from "./gh.ts"
 import { execaGh, repoFromRemote } from "./gh.ts"
 import { createGithub, type Git, parseCommand } from "./index.ts"
+import { OpRefused } from "../adapter.ts"
 import { appRoutes, keyPath, stubApi } from "./stub-api.test-helpers.ts"
 
 const REPO = "acme/widgets"
@@ -140,6 +141,7 @@ describe("openPullRequest", () => {
   it("opens a PR from store node args, which are all strings", async () => {
     const { github, calls } = adapter([
       ["pr list", ok([])],
+      ["api repos/acme/widgets/compare", ok({ ahead_by: 1 })],
       ["pr create", ok("Creating pull request...\nhttps://github.com/acme/widgets/pull/42\n")],
     ])
 
@@ -157,17 +159,28 @@ describe("openPullRequest", () => {
 
     expect(await runOp(github, "openPullRequest", { head: "b", title: "t" })).toEqual({ number: 7, url: existing.url, created: false })
     expect(calls.some(c => c.args[1] === "create")).toBe(false)
+    expect(calls.some(c => c.args.join(" ").includes("/compare/"))).toBe(false)
+  })
+
+  it("refuses a head with no commits ahead of its base, in its own words, without calling gh pr create", async () => {
+    const { github, calls } = adapter([["pr list", ok([])], ["api repos/acme/widgets/compare", ok({ ahead_by: 0 })]])
+
+    const refused = await runOp(github, "openPullRequest", { head: "fl0/FL0-9", base: "release/1", title: "t" }).catch(e => e)
+    expect(refused).toBeInstanceOf(OpRefused)
+    expect(refused.message).toBe("github: fl0/FL0-9 has no commits that release/1 lacks, so there is nothing to open a pull request for")
+    expect(calls.map(c => c.args)).toContainEqual(["api", "repos/acme/widgets/compare/release%2F1...fl0%2FFL0-9"])
+    expect(calls.some(c => c.args[1] === "create")).toBe(false)
   })
 
   it("gives a new PR its labels", async () => {
-    const { github, calls } = adapter([["pr list", ok([])], ["pr create", ok("https://github.com/acme/widgets/pull/42\n")]])
+    const { github, calls } = adapter([["pr list", ok([])], ["api repos/acme/widgets/compare", ok({ ahead_by: 1 })], ["pr create", ok("https://github.com/acme/widgets/pull/42\n")]])
 
     await runOp(github, "openPullRequest", { head: "b", title: "t", labels: "self-improvement, experiment" })
     expect(calls.find(c => c.args[1] === "create")!.args.slice(-4)).toEqual(["--label", "self-improvement", "--label", "experiment"])
   })
 
   it("reports gh's error", async () => {
-    const { github } = adapter([["pr list", ok([])], ["pr create", fail("head branch not found")]])
+    const { github } = adapter([["pr list", ok([])], ["api repos/acme/widgets/compare", ok({ ahead_by: 1 })], ["pr create", fail("head branch not found")]])
 
     await expect(runOp(github, "openPullRequest", { head: "b", title: "t" })).rejects.toThrow(/gh pr create exited 1: head branch not found/)
   })

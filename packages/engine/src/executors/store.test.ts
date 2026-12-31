@@ -1,7 +1,7 @@
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { type Adapter, type GhResult, createGithub, createItsaplan, defineAdapter } from "@fl0/adapters"
+import { type Adapter, type GhResult, OpRefused, createGithub, createItsaplan, defineAdapter } from "@fl0/adapters"
 import { fakePlan } from "@fl0/adapters/testing"
 import { Flow, validateFlow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -25,6 +25,7 @@ function stubGithub() {
       const line = args.join(" ")
       if (line.startsWith("repo view")) return ok({ nameWithOwner: "acme/widgets" })
       if (line.startsWith("pr list")) return ok([])
+      if (line.startsWith("api repos/acme/widgets/compare/")) return ok({ ahead_by: 1 })
       if (line.startsWith("pr create")) return ok("https://github.com/acme/widgets/pull/42\n")
       if (line.startsWith("pr checks")) return ok([{ name: "test", workflow: "ci", state: "SUCCESS", bucket: "pass", link: "l" }])
       return { exitCode: 1, stdout: "", stderr: `unstubbed ${line}` }
@@ -244,6 +245,51 @@ describe("StoreExecutor", () => {
     expect(comments).toHaveLength(1)
     expect(comments[0]!.body).toContain(`<!-- fl0:${runId}:note:0 -->`)
     expect(outputs(log, runId).note).toEqual({ id: 100, url: "https://github.com/acme/widgets/issues/7#issuecomment-100" })
+  })
+
+  it("fails a refused op with cause adapter:refused, and a thrown one still through the engine as adapter", async () => {
+    const refusing = defineAdapter({
+      id: "refusing", connect: async () => {}, triggers: {},
+      ops: {
+        no: { input: z.object({}), output: z.object({}), run: async () => { throw new OpRefused("nothing to do") } },
+        boom: { input: z.object({}), output: z.object({}), run: async () => { throw new Error("503") } },
+      },
+    })
+    const executor = new StoreExecutor({ refusing })
+    const ctx = { runId: "r", data: {} } as never
+    const node = (op: string) => ({ id: "s", type: "store", label: "S", adapter: "refusing", op, args: {}, ...at }) as never
+
+    expect(await executor.run(node("no"), ctx, new AbortController().signal)).toEqual({ kind: "failed", cause: "adapter:refused", reason: "nothing to do" })
+    await expect(executor.run(node("boom"), ctx, new AbortController().signal)).rejects.toThrow("503")
+
+    const { log, runId, done } = run(chain([{ id: "s", adapter: "refusing", op: "boom" }]), { refusing })
+    expect((await done).status).toBe("failed")
+    expect(failure(log, runId)).toMatchObject({ cause: "adapter", reason: expect.stringContaining("503") })
+  })
+
+  it("makes one attempt at opening a PR for a branch with no commits ahead of its base, even with a retry policy", async () => {
+    const calls: string[] = []
+    const github = createGithub({
+      repo: "acme/widgets",
+      gh: async args => {
+        const line = args.join(" ")
+        calls.push(line)
+        if (line.startsWith("repo view")) return ok({ nameWithOwner: "acme/widgets" })
+        if (line.startsWith("pr list")) return ok([])
+        if (line.startsWith("api repos/acme/widgets/compare/")) return ok({ ahead_by: 0 })
+        return { exitCode: 1, stdout: "", stderr: `unstubbed ${line}` }
+      },
+    })
+    const flow = chain([{ id: "pr", adapter: "github", op: "openPullRequest", args: { head: "fl0/TST-1", title: "t" }, retry: { maxAttempts: 3, intervalSec: 0 } }])
+    const { log, runId, done } = run(flow, { github })
+
+    expect((await done).status).toBe("failed")
+    const events = log.read(runId)
+    expect(events.filter(e => e.kind === "node.started" && e.nodeId === "pr")).toHaveLength(1)
+    expect(events.some(e => e.kind === "node.retrying")).toBe(false)
+    expect(failure(log, runId)).toMatchObject({ nodeId: "pr", cause: "adapter:refused", reason: "github: fl0/TST-1 has no commits that main lacks, so there is nothing to open a pull request for" })
+    expect(calls.filter(c => c.startsWith("api repos/acme/widgets/compare/"))).toHaveLength(1)
+    expect(calls.some(c => c.startsWith("pr create"))).toBe(false)
   })
 
   it("stops waiting on an op when the run is aborted", async () => {

@@ -74,6 +74,7 @@ export function fixWorld(o: { open?: string[] } = {}) {
         return ok((o.open ?? []).map((head, i) => ({ number: 90 + i, title: "A fix", url: `https://github.com/${REPO}/pull/${90 + i}`, headRefName: head, baseRefName: "main", state: "OPEN", isDraft: false, author: APP })))
       }
       if (line.startsWith("pr list")) return ok(opened.filter(pr => pr.head === flag("--head")).map(pr => ({ number: pr.number, url: `https://github.com/${REPO}/pull/${pr.number}`, headRefName: pr.head, baseRefName: "main", isDraft: false })))
+      if (line.startsWith(`api repos/${REPO}/compare/`)) return ok({ ahead_by: 1 })
       if (line.startsWith("pr create")) {
         const number = 42 + opened.length
         opened.push({ number, head: flag("--head"), title: flag("--title"), body: flag("--body"), labels: args.flatMap((a, i) => (args[i - 1] === "--label" ? [a] : [])) })

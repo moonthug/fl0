@@ -71,6 +71,11 @@ export type OpEffect =
   // Changes something, and a second call may do it twice.
   | "write"
 
+// An op's refusal: thrown when a retry can't change the answer, so the store node fails once instead of retrying.
+export class OpRefused extends Error {
+  override readonly cause = "adapter:refused"
+}
+
 // `key` is the same on each attempt of one node visit (runId:nodeId:visit); `signal` aborts when the node is.
 export type OpRun = { key: string; signal: AbortSignal }
 

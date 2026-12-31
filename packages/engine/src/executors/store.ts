@@ -1,4 +1,4 @@
-import type { Adapter } from "@fl0/adapters"
+import { type Adapter, OpRefused } from "@fl0/adapters"
 import { renderTemplate, templateOf, templateRefs } from "@fl0/graph"
 import type { z } from "zod"
 import type { Executor, NodeResult } from "../executor.ts"
@@ -30,7 +30,14 @@ export class StoreExecutor implements Executor<"store"> {
     await this.connect(node.adapter, adapter)
     // The same on every attempt of this visit, so a keyed op finds what an earlier attempt did.
     const key = `${ctx.runId}:${node.id}:${ctx.visit ?? 0}`
-    const result = await abortable(op.run(input.data, { key, signal }), signal)
+    let result: Awaited<ReturnType<typeof abortable>>
+    try {
+      result = await abortable(op.run(input.data, { key, signal }), signal)
+    } catch (err) {
+      // Any other throw reaches the engine as cause "adapter", which retry.on lists by default.
+      if (err instanceof OpRefused) return { kind: "failed", cause: err.cause, reason: err.message }
+      throw err
+    }
     if (result.aborted) return { kind: "failed", cause: "adapter", reason: "aborted" }
 
     const output = op.output.safeParse(result.value)

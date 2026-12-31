@@ -49,6 +49,7 @@ function fakePull(open: unknown[], earlier: Earlier = { reviews: [], comments: [
     const line = args.join(" ").replace("--paginate --slurp ", "").replace("?per_page=100", "")
     const api = "repos/moonthug/fl0"
     if (line.startsWith("pr list")) return ok(pull.prs)
+    if (line.startsWith(`api ${api}/compare/`)) return ok({ ahead_by: 1 })
     if (line.startsWith("pr create")) {
       pull.prs = [{ number: 7, title: "", url: "https://github.com/moonthug/fl0/pull/7", headRefName: "", baseRefName: "main", state: "OPEN", isDraft: args.includes("--draft"), author: null }]
       pull.body = args[args.indexOf("--body") + 1]!

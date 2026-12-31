@@ -3,7 +3,7 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
-import type { OpDef } from "../adapter.ts"
+import { type OpDef, OpRefused } from "../adapter.ts"
 import { hasMarker, withMarker } from "../idempotency.ts"
 import type { GithubClient } from "./client.ts"
 import { pushThroughApi } from "./api-push.ts"
@@ -251,6 +251,10 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
 
           return { number, url, created: false }
         }
+
+        // gh pr create would fail with GitHub's "No commits between" and be retried; say what happened instead.
+        const compare = await client.json<{ ahead_by: number }>(["api", `repos/${repo}/compare/${encodeURIComponent(input.base)}...${encodeURIComponent(input.head)}`])
+        if (compare.ahead_by === 0) throw new OpRefused(`github: ${input.head} has no commits that ${input.base} lacks, so there is nothing to open a pull request for`)
 
         const args = ["pr", "create", "--repo", repo, "--head", input.head, "--base", input.base, "--title", input.title, "--body", input.body, ...input.labels.flatMap(l => ["--label", l])]
         const url = (await client.run(input.draft ? [...args, "--draft"] : args)).trim().split("\n").pop()!
