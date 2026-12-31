@@ -51,7 +51,7 @@ export const Retry = z.object({
   ], [300])),
   on: z.array(z.string()).default(["agent:error_during_execution", "adapter"]).meta(fieldHelp([
     "The failure causes that are retried; any other failure goes straight to the run's error port.",
-    "An agent fails with `agent:error_during_execution`, `agent:error_max_turns` or `agent:error_max_budget_usd`, a script or gate with `script` (a non-zero exit or its timeout), a store with `adapter`, or `adapter:refused` when the op says retrying can't help.",
+    "An agent fails with `agent:error_during_execution`, `agent:error_max_turns` or `agent:error_max_budget_usd`, a script or gate with `script` (a non-zero exit or its timeout), a store with `adapter`, or `adapter:refused` when the op says retrying can't help, which is not retried.",
     "Defaults to `agent:error_during_execution` and `adapter`.",
   ])),
 })
@@ -288,7 +288,7 @@ export const StoreNode = Base.extend({
   op: z.string().meta(fieldHelp([
     "Which of the adapter's operations to run, such as `openPullRequest` or `moveIssue`.",
     "Its result is the node's output: after `openPullRequest`, `{{nodes.pr.output.url}}`.",
-    "A failure has cause `adapter`, for a retry to match, or `adapter:refused` when the op says retrying can't help, which the default `retry.on` leaves out.",
+    "A failure has cause `adapter`, for a retry to match, or `adapter:refused` when the op says retrying can't help; that is not retried.",
   ], ["openPullRequest"])),
   args: z.record(z.string(), z.string()).default({}).meta(fieldHelp([
     "The operation's inputs, each given as text that takes `{{…}}` templates; the adapter checks and converts them when the node runs.",
