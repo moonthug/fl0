@@ -30,6 +30,14 @@ export async function workspaceNote(cwd: string): Promise<string> {
       ...files.map(file => `  - ${file}`),
       "  If you may edit files, resolve each conflict and `git add` it; the Flow's next commit concludes the merge. Never `git merge --abort` it. Where your task says to commit or abort the merge yourself, do as it says.",
     )
+  } else {
+    // Without a merge, unmerged paths come from the Flow putting the Run's kept changes back over a newer base.
+    const files = (await git(cwd, ["diff", "--name-only", "--diff-filter=U"]))?.split("\n").filter(Boolean) ?? []
+    if (files.length) lines.push(
+      "- The Flow brought the branch up to date by putting the Run's kept changes back over the new base, and they conflict in:",
+      ...files.map(file => `  - ${file}`),
+      "  If you may edit files, resolve each conflict, remove its markers and `git add` it before anything is committed.",
+    )
   }
 
   return lines.join("\n")

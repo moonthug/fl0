@@ -1,7 +1,7 @@
-import { ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, CornerLeftUp, GitCompareArrows, Inbox, LoaderCircle, RotateCcw, Search, SearchX, Workflow, X, type LucideIcon } from "lucide-react"
+import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, CornerLeftUp, GitCompareArrows, Inbox, LoaderCircle, RefreshCw, RotateCcw, Search, SearchX, Workflow, X, type LucideIcon } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { cronText } from "../lib/flowStats.ts"
-import { clockTime, familyActive, familySize, flatten, flowsOf, groupRuns, isActive, matchesRun, roundOf, runDurationMs, shortId, timeAgo, type Family } from "../lib/runList.ts"
+import { clockTime, flowsOf, groupRuns, isActive, matchesRun, roundName, runDurationMs, shortId, subflowsOf, timeAgo, toneOf, type Family, type Subflow, type Tone } from "../lib/runList.ts"
 import { RUN_STATUSES, type Period, type RunsFilter, type RunStatusFilter } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { formatDuration } from "../lib/duration.ts"
@@ -55,19 +55,6 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter
     // The filters pick top-level Runs; a child Run goes with its parent, or stands alone when its parent is filtered out.
     return groupRuns(runs, matches)
   }, [runs, flowNames, flow, ending, days, find, statuses])
-  // Families folded or unfolded by hand, by their top Run's id, until the page reloads; others are open while in progress.
-  const [folds, setFolds] = useState<Record<string, boolean>>({})
-  const isOpen = (f: Family) => folds[f.run.id] ?? familyActive(f)
-  // A child Run selected, from the list or a URL, shows: its family unfolds.
-  // Once per selection, so a poll doesn't undo folding it again by hand.
-  const unfoldedFor = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    if (!selected || unfoldedFor.current === selected) return
-    const family = [...active, ...ended].find(f => flatten(f).some(c => c.run.id === selected))
-    if (!family) return
-    unfoldedFor.current = selected
-    setFolds(o => (o[family.run.id] ? o : { ...o, [family.run.id]: true }))
-  }, [selected, active, ended])
   useEffect(() => setLimit(PAGE), [flow, ending, days, find, statuses])
   // Each second while a Run is going, so its duration counts up; otherwise only "3m ago" needs to move.
   const now = useNow(active.length ? 1000 : 30_000)
@@ -76,22 +63,41 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter
     run, flowName: flowNames[run.flowId] ?? run.flowId, selected: run.id === selected, now, onSelect, onStopped,
     tick: onTick && { side: ticked.indexOf(run.id), onTick },
   })
-  const row = (family: Family) => {
-    const open = isOpen(family)
-    const size = familySize(family)
+  const row = (family: Family) => (
+    // The highlight is on the item, so a Run and its subflows light up as one.
+    <li
+      key={family.run.id}
+      className={family.run.id === selected ? "border-l-2 border-primary bg-base-300" : "border-l-2 border-transparent hover:bg-base-300/60"}
+    >
+      <RunRow {...rowProps(family.run)} orphan={family.orphan} />
+      {subflowList(family)}
+    </li>
+  )
+  const subflowList = (family: Family): ReactNode => {
+    const subflows = subflowsOf(family)
+    if (!subflows.length) return null
+    const blocks = Math.min(BLOCKS, Math.max(...subflows.map(s => s.rounds.length)))
 
-    return [
-      <li key={family.run.id}>
-        <RunRow
-          {...rowProps(family.run)}
-          family={size ? { size, open, onToggle: () => setFolds(o => ({ ...o, [family.run.id]: !open })) } : undefined}
-          orphan={family.orphan}
-        />
-      </li>,
-      ...(open ? flatten(family) : []).map(c => (
-        <li key={c.run.id} className={GUIDE[c.depth]}><ChildRow {...rowProps(c.run)} depth={c.depth} /></li>
-      )),
-    ]
+    return (
+      <ul className={family.depth ? "pl-3" : "pb-2 pl-9.5"}>
+        {subflows.map(subflow => (
+          <li key={subflow.key}>
+            <SubflowLine subflow={subflow} name={flowNames[subflow.flowId] ?? subflow.flowId} blocks={blocks} selected={selected} now={now} onSelect={onSelect} />
+            {/* Picking Runs to compare needs a row for each round, to tick. */}
+            {onTick && (
+              <ul className="mb-1 ml-2 border-l border-base-content/20">
+                {subflow.rounds.map(c => (
+                  <li key={c.run.id}>
+                    <RoundRow {...rowProps(c.run)} name={roundName(c.run, subflow.items)} depth={c.depth} />
+                    {subflowList(c)}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    )
   }
 
   return (
@@ -109,11 +115,11 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter
         <div className="min-h-0 flex-1 overflow-y-auto">
           {(active.length > 0 || !narrowed) && (
             <Section title="In progress" count={active.length}>
-              {active.length ? <ul>{active.flatMap(row)}</ul> : <p className="px-3 pb-2 text-sm text-base-content/50">No Runs in progress</p>}
+              {active.length ? <ul>{active.map(row)}</ul> : <p className="px-3 pb-2 text-sm text-base-content/50">No Runs in progress</p>}
             </Section>
           )}
           <Section title="Ended" count={ended.length} loading={narrowed && loadingMore}>
-            <ul>{ended.slice(0, limit).flatMap(row)}</ul>
+            <ul>{ended.slice(0, limit).map(row)}</ul>
             {narrowed && !ended.length && !loadingMore && !more && (
               <p className="flex flex-col items-center gap-2 px-3 py-8 text-sm text-base-content/50"><SearchX className="size-6" aria-hidden />No Runs match</p>
             )}
@@ -252,19 +258,22 @@ type Tick = { side: number; onTick(runId: string): void }
 // Full class strings, so Tailwind sees them whole; A and B keep the colours the compare view gives them.
 export const SIDE_BADGE = ["badge badge-xs badge-primary font-mono", "badge badge-xs badge-secondary font-mono"] as const
 
-// Full class strings, so Tailwind sees them whole: a child Run's indent and guide line, by depth.
-const GUIDE = ["", "ml-5 border-l border-base-300", "ml-9 border-l border-base-300"] as const
+// Full class strings, so Tailwind sees them whole.
+const TONE_TEXT: Record<Tone, string> = { going: "text-info", waiting: "text-warning", good: "text-success", again: "text-warning", bad: "text-error", idle: "text-base-content/50" }
+const TONE_FILL: Record<Tone, string> = { going: "bg-info animate-pulse", waiting: "bg-warning animate-pulse", good: "bg-success", again: "bg-warning", bad: "bg-error", idle: "bg-base-content/40" }
 
 type RowProps = { run: RunSummary; flowName: string; selected: boolean; now: number; onSelect(runId: string): void; onStopped?: () => void; tick?: Tick }
 
 // The row's frame: compare tick, the button that selects the Run, then Stop and Retry; a div, as a button can't hold another.
-function RowFrame({ run, flowName, selected, onSelect, onStopped, tick, before, after, depth, children }: RowProps & { before?: ReactNode; after?: ReactNode; depth?: number; children: ReactNode }) {
+function RowFrame({ run, flowName, selected, onSelect, onStopped, tick, after, depth, children }: RowProps & { after?: ReactNode; depth?: number; children: ReactNode }) {
   return (
     <div
-      // The selected Run keeps a primary edge, so it stands out from a hovered one.
-      className={selected
-        ? "flex items-center gap-1 border-l-2 border-primary bg-base-300 pr-2"
-        : "flex items-center gap-1 border-l-2 border-transparent pr-2 hover:bg-base-300/60"}
+      // A round lights up by itself, over its Run's highlight; a Run's is on its list item.
+      className={!depth
+        ? "flex items-center gap-1 pr-2"
+        : selected
+          ? "flex items-center gap-1 border-l-2 border-primary bg-base-300 pr-2"
+          : "flex items-center gap-1 border-l-2 border-transparent pr-2 hover:bg-base-content/10"}
     >
       {tick && (
         <input
@@ -276,7 +285,6 @@ function RowFrame({ run, flowName, selected, onSelect, onStopped, tick, before, 
           aria-label={`Tick ${run.subject ?? run.id} to compare`}
         />
       )}
-      {before}
       <button
         type="button"
         className={depth ? "flex min-w-0 flex-1 items-start gap-2 py-1 pl-2 text-left" : "flex min-w-0 flex-1 items-start gap-2 py-2 pl-3 text-left"}
@@ -298,9 +306,7 @@ function TickLabel({ run, tick }: { run: RunSummary; tick?: Tick }) {
   return tick && tick.side >= 0 ? <span className={SIDE_BADGE[tick.side]} data-tick-label={run.id}>{tick.side ? "B" : "A"}</span> : null
 }
 
-type FamilyFold = { size: number; open: boolean; onToggle(): void }
-
-function RunRow({ family, orphan, ...props }: RowProps & { family?: FamilyFold; orphan?: true }) {
+function RunRow({ orphan, ...props }: RowProps & { orphan?: true }) {
   const { run, flowName, now, onSelect, tick } = props
   // A scheduled Run is about nothing but its Flow, so its schedule goes below, in words.
   const cron = run.subject?.startsWith("cron ") ? run.subject.slice("cron ".length) : undefined
@@ -314,16 +320,10 @@ function RunRow({ family, orphan, ...props }: RowProps & { family?: FamilyFold; 
     run.status === "stopped" ? run.reason : undefined,
   ].filter(Boolean)
   const going = isActive(run)
-  const Chevron = family?.open ? ChevronDown : ChevronRight
 
   return (
     <RowFrame
       {...props}
-      before={family && (
-        <button type="button" className="btn btn-ghost btn-xs btn-square -mr-2 ml-1" data-fold={run.id} aria-expanded={family.open} aria-label={family.open ? "Fold its child Runs" : "Unfold its child Runs"} onClick={family.onToggle}>
-          <Chevron className="size-3.5" aria-hidden />
-        </button>
-      )}
       after={orphan && run.parent && (
         <button type="button" className="btn btn-ghost btn-xs btn-square" data-parent-link={run.id} title={`Open its parent Run ${shortId(run.parent.runId)}`} aria-label="Open its parent Run" onClick={() => onSelect(run.parent!.runId)}>
           <CornerLeftUp className="size-3.5" aria-hidden />
@@ -336,7 +336,6 @@ function RunRow({ family, orphan, ...props }: RowProps & { family?: FamilyFold; 
           <span className="flex min-w-0 flex-1 items-center gap-1">
             {orphan && <Workflow className="size-3.5 shrink-0 text-base-content/50" aria-label="Child Run" />}
             <span className="block min-w-0 truncate text-sm" title={title}>{title}</span>
-            {family && <span className="badge badge-xs badge-ghost shrink-0 gap-0.5" data-family-size={run.id} title={`${family.size} child Runs`}><Workflow className="size-3" aria-hidden />{family.size}</span>}
           </span>
           {!going && run.spentUsd ? <span className="shrink-0 font-mono text-xs">{usd(run.spentUsd)}</span> : null}
         </span>
@@ -357,29 +356,65 @@ function RunRow({ family, orphan, ...props }: RowProps & { family?: FamilyFold; 
   )
 }
 
-// A child Run under its parent, smaller: its Flow and round, then its outcome, duration and spend on one line.
-function ChildRow({ depth, ...props }: RowProps & { depth: number }) {
-  const { run, flowName, now, tick } = props
+// As many blocks as the line has room for; older rounds are counted in place of the first.
+const BLOCKS = 8
+
+// A block and its gap, in px, so every subflow of a Run gives its blocks the same room and their outcomes line up.
+const BLOCK = 15
+
+type SubflowProps = { subflow: Subflow; name: string; blocks: number; selected?: string; now: number; onSelect(runId: string): void }
+
+// A subflow under its Run: its name, how it last went and a block per round, which opens that round.
+function SubflowLine({ subflow: { key, rounds, items }, name, blocks, selected, now, onSelect }: SubflowProps) {
+  const [pointed, setPointed] = useState<string>()
+  const point = rounds.find(r => r.run.id === pointed)?.run
+  const run = point ?? rounds.at(-1)!.run
+  const shown = rounds.length > BLOCKS ? rounds.slice(1 - BLOCKS) : rounds
+  const outcome = run.outcome ?? run.status
+
+  return (
+    <div className="flex h-7 items-center gap-2 pr-2 text-xs" data-subflow={key}>
+      <span className="flex min-w-0 flex-1 items-center gap-1.5">
+        <Workflow className="size-3.5 shrink-0 text-base-content/50" aria-hidden />
+        <span className="min-w-12 truncate text-base-content/90" title={name}>{name}</span>
+        <span className={`ml-auto truncate ${point ? "min-w-0" : "max-w-40 shrink-0"} ${TONE_TEXT[toneOf(run)]}`} title={outcome}>{outcome}</span>
+        {point && <span className="shrink-0 text-base-content/60 tabular-nums">{figures(point, now).join(" · ")}</span>}
+      </span>
+      <span className="flex shrink-0 items-center gap-[3px]" style={{ width: blocks * BLOCK }} onMouseLeave={() => setPointed(undefined)}>
+        {shown.length < rounds.length && <span className="w-3 text-[10px] text-base-content/60" title={`${rounds.length - shown.length} earlier`}>+{rounds.length - shown.length}</span>}
+        {shown.map(({ run: r }) => {
+          const label = [roundName(r, items), r.outcome ?? r.status, ...figures(r, now)].join(" · ")
+
+          return (
+            <button key={r.id} type="button" className="group grid h-6 w-3 cursor-pointer place-items-center" data-block={r.id} data-tone={toneOf(r)} aria-label={label} title={label} onMouseEnter={() => setPointed(r.id)} onFocus={() => setPointed(r.id)} onBlur={() => setPointed(undefined)} onClick={() => onSelect(r.id)}>
+              <span className={`h-3.5 w-full rounded-xs group-hover:outline-2 group-hover:outline-base-content/60 ${r.id === selected ? "outline-2 outline-primary" : ""} ${TONE_FILL[toneOf(r)]}`} />
+            </button>
+          )
+        })}
+      </span>
+    </div>
+  )
+}
+
+function figures(run: RunSummary, now: number): string[] {
   const duration = runDurationMs(run, now)
-  const round = roundOf(run)
-  const meta = [
-    run.outcome,
-    duration === undefined ? undefined : formatDuration(duration),
-    run.spentUsd === undefined ? undefined : usd(run.spentUsd),
-  ].filter(Boolean)
+
+  return [duration === undefined ? undefined : formatDuration(duration), run.spentUsd ? usd(run.spentUsd) : undefined].filter(f => f !== undefined)
+}
+
+// One round of a subflow, on one line: its outcome, duration and spend.
+function RoundRow({ name, depth, ...props }: RowProps & { name: string; depth: number }) {
+  const { run, now, tick } = props
+  const outcome = run.outcome ?? run.status
 
   return (
     <RowFrame {...props} depth={depth}>
-      <StatusMark status={run.status} small />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1">
-          <span className="block min-w-0 truncate text-xs" title={flowName}>{flowName}</span>
-          {round && <span className="badge badge-xs badge-soft shrink-0">round {round}</span>}
-        </span>
-        <span className="flex items-center gap-1 truncate text-xs text-base-content/50" title={new Date(run.startedAt).toLocaleString()}>
-          <TickLabel run={run} tick={tick} />
-          <span className="block truncate">{meta.join(" · ")}</span>
-        </span>
+      <StatusMark status={run.status} again={toneOf(run) === "again"} small />
+      <span className="flex min-w-0 flex-1 items-center gap-2 text-xs" title={new Date(run.startedAt).toLocaleString()}>
+        <TickLabel run={run} tick={tick} />
+        <span className="shrink-0">{name}</span>
+        <span className={`min-w-0 truncate ${TONE_TEXT[toneOf(run)]}`} title={outcome}>{outcome}</span>
+        <span className="ml-auto shrink-0 text-base-content/60 tabular-nums">{figures(run, now).join(" · ")}</span>
       </span>
     </RowFrame>
   )
@@ -411,7 +446,7 @@ function RunSpend({ run }: { run: RunSummary }) {
 const MARK = "mt-0.5 size-4 shrink-0"
 const SMALL_MARK = "mt-0.5 size-3.5 shrink-0"
 
-function StatusMark({ status, small = false }: { status: string; small?: boolean }) {
+function StatusMark({ status, small = false, again = false }: { status: string; small?: boolean; again?: boolean }) {
   const label = { role: "img", "aria-label": status } as const
   const MARK_SIZE = small ? SMALL_MARK : MARK
 
@@ -419,7 +454,7 @@ function StatusMark({ status, small = false }: { status: string; small?: boolean
     case "running": return <span className={small ? "loading loading-spinner mt-0.5 size-3.5 shrink-0 text-info" : "loading loading-spinner mt-0.5 size-4 shrink-0 text-info"} {...label} />
     // A person's turn, so it takes the one colour that asks for attention.
     case "waiting": return <CircleUser className={`${MARK_SIZE} text-warning`} {...label} />
-    case "succeeded": return <CircleCheck className={`${MARK_SIZE} text-success`} {...label} />
+    case "succeeded": return again ? <RefreshCw className={`${MARK_SIZE} text-warning`} {...label} /> : <CircleCheck className={`${MARK_SIZE} text-success`} {...label} />
     case "failed": return <CircleX className={`${MARK_SIZE} text-error`} {...label} />
     case "stuck": return <CircleAlert className={`${MARK_SIZE} text-base-content/50`} {...label} />
     default: return <CircleStop className={`${MARK_SIZE} text-base-content/50`} {...label} />

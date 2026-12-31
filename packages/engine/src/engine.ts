@@ -10,6 +10,7 @@ import { sessionTotalOf } from "./session-cost.ts"
 import { AgentSlots } from "./slots.ts"
 import { RunState, endOf, failureKindOf, limitReason, workspaceOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
+import { ProtectedCommits } from "./protected-commits.ts"
 
 // "let-go" is a run its engine stopped driving without finishing it: it stays running in the log for the next engine.
 export type RunOutcome = { status: RunStatus | "waiting" | "let-go"; reason?: string }
@@ -595,8 +596,15 @@ export class Engine {
       const ctx = { runId: state.runId, visit, data: state.data(), edges: edgesOut(state.flow, node.id), workspace: state.workspace!.path, shared: state.workspace!.type === "shared", policy: state.policyInForce, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id) ?? this.carriedSession(state, node.id), sessionTotalUsd: (sessionId: string) => this.sessionTotal(state, node.id, sessionId), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
 
       const scope = this.options.nodeScope?.(state.runId, node.id)
+      // Any Node in a worktree the Run owns, as a script may commit too; a shared folder is a person's, and their commits are theirs.
+      const ws = state.workspace!
+      const commits = ws.type === "worktree" ? ProtectedCommits.take(ws.path, state.policyInForce.protect, { base: ws.baseCommit, baseRef: ws.baseRef, branch: ws.branch, kind: failureKindOf(node.type) }) : undefined
+      // A protected commit already on the branch is one the Node can't clear, so it fails before anything is spent on it.
+      const already = commits?.check({ kind: "finished", output: undefined })
+      if (already?.kind === "failed") return already
+      const result = await (scope ? scope(() => executor.run(handed, ctx, signal)) : executor.run(handed, ctx, signal))
 
-      return await (scope ? scope(() => executor.run(handed, ctx, signal)) : executor.run(handed, ctx, signal))
+      return commits ? commits.check(result) : result
     } catch (err) {
       return { kind: "failed", reason: (err as Error).message, cause: failureKindOf(node.type) }
     }
