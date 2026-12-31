@@ -2,7 +2,7 @@
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { Flow, type Issue } from "@fl0/graph"
+import { Flow, validateFlow, type Issue } from "@fl0/graph"
 import type { FlowSummary } from "../lib/api.ts"
 import { emptyFlow, useFlowDraft, type FlowDraft } from "../lib/draft.ts"
 import type { Selection } from "./Inspector.tsx"
@@ -67,8 +67,12 @@ describe("the Flow panel of a Subflow", () => {
     await click("Subflow")
     expect(draft.flow).toMatchObject({ kind: "subflow", outputs: [] })
     expect(host.querySelector("[data-outputs]")).not.toBeNull()
+    await click("Add output")
     await click("Flow")
-    expect(draft.flow.kind).toBeUndefined()
+    expect(draft.flow).not.toHaveProperty("kind")
+    expect(draft.flow).not.toHaveProperty("outputs")
+    const result = validateFlow(draft.flow)
+    expect(result.ok ? [] : result.issues.filter(i => i.path.startsWith("outputs") || i.path === "kind")).toEqual([])
   })
 
   it("sums up the trigger's inputs, and selects the trigger", async () => {
@@ -121,6 +125,20 @@ describe("a subflow Node's Inspector", () => {
 
     await click("Remove input stale")
     expect((draft.flow.nodes[1] as { input?: Record<string, string> }).input).toEqual({ dryRun: "true" })
+  })
+
+  it("with each and no input, hands each item over and asks for no key", async () => {
+    const each = { ...parent, nodes: [parent.nodes[0]!, { ...parent.nodes[1]!, each: "trigger.prs", input: undefined }] } as Flow
+    await render(each, { kind: "node", id: "review" })
+    expect(host.querySelector("[data-missing]")).toBeNull()
+    expect(host.textContent).toContain("Each item is passed to PR review as its input")
+  })
+
+  it("with each, removing the last key goes back to handing each item over", async () => {
+    const each = { ...parent, nodes: [parent.nodes[0]!, { ...parent.nodes[1]!, each: "trigger.prs", input: { stale: "x" } }] } as Flow
+    await render(each, { kind: "node", id: "review" })
+    await click("Remove input stale")
+    expect((draft.flow.nodes[1] as { input?: unknown }).input).toBeUndefined()
   })
 
   it("lists what it returns, with the path a parent reads", async () => {

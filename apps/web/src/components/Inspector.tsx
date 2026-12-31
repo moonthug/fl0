@@ -184,7 +184,7 @@ function FlowSettings({ flow, flowIds, issues, update, subflows, onSelect }: Flo
         <fieldset className="fieldset">
           <legend className="fieldset-legend">Kind</legend>
           <div role="group" className="join">
-            <button type="button" className={`btn join-item btn-xs ${subflow ? "" : "btn-active"}`} aria-pressed={!subflow} aria-label="Flow" onClick={() => subflow && update({ kind: undefined })}>Flow</button>
+            <button type="button" className={`btn join-item btn-xs ${subflow ? "" : "btn-active"}`} aria-pressed={!subflow} aria-label="Flow" onClick={() => subflow && update({ kind: undefined, outputs: undefined })}>Flow</button>
             <button type="button" className={`btn join-item btn-xs gap-1 ${subflow ? "btn-active" : ""}`} aria-pressed={subflow} aria-label="Subflow" onClick={() => !subflow && update({ kind: "subflow", outputs: flow.outputs ?? [] })}><SubflowMark className="size-3" />Subflow</button>
           </div>
           <p className="label whitespace-normal">{subflow ? "Run only by another Flow's subflow Node, or a Test run." : "Started by its trigger."}</p>

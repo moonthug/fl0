@@ -28,9 +28,13 @@ export function SubflowNodeFields({ node, subflows, templates, issues, onChange 
   const setInput = (key: string, value: string | undefined) => {
     const { [key]: _, ...rest } = input
     const drop = value === undefined || (value === "" && declared.some(d => d.key === key))
-    onChange({ input: drop ? rest : { ...input, [key]: value } })
+    const next = drop ? rest : { ...input, [key]: value }
+    // With each, no input hands each item over whole, so the last key removed goes back to that.
+    onChange({ input: node.each !== undefined && !Object.keys(next).length ? undefined : next })
   }
-  const missing = declared.filter(d => d.required && !input[d.key])
+  // With each and no input, the run checks each item against the inputs, as validate does.
+  const forwarding = node.each !== undefined && node.input === undefined
+  const missing = forwarding ? [] : declared.filter(d => d.required && !input[d.key])
 
   return (
     <>
@@ -53,6 +57,7 @@ export function SubflowNodeFields({ node, subflows, templates, issues, onChange 
 
       <fieldset className="fieldset">
         <legend className="fieldset-legend">Input</legend>
+        {forwarding && <p className="text-xs opacity-60">Each item is passed to {chosen?.name ?? node.flow} as its input; fill a key below to map it instead.</p>}
         {chosen && !declared.length && !extra.length && <p className="text-xs opacity-60">{chosen.name} takes no inputs.</p>}
         {declared.map(d => (
           <div key={d.key} data-subflow-input={d.key} className="flex flex-col gap-0.5">

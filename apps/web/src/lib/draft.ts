@@ -189,7 +189,9 @@ export type FlowPatch = Partial<Pick<Flow, "id" | "name" | "policy" | "workspace
 export function updateFlow(flow: Flow, patch: FlowPatch): Flow {
   const changed = (Object.keys(patch) as (keyof FlowPatch)[]).some(k => JSON.stringify(patch[k]) !== JSON.stringify(flow[k]))
 
-  return changed ? { ...flow, ...patch } : flow
+  if (!changed) return flow
+  // An undefined value removes the key, so a Flow made a Flow again saves without kind or outputs.
+  return Object.fromEntries(Object.entries({ ...flow, ...patch }).filter(([, v]) => v !== undefined)) as Flow
 }
 
 export function moveNode(flow: Flow, id: string, x: number, y: number): Flow {
