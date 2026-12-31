@@ -295,7 +295,8 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
     const outputs = outputsCard(draft.flow, sizeOf)
 
     return {
-      nodes: [...nodes.map((n): CanvasNode => ({ ...n, selected: picked.nodes.has(n.id), measured: measured.get(n.id) })), ...(outputs ? [outputs] : [])],
+      // The card gets its measured size too, or the canvas hides it again each time this view is rebuilt.
+      nodes: [...nodes, ...(outputs ? [outputs] : [])].map((n): CanvasNode => ({ ...n, selected: picked.nodes.has(n.id), measured: measured.get(n.id) })),
       edges: edges.map(e => (picked.edges.has(e.id) ? { ...e, selected: true, markerEnd: SELECTED_ARROW } : e)),
     }
   }, [draft.flow, marked, picked, measured])

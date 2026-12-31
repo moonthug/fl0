@@ -29,7 +29,7 @@ export function outputsCard(flow: Flow, sizeOf: (n: FlowNode) => Size = estimate
   const last = flow.nodes.reduce<FlowNode | undefined>((far, n) => (!far || n.x + sizeOf(n).width > far.x + sizeOf(far).width ? n : far), undefined)
   const position = last ? { x: last.x + sizeOf(last).width + OUTPUTS_GAP, y: last.y } : { x: 0, y: 0 }
 
-  return { id: OUTPUTS_ID, type: "outputs", position, data: { outputs: flow.outputs ?? [] }, draggable: false, deletable: false, connectable: false }
+  return { id: OUTPUTS_ID, type: "outputs", position, data: { outputs: flow.outputs ?? [] }, draggable: false, selectable: false, deletable: false, connectable: false }
 }
 // The marker the run's failure edge leaves from: not a node of the Flow, so it can't be moved, selected or deleted.
 export type RunNode = Node<Record<string, never>, "run">

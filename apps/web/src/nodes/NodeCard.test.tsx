@@ -638,7 +638,7 @@ describe("a Subflow on the canvas", () => {
 
   it("has an Outputs card only for a Subflow", () => {
     const flow = { ...emptyFlow([], "subflow"), outputs: [{ key: "approved", type: "boolean" as const, value: "" }] }
-    expect(outputsCard(flow)).toMatchObject({ id: OUTPUTS_ID, type: "outputs", data: { outputs: flow.outputs }, draggable: false, deletable: false })
+    expect(outputsCard(flow)).toMatchObject({ id: OUTPUTS_ID, type: "outputs", data: { outputs: flow.outputs }, draggable: false, deletable: false, selectable: false })
     expect(outputsCard(emptyFlow())).toBeUndefined()
   })
 })

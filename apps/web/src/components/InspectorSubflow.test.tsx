@@ -151,11 +151,22 @@ describe("a subflow Node's Inspector", () => {
     expect(host.textContent).toContain("Each item is passed to PR review as its input")
   })
 
-  it("with each, removing the last key goes back to handing each item over", async () => {
+  it("with each, removing the last key keeps an empty input, and handing each item over is its own choice", async () => {
     const each = { ...parent, nodes: [parent.nodes[0]!, { ...parent.nodes[1]!, each: "trigger.prs", input: { stale: "x" } }] } as Flow
     await render(each, { kind: "node", id: "review" })
     await click("Remove input stale")
+    expect((draft.flow.nodes[1] as { input?: unknown }).input).toEqual({})
+    expect(host.textContent).not.toContain("Each item is passed to PR review as its input")
+
+    await click("Pass each item as its input")
     expect((draft.flow.nodes[1] as { input?: unknown }).input).toBeUndefined()
+    expect(host.textContent).toContain("Each item is passed to PR review as its input")
+    expect(host.querySelector("[aria-label='Pass each item as its input']")).toBeNull()
+  })
+
+  it("without each, offers no choice to pass each item over", async () => {
+    await render(parent, { kind: "node", id: "review" })
+    expect(host.querySelector("[aria-label='Pass each item as its input']")).toBeNull()
   })
 
   it("lists what it returns, with the path a parent reads", async () => {
