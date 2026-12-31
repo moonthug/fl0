@@ -1107,7 +1107,7 @@ describe("a ticket that stacks on its blocker's open PR", () => {
     const s = stack(105, () => [pr()])
     const queue = await s.queue()
 
-    expect(queue.ready).toEqual([{ key: "TST-2", title: "stacks", url: "https://plan.example.com/browse/TST-2", stacksOn: { key: "TST-1", url: "https://plan.example.com/browse/TST-1", pr: 15 } }])
+    expect(queue.ready).toEqual([{ key: "TST-2", title: "stacks", url: "https://plan.example.com/browse/TST-2", stacksOn: { key: "TST-1", url: "https://plan.example.com/browse/TST-1", pr: 15, prUrl: "https://github.com/acme/widgets/pull/15" } }])
     expect(queue.skipped).toEqual([])
     expect(s.heads).toEqual(["fl0/tst-1"])
   })
