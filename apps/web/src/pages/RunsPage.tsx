@@ -5,6 +5,7 @@ import { RunDetail } from "../components/RunDetail.tsx"
 import { RunCompare } from "../components/RunCompare.tsx"
 import { PageHeader } from "../components/PageHeader.tsx"
 import { RunList, SIDE_BADGE } from "../components/RunList.tsx"
+import { ResumingProvider } from "../lib/resuming.tsx"
 import { api, type FlowSummary } from "../lib/api.ts"
 import type { Part } from "../lib/attempts.ts"
 import type { LogsFilter, RunsFilter, RunTab } from "../lib/route.ts"
@@ -144,6 +145,7 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
   )
 
   return (
+    <ResumingProvider flows={flows}>
     <div className="flex h-screen flex-col">
       <PageHeader nav={nav} />
 
@@ -167,5 +169,6 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
         </section>
       </main>
     </div>
+    </ResumingProvider>
   )
 }

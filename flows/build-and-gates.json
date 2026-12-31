@@ -2,7 +2,16 @@
   "id": "build-and-gates",
   "name": "Build and pass the gates",
   "description": "Builds a ticket test-first in its parent's worktree, and builds again with the gates' output until typecheck, tests and validate pass, at most three times more. A test file that fails is first rerun once on its own, so a timing failure under load costs no build.",
-  "version": 1,
+  "version": 2,
+  "kind": "subflow",
+  "outputs": [
+    {
+      "key": "built",
+      "type": "object",
+      "description": "What the last build did: its summary, the files it changed and the ids of the findings it fixed.",
+      "value": "{{nodes.build.output}}"
+    }
+  ],
   "policy": {
     "budgetUsd": 25,
     "minNodeUsd": 1,
@@ -32,7 +41,39 @@
       "join": "any",
       "type": "trigger",
       "source": "manual",
-      "config": {}
+      "config": {},
+      "inputs": [
+        {
+          "key": "issue",
+          "type": "object",
+          "required": true,
+          "description": "The ticket: its key, title, description and comments."
+        },
+        {
+          "key": "plan",
+          "type": "string",
+          "required": false,
+          "description": "Triage's plan for the builder."
+        },
+        {
+          "key": "answer",
+          "type": "string",
+          "required": false,
+          "description": "The last answer to a question triage asked."
+        },
+        {
+          "key": "openFindings",
+          "type": "string",
+          "required": false,
+          "description": "What the pull request still asked for before this Run, in Markdown."
+        },
+        {
+          "key": "review",
+          "type": "object",
+          "required": false,
+          "description": "The Review the PR Subflow's outputs, once a review has sent the change back."
+        }
+      ]
     },
     {
       "id": "build",
@@ -41,7 +82,7 @@
       "y": 112,
       "join": "any",
       "type": "agent",
-      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nIf triage asked a question, the last answer: {{trigger.answer}}\n\nTriage plan: {{trigger.plan}}\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Rework it as the review asks, on top of what is already there.\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nStill open on the pull request from before this Run, each with an `id`; fix them unless the ticket's comments say otherwise, and treat the Second opinion (ChatGPT)'s as advisory:\n{{trigger.openFindings}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{trigger.review.post-review.findings}}\nCode and tests: {{trigger.review.post-code.findings}}\nSecond opinion (ChatGPT), advisory: fix what you agree with, and leave the rest: {{trigger.review.post-gpt.findings}}\nIn the browser: {{trigger.review.post-browser.findings}}\nIts marked screenshots, to look at with Read: {{trigger.review.browser-review.screenshots}}\n\nIn `fixed`, list the id of every finding above, or in a comment on the ticket, that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
+      "prompt": "Build ticket {{trigger.issue.key}} of fl0, test first, in your working directory. Leave committing and pushing to the Flow.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nIf triage asked a question, the last answer: {{trigger.answer}}\n\nTriage plan: {{trigger.plan}}\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`). The latest such review asks for changes to it, and where it differs from the description, it wins. Rework it as the review asks, on top of what is already there.\n\nIf the gates failed last time, their output: {{nodes.gates.output.stdout}}\n\nStill open on the pull request from before this Run, each with an `id`; fix them unless the ticket's comments say otherwise, and treat the Second opinion (ChatGPT)'s as advisory:\n{{trigger.openFindings}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{trigger.review.findings.ticket}}\nCode and tests: {{trigger.review.findings.code}}\nSecond opinion (ChatGPT), advisory: fix what you agree with, and leave the rest: {{trigger.review.findings.gpt}}\nIn the browser: {{trigger.review.findings.browser}}\nIts marked screenshots, to look at with Read: {{trigger.review.findings.screenshots}}\n\nIn `fixed`, list the id of every finding above, or in a comment on the ticket, that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time, even when this round changed little. Leave out what you did this round and notes to the Flow.",
       "skills": [
         "tdd",
         "fl0-done"

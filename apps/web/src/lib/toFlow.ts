@@ -69,20 +69,20 @@ export function toFlow(
 
   // Worked out from positions on every draw, so the no port follows its target as nodes move.
   const handles = (edge: FlowEdge): Pick<Edge, "sourceHandle" | "targetHandle"> => {
-    // The run's edge comes up from under its target (see RunEdge), so it shares no path with the edges entering from the left.
-    if (edge.from === RUN_SOURCE) return { targetHandle: "loop-in" }
+    // Every edge enters on the left, one that runs back and the run's failure edge included.
+    const targetHandle = "in"
+    if (edge.from === RUN_SOURCE) return { targetHandle }
     const from = byId.get(edge.from)
     const port = drawnPort(edge, flow)
     const back = runsBack(edge.from, edge.to)
-    const targetHandle = back ? "loop-in" : "in"
     if (!from || port === undefined) return { targetHandle }
     if (from.type === "decision" && !isSwitch(from) && port === "no" && edge.from !== edge.to) {
       const to = byId.get(edge.to)
       // A no target in the decision's own column sits above or below it, even when snapping has nudged it left.
       const noLoop = back && to !== undefined && to.x + sizeOf(to).width / 2 < from.x
-      if (noLoop || !to) return { sourceHandle: "no", targetHandle: noLoop ? "loop-in" : "in" }
+      if (noLoop || !to) return { sourceHandle: "no", targetHandle }
 
-      return { sourceHandle: noSide(centreY(from), centreY(to)) === "top" ? NO_TOP : "no", targetHandle: "in" }
+      return { sourceHandle: noSide(centreY(from), centreY(to)) === "top" ? NO_TOP : "no", targetHandle }
     }
     return { sourceHandle: back ? backHandle(from, port) : port, targetHandle }
   }
@@ -161,7 +161,7 @@ export function toFlow(
       id: edge.id,
       source: edge.from,
       target: edge.to,
-      // Backward edges (retry loops) leave and enter underneath, so they don't sit on top of the forward edge.
+      // Backward edges (retry loops) leave underneath, so they don't sit on top of the forward edge.
       ...handles(edge),
       type,
       // Loop, bend and run edges round their own corners, by the same radius.

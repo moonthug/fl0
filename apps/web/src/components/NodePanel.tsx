@@ -5,6 +5,7 @@ import { useAttemptLog } from "../lib/useAttemptLog.ts"
 import { asTranscript, fetchAttempts, firstPart, processRows, type Attempt, type Outcome, type Part } from "../lib/attempts.ts"
 import { nodeIn } from "./NodeName.tsx"
 import { TypeChip } from "./TypeChip.tsx"
+import { typeName } from "../nodes/typeName.ts"
 import { InputPart } from "./node-panel/InputPart.tsx"
 import { OutputPart } from "./node-panel/OutputPart.tsx"
 import { ProcessPart } from "./node-panel/ProcessPart.tsx"
@@ -155,7 +156,7 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
       <header className="flex flex-wrap items-center gap-3 border-b border-base-300 px-3 py-2">
         <TypeChip type={type} />
         <span className="font-semibold">{label}</span>
-        <span className="text-sm opacity-60">{type}</span>
+        <span className="text-sm opacity-60">{typeName(type)}</span>
         {attempts.length > 1 && (
           <div role="group" aria-label="Attempt" className="join">
             {attempts.map((a, i) => (

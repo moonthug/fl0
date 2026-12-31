@@ -44,6 +44,7 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkLoops(flow),
     ...checkTemplates(flow, context.outputs),
     ...checkBranch(flow),
+    ...checkRunTitle(flow, context.outputs),
     ...checkSkills(flow, context.skills),
     ...checkProviderTools(flow),
     ...checkAdapters(flow, context.adapters),
@@ -616,6 +617,19 @@ function checkBranch({ workspace }: Flow): Issue[] {
   return templateRefs(workspace.branch)
     .filter(ref => !isBranchRef(ref))
     .map(ref => ({ path: "workspace.branch", message: `a branch can only use {{trigger.…}} and {{run.id}}, not {{${ref}}}` }))
+}
+
+// A Run is named as it starts, so its title reads what a branch can, and a field no trigger declares would always be blank.
+function checkRunTitle(flow: Flow, outputs?: OutputCatalog): Issue[] {
+  const reads = referenceReader(flow, outputs)
+
+  return templateRefs(flow.runTitle ?? "").flatMap(ref => {
+    const message = isBranchRef(ref)
+      ? reads(ref.split("."), `{{${ref}}}`, "", { arrays: "index" })
+      : `a Run's title can only use {{trigger.…}} and {{run.id}}, not {{${ref}}}`
+
+    return message ? [{ path: "runTitle", message }] : []
+  })
 }
 
 export function outgoing(flow: Flow, nodeId: string): FlowEdge[] {

@@ -33,7 +33,7 @@ export const fl0YamlSchema = z.strictObject({
   chatgpt: z.strictObject({ configDir: pathSetting.optional() }).optional(),
   db: pathSetting.optional(),
   // A path alone names the Flows folder; as an object it can also list the Flows that start switched off (ADR 0023).
-  flows: z.preprocess(v => (typeof v === "string" ? { dir: v } : v), z.strictObject({ dir: pathSetting.optional(), off: z.array(z.string().min(1)).optional() })).optional(),
+  flows: z.preprocess(v => (typeof v === "string" ? { dir: v } : v), z.strictObject({ dir: pathSetting.optional(), off: z.array(z.string().min(1)).optional(), pauseAfterFailures: z.number().int().positive().optional() })).optional(),
   worktrees: pathSetting.optional(),
   // Opaque until adapters declare their settings (FL0-146); each value is mapped onto the FL0_* variable it reads.
   adapters: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
@@ -85,6 +85,8 @@ export class Fl0Config {
     readonly flowsOff: readonly string[] = [],
     // The folder's agent slots, shared by every Run the watcher or server drives.
     readonly agents: AgentsLimits = {},
+    // A Flow is switched off after this many failed Runs in a row, unless its policy sets its own (ADR 0034).
+    readonly flowsPauseAfterFailures?: number,
   ) {}
 
   // No folder and nothing set, for a command that reads the folder itself.
@@ -117,7 +119,7 @@ export class Fl0Config {
       settings.push({ name: APP_ID, value: app.id, source: MACHINE_FILE }, { name: APP_KEY, value: expandPath(app.keyFile, fl0Home, home), source: MACHINE_FILE })
     }
 
-    return new Fl0Config(folder, file, envFile, settings, yaml.limits ?? {}, yaml.flows?.off ?? [], yaml.agents ?? {})
+    return new Fl0Config(folder, file, envFile, settings, yaml.limits ?? {}, yaml.flows?.off ?? [], yaml.agents ?? {}, yaml.flows?.pauseAfterFailures)
   }
 
   // Sets what the environment doesn't already have, so paths.ts, the adapters and every Agent SDK call read it as before.

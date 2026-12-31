@@ -64,6 +64,9 @@ export function stretch(line: readonly Point[], index: number): (p: Point) => Po
   }
 }
 
+// How far left of a Node a line comes up to its in port, where it would otherwise reach it through the Node.
+export const ENTRY = 32
+
 const across = (end: End) => end.side === Position.Left || end.side === Position.Right
 
 // The line through an edge's saved points with every turn square: it leaves and enters square to its Nodes, wherever they have moved to.
@@ -76,7 +79,9 @@ export function squared(source: End, points: readonly Point[], target: End): Poi
     // Out of its Node first, and into the other last; between two points, whichever way it isn't already going.
     const before = line.at(-2)
     const flat = i === 0 ? across(source) : i === stops.length - 1 ? !across(target) : before ? !isHorizontal(before, from) : true
-    if (from.x !== p.x && from.y !== p.y) line.push(flat ? { x: p.x, y: from.y } : { x: from.x, y: p.y })
+    // Points saved when loops entered from below, or a Node moved since, end under it or past it: go round to its left.
+    if (i === stops.length - 1 && target.side === Position.Left && from.x > target.x && !same(from.y, target.y)) line.push({ x: target.x - ENTRY, y: from.y }, { x: target.x - ENTRY, y: target.y })
+    else if (from.x !== p.x && from.y !== p.y) line.push(flat ? { x: p.x, y: from.y } : { x: from.x, y: p.y })
     line.push(p)
   })
 

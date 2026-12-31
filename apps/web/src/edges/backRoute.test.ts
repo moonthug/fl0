@@ -6,10 +6,10 @@ const from = box(640, 0, 192, 192)
 const to = box(0, 0)
 
 describe("backRoutes", () => {
-  it("goes round the switch and under it, clear of both ends", () => {
+  it("goes round the switch, under it and to the left of its target", () => {
     const [points] = backRoutes(from, [{ y: 80, to }], [from, to])
 
-    expect(points).toEqual([{ x: 896, y: 80 }, { x: 896, y: 224 }, { x: 96, y: 224 }])
+    expect(points).toEqual([{ x: 896, y: 80 }, { x: 896, y: 224 }, { x: -32, y: 224 }])
   })
 
   it("nests the lanes, the top row's outermost, so none crosses another", () => {

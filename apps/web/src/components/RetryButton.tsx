@@ -9,6 +9,7 @@ import { announceRetry } from "../lib/useRun.ts"
 import { NodeSelect } from "./IconSelect.tsx"
 import { nodeIn, NodeName, type NamedNode } from "./NodeName.tsx"
 import { NodeStack } from "./NodeStack.tsx"
+import { refIn } from "../lib/questions.ts"
 
 type Props = {
   run: RunSummary
@@ -62,7 +63,7 @@ function RetryDialog({ run, onClose }: { run: RunSummary; onClose(): void }) {
     return () => { live = false }
   }, [run.id])
 
-  const name = run.subject?.split(" ")[0] ?? `Run ${run.id.slice(0, 8)}`
+  const name = refIn(run.subject) ?? `Run ${run.id.slice(0, 8)}`
 
   return (
     <dialog ref={dialog} className="modal" onClose={onClose} aria-label="Retry the Run">

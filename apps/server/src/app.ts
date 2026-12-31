@@ -5,7 +5,7 @@ import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
 import { HTTPException } from "hono/http-exception"
 import { BadCursor, WatcherLines, openDb, versionSummary, type Db, type FlowVersions, type RunFilter, type RunSummary, type SqliteEventLog } from "@fl0/db"
 import { channelRegistry, endOf, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
-import { SuggestRequest, isSubflow, manualInputs, type AdapterCatalog, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
+import { SuggestRequest, isSubflow, manualInputs, type AdapterCatalog, type Flow, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
 import { attemptLogPage, attemptsOf } from "./attempts.ts"
 import { LogFollower, buildLogs, nodeOutput, parseLogFilter, type LogSources, type NodeInfo } from "./logs.ts"
@@ -117,6 +117,13 @@ function masker(secrets: AppDeps["secrets"] = () => Fl0Config.none().secretValue
   return text => maskSecrets(text, values)
 }
 
+// A Flow's own agents that resume their session; those in a Subflow it runs start afresh with each of its child Runs.
+function resumingIn(flow: Flow): { resuming?: string[] } {
+  const resuming = flow.nodes.flatMap(n => (n.type === "agent" && n.session === "resume" ? [n.label] : []))
+
+  return resuming.length ? { resuming } : {}
+}
+
 // The HTTP API without a listener, so tests drive it with app.request against a temporary flows folder.
 export function createApp({ flows, versions, skills, catalog = {}, channels = channelRegistry(), dir, home, runs, suggest, suggestFlow, secrets, prState = async () => undefined, switches = new FlowSwitch(runs?.db), adapters = {}, version }: AppDeps): Hono {
   const app = new Hono()
@@ -153,7 +160,9 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id, enabled: switches.enabled(e.id), kind: e.ok ? e.flow.kind ?? "flow" : "flow",
       // A Flow without kind may still be a subflow Node's child (ADR 0031), so the editor mustn't take it for an explicit Flow.
       ...(e.ok && e.flow.kind === undefined && { kindless: true }),
-      ...(e.ok && isSubflow(e.flow) && { version: e.flow.version, inputs: manualInputs(e.flow), outputs: e.flow.outputs ?? [], usedBy: usedBy(e.id) }),
+      ...(e.ok && { version: e.flow.version }),
+      ...(e.ok && resumingIn(e.flow)),
+      ...(e.ok && isSubflow(e.flow) && { inputs: manualInputs(e.flow), outputs: e.flow.outputs ?? [], usedBy: usedBy(e.id) }),
     })))
   })
 

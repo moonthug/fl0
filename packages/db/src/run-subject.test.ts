@@ -16,6 +16,14 @@ describe("runSubject", () => {
     expect(runSubject({ firedAt: "2026-12-17T10:15:00Z", cron: "*/15 * * * *" })).toBe("cron */15 * * * *")
   })
 
+  it("takes the title its Flow gave it first, on one line and cut, unless that is blank", () => {
+    const trigger = { issue: { key: "PROJ-1", title: "Log in" } }
+
+    expect(runSubject(trigger, "Nightly\n  report")).toBe("Nightly report")
+    expect(runSubject({}, "word ".repeat(40))).toHaveLength(80)
+    expect(runSubject(trigger, "  ")).toBe("PROJ-1 Log in")
+  })
+
   it("cuts a long title at 80 characters, with an ellipsis", () => {
     const subject = runSubject({ issue: { key: "FL0-1", title: "word ".repeat(40) } })!
 

@@ -50,7 +50,7 @@ describe("a switch on the canvas", () => {
     const { edges } = toFlow(flow())
 
     expect(edges.filter(e => e.source === "verdict").map(e => e.sourceHandle)).toEqual(["good", "retry", "otherwise"])
-    expect(edges.find(e => e.id === "v-retry")).toMatchObject({ type: "bend", targetHandle: "loop-in", data: { limit: 2 } })
+    expect(edges.find(e => e.id === "v-retry")).toMatchObject({ type: "bend", targetHandle: "in", data: { limit: 2 } })
     expect(edges.find(e => e.id === "v-good")).toMatchObject({ type: "smoothstep" })
     expect(handleAt(verdict(flow()), "retry").side).toBe(Position.Right)
   })

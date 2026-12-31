@@ -277,6 +277,7 @@
 .react-flow[data-zoom="far"] .node-text,
 .react-flow[data-zoom="far"] .handle-label,
 .react-flow[data-zoom="far"] .limit-chip,
+.react-flow[data-zoom="far"] .resume-badge,
 .react-flow[data-zoom="far"] .react-flow__edge-textwrapper,
 .react-flow[data-zoom="far"] .run-passes {
   display: none;

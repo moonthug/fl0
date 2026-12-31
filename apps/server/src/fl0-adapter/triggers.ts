@@ -122,7 +122,7 @@ export function fl0Triggers(deps: TriggerDeps) {
   // Both Run triggers: each ending once, never one the listening Flow set going.
   const onRun = <P>(name: string, c: { flow?: string; intervalSec: number }, listener: string | undefined, fire: (payload: P) => Promise<unknown> | undefined, memory: TriggerMemory | undefined, payloadOf: (run: Run) => P | undefined) =>
     watchEndings<P>(name, deps, c.intervalSec, fire, memory ?? processMemory(), ({ log, versions }) => {
-      const show = runShower(versions)
+      const show = runShower({ log, versions })
 
       return {
         offer: run => {

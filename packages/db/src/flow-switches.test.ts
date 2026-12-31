@@ -18,3 +18,16 @@ describe("FlowSwitches", () => {
     expect([...new FlowSwitches(db).all().keys()]).toEqual(["a"])
   })
 })
+
+describe("FlowSwitches runIds", () => {
+  it("keeps the Runs that switched a Flow off, and clears them when it is switched on", () => {
+    const db = openDb(":memory:")
+    const off = new FlowSwitches(db).set("a", false, "fl0 (2 failed Runs in a row)", ["r1", "r2"])
+
+    expect(off.runIds).toEqual(["r1", "r2"])
+    expect(new FlowSwitches(db).get("a")).toEqual(off)
+    expect(new FlowSwitches(db).all().get("a")?.runIds).toEqual(["r1", "r2"])
+    expect(new FlowSwitches(db).set("a", true, "bob", ["r3"]).runIds).toBeUndefined()
+    expect(new FlowSwitches(db).get("a")?.runIds).toBeUndefined()
+  })
+})

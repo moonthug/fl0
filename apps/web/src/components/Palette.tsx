@@ -7,6 +7,7 @@ import { loadPaletteOpen, savePaletteOpen } from "../lib/paletteOpen.ts"
 import { NodeChip } from "../nodes/icons.tsx"
 import { NodeShape } from "../nodes/NodeShape.tsx"
 import { SHAPES, type ShapeKind } from "../nodes/shapes.ts"
+import { typeName } from "../nodes/typeName.ts"
 
 export const NODE_DRAG_TYPE = "application/x-fl0-node"
 
@@ -71,7 +72,7 @@ export function Palette({ onAdd }: { onAdd: (type: NodeType) => void }) {
             }}
             onClick={() => onAdd(type)}
             className={`cursor-grab active:cursor-grabbing ${open ? "" : "justify-center px-1"}`}
-            title={open ? undefined : `${type}: ${blurb[type]}`}
+            title={open ? undefined : `${typeName(type)}: ${blurb[type]}`}
             aria-label={`Add ${type} node`}
           >
             <span className="relative shrink-0" style={SHAPE} data-testid="palette-shape">
@@ -80,7 +81,7 @@ export function Palette({ onAdd }: { onAdd: (type: NodeType) => void }) {
             </span>
             {open && (
               <span className="flex flex-col items-start">
-                <span className="font-semibold">{type}</span>
+                <span className="font-semibold">{typeName(type)}</span>
                 <span className="text-xs opacity-60">{blurb[type]}</span>
               </span>
             )}

@@ -1,4 +1,4 @@
-import type { Edge } from "@xyflow/react"
+import { Position, type Edge } from "@xyflow/react"
 import type { FlowNode } from "@fl0/graph"
 import type { Point } from "../edges/bendPath.ts"
 import { smoothCorners, squared } from "../edges/corners.ts"
@@ -23,5 +23,7 @@ export function runLineOf(edge: Edge, marker: Point, to: FlowNode): Point[] {
   const { points, route } = (edge.data ?? {}) as EdgeData
   const target = handleAt(to, edge.targetHandle!)
 
-  return [marker, ...(points ?? (route ? runPoints(marker, target, route) : [])), target]
+  if (points) return squared({ ...marker, side: Position.Right }, points, target)
+
+  return [marker, ...(route ? runPoints(marker, target, route) : []), target]
 }

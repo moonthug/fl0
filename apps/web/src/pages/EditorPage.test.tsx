@@ -49,7 +49,7 @@ describe("EditorPage", () => {
     ))
   }
 
-  const picker = () => host.querySelector<HTMLSelectElement>("select[aria-label=Flow]")!
+  const picker = () => host.querySelector<HTMLButtonElement>("[role=combobox][aria-label=Flow]")!
   const button = (text: string) => [...host.querySelectorAll("button")].find(b => b.textContent === text)!
 
   const viewTab = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("[role=tab]")].find(t => t.textContent!.startsWith(label))!
@@ -92,13 +92,13 @@ describe("EditorPage", () => {
 
   it("opens the first Flow when the URL names none, and reports it", async () => {
     await show()
-    expect(picker().value).toBe("a")
+    expect(picker().dataset.value).toBe("a")
     expect(onFlow.mock.calls).toEqual([["a"]])
   })
 
   it("opens the Flow the URL names, not the first", async () => {
     await show("b")
-    expect(picker().value).toBe("b")
+    expect(picker().dataset.value).toBe("b")
     expect(flow.mock.calls.map(c => c[0])).toEqual(["b"])
   })
 
@@ -120,21 +120,21 @@ describe("EditorPage", () => {
   it("follows the URL to another Flow, as on back and forward", async () => {
     await show("a")
     await show("b")
-    expect(picker().value).toBe("b")
+    expect(picker().dataset.value).toBe("b")
   })
 
   it("reports the Flow picked, without loading the one the URL still names", async () => {
     await show("a")
     flow.mockClear()
     await act(async () => {
-      picker().value = "b"
-      picker().dispatchEvent(new Event("change", { bubbles: true }))
+      picker().click()
     })
+    await act(async () => host.querySelector<HTMLElement>("[role=option][data-value=b]")!.click())
     expect(onFlow).toHaveBeenLastCalledWith("b")
 
     await show("b")
     expect(flow.mock.calls.map(c => c[0])).toEqual(["b"])
-    expect(picker().value).toBe("b")
+    expect(picker().dataset.value).toBe("b")
   })
 
   it("reports a new Flow as no Flow, then its id on the first save", async () => {
@@ -143,7 +143,7 @@ describe("EditorPage", () => {
     expect(onFlow).toHaveBeenLastCalledWith(undefined)
 
     await show()
-    expect(picker().value).toBe("")
+    expect(picker().dataset.value).toBe("")
     expect(flow).toHaveBeenCalledTimes(1)
 
     await act(async () => saved(flowNamed("fresh")))
@@ -159,12 +159,12 @@ describe("EditorPage", () => {
     await act(async () => host.querySelector<HTMLElement>("[aria-label='New Subflow']")!.click())
     expect(onFlow).toHaveBeenLastCalledWith(undefined)
     await show()
-    expect(picker().selectedOptions[0]!.textContent).toBe("New Subflow")
+    expect(picker().textContent).toBe("New Subflow")
     expect(host.querySelector("[data-subflow-badge]")!.textContent).toBe("Subflow")
     expect(button("Test run")).toBeDefined()
 
     await act(async () => host.querySelector<HTMLElement>("[aria-label='New Flow']")!.click())
-    expect(picker().selectedOptions[0]!.textContent).toBe("New Flow")
+    expect(picker().textContent).toBe("New Flow")
     expect(host.querySelector("[data-subflow-badge]")).toBeNull()
   })
 

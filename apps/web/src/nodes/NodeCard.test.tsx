@@ -8,6 +8,7 @@ import { draftNode, emptyFlow } from "../lib/draft.ts"
 import { outputsCard, OUTPUTS_ID, type OutputsNode, type StepNode } from "../lib/toFlow.ts"
 import { OutputsCard } from "./OutputsCard.tsx"
 import { NodeCard } from "./NodeCard.tsx"
+import { typeName } from "./typeName.ts"
 import { face, nodeSize, SHAPES, TIMEOUT_AT } from "./shapes.ts"
 
 type HandleTag = { id: string; type: string; tag: string }
@@ -34,8 +35,9 @@ describe("NodeCard handles", () => {
     for (const type of NODE_TYPES) expect(handles(type).some(h => h.id === "in" && h.type === "target")).toBe(type !== "trigger")
   })
 
-  it("keeps the loop handles", () => {
-    expect(handles("agent").map(h => h.id)).toEqual(expect.arrayContaining(["loop-out", "loop-in"]))
+  it("has a loop handle to leave by, but one way in, so loops enter where every edge does", () => {
+    expect(handles("agent").map(h => h.id)).toContain("loop-out")
+    for (const type of NODE_TYPES) expect(handles(type).filter(h => h.type === "target").map(h => h.id)).toEqual(type === "trigger" ? [] : ["in"])
   })
 
   it("classes and labels each port's handle by its kind and label, with no title to show it twice", () => {
@@ -463,7 +465,7 @@ describe("an End on a Run", () => {
       const html = card(node, { untouched: true })
       expect(html).not.toContain("run-pip")
       expect(html).not.toContain("docs-site fail")
-      expect(html).toMatch(/<span class="[^"]*text-node-end">end<\/span>/)
+      expect(html).toMatch(/<span class="[^"]*text-node-end">End<\/span>/)
       expect(line(html).cls).not.toContain("#ff6b4e")
     }
   })
@@ -512,18 +514,18 @@ describe("a Node's face", () => {
   })
 
   it.each(["script", "gate", "store", "human", "subflow"] as const)("shows a %s's type word in its hue as its detail line", type => {
-    expect(card(draftNode(type))).toContain(`<span class="text-[11px] leading-[14px] font-medium text-node-${type}">${type}</span>`)
+    expect(card(draftNode(type))).toContain(`<span class="text-[11px] leading-[14px] font-medium text-node-${type}">${typeName(type)}</span>`)
   })
 
   it("follows an agent's type word with its skills, on one line that never wraps", () => {
     const html = card({ ...draftNode("agent"), skills: ["tdd", "review"] } as FlowNode)
-    expect(html).toMatch(/<div class="flex items-center gap-1 overflow-hidden whitespace-nowrap"><span class="[^"]*text-node-agent">agent<\/span><span class="inline-flex h-\[14px\][^>]*>tdd<\/span><span[^>]*>review<\/span><\/div>/)
+    expect(html).toMatch(/<div class="flex items-center gap-1 overflow-hidden whitespace-nowrap"><span class="[^"]*text-node-agent">Agent<\/span><span class="inline-flex h-\[14px\][^>]*>tdd<\/span><span[^>]*>review<\/span><\/div>/)
   })
 
   it("shows a trigger's event instead of its type word", () => {
     const html = card({ ...draftNode("trigger"), source: "adapter", adapter: "tracker", event: "issue.ready", config: {} } as FlowNode)
     expect(html).toContain('<span class="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]">issue.ready</span>')
-    expect(html).not.toContain(">trigger</span>")
+    expect(html).not.toContain(">Trigger</span>")
   })
 
   it("centres a decision's chip, and its name above it, up to four lines, with no detail line", () => {
@@ -531,7 +533,7 @@ describe("a Node's face", () => {
     expect(px(html, "node-chip", "width")).toBe(28)
     expect(px(html, "node-text", "top") + 60).toBeLessThan(0)
     expect(html).toContain(`<h3 title="${LONG}" class="line-clamp-4 text-center text-[13px] leading-[15px] font-semibold break-words text-base-content">${LONG}</h3>`)
-    expect(html).not.toContain(">decision</span>")
+    expect(html).not.toContain(">Decision</span>")
   })
 })
 

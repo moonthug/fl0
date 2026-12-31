@@ -71,6 +71,12 @@ describe("squared", () => {
     expect(squared(out(0, 30), points, into(200, 200))).toEqual([p(0, 30), p(100, 30), p(100, 200), p(200, 200)])
   })
 
+  it("goes round to the left of a Node its points end under, as loops saved before they entered there do", () => {
+    const line = squared(out(500, 0), [p(540, 0), p(540, 200), p(150, 200)], into(100, 40))
+
+    expect(line).toEqual([p(500, 0), p(540, 0), p(540, 200), p(68, 200), p(68, 40), p(100, 40)])
+  })
+
   it("leaves a bottom handle downwards and enters from beneath", () => {
     const line = squared(out(10, 0, Position.Bottom), [p(0, 100), p(300, 100)], into(320, 0, Position.Bottom))
     expect(line).toEqual([p(10, 0), p(10, 100), p(320, 100), p(320, 0)])

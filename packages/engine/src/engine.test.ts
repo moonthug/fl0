@@ -65,6 +65,15 @@ describe("Engine", () => {
     expect(log.read(unnamed)[0]).not.toHaveProperty("flowHash")
   })
 
+  it("records the title its Flow gives a Run as it starts, and none that fills in as nothing", () => {
+    const f = { ...retryFlow(1, 1), runTitle: "{{trigger.customer}} report" }
+    const named = engine.start(f, { customer: "Acme" })
+    const blank = engine.start({ ...f, runTitle: "{{trigger.customer}}" }, {})
+
+    expect(log.read(named)[0]).toMatchObject({ kind: "run.started", title: "Acme report" })
+    expect(log.read(blank)[0]).not.toHaveProperty("title")
+  })
+
   describe("judge decisions", () => {
     const judged = (choice: string, reasoning: string) => {
       const prompts: string[] = []

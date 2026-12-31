@@ -57,8 +57,8 @@ function keepStats(tx: Tx, event: RunEvent, ms: number) {
 function keepRun(tx: Tx, event: RunEvent, seq: number, at: string) {
   const mine = eq(runs.id, event.runId)
   if (event.kind === "run.started") {
-    const { runId, flowId, flowVersion, flowHash, trigger, parent } = event
-    tx.insert(runs).values({ id: runId, startedSeq: seq, flowId, flowVersion, flowHash: flowHash ?? null, subject: runSubject(trigger) ?? null, parent: parent ?? null, status: "running", startedAt: at, spentUsd: (event as { costUsd?: number }).costUsd ?? 0 }).onConflictDoNothing().run()
+    const { runId, flowId, flowVersion, flowHash, trigger, title, parent } = event
+    tx.insert(runs).values({ id: runId, startedSeq: seq, flowId, flowVersion, flowHash: flowHash ?? null, subject: runSubject(trigger, title) ?? null, parent: parent ?? null, status: "running", startedAt: at, spentUsd: (event as { costUsd?: number }).costUsd ?? 0 }).onConflictDoNothing().run()
     return
   }
   keepStats(tx, event, Date.parse(at))
@@ -134,13 +134,13 @@ export function rebuildRuns(db: Db | Tx) {
   })
 }
 
-// Sets the subject the SQL fill leaves out, as runSubject is TypeScript; after that, only Runs whose trigger names nothing are looked at again.
+// Sets the subject the SQL fill leaves out, as runSubject is TypeScript; after that, only Runs with nothing to name them are looked at again.
 export function fillRunSubjects(db: Pick<Db, "select" | "update">) {
-  const trigger = (path: string) => sql`json_extract(${events.payload}, ${`$.trigger.${path}`}) is not null`
+  const has = (path: string) => sql`json_extract(${events.payload}, ${`$.${path}`}) is not null`
   const rows = db.select({ id: runs.id, payload: events.payload }).from(runs).innerJoin(events, eq(events.seq, runs.startedSeq))
-    .where(and(isNull(runs.subject), or(trigger("issue"), trigger("number"), trigger("cron")))).all()
+    .where(and(isNull(runs.subject), or(has("title"), has("trigger.issue"), has("trigger.number"), has("trigger.cron")))).all()
   for (const { id, payload } of rows) {
-    const subject = runSubject((payload as { trigger?: unknown }).trigger)
+    const subject = runSubject((payload as { trigger?: unknown }).trigger, (payload as { title?: string }).title)
     if (subject) db.update(runs).set({ subject }).where(eq(runs.id, id)).run()
   }
 }

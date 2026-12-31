@@ -474,6 +474,11 @@ export const Policy = z.object({
     "The most runs of this Flow its triggers may have going at once. Further ones wait their turn, oldest first.",
     "Left out, there is no limit. A run started by hand isn't counted or held back.",
   ], [2])),
+  // Read by the watcher each time a Run its triggers started ends; overrides fl0.yaml's flows.pauseAfterFailures (ADR 0034).
+  pauseAfterFailures: z.number().int().positive().optional().meta(fieldHelp([
+    "After this many failed runs in a row, the watcher switches the Flow off and says which runs failed. Switching it on starts the count again.",
+    "Left out, fl0.yaml's `flows.pauseAfterFailures` applies; with neither, the Flow is never switched off for failing.",
+  ], [3])),
   guard: z.array(z.string()).default([]).meta(fieldHelp([
     "Regular expressions that a Bash command an agent runs may never match, anywhere in the command. Defaults to none.",
     "`git push\\b.*\\bmain\\b`: no push to main.",
@@ -523,6 +528,11 @@ export const FlowFields = z.object({
     "A saved Flow keeps its id.",
   ], ["ticket-to-pr"])),
   name: z.string().meta(fieldHelp(["The Flow's name, as people see it in lists and on the canvas."], ["Ticket to PR"])),
+  runTitle: z.string().trim().min(1).optional().meta(fieldHelp([
+    "What each Run of this Flow is called in lists, filled in once as the Run starts.",
+    "It can only use `{{trigger.…}}` and `{{run.id}}`.",
+    "Left out, or when it fills in as nothing, a Run is named after its trigger's ticket, pull request or schedule, or else after the Flow.",
+  ], ["{{trigger.issue.key}} {{trigger.issue.title}}"])),
   version: z.number().int().nonnegative(),
   // The file format, not the save count: reading migrates a Flow to FLOW_FORMAT, so a save always writes that.
   format: z.number().int().positive().optional().meta(fieldHelp([
