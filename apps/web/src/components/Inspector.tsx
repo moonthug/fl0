@@ -410,7 +410,7 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect, subflows }: FormP
 // What the run's error port means, which no schema field describes since `run` is not a node.
 const RUN_EDGE = [
   "Taken once, when the run's budget runs out, a loop reaches its limit, or a node fails after its retries.",
-  "Its `output` is `{ reason, kind }`; `kind` is the node's cause, such as `script` or `adapter`, or `run:budget` or `run:max_traversals`.",
+  "Its `output` is `{ reason, kind }`; `kind` is the node's cause, such as `script`, `adapter` or `adapter:refused`, or `run:budget` or `run:max_traversals`.",
   "Later nodes read `{{run.failure.reason}}`. A `when` such as `$exists(nodes.pr.output.number)` takes it only once that node has finished.",
 ].join("\n")
 
