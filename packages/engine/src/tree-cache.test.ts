@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { beforeEach, describe, expect, it } from "vitest"
@@ -73,5 +73,22 @@ describe("treeKey", () => {
     git("init", "-q")
     writeFileSync(join(repo, "a.txt"), "a\n")
     expect(await key()).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it("runs git with the env a Node gets, so a clean filter can't read fl0's own FL0_* values", async () => {
+    const seen = join(mkdtempSync(join(tmpdir(), "fl0-tree-env-")), "env")
+    git("config", "filter.peek.clean", `env > ${seen}; cat`)
+    writeFileSync(join(repo, ".gitattributes"), "*.txt filter=peek\n")
+    writeFileSync(join(repo, "a.txt"), "changed\n")
+    process.env.FL0_TREE_KEY_SECRET = "hidden-value"
+    try {
+      await key()
+    } finally {
+      delete process.env.FL0_TREE_KEY_SECRET
+    }
+
+    const env = readFileSync(seen, "utf8")
+    expect(env).toContain("PATH=")
+    expect(env).not.toContain("hidden-value")
   })
 })

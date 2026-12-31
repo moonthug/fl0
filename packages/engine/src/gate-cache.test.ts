@@ -187,6 +187,41 @@ describe("a gate with cache: \"tree\"", () => {
     expect(runs()).toBe(2)
   })
 
+  it("runs the Node a plain retry starts from, but reuses the ones it passes through later", async () => {
+    const flow = Flow.parse({
+      id: "retry", name: "retry", version: 1, policy: { budgetUsd: 5 },
+      nodes: [
+        { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+        { id: "first", type: "gate", label: "First", shell: "sh", script: `echo first >> ${ranLog}`, cache: "tree", ...at },
+        { id: "check", type: "script", label: "Check", shell: "sh", script: `echo ran >> ${ranLog}; exit 3`, cache: "tree", ...at },
+      ],
+      edges: [{ id: "s-f", from: "start", to: "first" }, { id: "f-c", from: "first", to: "check", port: "pass" }],
+    })
+    const runId = (await go(flow))[0]!.runId
+    const retried = await engine.retry(runId, { from: "check", by: "me" })
+    if (retried.kind !== "retrying") throw new Error(retried.reason)
+    await retried.done
+    const failed = log.read(runId).filter(e => e.kind === "node.failed" && e.nodeId === "check")
+    expect(readFileSync(ranLog, "utf8").split("\n").filter(l => l === "ran")).toHaveLength(2)
+    expect(failed.map(e => "cached" in e)).toEqual([false, false])
+    expect(failed[1]).toMatchObject({ cacheKey: expect.any(String) })
+
+    // From the start, the gate it passes is reused and only the retried-from Node runs again.
+    const again = await engine.retry(runId, { from: "first", by: "me" })
+    if (again.kind !== "retrying") throw new Error(again.reason)
+    await again.done
+    expect(readFileSync(ranLog, "utf8").split("\n").filter(l => l === "first")).toHaveLength(2)
+  })
+
+  it("records a key on a forced run, which the next ordinary Run reuses", async () => {
+    const forced = await go(loop({}, ranLog), { noCache: true })
+    expect(finished(forced, "gate")[1]!.cacheKey).toBeDefined()
+    const events = await go(loop({}, ranLog))
+
+    expect(runs()).toBe(2)
+    expect(finished(events, "gate")[0]!.cached).toEqual({ runId: forced[0]!.runId, seq: finished(forced, "gate")[1]!.seq })
+  })
+
   it("runs again on a retry given noCache", async () => {
     const events = await go(loop({}, ranLog))
     const runId = events[0]!.runId

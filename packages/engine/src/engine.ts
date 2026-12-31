@@ -620,7 +620,7 @@ export class Engine {
       // A protected commit already on the branch is one the Node can't clear, so it fails before anything is spent on it.
       const already = commits?.check({ kind: "finished", output: undefined })
       if (already?.kind === "failed") return already
-      // A retry is there to run the command again, so only a first attempt looks for a result to reuse.
+      // A retry policy's attempts are there to run the command again, so only a first attempt looks for a result to reuse.
       const reuse = await this.reuse(handed, state, ctx, attempt === 1)
       if (reuse?.hit) return commits ? commits.check(reuse.hit) : reuse.hit
       const result = await (scope ? scope(() => executor.run(handed, ctx, signal)) : executor.run(handed, ctx, signal))
@@ -635,14 +635,15 @@ export class Engine {
   // For a `cache: "tree"` Node, its key, and the earlier attempt with that key as this attempt's result when there is one and lookup is on.
   // A worktree git can't read gives no key, and the command simply runs.
   private async reuse(node: FlowNode, state: RunState, ctx: RunContext, lookup: boolean): Promise<{ key: string; hit?: NodeResult } | undefined> {
-    if ((node.type !== "gate" && node.type !== "script") || node.cache !== "tree" || this.noCache(state)) return undefined
+    if ((node.type !== "gate" && node.type !== "script") || node.cache !== "tree") return undefined
     let key: string
     try {
       key = await treeKey(ctx.workspace, commandArgv(commandOf(node), ctx), (await fl0Env(ctx)).stable)
     } catch {
       return undefined
     }
-    if (!lookup) return { key }
+    // A forced run and the Node a retry starts from still record their key, so a later visit can reuse what they found.
+    if (!lookup || this.noCache(state) || retriedFrom(state, node.id)) return { key }
 
     const { log } = this.options
     const query: CacheQuery = { runId: state.runId, flowId: state.flow.id, flowVersion: state.flow.version, ...(state.flowHash && { flowHash: state.flowHash }), nodeId: node.id, cacheKey: key }
@@ -858,6 +859,14 @@ export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest
 }
 
 const short = (runId: string) => runId.slice(0, 8)
+
+// Whether the Node is the one the Run's latest retry starts from and hasn't had its result since: a retry is asked for to run it again.
+function retriedFrom(state: RunState, nodeId: string): boolean {
+  const retried = state.events.findLast(e => e.kind === "run.retried")
+  if (retried?.kind !== "run.retried" || retried.from !== nodeId) return false
+
+  return !state.events.some(e => e.seq > retried.seq && (e.kind === "node.finished" || e.kind === "node.failed") && e.nodeId === nodeId)
+}
 
 // Only a command that ran to its own exit may be reused: a gate's either way, a script's failure only when it exited.
 const reusable = (result: NodeResult): boolean => result.kind !== "waiting" && result.reusable !== false && (result.kind === "finished" || result.cause === "script")
