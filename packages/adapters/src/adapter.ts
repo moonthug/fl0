@@ -49,13 +49,13 @@ export interface TriggerDef<C extends z.ZodType = z.ZodType, P extends z.ZodType
   watch(config: z.infer<C>, fire: (payload: z.infer<P>) => Promise<unknown> | undefined, memory?: TriggerMemory, listener?: Listener): () => void
   // Its memory lasts while the watcher runs and carries over to the trigger that replaces it when its config changes.
   carryMemory?: true
-  // A queue's tickets as the watcher would take them, and what holds the rest, so the Flows page can show them.
+  // A queue's tickets as the watcher would take them, and what holds the rest, so the trigger's panel can show them.
   queue?(config: unknown): Promise<TriggerQueue>
 }
 
 // A ticket in a queue; url opens it on its board, when the adapter knows how.
 // stacksOn: the blocker in review whose open PR a ready ticket is built on instead of waiting for it to be Done (ADR 0029).
-export type QueuedTicket = { key: string; title: string; url?: string; stacksOn?: { key: string; url?: string; pr: number } }
+export type QueuedTicket = { key: string; title: string; url?: string; stacksOn?: { key: string; url?: string; pr: number; prUrl?: string } }
 // Why a queue holds a ticket back: the open tickets blocking it, none when they couldn't be read, or a hold label.
 export type QueueHold = { kind: "blocked"; by: { key: string; url?: string }[] } | { kind: "label"; label: string }
 export type TriggerQueue = { ready: QueuedTicket[]; skipped: (QueuedTicket & { hold: QueueHold })[] }

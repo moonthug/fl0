@@ -442,7 +442,7 @@ function readQueue(plan: () => Promise<Plan>, config: z.ZodType<z.infer<typeof S
     const ticket = (issue: Issue): QueuedTicket => ({ key: issue.key, title: issue.title, ...withUrl(issue.key, url) })
     const stacked = (issue: Issue): QueuedTicket => {
       const on = stacks.get(issue.id)
-      return on ? { ...ticket(issue), stacksOn: { key: on.key, ...withUrl(on.key, url), pr: on.pr } } : ticket(issue)
+      return on ? { ...ticket(issue), stacksOn: { key: on.key, ...withUrl(on.key, url), pr: on.pr, prUrl: on.prUrl } } : ticket(issue)
     }
 
     return { ready: ready.map(stacked), skipped: skipped.map(({ issue, reason }) => ({ ...ticket(issue), hold: holdOf(reason, url) })) }

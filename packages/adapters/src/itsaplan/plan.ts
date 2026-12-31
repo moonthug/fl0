@@ -196,7 +196,7 @@ export interface OpenPullRequest { number: number; url: string; draft: boolean; 
 // The open PRs from a branch; I/O the caller owns, so the adapter can't reach GitHub without it.
 export type OpenPullRequests = (head: string) => Promise<OpenPullRequest[]>
 // The blocker a ready ticket is built on, its branch and its open PR.
-export interface StacksOn { key: string; pr: number; branch: string }
+export interface StacksOn { key: string; pr: number; branch: string; prUrl: string }
 // What a blocked ticket's blockers make of it: held for a reason, or ready on top of one blocker's PR.
 // unread: held only because its blockers or their PRs couldn't be read, so it may still stack.
 type Outcome = { reason: SkipReason; unread?: boolean; stacksOn?: undefined } | { stacksOn: StacksOn; reason?: undefined; unread?: undefined }
@@ -366,7 +366,7 @@ export class Plan {
     // A PR into another fl0/ branch is itself stacked, and stacks go one deep.
     const stackable = pr && !pr.draft && !pr.base.startsWith("fl0/")
 
-    return stackable ? { stacksOn: { key: only.identifier, pr: pr.number, branch } } : { reason }
+    return stackable ? { stacksOn: { key: only.identifier, pr: pr.number, branch, prUrl: pr.url } } : { reason }
   }
 
   // A branch's open PRs, kept for PRS_FRESH_MS; a read that fails gives none and is not kept.

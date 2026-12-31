@@ -27,6 +27,7 @@ import { RunHistoryChart } from "./RunHistoryChart.tsx"
 import { FieldLegend } from "./FieldLegend.tsx"
 import { SkillPicker } from "./SkillPicker.tsx"
 import { SubflowInputKeys, TriggerInputs } from "./TriggerInputs.tsx"
+import { TriggerQueue } from "./TriggerQueue.tsx"
 import { NodeIcon } from "../nodes/icons.tsx"
 
 export type Selection = { kind: "node" | "edge"; id: string }
@@ -297,6 +298,8 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
 
       {/* A node's position is one thing, so x and y share a line. */}
       <div className="grid grid-cols-2 gap-3">{shown.filter(f => POSITION.has(f.key)).map(f => editor(f))}</div>
+      {/* The server reads only a saved Flow, and answers null for a trigger with no queue, so the panel hides itself. */}
+      {node.type === "trigger" && node.source === "adapter" && flow.version > 0 && <TriggerQueue flowId={flow.id} nodeId={node.id} />}
     </>
   )
 }
