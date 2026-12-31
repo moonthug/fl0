@@ -164,5 +164,22 @@ describe("a subflow Node's Inspector", () => {
     expect(returns.textContent).toContain("approved")
     expect(returns.textContent).toContain("boolean")
     expect(returns.textContent).toContain("nodes.review.output.approved")
+    expect(returns.querySelector("[data-each]")).toBeNull()
+  })
+
+  it("with each, gives the path into each child's entry", async () => {
+    const each = { ...parent, nodes: [parent.nodes[0]!, { ...parent.nodes[1]!, each: "trigger.prs" }] } as Flow
+    await render(each, { kind: "node", id: "review" })
+    const returns = host.querySelector<HTMLElement>("[data-returns]")!
+    expect(returns.textContent).toContain("nodes.review.output[i].output.approved")
+    expect(returns.querySelector("[data-each]")!.textContent).toContain("Runs once per item")
+  })
+
+  it("with each and toleratedFailures, gives the path through items", async () => {
+    const each = { ...parent, nodes: [parent.nodes[0]!, { ...parent.nodes[1]!, each: "trigger.prs", toleratedFailures: 1 }] } as Flow
+    await render(each, { kind: "node", id: "review" })
+    const returns = host.querySelector<HTMLElement>("[data-returns]")!
+    expect(returns.textContent).toContain("nodes.review.output.items[i].output.approved")
+    expect(returns.querySelector("[data-each]")!.textContent).toContain("failed")
   })
 })

@@ -2,7 +2,7 @@ import { ExternalLink, X } from "lucide-react"
 import type { FlowNode } from "@fl0/graph"
 import type { FlowSummary } from "../lib/api.ts"
 import { formatRoute } from "../lib/route.ts"
-import type { TemplateContext } from "../lib/templateSuggest.ts"
+import { returnPath, type TemplateContext } from "../lib/templateSuggest.ts"
 import { SubflowMark } from "./SubflowMark.tsx"
 import { TemplateEditor } from "./TemplateEditor.tsx"
 
@@ -88,12 +88,17 @@ export function SubflowNodeFields({ node, subflows, templates, issues, onChange 
       {chosen && (
         <fieldset data-returns className="fieldset">
           <legend className="fieldset-legend">Returns</legend>
+          {node.each !== undefined && (
+            <p data-each className="text-xs opacity-60">
+              Runs once per item: each child's outputs sit under its entry{node.toleratedFailures !== undefined && <>, in <code>items</code>, with <code>failed</code> and <code>succeeded</code> counts</>}.
+            </p>
+          )}
           {!chosen.outputs?.length && <p className="text-xs opacity-60">{chosen.name} declares no outputs.</p>}
           {chosen.outputs?.map(o => (
             <div key={o.key} className="flex items-center gap-1.5 text-xs">
               <span className="font-mono font-semibold">{o.key}</span>
               <span className="rounded bg-base-300 px-1 font-mono opacity-70">{o.type}</span>
-              <code className="ml-auto truncate font-mono opacity-70 select-all" title="The path a parent reads">nodes.{node.id}.output.{o.key}</code>
+              <code className="ml-auto truncate font-mono opacity-70 select-all" title="The path a parent reads">{returnPath(node, o.key)}</code>
             </div>
           ))}
         </fieldset>

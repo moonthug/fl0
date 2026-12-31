@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Flow, outputSchemaOf, type OutputCatalog } from "@fl0/graph"
+import { Flow, outputSchemaOf, type FlowNode, type OutputCatalog } from "@fl0/graph"
 import { closesBraces, edgeReads, emptyTemplate, fieldsAt, openExpression, openTemplate, outputSchemaIn, outputValueContext, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
 
 const at = { x: 0, y: 0 }
@@ -258,6 +258,34 @@ describe("a subflow Node's outputs", () => {
   it("offers none of them for another node", () => {
     expect(suggest(context, "nodes.plan.output.").options.map(o => o.label)).not.toContain("approved")
     expect(outputSchemaIn(context, parent.nodes[2]!)).toEqual(outputSchemaOf(parent.nodes[2]!))
+  })
+
+  const declared = { type: "object", properties: { approved: { type: "boolean", description: "Merged" }, notes: { type: "string" } } }
+  const withNode = (extra: object) => {
+    const node = { ...parent.nodes[1]!, ...extra } as FlowNode
+    const flow = { ...parent, nodes: parent.nodes.map(n => (n.id === "review" ? node : n)) } as Flow
+
+    return { node, context: { ...context, flow } }
+  }
+
+  it("is its declared outputs without each", () => {
+    expect(outputSchemaIn(context, parent.nodes[1]!)).toEqual(declared)
+  })
+
+  it("with each, is a list of child results, so output. offers none of the declared keys", () => {
+    const { node, context: ctx } = withNode({ each: "trigger.prs" })
+    const schema = outputSchemaIn(ctx, node)
+    expect(schema).toMatchObject({ type: "array", items: { type: "object", properties: { runId: { type: "string" }, status: { type: "string" }, output: declared } } })
+    expect(suggest(ctx, "nodes.review.output.").options.map(o => o.label)).not.toContain("approved")
+    expect(suggest({ ...ctx, output: { schema } }, "output.").options.map(o => o.label)).not.toContain("approved")
+  })
+
+  it("with each and toleratedFailures, offers items, failed and succeeded after output.", () => {
+    const { node, context: ctx } = withNode({ each: "trigger.prs", toleratedFailures: 1 })
+    const schema = outputSchemaIn(ctx, node)
+    expect(schema).toMatchObject({ type: "object", properties: { items: { type: "array", items: { properties: { output: declared } } }, failed: { type: "number" }, succeeded: { type: "number" } } })
+    expect(suggest(ctx, "nodes.review.output.").options.map(o => o.label)).toEqual(["items", "failed", "succeeded"])
+    expect(suggest({ ...ctx, output: { schema } }, "output.").options.map(o => o.label)).toEqual(["items", "failed", "succeeded"])
   })
 })
 

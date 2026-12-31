@@ -29,15 +29,31 @@ export function outputValueContext(flow: Flow, catalog: OutputCatalog | undefine
   return { flow, nodeId: "", catalog, subflowOutputs, nodes: flow.nodes.map(n => n.id) }
 }
 
-// A node's output schema; a subflow Node's is the object its Subflow's declared outputs make (ADR 0031).
+// A node's output schema; a subflow Node's is the object its Subflow's declared outputs make (ADR 0031),
+// or with `each` a list of child results holding that object, inside `{ items, failed, succeeded }` with toleratedFailures.
 export function outputSchemaIn({ catalog, subflowOutputs }: Pick<TemplateContext, "catalog" | "subflowOutputs">, node: FlowNode): JsonSchema | undefined {
   const declared = node.type === "subflow" ? subflowOutputs?.[node.flow] : undefined
-  if (!declared) return outputSchemaOf(node, catalog)
+  if (!declared || node.type !== "subflow") return outputSchemaOf(node, catalog)
 
-  return {
+  const declaredSchema: JsonSchema = {
     type: "object",
     properties: Object.fromEntries(declared.map(o => [o.key, { type: o.type, ...(o.description && { description: o.description }) }])),
   }
+  if (node.each === undefined) return declaredSchema
+
+  // The engine returns each child's result, so the declared outputs sit one level down, under `output`.
+  const child: JsonSchema = { type: "object", properties: { runId: { type: "string" }, status: { type: "string" }, output: declaredSchema, failure: { type: "string" } } }
+  const list: JsonSchema = { type: "array", items: child }
+  if (node.toleratedFailures === undefined) return list
+
+  return { type: "object", properties: { items: list, failed: { type: "number" }, succeeded: { type: "number" } } }
+}
+
+// The path a parent reads one of a subflow Node's declared outputs at, as `outputSchemaIn` shapes its output.
+export function returnPath(node: Extract<FlowNode, { type: "subflow" }>, key: string): string {
+  if (node.each === undefined) return `nodes.${node.id}.output.${key}`
+
+  return node.toleratedFailures === undefined ? `nodes.${node.id}.output[i].output.${key}` : `nodes.${node.id}.output.items[i].output.${key}`
 }
 
 // An edge's `when` is weighed once its source has finished, so it reads the source and what ran before it; the Run's error edge can follow any node.
