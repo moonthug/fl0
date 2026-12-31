@@ -27,6 +27,8 @@ const TRIGGER_CHIP: Record<TriggerKind, string> = {
   manual: "rounded-full bg-base-300 px-[7px] py-0.5 text-xs whitespace-nowrap text-base-content/60",
 }
 
+// Off, as fl0 switched it after failed Runs in a row (ADR 0034).
+const PAUSED_SWITCH = "relative h-[22px] w-[38px] shrink-0 cursor-pointer appearance-none rounded-full bg-error/30 transition-colors before:absolute before:top-[3px] before:left-[3px] before:size-4 before:rounded-full before:bg-error before:transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none motion-reduce:before:transition-none"
 const SWITCH = "relative h-[22px] w-[38px] shrink-0 cursor-pointer appearance-none rounded-full bg-base-300 transition-colors before:absolute before:top-[3px] before:left-[3px] before:size-4 before:rounded-full before:bg-base-content/45 before:transition-transform checked:bg-primary/35 checked:before:translate-x-4 checked:before:bg-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-reduce:transition-none motion-reduce:before:transition-none"
 
 const HEAD = "px-[7px] py-2.5 text-[13px] font-semibold whitespace-nowrap text-base-content/60 sm:px-[9px]"
@@ -112,11 +114,13 @@ function FlowRow({ flow, bars, days, picked, onPick, onSwitch }: { flow: FlowSta
         {/* A subflow Node runs a Subflow, never a trigger, so it has nothing to switch. */}
         {flow.kind === "subflow"
           ? <span className="inline-flex min-h-11 items-center pl-1 text-[13px] text-base-content/60" title="Runs only from a subflow Node">Subflow</span>
-          : (
-            <label className="inline-flex min-h-11 cursor-pointer items-center pl-1" title={flow.enabled ? "On: its trigger starts Runs" : "Off: its trigger starts no Runs"}>
-              <input type="checkbox" role="switch" className={SWITCH} checked={flow.enabled} onChange={e => onSwitch(flow.id, e.target.checked)} aria-label={`${flow.name} on`} />
-            </label>
-          )}
+          : flow.pausedBy && !flow.enabled
+            ? <PausedSwitch flow={flow} runIds={flow.pausedBy.runIds} onSwitch={onSwitch} />
+            : (
+              <label className="inline-flex min-h-11 cursor-pointer items-center pl-1" title={flow.enabled ? "On: its trigger starts Runs" : "Off: its trigger starts no Runs"}>
+                <input type="checkbox" role="switch" className={SWITCH} checked={flow.enabled} onChange={e => onSwitch(flow.id, e.target.checked)} aria-label={`${flow.name} on`} />
+              </label>
+            )}
       </td>
       <td className={cell}>
         <button type="button" className="cursor-pointer rounded-sm text-left font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" aria-pressed={picked}>{flow.name}</button>
@@ -135,6 +139,24 @@ function FlowRow({ flow, bars, days, picked, onPick, onSwitch }: { flow: FlowSta
       <td className={`${cell} ${WIDE_ONLY} text-right whitespace-nowrap`}>{shortTime(flow.timeSec.median)}</td>
       <td className={`${cell} text-right whitespace-nowrap`}>{dollars(flow.runs ? flow.costUsd.avg : null)}</td>
     </tr>
+  )
+}
+
+// A dropdown rather than a title, so the failed Runs it lists can be followed; it opens on hover and on focus.
+function PausedSwitch({ flow, runIds, onSwitch }: { flow: FlowStats; runIds: string[]; onSwitch(id: string, enabled: boolean): void }) {
+  return (
+    <div className="dropdown dropdown-hover dropdown-right" data-paused>
+      <label className="inline-flex min-h-11 cursor-pointer items-center pl-1">
+        <input type="checkbox" role="switch" className={PAUSED_SWITCH} checked={false} onChange={e => onSwitch(flow.id, e.target.checked)} aria-label={`${flow.name} on`} />
+      </label>
+      <div tabIndex={0} role="tooltip" className="dropdown-content z-10 w-60 rounded-box border border-base-300 bg-base-100 p-3 text-[13px] shadow-md">
+        <p className="font-semibold">Paused: {runIds.length} failed Runs in a row</p>
+        <p className="text-base-content/60">Switch it on to start counting again.</p>
+        <ul className="mt-1">
+          {runIds.map(id => <li key={id}><a className="link link-primary font-mono" href={formatRoute({ page: "runs", runId: id })}>{id}</a></li>)}
+        </ul>
+      </div>
+    </div>
   )
 }
 

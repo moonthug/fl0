@@ -4,8 +4,10 @@ import { join } from "node:path"
 import { describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import { NOT_STARTED, defineAdapter, processMemory, type Adapter, type TriggerMemory } from "@fl0/adapters"
-import { SqliteEventLog, TriggerSeen, WatcherLines, openDb } from "@fl0/db"
+import { SqliteEventLog, TriggerSeen, WatcherLines, openDb, type RunEnd } from "@fl0/db"
 import { Flow } from "@fl0/graph"
+import { checkFailures } from "./failure-pause.ts"
+import { FlowSwitch } from "./flow-switch.ts"
 import { FlowFolder, formatFlow } from "./flows.ts"
 import { buildLogs, parseLogFilter } from "./logs.ts"
 import { Watcher, lastTick, memoryScope, subjectOf, type StartRun } from "./watch.ts"
@@ -311,6 +313,39 @@ describe("fl0 watch", () => {
       on = true
       jobs[0]!.tick()
       expect(runs).toHaveLength(1)
+      await watcher.stop()
+    })
+
+    it("switches a Flow off after pauseAfterFailures failed Runs in a row, and starts again once it is switched on", async () => {
+      const fragile = Flow.parse({ ...daily, id: "fragile", policy: { budgetUsd: 1, pauseAfterFailures: 2 } })
+      const { jobs, schedule } = stubSchedule()
+      const switches = new FlowSwitch(openDb(":memory:"))
+      const ended: RunEnd[] = []
+      let n = 0
+      const start: StartRun = () => {
+        const runId = `r${++n}`
+        // Each Run fails, ending a millisecond apart so they keep their order.
+        const done = Promise.resolve().then(() => void ended.push({ id: runId, status: "failed", finishedAt: new Date(Date.now() + n).toISOString() }))
+
+        return { runId, done }
+      }
+      const ends = (_flowId: string, { since, limit }: { since?: string; limit: number }) =>
+        ended.filter(r => !since || r.finishedAt > since).sort((a, b) => b.finishedAt.localeCompare(a.finishedAt)).slice(0, limit)
+      const afterRunEnd = (flow: Flow) => void checkFailures({ flowId: flow.id, policy: flow.policy.pauseAfterFailures, switches, ends })
+      const watcher = new Watcher({ flows: [fragile], adapters: {}, start, schedule, enabled: id => switches.enabled(id), afterRunEnd, print: () => {} })
+      await watcher.start()
+
+      for (let i = 0; i < 3; i++) {
+        jobs[0]!.tick()
+        await vi.waitFor(() => expect(ended).toHaveLength(Math.min(i + 1, 2)))
+      }
+      expect(n).toBe(2)
+      expect(switches.state("fragile")).toMatchObject({ enabled: false, by: "fl0 (2 failed Runs in a row)", runIds: ["r2", "r1"] })
+
+      await new Promise(r => setTimeout(r, 2))
+      switches.set("fragile", true, "test")
+      jobs[0]!.tick()
+      expect(n).toBe(3)
       await watcher.stop()
     })
 

@@ -251,3 +251,11 @@ describe("fl0.yaml agents", () => {
     expect(lines).toContainEqual(expect.stringMatching(/^agents\.claude\s+2\s+fl0\.yaml$/))
   })
 })
+
+describe("flows.pauseAfterFailures", () => {
+  it("is the folder's default limit of failed Runs in a row, and unset when left out", () => {
+    expect(load(folder({ yaml: "flows:\n  pauseAfterFailures: 3\n" })).flowsPauseAfterFailures).toBe(3)
+    expect(load(folder({ yaml: "" })).flowsPauseAfterFailures).toBeUndefined()
+    expect(() => load(folder({ yaml: "flows:\n  pauseAfterFailures: 0\n" }))).toThrow(/flows\.pauseAfterFailures/)
+  })
+})

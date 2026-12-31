@@ -73,6 +73,14 @@ describe("describeFlows", () => {
     expect(describeFlows(entries)).toEqual(["two", "  manual", "  cron 0 3 * * *"])
   })
 
+  it("says when fl0 switched a Flow off for failing, and which Runs failed", () => {
+    const entries: FlowEntry[] = [{ id: "two", file: "two.json", ok: true, flow: flow([trigger({ id: "a" })]) }]
+    const paused = { enabled: false, by: "fl0 (2 failed Runs in a row)", at: "2026-01-01T00:00:00Z", runIds: ["run-a", "run-b"] }
+
+    expect(describeFlows(entries, undefined, () => paused)[0]).toBe("two  off — fl0 (2 failed Runs in a row): run-a, run-b")
+    expect(describeFlows(entries, undefined, () => ({ enabled: false, by: "alice", at: null }))[0]).toBe("two  off")
+  })
+
   it("marks an invalid flow instead of hiding it", () => {
     const entries: FlowEntry[] = [{ id: "broken", file: "broken.json", ok: false, issues: [{ path: "", message: "bad" }] }]
 

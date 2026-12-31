@@ -1,10 +1,11 @@
 import { existsSync } from "node:fs"
 import { resolve } from "node:path"
-import { FlowVersions, TriggerSeen, WatcherLines, openDb } from "@fl0/db"
+import { FlowVersions, TriggerSeen, WatcherLines, openDb, recentEnds } from "@fl0/db"
 import { adapterErrors, adapters, fl0 } from "../../adapters.ts"
 import { namedFlows } from "../../flows.ts"
 import { config } from "../../config/load.ts"
 import { makeEngine } from "../../engine.ts"
+import { checkFailures } from "../../failure-pause.ts"
 import { FlowSwitch } from "../../flow-switch.ts"
 import { maskSecrets } from "../../mask.ts"
 import { dbOptions, dbPath, flowsDir, release, repoRoot, workRepo } from "../../paths.ts"
@@ -57,6 +58,15 @@ async function watch(files: string[]): Promise<number> {
     stop: (runId, reason) => waits.stop(runId, reason), record: line => watcherLines.append(line),
     mask: text => maskSecrets(text, secrets),
     enabled: flowId => switches.enabled(flowId),
+    // A Flow failing every Run is switched off after its limit of failures in a row, with the Runs named (ADR 0034).
+    afterRunEnd: flow => void checkFailures({
+      flowId: flow.id, policy: flow.policy.pauseAfterFailures, fallback: config.flowsPauseAfterFailures, switches,
+      ends: (flowId, query) => recentEnds(seenDb, flowId, query),
+      note: (message, runIds) => {
+        console.log(message)
+        watcherLines.append({ at: Date.now(), level: "warn", kind: "switched-off", flowId: flow.id, runId: runIds[0], message, reason: `failures:${runIds.join(",")}` })
+      },
+    }),
   })
   // A trigger that fails to poll is kept as a line too, not only printed.
   const stopHearing = adapterErrors.listen((adapter, source, error) => watcher.pollFailed(adapter, source, error))

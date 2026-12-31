@@ -11,6 +11,8 @@ export const Stats = z.object({
   name: z.string(),
   version: Count.describe("The version its file is at."),
   enabled: z.boolean().describe("Whether its triggers may start Runs."),
+  pausedBy: z.object({ by: z.string(), runIds: z.array(z.string()) }).optional()
+    .describe("Set while fl0 has switched it off after failed Runs in a row: who it says switched it, and those Runs. Left out once anyone switches it."),
   kind: z.enum(["flow", "subflow"]).describe("subflow: run only by a subflow Node, so it has no switch."),
   trigger: z.object({ kind: z.string(), detail: z.string() }).describe("What starts it: manual, cron or adapter, and how."),
   runs: Count.describe("Runs that started in the period; every figure here is of those."),

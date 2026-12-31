@@ -161,4 +161,6 @@ export const flowSwitches = sqliteTable("flow_switches", {
   enabled: integer("enabled", { mode: "boolean" }).notNull(),
   by: text("by").notNull(),
   at: text("at").notNull(),
+  // The failed Runs in a row that switched it off, when fl0 did (ADR 0034).
+  runIds: text("run_ids", { mode: "json" }).$type<string[]>(),
 })

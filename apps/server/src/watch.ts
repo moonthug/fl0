@@ -80,6 +80,8 @@ export interface WatchOptions {
   enabled?: (flowId: string) => boolean
   // How often, in ms, a switched-off Flow's switch is read again, so its held queue starts once it is on; 5 s when left out.
   switchPollMs?: number
+  // Called as each Run its triggers started ends, before the Flow's next queued Run starts, so it can switch the Flow off (ADR 0034).
+  afterRunEnd?: (flow: Flow, runId: string) => void
 }
 
 // A poll error seen again after this long without it starts a new outage.
@@ -679,6 +681,7 @@ export class Watcher {
         this.controllers.delete(started.runId)
         this.replacing.delete(started.runId)
         this.going.set(flowId, (this.going.get(flowId) ?? 1) - 1)
+        if (!this.stopping) this.afterRunEnd(flow, started.runId)
         // Events kept for this ticket now wait only for room, which the Flow that freed it gives out first, oldest first.
         const freed = subject && !this.active.has(subject) ? [...this.queued.values()].flat().filter(q => q.after === subject) : []
         for (const q of freed) q.after = undefined
@@ -690,6 +693,15 @@ export class Watcher {
     this.note("info", "started", `${flowId}: started run ${started.runId}${subject ? ` for ${subject}` : ""}`, { flowId, runId: started.runId, ...(subject && { ticket: subject }) })
 
     return done
+  }
+
+  // A hook that throws is noted, not let loose, so the Flow's queue still moves.
+  private afterRunEnd(flow: Flow, runId: string) {
+    try {
+      this.options.afterRunEnd?.(flow, runId)
+    } catch (err) {
+      this.note("error", "run-failed", `${flow.id}: could not check run ${runId}'s end: ${(err as Error).message}`, { flowId: flow.id, runId })
+    }
   }
 
   // Gives the Flow's room to its oldest waiting Runs, skipping any whose ticket another Flow has since taken up.
