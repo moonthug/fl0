@@ -67,6 +67,9 @@ export class GitWorktrees implements Workspaces {
     let saved: Saved | undefined
     let dropped: string[] = []
     try {
+      // Kept changes a failed put-back left under a ref aren't in the worktree, so no Run builds there until a person applies them.
+      const left = kept ? (await git(path, ["for-each-ref", "--format=%(refname)", `refs/fl0/kept/${branch}/`])).stdout.split("\n").filter(Boolean) : []
+      if (left.length) throw new Error(`the Run's kept changes in ${kept} are still saved only as ${left.join(", ")}, after git refused to put them back; apply each by hand (git diff <ref>^ <ref> | git apply --3way), then delete it (git update-ref -d <ref>)`)
       // Set aside before any merge, so the Run's changes go back as a diff over the new base, never as whole files over it (ADR 0021).
       if (kept && identity) ({ saved, dropped } = await setAside(path, branch, flow.policy?.protect ?? []))
       // The PR's head on GitHub joins commits only this machine has, or the push would be rejected after the build.

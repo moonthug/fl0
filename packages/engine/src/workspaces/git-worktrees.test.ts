@@ -597,7 +597,7 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
       expect(git(path, "show", `${ref}:a.txt`)).toBe("run's a\nmore")
     })
 
-    it("keeps a saved ref a failed put-back named when a later reopen saves new changes", async () => {
+    it("refuses to reopen while a failed put-back's saved ref is left, naming it, until it is applied and deleted by hand", async () => {
       const { worktrees, path } = await keepWork(p => {
         writeFileSync(join(p, "a.txt"), "run's a\n")
         git(p, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "run's a")
@@ -609,15 +609,20 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
       const ref = err?.message.match(/refs\/fl0\/kept\/fl0\/fl0-274\/[0-9a-f]+/)?.[0]
       expect(ref).toBeDefined()
 
-      // The merge is finished by hand, and the next Run leaves new uncommitted work behind.
+      // Straight after, with the merge still in progress, a retry would otherwise build without the kept changes.
+      await expect(worktrees.open({ runId: "run-three-789", flow: guarded, trigger: ticket("FL0-274") })).rejects.toThrow(ref!)
+
+      // The merge finished by hand isn't enough: the kept changes are still only under the ref.
       writeFileSync(join(path, "a.txt"), "resolved\n")
       git(path, "add", "a.txt")
       git(path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "merged", "--no-edit")
       writeFileSync(join(path, "later.txt"), "later\n")
-      await worktrees.open({ runId: "run-three-789", flow: guarded, trigger: ticket("FL0-274") })
-
-      expect(read(join(path, "later.txt"))).toBe("later\n")
+      await expect(worktrees.open({ runId: "run-four-012", flow: guarded, trigger: ticket("FL0-274") })).rejects.toThrow(ref!)
       expect(git(path, "show", `${ref}:notes.txt`)).toBe("draft")
+
+      git(path, "update-ref", "-d", ref!)
+      await worktrees.open({ runId: "run-five-345", flow: guarded, trigger: ticket("FL0-274") })
+      expect(read(join(path, "later.txt"))).toBe("later\n")
     })
   })
 

@@ -270,6 +270,18 @@ describe("AgentExecutor, whichever provider runs it", () => {
       expect(await e.run(e.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {}))).toEqual({ status: "succeeded" })
     })
 
+    it("fails a script Node that commits a protected path from the worktree, with no agent before it", async () => {
+      const { engine } = gitWorktree()
+      const commits = ["sh", "-c", "git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm work"]
+      const nodes = [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "commit", type: "script", label: "Commit", cmd: commits, ...at }]
+      const flow = Flow.parse({ id: "test", name: "Test", version: 1, policy: { budgetUsd: 5, protect: ["flows/**"] }, nodes, edges: [{ id: "e0", from: "start", to: "commit" }] })
+      const e = engine({})
+      const runId = e.start(flow, {})
+
+      expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.stringContaining("must not push: flows/a.json") })
+      expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "script:protected" })
+    })
+
     it("passes a node whose commits change only unprotected files", async () => {
       const { engine } = gitWorktree()
       git(workspace, "checkout", "-q", "HEAD", "--", "flows/a.json")

@@ -596,9 +596,9 @@ export class Engine {
       const ctx = { runId: state.runId, visit, data: state.data(), edges: edgesOut(state.flow, node.id), workspace: state.workspace!.path, shared: state.workspace!.type === "shared", policy: state.policyInForce, remainingUsd: Engine.offerOf(state), session: state.sessionOf(node.id) ?? this.carriedSession(state, node.id), sessionTotalUsd: (sessionId: string) => this.sessionTotal(state, node.id, sessionId), log: (entry: NodeLogEntry) => void this.options.log.append({ kind: "node.log", runId: state.runId, nodeId: node.id, entry }), ...(resumeSession && { resumeSession }) }
 
       const scope = this.options.nodeScope?.(state.runId, node.id)
-      // Only an agent Node in a worktree the Run owns: a shared folder is a person's, and their commits are theirs.
+      // Any Node in a worktree the Run owns, as a script may commit too; a shared folder is a person's, and their commits are theirs.
       const ws = state.workspace!
-      const commits = node.type === "agent" && ws.type === "worktree" ? ProtectedCommits.take(ws.path, state.policyInForce.protect, ws.baseCommit) : undefined
+      const commits = ws.type === "worktree" ? ProtectedCommits.take(ws.path, state.policyInForce.protect, ws.baseCommit, failureKindOf(node.type)) : undefined
       const result = await (scope ? scope(() => executor.run(handed, ctx, signal)) : executor.run(handed, ctx, signal))
 
       return commits ? commits.check(result) : result
