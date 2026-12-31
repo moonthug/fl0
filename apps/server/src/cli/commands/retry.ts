@@ -16,7 +16,7 @@ import { collect, limitsFrom, type LimitOptions } from "../limits.ts"
 
 // fl0 retry <run> [--from node] [--budget N] [--node-budget id=N]... [--attempts id=N]...: carries a Run that didn't succeed on, in this process, to its end.
 async function retry(ref: string, options: LimitOptions & { from?: string; by?: string }): Promise<number> {
-  const { engine, log, telemetry } = makeEngine(library)
+  const { engine, log, telemetry, driveChildren } = makeEngine(library)
   const versions = new FlowVersions(openDb(dbPath, dbOptions))
   const load = flowLoader(versions, folder)
   fl0.switchWith(new FlowSwitch(openDb(dbPath, dbOptions), config.flowsOff))
@@ -32,6 +32,7 @@ async function retry(ref: string, options: LimitOptions & { from?: string; by?: 
 
   // Nobody holds a finished Run, so this process takes its lease and follows it to its end, as fl0 run does.
   const waits = processWaits("run", openDb(dbPath, dbOptions), { engine, log, load })
+  driveChildren(waits)
   const seen = log.read(run.id).at(-1)?.seq ?? 0
   // Looked up only now: userInfo() throws for a user ID with no passwd entry, as in some containers.
   const retried = await retryRun(log, waits, load, run.id, { ...change.limits, ...(options.from && { from: options.from }), by: options.by ?? userInfo().username })

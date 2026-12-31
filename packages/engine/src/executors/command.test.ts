@@ -7,6 +7,7 @@ import { decisionExecutor, gateExecutor, scriptExecutor } from "./basic.ts"
 import type { NodeLogEntry } from "../executor.ts"
 import { runCommand } from "./command.ts"
 import { MAX_ENTRY_CHARS } from "./transcript.ts"
+import { alive, pidsIn, TREE } from "./tree-fixture.ts"
 
 const ctx = { runId: "r1", data: { run: { id: "r1" }, trigger: {}, nodes: {} }, workspace: tmpdir(), policy: { budgetUsd: 1, minNodeUsd: 1, maxAgents: 2, guard: [], protect: [] }, remainingUsd: 1 }
 
@@ -48,6 +49,41 @@ describe("runCommand", () => {
     expect(entries.at(-1)).toMatchObject({ kind: "output", text: expect.stringMatching(/output cut/) })
   })
 
+  it("kills the command's whole process tree when it is stopped, and returns at once", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fl0-stop-"))
+    const controller = new AbortController()
+    const output = runCommand(TREE, 60, { ...ctx, workspace: dir }, controller.signal)
+    const pids = await pidsIn(dir)
+    const started = Date.now()
+    controller.abort("stopped by me")
+
+    await output
+    expect(Date.now() - started).toBeLessThan(3000)
+    await expect.poll(() => pids.filter(alive)).toEqual([])
+  })
+
+  it("kills the command's whole process tree when it times out", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fl0-timeout-"))
+    const started = Date.now()
+    const output = await runCommand(TREE, 1, { ...ctx, workspace: dir }, new AbortController().signal)
+    const pids = await pidsIn(dir)
+
+    expect(output.exitCode).not.toBe(0)
+    expect(Date.now() - started).toBeLessThan(4000)
+    await expect.poll(() => pids.filter(alive)).toEqual([])
+  })
+
+  it("ends what a command left running in the background once it exits", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "fl0-left-"))
+    const started = Date.now()
+    const output = await runCommand(["sh", "-c", "sleep 60 & echo $! > pids; echo 1 >> pids; echo 2 >> pids; exit 0"], 60, { ...ctx, workspace: dir }, new AbortController().signal)
+    const [left] = await pidsIn(dir)
+
+    expect(output.exitCode).toBe(0)
+    expect(Date.now() - started).toBeLessThan(3000)
+    await expect.poll(() => alive(left!)).toBe(false)
+  })
+
   it("runs without a log", async () => {
     expect((await runCommand(["sh", "-c", "echo hi"], 10, ctx, new AbortController().signal)).exitCode).toBe(0)
   })
@@ -86,6 +122,17 @@ describe("scriptExecutor", () => {
     const result = await scriptExecutor.run(node, { ...ctx, data: { ...ctx.data, trigger: { title: "--version" } } }, new AbortController().signal)
 
     expect(result).toMatchObject({ kind: "finished", output: { exitCode: 0, stdout: '["--version",2]' } })
+  })
+})
+
+describe("scriptExecutor stopped", () => {
+  it("ends stopped, not as a script that exited", async () => {
+    const controller = new AbortController()
+    const node = { id: "s", type: "script" as const, label: "S", cmd: ["sleep", "60"], timeoutSec: 60, join: "any" as const, x: 0, y: 0 }
+    const result = scriptExecutor.run(node, ctx, controller.signal)
+    setTimeout(() => controller.abort("stopped by me"), 100)
+
+    expect(await result).toMatchObject({ kind: "failed", reason: "stopped by me" })
   })
 })
 

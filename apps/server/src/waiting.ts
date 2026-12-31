@@ -238,6 +238,22 @@ export class HumanWaits {
     return controller.signal
   }
 
+  // Drives a child Run a subflow Node started here, as the parent is: it takes the child's lease, so fl0 stop on the child reaches this process, and its stop signal.
+  drive(runId: string): { signal: AbortSignal; done: () => void } {
+    this.hold(runId)
+    this.driving.set(runId, (this.driving.get(runId) ?? 0) + 1)
+
+    return {
+      signal: this.signal(runId),
+      done: () => {
+        const n = (this.driving.get(runId) ?? 1) - 1
+        if (n > 0) return void this.driving.set(runId, n)
+        this.driving.delete(runId)
+        this.settle(runId)
+      },
+    }
+  }
+
   // Stops one run: a loop driving it here ends at once, a run that only waits is finished stopped, and its lease goes back.
   async stop(runId: string, reason: string): Promise<void> {
     this.clearRun(runId)
