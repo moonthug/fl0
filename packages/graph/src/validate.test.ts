@@ -997,6 +997,12 @@ describe("a Subflow", () => {
       expect(issues(parent(undefined), { review: parsed(subflow()) })).toEqual([{ path: "nodes.sub.input", message: "sub: review needs input sha" }])
     })
 
+    it("leaves a Node with each and no input to the run, which checks each item", () => {
+      const f = parent(undefined)
+      const each = { ...f, nodes: [f.nodes[0], { ...f.nodes[1], each: "trigger.shas" }] }
+      expect(issues(each, { review: parsed(subflow()) })).toEqual([])
+    })
+
     it("gives only declared keys to a Subflow that declares no inputs", () => {
       const bare = parsed(subflow({ outputs: undefined }, [trigger({ inputs: undefined })]))
       expect(issues(parent({ foo: "x" }), { review: bare })).toEqual([{ path: "nodes.sub.input.foo", message: "sub: review doesn't declare input foo" }])

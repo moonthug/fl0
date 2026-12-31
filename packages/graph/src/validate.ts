@@ -80,6 +80,8 @@ function inputProblems({ nodes }: Flow, flows: ValidationContext["flows"], subfl
     if (node.type !== "subflow" || !Object.hasOwn(flows, node.flow) || isSubflow(flows[node.flow]!) !== subflows) return []
     // Without input a kind-less child gets this Run's trigger or the item, which can't be checked here; a Subflow's required inputs must be named on the Node.
     if (node.input === undefined && !subflows) return []
+    // With each and no input, a Subflow gets each item, which the run checks against its inputs.
+    if (node.input === undefined && node.each !== undefined) return []
     const declared = manualInputs(flows[node.flow]!)
     // A Subflow with no inputs still refuses keys it doesn't declare.
     if (!declared.length && !subflows) return []
