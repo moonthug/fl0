@@ -1146,6 +1146,22 @@ describe("a Flow changed while watching", () => {
     await watcher.stop()
   })
 
+  it("disarms a Flow's triggers when it is saved as a Subflow", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const { folder, write } = flowsFolder(example())
+    const watcher = new Watcher({ source: folder, adapters: { stub: stub.adapter }, start, print: () => {} })
+    await watcher.start()
+
+    write(Flow.parse({ id: "example-flow", name: "example-flow", version: 2, kind: "subflow", policy: { budgetUsd: 1 }, nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }], edges: [] }))
+    await watcher.reload()
+    stub.fire("issue.ready", ready("TST-1"))
+
+    expect(runs).toEqual([])
+    expect(stub.watchers.filter(w => !w.stopped)).toEqual([])
+    await watcher.stop()
+  })
+
   it("leaves a run that started before the save on its version", async () => {
     const stub = stubAdapter()
     const { runs, start } = stubRuns()

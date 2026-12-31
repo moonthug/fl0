@@ -296,8 +296,11 @@ export class Watcher {
         this.once(entry.id, `✗ ${entry.id}.json holds Flow "${entry.flow.id}", so it is not watched`)
         continue
       }
-      // A subflow Node runs a Subflow; its triggers never do.
-      if (isSubflow(entry.flow)) continue
+      // A subflow Node runs a Subflow; its triggers never do, even ones armed before it became one.
+      if (isSubflow(entry.flow)) {
+        if (held) this.drop(entry.id, held)
+        continue
+      }
       const refused = this.options.refuse?.(entry.flow)
       if (refused) {
         this.once(entry.id, refused)
