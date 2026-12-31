@@ -249,6 +249,21 @@ describe("fl0 retry", () => {
   }, 30_000)
 })
 
+describe("fl0 run with a Subflow", () => {
+  it("refuses one that works in its parent's workspace, and says why", () => {
+    const { dir, log } = newFolder()
+    writeFileSync(join(dir, ".fl0/flows/sub.json"), JSON.stringify({ id: "sub", name: "Sub", version: 1, kind: "subflow", policy: { budgetUsd: 1 }, workspace: { type: "inherit" }, nodes: [
+      { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
+      { type: "end", id: "done", label: "Done", x: 200, y: 0 },
+    ], edges: [{ id: "start-done", from: "start", to: "done" }] }))
+
+    const { code, out } = fl0In(dir, "run", "sub")
+    expect(code).toBe(1)
+    expect(out).toContain(`"sub" works in its parent's workspace, so it only runs from a subflow Node`)
+    expect(log.runs()).toEqual([])
+  }, SPAWNS)
+})
+
 describe("fl0 flows on and off", () => {
   const flow = { id: "t", name: "T", version: 1, policy: { budgetUsd: 1 }, nodes: [
     { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },

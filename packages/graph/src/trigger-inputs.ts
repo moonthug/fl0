@@ -49,3 +49,38 @@ export function triggerFromInputs(given: Record<string, unknown>, inputs: readon
 
   return { trigger }
 }
+
+// A Flow a subflow Node runs, with declared inputs and outputs (ADR 0031).
+export function isSubflow(flow: Pick<Flow, "kind">): boolean {
+  return flow.kind === "subflow"
+}
+
+// The resolved input a subflow Node gives a Subflow, checked and converted against its declared inputs.
+export function checkSubflowInput(given: unknown, inputs: readonly TriggerInput[]): { trigger: Record<string, unknown> } | { error: string } {
+  if (!given || typeof given !== "object" || Array.isArray(given)) return { error: "input: takes an object of the declared inputs" }
+  const trigger: Record<string, unknown> = { ...given }
+  for (const key of Object.keys(trigger)) if (!inputs.some(i => i.key === key)) return { error: `input ${key}: not declared` }
+  for (const input of inputs) {
+    const value = trigger[input.key]
+    if (value === undefined || value === null || value === "") {
+      if (input.required) return { error: `input ${input.key}: required` }
+      delete trigger[input.key]
+      continue
+    }
+    const typed = typedValue(value, input.type ?? "string")
+    if ("error" in typed) return { error: `input ${input.key}: ${typed.error}` }
+    trigger[input.key] = typed.value
+  }
+
+  return { trigger }
+}
+
+// A value as the declared type: text converts to a number, boolean or object the way Start Run does.
+export function typedValue(value: unknown, type: "string" | "number" | "boolean" | "object"): { value: unknown } | { error: string } {
+  if (typeof value === "string") return type === "string" ? { value } : parseTriggerInput(value, type)
+  if (type === "object") return value && typeof value === "object" && !Array.isArray(value) ? { value } : { error: "takes an object" }
+  if (type === "string") return typeof value === "number" || typeof value === "boolean" ? { value: String(value) } : { error: "takes text" }
+  if (typeof value === type) return { value }
+
+  return { error: type === "number" ? "takes a number" : "takes true or false" }
+}

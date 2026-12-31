@@ -1,4 +1,4 @@
-import type { ChangedTrigger, Flow, FlowSuggestEvent, FlowSuggestRequest, HumanAnswer, Issue, OutputCatalog, SuggestRequest } from "@fl0/graph"
+import type { ChangedTrigger, Flow, FlowSuggestEvent, FlowSuggestRequest, HumanAnswer, Issue, OutputCatalog, SubflowOutput, SuggestRequest, TriggerInput } from "@fl0/graph"
 import { readNdjson } from "./flowSuggest.ts"
 import type { RetryInfo } from "./retryForm.ts"
 import type { Period } from "./route.ts"
@@ -12,7 +12,11 @@ export type Health = { ok: boolean; dir?: string; home?: string }
 export type VersionInfo = { version?: string; latest?: string; url?: string }
 
 // enabled is the Flow's switch: off, its triggers start no Runs (ADR 0023).
-export type FlowSummary = { id: string; name: string; ok: boolean; enabled: boolean }
+// kind is absent from an older server; a Subflow also lists its inputs, outputs and the Flows that use it (ADR 0031).
+export type FlowSummary = {
+  id: string; name: string; ok: boolean; enabled: boolean; kind?: "flow" | "subflow"
+  inputs?: TriggerInput[]; outputs?: SubflowOutput[]; usedBy?: string[]
+}
 
 // A server older than this canvas gives no finished.
 export type DayStats = { day: string; runs: number; finished?: number; avgCostUsd: number | null; successRate: number | null; tokensIn: number | null; tokensOut: number | null; cacheRate: number | null }
@@ -24,6 +28,8 @@ export type FlowStats = {
   name: string
   version: number
   enabled: boolean
+  // A Subflow has no switch; absent from an older server.
+  kind?: "flow" | "subflow"
   // detail is what fl0 flows prints: manual, cron <expression>, or adapter <name> <event> (config).
   trigger: { kind: string; detail: string }
   runs: number

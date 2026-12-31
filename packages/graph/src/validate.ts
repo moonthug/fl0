@@ -5,7 +5,7 @@ import { Flow, isFailure, isSwitch, OTHERWISE, portOf, portsOf, RUN_SOURCE, type
 import { FAILURE_OUTPUT, isBranchRef, isItemRef, isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
 import { templateRefs, templatesOf } from "./templates.ts"
 import { providerOf } from "./providers.ts"
-import { manualInputs, parseTriggerInput } from "./trigger-inputs.ts"
+import { isSubflow, manualInputs, parseTriggerInput } from "./trigger-inputs.ts"
 
 export type Issue = { path: string; message: string }
 
@@ -27,7 +27,7 @@ export const BUILTIN_CHANNELS: Record<string, { config: z.ZodType }> = { ui: { c
 // `skills` and `adapters` list what exists; leave them out where they can't be looked up, as in the browser.
 // `outputs` gives store ops' and adapter triggers' output schemas; without it, references into them aren't checked.
 // `flows` gives the Flows subflow Nodes start, by id; without it, a subflow Node's input isn't checked against its child's inputs.
-export type ValidationContext = { skills?: readonly string[]; adapters?: AdapterCatalog; outputs?: OutputCatalog; flows?: Readonly<Record<string, Pick<Flow, "nodes">>> }
+export type ValidationContext = { skills?: readonly string[]; adapters?: AdapterCatalog; outputs?: OutputCatalog; flows?: Readonly<Record<string, Pick<Flow, "nodes"> & Partial<Pick<Flow, "kind">>>> }
 
 export function validateFlow(input: unknown, context: ValidationContext = {}): Validation {
   const parsed = Flow.safeParse(input)
@@ -50,22 +50,42 @@ export function validateFlow(input: unknown, context: ValidationContext = {}): V
     ...checkChannels(flow, context.adapters),
     ...checkGuard(flow),
     ...checkEach(flow),
+    ...checkSubflow(flow),
+    ...subflowChildren(flow, context.flows),
     ...deadEnds(flow),
   ]
 
   return issues.length ? { ok: false, issues } : { ok: true, flow, warnings: [...guessedPorts(flow), ...unsafeRetries(flow, context.adapters), ...inheritWithTrigger(flow), ...subflowInputs(flow, context.flows)] }
 }
 
-// Only warns, and only when the child declares inputs, so Flows written before inputs existed stay valid.
-function subflowInputs({ nodes }: Flow, flows?: ValidationContext["flows"]): Issue[] {
+// Only warns, and only when the child declares inputs, so Flows written before inputs existed stay valid; a Subflow child is checked by subflowChildren.
+function subflowInputs(flow: Flow, flows?: ValidationContext["flows"]): Issue[] {
+  return inputProblems(flow, flows, false)
+}
+
+// A subflow Node runs a Subflow (or, until ours are converted, a Flow with no kind) and gives a Subflow child exactly its declared inputs.
+function subflowChildren(flow: Flow, flows?: ValidationContext["flows"]): Issue[] {
+  if (!flows) return []
+  const wrongKind = flow.nodes.flatMap((node): Issue[] => (node.type === "subflow" && Object.hasOwn(flows, node.flow) && flows[node.flow]!.kind === "flow"
+    ? [{ path: `nodes.${node.id}.flow`, message: `${node.id}: ${node.flow} is a Flow, not a Subflow` }]
+    : []))
+
+  return [...wrongKind, ...inputProblems(flow, flows, true)]
+}
+
+function inputProblems({ nodes }: Flow, flows: ValidationContext["flows"], subflows: boolean): Issue[] {
   if (!flows) return []
 
   return nodes.flatMap((node): Issue[] => {
-    // Without input the child gets this Run's trigger or the item, which can't be checked here.
-    if (node.type !== "subflow" || node.input === undefined || !Object.hasOwn(flows, node.flow)) return []
+    if (node.type !== "subflow" || !Object.hasOwn(flows, node.flow) || isSubflow(flows[node.flow]!) !== subflows) return []
+    // Without input a kind-less child gets this Run's trigger or the item, which can't be checked here; a Subflow's required inputs must be named on the Node.
+    if (node.input === undefined && !subflows) return []
+    // With each and no input, a Subflow gets each item, which the run checks against its inputs.
+    if (node.input === undefined && node.each !== undefined) return []
     const declared = manualInputs(flows[node.flow]!)
-    if (!declared.length) return []
-    const given = Object.keys(node.input)
+    // A Subflow with no inputs still refuses keys it doesn't declare.
+    if (!declared.length && !subflows) return []
+    const given = Object.keys(node.input ?? {})
 
     // A subflow Node fills in no defaults, so a required key left out arrives empty even when it has one.
     return [
@@ -101,6 +121,32 @@ export function subflowProblems(flows: readonly Flow[]): Issue[] {
 
     return [{ path: `${flow.id} nodes.${node.id}.concurrency`, message: `"${node.flow}" works in its parent's workspace, so its child Runs can't go side by side` }]
   }))
+}
+
+// The shape ADR 0031 gives a Subflow, and the fields only a Subflow may have.
+function checkSubflow(flow: Flow): Issue[] {
+  const issues: Issue[] = []
+  if (flow.outputs && !isSubflow(flow)) issues.push({ path: "outputs", message: "only a Subflow (kind: subflow) has outputs" })
+  if (flow.workspace.type === "inherit" && flow.kind === "flow") issues.push({ path: "workspace", message: "only a Subflow (kind: subflow) can work in its parent's workspace" })
+  if (!isSubflow(flow)) return issues
+
+  const triggers = flow.nodes.filter(n => n.type === "trigger")
+  if (!triggers.length) issues.push({ path: "kind", message: "a Subflow needs a manual trigger" })
+  triggers.forEach((t, i) => {
+    if (t.source !== "manual") issues.push({ path: `nodes.${t.id}`, message: `${t.id}: a Subflow is started only by a manual trigger` })
+    else if (i > 0) issues.push({ path: `nodes.${t.id}`, message: `${t.id}: a Subflow has exactly one trigger` })
+  })
+  for (const n of flow.nodes) if (n.type === "human") issues.push({ path: `nodes.${n.id}`, message: `${n.id}: a Subflow can't wait on a person` })
+
+  const ids = new Set(flow.nodes.map(n => n.id))
+  ;(flow.outputs ?? []).forEach((output, i) => {
+    if (flow.outputs!.findIndex(o => o.key === output.key) < i) issues.push({ path: `outputs.${i}.key`, message: `output ${output.key} is declared twice` })
+    for (const ref of templateRefs(output.value)) {
+      if (!isKnownRef(ref, ids)) issues.push({ path: `outputs.${i}.value`, message: `output ${output.key}: unknown reference {{${ref}}}` })
+    }
+  })
+
+  return issues
 }
 
 // A Flow in its parent's workspace has none when a cron or adapter trigger starts it; a subflow node starts it as if manually.

@@ -5,6 +5,7 @@ import { fl0 } from "../../adapters.ts"
 import { config } from "../../config/load.ts"
 import { makeEngine } from "../../engine.ts"
 import { FlowSwitch } from "../../flow-switch.ts"
+import { cantRunAlone } from "../../flows.ts"
 import { dbOptions, dbPath, fl0Home, release, repoRoot, workRepo } from "../../paths.ts"
 import { currentPinning, needsRelease } from "../../pinning.ts"
 import { launcherPath } from "../../releases.ts"
@@ -27,6 +28,13 @@ async function run(target: string, pairs: string[], options: LimitOptions = {}):
     return 1
   }
   if (!entry.ok) return validate([entry.file])
+
+  const alone = cantRunAlone(entry.flow)
+  if (alone) {
+    console.log(alone)
+
+    return 1
+  }
 
   const given = runTrigger(entry.flow, pairs)
   if ("error" in given) {

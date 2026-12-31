@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { NOT_STARTED, processMemory, type Adapter, type TriggerMemory } from "@fl0/adapters"
 import type { FlowVersions, WatcherKind, WatcherLevel, WatcherLine } from "@fl0/db"
 import type { Engine } from "@fl0/engine"
-import type { Flow } from "@fl0/graph"
+import { isSubflow, type Flow } from "@fl0/graph"
 import type { FlowEntry, FlowSource } from "./flows.ts"
 import { Cron } from "croner"
 import { maskSecrets } from "./mask.ts"
@@ -294,6 +294,11 @@ export class Watcher {
       // Held Flows are found by their file's name, so a file holding another Flow's id would be read as a different Flow.
       if (entry.flow.id !== entry.id) {
         this.once(entry.id, `✗ ${entry.id}.json holds Flow "${entry.flow.id}", so it is not watched`)
+        continue
+      }
+      // A subflow Node runs a Subflow; its triggers never do, even ones armed before it became one.
+      if (isSubflow(entry.flow)) {
+        if (held) this.drop(entry.id, held)
         continue
       }
       const refused = this.options.refuse?.(entry.flow)
