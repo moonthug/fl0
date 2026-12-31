@@ -1,6 +1,7 @@
-import type { RunEnd } from "@fl0/db"
+import { openDb, recentEnds, schema, type RunEnd } from "@fl0/db"
 import { describe, expect, it } from "vitest"
 import { checkFailures, type PauseSwitch } from "./failure-pause.ts"
+import { FlowSwitch } from "./flow-switch.ts"
 
 const end = (id: string, status: string, minute: number): RunEnd => ({ id, status, finishedAt: `2026-01-01T00:${String(minute).padStart(2, "0")}:00.000Z` })
 
@@ -51,11 +52,17 @@ describe("checkFailures", () => {
     expect(state).toMatchObject({ enabled: false, runIds: ["c", "b"] })
   })
 
-  it.each(["waiting", "running"])("counts a %s Run as breaking the streak", status => {
-    const { state, check } = setup([end("a", "failed", 1), end("b", status, 2), end("c", "failed", 3)])
-    check(2)
+  it.each(["waiting", "running"])("passes over a %s Run in the runs table, as it hasn't ended, and counts the failures either side", status => {
+    const db = openDb(":memory:")
+    const add = (id: string, state: string, finishedAt: string | null) =>
+      db.insert(schema.runs).values({ id, startedSeq: 0, flowId: "f", flowVersion: 1, status: state, startedAt: "2026-01-01T00:00:00.000Z", finishedAt }).run()
+    add("a", "failed", "2026-01-01T00:01:00.000Z")
+    add("b", status, null)
+    add("c", "failed", "2026-01-01T00:03:00.000Z")
+    const switches = new FlowSwitch(db)
+    checkFailures({ flowId: "f", policy: 2, switches, ends: (flowId, query) => recentEnds(db, flowId, query) })
 
-    expect(state.enabled).toBe(true)
+    expect(switches.state("f")).toMatchObject({ enabled: false, runIds: ["c", "a"] })
   })
 
   it("orders by end time, not start", () => {
