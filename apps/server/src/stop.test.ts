@@ -1,10 +1,10 @@
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { defineAdapter } from "@fl0/adapters"
 import { FlowVersions, RunLeases, SqliteEventLog, openDb } from "@fl0/db"
-import { Engine, SharedFolder, basicExecutors } from "@fl0/engine"
+import { Engine, SharedFolder, SubflowExecutor, basicExecutors } from "@fl0/engine"
 import { Flow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { HumanWaits, processWaits } from "./waiting.ts"
@@ -87,6 +87,122 @@ describe("fl0 stop", () => {
 
     expect(stopRun(openDb(dbPath), log, runId, "alice")).toEqual({ kind: "finished", status: "succeeded" })
     expect(stopRun(openDb(dbPath), log, "nope", "alice")).toEqual({ kind: "unknown" })
+  })
+})
+
+// FL0-264's child ran its gates through turbo and vitest; this shell's two children hold the pipes open as they did, and write their PIDs to pids.
+const gates = Flow.parse({
+  id: "gates",
+  name: "Gates",
+  version: 1,
+  policy: { budgetUsd: 1 },
+  nodes: [
+    { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
+    { type: "script", id: "gates", label: "Gates", cmd: ["sh", "-c", "sleep 60 & echo $! >> pids; sleep 60 & echo $! >> pids; echo $$ >> pids; wait"], timeoutSec: 600, x: 200, y: 0 },
+  ],
+  edges: [{ id: "s-g", from: "start", to: "gates" }],
+})
+const ticket = Flow.parse({
+  id: "ticket",
+  name: "Ticket",
+  version: 1,
+  policy: { budgetUsd: 1 },
+  nodes: [
+    { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
+    { type: "subflow", id: "build", label: "Build", flow: "gates", x: 200, y: 0 },
+  ],
+  edges: [{ id: "s-b", from: "start", to: "build" }],
+})
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+describe("fl0 stop on a Run with a child Run in a script Node", () => {
+  let dir: string
+  let dbPath: string
+  let log: SqliteEventLog
+  let waits: HumanWaits
+  let parentId: string
+  let done: Promise<void>
+
+  // The parent goes in a process's HumanWaits, as fl0 watch drives it, until its child's gates script is running.
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "fl0-stop-child-"))
+    dbPath = join(dir, "fl0.db")
+    log = new SqliteEventLog(openDb(dbPath))
+    const flows: Record<string, Flow> = { gates, ticket }
+    const load = async (id: string) => flows[id]
+    let engine: Engine
+    const subflow = new SubflowExecutor({ flows: id => flows[id], engine: () => engine, log, drive: runId => waits.drive(runId) })
+    engine = new Engine({ log, executors: { ...basicExecutors, subflow }, workspaces: new SharedFolder(dir) })
+    waits = processWaits("watch", openDb(dbPath), { engine, log, load })
+    parentId = engine.start(ticket, {})
+    done = waits.track(parentId, engine.run(parentId, waits.signal(parentId)))
+    await vi.waitFor(() => expect(pids()).toHaveLength(3), { timeout: 5_000 })
+  })
+  afterEach(async () => {
+    await waits.close()
+    for (const pid of pids()) if (alive(pid)) process.kill(pid, "SIGKILL")
+  })
+
+  const pids = () => {
+    try {
+      return readFileSync(join(dir, "pids"), "utf8").split("\n").filter(Boolean).map(Number)
+    } catch {
+      return []
+    }
+  }
+  const status = (runId: string) => log.run(runId)?.status
+  const childId = () => log.children(parentId)[0]!.runId
+
+  it("stops the parent and its child at once, and kills the child's script", async () => {
+    expect(stopRun(openDb(dbPath), log, parentId, "alice")).toMatchObject({ kind: "asked" })
+    const asked = Date.now()
+    await waits.tick()
+    await done
+
+    expect(Date.now() - asked).toBeLessThan(3_000)
+    expect(status(parentId)).toBe("stopped")
+    expect(status(childId())).toBe("stopped")
+    await vi.waitFor(() => expect(pids().filter(alive)).toEqual([]))
+  }, 10_000)
+
+  it("reaches the process driving the child, which stops it and kills its script", async () => {
+    const owner = new RunLeases(openDb(dbPath), "anyone").holder(parentId)
+    expect(status(childId())).toBe("running")
+
+    expect(stopRun(openDb(dbPath), log, childId(), "alice")).toEqual({ kind: "asked", owner })
+    const asked = Date.now()
+    await waits.tick()
+    await done
+
+    expect(Date.now() - asked).toBeLessThan(3_000)
+    expect(log.read(childId()).find(e => e.kind === "run.finished")).toMatchObject({ status: "stopped", reason: "stopped by alice" })
+    // The parent's subflow Node no longer waits on its child: it fails, as for any child that didn't succeed.
+    expect(status(parentId)).toBe("failed")
+    await vi.waitFor(() => expect(pids().filter(alive)).toEqual([]))
+  }, 10_000)
+})
+
+describe("driving a child Run", () => {
+  it("refuses a child whose lease another live process holds, and leaves it to that process", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-drive-"))
+    const dbPath = join(dir, "fl0.db")
+    const log = new SqliteEventLog(openDb(dbPath))
+    const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    const child = engine.start(slow, {})
+    new RunLeases(openDb(dbPath), "watch:other").acquire(child)
+    const waits = processWaits("watch", openDb(dbPath), { engine, log, load })
+
+    expect(() => waits.drive(child)).toThrow(/held by watch:other/)
+    await waits.close()
+    expect(new RunLeases(openDb(dbPath), "anyone").holder(child)).toBe("watch:other")
   })
 })
 

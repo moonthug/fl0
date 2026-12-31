@@ -9,6 +9,9 @@ const TAIL = 4000
 // Past this many lines a node logs one "output cut" entry and no more, so a noisy command can't flood the event log.
 export const MAX_OUTPUT_ENTRIES = 1000
 
+// How long a stopped command's process group has to end on SIGTERM before it gets SIGKILL.
+const GRACE_MS = 2000
+
 export type CommandOutput = { exitCode: number; stdout: string; durationMs: number }
 
 // Runs a templated command in the run's workspace. Output is the combined stdout and stderr, tail only; each line is logged as it comes.
@@ -27,20 +30,54 @@ export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunCont
     }
 
   const commitEnvNow = await commitEnv()
-  const result = await execa(file!, args, {
+  // Its own process group, so a stop reaches turbo, vitest and every other grandchild: they hold the pipes open, and execa signals only its child.
+  const subprocess = execa(file!, args, {
     cwd: ctx.workspace,
     all: true,
     reject: false,
-    timeout: timeoutSec * 1000,
-    cancelSignal: signal,
+    detached: true,
     // The parent's environment goes in filtered, not whole.
     extendEnv: false,
     env: { ...nodeEnv(), ...commitEnvNow, FL0_RUN_ID: ctx.runId, FORCE_COLOR: "0" },
     ...(log ? { stdout: report("stdout"), stderr: report("stderr") } : {}),
   })
 
+  const group = subprocess.pid
+  const kill = (sig: NodeJS.Signals) => {
+    if (group === undefined) return
+    // Best effort: it runs in listeners and timers, where a throw (EPERM from a group of zombies, say) would crash the whole fl0 process.
+    try {
+      process.kill(-group, sig)
+    } catch {}
+  }
+  let forced: ReturnType<typeof setTimeout> | undefined
+  let timedOut = false
+  // Only a stop or a timeout ends the group: a server the command left in the background, as for a later Node to use, keeps going.
+  const stop = () => {
+    kill("SIGTERM")
+    forced ??= setTimeout(() => kill("SIGKILL"), GRACE_MS)
+  }
+  const timer = setTimeout(() => {
+    timedOut = true
+    stop()
+  }, timeoutSec * 1000)
+  signal.addEventListener("abort", stop, { once: true })
+  if (signal.aborted) stop()
+
+  let result: Awaited<typeof subprocess>
+  try {
+    result = await subprocess
+  } finally {
+    signal.removeEventListener("abort", stop)
+    clearTimeout(timer)
+    clearTimeout(forced)
+    // Whatever shrugged off a stop's SIGTERM but let go of the pipes.
+    if (forced) kill("SIGKILL")
+  }
+
   return {
-    exitCode: result.exitCode ?? 1,
+    // A command that catches the timeout's SIGTERM and exits 0 still ran out of time.
+    exitCode: timedOut && !result.exitCode ? 1 : (result.exitCode ?? 1),
     stdout: (result.all ?? "").slice(-TAIL),
     durationMs: Date.now() - started,
   }

@@ -1,8 +1,8 @@
 import jsonata from "jsonata"
 import { checkSubflowInput, isSubflow, manualInputs, renderTemplate, templateOf, typedValue, type Flow } from "@fl0/graph"
-import type { Engine } from "../engine.ts"
 import type { EventLog, RunEvent, RunParent, Stamped } from "../events.ts"
 import type { Executor, NodeResult, SubflowChildStatus } from "../executor.ts"
+import type { Engine, RunOutcome } from "../engine.ts"
 import { RunState } from "../state.ts"
 
 export interface SubflowExecutorOptions {
@@ -15,6 +15,8 @@ export interface SubflowExecutorOptions {
   engine: () => Pick<Engine, "start" | "run" | "stop" | "adopt" | "knows">
   // Where the child Runs' Events are read back from, for their results.
   log: EventLog
+  // Called as each child Run starts, by the process driving its parent, so a stop asked of the child reaches it; done() once it ends. A throw fails the Node, the child not run.
+  drive?: (childRunId: string) => { signal: AbortSignal; done: () => void } | undefined
 }
 
 type Started = Extract<RunEvent, { kind: "run.started" }>
@@ -228,9 +230,15 @@ export class SubflowExecutor implements Executor<"subflow"> {
     const runId = leftRunId ?? engine.start(flow, trigger, { parent, flowHash })
     started?.(runId)
     if (!engine.knows(runId)) engine.adopt(flow, runId)
-    const { status, reason } = await engine.run(runId, signal)
-    // Nothing would answer a child left waiting once its node has failed, so it is stopped.
-    if (status === "waiting") await engine.stop(runId, "a subflow's child Run can't wait on a person")
+    const driven = this.options.drive?.(runId)
+    let status: RunOutcome["status"], reason: string | undefined
+    try {
+      ;({ status, reason } = await engine.run(runId, driven ? AbortSignal.any([signal, driven.signal]) : signal))
+      // Nothing would answer a child left waiting once its node has failed, so it is stopped.
+      if (status === "waiting") await engine.stop(runId, "a subflow's child Run can't wait on a person")
+    } finally {
+      driven?.done()
+    }
 
     const called = `child run ${runId} of "${flow.id}"`
     const costUsd = new RunState(flow, runId, this.options.log.read(runId)).spentUsd

@@ -187,11 +187,11 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     return entry ? c.json(entry) : c.json({ error: "not found" }, 404)
   })
 
-  // The first queue trigger's tickets, as its watcher would take them; a board it can't read is an answer, so the page still shows.
+  // The first queue trigger's tickets, or those of trigger ?node=, as its watcher would take them; a board it can't read is an answer, so the page still shows.
   app.get("/api/flows/:id/queue", async c => {
     const entry = await flows.get(c.req.param("id"))
     if (!entry) return c.json({ error: "not found" }, 404)
-    const read = entry.ok ? queueOf(entry.flow, adapters) : undefined
+    const read = entry.ok ? queueOf(entry.flow, adapters, c.req.query("node")) : undefined
     if (!read) return c.json({ queue: null })
     try {
       return c.json({ queue: await read() })

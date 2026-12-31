@@ -88,6 +88,14 @@ function runsPath({ flow, run, status, q, days, limit, cursor }: RunsQuery): str
   return query ? `/api/runs?${query}` : "/api/runs"
 }
 
+// A ticket in a Flow's queue; url opens it on its board, and stacksOn is the blocker in review whose PR it builds on.
+export type QueuedTicket = { key: string; title: string; url?: string; stacksOn?: { key: string; url?: string; pr: number; prUrl?: string } }
+// Blocked by none means the blockers couldn't be read.
+export type QueueHold = { kind: "blocked"; by: { key: string; url?: string }[] } | { kind: "label"; label: string }
+export type FlowQueue = { ready: QueuedTicket[]; skipped: (QueuedTicket & { hold: QueueHold })[] }
+// null when no queue starts the Flow (or the Node isn't one); an error when its board couldn't be read.
+export type QueueAnswer = { queue: FlowQueue | null } | { error: string }
+
 async function getJson<T>(path: string): Promise<T> {
   const res = await fetch(path)
   if (!res.ok) throw new Error(`${path}: ${res.status}`)
@@ -303,6 +311,7 @@ export const api = {
   flowStats: (days: Period) => getJson<FlowStats[]>(`/api/flows/stats?days=${days}`),
   setEnabled: postEnabled,
   flow: (id: string) => getJson<FlowEntry>(`/api/flows/${id}`),
+  flowQueue: (id: string, node?: string) => getJson<QueueAnswer>(`/api/flows/${encodeURIComponent(id)}/queue${node ? `?node=${encodeURIComponent(node)}` : ""}`),
   save: putFlow,
   copyVersion: postCopy,
   skills: () => getJson<SkillInfo[]>("/api/skills"),
