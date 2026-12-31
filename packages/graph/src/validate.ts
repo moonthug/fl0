@@ -81,7 +81,8 @@ function inputProblems({ nodes }: Flow, flows: ValidationContext["flows"], subfl
     // Without input a kind-less child gets this Run's trigger or the item, which can't be checked here; a Subflow's required inputs must be named on the Node.
     if (node.input === undefined && !subflows) return []
     const declared = manualInputs(flows[node.flow]!)
-    if (!declared.length) return []
+    // A Subflow with no inputs still refuses keys it doesn't declare.
+    if (!declared.length && !subflows) return []
     const given = Object.keys(node.input ?? {})
 
     // A subflow Node fills in no defaults, so a required key left out arrives empty even when it has one.

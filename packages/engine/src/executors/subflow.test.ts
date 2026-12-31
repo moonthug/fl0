@@ -747,6 +747,14 @@ describe("SubflowExecutor with a Subflow child", () => {
     expect(node(runId)).toMatchObject({ kind: "node.finished", output: { runId: log.children(runId)[0]!.runId, status: "succeeded", output: { half: 2 } } })
   })
 
+  it("gives a Subflow none of the parent's trigger when the node has no input", async () => {
+    flows.halve = Flow.parse({ ...sub([{ key: "tag", type: "string", value: "[{{trigger.tag}}]" }]), nodes: [{ ...start, inputs: [{ key: "tag", type: "string" }] }], edges: [] })
+    const runId = engine.start(parent({ flow: "halve" }), { ticket: "TST-1" })
+    await engine.run(runId)
+    expect(node(runId)).toMatchObject({ kind: "node.finished", output: { tag: "[]" } })
+    expect(log.read(log.children(runId)[0]!.runId).find(e => e.kind === "run.started")).toMatchObject({ trigger: {} })
+  })
+
   it("fails with subflow:output, naming the key, when an output has the wrong type", async () => {
     flows.halve = sub([{ key: "ok", type: "boolean", value: "{{nodes.half.output}}" }])
     expect(node(await run({ n: "4" }))).toMatchObject({ kind: "node.failed", cause: "subflow:output", reason: expect.stringContaining("output ok") })

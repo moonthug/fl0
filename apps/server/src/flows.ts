@@ -36,13 +36,13 @@ export function describeTrigger(node: TriggerNode, adapters?: AdapterCatalog): s
   return `adapter ${node.adapter} ${node.event}${config.length ? ` (${config.join(", ")})` : ""}`
 }
 
-// One heading line per flow and one indented line per trigger; an invalid flow is marked, never hidden.
-// enabled, when given, shows each Flow's switch beside its id (ADR 0023).
 // Why a Flow can't start a Run of its own, or undefined when it can: with no parent Run it has no workspace to work in.
 export function cantRunAlone(flow: Flow): string | undefined {
   return flow.workspace.type === "inherit" ? `"${flow.id}" works in its parent's workspace, so it only runs from a subflow Node` : undefined
 }
 
+// One heading line per flow and one indented line per trigger; an invalid flow is marked, never hidden.
+// enabled, when given, shows each Flow's switch beside its id (ADR 0023).
 export function describeFlows(entries: FlowEntry[], adapters?: AdapterCatalog, enabled?: (id: string) => boolean): string[] {
   return entries.flatMap(entry => [
     // A Subflow has no switch: no trigger starts it.

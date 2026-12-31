@@ -150,7 +150,8 @@ export class SubflowExecutor implements Executor<"subflow"> {
         const input = templateOf(node, "input")
         const trigger = input
           ? Object.fromEntries(Object.entries(input).map(([key, text]) => [key, renderValue(text, context)]))
-          : items ? item : ctx.data.trigger
+          // A Subflow takes only its declared inputs, so it never inherits the parent's trigger.
+          : items ? item : isSubflow(version) ? {} : ctx.data.trigger
         let given = trigger
         if (isSubflow(version)) {
           const checked = checkSubflowInput(trigger, manualInputs(version))
