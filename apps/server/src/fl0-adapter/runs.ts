@@ -1,4 +1,4 @@
-import type { FlowVersions, RunSummary, SqliteEventLog } from "@fl0/db"
+import { runSubject, type FlowVersions, type RunSummary, type SqliteEventLog } from "@fl0/db"
 import { endOf } from "@fl0/engine"
 import type { Flow } from "@fl0/graph"
 import { z } from "zod"
@@ -68,8 +68,15 @@ function subjectOf(text: string): Pick<Run, "subject" | "ticket" | "pr"> {
   return pr ? { subject, pr: Number(pr) } : { subject, ticket: subject }
 }
 
+// A title its Flow gave a Run is free text, so such a Run is named from its trigger instead.
+function aboutOf(log: SqliteEventLog, run: RunSummary): string | undefined {
+  const started = log.started(run.id)
+
+  return started?.title ? runSubject(started.trigger) : run.subject
+}
+
 // Shows Runs, reading each Flow version's graph once however many of its Runs there are.
-export function runShower(versions: FlowVersions): (run: RunSummary) => Run {
+export function runShower({ log, versions }: Pick<Fl0Sources, "log" | "versions">): (run: RunSummary) => Run {
   const known = new Map<string, Set<string>>()
   const idsOf = (run: RunSummary) => {
     const key = `${run.flowId}@${run.flowVersion}#${run.flowHash ?? run.id}`
@@ -82,19 +89,23 @@ export function runShower(versions: FlowVersions): (run: RunSummary) => Run {
     return ids
   }
 
-  return run => ({
-    id: run.id,
-    flow: run.flowId,
-    version: run.flowVersion,
-    status: run.status,
-    ...(run.reason && { ending: endingOf(run.reason, idsOf(run)) }),
-    ...(run.subject && subjectOf(run.subject)),
-    startedAt: run.startedAt,
-    ...(run.finishedAt && { finishedAt: run.finishedAt }),
-    costUsd: run.costUsd ?? 0,
-    ...(run.overspentUsd !== undefined && { overspentUsd: run.overspentUsd }),
-    ...(run.parent && { parentId: run.parent.runId }),
-  })
+  return run => {
+    const about = run.subject && aboutOf(log, run)
+
+    return {
+      id: run.id,
+      flow: run.flowId,
+      version: run.flowVersion,
+      status: run.status,
+      ...(run.reason && { ending: endingOf(run.reason, idsOf(run)) }),
+      ...(about && subjectOf(about)),
+      startedAt: run.startedAt,
+      ...(run.finishedAt && { finishedAt: run.finishedAt }),
+      costUsd: run.costUsd ?? 0,
+      ...(run.overspentUsd !== undefined && { overspentUsd: run.overspentUsd }),
+      ...(run.parent && { parentId: run.parent.runId }),
+    }
+  }
 }
 
 // Whether the Flow set this Run going: it ran it, started it as a child, retried it last, or started the Run whose ending started it, at any remove.

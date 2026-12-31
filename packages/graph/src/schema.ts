@@ -523,6 +523,11 @@ export const FlowFields = z.object({
     "A saved Flow keeps its id.",
   ], ["ticket-to-pr"])),
   name: z.string().meta(fieldHelp(["The Flow's name, as people see it in lists and on the canvas."], ["Ticket to PR"])),
+  runTitle: z.string().trim().min(1).optional().meta(fieldHelp([
+    "What each Run of this Flow is called in lists, filled in once as the Run starts.",
+    "It can only use `{{trigger.…}}` and `{{run.id}}`.",
+    "Left out, or when it fills in as nothing, a Run is named after its trigger's ticket, pull request or schedule, or else after the Flow.",
+  ], ["{{trigger.issue.key}} {{trigger.issue.title}}"])),
   version: z.number().int().nonnegative(),
   // The file format, not the save count: reading migrates a Flow to FLOW_FORMAT, so a save always writes that.
   format: z.number().int().positive().optional().meta(fieldHelp([

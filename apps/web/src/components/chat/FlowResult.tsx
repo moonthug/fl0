@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { Check, TriangleAlert, Trash2, X } from "lucide-react"
 import { NODE_TYPES, type FlowNode, type NodeType } from "@fl0/graph"
+import { typeName } from "../../nodes/typeName.ts"
 import { Markdown } from "../NodeLogView.tsx"
 import { NodeIcon } from "../../nodes/icons.tsx"
 import type { FlowResultProps } from "./types.ts"
@@ -49,10 +50,10 @@ export function FlowResult({ flow, issues, summary, onAccept, onDiscard, decided
       </header>
       <ul className="flex flex-wrap gap-1" aria-label="Nodes by type">
         {byType(flow.nodes).map(({ type, first, count }) => (
-          <li key={type} title={type} className="badge badge-sm gap-1 border-base-300 bg-base-100">
+          <li key={type} title={typeName(type)} className="badge badge-sm gap-1 border-base-300 bg-base-100">
             <NodeIcon node={first} size={11} className={TYPE_TEXT[type]} />
             <span className="font-mono">{count}</span>
-            <span className="sr-only">{type}</span>
+            <span className="sr-only">{typeName(type)}</span>
           </li>
         ))}
       </ul>

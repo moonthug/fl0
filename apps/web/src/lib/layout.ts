@@ -89,13 +89,13 @@ function elkPort(node: FlowNode, handle: string, id: string, box: Size) {
   return { id, ...at, width: 0, height: 0, layoutOptions: { "org.eclipse.elk.port.side": SIDE[side] } }
 }
 
-// Until the Nodes are placed: a back edge on the first port leaves and enters underneath, every other by its own port.
+// Until the Nodes are placed: a back edge on the first port leaves underneath, every other by its own port.
 function firstHandles(flow: Flow, back: Set<string>): Handles {
   return new Map(flow.edges.filter(e => e.from !== RUN_SOURCE).map(e => {
     const port = drawnPort(e, flow)!
     const from = flow.nodes.find(n => n.id === e.from)!
 
-    return [e.id, { from: back.has(e.id) ? backHandle(from, port) : port, to: back.has(e.id) ? "loop-in" : "in" }]
+    return [e.id, { from: back.has(e.id) ? backHandle(from, port) : port, to: "in" }]
   }))
 }
 

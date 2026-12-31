@@ -290,6 +290,14 @@ describe("validateFlow", () => {
     expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "nodes.fix.model", message: "unknown reference {{nodes.ghost.output.stdout}}" }] })
   })
 
+  it("takes a Run title made from the trigger and the Run's id, and rejects one that reads a Node", () => {
+    const f = { ...clone(), runTitle: "{{trigger.anything}} {{run.id}}" }
+    expect(validateFlow(f)).toMatchObject({ ok: true, flow: { runTitle: f.runTitle } })
+
+    f.runTitle = "{{nodes.triage.output.summary}}"
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "runTitle", message: "a Run's title can only use {{trigger.…}} and {{run.id}}, not {{nodes.triage.output.summary}}" }] })
+  })
+
   it("rejects a branch name that reads a node's output", () => {
     const f = clone()
     f.workspace = { type: "worktree", branch: "fl0/{{nodes.triage.output.summary}}" }

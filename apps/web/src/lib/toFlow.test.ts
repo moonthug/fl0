@@ -153,7 +153,7 @@ describe("toFlow on a decision", () => {
   it("keeps a no edge that runs back on the loop routing, leaving from the no port", () => {
     const e = edge(decision({ x: -600, y: 0 }), "clear-no")
 
-    expect(e).toMatchObject({ sourceHandle: "no", targetHandle: "loop-in", type: "smoothstep" })
+    expect(e).toMatchObject({ sourceHandle: "no", targetHandle: "in", type: "smoothstep" })
   })
 
   it("treats a no target in the decision's column as above or below, not a loop, though snapping nudged it left", () => {
@@ -195,14 +195,14 @@ describe("toFlow with the run's error edge", () => {
     expect(toFlow(failing).edges.find(e => e.id === "a-b")!.className).toBeUndefined()
   })
 
-  it("draws the run's failure edge from a fixed run marker under the trigger, into its target from below so it crosses no node", () => {
+  it("draws the run's failure edge from a fixed run marker under the trigger, into its target's left", () => {
     const { nodes, edges } = toFlow(failing)
     const marker = nodes.find(n => n.id === "run")!
 
     expect(marker).toMatchObject({ type: "run", draggable: false, selectable: false, deletable: false })
     // Left edges aligned, 32px under the trigger's bottom.
     expect(marker.position).toEqual({ x: 40, y: 20 - rise(trigger) + estimatedSize(trigger).height + 32 })
-    expect(edges.find(e => e.id === "run-b")).toMatchObject({ source: "run", target: "b", targetHandle: "loop-in", className: "edge-failure" })
+    expect(edges.find(e => e.id === "run-b")).toMatchObject({ source: "run", target: "b", targetHandle: "in", className: "edge-failure" })
     expect(edges.find(e => e.id === "run-b")).not.toHaveProperty("sourceHandle")
   })
 
@@ -215,11 +215,11 @@ describe("toFlow with the run's error edge", () => {
     expect(edge).not.toHaveProperty("pathOptions")
   })
 
-  it("sends the failure edge round a Node that sits under its target", () => {
+  it("brings the failure edge up left of its target, clear of a Node under it", () => {
     const under = { ...flow.nodes[1]!, id: "under", y: 300 }
     const edge = toFlow({ ...failing, nodes: [...failing.nodes, under] }).edges.find(e => e.id === "run-b")!
 
-    expect((edge.data as { route: { riseX?: number } }).route.riseX).toBeLessThan(300)
+    expect((edge.data as { route: { inX: number } }).route.inX).toBeLessThan(300)
   })
 
   it("docks the run marker under the leftmost of several triggers", () => {
@@ -237,7 +237,7 @@ describe("toFlow with the run's error edge", () => {
     const b = stacked.nodes.find(n => n.id === "b")!
     const { path } = runPath(
       { x: marker.position.x + 80, y: marker.position.y + 10 },
-      { x: b.x + estimatedSize(b).width / 2, y: b.y + estimatedSize(b).height },
+      { x: b.x, y: b.y + estimatedSize(b).height / 2 },
       (edges.find(e => e.id === "run-b")!.data as { route: RunRoute }).route,
       0,
     )
@@ -280,7 +280,7 @@ describe("toFlow with the run's error edge", () => {
     const bent = { ...failing, edges: failing.edges.map(e => (e.port === "error" ? { ...e, points } : e)) }
     const edges = toFlow(bent).edges
 
-    expect(edges.find(e => e.id === "run-b")).toMatchObject({ type: "bend", source: "run", targetHandle: "loop-in", className: "edge-failure" })
+    expect(edges.find(e => e.id === "run-b")).toMatchObject({ type: "bend", source: "run", targetHandle: "in", className: "edge-failure" })
   })
 
   it("keeps an invalid error edge dashed as well as flagged", () => {
@@ -311,8 +311,8 @@ describe("toFlow with timeout edges", () => {
     expect(edge("ask-b").sourceHandle).toBe("answered")
   })
 
-  it("keeps a backward timeout edge on its port, entering its target from below", () => {
-    expect(edge("ask-back")).toMatchObject({ sourceHandle: "timeout", targetHandle: "loop-in", className: "edge-timeout" })
+  it("keeps a backward timeout edge on its port, entering its target on the left", () => {
+    expect(edge("ask-back")).toMatchObject({ sourceHandle: "timeout", targetHandle: "in", className: "edge-timeout" })
   })
 })
 
@@ -372,9 +372,9 @@ describe("toFlow's failure edge on fl0-ticket-to-pr", () => {
   const boxes = real.nodes.map(n => ({ id: n.id, x: n.x, y: n.y - rise(n), ...estimatedSize(n) }))
   const failure = edges.find(e => e.source === "run")!
   const target = boxes.find(b => b.id === failure.target)!
-  // The pill's right handle, near enough, and the target's loop-in handle under its middle.
+  // The pill's right handle, near enough, and the target's in handle on its left.
   const source = { x: marker.position.x + 80, y: marker.position.y + 10 }
-  const end = { x: target.x + target.width / 2, y: target.y + target.height }
+  const end = { x: target.x, y: target.y + target.height / 2 }
   const { path } = runPath(source, end, (failure.data as { route: RunRoute }).route, 0)
   const points = [...path.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(m => ({ x: Number(m[1]), y: Number(m[2]) }))
   const segments = points.slice(1).map((p, i) => [points[i]!, p] as const)

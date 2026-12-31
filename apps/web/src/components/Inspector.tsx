@@ -153,7 +153,7 @@ function FlowSettings({ flow, flowIds, issues, update }: FlowProps) {
   const saved = flow.version > 0
   const fields = flowFields(flow.workspace)
   const valueOf = (f: FlowField): unknown => {
-    if (f.group === "flow") return flow[f.key as "id" | "name"]
+    if (f.group === "flow") return flow[f.key as "id" | "name" | "runTitle"]
     if (f.group === "policy") return flow.policy[f.key as keyof Flow["policy"]]
 
     return f.key === "workspace" ? flow.workspace.type : (flow.workspace as { branch?: string }).branch
@@ -179,7 +179,7 @@ function FlowSettings({ flow, flowIds, issues, update }: FlowProps) {
               onCommit={commit(f)}
               check={f.key === "id" ? v => checkFlowId(v as string, flow.id, saved, flowIds) : undefined}
               issues={f.key === "id" && !saved && flowIds.includes(flow.id) ? [checkFlowId(flow.id, flow.id, saved, flowIds)!, ...issues.get("id") ?? []] : issues.get(f.key)}
-              // No node is being edited: the branch is named before any runs.
+              // No node is being edited: the branch and the Run's title are filled in before any runs.
               templates={f.templated ? { flow, nodeId: "", catalog, branch: true } : undefined}
               readOnly={f.key === "id" && saved ? "A saved Flow keeps its id." : undefined}
             />

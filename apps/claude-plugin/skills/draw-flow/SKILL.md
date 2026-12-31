@@ -24,6 +24,7 @@ Draw only what was described. Where the description leaves a choice open, take t
 
 - `policy.budgetUsd` is the most a Run may spend. An agent Node may spend $2 unless its own `budgetUsd` says otherwise, so allow for every agent Node the Run can reach.
 - `workspace` is optional. Leave it out to work in the folder fl0 runs in; `{ "type": "worktree", "branch": "fix/{{run.id}}" }` gives each Run its own git worktree, and the branch may only use `{{trigger.…}}` and `{{run.id}}`.
+- `runTitle` is optional, and names each Run in lists, as `"{{trigger.customer}} report"`; it may use only what the branch may. Leave it out and a Run is named after its trigger's ticket, pull request or schedule.
 
 ## Nodes
 
