@@ -15,7 +15,7 @@ const child = Flow.parse({
 })
 
 vi.mock("../lib/api.ts", () => ({
-  api: { catalog: async () => ({}), skills: async () => [], runs: async () => [], flows: async () => [], channels: async () => ({ ui: {} }), flow: async () => ({ id: "child", ok: true, flow: child }) },
+  api: { catalog: async () => ({}), skills: async () => [], runs: async () => [], flows: async () => [], channels: async () => ({ ui: {} }), flow: async () => ({ id: "child", ok: true, flow: child }), flowQueue: async () => ({ queue: null }) },
 }))
 
 const at = { label: "N", x: 0, y: 0 }
