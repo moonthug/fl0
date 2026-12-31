@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { openDb } from "@fl0/db"
 import { describe, expect, it } from "vitest"
 import { Fl0Config } from "./config/config.ts"
-import { FlowSwitch } from "./flow-switch.ts"
+import { FlowSwitch, pausedByFailures } from "./flow-switch.ts"
 
 describe("a Flow's switch", () => {
   it("is on with no row and nothing in fl0.yaml", () => {
@@ -32,5 +32,19 @@ describe("a Flow's switch", () => {
     writeFileSync(join(dir, "fl0.yaml"), "flows:\n  paused: [nightly]\n")
 
     expect(() => Fl0Config.load({ cwd: dir })).toThrow(/paused/)
+  })
+})
+
+describe("a Flow paused by failures", () => {
+  it("keeps the Runs that paused it until it is switched on", () => {
+    const switches = new FlowSwitch(openDb(":memory:"))
+    switches.set("a", false, "fl0 (2 failed Runs in a row)", ["r1", "r2"])
+
+    expect(switches.state("a")).toMatchObject({ enabled: false, runIds: ["r1", "r2"] })
+    expect(pausedByFailures(switches.state("a"))).toBe(true)
+    switches.set("a", true, "alice")
+    expect(switches.state("a").runIds).toBeUndefined()
+    expect(pausedByFailures(switches.state("a"))).toBe(false)
+    expect(pausedByFailures(switches.set("a", false, "alice"))).toBe(false)
   })
 })

@@ -474,6 +474,11 @@ export const Policy = z.object({
     "The most runs of this Flow its triggers may have going at once. Further ones wait their turn, oldest first.",
     "Left out, there is no limit. A run started by hand isn't counted or held back.",
   ], [2])),
+  // Read by the watcher each time a Run its triggers started ends; overrides fl0.yaml's flows.pauseAfterFailures (ADR 0034).
+  pauseAfterFailures: z.number().int().positive().optional().meta(fieldHelp([
+    "After this many failed runs in a row, the watcher switches the Flow off and says which runs failed. Switching it on starts the count again.",
+    "Left out, fl0.yaml's `flows.pauseAfterFailures` applies; with neither, the Flow is never switched off for failing.",
+  ], [3])),
   guard: z.array(z.string()).default([]).meta(fieldHelp([
     "Regular expressions that a Bash command an agent runs may never match, anywhere in the command. Defaults to none.",
     "`git push\\b.*\\bmain\\b`: no push to main.",

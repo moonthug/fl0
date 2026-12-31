@@ -30,6 +30,8 @@ export type FlowStats = {
   name: string
   version: number
   enabled: boolean
+  // Set while fl0 has the Flow off after failed Runs in a row, with those Runs (ADR 0034).
+  pausedBy?: { by: string; runIds: string[] }
   // A Subflow has no switch; absent from an older server.
   kind?: "flow" | "subflow"
   // detail is what fl0 flows prints: manual, cron <expression>, or adapter <name> <event> (config).

@@ -1,0 +1,1 @@
+ALTER TABLE `flow_switches` ADD `run_ids` text;

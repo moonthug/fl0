@@ -18,7 +18,7 @@ async function flows(files: string[]): Promise<number> {
 
   const switches = new FlowSwitch(openDb(dbPath, dbOptions), config.flowsOff)
 
-  for (const line of describeFlows(entries, adapters, id => switches.enabled(id))) console.log(line)
+  for (const line of describeFlows(entries, adapters, id => switches.state(id))) console.log(line)
 
   return 0
 }

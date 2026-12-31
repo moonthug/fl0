@@ -191,6 +191,20 @@ describe("a Flow's switch", () => {
     expect(toggle("ticket-to-pr").checked).toBe(false)
   })
 
+  it("shows a Flow fl0 paused for failing, with a link to each failed Run, and switches it back on", async () => {
+    flowStats.mockResolvedValue([selfCheck, { ...research, pausedBy: { by: "fl0 (2 failed Runs in a row)", runIds: ["run-a", "run-b"] } }, ticket])
+    await mount()
+    const paused = row("research").querySelector<HTMLElement>("[data-paused]")!
+
+    expect(toggle("research").className).toContain("bg-error/30")
+    expect(paused.textContent).toContain("Paused: 2 failed Runs in a row")
+    expect([...paused.querySelectorAll("a")].map(a => a.getAttribute("href"))).toEqual(["#/runs/run-a", "#/runs/run-b"])
+    expect(row("ticket-to-pr").querySelector("[data-paused]")).toBeNull()
+
+    await click(toggle("research"))
+    expect(setEnabled).toHaveBeenCalledWith("research", true)
+  })
+
   it("takes one change at a time, and then reads the period on show", async () => {
     let answer = (_: SwitchResult) => {}
     setEnabled.mockReturnValue(new Promise(resolve => { answer = resolve }))

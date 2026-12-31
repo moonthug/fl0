@@ -1,7 +1,7 @@
 import type { FlowVersions, RunNodeRow, RunStatsRow, SqliteEventLog, Tokens } from "@fl0/db"
 import type { Flow } from "@fl0/graph"
 import { Cron } from "croner"
-import type { FlowSwitch } from "./flow-switch.ts"
+import { pausedByFailures, type FlowSwitch, type FlowSwitchRead } from "./flow-switch.ts"
 import { describeTrigger, type FlowEntry, type FlowFolder } from "./flows.ts"
 
 const DAY = 24 * 60 * 60 * 1000
@@ -15,6 +15,8 @@ export type FlowStats = {
   name: string
   version: number
   enabled: boolean
+  // Set while fl0 has the Flow off after failed Runs in a row, with who it says switched it and those Runs (ADR 0034).
+  pausedBy?: { by: string; runIds: string[] }
   kind: "flow" | "subflow"
   trigger: { kind: string; detail: string }
   runs: number
@@ -194,9 +196,10 @@ export function flowStats(
   entries: FlowEntry[],
   rows: RunStatsRow[],
   nodeRows: RunNodeRow[],
-  { days, now, graphOf, lastRuns = [], versionStarts = [], enabled = () => true }: {
+  { days, now, graphOf, lastRuns = [], versionStarts = [], enabled = () => true, pausedBy = () => undefined }: {
     days: StatsDays; now: Date; graphOf?: (flowId: string, version: number) => Flow | undefined; lastRuns?: { flowId: string; at: string }[]
     versionStarts?: { flowId: string; version: number; at: string }[]; enabled?: (flowId: string) => boolean
+    pausedBy?: (flowId: string) => FlowStats["pausedBy"]
   },
 ): FlowStats[] {
   // Rows may reach back further than the period, for the week before last.
@@ -258,6 +261,7 @@ export function flowStats(
       name: flow.name,
       version: flow.version ?? 0,
       enabled: enabled(flow.id),
+      ...withPause(pausedBy(flow.id)),
       kind: flow.kind ?? "flow",
       trigger: trigger ? { kind: trigger.source, detail: describeTrigger(trigger) } : { kind: "none", detail: "no trigger" },
       runs: runs.length,
@@ -281,7 +285,14 @@ export function flowStats(
 }
 
 // switches reads each Flow's switch (ADR 0023); without it every Flow is on.
-export type StatsSources = { flows: Pick<FlowFolder, "list">; log?: Pick<SqliteEventLog, "stats">; versions?: Pick<FlowVersions, "get">; switches?: Pick<FlowSwitch, "enabled"> }
+export type StatsSources = { flows: Pick<FlowFolder, "list">; log?: Pick<SqliteEventLog, "stats">; versions?: Pick<FlowVersions, "get">; switches?: Pick<FlowSwitch, "enabled" | "state"> }
+
+const withPause = (pausedBy: FlowStats["pausedBy"]) => (pausedBy ? { pausedBy } : {})
+
+// The Flow's pause, when fl0 switched it off for failing; undefined once anyone switches it.
+function pauseOf(state: FlowSwitchRead): FlowStats["pausedBy"] {
+  return pausedByFailures(state) ? { by: state.by ?? "fl0", runIds: state.runIds ?? [] } : undefined
+}
 
 // What GET /api/flows/stats answers, unmasked, so the route and the fl0 adapter's flowStats op give the same figures.
 export async function readFlowStats({ flows, log, versions, switches }: StatsSources, days: StatsDays, now = new Date()): Promise<FlowStats[]> {
@@ -292,6 +303,7 @@ export async function readFlowStats({ flows, log, versions, switches }: StatsSou
   return flowStats(await flows.list(), runs, nodes, {
     days, now, lastRuns, versionStarts,
     enabled: id => switches?.enabled(id) ?? true,
+    pausedBy: id => (switches ? pauseOf(switches.state(id)) : undefined),
     graphOf: (id, version) => versions?.get(id, version)?.flow,
   })
 }

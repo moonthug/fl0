@@ -4,6 +4,7 @@ import { access, link, readdir, readFile, rename, unlink, writeFile } from "node
 import { basename, dirname, join } from "node:path"
 import { flowHash } from "@fl0/db"
 import { Flow, isSubflow, validateFlow, type AdapterCatalog, type Issue, type OutputCatalog } from "@fl0/graph"
+import { pausedByFailures, type FlowSwitchRead } from "./flow-switch.ts"
 
 export type FlowEntry =
   | { id: string; file: string; ok: true; flow: Flow; warnings?: Issue[] }
@@ -42,11 +43,18 @@ export function cantRunAlone(flow: Flow): string | undefined {
 }
 
 // One heading line per flow and one indented line per trigger; an invalid flow is marked, never hidden.
-// enabled, when given, shows each Flow's switch beside its id (ADR 0023).
-export function describeFlows(entries: FlowEntry[], adapters?: AdapterCatalog, enabled?: (id: string) => boolean): string[] {
+// switchOf, when given, shows each Flow's switch beside its id (ADR 0023), and the failed Runs if fl0 switched it off for them (ADR 0034).
+export function describeFlows(entries: FlowEntry[], adapters?: AdapterCatalog, switchOf?: (id: string) => FlowSwitchRead): string[] {
+  const shown = (id: string) => {
+    const state = switchOf!(id)
+    if (state.enabled) return "on"
+
+    return pausedByFailures(state) ? `off — ${state.by}: ${(state.runIds ?? []).join(", ")}` : "off"
+  }
+
   return entries.flatMap(entry => [
     // A Subflow has no switch: no trigger starts it.
-    enabled ? `${entry.id}  ${entry.ok && isSubflow(entry.flow) ? "subflow" : enabled(entry.id) ? "on" : "off"}` : entry.id,
+    switchOf ? `${entry.id}  ${entry.ok && isSubflow(entry.flow) ? "subflow" : shown(entry.id)}` : entry.id,
     ...(entry.ok
       ? entry.flow.nodes.flatMap(n => (n.type === "trigger" ? [`  ${describeTrigger(n, adapters)}`] : []))
       : ["  ✗ not valid; see pnpm fl0 validate"]),

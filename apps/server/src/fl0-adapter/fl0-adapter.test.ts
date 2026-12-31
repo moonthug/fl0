@@ -222,6 +222,15 @@ describe("the fl0 adapter's ops", () => {
 
     type Stats = { flows: { id: string; enabled: boolean; runs: number; name: string; trigger: { detail: string }; endings: unknown[]; tokens?: unknown }[] }
 
+    it("flowStats says when fl0 paused a Flow for failing, with the Runs, so a Flow can react", async () => {
+      switches.set("widgets", false, "fl0 (2 failed Runs in a row)", ["r1", "r2"])
+      const [widgets] = (await call<Stats>(fl0, "flowStats", { flow: "widgets" })).flows
+
+      expect(widgets).toMatchObject({ enabled: false, pausedBy: { by: "fl0 (2 failed Runs in a row)", runIds: ["r1", "r2"] } })
+      switches.set("widgets", true, "alice")
+      expect((await call<Stats>(fl0, "flowStats", { flow: "widgets" })).flows[0]).not.toHaveProperty("pausedBy")
+    })
+
     it("flowStats matches GET /api/flows/stats for the same period", async () => {
       const usage = { input: 3, output: 2, cacheRead: 1, cacheWrite: 0 }
       for (const [id, daysAgo, version] of [["old", 40, 1], ["mid", 20, 1], ["new", 1, 2]] as const) {
