@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { Engine } from "./engine.ts"
 import { MemoryEventLog, type Stamped } from "./events.ts"
 import { basicExecutors } from "./executors/basic.ts"
+import { SubflowExecutor } from "./executors/subflow.ts"
 import { SharedFolder } from "./workspaces.ts"
 
 const at = { x: 0, y: 0 }
@@ -28,6 +29,9 @@ const loop = ({ gate = "echo ran >> \"$1\"; echo checked; exit 1", mid = "true",
   })
 
 const finished = (events: Stamped[], nodeId: string) => events.filter(e => e.kind === "node.finished" && e.nodeId === nodeId) as Extract<Stamped, { kind: "node.finished" }>[]
+
+// Child Flows a subflow Node can start, by id.
+const children: Record<string, Flow> = {}
 
 describe("a gate with cache: \"tree\"", () => {
   let repo: string
@@ -52,7 +56,8 @@ describe("a gate with cache: \"tree\"", () => {
     git("add", "a.txt")
     git("commit", "-qm", "first")
     log = new MemoryEventLog()
-    engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(repo) })
+    const subflow = new SubflowExecutor({ flows: id => children[id], engine: () => engine, log })
+    engine = new Engine({ log, executors: { ...basicExecutors, subflow }, workspaces: new SharedFolder(repo) })
   })
 
   it("reuses the first visit's result when nothing changed, recorded as cached and taking the same port", async () => {
@@ -141,6 +146,45 @@ describe("a gate with cache: \"tree\"", () => {
     expect(runs()).toBe(1)
     expect(first).toMatchObject({ cause: "script", cacheKey: expect.any(String) })
     expect(second).toMatchObject({ cause: "script", reason: (first as { reason: string }).reason, cached: { runId: first!.runId, seq: first!.seq } })
+  })
+
+  it("never reuses a command a signal ended, which has no exit code", async () => {
+    await go(loop({ gate: "echo ran >> \"$1\"; kill -9 $$" }, ranLog))
+    expect(runs()).toBe(2)
+  })
+
+  // By design: FL0_RUN_ID changes every Run, so keying on it would rule out reuse across Runs; the field's help says so.
+  it("reuses across Runs a result that printed FL0_RUN_ID, which the key leaves out", async () => {
+    const before = await go(loop({ gate: "echo ran >> \"$1\"; echo $FL0_RUN_ID; exit 1" }, ranLog))
+    const events = await go(loop({ gate: "echo ran >> \"$1\"; echo $FL0_RUN_ID; exit 1" }, ranLog))
+
+    expect(runs()).toBe(1)
+    expect((finished(events, "gate")[0]!.output as { stdout: string }).stdout).toContain(before[0]!.runId)
+  })
+
+  it("runs a subflow's cached gate again when the parent Run was started with noCache", async () => {
+    children.child = Flow.parse({
+      id: "child", name: "child", version: 1, policy: { budgetUsd: 5 },
+      nodes: [
+        { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+        { id: "gate", type: "gate", label: "Gate", shell: "sh", script: `echo ran >> ${ranLog}`, cache: "tree", ...at },
+      ],
+      edges: [{ id: "s-g", from: "start", to: "gate" }],
+    })
+    const parent = Flow.parse({
+      id: "parent", name: "parent", version: 1, policy: { budgetUsd: 5 },
+      nodes: [
+        { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+        { id: "sub", type: "subflow", label: "Sub", flow: "child", ...at },
+      ],
+      edges: [{ id: "s-sub", from: "start", to: "sub" }],
+    })
+
+    await go(parent)
+    await go(parent)
+    expect(runs()).toBe(1)
+    await go(parent, { noCache: true })
+    expect(runs()).toBe(2)
   })
 
   it("runs again on a retry given noCache", async () => {

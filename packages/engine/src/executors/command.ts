@@ -24,8 +24,8 @@ export async function fl0Env(ctx: Pick<RunContext, "runId">): Promise<{ stable: 
 }
 
 // Runs a templated command in the run's workspace. Output is the combined stdout and stderr, tail only; each line is logged as it comes.
-// timedOut is set only when the command ran out of time, so callers that don't care can pass the rest on as the output.
-export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunContext, signal: AbortSignal): Promise<CommandOutput & { timedOut?: true }> {
+// noExit is set only when the command didn't exit by itself, as on a timeout or a signal, so callers that don't care can pass the rest on as the output.
+export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunContext, signal: AbortSignal): Promise<CommandOutput & { noExit?: true }> {
   const [file, ...args] = commandArgv(cmd, ctx)
   const started = Date.now()
   const { log } = ctx
@@ -90,6 +90,6 @@ export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunCont
     exitCode: timedOut && !result.exitCode ? 1 : (result.exitCode ?? 1),
     stdout: (result.all ?? "").slice(-TAIL),
     durationMs: Date.now() - started,
-    ...(timedOut ? { timedOut: true as const } : {}),
+    ...(timedOut || typeof result.exitCode !== "number" ? { noExit: true as const } : {}),
   }
 }

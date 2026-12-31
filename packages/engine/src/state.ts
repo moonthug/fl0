@@ -37,11 +37,9 @@ export class RunState {
     return this.ofKind("run.started")[0]?.flowHash
   }
 
-  // The latest start or retry decides, so a retry without --no-cache lets the Run reuse results again.
+  // This Run's own say only; Engine also asks its parents, so a child Run follows --no-cache too.
   get noCache(): boolean {
-    const last = this.events.findLast(e => e.kind === "run.started" || e.kind === "run.retried")
-
-    return (last?.kind === "run.started" || last?.kind === "run.retried") && last.noCache === true
+    return noCacheIn(this.events)
   }
 
   get parent(): RunParent | undefined {
@@ -281,6 +279,13 @@ function madeUpRetry(type: NodeType, maxAttempts: number): RetryPolicy {
   const policy = Retry.parse({ maxAttempts })
 
   return { ...policy, on: [...new Set([...policy.on, failureKindOf(type)])] }
+}
+
+// The latest start or retry decides, so a retry without --no-cache lets the Run reuse results again.
+export function noCacheIn(events: readonly Stamped[]): boolean {
+  const last = events.findLast(e => e.kind === "run.started" || e.kind === "run.retried")
+
+  return (last?.kind === "run.started" || last?.kind === "run.retried") && last.noCache === true
 }
 
 // The run.finished that ends the Run as its log stands: one before the last run.retried ended it only until then (ADR 0015).

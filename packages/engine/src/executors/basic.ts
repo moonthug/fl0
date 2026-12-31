@@ -10,10 +10,10 @@ export const triggerExecutor: Executor<"trigger"> = {
 
 export const scriptExecutor: Executor<"script"> = {
   run: async (node, ctx, signal) => {
-    const { timedOut, ...output } = await runCommand(commandOf(node), node.timeoutSec, ctx, signal)
+    const { noExit, ...output } = await runCommand(commandOf(node), node.timeoutSec, ctx, signal)
     // Killed because its Run was stopped, not a script that failed: the run loop records the stop.
     if (signal.aborted) return stopped(signal)
-    const ran = timedOut ? { reusable: false as const } : {}
+    const ran = noExit ? { reusable: false as const } : {}
 
     return output.exitCode === 0
       ? { kind: "finished", output, ...ran }
@@ -24,9 +24,9 @@ export const scriptExecutor: Executor<"script"> = {
 // A gate never fails its node: the exit code is its output, and the edges decide.
 export const gateExecutor: Executor<"gate"> = {
   run: async (node, ctx, signal) => {
-    const { timedOut, ...output } = await runCommand(commandOf(node), node.timeoutSec, ctx, signal)
+    const { noExit, ...output } = await runCommand(commandOf(node), node.timeoutSec, ctx, signal)
 
-    return signal.aborted ? stopped(signal) : { kind: "finished", output, ...(timedOut && { reusable: false as const }) }
+    return signal.aborted ? stopped(signal) : { kind: "finished", output, ...(noExit && { reusable: false as const }) }
   },
 }
 

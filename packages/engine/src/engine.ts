@@ -9,7 +9,7 @@ import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { nodeInput } from "./node-input.ts"
 import { sessionTotalOf } from "./session-cost.ts"
 import { AgentSlots } from "./slots.ts"
-import { RunState, endOf, failureKindOf, limitReason, workspaceOf } from "./state.ts"
+import { RunState, endOf, failureKindOf, limitReason, noCacheIn, workspaceOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 import { ProtectedCommits } from "./protected-commits.ts"
 import { treeKey } from "./tree-cache.ts"
@@ -465,6 +465,19 @@ export class Engine {
     return pool
   }
 
+  // Whether this Run or any Run above it was started or retried with noCache, so --no-cache reaches the Nodes of its child Runs too.
+  private noCache(state: RunState): boolean {
+    if (state.noCache) return true
+    for (let at = state.parent?.runId; at;) {
+      const events = this.options.log.read(at)
+      if (noCacheIn(events)) return true
+      const started = events.find(e => e.kind === "run.started")
+      at = started?.kind === "run.started" ? started.parent?.runId : undefined
+    }
+
+    return false
+  }
+
   // The Run at the top of this one's line of parents, read from each one's run.started.
   private rootOf(runId: string): string {
     for (let at = runId; ;) {
@@ -622,7 +635,7 @@ export class Engine {
   // For a `cache: "tree"` Node, its key, and the earlier attempt with that key as this attempt's result when there is one and lookup is on.
   // A worktree git can't read gives no key, and the command simply runs.
   private async reuse(node: FlowNode, state: RunState, ctx: RunContext, lookup: boolean): Promise<{ key: string; hit?: NodeResult } | undefined> {
-    if ((node.type !== "gate" && node.type !== "script") || node.cache !== "tree" || state.noCache) return undefined
+    if ((node.type !== "gate" && node.type !== "script") || node.cache !== "tree" || this.noCache(state)) return undefined
     let key: string
     try {
       key = await treeKey(ctx.workspace, commandArgv(commandOf(node), ctx), (await fl0Env(ctx)).stable)
