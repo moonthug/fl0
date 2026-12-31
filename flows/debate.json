@@ -70,8 +70,10 @@
       "tools": [
         "Read",
         "Glob",
-        "Grep"
+        "Grep",
+        "Bash"
       ],
+      "model": "gpt-6.2-sol",
       "output": {
         "type": "object",
         "required": [
