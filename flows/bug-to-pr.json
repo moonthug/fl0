@@ -1,7 +1,7 @@
 {
   "id": "bug-to-pr",
   "name": "Bug to PR",
-  "version": 9,
+  "version": 10,
   "format": 3,
   "policy": {
     "budgetUsd": 20,
@@ -124,7 +124,7 @@
       "y": 176,
       "join": "any",
       "type": "agent",
-      "prompt": "Fix the bug described here, test first.\n\n{{nodes.triage.output.summary}}\n\nReporter's answer, if any: {{nodes.ask.output.answer}}\nLast gate output, if any: {{nodes.gates.output.stdout}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{nodes.review.output.output.post-review.findings}}\nCode and tests: {{nodes.review.output.output.post-code.findings}}\nSecond opinion (ChatGPT), advisory: fix what you agree with, and leave the rest: {{nodes.review.output.output.post-gpt.findings}}\nIn the browser: {{nodes.review.output.output.post-browser.findings}}\nIts marked screenshots, to look at with Read: {{nodes.review.output.output.browser-review.screenshots}}\n\nIn `fixed`, list the id of every finding above that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time.",
+      "prompt": "Fix the bug described here, test first.\n\n{{nodes.triage.output.summary}}\n\nReporter's answer, if any: {{nodes.ask.output.answer}}\nLast gate output, if any: {{nodes.gates.output.stdout}}\n\nIf a review on the pull request sent it back, its findings, each with an `id`.\nAgainst the ticket: {{nodes.review.output.findings.ticket}}\nCode and tests: {{nodes.review.output.findings.code}}\nSecond opinion (ChatGPT), advisory: fix what you agree with, and leave the rest: {{nodes.review.output.findings.gpt}}\nIn the browser: {{nodes.review.output.findings.browser}}\nIts marked screenshots, to look at with Read: {{nodes.review.output.findings.screenshots}}\n\nIn `fixed`, list the id of every finding above that the code now fixes, from this round or an earlier one; each gets a reply on the pull request naming the commit. Leave out any you didn't fix, and give an empty list when there are none.\n\nYour `summary` becomes the pull request's description, read by someone who hasn't seen this run: what the change does, how it's built, and how you checked it, in Markdown. Write it in full for the whole change every time.",
       "skills": [
         "tdd",
         "fl0-done"
@@ -185,7 +185,7 @@
       "adapter": "github",
       "op": "requestReviewer",
       "args": {
-        "number": "{{nodes.publish.output.output.pr.number}}",
+        "number": "{{nodes.publish.output.number}}",
         "reviewers": "moonthug"
       },
       "retry": {
@@ -209,7 +209,7 @@
       "op": "comment",
       "args": {
         "key": "{{trigger.issue.key}}",
-        "body": "Pull request: {{nodes.publish.output.output.pr.url}}"
+        "body": "Pull request: {{nodes.publish.output.url}}"
       }
     },
     {
@@ -249,8 +249,7 @@
       "flow": "pr-publish",
       "input": {
         "issue": "{{trigger.issue}}",
-        "summary": "{{nodes.fix.output.summary}}",
-        "fixed": "{{nodes.fix.output.fixed}}",
+        "built": "{{nodes.fix.output}}",
         "body": "{{nodes.fix.output.summary}}\n\nOpened by the bug-to-pr Flow for {{trigger.issue.key}}. It stays a draft until fl0's reviews below pass."
       }
     },
@@ -264,8 +263,8 @@
       "flow": "pr-review",
       "input": {
         "issue": "{{trigger.issue}}",
-        "number": "{{nodes.publish.output.output.pr.number}}",
-        "sha": "{{nodes.publish.output.output.push.sha}}",
+        "number": "{{nodes.publish.output.number}}",
+        "sha": "{{nodes.publish.output.sha}}",
         "screenshots": "pr/{{run.branch}}/{{run.id}}"
       }
     },
@@ -280,19 +279,19 @@
       "cases": [
         {
           "id": "approved",
-          "when": "nodes.review.output.output.`post-review`.approved = true and nodes.review.output.output.`post-code`.approved = true and $not(nodes.review.output.output.`post-browser`.approved = false)"
+          "when": "nodes.review.output.approved = true"
         },
         {
           "id": "ticket-changes",
-          "when": "nodes.review.output.output.`post-review`.approved = false"
+          "when": "nodes.review.output.asks = \"ticket\""
         },
         {
           "id": "code-changes",
-          "when": "nodes.review.output.output.`post-code`.approved = false"
+          "when": "nodes.review.output.asks = \"code\""
         },
         {
           "id": "browser-changes",
-          "when": "nodes.review.output.output.`post-browser`.approved = false"
+          "when": "nodes.review.output.asks = \"browser\""
         }
       ]
     },
@@ -306,7 +305,7 @@
       "adapter": "github",
       "op": "readyPullRequest",
       "args": {
-        "number": "{{nodes.publish.output.output.pr.number}}"
+        "number": "{{nodes.publish.output.number}}"
       },
       "retry": {
         "maxAttempts": 3,
@@ -326,7 +325,7 @@
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "($last := [nodes.review.output.output.`post-review`, nodes.review.output.output.`post-code`, nodes.review.output.output.`post-gpt`, nodes.review.output.output.`post-browser`][approved = false][0]; {\"reason\": $exists(run.failure) ? run.failure.reason : \"out of tries: the review \\\"\" & $last.name & \"\\\" still asks for changes\", \"findings\": $exists($last) ? \"Its open findings, from \" & $last.url & \":\\n\\n\" & ($last.markdown != \"\" ? $last.markdown : \"none listed; see the review\") : \"No review has open findings.\"})"
+      "expr": "($last := nodes.review.output.open; {\"reason\": $exists(run.failure) ? run.failure.reason : \"out of tries: the review \\\"\" & $last.name & \"\\\" still asks for changes\", \"findings\": $exists($last.name) ? \"Its open findings, from \" & $last.url & \":\\n\\n\" & ($last.markdown != \"\" ? $last.markdown : \"none listed; see the review\") : \"No review has open findings.\"})"
     },
     {
       "id": "tell-pr",
@@ -338,7 +337,7 @@
       "adapter": "github",
       "op": "comment",
       "args": {
-        "number": "{{nodes.publish.output.output.pr.number}}",
+        "number": "{{nodes.publish.output.number}}",
         "body": "**fl0 has stopped, so this stays a draft.** {{nodes.open.output.reason}}.\n\nTo have fl0 carry on, request changes in a review here saying what to do."
       }
     },
@@ -511,7 +510,7 @@
       "from": "run",
       "to": "open",
       "port": "error",
-      "when": "$exists(nodes.publish.output.output.pr.number)",
+      "when": "$exists(nodes.publish.output.number)",
       "label": "once the PR is open"
     }
   ]

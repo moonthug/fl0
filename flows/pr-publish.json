@@ -1,7 +1,28 @@
 {
   "id": "pr-publish",
   "name": "Commit, push and open the PR",
-  "version": 1,
+  "version": 2,
+  "kind": "subflow",
+  "outputs": [
+    {
+      "key": "number",
+      "type": "number",
+      "description": "The pull request's number.",
+      "value": "{{nodes.pr.output.number}}"
+    },
+    {
+      "key": "url",
+      "type": "string",
+      "description": "The pull request's address.",
+      "value": "{{nodes.pr.output.url}}"
+    },
+    {
+      "key": "sha",
+      "type": "string",
+      "description": "The commit it pushed.",
+      "value": "{{nodes.push.output.sha}}"
+    }
+  ],
   "policy": {
     "budgetUsd": 1,
     "guard": [
@@ -29,7 +50,27 @@
       "join": "any",
       "type": "trigger",
       "source": "manual",
-      "config": {}
+      "config": {},
+      "inputs": [
+        {
+          "key": "issue",
+          "type": "object",
+          "required": true,
+          "description": "The ticket: its key, title, description and comments."
+        },
+        {
+          "key": "built",
+          "type": "object",
+          "required": true,
+          "description": "What the build did: its summary, and the ids of the findings it fixed."
+        },
+        {
+          "key": "body",
+          "type": "string",
+          "required": true,
+          "description": "The pull request's description, in Markdown."
+        }
+      ]
     },
     {
       "id": "committer",
@@ -50,7 +91,7 @@
       "join": "any",
       "type": "script",
       "shell": "sh",
-      "script": "git add -A && (git diff --cached --quiet || git -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" commit -q -m \"{{trigger.issue.key}} {{trigger.issue.title}}\" -m \"{{trigger.summary}}\")",
+      "script": "git add -A && (git diff --cached --quiet || git -c user.name=\"{{nodes.committer.output.name}}\" -c user.email=\"{{nodes.committer.output.email}}\" commit -q -m \"{{trigger.issue.key}} {{trigger.issue.title}}\" -m \"{{trigger.built.summary}}\")",
       "timeoutSec": 120
     },
     {
@@ -105,7 +146,7 @@
       "args": {
         "number": "{{nodes.pr.output.number}}",
         "commit": "{{nodes.push.output.sha}}",
-        "fixed": "{{trigger.fixed}}"
+        "fixed": "{{trigger.built.fixed}}"
       },
       "retry": {
         "maxAttempts": 3,

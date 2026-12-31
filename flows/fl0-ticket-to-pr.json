@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 27,
+  "version": 28,
   "format": 3,
   "policy": {
     "budgetUsd": 50,
@@ -280,7 +280,7 @@
         "answer": "{{nodes.ask.output.answer}}",
         "plan": "{{nodes.triage.output.plan}}",
         "openFindings": "{{nodes.findings.output.markdown}}",
-        "review": "{{nodes.review.output.output}}"
+        "review": "{{nodes.review.output}}"
       }
     },
     {
@@ -293,7 +293,7 @@
       "adapter": "github",
       "op": "readyPullRequest",
       "args": {
-        "number": "{{nodes.publish.output.output.pr.number}}"
+        "number": "{{nodes.publish.output.number}}"
       },
       "retry": {
         "maxAttempts": 3,
@@ -315,7 +315,7 @@
       "adapter": "github",
       "op": "requestReviewer",
       "args": {
-        "number": "{{nodes.publish.output.output.pr.number}}",
+        "number": "{{nodes.publish.output.number}}",
         "reviewers": "moonthug"
       },
       "retry": {
@@ -339,7 +339,7 @@
       "op": "comment",
       "args": {
         "key": "{{trigger.issue.key}}",
-        "body": "Pull request: {{nodes.publish.output.output.pr.url}}"
+        "body": "Pull request: {{nodes.publish.output.url}}"
       }
     },
     {
@@ -364,7 +364,7 @@
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "($last := [nodes.review.output.output.`post-review`, nodes.review.output.output.`post-code`, nodes.review.output.output.`post-gpt`, nodes.review.output.output.`post-browser`][approved = false][0]; {\"reason\": $exists(run.failure) ? run.failure.reason : \"out of tries: the review \\\"\" & $last.name & \"\\\" still asks for changes\", \"findings\": $exists($last) ? \"Its open findings, from \" & $last.url & \":\\n\\n\" & ($last.markdown != \"\" ? $last.markdown : \"none listed; see the review\") : \"No review has open findings.\"})"
+      "expr": "($last := nodes.review.output.open; {\"reason\": $exists(run.failure) ? run.failure.reason : \"out of tries: the review \\\"\" & $last.name & \"\\\" still asks for changes\", \"findings\": $exists($last.name) ? \"Its open findings, from \" & $last.url & \":\\n\\n\" & ($last.markdown != \"\" ? $last.markdown : \"none listed; see the review\") : \"No review has open findings.\"})"
     },
     {
       "id": "tell-pr",
@@ -376,7 +376,7 @@
       "adapter": "github",
       "op": "comment",
       "args": {
-        "number": "{{nodes.publish.output.output.pr.number}}",
+        "number": "{{nodes.publish.output.number}}",
         "body": "**fl0 has stopped, so this stays a draft.** {{nodes.open.output.reason}}.\n\nTo have fl0 carry on, request changes in a review here saying what to do, or move {{trigger.issue.key}} back to Todo."
       }
     },
@@ -391,7 +391,7 @@
       "op": "comment",
       "args": {
         "key": "{{trigger.issue.key}}",
-        "body": "fl0 has stopped, and its pull request stays a draft: {{nodes.publish.output.output.pr.url}}\n\n{{nodes.open.output.reason}}.\n\n{{nodes.open.output.findings}}"
+        "body": "fl0 has stopped, and its pull request stays a draft: {{nodes.publish.output.url}}\n\n{{nodes.open.output.reason}}.\n\n{{nodes.open.output.findings}}"
       }
     },
     {
@@ -497,9 +497,8 @@
       "flow": "pr-publish",
       "input": {
         "issue": "{{trigger.issue}}",
-        "summary": "{{nodes.build.output.output.build.summary}}",
-        "fixed": "{{nodes.build.output.output.build.fixed}}",
-        "body": "{{nodes.build.output.output.build.summary}}\n\nOpened by the fl0-ticket-to-pr Flow for {{trigger.issue.key}}. It stays a draft until fl0's reviews below pass."
+        "built": "{{nodes.build.output.built}}",
+        "body": "{{nodes.build.output.built.summary}}\n\nOpened by the fl0-ticket-to-pr Flow for {{trigger.issue.key}}. It stays a draft until fl0's reviews below pass."
       }
     },
     {
@@ -512,8 +511,8 @@
       "flow": "pr-review",
       "input": {
         "issue": "{{trigger.issue}}",
-        "number": "{{nodes.publish.output.output.pr.number}}",
-        "sha": "{{nodes.publish.output.output.push.sha}}",
+        "number": "{{nodes.publish.output.number}}",
+        "sha": "{{nodes.publish.output.sha}}",
         "screenshots": "pr/{{run.branch}}/{{run.id}}"
       }
     },
@@ -528,19 +527,19 @@
       "cases": [
         {
           "id": "approved",
-          "when": "nodes.review.output.output.`post-review`.approved = true and nodes.review.output.output.`post-code`.approved = true and $not(nodes.review.output.output.`post-browser`.approved = false)"
+          "when": "nodes.review.output.approved = true"
         },
         {
           "id": "ticket-changes",
-          "when": "nodes.review.output.output.`post-review`.approved = false"
+          "when": "nodes.review.output.asks = \"ticket\""
         },
         {
           "id": "code-changes",
-          "when": "nodes.review.output.output.`post-code`.approved = false"
+          "when": "nodes.review.output.asks = \"code\""
         },
         {
           "id": "browser-changes",
-          "when": "nodes.review.output.output.`post-browser`.approved = false"
+          "when": "nodes.review.output.asks = \"browser\""
         }
       ]
     }
@@ -687,7 +686,7 @@
       "from": "run",
       "to": "open",
       "port": "error",
-      "when": "$exists(nodes.publish.output.output.pr.number)",
+      "when": "$exists(nodes.publish.output.number)",
       "label": "once the PR is open",
       "points": [
         {

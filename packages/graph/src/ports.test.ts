@@ -43,7 +43,7 @@ const expected: Record<string, Record<string, Row>> = {
     "ready-pr-ask-review": { port: "out" },
     "open-yes": { port: "yes" },
     "tell-pr-end-open": { port: "out" },
-    "run-open": { port: "error", when: "$exists(nodes.publish.output.output.pr.number)" },
+    "run-open": { port: "error", when: "$exists(nodes.publish.output.number)" },
   },
   "build-and-gates.json": {
     "start-build": { port: "out" },
@@ -159,7 +159,7 @@ const expected: Record<string, Record<string, Row>> = {
     "note-board": { port: "out" },
     "ready-board-pr": { port: "out" },
     "ready-ask-review": { port: "out" },
-    "run-open": { port: "error", when: "$exists(nodes.publish.output.output.pr.number)" },
+    "run-open": { port: "error", when: "$exists(nodes.publish.output.number)" },
     "open-tell": { port: "yes" },
     "tell-ticket": { port: "out" },
     "tell-board": { port: "out" },
@@ -213,6 +213,9 @@ const expected: Record<string, Record<string, Row>> = {
     "post-browser-ok": { port: "out" },
     "browser-pass": { port: "yes" },
     "browser-changes": { port: "no" },
+    "result-passed": { port: "yes" },
+    "passed-yes": { port: "yes" },
+    "passed-no": { port: "no" },
   },
   "run-doctor.json": {
     "failed-read": { port: "out" },

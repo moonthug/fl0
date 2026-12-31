@@ -42,12 +42,11 @@ const edges = (events: Stamped[]) => events.flatMap(e => (e.kind === "edge.taken
 describe("replaying a fl0-ticket-to-pr Run", () => {
   const flow = Flow.parse(flowJson)
   // The first review asks for changes and the second approves, so the review loop goes round once.
-  // publish and review are subflow Nodes: each records its child Run's outputs, by child Node id.
-  const approved = { approved: true }
+  // publish and review are subflow Nodes: each records the outputs its Subflow declares.
   const script: Script = {
     triage: [out({ clear: true })],
-    publish: [out({ output: { pr: { number: 7 }, push: { sha: "abc" } } })],
-    review: [out({ output: { "post-review": { approved: false } } }), out({ output: { "post-review": approved, "post-code": approved, "post-gpt": approved } })],
+    publish: [out({ number: 7, sha: "abc" })],
+    review: [out({ approved: false, asks: "ticket" }), out({ approved: true, asks: "none" })],
   }
 
   it("takes the path the Run took, through the Flow as it stands", async () => {

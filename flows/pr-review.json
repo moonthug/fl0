@@ -1,7 +1,34 @@
 {
   "id": "pr-review",
   "name": "Review the PR",
-  "version": 2,
+  "version": 3,
+  "kind": "subflow",
+  "outputs": [
+    {
+      "key": "approved",
+      "type": "boolean",
+      "description": "Whether every review that gates the pull request approved it.",
+      "value": "{{nodes.result.output.approved}}"
+    },
+    {
+      "key": "asks",
+      "type": "string",
+      "description": "Which review asked for changes: ticket, code, browser or none.",
+      "value": "{{nodes.result.output.asks}}"
+    },
+    {
+      "key": "findings",
+      "type": "object",
+      "description": "What each review found, as lists by review: ticket, code, gpt and browser, with the browser review's screenshots.",
+      "value": "{{nodes.result.output.findings}}"
+    },
+    {
+      "key": "open",
+      "type": "object",
+      "description": "The first review not to approve: its name, url and markdown. Empty when they all approved.",
+      "value": "{{nodes.result.output.open}}"
+    }
+  ],
   "policy": {
     "budgetUsd": 10,
     "minNodeUsd": 1,
@@ -31,7 +58,33 @@
       "join": "any",
       "type": "trigger",
       "source": "manual",
-      "config": {}
+      "config": {},
+      "inputs": [
+        {
+          "key": "issue",
+          "type": "object",
+          "required": true,
+          "description": "The ticket: its key, title, description and comments."
+        },
+        {
+          "key": "number",
+          "type": "number",
+          "required": true,
+          "description": "The pull request's number."
+        },
+        {
+          "key": "sha",
+          "type": "string",
+          "required": true,
+          "description": "The commit to review."
+        },
+        {
+          "key": "screenshots",
+          "type": "string",
+          "required": true,
+          "description": "The folder the browser review's screenshots are uploaded under."
+        }
+      ]
     },
     {
       "id": "score",
@@ -507,9 +560,29 @@
       "expr": "nodes.`post-browser`.output.approved = true"
     },
     {
+      "id": "result",
+      "label": "Sum up the reviews",
+      "x": 4968,
+      "y": 128,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "($ticket := nodes.`post-review`.output; $code := nodes.`post-code`.output; $gpt := nodes.`post-gpt`.output; $browser := nodes.`post-browser`.output; $last := [$ticket, $code, $gpt, $browser][approved = false][0]; {\"approved\": $ticket.approved = true and $code.approved = true and $not($browser.approved = false), \"asks\": $ticket.approved = false ? \"ticket\" : $code.approved = false ? \"code\" : $browser.approved = false ? \"browser\" : \"none\", \"findings\": {\"ticket\": $ticket.findings, \"code\": $code.findings, \"gpt\": $gpt.findings, \"browser\": $browser.findings, \"screenshots\": nodes.`browser-review`.output.screenshots}, \"open\": $exists($last) ? {\"name\": $last.name, \"url\": $last.url, \"markdown\": $last.markdown} : {}})"
+    },
+    {
+      "id": "passed",
+      "label": "All approve?",
+      "x": 5288,
+      "y": 128,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.result.output.approved"
+    },
+    {
       "id": "end-approved",
       "label": "Approved",
-      "x": 4968,
+      "x": 5608,
       "y": 272,
       "join": "any",
       "type": "end",
@@ -518,7 +591,7 @@
     {
       "id": "end-changes",
       "label": "Changes asked for",
-      "x": 4968,
+      "x": 5608,
       "y": 0,
       "join": "any",
       "type": "end",
@@ -629,21 +702,21 @@
     {
       "id": "review-changes",
       "from": "ticket-ok",
-      "to": "end-changes",
+      "to": "result",
       "port": "no",
       "label": "changes"
     },
     {
       "id": "reviews-changes",
       "from": "reviews",
-      "to": "end-changes",
+      "to": "result",
       "port": "no",
       "label": "changes"
     },
     {
       "id": "web-no",
       "from": "web",
-      "to": "end-approved",
+      "to": "result",
       "port": "no",
       "label": "no"
     },
@@ -656,13 +729,33 @@
     {
       "id": "browser-pass",
       "from": "browser-ok",
-      "to": "end-approved",
+      "to": "result",
       "port": "yes",
       "label": "approved"
     },
     {
       "id": "browser-changes",
       "from": "browser-ok",
+      "to": "result",
+      "port": "no",
+      "label": "changes"
+    },
+    {
+      "id": "result-passed",
+      "from": "result",
+      "to": "passed",
+      "port": "yes"
+    },
+    {
+      "id": "passed-yes",
+      "from": "passed",
+      "to": "end-approved",
+      "port": "yes",
+      "label": "approved"
+    },
+    {
+      "id": "passed-no",
+      "from": "passed",
       "to": "end-changes",
       "port": "no",
       "label": "changes"
