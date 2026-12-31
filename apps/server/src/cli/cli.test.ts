@@ -227,6 +227,14 @@ describe("fl0 retry", () => {
     expect(run.log.read(runId).filter(e => e.kind === "run.started")).toHaveLength(1)
   }, 30_000)
 
+  it("takes --no-cache, recorded on the retry", () => {
+    const run = ended("failed", 2)
+    const { code } = fl0In(run.dir, "retry", "4eb6a602", "--no-cache", "--by", "sam")
+
+    expect(code).toBe(0)
+    expect(run.log.read(runId).find(e => e.kind === "run.retried")).toMatchObject({ noCache: true })
+  }, 30_000)
+
   it("refuses a Run that succeeded, with exit 1", () => {
     const { code, err } = fl0In(ended("succeeded", 1).dir, "retry", "4eb6a602")
 
@@ -269,6 +277,14 @@ describe("fl0 flows on and off", () => {
     { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
     { type: "end", id: "done", label: "Done", x: 200, y: 0 },
   ], edges: [{ id: "start-done", from: "start", to: "done" }] }
+
+  it("takes --no-cache, recorded on the Run", () => {
+    const { dir, log } = newFolder()
+    writeFileSync(join(dir, ".fl0/flows/t.json"), JSON.stringify(flow))
+
+    expect(fl0In(dir, "run", "t", "--no-cache").code).toBe(0)
+    expect(log.runs().map(r => log.read(r.id)[0])).toMatchObject([{ kind: "run.started", noCache: true }])
+  }, SPAWNS)
 
   it("switches a Flow off in this fl0's database, says so, and lists it off; fl0 run still starts it, marked", () => {
     const { dir, log } = newFolder()

@@ -179,6 +179,16 @@ describe("NodePanel", () => {
     expect(selected()).toContain("Process")
   })
 
+  it("says which attempt a cached one reused, linked, in place of a Process", async () => {
+    const reused: Attempt = { attempt: 2, startedAt: start, endedAt: at(1), log: { entries: [] }, outcome: { kind: "finished", output: { exitCode: 1, stdout: "", durationMs: 5 }, port: "fail", costUsd: 0, cached: { runId: "abcdef1234567890", attempt: 1 } } }
+    await mount([reused], { nodeId: "gate", type: "gate", label: "Gate" })
+    act(() => tab("Process").click())
+    const said = part().querySelector<HTMLElement>("[data-reused]")!
+
+    expect(said.textContent).toContain("reused from abcdef12/1")
+    expect(said.querySelector("a")!.getAttribute("href")).toContain("abcdef1234567890")
+  })
+
   it("follows a running Node, with a pill counting new lines once scrolled up", async () => {
     const running: Attempt = { attempt: 1, startedAt: start, log: { entries: reviewLog(1).slice(0, 1) }, outcome: { kind: "running" } }
     await mount([running], { version: 1, live: true })

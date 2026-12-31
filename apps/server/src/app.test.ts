@@ -408,7 +408,7 @@ describe("runs", () => {
     const res = await start("demo", { issue: { key: "PROJ-1" } })
 
     expect(res.status).toBe(400)
-    expect(await res.json()).toEqual({ error: "send { trigger, limits? } as JSON; issue isn't one of them" })
+    expect(await res.json()).toEqual({ error: "send { trigger, limits?, noCache? } as JSON; issue isn't one of them" })
     expect(log.runs()).toEqual([])
   })
 

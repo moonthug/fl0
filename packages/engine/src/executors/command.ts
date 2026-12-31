@@ -14,9 +14,19 @@ const GRACE_MS = 2000
 
 export type CommandOutput = { exitCode: number; stdout: string; durationMs: number }
 
+// The argv a command runs with, its {{…}} templates filled in.
+export const commandArgv = (cmd: string[], ctx: Pick<RunContext, "data">): string[] => cmd.map(part => renderTemplate(part, ctx.data))
+
+// The env fl0 adds to a command, split so a cache key hashes only the part that stays the same from Run to Run.
+export async function fl0Env(ctx: Pick<RunContext, "runId">): Promise<{ stable: Record<string, string>; perRun: Record<string, string> }> {
+  // FL0_RUN_ID differs on every Run, so hashing it would keep a later Run from ever reusing a result.
+  return { stable: { ...(await commitEnv()), FORCE_COLOR: "0" }, perRun: { FL0_RUN_ID: ctx.runId } }
+}
+
 // Runs a templated command in the run's workspace. Output is the combined stdout and stderr, tail only; each line is logged as it comes.
-export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunContext, signal: AbortSignal): Promise<CommandOutput> {
-  const [file, ...args] = cmd.map(part => renderTemplate(part, ctx.data))
+// noExit is set only when the command didn't exit by itself, as on a timeout or a signal, so callers that don't care can pass the rest on as the output.
+export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunContext, signal: AbortSignal): Promise<CommandOutput & { noExit?: true }> {
+  const [file, ...args] = commandArgv(cmd, ctx)
   const started = Date.now()
   const { log } = ctx
   let logged = 0
@@ -29,7 +39,7 @@ export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunCont
       yield line
     }
 
-  const commitEnvNow = await commitEnv()
+  const env = await fl0Env(ctx)
   // Its own process group, so a stop reaches turbo, vitest and every other grandchild: they hold the pipes open, and execa signals only its child.
   const subprocess = execa(file!, args, {
     cwd: ctx.workspace,
@@ -38,7 +48,7 @@ export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunCont
     detached: true,
     // The parent's environment goes in filtered, not whole.
     extendEnv: false,
-    env: { ...nodeEnv(), ...commitEnvNow, FL0_RUN_ID: ctx.runId, FORCE_COLOR: "0" },
+    env: { ...nodeEnv(), ...env.stable, ...env.perRun },
     ...(log ? { stdout: report("stdout"), stderr: report("stderr") } : {}),
   })
 
@@ -80,5 +90,6 @@ export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunCont
     exitCode: timedOut && !result.exitCode ? 1 : (result.exitCode ?? 1),
     stdout: (result.all ?? "").slice(-TAIL),
     durationMs: Date.now() - started,
+    ...(timedOut || typeof result.exitCode !== "number" ? { noExit: true as const } : {}),
   }
 }

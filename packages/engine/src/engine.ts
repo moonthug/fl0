@@ -1,16 +1,18 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { editedFields, isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
-import type { EventLog, NodeLimits, RunParent, RunStatus } from "./events.ts"
-import type { Ask, Executors, NodeLogEntry, NodeResult } from "./executor.ts"
+import { commandOf, editedFields, isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
+import { isCacheHit, type CacheQuery, type EventLog, type NodeLimits, type RunParent, type RunStatus } from "./events.ts"
+import type { Ask, Executors, NodeLogEntry, NodeResult, RunContext } from "./executor.ts"
 import { truthy } from "./executors/basic.ts"
+import { commandArgv, fl0Env } from "./executors/command.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { nodeInput } from "./node-input.ts"
 import { sessionTotalOf } from "./session-cost.ts"
 import { AgentSlots } from "./slots.ts"
-import { RunState, endOf, failureKindOf, limitReason, workspaceOf } from "./state.ts"
+import { RunState, endOf, failureKindOf, limitReason, noCacheIn, workspaceOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
 import { ProtectedCommits } from "./protected-commits.ts"
+import { treeKey } from "./tree-cache.ts"
 
 // "let-go" is a run its engine stopped driving without finishing it: it stays running in the log for the next engine.
 export type RunOutcome = { status: RunStatus | "waiting" | "let-go"; reason?: string }
@@ -19,7 +21,8 @@ export type RunOutcome = { status: RunStatus | "waiting" | "let-go"; reason?: st
 export class LetGo extends Error {}
 
 // key names the store Node visit that asks, so its next attempt finds this retry instead of making another.
-export type RetryRequest = { from?: string; by: string; key?: string; limits?: { budgetUsd?: number; nodes?: Record<string, NodeLimits> } }
+// noCache: every `cache: "tree"` Node runs its command from here on, reusing nothing.
+export type RetryRequest = { from?: string; by: string; key?: string; limits?: { budgetUsd?: number; nodes?: Record<string, NodeLimits> }; noCache?: boolean }
 
 // Whether a finished Run can be retried, from which Node by default, and how many Nodes it keeps; `needs` is what it lacks, as more budget.
 // limitEdge is the Edge whose maxTraversals stopped the Run, when one did.
@@ -78,6 +81,8 @@ export interface StartOptions {
   flowHash?: string
   // Marks a Run started by hand while its Flow's triggers are switched off (ADR 0023).
   whileOff?: boolean
+  // Every `cache: "tree"` Node runs its command, reusing nothing, as `fl0 run --no-cache` asks.
+  noCache?: boolean
 }
 
 export class Engine {
@@ -88,10 +93,10 @@ export class Engine {
 
   constructor(private readonly options: EngineOptions) {}
 
-  start(flow: Flow, trigger: unknown, { parent, flowHash, whileOff }: StartOptions = {}): string {
+  start(flow: Flow, trigger: unknown, { parent, flowHash, whileOff, noCache }: StartOptions = {}): string {
     const runId = randomUUID()
     this.flows.set(runId, current(flow))
-    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, ...(flowHash && { flowHash }), trigger, ...(parent && { parent }), ...(whileOff && { startedWhileOff: true as const }) })
+    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, ...(flowHash && { flowHash }), trigger, ...(parent && { parent }), ...(whileOff && { startedWhileOff: true as const }), ...(noCache && { noCache: true as const }) })
 
     return runId
   }
@@ -136,9 +141,9 @@ export class Engine {
         }
       }
 
-      const { limits, by, key } = request
+      const { limits, by, key, noCache } = request
       if (limits && (limits.budgetUsd !== undefined || Object.keys(limits.nodes ?? {}).length)) this.options.log.append({ kind: "run.limits", runId, ...limits, by })
-      this.options.log.append({ kind: "run.retried", runId, from: can.from, by, ...(key && { key }) })
+      this.options.log.append({ kind: "run.retried", runId, from: can.from, by, ...(key && { key }), ...(noCache && { noCache: true as const }) })
 
       return { kind: "retrying", runId, from: can.from, kept: can.kept, budget: { before: before.budgetUsd, after: this.state(flow, runId).budgetUsd }, spentUsd: before.spentUsd }
     })
@@ -460,6 +465,19 @@ export class Engine {
     return pool
   }
 
+  // Whether this Run or any Run above it was started or retried with noCache, so --no-cache reaches the Nodes of its child Runs too.
+  private noCache(state: RunState): boolean {
+    if (state.noCache) return true
+    for (let at = state.parent?.runId; at;) {
+      const events = this.options.log.read(at)
+      if (noCacheIn(events)) return true
+      const started = events.find(e => e.kind === "run.started")
+      at = started?.kind === "run.started" ? started.parent?.runId : undefined
+    }
+
+    return false
+  }
+
   // The Run at the top of this one's line of parents, read from each one's run.started.
   private rootOf(runId: string): string {
     for (let at = runId; ;) {
@@ -490,7 +508,7 @@ export class Engine {
       // From the second attempt on, the Run as it stands now, so the input records what earlier attempts added.
       const given = attempt === 1 ? state : this.state(flow, runId)
       log.append({ kind: "node.started", runId, nodeId: node.id, ...this.inputOf(node, given) })
-      result = await this.execute(node, given, signal, resume)
+      result = await this.execute(node, given, signal, resume, attempt)
       if (result.kind !== "failed") break
       // Killed by being let go: nothing is logged, so the node's last event is its start and the next engine runs it again.
       if (signal.reason instanceof LetGo) return undefined
@@ -524,7 +542,7 @@ export class Engine {
     }
 
     if (result.kind === "failed") {
-      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, ...spendOf(result), skills: result.skills })
+      log.append({ kind: "node.failed", runId, nodeId: node.id, reason: result.reason, cause, ...spendOf(result), skills: result.skills, ...reuseOf(result) })
       // Killed because the run was stopped: the run loop records it stopped, with whoever stopped it.
       if (signal.aborted) return undefined
 
@@ -542,7 +560,7 @@ export class Engine {
     }
 
     const port = await portOfResult(node, result.output)
-    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, ...spendOf(result), costUsd: result.costUsd ?? 0, skills: result.skills, port })
+    log.append({ kind: "node.finished", runId, nodeId: node.id, output: result.output, ...spendOf(result), costUsd: result.costUsd ?? 0, skills: result.skills, port, ...reuseOf(result) })
 
     return this.follow(flow, runId, node, result.output, port)
   }
@@ -585,7 +603,7 @@ export class Engine {
     return sessionTotalOf(events, sessionId)
   }
 
-  private async execute(node: FlowNode, state: RunState, signal: AbortSignal, resumeSession?: string): Promise<NodeResult> {
+  private async execute(node: FlowNode, state: RunState, signal: AbortSignal, resumeSession?: string, attempt = 1): Promise<NodeResult> {
     const executor = this.options.executors[node.type] as { run: (...args: unknown[]) => Promise<NodeResult> } | undefined
     if (!executor) return { kind: "failed", reason: `no executor for ${node.type} nodes yet`, cause: failureKindOf(node.type) }
 
@@ -602,12 +620,38 @@ export class Engine {
       // A protected commit already on the branch is one the Node can't clear, so it fails before anything is spent on it.
       const already = commits?.check({ kind: "finished", output: undefined })
       if (already?.kind === "failed") return already
+      // A retry policy's attempts are there to run the command again, so only a first attempt looks for a result to reuse.
+      const reuse = await this.reuse(handed, state, ctx, attempt === 1)
+      if (reuse?.hit) return commits ? commits.check(reuse.hit) : reuse.hit
       const result = await (scope ? scope(() => executor.run(handed, ctx, signal)) : executor.run(handed, ctx, signal))
+      const checked = commits ? commits.check(result) : result
 
-      return commits ? commits.check(result) : result
+      return reuse && checked === result && result.kind !== "waiting" && reusable(result) ? { ...result, cacheKey: reuse.key } : checked
     } catch (err) {
       return { kind: "failed", reason: (err as Error).message, cause: failureKindOf(node.type) }
     }
+  }
+
+  // For a `cache: "tree"` Node, its key, and the earlier attempt with that key as this attempt's result when there is one and lookup is on.
+  // A worktree git can't read gives no key, and the command simply runs.
+  private async reuse(node: FlowNode, state: RunState, ctx: RunContext, lookup: boolean): Promise<{ key: string; hit?: NodeResult } | undefined> {
+    if ((node.type !== "gate" && node.type !== "script") || node.cache !== "tree") return undefined
+    let key: string
+    try {
+      key = await treeKey(ctx.workspace, commandArgv(commandOf(node), ctx), (await fl0Env(ctx)).stable)
+    } catch {
+      return undefined
+    }
+    // A forced run and the Node a retry starts from still record their key, so a later visit can reuse what they found.
+    if (!lookup || this.noCache(state) || retriedFrom(state, node.id)) return { key }
+
+    const { log } = this.options
+    const query: CacheQuery = { runId: state.runId, flowId: state.flow.id, flowVersion: state.flow.version, ...(state.flowHash && { flowHash: state.flowHash }), nodeId: node.id, cacheKey: key }
+    const hit = log.cacheHit ? log.cacheHit(query) : log.read(state.runId).findLast(e => isCacheHit(e, query))
+    if (!hit) return { key }
+    const reused = { cacheKey: key, cached: { runId: hit.runId, seq: hit.seq }, costUsd: 0 }
+
+    return { key, hit: hit.kind === "node.finished" ? { kind: "finished", output: hit.output, ...reused } : { kind: "failed", reason: hit.reason, ...(hit.cause && { cause: hit.cause }), ...reused } }
   }
 
   // Takes the edges on the port the node's result chose whose `when` holds and whose limit isn't reached.
@@ -815,6 +859,20 @@ export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest
 }
 
 const short = (runId: string) => runId.slice(0, 8)
+
+// Whether the Node is the one the Run's latest retry starts from and hasn't had its result since: a retry is asked for to run it again.
+function retriedFrom(state: RunState, nodeId: string): boolean {
+  const retried = state.events.findLast(e => e.kind === "run.retried")
+  if (retried?.kind !== "run.retried" || retried.from !== nodeId) return false
+
+  return !state.events.some(e => e.seq > retried.seq && (e.kind === "node.finished" || e.kind === "node.failed") && e.nodeId === nodeId)
+}
+
+// Only a command that ran to its own exit may be reused: a gate's either way, a script's failure only when it exited.
+const reusable = (result: NodeResult): boolean => result.kind !== "waiting" && result.reusable !== false && (result.kind === "finished" || result.cause === "script")
+
+// What a result event records of a reused attempt, or of the key a later one may reuse it by.
+const reuseOf = (result: Exclude<NodeResult, { kind: "waiting" }>) => ({ ...(result.cacheKey && { cacheKey: result.cacheKey }), ...(result.cached && { cached: result.cached }) })
 const usd = (n: number) => `$${Math.round(n * 100) / 100}`
 
 // What an attempt's result records of its cost: the attempt's own, and which session it left at what total.

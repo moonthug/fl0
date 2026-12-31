@@ -15,6 +15,8 @@ export type Outcome = {
   cause?: string
   costUsd?: number
   tokens?: Tokens
+  // The attempt a `cache: "tree"` Node reused instead of running: its Run, and its number among that Node's attempts there.
+  cached?: { runId: string; attempt: number }
 }
 
 // One try at a Node; cursor is left out on the log's last page.
@@ -28,8 +30,21 @@ type Whole = Omit<Attempt, "log"> & { entries: Logged[] }
 
 const defined = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T
 
+// read gives another Run's events, for the number of an attempt a cached one reused there.
+function wholeAttempts(events: Stamped[], nodeId: string, read: (runId: string) => Stamped[] = () => events): Whole[] {
+  const cachedOf = (e: Extract<Stamped, { kind: "node.finished" | "node.failed" }>) => {
+    if (!e.cached) return undefined
+    const { runId, seq } = e.cached
+    const there = runId === e.runId ? events : read(runId)
+
+    return { runId, attempt: there.filter(s => s.kind === "node.started" && s.nodeId === nodeId && s.seq < seq).length }
+  }
+
+  return attemptsIn(events, nodeId, cachedOf)
+}
+
 // Every attempt at a Node, oldest first, across retries and loop visits, with its whole log; a pass run.retried set aside still ran, so it stays.
-function wholeAttempts(events: Stamped[], nodeId: string): Whole[] {
+function attemptsIn(events: Stamped[], nodeId: string, cachedOf: (e: Extract<Stamped, { kind: "node.finished" | "node.failed" }>) => Outcome["cached"]): Whole[] {
   const out: Whole[] = []
   let open: Whole | undefined
   // The attempt a node.timed-out closed, which a node.failed straight after it may still turn into a failure.
@@ -74,7 +89,7 @@ function wholeAttempts(events: Stamped[], nodeId: string): Whole[] {
         close(e.at, { kind: "retrying", reason: e.reason, cause: e.cause, costUsd: e.costUsd, tokens: e.tokens })
         break
       case "node.finished":
-        close(e.at, { kind: "finished", output: e.output, port: e.port, costUsd: e.costUsd, tokens: e.tokens })
+        close(e.at, { kind: "finished", output: e.output, port: e.port, costUsd: e.costUsd, tokens: e.tokens, cached: cachedOf(e) })
         break
       case "node.failed":
         // Stopped while waiting to retry: no new start came, so the retried attempt is the failure, its cost already counted by node.retrying.
@@ -87,7 +102,7 @@ function wholeAttempts(events: Stamped[], nodeId: string): Whole[] {
           current.outcome = defined({ kind: "failed", reason: e.reason, cause: e.cause, costUsd: e.costUsd, tokens: e.tokens })
           break
         }
-        close(e.at, { kind: "failed", reason: e.reason, cause: e.cause, costUsd: e.costUsd, tokens: e.tokens })
+        close(e.at, { kind: "failed", reason: e.reason, cause: e.cause, costUsd: e.costUsd, tokens: e.tokens, cached: cachedOf(e) })
         break
       case "node.timed-out":
         timedOut = open
@@ -129,8 +144,8 @@ function pageFrom(a: Whole, afterSeq: number, limit: number): LogPage {
 }
 
 // A Node's attempts, masked, each with the first page of its log.
-export function attemptsOf(events: Stamped[], nodeId: string, mask: (text: string) => string, limit: number): Attempt[] {
-  return wholeAttempts(events, nodeId).map(({ entries, ...a }) => maskDeep({ ...a, log: pageFrom({ ...a, entries }, 0, limit) }, mask))
+export function attemptsOf(events: Stamped[], nodeId: string, mask: (text: string) => string, limit: number, read?: (runId: string) => Stamped[]): Attempt[] {
+  return wholeAttempts(events, nodeId, read).map(({ entries, ...a }) => maskDeep({ ...a, log: pageFrom({ ...a, entries }, 0, limit) }, mask))
 }
 
 // The page of one attempt's log a cursor from attemptsOf, or an earlier page, points to.

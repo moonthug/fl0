@@ -30,6 +30,8 @@ export type Field = {
   templated?: boolean
   // What the field does, from the schema's .describe(); shown in the field's info popover.
   description?: string
+  // A toggle for an optional "off"-or-one-value enum: on stores this value, off leaves the field out.
+  onValue?: string
 }
 
 // What a widget holds while it is being edited: text for inputs, rows for lists and maps.
@@ -103,7 +105,13 @@ export function describe(key: string, schema: Schema): Field | undefined {
     case "object": return { ...base, kind: key === "retry" ? "retry" : "json" }
     // So is a union of shapes, such as a human node's answer options.
     case "union": return { ...base, kind: "json" }
-    case "enum": return { ...base, kind: "enum", options: Object.values(d.entries!).map(String) }
+    case "enum": {
+      const options = Object.values(d.entries!).map(String)
+      // An optional switch such as cache: "off" | "tree" reads as on or off, not as a choice of two words.
+      if (optional && options.length === 2 && options[0] === "off") return { ...base, kind: "toggle", onValue: options[1] }
+
+      return { ...base, kind: "enum", options }
+    }
     // A human node's channels get tick boxes of their own, fed by the server's channel list; a switch's cases and a trigger's inputs get rows.
     case "array": return def(d.element!).type === "string" ? { ...base, kind: "list" } : key === "channels" || key === "cases" || key === "inputs" ? { ...base, kind: key } : undefined
     case "record": return def(d.valueType!).type === "string" ? { ...base, kind: "map" } : { ...base, kind: "json" }
@@ -250,7 +258,7 @@ function flowFieldAt(path: string): string | undefined {
 export function toRaw(field: Field, value: unknown): Raw {
   switch (field.kind) {
     case "number": return value === undefined ? "" : String(value)
-    case "toggle": return value === true
+    case "toggle": return field.onValue ? value === field.onValue : value === true
     case "list": return [...(value as string[] | undefined ?? [])]
     case "map": return Object.entries(value as Record<string, string> | undefined ?? {})
     case "tools": return [...(value as string[] | undefined ?? [])]
@@ -286,6 +294,7 @@ function parseRaw(field: Field, raw: Raw): Read {
       const n = Number(text)
       return { ok: true, value: Number.isNaN(n) ? text : n }
     }
+    case "toggle": return { ok: true, value: field.onValue ? (raw ? field.onValue : undefined) : raw }
     case "map": {
       const rows = raw as [string, string][]
       const keys = rows.map(([k]) => k.trim())
