@@ -16,15 +16,19 @@ const REQUIRED: Record<NodeType, Record<string, unknown>> = {
 }
 
 // `taken` is the ids of saved Flows, so a second New Flow doesn't overwrite the first.
-export function emptyFlow(taken: Iterable<string> = []): Flow {
+// A Subflow starts with the manual trigger its parent's input fills, and no outputs yet (ADR 0031).
+export function emptyFlow(taken: Iterable<string> = [], kind: "flow" | "subflow" = "flow"): Flow {
+  const subflow = kind === "subflow"
+
   return {
-    id: uniqueId("new-flow", taken),
-    name: "New Flow",
+    id: uniqueId(subflow ? "new-subflow" : "new-flow", taken),
+    name: subflow ? "New Subflow" : "New Flow",
+    ...(subflow && { kind, outputs: [] }),
     version: 0,
     format: FLOW_FORMAT,
     policy: { budgetUsd: 5, minNodeUsd: 1, maxAgents: 2, guard: [], protect: [] },
     workspace: { type: "shared" },
-    nodes: [],
+    nodes: subflow ? [{ ...draftNode("trigger", "inputs", 0, 0), label: "Inputs", inputs: [] } as FlowNode] : [],
     edges: [],
   }
 }
@@ -180,7 +184,7 @@ export function setEdgePoints(flow: Flow, id: string, points: readonly { x: numb
 }
 
 // The Flow's own fields; its nodes, edges and version change only through their own ops and a save.
-export type FlowPatch = Partial<Pick<Flow, "id" | "name" | "policy" | "workspace">>
+export type FlowPatch = Partial<Pick<Flow, "id" | "name" | "policy" | "workspace" | "kind" | "outputs">>
 
 export function updateFlow(flow: Flow, patch: FlowPatch): Flow {
   const changed = (Object.keys(patch) as (keyof FlowPatch)[]).some(k => JSON.stringify(patch[k]) !== JSON.stringify(flow[k]))

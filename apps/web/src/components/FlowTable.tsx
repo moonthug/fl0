@@ -5,6 +5,7 @@ import { activity, dollars, percent, ratingOf, shortTime, successRate, triggerCh
 import type { FlowStats, FlowSummary } from "../lib/api.ts"
 import { DEFAULT_SORT, formatRoute, type FlowsView, type SortKey } from "../lib/route.ts"
 import { Chart } from "./Chart.tsx"
+import { SubflowMark } from "./SubflowMark.tsx"
 
 type Props = {
   // The Flows shown, already searched and sorted.
@@ -13,6 +14,8 @@ type Props = {
   all: FlowStats[]
   // Flows whose files don't validate, which have no figures and can't run.
   broken: FlowSummary[]
+  // What /api/flows says of each Flow: a Subflow's inputs, outputs and the Flows that use it.
+  summaries?: FlowSummary[]
   view: FlowsView
   picked?: string
   onPick(id: string): void
@@ -37,8 +40,12 @@ const WIDE_ONLY = "max-sm:hidden"
 const RATE_FILL: Record<Rating, string> = { good: "block h-full bg-success", fair: "block h-full bg-warning", poor: "block h-full bg-error" }
 
 // The Flows page's list: a row for each Flow with its switch and how it is doing; only this box scrolls sideways.
-export function FlowTable({ rows, all, broken, view, picked, onPick, onSort, onSwitch }: Props) {
+export function FlowTable({ rows, all, broken, summaries = [], view, picked, onPick, onSort, onSwitch }: Props) {
   const { days, bars } = activity(all)
+  const flows = rows.filter(f => f.kind !== "subflow")
+  const subflows = rows.filter(f => f.kind === "subflow")
+  const summaryOf = new Map(summaries.map(s => [s.id, s]))
+  const row = (flow: FlowStats) => <FlowRow key={flow.id} flow={flow} summary={summaryOf.get(flow.id)} bars={bars.get(flow.id) ?? []} days={days} picked={flow.id === picked} onPick={onPick} onSwitch={onSwitch} />
   const head = (sort: SortKey, label: string, className = "") => <SortHead sort={sort} label={label} className={className} view={view} onSort={onSort} />
 
   return (
@@ -56,9 +63,7 @@ export function FlowTable({ rows, all, broken, view, picked, onPick, onSort, onS
           </tr>
         </thead>
         <tbody>
-          {rows.map(flow => (
-            <FlowRow key={flow.id} flow={flow} bars={bars.get(flow.id) ?? []} days={days} picked={flow.id === picked} onPick={onPick} onSwitch={onSwitch} />
-          ))}
+          {flows.map(row)}
           {broken.map(flow => (
             <tr key={flow.id} data-broken={flow.id} className="border-b border-base-300">
               <td className={`${CELL} pl-4`}><TriangleAlert className="size-5 text-error" aria-hidden /></td>
@@ -68,6 +73,20 @@ export function FlowTable({ rows, all, broken, view, picked, onPick, onSort, onS
               </td>
             </tr>
           ))}
+          {subflows.length > 0 && (
+            // In the same table as the Flows, so the columns line up.
+            <tr data-group="subflows" className="border-b border-base-300 bg-base-200/60">
+              <td colSpan={7} className="px-[9px] pt-4 pb-2">
+                <span className="flex items-center gap-2 text-[13px]">
+                  <SubflowMark />
+                  <span className="font-semibold">Subflows</span>
+                  <span className="rounded-full bg-base-300 px-1.5 text-xs text-base-content/70">{subflows.length}</span>
+                  <span className="text-base-content/60">run only by another Flow's subflow Node</span>
+                </span>
+              </td>
+            </tr>
+          )}
+          {subflows.map(row)}
           {rows.length + broken.length === 0 && (
             <tr><td colSpan={7} className="px-2.5 py-10 text-center text-base-content/60">{all.length ? <>No Flow matches “{view.q?.trim()}”.</> : "No Flows yet."}</td></tr>
           )}
@@ -93,16 +112,18 @@ function SortHead({ sort, label, className, view, onSort }: { sort: SortKey; lab
   )
 }
 
-function FlowRow({ flow, bars, days, picked, onPick, onSwitch }: { flow: FlowStats; bars: number[]; days: number; picked: boolean; onPick(id: string): void; onSwitch(id: string, enabled: boolean): void }) {
+function FlowRow({ flow, summary, bars, days, picked, onPick, onSwitch }: { flow: FlowStats; summary?: FlowSummary; bars: number[]; days: number; picked: boolean; onPick(id: string): void; onSwitch(id: string, enabled: boolean): void }) {
   const rate = successRate(flow)
   const chip = triggerChip(flow.trigger)
-  const cell = flow.enabled ? CELL : `${CELL} opacity-40`
+  const subflow = flow.kind === "subflow"
+  // A Subflow has no switch, so it is never shown as off.
+  const cell = flow.enabled || subflow ? CELL : `${CELL} opacity-40`
 
   return (
     // A click anywhere on the row picks it; the name is the button the keyboard reaches.
     <tr
       data-flow={flow.id}
-      data-off={flow.enabled ? undefined : "true"}
+      data-off={flow.enabled || subflow ? undefined : "true"}
       onClick={() => onPick(flow.id)}
       className={picked
         ? "cursor-pointer border-b border-base-300 bg-primary/10 shadow-[inset_3px_0_0_var(--color-primary)]"
@@ -110,8 +131,8 @@ function FlowRow({ flow, bars, days, picked, onPick, onSwitch }: { flow: FlowSta
     >
       <td className={CELL} onClick={e => e.stopPropagation()}>
         {/* A subflow Node runs a Subflow, never a trigger, so it has nothing to switch. */}
-        {flow.kind === "subflow"
-          ? <span className="inline-flex min-h-11 items-center pl-1 text-[13px] text-base-content/60" title="Runs only from a subflow Node">Subflow</span>
+        {subflow
+          ? <span className="inline-flex min-h-11 items-center pl-2" title="Subflow: runs only from a subflow Node"><SubflowMark className="size-5" /></span>
           : (
             <label className="inline-flex min-h-11 cursor-pointer items-center pl-1" title={flow.enabled ? "On: its trigger starts Runs" : "Off: its trigger starts no Runs"}>
               <input type="checkbox" role="switch" className={SWITCH} checked={flow.enabled} onChange={e => onSwitch(flow.id, e.target.checked)} aria-label={`${flow.name} on`} />
@@ -120,9 +141,9 @@ function FlowRow({ flow, bars, days, picked, onPick, onSwitch }: { flow: FlowSta
       </td>
       <td className={cell}>
         <button type="button" className="cursor-pointer rounded-sm text-left font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" aria-pressed={picked}>{flow.name}</button>
-        <span className="block text-[13px] text-base-content/60">v{flow.version} · <span data-trigger={chip.kind} className={TRIGGER_CHIP[chip.kind]} title={chip.title}>{chip.text}</span></span>
+        {subflow ? <SubflowLine version={flow.version} summary={summary} /> : <span className="block text-[13px] text-base-content/60">v{flow.version} · <span data-trigger={chip.kind} className={TRIGGER_CHIP[chip.kind]} title={chip.title}>{chip.text}</span></span>}
       </td>
-      <td className={`${cell} ${WIDE_ONLY}`}><Sparkline bars={bars} days={days} on={flow.enabled} /></td>
+      <td className={`${cell} ${WIDE_ONLY}`}><Sparkline bars={bars} days={days} on={flow.enabled || subflow} /></td>
       <td className={`${cell} text-right`}>{flow.runs.toLocaleString("en-US")}</td>
       <td className={`${cell} text-right whitespace-nowrap`}>
         <span className="flex items-center justify-end gap-2">
@@ -135,6 +156,27 @@ function FlowRow({ flow, bars, days, picked, onPick, onSwitch }: { flow: FlowSta
       <td className={`${cell} ${WIDE_ONLY} text-right whitespace-nowrap`}>{shortTime(flow.timeSec.median)}</td>
       <td className={`${cell} text-right whitespace-nowrap`}>{dollars(flow.runs ? flow.costUsd.avg : null)}</td>
     </tr>
+  )
+}
+
+const CHIP = "rounded bg-base-300 px-1.5 font-mono text-xs"
+
+// A Subflow's version, what it takes and gives back, and the Flows that run it.
+function SubflowLine({ version, summary }: { version: number; summary?: FlowSummary }) {
+  const inputs = summary?.inputs ?? []
+  const outputs = summary?.outputs ?? []
+  const usedBy = summary?.usedBy ?? []
+
+  return (
+    <span className="flex flex-wrap items-center gap-1 text-[13px] text-base-content/60">
+      v{version} ·
+      {inputs.map(i => <span key={i.key} className={CHIP} title={i.type}>{i.key}</span>)}
+      <span aria-label="gives">→</span>
+      {outputs.map(o => <span key={o.key} className={CHIP}>{o.key}:{o.type}</span>)}
+      {usedBy.length > 0 && <> · used by {usedBy.map(id => (
+        <a key={id} data-used-by className="text-primary hover:underline" href={formatRoute({ page: "editor", flowId: id })} onClick={e => e.stopPropagation()}>{id}</a>
+      ))}</>}
+    </span>
   )
 }
 

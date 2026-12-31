@@ -151,7 +151,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
 
     return c.json(entries.map(e => ({
       id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id, enabled: switches.enabled(e.id), kind: e.ok ? e.flow.kind ?? "flow" : "flow",
-      ...(e.ok && isSubflow(e.flow) && { inputs: manualInputs(e.flow), outputs: e.flow.outputs ?? [], usedBy: usedBy(e.id) }),
+      ...(e.ok && isSubflow(e.flow) && { version: e.flow.version, inputs: manualInputs(e.flow), outputs: e.flow.outputs ?? [], usedBy: usedBy(e.id) }),
     })))
   })
 

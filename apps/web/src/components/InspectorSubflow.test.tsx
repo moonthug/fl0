@@ -1,0 +1,133 @@
+// @vitest-environment happy-dom
+import { act } from "react"
+import { createRoot } from "react-dom/client"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { Flow, type Issue } from "@fl0/graph"
+import type { FlowSummary } from "../lib/api.ts"
+import { emptyFlow, useFlowDraft, type FlowDraft } from "../lib/draft.ts"
+import type { Selection } from "./Inspector.tsx"
+import { Inspector } from "./Inspector.tsx"
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const summaries: FlowSummary[] = [
+  { id: "ticket", name: "Ticket", ok: true, enabled: true, kind: "flow" },
+  {
+    id: "pr-review", name: "PR review", ok: true, enabled: true, kind: "subflow", version: 3,
+    inputs: [{ key: "pr", type: "number", required: true, description: "The PR's number" }, { key: "dryRun", type: "boolean", required: false }],
+    outputs: [{ key: "approved", type: "boolean", value: "{{trigger.pr}}" }],
+  } as FlowSummary,
+]
+
+vi.mock("../lib/api.ts", () => ({
+  api: { catalog: async () => ({}), skills: async () => [], runs: async () => [], flows: async () => summaries, channels: async () => ({ ui: {} }), flowQueue: async () => ({ queue: null }) },
+}))
+
+const at = { label: "N", x: 0, y: 0 }
+const parent = Flow.parse({
+  id: "parent", name: "Parent", version: 1, policy: { budgetUsd: 1 },
+  nodes: [{ id: "start", type: "trigger", source: "manual", ...at }, { id: "review", type: "subflow", label: "Review", flow: "pr-review", input: { dryRun: "true", stale: "x" }, x: 0, y: 0 }],
+  edges: [{ id: "a", from: "start", to: "review" }],
+})
+
+let draft: FlowDraft
+let host: HTMLElement
+let unmount = () => {}
+const onSelect = vi.fn<(s: Selection) => void>()
+afterEach(() => { unmount(); onSelect.mockReset() })
+
+function Harness({ flow, selection, issues }: { flow: Flow; selection?: Selection; issues: Issue[] }) {
+  draft = useFlowDraft(flow)
+  const noop = () => {}
+  return <Inspector flow={draft.flow} issues={issues} selection={selection} flowIds={summaries.map(s => s.id)} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={onSelect} onClose={noop} />
+}
+
+async function render(flow: Flow, selection?: Selection, issues: Issue[] = []) {
+  host = document.createElement("div")
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<Harness flow={flow} selection={selection} issues={issues} />))
+  await act(async () => new Promise(r => setTimeout(r, 0)))
+  unmount = () => { act(() => root.unmount()); host.remove() }
+}
+
+const el = <T extends HTMLElement>(label: string) => host.querySelector<T>(`[aria-label="${label}"]`)!
+const click = (label: string) => act(async () => el(label).click())
+const setValue = (label: string, value: string) => act(async () => {
+  const target = el<HTMLInputElement | HTMLSelectElement>(label)
+  const proto = target instanceof HTMLSelectElement ? HTMLSelectElement.prototype : HTMLInputElement.prototype
+  Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(target, value)
+  target.dispatchEvent(new Event(target instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }))
+})
+
+describe("the Flow panel of a Subflow", () => {
+  it("switches the Kind between Flow and Subflow", async () => {
+    await render(emptyFlow())
+    expect(host.querySelector("[data-outputs]")).toBeNull()
+    await click("Subflow")
+    expect(draft.flow).toMatchObject({ kind: "subflow", outputs: [] })
+    expect(host.querySelector("[data-outputs]")).not.toBeNull()
+    await click("Flow")
+    expect(draft.flow.kind).toBeUndefined()
+  })
+
+  it("sums up the trigger's inputs, and selects the trigger", async () => {
+    const flow = emptyFlow([], "subflow")
+    flow.nodes = [{ ...flow.nodes[0]!, inputs: [{ key: "pr", type: "number", required: true }] } as Flow["nodes"][number]]
+    await render(flow)
+    const summary = host.querySelector<HTMLElement>("[data-inputs-summary]")!
+    expect(summary.textContent).toContain("pr")
+    expect(summary.textContent).toContain("number")
+    await click("Edit inputs on the trigger")
+    expect(onSelect).toHaveBeenCalledWith({ kind: "node", id: "inputs" })
+  })
+
+  it("adds, edits and removes an output", async () => {
+    await render(emptyFlow([], "subflow"))
+    await click("Add output")
+    expect(draft.flow.outputs).toEqual([{ key: "output1", type: "string", value: "" }])
+    await setValue("Output 1 key", "approved")
+    await setValue("Output 1 type", "boolean")
+    expect(draft.flow.outputs).toEqual([{ key: "approved", type: "boolean", value: "" }])
+    expect(host.querySelector(`.cm-content[aria-label="Output 1 value"]`)).not.toBeNull()
+    await click("Remove output 1")
+    expect(draft.flow.outputs).toEqual([])
+  })
+
+  it("shows a validate error on the output it names", async () => {
+    const flow = { ...emptyFlow([], "subflow"), outputs: [{ key: "a", type: "string" as const, value: "" }, { key: "b", type: "string" as const, value: "" }] }
+    await render(flow, undefined, [{ path: "outputs.1.value", message: "outputs.1.value: reads nothing" }])
+    expect(host.querySelector("[data-output-row='1'] [role=alert]")!.textContent).toBe("outputs.1.value: reads nothing")
+    expect(host.querySelector("[data-output-row='0'] [role=alert]")).toBeNull()
+  })
+})
+
+describe("a subflow Node's Inspector", () => {
+  it("picks among Subflows only, with id and version, and links to the Editor", async () => {
+    await render(parent, { kind: "node", id: "review" })
+    const options = [...el<HTMLSelectElement>("Subflow").options].map(o => o.textContent)
+    expect(options).toEqual(["PR review · pr-review · v3"])
+    expect(host.querySelector<HTMLAnchorElement>("a[data-open-subflow]")!.getAttribute("href")).toContain("pr-review")
+  })
+
+  it("has a row for each declared input, and says which required one is missing", async () => {
+    await render(parent, { kind: "node", id: "review" })
+    const rows = [...host.querySelectorAll<HTMLElement>("[data-subflow-input]")]
+    expect(rows.map(r => r.dataset.subflowInput)).toEqual(["pr", "dryRun", "stale"])
+    expect(rows[0]!.textContent).toContain("number")
+    expect(rows[0]!.textContent).toContain("The PR's number")
+    expect(rows[0]!.querySelector("[aria-label='required']")).not.toBeNull()
+    expect(host.querySelector("[data-missing]")!.textContent).toBe("PR review needs pr")
+
+    await click("Remove input stale")
+    expect((draft.flow.nodes[1] as { input?: Record<string, string> }).input).toEqual({ dryRun: "true" })
+  })
+
+  it("lists what it returns, with the path a parent reads", async () => {
+    await render(parent, { kind: "node", id: "review" })
+    const returns = host.querySelector<HTMLElement>("[data-returns]")!
+    expect(returns.textContent).toContain("approved")
+    expect(returns.textContent).toContain("boolean")
+    expect(returns.textContent).toContain("nodes.review.output.approved")
+  })
+})

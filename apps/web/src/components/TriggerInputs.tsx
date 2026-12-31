@@ -1,7 +1,5 @@
-import { useEffect, useState } from "react"
 import { ChevronDown, ChevronUp, Plus, TriangleAlert, X } from "lucide-react"
-import { manualInputs, TRIGGER_INPUT_TYPES, TriggerNode, type Flow, type TriggerInput } from "@fl0/graph"
-import { api } from "../lib/api.ts"
+import { TRIGGER_INPUT_TYPES, TriggerNode, type Flow, type TriggerInput } from "@fl0/graph"
 import { descriptionOf } from "../lib/schemaForm.ts"
 import { FieldLegend } from "./FieldLegend.tsx"
 
@@ -86,30 +84,5 @@ export function TriggerInputs({ flow, inputs = [], issues, onChange }: Props) {
       )}
       {issues?.map(m => <p key={m} className="label whitespace-normal text-error" role="alert">{m}</p>)}
     </fieldset>
-  )
-}
-
-// The child Flow's declared input keys a subflow Node's input doesn't give yet, each added in a click.
-export function SubflowInputKeys({ flowId, input, onAdd }: { flowId: string; input: Record<string, string> | undefined; onAdd(key: string): void }) {
-  const [declared, setDeclared] = useState<TriggerInput[]>([])
-  useEffect(() => {
-    let live = true
-    setDeclared([])
-    // Started in a then, so a lookup that throws at once is caught like one that fails later.
-    if (flowId) void Promise.resolve(flowId).then(api.flow).then(entry => live && entry.ok && setDeclared(manualInputs(entry.flow)), () => {})
-    return () => { live = false }
-  }, [flowId])
-  const missing = declared.filter(i => !Object.hasOwn(input ?? {}, i.key))
-  if (!missing.length) return null
-
-  return (
-    <div className="flex flex-wrap items-center gap-1 text-xs">
-      <span className="opacity-60">{flowId} takes</span>
-      {missing.map(i => (
-        <button key={i.key} type="button" className={`badge badge-sm gap-1 font-mono ${i.required ? "badge-warning" : "badge-ghost"}`} title={i.description ?? `${i.type}${i.required ? ", required" : ""}`} aria-label={`Add input ${i.key}`} onClick={() => onAdd(i.key)}>
-          {i.key}{i.required && "*"}<Plus size={10} aria-hidden />
-        </button>
-      ))}
-    </div>
   )
 }

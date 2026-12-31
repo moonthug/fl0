@@ -1,10 +1,12 @@
 import { Spline } from "lucide-react"
 import { useEffect, useState } from "react"
-import { Edge, FAILURE_OUTPUT, isFailure, outputSchemaOf, portOf, RUN_SOURCE, providerOf, ScriptNode, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { Edge, FAILURE_OUTPUT, isFailure, manualInputs, portOf, RUN_SOURCE, providerOf, ScriptNode, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
 import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
-import { edgeReads, inputContext } from "../lib/templateSuggest.ts"
+import { edgeReads, inputContext, outputSchemaIn } from "../lib/templateSuggest.ts"
+import { outputsById, useSubflows } from "../lib/useSubflows.ts"
+import type { FlowSummary } from "../lib/api.ts"
 import type { FlowPatch, RestoredFrom } from "../lib/draft.ts"
 import { flowRuns, newestNodeRun, nodeAttempts, overrunOf, runLabel, type RunSummary } from "../lib/runLog.ts"
 import { isActive } from "../lib/runList.ts"
@@ -26,7 +28,10 @@ import { NodePanel } from "./NodePanel.tsx"
 import { RunHistoryChart } from "./RunHistoryChart.tsx"
 import { FieldLegend } from "./FieldLegend.tsx"
 import { SkillPicker } from "./SkillPicker.tsx"
-import { SubflowInputKeys, TriggerInputs } from "./TriggerInputs.tsx"
+import { TriggerInputs } from "./TriggerInputs.tsx"
+import { SubflowMark } from "./SubflowMark.tsx"
+import { SubflowNodeFields } from "./SubflowNodeFields.tsx"
+import { SubflowOutputs } from "./SubflowOutputs.tsx"
 import { TriggerQueue } from "./TriggerQueue.tsx"
 import { NodeIcon } from "../nodes/icons.tsx"
 
@@ -54,8 +59,9 @@ type Tab = "config" | "output" | "run"
 export function Inspector({ flow, issues, selection, flowIds, restoredFrom, updateFlow, updateNode, updateEdge, onSelect, onClose }: Props) {
   const [tab, setTab] = useState<Tab>("config")
   const catalog = useCatalog()
+  const subflows = useSubflows()
 
-  if (!selection) return <FlowInspector tab={tab === "run" ? "run" : "config"} setTab={setTab} flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} restoredFrom={restoredFrom} onClose={onClose} />
+  if (!selection) return <FlowInspector tab={tab === "run" ? "run" : "config"} setTab={setTab} flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} subflows={subflows} onSelect={onSelect} restoredFrom={restoredFrom} onClose={onClose} />
 
   const list = selection.kind === "node" ? flow.nodes : flow.edges
   const index = list.findIndex(item => item.id === selection.id)
@@ -85,8 +91,8 @@ export function Inspector({ flow, issues, selection, flowIds, restoredFrom, upda
       {/* Keyed by id so typed-but-invalid text belongs to the item it was typed into. */}
       <div key={`${selection.kind}:${selection.id}`} className="flex-1 overflow-y-auto p-4 pt-2">
         {selection.kind === "node"
-          ? <NodeForm tab={shown} flow={flow} flowIds={flowIds} node={list[index] as FlowNode} issues={issuesFor(issues, "nodes", list[index]!, index)} update={updateNode} onSelect={onSelect} />
-          : <EdgeForm tab={shown} flow={flow} edge={list[index] as FlowEdge} issues={issuesFor(issues, "edges", list[index]!, index)} update={updateEdge} onSelect={onSelect} />}
+          ? <NodeForm tab={shown} flow={flow} flowIds={flowIds} node={list[index] as FlowNode} issues={issuesFor(issues, "nodes", list[index]!, index)} update={updateNode} onSelect={onSelect} subflows={subflows} />
+          : <EdgeForm tab={shown} flow={flow} edge={list[index] as FlowEdge} issues={issuesFor(issues, "edges", list[index]!, index)} update={updateEdge} onSelect={onSelect} subflows={subflows} />}
       </div>
     </aside>
   )
@@ -96,7 +102,7 @@ const GROUPS: [FlowField["group"], string][] = [["flow", "Flow"], ["policy", "Po
 
 const FLOW_TABS: ["config" | "run", string][] = [["config", "Config"], ["run", "Last run"]]
 
-type FlowProps = { flow: Flow; flowIds: string[]; issues: Map<string, string[]>; update(patch: FlowPatch): void }
+type FlowProps = { flow: Flow; flowIds: string[]; issues: Map<string, string[]>; update(patch: FlowPatch): void; subflows: FlowSummary[]; onSelect(selection: Selection): void }
 
 // Nothing selected is about the Flow as a whole: its settings, and how its Runs have gone.
 function FlowInspector({ tab, setTab, restoredFrom, onClose, ...settings }: FlowProps & { tab: "config" | "run"; setTab(tab: Tab): void; restoredFrom?: RestoredFrom; onClose(): void }) {
@@ -148,7 +154,7 @@ function FlowRuns({ flowId }: { flowId: string }) {
   return <RunHistoryChart points={history.points} />
 }
 
-function FlowSettings({ flow, flowIds, issues, update }: FlowProps) {
+function FlowSettings({ flow, flowIds, issues, update, subflows, onSelect }: FlowProps) {
   const catalog = useCatalog()
   const saved = flow.version > 0
   const fields = flowFields(flow.workspace)
@@ -166,8 +172,37 @@ function FlowSettings({ flow, flowIds, issues, update }: FlowProps) {
     update({ workspace: value === "worktree" ? { type: "worktree", branch: DEFAULT_BRANCH } : { type: value === "inherit" ? "inherit" : "shared" } })
   }
 
+  const subflow = flow.kind === "subflow"
+  const trigger = flow.nodes.find(n => n.type === "trigger" && n.source === "manual")
+  const inputs = manualInputs(flow)
+  // Validate's paths inside outputs, such as "1.value", so each row shows its own.
+  const outputIssues = new Map([...issues].flatMap(([path, m]) => (path === "outputs" ? [["", m] as const] : path.startsWith("outputs.") ? [[path.slice(8), m] as const] : [])))
+
   return (
     <>
+      <section className="mt-2">
+        <fieldset className="fieldset">
+          <legend className="fieldset-legend">Kind</legend>
+          <div role="group" className="join">
+            <button type="button" className={`btn join-item btn-xs ${subflow ? "" : "btn-active"}`} aria-pressed={!subflow} aria-label="Flow" onClick={() => subflow && update({ kind: undefined })}>Flow</button>
+            <button type="button" className={`btn join-item btn-xs gap-1 ${subflow ? "btn-active" : ""}`} aria-pressed={subflow} aria-label="Subflow" onClick={() => !subflow && update({ kind: "subflow", outputs: flow.outputs ?? [] })}><SubflowMark className="size-3" />Subflow</button>
+          </div>
+          <p className="label whitespace-normal">{subflow ? "Run only by another Flow's subflow Node, or a Test run." : "Started by its trigger."}</p>
+          {issues.get("kind")?.map(m => <p key={m} className="label whitespace-normal text-error" role="alert">{m}</p>)}
+        </fieldset>
+        {subflow && (
+          <fieldset data-inputs-summary className="fieldset">
+            <legend className="fieldset-legend">Inputs</legend>
+            <div className="flex flex-wrap items-center gap-1 text-xs">
+              {inputs.length ? inputs.map(i => <span key={i.key} className="rounded bg-base-300 px-1.5 font-mono">{i.key}{i.required && "*"}: {i.type}</span>) : <span className="opacity-60">None declared.</span>}
+            </div>
+            {trigger
+              ? <button type="button" className="link link-primary self-start text-xs" aria-label="Edit inputs on the trigger" onClick={() => onSelect({ kind: "node", id: trigger.id })}>Edit on the trigger “{trigger.label || trigger.id}”</button>
+              : <p className="label text-error">A Subflow needs a manual trigger for its inputs.</p>}
+          </fieldset>
+        )}
+        {subflow && <SubflowOutputs flow={flow} catalog={catalog} subflowOutputs={outputsById(subflows)} issues={outputIssues} onChange={outputs => update({ outputs })} />}
+      </section>
       {GROUPS.map(([group, title]) => (
         <section key={group} className="mt-2">
           <h3 className="text-sm font-semibold opacity-70">{title}</h3>
@@ -198,7 +233,7 @@ type FormProps<T> = {
   onSelect(selection: Selection): void
 }
 
-function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormProps<FlowNode> & { node: FlowNode; flowIds: string[] }) {
+function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect, subflows }: FormProps<FlowNode> & { node: FlowNode; flowIds: string[]; subflows: FlowSummary[] }) {
   const catalog = useCatalog()
   // Keys with a list to pick from, such as an adapter's events, become selects.
   const fields = nodeFields(node.type).map(f => {
@@ -209,7 +244,7 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
 
     return options ? { ...f, kind: "enum" as const, options } : f
   })
-  const templates = { flow, nodeId: node.id, catalog }
+  const templates = { flow, nodeId: node.id, catalog, subflowOutputs: outputsById(subflows) }
   const contextOf = (field: Field) => {
     if (node.type === "subflow" && field.key === "input") return inputContext(templates, node.each)
 
@@ -289,9 +324,10 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
         if ((node.type === "trigger" && f.key === "config") || (node.type === "store" && f.key === "args")) return adapterInput(f)
         if ((node.type === "script" || node.type === "gate") && COMMAND_KEYS.has(f.key)) return f.key === "shell" ? commandInput(node) : null
         if (f.kind === "inputs" && node.type === "trigger") return <TriggerInputs key={f.key} flow={flow} inputs={node.inputs} issues={issuesWithin(issues, "inputs")} onChange={commit("inputs")} />
-        if (node.type === "subflow" && f.key === "input") {
-          return <div key={f.key}>{editor(f)}<SubflowInputKeys flowId={node.flow} input={node.input} onAdd={key => commit("input")({ ...node.input, [key]: "" })} /></div>
+        if (node.type === "subflow" && f.key === "flow") {
+          return <SubflowNodeFields key={f.key} node={node} subflows={subflows} templates={inputContext(templates, node.each)} issues={issues.get("flow")} onChange={patch => update(node.id, patch)} />
         }
+        if (node.type === "subflow" && f.key === "input") return issues.get("input")?.length ? <ItemIssues key={f.key} messages={issues.get("input")} /> : null
 
         return editor(f)
       })}
@@ -307,14 +343,15 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect }: FormPr
 const POSITION = new Set(["x", "y"])
 const COMMAND_KEYS = new Set(["shell", "script", "cmd"])
 
-function EdgeForm({ tab, flow, edge, issues, update, onSelect }: FormProps<FlowEdge> & { edge: FlowEdge }) {
+function EdgeForm({ tab, flow, edge, issues, update, onSelect, subflows }: FormProps<FlowEdge> & { edge: FlowEdge; subflows: FlowSummary[] }) {
   const catalog = useCatalog()
   if (tab === "run") return <LastRun />
 
   // As the engine weighs a `when`: `output` is what the source finished with, or { reason, kind } on an error edge.
   const source = flow.nodes.find(n => n.id === edge.from)
-  const output = { schema: isFailure(edge) ? FAILURE_OUTPUT : source && outputSchemaOf(source, catalog) }
-  const templates = { flow, nodeId: edge.from, catalog, nodes: edgeReads(flow, edge.from), output }
+  const subflowOutputs = outputsById(subflows)
+  const output = { schema: isFailure(edge) ? FAILURE_OUTPUT : source && outputSchemaIn({ catalog, subflowOutputs }, source) }
+  const templates = { flow, nodeId: edge.from, catalog, nodes: edgeReads(flow, edge.from), output, subflowOutputs }
   const nodeIds = flow.nodes.map(n => n.id)
   // An edge's ends are node ids, so offer the nodes that exist rather than free text.
   const fields = edgeFields().map(f =>

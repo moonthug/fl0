@@ -291,3 +291,25 @@ describe("Start Run's declared inputs and the other fields", () => {
     expect(host.querySelector('[aria-label="Remove number"]')).not.toBeNull()
   })
 })
+
+describe("a Subflow's Test run", () => {
+  const subflow = {
+    ...flow, kind: "subflow", outputs: [], workspace: { type: "shared" },
+    nodes: [{ id: "inputs", type: "trigger", label: "Inputs", source: "manual", inputs: [{ key: "pr", type: "number", required: true }] }],
+  } as unknown as Flow
+
+  it("reads Test run and opens the form from its inputs", () => {
+    act(() => root.render(<StartRunButton flow={subflow} />))
+    expect(button("Start Run")).toBeUndefined()
+    act(() => button("Test run").click())
+    expect(host.querySelector("dialog")).not.toBeNull()
+    expect(host.querySelector("dialog h3")!.textContent).toBe("Test run of ticket")
+    expect(field("Value of pr")).not.toBeNull()
+  })
+
+  it("is disabled, saying why, on workspace: inherit", () => {
+    act(() => root.render(<StartRunButton flow={{ ...subflow, workspace: { type: "inherit" } } as Flow} />))
+    expect(button("Test run").disabled).toBe(true)
+    expect(button("Test run").parentElement!.title).toContain("workspace: inherit")
+  })
+})

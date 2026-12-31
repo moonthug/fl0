@@ -8,6 +8,8 @@ export type FlowStatsView = {
   stats?: FlowStats[]
   // The Flows whose files don't validate, which the stats leave out.
   broken: FlowSummary[]
+  // Every Flow /api/flows lists, for a Subflow's inputs, outputs and the Flows that use it.
+  summaries: FlowSummary[]
   error?: string
   // Shows the switch moved at once, and moves it back if the server refuses.
   setEnabled(id: string, enabled: boolean): void
@@ -19,7 +21,7 @@ const messageOf = (err: unknown) => (err instanceof Error ? err.message : String
 export function useFlowStats(days: Period): FlowStatsView {
   const { runs, loading } = useRuns()
   const [stats, setStats] = useState<FlowStats[]>()
-  const [broken, setBroken] = useState<FlowSummary[]>([])
+  const [summaries, setSummaries] = useState<FlowSummary[]>([])
   const [readError, setReadError] = useState<string>()
   const [switchError, setSwitchError] = useState<string>()
   // Switches moved but not yet answered, laid over whatever figures arrive meanwhile.
@@ -45,7 +47,7 @@ export function useFlowStats(days: Period): FlowStatsView {
 
   useEffect(() => {
     // The figures' own read reports a server that is away.
-    api.flows().then(flows => setBroken(flows.filter(f => !f.ok)), () => {})
+    api.flows().then(setSummaries, () => {})
   }, [])
 
   useEffect(() => {
@@ -82,7 +84,8 @@ export function useFlowStats(days: Period): FlowStatsView {
 
   return {
     stats: stats?.map(f => (f.id in moving ? { ...f, enabled: moving[f.id]! } : f)),
-    broken,
+    broken: summaries.filter(f => !f.ok),
+    summaries,
     error: switchError ?? readError,
     setEnabled: (id, enabled) => void setEnabled(id, enabled),
   }

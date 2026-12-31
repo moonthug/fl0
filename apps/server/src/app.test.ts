@@ -304,7 +304,7 @@ describe("runs", () => {
       expect(listed.find(f => f.id === "demo")).toMatchObject({ kind: "flow" })
       expect(listed.find(f => f.id === "demo")).not.toHaveProperty("usedBy")
       expect(listed.find(f => f.id === "review")).toMatchObject({
-        kind: "subflow", inputs: [{ key: "sha", type: "string", required: true }], outputs: [{ key: "sha", type: "string" }], usedBy: ["uses"],
+        kind: "subflow", inputs: [{ key: "sha", type: "string", required: true }], outputs: [{ key: "sha", type: "string" }], usedBy: ["uses"], version: subflow().version,
       })
     })
 

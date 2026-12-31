@@ -4,7 +4,7 @@ import {
 } from "@xyflow/react"
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react"
 import { Eye, Plus, RotateCcw } from "lucide-react"
-import { Flow as FlowSchema, RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
+import { Flow as FlowSchema, RUN_SOURCE, validateFlow, type Flow, type FlowNode, type NodeType } from "@fl0/graph"
 import { CanvasTools } from "../components/CanvasTools.tsx"
 import { DraftStatus } from "../components/DraftStatus.tsx"
 import { FlowSuggestPanel, type SuggestTarget } from "../components/FlowSuggestPanel.tsx"
@@ -17,6 +17,7 @@ import { ViewTabs } from "../components/ViewTabs.tsx"
 import { SaveButton } from "../components/SaveButton.tsx"
 import { IssueText } from "../components/IssueText.tsx"
 import { StartRunButton, startBlock } from "../components/StartRunButton.tsx"
+import { SubflowMark } from "../components/SubflowMark.tsx"
 import { SaveAsNewFlowDialog } from "../components/SaveAsNewFlowDialog.tsx"
 import type { VersionActions } from "../components/VersionsPanel.tsx"
 import type { VersionRef } from "../lib/versions.ts"
@@ -27,7 +28,7 @@ import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snappi
 import { loadLastFlow, saveLastFlow } from "../lib/lastFlow.ts"
 import { estimatedSize } from "../lib/layout.ts"
 import { tidyFlow } from "../lib/tidy.ts"
-import { SELECTED_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
+import { OUTPUTS_ID, outputsCard, SELECTED_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { useFlowSuggest } from "../lib/useFlowSuggest.ts"
 import { typeColor } from "../lib/minimap.ts"
@@ -37,9 +38,10 @@ import { LoopEdge } from "../edges/LoopEdge.tsx"
 import { RunEdge } from "../edges/RunEdge.tsx"
 import { middleOf, nodeSize, rise } from "../nodes/shapes.ts"
 import { NodeCard } from "../nodes/NodeCard.tsx"
+import { OutputsCard } from "../nodes/OutputsCard.tsx"
 import { RunMarker } from "../nodes/RunMarker.tsx"
 
-const nodeTypes = { step: NodeCard, run: RunMarker }
+const nodeTypes = { step: NodeCard, run: RunMarker, outputs: OutputsCard }
 // smoothstep replaces React Flow's own, drawn the same, so a selected edge offers a bar on each stretch to move it.
 const edgeTypes = { loop: LoopEdge, bend: BendEdge, run: RunEdge, smoothstep: SmoothBendableEdge }
 
@@ -268,8 +270,8 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
     setPicked(NONE_PICKED)
   }
 
-  function newFlow() {
-    const flow = emptyFlow(list.map(f => f.id))
+  function newFlow(kind: "flow" | "subflow" = "flow") {
+    const flow = emptyFlow(list.map(f => f.id), kind)
     // A new Flow has no versions, and saving it shouldn't jump to them.
     setTab("canvas")
     show(undefined)
@@ -287,10 +289,13 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   )
 
   const view = useMemo(() => {
-    const { nodes, edges } = toFlow(draft.flow, issueTargets(draft.flow, marked), n => measured.get(n.id) ?? estimatedSize(n))
+    const sizeOf = (n: FlowNode) => measured.get(n.id) ?? estimatedSize(n)
+    const { nodes, edges } = toFlow(draft.flow, issueTargets(draft.flow, marked), sizeOf)
+    // Display only: the Outputs card is never a node of the Flow, so no edit reaches the draft through it.
+    const outputs = outputsCard(draft.flow, sizeOf)
 
     return {
-      nodes: nodes.map((n): CanvasNode => ({ ...n, selected: picked.nodes.has(n.id), measured: measured.get(n.id) })),
+      nodes: [...nodes.map((n): CanvasNode => ({ ...n, selected: picked.nodes.has(n.id), measured: measured.get(n.id) })), ...(outputs ? [outputs] : [])],
       edges: edges.map(e => (picked.edges.has(e.id) ? { ...e, selected: true, markerEnd: SELECTED_ARROW } : e)),
     }
   }, [draft.flow, marked, picked, measured])
@@ -407,7 +412,16 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
           {!currentId && <option value="" disabled>{draft.flow.name}</option>}
           {list.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
-        <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={() => newFlow()} aria-label="New Flow" title="New Flow"><Plus size={16} aria-hidden /></button>
+        {draft.flow.kind === "subflow" && (
+          <span data-subflow-badge className="badge badge-sm gap-1 border-node-subflow/50 bg-node-subflow/15"><SubflowMark className="size-3.5" />Subflow</span>
+        )}
+        <div data-new-menu className="dropdown">
+          <button type="button" className="btn btn-ghost btn-sm btn-square" aria-label="New" title="New Flow or Subflow"><Plus size={16} aria-hidden /></button>
+          <ul tabIndex={-1} className="dropdown-content menu z-20 w-60 rounded-box bg-base-100 p-1 shadow">
+            <li><button type="button" aria-label="New Flow" onClick={e => { e.currentTarget.blur(); newFlow() }}>Flow</button></li>
+            <li><button type="button" aria-label="New Subflow" onClick={e => { e.currentTarget.blur(); newFlow("subflow") }}><SubflowMark />Subflow</button></li>
+          </ul>
+        </div>
       </PageHeader>
 
       <ViewTabs<"canvas" | "versions">
@@ -525,7 +539,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
                 fitView={base.nodes.length > 0}
                 // React Flow stops at 0.5, too close for a long Flow such as fl0-ticket-to-pr to fit beside the inspector.
                 minZoom={0.2}
-                onNodeClick={(_, n) => setSelection({ kind: "node", id: n.id })}
+                onNodeClick={(_, n) => setSelection(n.id === OUTPUTS_ID ? undefined : { kind: "node", id: n.id })}
                 onEdgeClick={(_, e) => setSelection({ kind: "edge", id: e.id })}
                 onPaneClick={() => setSelection("flow")}
               >

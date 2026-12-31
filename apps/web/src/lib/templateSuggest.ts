@@ -1,4 +1,4 @@
-import { endsInLiteral, isBranchRef, isItemRef, isKnownRef, outputSchemaOf, RUN_FIELDS, RUN_SOURCE, TEMPLATE_ROOTS, triggerSchemaOf, upstreamOf, type Flow, type JsonSchema, type OutputCatalog, type TemplateRoot } from "@fl0/graph"
+import { endsInLiteral, isBranchRef, isItemRef, isKnownRef, outputSchemaOf, RUN_FIELDS, RUN_SOURCE, TEMPLATE_ROOTS, triggerSchemaOf, upstreamOf, type Flow, type FlowNode, type JsonSchema, type OutputCatalog, type SubflowOutput, type TemplateRoot } from "@fl0/graph"
 
 // `more` means the suggestion has fields of its own, so picking it goes on to a "." rather than closing the template.
 export type Suggestion = { label: string; detail?: string; info?: string; more: boolean }
@@ -18,6 +18,21 @@ export type TemplateContext = {
   output?: { schema: JsonSchema | undefined }
   item?: { schema: JsonSchema | undefined }
   branch?: boolean
+  // Each Subflow's declared outputs by its id, from /api/flows, so a subflow Node's output offers them.
+  subflowOutputs?: SubflowOutputs
+}
+
+export type SubflowOutputs = Readonly<Record<string, readonly SubflowOutput[]>>
+
+// A node's output schema; a subflow Node's is the object its Subflow's declared outputs make (ADR 0031).
+export function outputSchemaIn({ catalog, subflowOutputs }: Pick<TemplateContext, "catalog" | "subflowOutputs">, node: FlowNode): JsonSchema | undefined {
+  const declared = node.type === "subflow" ? subflowOutputs?.[node.flow] : undefined
+  if (!declared) return outputSchemaOf(node, catalog)
+
+  return {
+    type: "object",
+    properties: Object.fromEntries(declared.map(o => [o.key, { type: o.type, ...(o.description && { description: o.description }) }])),
+  }
 }
 
 // An edge's `when` is weighed once its source has finished, so it reads the source and what ran before it; the Run's error edge can follow any node.
@@ -155,14 +170,15 @@ export function suggest(context: TemplateContext, path: string | string[]): Sugg
     const node = flow.nodes.find(n => n.id === id)
     if (!node) return []
     if (key !== undefined) return fieldsAt(schemaAt(context, [root, ...rest]), [])
-    const schema = outputSchemaOf(node, catalog)
+    const schema = outputSchemaIn(context, node)
 
     return [{ label: "output", detail: typeOf(schema), info: infoOf(typeOf(schema), `What ${node.label || node.id} finished with`), more: hasFields(schema) }]
   }
 }
 
 // The schema of what a reference's names lead to; undefined where nothing declares it.
-function schemaAt({ flow, catalog, output, item, branch }: TemplateContext, [root, ...rest]: string[]): JsonSchema | undefined {
+function schemaAt(context: TemplateContext, [root, ...rest]: string[]): JsonSchema | undefined {
+  const { flow, catalog, output, item, branch } = context
   switch (root) {
     case "output": return walk(output?.schema, rest)
     case "item": return walk(item?.schema, rest)
@@ -173,7 +189,7 @@ function schemaAt({ flow, catalog, output, item, branch }: TemplateContext, [roo
       const [id, key, ...inside] = rest
       const node = flow.nodes.find(n => n.id === id)
 
-      return node && key === "output" ? walk(outputSchemaOf(node, catalog), inside) : undefined
+      return node && key === "output" ? walk(outputSchemaIn(context, node), inside) : undefined
     }
     default: return undefined
   }

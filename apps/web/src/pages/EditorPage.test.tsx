@@ -147,6 +147,24 @@ describe("EditorPage", () => {
     expect(onFlow).toHaveBeenLastCalledWith("fresh")
   })
 
+  it("offers a new Flow or a new Subflow, and marks a Subflow with a badge and Test run", async () => {
+    await show("a")
+    const menu = host.querySelector<HTMLElement>("[data-new-menu]")!
+    expect([...menu.querySelectorAll("li button")].map(b => b.textContent)).toEqual(["Flow", "Subflow"])
+    expect(host.querySelector("[data-subflow-badge]")).toBeNull()
+
+    await act(async () => host.querySelector<HTMLElement>("[aria-label='New Subflow']")!.click())
+    expect(onFlow).toHaveBeenLastCalledWith(undefined)
+    await show()
+    expect(picker().selectedOptions[0]!.textContent).toBe("New Subflow")
+    expect(host.querySelector("[data-subflow-badge]")!.textContent).toBe("Subflow")
+    expect(button("Test run")).toBeDefined()
+
+    await act(async () => host.querySelector<HTMLElement>("[aria-label='New Flow']")!.click())
+    expect(picker().selectedOptions[0]!.textContent).toBe("New Flow")
+    expect(host.querySelector("[data-subflow-badge]")).toBeNull()
+  })
+
   it("goes back to the canvas for a new Flow, and stays there once it is saved", async () => {
     await show("a")
     await act(async () => viewTab("Versions").click())

@@ -130,14 +130,3 @@ describe("a manual trigger's Inputs section", () => {
     expect(el("Add input")).toBeNull()
   })
 })
-
-describe("a subflow Node's input", () => {
-  it("suggests the child's declared input keys, and adds one in a click", async () => {
-    await render(flowWith({ source: "manual" }), "sub")
-    await act(async () => new Promise(r => setTimeout(r, 0)))
-    expect(el("Add input number")).toBeNull()
-
-    await step(() => button("Add input dryRun"))
-    expect((draft.flow.nodes.find(n => n.id === "sub") as { input?: Record<string, string> }).input).toEqual({ number: "1", dryRun: "" })
-  })
-})

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Flow, outputSchemaOf, type OutputCatalog } from "@fl0/graph"
-import { closesBraces, edgeReads, emptyTemplate, fieldsAt, openExpression, openTemplate, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
+import { closesBraces, edgeReads, emptyTemplate, fieldsAt, openExpression, openTemplate, outputSchemaIn, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
 
 const at = { x: 0, y: 0 }
 
@@ -225,5 +225,38 @@ describe("skills", () => {
   it("lists an agent node's pinned skills, and none for other nodes", () => {
     expect(pinnedSkills({ flow, nodeId: "plan" })).toEqual(["tdd", "fl0-done"])
     expect(pinnedSkills({ flow, nodeId: "test" })).toEqual([])
+  })
+})
+
+describe("a subflow Node's outputs", () => {
+  const parent = Flow.parse({
+    id: "parent", name: "Parent", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
+      { id: "review", type: "subflow", label: "Review", flow: "pr-review", ...at },
+      { id: "plan", type: "agent", label: "Plan", prompt: "", output: {}, ...at },
+      { id: "done", type: "end", label: "Done", ...at },
+    ],
+    edges: [{ id: "a", from: "start", to: "review" }, { id: "b", from: "review", to: "plan" }, { id: "c", from: "plan", to: "done" }],
+  })
+  const subflowOutputs = { "pr-review": [{ key: "approved", type: "boolean" as const, value: "{{trigger.x}}", description: "Merged" }, { key: "notes", type: "string" as const, value: "" }] }
+  const context = { flow: parent, nodeId: "done", subflowOutputs }
+
+  it("offers them after nodes.<id>.output., with their types", () => {
+    const { options } = suggest(context, "nodes.review.output.")
+    expect(options.map(o => [o.label, o.detail])).toEqual([["approved", "boolean"], ["notes", "string"]])
+    expect(options[0]!.info).toBe("boolean · Merged")
+    expect(suggest(context, "nodes.review.").options[0]).toMatchObject({ label: "output", detail: "object", more: true })
+  })
+
+  it("offers them after output. on an Edge from the subflow Node", () => {
+    const source = parent.nodes[1]!
+    const options = suggest({ ...context, output: { schema: outputSchemaIn(context, source) } }, "output.").options
+    expect(options.map(o => o.label)).toEqual(["approved", "notes"])
+  })
+
+  it("offers none of them for another node", () => {
+    expect(suggest(context, "nodes.plan.output.").options.map(o => o.label)).not.toContain("approved")
+    expect(outputSchemaIn(context, parent.nodes[2]!)).toEqual(outputSchemaOf(parent.nodes[2]!))
   })
 })

@@ -13,7 +13,7 @@ const PERIOD_LABELS: { days: Period; label: string }[] = [{ days: "7", label: "7
 // The home page: every Flow with its switch and how it is doing, and the picked one's figures. view is the URL's, so a view is a link.
 export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view: FlowsView): void; nav: ReactNode }) {
   const days = view.days ?? "30"
-  const { stats, broken, error, setEnabled } = useFlowStats(days)
+  const { stats, broken, summaries, error, setEnabled } = useFlowStats(days)
   const outputs = useCatalog()
 
   const rows = listFlows(stats ?? [], view)
@@ -55,7 +55,7 @@ export function FlowsPage({ view, onView, nav }: { view: FlowsView; onView(view:
       {stats && (
         <main className={`min-h-0 flex-1 overflow-y-auto min-[1180px]:grid min-[1180px]:overflow-hidden ${picked ? "min-[1180px]:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]" : ""}`}>
           <div className="min-w-0 min-[1180px]:overflow-y-auto">
-            <FlowTable rows={rows} all={stats} broken={broken.filter(f => matches(f, view.q))} view={view} picked={picked?.id} onPick={flow => onView({ ...view, flow })} onSort={onSort} onSwitch={setEnabled} />
+            <FlowTable rows={rows} summaries={summaries} all={stats} broken={broken.filter(f => matches(f, view.q))} view={view} picked={picked?.id} onPick={flow => onView({ ...view, flow })} onSort={onSort} onSwitch={setEnabled} />
           </div>
           {picked && (
             <div className="min-w-0 border-t border-base-300 bg-base-200 min-[1180px]:overflow-y-auto min-[1180px]:border-t-0 min-[1180px]:border-l">
