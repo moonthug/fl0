@@ -1,6 +1,6 @@
 import { Spline } from "lucide-react"
 import { useEffect, useState } from "react"
-import { Edge, FAILURE_OUTPUT, isFailure, manualInputs, portOf, RUN_SOURCE, providerOf, ScriptNode, type Flow, type FlowEdge, type FlowNode, type Issue } from "@fl0/graph"
+import { Edge, FAILURE_OUTPUT, isFailure, manualInputs, portOf, RUN_SOURCE, providerOf, ScriptNode, type Flow, type FlowEdge, type FlowNode, type Issue, type SubflowOutput } from "@fl0/graph"
 import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
@@ -63,6 +63,8 @@ export function Inspector({ flow, issues, selection, flowIds, flows = [], restor
   const catalog = useCatalog()
   // A Subflow never runs itself, so the open Flow is left out.
   const subflows = flows.filter(f => f.ok && f.kind === "subflow" && f.id !== flow.id)
+  // A Flow without kind may still be run by a subflow Node until it is converted (ADR 0031).
+  const plainFlows = flows.filter(f => f.ok && f.kind !== "subflow" && f.id !== flow.id)
 
   if (!selection) return <FlowInspector tab={tab === "run" ? "run" : "config"} setTab={setTab} flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} subflows={subflows} onSelect={onSelect} restoredFrom={restoredFrom} onClose={onClose} />
 
@@ -94,7 +96,7 @@ export function Inspector({ flow, issues, selection, flowIds, flows = [], restor
       {/* Keyed by id so typed-but-invalid text belongs to the item it was typed into. */}
       <div key={`${selection.kind}:${selection.id}`} className="flex-1 overflow-y-auto p-4 pt-2">
         {selection.kind === "node"
-          ? <NodeForm tab={shown} flow={flow} flowIds={flowIds} node={list[index] as FlowNode} issues={issuesFor(issues, "nodes", list[index]!, index)} update={updateNode} onSelect={onSelect} subflows={subflows} />
+          ? <NodeForm tab={shown} flow={flow} flowIds={flowIds} node={list[index] as FlowNode} issues={issuesFor(issues, "nodes", list[index]!, index)} update={updateNode} onSelect={onSelect} subflows={subflows} plainFlows={plainFlows} />
           : <EdgeForm tab={shown} flow={flow} edge={list[index] as FlowEdge} issues={issuesFor(issues, "edges", list[index]!, index)} update={updateEdge} onSelect={onSelect} subflows={subflows} />}
       </div>
     </aside>
@@ -157,6 +159,9 @@ function FlowRuns({ flowId }: { flowId: string }) {
   return <RunHistoryChart points={history.points} />
 }
 
+// The outputs of each Subflow made a Flow in this session, by its id, so switching back doesn't lose them.
+const setAside = new Map<string, SubflowOutput[]>()
+
 function FlowSettings({ flow, flowIds, issues, update, subflows, onSelect }: FlowProps) {
   const catalog = useCatalog()
   const saved = flow.version > 0
@@ -176,6 +181,11 @@ function FlowSettings({ flow, flowIds, issues, update, subflows, onSelect }: Flo
   }
 
   const subflow = flow.kind === "subflow"
+  // A Flow has no parent to inherit a workspace from, so it gets a shared one; its outputs wait in case it becomes a Subflow again.
+  const toFlow = () => {
+    if (flow.outputs?.length) setAside.set(flow.id, flow.outputs)
+    update({ kind: undefined, outputs: undefined, ...(flow.workspace.type === "inherit" && { workspace: { type: "shared" } }) })
+  }
   const trigger = flow.nodes.find(n => n.type === "trigger" && n.source === "manual")
   const inputs = manualInputs(flow)
   // Validate's paths inside outputs, such as "1.value", so each row shows its own.
@@ -187,8 +197,8 @@ function FlowSettings({ flow, flowIds, issues, update, subflows, onSelect }: Flo
         <fieldset className="fieldset">
           <legend className="fieldset-legend">Kind</legend>
           <div role="group" className="join">
-            <button type="button" className={`btn join-item btn-xs ${subflow ? "" : "btn-active"}`} aria-pressed={!subflow} aria-label="Flow" onClick={() => subflow && update({ kind: undefined, outputs: undefined })}>Flow</button>
-            <button type="button" className={`btn join-item btn-xs gap-1 ${subflow ? "btn-active" : ""}`} aria-pressed={subflow} aria-label="Subflow" onClick={() => !subflow && update({ kind: "subflow", outputs: flow.outputs ?? [] })}><SubflowMark className="size-3" />Subflow</button>
+            <button type="button" className={`btn join-item btn-xs ${subflow ? "" : "btn-active"}`} aria-pressed={!subflow} aria-label="Flow" onClick={() => subflow && toFlow()}>Flow</button>
+            <button type="button" className={`btn join-item btn-xs gap-1 ${subflow ? "btn-active" : ""}`} aria-pressed={subflow} aria-label="Subflow" onClick={() => !subflow && update({ kind: "subflow", outputs: flow.outputs ?? setAside.get(flow.id) ?? [] })}><SubflowMark className="size-3" />Subflow</button>
           </div>
           <p className="label whitespace-normal">{subflow ? "Run only by another Flow's subflow Node, or a Test run." : "Started by its trigger."}</p>
           {issues.get("kind")?.map(m => <p key={m} className="label whitespace-normal text-error" role="alert">{m}</p>)}
@@ -236,7 +246,7 @@ type FormProps<T> = {
   onSelect(selection: Selection): void
 }
 
-function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect, subflows }: FormProps<FlowNode> & { node: FlowNode; flowIds: string[]; subflows: FlowSummary[] }) {
+function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect, subflows, plainFlows }: FormProps<FlowNode> & { node: FlowNode; flowIds: string[]; subflows: FlowSummary[]; plainFlows: FlowSummary[] }) {
   const catalog = useCatalog()
   // Keys with a list to pick from, such as an adapter's events, become selects.
   const fields = nodeFields(node.type).map(f => {
@@ -328,7 +338,7 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect, subflows
         if ((node.type === "script" || node.type === "gate") && COMMAND_KEYS.has(f.key)) return f.key === "shell" ? commandInput(node) : null
         if (f.kind === "inputs" && node.type === "trigger") return <TriggerInputs key={f.key} flow={flow} inputs={node.inputs} issues={issuesWithin(issues, "inputs")} onChange={commit("inputs")} />
         if (node.type === "subflow" && f.key === "flow") {
-          return <SubflowNodeFields key={f.key} node={node} subflows={subflows} templates={inputContext(templates, node.each)} issues={issues.get("flow")} onChange={patch => update(node.id, patch)} />
+          return <SubflowNodeFields key={f.key} node={node} subflows={subflows} plainFlows={plainFlows} templates={inputContext(templates, node.each)} issues={issues.get("flow")} onChange={patch => update(node.id, patch)} />
         }
         if (node.type === "subflow" && f.key === "input") return issues.get("input")?.length ? <ItemIssues key={f.key} messages={issues.get("input")} /> : null
 

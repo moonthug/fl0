@@ -1,6 +1,7 @@
-import { ExternalLink, X } from "lucide-react"
-import type { FlowNode } from "@fl0/graph"
-import type { FlowSummary } from "../lib/api.ts"
+import { ExternalLink, Plus, X } from "lucide-react"
+import { useEffect, useState } from "react"
+import { manualInputs, type FlowNode, type TriggerInput } from "@fl0/graph"
+import { api, type FlowSummary } from "../lib/api.ts"
 import { formatRoute } from "../lib/route.ts"
 import { returnPath, type TemplateContext } from "../lib/templateSuggest.ts"
 import { SubflowMark } from "./SubflowMark.tsx"
@@ -11,6 +12,8 @@ type SubflowNode = Extract<FlowNode, { type: "subflow" }>
 type Props = {
   node: SubflowNode
   subflows: readonly FlowSummary[]
+  // Flows without kind, which a subflow Node may still run until they are converted.
+  plainFlows?: readonly FlowSummary[]
   // What the input's templates read, with the item when the node runs for each of a list.
   templates: TemplateContext
   issues?: string[]
@@ -18,10 +21,20 @@ type Props = {
 }
 
 // A subflow Node's Subflow, the input it gives it as the Subflow declares it, and what it returns (ADR 0031).
-export function SubflowNodeFields({ node, subflows, templates, issues, onChange }: Props) {
-  const chosen = subflows.find(s => s.id === node.flow)
+export function SubflowNodeFields({ node, subflows, plainFlows = [], templates, issues, onChange }: Props) {
+  const plain = subflows.some(s => s.id === node.flow) ? undefined : plainFlows.find(f => f.id === node.flow)
+  const plainInputs = usePlainInputs(plain?.id)
+  // A Flow without kind is listed without its inputs, so they are read from its manual trigger.
+  const chosen = subflows.find(s => s.id === node.flow) ?? (plain && { ...plain, inputs: plainInputs })
   const input = node.input ?? {}
   const declared = chosen?.inputs ?? []
+  const [newKey, setNewKey] = useState("")
+  const addKey = () => {
+    const key = newKey.trim()
+    if (!key || Object.hasOwn(input, key)) return
+    onChange({ input: { ...input, [key]: "" } })
+    setNewKey("")
+  }
   // Keys the Subflow doesn't declare stay shown, so nothing in the file is dropped unseen.
   const extra = Object.keys(input).filter(k => !declared.some(d => d.key === k))
   // An emptied declared input is left out; an undeclared one keeps its row until removed.
@@ -47,6 +60,11 @@ export function SubflowNodeFields({ node, subflows, templates, issues, onChange 
           <select className="select select-sm w-0 flex-1" aria-label="Subflow" value={node.flow} onChange={e => onChange({ flow: e.target.value })}>
             {!chosen && <option value={node.flow} disabled>{node.flow ? `${node.flow} (not a Subflow)` : "Pick a Subflow"}</option>}
             {subflows.map(s => <option key={s.id} value={s.id}>{s.name} · {s.id}{s.version !== undefined ? ` · v${s.version}` : ""}</option>)}
+            {plainFlows.length > 0 && (
+              <optgroup label="Flows without kind: subflow">
+                {plainFlows.map(f => <option key={f.id} value={f.id}>{f.name} · {f.id}</option>)}
+              </optgroup>
+            )}
           </select>
         </div>
         {node.flow && (
@@ -87,10 +105,22 @@ export function SubflowNodeFields({ node, subflows, templates, issues, onChange 
             <TemplateEditor id={`subflow-input-${key}`} label={`Input ${key}`} value={valueOf(key)} size="grow" context={templates} onChange={v => setInput(key, v)} />
           </div>
         ))}
+        {node.flow && (
+          <div className="flex items-center gap-1">
+            <input className="input input-xs flex-1 font-mono" aria-label="New input key" placeholder="key" value={newKey} onChange={e => setNewKey(e.target.value)} onKeyDown={e => e.key === "Enter" && addKey()} />
+            <button type="button" className="btn btn-ghost btn-xs" aria-label="Add input key" disabled={!newKey.trim()} onClick={addKey}><Plus size={12} aria-hidden />Add input</button>
+          </div>
+        )}
         {chosen && missing.map(d => <p key={d.key} data-missing={d.key} className="label whitespace-normal text-error">{chosen.name} needs {d.key}</p>)}
       </fieldset>
 
-      {chosen && (
+      {plain && (
+        <fieldset data-plain-flow className="fieldset">
+          <legend className="fieldset-legend">Returns</legend>
+          <p className="text-xs opacity-60 whitespace-normal">{plain.name} has no <code>kind: subflow</code>, so it declares no outputs: the node returns its Run's <code>runId</code>, <code>status</code> and each of its nodes' outputs by node id under <code>output</code>.</p>
+        </fieldset>
+      )}
+      {chosen && !plain && (
         <fieldset data-returns className="fieldset">
           <legend className="fieldset-legend">Returns</legend>
           {node.each !== undefined && (
@@ -110,4 +140,18 @@ export function SubflowNodeFields({ node, subflows, templates, issues, onChange 
       )}
     </>
   )
+}
+
+// The manual trigger's inputs of a Flow without kind, read from the Flow itself; none until it loads.
+function usePlainInputs(flowId: string | undefined): TriggerInput[] {
+  const [inputs, setInputs] = useState<TriggerInput[]>([])
+  useEffect(() => {
+    let live = true
+    setInputs([])
+    // Started in a then, so a lookup that throws at once is caught like one that fails later.
+    if (flowId) void Promise.resolve(flowId).then(api.flow).then(entry => live && entry.ok && setInputs(manualInputs(entry.flow)), () => {})
+    return () => { live = false }
+  }, [flowId])
+
+  return inputs
 }

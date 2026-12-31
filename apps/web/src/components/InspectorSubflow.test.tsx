@@ -20,8 +20,15 @@ const summaries: FlowSummary[] = [
   } as FlowSummary,
 ]
 
+// A Flow without kind, which a subflow Node may still run until ours are converted (ADR 0031).
+const plainChild = vi.hoisted(() => ({
+  id: "ticket", name: "Ticket", version: 2, policy: { budgetUsd: 1 },
+  nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0, inputs: [{ key: "key", type: "string", required: true }] }],
+  edges: [],
+}))
+
 vi.mock("../lib/api.ts", () => ({
-  api: { catalog: async () => ({}), skills: async () => [], runs: async () => [], flows: async () => [], channels: async () => ({ ui: {} }), flowQueue: async () => ({ queue: null }) },
+  api: { flow: async () => ({ ok: true, flow: plainChild }), catalog: async () => ({}), skills: async () => [], runs: async () => [], flows: async () => [], channels: async () => ({ ui: {} }), flowQueue: async () => ({ queue: null }) },
 }))
 
 const at = { label: "N", x: 0, y: 0 }
@@ -76,6 +83,25 @@ describe("the Flow panel of a Subflow", () => {
     expect(result.ok ? [] : result.issues.filter(i => i.path.startsWith("outputs") || i.path === "kind")).toEqual([])
   })
 
+  it("keeps the outputs through a switch to Flow and back", async () => {
+    await render(emptyFlow([], "subflow"))
+    await click("Add output")
+    const outputs = draft.flow.outputs
+    expect(outputs).toHaveLength(1)
+    await click("Flow")
+    expect(draft.flow).not.toHaveProperty("outputs")
+    await click("Subflow")
+    expect(draft.flow.outputs).toEqual(outputs)
+  })
+
+  it("gives a Subflow on workspace: inherit a shared workspace when it becomes a Flow", async () => {
+    await render({ ...emptyFlow([], "subflow"), workspace: { type: "inherit" } })
+    await click("Flow")
+    expect(draft.flow.workspace).toEqual({ type: "shared" })
+    const result = validateFlow(draft.flow)
+    expect(result.ok ? [] : result.issues.filter(i => i.path.startsWith("workspace"))).toEqual([])
+  })
+
   it("sums up the trigger's inputs, and selects the trigger", async () => {
     const flow = emptyFlow([], "subflow")
     flow.nodes = [{ ...flow.nodes[0]!, inputs: [{ key: "pr", type: "number", required: true }] } as Flow["nodes"][number]]
@@ -108,10 +134,12 @@ describe("the Flow panel of a Subflow", () => {
 })
 
 describe("a subflow Node's Inspector", () => {
-  it("picks among Subflows only, with id and version, and links to the Editor", async () => {
+  it("picks among Subflows, with id and version, then Flows without kind apart, and links to the Editor", async () => {
     await render(parent, { kind: "node", id: "review" })
-    const options = [...el<HTMLSelectElement>("Subflow").options].map(o => o.textContent)
-    expect(options).toEqual(["PR review · pr-review · v3"])
+    const picker = el<HTMLSelectElement>("Subflow")
+    expect([...picker.options].map(o => o.textContent)).toEqual(["PR review · pr-review · v3", "Ticket · ticket"])
+    expect(picker.querySelector("optgroup")!.label).toBe("Flows without kind: subflow")
+    expect(picker.querySelector("optgroup")!.textContent).toBe("Ticket · ticket")
     expect(host.querySelector<HTMLAnchorElement>("a[data-open-subflow]")!.getAttribute("href")).toContain("pr-review")
   })
 
@@ -119,7 +147,7 @@ describe("a subflow Node's Inspector", () => {
     const fresh = { id: "lint", name: "Lint", ok: true, enabled: true, kind: "subflow", version: 1, inputs: [], outputs: [] } as FlowSummary
     const self = { ...fresh, id: "parent", name: "Parent" } as FlowSummary
     await render(parent, { kind: "node", id: "review" }, [], [...summaries, fresh, self])
-    expect([...el<HTMLSelectElement>("Subflow").options].map(o => o.value)).toEqual(["pr-review", "lint"])
+    expect([...el<HTMLSelectElement>("Subflow").options].map(o => o.value)).toEqual(["pr-review", "lint", "ticket"])
   })
 
   it("asks for an inherited name such as toString, and gives no default hint a subflow Node wouldn't apply", async () => {
@@ -167,6 +195,21 @@ describe("a subflow Node's Inspector", () => {
   it("without each, offers no choice to pass each item over", async () => {
     await render(parent, { kind: "node", id: "review" })
     expect(host.querySelector("[aria-label='Pass each item as its input']")).toBeNull()
+  })
+
+  it("still runs a Flow without kind: picks it, shows its trigger's inputs, and adds a key", async () => {
+    const old = { ...parent, nodes: [parent.nodes[0]!, { ...parent.nodes[1]!, flow: "ticket", input: { key: "{{trigger.k}}" } }] } as Flow
+    await render(old, { kind: "node", id: "review" })
+    const picker = el<HTMLSelectElement>("Subflow")
+    expect(picker.value).toBe("ticket")
+    expect(picker.selectedOptions[0]!.disabled).toBe(false)
+    expect(picker.textContent).not.toContain("not a Subflow")
+    expect(host.querySelector("[data-subflow-input='key']")!.textContent).not.toContain("not declared")
+    expect(host.querySelector("[data-plain-flow]")).not.toBeNull()
+
+    await setValue("New input key", "extra")
+    await click("Add input key")
+    expect((draft.flow.nodes[1] as { input?: Record<string, string> }).input).toEqual({ key: "{{trigger.k}}", extra: "" })
   })
 
   it("lists what it returns, with the path a parent reads", async () => {
