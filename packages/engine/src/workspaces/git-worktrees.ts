@@ -223,6 +223,8 @@ async function mergeBase(path: string, base: string, identity: { name: string; e
   const merging = async () => (await git(path, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], false)).exitCode === 0
   // A merge an earlier run left holds what its agent resolved so far.
   if (await merging()) return undefined
+  // A put-back left in conflict waits for the Run's agent too; git won't merge over unmerged paths.
+  if (await unresolved(path)) return undefined
   if ((await git(path, ["merge-base", "--is-ancestor", base, "HEAD"], false)).exitCode === 0) return undefined
 
   const env = identityEnv(identity)!
@@ -237,12 +239,14 @@ async function mergeBase(path: string, base: string, identity: { name: string; e
 }
 
 // A kept worktree's uncommitted changes, saved as a commit on the one they were made on.
-type Saved = { on: string; commit: string; ref: string }
+type Saved = { on: string; commit: string; ref: string; forced: string[] }
 
 // Saves the worktree's uncommitted changes, minus protected paths, under a ref of fl0's own (never the shared stash), then cleans the worktree.
 async function setAside(path: string, branch: string, protect: string[]): Promise<{ saved?: Saved; dropped: string[] }> {
   // A merge an earlier run left holds its agent's resolution in the worktree, which is carried on as it is.
   if ((await git(path, ["rev-parse", "--quiet", "--verify", "MERGE_HEAD"], false)).exitCode === 0) return { dropped: [] }
+  // So does a put-back an earlier Run left in conflict: saved, its markers would read as resolved content and the note would lose them.
+  if (await unresolved(path)) return { dropped: [] }
   if (!(await git(path, ["status", "--porcelain"])).stdout) return { dropped: [] }
 
   const on = (await git(path, ["rev-parse", "HEAD"])).stdout
@@ -260,6 +264,10 @@ async function setAside(path: string, branch: string, protect: string[]): Promis
     // -z, so a name git would quote, as one with an accent, reaches the reset as it is.
     const dropped = guarded.length ? (await execa("git", ["diff", "--cached", "--name-only", "-z", on, "--", ...guarded], { cwd: path, env })).stdout.split("\0").filter(Boolean) : []
     if (dropped.length) await git(path, ["reset", "-q", on, "--", ...dropped.map(p => `:(literal)${p}`)], true, env)
+    // Ignored files the Run force-added that HEAD lacks, staged again once back: unstaged, `git add -A` would skip them.
+    const ignored = (await execa("git", ["ls-files", "-z", "--cached", "--ignored", "--exclude-standard"], { cwd: path, env })).stdout.split("\0").filter(Boolean)
+    const inHead = new Set(ignored.length ? (await execa("git", ["ls-tree", "-r", "-z", "--name-only", on, "--", ...ignored.map(p => `:(literal)${p}`)], { cwd: path })).stdout.split("\0").filter(Boolean) : [])
+    const forced = ignored.filter(p => !inHead.has(p))
     const tree = (await git(path, ["write-tree"], true, env)).stdout
     const commit = (await git(path, ["-c", "user.name=fl0", "-c", "user.email=fl0@localhost", "commit-tree", tree, "-p", on, "-m", "fl0: kept changes"])).stdout
     // A ref per save keeps it from git's garbage collection until it is back, and never overwrites one an earlier failed put-back named.
@@ -269,7 +277,7 @@ async function setAside(path: string, branch: string, protect: string[]): Promis
     await git(path, ["reset", "-q", "--hard", on])
     await git(path, ["clean", "-fdq"])
 
-    return { saved: { on, commit, ref }, dropped }
+    return { saved: { on, commit, ref, forced }, dropped }
   } finally {
     rmSync(env.GIT_INDEX_FILE!, { force: true })
   }
@@ -292,8 +300,14 @@ async function putBack(path: string, saved: Saved, kept: string) {
     }
     // --3way stages what it applies; unstaged, the worktree reads as the Run left it.
     if (!conflicts) await git(path, ["reset", "-q"])
+    if (!conflicts && saved.forced.length) await git(path, ["add", "-f", "--", ...saved.forced.map(p => `:(literal)${p}`)])
   }
   await git(path, ["update-ref", "-d", saved.ref])
+}
+
+// Paths left unmerged, as by a put-back in conflict, which no merge in progress accounts for.
+async function unresolved(path: string): Promise<boolean> {
+  return (await git(path, ["diff", "--name-only", "--diff-filter=U"])).stdout.length > 0
 }
 
 // Said before the build, so a Run never builds on a branch that lacks the base; a kept worktree stays for the merge by hand.

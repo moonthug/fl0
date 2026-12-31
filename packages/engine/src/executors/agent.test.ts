@@ -209,8 +209,8 @@ describe("AgentExecutor, whichever provider runs it", () => {
   describe("in a worktree a kept Run's changes went back into", () => {
     const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd, encoding: "utf8" }).trim()
     // A real git worktree whose stale protected copy sits uncommitted, as a kept Run's did (FL0-264).
-    function gitWorktree() {
-      git(workspace, "init", "-q", "-b", "main")
+    function gitWorktree(extra: { baseRef?: string } = {}) {
+      git(workspace, "init", "-q", "-b", "work")
       mkdirSync(join(workspace, "flows"), { recursive: true })
       writeFileSync(join(workspace, "flows/a.json"), "main's\n")
       writeFileSync(join(workspace, "a.txt"), "a\n")
@@ -220,7 +220,7 @@ describe("AgentExecutor, whichever provider runs it", () => {
       writeFileSync(join(workspace, "flows/a.json"), "stale\n")
       // Staged too, so the index guard sees nothing change as the agent commits it.
       git(workspace, "add", "flows/a.json")
-      const worktree: Workspaces = { open: async () => ({ type: "worktree", path: workspace, branch: "main", base, baseCommit: base }), close: async () => ({ removed: false }) }
+      const worktree: Workspaces = { open: async () => ({ type: "worktree", path: workspace, branch: "work", base, baseCommit: base, ...extra }), close: async () => ({ removed: false }) }
 
       return { base, engine: (runners: Runners) => new Engine({ log, executors: { ...basicExecutors, agent: new AgentExecutor({ library, runners }) }, workspaces: worktree }) }
     }
@@ -263,8 +263,8 @@ describe("AgentExecutor, whichever provider runs it", () => {
       writeFileSync(join(workspace, "flows/a.json"), "main's newer\n")
       git(workspace, "commit", "-qam", "main moved")
       const newer = git(workspace, "rev-parse", "HEAD")
-      git(workspace, "checkout", "-q", "main")
-      const worktree: Workspaces = { open: async () => ({ type: "worktree", path: workspace, branch: "main", base, baseRef: "origin/main", baseCommit: newer }), close: async () => ({ removed: false }) }
+      git(workspace, "checkout", "-q", "work")
+      const worktree: Workspaces = { open: async () => ({ type: "worktree", path: workspace, branch: "work", base, baseRef: "origin/main", baseCommit: newer }), close: async () => ({ removed: false }) }
       const e = new Engine({ log, executors: { ...basicExecutors, agent: new AgentExecutor({ library, runners: { claude: new FakeRunner([{ act: commitsAll, result: fakeFinished({ summary: "done" }, 0.3) }]) } }) }, workspaces: worktree })
 
       expect(await e.run(e.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {}))).toEqual({ status: "succeeded" })
@@ -280,6 +280,46 @@ describe("AgentExecutor, whichever provider runs it", () => {
 
       expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.stringContaining("must not push: flows/a.json") })
       expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "script:protected" })
+    })
+
+    const scriptFlow = (cmd: string) => Flow.parse({
+      id: "test", name: "Test", version: 1, policy: { budgetUsd: 5, protect: ["flows/**"] },
+      nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: ["sh", "-c", `git -c user.name=t -c user.email=t@example.invalid ${cmd}`], ...at }],
+      edges: [{ id: "e0", from: "start", to: "work" }],
+    })
+
+    it("passes a Node that merges a main which changed a protected file after the Run opened", async () => {
+      const { base, engine } = gitWorktree({ baseRef: "origin/main" })
+      git(workspace, "checkout", "-q", "HEAD", "--", "flows/a.json")
+      writeFileSync(join(workspace, "a.txt"), "run's a\n")
+      git(workspace, "commit", "-qam", "branch work")
+      // main moves on past the recorded base, changing a protected file.
+      git(workspace, "checkout", "-q", "-b", "newer", base)
+      writeFileSync(join(workspace, "flows/a.json"), "main's newer\n")
+      git(workspace, "commit", "-qam", "main moved")
+      git(workspace, "update-ref", "refs/remotes/origin/main", "HEAD")
+      git(workspace, "checkout", "-q", "work")
+      const e = engine({})
+
+      expect(await e.run(e.start(scriptFlow("merge -q --no-edit origin/main"), {}))).toEqual({ status: "succeeded" })
+    })
+
+    it("passes a clean Node on a branch whose already-pushed commits change a protected file", async () => {
+      const { engine } = gitWorktree()
+      // A person's commit to the PR's branch, already on GitHub: the Run can't have pushed it and can't undo it.
+      git(workspace, "commit", "-qm", "a person's flows change")
+      git(workspace, "update-ref", "refs/remotes/origin/work", "HEAD")
+      writeFileSync(join(workspace, "b.txt"), "b\n")
+      const e = engine({})
+
+      expect(await e.run(e.start(scriptFlow("add b.txt && git -c user.name=t -c user.email=t@example.invalid commit -qm more -- b.txt"), {}))).toEqual({ status: "succeeded" })
+    })
+
+    it("says how to clear a protected commit the Run can't", async () => {
+      const { base, engine } = gitWorktree()
+      const e = engine({})
+
+      expect(await e.run(e.start(scriptFlow("commit -qm stale"), {}))).toMatchObject({ status: "failed", reason: expect.stringContaining(`git checkout ${base.slice(0, 7)} -- flows/a.json`) })
     })
 
     it("passes a node whose commits change only unprotected files", async () => {

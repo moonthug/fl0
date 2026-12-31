@@ -551,6 +551,8 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
 
       expect(read(join(path, "kept.log"))).toBe("forced\n")
       expect(read(join(path, "a.txt"))).toBe("run's a\n")
+      // Still staged, as the Run left it: unstaged, an ignored file is skipped by the next `git add -A`.
+      expect(git(path, "diff", "--cached", "--name-only")).toBe("kept.log")
     })
 
     it("drops a stale copy of a protected file from the kept changes, takes main's, and says so", async () => {
@@ -578,6 +580,18 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
       const note = await workspaceNote(path)
       expect(note).toContain("putting the Run's kept changes back")
       expect(note).toContain("  - a.txt")
+    })
+
+    it("carries on unresolved put-back conflicts as they are when the Run stopped before resolving them", async () => {
+      const { worktrees, path } = await keepWork(p => writeFileSync(join(p, "a.txt"), "run's a\n"))
+      mainChanges({ "a.txt": "main's a\n" })
+      const second = await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+      expect(await worktrees.close(second)).toMatchObject({ removed: false })
+
+      await worktrees.open({ runId: "run-three-789", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(git(path, "diff", "--name-only", "--diff-filter=U")).toBe("a.txt")
+      expect(await workspaceNote(path)).toContain("  - a.txt")
     })
 
     it("never loses the kept changes when the base merge is left in conflict", async () => {

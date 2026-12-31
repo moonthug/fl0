@@ -2,35 +2,47 @@ import { execFileSync } from "node:child_process"
 import type { NodeResult } from "./executor.ts"
 
 // Putting protected files back can't undo a commit, so after each Node the branch's commits are checked against the base as well.
-export class ProtectedCommits {
-  private constructor(private readonly workspace: string, private readonly globs: string[], private readonly start: string | undefined, private readonly base: string | undefined, private readonly kind: string) {}
+export type ProtectedCommitsOptions = { base?: string; baseRef?: string; branch?: string; kind: string }
 
-  // `base` is what the base branch pointed at once merged in at open, so a protected file main itself changed doesn't count.
-  static take(workspace: string, globs: string[], base: string | undefined, kind: string): ProtectedCommits {
-    return new ProtectedCommits(workspace, globs, globs.length ? head(workspace) : undefined, base, kind)
+export class ProtectedCommits {
+  private constructor(private readonly workspace: string, private readonly globs: string[], private readonly start: string | undefined, private readonly options: ProtectedCommitsOptions) {}
+
+  // `base` is what the base branch pointed at when the Run opened and `baseRef` names it now; `branch` finds what is already pushed.
+  static take(workspace: string, globs: string[], options: ProtectedCommitsOptions): ProtectedCommits {
+    return new ProtectedCommits(workspace, globs, globs.length ? head(workspace) : undefined, options)
   }
 
-  // Protected paths the branch's commits changed from the base, sorted: judged from the base, not the Node's start, so an earlier attempt's commit is caught too.
-  committed(): string[] {
-    if (!this.start) return []
+  // Protected paths the branch changed that it hasn't pushed, sorted, and the commit to put them back to: judged from the base, not the Node's start, so an earlier attempt's commit is caught too.
+  committed(): { paths: string[]; from?: string } {
+    if (!this.start) return { paths: [] }
     const now = head(this.workspace)
-    if (!now) return []
+    if (!now) return { paths: [] }
 
     const guarded = this.globs.map(glob => `:(glob)${glob}`)
-    // A base this checkout doesn't have, as one recorded before a fetch, can't be compared with, so the Node's start stands in.
-    const base = this.base && known(this.workspace, this.base) ? this.base : this.start
+    const { base, baseRef, branch } = this.options
+    // The base as it is now first, so main's protected changes the branch merged mid-Run are main's; one this checkout lacks falls back to the Node's start.
+    const tip = [baseRef, base].find(rev => rev && known(this.workspace, rev)) ?? this.start
+    const from = git(this.workspace, ["merge-base", tip, now]).trim() || tip
+    const changed = (since: string, paths: string[]) => git(this.workspace, ["diff", "--no-renames", "--name-only", "-z", since, now, "--", ...paths]).split("\0").filter(Boolean)
     // From where branch and base meet, so main's changes the branch hasn't merged in aren't counted as the branch's.
-    return git(this.workspace, ["diff", "--no-renames", "--name-only", "-z", `${base}...${now}`, "--", ...guarded]).split("\0").filter(Boolean).sort()
+    const paths = changed(from, guarded)
+    // What is already on the remote branch wasn't pushed by this Run and isn't its to undo, as a person's own commit to the PR.
+    const pushed = branch && paths.length ? git(this.workspace, ["for-each-ref", "--format=%(objectname)", `refs/remotes/*/${branch}`]).split("\n").filter(Boolean) : []
+    const unpushed = pushed.reduce((left, ref) => left.length ? changed(ref, left.map(p => `:(literal)${p}`)) : left, paths)
+
+    return { paths: unpushed.sort(), from }
   }
 
   // A Node after which the branch carries a protected path fails naming it, so it never reaches the Node that pushes.
   check(result: NodeResult): NodeResult {
     if (result.kind !== "finished") return result
-    const committed = this.committed()
-    if (!committed.length) return result
+    const { paths, from } = this.committed()
+    if (!paths.length) return result
     const { output: _, kind: __, ...kept } = result
+    // The Run may not touch them, so a person puts them back in a new commit: the branch is never rewritten.
+    const wayOut = from ? `; a person can put them back to the base's copy in a new commit: git checkout ${from.slice(0, 7)} -- ${paths.join(" ")} && git commit` : ""
 
-    return { ...kept, kind: "failed", reason: `the branch has commits that change protected files, which the Run must not push: ${committed.join(", ")}`, cause: `${this.kind}:protected` }
+    return { ...kept, kind: "failed", reason: `the branch has commits that change protected files, which the Run must not push: ${paths.join(", ")}${wayOut}`, cause: `${this.options.kind}:protected` }
   }
 }
 

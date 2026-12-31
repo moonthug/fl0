@@ -598,7 +598,7 @@ export class Engine {
       const scope = this.options.nodeScope?.(state.runId, node.id)
       // Any Node in a worktree the Run owns, as a script may commit too; a shared folder is a person's, and their commits are theirs.
       const ws = state.workspace!
-      const commits = ws.type === "worktree" ? ProtectedCommits.take(ws.path, state.policyInForce.protect, ws.baseCommit, failureKindOf(node.type)) : undefined
+      const commits = ws.type === "worktree" ? ProtectedCommits.take(ws.path, state.policyInForce.protect, { base: ws.baseCommit, baseRef: ws.baseRef, branch: ws.branch, kind: failureKindOf(node.type) }) : undefined
       const result = await (scope ? scope(() => executor.run(handed, ctx, signal)) : executor.run(handed, ctx, signal))
 
       return commits ? commits.check(result) : result
