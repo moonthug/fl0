@@ -45,11 +45,10 @@ export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunCont
   const group = subprocess.pid
   const kill = (sig: NodeJS.Signals) => {
     if (group === undefined) return
+    // Best effort: it runs in listeners and timers, where a throw (EPERM from a group of zombies, say) would crash the whole fl0 process.
     try {
       process.kill(-group, sig)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ESRCH") throw err
-    }
+    } catch {}
   }
   let forced: ReturnType<typeof setTimeout> | undefined
   let timedOut = false

@@ -92,4 +92,23 @@ describe("stopping a Run in a script Node", () => {
     expect(ended).toEqual([childId])
     await expect.poll(() => pids.filter(alive)).toEqual([])
   })
+
+  // Another process holding the child's lease is driving it, so running it here too would do its work twice.
+  it("fails the subflow Node without running a child Run that drive refuses", async () => {
+    const subflow = new SubflowExecutor({
+      flows: id => ({ gates, parent })[id],
+      engine: () => engine,
+      log,
+      drive: runId => {
+        throw new Error(`run ${runId} is held by watch:other`)
+      },
+    })
+    engine = new Engine({ log, executors: { ...basicExecutors, subflow }, workspaces: new SharedFolder(dir) })
+    const runId = engine.start(parent, {})
+
+    expect((await engine.run(runId)).status).toBe("failed")
+    const childId = log.children(runId)[0]!.runId
+    expect(log.read(runId).find(e => e.kind === "node.failed")).toMatchObject({ nodeId: "sub", reason: expect.stringContaining("held by watch:other") })
+    expect(log.read(childId).some(e => e.kind === "node.started")).toBe(false)
+  })
 })

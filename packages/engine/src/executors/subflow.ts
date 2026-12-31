@@ -15,7 +15,7 @@ export interface SubflowExecutorOptions {
   engine: () => Pick<Engine, "start" | "run" | "stop" | "adopt" | "knows">
   // Where the child Runs' Events are read back from, for their results.
   log: EventLog
-  // Called as each child Run starts, by the process driving its parent, so a stop asked of the child alone reaches it; done() once the child has ended or waits.
+  // Called as each child Run starts, by the process driving its parent, so a stop asked of the child reaches it; done() once it ends. A throw fails the Node, the child not run.
   drive?: (childRunId: string) => { signal: AbortSignal; done: () => void } | undefined
 }
 

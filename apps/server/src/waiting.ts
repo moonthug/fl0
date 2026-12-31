@@ -239,8 +239,9 @@ export class HumanWaits {
   }
 
   // Drives a child Run a subflow Node started here, as the parent is: it takes the child's lease, so fl0 stop on the child reaches this process, and its stop signal.
+  // A child whose lease another live process holds is that process's to drive: running it here too would do its work twice, so it is refused.
   drive(runId: string): { signal: AbortSignal; done: () => void } {
-    this.hold(runId)
+    if (!this.hold(runId)) throw new Error(`child run ${runId} is held by ${this.deps.leases?.holder(runId) ?? "another process"}`)
     this.driving.set(runId, (this.driving.get(runId) ?? 0) + 1)
 
     return {

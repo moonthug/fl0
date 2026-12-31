@@ -190,6 +190,22 @@ describe("fl0 stop on a Run with a child Run in a script Node", () => {
   }, 10_000)
 })
 
+describe("driving a child Run", () => {
+  it("refuses a child whose lease another live process holds, and leaves it to that process", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-drive-"))
+    const dbPath = join(dir, "fl0.db")
+    const log = new SqliteEventLog(openDb(dbPath))
+    const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(dir) })
+    const child = engine.start(slow, {})
+    new RunLeases(openDb(dbPath), "watch:other").acquire(child)
+    const waits = processWaits("watch", openDb(dbPath), { engine, log, load })
+
+    expect(() => waits.drive(child)).toThrow(/held by watch:other/)
+    await waits.close()
+    expect(new RunLeases(openDb(dbPath), "anyone").holder(child)).toBe("watch:other")
+  })
+})
+
 describe("runs whose process died", () => {
   it("records a running run with a lapsed lease as stopped, and leaves one another live process holds", async () => {
     const dir = mkdtempSync(join(tmpdir(), "fl0-dead-"))

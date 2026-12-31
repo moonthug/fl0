@@ -2,7 +2,7 @@ import { mkdtemp, readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { COMMAND_OUTPUT } from "@fl0/graph"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { decisionExecutor, gateExecutor, scriptExecutor } from "./basic.ts"
 import type { NodeLogEntry } from "../executor.ts"
 import { runCommand } from "./command.ts"
@@ -89,6 +89,25 @@ describe("runCommand", () => {
     const output = await runCommand(["sh", "-c", "trap 'exit 0' TERM; sleep 60 & wait"], 1, ctx, new AbortController().signal)
 
     expect(output.exitCode).not.toBe(0)
+  })
+
+  // On Darwin, a group left with only zombies answers EPERM; a throw from the abort listener or a timer would take down the whole fl0 process.
+  it("treats killing the group as best effort, so a refused kill neither throws nor crashes", async () => {
+    const kill = process.kill.bind(process)
+    const spy = vi.spyOn(process, "kill").mockImplementation((pid, sig) => {
+      if (pid < 0) throw Object.assign(new Error("kill EPERM"), { code: "EPERM" })
+      return kill(pid, sig)
+    })
+    try {
+      const controller = new AbortController()
+      const output = runCommand(["sleep", "1"], 60, ctx, controller.signal)
+      await new Promise(r => setTimeout(r, 100))
+      controller.abort("stopped by me")
+
+      await expect(output).resolves.toMatchObject({ exitCode: 0 })
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it("runs without a log", async () => {
