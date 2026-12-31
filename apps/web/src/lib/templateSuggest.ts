@@ -42,11 +42,13 @@ export function outputSchemaIn({ catalog, subflowOutputs }: Pick<TemplateContext
   if (node.each === undefined) return declaredSchema
 
   // The engine returns each child's result, so the declared outputs sit one level down, under `output`.
-  const child: JsonSchema = { type: "object", properties: { runId: { type: "string" }, status: { type: "string" }, output: declaredSchema, failure: { type: "string" } } }
-  const list: JsonSchema = { type: "array", items: child }
-  if (node.toleratedFailures === undefined) return list
+  const child = { runId: { type: "string" }, status: { type: "string" }, output: declaredSchema }
+  if (node.toleratedFailures === undefined) return { type: "array", items: { type: "object", properties: child } }
 
-  return { type: "object", properties: { items: list, failed: { type: "number" }, succeeded: { type: "number" } } }
+  // Only with toleratedFailures may an entry be a failed child, which carries why instead of an output.
+  const entry: JsonSchema = { type: "object", properties: { ...child, failure: { type: "string" } } }
+
+  return { type: "object", properties: { items: { type: "array", items: entry }, failed: { type: "number" }, succeeded: { type: "number" } } }
 }
 
 // The path a parent reads one of a subflow Node's declared outputs at, as `outputSchemaIn` shapes its output.

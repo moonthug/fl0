@@ -79,7 +79,7 @@ export function SubflowNodeFields({ node, subflows, plainFlows = [], templates, 
         <legend className="fieldset-legend">Input</legend>
         {forwarding && <p className="text-xs opacity-60">Each item is passed to {chosen?.name ?? node.flow} as its input; fill a key below to map it instead.</p>}
         {node.each !== undefined && !forwarding && (
-          <button type="button" className="btn btn-ghost btn-xs self-start" aria-label="Pass each item as its input" onClick={() => onChange({ input: undefined })}>
+          <button type="button" className="btn btn-ghost btn-xs justify-self-start" aria-label="Pass each item as its input" onClick={() => onChange({ input: undefined })}>
             Pass each item as its input instead
           </button>
         )}

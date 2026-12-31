@@ -276,6 +276,8 @@ describe("a subflow Node's outputs", () => {
     const { node, context: ctx } = withNode({ each: "trigger.prs" })
     const schema = outputSchemaIn(ctx, node)
     expect(schema).toMatchObject({ type: "array", items: { type: "object", properties: { runId: { type: "string" }, status: { type: "string" }, output: declared } } })
+    // Without toleratedFailures every child succeeded, so no entry has a failure.
+    expect(Object.keys((schema!.items as { properties: object }).properties)).toEqual(["runId", "status", "output"])
     expect(suggest(ctx, "nodes.review.output.").options.map(o => o.label)).not.toContain("approved")
     expect(suggest({ ...ctx, output: { schema } }, "output.").options.map(o => o.label)).not.toContain("approved")
   })
@@ -284,6 +286,7 @@ describe("a subflow Node's outputs", () => {
     const { node, context: ctx } = withNode({ each: "trigger.prs", toleratedFailures: 1 })
     const schema = outputSchemaIn(ctx, node)
     expect(schema).toMatchObject({ type: "object", properties: { items: { type: "array", items: { properties: { output: declared } } }, failed: { type: "number" }, succeeded: { type: "number" } } })
+    expect(schema).toMatchObject({ properties: { items: { items: { properties: { failure: { type: "string" } } } } } })
     expect(suggest(ctx, "nodes.review.output.").options.map(o => o.label)).toEqual(["items", "failed", "succeeded"])
     expect(suggest({ ...ctx, output: { schema } }, "output.").options.map(o => o.label)).toEqual(["items", "failed", "succeeded"])
   })
