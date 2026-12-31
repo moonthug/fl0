@@ -6,14 +6,20 @@ export type Ask = { channel: string; ref: unknown }
 
 export type NodeSkill = { name: string; source: "repo" | "library"; hash: string }
 
+// An attempt a `cache: "tree"` Node reused: the result event it was read from.
+export type CachedFrom = { runId: string; seq: number }
+
+// reusable: false marks a command that didn't run to its own exit, timed out or stopped, so no later attempt reuses it.
+type Reuse = { reusable?: false; cacheKey?: string; cached?: CachedFrom }
+
 export type NodeResult =
-  | { kind: "finished"; output: unknown; costUsd?: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; tokens?: Tokens }
+  | ({ kind: "finished"; output: unknown; costUsd?: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; tokens?: Tokens } & Reuse)
   // question is what a human node asks, rendered, so the canvas can show it.
   // asks says where each channel posted it; askFailures, the channels that couldn't.
   | { kind: "waiting"; until: Date; question?: string; options?: HumanOptions; asks?: Ask[]; askFailures?: { channel: string; reason: string }[] }
   // cause names the kind of failure for a Flow to route on, such as "agent:error_max_turns"; reason is for people.
   // sessionId is the agent session a failed attempt left, so a retry can resume it rather than start over.
-  | { kind: "failed"; reason: string; cause?: string; costUsd?: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; tokens?: Tokens }
+  | ({ kind: "failed"; reason: string; cause?: string; costUsd?: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; tokens?: Tokens } & Reuse)
 
 // One line of what a node did, for people to read back: agent text and tool use, or a command's output.
 export type NodeLogEntry =

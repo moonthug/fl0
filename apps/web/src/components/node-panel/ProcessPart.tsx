@@ -1,15 +1,16 @@
 import { Search } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { elapsed, filterCounts, filterRows, firstErrorIndex, FILTERS, foldRows, footerStats, processRows, sinceStart, type Attempt, type AttemptLogEntry, type Filter, type Row, type Shown, type ToolRow } from "../../lib/attempts.ts"
+import { nodeLink } from "../../lib/route.ts"
 import type { TypeParts } from "../NodePanel.tsx"
 
 // entries is the attempt's log as read so far, its later pages included; following says the Node is still going.
-type Props = { attempt: Attempt; entries: AttemptLogEntry[]; hasMore: boolean; onLoadMore(): Promise<void>; error?: string; onRetry(): Promise<void>; following: boolean; parts: TypeParts; budgetUsd?: number }
+type Props = { nodeId: string; attempt: Attempt; entries: AttemptLogEntry[]; hasMore: boolean; onLoadMore(): Promise<void>; error?: string; onRetry(): Promise<void>; following: boolean; parts: TypeParts; budgetUsd?: number }
 
 const FILTER_LABEL: Record<Filter, string> = { all: "all", said: "said", tools: "tools", errors: "errors", stderr: "stderr" }
 
 // What the attempt did, in order, with its time since the attempt started.
-export function ProcessPart({ attempt, entries, hasMore, onLoadMore, error, onRetry, following, parts, budgetUsd }: Props) {
+export function ProcessPart({ nodeId, attempt, entries, hasMore, onLoadMore, error, onRetry, following, parts, budgetUsd }: Props) {
   const [filter, setFilter] = useState<Filter>("all")
   const [query, setQuery] = useState("")
   const [unseen, setUnseen] = useState(0)
@@ -82,7 +83,8 @@ export function ProcessPart({ attempt, entries, hasMore, onLoadMore, error, onRe
         </label>
       </div>
       <div ref={list} data-process-list onScroll={onScroll} className="max-h-[32rem] overflow-y-auto">
-        {!rows.length && <p className="p-4 text-sm opacity-60">{parts.process}</p>}
+        {attempt.outcome.cached && <Reused nodeId={nodeId} {...attempt.outcome.cached} />}
+        {!rows.length && !attempt.outcome.cached && <p className="p-4 text-sm opacity-60">{parts.process}</p>}
         <ul className="divide-y divide-base-300">
           {shown.map((row, i) => <ShownRow key={i} row={row} startedAt={attempt.startedAt} isFirstError={isFirstError} errorRow={errorRow} />)}
         </ul>
@@ -105,6 +107,16 @@ export function ProcessPart({ attempt, entries, hasMore, onLoadMore, error, onRe
         <span className="ml-auto">{following ? `${stats.elapsed} so far` : stats.elapsed}</span>
       </footer>
     </div>
+  )
+}
+
+// A `cache: "tree"` attempt ran nothing: it took the result of the attempt named, which links to that attempt's Process.
+function Reused({ nodeId, runId, attempt }: { nodeId: string; runId: string; attempt: number }) {
+  return (
+    <p data-reused className="p-4 text-sm">
+      reused from <a className="link link-hover font-mono" href={nodeLink(runId, nodeId, attempt, "process")}>{runId.slice(0, 8)}/{attempt}</a>
+      <span className="opacity-60">: the worktree, command and env were unchanged, so the command didn't run</span>
+    </p>
   )
 }
 

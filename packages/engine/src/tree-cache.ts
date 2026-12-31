@@ -1,0 +1,31 @@
+import { createHash } from "node:crypto"
+import { copyFile, mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { isAbsolute, join } from "node:path"
+import { execa } from "execa"
+
+// The worktree's tree as `git add -A` would stage it, untracked files included, built in a throwaway index so the real one is untouched.
+export async function worktreeTree(cwd: string): Promise<string> {
+  const git = (args: string[], env: Record<string, string> = {}) => execa("git", args, { cwd, env, stdin: "ignore" }).then(r => r.stdout.trim())
+  const real = await git(["rev-parse", "--git-path", "index"])
+  const dir = await mkdtemp(join(tmpdir(), "fl0-tree-index-"))
+  const index = join(dir, "index")
+  try {
+    // Starting from a copy of the real index lets git skip files whose stat hasn't changed.
+    await copyFile(isAbsolute(real) ? real : join(cwd, real), index).catch(() => {})
+    const env = { GIT_INDEX_FILE: index }
+    await git(["add", "-A"], env)
+
+    return await git(["write-tree"], env)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+}
+
+// What a `cache: "tree"` Node's result is reused by: the worktree's tree, the filled-in argv, and the env fl0 adds, keys sorted.
+export async function treeKey(cwd: string, cmd: string[], env: Record<string, string>): Promise<string> {
+  const tree = await worktreeTree(cwd)
+  const sorted = Object.fromEntries(Object.entries(env).sort(([a], [b]) => a.localeCompare(b)))
+
+  return createHash("sha256").update(JSON.stringify({ tree, cmd, env: sorted })).digest("hex")
+}

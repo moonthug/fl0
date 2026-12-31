@@ -20,6 +20,8 @@ export type Outcome = {
   cause?: string
   costUsd?: number
   tokens?: Tokens
+  // The attempt a `cache: "tree"` Node reused instead of running: its Run, and its number among that Node's attempts there.
+  cached?: { runId: string; attempt: number }
 }
 
 export type Attempt = { attempt: number; startedAt: string; endedAt?: string; input?: NodeInput; log: { cursor?: string; entries: AttemptLogEntry[] }; outcome: Outcome }

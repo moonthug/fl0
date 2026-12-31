@@ -10,26 +10,27 @@ export const triggerExecutor: Executor<"trigger"> = {
 
 export const scriptExecutor: Executor<"script"> = {
   run: async (node, ctx, signal) => {
-    const output = await runCommand(commandOf(node), node.timeoutSec, ctx, signal)
+    const { timedOut, ...output } = await runCommand(commandOf(node), node.timeoutSec, ctx, signal)
     // Killed because its Run was stopped, not a script that failed: the run loop records the stop.
     if (signal.aborted) return stopped(signal)
+    const ran = timedOut ? { reusable: false as const } : {}
 
     return output.exitCode === 0
-      ? { kind: "finished", output }
-      : { kind: "failed", reason: `exited ${output.exitCode}: ${output.stdout.slice(-500)}`, cause: "script" }
+      ? { kind: "finished", output, ...ran }
+      : { kind: "failed", reason: `exited ${output.exitCode}: ${output.stdout.slice(-500)}`, cause: "script", ...ran }
   },
 }
 
 // A gate never fails its node: the exit code is its output, and the edges decide.
 export const gateExecutor: Executor<"gate"> = {
   run: async (node, ctx, signal) => {
-    const output = await runCommand(commandOf(node), node.timeoutSec, ctx, signal)
+    const { timedOut, ...output } = await runCommand(commandOf(node), node.timeoutSec, ctx, signal)
 
-    return signal.aborted ? stopped(signal) : { kind: "finished", output }
+    return signal.aborted ? stopped(signal) : { kind: "finished", output, ...(timedOut && { reusable: false as const }) }
   },
 }
 
-const stopped = (signal: AbortSignal): NodeResult => ({ kind: "failed", reason: typeof signal.reason === "string" ? signal.reason : "stopped", cause: "script" })
+const stopped = (signal: AbortSignal): NodeResult => ({ kind: "failed", reason: typeof signal.reason === "string" ? signal.reason : "stopped", cause: "script", reusable: false })
 
 export const decisionExecutor: Executor<"decision"> = {
   run: async (node, ctx) => {

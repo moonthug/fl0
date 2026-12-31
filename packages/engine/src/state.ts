@@ -32,6 +32,18 @@ export class RunState {
     return this.events.filter(e => e.kind === "workspace.opened").at(-1)?.inherited === true
   }
 
+  // The graph the Run started on, by hash (ADR 0018); none on Runs from before it.
+  get flowHash(): string | undefined {
+    return this.ofKind("run.started")[0]?.flowHash
+  }
+
+  // The latest start or retry decides, so a retry without --no-cache lets the Run reuse results again.
+  get noCache(): boolean {
+    const last = this.events.findLast(e => e.kind === "run.started" || e.kind === "run.retried")
+
+    return (last?.kind === "run.started" || last?.kind === "run.retried") && last.noCache === true
+  }
+
   get parent(): RunParent | undefined {
     return this.ofKind("run.started")[0]?.parent
   }

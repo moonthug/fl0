@@ -1,5 +1,5 @@
 import type { HumanAnswer, HumanOptions, ProviderId } from "@fl0/graph"
-import type { Ask, NodeLogEntry, NodeSkill } from "./executor.ts"
+import type { Ask, CachedFrom, NodeLogEntry, NodeSkill } from "./executor.ts"
 import type { NodeInput } from "./node-input.ts"
 import type { Tokens } from "./providers/runner.ts"
 import type { Workspace } from "./workspaces.ts"
@@ -14,7 +14,8 @@ export type NodeLimits = { budgetUsd?: number; maxAttempts?: number }
 export type RunEvent =
   // parent is the Run and subflow node that started this one as a child; a Run started any other way has none.
   // flowHash names the graph it started on among those under flowVersion (ADR 0018); Runs from before it have none.
-  | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; flowHash?: string; trigger: unknown; parent?: RunParent; startedWhileOff?: true }
+  // noCache: every `cache: "tree"` Node runs its command, as `fl0 run --no-cache` asks.
+  | { kind: "run.started"; runId: string; flowId: string; flowVersion: number; flowHash?: string; trigger: unknown; parent?: RunParent; startedWhileOff?: true; noCache?: true }
   // Limits for this Run alone, over the Flow's; each one set wins over earlier ones, field by field. by is who set them.
   | { kind: "run.limits"; runId: string; budgetUsd?: number; nodes?: Record<string, NodeLimits>; by: string }
   // input is what this attempt was given, masked (ADR 0025); Runs from before it have none.
@@ -32,8 +33,9 @@ export type RunEvent =
   // port says which way the node went, for the canvas to show; older runs have none.
   | { kind: "node.timed-out"; runId: string; nodeId: string; reason: string; port?: string }
   // On an attempt's result, costUsd is what that attempt added; sessionUsd is the running total of the session it resumed, from a provider that reports one.
-  | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; port?: string; tokens?: Tokens }
-  | { kind: "node.failed"; runId: string; nodeId: string; reason: string; cause?: string; costUsd?: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; tokens?: Tokens }
+  // cacheKey is what a `cache: "tree"` Node's attempt is keyed by, set only on one a later attempt may reuse; cached names the result event this attempt reused instead of running.
+  | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; port?: string; tokens?: Tokens; cacheKey?: string; cached?: CachedFrom }
+  | { kind: "node.failed"; runId: string; nodeId: string; reason: string; cause?: string; costUsd?: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; tokens?: Tokens; cacheKey?: string; cached?: CachedFrom }
   // An attempt failed with a cause its retry policy covers; the node runs again after delaySec. Only the last failure writes node.failed.
   | { kind: "node.retrying"; runId: string; nodeId: string; attempt: number; cause: string; delaySec: number; reason: string; costUsd?: number; sessionId?: string; sessionUsd?: number; tokens?: Tokens }
   // Only waiting nodes are left, so the run is parked until an answer or a timeout; lists it as waiting whatever ran last.
@@ -44,7 +46,8 @@ export type RunEvent =
   // overspentUsd: how far the run's spend went past the budget in force, set only when it did.
   | { kind: "run.finished"; runId: string; status: RunStatus; reason?: string; overspentUsd?: number }
   // The finished Run goes on from Node `from`: it and what ran after it are as if never run (ADR 0015). by is who retried it; key is the store Node visit that asked, when a Flow did.
-  | { kind: "run.retried"; runId: string; from: string; by: string; key?: string }
+  // noCache: from here on every `cache: "tree"` Node runs its command, as `fl0 retry --no-cache` asks.
+  | { kind: "run.retried"; runId: string; from: string; by: string; key?: string; noCache?: true }
   // `inherited`: a child Run's, taken from its parent, which alone closes it.
   | { kind: "workspace.opened"; runId: string; workspace: Workspace; inherited?: true }
   | { kind: "workspace.removed"; runId: string; path: string }
@@ -54,8 +57,19 @@ export type Stamped<E extends RunEvent = RunEvent> = E & { seq: number; at: stri
 
 export type Listener = (event: Stamped) => void
 
+// Which reused result a `cache: "tree"` Node looks for: its key, among Runs of the same Flow version (and graph, when flowHash is known).
+export type CacheQuery = { runId: string; flowId: string; flowVersion: number; flowHash?: string; nodeId: string; cacheKey: string }
+
+export type CacheHit = Stamped<Extract<RunEvent, { kind: "node.finished" | "node.failed" }>>
+
+// The newest attempt with the key that ran its command, never one that itself reused another.
+export const isCacheHit = (e: Stamped, q: Pick<CacheQuery, "nodeId" | "cacheKey">): e is CacheHit =>
+  (e.kind === "node.finished" || e.kind === "node.failed") && e.nodeId === q.nodeId && e.cacheKey === q.cacheKey && !e.cached
+
 export interface EventLog {
   append(event: RunEvent): Stamped
+  // Looks across Runs for a reusable attempt; a log without it offers only the asking Run's own.
+  cacheHit?(query: CacheQuery): CacheHit | undefined
   read(runId: string): Stamped[]
   // The run.started of every child Run a Run's subflow nodes started, oldest first.
   children(runId: string): Stamped<Extract<RunEvent, { kind: "run.started" }>>[]
@@ -93,6 +107,12 @@ export class MemoryEventLog implements EventLog {
 
   read(runId: string): Stamped[] {
     return this.events.filter(e => e.runId === runId)
+  }
+
+  cacheHit(q: CacheQuery): CacheHit | undefined {
+    const same = new Set(this.events.filter(e => e.kind === "run.started" && e.flowId === q.flowId && e.flowVersion === q.flowVersion && (!q.flowHash || !e.flowHash || e.flowHash === q.flowHash)).map(e => e.runId))
+
+    return this.events.findLast((e): e is CacheHit => same.has(e.runId) && isCacheHit(e, q))
   }
 
   children(runId: string) {

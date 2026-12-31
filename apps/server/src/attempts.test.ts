@@ -46,6 +46,21 @@ describe("GET /api/runs/:id/nodes/:nodeId/attempts", () => {
     expect(items[2]).toMatchObject({ startedAt: at(6), endedAt: at(7), outcome: { kind: "finished", output: { ok: true }, port: "out", costUsd: 0.25 } })
   })
 
+  it("names the Run and attempt a cached attempt reused, in an earlier Run too", async () => {
+    const { attempts } = setup([
+      { kind: "run.started", runId: "r0", flowId: "f", flowVersion: 1, trigger: {} },
+      { kind: "node.started", runId: "r0", nodeId: "gate" },
+      { kind: "node.finished", runId: "r0", nodeId: "gate", output: { exitCode: 1 }, costUsd: 0, port: "fail", cacheKey: "k" },
+      { kind: "node.started", runId: "r0", nodeId: "gate" },
+      { kind: "node.finished", runId: "r0", nodeId: "gate", output: { exitCode: 0 }, costUsd: 0, port: "pass", cacheKey: "k2" },
+      begin,
+      { kind: "node.started", runId: "r1", nodeId: "gate" },
+      { kind: "node.finished", runId: "r1", nodeId: "gate", output: { exitCode: 0 }, costUsd: 0, port: "pass", cacheKey: "k2", cached: { runId: "r0", seq: 5 } },
+    ])
+
+    expect((await attempts("gate")).items[0]!.outcome).toMatchObject({ kind: "finished", port: "pass", cached: { runId: "r0", attempt: 2 } })
+  })
+
   it("stamps log entries with their time and a tool result with how long its tool took", async () => {
     const { attempts, at } = setup([
       begin,

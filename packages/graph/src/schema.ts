@@ -197,6 +197,12 @@ const command = (example: { shell: string; script: string }) => ({
   ], [["pnpm", "turbo", "run", "test"]])),
 })
 
+// Whether a gate or script Node may reuse an earlier attempt's result instead of running.
+const cache = z.enum(["off", "tree"]).optional().meta(fieldHelp([
+  "`tree` reuses the last result when the worktree's git tree (untracked files included), the command after its `{{…}}` values are filled in, and the env fl0 adds are all unchanged: the exit code, output and port of the earlier attempt, in this Run or an earlier Run of the same Flow version.",
+  "Leave it out, or `off`, to run the command every time. `fl0 run --no-cache` and `fl0 retry --no-cache` run it anyway.",
+], ["tree"]))
+
 // Exactly one of shell and script, or cmd.
 function oneCommand(node: { shell?: unknown; script?: unknown; cmd?: unknown }, ctx: z.RefinementCtx) {
   const shell = node.shell !== undefined || node.script !== undefined
@@ -208,6 +214,7 @@ function oneCommand(node: { shell?: unknown; script?: unknown; cmd?: unknown }, 
 export const ScriptNode = Base.extend({
   type: z.literal("script"),
   ...command({ shell: "sh", script: "git push origin {{run.branch}}" }),
+  cache,
   timeoutSec: z.number().int().positive().default(600).meta(fieldHelp([
     "Seconds the command may run before it is stopped. Defaults to `600`.",
     "A non-zero exit, or running out of time, fails the node with cause `script`.",
@@ -219,6 +226,7 @@ export const ScriptNode = Base.extend({
 export const GateNode = Base.extend({
   type: z.literal("gate"),
   ...command({ shell: "sh", script: "npm test && npm run lint" }),
+  cache,
   timeoutSec: z.number().int().positive().default(1800).meta(fieldHelp([
     "Seconds the command may run before it is stopped. Defaults to `1800`.",
     "Exit code `0` leaves on the pass port; any other, a timeout included, on fail. A gate never fails its node.",
