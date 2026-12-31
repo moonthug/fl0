@@ -11,6 +11,7 @@ export const Stats = z.object({
   name: z.string(),
   version: Count.describe("The version its file is at."),
   enabled: z.boolean().describe("Whether its triggers may start Runs."),
+  kind: z.enum(["flow", "subflow"]).describe("subflow: run only by a subflow Node, so it has no switch."),
   trigger: z.object({ kind: z.string(), detail: z.string() }).describe("What starts it: manual, cron or adapter, and how."),
   runs: Count.describe("Runs that started in the period; every figure here is of those."),
   byStatus: z.object({ succeeded: Count, failed: Count, stuck: Count, stopped: Count, running: Count, waiting: Count }),

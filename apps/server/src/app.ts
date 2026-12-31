@@ -5,14 +5,14 @@ import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
 import { HTTPException } from "hono/http-exception"
 import { BadCursor, WatcherLines, openDb, versionSummary, type Db, type FlowVersions, type RunFilter, type RunSummary, type SqliteEventLog } from "@fl0/db"
 import { channelRegistry, endOf, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
-import { SuggestRequest, type AdapterCatalog, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
+import { SuggestRequest, isSubflow, manualInputs, type AdapterCatalog, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
 import { attemptLogPage, attemptsOf } from "./attempts.ts"
 import { LogFollower, buildLogs, nodeOutput, parseLogFilter, type LogSources, type NodeInfo } from "./logs.ts"
 import { channelCatalog } from "./catalog.ts"
 import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
-import type { FlowFolder } from "./flows.ts"
+import { cantRunAlone, type FlowFolder } from "./flows.ts"
 import { parseDays, readFlowStats, startOfPeriod } from "./flow-stats.ts"
 import { osUser, saveAsNewFlow } from "./flow-restore.ts"
 import { PAGE_MAX, listOf, pageAsk } from "./paging.ts"
@@ -146,7 +146,13 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     // A graph read from a file is history too, though it never runs (ADR 0018).
     for (const e of entries) if (e.ok) versions.see(e.flow, { source: "file" })
 
-    return c.json(entries.map(e => ({ id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id, enabled: switches.enabled(e.id) })))
+    const valid = entries.flatMap(e => (e.ok ? [e.flow] : []))
+    const usedBy = (id: string) => valid.filter(f => f.nodes.some(n => n.type === "subflow" && n.flow === id)).map(f => f.id)
+
+    return c.json(entries.map(e => ({
+      id: e.id, ok: e.ok, name: e.ok ? e.flow.name : e.id, enabled: switches.enabled(e.id), kind: e.ok ? e.flow.kind ?? "flow" : "flow",
+      ...(e.ok && isSubflow(e.flow) && { inputs: manualInputs(e.flow), outputs: e.flow.outputs ?? [], usedBy: usedBy(e.id) }),
+    })))
   })
 
   // Switches a Flow's triggers on or off in this fl0, not in its file, so pausing it needs no review (ADR 0023).
@@ -154,7 +160,9 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     const id = c.req.param("id")
     const body = z.object({ enabled: z.boolean() }).safeParse(await c.req.json().catch(() => undefined))
     if (!body.success) return c.json({ error: "send { enabled: true } or { enabled: false } as JSON" }, 400)
-    if (!(await flows.get(id))) return c.json({ error: `no flow "${id}"` }, 404)
+    const entry = await flows.get(id)
+    if (!entry) return c.json({ error: `no flow "${id}"` }, 404)
+    if (entry.ok && isSubflow(entry.flow)) return c.json({ error: `"${id}" is a Subflow, which no trigger starts, so it has no switch` }, 400)
     try {
       return c.json(switches.set(id, body.data.enabled, loginName()))
     } catch (err) {
@@ -179,11 +187,11 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     return entry ? c.json(entry) : c.json({ error: "not found" }, 404)
   })
 
-  // The first queue trigger's tickets, as its watcher would take them; a board it can't read is an answer, so the page still shows.
+  // The first queue trigger's tickets, or those of trigger ?node=, as its watcher would take them; a board it can't read is an answer, so the page still shows.
   app.get("/api/flows/:id/queue", async c => {
     const entry = await flows.get(c.req.param("id"))
     if (!entry) return c.json({ error: "not found" }, 404)
-    const read = entry.ok ? queueOf(entry.flow, adapters) : undefined
+    const read = entry.ok ? queueOf(entry.flow, adapters, c.req.query("node")) : undefined
     if (!read) return c.json({ queue: null })
     try {
       return c.json({ queue: await read() })
@@ -341,6 +349,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       const entry = await flows.get(id)
       if (!entry) return c.json({ error: `no flow "${id}"` }, 404)
       if (!entry.ok) return c.json({ error: "not a valid flow", issues: entry.issues }, 422)
+      const alone = cantRunAlone(entry.flow)
+      if (alone) return c.json({ error: alone }, 409)
       if (needsRelease(entry.flow, pinning())) {
         const error = `${id} works on this checkout's own repo, so run it from a pinned release (pnpm fl0 release <tag>), or set FL0_UNPINNED=1`
 

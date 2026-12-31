@@ -143,3 +143,19 @@ describe("a trigger input's key and help", () => {
     }
   })
 })
+
+describe("a Subflow's fields", () => {
+  const base = { id: "f", name: "F", version: 1, policy: { budgetUsd: 1 }, nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }], edges: [] }
+
+  it("parses kind and typed outputs, and leaves both out of an old Flow", () => {
+    const sub = FlowFields.parse({ ...base, kind: "subflow", outputs: [{ key: "ok", type: "boolean", value: "{{trigger.ok}}" }] })
+    expect(sub).toMatchObject({ kind: "subflow", outputs: [{ key: "ok", type: "boolean", value: "{{trigger.ok}}" }] })
+    const old = FlowFields.parse(base)
+    expect(old.kind).toBeUndefined()
+    expect(old.outputs).toBeUndefined()
+  })
+
+  it("refuses an output type it doesn't know", () => {
+    expect(FlowFields.safeParse({ ...base, kind: "subflow", outputs: [{ key: "ok", type: "date", value: "x" }] }).success).toBe(false)
+  })
+})

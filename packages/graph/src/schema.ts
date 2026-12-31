@@ -495,6 +495,16 @@ export const Workspace = z.discriminatedUnion("type", [
   ])),
 ])
 
+export const SubflowOutput = z.object({
+  key: z.string().min(1).meta(fieldHelp(["The output's name: the parent reads it as `{{nodes.<subflow node>.output.<key>}}`."], ["approved"])),
+  type: z.enum(["string", "number", "boolean", "object"]).meta(fieldHelp(["What the output holds; a value that isn't one fails the parent's subflow Node with `subflow:output`."], ["boolean"])),
+  description: z.string().optional().meta(fieldHelp(["What the output means, for whoever uses the Subflow."])),
+  value: z.string().meta(fieldHelp([
+    "A `{{…}}` template read against the Subflow's Run when it succeeds, such as `{{nodes.post-review.output.approved}}`.",
+  ], ["{{nodes.post-review.output.approved}}"])),
+})
+export type SubflowOutput = z.infer<typeof SubflowOutput>
+
 export const NO_ERROR_PORT = "a node has no error port; give it a retry policy, or handle failures on the run's error port"
 
 // A Flow's fields before it is migrated and refined, for forms that read the shape.
@@ -510,6 +520,13 @@ export const FlowFields = z.object({
     "The format the Flow's file is written in, which fl0 sets: it is not `version`, which counts saves.",
     "A Flow without one is format 1. fl0 migrates an older format when it reads the Flow, and writes the current one on the next save.",
   ])),
+  kind: z.enum(["flow", "subflow"]).optional().meta(fieldHelp([
+    "`subflow`: a Flow a subflow Node runs, with the inputs its manual trigger declares and the `outputs` it gives back. Never armed by the watcher.",
+    "Left out, or `flow`: a Flow a trigger starts.",
+  ], ["subflow"])),
+  outputs: z.array(SubflowOutput).optional().meta(fieldHelp([
+    "For a Subflow, what it gives back: the parent reads each as `{{nodes.<subflow node>.output.<key>}}`.",
+  ], [[{ key: "approved", type: "boolean", value: "{{nodes.post-review.output.approved}}" }]])),
   policy: Policy,
   workspace: Workspace.default({ type: "shared" }),
   nodes: z.array(Node).min(1),

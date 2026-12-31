@@ -27,8 +27,8 @@ function setup(adapters: Record<string, Adapter>, secrets: string[] = []) {
   writeFileSync(join(dir, "nightly.json"), JSON.stringify(flowWith("nightly", { source: "cron", cron: "0 2 * * *" })))
   const app = createApp({ flows: new FlowFolder(dir, () => []), versions: new FlowVersions(openDb(":memory:")), skills: () => [], adapters, secrets: () => secrets })
 
-  return async (id: string) => {
-    const res = await app.request(`/api/flows/${id}/queue`)
+  return async (id: string, node?: string) => {
+    const res = await app.request(`/api/flows/${id}/queue${node ? `?node=${node}` : ""}`)
     return { status: res.status, body: (await res.json()) as any }
   }
 }
@@ -63,7 +63,7 @@ describe("GET /api/flows/:id/queue", () => {
     const queue = setup({ itsaplan: createItsaplan({ client: async () => plan.client, env: { FL0_ITSAPLAN_TICKET_URL: "https://plan.example.com/browse/{key}" }, openPullRequests }) })
 
     expect((await queue("ticket-to-pr")).body.queue.ready).toEqual([
-      { key: "TST-2", title: "Cancel an import", url: "https://plan.example.com/browse/TST-2", stacksOn: { key: "TST-1", url: "https://plan.example.com/browse/TST-1", pr: 15 } },
+      { key: "TST-2", title: "Cancel an import", url: "https://plan.example.com/browse/TST-2", stacksOn: { key: "TST-1", url: "https://plan.example.com/browse/TST-1", pr: 15, prUrl: "https://github.com/acme/widgets/pull/15" } },
     ])
   })
 
@@ -72,6 +72,15 @@ describe("GET /api/flows/:id/queue", () => {
 
     expect(await queue("nightly")).toEqual({ status: 200, body: { queue: null } })
     expect((await queue("nope")).status).toBe(404)
+  })
+
+  it("reads the queue of the trigger asked for, and answers null for a Node that isn't a queue trigger", async () => {
+    const plan = fakePlan()
+    plan.add({ title: "Add retry" })
+    const queue = setup({ itsaplan: createItsaplan({ client: async () => plan.client, env: {} }) })
+
+    expect((await queue("ticket-to-pr", "start")).body.queue.ready).toEqual([{ key: "TST-1", title: "Add retry" }])
+    expect(await queue("ticket-to-pr", "done")).toEqual({ status: 200, body: { queue: null } })
   })
 
   it("gives a board it can't read as an error, with no secret in it", async () => {

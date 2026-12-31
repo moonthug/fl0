@@ -5,6 +5,7 @@ import { fl0 } from "../../adapters.ts"
 import { config } from "../../config/load.ts"
 import { makeEngine } from "../../engine.ts"
 import { FlowSwitch } from "../../flow-switch.ts"
+import { cantRunAlone } from "../../flows.ts"
 import { dbOptions, dbPath, fl0Home, release, repoRoot, workRepo } from "../../paths.ts"
 import { currentPinning, needsRelease } from "../../pinning.ts"
 import { launcherPath } from "../../releases.ts"
@@ -27,6 +28,13 @@ async function run(target: string, pairs: string[], options: LimitOptions = {}):
     return 1
   }
   if (!entry.ok) return validate([entry.file])
+
+  const alone = cantRunAlone(entry.flow)
+  if (alone) {
+    console.log(alone)
+
+    return 1
+  }
 
   const given = runTrigger(entry.flow, pairs)
   if ("error" in given) {
@@ -51,7 +59,7 @@ async function run(target: string, pairs: string[], options: LimitOptions = {}):
   }
 
   console.log(release ? `fl0 ${release} (pinned) working on ${workRepo}` : `fl0 from ${repoRoot} working on ${workRepo}`)
-  const { engine, log, telemetry } = makeEngine(library)
+  const { engine, log, telemetry, driveChildren } = makeEngine(library)
   const db = openDb(dbPath, dbOptions)
   const versions = new FlowVersions(db)
   const switches = new FlowSwitch(db, config.flowsOff)
@@ -65,6 +73,7 @@ async function run(target: string, pairs: string[], options: LimitOptions = {}):
 
   // The run holds a lease, so fl0 stop can reach it and no other process takes it for dead.
   const waits = processWaits("run", openDb(dbPath, dbOptions), { engine, log, load: flowLoader(versions, folder) })
+  driveChildren(waits)
   const controller = new AbortController()
   const done = waits.track(runId, engine.run(runId, AbortSignal.any([controller.signal, waits.signal(runId)])))
   waits.start()
