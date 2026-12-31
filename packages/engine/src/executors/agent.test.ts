@@ -253,6 +253,8 @@ describe("AgentExecutor, whichever provider runs it", () => {
       const second = engine({ claude: new FakeRunner([{ act: clean, result: fakeFinished({ summary: "done" }, 0.3) }]) })
 
       expect(await second.run(second.start(agentFlow([{}], { budgetUsd: 5, protect: ["flows/**"] }), {}))).toMatchObject({ status: "failed", reason: expect.stringContaining("must not push: flows/a.json") })
+      // Failed before the agent ran: nothing it could do would clear the path, so it isn't paid for.
+      expect(existsSync(join(workspace, "b.txt"))).toBe(false)
     })
 
     it("doesn't count a protected file main changed that the branch hasn't merged in", async () => {
@@ -320,6 +322,17 @@ describe("AgentExecutor, whichever provider runs it", () => {
       const e = engine({})
 
       expect(await e.run(e.start(scriptFlow("commit -qm stale"), {}))).toMatchObject({ status: "failed", reason: expect.stringContaining(`git checkout ${base.slice(0, 7)} -- flows/a.json`) })
+    })
+
+    it("still fails when only another remote's branch of the same name has the protected commit", async () => {
+      const { base, engine } = gitWorktree()
+      git(workspace, "commit", "-qm", "stale flows")
+      // A fork's same-named branch has it, but origin, where the push goes, doesn't.
+      git(workspace, "update-ref", "refs/remotes/fork/work", "HEAD")
+      git(workspace, "update-ref", "refs/remotes/origin/work", base)
+      const e = engine({})
+
+      expect(await e.run(e.start(scriptFlow("commit -q --allow-empty -m more"), {}))).toMatchObject({ status: "failed", reason: expect.stringContaining("must not push: flows/a.json") })
     })
 
     it("passes a node whose commits change only unprotected files", async () => {

@@ -599,6 +599,9 @@ export class Engine {
       // Any Node in a worktree the Run owns, as a script may commit too; a shared folder is a person's, and their commits are theirs.
       const ws = state.workspace!
       const commits = ws.type === "worktree" ? ProtectedCommits.take(ws.path, state.policyInForce.protect, { base: ws.baseCommit, baseRef: ws.baseRef, branch: ws.branch, kind: failureKindOf(node.type) }) : undefined
+      // A protected commit already on the branch is one the Node can't clear, so it fails before anything is spent on it.
+      const already = commits?.check({ kind: "finished", output: undefined })
+      if (already?.kind === "failed") return already
       const result = await (scope ? scope(() => executor.run(handed, ctx, signal)) : executor.run(handed, ctx, signal))
 
       return commits ? commits.check(result) : result

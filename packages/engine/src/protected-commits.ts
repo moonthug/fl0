@@ -28,7 +28,9 @@ export class ProtectedCommits {
     const paths = changed(from, guarded)
     // What is already on the remote branch wasn't pushed by this Run and isn't its to undo, as a person's own commit to the PR.
     const pushed = branch && paths.length ? git(this.workspace, ["for-each-ref", "--format=%(objectname)", `refs/remotes/*/${branch}`]).split("\n").filter(Boolean) : []
-    const unpushed = pushed.reduce((left, ref) => left.length ? changed(ref, left.map(p => `:(literal)${p}`)) : left, paths)
+    // Only a path every remote's branch already has is exempt: one a fork has and the push's remote lacks would still be pushed.
+    const differs = new Set(pushed.flatMap(ref => changed(ref, paths.map(p => `:(literal)${p}`))))
+    const unpushed = pushed.length ? paths.filter(p => differs.has(p)) : paths
 
     return { paths: unpushed.sort(), from }
   }

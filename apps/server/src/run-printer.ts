@@ -60,7 +60,7 @@ export function printEvent(e: Stamped) {
       const from = w.baseRef && w.baseCommit ? ` from ${w.baseRef} @ ${w.baseCommit.slice(0, 7)}` : ""
       console.log(`  ⎇ ${w.branch} in ${w.path}${from}`)
       if (w.fetchError) console.log(`  ⚠ couldn't fetch ${w.baseRef}, started from the last fetched ${w.baseRef}: ${w.fetchError}`)
-      if (w.dropped?.length) console.log(`  ⚠ left out stale copies of protected files the kept worktree had changed: ${w.dropped.join(", ")}`)
+      if (w.dropped?.length) console.log(`  ⚠ left out stale copies of protected files the kept worktree had changed: ${w.dropped.join(", ")}${w.droppedRef ? `; they are kept as ${w.droppedRef}` : ""}`)
       return
     }
     case "workspace.removed":

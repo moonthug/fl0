@@ -566,7 +566,20 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
 
       expect(read(join(path, "flows/x.json"))).toBe("main's\n")
       expect(read(join(path, "a.txt"))).toBe("run's a\n")
-      expect(second).toMatchObject({ dropped: ["flows/x.json"] })
+      expect(second).toMatchObject({ dropped: ["flows/x.json"], droppedRef: expect.stringMatching(/^refs\/fl0\/dropped\/fl0\/fl0-274\/[0-9a-f]+$/) })
+      // A script or a person may have made that change on purpose, so the copy left out can still be read.
+      const droppedRef = (second as { droppedRef: string }).droppedRef
+      expect(git(path, "show", `${droppedRef}:flows/x.json`)).toBe("stale")
+    })
+
+    it("puts back a kept edit to a file that isn't UTF-8 byte for byte", async () => {
+      const latin1 = (text: string) => Buffer.from(text, "latin1")
+      const { worktrees, path } = await keepWork(p => writeFileSync(join(p, "a.txt"), latin1("caf\u00e9 run\n")))
+      mainChanges({ "flows/x.json": "main's\n" })
+
+      await worktrees.open({ runId: "run-two-456", flow: guarded, trigger: ticket("FL0-274") })
+
+      expect(readFileSync(join(path, "a.txt"))).toEqual(latin1("caf\u00e9 run\n"))
     })
 
     it("leaves conflict markers for the agent when the Run's change and main's change the same lines", async () => {
