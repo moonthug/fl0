@@ -45,6 +45,7 @@ const runs = makeEngine(library)
 // runs left running by a fl0 that is gone go on from their event logs, the node they were in running again.
 const db = openOwn()
 const waits = processWaits("serve", db, { ...runs, load: flowLoader(versions, flows) })
+runs.driveChildren(waits)
 // Before any Run goes on, so a Flow's fl0 retryRun op finds this process ready to drive the Run it retries.
 fl0.retryWith({ waits, load: flowLoader(versions, flows) })
 const switches = new FlowSwitch(db, config.flowsOff)

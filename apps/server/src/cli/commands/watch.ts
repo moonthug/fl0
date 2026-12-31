@@ -24,7 +24,7 @@ async function watch(files: string[]): Promise<number> {
   const source = named.length ? namedFlows(folder, named) : folder
 
   console.log(`Claude settings: ${config.claudeConfigDir()}`)
-  const { engine, log, telemetry } = makeEngine(library)
+  const { engine, log, telemetry, driveChildren } = makeEngine(library)
   // Each run is printed until it finishes: the ones it starts, and the ones it takes on, as after a restart.
   const follow = (runId: string) => {
     const unsubscribe = log.subscribe(runId, e => {
@@ -36,6 +36,7 @@ async function watch(files: string[]): Promise<number> {
   // Runs this watcher leaves waiting on a person stay its own while it runs, and are picked up again after a restart.
   const versions = new FlowVersions(openDb(dbPath, dbOptions))
   const waits = processWaits("watch", openDb(dbPath, dbOptions), { engine, log, load: flowLoader(versions, folder), follow })
+  driveChildren(waits)
   // A Run that a Flow retries is driven on here, as the watcher outlives the Run that asked.
   fl0.retryWith({ waits, load: flowLoader(versions, folder) })
   // What each trigger has fired for is kept in this folder's database, so what arrived while nothing watched fires now.

@@ -1,6 +1,6 @@
 import jsonata from "jsonata"
 import { commandOf, OTHERWISE, type SwitchCase } from "@fl0/graph"
-import type { Executor, Executors, RunContext } from "../executor.ts"
+import type { Executor, Executors, NodeResult, RunContext } from "../executor.ts"
 import { runCommand } from "./command.ts"
 import { humanExecutor } from "./human.ts"
 
@@ -11,6 +11,8 @@ export const triggerExecutor: Executor<"trigger"> = {
 export const scriptExecutor: Executor<"script"> = {
   run: async (node, ctx, signal) => {
     const output = await runCommand(commandOf(node), node.timeoutSec, ctx, signal)
+    // Killed because its Run was stopped, not a script that failed: the run loop records the stop.
+    if (signal.aborted) return stopped(signal)
 
     return output.exitCode === 0
       ? { kind: "finished", output }
@@ -20,8 +22,14 @@ export const scriptExecutor: Executor<"script"> = {
 
 // A gate never fails its node: the exit code is its output, and the edges decide.
 export const gateExecutor: Executor<"gate"> = {
-  run: async (node, ctx, signal) => ({ kind: "finished", output: await runCommand(commandOf(node), node.timeoutSec, ctx, signal) }),
+  run: async (node, ctx, signal) => {
+    const output = await runCommand(commandOf(node), node.timeoutSec, ctx, signal)
+
+    return signal.aborted ? stopped(signal) : { kind: "finished", output }
+  },
 }
+
+const stopped = (signal: AbortSignal): NodeResult => ({ kind: "failed", reason: typeof signal.reason === "string" ? signal.reason : "stopped", cause: "script" })
 
 export const decisionExecutor: Executor<"decision"> = {
   run: async (node, ctx) => {

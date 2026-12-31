@@ -9,14 +9,15 @@ import { FlowFolder } from "./flows.ts"
 import { dbOptions, dbPath, flowsDir, libraryDir, workRepo, worktreesDir } from "./paths.ts"
 import { type Telemetry, startTelemetry, tracedEngine, tracedQuery } from "./telemetry/index.ts"
 import { slotsOf } from "./slots.ts"
-import { childFlows } from "./waiting.ts"
+import { childFlows, type HumanWaits } from "./waiting.ts"
 
 // One per process, so every Engine the watcher or server makes shares the folder's slots.
 const agentSlots = slotsOf(config.agents)
 
 // The engine as `fl0 run` and `fl0 watch` both use it: one event log, every executor, every adapter.
 // With an OTLP endpoint set, every Run it starts is also exported as a trace.
-export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = startTelemetry()): { engine: Engine; log: SqliteEventLog; telemetry?: Telemetry } {
+// driveChildren hands the child Runs of subflow Nodes to the process's HumanWaits, so the process driving a parent drives and stops its children too.
+export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = startTelemetry()): { engine: Engine; log: SqliteEventLog; telemetry?: Telemetry; driveChildren: (waits: HumanWaits) => void } {
   const db = openDb(dbPath, dbOptions)
   const log = new SqliteEventLog(db)
   const versions = new FlowVersions(db)
@@ -36,16 +37,19 @@ export function makeEngine(library = new SkillLibrary(libraryDir), telemetry = s
   const channels = channelRegistry(adapters)
   const folder = new FlowFolder(flowsDir, () => library.names(workRepo), adapters, outputCatalog(adapters))
   // A child Flow comes from the folder and is recorded as startRun does; one that isn't valid counts as missing.
+  // Set once the process has built its HumanWaits, which needs the engine first.
+  let children: HumanWaits | undefined
   const subflow = new SubflowExecutor({
     ...childFlows(versions, folder),
     // The engine is built from its executors, so the executor asks for it only once a node runs.
     engine: () => engine,
     log,
+    drive: runId => children?.drive(runId),
   })
   // What a Node attempt records of its input is masked with fl0's configured secrets too, read once as the canvas's masker does.
   const secrets = config.secretValues()
   const options = { mask: (text: string) => maskSecrets(text, secrets), log, executors: { ...basicExecutors, agent, decision, store: new StoreExecutor(adapters), human: new HumanExecutor(channels), subflow }, workspaces, channels, slots: agentSlots }
   const engine: Engine = telemetry ? tracedEngine(options, telemetry.tracer) : new Engine(options)
 
-  return { engine, log, ...(telemetry && { telemetry }) }
+  return { engine, log, ...(telemetry && { telemetry }), driveChildren: waits => void (children = waits) }
 }
