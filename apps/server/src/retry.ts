@@ -3,7 +3,8 @@ import { RunState, retryableOf, type Retryable } from "@fl0/engine"
 import { limitChangeOf, limitProblem, resolveRun, type LimitChange, type Resolved } from "./limits.ts"
 import type { FlowLoader, HumanWaits } from "./waiting.ts"
 
-export type RetryAsk = LimitChange & { from?: string; by: string; key?: string }
+// noCache: every `cache: "tree"` Node runs its command from the retry on.
+export type RetryAsk = LimitChange & { from?: string; by: string; key?: string; noCache?: boolean }
 
 type Started = Extract<Awaited<ReturnType<HumanWaits["retry"]>>, { kind: "retrying" }>
 
@@ -28,12 +29,12 @@ async function stateOf(log: SqliteEventLog, load: FlowLoader, ref: string): Prom
 export async function retryRun(log: SqliteEventLog, waits: HumanWaits, load: FlowLoader, ref: string, ask: RetryAsk): Promise<RetryOutcome> {
   const found = await stateOf(log, load, ref)
   if (!("state" in found)) return found
-  const { from, by, key, ...change } = ask
+  const { from, by, key, noCache, ...change } = ask
   const limits = change.budgetUsd !== undefined || Object.keys(change.nodes ?? {}).length ? change : undefined
   const problem = limits && limitProblem(found.state, limits)
   if (problem) return { kind: "refused", reason: problem }
 
-  return waits.retry(found.run, { by, ...(key && { key }), ...(from !== undefined && { from }), ...(limits && { limits }) })
+  return waits.retry(found.run, { by, ...(key && { key }), ...(from !== undefined && { from }), ...(limits && { limits }), ...(noCache && { noCache }) })
 }
 
 // Whether the Run can be retried, from which Node by default and keeping how many, as GET /api/runs/:id/retry answers.
@@ -52,12 +53,13 @@ export async function readRetryable(
 }
 
 // A retry from a request body, or why it isn't one; the limits themselves are checked by limitProblem.
-export function retryAskOf(body: { from?: unknown; budgetUsd?: unknown; nodes?: unknown } | undefined, by: string): RetryAsk | string {
+export function retryAskOf(body: { from?: unknown; budgetUsd?: unknown; nodes?: unknown; noCache?: unknown } | undefined, by: string): RetryAsk | string {
+  if (body?.noCache !== undefined && typeof body.noCache !== "boolean") return "noCache must be true or false"
   if (body?.from !== undefined && (typeof body.from !== "string" || !body.from)) return "from must be a Node id"
   const change = body?.budgetUsd === undefined && body?.nodes === undefined ? {} : limitChangeOf(body)
   if (typeof change === "string") return change
 
-  return { ...change, ...(typeof body?.from === "string" && { from: body.from }), by }
+  return { ...change, ...(typeof body?.from === "string" && { from: body.from }), ...(body?.noCache === true && { noCache: true }), by }
 }
 
 // run 4eb6a602: retrying from code-review · budget $13 → $20 · 6 Nodes kept, then what the retry doesn't undo.

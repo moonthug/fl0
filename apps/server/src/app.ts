@@ -358,22 +358,23 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       }
 
       const text = await c.req.text()
-      let body: { trigger?: unknown; limits?: { budgetUsd?: unknown; nodes?: unknown } } = {}
+      let body: { trigger?: unknown; limits?: { budgetUsd?: unknown; nodes?: unknown }; noCache?: unknown } = {}
       try {
         if (text.trim()) body = JSON.parse(text) ?? {}
       } catch {
         return c.json({ error: "the body is not JSON" }, 400)
       }
-      if (typeof body !== "object" || Array.isArray(body)) return c.json({ error: "send { trigger, limits? } as JSON" }, 400)
+      if (typeof body !== "object" || Array.isArray(body)) return c.json({ error: "send { trigger, limits?, noCache? } as JSON" }, 400)
       // A bare trigger, the old shape, would otherwise start a Run with no trigger data and no word why.
-      const stray = Object.keys(body).filter(k => k !== "trigger" && k !== "limits")
-      if (stray.length) return c.json({ error: `send { trigger, limits? } as JSON; ${stray.join(", ")} ${stray.length === 1 ? "isn't" : "aren't"} one of them` }, 400)
+      const stray = Object.keys(body).filter(k => k !== "trigger" && k !== "limits" && k !== "noCache")
+      if (stray.length) return c.json({ error: `send { trigger, limits?, noCache? } as JSON; ${stray.join(", ")} ${stray.length === 1 ? "isn't" : "aren't"} one of them` }, 400)
+      if (body.noCache !== undefined && typeof body.noCache !== "boolean") return c.json({ error: "noCache must be true or false" }, 400)
       const limits = body.limits === undefined ? undefined : limitChangeOf(body.limits)
       if (typeof limits === "string") return c.json({ error: limits }, 400)
       const problem = limits && limitProblemOn(entry.flow, 0, limits)
       if (problem) return c.json({ error: problem }, 400)
 
-      const runId = startRun(engine, versions, entry.flow, body.trigger ?? {}, { log: runs.log, limits: runs.limits ?? {} }, !switches.enabled(id))
+      const runId = startRun(engine, versions, entry.flow, body.trigger ?? {}, { log: runs.log, limits: runs.limits ?? {} }, !switches.enabled(id), body.noCache === true)
       // Logged before the engine drives the Run, and after fl0.yaml's, so what the person set goes on top.
       if (limits) log.append({ kind: "run.limits", runId, ...limits, by: loginName() })
       // The run outlives the request; its progress is read from the log.
@@ -443,7 +444,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
 
     // Retries a Run that didn't succeed, as `fl0 retry` does; the server drives it on after the response.
     app.post("/api/runs/:id/retry", async c => {
-      const body = (await c.req.json().catch(() => undefined)) as { from?: unknown; budgetUsd?: unknown; nodes?: unknown; by?: unknown } | undefined
+      const body = (await c.req.json().catch(() => undefined)) as { from?: unknown; budgetUsd?: unknown; nodes?: unknown; by?: unknown; noCache?: unknown } | undefined
       const ask = retryAskOf(body, typeof body?.by === "string" && body.by ? body.by : loginName())
       if (typeof ask === "string") return c.json({ error: ask }, 400)
       const retried = await retryRun(log, waits, load, c.req.param("id"), ask)
@@ -521,7 +522,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       const nodeId = c.req.param("nodeId")
       if (ask.cursor) return c.json(attemptLogPage(events, nodeId, mask, { ...ask, cursor: ask.cursor }))
 
-      return c.json({ items: attemptsOf(events, nodeId, mask, ask.limit) })
+      return c.json({ items: attemptsOf(events, nodeId, mask, ask.limit, id => log.read(id)) })
     })
 
     app.get("/api/runs/:id", c => {

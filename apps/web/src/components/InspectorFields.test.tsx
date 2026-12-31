@@ -236,3 +236,20 @@ describe("an agent node's provider", () => {
     expect(options(select("field-model"))).not.toContain("claude-sonnet-5-5")
   })
 })
+
+describe("a script or gate Node's cache", () => {
+  it("is a toggle: on sets cache to \"tree\", off removes it", async () => {
+    await render(script)
+    const toggle = host.querySelector<HTMLInputElement>("#field-cache")!
+    expect(toggle.type).toBe("checkbox")
+    expect(toggle.checked).toBe(false)
+
+    await act(async () => toggle.click())
+    expect(updateNode).toHaveBeenLastCalledWith("s", { cache: "tree" })
+
+    await render({ ...script, cache: "tree" } as FlowNode)
+    expect(host.querySelector<HTMLInputElement>("#field-cache")!.checked).toBe(true)
+    await act(async () => host.querySelector<HTMLInputElement>("#field-cache")!.click())
+    expect(updateNode).toHaveBeenLastCalledWith("s", { cache: undefined })
+  })
+})

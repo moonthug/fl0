@@ -32,6 +32,16 @@ export class RunState {
     return this.events.filter(e => e.kind === "workspace.opened").at(-1)?.inherited === true
   }
 
+  // The graph the Run started on, by hash (ADR 0018); none on Runs from before it.
+  get flowHash(): string | undefined {
+    return this.ofKind("run.started")[0]?.flowHash
+  }
+
+  // This Run's own say only; Engine also asks its parents, so a child Run follows --no-cache too.
+  get noCache(): boolean {
+    return noCacheIn(this.events)
+  }
+
   get parent(): RunParent | undefined {
     return this.ofKind("run.started")[0]?.parent
   }
@@ -269,6 +279,13 @@ function madeUpRetry(type: NodeType, maxAttempts: number): RetryPolicy {
   const policy = Retry.parse({ maxAttempts })
 
   return { ...policy, on: [...new Set([...policy.on, failureKindOf(type)])] }
+}
+
+// The latest start or retry decides, so a retry without --no-cache lets the Run reuse results again.
+export function noCacheIn(events: readonly Stamped[]): boolean {
+  const last = events.findLast(e => e.kind === "run.started" || e.kind === "run.retried")
+
+  return (last?.kind === "run.started" || last?.kind === "run.retried") && last.noCache === true
 }
 
 // The run.finished that ends the Run as its log stands: one before the last run.retried ended it only until then (ADR 0015).

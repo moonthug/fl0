@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, gt, gte, inArray, lt, max, or, sql, type SQL } from "drizzle-orm"
-import { Listeners, type EventLog, type Listener, type RunEvent, type RunParent, type RunStatus, type Stamped } from "@fl0/engine"
+import { Listeners, type CacheHit, type CacheQuery, type EventLog, type Listener, type RunEvent, type RunParent, type RunStatus, type Stamped } from "@fl0/engine"
 import type { Db } from "./client.ts"
 import { decodeCursor, encodeCursor, isWhole, pageOf, type Page, type PageAsk } from "./page.ts"
 import { catchUpRuns, lastEventSeq, runStatsRows } from "./runs-table.ts"
@@ -117,6 +117,25 @@ export class SqliteEventLog implements EventLog {
       .orderBy(asc(events.seq))
       .all()
       .map(row => ({ ...(row.payload as Started), seq: row.seq, at: row.at }))
+  }
+
+  // The newest attempt of the Node with the key that ran its command, in a Run of the same Flow version (and graph, when both have a hash).
+  cacheHit(q: CacheQuery): CacheHit | undefined {
+    this.catchUp()
+    const sameFlow = this.db.select({ id: runs.id }).from(runs).where(and(
+      eq(runs.flowId, q.flowId),
+      eq(runs.flowVersion, q.flowVersion),
+      ...(q.flowHash ? [or(sql`${runs.flowHash} IS NULL`, eq(runs.flowHash, q.flowHash))!] : []),
+    ))
+    const row = this.db.select().from(events).where(and(
+      inArray(events.runId, sameFlow),
+      inArray(events.kind, ["node.finished", "node.failed"]),
+      eq(events.nodeId, q.nodeId),
+      sql`json_extract(${events.payload}, '$.cacheKey') = ${q.cacheKey}`,
+      sql`json_extract(${events.payload}, '$.cached') IS NULL`,
+    )).orderBy(desc(events.seq)).limit(1).get()
+
+    return row && ({ ...(row.payload as RunEvent), seq: row.seq, at: row.at } as CacheHit)
   }
 
   // The seq of the last event, 0 when none: where a follower starts.

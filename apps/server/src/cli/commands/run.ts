@@ -20,7 +20,8 @@ import { collect, limitsFrom, runArgs, type LimitOptions } from "../limits.ts"
 import { validate } from "./validate.ts"
 
 // fl0 run <flow id or file> [key=value ...]; dotted keys nest, so issue.key=FL0-1 gives { issue: { key } }.
-async function run(target: string, pairs: string[], options: LimitOptions = {}): Promise<number> {
+// Commander sets cache to false for --no-cache.
+async function run(target: string, pairs: string[], options: LimitOptions & { cache?: boolean } = {}): Promise<number> {
   const entry = target.endsWith(".json") ? await folder.load(resolve(cwd, target)) : await folder.get(target)
   if (!entry) {
     console.log(`no flow "${target}" in flows/`)
@@ -52,7 +53,7 @@ async function run(target: string, pairs: string[], options: LimitOptions = {}):
 
   if (needsRelease(entry.flow, currentPinning())) {
     console.log(`${entry.id} works on this checkout's own repo, so run it from a pinned release:`)
-    console.log(`  ${launcherPath(fl0Home)} run ${runArgs(target, pairs, options).join(" ")}`)
+    console.log(`  ${launcherPath(fl0Home)} run ${[...(options.cache === false ? ["--no-cache"] : []), ...runArgs(target, pairs, options)].join(" ")}`)
     console.log("Install one with `pnpm fl0 release <tag>`, or set FL0_UNPINNED=1 to run it from here anyway.")
 
     return 1
@@ -64,7 +65,7 @@ async function run(target: string, pairs: string[], options: LimitOptions = {}):
   const versions = new FlowVersions(db)
   const switches = new FlowSwitch(db, config.flowsOff)
   fl0.switchWith(switches)
-  const runId = startRun(engine, versions, entry.flow, given.trigger, { log, limits: config.limits }, !switches.enabled(entry.flow.id))
+  const runId = startRun(engine, versions, entry.flow, given.trigger, { log, limits: config.limits }, !switches.enabled(entry.flow.id), options.cache === false)
   // Logged after fl0.yaml's, so it wins field by field, and before the engine first reads the Run. userInfo() is looked up only now, as fl0 stop does.
   if (limits.limits) log.append({ kind: "run.limits", runId, ...limits.limits, by: userInfo().username })
 
@@ -97,5 +98,6 @@ export const runCommand: CliCommand = {
     .option("--budget <usd>", "this Run's budget in dollars, in place of the Flow's policy.budgetUsd")
     .option("--node-budget <node=usd>", "an agent Node's budget in dollars for this Run, as build=8; give it once per Node", collect)
     .option("--attempts <node=n>", "how many times this Run may try a Node with a retry policy, the first try included, as build=5; give it once per Node", collect)
+    .option("--no-cache", "run every gate and script Node's command, even one with cache: \"tree\" whose result could be reused")
     .action(exits(run)),
 }
