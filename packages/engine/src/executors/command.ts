@@ -52,15 +52,18 @@ export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunCont
     }
   }
   let forced: ReturnType<typeof setTimeout> | undefined
+  let timedOut = false
+  // Only a stop or a timeout ends the group: a server the command left in the background, as for a later Node to use, keeps going.
   const stop = () => {
     kill("SIGTERM")
     forced ??= setTimeout(() => kill("SIGKILL"), GRACE_MS)
   }
-  const timer = setTimeout(stop, timeoutSec * 1000)
+  const timer = setTimeout(() => {
+    timedOut = true
+    stop()
+  }, timeoutSec * 1000)
   signal.addEventListener("abort", stop, { once: true })
   if (signal.aborted) stop()
-  // What the command left in the background would keep the pipes open, and the Node going, after it exits.
-  subprocess.nodeChildProcess.once("exit", () => kill("SIGTERM"))
 
   let result: Awaited<typeof subprocess>
   try {
@@ -69,12 +72,13 @@ export async function runCommand(cmd: string[], timeoutSec: number, ctx: RunCont
     signal.removeEventListener("abort", stop)
     clearTimeout(timer)
     clearTimeout(forced)
-    // Whatever shrugged off SIGTERM but let go of the pipes.
-    kill("SIGKILL")
+    // Whatever shrugged off a stop's SIGTERM but let go of the pipes.
+    if (forced) kill("SIGKILL")
   }
 
   return {
-    exitCode: result.exitCode ?? 1,
+    // A command that catches the timeout's SIGTERM and exits 0 still ran out of time.
+    exitCode: timedOut && !result.exitCode ? 1 : (result.exitCode ?? 1),
     stdout: (result.all ?? "").slice(-TAIL),
     durationMs: Date.now() - started,
   }

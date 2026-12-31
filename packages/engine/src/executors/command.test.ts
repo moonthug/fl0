@@ -73,15 +73,22 @@ describe("runCommand", () => {
     await expect.poll(() => pids.filter(alive)).toEqual([])
   })
 
-  it("ends what a command left running in the background once it exits", async () => {
+  // A script Node may start a server, as `nohup pnpm preview &`, for a later Node to use; only a stop or a timeout ends it.
+  it("leaves a process the command started in the background running once it exits", async () => {
     const dir = await mkdtemp(join(tmpdir(), "fl0-left-"))
-    const started = Date.now()
-    const output = await runCommand(["sh", "-c", "sleep 60 & echo $! > pids; echo 1 >> pids; echo 2 >> pids; exit 0"], 60, { ...ctx, workspace: dir }, new AbortController().signal)
+    const output = await runCommand(["sh", "-c", "sleep 60 > /dev/null 2>&1 & echo $! > pids; echo 1 >> pids; echo 2 >> pids; exit 0"], 60, { ...ctx, workspace: dir }, new AbortController().signal)
     const [left] = await pidsIn(dir)
 
     expect(output.exitCode).toBe(0)
-    expect(Date.now() - started).toBeLessThan(3000)
-    await expect.poll(() => alive(left!)).toBe(false)
+    await new Promise(r => setTimeout(r, 300))
+    expect(alive(left!)).toBe(true)
+    process.kill(left!, "SIGKILL")
+  })
+
+  it("doesn't pass a command that exits 0 when its timeout's SIGTERM reaches it", async () => {
+    const output = await runCommand(["sh", "-c", "trap 'exit 0' TERM; sleep 60 & wait"], 1, ctx, new AbortController().signal)
+
+    expect(output.exitCode).not.toBe(0)
   })
 
   it("runs without a log", async () => {
