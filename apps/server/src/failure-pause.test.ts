@@ -34,7 +34,24 @@ describe("checkFailures", () => {
     expect(notes).toEqual([expect.stringContaining("b,a")])
   })
 
-  it.each(["stopped", "succeeded", "waiting"])("counts a %s Run as breaking the streak", status => {
+  it.each(["stopped", "stuck", "succeeded"])("keeps the Flow on when a %s Run sits between two failures, as it isn't a failure", status => {
+    // Newest first: failed, then the other Run, then failed; counted as failures, the two would reach the limit.
+    const { state, check, notes } = setup([end("old", "failed", 1), end("between", status, 2), end("new", "failed", 3)])
+    check(2)
+
+    expect(state).toMatchObject({ enabled: true, by: null })
+    expect(state.runIds).toBeUndefined()
+    expect(notes).toEqual([])
+  })
+
+  it("counts only failures after the newest stopped Run, then switches off once they reach the limit", () => {
+    const { state, check } = setup([end("a", "failed", 1), end("s", "stopped", 2), end("b", "failed", 3), end("c", "failed", 4)])
+    check(2)
+
+    expect(state).toMatchObject({ enabled: false, runIds: ["c", "b"] })
+  })
+
+  it.each(["waiting", "running"])("counts a %s Run as breaking the streak", status => {
     const { state, check } = setup([end("a", "failed", 1), end("b", status, 2), end("c", "failed", 3)])
     check(2)
 
