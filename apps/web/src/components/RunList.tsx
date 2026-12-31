@@ -64,7 +64,11 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter
     tick: onTick && { side: ticked.indexOf(run.id), onTick },
   })
   const row = (family: Family) => (
-    <li key={family.run.id}>
+    // The highlight is on the item, so a Run and its subflows light up as one.
+    <li
+      key={family.run.id}
+      className={family.run.id === selected ? "border-l-2 border-primary bg-base-300" : "border-l-2 border-transparent hover:bg-base-300/60"}
+    >
       <RunRow {...rowProps(family.run)} orphan={family.orphan} />
       {subflowList(family)}
     </li>
@@ -264,10 +268,12 @@ type RowProps = { run: RunSummary; flowName: string; selected: boolean; now: num
 function RowFrame({ run, flowName, selected, onSelect, onStopped, tick, after, depth, children }: RowProps & { after?: ReactNode; depth?: number; children: ReactNode }) {
   return (
     <div
-      // The selected Run keeps a primary edge, so it stands out from a hovered one.
-      className={selected
-        ? "flex items-center gap-1 border-l-2 border-primary bg-base-300 pr-2"
-        : "flex items-center gap-1 border-l-2 border-transparent pr-2 hover:bg-base-300/60"}
+      // A round lights up by itself, over its Run's highlight; a Run's is on its list item.
+      className={!depth
+        ? "flex items-center gap-1 pr-2"
+        : selected
+          ? "flex items-center gap-1 border-l-2 border-primary bg-base-300 pr-2"
+          : "flex items-center gap-1 border-l-2 border-transparent pr-2 hover:bg-base-content/10"}
     >
       {tick && (
         <input
