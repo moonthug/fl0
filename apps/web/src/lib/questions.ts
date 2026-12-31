@@ -52,6 +52,9 @@ export function splitSubject(subject?: string): { key?: string; title?: string }
   return m ? { key: m[1], title: m[2] } : { title: subject }
 }
 
+// The ticket or pull request a Run's title starts with; a Flow's own title may start with neither.
+export const refIn = (subject?: string): string | undefined => /^(?:#\d+|[A-Z][A-Z0-9]+-\d+)(?=\s|$)/.exec(subject ?? "")?.[0]
+
 // What led to the question: the last text, or else the output, of the Node that finished just before the human Node started.
 export function ledTo(all: RunEventLite[], q: Question): string | undefined {
   const events = all.slice(all.findLastIndex(e => e.kind === "run.retried") + 1)

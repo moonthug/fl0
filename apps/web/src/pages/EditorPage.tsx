@@ -7,6 +7,7 @@ import { Eye, Plus, RotateCcw } from "lucide-react"
 import { Flow as FlowSchema, RUN_SOURCE, validateFlow, type Flow, type NodeType } from "@fl0/graph"
 import { CanvasTools } from "../components/CanvasTools.tsx"
 import { DraftStatus } from "../components/DraftStatus.tsx"
+import { FlowSelect } from "../components/FlowSelect.tsx"
 import { FlowSuggestPanel, type SuggestTarget } from "../components/FlowSuggestPanel.tsx"
 import { Inspector, type Selection } from "../components/Inspector.tsx"
 import { NODE_DRAG_TYPE, Palette } from "../components/Palette.tsx"
@@ -20,6 +21,7 @@ import { StartRunButton, startBlock } from "../components/StartRunButton.tsx"
 import { SaveAsNewFlowDialog } from "../components/SaveAsNewFlowDialog.tsx"
 import type { VersionActions } from "../components/VersionsPanel.tsx"
 import type { VersionRef } from "../lib/versions.ts"
+import { ResumingProvider } from "../lib/resuming.tsx"
 import { api, type FlowEntry, type FlowSummary } from "../lib/api.ts"
 import { draftNode, emptyFlow, newEdge, newNode, takeLayout, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
 import { issueTargets, markedIssues, resolveTarget } from "../lib/issues.ts"
@@ -391,6 +393,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   }
 
   return (
+    <ResumingProvider flows={list}>
     <div className="flex h-screen flex-col">
       <PageHeader
         nav={nav}
@@ -403,10 +406,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
         )}
       >
         <label htmlFor="palette" className="btn btn-ghost btn-sm btn-square lg:hidden" aria-label="Show node palette">☰</label>
-        <select className="select select-sm w-56 min-w-32 shrink" value={currentId ?? ""} onChange={e => load(e.target.value)} aria-label="Flow">
-          {!currentId && <option value="" disabled>{draft.flow.name}</option>}
-          {list.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
-        </select>
+        <div className="w-56 min-w-32 shrink"><FlowSelect flows={list} value={currentId} unsaved={draft.flow.name} onChange={load} /></div>
         <button type="button" className="btn btn-ghost btn-sm btn-square" onClick={() => newFlow()} aria-label="New Flow" title="New Flow"><Plus size={16} aria-hidden /></button>
       </PageHeader>
 
@@ -573,6 +573,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
         </div>
       </main>
     </div>
+    </ResumingProvider>
   )
 }
 

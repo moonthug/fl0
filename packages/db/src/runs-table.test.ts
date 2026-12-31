@@ -22,6 +22,18 @@ const matchesEvents = (db: Db, log: SqliteEventLog) => {
 }
 
 describe("the runs table, beside an fl0 that doesn't keep it", () => {
+  it("names a Run by its title, and still does once rebuilt from the events", () => {
+    const db = openDb(":memory:")
+    const log = new SqliteEventLog(db)
+    log.append({ ...start("a"), title: "Acme report" } as RunEvent)
+    log.append({ ...start("b", { issue: { key: "PROJ-3" } }), title: "Weekly" } as RunEvent)
+
+    matchesEvents(db, log)
+    rebuildRuns(db)
+    matchesEvents(db, log)
+    expect(log.runs().map(r => r.subject)).toEqual(["Weekly", "Acme report"])
+  })
+
   it("lists the Runs and spend an older process appended, once each", () => {
     const db = openDb(":memory:")
     const log = new SqliteEventLog(db)

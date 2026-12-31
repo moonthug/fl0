@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { NODE_TYPES } from "@fl0/graph"
 import { describe, expect, it } from "vitest"
 import { bar, contains, lid, SHAPES } from "../nodes/shapes.ts"
+import { typeName } from "../nodes/typeName.ts"
 import { CHIP, chipBox, chipOf, MINI_CORNER, Palette, SHAPE, STROKE, strokeOf } from "./Palette.tsx"
 
 const markup = renderToStaticMarkup(createElement(Palette, { onAdd: () => {} }))
@@ -54,6 +55,10 @@ describe("Palette chip geometry", () => {
 })
 
 describe("Palette rows", () => {
+  it("names each type with a capital letter", () => {
+    expect([...markup.matchAll(/font-semibold">([^<]+)</g)].map(m => m[1])).toEqual(["Trigger", "Agent", "Script", "Gate", "Decision", "Store", "Human", "Subflow", "End"])
+  })
+
   it.each(NODE_TYPES)("%s draws its icon in a chip of its hue inside the shape, not beside the name", type => {
     const html = row(type)
     const { inner } = shapeWrapper(html)
@@ -66,7 +71,7 @@ describe("Palette rows", () => {
     expect(html.match(/<svg/g)).toHaveLength(2)
 
     const name = html.match(/<span class="[^"]*font-semibold[^"]*">([\s\S]*?)<\/span>/)
-    expect(name?.[1]).toBe(type)
+    expect(name?.[1]).toBe(typeName(type))
   })
 
   it("gives every row's shape the same size", () => {

@@ -220,7 +220,7 @@ describe("FlowResult", () => {
     const issues = [{ path: "edges", message: "nothing connects" }]
     const { host } = render(<FlowResult flow={flow} issues={issues} summary="" onAccept={() => {}} onDiscard={() => {}} />)
 
-    expect([...host.querySelectorAll("[aria-label='Nodes by type'] li")].map(li => li.textContent)).toEqual(["1trigger", "2agent"])
+    expect([...host.querySelectorAll("[aria-label='Nodes by type'] li")].map(li => li.textContent)).toEqual(["1Trigger", "2Agent"])
     expect(host.textContent).not.toContain("nothing connects")
 
     act(() => host.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())

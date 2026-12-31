@@ -109,6 +109,13 @@ export class SqliteEventLog implements EventLog {
       .map(row => ({ ...(row.payload as RunEvent), seq: row.seq, at: row.at }))
   }
 
+  // How a Run was started, without reading the rest of its log.
+  started(runId: string): Started | undefined {
+    const row = this.db.select({ payload: events.payload }).from(events).where(and(eq(events.runId, runId), eq(events.kind, "run.started"))).limit(1).get()
+
+    return row?.payload as Started | undefined
+  }
+
   children(runId: string): Stamped<Started>[] {
     return this.db
       .select()

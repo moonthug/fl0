@@ -14,8 +14,10 @@ export type VersionInfo = { version?: string; latest?: string; url?: string }
 // enabled is the Flow's switch: off, its triggers start no Runs (ADR 0023).
 // kind is absent from an older server; a Subflow also lists its inputs, outputs and the Flows that use it (ADR 0031).
 export type FlowSummary = {
-  id: string; name: string; ok: boolean; enabled: boolean; kind?: "flow" | "subflow"
+  id: string; name: string; ok: boolean; enabled: boolean; kind?: "flow" | "subflow"; version?: number
   inputs?: TriggerInput[]; outputs?: SubflowOutput[]; usedBy?: string[]
+  // The names of its agents that resume their session; left out when none does.
+  resuming?: string[]
 }
 
 // A server older than this canvas gives no finished.

@@ -35,8 +35,8 @@ export function runsFromEvents(db: Db, { flowId, runId, runIds, before }: RunFil
   const last = new Map(db.select({ runId: events.runId, kind: events.kind }).from(events).where(inArray(events.seq, lastSeqs)).all().map(row => [row.runId, row.kind]))
 
   return started.map(row => {
-    const { runId, flowId, flowVersion, flowHash, trigger, parent } = row.payload as Started
-    const subject = runSubject(trigger)
+    const { runId, flowId, flowVersion, flowHash, trigger, title, parent } = row.payload as Started
+    const subject = runSubject(trigger, title)
     const costUsd = costs.get(runId)
     const summary = { id: runId, flowId, flowVersion, ...(flowHash && { flowHash }), startedAt: row.at, ...(costUsd !== undefined && { costUsd }), ...(subject && { subject }), ...(parent && { parent }) }
     const end = finished.get(runId)

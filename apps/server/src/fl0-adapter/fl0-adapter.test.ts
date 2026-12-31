@@ -141,6 +141,8 @@ describe("the fl0 adapter's ops", () => {
     s.start("pr", "widgets", { trigger: { number: 41, head: "sam/fix" } })
     s.start("nightly", "widgets", { trigger: { cron: "0 12 * * *" } })
     s.start("manual", "widgets")
+    s.start("titled", "widgets", { trigger: { issue: { key: "PROJ-13" } }, title: "Sam's login" })
+    s.start("titled-manual", "widgets", { title: "Sam's login" })
     const about = async (run: string) => {
       const { subject, ticket, pr } = (await call<{ run: { subject?: string; ticket?: string; pr?: number } }>(s.fl0, "readRun", { run })).run
 
@@ -151,6 +153,8 @@ describe("the fl0 adapter's ops", () => {
     expect(await about("pr")).toEqual({ subject: "#41", pr: 41 })
     expect(await about("nightly")).toEqual({ subject: "cron 0 12 * * *" })
     expect(await about("manual")).toEqual({})
+    expect(await about("titled")).toEqual({ subject: "PROJ-13", ticket: "PROJ-13" })
+    expect(await about("titled-manual")).toEqual({})
   })
 
   it("readRun gives the output of a gate that didn't pass, and of no other Node that finished", async () => {

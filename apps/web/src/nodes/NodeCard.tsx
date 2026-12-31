@@ -10,16 +10,17 @@ import { DiffMark } from "../components/DiffMark.tsx"
 import { BRANCH_AT, DIAMOND_LOOP } from "./handles.ts"
 import { NodeShape } from "./NodeShape.tsx"
 import { CORNER, PIP_RADIUS, ROW, TIMEOUT_AT, face, fit, nodeSize, pipAt, rowTop, shapeOf, sideInset, type Size, type ShapeKind } from "./shapes.ts"
+import { ResumeBadge } from "./ResumeBadge.tsx"
 import { subtitle } from "./subtitle.ts"
+import { typeName } from "./typeName.ts"
 
 const percent = (share: number) => `${share * 100}%`
 
 const STROKE = 1.5
 // An End's line is twice as heavy, so it and a trigger, the same pill, differ without colour.
 const END_STROKE = 3
-// Halfway along the diamond's lower sides.
+// Halfway along the diamond's lower left side.
 const LOOP_OUT_ON_DIAMOND = { left: percent(DIAMOND_LOOP.out), top: percent(DIAMOND_LOOP.down), bottom: "auto", transform: "translate(-50%, -50%)" }
-const LOOP_IN_ON_DIAMOND = { ...LOOP_OUT_ON_DIAMOND, left: percent(DIAMOND_LOOP.in) }
 
 // The type word's hue, as full class strings, so Tailwind sees them whole.
 const TYPE_WORD: Record<NodeType, string> = {
@@ -45,9 +46,7 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
   const noAtTop = useNodeConnections({ id, handleType: "source", handleId: NO_TOP }).length > 0
   const used = usedPorts(node, useNodeConnections({ id, handleType: "source" }).map(c => c.sourceHandle))
   const loopsOut = useNodeConnections({ id, handleType: "source", handleId: "loop-out" }).length > 0
-  const loopsIn = useNodeConnections({ id, handleType: "target", handleId: "loop-in" }).length > 0
   const loopOut = loopsOut ? undefined : UNSEEN
-  const loopIn = loopsIn ? "handle-in" : UNSEEN
   const skills = node.type === "agent" ? node.skills : []
   // An End the Run never reached has no outcome yet, so it shows its type word, not a design-time result.
   const shown = run && runState(node, run)
@@ -86,7 +85,7 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
             <h3 title={node.label} className={`${clamp} text-[13px] leading-[15px] font-semibold break-words text-base-content`}>{node.label}</h3>
             {sub ? <span className="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]">{sub}</span> : (
               <div className="flex items-center gap-1 overflow-hidden whitespace-nowrap">
-                <span className={TYPE_WORD[node.type]}>{kind === "switch" ? "switch" : node.type}</span>
+                <span className={TYPE_WORD[node.type]}>{typeName(kind === "switch" ? "switch" : node.type)}</span>
                 {skills.map(s => <span key={s} className="inline-flex h-[14px] items-center rounded-[4px] bg-[#2a2a32] px-1 text-[10px] text-[#cfd2ff]">{s}</span>)}
               </div>
             )}
@@ -99,22 +98,12 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
         </div>
       ))}
       {/* Over the corner and out of the text, so a Node is the same size before and during a Run. */}
+      <ResumeBadge node={node} />
       {shown && <RunPip run={shown} kind={kind} box={box} />}
       {diff && <DiffMark state={diff} radius={CORNER[node.type] ?? 8} />}
 
-      {/* An End has no way out, so no loop either. */}
-      {node.type === "end" ? null : kind === "decision" ? (
-        <>
-          {/* The loop handles sit on the diamond's lower edges, so they stay clear of the no port at its bottom point. */}
-          <Handle id="loop-out" type="source" position={Position.Bottom} style={LOOP_OUT_ON_DIAMOND} className={loopOut} />
-          <Handle id="loop-in" type="target" position={Position.Bottom} style={LOOP_IN_ON_DIAMOND} className={loopIn} />
-        </>
-      ) : (
-        <>
-          <Handle id="loop-out" type="source" position={Position.Bottom} className={loopOut} />
-          <Handle id="loop-in" type="target" position={Position.Bottom} className={loopIn} />
-        </>
-      )}
+      {/* An End has no way out, so no loop either; a diamond's sits on its lower edge, clear of the no port at its bottom point. */}
+      {node.type !== "end" && <Handle id="loop-out" type="source" position={Position.Bottom} style={kind === "decision" ? LOOP_OUT_ON_DIAMOND : undefined} className={loopOut} />}
       {/* A switch names each port in its row. */}
       {ports.map((port, i) => <PortHandle key={port.id} port={port} unseen={noAtTop && kind === "decision" && port.id === "no"} unused={!used.has(port.id)} limited={limited.includes(port.id)} named={kind !== "switch" && ports.length > 1} {...placement(node, port, i, inset)} />)}
       {/* The no port faces its target, so it has a second handle at the top; toFlow picks between them, and the name goes with the one drawn. */}

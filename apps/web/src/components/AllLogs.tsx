@@ -5,7 +5,9 @@ import { entryKey, formatCost, type NodeLine, type RunGroup, type WatcherLine } 
 import { formatRoute, logsHref, type LogsFilter } from "../lib/route.ts"
 import { useLogs } from "../lib/useLogs.ts"
 import { NodeRow, Picker, RowHeadings, RUN_ICON, STATUS_BADGE, Time, duration, NODE_TYPES } from "./LogRows.tsx"
+import { typeName } from "../nodes/typeName.ts"
 import { NodeText, type NodeOf } from "./NodeName.tsx"
+import { refIn } from "../lib/questions.ts"
 
 
 const LEVEL_ICON: Record<WatcherLine["level"], { Icon: LucideIcon; className: string }> = {
@@ -35,7 +37,7 @@ export function AllLogs({ filter, onFilter, onPickRun }: { filter: LogsFilter; o
         <Picker label="Flow" value={filter.flow} options={flows.map(f => [f.id, f.name || f.id])} onChange={flow => set({ flow })} />
         <Picker label="Run" value={filter.run} options={runIds.map(id => [id, id.slice(0, 8)])} onChange={run => run && onPickRun(run)} />
         <Picker label="Level" value={filter.level} all="everything" options={[["warn", "warnings and failures"], ["fail", "failures only"]]} onChange={level => set({ level: level as LogsFilter["level"] })} />
-        <Picker label="Node type" value={filter.nodeType} options={NODE_TYPES.map(t => [t, t])} onChange={nodeType => set({ nodeType })} />
+        <Picker label="Node type" value={filter.nodeType} options={NODE_TYPES.map(t => [t, typeName(t)])} onChange={nodeType => set({ nodeType })} />
         <label className="input input-sm w-64">
           <Search className="size-4 opacity-50" aria-hidden />
           <input type="search" aria-label="Search" placeholder="search…" defaultValue={filter.q} key={filter.q} onKeyDown={e => e.key === "Enter" && set({ q: e.currentTarget.value.trim() })} onBlur={e => e.currentTarget.value.trim() !== (filter.q ?? "") && set({ q: e.currentTarget.value.trim() })} />
@@ -62,7 +64,8 @@ export function AllLogs({ filter, onFilter, onPickRun }: { filter: LogsFilter; o
 function RunEntry({ run, nodes, picked, onPickRun }: { run: RunGroup; nodes: NodeLine[]; picked?: string; onPickRun(runId: string): void }) {
   const { Icon, className } = RUN_ICON[run.status] ?? RUN_ICON.stopped!
   const nodeOf: NodeOf = id => nodes.find(n => n.nodeId === id)
-  const [ticket, ...title] = (run.subject ?? "").split(" ")
+  const ref = refIn(run.subject)
+  const title = (run.subject ?? "").slice(ref?.length ?? 0).trim()
 
   if (run.quiet) {
     return (
@@ -82,8 +85,8 @@ function RunEntry({ run, nodes, picked, onPickRun }: { run: RunGroup; nodes: Nod
         <Time at={run.startedAt} />
         <Icon className={className} role="img" aria-label={run.status} />
         <b>{run.flowId}</b>
-        {ticket && <span className="badge badge-sm badge-neutral font-mono">{ticket}</span>}
-        {title.length > 0 && <span className="truncate">{title.join(" ")}</span>}
+        {ref && <span className="badge badge-sm badge-neutral font-mono">{ref}</span>}
+        {title && <span className="truncate">{title}</span>}
         <span className="font-mono text-xs text-base-content/40">{run.id.slice(0, 8)}</span>
         <span className={STATUS_BADGE[run.status] ?? "badge badge-xs"}>{run.status}</span>
         <span className="flex-1" />

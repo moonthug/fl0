@@ -95,8 +95,9 @@ export class Engine {
 
   start(flow: Flow, trigger: unknown, { parent, flowHash, whileOff, noCache }: StartOptions = {}): string {
     const runId = randomUUID()
+    const title = renderTemplate(flow.runTitle ?? "", { trigger, run: { id: runId } }).trim()
     this.flows.set(runId, current(flow))
-    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, ...(flowHash && { flowHash }), trigger, ...(parent && { parent }), ...(whileOff && { startedWhileOff: true as const }), ...(noCache && { noCache: true as const }) })
+    this.options.log.append({ kind: "run.started", runId, flowId: flow.id, flowVersion: flow.version, ...(flowHash && { flowHash }), trigger, ...(title && { title }), ...(parent && { parent }), ...(whileOff && { startedWhileOff: true as const }), ...(noCache && { noCache: true as const }) })
 
     return runId
   }

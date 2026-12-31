@@ -1,5 +1,6 @@
 import { Asterisk, CircleDot, Database, GitBranch, Plug, Scale, ShieldCheck, SquareTerminal, User, Workflow, type LucideIcon } from "lucide-react"
 import { TYPE_FILL } from "../nodes/typeFill.ts"
+import { typeName } from "../nodes/typeName.ts"
 
 const TYPE_ICON: Record<string, LucideIcon> = {
   trigger: Plug, agent: Asterisk, script: SquareTerminal, gate: ShieldCheck, decision: Scale, store: Database, human: User, subflow: Workflow, end: GitBranch,
@@ -12,7 +13,7 @@ export function TypeChip({ type, size = "sm" }: { type: string; size?: keyof typ
   const Icon = TYPE_ICON[type] ?? CircleDot
 
   return (
-    <span className={`flex ${SIZE[size].box} shrink-0 items-center justify-center rounded text-base-100 ${TYPE_FILL[type] ?? "bg-base-300"}`} title={type} aria-hidden>
+    <span className={`flex ${SIZE[size].box} shrink-0 items-center justify-center rounded text-base-100 ${TYPE_FILL[type] ?? "bg-base-300"}`} title={typeName(type)} aria-hidden>
       <Icon className={SIZE[size].icon} strokeWidth={2.5} />
     </span>
   )

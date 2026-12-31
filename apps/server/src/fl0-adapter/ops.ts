@@ -89,7 +89,7 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
           ...(days !== undefined && { since: now() - days * DAY_MS }),
         }, { limit })
 
-        return { runs: items.map(runShower(versions)), more: next !== undefined }
+        return { runs: items.map(runShower({ log, versions })), more: next !== undefined }
       },
     }),
 
@@ -156,7 +156,7 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
           }
         })
 
-        return { run: runShower(from.versions)(run), nodes }
+        return { run: runShower(from)(run), nodes }
       },
     }),
 

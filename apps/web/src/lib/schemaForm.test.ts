@@ -208,6 +208,7 @@ group("flowFields", () => {
     expect(fields.map(f => [f.group, f.key, f.kind])).toEqual([
       ["flow", "id", "text"],
       ["flow", "name", "text"],
+      ["flow", "runTitle", "template"],
       ["policy", "budgetUsd", "number"],
       ["policy", "maxAgents", "number"],
       ["policy", "maxRuns", "number"],

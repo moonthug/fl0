@@ -75,11 +75,14 @@ export function FieldEditor({ field, value, onCommit, check, issues = [], tall, 
 
 type WidgetProps = { id: string; raw: Raw; error?: string; change(next: Raw): void; field: Field; tall?: boolean; templates?: TemplateContext }
 
+// Templates that make one line, so their box starts one line high.
+const ONE_LINE = new Set(["branch", "runTitle"])
+
 function Widget({ id, raw, error, change, field, tall, templates }: WidgetProps) {
   switch (field.kind) {
     case "template":
       // The example first, then how to reach the run's values, which an empty box would otherwise say alone.
-      if (templates) return <TemplateEditor id={id} label={labelOf(field.key)} value={raw as string} context={templates} invalid={!!error} tall={tall} size={field.key === "branch" ? "grow" : "box"} hint={field.key === "branch" ? field.placeholder : field.placeholder ? `${field.placeholder}\n\n${DEFAULT_HINT}` : undefined} onChange={change} />
+      if (templates) return <TemplateEditor id={id} label={labelOf(field.key)} value={raw as string} context={templates} invalid={!!error} tall={tall} size={ONE_LINE.has(field.key) ? "grow" : "box"} hint={ONE_LINE.has(field.key) ? field.placeholder : field.placeholder ? `${field.placeholder}\n\n${DEFAULT_HINT}` : undefined} onChange={change} />
     // falls through: without a node to suggest from, a template is plain text.
     case "expression":
       // `each` was a one-line box, so it starts one line high.

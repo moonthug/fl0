@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react"
 import { FLOW_FORMAT, isSwitch, Node, portsOf, RUN_SOURCE, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
 import { portOfHandle } from "./ports.ts"
+import { typeName } from "../nodes/typeName.ts"
 
 // The fields each type needs beyond id, label and position; the schema fills in its own defaults.
 const REQUIRED: Record<NodeType, Record<string, unknown>> = {
@@ -41,9 +42,7 @@ export function uniqueId(base: string, taken: Iterable<string>): string {
 
 // The node the palette's `type` entry would create, so the palette shows that node's icon.
 export function draftNode(type: NodeType, id: string = type, x = 0, y = 0): FlowNode {
-  const label = type[0]!.toUpperCase() + type.slice(1)
-
-  return Node.parse({ id, label, x: Math.round(x), y: Math.round(y), type, ...REQUIRED[type] })
+  return Node.parse({ id, label: typeName(type), x: Math.round(x), y: Math.round(y), type, ...REQUIRED[type] })
 }
 
 // A node of `type` at (x, y) that passes the schema, with an id no node in `flow` has.
@@ -180,7 +179,7 @@ export function setEdgePoints(flow: Flow, id: string, points: readonly { x: numb
 }
 
 // The Flow's own fields; its nodes, edges and version change only through their own ops and a save.
-export type FlowPatch = Partial<Pick<Flow, "id" | "name" | "policy" | "workspace">>
+export type FlowPatch = Partial<Pick<Flow, "id" | "name" | "runTitle" | "policy" | "workspace">>
 
 export function updateFlow(flow: Flow, patch: FlowPatch): Flow {
   const changed = (Object.keys(patch) as (keyof FlowPatch)[]).some(k => JSON.stringify(patch[k]) !== JSON.stringify(flow[k]))

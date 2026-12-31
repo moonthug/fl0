@@ -6,6 +6,7 @@ import { GLYPH, STATE_BADGE } from "../lib/diffStyle.ts"
 import { shown } from "./CompareCanvas.tsx"
 import { nodeIn, NodeName } from "./NodeName.tsx"
 import { TextDiff } from "./TextDiff.tsx"
+import { typeName } from "../nodes/typeName.ts"
 
 type Props = { diff: FlowDiff; before: Flow; after: Flow; beforeLabel: string; afterLabel: string }
 
@@ -54,7 +55,7 @@ type Row = { id: string; state: "added" | "removed" | "changed"; subject: React.
 function ChangeTable({ diff, before, after, beforeLabel, afterLabel }: Props) {
   const [open, setOpen] = useState<string>()
   const named = (id: string) => <NodeName {...(nodeIn(after)(id) ?? nodeIn(before)(id) ?? { label: id })} />
-  const node = (n: FlowNode) => <span className="flex items-center gap-1"><NodeName label={n.label} type={n.type} node={n} /><span className="opacity-60">{n.type}</span></span>
+  const node = (n: FlowNode) => <span className="flex items-center gap-1"><NodeName label={n.label} type={n.type} node={n} /><span className="opacity-60">{typeName(n.type)}</span></span>
   const edge = (e: FlowEdge) => <span>{named(e.from)}{e.port ? ` ${e.port}` : ""} → {named(e.to)}</span>
   const edgeByKey = keyedEdges(after)
 

@@ -301,11 +301,22 @@ describe("runs", () => {
       writeFileSync(join(dir, "review.json"), JSON.stringify(subflow()))
       writeFileSync(join(dir, "uses.json"), JSON.stringify(user))
       const listed = (await (await app.request("/api/flows")).json()) as Record<string, unknown>[]
-      expect(listed.find(f => f.id === "demo")).toMatchObject({ kind: "flow" })
+      expect(listed.find(f => f.id === "demo")).toMatchObject({ kind: "flow", version: 1 })
       expect(listed.find(f => f.id === "demo")).not.toHaveProperty("usedBy")
       expect(listed.find(f => f.id === "review")).toMatchObject({
         kind: "subflow", inputs: [{ key: "sha", type: "string", required: true }], outputs: [{ key: "sha", type: "string" }], usedBy: ["uses"],
       })
+    })
+
+    it("is listed with the agents that resume their session, and a Flow with none without the field", async () => {
+      const agent = (id: string, session: string) => ({ id, type: "agent", label: `Agent ${id}`, prompt: "Go", session, output: {}, x: 0, y: 0 })
+      const nodes = [subflow().nodes[0], agent("a", "resume"), agent("b", "fresh"), agent("c", "resume"), subflow().nodes[1]]
+      const edges = [["start", "a"], ["a", "b"], ["b", "c"], ["c", "done"]].map(([from, to]) => ({ id: `${from}-${to}`, from, to }))
+      writeFileSync(join(dir, "review.json"), JSON.stringify(subflow({ nodes, edges })))
+      const listed = (await (await app.request("/api/flows")).json()) as Record<string, unknown>[]
+
+      expect(listed.find(f => f.id === "review")).toMatchObject({ resuming: ["Agent a", "Agent c"] })
+      expect(listed.find(f => f.id === "demo")).not.toHaveProperty("resuming")
     })
 
     it("starts with its inputs to test it, but not when it works in its parent's workspace", async () => {

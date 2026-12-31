@@ -14,6 +14,7 @@ import { NodeLimits } from "./NodeLimits.tsx"
 import { nodeIn, NodeText, type NodeOf } from "./NodeName.tsx"
 import { NodePanel } from "./NodePanel.tsx"
 import { NODE_TYPES, NodeRow, Picker, RowHeadings, type RowLine } from "./LogRows.tsx"
+import { typeName } from "../nodes/typeName.ts"
 
 // What a Run's Logs tab filters by, kept in the URL.
 export type RunLogsFilter = Pick<LogsFilter, "level" | "q" | "nodeType">
@@ -152,7 +153,7 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-base-300 px-4 py-2">
         <Picker label="Level" value={level} all="everything" options={[["warn", "warnings and failures"], ["fail", "failures only"]]} onChange={value => change({ level: value as LogsFilter["level"] })} />
-        <Picker label="Node type" value={nodeType} options={NODE_TYPES.map(t => [t, t])} onChange={value => change({ nodeType: value })} />
+        <Picker label="Node type" value={nodeType} options={NODE_TYPES.map(t => [t, typeName(t)])} onChange={value => change({ nodeType: value })} />
         <label className="input input-sm w-64">
           <Search className="size-4 opacity-50" aria-hidden />
           <input ref={search} type="search" aria-label="Search" placeholder="search…" defaultValue={q} onKeyDown={e => e.key === "Enter" && setQ(e.currentTarget.value.trim() || undefined)} onBlur={e => setQ(e.currentTarget.value.trim() || undefined)} />
