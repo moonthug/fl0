@@ -13,6 +13,8 @@ import { sendAnswer } from "./HumanQuestions.tsx"
 import { NodeLimits } from "./NodeLimits.tsx"
 import { nodeIn, NodeText, type NodeOf } from "./NodeName.tsx"
 import { NodePanel } from "./NodePanel.tsx"
+import { latestChildren } from "../lib/childRuns.ts"
+import { SubflowNote } from "./SubflowNote.tsx"
 import { NODE_TYPES, NodeRow, Picker, RowHeadings, type RowLine } from "./LogRows.tsx"
 import { typeName } from "../nodes/typeName.ts"
 
@@ -149,6 +151,15 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   const trigger = runTrigger(events)
   const questions = pendingQuestions({ [run.id]: events as RunEventLite[] })
 
+  // A subflow's row says what its child Run is doing; a finished child is read only once its row is open.
+  const subflowNote = (node: RowLine) => {
+    if (node.type !== "subflow") return undefined
+    const children = latestChildren(events, node.nodeId)
+    if (!children.length) return undefined
+
+    return <SubflowNote children={children} live={live} on={node.nodeId === open} fallback={node.reason && <NodeText text={node.reason} nodeOf={nodeOf} />} />
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-base-300 px-4 py-2">
@@ -169,7 +180,7 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
             const question = questions.find(x => x.nodeId === node.nodeId)
 
             return (
-              <NodeRow key={node.nodeId} runId={run.id} node={node} nodeOf={nodeOf} picked={chosen ? chosen.picked === true && node.nodeId === chosen.id : node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => { const id = node.nodeId === open ? undefined : node.nodeId; setTraced(undefined); setChosen({ id }); onOpen(id) }}>
+              <NodeRow key={node.nodeId} runId={run.id} node={node} nodeOf={nodeOf} note={subflowNote(node)} picked={chosen ? chosen.picked === true && node.nodeId === chosen.id : node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => { const id = node.nodeId === open ? undefined : node.nodeId; setTraced(undefined); setChosen({ id }); onOpen(id) }}>
                 {/* Keyed by the question, so an answer typed for one never carries over to the next pass's. */}
                 {question && <NodeQuestion key={`${question.nodeId}/${question.until}/${question.question}`} q={question} />}
                 {limits?.nodes[node.nodeId] && (

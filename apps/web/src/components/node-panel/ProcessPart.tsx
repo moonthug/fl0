@@ -1,7 +1,9 @@
 import { Search } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { elapsed, filterCounts, filterRows, firstErrorIndex, FILTERS, foldRows, footerStats, processRows, sinceStart, type Attempt, type AttemptLogEntry, type Filter, type Row, type Shown, type ToolRow } from "../../lib/attempts.ts"
-import { nodeLink } from "../../lib/route.ts"
+import { formatRoute, nodeLink } from "../../lib/route.ts"
+
+const CHILD_BADGE = { running: "badge badge-info badge-xs", succeeded: "badge badge-success badge-xs", failed: "badge badge-error badge-xs", stopped: "badge badge-ghost badge-xs" }
 import type { TypeParts } from "../NodePanel.tsx"
 
 // entries is the attempt's log as read so far, its later pages included; following says the Node is still going.
@@ -148,6 +150,17 @@ function ShownRow({ row, startedAt, isFirstError, errorRow }: RowProps) {
 
 function RowBody({ row }: { row: Exclude<Shown, { kind: "reads" }> }) {
   switch (row.kind) {
+    case "child":
+      return (
+        <>
+          <span className="opacity-50" aria-hidden>↳</span>
+          <div className="flex items-center gap-2 text-xs">
+            <span className="font-mono opacity-70">item {row.entry.index + 1} of {row.entry.total}</span>
+            <span className={CHILD_BADGE[row.entry.status]}>{row.entry.status}</span>
+            <a className="link link-hover font-mono" href={formatRoute({ page: "runs", runId: row.entry.runId })}>Open its Run →</a>
+          </div>
+        </>
+      )
     case "text":
       return <><span className="text-primary" aria-hidden>{"\u2733\uFE0E"}</span><p className="whitespace-pre-wrap">{row.entry.text}</p></>
     case "output":

@@ -1,0 +1,76 @@
+import { renderToStaticMarkup } from "react-dom/server"
+import { expect, it, vi } from "vitest"
+import type { Step } from "../lib/childRuns.ts"
+import type { ChildRunView } from "../lib/useChildRun.ts"
+import { NodeRow } from "./LogRows.tsx"
+import { SubflowNote } from "./SubflowNote.tsx"
+
+const views = vi.hoisted(() => ({} as Record<string, ChildRunView & { inner?: string }>))
+const followed = vi.hoisted(() => [] as string[])
+vi.mock("../lib/useChildRun.ts", () => ({
+  useChildRun: (id: string, on: boolean) => { if (on) followed.push(id); return views[id] },
+  innerChild: (v: { inner?: string }) => v.inner,
+}))
+
+const NOW = Date.parse("2027-01-01T10:10:00Z")
+vi.useFakeTimers({ now: NOW, toFake: ["Date"] })
+const step = (nodeId: string, state: Step["state"], extra: Partial<Step> = {}): Step => ({ nodeId, label: nodeId, type: "script", state, visits: 1, lines: [], startedAt: "2027-01-01T10:09:00Z", ...extra })
+const view = (steps: Step[], status = "running", inner?: string) => ({ events: [], status, steps, replayed: true, ...(inner && { inner }) })
+const kid = (runId: string, status: "running" | "succeeded" | "failed", index = 0, total = 1) => ({ index, total, runId, status })
+const note = (children: ReturnType<typeof kid>[], on = false, live = true) => renderToStaticMarkup(
+  <NodeRow runId="p" picked={false} node={{ nodeId: "b", label: "Build and test", type: "subflow", state: "running", costUsd: 0, attempts: 1 }} note={<SubflowNote children={children} live={live} on={on} fallback="the reason" />} />,
+)
+const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+
+it("names the child's running Node, its newest line and how long ago, with no live region on the ticking text", () => {
+  views.c = view([step("prep", "finished"), step("Build", "running", { lines: ["Edit src/export/csv.ts"], lastLineAt: "2027-01-01T10:09:56Z" })])
+  const html = note([kid("c", "running")])
+  expect(text(html)).toContain("Build Edit src/export/csv.ts 4s")
+  expect(html).toContain('aria-label="Build is running: Edit src/export/csv.ts"')
+  expect(html).not.toContain("aria-live")
+})
+
+it("names the Node alone before its first line", () => {
+  views.c = view([step("Build", "running", { startedAt: "2027-01-01T10:09:58Z" })])
+  expect(text(note([kid("c", "running")]))).toContain("Build")
+})
+
+it("says a quiet step has had no output, and when it stops", () => {
+  views.c = view([step("Test", "running", { startedAt: "2027-01-01T10:01:10Z", limitSec: 1800 })])
+  expect(text(note([kid("c", "running")]))).toContain("No output for 8m 50s · stops at 30m")
+})
+
+it("follows a Subflow inside a Subflow to the Node doing the work", () => {
+  views.outer = view([step("fix", "running", { label: "Fix lint", type: "subflow" })], "running", "inner")
+  views.inner = view([step("build", "running", { label: "Build", lines: ["tsc"], lastLineAt: "2027-01-01T10:09:59Z" })])
+  expect(text(note([kid("outer", "running")]))).toContain("Fix lint › Build tsc")
+})
+
+it("says the child waits on a person, in the warning colour, linking to its question", () => {
+  views.w = view([step("Ask", "waiting")], "waiting")
+  const html = note([kid("w", "running")])
+  expect(html).toMatch(/<a class="link truncate text-warning" href="[^"]*w[^"]*node=Ask/)
+  expect(text(html)).toContain("Ask is waiting on you")
+})
+
+it("names the step that failed in the error colour, and says nothing after a success", () => {
+  views.f = view([step("Build", "finished"), step("Typecheck", "failed", { reason: "exit 1" })], "failed")
+  expect(note([kid("f", "failed")], true, false)).toMatch(/text-error[^>]*title="Typecheck failed: exit 1"/)
+  views.s = view([step("Build", "finished")], "succeeded")
+  expect(text(note([kid("s", "succeeded")], true, false))).toBe("Build and test")
+})
+
+it("counts several children, and follows none of a finished Run until its row opens", () => {
+  followed.length = 0
+  expect(text(note([kid("a", "succeeded", 0, 5), kid("b", "failed", 1, 5), kid("c", "running", 2, 5), kid("d", "running", 3, 5)]))).toContain("2 of 5 · 2 running · 1 queued")
+  expect(text(note([kid("f", "failed")], false, false))).toContain("the reason")
+  expect(followed).toEqual([])
+})
+
+it("names a running child's Node on the Runs list's line", async () => {
+  const { RunningNode } = await import("./SubflowNote.tsx")
+  views.r = view([step("Build", "running", { lines: ["x"], lastLineAt: "2027-01-01T10:09:59Z" })])
+  expect(text(renderToStaticMarkup(<RunningNode runId="r" fallback="running" />))).toBe("Build")
+  views.r = view([])
+  expect(text(renderToStaticMarkup(<RunningNode runId="r" fallback="running" />))).toBe("running")
+})

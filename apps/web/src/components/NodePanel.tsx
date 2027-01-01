@@ -9,6 +9,7 @@ import { typeName } from "../nodes/typeName.ts"
 import { InputPart } from "./node-panel/InputPart.tsx"
 import { OutputPart } from "./node-panel/OutputPart.tsx"
 import { ProcessPart } from "./node-panel/ProcessPart.tsx"
+import { SubflowProcess } from "./node-panel/SubflowProcess.tsx"
 
 // What each part holds per Node type, after the design's table; a type leaves out what it doesn't record.
 export type TypeParts = { tokens?: boolean; exitCode?: boolean; schema?: boolean; instant?: boolean; process: string }
@@ -20,6 +21,8 @@ const BY_TYPE: Record<string, TypeParts> = {
   decision: { instant: true, process: "Instant: a Decision reads its rule and goes." },
   human: { process: "Nothing logged yet." },
 }
+// What a type's Process shows, for drawing a child Run's step as its own Node's Process is.
+export const partsOf = (type: string) => BY_TYPE[type] ?? OTHER
 const OTHER: TypeParts = { process: "Nothing logged." }
 
 const PARTS: { part: Part; label: string; glyph: string }[] = [
@@ -188,7 +191,8 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
       {failure}
       <div role="tabpanel" aria-label={PARTS.find(p => p.part === part)!.label}>
         {part === "input" && <InputPart attempt={attempt} previous={attempts[index - 1]} onTrace={onTrace} canTrace={canTrace} trigger={trigger} nodeOf={nodeIn(flow)} />}
-        {part === "process" && <ProcessPart key={`${index}:${attempt.attempt}`} nodeId={nodeId} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} error={log.error} onRetry={log.retry} following={following} parts={parts} budgetUsd={budgetUsd} />}
+        {part === "process" && type === "subflow" && <SubflowProcess key={`${index}:${attempt.attempt}`} entries={log.entries} />}
+        {part === "process" && type !== "subflow" && <ProcessPart key={`${index}:${attempt.attempt}`} nodeId={nodeId} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} error={log.error} onRetry={log.retry} following={following} parts={parts} budgetUsd={budgetUsd} />}
         {part === "output" && <OutputPart attempt={attempt} node={node} flow={flow} parts={parts} />}
         {part === "output" && outputExtra}
       </div>

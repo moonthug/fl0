@@ -1,4 +1,5 @@
 import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, CornerLeftUp, GitCompareArrows, Inbox, LoaderCircle, RefreshCw, RotateCcw, Search, SearchX, Workflow, X, type LucideIcon } from "lucide-react"
+import { RunningNode } from "./SubflowNote.tsx"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { cronText } from "../lib/flowStats.ts"
 import { clockTime, flowsOf, groupRuns, isActive, matchesRun, roundName, runDurationMs, shortId, subflowsOf, timeAgo, toneOf, type Family, type Subflow, type Tone } from "../lib/runList.ts"
@@ -383,7 +384,9 @@ function SubflowLine({ subflow: { key, rounds, items }, name, blocks, selected, 
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         <Workflow className="size-3.5 shrink-0 text-base-content/50" aria-hidden />
         <span className="min-w-12 truncate text-base-content/90" title={name}>{name}</span>
-        <span className={`ml-auto truncate ${point ? "min-w-0" : "max-w-40 shrink-0"} ${TONE_TEXT[toneOf(run)]}`} title={outcome}>{outcome}</span>
+        {!point && (run.status === "running" || run.status === "waiting")
+          ? <RunningNode runId={run.id} fallback={outcome} className={`ml-auto max-w-40 shrink-0 truncate ${TONE_TEXT[toneOf(run)]}`} />
+          : <span className={`ml-auto truncate ${point ? "min-w-0" : "max-w-40 shrink-0"} ${TONE_TEXT[toneOf(run)]}`} title={outcome}>{outcome}</span>}
         {point && <span className="shrink-0 text-base-content/60 tabular-nums">{figures(point, now).join(" · ")}</span>}
       </span>
       <span className="flex shrink-0 items-center gap-[3px]" style={{ width: blocks * BLOCK }} onMouseLeave={() => setPointed(undefined)}>

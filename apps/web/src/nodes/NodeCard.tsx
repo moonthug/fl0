@@ -12,6 +12,7 @@ import { NodeShape } from "./NodeShape.tsx"
 import { CORNER, PIP_RADIUS, ROW, TIMEOUT_AT, face, fit, nodeSize, pipAt, rowTop, shapeOf, sideInset, type Size, type ShapeKind } from "./shapes.ts"
 import { ResumeBadge } from "./ResumeBadge.tsx"
 import { subtitle } from "./subtitle.ts"
+import { SubflowLive } from "./SubflowLive.tsx"
 import { typeName } from "./typeName.ts"
 
 const percent = (share: number) => `${share * 100}%`
@@ -52,6 +53,8 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
   const shown = run && runState(node, run)
   // On a Run, a subflow with each counts its child Runs where its subtitle was.
   const sub = shown?.progress ? progressText(shown.progress) : node.type === "end" && untouched ? undefined : subtitle(node, subflow)
+  // A running subflow shows what its child Run is doing in place of the count.
+  const live = node.type === "subflow" && shown?.status.kind === "running" && shown.progress?.children.some(c => c.status === "running") ? shown.progress : undefined
   const failed = shown ? shown.status.kind === "failed" : !untouched && node.type === "end" && node.outcome === "failed"
   const catalog = useCatalog()
   const kind = shapeOf(node)
@@ -83,7 +86,7 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
         ) : (
           <>
             <h3 title={node.label} className={`${clamp} text-[13px] leading-[15px] font-semibold break-words text-base-content`}>{node.label}</h3>
-            {sub ? <span className="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]">{sub}</span> : (
+            {live ? <SubflowLive progress={live} /> : sub ? <span className="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]">{sub}</span> : (
               <div className="flex items-center gap-1 overflow-hidden whitespace-nowrap">
                 <span className={TYPE_WORD[node.type]}>{typeName(kind === "switch" ? "switch" : node.type)}</span>
                 {skills.map(s => <span key={s} className="inline-flex h-[14px] items-center rounded-[4px] bg-[#2a2a32] px-1 text-[10px] text-[#cfd2ff]">{s}</span>)}

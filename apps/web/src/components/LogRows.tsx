@@ -71,10 +71,12 @@ type NodeRowProps = {
   onToggle?(): void
   // Names the Node a reason opens with.
   nodeOf?: NodeOf
+  // What the Note column says in place of the reason, such as a subflow's child Run at work.
+  note?: ReactNode
   children?: ReactNode
 }
 
-export function NodeRow({ runId, node, picked, expandable = false, open: shown, onToggle, nodeOf, children }: NodeRowProps) {
+export function NodeRow({ runId, node, picked, expandable = false, open: shown, onToggle, nodeOf, note, children }: NodeRowProps) {
   const [own, setOwn] = useState(picked)
   const open = shown ?? own
   const [full, setFull] = useState<string>()
@@ -107,7 +109,7 @@ export function NodeRow({ runId, node, picked, expandable = false, open: shown, 
         <Cell name="tries" className="text-right text-warning">{node.attempts > 1 ? `×${node.attempts}` : ""}</Cell>
         {/* "out" is the only way out most Nodes have, so it stays quiet and a branch stands out. */}
         <Cell name="exit" className={`truncate pl-2 ${node.port === "out" ? "text-base-content/40" : ""}`}>{node.port}</Cell>
-        <span className={failed ? "text-error" : "text-base-content/60"}>{node.reason && <NodeText text={node.reason} nodeOf={nodeOf} />}</span>
+        <span className={`min-w-0 ${failed ? "text-error" : "text-base-content/60"}`}>{note ?? (node.reason && <NodeText text={node.reason} nodeOf={nodeOf} />)}</span>
       </button>
       {expandable && open && <div className="mb-2 flex flex-col gap-3 rounded-box border border-base-300 bg-base-200 p-3">{children}</div>}
       {!expandable && failed && open && (node.output || full) && (
