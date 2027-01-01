@@ -711,13 +711,14 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
       expect(worktrees()).toEqual([`worktree ${repo}`])
     })
 
-    it("records the stack the Run is built on, with the blocker's head", async () => {
+    it("records the stack the Run is built on in its trigger data, with the blocker's head", async () => {
       const tip = pushToBlocker("a.txt")
       const e = engine()
-      const runId = e.start(stacked, onA)
+      const runId = e.start(flow("echo '{{trigger.stack.on}} {{trigger.stack.pr}} {{trigger.stack.branch}} {{trigger.stack.sha}}'", stacked.workspace), onA)
 
       expect((await e.run(runId)).status).toBe("succeeded")
       expect(ofKind(runId, "workspace.opened")[0]!.stack).toEqual({ on: "FL0-1", pr: 1, branch: "fl0/fl0-1", sha: tip })
+      expect(stdout(runId)).toBe(`FL0-1 1 fl0/fl0-1 ${tip}`)
     })
   })
 
