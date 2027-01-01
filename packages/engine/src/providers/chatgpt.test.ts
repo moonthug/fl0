@@ -39,6 +39,9 @@ const finished = (output: unknown, usage: Record<string, number> = { input_token
 
 const apiKeyEnv = { OPENAI_API_KEY: "sk-test-not-real" }
 
+// Codex reports a command as `bash -lc '<command>'`, with each `'` inside written as `'"'"'`.
+const wrapped = (command: string) => `bash -lc '${command.replaceAll("'", `'"'"'`)}'`
+
 function request(over: Partial<RunnerRequest> = {}): RunnerRequest {
   return {
     prompt: "Review the diff", tools: ["Read", "Glob", "Grep"], skills: [], cwd: mkdtempSync(join(tmpdir(), "fl0-codex-")),
@@ -150,6 +153,37 @@ describe("ChatGptRunner", () => {
       ["bash -lc 'git commit -m x'"], ["bash -lc 'ls && touch x'"], ["bash -lc 'echo $(touch x)'"],
     ])("may not run %s", async command => {
       const codex = fakeCodex([{ type: "item.started", item: { id: "i1", type: "command_execution", command } }, ...finished({ summary: "x" })])
+      const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+      expect(result).toMatchObject({ kind: "failed", cause: "agent:tool_denied" })
+    })
+
+    it.each([
+      [`echo "'"'x' ; rm b ; echo \\'x`], [`echo A ; rm b ; echo B`], [`sed -\\\ni s/a/b/ f`], [`cat "a$(rm b)"`],
+    ])("may not run %s, wrapped the way Codex reports it", async command => {
+      const codex = fakeCodex([{ type: "item.started", item: { id: "i1", type: "command_execution", command: wrapped(command) } }, ...finished({ summary: "x" })])
+      const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+      expect(result).toMatchObject({ kind: "failed", cause: "agent:tool_denied" })
+    })
+
+    it.each([
+      [`rg 'a;b' src`],
+      [`ls docs/adr flows packages; cat docs/adr/0025*; rg -n "message|steer|store|join" GLOSSARY.md docs/adr | head -35`],
+      [`rg -n 'foo$' src`],
+    ])("may read with %s, wrapped the way Codex reports it, and logs the command bash runs", async command => {
+      const codex = fakeCodex([
+        { type: "item.completed", item: { id: "i1", type: "command_execution", command: wrapped(command), aggregated_output: "", exit_code: 0 } },
+        ...finished({ summary: "read" }),
+      ])
+      const { result, log } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
+
+      expect(result.kind).toBe("finished")
+      expect(log).toContainEqual({ kind: "tool", id: "i1", tool: "Bash", input: command })
+    })
+
+    it("may not run a wrapped command that bash would expand before it runs", async () => {
+      const codex = fakeCodex([{ type: "item.started", item: { id: "i1", type: "command_execution", command: `bash -lc "cat $(rm b)"` } }, ...finished({ summary: "x" })])
       const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }))
 
       expect(result).toMatchObject({ kind: "failed", cause: "agent:tool_denied" })
@@ -382,6 +416,8 @@ describe("isReadOnly", () => {
     `"rm" b`,
     `cat a # '\nrm b # '`,
     `cat a #; rm b`,
+    `sed -\\\ni s/a/b/ f`,
+    `sed "-\\\ni" s/a/b/ f`,
     `sed -i s/a/b/ f`,
     `find . -delete`,
     `git push`,
