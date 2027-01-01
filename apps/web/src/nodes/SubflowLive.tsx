@@ -83,7 +83,10 @@ export function SubflowLive({ progress, children }: { progress: SubflowProgress;
     return (
       // Focus reaches the line, and shows the peek as hovering the Node (its group/live) does; the ticking time is hidden from screen readers.
       <>
-        {children(<span className={`${LINE} rounded outline-none focus-visible:ring-2 focus-visible:ring-base-content/40`} tabIndex={0}>{name}<span aria-hidden>{time}</span></span>)}
+        {children(line?.waiting
+          // A child waiting on a person says so, and links to its question, rather than ticking as if busy.
+          ? <a className="nodrag nopan link link-hover truncate font-mono text-[10.5px] leading-[14px] text-warning" href={line.questionLink}>{line.path.join(" › ")} is waiting</a>
+          : <span className={`${LINE} rounded outline-none focus-visible:ring-2 focus-visible:ring-base-content/40`} tabIndex={0}>{name}<span aria-hidden>{time}</span></span>)}
         <Bar parts={view.steps.map(s => s.state)} label={`${view.steps.filter(s => s.state === "finished").length} of ${view.steps.length} steps`} />
         {step && step.recent.length > 0 && <Peek step={step} steps={view.steps} runId={runId} now={now} />}
       </>

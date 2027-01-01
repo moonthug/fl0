@@ -46,3 +46,10 @@ it("says 2 of 5 with a part per child Run", () => {
   expect(text(line)).toBe("2 of 5")
   expect(parts(card)).toEqual(["succeeded", "failed", "running", "queued", "queued"])
 })
+
+it("says a child waiting on a person is waiting, in the warning colour, linking to its question", () => {
+  views.w = { events: [], status: "waiting", replayed: true, steps: [step("Prepare", "finished"), step("Ask", "waiting", { type: "human" })] }
+  const { line } = draw({ done: 0, total: 1, failed: 0, children: [{ index: 0, runId: "w", status: "running" }] })
+  expect(text(line)).toBe("Ask is waiting")
+  expect(line).toMatch(/<a [^>]*class="[^"]*text-warning[^"]*"[^>]*href="[^"]*w[^"]*node=Ask"|<a [^>]*href="[^"]*w[^"]*node=Ask"[^>]*class="[^"]*text-warning/)
+})
