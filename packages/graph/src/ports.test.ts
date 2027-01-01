@@ -191,7 +191,9 @@ const expected: Record<string, Record<string, Row>> = {
     "reply-fixed-end-published": { port: "out" },
   },
   "pr-review.json": {
-    "start-score": { port: "out" },
+    "start-read-pr": { port: "out" },
+    "read-pr-fetch": { port: "out" },
+    "fetch-score": { port: "out" },
     "review-post": { port: "out" },
     "post-review-ok": { port: "out" },
     "review-pass": { port: "yes" },

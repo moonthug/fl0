@@ -97,7 +97,7 @@ describe("the bug-to-pr Flow", () => {
     const after = (id: string) => ran.slice(ran.indexOf(id) + 1)
 
     expect(result.status).toBe("succeeded")
-    expect(after("pr").slice(0, 4)).toEqual(["reply-fixed", "score", "model", "review"])
+    expect(after("pr").slice(0, 4)).toEqual(["reply-fixed", "read-pr", "fetch-base", "score"])
     expect(ran.indexOf("ready-pr")).toBeGreaterThan(ran.indexOf("post-code"))
     expect(after("ready-pr")).toEqual(expect.arrayContaining(["ask-review", "board-review"]))
   })
