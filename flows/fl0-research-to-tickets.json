@@ -1,0 +1,847 @@
+{
+  "id": "fl0-research-to-tickets",
+  "name": "FL0 research to tickets",
+  "description": "Asks a person about each research ticket in Todo, and breaks the ones they progress into tickets in the same initiative, with designs to pick from when the UI changes.",
+  "version": 1,
+  "format": 3,
+  "policy": {
+    "budgetUsd": 20,
+    "minNodeUsd": 1,
+    "guard": [
+      "git push",
+      "\\bgh "
+    ],
+    "protect": [
+      "flows/**",
+      "library/**",
+      "packages/engine/src/guard*.ts",
+      "packages/engine/src/executors/agent.ts"
+    ]
+  },
+  "workspace": {
+    "type": "worktree",
+    "branch": "fl0/research-{{trigger.issue.key}}"
+  },
+  "nodes": [
+    {
+      "id": "ready",
+      "label": "Next research ticket in Todo",
+      "x": 0,
+      "y": 0,
+      "join": "any",
+      "type": "trigger",
+      "source": "adapter",
+      "adapter": "itsaplan",
+      "event": "issue.queue",
+      "config": {
+        "project": "FL0",
+        "type": "Research",
+        "concurrency": "1"
+      }
+    },
+    {
+      "id": "ask",
+      "label": "Take it further?",
+      "x": 320,
+      "y": 0,
+      "join": "any",
+      "type": "human",
+      "channels": [
+        {
+          "type": "rocketchat",
+          "room": "#fl0"
+        },
+        {
+          "type": "itsaplan",
+          "key": "{{trigger.issue.key}}"
+        }
+      ],
+      "question": "Research {{trigger.issue.key}}: **{{trigger.issue.title}}**\n\n{{trigger.issue.description}}\n\nTake it further?\n\n- **progress**: an agent breaks it into tickets, with designs to pick from if it changes the UI\n- **skip**: back to the Backlog for now\n- **decline**: archived as not progressed, and its initiative canceled",
+      "options": {
+        "kind": "form",
+        "fields": [
+          {
+            "name": "next",
+            "label": "What next?",
+            "choices": [
+              "progress",
+              "skip",
+              "decline"
+            ]
+          }
+        ]
+      },
+      "timeoutMin": 4320
+    },
+    {
+      "id": "choice",
+      "label": "Which?",
+      "x": 640,
+      "y": 0,
+      "join": "any",
+      "type": "decision",
+      "mode": "switch",
+      "cases": [
+        {
+          "id": "progress",
+          "when": "nodes.ask.output.answer.next = \"progress\""
+        },
+        {
+          "id": "decline",
+          "when": "nodes.ask.output.answer.next = \"decline\""
+        }
+      ]
+    },
+    {
+      "id": "skip",
+      "label": "Back to the Backlog",
+      "x": 960,
+      "y": 200,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "state": "backlog",
+        "from": "Todo"
+      }
+    },
+    {
+      "id": "end-skipped",
+      "label": "Skipped",
+      "x": 1280,
+      "y": 200,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "{{trigger.issue.key}} is back in the Backlog; move it to Todo to be asked again"
+    },
+    {
+      "id": "not-progressed",
+      "label": "Label it not progressed",
+      "x": 960,
+      "y": 400,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "label",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "add": "not-progressed"
+      }
+    },
+    {
+      "id": "cancel-initiative",
+      "label": "Cancel its initiative",
+      "x": 1280,
+      "y": 400,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "setInitiativeStatus",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "status": "canceled"
+      }
+    },
+    {
+      "id": "archive",
+      "label": "Archive the ticket",
+      "x": 1600,
+      "y": 400,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "archiveIssue",
+      "args": {
+        "key": "{{trigger.issue.key}}"
+      }
+    },
+    {
+      "id": "end-declined",
+      "label": "Declined",
+      "x": 1920,
+      "y": 400,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "{{trigger.issue.key}} was declined by {{nodes.ask.output.by}}"
+    },
+    {
+      "id": "start",
+      "label": "Ticket to In Progress",
+      "x": 960,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "column": "In Progress"
+      }
+    },
+    {
+      "id": "initiative",
+      "label": "Its initiative is active",
+      "x": 1280,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "setInitiativeStatus",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "status": "active",
+        "create": "true"
+      }
+    },
+    {
+      "id": "board",
+      "label": "Read the board",
+      "x": 1600,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "listIssues",
+      "args": {
+        "project": "FL0"
+      }
+    },
+    {
+      "id": "plan",
+      "label": "Break it into tickets",
+      "x": 1920,
+      "y": 0,
+      "join": "any",
+      "type": "agent",
+      "model": "claude-opus-5-5",
+      "skills": [],
+      "tools": [
+        "Read",
+        "Glob",
+        "Grep"
+      ],
+      "prompt": "You break a piece of research on fl0 into tickets to build. fl0 is the repo in your working directory: an engine and canvas for Flows. Read AGENTS.md, GLOSSARY.md and the ADRs that bear on it, then enough of the code to know what each ticket would touch. Change nothing.\n\nThe research, {{trigger.issue.key}}: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on it, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nThe board, to avoid repeating a ticket and to find what this waits for:\n{{nodes.board.output.issues}}\n\nWrite the fewest tickets that deliver it, ten at most. Each is a thin slice that works on its own once merged, small enough for one pull request, and is built by an agent that sees only that ticket: say what to build, where it applies and what it leaves out, and end the description with a line `**Done when:** ...` a reviewer can check. Every feature must reach the canvas, so include the UI, in the same slice where you can. Put them in the order to build them.\n\nFor each ticket give:\n- `title`: what changes.\n- `what`: the same in one short sentence, for the person deciding.\n- `description`: in Markdown, as above.\n- `labels`: the areas it touches.\n- `ui`: true when it changes what a person sees on the canvas.\n- `blockedBy`: only what it can't be built without: `#0` for the first ticket of your list (an earlier one only), or the key of a ticket on the board. Empty when nothing.\n- `delegate`: `fl0-bot`, unless it has to change `flows/` or `library/`, which a person does by hand: then leave it out and say so in the description.\n\n`design` says whether a person should choose how it looks first. `needed` is true when a ticket adds or changes something visible that could reasonably look more than one way, and false for engine work or a UI change with one obvious form. `brief` then says what has to be designed, for whom, and which screen it sits on; otherwise it is empty.\n\n`summary` tells the person, in two or three plain sentences, how you split it and why.",
+      "output": {
+        "type": "object",
+        "required": [
+          "summary",
+          "design",
+          "tickets"
+        ],
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "design": {
+            "type": "object",
+            "required": [
+              "needed",
+              "brief"
+            ],
+            "properties": {
+              "needed": {
+                "type": "boolean"
+              },
+              "brief": {
+                "type": "string"
+              }
+            }
+          },
+          "tickets": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 10,
+            "items": {
+              "type": "object",
+              "required": [
+                "title",
+                "what",
+                "description",
+                "labels",
+                "ui",
+                "blockedBy"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "what": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "labels": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "engine",
+                      "canvas",
+                      "adapters",
+                      "infra"
+                    ]
+                  }
+                },
+                "ui": {
+                  "type": "boolean"
+                },
+                "blockedBy": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^(#[0-9]|[A-Z]+[0-9]*-[0-9]+)$"
+                  }
+                },
+                "delegate": {
+                  "type": "string",
+                  "enum": [
+                    "fl0-bot"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "maxTurns": 80,
+      "budgetUsd": 5,
+      "session": "fresh"
+    },
+    {
+      "id": "ui",
+      "label": "Does a person choose the look?",
+      "x": 2240,
+      "y": 0,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.plan.output.design.needed = true"
+    },
+    {
+      "id": "install",
+      "label": "Install",
+      "x": 2560,
+      "y": -240,
+      "join": "any",
+      "type": "script",
+      "shell": "sh",
+      "script": "pnpm install --frozen-lockfile",
+      "timeoutSec": 600
+    },
+    {
+      "id": "round",
+      "label": "This round's folder",
+      "x": 2880,
+      "y": -240,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "\"round-\" & $string((edges.redesign.traversals ? edges.redesign.traversals : 0) + 1)"
+    },
+    {
+      "id": "design",
+      "label": "Draw three designs",
+      "x": 3200,
+      "y": -240,
+      "join": "any",
+      "type": "agent",
+      "model": "claude-opus-5-5",
+      "skills": [],
+      "tools": [
+        "Read",
+        "Write",
+        "Edit",
+        "Glob",
+        "Grep",
+        "Bash"
+      ],
+      "prompt": "You design a change to fl0's canvas, for a person to choose from. Read AGENTS.md and GLOSSARY.md, then the components and `apps/web/src/app.css` of the screen it sits on, so each design looks at home there.\n\nWhat to design: {{nodes.plan.output.design.brief}}\n\nThe research behind it, {{trigger.issue.key}}: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nIf a person turned down the last three, what they said: {{nodes.pick-design.output.answer.notes}}\nThen draw three new ones that answer it.\n\nDraw exactly three designs, A, B and C, that differ in how they work and not only in colour. An icon or badge often says more than a sentence, so keep words few. Use believable but made-up content: no real names, tickets or repos.\n\nDraw each as a page of plain HTML and CSS using the app's own colours, sizes and fonts, or by changing the app in this checkout; nothing here is committed. Take the pictures with `pnpm fl0 browse <steps.mjs> <out-dir>`: it starts this checkout's app and runs the steps file's default export `async ({ page, url, shot }) => {}`, where page is a Playwright Page (`await page.goto(\"file:///...\")` opens an HTML file) and `await shot(\"A\")` saves `A.png`.\n\nSave the three screenshots, and no other image, as `A.png`, `B.png` and `C.png` in `.fl0/designs/{{nodes.round.output}}/` in this checkout; keep the HTML and steps files in `.fl0/designs/` outside that folder. Look at each with Read and fix what is cut off, overlapping or hard to read before you answer.\n\nFor each design give its `name` (A, B or C), a `title` of a few words, and a `description` of how it looks and behaves, full enough to build from without the picture. Give the one you would choose as `recommended`, and say why in `why`, in one sentence.",
+      "output": {
+        "type": "object",
+        "required": [
+          "designs",
+          "recommended",
+          "why"
+        ],
+        "properties": {
+          "designs": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "title",
+                "description"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "enum": [
+                    "A",
+                    "B",
+                    "C"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "recommended": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C"
+            ]
+          },
+          "why": {
+            "type": "string"
+          }
+        }
+      },
+      "maxTurns": 120,
+      "budgetUsd": 6,
+      "session": "resume"
+    },
+    {
+      "id": "attach",
+      "label": "Put them on the ticket",
+      "x": 3520,
+      "y": -240,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "attachImages",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "dir": "{{run.workspace}}/.fl0/designs/{{nodes.round.output}}"
+      }
+    },
+    {
+      "id": "captions",
+      "label": "Say what each one is",
+      "x": 3840,
+      "y": -240,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$join(nodes.design.output.designs.($name := name; \"**\" & name & \": \" & title & \"**\\n\\n\" & description & \"\\n\\n![\" & name & \"](\" & $$.nodes.attach.output.images[name = $name][0].url & \")\"), \"\\n\\n\")"
+    },
+    {
+      "id": "show",
+      "label": "Show them on the ticket",
+      "x": 4160,
+      "y": -240,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "body": "{{nodes.captions.output}}"
+      }
+    },
+    {
+      "id": "pick-design",
+      "label": "Which design?",
+      "x": 4480,
+      "y": -240,
+      "join": "any",
+      "type": "human",
+      "channels": [
+        {
+          "type": "rocketchat",
+          "room": "#fl0"
+        },
+        {
+          "type": "itsaplan",
+          "key": "{{trigger.issue.key}}"
+        }
+      ],
+      "question": "Three designs for {{trigger.issue.key}} ({{trigger.issue.title}}) are on the ticket, with pictures. fl0 would choose {{nodes.design.output.recommended}}: {{nodes.design.output.why}}\n\nWhich one? `none` has three more drawn from your notes.",
+      "options": {
+        "kind": "form",
+        "fields": [
+          {
+            "name": "design",
+            "label": "Design",
+            "choices": [
+              "A",
+              "B",
+              "C",
+              "none"
+            ]
+          },
+          {
+            "name": "notes",
+            "label": "Anything to change?",
+            "value": "-"
+          }
+        ]
+      },
+      "timeoutMin": 4320
+    },
+    {
+      "id": "picked",
+      "label": "Picked one?",
+      "x": 4800,
+      "y": -240,
+      "join": "any",
+      "type": "decision",
+      "mode": "switch",
+      "cases": [
+        {
+          "id": "redraw",
+          "when": "nodes.`pick-design`.output.answer.design = \"none\""
+        }
+      ]
+    },
+    {
+      "id": "tickets",
+      "label": "Add the design to the UI tickets",
+      "x": 5120,
+      "y": 0,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "($key := trigger.issue.key; $drawn := nodes.design.output; $answer := nodes.`pick-design`.output.answer; $name := $answer.design ? $answer.design : $drawn.recommended; $design := $drawn.designs[name = $name][0]; $image := nodes.attach.output.images[name = $name][0].url; $notes := $answer.notes and $answer.notes != \"-\" ? \"\\n\\nNotes on it: \" & $answer.notes : \"\"; $text := $not($exists($drawn)) ? \"\" : $name = \"none\" ? \"\\n\\n**Design:** not settled. None of the designs on \" & $key & \" was picked, so agree one before building.\" & $notes : \"\\n\\n**Design** (\" & $name & \" on \" & $key & ($answer.design ? \", picked by a person\" : \", recommended; nobody picked in time\") & \"): \" & $design.title & \"\\n\\n\" & $design.description & \"\\n\\n![\" & $design.title & \"](\" & $image & \")\" & $notes; [nodes.plan.output.tickets.$merge([$, {\"description\": description & (ui ? $text : \"\")}])])"
+    },
+    {
+      "id": "create",
+      "label": "Make the tickets in its initiative",
+      "x": 5440,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "createIssues",
+      "args": {
+        "project": "FL0",
+        "issues": "{{nodes.tickets.output}}",
+        "type": "Feature",
+        "initiative": "{{nodes.initiative.output.initiative.id}}",
+        "state": "backlog"
+      }
+    },
+    {
+      "id": "breakdown",
+      "label": "List what was made",
+      "x": 5760,
+      "y": 0,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "($made := nodes.create.output.issues; $planned := nodes.tickets.output; {\"titles\": [$made.(key & \" \" & title)], \"text\": $join($map($made, function($ticket, $n) { ($waits := $planned[$n].blockedBy.($ref := $; $contains($ref, \"#\") ? ($place := $number($substringAfter($ref, \"#\")); $made[$place].key) : $ref); \"- **\" & $ticket.key & \"** \" & $planned[$n].what & ($exists($waits) ? \" _(after \" & $join($waits, \", \") & \")_\" : \"\") & ($planned[$n].delegate ? \"\" : \" _(by hand)_\")) }), \"\\n\")})"
+    },
+    {
+      "id": "ask-todo",
+      "label": "Which go to Todo?",
+      "x": 6080,
+      "y": 0,
+      "join": "any",
+      "type": "human",
+      "channels": [
+        {
+          "type": "rocketchat",
+          "room": "#fl0"
+        },
+        {
+          "type": "itsaplan",
+          "key": "{{trigger.issue.key}}"
+        }
+      ],
+      "question": "{{trigger.issue.key}} ({{trigger.issue.title}}) is now these tickets, in the initiative **{{nodes.initiative.output.initiative.title}}**:\n\n{{nodes.breakdown.output.text}}\n\n{{nodes.plan.output.summary}}\n\nWhich should move to Todo? The rest stay in the Backlog. One that waits for another is held until that one is ready.",
+      "options": {
+        "kind": "pick",
+        "choices": "{{nodes.breakdown.output.titles}}"
+      },
+      "timeoutMin": 4320
+    },
+    {
+      "id": "chosen",
+      "label": "Any chosen?",
+      "x": 6400,
+      "y": 0,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "($answer := nodes.`ask-todo`.output.answer; $join([nodes.create.output.issues[(key & \" \" & title) in $answer].key], \",\"))"
+    },
+    {
+      "id": "to-todo",
+      "label": "Chosen ones to Todo",
+      "x": 6720,
+      "y": -120,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssues",
+      "args": {
+        "keys": "{{nodes.chosen.output}}",
+        "state": "unstarted",
+        "from": "Backlog"
+      }
+    },
+    {
+      "id": "done",
+      "label": "Research to Done",
+      "x": 7040,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "state": "completed"
+      }
+    },
+    {
+      "id": "end-tickets",
+      "label": "Tickets made",
+      "x": 7360,
+      "y": 0,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "{{trigger.issue.key}} became tickets in its initiative"
+    }
+  ],
+  "edges": [
+    {
+      "id": "ready-ask",
+      "from": "ready",
+      "to": "ask",
+      "port": "out"
+    },
+    {
+      "id": "ask-choice",
+      "from": "ask",
+      "to": "choice",
+      "port": "answered"
+    },
+    {
+      "id": "ask-skip",
+      "from": "ask",
+      "to": "skip",
+      "port": "timeout",
+      "label": "no answer"
+    },
+    {
+      "id": "choice-start",
+      "from": "choice",
+      "to": "start",
+      "port": "progress",
+      "label": "progress"
+    },
+    {
+      "id": "choice-not-progressed",
+      "from": "choice",
+      "to": "not-progressed",
+      "port": "decline",
+      "label": "decline"
+    },
+    {
+      "id": "choice-skip",
+      "from": "choice",
+      "to": "skip",
+      "port": "otherwise",
+      "label": "skip"
+    },
+    {
+      "id": "skip-end-skipped",
+      "from": "skip",
+      "to": "end-skipped",
+      "port": "out"
+    },
+    {
+      "id": "not-progressed-cancel-initiative",
+      "from": "not-progressed",
+      "to": "cancel-initiative",
+      "port": "out"
+    },
+    {
+      "id": "cancel-initiative-archive",
+      "from": "cancel-initiative",
+      "to": "archive",
+      "port": "out"
+    },
+    {
+      "id": "archive-end-declined",
+      "from": "archive",
+      "to": "end-declined",
+      "port": "out"
+    },
+    {
+      "id": "start-initiative",
+      "from": "start",
+      "to": "initiative",
+      "port": "out"
+    },
+    {
+      "id": "initiative-board",
+      "from": "initiative",
+      "to": "board",
+      "port": "out"
+    },
+    {
+      "id": "board-plan",
+      "from": "board",
+      "to": "plan",
+      "port": "out"
+    },
+    {
+      "id": "plan-ui",
+      "from": "plan",
+      "to": "ui",
+      "port": "out"
+    },
+    {
+      "id": "ui-install",
+      "from": "ui",
+      "to": "install",
+      "port": "yes",
+      "label": "yes"
+    },
+    {
+      "id": "ui-tickets",
+      "from": "ui",
+      "to": "tickets",
+      "port": "no",
+      "label": "no"
+    },
+    {
+      "id": "install-round",
+      "from": "install",
+      "to": "round",
+      "port": "out"
+    },
+    {
+      "id": "round-design",
+      "from": "round",
+      "to": "design",
+      "port": "yes"
+    },
+    {
+      "id": "design-attach",
+      "from": "design",
+      "to": "attach",
+      "port": "out"
+    },
+    {
+      "id": "attach-captions",
+      "from": "attach",
+      "to": "captions",
+      "port": "out"
+    },
+    {
+      "id": "captions-show",
+      "from": "captions",
+      "to": "show",
+      "port": "yes"
+    },
+    {
+      "id": "show-pick-design",
+      "from": "show",
+      "to": "pick-design",
+      "port": "out"
+    },
+    {
+      "id": "pick-design-picked",
+      "from": "pick-design",
+      "to": "picked",
+      "port": "answered"
+    },
+    {
+      "id": "pick-design-tickets",
+      "from": "pick-design",
+      "to": "tickets",
+      "port": "timeout",
+      "label": "no answer"
+    },
+    {
+      "id": "redesign",
+      "from": "picked",
+      "to": "round",
+      "port": "redraw",
+      "maxTraversals": 2,
+      "label": "none of them"
+    },
+    {
+      "id": "picked-tickets",
+      "from": "picked",
+      "to": "tickets",
+      "port": "otherwise",
+      "label": "picked"
+    },
+    {
+      "id": "tickets-create",
+      "from": "tickets",
+      "to": "create",
+      "port": "yes"
+    },
+    {
+      "id": "create-breakdown",
+      "from": "create",
+      "to": "breakdown",
+      "port": "out"
+    },
+    {
+      "id": "breakdown-ask-todo",
+      "from": "breakdown",
+      "to": "ask-todo",
+      "port": "yes"
+    },
+    {
+      "id": "ask-todo-chosen",
+      "from": "ask-todo",
+      "to": "chosen",
+      "port": "answered"
+    },
+    {
+      "id": "ask-todo-done",
+      "from": "ask-todo",
+      "to": "done",
+      "port": "timeout",
+      "label": "no answer"
+    },
+    {
+      "id": "chosen-to-todo",
+      "from": "chosen",
+      "to": "to-todo",
+      "port": "yes",
+      "label": "yes"
+    },
+    {
+      "id": "chosen-done",
+      "from": "chosen",
+      "to": "done",
+      "port": "no",
+      "label": "none"
+    },
+    {
+      "id": "to-todo-done",
+      "from": "to-todo",
+      "to": "done",
+      "port": "out"
+    },
+    {
+      "id": "done-end-tickets",
+      "from": "done",
+      "to": "end-tickets",
+      "port": "out"
+    }
+  ]
+}

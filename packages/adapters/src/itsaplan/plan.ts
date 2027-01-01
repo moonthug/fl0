@@ -8,6 +8,17 @@ export type StateType = z.infer<typeof StateType>
 
 export const Priority = z.enum(["urgent", "high", "medium", "low"])
 
+export const InitiativeStatus = z.enum(["proposed", "planned", "active", "completed", "canceled"])
+export type InitiativeStatus = z.infer<typeof InitiativeStatus>
+
+// The fields fl0 reads from list_initiatives, get_initiative and create_initiative.
+export interface RawInitiative {
+  id: number
+  title: string
+  description?: string | null
+  status: InitiativeStatus
+}
+
 export const IssueComment = z.object({
   author: z.string().nullable(),
   body: z.string(),
@@ -30,6 +41,8 @@ export const Issue = z.object({
   // The issue type's name and the parent's key, when the board has them: enough to tell a milestone or a subtask from a list.
   type: z.string().optional(),
   parent: z.string().optional(),
+  // The id of the initiative it is in, so a Flow can add more tickets to the same one.
+  initiative: z.number().optional(),
   // The agent the issue is handed to, by username (else name), so a Flow can tell a bot's tickets from a person's.
   delegate: z.string().optional(),
   createdAt: z.string(),
@@ -56,6 +69,10 @@ export interface RawIssue {
   assigneeUserId?: string | null
   delegateUserId?: string | null
   archived?: boolean
+  // A list names the initiative by id and says archived; one issue read alone gives the initiative whole and archivedAt.
+  archivedAt?: string | null
+  initiativeId?: number | null
+  initiative?: { id: number; title: string; status: InitiativeStatus } | null
   createdAt: string
   updatedAt: string
   // When it last entered a completed column; null while open.
@@ -158,6 +175,7 @@ export class Project {
     const labels = this.raw.labels.filter(l => raw.labelIds.includes(l.id)).map(l => l.name)
     const priority = Priority.safeParse(raw.priority)
     const type = this.raw.issueTypes.find(t => t.id === raw.typeId)?.name
+    const initiative = raw.initiative?.id ?? raw.initiativeId
     const delegate = raw.delegateUserId ? this.memberName(raw.delegateUserId) : undefined
     return {
       id: raw.id,
@@ -173,6 +191,7 @@ export class Project {
       labels,
       ...(type ? { type } : {}),
       ...(raw.parent ? { parent: raw.parent.identifier } : {}),
+      ...(initiative ? { initiative } : {}),
       ...(delegate ? { delegate } : {}),
       createdAt: raw.createdAt,
       updatedAt: raw.updatedAt,
@@ -234,15 +253,25 @@ export class Plan {
     return (await this.client.call("list_issues", { projectKey, limit: 500, ...filter })) as RawIssue[]
   }
 
-  // Issues in a column of this stateType that nothing open blocks and no hold label parks; with a delegate, only the ones handed to that agent.
+  // Every initiative whose title holds this text, across pages.
+  async initiatives(projectKey: string, search: string): Promise<RawInitiative[]> {
+    const found: RawInitiative[] = []
+    for (let page = 1; ; page++) {
+      const { items, total } = (await this.client.call("list_initiatives", { projectKey, search, page, pageSize: 100 })) as { items: RawInitiative[]; total: number }
+      found.push(...items)
+      if (!items.length || found.length >= total) return found
+    }
+  }
+
+  // Issues in a column of this stateType that nothing open blocks and no hold label parks; with a delegate, only the ones handed to that agent, and with exceptType, none of that type.
   // Nothing stacks here, as these callers can't pass on the branch a stacked ticket must be built on, so no blockers are read.
-  async ready(projectKey: string, state: StateType, delegate?: string, type?: string): Promise<Issue[]> {
-    return (await this.select(projectKey, state, delegate, type, { explain: false, stack: false })).ready
+  async ready(projectKey: string, state: StateType, delegate?: string, type?: string, exceptType?: string): Promise<Issue[]> {
+    return (await this.select(projectKey, state, delegate, type, { explain: false, stack: false, exceptType })).ready
   }
 
   // As ready, with the tickets that stack on a blocker's open PR, and the blocker each builds on, so a Run can start from its branch.
-  async readyWithStacks(projectKey: string, state: StateType, delegate?: string, type?: string, reviewColumn?: string): Promise<Stacked> {
-    const { ready, stacks, unread } = await this.select(projectKey, state, delegate, type, { explain: false, stack: true, reviewColumn })
+  async readyWithStacks(projectKey: string, state: StateType, delegate?: string, type?: string, reviewColumn?: string, exceptType?: string): Promise<Stacked> {
+    const { ready, stacks, unread } = await this.select(projectKey, state, delegate, type, { explain: false, stack: true, reviewColumn, exceptType })
     return { ready, stacks, unread }
   }
 
@@ -256,12 +285,12 @@ export class Plan {
   private readonly seen = new Map<number, string>()
 
   // As readyWithStacks, and the tickets it left out, each with why: blocked by which open tickets, or held by a label.
-  async readyWithSkips(projectKey: string, state: StateType, delegate?: string, type?: string, reviewColumn?: string): Promise<Selection> {
-    return this.select(projectKey, state, delegate, type, { explain: true, stack: true, reviewColumn })
+  async readyWithSkips(projectKey: string, state: StateType, delegate?: string, type?: string, reviewColumn?: string, exceptType?: string): Promise<Selection> {
+    return this.select(projectKey, state, delegate, type, { explain: true, stack: true, reviewColumn, exceptType })
   }
 
   // The one rule for a ready ticket; blockers are read to explain a hold or to find a stack, else a blocked ticket is only blocked.
-  private async select(projectKey: string, state: StateType, delegate: string | undefined, type: string | undefined, how: { explain: boolean; stack: boolean; reviewColumn?: string }): Promise<Selection> {
+  private async select(projectKey: string, state: StateType, delegate: string | undefined, type: string | undefined, how: { explain: boolean; stack: boolean; reviewColumn?: string; exceptType?: string }): Promise<Selection> {
     const project = await this.project(projectKey)
     const handedTo = delegate ? { delegateUserId: project.memberId(delegate) } : {}
     const [columns, blocked] = await Promise.all([
@@ -272,7 +301,8 @@ export class Plan {
     const hold = project.holdLabelIds()
     // A type that isn't the project's fails here, so a misspelt one doesn't quietly match nothing.
     const typeId = type ? project.typeId(type) : undefined
-    const mine = columns.flat().filter(raw => !raw.archived && (typeId === undefined || raw.typeId === typeId))
+    const exceptTypeId = how.exceptType ? project.typeId(how.exceptType) : undefined
+    const mine = columns.flat().filter(raw => !raw.archived && (typeId === undefined || raw.typeId === typeId) && (exceptTypeId === undefined || raw.typeId !== exceptTypeId))
     const stacking = how.stack && this.openPullRequests !== undefined
     const outcomes = how.explain || stacking
       ? await this.blockedOutcomes(project, mine.filter(raw => blockedIds.has(raw.id)), blockedIds, stacking ? how.reviewColumn ?? REVIEW_COLUMN : undefined)

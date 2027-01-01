@@ -210,6 +210,20 @@ describe("fl0-pick-next", () => {
     expect(prompts).toEqual([])
   })
 
+  it("asks the agent when Todo holds only research, and never offers research", async () => {
+    const { prompts, done } = setup(plan => {
+      plan.add({ title: "a question in Todo", columnId: TODO, typeId: 302 })
+      bots(plan, "a question in the Backlog", { typeId: 302 })
+      bots(plan, "waiting")
+    })
+    await done
+
+    expect(prompts).toHaveLength(1)
+    const candidates = prompts[0]!.split("The whole board")[0]!
+    expect(candidates).toContain("waiting")
+    expect(candidates).not.toContain("a question in the Backlog")
+  })
+
   // FL0-182: fl0-ticket-to-pr skips a blocked Todo ticket, so counting it as work waiting stalls the board until its blocker is Done.
   // Known failure until a person makes `room` read Todo with readyIssues in flows/fl0-pick-next.json (runs can't write flows/); drop `.fails` then.
   it.fails("asks the agent when Todo holds only a blocked ticket", async () => {

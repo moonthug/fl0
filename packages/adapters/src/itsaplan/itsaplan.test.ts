@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { NOT_STARTED, processMemory, type TriggerMemory } from "../adapter.ts"
@@ -361,6 +361,100 @@ describe("comment, label, createIssue", () => {
   })
 })
 
+describe("initiatives", () => {
+  const ideas = JSON.stringify([{ title: "Replay", description: "Why." }, { title: "Fork" }])
+
+  it("puts each new ticket in a proposed initiative of its own when asked, and a retry makes none again", async () => {
+    const { fake, run } = setup()
+    const args = { project: "TST", issues: ideas, labels: "research", type: "Research", ownInitiative: "true" }
+    const { issues } = await run("createIssues", args, "one-visit")
+    await run("createIssues", args, "one-visit")
+
+    expect(fake.initiatives.map(i => [i.title, i.status, i.labelIds])).toEqual([["Replay", "proposed", [203]], ["Fork", "proposed", [203]]])
+    expect(issues).toMatchObject([{ initiative: 700, type: "Research" }, { initiative: 701, type: "Research" }])
+    expect(fake.issues).toHaveLength(2)
+  })
+
+  it("reuses the initiative of an attempt that failed before it made the ticket", async () => {
+    const { fake, run } = setup()
+    const call = fake.client.call
+    let failed = false
+    fake.client.call = async (tool, args) => {
+      if (tool === "create_issue" && !failed) {
+        failed = true
+        throw new Error("down")
+      }
+      return call(tool, args)
+    }
+    const args = { project: "TST", issues: ideas, ownInitiative: "true" }
+    await expect(run("createIssues", args, "one-visit")).rejects.toThrow("down")
+    await run("createIssues", args, "one-visit")
+
+    expect(fake.initiatives.map(i => i.title)).toEqual(["Replay", "Fork"])
+  })
+
+  it("makes no initiative for a ticket it can't make", async () => {
+    const { fake, run } = setup()
+    await expect(run("createIssues", { project: "TST", issues: ideas, labels: "nope", ownInitiative: "true" })).rejects.toThrow(/no label "nope"/)
+    expect(fake.initiatives).toEqual([])
+  })
+
+  it("puts new tickets in the initiative named", async () => {
+    const { run } = setup()
+    expect((await run("createIssues", { project: "TST", issues: ideas, initiative: "42" })).issues).toMatchObject([{ initiative: 42 }, { initiative: 42 }])
+  })
+
+  it("sets the status of a ticket's initiative, and makes one for a ticket in none only when asked", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "Replay", description: "Why." })
+
+    expect(await run("setInitiativeStatus", { key: "TST-1", status: "canceled" })).toEqual({ initiative: null })
+    expect(await run("setInitiativeStatus", { key: "TST-1", status: "active", create: "true" })).toEqual({ initiative: { id: 700, title: "Replay", status: "active" } })
+    expect(await run("setInitiativeStatus", { key: "TST-1", status: "canceled" })).toEqual({ initiative: { id: 700, title: "Replay", status: "canceled" } })
+    expect(fake.initiatives).toMatchObject([{ status: "canceled" }])
+  })
+})
+
+describe("archiveIssue, moveIssues, attachImages", () => {
+  it("archives a ticket once, and lists it only when asked for archived ones", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "gone" })
+
+    expect(await run("archiveIssue", { key: "TST-1" })).toEqual({ key: "TST-1", archived: true })
+    expect(await run("archiveIssue", { key: "TST-1" })).toEqual({ key: "TST-1", archived: false })
+    expect((await run("listIssues", { project: "TST" })).issues).toEqual([])
+    expect((await run("listIssues", { project: "TST", archived: "true" })).issues).toMatchObject([{ title: "gone" }])
+  })
+
+  it("moves the tickets named, leaves one that has moved on, and moves none when a key is wrong", async () => {
+    const { fake, run } = setup()
+    const [a, b] = [fake.add({ title: "a", columnId: 100 }), fake.add({ title: "b", columnId: 102 })]
+
+    await expect(run("moveIssues", { keys: "TST-1,TST-9", state: "unstarted" })).rejects.toThrow()
+    expect(a.columnId).toBe(100)
+    expect((await run("moveIssues", { keys: "TST-1,TST-2", state: "unstarted", from: "Ideas" })).moved).toEqual(["TST-1"])
+    expect([a.columnId, b.columnId]).toEqual([101, 102])
+  })
+
+  it("attaches a folder's images once, and a redrawn one again", async () => {
+    const { fake, run } = setup()
+    fake.add({ title: "a" })
+    const dir = mkdtempSync(join(tmpdir(), "fl0-images-"))
+    writeFileSync(join(dir, "A.png"), "one")
+    writeFileSync(join(dir, "notes.txt"), "not an image")
+
+    const { images } = await run("attachImages", { key: "TST-1", dir })
+    await run("attachImages", { key: "TST-1", dir })
+    expect(fake.attachments).toMatchObject([{ contentType: "image/png", contentBase64: Buffer.from("one").toString("base64") }])
+    expect(images).toEqual([{ name: "A", url: fake.attachments[0]!.url }])
+
+    writeFileSync(join(dir, "A.png"), "two")
+    await run("attachImages", { key: "TST-1", dir })
+    expect(fake.attachments).toHaveLength(2)
+    rmSync(dir, { recursive: true })
+  })
+})
+
 describe("listIssues, createIssues", () => {
   it("lists a project's issues without archived ones, and by state when asked", async () => {
     const { fake, run } = setup()
@@ -511,6 +605,17 @@ describe("triggers", () => {
     fake.add({ title: "no type" })
 
     expect((await tick()).map(p => p.issue.title)).toEqual(["a bug"])
+  })
+
+  it("leaves out tickets of the excepted type from the queue, and from readyIssues", async () => {
+    const { fake, plan, run } = setup()
+    fake.add({ title: "a question", typeId: 302 })
+    fake.add({ title: "no type" })
+    const tick = tickers["queue.poll"](plan, { project: "TST", state: "unstarted", exceptType: "research", reviewColumn: "In Review" })
+
+    expect((await tick()).map(p => p.issue.title)).toEqual(["no type"])
+    expect((await run("readyIssues", { project: "TST", state: "unstarted", exceptType: "Research" })).issues.map((i: any) => i.title)).toEqual(["no type"])
+    await expect(plan.ready("TST", "unstarted", undefined, undefined, "Reserch")).rejects.toThrow("Reserch")
   })
 
   it("issue.ready fails on a type the project doesn't have", async () => {
