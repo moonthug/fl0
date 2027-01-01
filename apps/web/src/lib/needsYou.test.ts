@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { actionsFor, causeOf, findingsOf, pathOf, prOf } from "./needsYou.ts"
+import { actionsFor, findingsOf, pathOf } from "./needsYou.ts"
 
 const labels = (cause: Parameters<typeof actionsFor>[0], pr: boolean) => {
   const { main, also } = actionsFor(cause, pr)
@@ -47,14 +47,5 @@ describe("what went wrong, from a Run's events", () => {
     expect(findingsOf(events.slice(0, 3))).toEqual([])
   })
 
-  it("finds the Run's pull request", () => {
-    expect(prOf(events)).toBe("https://github.com/acme/app/pull/7")
-  })
 
-  it("sorts the cause as the server does", () => {
-    expect(causeOf({ retryable: true, spentEdge: "e" }, "Still a draft")).toBe("out-of-tries")
-    expect(causeOf({ retryable: false, needs: "budget" }, "")).toBe("budget")
-    expect(causeOf({ retryable: true }, "merge conflicts with main")).toBe("merge-conflict")
-    expect(causeOf({ retryable: true }, "build: broke")).toBe("other")
-  })
 })

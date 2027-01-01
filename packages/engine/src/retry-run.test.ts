@@ -350,29 +350,32 @@ describe("retrying a Run that didn't succeed", () => {
 
   describe("when a Decision's loop Edge ran out and the Run ended at a failed End", () => {
     // start → build → review → verdict; verdict's `changes` case goes back to build twice at most, otherwise to a failed End.
-    const reviewLoop = () =>
+    // `otherwise` can lead to a Node of its own before the End, and the case can read what it likes.
+    const reviewLoop = ({ when = "true", note = false }: { when?: string; note?: boolean } = {}) =>
       flow(
         [
           script("build"),
           script("review"),
-          { id: "verdict", type: "decision", label: "What did the reviews say?", mode: "switch", cases: [{ id: "changes", when: "true" }], ...at },
+          { id: "verdict", type: "decision", label: "What did the reviews say?", mode: "switch", cases: [{ id: "changes", when }], ...at },
           { id: "draft", type: "end", label: "Still a draft", outcome: "failed", ...at },
+          ...(note ? [script("note")] : []),
         ],
         [
           { id: "s-build", from: "start", to: "build" },
           { id: "build-review", from: "build", to: "review" },
           { id: "review-verdict", from: "review", to: "verdict" },
           { id: "reviews-fail", from: "verdict", to: "build", port: "changes", maxTraversals: 2 },
-          { id: "verdict-draft", from: "verdict", to: "draft", port: "otherwise" },
+          ...(note ? [{ id: "verdict-note", from: "verdict", to: "note", port: "otherwise" }, { id: "note-draft", from: "note", to: "draft" }] : [{ id: "verdict-draft", from: "verdict", to: "draft", port: "otherwise" }]),
         ],
       )
 
     // Each review says which round it was; build records the review it was given.
-    function reviewEngine(seen: unknown[]) {
+    function reviewEngine(seen: unknown[], fails: string[] = []) {
       let reviews = 0
       const run = async (node: FlowNode, ctx: { data: { nodes: Record<string, { output: unknown }> } }): Promise<NodeResult> => {
         calls.push(node.id)
         if (node.id === "build") seen.push(ctx.data.nodes.review?.output)
+        if (fails.includes(node.id)) return { kind: "failed", reason: `${node.id} broke`, cause: "script", costUsd: 0 }
 
         return { kind: "finished", output: node.id === "review" ? { findings: `round ${++reviews}` } : {}, costUsd: 0 }
       }
@@ -407,11 +410,32 @@ describe("retrying a Run that didn't succeed", () => {
     })
 
     it("still defaults to a Node whose failure stopped the Run after a loop ran out before", async () => {
-      const e = engine({ b: 1 })
-      const runId = e.start(abc(), {})
+      const e = reviewEngine([], ["note"])
+      const runId = e.start(reviewLoop({ note: true }), {})
+      expect(await e.run(runId)).toMatchObject({ status: "failed" })
+      expect(log.read(runId).some(ev => ev.kind === "edge.spent")).toBe(true)
+
+      const can = e.retryable(runId)
+      expect(can).toMatchObject({ ok: true, from: "note" })
+      expect(can).not.toHaveProperty("spentEdge")
+    })
+
+    it("asks whether the spent case held of what the Decision was given, not what it chose", async () => {
+      // Holds only while the fallback Edge hasn't been taken: true when the Decision chooses, false once it has taken it.
+      const e = reviewEngine([])
+      const runId = e.start(reviewLoop({ when: "edges.`verdict-draft`.traversals = 0" }), {})
       await e.run(runId)
 
-      expect(e.retryable(runId)).not.toHaveProperty("spentEdge")
+      expect(e.retryable(runId)).toMatchObject({ ok: true, from: "verdict", spentEdge: "reviews-fail" })
+    })
+
+    it("routes as before when a case passed over fails to evaluate, and records nothing spent", async () => {
+      const e = reviewEngine([])
+      const runId = e.start(reviewLoop({ when: "edges.`reviews-fail`.traversals < 2 ? true : $error('out of rounds')" }), {})
+      expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.not.stringContaining("out of rounds") })
+
+      expect(calls).toEqual(["build", "review", "build", "review", "build", "review"])
+      expect(log.read(runId).some(ev => ev.kind === "edge.spent")).toBe(false)
     })
   })
 

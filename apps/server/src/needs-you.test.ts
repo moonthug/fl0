@@ -91,4 +91,33 @@ describe("needsYou", () => {
 
     expect((await list())[0]).toMatchObject({ cause: "merge-conflict" })
   })
+
+  it("lists a Run stopped on its budget, as budget spent, and not one a person stopped, whose events it doesn't read", async () => {
+    start("broke")
+    log.append({ kind: "node.started", runId: "broke", nodeId: "build" } as never)
+    log.append({ kind: "node.finished", runId: "broke", nodeId: "build", output: {}, costUsd: 6 } as never)
+    log.append({ kind: "run.finished", runId: "broke", status: "stopped", reason: "run budget of $5 spent" })
+    start("halted")
+    log.append({ kind: "node.started", runId: "halted", nodeId: "build" } as never)
+    log.append({ kind: "run.finished", runId: "halted", status: "stopped", reason: "stopped by alex" })
+    const loaded: string[] = []
+
+    const items = await needsYou({ log, dismissals, load: async (_f, _v, runId) => (loaded.push(runId), flow) })
+    expect(items.map(i => [i.runId, i.cause])).toEqual([["broke", "budget"]])
+    expect(loaded).not.toContain("halted")
+  })
+
+  it("reads an ended Run once, until it ends again", async () => {
+    fail("a")
+    const cache = new Map()
+    const loaded: string[] = []
+    const counting = async (_f: string, _v: number, runId: string) => (loaded.push(runId), flow)
+    await needsYou({ log, dismissals, load: counting, cache })
+    expect(await needsYou({ log, dismissals, load: counting, cache })).toHaveLength(1)
+    expect(loaded).toEqual(["a"])
+
+    db.$client.prepare("UPDATE runs SET finished_at = '2099-01-01T00:00:00.000Z' WHERE id = 'a'").run()
+    await needsYou({ log, dismissals, load: counting, cache })
+    expect(loaded).toEqual(["a", "a"])
+  })
 })

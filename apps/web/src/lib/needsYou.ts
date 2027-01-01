@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react"
 import { api } from "./api.ts"
 import type { HumanOptions } from "@fl0/graph"
 import type { Ask } from "./questions.ts"
-import type { Cause, RetryInfo } from "./retryForm.ts"
+import type { Cause } from "./retryForm.ts"
 
 // What GET /api/needs-you lists; mirrors the server's, which the web does not import.
 export type NeedsYouItem = {
@@ -95,15 +95,7 @@ export function useNeedsYou(): { items: NeedsYouItem[]; dismiss(runId: string): 
   return { items, dismiss: needsYouFeed.dismiss, refresh: needsYouFeed.read }
 }
 
-type Ev = { kind: string; nodeId?: string; output?: unknown; trigger?: unknown }
-
-// Sorted as the server sorts a Needs you row: a loop that ran out, a budget spent, a merge conflict by its reason, else anything else.
-export function causeOf(retry: RetryInfo, reason: string | undefined): Cause {
-  if (retry.spentEdge || retry.limitEdge) return "out-of-tries"
-  if (retry.needs === "budget") return "budget"
-
-  return /conflict/i.test(reason ?? "") ? "merge-conflict" : "other"
-}
+type Ev = { kind: string; nodeId?: string; output?: unknown }
 
 // The Nodes the Run went through, in the order it first reached them, each with how many times it started.
 export function pathOf(events: readonly Ev[]): { nodeId: string; rounds: number }[] {
@@ -120,11 +112,4 @@ export function findingsOf(events: readonly Ev[]): string[] {
   const list = Array.isArray(findings) ? findings : findings ? [findings] : []
 
   return list.map(f => (typeof f === "string" ? f : JSON.stringify(f)))
-}
-
-const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/
-
-// The last pull request the Run's trigger or Nodes named.
-export function prOf(events: readonly Ev[]): string | undefined {
-  return events.flatMap(e => (e.kind === "run.started" || e.kind === "node.finished" ? [JSON.stringify(e.kind === "run.started" ? e.trigger : e.output)?.match(PR_URL)?.[0]] : [])).filter(Boolean).at(-1)
 }

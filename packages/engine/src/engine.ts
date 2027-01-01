@@ -661,7 +661,7 @@ export class Engine {
     if (port === undefined) return undefined
     const outgoing = edgesOn(flow, node.id, port)
     const { taken, exhausted } = await this.take(flow, runId, outgoing, output)
-    await this.logSpent(flow, runId, node, port)
+    this.logSpent(runId, node, output)
 
     if (taken > 0 || outgoing.length === 0) return undefined
     if (exhausted.length) return () => this.failOver(flow, runId, "stuck", exhausted.join("; "), "run:max_traversals")
@@ -689,20 +689,11 @@ export class Engine {
     return undefined
   }
 
-  // A switch passes over a case whose Edges are all at their limit; when that case held, the loop ran out, and its Edge is recorded as spent.
-  private async logSpent(flow: Flow, runId: string, node: FlowNode, port: string): Promise<void> {
+  // A switch that passed over a case whose loop Edge had run out says so in its output; the Edge is recorded as spent, so a retry goes on from the Decision.
+  private logSpent(runId: string, node: FlowNode, output: unknown): void {
     if (node.type !== "decision" || node.mode !== "switch") return
-    const state = this.state(flow, runId)
-    const data = state.data()
-    for (const c of node.cases ?? []) {
-      if (c.id === port) return
-      const edges = edgesOn(flow, node.id, c.id)
-      const spent = edges.length > 0 && edges.every(e => e.maxTraversals !== undefined && state.traversals(e.id) >= e.maxTraversals)
-      if (spent && (await truthy(await jsonata(c.when).evaluate(data)))) {
-        this.options.log.append({ kind: "edge.spent", runId, edgeId: edges[0]!.id })
-        return
-      }
-    }
+    const spent = (output as { spent?: unknown } | null)?.spent
+    if (typeof spent === "string") this.options.log.append({ kind: "edge.spent", runId, edgeId: spent })
   }
 
   private async take(flow: Flow, runId: string, edges: FlowEdge[], output: unknown): Promise<{ taken: number; exhausted: string[] }> {
@@ -878,6 +869,9 @@ export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest
 }
 
 const short = (runId: string) => runId.slice(0, 8)
+
+// Whether a Run's reason is one the engine gives a budget stop: "run budget of $5 spent", or an agent "not started: … of the $5 run budget, below …".
+export const budgetStopped = (reason: string | undefined): boolean => /\brun budget\b/.test(reason ?? "")
 
 // Whether the Node is the one the Run's latest retry starts from and hasn't had its result since: a retry is asked for to run it again.
 function retriedFrom(state: RunState, nodeId: string): boolean {

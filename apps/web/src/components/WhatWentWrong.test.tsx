@@ -27,7 +27,7 @@ const buttons = (markup: string) => [...markup.matchAll(/<button[^>]*>(.*?)<\/bu
 
 describe("WhatWentWrong", () => {
   it("heads with the cause and the Node it stopped at", () => {
-    const markup = html({ spentEdge: "reviews-fail" })
+    const markup = html({ spentEdge: "reviews-fail", cause: "out-of-tries", pr: "https://github.com/acme/app/pull/4" })
     expect(markup).toMatch(/<h2[^>]*>.*Out of tries.*What did the reviews say\?.*<\/h2>/)
   })
 
@@ -40,21 +40,25 @@ describe("WhatWentWrong", () => {
     expect(html({}, events.slice(0, 4))).not.toContain("Still open")
   })
 
+  it("takes the cause and the pull request from the server, not from the Run's text", () => {
+    expect(buttons(html({ cause: "other" }, events, "merge conflict with main"))).toEqual(["Retry", "Dismiss"])
+  })
+
   it("fills the form in for the cause, then the actions with the main one first", () => {
-    const out = html({ spentEdge: "reviews-fail" })
+    const out = html({ spentEdge: "reviews-fail", cause: "out-of-tries", pr: "https://github.com/acme/app/pull/4" })
     expect(out).toContain(`data-preset="out-of-tries"`)
     expect(buttons(out)).toEqual(["Try again", "Open PR", "Dismiss"])
-    expect(buttons(html({ retryable: false, needs: "budget" }))).toEqual(["Add to the budget", "Dismiss"])
-    expect(buttons(html({}, events, "merge conflict with main"))).toEqual(["Retry", "Open PR", "Dismiss"])
-    expect(buttons(html({}, events, "build: broke"))).toEqual(["Retry", "Dismiss"])
+    expect(buttons(html({ retryable: false, needs: "budget", cause: "budget", pr: "https://github.com/acme/app/pull/4" }))).toEqual(["Add to the budget", "Dismiss"])
+    expect(buttons(html({ cause: "merge-conflict", pr: "https://github.com/acme/app/pull/4" }, events, "merge conflict with main"))).toEqual(["Retry", "Open PR", "Dismiss"])
+    expect(buttons(html({ cause: "other" }, events, "build: broke"))).toEqual(["Retry", "Dismiss"])
   })
 
   it("shows for a Run stopped on its budget, sending Add to the budget, and not for one a person stopped", () => {
     const stopped = { ...run, status: "stopped", reason: "budget spent" }
-    const budget = renderToStaticMarkup(<WhatWentWrong run={stopped} events={events} flow={flow} retry={{ retryable: false, needs: "budget", from: "verdict" }} />)
+    const budget = renderToStaticMarkup(<WhatWentWrong run={stopped} events={events} flow={flow} retry={{ retryable: false, needs: "budget", from: "verdict", cause: "budget" }} />)
     expect(budget).toContain("Budget spent")
     expect(budget).toContain(`data-preset="budget"`)
     expect(buttons(budget)[0]).toBe("Add to the budget")
-    expect(renderToStaticMarkup(<WhatWentWrong run={{ ...stopped, reason: "stopped by alex" }} events={events} flow={flow} retry={{ retryable: true, from: "verdict" }} />)).toBe("")
+    expect(renderToStaticMarkup(<WhatWentWrong run={{ ...stopped, reason: "stopped by alex" }} events={events} flow={flow} retry={{ retryable: true, from: "verdict", cause: "other" }} />)).toBe("")
   })
 })

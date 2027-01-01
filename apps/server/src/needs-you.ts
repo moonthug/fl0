@@ -1,5 +1,5 @@
 import type { RunDismissals, RunSummary, SqliteEventLog } from "@fl0/db"
-import { RunState, retryableOf } from "@fl0/engine"
+import { RunState, budgetStopped, retryableOf } from "@fl0/engine"
 import type { FlowLoader } from "./waiting.ts"
 
 // How Needs you sorts what went wrong; each has its own main action.
@@ -24,17 +24,27 @@ export type NeedsYouItem = {
   pr?: string
 }
 
-type Deps = { log: SqliteEventLog; dismissals: RunDismissals; load: FlowLoader }
+// cache keeps each ended Run's item by the ending it was read at, so a poll reads only Runs that ended since.
+type Deps = { log: SqliteEventLog; dismissals: RunDismissals; load: FlowLoader; cache?: Map<string, { finishedAt?: string; item?: NeedsYouItem }> }
 
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/
 
 // Failed top-level Runs nobody dismissed, and Runs waiting on a person, newest first. Stuck Runs don't count yet.
 // A failed child shows through its parent, which fails with it; a budget stop is a Run stopped, not failed, so it is read too.
-export async function needsYou({ log, dismissals, load }: Deps): Promise<NeedsYouItem[]> {
-  const ended = log.runs({ status: ["failed", "stopped"] }).filter(r => !r.parent)
+// A Run someone stopped is theirs already: it is left out by its reason, before its events are read.
+export async function needsYou({ log, dismissals, load, cache = new Map() }: Deps): Promise<NeedsYouItem[]> {
+  const ended = log.runs({ status: ["failed", "stopped"] }).filter(r => !r.parent && (r.status === "failed" || budgetStopped(r.reason)))
   const dismissed = dismissals.dismissed(ended)
+  const cached = async (run: RunSummary) => {
+    const hit = cache.get(run.id)
+    if (hit && hit.finishedAt === run.finishedAt) return hit.item
+    const item = await failedItem(log, load, run)
+    cache.set(run.id, { finishedAt: run.finishedAt, item })
+
+    return item
+  }
   const items = await Promise.all([
-    ...ended.filter(r => !dismissed.has(r.id)).map(r => failedItem(log, load, r)),
+    ...ended.filter(r => !dismissed.has(r.id)).map(cached),
     ...log.runs({ status: ["waiting"] }).map(r => waitingItem(log, load, r)),
   ])
 
@@ -52,22 +62,27 @@ const base = (run: RunSummary, state: RunState) => ({ runId: run.id, flowId: run
 async function failedItem(log: SqliteEventLog, load: FlowLoader, run: RunSummary): Promise<NeedsYouItem | undefined> {
   const state = await stateOf(log, load, run)
   if (!state) return undefined
+  const what = whatWentWrong(state, run.reason)
+  // A stop that didn't leave the budget short isn't one to act on, whatever its reason said.
+  if (run.status === "stopped" && what.cause !== "budget") return undefined
+
+  return { ...base(run, state), kind: "failed", ...what }
+}
+
+// The one reading of what went wrong, for a Needs you row and for GET /api/runs/:id/retry, which the What went wrong panel reads.
+export function whatWentWrong(state: RunState, reason: string | undefined): { cause: Cause; causeText: string; stoppedAt?: string; pr?: string } {
   const can = retryableOf(state)
-  const budget = !can.ok && can.needs === "budget"
-  // A Run someone stopped is theirs already; only one that ran out of budget needs them.
-  if (run.status === "stopped" && !budget) return undefined
   const label = (id?: string) => state.flow.nodes.find(n => n.id === id)?.label || id
   const stoppedAt = can.from ?? state.stoppedAt()
-  const spent = can.spentEdge ?? can.limitEdge
-  const reason = run.reason ?? ""
+  const why = reason ?? ""
   const [cause, causeText]: [Cause, string] =
-    spent ? ["out-of-tries", `ran out of rounds at ${label(stoppedAt)}`]
-    : budget ? ["budget", "its budget is spent"]
-    : /conflict/i.test(reason) ? ["merge-conflict", "a merge conflict"]
-    : ["other", reason.length > 120 ? `${reason.slice(0, 119)}…` : reason || "it failed"]
+    can.spentEdge || can.limitEdge ? ["out-of-tries", `ran out of rounds at ${label(stoppedAt)}`]
+    : !can.ok && can.needs === "budget" ? ["budget", "its budget is spent"]
+    : /conflict/i.test(why) ? ["merge-conflict", "a merge conflict"]
+    : ["other", why.length > 120 ? `${why.slice(0, 119)}…` : why || "it failed"]
   const pr = prOf(state)
 
-  return { ...base(run, state), kind: "failed", cause, causeText, ...(stoppedAt && { stoppedAt }), ...(pr && { pr }) }
+  return { cause, causeText, ...(stoppedAt && { stoppedAt }), ...(pr && { pr }) }
 }
 
 async function waitingItem(log: SqliteEventLog, load: FlowLoader, run: RunSummary): Promise<NeedsYouItem | undefined> {

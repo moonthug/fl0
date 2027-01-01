@@ -3,8 +3,9 @@ import type { RunEventView } from "./runLog.ts"
 
 // What GET /api/runs/:id/retry answers: where a retry would start, and why one can't yet.
 // limitEdge is the Edge whose maxTraversals stopped the Run, when one did; spentEdge the loop Edge that ran out before it ended failed.
+// cause and pr are what went wrong and the Run's pull request, as the server reads them for Needs you too.
 // keptBy is the server's count for each Node it could start from, cut as the engine cuts, through loops, parallel branches and earlier retries.
-export type RetryInfo = { retryable: boolean; from?: string; kept?: number; keptBy?: Record<string, number>; needs?: "budget"; limitEdge?: string; spentEdge?: string; reason?: string }
+export type RetryInfo = { retryable: boolean; from?: string; kept?: number; keptBy?: Record<string, number>; needs?: "budget"; limitEdge?: string; spentEdge?: string; reason?: string; cause?: Cause; pr?: string }
 
 // What went wrong, as Needs you and the What went wrong panel sort it: each fills the Retry form in its own way.
 export type Cause = "out-of-tries" | "budget" | "merge-conflict" | "other"

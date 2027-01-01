@@ -456,7 +456,8 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
 
     // Failed Runs nobody dismissed and Runs waiting on a person, for the Runs page's Needs you and the count on its tab.
     const dismissals = new RunDismissals(runs.db ?? log.db)
-    app.get("/api/needs-you", async c => c.json(maskDeep(await needsYou({ log, dismissals, load }), masker(secrets))))
+    const needsYouCache = new Map()
+    app.get("/api/needs-you", async c => c.json(maskDeep(await needsYou({ log, dismissals, load, cache: needsYouCache }), masker(secrets))))
 
     // Takes a Run out of Needs you as it ends now; a retry that ends again brings it back. DELETE undoes it.
     app.post("/api/runs/:id/dismiss", c => {
@@ -497,7 +498,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       if (found.kind !== "found") return c.json({ retryable: false, reason: found.kind === "refused" ? found.reason : "" })
       const { ok, ...rest } = found.retryable
 
-      return c.json({ runId: found.runId, retryable: ok, ...rest, keptBy: found.keptBy })
+      return c.json({ runId: found.runId, retryable: ok, ...rest, keptBy: found.keptBy, cause: found.cause, ...(found.pr && { pr: found.pr }) })
     })
 
     // With each Run's spend, budget in force, last event and retries, so the Runs list draws its meters without a request per Run.

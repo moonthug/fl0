@@ -1,6 +1,7 @@
 import type { SqliteEventLog } from "@fl0/db"
 import { RunState, retryableOf, type Retryable } from "@fl0/engine"
 import { limitChangeOf, limitProblem, resolveRun, type LimitChange, type Resolved } from "./limits.ts"
+import { whatWentWrong, type Cause } from "./needs-you.ts"
 import type { FlowLoader, HumanWaits } from "./waiting.ts"
 
 // noCache: every `cache: "tree"` Node runs its command from the retry on.
@@ -43,13 +44,16 @@ export async function readRetryable(
   log: SqliteEventLog,
   load: FlowLoader,
   ref: string,
-): Promise<{ kind: "found"; runId: string; retryable: Retryable; keptBy: Record<string, number> } | RetryOutcome> {
+): Promise<{ kind: "found"; runId: string; retryable: Retryable; keptBy: Record<string, number>; cause: Cause; pr?: string } | RetryOutcome> {
   const found = await stateOf(log, load, ref)
   if (!("state" in found)) return found
   const { state } = found
   const keptBy = Object.fromEntries([...state.startedNodes()].map(id => [id, state.keptCount(id)]))
 
-  return { kind: "found", runId: found.run.id, retryable: retryableOf(state), keptBy }
+  // What went wrong as Needs you reads it, so the Run's panel shows the same cause and main action as its row.
+  const { cause, pr } = whatWentWrong(state, found.run.reason)
+
+  return { kind: "found", runId: found.run.id, retryable: retryableOf(state), keptBy, cause, ...(pr && { pr }) }
 }
 
 // A retry from a request body, or why it isn't one; the limits themselves are checked by limitProblem.

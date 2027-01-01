@@ -2,7 +2,7 @@ import type { Flow } from "@fl0/graph"
 import { CircleX, ExternalLink, X } from "lucide-react"
 import { useEffect, useState } from "react"
 import { api } from "../lib/api.ts"
-import { actionsFor, causeOf, findingsOf, needsYouFeed, pathOf, prOf, type Action } from "../lib/needsYou.ts"
+import { actionsFor, findingsOf, needsYouFeed, pathOf, type Action } from "../lib/needsYou.ts"
 import type { RetryInfo } from "../lib/retryForm.ts"
 import type { RunEventView, RunSummary } from "../lib/runLog.ts"
 import { RetryForm } from "./RetryForm.tsx"
@@ -23,10 +23,11 @@ export function WhatWentWrong({ run, events, flow, retry: given }: Props) {
     return () => { live = false }
   }, [run.id, given])
 
-  const cause = causeOf(retry ?? { retryable: false }, run.reason)
+  // The server's reading, the same a Needs you row shows; until it answers, nothing is claimed.
+  const cause = retry?.cause ?? "other"
   // A stopped Run is shown only once the server says its budget ran out, as Needs you lists it; one a person stopped is theirs already.
-  const budgetStop = run.status === "stopped" && retry?.needs === "budget"
-  const pr = prOf(events)
+  const budgetStop = run.status === "stopped" && retry?.cause === "budget"
+  const pr = retry?.pr
   const { main, also } = actionsFor(cause, Boolean(pr))
   const path = pathOf(events)
   const findings = findingsOf(events)

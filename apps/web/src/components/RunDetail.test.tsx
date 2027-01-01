@@ -163,7 +163,7 @@ describe("RunDetail", () => {
   })
 
   it("opens a Run stopped on its budget on What went wrong, sending Add to the budget", async () => {
-    retryInfo.mockReturnValueOnce({ retryable: false, needs: "budget", from: "build" })
+    retryInfo.mockReturnValueOnce({ retryable: false, needs: "budget", from: "build", cause: "budget" })
     await mount(undefined, { status: "stopped" })
     send({ kind: "run.started" }, { kind: "node.started", nodeId: "build" }, { kind: "run.finished", status: "stopped", reason: "budget spent" })
     await act(async () => {})
