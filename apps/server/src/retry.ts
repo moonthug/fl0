@@ -44,16 +44,16 @@ export async function readRetryable(
   log: SqliteEventLog,
   load: FlowLoader,
   ref: string,
-): Promise<{ kind: "found"; runId: string; retryable: Retryable; keptBy: Record<string, number>; cause: Cause; pr?: string } | RetryOutcome> {
+): Promise<{ kind: "found"; runId: string; retryable: Retryable; keptBy: Record<string, number>; cause: Cause; causeText: string; pr?: string } | RetryOutcome> {
   const found = await stateOf(log, load, ref)
   if (!("state" in found)) return found
   const { state } = found
   const keptBy = Object.fromEntries([...state.startedNodes()].map(id => [id, state.keptCount(id)]))
 
   // What went wrong as Needs you reads it, so the Run's panel shows the same cause and main action as its row.
-  const { cause, pr } = whatWentWrong(state, found.run.reason)
+  const { cause, causeText, pr } = whatWentWrong(state, found.run.reason)
 
-  return { kind: "found", runId: found.run.id, retryable: retryableOf(state), keptBy, cause, ...(pr && { pr }) }
+  return { kind: "found", runId: found.run.id, retryable: retryableOf(state), keptBy, cause, causeText, ...(pr && { pr }) }
 }
 
 // A retry from a request body, or why it isn't one; the limits themselves are checked by limitProblem.

@@ -501,7 +501,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       if (found.kind !== "found") return c.json({ retryable: false, reason: found.kind === "refused" ? found.reason : "" })
       const { ok, ...rest } = found.retryable
 
-      return c.json({ runId: found.runId, retryable: ok, ...rest, keptBy: found.keptBy, cause: found.cause, ...(found.pr && { pr: found.pr }) })
+      return c.json({ runId: found.runId, retryable: ok, ...rest, keptBy: found.keptBy, cause: found.cause, causeText: found.causeText, ...(found.pr && { pr: found.pr }) })
     })
 
     // With each Run's spend, budget in force, last event and retries, so the Runs list draws its meters without a request per Run.

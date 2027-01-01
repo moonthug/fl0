@@ -52,7 +52,7 @@ describe("needsYou", () => {
 
     const items = await list()
     expect(items.map(i => [i.runId, i.kind])).toEqual([["w", "waiting"], ["a", "failed"]])
-    expect(items[1]).toMatchObject({ cause: "other", causeText: "build: it broke", stoppedAt: "build" })
+    expect(items[1]).toMatchObject({ cause: "other", causeText: "Build: it broke", stoppedAt: "build", flowName: "F" })
   })
 
   it("shows a failed child Run through its parent, not by itself", async () => {

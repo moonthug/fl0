@@ -9,6 +9,7 @@ export type NeedsYouItem = {
   runId: string
   flowId: string
   subject?: string
+  flowName?: string
   kind: "failed" | "waiting"
   at: string
   cause?: Cause

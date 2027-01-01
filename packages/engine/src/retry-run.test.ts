@@ -598,3 +598,30 @@ describe("RunState after run.retried", () => {
     expect(state.startedNodes()).toEqual(new Set(["start", "a", "b"]))
   })
 })
+
+describe("RunState.spentEdge with loops on parallel branches", () => {
+  const sw = (id: string) => ({ id, type: "decision", label: id, mode: "switch", cases: [{ id: "again", when: "true" }], ...at })
+  // start → a → da, whose loop ran out and went on to a failed End; start → b → db, whose loop ran out later and went on to a good one.
+  const f = flow(
+    [script("a"), sw("da"), { id: "bad", type: "end", label: "Bad", outcome: "failed", ...at }, script("b"), sw("db"), { id: "good", type: "end", label: "Good", ...at }],
+    [
+      { id: "s-a", from: "start", to: "a" }, { id: "a-da", from: "a", to: "da" }, { id: "da-a", from: "da", to: "a", port: "again", maxTraversals: 1 }, { id: "da-bad", from: "da", to: "bad", port: "otherwise" },
+      { id: "s-b", from: "start", to: "b" }, { id: "b-db", from: "b", to: "db" }, { id: "db-b", from: "db", to: "b", port: "again", maxTraversals: 1 }, { id: "db-good", from: "db", to: "good", port: "otherwise" },
+    ],
+  )
+  const ev = (kind: string, fields: Record<string, unknown> = {}) => ({ kind, runId: "r", ...fields })
+  const stamp = (events: Record<string, unknown>[]) => events.map((e, i) => ({ ...e, seq: i + 1, at: "" })) as never
+
+  it("finds the loop that led to the failed End, though a later one on another branch ran out too", () => {
+    const events = [
+      ev("run.started", { flowId: "test", flowVersion: 1, trigger: {} }),
+      ev("node.finished", { nodeId: "da", output: { choice: "otherwise", spent: "da-a" } }), ev("edge.spent", { edgeId: "da-a" }), ev("edge.taken", { edgeId: "da-bad", traversal: 1 }),
+      ev("node.finished", { nodeId: "db", output: { choice: "otherwise", spent: "db-b" } }), ev("edge.spent", { edgeId: "db-b" }), ev("edge.taken", { edgeId: "db-good", traversal: 1 }),
+      ev("node.started", { nodeId: "bad" }), ev("node.finished", { nodeId: "bad", output: {} }),
+      ev("node.started", { nodeId: "good" }), ev("node.finished", { nodeId: "good", output: {} }),
+      ev("run.finished", { status: "failed", reason: "Bad" }),
+    ]
+
+    expect(new RunState(f, "r", stamp(events)).spentEdge()?.id).toBe("da-a")
+  })
+})

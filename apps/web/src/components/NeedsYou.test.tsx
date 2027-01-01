@@ -61,4 +61,28 @@ describe("NeedsYouSection", () => {
     expect(el.textContent).toContain("FL0-1 A ticket")
     root.unmount()
   })
+
+  it("names a Run without a subject by its Flow, not its id", () => {
+    const markup = html([failed("1", "other", { subject: undefined, flowName: "Agent smoke test" })])
+    expect(markup).toContain("Agent smoke test")
+    expect(markup).not.toContain("Run 1")
+  })
+
+  it("starts a fresh answer when the same Run asks a new question", async () => {
+    const el = document.createElement("div")
+    const root = createRoot(el)
+    const ask = (nodeId: string, question: string): NeedsYouItem => ({ runId: "w", flowId: "f", kind: "waiting", at: "2027-01-01T11:00:00Z", nodeId, question, until: "2030-01-01T00:00:00Z", asks: [] })
+    const show = (item: NeedsYouItem) => act(async () => root.render(<NeedsYouSection items={[item]} now={now} onSelect={() => {}} onDismiss={async () => {}} />))
+    await show(ask("first", "Which branch?"))
+    const box = el.querySelector<HTMLInputElement>('input[aria-label="Answer"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, "main")
+      box.dispatchEvent(new Event("input", { bubbles: true }))
+    })
+    expect(el.querySelector<HTMLInputElement>('input[aria-label="Answer"]')!.value).toBe("main")
+
+    await show(ask("second", "Ship it?"))
+    expect(el.querySelector<HTMLInputElement>('input[aria-label="Answer"]')!.value).toBe("")
+    root.unmount()
+  })
 })

@@ -82,4 +82,11 @@ describe("WhatWentWrong", () => {
     expect(el.querySelector('[role="alert"]')).toBeNull()
     root.unmount()
   })
+
+  it("gives the cause in the server's words, without naming again the Node the heading names", () => {
+    const out = html({ cause: "other", causeText: "What did the reviews say?: exited 3: disk is full" }, events, "verdict: exited 3: disk is full")
+    expect(out).toContain("exited 3: disk is full")
+    expect(out).not.toContain("verdict:")
+    expect(out).not.toContain("say?: exited")
+  })
 })

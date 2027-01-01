@@ -10,6 +10,7 @@ export type NeedsYouItem = {
   runId: string
   flowId: string
   subject?: string
+  flowName?: string
   kind: "failed" | "waiting"
   at: string
   cause?: Cause
@@ -59,7 +60,17 @@ async function stateOf(log: SqliteEventLog, load: FlowLoader, run: RunSummary) {
   return flow && new RunState(flow, run.id, log.read(run.id))
 }
 
-const base = (run: RunSummary, state: RunState) => ({ runId: run.id, flowId: run.flowId, ...(run.subject && { subject: run.subject }), at: state.events.at(-1)?.at ?? run.startedAt })
+// flowName names a row that has no subject, as the Runs list does.
+const base = (run: RunSummary, state: RunState) => ({ runId: run.id, flowId: run.flowId, flowName: state.flow.name, ...(run.subject && { subject: run.subject }), at: state.events.at(-1)?.at ?? run.startedAt })
+
+const clip = (text: string) => (text.length > 120 ? `${text.slice(0, 119)}…` : text)
+
+// A reason the engine starts with the Node's id, as "boom: exited 3", said with its label, the name a person sees.
+function labelled(state: RunState, reason: string): string {
+  const node = state.flow.nodes.find(n => reason.startsWith(`${n.id}: `))
+
+  return node?.label ? `${node.label}: ${reason.slice(node.id.length + 2)}` : reason
+}
 
 async function failedItem(log: SqliteEventLog, load: FlowLoader, run: RunSummary): Promise<NeedsYouItem | undefined> {
   const state = await stateOf(log, load, run)
@@ -81,7 +92,7 @@ export function whatWentWrong(state: RunState, reason: string | undefined): { ca
     can.spentEdge || can.limitEdge ? ["out-of-tries", `ran out of rounds at ${label(stoppedAt)}`]
     : !can.ok && can.needs === "budget" ? ["budget", "its budget is spent"]
     : /conflict/i.test(why) ? ["merge-conflict", "a merge conflict"]
-    : ["other", why.length > 120 ? `${why.slice(0, 119)}…` : why || "it failed"]
+    : ["other", clip(labelled(state, why)) || "it failed"]
   const pr = prOf(state)
 
   return { cause, causeText, ...(stoppedAt && { stoppedAt }), ...(pr && { pr }) }

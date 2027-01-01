@@ -223,9 +223,19 @@ export class RunState {
     const stop = this.stop()
     if (stop?.kind !== "run.finished" || stop.status !== "failed") return undefined
     const retried = lastRetry(this.events)
-    const spent = this.ofKind("edge.spent").findLast(e => e.seq > retried && e.seq < stop.seq)
-    if (!spent) return undefined
-    const between = this.events.filter(e => e.seq > spent.seq && e.seq < stop.seq)
+    // Newest first, until one led to the failed End: a later loop on another branch may have run out and ended well.
+    const spent = this.ofKind("edge.spent").filter(e => e.seq > retried && e.seq < stop.seq).reverse()
+    for (const e of spent) {
+      const edge = this.ledToFailure(e, stop.seq)
+      if (edge) return edge
+    }
+
+    return undefined
+  }
+
+  // The spent Edge, when the way its Decision went on reached a failed End with no Node failing and no other Decision choosing it.
+  private ledToFailure(spent: Of<"edge.spent">, stopSeq: number): FlowEdge | undefined {
+    const between = this.events.filter(e => e.seq > spent.seq && e.seq < stopSeq)
     if (between.some(e => e.kind === "node.failed" || e.kind === "node.timed-out")) return undefined
     const edge = this.flow.edges.find(e => e.id === spent.edgeId)
     if (!edge) return undefined

@@ -34,7 +34,11 @@ export function WhatWentWrong({ run, events, flow, retry: given, onDismiss = nee
   const path = pathOf(events)
   const findings = findingsOf(events)
   const stoppedAt = retry?.from
-  const name = (id: string) => <span className="font-medium">{flow.nodes.find(n => n.id === id)?.label || id}</span>
+  const labelOf = (id: string) => flow.nodes.find(n => n.id === id)?.label || id
+  const name = (id: string) => <span className="font-medium">{labelOf(id)}</span>
+  // The server's words for the cause, which name a Node by its label; the heading names the Node it stopped at, so that isn't said twice.
+  const prefix = stoppedAt ? `${labelOf(stoppedAt)}: ` : undefined
+  const said = retry?.causeText && prefix && retry.causeText.startsWith(prefix) ? retry.causeText.slice(prefix.length) : retry?.causeText
   const act = (a: Action) => {
     if (a.kind === "open-pr" && pr) window.open(pr, "_blank", "noopener")
     if (a.kind === "dismiss") {
@@ -60,7 +64,7 @@ export function WhatWentWrong({ run, events, flow, retry: given, onDismiss = nee
         {HEADINGS[cause]}
         {stoppedAt && <span className="flex items-center gap-1 font-normal">at {name(stoppedAt)}</span>}
       </h2>
-      {run.reason && <p className="text-sm text-base-content/70">{run.reason}</p>}
+      {said && <p className="text-sm text-base-content/70">{said}</p>}
       {path.length > 0 && (
         <ol aria-label="Path taken" className="flex flex-wrap items-center gap-1 text-sm">
           {path.map(({ nodeId, rounds }, i) => (

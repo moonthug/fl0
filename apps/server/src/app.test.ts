@@ -576,7 +576,7 @@ describe("runs", () => {
       const runId = failed("r-retry-ok")
 
       const can = await app.request(`/api/runs/${runId}/retry`)
-      expect(await can.json()).toEqual({ runId, retryable: true, from: "say", kept: 1, keptBy: { start: 0, say: 1 }, cause: "other" })
+      expect(await can.json()).toEqual({ runId, retryable: true, from: "say", kept: 1, keptBy: { start: 0, say: 1 }, cause: "other", causeText: expect.stringMatching(/: broke$/) })
 
       const res = await retry(runId, { by: "alice" })
       expect(res.status).toBe(202)

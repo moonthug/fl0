@@ -35,7 +35,8 @@ export function NeedsYouSection({ items, now, onSelect, onDismiss }: Props) {
 function Row({ item, now, onSelect, onDismiss }: { item: NeedsYouItem; now: number; onSelect(runId: string): void; onDismiss(runId: string, finishedAt?: string): Promise<void> }) {
   const [retrying, setRetrying] = useState<Extract<Action, { kind: "retry" }>>()
   const [error, setError] = useState<string>()
-  const title = item.subject ?? `Run ${item.runId.slice(0, 8)}`
+  // Named as the Runs list names it: its subject, else its Flow, and only then its id.
+  const title = item.subject ?? item.flowName ?? `Run ${item.runId.slice(0, 8)}`
   const Icon = item.kind === "waiting" ? CircleUser : CircleX
   const { main, also } = item.kind === "failed" ? actionsFor(item.cause ?? "other", Boolean(item.pr)) : { main: undefined, also: [] }
   const act = (a: Action) => {
@@ -62,7 +63,7 @@ function Row({ item, now, onSelect, onDismiss }: { item: NeedsYouItem; now: numb
         <span className="shrink-0 text-xs text-base-content/60">{timeAgo(item.at, now)}</span>
       </div>
       <p className="truncate pl-6 text-xs text-base-content/70">{item.kind === "waiting" ? item.question || "waiting on an answer" : item.causeText}</p>
-      {item.kind === "waiting" ? <Answer item={item} /> : (
+      {item.kind === "waiting" ? <Answer key={`${item.nodeId} ${item.until} ${item.question}`} item={item} /> : (
         <div className="flex flex-wrap gap-1 pl-6 pt-1">
           {main && button(main, true)}
           {also.map(a => button(a, false))}
