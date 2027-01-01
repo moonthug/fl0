@@ -1,6 +1,20 @@
 import type { LogsFilter } from "./route.ts"
 
 // The shapes GET /api/logs answers with; the web does not import the server.
+// One start of a Node: pass is set once the Run went round its loop again, waitedMs on an engine's retry, by where a person retried the Run.
+export type AttemptLine = {
+  attempt: number
+  startedAt: string
+  durationMs?: number
+  costUsd: number
+  state: NodeLine["state"]
+  port?: string
+  reason?: string
+  pass?: number
+  waitedMs?: number
+  by?: string
+}
+
 export type NodeLine = {
   nodeId: string
   label: string
@@ -14,6 +28,9 @@ export type NodeLine = {
   reason?: string
   output?: string
   truncated?: boolean
+  attemptLines?: AttemptLine[]
+  // The loop the Node is in, of those the Run went round more than once.
+  loop?: number
 }
 
 export type RunGroup = { id: string; flowId: string; status: string; subject?: string; startedAt: string; finishedAt?: string; reason?: string; durationMs?: number; costUsd: number; quiet: boolean }

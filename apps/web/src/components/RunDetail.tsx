@@ -19,7 +19,7 @@ type Props = {
   tab?: RunTab
   onTab(tab: RunTab | undefined): void
   // Opens a Node's row on the Logs tab, or closes it, for the URL's node to follow; at is the attempt and part shown in it.
-  onNode?(id: string | undefined, at?: { attempt?: number; part: Part }): void
+  onNode?(id: string | undefined, at?: { attempt?: number; part?: Part }): void
   flowName?: string
   // What the Logs tab starts on, from the URL: a level, a search, a Node type and a Node to open, at an attempt and part.
   logs?: Pick<LogsFilter, "level" | "q" | "nodeType" | "node" | "attempt" | "part">
@@ -46,7 +46,7 @@ export function RunDetail({ run, tab, onTab, onNode: toUrl, flowName, logs, onLo
 
   // The Node this tab last put in the URL, so only a Node from elsewhere (a link, back) opens again.
   const [reported, setReported] = useState<{ id?: string }>()
-  const report = (id: string | undefined, at?: { attempt?: number; part: Part }) => { setReported({ id }); onNode(id, at) }
+  const report = (id: string | undefined, at?: { attempt?: number; part?: Part }) => { setReported({ id }); onNode(id, at) }
 
   // Back on Logs from Flow, or sent to another Node, the URL's Node is the one open.
   const [shown, setShown] = useState({ tab, node })
@@ -86,7 +86,7 @@ export function RunDetail({ run, tab, onTab, onNode: toUrl, flowName, logs, onLo
       )} />
       {tab !== "flow" && (overlay.status === "failed" || overlay.status === "stopped") && flow && <WhatWentWrong run={{ ...run, status: overlay.status }} events={events} flow={flow.flow} />}
       {tab !== "flow"
-        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} flow={flow?.flow} level={logs?.level} q={logs?.q} nodeType={logs?.nodeType} onFilter={onLogs} onOpen={id => report(id)} replayed={replayed} linked={logs} onShown={(id, attempt, part) => report(id, { ...(attempt && { attempt }), part })} />
+        ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} flow={flow?.flow} level={logs?.level} q={logs?.q} nodeType={logs?.nodeType} onFilter={onLogs} onOpen={(id, attempt) => report(id, attempt === undefined ? undefined : { attempt })} replayed={replayed} linked={logs} onShown={(id, attempt, part) => report(id, { ...(attempt && { attempt }), part })} />
         : flow
           ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); report(id) }} />
           : loaded

@@ -13,7 +13,9 @@ import { sendAnswer } from "./HumanQuestions.tsx"
 import { NodeLimits } from "./NodeLimits.tsx"
 import { nodeIn, NodeText, type NodeOf } from "./NodeName.tsx"
 import { NodePanel } from "./NodePanel.tsx"
-import { NODE_TYPES, NodeRow, Picker, RowHeadings, type RowLine } from "./LogRows.tsx"
+import { attemptsOfLine, type RowLine } from "../lib/rounds.ts"
+import { NODE_TYPES, Picker, RowHeadings } from "./LogRows.tsx"
+import { RunRows, type RowRef } from "./RunRows.tsx"
 import { typeName } from "../nodes/typeName.ts"
 
 // What a Run's Logs tab filters by, kept in the URL.
@@ -38,7 +40,8 @@ type Props = {
   // A filter changed here, for the URL to keep.
   onFilter?(filter: RunLogsFilter): void
   // A row opened or closed by hand, so the URL holds it; rows opened for the live or failing Node aren't reported.
-  onOpen?(id: string | undefined): void
+  // attempt is which of the Node's attempts, when it has more than one.
+  onOpen?(id: string | undefined, attempt?: number): void
   // Whether the Run's past Events are all in; until then what the tab follows changes only because they arrive.
   replayed?: boolean
   // The Node a link names, and the attempt and part of it to open on.
@@ -100,7 +103,7 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   const reason = group?.kind === "run" && group.run.status !== "succeeded" && !nodes.some(n => n.state === "failed") ? group.run.reason : undefined
 
   const auto = live ? liveNode(overlay) : failedNode(overlay) ?? nodes.find(n => n.state === "failed")?.nodeId
-  const [chosen, setChosen] = useState<{ id?: string; picked?: boolean } | undefined>(focus && { id: focus.id, picked: true })
+  const [chosen, setChosen] = useState<{ id?: string; attempt?: number; picked?: boolean } | undefined>(focus && { id: focus.id, picked: true })
 
   // When what the tab follows moves on, a row chosen before gives way to it.
   const following = live ? `live:${liveNode(overlay)}` : `ended:${failedNode(overlay)}`
@@ -128,7 +131,6 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
     setChosen(focus && { id: focus.id, picked: true })
   }
 
-  const open = chosen ? chosen.id : auto
   // A row opened by tracing a value to it shows its Output.
   const [traced, setTraced] = useState<string>()
   // A Node the filters leave out may still have run, so only one the Run never reached gets a row of its own.
@@ -146,6 +148,18 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
     setChosen({ id })
     onOpen(id)
   }
+  const attemptsOf = (id: string) => rows.filter(r => r.nodeId === id).flatMap(attemptsOfLine)
+  // The open row: the attempt clicked or linked to, else the Node's latest, which moves on as the Node is tried again.
+  const openId = chosen ? chosen.id : auto
+  const wanted = chosen?.attempt ?? (openId !== undefined && link?.node === openId ? link.attempt : undefined)
+  const open: RowRef | undefined = openId === undefined ? undefined : { nodeId: openId, ...(attemptsOf(openId).some(a => a.attempt === wanted) && { attempt: wanted }) }
+  const toggle = ({ nodeId, attempt }: RowRef, opening: boolean) => {
+    const many = attemptsOf(nodeId).length > 1
+    setTraced(undefined)
+    setChosen(opening ? { id: nodeId, ...(many && { attempt }) } : {})
+    if (opening && many) onOpen(nodeId, attempt)
+    else onOpen(opening ? nodeId : undefined)
+  }
   const trigger = runTrigger(events)
   const questions = pendingQuestions({ [run.id]: events as RunEventLite[] })
 
@@ -159,35 +173,34 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
           <input ref={search} type="search" aria-label="Search" placeholder="search…" defaultValue={q} onKeyDown={e => e.key === "Enter" && setQ(e.currentTarget.value.trim() || undefined)} onBlur={e => setQ(e.currentTarget.value.trim() || undefined)} />
         </label>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+      <div className="@container min-h-0 flex-1 overflow-y-auto px-2 pb-2">
         {error && <div role="alert" className="alert alert-error">{error}</div>}
         {reason && <p className="px-2 pt-2 text-sm text-error"><NodeText text={reason} nodeOf={nodeOf} /></p>}
         {!error && !rows.length && <p className="p-8 text-center text-base-content/50">Nothing logged for this Run{level || q ? " for these filters" : " yet"}.</p>}
         {rows.length > 0 && <RowHeadings />}
-        <ul className="divide-y divide-base-300/60">
-          {rows.map(node => {
-            const question = questions.find(x => x.nodeId === node.nodeId)
+        <RunRows runId={run.id} nodes={rows} nodeOf={nodeOf} picked={!chosen || chosen.picked ? open : undefined} reveal={focused} open={open} onToggle={toggle}>
+          {(node, attempt, last) => {
+            const question = last && questions.find(x => x.nodeId === node.nodeId)
 
             return (
-              <NodeRow key={node.nodeId} runId={run.id} node={node} nodeOf={nodeOf} picked={chosen ? chosen.picked === true && node.nodeId === chosen.id : node.nodeId === auto} expandable open={node.nodeId === open} onToggle={() => { const id = node.nodeId === open ? undefined : node.nodeId; setTraced(undefined); setChosen({ id }); onOpen(id) }}>
+              <>
                 {/* Keyed by the question, so an answer typed for one never carries over to the next pass's. */}
                 {question && <NodeQuestion key={`${question.nodeId}/${question.until}/${question.question}`} q={question} />}
-                {limits?.nodes[node.nodeId] && (
+                {last && limits?.nodes[node.nodeId] && (
                   <NodeLimits key={`${limits.runId}:${node.nodeId}`} runId={limits.runId} nodeId={node.nodeId} limits={limits.nodes[node.nodeId]!} spentUsd={nodeAttempts(events, node.nodeId).at(-1)?.costUsd ?? 0} totalUsd={nodeSpentUsd(events, node.nodeId)} attemptsUsed={passAttempts(events, node.nodeId)} finished={!live} onChanged={onLimitsChanged} />
                 )}
-                {node.nodeId === open && (
-                  <NodePanel
-                    runId={run.id} nodeId={node.nodeId} label={node.label} type={node.type} flow={flow} live={live} version={nodeEvents(events, node.nodeId)} linkable
-                    {...(link?.node === node.nodeId && { attempt: link.attempt, part: link.part })}
-                    {...(traced === node.nodeId && { part: "output" as const })}
-                    onTrace={trace} canTrace={canTrace} trigger={trigger}
-                    onShown={(attempt, part) => onShown?.(node.nodeId, attempt, part)}
-                  />
-                )}
-              </NodeRow>
+                <NodePanel
+                  runId={run.id} nodeId={node.nodeId} label={node.label} type={node.type} flow={flow} live={live} version={nodeEvents(events, node.nodeId)} linkable bare
+                  {...(link?.node === node.nodeId && { attempt: link.attempt, part: link.part })}
+                  {...(attemptsOf(node.nodeId).length > 1 && { attempt: attempt.attempt })}
+                  {...(traced === node.nodeId && { part: "output" as const })}
+                  onTrace={trace} canTrace={canTrace} trigger={trigger}
+                  onShown={(shownAttempt, part) => onShown?.(node.nodeId, shownAttempt, part)}
+                />
+              </>
             )
-          })}
-        </ul>
+          }}
+        </RunRows>
       </div>
     </div>
   )

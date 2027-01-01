@@ -4,7 +4,7 @@ import { z } from "zod"
 import { Flow, Id, portsOf, type FlowNode } from "./schema.ts"
 import { renderOptions } from "./templates.ts"
 import { ended } from "./testing.ts"
-import { issueTarget, subflowProblems, validateFlow as validateAsIs } from "./validate.ts"
+import { issueTarget, loopsOf, subflowProblems, validateFlow as validateAsIs } from "./validate.ts"
 
 // A frozen Flow, so these tests hold however flows/bug-to-pr.json changes.
 const bugToPr = JSON.parse(readFileSync(new URL("./fixtures/bug-to-pr.json", import.meta.url), "utf8"))
@@ -1030,5 +1030,18 @@ describe("a Subflow", () => {
       expect(issues(parent({ sha: "1" }), { review: parsed({ ...subflow(), kind: "flow", workspace: undefined, outputs: undefined }) }))
         .toContainEqual({ path: "nodes.sub.flow", message: "sub: review is a Flow, not a Subflow" })
     })
+  })
+})
+
+describe("loopsOf", () => {
+  const edge = (from: string, to: string) => ({ id: `${from}-${to}`, from: { node: from, port: "out" }, to: { node: to, port: "in" } })
+  const loops = (ids: string[], edges: [string, string][]) => loopsOf({ nodes: ids.map(id => ({ id })), edges: edges.map(([a, b]) => edge(a, b)) } as unknown as Flow)
+
+  it("gives each loop's Nodes, a Node that loops to itself included, and none outside one", () => {
+    expect(loops(["start", "build", "review", "poll", "end"], [["start", "build"], ["build", "review"], ["review", "build"], ["review", "poll"], ["poll", "poll"], ["poll", "end"]])).toEqual([["build", "review"], ["poll"]])
+  })
+
+  it("gives one loop where two share a Node, passing over the run's error edge", () => {
+    expect(loops(["a", "b", "c"], [["a", "b"], ["b", "a"], ["b", "c"], ["c", "b"], ["run", "a"]])).toEqual([["a", "b", "c"]])
   })
 })

@@ -4,7 +4,8 @@ import { api, type FlowSummary } from "../lib/api.ts"
 import { entryKey, formatCost, type NodeLine, type RunGroup, type WatcherLine } from "../lib/logs.ts"
 import { formatRoute, logsHref, type LogsFilter } from "../lib/route.ts"
 import { useLogs } from "../lib/useLogs.ts"
-import { NodeRow, Picker, RowHeadings, RUN_ICON, STATUS_BADGE, Time, duration, NODE_TYPES } from "./LogRows.tsx"
+import { Picker, RowHeadings, RUN_ICON, STATUS_BADGE, Time, duration, NODE_TYPES } from "./LogRows.tsx"
+import { RunRows } from "./RunRows.tsx"
 import { typeName } from "../nodes/typeName.ts"
 import { NodeText, type NodeOf } from "./NodeName.tsx"
 import { refIn } from "../lib/questions.ts"
@@ -48,7 +49,7 @@ export function AllLogs({ filter, onFilter, onPickRun }: { filter: LogsFilter; o
           <span className={live && !dropped ? "status status-success" : live ? "status status-warning" : "status"} aria-hidden />{live && dropped ? "reconnecting" : "live"}
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="@container min-h-0 flex-1 overflow-y-auto">
         {error && <div role="alert" className="alert alert-error m-4">{error}</div>}
         {!error && !entries.length && <p className="p-8 text-center text-base-content/50">Nothing logged{Object.keys(filter).length ? " for these filters" : " yet"}.</p>}
         {entries.length > 0 && <RowHeadings className="px-2" />}
@@ -97,9 +98,7 @@ function RunEntry({ run, nodes, picked, onPickRun }: { run: RunGroup; nodes: Nod
       </div>
       {/* Only when no failed Node already says why, as when the Run itself or its End failed. */}
       {run.reason && run.status !== "succeeded" && !nodes.some(n => n.state === "failed") && <p className="mt-1 ml-[7.5rem] text-sm text-error"><NodeText text={run.reason} nodeOf={nodeOf} /></p>}
-      <ul className="divide-y divide-base-300/60">
-        {nodes.map(node => <NodeRow key={node.nodeId} runId={run.id} node={node} nodeOf={nodeOf} picked={node.nodeId === picked} />)}
-      </ul>
+      <RunRows runId={run.id} nodes={nodes} nodeOf={nodeOf} {...(picked && { picked: { nodeId: picked }, reveal: picked })} />
     </section>
   )
 }

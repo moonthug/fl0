@@ -8,7 +8,8 @@ import { channelRegistry, endOf, type ChannelRegistry, type Engine, type SkillIn
 import { SuggestRequest, isSubflow, manualInputs, type AdapterCatalog, type Flow, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
 import { attemptLogPage, attemptsOf } from "./attempts.ts"
-import { LogFollower, buildLogs, nodeOutput, parseLogFilter, type LogSources, type NodeInfo } from "./logs.ts"
+import { LogFollower, buildLogs, nodeOutput, parseLogFilter, type LogSources } from "./logs.ts"
+import { graphOf } from "./fl0-adapter/runs.ts"
 import { channelCatalog } from "./catalog.ts"
 import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
@@ -97,18 +98,15 @@ function takeRestoredFrom(body: unknown): { restoredFrom: { version: number; has
 // Where the Logs page reads from; the Flow version each Run ran on gives its Node labels and types, kept per version.
 function logSources(versions: FlowVersions, runs: NonNullable<AppDeps["runs"]>, mask: (text: string) => string): LogSources {
   const lines = new WatcherLines(runs.db ?? openDb(":memory:"))
-  const nodesSeen = new Map<string, NodeInfo[]>()
-  const nodesOf = (run: RunSummary): NodeInfo[] => {
+  const seen = new Map<string, Flow | undefined>()
+  const flowOf = (run: RunSummary): Flow | undefined => {
     const key = `${run.flowId}@${run.flowVersion}#${run.flowHash ?? ""}`
-    if (!nodesSeen.has(key)) {
-      const flow = (run.flowHash && versions.get(run.flowId, run.flowVersion, run.flowHash)?.flow) || versions.forRun(run.id) || versions.get(run.flowId, run.flowVersion)?.flow
-      nodesSeen.set(key, flow ? flow.nodes.map(n => ({ id: n.id, type: n.type, label: n.label })) : [])
-    }
+    if (!seen.has(key)) seen.set(key, graphOf(versions, run))
 
-    return nodesSeen.get(key)!
+    return seen.get(key)
   }
 
-  return { log: runs.log, lines, nodesOf, mask }
+  return { log: runs.log, lines, flowOf, mask }
 }
 
 // Read once, since fl0's settings don't change while it runs.

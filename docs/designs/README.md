@@ -108,7 +108,7 @@ A ticket whose one open blocker is In Review with a ready PR is built on that PR
 
 ## log-attempts
 
-Every attempt of a Node keeps its times in a Run's Logs. Five designs of the same Run; `log-attempts/index.html` switches between them, folds and opens, and plays a new pass and a retried Run. **B · By round is recommended; none is chosen yet, so don't build from these until a ticket names one.**
+Every attempt of a Node keeps its times in a Run's Logs. Five designs of the same Run; `log-attempts/index.html` switches between them, folds and opens, and plays a new pass and a retried Run. **B · By round was chosen and is built** (`RunRows.tsx`, `rounds.ts`), with these changes: a loop's heading names its three longest Nodes and keeps the rest behind `+17`, as Ticket to PR's loop has about 20, and its arrow points down while any pass shows. The child Run inside a Subflow's attempt is left to FL0-285.
 
 In all of them `⟳ 2` is a loop's second pass and `⟳ ×3` a count of passes, amber `↳ try 2` is a retry inside a pass, `⌛ 10s` the wait before it, `↺ sam` a person's retry of the Run, and `Σ` a total over attempts. An opened attempt is the Node panel (`node-attempt`) without its name and attempt chips, as the row already says both.
 
