@@ -1,4 +1,4 @@
-import { useMemo, useRef, useSyncExternalStore } from "react"
+import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import type { Flow } from "@fl0/graph"
 import { api, socketUrl } from "./api.ts"
 import { childSteps, currentStep, latestChildren, type Step } from "./childRuns.ts"
@@ -17,6 +17,7 @@ type Entry = {
   socket?: WebSocket
   read?: boolean
   flowReading?: boolean
+  settling?: boolean
   // Whether what shows the child knows it has ended, as its parent says; asked before reconnecting.
   ended: () => boolean
   stop(): void
@@ -144,6 +145,22 @@ function subscribe(runId: string, ended: () => boolean, listener: () => void): (
   }
 }
 
+// A child the parent says ended while its socket is open gets a moment for the end to arrive; if it doesn't, the socket closes and the child is read over HTTP.
+function settle(runId: string) {
+  const entry = entries.get(runId)
+  if (!entry?.socket || entry.settling || heardEnd(entry)) return
+  entry.settling = true
+  setTimeout(() => {
+    entry.settling = false
+    if (entry.users === 0 || entries.get(runId) !== entry || heardEnd(entry)) return
+    const socket = entry.socket
+    // Cleared first, so its close doesn't reconnect.
+    entry.socket = undefined
+    socket?.close()
+    readOnce(runId, entry)
+  }, RECONNECT_MS)
+}
+
 const NOTHING = () => () => {}
 
 // One child Run while on: a running one over a socket shared with everything else showing it, a finished one (ended) read once.
@@ -156,6 +173,7 @@ export function useChildRun(runId: string | undefined, on: boolean, ended = fals
     useMemo(() => (key === undefined ? NOTHING : (l: () => void) => subscribe(key, () => endedNow.current, l)), [key]),
     () => (key === undefined ? EMPTY : entries.get(key)?.shown ?? EMPTY),
   )
+  useEffect(() => { if (key !== undefined && ended) settle(key) }, [key, ended])
   const steps = useMemo(() => (shown.flow ? childSteps(shown.events, shown.flow) : []), [shown.events, shown.flow])
 
   return { ...shown, steps }

@@ -24,8 +24,8 @@ export function SubflowNote({ children, live, on, fallback }: { children: ChildR
   if (children.every(c => c.status === "succeeded")) return null
   const child = firstRunning(children) ?? children.find(c => c.status === "failed")
   if (!child || (summary && child.status !== "running")) return <>{fallback}</>
-  // A live parent keeps following a child that failed, so its Note names the step at once; its socket replays it once and closes.
-  const follow = (live && (child.status === "running" || child.status === "failed")) || on
+  // A failed child is read whether or not the parent is live, so the Note names the step that failed the same before and after a reload.
+  const follow = child.status === "failed" || (live && child.status === "running") || on
   if (!follow) return <>{fallback}</>
 
   return <Live runId={child.runId} on={follow} ended={child.status !== "running"} render={(line, view) => <ChildNote line={line} view={view} fallback={fallback} />} />

@@ -215,3 +215,34 @@ it("reads a child that ended while its socket was down over HTTP, and opens no n
   expect(seen.a).toMatchObject({ status: "failed", steps: [{ label: "Lint", state: "failed" }] })
   view.unmount()
 })
+
+it("reads a child the parent says ended over HTTP when its open socket never sends the end, and closes that socket", async () => {
+  const view = mount()
+  view.render(<Probe runId="c9" on />)
+  await settle()
+  act(() => { FakeSocket.all[0]!.send({ kind: "node.started", nodeId: "lint" }); vi.advanceTimersToNextFrame() })
+  view.render(<Probe runId="c9" on ended />)
+  await settle()
+  expect(server.runs).toEqual([])
+
+  await act(async () => { vi.advanceTimersByTime(1500); await Promise.resolve(); await Promise.resolve() })
+  expect(FakeSocket.all[0]!.closed).toBe(true)
+  expect(server.runs).toEqual(["c9"])
+  expect(seen.a).toMatchObject({ status: "failed", steps: [{ label: "Lint", state: "failed" }] })
+  view.unmount()
+})
+
+it("needs no HTTP read when the end comes over the socket soon after the parent says so", async () => {
+  const view = mount()
+  view.render(<Probe runId="c10" on />)
+  await settle()
+  view.render(<Probe runId="c10" on ended />)
+  act(() => {
+    FakeSocket.all[0]!.send({ kind: "node.started", nodeId: "lint" })
+    FakeSocket.all[0]!.send({ kind: "run.finished", status: "succeeded" })
+    vi.advanceTimersToNextFrame()
+  })
+  await act(async () => { vi.advanceTimersByTime(1500); await Promise.resolve() })
+  expect(server.runs).toEqual([])
+  view.unmount()
+})

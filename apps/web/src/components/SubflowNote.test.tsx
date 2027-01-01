@@ -7,8 +7,10 @@ import { SubflowNote } from "./SubflowNote.tsx"
 
 const views = vi.hoisted(() => ({} as Record<string, ChildRunView & { inner?: string }>))
 const followed = vi.hoisted(() => [] as string[])
+// The children read as ended: once over HTTP, with no socket.
+const endedReads = vi.hoisted(() => [] as string[])
 vi.mock("../lib/useChildRun.ts", () => ({
-  useChildRun: (id: string, on: boolean) => { if (on) followed.push(id); return views[id] },
+  useChildRun: (id: string, on: boolean, ended = false) => { if (on) followed.push(id); if (on && ended) endedReads.push(id); return views[id] },
   innerChild: (v: { inner?: string }) => v.inner,
 }))
 
@@ -89,10 +91,20 @@ it("names the step that failed in the error colour, and says nothing after a suc
   expect(text(note([kid("s", "succeeded")], true, false))).toBe("Build and test")
 })
 
-it("counts several children, and follows none of a finished Run until its row opens", () => {
+it("counts several children, and on a finished Run reads a failed child once, with no socket, to name its step while the row is closed", () => {
   followed.length = 0
+  endedReads.length = 0
   expect(text(note([kid("a", "succeeded", 0, 5), kid("b", "failed", 1, 5), kid("c", "running", 2, 5), kid("d", "running", 3, 5)]))).toContain("2 of 5 · 2 running · 1 queued")
-  expect(text(note([kid("f", "failed")], false, false))).toContain("the reason")
+  expect(followed).toEqual([])
+
+  views.f = view([step("prep", "finished"), step("Lint", "failed", { reason: "exit 1" })], "failed")
+  const html = note([kid("f", "failed")], false, false)
+  expect(html).toMatch(/class="[^"]*text-error[^"]*"[^>]*title="Lint failed: exit 1"/)
+  expect(text(html)).not.toContain("the reason")
+  expect(endedReads).toEqual(["f"])
+  // A child still marked running on a finished Run is followed only once its row opens.
+  followed.length = 0
+  note([kid("s", "running")], false, false)
   expect(followed).toEqual([])
 })
 
