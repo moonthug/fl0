@@ -63,6 +63,13 @@ it("says the child waits on a person, in the warning colour, linking to its ques
   expect(html).not.toMatch(/<a [^>]*tabindex="-1"/)
 })
 
+it("names a failed child's step in the error colour on a live parent Run, with its row closed", () => {
+  followed.length = 0
+  views.lf = view([step("Build", "finished"), step("Typecheck", "failed", { reason: "exit 1" })], "failed")
+  expect(note([kid("lf", "failed")], false, true)).toMatch(/text-error[^>]*title="Typecheck failed: exit 1"/)
+  expect(followed).toEqual(["lf"])
+})
+
 it("names the step that failed in the error colour, and says nothing after a success", () => {
   views.f = view([step("Build", "finished"), step("Typecheck", "failed", { reason: "exit 1" })], "failed")
   expect(note([kid("f", "failed")], true, false)).toMatch(/text-error[^>]*title="Typecheck failed: exit 1"/)
