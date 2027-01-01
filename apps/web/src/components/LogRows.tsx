@@ -39,7 +39,7 @@ export function Time({ at }: { at: number | string }) {
 
 // Every row and the headings above them share these columns, so they line up across Runs too: fold, time, state, Node, took, cost, counts, exit, note.
 // In a narrow pane (the nearest @container) a row keeps the fold, state, Node, took and cost, and the time where it fits; an opened attempt says the rest.
-export const COLUMNS = "grid grid-cols-[0.875rem_1rem_minmax(0,1fr)_4.25rem_3rem] items-center gap-x-2 px-1.5 @md:grid-cols-[0.875rem_1rem_minmax(0,1fr)_3.75rem_4.25rem_3rem] @3xl:grid-cols-[1rem_4rem_1rem_minmax(12rem,1.3fr)_5rem_3.5rem_4rem_4.5rem_minmax(0,1fr)] @3xl:gap-x-3 @3xl:px-2"
+export const COLUMNS = "grid grid-cols-[0.875rem_1rem_minmax(0,1fr)_4.25rem_3rem] items-center gap-x-2 px-1.5 @md:grid-cols-[0.875rem_1rem_minmax(0,1fr)_3.75rem_4.25rem_3rem] @3xl:grid-cols-[1rem_4rem_1rem_minmax(12rem,1fr)_5rem_3.5rem_4rem_4.5rem_minmax(0,1.3fr)] @3xl:gap-x-3 @3xl:px-2"
 // Where each figure sits: the narrow pane puts the Node before the time.
 export const PLACE = {
   time: "order-4 hidden @md:block @3xl:order-none",

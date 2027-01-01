@@ -57,12 +57,13 @@ function ChildNote({ line, view, fallback }: { line?: LiveLine; view: ChildRunVi
 
   // Read as text, with only the ticking clock hidden, so a screen reader isn't told of each tick; nothing here is a live region.
   return (
-    <span data-live-line className="flex min-w-0 items-center gap-2" title={line.line ?? path}>
+    <span data-live-line className="flex min-w-0 flex-1 items-center gap-2" title={line.line ?? path}>
       {step && <TypeChip type={step.type} />}
       <span className="shrink-0 font-medium text-base-content">{path}<span className="sr-only"> is running{line.line ? ":" : ""}</span></span>
-      {line.line && <span className="truncate font-mono text-xs">{line.line}</span>}
+      {/* A quiet step's message takes its last line's room, which hovering still shows. */}
+      {line.line && <span className={silent ? "sr-only" : "truncate font-mono text-xs"}>{line.line}</span>}
       {heard && <span className="sr-only">{`, ${heard}`}</span>}
-      <span className={`ml-auto shrink-0 font-mono text-xs ${silent ? "text-warning" : "opacity-60"}`} aria-hidden>
+      <span className={`font-mono text-xs ${silent ? "truncate text-warning" : "ml-auto shrink-0 opacity-60"}`} title={silent} aria-hidden>
         {silent ?? (line.at ? formatDuration(Math.max(0, now - Date.parse(line.at))) : "")}
       </span>
     </span>
