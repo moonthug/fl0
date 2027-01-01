@@ -24,7 +24,7 @@ const list = { type: "object", properties: { issues: { type: "array", items: { t
 
 // One node of each type, every template field of it naming a node that isn't there.
 const flow = Flow.parse({
-  id: "all", name: "All", version: 1, policy: { budgetUsd: 1 }, workspace: { type: "worktree", branch: "run/{{run.id}}" },
+  id: "all", name: "All", version: 1, policy: { budgetUsd: 1 }, workspace: { type: "worktree", branch: "run/{{run.id}}", base: "{{trigger.base}}" },
   nodes: [
     { id: "trigger", type: "trigger", source: "manual", ...at },
     { id: "agent", type: "agent", prompt: MISSING, model: MISSING, output: list, ...at },
@@ -108,7 +108,9 @@ describe("every field the engine fills in", () => {
   })
 
   it("covers the workspace's too", async () => {
-    expect(WORKSPACE_TEMPLATE_FIELDS).toEqual(["branch"])
+    expect(WORKSPACE_TEMPLATE_FIELDS).toEqual(["branch", "base"])
+    expect(marksIn(editorAt(await render(), "Base"))).toEqual([["{{trigger.base}}", false]])
+    unmount()
     expect(marksIn(editorAt(await render(), "Branch"))).toEqual([["{{run.id}}", false]])
   })
 })
@@ -128,6 +130,22 @@ describe("the worktree's Branch", () => {
 
     expect(marksIn(view).map(([, unknown]) => unknown)).toEqual([true, true, false])
     expect(view.dom.querySelector(".cm-template-unknown")!.getAttribute("title")).toContain("before any node runs")
+  })
+})
+
+describe("the worktree's Base", () => {
+  it("is kept when the branch is edited, and the branch when it is", async () => {
+    const host = await render()
+    await suggestions(editorAt(host, "Branch"), "run/x")
+    expect(draft.flow.workspace).toEqual({ type: "worktree", branch: "run/x", base: "{{trigger.base}}" })
+
+    await suggestions(editorAt(host, "Base"), "next")
+    expect(draft.flow.workspace).toEqual({ type: "worktree", branch: "run/x", base: "next" })
+  })
+
+  it("is left out of the Flow once emptied", async () => {
+    await suggestions(editorAt(await render(), "Base"), "")
+    expect(draft.flow.workspace).toEqual({ type: "worktree", branch: "run/{{run.id}}" })
   })
 })
 

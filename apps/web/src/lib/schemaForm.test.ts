@@ -242,6 +242,13 @@ group("flowFields", () => {
     expect(readField(branch, "run/{{run.id}}")).toEqual({ ok: true, value: "run/{{run.id}}" })
   })
 
+  it("adds the base for a worktree, which may be left out", () => {
+    const base = field(flowFields({ type: "worktree", branch: "x" }), "base")
+    expect([base.group, base.optional, base.templated]).toEqual(["workspace", true, true])
+    expect(readField(base, "")).toEqual({ ok: true, value: undefined })
+    expect(readField(base, "{{trigger.stacksOn.branch}}")).toEqual({ ok: true, value: "{{trigger.stacksOn.branch}}" })
+  })
+
   it("flags a bad id and a non-positive budget as they are typed", () => {
     const fields = flowFields({ type: "shared" })
     expect(readField(field(fields, "id"), "Bad Id")).toMatchObject({ ok: false })

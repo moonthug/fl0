@@ -18,8 +18,12 @@ export class RunState {
     this.view = events.reduce<Stamped[]>((view, e) => (e.kind === "run.retried" ? cutOnRetry(flow, view, e.from) : [...view, e]), [])
   }
 
+  // A stacked Run's trigger gains `stack` once its worktree opens, as the blocker's head is only known then.
   get trigger(): unknown {
-    return this.ofKind("run.started")[0]?.trigger
+    const trigger = this.ofKind("run.started")[0]?.trigger
+    const stack = this.events.filter(e => e.kind === "workspace.opened").at(-1)?.stack
+
+    return stack && trigger && typeof trigger === "object" ? { ...trigger, stack } : trigger
   }
 
   // None once it was removed, so a retried Run opens it again on its branch; a kept one is taken up as it is.

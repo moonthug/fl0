@@ -267,7 +267,7 @@ function deleteEmptyTemplate(view: EditorView): boolean {
 
 const reference = Decoration.mark({ class: "cm-template" })
 const unknown = Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: "validateFlow rejects this reference: no such node" } })
-const notInBranch = Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: "The branch is named before any node runs, so it reads only {{trigger.…}} and {{run.id}}" } })
+const notInBranch = Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: "This is filled in before any node runs, so it reads only {{trigger.…}} and {{run.id}}" } })
 // JSONata reads a missing node as nothing rather than failing, so the mark says what it reads, not what validation does.
 const missingNode = (ref: string) => Decoration.mark({ class: "cm-template cm-template-unknown", attributes: { title: `No node ${ref.split(".")[1]} in this Flow, so this reads nothing` } })
 

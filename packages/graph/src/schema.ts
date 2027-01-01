@@ -503,7 +503,12 @@ export const Workspace = z.discriminatedUnion("type", [
     "The branch the run's own git worktree is made on; nodes read it as `{{run.branch}}`.",
     "Takes `{{trigger.…}}` and `{{run.id}}` templates only, as it is named before any node runs.",
     "`run/{{trigger.issue.key}}`, `run/review-{{trigger.number}}`, `run/{{run.id}}` (the default)",
-  ], ["run/{{trigger.issue.key}}"])) }),
+  ], ["run/{{trigger.issue.key}}"])),
+  base: z.string().optional().meta(fieldHelp([
+    "The remote branch the Run's branch starts from, and merges in on a later Run; the remote's default branch when left out or it renders empty.",
+    "Takes `{{trigger.…}}` and `{{run.id}}` templates only; a branch it names that the remote lacks fails the Run rather than build on the default.",
+    "`{{trigger.stacksOn.branch}}`, to build a ticket on its blocker's branch",
+  ], ["{{trigger.stacksOn.branch}}"])) }),
   z.object({ type: z.literal("inherit") }).meta(fieldHelp([
     "Works in the workspace and on the branch of the Run that started it as a subflow; a Flow with this can't run on its own.",
   ])),

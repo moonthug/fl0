@@ -230,7 +230,8 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
       input: z.object({
         repo: Repo,
         head: z.string().min(1).meta(fieldHelp(["The branch with the changes, already pushed, such as `{{run.branch}}`.", "A PR already open from it to base is reused, not opened twice."], ["{{run.branch}}"])),
-        base: z.string().min(1).default("main").meta(fieldHelp(["The branch the changes are to be merged into. Defaults to `main`."])),
+        // Empty is `main` too, so a Flow can pass a stacked ticket's blocker branch or nothing through one template.
+        base: z.string().default("main").transform(b => b || "main").meta(fieldHelp(["The branch the changes are to be merged into, such as a blocker's branch a stacked ticket builds on. Defaults to `main`, empty too."], ["{{trigger.base}}"])),
         title: z.string().min(1).meta(fieldHelp(["The pull request's title.", "`{{trigger.issue.key}} {{trigger.issue.title}}`"], ["{{trigger.issue.key}} {{trigger.issue.title}}"])),
         body: z.string().default("").meta(fieldHelp(["The pull request's description, in Markdown. Defaults to empty.", "`{{nodes.build.output.summary}}`"], ["{{nodes.build.output.summary}}"])),
         draft: Flag.default(false).meta(fieldHelp(["`true` opens it as a draft, and puts a PR already open back to draft too. Defaults to `false`."])),

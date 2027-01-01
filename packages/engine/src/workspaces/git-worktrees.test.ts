@@ -653,6 +653,75 @@ describe("GitWorktrees", { timeout: GIT_TIMEOUT }, () => {
     })
   })
 
+  describe("a Run stacked on its blocker's branch", () => {
+    const APP = { name: "fl0-app[bot]", email: "app@example.invalid" }
+    const stacked = flow("true", { type: "worktree", branch: "fl0/{{trigger.issue.key}}", base: "{{trigger.stacksOn.branch}}" })
+    const onA = { issue: { key: "FL0-2" }, stacksOn: { key: "FL0-1", pr: 1, branch: "fl0/fl0-1" } }
+
+    // A commit pushed to the blocker's branch from a scratch clone, as its own Run does.
+    function pushToBlocker(name: string): string {
+      const clone = join(dir, "clone")
+      if (!existsSync(clone)) execFileSync("git", ["clone", "-q", remote, clone])
+      git(clone, "fetch", "-q", "origin")
+      git(clone, "checkout", "-q", "-B", "fl0/fl0-1", (git(clone, "ls-remote", "--heads", "origin", "fl0/fl0-1") ? "origin/fl0/fl0-1" : "origin/main"))
+      writeFileSync(join(clone, name), `${name}\n`)
+      git(clone, "add", name)
+      git(clone, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", name)
+      git(clone, "push", "-q", "origin", "HEAD:refs/heads/fl0/fl0-1")
+      return git(clone, "rev-parse", "HEAD")
+    }
+
+    it("starts from the blocker's head, and merges its later commits in on the next Run", async () => {
+      const tip = pushToBlocker("a.txt")
+      const worktrees = new GitWorktrees({ repo, root, install: false, identity: async () => APP })
+
+      const first = await worktrees.open({ runId: "run-one-123", flow: stacked, trigger: onA })
+
+      expect(first).toMatchObject({ branch: "fl0/fl0-2", baseRef: "origin/fl0/fl0-1", baseCommit: tip, base: tip })
+      expect(git(first.path, "rev-parse", "HEAD")).toBe(tip)
+      writeFileSync(join(first.path, "b.txt"), "b\n")
+      git(first.path, "add", "b.txt")
+      git(first.path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "b")
+      const own = git(first.path, "rev-parse", "HEAD")
+      git(first.path, "push", "-q", "origin", "HEAD")
+      expect(await worktrees.close(first)).toMatchObject({ removed: true })
+
+      const later = pushToBlocker("c.txt")
+      const second = await worktrees.open({ runId: "run-two-456", flow: stacked, trigger: onA })
+
+      expect(second).toMatchObject({ baseRef: "origin/fl0/fl0-1", baseCommit: later })
+      // A merge, never a rebase: the Run's own commit is kept as it was, with the blocker's head as the second parent (ADR 0021).
+      expect(git(second.path, "rev-parse", "HEAD^1", "HEAD^2").split("\n")).toEqual([own, later])
+      expect(readFileSync(join(second.path, "c.txt"), "utf8")).toBe("c.txt\n")
+    })
+
+    it("starts from the remote's default branch when the template renders empty", async () => {
+      pushToBlocker("a.txt")
+      const worktrees = new GitWorktrees({ repo, root, install: false })
+
+      const ws = await worktrees.open({ runId: "run-one-123", flow: stacked, trigger: ticket("FL0-3") })
+
+      expect(ws).toMatchObject({ baseRef: "origin/main", baseCommit: git(repo, "rev-parse", "main") })
+    })
+
+    it("fails rather than build on main when the blocker's branch isn't on the remote", async () => {
+      const wt = new GitWorktrees({ repo, root, install: false })
+
+      await expect(wt.open({ runId: "run-one-123", flow: stacked, trigger: onA })).rejects.toThrow(/fl0\/fl0-1/)
+      expect(worktrees()).toEqual([`worktree ${repo}`])
+    })
+
+    it("records the stack the Run is built on in its trigger data, with the blocker's head", async () => {
+      const tip = pushToBlocker("a.txt")
+      const e = engine()
+      const runId = e.start(flow("echo '{{trigger.stack.on}} {{trigger.stack.pr}} {{trigger.stack.branch}} {{trigger.stack.sha}}'", stacked.workspace), onA)
+
+      expect((await e.run(runId)).status).toBe("succeeded")
+      expect(ofKind(runId, "workspace.opened")[0]!.stack).toEqual({ on: "FL0-1", pr: 1, branch: "fl0/fl0-1", sha: tip })
+      expect(stdout(runId)).toBe(`FL0-1 1 fl0/fl0-1 ${tip}`)
+    })
+  })
+
   it("leaves a worktree alone while the run that opened it still has it", async () => {
     const worktrees = new GitWorktrees({ repo, root, install: false })
     const f = flow("true")

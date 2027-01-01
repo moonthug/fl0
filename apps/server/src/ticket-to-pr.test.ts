@@ -51,7 +51,7 @@ function fakePull(open: unknown[], earlier: Earlier = { reviews: [], comments: [
     if (line.startsWith("pr list")) return ok(pull.prs)
     if (line.startsWith(`api ${api}/compare/`)) return ok({ ahead_by: 1 })
     if (line.startsWith("pr create")) {
-      pull.prs = [{ number: 7, title: "", url: "https://github.com/moonthug/fl0/pull/7", headRefName: "", baseRefName: "main", state: "OPEN", isDraft: args.includes("--draft"), author: null }]
+      pull.prs = [{ number: 7, title: "", url: "https://github.com/moonthug/fl0/pull/7", headRefName: "", baseRefName: args[args.indexOf("--base") + 1], state: "OPEN", isDraft: args.includes("--draft"), author: null }]
       pull.body = args[args.indexOf("--body") + 1]!
       pull.history.push(args.includes("--draft") ? "open draft" : "open")
 
@@ -105,7 +105,7 @@ function fakePull(open: unknown[], earlier: Earlier = { reviews: [], comments: [
 }
 
 // The real Flow and store nodes; agents, scripts and gates are stand-ins that answer by node id.
-function setup(agents: Record<string, (visit: number) => unknown>, gateExits: number[] = [0], changed = "apps/server/src/cli.ts\n", openPrs: unknown[] = [], comments = DEFAULT_COMMENTS, earlier?: Earlier) {
+function setup(agents: Record<string, (visit: number) => unknown>, gateExits: number[] = [0], changed = "apps/server/src/cli.ts\n", openPrs: unknown[] = [], comments = DEFAULT_COMMENTS, earlier?: Earlier, stacksOn?: { key: string; pr: number; branch: string }) {
   const plan = fakePlan()
   const issue = plan.add({ title: "Add a --quiet flag", description: "fl0 run prints every event; --quiet prints only the outcome." })
   const ghCalls: string[][] = []
@@ -217,7 +217,7 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
   const subflow = new SubflowExecutor({ flows: id => children[id], engine: () => engine, log })
   const engine: Engine = new Engine({ log, workspaces, channels, sleep: async () => {}, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters), human: new HumanExecutor(channels), subflow } })
   const flow = Flow.parse(flowJson)
-  const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description, comments } }
+  const trigger = { issue: { key: issue.identifier, title: issue.title, description: issue.description, comments }, ...(stacksOn && { stacksOn }) }
   const runId = engine.start(flow, trigger)
 
   return { plan, rc, issue, pull, gitCalls, ghCalls, visits, commands, scripts, prompts, models, sessions, runs, adapters, engine, runId, done: engine.run(runId) }
@@ -272,6 +272,18 @@ describe("fl0-ticket-to-pr", () => {
     expect(commands[scripts.indexOf("publish")]).toEqual(expect.arrayContaining([issue.identifier, "Add a --quiet flag"]))
     expect(ghCalls.find(c => c[1] === "create")).toEqual(expect.arrayContaining(["--head", `fl0/${issue.identifier}`, "--repo", "moonthug/fl0"]))
     expect(withoutMarkers(plan.calls.find(c => c.tool === "add_comment")!.args.body as string)).toBe("Pull request: https://github.com/moonthug/fl0/pull/7")
+  })
+
+  it.each([
+    ["its blocker's branch when it stacks on one", { key: "TST-9", pr: 3, branch: "fl0/tst-9" }, "fl0/tst-9"],
+    ["main when it doesn't", undefined, "main"],
+  ])("opens the ticket's PR against %s, and keeps to that PR when a review sends it back", async (_, stacksOn, base) => {
+    const review = (visit: number) => (visit === 1 ? reject() : approve())
+    const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers, "code-review": review }, undefined, undefined, undefined, undefined, undefined, stacksOn)
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    const opened = ghCalls.filter(c => c[1] === "create")
+    expect(opened.map(c => c[c.indexOf("--base") + 1])).toEqual([base])
   })
 
   it("asks moonthug to review the PR it opens", async () => {

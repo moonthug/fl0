@@ -76,7 +76,7 @@ export function FieldEditor({ field, value, onCommit, check, issues = [], tall, 
 type WidgetProps = { id: string; raw: Raw; error?: string; change(next: Raw): void; field: Field; tall?: boolean; templates?: TemplateContext }
 
 // Templates that make one line, so their box starts one line high.
-const ONE_LINE = new Set(["branch", "runTitle"])
+const ONE_LINE = new Set(["branch", "base", "runTitle"])
 
 function Widget({ id, raw, error, change, field, tall, templates }: WidgetProps) {
   switch (field.kind) {

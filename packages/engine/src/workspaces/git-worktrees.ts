@@ -39,7 +39,9 @@ export class GitWorktrees implements Workspaces {
 
     const { repo, root } = this.options
     const branch = await branchName(repo, flow.workspace.branch, { trigger, run: { id: runId } })
-    const fetched = this.fetching.then(() => this.fetchBase(branch))
+    // A per-Run base, such as a blocker's branch, is taken as the remote names it; empty falls back to the default.
+    const stackedOn = flow.workspace.base ? renderTemplate(flow.workspace.base, { trigger, run: { id: runId } }).trim() : ""
+    const fetched = this.fetching.then(() => this.fetchBase(branch, stackedOn || undefined))
     this.fetching = fetched.catch(() => undefined)
     const { ref: baseRef, commit: base, fetchError, pushed } = await fetched
     // An earlier run's kept worktree still holds the branch and its unsaved work, so this run carries on in it.
@@ -111,7 +113,7 @@ export class GitWorktrees implements Workspaces {
 
   // Fetches the base branch from the remote; on failure falls back to its last fetched commit, never to the checkout's HEAD.
   // Also fetches the run's own branch, whose commit is `pushed` when the remote has it.
-  private async fetchBase(branch: string): Promise<{ ref: string; commit: string; fetchError?: string; pushed?: string }> {
+  private async fetchBase(branch: string, stackedOn?: string): Promise<{ ref: string; commit: string; fetchError?: string; pushed?: string }> {
     const { repo, remote = "origin" } = this.options
     const url = (await git(repo, ["remote", "get-url", remote])).stdout
     // Without the auth it asked for, the fetch doesn't run at all; the run starts from the last fetched ref and says why.
@@ -122,7 +124,7 @@ export class GitWorktrees implements Workspaces {
     const env = "env" in auth ? { ...LOCKED_DOWN, ...auth.env, GIT_TERMINAL_PROMPT: "0" } : undefined
 
     const timeout = this.options.fetchTimeoutMs ?? 30_000
-    const asked = this.options.baseBranch ? { name: this.options.baseBranch } : await remoteDefault(repo, remote, timeout, env)
+    const asked = stackedOn ? { name: stackedOn } : this.options.baseBranch ? { name: this.options.baseBranch } : await remoteDefault(repo, remote, timeout, env)
     const ref = `${remote}/${asked.name}`
     // A remote that stalled on ls-remote won't answer a fetch either; skipping it keeps the wait to one timeout.
     const fetch = !env
@@ -131,6 +133,8 @@ export class GitWorktrees implements Workspaces {
         ? { exitCode: 1, stderr: `git ls-remote timed out after ${seconds(timeout)}` }
         : await git(repo, ["fetch", "--no-tags", "--quiet", remote, `+refs/heads/${asked.name}:refs/remotes/${ref}`], false, env, timeout)
     const fetchError = "timedOut" in fetch && fetch.timedOut ? `git fetch timed out after ${seconds(timeout)}` : fetch.stderr || `git fetch exited ${fetch.exitCode}`
+    // A blocker's branch the remote no longer has (merged, or deleted) must not fall back to a stale copy: the PR would go against a dead branch.
+    if (stackedOn && fetch.exitCode !== 0 && /couldn't find remote ref/i.test(fetch.stderr)) throw new Error(`the Run builds on ${ref}, but ${remote} has no branch ${stackedOn}`)
     const commit = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/remotes/${ref}^{commit}`], false)
     if (commit.exitCode !== 0) throw new Error(`couldn't fetch ${ref} and none was fetched before: ${fetch.exitCode !== 0 ? fetchError : "no such branch"}`)
 

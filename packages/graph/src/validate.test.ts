@@ -305,6 +305,13 @@ describe("validateFlow", () => {
     expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "workspace.branch" }] })
   })
 
+  it("rejects a base branch that reads a node's output", () => {
+    const f = clone()
+    f.workspace = { type: "worktree", branch: "fl0/{{trigger.issue.key}}", base: "{{nodes.triage.output.summary}}" }
+
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "workspace.base" }] })
+  })
+
   it("gives a flow without a workspace the shared folder", () => {
     const f = clone()
     delete f.workspace

@@ -1,7 +1,7 @@
 {
   "id": "pr-publish",
   "name": "Commit, push and open the PR",
-  "version": 2,
+  "version": 3,
   "kind": "subflow",
   "outputs": [
     {
@@ -69,6 +69,12 @@
           "type": "string",
           "required": true,
           "description": "The pull request's description, in Markdown."
+        },
+        {
+          "key": "base",
+          "type": "string",
+          "required": false,
+          "description": "The branch to open the pull request against; `main` when empty."
         }
       ]
     },
@@ -119,6 +125,7 @@
       "op": "openPullRequest",
       "args": {
         "head": "{{run.branch}}",
+        "base": "{{trigger.base}}",
         "title": "{{trigger.issue.key}} {{trigger.issue.title}}",
         "body": "{{trigger.body}}",
         "draft": "true",

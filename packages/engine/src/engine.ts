@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
 import { commandOf, editedFields, isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
-import { isCacheHit, type CacheQuery, type EventLog, type NodeLimits, type RunParent, type RunStatus } from "./events.ts"
+import { isCacheHit, type CacheQuery, type EventLog, type NodeLimits, type RunParent, type RunStatus, type Stack } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult, RunContext } from "./executor.ts"
 import { truthy } from "./executors/basic.ts"
 import { commandArgv, fl0Env } from "./executors/command.ts"
@@ -718,7 +718,8 @@ export class Engine {
     if (state.workspace) return state.workspace
 
     const workspace = await this.options.workspaces.open({ runId, flow, trigger: state.trigger })
-    this.options.log.append({ kind: "workspace.opened", runId, workspace })
+    const stack = stackOf(state.trigger, workspace)
+    this.options.log.append({ kind: "workspace.opened", runId, workspace, ...(stack && { stack }) })
 
     return workspace
   }
@@ -879,3 +880,11 @@ const usd = (n: number) => `$${Math.round(n * 100) / 100}`
 // What an attempt's result records of its cost: the attempt's own, and which session it left at what total.
 const spendOf = ({ costUsd, sessionId, sessionUsd, tokens }: Exclude<NodeResult, { kind: "waiting" }>) =>
   ({ costUsd, sessionId, ...(sessionUsd !== undefined && { sessionUsd }), ...(tokens && { tokens }) })
+
+// The blocker a stacked ticket's Run is built on, from its trigger's `stacksOn`, with the head its worktree started from.
+function stackOf(trigger: unknown, workspace: Workspace): Stack | undefined {
+  const on = (trigger as { stacksOn?: { key?: unknown; pr?: unknown; branch?: unknown } } | undefined)?.stacksOn
+  if (workspace.type !== "worktree" || !workspace.baseCommit || typeof on?.key !== "string" || typeof on.pr !== "number" || typeof on.branch !== "string") return undefined
+
+  return { on: on.key, pr: on.pr, branch: on.branch, sha: workspace.baseCommit }
+}
