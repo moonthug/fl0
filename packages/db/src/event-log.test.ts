@@ -26,7 +26,7 @@ describe("SqliteEventLog", () => {
     expect(log.runs()[0]!.status).toBe("succeeded")
   })
 
-  it("fills in the child Runs a page leaves out, at any depth, each once", () => {
+  it("fills in the rest of each Run's family that a page leaves out, up and down at any depth, each once", () => {
     const log = new SqliteEventLog(openDb(":memory:"))
     const start = (runId: string, parent?: string) => log.append({ kind: "run.started", runId, flowId: "f", flowVersion: 1, trigger: {}, ...(parent && { parent: { runId: parent, nodeId: "sub" } }) })
     start("p")
@@ -35,8 +35,18 @@ describe("SqliteEventLog", () => {
     start("other")
     start("c2", "p")
 
-    expect(log.withChildren(log.runs({ runIds: ["p", "c2"] })).map(r => r.id).sort()).toEqual(["c1", "c2", "deep", "p"])
-    expect(log.withChildren([])).toEqual([])
+    const family = (...runIds: string[]) => log.withFamilies(log.runs({ runIds })).map(r => r.id).sort()
+    expect(family("p", "c2")).toEqual(["c1", "c2", "deep", "p"])
+    expect(family("deep")).toEqual(["c1", "c2", "deep", "p"])
+    expect(family("other")).toEqual(["other"])
+    expect(log.withFamilies([])).toEqual([])
+  })
+
+  it("lists a child Run whose parent was never logged, without one", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append({ kind: "run.started", runId: "c", flowId: "f", flowVersion: 1, trigger: {}, parent: { runId: "gone", nodeId: "sub" } })
+
+    expect(log.withFamilies(log.runs()).map(r => r.id)).toEqual(["c"])
   })
 
   it("keeps a Run's row in step with its events, as the events alone would list it", () => {
