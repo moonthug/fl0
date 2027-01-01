@@ -15,6 +15,19 @@ describe("SqliteEventLog", () => {
     expect(log.read("r1")[1]).toMatchObject({ output: { ok: true }, costUsd: 0.5 })
   })
 
+  it("reads only a Run's Events after a seq, oldest first, those another log appended too", () => {
+    const db = openDb(":memory:")
+    const log = new SqliteEventLog(db)
+    const watcher = new SqliteEventLog(db)
+    log.append({ kind: "run.started", runId: "r1", flowId: "f", flowVersion: 1, trigger: {} })
+    watcher.append({ kind: "node.started", runId: "r2", nodeId: "other" })
+    watcher.append({ kind: "node.started", runId: "r1", nodeId: "a" })
+    log.append({ kind: "node.started", runId: "r1", nodeId: "b" })
+
+    expect(log.read("r1", 1).map(e => [e.seq, e.kind])).toEqual([[3, "node.started"], [4, "node.started"]])
+    expect(log.read("r1", 4)).toEqual([])
+  })
+
   it("lists what another log on the same database appended", () => {
     const db = openDb(":memory:")
     const log = new SqliteEventLog(db)
