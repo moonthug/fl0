@@ -280,8 +280,10 @@ export function isReadOnly(command: string): boolean {
   if (!split) return false
 
   return split.every(part => {
-    const [name, ...args] = part.trim().split(/\s+/)
+    const [name, ...words] = part.trim().split(/\s+/)
     if (!name) return true
+    // Bash strips quotes and escapes before sed or find sees a flag, so `"-i"` is `-i`.
+    const args = words.map(w => w.replace(/['"\\]/g, ""))
     if (name === "git") return GIT_READERS.has(args[0] ?? "")
     if (name === "sed") return !args.some(a => a.startsWith("-i") || a === "--in-place")
     if (name === "find") return !args.some(a => /^-(exec|execdir|ok|okdir|delete|fprint\w*|fls)$/.test(a))
@@ -290,7 +292,7 @@ export function isReadOnly(command: string): boolean {
   })
 }
 
-// Splits on `&&`, `||`, `|`, `&`, `;` and new lines outside quotes and escapes, keeping quotes in each part; undefined when a quote or escape is left open, or for a line continuation, `$'…'` or a `#` comment, which it doesn't follow.
+// Splits on `&&`, `||`, `|`, `&`, `;` and new lines outside quotes and escapes, keeping quotes in each part; undefined when a quote or escape is left open, or for a line continuation, `$'…'`, a `#` comment or a `<<` heredoc, which it doesn't follow.
 function parts(command: string): string[] | undefined {
   const result: string[] = []
   let current = ""
@@ -307,6 +309,8 @@ function parts(command: string): string[] | undefined {
     } else if (quote === '"') {
       current += c
       if (c === '"') quote = undefined
+    } else if (c === "<" && command[i + 1] === "<") {
+      return undefined
     } else if (c === "$" && command[i + 1] === "'") {
       return undefined
     } else if (c === "#" && /(^|\s)$/.test(current)) {
