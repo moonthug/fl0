@@ -622,226 +622,401 @@
   "edges": [
     {
       "id": "ready-ask",
-      "from": "ready",
-      "to": "ask",
-      "port": "out"
+      "from": {
+        "node": "ready",
+        "port": "out"
+      },
+      "to": {
+        "node": "ask",
+        "port": "in"
+      }
     },
     {
       "id": "ask-choice",
-      "from": "ask",
-      "to": "choice",
-      "port": "answered"
+      "from": {
+        "node": "ask",
+        "port": "answered"
+      },
+      "to": {
+        "node": "choice",
+        "port": "in"
+      }
     },
     {
       "id": "ask-skip",
-      "from": "ask",
-      "to": "skip",
-      "port": "timeout",
+      "from": {
+        "node": "ask",
+        "port": "timeout"
+      },
+      "to": {
+        "node": "skip",
+        "port": "in"
+      },
       "label": "no answer"
     },
     {
       "id": "choice-start",
-      "from": "choice",
-      "to": "start",
-      "port": "progress",
+      "from": {
+        "node": "choice",
+        "port": "progress"
+      },
+      "to": {
+        "node": "start",
+        "port": "in"
+      },
       "label": "progress"
     },
     {
       "id": "choice-not-progressed",
-      "from": "choice",
-      "to": "not-progressed",
-      "port": "decline",
+      "from": {
+        "node": "choice",
+        "port": "decline"
+      },
+      "to": {
+        "node": "not-progressed",
+        "port": "in"
+      },
       "label": "decline"
     },
     {
       "id": "choice-skip",
-      "from": "choice",
-      "to": "skip",
-      "port": "otherwise",
+      "from": {
+        "node": "choice",
+        "port": "otherwise"
+      },
+      "to": {
+        "node": "skip",
+        "port": "in"
+      },
       "label": "skip"
     },
     {
       "id": "skip-end-skipped",
-      "from": "skip",
-      "to": "end-skipped",
-      "port": "out"
+      "from": {
+        "node": "skip",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-skipped",
+        "port": "in"
+      }
     },
     {
       "id": "not-progressed-cancel-initiative",
-      "from": "not-progressed",
-      "to": "cancel-initiative",
-      "port": "out"
+      "from": {
+        "node": "not-progressed",
+        "port": "out"
+      },
+      "to": {
+        "node": "cancel-initiative",
+        "port": "in"
+      }
     },
     {
       "id": "cancel-initiative-archive",
-      "from": "cancel-initiative",
-      "to": "archive",
-      "port": "out"
+      "from": {
+        "node": "cancel-initiative",
+        "port": "out"
+      },
+      "to": {
+        "node": "archive",
+        "port": "in"
+      }
     },
     {
       "id": "archive-end-declined",
-      "from": "archive",
-      "to": "end-declined",
-      "port": "out"
+      "from": {
+        "node": "archive",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-declined",
+        "port": "in"
+      }
     },
     {
       "id": "start-initiative",
-      "from": "start",
-      "to": "initiative",
-      "port": "out"
+      "from": {
+        "node": "start",
+        "port": "out"
+      },
+      "to": {
+        "node": "initiative",
+        "port": "in"
+      }
     },
     {
       "id": "initiative-board",
-      "from": "initiative",
-      "to": "board",
-      "port": "out"
+      "from": {
+        "node": "initiative",
+        "port": "out"
+      },
+      "to": {
+        "node": "board",
+        "port": "in"
+      }
     },
     {
       "id": "board-plan",
-      "from": "board",
-      "to": "plan",
-      "port": "out"
+      "from": {
+        "node": "board",
+        "port": "out"
+      },
+      "to": {
+        "node": "plan",
+        "port": "in"
+      }
     },
     {
       "id": "plan-ui",
-      "from": "plan",
-      "to": "ui",
-      "port": "out"
+      "from": {
+        "node": "plan",
+        "port": "out"
+      },
+      "to": {
+        "node": "ui",
+        "port": "in"
+      }
     },
     {
       "id": "ui-install",
-      "from": "ui",
-      "to": "install",
-      "port": "yes",
+      "from": {
+        "node": "ui",
+        "port": "yes"
+      },
+      "to": {
+        "node": "install",
+        "port": "in"
+      },
       "label": "yes"
     },
     {
       "id": "ui-tickets",
-      "from": "ui",
-      "to": "tickets",
-      "port": "no",
+      "from": {
+        "node": "ui",
+        "port": "no"
+      },
+      "to": {
+        "node": "tickets",
+        "port": "in"
+      },
       "label": "no"
     },
     {
       "id": "install-round",
-      "from": "install",
-      "to": "round",
-      "port": "out"
+      "from": {
+        "node": "install",
+        "port": "out"
+      },
+      "to": {
+        "node": "round",
+        "port": "in"
+      }
     },
     {
       "id": "round-design",
-      "from": "round",
-      "to": "design",
-      "port": "yes"
+      "from": {
+        "node": "round",
+        "port": "yes"
+      },
+      "to": {
+        "node": "design",
+        "port": "in"
+      }
     },
     {
       "id": "design-attach",
-      "from": "design",
-      "to": "attach",
-      "port": "out"
+      "from": {
+        "node": "design",
+        "port": "out"
+      },
+      "to": {
+        "node": "attach",
+        "port": "in"
+      }
     },
     {
       "id": "attach-captions",
-      "from": "attach",
-      "to": "captions",
-      "port": "out"
+      "from": {
+        "node": "attach",
+        "port": "out"
+      },
+      "to": {
+        "node": "captions",
+        "port": "in"
+      }
     },
     {
       "id": "captions-show",
-      "from": "captions",
-      "to": "show",
-      "port": "yes"
+      "from": {
+        "node": "captions",
+        "port": "yes"
+      },
+      "to": {
+        "node": "show",
+        "port": "in"
+      }
     },
     {
       "id": "show-pick-design",
-      "from": "show",
-      "to": "pick-design",
-      "port": "out"
+      "from": {
+        "node": "show",
+        "port": "out"
+      },
+      "to": {
+        "node": "pick-design",
+        "port": "in"
+      }
     },
     {
       "id": "pick-design-picked",
-      "from": "pick-design",
-      "to": "picked",
-      "port": "answered"
+      "from": {
+        "node": "pick-design",
+        "port": "answered"
+      },
+      "to": {
+        "node": "picked",
+        "port": "in"
+      }
     },
     {
       "id": "pick-design-tickets",
-      "from": "pick-design",
-      "to": "tickets",
-      "port": "timeout",
+      "from": {
+        "node": "pick-design",
+        "port": "timeout"
+      },
+      "to": {
+        "node": "tickets",
+        "port": "in"
+      },
       "label": "no answer"
     },
     {
       "id": "redesign",
-      "from": "picked",
-      "to": "round",
-      "port": "redraw",
+      "from": {
+        "node": "picked",
+        "port": "redraw"
+      },
+      "to": {
+        "node": "round",
+        "port": "in"
+      },
       "maxTraversals": 2,
       "label": "none of them"
     },
     {
       "id": "picked-tickets",
-      "from": "picked",
-      "to": "tickets",
-      "port": "otherwise",
+      "from": {
+        "node": "picked",
+        "port": "otherwise"
+      },
+      "to": {
+        "node": "tickets",
+        "port": "in"
+      },
       "label": "picked"
     },
     {
       "id": "tickets-create",
-      "from": "tickets",
-      "to": "create",
-      "port": "yes"
+      "from": {
+        "node": "tickets",
+        "port": "yes"
+      },
+      "to": {
+        "node": "create",
+        "port": "in"
+      }
     },
     {
       "id": "create-breakdown",
-      "from": "create",
-      "to": "breakdown",
-      "port": "out"
+      "from": {
+        "node": "create",
+        "port": "out"
+      },
+      "to": {
+        "node": "breakdown",
+        "port": "in"
+      }
     },
     {
       "id": "breakdown-ask-todo",
-      "from": "breakdown",
-      "to": "ask-todo",
-      "port": "yes"
+      "from": {
+        "node": "breakdown",
+        "port": "yes"
+      },
+      "to": {
+        "node": "ask-todo",
+        "port": "in"
+      }
     },
     {
       "id": "ask-todo-chosen",
-      "from": "ask-todo",
-      "to": "chosen",
-      "port": "answered"
+      "from": {
+        "node": "ask-todo",
+        "port": "answered"
+      },
+      "to": {
+        "node": "chosen",
+        "port": "in"
+      }
     },
     {
       "id": "ask-todo-done",
-      "from": "ask-todo",
-      "to": "done",
-      "port": "timeout",
+      "from": {
+        "node": "ask-todo",
+        "port": "timeout"
+      },
+      "to": {
+        "node": "done",
+        "port": "in"
+      },
       "label": "no answer"
     },
     {
       "id": "chosen-to-todo",
-      "from": "chosen",
-      "to": "to-todo",
-      "port": "yes",
+      "from": {
+        "node": "chosen",
+        "port": "yes"
+      },
+      "to": {
+        "node": "to-todo",
+        "port": "in"
+      },
       "label": "yes"
     },
     {
       "id": "chosen-done",
-      "from": "chosen",
-      "to": "done",
-      "port": "no",
+      "from": {
+        "node": "chosen",
+        "port": "no"
+      },
+      "to": {
+        "node": "done",
+        "port": "in"
+      },
       "label": "none"
     },
     {
       "id": "to-todo-done",
-      "from": "to-todo",
-      "to": "done",
-      "port": "out"
+      "from": {
+        "node": "to-todo",
+        "port": "out"
+      },
+      "to": {
+        "node": "done",
+        "port": "in"
+      }
     },
     {
       "id": "done-end-tickets",
-      "from": "done",
-      "to": "end-tickets",
-      "port": "out"
+      "from": {
+        "node": "done",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-tickets",
+        "port": "in"
+      }
     }
   ]
 }
