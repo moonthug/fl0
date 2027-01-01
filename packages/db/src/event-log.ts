@@ -184,15 +184,26 @@ export class SqliteEventLog implements EventLog {
     return pageOf(this.runsAfter(filter, { limit: limit + 1, cursor }), limit, r => r.run, r => r.cursor)
   }
 
-  // Runs with every child Run under them that they leave out, at any depth, so no Run is listed with only some of its rounds.
-  withChildren(listed: RunSummary[]): RunSummary[] {
+  // Runs with the rest of each one's family that they leave out, so no child is listed without its parent, nor a Run with only some of its rounds.
+  withFamilies(listed: RunSummary[]): RunSummary[] {
     const all = new Map(listed.map(r => [r.id, r]))
-    const parentId = sql<string>`json_extract(${runs.parent}, '$.runId')`
+    const add = (found: RunSummary[]) => {
+      for (const run of found) if (!all.has(run.id)) all.set(run.id, run)
+    }
 
+    // Parents first, as a parent can start hours before the child a page reaches, then every child under them.
+    const missingParents = (of: RunSummary[]) => [...new Set(of.flatMap(r => (r.parent && !all.has(r.parent.runId) ? [r.parent.runId] : [])))]
+    for (let ids = missingParents(listed); ids.length;) {
+      const parents = this.runs({ runIds: ids })
+      add(parents)
+      ids = missingParents(parents)
+    }
+
+    const parentId = sql<string>`json_extract(${runs.parent}, '$.runId')`
     for (let ids = [...all.keys()]; ids.length;) {
       const children = this.db.select().from(runs).where(inArray(parentId, ids)).orderBy(desc(runs.startedSeq)).all().map(summaryOf)
+      add(children)
       ids = children.map(r => r.id)
-      for (const run of children) if (!all.has(run.id)) all.set(run.id, run)
     }
 
     return [...all.values()]

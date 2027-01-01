@@ -510,7 +510,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       const since = log.sinceNow()
       const page = log.runsPage(filter, pageAsk(query))
 
-      return c.json({ items: await shown(log.withChildren(page.items)), ...(page.next && { next: page.next }), since })
+      return c.json({ items: await shown(log.withFamilies(page.items)), ...(page.next && { next: page.next }), since })
     })
 
     // The Logs page: Runs from their events, and the watcher's own lines, filtered and paged by cursor.
