@@ -60,6 +60,11 @@ function fakePull(open: unknown[], earlier: Earlier = { reviews: [], comments: [
     if (line.startsWith("pr ready 7")) return setDraft(args.includes("--undo")), ok("")
     if (line.startsWith("pr edit 7")) return pull.history.push("ask moonthug"), ok("https://github.com/moonthug/fl0/pull/7\n")
     if (line.startsWith(`api --method PATCH ${api}/pulls/7`)) return (pull.body = field(args, "body")!), ok({})
+    if (line === `api ${api}/pulls/7`) {
+      const { url, headRefName, baseRefName, isDraft } = pull.prs[0]! as Record<string, string>
+
+      return ok({ number: 7, title: "", html_url: url, state: "open", merged: false, draft: isDraft, mergeable: true, user: { login: "fl0-app[bot]" }, head: { ref: headRefName, sha: pull.sha() }, base: { ref: baseRefName } })
+    }
     if (line === `api ${api}/pulls/7/files`) return ok([files])
     if (line.startsWith(`api --method POST ${api}/pulls/7/reviews`)) {
       const sent = JSON.parse(readFileSync(args[args.indexOf("--input") + 1]!, "utf8"))
@@ -267,7 +272,7 @@ describe("fl0-ticket-to-pr", () => {
     expect(visits.build).toBe(2)
     expect(plan.calls.filter(c => c.tool === "update_issue").map(c => c.args.columnId)).toEqual([102, 105])
     expect(plan.issues[0]!.columnId).toBe(105)
-    expect(scripts).toEqual(["install", "publish", "model", "scope"])
+    expect(scripts).toEqual(["install", "publish", "fetch-base", "model", "scope"])
     // The commit's subject is the ticket's key and title, each its own argument to the script.
     expect(commands[scripts.indexOf("publish")]).toEqual(expect.arrayContaining([issue.identifier, "Add a --quiet flag"]))
     expect(ghCalls.find(c => c[1] === "create")).toEqual(expect.arrayContaining(["--head", `fl0/${issue.identifier}`, "--repo", "moonthug/fl0"]))
@@ -279,11 +284,12 @@ describe("fl0-ticket-to-pr", () => {
     ["main when it doesn't", undefined, "main"],
   ])("opens the ticket's PR against %s, and keeps to that PR when a review sends it back", async (_, stacksOn, base) => {
     const review = (visit: number) => (visit === 1 ? reject() : approve())
-    const { ghCalls, done } = setup({ triage: clear, build: built, ...reviewers, "code-review": review }, undefined, undefined, undefined, undefined, undefined, stacksOn)
+    const { ghCalls, prompts, done } = setup({ triage: clear, build: built, ...reviewers, "code-review": review }, undefined, undefined, undefined, undefined, undefined, stacksOn)
 
     expect(await done).toMatchObject({ status: "succeeded" })
     const opened = ghCalls.filter(c => c[1] === "create")
     expect(opened.map(c => c[c.indexOf("--base") + 1])).toEqual([base])
+    expect(prompts["code-review"]![1]).toContain(`git merge-base HEAD origin/${base})`)
   })
 
   it("asks moonthug to review the PR it opens", async () => {

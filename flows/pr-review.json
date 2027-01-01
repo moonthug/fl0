@@ -1,7 +1,7 @@
 {
   "id": "pr-review",
   "name": "Review the PR",
-  "version": 3,
+  "version": 4,
   "kind": "subflow",
   "outputs": [
     {
@@ -53,7 +53,7 @@
     {
       "id": "start",
       "label": "From the parent Run",
-      "x": 0,
+      "x": -1000,
       "y": -96,
       "join": "any",
       "type": "trigger",
@@ -87,13 +87,47 @@
       ]
     },
     {
+      "id": "read-pr",
+      "label": "Read the PR's base",
+      "x": -700,
+      "y": -96,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "readPullRequest",
+      "args": {
+        "number": "{{trigger.number}}",
+        "timeoutSec": "0"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "fetch-base",
+      "label": "Fetch the base",
+      "x": -348,
+      "y": -96,
+      "join": "any",
+      "type": "script",
+      "shell": "sh",
+      "script": "base=\"{{nodes.read-pr.output.base}}\"\ngit fetch -q origin \"+refs/heads/$base:refs/remotes/origin/$base\" || git rev-parse -q --verify \"refs/remotes/origin/$base\"",
+      "timeoutSec": 120
+    },
+    {
       "id": "score",
       "label": "Score the complexity",
       "x": 300,
       "y": -96,
       "join": "any",
       "type": "agent",
-      "prompt": "You are scoring how complex a change to fl0 is, the repo in your working directory, for ticket {{trigger.issue.key}}. The score picks the model that reviews it. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/main)`, which shows the whole branch, earlier rounds included; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\nScore it from 1 to 5:\n1. Trivial: a typo, a copy change, a config value or a one-line fix.\n2. Small: one module, an obvious approach and straightforward tests.\n3. Moderate: several files in one package, or a new behaviour with edge cases to test.\n4. Involved: across packages, or changes to the engine, the graph schema, an adapter's protocol, concurrency or persistence.\n5. Hard: a subtle design call, many interacting parts, security or data-loss risk, or something hard to undo.\n\nJudge the risk and how much reasoning a reviewer needs, not the line count: a long mechanical change can be a 2. In `why`, give the reason in one sentence.",
+      "prompt": "You are scoring how complex a change to fl0 is, the repo in your working directory, for ticket {{trigger.issue.key}}. The score picks the model that reviews it. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/{{nodes.read-pr.output.base}})`, which shows the whole branch, earlier rounds included; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\nScore it from 1 to 5:\n1. Trivial: a typo, a copy change, a config value or a one-line fix.\n2. Small: one module, an obvious approach and straightforward tests.\n3. Moderate: several files in one package, or a new behaviour with edge cases to test.\n4. Involved: across packages, or changes to the engine, the graph schema, an adapter's protocol, concurrency or persistence.\n5. Hard: a subtle design call, many interacting parts, security or data-loss risk, or something hard to undo.\n\nJudge the risk and how much reasoning a reviewer needs, not the line count: a long mechanical change can be a 2. In `why`, give the reason in one sentence.",
       "skills": [],
       "tools": [
         "Read",
@@ -146,7 +180,7 @@
       "y": 128,
       "join": "any",
       "type": "agent",
-      "prompt": "You are reviewing a change to fl0, the repo in your working directory, on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/main)`, which shows the whole branch, earlier rounds included; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; a review of its PR there (headed **Review of PR #…**) adds to what the ticket asks, and the change must do what the latest one asks: {{trigger.issue.comments}}\n\nCheck the change against the ticket line by line: every behaviour the description asks for, the exact output or format it names, and each point of its \"Done when\". Also check that the tests cover what the ticket asks for. A \"Done when\" point that asks for a check in the browser is not yours: a browser review runs after the code review and does it, so don't list it as a gap. Approve only if all the rest is met. Otherwise list each gap as a finding the builder can act on. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can, and it is shown there. Leave both out when it isn't about one.",
+      "prompt": "You are reviewing a change to fl0, the repo in your working directory, on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/{{nodes.read-pr.output.base}})`, which shows the whole branch, earlier rounds included; change nothing yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first; a review of its PR there (headed **Review of PR #…**) adds to what the ticket asks, and the change must do what the latest one asks: {{trigger.issue.comments}}\n\nCheck the change against the ticket line by line: every behaviour the description asks for, the exact output or format it names, and each point of its \"Done when\". Also check that the tests cover what the ticket asks for. A \"Done when\" point that asks for a check in the browser is not yours: a browser review runs after the code review and does it, so don't list it as a gap. Approve only if all the rest is met. Otherwise list each gap as a finding the builder can act on. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can, and it is shown there. Leave both out when it isn't about one.",
       "skills": [],
       "tools": [
         "Read",
@@ -242,7 +276,7 @@
       "y": 144,
       "join": "any",
       "type": "agent",
-      "prompt": "You are reviewing the code of a change to fl0, the repo in your working directory, on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md and GLOSSARY.md first. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/main)`, which shows the whole branch, earlier rounds included; change nothing in the repo yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nAnother reviewer has checked that it does what the ticket asks. You check how it does it: correctness and edge cases, whether it fits the code around it and the conventions in AGENTS.md, and the words in GLOSSARY.md. Check that the tests prove the change: each would fail if the change were broken or reverted. Run the tests of the packages it touches with `pnpm --filter <package> test`.\n\nApprove when nothing needs fixing before a person reviews it. Otherwise list each thing to fix as a finding the builder can act on. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can, and it is shown there. Leave both out when it isn't about one. Put nits in the summary, not in the findings.",
+      "prompt": "You are reviewing the code of a change to fl0, the repo in your working directory, on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md and GLOSSARY.md first. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/{{nodes.read-pr.output.base}})`, which shows the whole branch, earlier rounds included; change nothing in the repo yourself.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nAnother reviewer has checked that it does what the ticket asks. You check how it does it: correctness and edge cases, whether it fits the code around it and the conventions in AGENTS.md, and the words in GLOSSARY.md. Check that the tests prove the change: each would fail if the change were broken or reverted. Run the tests of the packages it touches with `pnpm --filter <package> test`.\n\nApprove when nothing needs fixing before a person reviews it. Otherwise list each thing to fix as a finding the builder can act on. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can, and it is shown there. Leave both out when it isn't about one. Put nits in the summary, not in the findings.",
       "skills": [],
       "tools": [
         "Read",
@@ -328,7 +362,7 @@
       "y": 352,
       "join": "any",
       "type": "agent",
-      "prompt": "You are a second reviewer of a change to fl0, the repo in your working directory, on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md and GLOSSARY.md first. The change is committed: see it with `git diff origin/main...HEAD` and `git log origin/main..HEAD`. Your sandbox is read-only, so change nothing and don't run the tests; another reviewer runs them.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nA Claude reviewer is reading the same change beside you. Bring a second pair of eyes: bugs and edge cases the change misses, wrong assumptions about the code it calls, races, error handling, security, and tests that would still pass if the change were broken. Read the code around each change, not just the diff.\n\nApprove when nothing needs fixing before a person reviews it. Otherwise list each thing to fix as a finding the builder can act on. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can. Leave both out when it isn't about one. Put nits in the summary, not in the findings.",
+      "prompt": "You are a second reviewer of a change to fl0, the repo in your working directory, on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md and GLOSSARY.md first. The change is committed: see it with `git diff origin/{{nodes.read-pr.output.base}}...HEAD` and `git log origin/{{nodes.read-pr.output.base}}..HEAD`. Your sandbox is read-only, so change nothing and don't run the tests; another reviewer runs them.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nA Claude reviewer is reading the same change beside you. Bring a second pair of eyes: bugs and edge cases the change misses, wrong assumptions about the code it calls, races, error handling, security, and tests that would still pass if the change were broken. Read the code around each change, not just the diff.\n\nApprove when nothing needs fixing before a person reviews it. Otherwise list each thing to fix as a finding the builder can act on. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can. Leave both out when it isn't about one. Put nits in the summary, not in the findings.",
       "skills": [],
       "provider": "chatgpt",
       "tools": [
@@ -426,7 +460,7 @@
       "join": "any",
       "type": "script",
       "shell": "sh",
-      "script": "git add -A && git diff --cached --name-only $(git merge-base HEAD origin/main)",
+      "script": "git add -A && git diff --cached --name-only $(git merge-base HEAD origin/{{nodes.read-pr.output.base}})",
       "timeoutSec": 60
     },
     {
@@ -446,7 +480,7 @@
       "y": 144,
       "join": "any",
       "type": "agent",
-      "prompt": "You are checking a change to fl0's canvas in a real browser on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/main)`, which shows the whole branch, earlier rounds included; change nothing in the repo yourself, apart from `.fl0/review/`.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nDrive the app with `pnpm fl0 browse <steps.mjs> <out-dir>`. It starts this checkout's app on free ports with a scratch copy of flows/, so saving can't touch the repo, runs the steps file's default export `async ({ page, url, shot, mark }) => {}` (page is a Playwright Page already on the app; `await shot(\"name\")` saves a screenshot; `await mark(target, \"note\")` draws a numbered box and note around a Playwright locator, CSS selector or {x, y, width, height} box, for the next shot only), then prints each screenshot's path and any page errors. Keep the steps file and screenshots in `.fl0/review/` in this checkout. Git ignores `.fl0`, so nothing there reaches the commit, and you can't write outside this checkout. Every screenshot directly in `.fl0/review/` is shown in your review on the pull request, under the finding that names its file, so save them there, not in a subfolder. Leave earlier rounds' screenshots in place, and start this round's names with the next round number (r1-, r2-, …), so a reviewer sees what you marked before and how it looks now.\n\nDo what the ticket's \"Done when\" describes as a user would: click, type, drag, save. Take a screenshot after each step and look at every one with Read. Check that the change works, reads clearly and looks at home in the app, and that the page shows no errors.\n\nApprove when it does. Otherwise list each problem as a finding the builder can act on, saying what you did and what you saw. Show every problem: reproduce it, `mark` the element it is about with a short note, and `shot` it; look at the marked screenshot to check the mark sits on the right thing. Start each finding's `body` with its mark's number and name its screenshot there, and list the marked screenshots' paths in `screenshots`. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can, and it is shown there. Leave both out when it isn't about one.",
+      "prompt": "You are checking a change to fl0's canvas in a real browser on its draft pull request, for ticket {{trigger.issue.key}}. Read AGENTS.md first. See the change with `git add -A && git diff --cached $(git merge-base HEAD origin/{{nodes.read-pr.output.base}})`, which shows the whole branch, earlier rounds included; change nothing in the repo yourself, apart from `.fl0/review/`.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nDrive the app with `pnpm fl0 browse <steps.mjs> <out-dir>`. It starts this checkout's app on free ports with a scratch copy of flows/, so saving can't touch the repo, runs the steps file's default export `async ({ page, url, shot, mark }) => {}` (page is a Playwright Page already on the app; `await shot(\"name\")` saves a screenshot; `await mark(target, \"note\")` draws a numbered box and note around a Playwright locator, CSS selector or {x, y, width, height} box, for the next shot only), then prints each screenshot's path and any page errors. Keep the steps file and screenshots in `.fl0/review/` in this checkout. Git ignores `.fl0`, so nothing there reaches the commit, and you can't write outside this checkout. Every screenshot directly in `.fl0/review/` is shown in your review on the pull request, under the finding that names its file, so save them there, not in a subfolder. Leave earlier rounds' screenshots in place, and start this round's names with the next round number (r1-, r2-, …), so a reviewer sees what you marked before and how it looks now.\n\nDo what the ticket's \"Done when\" describes as a user would: click, type, drag, save. Take a screenshot after each step and look at every one with Read. Check that the change works, reads clearly and looks at home in the app, and that the page shows no errors.\n\nApprove when it does. Otherwise list each problem as a finding the builder can act on, saying what you did and what you saw. Show every problem: reproduce it, `mark` the element it is about with a short note, and `shot` it; look at the marked screenshot to check the mark sits on the right thing. Start each finding's `body` with its mark's number and name its screenshot there, and list the marked screenshots' paths in `screenshots`. Each finding is posted on the pull request: say what is wrong and what to do about it in `body`. When it is about a line, give its `file`, as a path from the repo's root, and its `line` in the file's new version, choosing a line the change adds where you can, and it is shown there. Leave both out when it isn't about one.",
       "skills": [],
       "tools": [
         "Read",
@@ -600,8 +634,20 @@
   ],
   "edges": [
     {
-      "id": "start-score",
+      "id": "start-read-pr",
       "from": "start",
+      "to": "read-pr",
+      "port": "out"
+    },
+    {
+      "id": "read-pr-fetch",
+      "from": "read-pr",
+      "to": "fetch-base",
+      "port": "out"
+    },
+    {
+      "id": "fetch-score",
+      "from": "fetch-base",
       "to": "score",
       "port": "out"
     },
