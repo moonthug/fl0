@@ -404,6 +404,7 @@ describe("isReadOnly", () => {
   it.each([
     `rg "a|b" src | python3 -`,
     `cat a; rm b`,
+    `rg "a" ;rm b`,
     `cat a & rm b`,
     `cat a\\`,
     `cat a > b`,
