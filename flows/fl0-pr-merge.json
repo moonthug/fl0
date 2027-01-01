@@ -1,7 +1,7 @@
 {
   "id": "fl0-pr-merge",
   "name": "FL0 merge approved PRs",
-  "version": 10,
+  "version": 11,
   "policy": {
     "budgetUsd": 4,
     "guard": [
@@ -188,13 +188,13 @@
     },
     {
       "id": "go",
-      "label": "fl0's open PR, approved at its head by a writer?",
+      "label": "fl0's open PR to main, approved at its head by a writer?",
       "x": 1200,
       "y": 180,
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "nodes.pr.output.open and nodes.pr.output.author = \"fl0-app[bot]\" and nodes.pr.output.headSha = trigger.commit and nodes.approver.output.permission in [\"admin\", \"maintain\", \"write\"]"
+      "expr": "nodes.pr.output.open and nodes.pr.output.author = \"fl0-app[bot]\" and nodes.pr.output.base = \"main\" and nodes.pr.output.headSha = trigger.commit and nodes.approver.output.permission in [\"admin\", \"maintain\", \"write\"]"
     },
     {
       "id": "ignore",
@@ -204,7 +204,7 @@
       "join": "any",
       "type": "end",
       "outcome": "succeeded",
-      "reason": "not fl0's open PR approved at its head by someone with write access"
+      "reason": "not fl0's open PR to main, approved at its head by someone with write access"
     },
     {
       "id": "conflicts",

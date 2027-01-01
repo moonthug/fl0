@@ -15,8 +15,8 @@ export const TEMPLATE_FIELDS = {
   end: ["reason"],
 } as const satisfies { [T in NodeType]: readonly (keyof NodeOf<T>)[] }
 
-// The worktree's branch is the one template outside a node.
-export const WORKSPACE_TEMPLATE_FIELDS = ["branch"] as const
+// The worktree's branch and base are the templates outside a node.
+export const WORKSPACE_TEMPLATE_FIELDS = ["branch", "base"] as const
 
 export type TemplateField<T extends NodeType> = (typeof TEMPLATE_FIELDS)[T][number]
 

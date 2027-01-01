@@ -21,6 +21,7 @@ const REVIEW = {
 type Setup = {
   mergeable?: boolean | null
   author?: string
+  base?: string
   state?: string
   commit?: string
   permission?: string
@@ -50,7 +51,7 @@ function setup(o: Setup = {}) {
   const pr = {
     number: 7, title: "TST-1 Add a --quiet flag", html_url: "https://github.com/moonthug/fl0/pull/7", state: o.state ?? "open", merged: false,
     mergeable: o.mergeable === undefined ? true : o.mergeable, user: { login: o.author ?? "fl0-app[bot]" },
-    head: { ref: "fl0/tst-1", sha: o.real ? o.commit! : "abc1234" }, base: { ref: "main" },
+    head: { ref: "fl0/tst-1", sha: o.real ? o.commit! : "abc1234" }, base: { ref: o.base ?? "main" },
   }
   const github = createGithub({
     repo: "moonthug/fl0",
@@ -209,6 +210,15 @@ describe("fl0-pr-merge", () => {
       expect(plan.issues[0]!.columnId).toBe(105)
       expect(mergeCalls()).toEqual([])
     })
+  })
+
+  it("doesn't merge a stacked PR into its blocker's branch, and leaves its ticket where it is", async () => {
+    const { plan, mergeCalls, pushes, done } = setup({ base: "fl0/tst-0" })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(mergeCalls()).toEqual([])
+    expect(pushes()).toEqual([])
+    expect(plan.issues[0]!.columnId).toBe(105)
   })
 
   it("squash-merges a clean PR at the approved commit, then moves its ticket to Done", async () => {

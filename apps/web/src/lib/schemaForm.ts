@@ -210,7 +210,7 @@ const workspaceType: Field = {
   schema: { safeParse: v => (WORKSPACE_TYPES.includes(v as never) ? { success: true } : { success: false, error: { issues: [{ message: `must be one of ${WORKSPACE_TYPES.join(", ")}` }] } }) },
 }
 
-// The Flow's id, name, Run title, policy and workspace, in the order the inspector shows them; the branch only for a worktree.
+// The Flow's id, name, Run title, policy and workspace, in the order the inspector shows them; the branch and base only for a worktree.
 export function flowFields(workspace: Flow["workspace"]): FlowField[] {
   const of = (group: FlowFieldGroup, shape: Record<string, Schema>, keys: string[]) => keys.map(k => ({ ...describe(k, shape[k]!)!, group }))
 
@@ -248,7 +248,7 @@ function flowFieldAt(path: string): string | undefined {
   const [head, sub] = path.split(".")
   if (head === "id" || head === "name" || head === "runTitle") return head
   if (head === "policy") return sub
-  if (head === "workspace") return sub === "branch" ? "branch" : "workspace"
+  if (head === "workspace") return WORKSPACE_TEMPLATE_FIELDS.find(f => f === sub) ?? "workspace"
   // An output's issue keeps its whole path, so the Outputs editor shows it on the row it names.
   if (head === "kind" || head === "outputs") return path
 

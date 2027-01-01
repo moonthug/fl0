@@ -172,12 +172,12 @@ function FlowSettings({ setAside, flow, flowIds, issues, update, subflows, onSel
     if (f.group === "flow") return flow[f.key as "id" | "name" | "runTitle"]
     if (f.group === "policy") return flow.policy[f.key as keyof Flow["policy"]]
 
-    return f.key === "workspace" ? flow.workspace.type : (flow.workspace as { branch?: string }).branch
+    return f.key === "workspace" ? flow.workspace.type : (flow.workspace as Partial<Record<string, string>>)[f.key]
   }
   const commit = (f: FlowField) => (value: unknown) => {
     if (f.group === "flow") return update({ [f.key]: value })
     if (f.group === "policy") return update({ policy: { ...flow.policy, [f.key]: value } })
-    if (f.key === "branch") return update({ workspace: { type: "worktree", branch: value as string } })
+    if (f.key !== "workspace") return update({ workspace: { ...flow.workspace, [f.key]: value } as Flow["workspace"] })
     if (value === flow.workspace.type) return
     update({ workspace: value === "worktree" ? { type: "worktree", branch: DEFAULT_BRANCH } : { type: value === "inherit" ? "inherit" : "shared" } })
   }
@@ -229,7 +229,7 @@ function FlowSettings({ setAside, flow, flowIds, issues, update, subflows, onSel
               onCommit={commit(f)}
               check={f.key === "id" ? v => checkFlowId(v as string, flow.id, saved, flowIds) : undefined}
               issues={f.key === "id" && !saved && flowIds.includes(flow.id) ? [checkFlowId(flow.id, flow.id, saved, flowIds)!, ...issues.get("id") ?? []] : issues.get(f.key)}
-              // No node is being edited: the branch and the Run's title are filled in before any runs.
+              // No node is being edited: the branch, the base and the Run's title are filled in before any runs.
               templates={f.templated ? { flow, nodeId: "", catalog, branch: true } : undefined}
               readOnly={f.key === "id" && saved ? "A saved Flow keeps its id." : undefined}
             />
