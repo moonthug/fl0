@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Every attempt in the Logs (design)</title>
+<style>
+:root{--b1:#111113;--b2:#18181b;--b3:#2a2a2f;--bc:#ececf1;--dim:#9a9aa6;--faint:#73737f;--pri:#8592ff;--ok:#7be0a6;--warn:#f7e463;--err:#ff6b4e;--neutral:#202024;
+--trigger:#dfe4ff;--agent:#8592ff;--script:#4fc1c6;--gate:#f5a24b;--subflow:#aab3d8;--store:#56a8f5;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box;margin:0;padding:0;scrollbar-width:thin;scrollbar-color:var(--b3) transparent}
+body{background:#060607;color:var(--bc);font:14px/1.4 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif}
+button{font:inherit;color:inherit;background:none;border:0;text-align:left;cursor:pointer}
+button:focus-visible{outline:2px solid var(--pri);outline-offset:-2px}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0;display:block}
+svg.s{width:12px;height:12px}
+.mono{font-family:var(--mono);font-size:12px}.dim{color:var(--dim)}.faint{color:var(--faint)}.ok{color:var(--ok)}.err{color:var(--err)}.warn{color:var(--warn)}.info{color:var(--pri)}
+.trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}.r{text-align:right}.f{display:flex;align-items:center;gap:8px;min-width:0}.grow{flex:1;min-width:0}
+@keyframes spin{to{transform:rotate(360deg)}}.spin{animation:spin 1.2s linear infinite}
+@media (prefers-reduced-motion:reduce){.spin{animation:none}}
+
+/* The mock-up's own controls, not part of any design */
+.bar{position:sticky;top:0;z-index:50;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:10px 20px;background:#060607;border-bottom:1px solid var(--b3)}
+.seg{display:inline-flex;border:1px solid var(--b3);border-radius:6px;overflow:hidden}
+.seg button{padding:5px 11px;font-size:13px;color:var(--dim)}.seg button+button{border-left:1px solid var(--b3)}
+.seg button[aria-pressed=true]{background:var(--b3);color:var(--bc)}
+.seg b{color:var(--pri);margin-right:5px}
+.stage{display:flex;justify-content:center;gap:40px;width:1440px;margin:20px auto}
+.notes{width:1440px;margin:0 auto 60px;display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.notes div{border:1px solid var(--b3);border-radius:8px;padding:12px 14px;color:var(--dim);font-size:13px}.notes h3{font-size:13px;color:var(--bc);margin-bottom:4px}
+body.shot .bar,body.shot .notes{display:none}body.shot .stage{margin:0;height:900px}body.shot{overflow:hidden}
+.screen{width:1440px;height:900px;background:var(--b1);display:flex;flex-direction:column;overflow:hidden}
+.screen.narrow{width:400px;border:1px solid var(--b3);border-width:0 1px}
+
+/* The app */
+.nav{height:54px;flex-shrink:0;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--b3);background:var(--b2)}
+.tabsbox{display:flex;background:var(--b1);border-radius:6px;padding:3px}.tabsbox span{padding:3px 11px;border-radius:5px;font-size:13px;color:var(--dim)}.tabsbox .on{background:var(--b3);color:var(--bc)}
+.tabsbox .cnt{background:var(--pri);color:var(--b1);border-radius:5px;padding:0 5px;font-size:11px;margin-left:6px;font-weight:600}
+.main{flex:1;display:flex;min-height:0}
+.runs{width:344px;flex-shrink:0;border-right:1px solid var(--b3);background:var(--b2);font-size:13px}
+.runs h2{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--dim);padding:10px 12px 6px}
+.run{display:flex;gap:8px;padding:8px 12px;border-left:2px solid transparent}.run.on{background:var(--b3);border-color:var(--pri)}
+.run .l2{font-size:12px;color:var(--dim);margin-top:2px}
+.in{height:32px;border:1px solid #3a3a41;border-radius:6px;display:flex;align-items:center;gap:8px;padding:0 10px;color:var(--dim);font-size:13px;background:var(--b1)}
+.in b{color:var(--bc);font-weight:500}
+.meter{height:4px;border-radius:2px;background:var(--b3);overflow:hidden}.meter i{display:block;height:100%;background:var(--ok)}
+.run.on .meter{background:#44444c}
+.pane{flex:1;min-width:0;display:flex;flex-direction:column}
+.head{min-height:48px;flex-shrink:0;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--b3)}
+.key{font-family:var(--mono);font-size:12px;background:var(--neutral);border-radius:5px;padding:1px 7px}
+.st{font-size:11px;border-radius:5px;padding:1px 7px;background:var(--neutral);font-weight:500}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--pri);flex-shrink:0}
+.vt{height:38px;flex-shrink:0;display:flex;align-items:stretch;gap:4px;padding:0 10px;border-bottom:1px solid var(--b3);font-size:13px;color:var(--dim)}
+.vt span{display:flex;align-items:center;gap:7px;padding:0 10px}.vt .on{color:var(--bc);box-shadow:inset 0 -2px var(--bc)}
+kbd{font:11px var(--mono);border:1px solid var(--b3);border-radius:4px;padding:0 4px;color:var(--dim)}
+.filters{display:flex;gap:8px;padding:6px 16px;border-bottom:1px solid var(--b3);flex-shrink:0}
+.btn{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--b3);background:var(--neutral);border-radius:6px;padding:4px 10px;font-size:12px;font-weight:600}
+.log{flex:1;min-height:0;overflow-y:auto;padding:0 8px 6px}
+
+/* Rows */
+.g{display:grid;grid-template-columns:16px 62px 16px minmax(170px,1fr) 78px 52px 84px 46px minmax(0,1.45fr);column-gap:10px;align-items:center;padding:0 8px;min-height:31px;width:100%}
+.hd{position:sticky;top:0;z-index:5;background:var(--b1);border-bottom:1px solid var(--b3);font-size:12px;font-weight:500;color:var(--faint);min-height:29px}
+.row{border-bottom:1px solid #232328;border-radius:4px}.row:hover{background:var(--b2)}
+button.row{display:grid}
+.row.sub{border-bottom-color:transparent}.row.sub>.node{padding-left:28px}.row.sub2>.node{padding-left:24px}
+.row.sub.sub2>.node{padding-left:52px}.row.opened{border-bottom-color:transparent}.kids{border-bottom:1px solid #232328}.row.on{background:#1c1d2b}.row.live{background:rgba(133,146,255,.07)}
+.row.dimmed,.tile.dimmed{opacity:.28}
+.row.new{animation:fresh 1.6s ease-out 1}@keyframes fresh{from{background:rgba(133,146,255,.4)}}
+.node{display:flex;align-items:center;gap:8px;min-width:0}.node .n{font-weight:500}
+.chip{width:20px;height:20px;border-radius:4px;display:grid;place-items:center;color:var(--b1);flex-shrink:0}.chip svg{width:14px;height:14px;stroke-width:2.5}
+.chip.xs{width:16px;height:16px}.chip.xs svg{width:10px;height:10px}
+.chev{color:var(--dim);transition:transform .12s}.chev.o{transform:rotate(90deg)}
+/* A loop's pass is a neutral pill; a retry is amber with no fill, as today's ×3 is. */
+.pill{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 7px;border-radius:10px;background:#37373f;color:var(--bc);font-size:12px;font-weight:600;flex-shrink:0;font-variant-numeric:tabular-nums}
+.try{display:inline-flex;align-items:center;gap:3px;color:var(--warn);font-size:12px;flex-shrink:0;white-space:nowrap}
+.try.first{color:var(--dim)}
+.who{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 7px;border-radius:10px;border:1px solid var(--pri);color:#c3c7ff;font-size:12px;flex-shrink:0}
+.sum{color:var(--faint);margin-right:3px}
+.counts{display:flex;gap:6px;align-items:center}
+.note{font-size:13px;color:var(--dim)}.note.err{color:var(--err)}
+.wait{display:inline-flex;align-items:center;gap:4px;color:var(--faint);font-size:12px}
+
+/* B: a loop's box */
+.loop{border:1px solid #33333a;border-radius:8px;margin:5px 0;overflow:hidden}
+.loop>.g,.loop .g{padding:0 7px}
+.looph{background:#1b1b20;border-bottom:1px solid #33333a;min-height:38px}
+.sums{grid-column:7/-1;display:flex;gap:6px;justify-content:flex-end;min-width:0}
+.tot{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 8px 0 4px;border:1px solid var(--b3);border-radius:6px;font:12px var(--mono);background:var(--b1);white-space:nowrap}
+.tot:hover{border-color:#55555f}.tot[aria-pressed=true]{border-color:var(--pri);background:#1c1d2b}
+.pass{background:#151518}.pass.cur{background:#17181f}
+.mini{display:flex;gap:3px}
+
+/* C and D */
+.m{display:grid;grid-template-columns:16px 148px 84px minmax(0,1fr);column-gap:12px;align-items:center;padding:0 8px;min-height:50px;border-bottom:1px solid #232328}
+.m.mh{min-height:29px;border:0}
+.m.hd{min-height:29px}
+.m.in-loop{background:#151518}.m.mh.in-loop{border-top:1px solid #33333a}
+.tot2{font:12px/1.35 var(--mono);text-align:right}
+.strip{display:grid;gap:0 10px;justify-content:start;overflow-x:auto;padding:3px}
+.cell{display:flex;align-items:center;gap:0}
+.tile{width:114px;height:40px;border-radius:6px;border:1px solid #33333a;background:var(--b2);padding:3px 7px;font:12px/16px var(--mono);flex-shrink:0;display:block}
+.tile:hover{border-color:#66666f}.tile .a{display:flex;align-items:center;gap:5px}.tile .b{display:flex;justify-content:space-between;color:var(--dim);font-size:11px}
+.tile.t-fail{border-color:rgba(255,107,78,.45);background:rgba(255,107,78,.08)}.tile.t-run{border-color:var(--pri);background:rgba(133,146,255,.1)}
+.tile.on{outline:2px solid var(--pri);outline-offset:0}
+.link{width:26px;display:grid;place-items:center;color:var(--warn);flex-shrink:0}.link.p{color:#c3c7ff}
+.track{position:relative;height:50px}
+.band{position:absolute;top:0;bottom:0;background:rgba(255,255,255,.035);border-left:1px solid #3a3a42}.band.odd{background:rgba(255,255,255,.07)}
+.seg1{position:absolute;top:13px;height:24px;border-radius:4px;background:#2c5a43;border:1px solid var(--ok);font:11px/22px var(--mono);padding:0 5px;overflow:hidden;white-space:nowrap;min-width:5px;color:var(--bc)}
+.seg1.tiny{padding:0}
+.seg1.fail{background:#6b2f25;border-color:var(--err)}.seg1.run{background:#34395f;border-color:var(--pri);border-right-style:dashed}
+.seg1.on{outline:2px solid var(--bc);outline-offset:1px}
+.gap{position:absolute;top:22px;height:6px;background:repeating-linear-gradient(115deg,var(--warn) 0 2px,transparent 2px 5px);opacity:.75}
+.cut{position:absolute;top:0;bottom:0;width:0;border-left:2px dotted var(--faint)}
+.tick{position:absolute;top:7px;font:11px var(--mono);color:var(--faint)}
+#tip{position:fixed;z-index:99;pointer-events:none;background:#2f2f36;border:1px solid #4a4a54;border-radius:6px;padding:5px 9px;font:12px/1.5 var(--mono);display:none;white-space:pre}
+
+/* E: the gutter */
+.e .g{grid-template-columns:50px 62px 16px minmax(170px,1fr) 62px 52px 58px 46px minmax(0,1.45fr)}
+.gut{align-self:stretch;display:flex;align-items:center;justify-content:flex-end;position:relative}
+.gut.l::before{content:"";position:absolute;right:20px;top:0;bottom:-1px;border-left:2px solid #4b4b55}
+.gut.s::before{top:50%}.gut .pill{position:relative;box-shadow:0 0 0 3px var(--b1)}
+.passline{border-top:1px solid #4b4b55}
+.of{font:12px var(--mono);color:var(--dim);border:1px solid var(--b3);border-radius:5px;padding:1px 6px;justify-self:end}.of:hover,.of.on{border-color:var(--pri);color:var(--bc)}
+.spot{display:flex;align-items:center;gap:12px;margin:6px 0;padding:6px 12px;border:1px solid var(--pri);border-radius:8px;background:#1c1d2b;font-size:13px}
+
+/* One attempt, opened */
+.panel{margin:4px 0 10px 104px;border:1px solid #3a3a42;border-radius:8px;background:var(--b1);overflow:hidden}
+.loop .panel{margin-right:8px}
+.ph{display:flex;align-items:center;gap:12px;padding:7px 10px;border-bottom:1px solid var(--b3)}
+.ph .tabsbox{background:var(--b2)}.ph .tabsbox button{padding:3px 10px;border-radius:5px;font-size:12px;color:var(--dim)}.ph .tabsbox [aria-selected=true]{background:var(--b3);color:var(--bc)}
+.pl{display:grid;grid-template-columns:56px 16px minmax(0,1fr) auto;gap:10px;align-items:center;padding:5px 12px;font-size:13px;border-bottom:1px solid #1e1e22}.pl:last-child{border:0}
+.pre{padding:10px 12px;font:12px/1.6 var(--mono);white-space:pre-wrap}
+
+/* Narrow: the row keeps what it was, when, how long and how much; exit and note wait for the opened attempt. */
+.narrow .nav{height:50px}.narrow .g{grid-template-columns:14px 16px minmax(0,1fr) 58px 64px 42px;column-gap:7px;padding:0 5px}
+.narrow .g>.time{order:3}.narrow .g>.time,.narrow .g .mono{font-size:11px}
+.narrow .g>.chevc{order:0}.narrow .g>.stc{order:1}.narrow .g>.node{order:2}.narrow .g>.took{order:4}.narrow .g>.cost{order:5}
+.narrow .g>.counts,.narrow .g>.exit,.narrow .g>.note{display:none}
+.narrow .row.sub>.node{padding-left:10px}.narrow .row.sub2>.node{padding-left:10px}.narrow .row.sub.sub2>.node{padding-left:36px}.narrow .node{gap:6px}
+.narrow .sums{order:9;grid-column:1/-1;justify-content:flex-start;padding:0 0 7px 20px;gap:5px}.narrow .tot{font-size:11px;padding-right:6px;gap:4px}
+.narrow .panel{margin:3px 6px 8px}.narrow .head{flex-wrap:wrap;padding:8px 12px;gap:6px 8px}.narrow .log{padding:0 5px 8px}
+.narrow .pl{grid-template-columns:44px 14px minmax(0,1fr) auto;gap:7px;padding:5px 8px;font-size:12px}
+.narrow .looph{padding-top:5px}
+.onlyn{display:none}.narrow .onlyn{display:flex;gap:6px}
+</style></head><body>
+<div class="bar" id="bar"></div><div class="stage" id="stage"></div><div class="notes" id="notes"></div><div id="tip"></div>
+<script>
+const ICONS={"circle-check":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m16 9-5.5 5.5L8 12\"/>","circle-x":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"m15 9-6 6\"/><path d=\"m9 9 6 6\"/>","circle-user":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/><path d=\"M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662\"/>","loader":"<path d=\"M12 2v4\"/><path d=\"m16.2 7.8 2.9-2.9\"/><path d=\"M18 12h4\"/><path d=\"m16.2 16.2 2.9 2.9\"/><path d=\"M12 18v4\"/><path d=\"m4.9 19.1 2.9-2.9\"/><path d=\"M2 12h4\"/><path d=\"m4.9 4.9 2.9 2.9\"/>","loader-circle":"<path d=\"M21 12a9 9 0 1 1-6.219-8.56\"/>","repeat":"<path d=\"m17 2 4 4-4 4\"/><path d=\"M3 11v-1a4 4 0 0 1 4-4h14\"/><path d=\"m7 22-4-4 4-4\"/><path d=\"M21 13v1a4 4 0 0 1-4 4H3\"/>","rotate-ccw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>","corner-down-right":"<path d=\"m15 10 5 5-5 5\"/><path d=\"M4 4v7a4 4 0 0 0 4 4h12\"/>","chevron-right":"<path d=\"m9 18 6-6-6-6\"/>","chevron-down":"<path d=\"m6 9 6 6 6-6\"/>","plug":"<path d=\"M12 22v-5\"/><path d=\"M15 8V2\"/><path d=\"M17 8a1 1 0 0 1 1 1v4a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1z\"/><path d=\"M9 8V2\"/>","asterisk":"<path d=\"M12 5v14\"/><path d=\"m18.065 8.496-12.125 7\"/><path d=\"m5.94 8.504 12.125 7\"/>","square-terminal":"<path d=\"m7 11 2-2-2-2\"/><path d=\"M11 13h4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" ry=\"2\"/>","shield-check":"<path d=\"M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z\"/><path d=\"m9 12 2 2 4-4\"/>","workflow":"<rect width=\"8\" height=\"8\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M7 11v4a2 2 0 0 0 2 2h4\"/><rect width=\"8\" height=\"8\" x=\"13\" y=\"13\" rx=\"2\"/>","git-branch":"<path d=\"M15 6a9 9 0 0 0-9 9V3\"/><circle cx=\"18\" cy=\"6\" r=\"3\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/>","database":"<ellipse cx=\"12\" cy=\"5\" rx=\"9\" ry=\"3\"/><path d=\"M3 5v14a9 3 0 0 0 18 0V5\"/><path d=\"M3 12a9 3 0 0 0 18 0\"/>","scale":"<path d=\"M12 3v18\"/><path d=\"m19 8 3 8a5 5 0 0 1-6 0zV7\"/><path d=\"M3 7h1a17 17 0 0 0 8-2 17 17 0 0 0 8 2h1\"/><path d=\"m5 8 3 8a5 5 0 0 1-6 0zV7\"/><path d=\"M7 21h10\"/>","hourglass":"<path d=\"M5 22h14\"/><path d=\"M5 2h14\"/><path d=\"M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22\"/><path d=\"M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2\"/>","search":"<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>","arrow-right":"<path d=\"M5 12h14\"/><path d=\"m12 5 7 7-7 7\"/>","external-link":"<path d=\"M15 3h6v6\"/><path d=\"M10 14 21 3\"/><path d=\"M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6\"/>","git-compare-arrows":"<circle cx=\"5\" cy=\"6\" r=\"3\"/><path d=\"M12 6h5a2 2 0 0 1 2 2v7\"/><path d=\"m15 9-3-3 3-3\"/><circle cx=\"19\" cy=\"18\" r=\"3\"/><path d=\"M12 18H7a2 2 0 0 1-2-2V9\"/><path d=\"m9 15 3 3-3 3\"/>","circle-alert":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"12\" x2=\"12\" y1=\"8\" y2=\"12\"/><line x1=\"12\" x2=\"12.01\" y1=\"16\" y2=\"16\"/>","circle-stop":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><rect x=\"9\" y=\"9\" width=\"6\" height=\"6\" rx=\"1\"/>","crosshair":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><line x1=\"22\" x2=\"18\" y1=\"12\" y2=\"12\"/><line x1=\"6\" x2=\"2\" y1=\"12\" y2=\"12\"/><line x1=\"12\" x2=\"12\" y1=\"6\" y2=\"2\"/><line x1=\"12\" x2=\"12\" y1=\"22\" y2=\"18\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","copy":"<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>","sigma":"<path d=\"M18 7V5a1 1 0 0 0-1-1H6.5a.5.5 0 0 0-.4.8l4.5 6a2 2 0 0 1 0 2.4l-4.5 6a.5.5 0 0 0 .4.8H17a1 1 0 0 0 1-1v-2\"/>"};
+const ic=(n,c="")=>`<svg class="i ${c}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[n]}</svg>`
+
+// ---- The made-up Run, the same for every design. Seconds from its start at 08:12:40.
+const T0=8*3600+12*60+40
+const NODES={
+  trigger:{label:"Ticket ready",type:"trigger"},triage:{label:"Triage",type:"agent"},install:{label:"Install",type:"script"},
+  build:{label:"Build",type:"agent"},tests:{label:"Tests pass",type:"gate"},review:{label:"Code review",type:"subflow"},
+}
+const TYPE_ICON={trigger:"plug",agent:"asterisk",script:"square-terminal",gate:"shield-check",subflow:"workflow",store:"database"}
+const a=(n,s,d,cost,st,exit,note,x={})=>({n,s,d,cost,st,exit,note,id:[n,x.pass||0,x.t||1].join("."),...x})
+const upTo3=[
+  a("trigger",0,.2,0,"ok","out","PROJ-12"),
+  a("triage",.2,70,.42,"ok","out","clear enough to build"),
+  a("install",70,32,0,"fail","","registry timed out",{t:1,of:3}),
+  a("install",112,31,0,"fail","","registry timed out",{t:2,of:3,wait:10}),
+  a("install",173,48,0,"ok","out","412 packages",{t:3,of:3,wait:30}),
+  a("build",221,362,2.10,"ok","out","3 files changed",{pass:1}),
+  a("tests",583,74,0,"ok","pass","212 passed",{pass:1}),
+  a("review",657,122,.77,"ok","out","2 findings",{pass:1,back:1}),
+  a("build",779,41,.12,"fail","","provider overloaded",{pass:2,t:1,of:2}),
+  a("build",835,190,1.05,"ok","out","2 files changed",{pass:2,t:2,of:2,wait:15}),
+  a("tests",1025,72,0,"ok","pass","214 passed",{pass:2}),
+  a("review",1097,101,.58,"ok","out","1 finding",{pass:2,back:1}),
+  a("build",1198,108,.61,"ok","out","1 file changed",{pass:3}),
+  a("tests",1306,75,0,"ok","pass","215 passed",{pass:3}),
+]
+const RUNS={
+  now:{now:1429,a:[...upTo3,a("review",1381,48,0,"run","","",{pass:3})]},
+  pass:{now:1488,a:[...upTo3,a("review",1381,95,.49,"ok","out","1 finding",{pass:3,back:1}),a("build",1476,12,0,"run","","",{pass:4,fresh:1})]},
+  retry:{now:2985,a:[...upTo3,a("review",1381,66,.31,"fail","","provider down: 500",{pass:3,t:1,of:2}),a("review",2965,20,0,"run","","",{pass:3,t:2,of:2,by:"sam",fresh:1})]},
+}
+
+// ---- Words and figures
+const two=n=>String(Math.floor(n)).padStart(2,"0")
+const clock=s=>{s+=T0;return `${two(s/3600)}:${two(s/60%60)}:${two(s%60)}`}
+const dur=s=>s<10?`${s.toFixed(1)}s`:s>=3600?`${Math.floor(s/3600)}h ${Math.floor(s/60%60)}m`:s>=60?`${Math.floor(s/60)}m ${Math.floor(s%60)}s`:`${Math.floor(s)}s`
+const usd=c=>c?`$${c.toFixed(2)}`:""
+const sum=(l,k)=>l.reduce((t,x)=>t+x[k],0)
+const group=(l,k)=>{const m=new Map;for(const x of l){const v=k(x);m.has(v)?m.get(v).push(x):m.set(v,[x])}return [...m]}
+const stIcon=s=>s==="ok"?ic("circle-check","ok"):s==="fail"?ic("circle-x","err"):ic("loader","info spin")
+const chip=(t,xs)=>`<span class="chip ${xs?"xs":""}" title="${t}" style="background:var(--${t})">${ic(TYPE_ICON[t])}</span>`
+const pill=p=>`<span class="pill" title="pass ${p}">${ic("repeat","s")}${p}</span>`
+const tryTag=x=>x.by?`<span class="who" title="retried by ${x.by}">${ic("rotate-ccw","s")}${x.by}</span>`:!x.of?"":x.t===1?`<span class="try first">try 1</span>`:`<span class="try">${ic("corner-down-right","s")}try ${x.t}</span>`
+const extra=l=>l.filter(x=>x.t>1&&!x.by).length
+const counts=l=>{const p=new Set(l.map(x=>x.pass).filter(Boolean)).size,r=extra(l),w=l.find(x=>x.by)
+  return (p>1?`<span class="pill" title="${p} passes">${ic("repeat","s")}×${p}</span>`:"")+(r?`<span class="try" title="${r} retr${r>1?"ies":"y"}">${ic("corner-down-right","s")}${r}</span>`:"")+(w?`<span class="try" style="color:#c3c7ff" title="retried by ${w.by}">${ic("rotate-ccw","s")}</span>`:"")}
+const waitTag=x=>x.wait?`<span class="wait" title="waited ${x.wait}s to retry">${ic("hourglass","s")}${x.wait}s</span>`:""
+const nodeCell=(n)=>`${chip(NODES[n].type)}<span class="n trunc">${NODES[n].label}</span>`
+const tip=x=>`${NODES[x.n].label}${x.pass?` · pass ${x.pass}`:""}${x.of?` · try ${x.t}`:""}\n${clock(x.s)} → ${x.st==="run"?"now":clock(x.s+x.d)}\n${dur(x.d)}${x.cost?` · ${usd(x.cost)}`:""}${x.note?`\n${x.note}`:""}`
+
+// ---- One row, for A, B and E
+function row({act,k,chev,lead,time,st,node,took,cost,count="",exit="",note="",err,cls="",total,live}){
+  return `<button class="g row ${cls} ${live?"live":""}" data-act="${act}" data-k="${k}" ${chev!==undefined?`aria-expanded="${chev}"`:""}>
+  <span class="chevc">${lead??(chev===undefined?"":ic("chevron-right",chev?"chev o":"chev"))}</span><span class="time mono dim">${time}</span><span class="stc">${st}</span><span class="node">${node}</span>
+  <span class="took mono r">${total?`<span class="sum">Σ</span>`:""}${took}</span><span class="cost mono r">${cost}</span><span class="counts">${count}</span><span class="exit mono ${exit==="out"?"faint":""}">${exit}</span><span class="note trunc ${err?"err":""}">${note}</span></button>`
+}
+const headings=(c="")=>`<div class="g hd"><span class="chevc"></span><span class="time">Time</span><span class="stc"></span><span class="node">Node</span><span class="took r">Took</span><span class="cost r">Cost</span><span class="counts">${c}</span><span class="exit">Exit</span><span class="note" style="font-size:12px;color:inherit">Note</span></div>`
+const attNote=x=>x.wait?`<span class="f">${waitTag(x)}<span class="trunc">${x.note}</span></span>`:x.back?`<span class="f"><span class="trunc">${x.note}</span>${ic("repeat","s faint")}</span>`:x.note
+const attRow=(S,x,o={})=>row({act:"detail",k:x.id,time:clock(x.s),st:stIcon(x.st),node:o.node??nodeCell(x.n),took:dur(x.d),cost:usd(x.cost),exit:x.exit,note:attNote(x),err:x.st==="fail",live:x.st==="run",cls:`${o.cls||""} ${S.detail===x.id?"on":""} ${x.fresh?"new":""} ${S.spot&&S.spot!==x.n?"dimmed":""}`,lead:o.lead,count:o.count})+(S.detail===x.id?panel(S,x):"")
+
+// A Node that ran more than once: a total that folds its attempts away.
+function nodeFold(S,l,k,kids,cls=""){
+  const last=l.at(-1),open=S.open.has(k)
+  return row({act:"fold",k,chev:open,time:clock(l[0].s),st:stIcon(last.st),total:true,took:dur(sum(l,"d")),cost:usd(sum(l,"cost")),count:counts(l),exit:last.exit,note:last.note,err:last.st==="fail",live:last.st==="run"&&!open,cls:`${cls} ${open?"opened":""} ${S.spot&&S.spot!==last.n?"dimmed":""}`,
+    node:nodeCell(last.n)+`<span class="onlyn">${counts(l)}</span>`})+(open?`<div class="kids">${kids}</div>`:"")
+}
+
+// ---- One attempt, opened: the Node panel without its name and attempt chips, as the row above is both.
+const LINES={
+  build:x=>[["+0.0s",ic("asterisk","info"),"I'll cap the back-off and cover the waits with a test.",""],["+4s",ic("square-terminal","s"),`<span class="mono">Read src/upload/retry.ts</span>`,"0.1s"],["+21s",ic("square-terminal","s"),`<span class="mono">Edit src/upload/retry.ts</span>`,"0.2s"],x.st==="fail"?["+41s",ic("circle-x","err"),`<span class="err">provider overloaded: 529</span>`,""]:["+"+dur(Math.max(x.d-6,11)),ic("asterisk","info"),"Waits are now 1s, 2s, 4s, up to 30s.",""]],
+  triage:()=>[["+0.0s",ic("asterisk","info"),"The ticket names the file and the expected waits.",""]],
+  install:x=>[["+0.0s",ic("square-terminal","s"),`<span class="mono">pnpm install</span>`,""],[`+${Math.floor(x.d)}s`,x.st==="fail"?ic("circle-x","err"):ic("circle-check","ok"),`<span class="mono ${x.st==="fail"?"err":""}">${x.note}</span>`,`exit ${x.st==="fail"?1:0}`]],
+  tests:x=>[["+0.0s",ic("square-terminal","s"),`<span class="mono">pnpm test</span>`,""],[`+${Math.floor(x.d)}s`,ic("circle-check","ok"),`<span class="mono">${x.note}</span>`,"exit 0"]],
+  trigger:()=>[["+0.0s",ic("plug","s"),"PROJ-12 · Retry uploads on timeout",""]],
+}
+function panel(S,x){
+  const tab=S.tab||"process",sub=x.n==="review",names={input:"Input",process:sub?"Child Run":"Process",output:"Output"}
+  let body
+  if(tab==="process"&&sub){
+    const kids=[["Read the diff","script",.04],["Standards","agent",.52],["Spec","agent",.38],["Verdict","gate",.06]],going=x.st==="run";let at=x.s
+    body=kids.slice(0,going?2:4).map(([n,t,p],i)=>{const d=going&&i===1?x.s+x.d-at:x.d*p,h=`<div class="pl"><span class="mono dim">${clock(at).slice(3)}</span>${going&&i===1?stIcon("run"):stIcon(x.st==="fail"&&i===3?"fail":"ok")}<span class="f">${chip(t,1)}<span class="trunc">${n}</span></span><span class="mono">${dur(d)}</span></div>`;at+=d;return h}).join("")
+  }else if(tab==="process")body=LINES[x.n](x).map(l=>`<div class="pl"><span class="mono dim">${l[0]}</span>${l[1]}<span class="trunc">${l[2]}</span><span class="mono dim">${l[3]}</span></div>`).join("")
+  else if(tab==="input")body=`<div class="pre">${x.pass>1&&x.n==="build"?`Build PROJ-12.\n<span class="ok">+ Fix what the review of pass ${x.pass-1} found.</span>`:`ticket  <span class="info">PROJ-12</span>\nrepo    <span class="info">acme/widgets</span>`}</div>`
+  else body=`<div class="pre">${x.st==="run"?`<span class="dim">…</span>`:x.st==="fail"?`<span class="err">${x.note}</span>`:`{ "note": <span class="ok">"${x.note}"</span> }`}</div>`
+  const figs=S.d==="C"||S.d==="D"?`${stIcon(x.st)}${x.pass?pill(x.pass):""}${tryTag(x)}<span class="mono">${clock(x.s)}</span><span class="mono">${dur(x.d)}</span><span class="mono">${usd(x.cost)}</span>`:""
+  return `<section class="panel"><div class="ph">${figs}<div class="tabsbox" role="tablist">${Object.entries(names).map(([k,v])=>`<button role="tab" aria-selected="${k===tab}" data-act="tab" data-k="${k}">${v}</button>`).join("")}</div><span class="grow"></span>${sub?`<button class="btn" title="Open the child Run">${ic("external-link","s")}${S.w==="narrow"?"":"Open Run"}</button>`:""}<button class="btn" title="Copy" aria-label="Copy">${ic("copy","s")}</button></div>${body}</section>`
+}
+
+// ---- A · By Node
+function designA(S,R){
+  return headings()+group(R.a,x=>x.n).map(([n,l])=>l.length===1?attRow(S,l[0]):nodeFold(S,l,n,l.map(x=>attRow(S,x,{cls:"sub",node:(x.pass?pill(x.pass):"")+tryTag(x)})).join(""))).join("")
+}
+
+// ---- B · By round
+function designB(S,R){
+  const inLoop=R.a.filter(x=>x.pass),passes=group(inLoop,x=>x.pass),all=passes.every(([p])=>S.open.has("p"+p))
+  const rows=(l,cls="")=>group(l,x=>x.n).map(([n,t])=>t.length===1?attRow(S,t[0],{cls}):nodeFold(S,t,`${n}.${t[0].pass||0}`,t.map(x=>attRow(S,x,{cls:"sub "+cls,node:tryTag(x)})).join(""),cls)).join("")
+  const totals=group(inLoop,x=>x.n).map(([n,l])=>`<button class="tot" data-act="spot" data-k="${n}" aria-pressed="${S.spot===n}" title="${NODES[n].label}: total of every pass">${chip(NODES[n].type,1)}Σ ${dur(sum(l,"d"))}${sum(l,"cost")?` <span class="dim">${usd(sum(l,"cost"))}</span>`:""}</button>`).join("")
+  const loop=`<div class="loop"><div class="g looph"><button class="chevc" data-act="all" aria-expanded="${all}" aria-label="Open or fold every pass">${ic("chevron-right",all?"chev o":"chev")}</button><span class="time mono dim">${clock(inLoop[0].s)}</span><span class="stc">${stIcon(inLoop.at(-1).st)}</span><span class="node"><span class="pill" title="${passes.length} passes">${ic("repeat","s")}×${passes.length}</span></span><span class="took mono r"><span class="sum">Σ</span>${dur(sum(inLoop,"d"))}</span><span class="cost mono r">${usd(sum(inLoop,"cost"))}</span><span class="sums">${totals}</span></div>`
+  +passes.map(([p,l])=>{const o=S.open.has("p"+p),last=l.at(-1),cur=last.st==="run"
+    return row({act:"fold",k:"p"+p,chev:o,time:clock(l[0].s),st:cur?stIcon("run"):last.back?ic("circle-check","faint"):stIcon(last.st),node:`${pill(p)}<span class="mini">${o?"":group(l,x=>x.n).map(([n])=>chip(NODES[n].type,1)).join("")}</span><span class="onlyn">${counts(l)}</span>`,took:dur(sum(l,"d")),cost:usd(sum(l,"cost")),count:counts(l),note:cur?"":attNote(last),cls:`pass ${cur?"cur":""} ${last.fresh?"new":""}`,live:cur&&!o})+(o?rows(l,"sub2"):"")}).join("")+`</div>`
+  return headings()+rows(R.a.filter(x=>!x.pass))+loop
+}
+
+// ---- C · Strip
+function designC(S,R){
+  const passes=group(R.a.filter(x=>x.pass),x=>x.pass)
+  const width=l=>Math.max(...group(l,x=>x.n).map(([,t])=>t.length*114+(t.length-1)*26))
+  const cols=`grid-template-columns:${passes.map(([,l])=>width(l)+"px").join(" ")}`
+  const tiles=l=>`<div class="cell">${l.map((x,i)=>(i?`<span class="link ${x.by?"p":""}" title="${x.by?`retried by ${x.by}`:`retry after ${x.wait}s`}">${ic(x.by?"rotate-ccw":"corner-down-right","s")}</span>`:"")+`<button class="tile t-${x.st} ${S.detail===x.id?"on":""}" data-act="detail" data-k="${x.id}" data-tip="${tip(x)}"><span class="a">${stIcon(x.st).replace('class="i','class="i s')}${dur(x.d)}</span><span class="b"><span>${clock(x.s)}</span><span>${usd(x.cost)}</span></span></button>`).join("")}</div>`
+  const line=([n,l])=>{const p=l[0].pass,open=l.find(x=>x.id===S.detail)
+    return `<div class="m ${p?"in-loop":""}"><span>${stIcon(l.at(-1).st)}</span><span class="node">${nodeCell(n)}</span><span class="tot2">${l.length>1?'<span class="sum">Σ</span>':""}${dur(sum(l,"d"))}${sum(l,"cost")?`<br><span class="dim">${usd(sum(l,"cost"))}</span>`:""}</span><div class="strip" ${p?`style="${cols}"`:""}>${p?passes.map(([q])=>{const t=l.filter(x=>x.pass===q);return t.length?tiles(t):"<span></span>"}).join(""):tiles(l)}</div></div>`+(open?panel(S,open):"")}
+  const g=group(R.a,x=>x.n)
+  return `<div class="m hd"><span></span><span>Node</span><span class="r">Took</span><span></span></div>`+g.filter(([,l])=>!l[0].pass).map(line).join("")
+  +`<div class="m mh in-loop"><span></span><span></span><span></span><div class="strip" style="${cols}">${passes.map(([p])=>`<span>${pill(p)}</span>`).join("")}</div></div>`+g.filter(([,l])=>l[0].pass).map(line).join("")
+}
+
+// ---- D · Timeline. A long idle stretch, such as a Run waiting to be retried, is cut out of the axis.
+function designD(S,R){
+  const cuts=[];R.a.forEach((x,i)=>{const p=R.a[i-1];if(p&&x.s-(p.s+p.d)>300)cuts.push([p.s+p.d,x.s])})
+  const len=R.now*1.06-sum(cuts.map(c=>({v:c[1]-c[0]-60})),"v")
+  const at=s=>{let v=s;for(const [f,t] of cuts)if(s>=t)v-=t-f-60;return v/len*100}
+  const passes=group(R.a.filter(x=>x.pass),x=>x.pass)
+  const bands=passes.map(([p,l])=>{const s=at(l[0].s),e=at(l.at(-1).s+l.at(-1).d);return {p,s,w:e-s}})
+  const band=b=>`<span class="band ${b.p%2?"odd":""}" style="left:${b.s}%;width:${b.w}%"></span>`
+  const cut=cuts.map(([f,t])=>`<span class="cut" style="left:${(at(f)+at(t))/2}%"></span>`).join("")
+  const ticks=[];for(let m=Math.ceil(T0/300)*300-T0;m<R.now;m+=300)if(!cuts.some(([f,t])=>m>f-60&&m<t+1)&&at(m)<95)ticks.push(m)
+  return `<div class="m hd"><span></span><span>Node</span><span class="r">Took</span><div class="track" style="height:29px">${ticks.map(m=>`<span class="tick" style="left:${at(m)}%">${clock(m).slice(0,5)}</span>`).join("")}${cuts.map(([f,t])=>`<span class="tick warn" style="left:${(at(f)+at(t))/2}%;transform:translateX(-50%)">${dur(t-f)}</span>`).join("")}</div></div>
+  <div class="m mh"><span></span><span></span><span></span><div class="track" style="height:29px">${bands.map(b=>band(b)+`<span style="position:absolute;left:calc(${b.s}% + 5px);top:5px">${pill(b.p)}</span>`).join("")}</div></div>`
+  +group(R.a,x=>x.n).map(([n,l])=>{const open=l.find(x=>x.id===S.detail)
+    return `<div class="m"><span>${stIcon(l.at(-1).st)}</span><span class="node">${nodeCell(n)}</span><span class="tot2">${l.length>1?'<span class="sum">Σ</span>':""}${dur(sum(l,"d"))}${sum(l,"cost")?`<br><span class="dim">${usd(sum(l,"cost"))}</span>`:""}</span><div class="track">${bands.map(band).join("")}${cut}${l.map(x=>{const w=x.d/len*100,tiny=w<7;return (x.wait?`<span class="gap" style="left:${at(x.s-x.wait)}%;width:${x.wait/len*100}%"></span>`:"")+`<button class="seg1 ${x.st} ${tiny?"tiny":""} ${S.detail===x.id?"on":""}" style="left:${at(x.s)}%;width:${w}%" data-act="detail" data-k="${x.id}" data-tip="${tip(x)}" aria-label="${tip(x)}">${tiny?"":dur(x.d)}</button>`}).join("")}</div></div>`+(open?panel(S,open):"")}).join("")
+}
+
+// ---- E · In order
+function designE(S,R){
+  const by=Object.fromEntries(group(R.a,x=>x.n)),spot=S.spot&&by[S.spot]
+  const lastPass=R.a.findLast(x=>x.pass)
+  return (spot?`<div class="spot">${nodeCell(S.spot)}<span class="counts">${counts(spot)}</span><span class="grow"></span><span class="mono"><span class="sum">Σ</span>${dur(sum(spot,"d"))}</span><span class="mono">${usd(sum(spot,"cost"))}</span><button data-act="spot" data-k="${S.spot}" aria-label="Show every Node">${ic("x")}</button></div>`:"")
+  +headings().replace('<span class="counts"></span>','<span class="r">Of</span>')+R.a.map((x,i)=>{const start=x.pass&&R.a[i-1].pass!==x.pass,l=by[x.n]
+    return attRow(S,x,{lead:x.pass?`<span class="gut l ${start&&x.pass===1?"s":""}" style="height:33px;display:flex">${start?pill(x.pass):""}</span>`:"",cls:start?"passline":"",node:nodeCell(x.n)+tryTag(x)}).replace('<span class="counts"></span>',l.length>1?`<span class="of ${S.spot===x.n?"on":""}" role="button" data-act="spot" data-k="${x.n}" title="Every attempt of ${NODES[x.n].label}">${l.indexOf(x)+1}/${l.length}</span>`:"<span></span>")}).join("")
+}
+const DESIGN={A:designA,B:designB,C:designC,D:designD,E:designE}
+
+// ---- The app around it
+const logo=`<svg viewBox="60 82 400 210" style="height:34px" role="img" aria-label="fl0"><defs><linearGradient id="lg" x1="100" y1="85" x2="205" y2="285" gradientUnits="userSpaceOnUse"><stop stop-color="#d444ed"/><stop offset=".48" stop-color="#6370f5"/><stop offset="1" stop-color="#00e4d5"/></linearGradient></defs><g fill="none" stroke="url(#lg)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><path d="M105 181 L76 197 Q61 206 77 215 L145 252 M178 267 L256 226 Q272 216 257 206 L228 190"/><path d="M154 111 L77 146 Q62 154 77 164 L148 198 Q166 207 184 198 L253 162 Q268 153 253 144 L190 112"/><path d="M228 190 C248 211 207 218 181 230 Q160 239 159 249"/><circle cx="173" cy="106" r="18"/><circle cx="159" cy="268" r="18"/></g><g fill="#fff"><path d="M293 143 Q293 141 296 141 H345 Q348 141 348 144 V155 Q348 158 345 158 H312 V177 H340 Q343 177 343 180 V191 Q343 194 340 194 H312 V227 Q312 230 309 230 H296 Q293 230 293 227Z"/><rect x="358" y="141" width="19" height="89" rx="3"/><path fill-rule="evenodd" d="M424 140 C447 140 459 157 459 185 C459 214 447 232 424 232 C401 232 389 214 389 185 C389 157 401 140 424 140Z M424 157 C414 157 408 167 408 185 C408 204 414 215 424 215 C434 215 440 204 440 185 C440 167 434 157 424 157Z"/></g></svg>`
+function app(S,i){
+  const R=RUNS[S.scn],cost=sum(R.a,"cost"),took=dur(R.now),n=S.w==="narrow"
+  const other=(icn,c,k,t,d,m)=>`<div class="run">${ic(icn,c)}<div class="grow"><div class="f"><span class="trunc grow">${k} ${t}</span><span class="mono">${m}</span></div><div class="l2">Ticket to PR · v14 · ${d}</div></div></div>`
+  const list=n?"":`<aside class="runs"><div style="padding:8px;display:grid;gap:8px;border-bottom:1px solid var(--b3)"><div class="in">${ic("search")}Find a Run</div><div class="f"><div class="in grow"><b class="grow">All Flows</b>${ic("chevron-down","s")}</div><div class="in grow"><b class="grow">Any time</b>${ic("chevron-down","s")}</div></div></div>
+  <h2>In progress</h2><div class="run on">${ic("loader-circle","info spin")}<div class="grow"><div class="trunc">PROJ-12 Retry uploads on timeout</div><div class="l2">Ticket to PR · v14 · ${took}</div><div class="f" style="margin-top:6px"><div class="meter grow"><i style="width:${cost/13*100}%"></i></div><span class="mono dim">${usd(cost)} / $13.00</span></div></div></div>
+  <h2>Ended</h2>${other("circle-check","ok","PROJ-11","Paginate search results","18m 20s","$4.10")}${other("circle-x","err","PROJ-10","Rename billing plans","6m 2s","$2.02")}${other("circle-check","ok","PROJ-9","Fix the date filter","9m 41s","$1.37")}</aside>`
+  return `<div class="screen ${n?"narrow":""}" data-frame="${i}"><header class="nav">${logo}<div class="tabsbox"><span>Flows</span><span>Editor</span><span class="on">Runs<span class="cnt">1</span></span></div></header>
+  <div class="main">${list}<div class="pane"><div class="head"><span class="dot"></span>${n?"":"<b>Ticket to PR</b>"}<span class="key">PROJ-12</span><span class="trunc ${n?"grow":""}">Retry uploads on timeout</span>${n?"":'<span class="st">running</span>'}${n?"":'<span class="grow"></span>'}${n?'<span style="flex-basis:100%;height:0"></span>':""}<span class="mono dim">${took}</span><span class="mono ${n?"grow":""}">${usd(cost)} / $13.00</span>${n?"":`<div class="meter" style="width:80px"><i style="width:${cost/13*100}%"></i></div>`}<button class="btn" aria-label="Stop">${ic("circle-stop","s")}${n?"":"Stop"}</button></div>
+  <div class="vt"><span class="on">Logs <kbd>L</kbd></span><span>Flow <kbd>F</kbd></span></div>
+  ${n?"":`<div class="filters"><div class="in">Level <b>everything</b>${ic("chevron-down","s")}</div><div class="in">Node type <b>all</b>${ic("chevron-down","s")}</div><div class="in" style="width:230px">${ic("search")}search…</div></div>`}
+  <div class="log ${S.d.toLowerCase()}">${DESIGN[S.d](S,R)}</div></div></div></div>`
+}
+
+// ---- What each preset opens
+const current=scn=>RUNS[scn].a.findLast(x=>x.pass).pass
+const PASSES=scn=>Array.from({length:current(scn)},(_,i)=>"p"+(i+1))
+const PICK="build.2.2"
+function preset(d,v,scn){
+  const s={d,v,scn,open:new Set,detail:undefined,spot:undefined,tab:"process"}
+  if(d==="A"){if(v==="open")["install","build","tests","review"].forEach(k=>s.open.add(k));if(v==="detail"||v==="live")s.open.add(v==="live"?RUNS[scn].a.at(-1).n:"build")}
+  if(d==="B"){if(v==="live"||v==="child")s.open.add("p"+current(scn));if(v==="open"||v==="total")[...PASSES(scn),"install.0","build.2"].forEach(k=>s.open.add(k));if(v==="detail")["p2","build.2"].forEach(k=>s.open.add(k))
+    if(scn==="retry"&&v==="live")s.open.add("review.3")}
+  if(v==="total"){s.spot="build"}
+  if(v==="detail")s.detail=PICK
+  if(v==="child"){s.open.add("p2");s.open.delete("p3");s.open.add("review");s.detail="review.2.1"}
+  return s
+}
+const INFO={
+  A:{name:"By Node",views:{closed:"Folded",open:"Open",detail:"An attempt",child:"A child Run"},best:"What did Build cost in all, and how did it get there? One row per Node, as now.",worst:"The order across a loop: pass 2 is in three places. A live Run jumps back up the list.",data:"attempts on each row: start, duration, cost, outcome, port, reason, pass, try."},
+  B:{name:"By round",views:{live:"On arrival",closed:"Folded",open:"Open",detail:"An attempt",child:"A child Run",total:"A Node's total"},best:"What happened, top to bottom. Passes are boxes, retries fold inside one, and the live pass is always last.",worst:"The server must say what the loop is. Nested loops nest boxes; branches side by side interleave.",data:"All of A's, plus the loops: each one's Nodes and where each pass starts."},
+  C:{name:"Strip",views:{closed:"Strip",detail:"An attempt",child:"A child Run"},best:"Comparing passes at a glance: each pass is a column, nothing to open.",worst:"Width. Past four or five passes it scrolls sideways, and reasons only fit in the opened attempt.",data:"All of A's, plus which Nodes share a loop, to line the columns up."},
+  D:{name:"Timeline",views:{closed:"Timeline",detail:"An attempt",child:"A child Run"},best:"Where the time went: waits, overlaps and the slow pass.",worst:"Short attempts are slivers, so start and cost need a hover. Poor when narrow.",data:"All of A's, plus each retry's wait and the Run's own retries, to cut idle time."},
+  E:{name:"In order",views:{closed:"In order",total:"A Node's total",detail:"An attempt",child:"A child Run"},best:"The truest log: one row per attempt, and new ones land at the bottom.",worst:"Long. Ten passes of three Nodes is 30 rows, and a Node's total takes a click.",data:"All of A's, in one list ordered by start."},
+}
+const SCN={now:"Now",pass:"New pass starts",retry:"sam retries the Run"}
+
+const h=new URLSearchParams(location.hash.slice(1))
+let d=DESIGN[h.get("d")]?h.get("d"):"B",v=h.get("v")||Object.keys(INFO[d].views)[0],scn=RUNS[h.get("r")]?h.get("r"):"now",w=h.get("w")==="narrow"?"narrow":"full",frames,touched
+if(h.get("shot"))document.body.classList.add("shot")
+const make=()=>{touched=false;frames=(w==="narrow"?(d==="B"?["closed","live","detail"]:[v,v==="detail"?"closed":"detail"]):[v]).map(x=>({...preset(d,x,scn),w}))}
+const seg=(k,o,on)=>`<div class="seg" role="group">${Object.entries(o).map(([x,l])=>`<button data-set="${k}" data-k="${x}" aria-pressed="${x===on}">${l}</button>`).join("")}</div>`
+function draw(){
+  const top=[...document.querySelectorAll(".log")].map(l=>l.scrollTop),I=INFO[d]
+  bar.innerHTML=seg("d",Object.fromEntries(Object.entries(INFO).map(([k,i])=>[k,`<b>${k}</b>${i.name}`])),d)+(w==="narrow"?"":seg("v",I.views,v))+seg("r",SCN,scn)+seg("w",{full:"Full",narrow:"Narrow"},w)
+  stage.innerHTML=frames.map(app).join("")
+  notes.innerHTML=`<div><h3>Best at</h3>${I.best}</div><div><h3>Falls down</h3>${I.worst}</div><div><h3>Needs from the server</h3>${I.data}</div>`
+  document.querySelectorAll(".log").forEach((l,i)=>l.scrollTop=top[i]||0)
+  document.querySelectorAll(".strip").forEach(l=>l.scrollLeft=1e4)
+  tip_.style.display="none"
+  if(!h.get("shot"))history.replaceState(null,"",`#d=${d}&v=${v}&r=${scn}&w=${w}`)
+}
+const tip_=document.getElementById("tip"),bar=document.getElementById("bar"),stage=document.getElementById("stage"),notes=document.getElementById("notes")
+const flip=(s,k)=>s.has(k)?s.delete(k):s.add(k)
+document.addEventListener("click",e=>{
+  const set=e.target.closest("[data-set]")
+  if(set){const k=set.dataset.k
+    if(set.dataset.set==="d"){d=k;v=Object.keys(INFO[d].views)[0]}
+    if(set.dataset.set==="v")v=k
+    if(set.dataset.set==="w")w=k
+    if(set.dataset.set==="r"){scn=k
+      // What a reader opened stays open when the Run moves on; otherwise the live pass takes over.
+      if(touched){frames.forEach(s=>{s.scn=k;if(s.d==="B")s.open.add("p"+current(k))});return draw()}}
+    make();return draw()}
+  const b=e.target.closest("[data-act]");if(!b)return
+  const S=frames[b.closest("[data-frame]").dataset.frame],k=b.dataset.k;touched=true
+  if(b.dataset.act==="fold")flip(S.open,k)
+  if(b.dataset.act==="detail"){S.detail=S.detail===k?undefined:k;S.tab="process"}
+  if(b.dataset.act==="tab")S.tab=k
+  if(b.dataset.act==="all"){const p=PASSES(S.scn),on=p.every(x=>S.open.has(x));p.forEach(x=>on?S.open.delete(x):S.open.add(x))}
+  if(b.dataset.act==="spot"){S.spot=S.spot===k?undefined:k;if(S.spot&&S.d==="B")[...PASSES(S.scn),"build.2"].forEach(x=>S.open.add(x))}
+  draw()
+})
+document.addEventListener("mousemove",e=>{const t=e.target.closest?.("[data-tip]");if(!t)return tip_.style.display="none";tip_.textContent=t.dataset.tip;tip_.style.display="block";tip_.style.left=Math.min(e.clientX+12,innerWidth-tip_.offsetWidth-8)+"px";tip_.style.top=e.clientY+16+"px"})
+make();draw()
+</script></body></html>

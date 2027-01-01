@@ -105,3 +105,23 @@ A ticket whose one open blocker is In Review with a ready PR is built on that PR
 - `stacked-prs/04-base-merged.png`: after the base merges: the badge reads `⤴ was on PROJ-15 #1 · now → main`, and a note says PR #2 was pointed at main and main merged in.
 - `stacked-prs/05-restack-conflict.png`: main doesn't merge in cleanly: nothing pushed, the ticket back in Todo with the conflicting files as a finding.
 - `stacked-prs/06-base-closed.png`: the base closed without merging: the badge reads `· closed`, PR #2 back to draft and the ticket Blocked.
+
+## log-attempts
+
+Every attempt of a Node keeps its times in a Run's Logs. Five designs of the same Run; `log-attempts/index.html` switches between them, folds and opens, and plays a new pass and a retried Run. **B · By round is recommended; none is chosen yet, so don't build from these until a ticket names one.**
+
+In all of them `⟳ 2` is a loop's second pass and `⟳ ×3` a count of passes, amber `↳ try 2` is a retry inside a pass, `⌛ 10s` the wait before it, `↺ sam` a person's retry of the Run, and `Σ` a total over attempts. An opened attempt is the Node panel (`node-attempt`) without its name and attempt chips, as the row already says both.
+
+- `log-attempts/a-by-node-1-folded.png`, `a-by-node-2-open.png`: A, collapsible: one row per Node with its totals, its attempts folded under it.
+- `log-attempts/a-by-node-3-attempt.png`: A, one attempt opened under its row.
+- `log-attempts/a-by-node-4-new-pass.png`: A, a fourth pass starts: Build, further up the list, runs again.
+- `log-attempts/b-by-round-1-on-arrival.png`: B, collapsible: rows in the order they ran, a loop as a box of passes, earlier ones folded and the live one open; the box's heading totals each Node.
+- `log-attempts/b-by-round-2-folded.png`, `b-by-round-3-open.png`: B, every pass folded, then every pass and retry open.
+- `log-attempts/b-by-round-4-attempt.png`, `b-by-round-5-child-run.png`: B, an agent's second try opened; a Subflow Node's attempt opened to its child Run, with Open Run.
+- `log-attempts/b-by-round-6-node-total.png`: B, a Node's total clicked: its attempts stay lit in every pass.
+- `log-attempts/b-by-round-7-new-pass.png`: B, a fourth pass starts: pass 3 folds and pass 4 opens last. A pass opened by hand stays open.
+- `log-attempts/b-by-round-8-retried-run.png`: B, sam retries the failed Run from Code review: the failed attempt stays, and the new one is marked.
+- `log-attempts/b-by-round-9-narrow.png`: B at 400 wide: folded, on arrival, and an attempt opened. Exit and Note are left to the opened attempt.
+- `log-attempts/c-strip-1.png`, `c-strip-2-attempt.png`, `c-strip-3-new-pass.png`: C, a tile per attempt on the Node's row, a loop's passes lined up as columns; a tile opened; a new pass adds a column.
+- `log-attempts/d-timeline-1.png`, `d-timeline-2-attempt.png`, `d-timeline-3-new-pass.png`: D, attempts as bars on the Run's clock, passes as bands, retry waits hatched; a bar opened; a new pass starts a band.
+- `log-attempts/e-in-order-1.png`, `e-in-order-2-attempt.png`, `e-in-order-3-node-total.png`, `e-in-order-4-new-pass.png`: E, one row per attempt in the order they ran, passes marked in the gutter; an attempt opened; `2/4` clicked for that Node's total; a new pass lands at the bottom.
