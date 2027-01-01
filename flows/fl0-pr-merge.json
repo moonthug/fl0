@@ -1,7 +1,7 @@
 {
   "id": "fl0-pr-merge",
   "name": "FL0 merge approved PRs",
-  "version": 11,
+  "version": 12,
   "policy": {
     "budgetUsd": 4,
     "guard": [
@@ -199,8 +199,8 @@
     {
       "id": "ignore",
       "label": "Not one to merge",
-      "x": 1500,
-      "y": 420,
+      "x": 1800,
+      "y": 560,
       "join": "any",
       "type": "end",
       "outcome": "succeeded",
@@ -217,21 +217,127 @@
       "expr": "nodes.pr.output.mergeable = \"conflicting\""
     },
     {
+      "id": "on-branch",
+      "label": "Approved, but stacked on a branch?",
+      "x": 1500,
+      "y": 420,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.pr.output.open and nodes.pr.output.author = \"fl0-app[bot]\" and nodes.pr.output.base != \"main\" and nodes.pr.output.headSha = trigger.commit and nodes.approver.output.permission in [\"admin\", \"maintain\", \"write\"]"
+    },
+    {
+      "id": "tell-stacked",
+      "label": "Say it waits for its base",
+      "x": 1800,
+      "y": 760,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "comment",
+      "args": {
+        "number": "{{trigger.number}}",
+        "body": "fl0 didn't merge this, as it is stacked on `{{nodes.pr.output.base}}`, not on main.\n\nOnce that branch's pull request merges, fl0 points this one at main and brings main into it. Approve it again then."
+      }
+    },
+    {
+      "id": "end-stacked",
+      "label": "Waits for its base",
+      "x": 2100,
+      "y": 760,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "stacked on {{nodes.pr.output.base}}, which has to merge first"
+    },
+    {
+      "id": "stacked",
+      "label": "Open PRs stacked on it",
+      "x": 5100,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "listPullRequests",
+      "args": {
+        "base": "{{trigger.head}}",
+        "state": "open",
+        "limit": "100"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "sha",
+      "label": "The commit to merge",
+      "x": 5400,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$exists(nodes.head.output) ? $trim(nodes.head.output.stdout) : nodes.pr.output.headSha"
+    },
+    {
+      "id": "restack",
+      "label": "Bring each stacked PR onto main",
+      "x": 6600,
+      "y": 180,
+      "join": "any",
+      "type": "subflow",
+      "flow": "pr-restack",
+      "each": "nodes.stacked.output.pullRequests",
+      "toleratedFailures": "100%",
+      "input": {
+        "number": "{{item.number}}",
+        "merged": "{{trigger.number}}",
+        "branch": "{{trigger.head}}",
+        "head": "{{nodes.sha.output}}",
+        "squash": "{{nodes.merge.output.sha}}"
+      }
+    },
+    {
+      "id": "restacked",
+      "label": "Any left behind?",
+      "x": 6900,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.restack.output.failed > 0"
+    },
+    {
+      "id": "end-left",
+      "label": "Merged, a stacked PR left behind",
+      "x": 7200,
+      "y": 380,
+      "join": "any",
+      "type": "end",
+      "outcome": "failed",
+      "reason": "merged, but {{nodes.restack.output.failed}} of the pull requests stacked on it couldn't be brought onto main"
+    },
+    {
       "id": "merge",
       "label": "Squash-merge as fl0's GitHub App",
-      "x": 4800,
-      "y": 60,
+      "x": 5700,
+      "y": 180,
       "join": "any",
       "type": "store",
       "adapter": "github",
       "op": "mergePullRequest",
       "args": {
         "number": "{{trigger.number}}",
-        "sha": "{{nodes.pr.output.headSha}}",
+        "sha": "{{nodes.sha.output}}",
         "title": "{{nodes.pr.output.title}} (#{{trigger.number}})"
       },
       "retry": {
-        "maxAttempts": 3,
+        "maxAttempts": 4,
         "intervalSec": 10,
         "backoffRate": 2,
         "maxDelaySec": 60,
@@ -424,33 +530,9 @@
       "timeoutSec": 120
     },
     {
-      "id": "merge-updated",
-      "label": "Squash-merge the updated PR",
-      "x": 4800,
-      "y": 300,
-      "join": "any",
-      "type": "store",
-      "adapter": "github",
-      "op": "mergePullRequest",
-      "args": {
-        "number": "{{trigger.number}}",
-        "sha": "{{nodes.head.output.stdout}}",
-        "title": "{{nodes.pr.output.title}} (#{{trigger.number}})"
-      },
-      "retry": {
-        "maxAttempts": 4,
-        "intervalSec": 10,
-        "backoffRate": 2,
-        "maxDelaySec": 60,
-        "on": [
-          "adapter"
-        ]
-      }
-    },
-    {
       "id": "ticket",
       "label": "Ticket in the title?",
-      "x": 5100,
+      "x": 6000,
       "y": 180,
       "join": "any",
       "type": "decision",
@@ -460,7 +542,7 @@
     {
       "id": "done",
       "label": "Ticket to Done",
-      "x": 5400,
+      "x": 6300,
       "y": 100,
       "join": "any",
       "type": "store",
@@ -470,16 +552,6 @@
         "key": "{{nodes.ticket.output}}",
         "state": "completed"
       }
-    },
-    {
-      "id": "no-ticket",
-      "label": "No ticket to move",
-      "x": 5400,
-      "y": 300,
-      "join": "any",
-      "type": "end",
-      "outcome": "succeeded",
-      "reason": "the PR title names no ticket"
     },
     {
       "id": "tell-unresolved",
@@ -526,7 +598,7 @@
     {
       "id": "tell",
       "label": "Say why it didn't merge",
-      "x": 5100,
+      "x": 6000,
       "y": 560,
       "join": "any",
       "type": "store",
@@ -540,8 +612,8 @@
     {
       "id": "merged",
       "label": "Merged",
-      "x": 5700,
-      "y": 100,
+      "x": 7200,
+      "y": 180,
       "join": "any",
       "type": "end",
       "outcome": "succeeded"
@@ -579,7 +651,7 @@
     {
       "id": "end-not-merged",
       "label": "Didn't merge",
-      "x": 5400,
+      "x": 6300,
       "y": 560,
       "join": "any",
       "type": "end",
@@ -694,20 +766,6 @@
       "port": "yes"
     },
     {
-      "id": "go-no",
-      "from": "go",
-      "to": "ignore",
-      "label": "no",
-      "port": "no"
-    },
-    {
-      "id": "conflicts-no",
-      "from": "conflicts",
-      "to": "merge",
-      "label": "no",
-      "port": "no"
-    },
-    {
       "id": "conflicts-yes",
       "from": "conflicts",
       "to": "committer",
@@ -819,20 +877,8 @@
       "port": "out"
     },
     {
-      "id": "head-merge",
-      "from": "head",
-      "to": "merge-updated",
-      "port": "out"
-    },
-    {
       "id": "merge-ticket",
       "from": "merge",
-      "to": "ticket",
-      "port": "out"
-    },
-    {
-      "id": "merge-updated-ticket",
-      "from": "merge-updated",
       "to": "ticket",
       "port": "out"
     },
@@ -844,23 +890,10 @@
       "port": "yes"
     },
     {
-      "id": "ticket-no",
-      "from": "ticket",
-      "to": "no-ticket",
-      "label": "no",
-      "port": "no"
-    },
-    {
       "id": "run-tell",
       "from": "run",
       "to": "tell",
       "port": "error"
-    },
-    {
-      "id": "done-merged",
-      "from": "done",
-      "to": "merged",
-      "port": "out"
     },
     {
       "id": "tell-unresolved-end-unresolved",
@@ -885,6 +918,92 @@
       "from": "tell",
       "to": "end-not-merged",
       "port": "out"
+    },
+    {
+      "id": "go-on-branch",
+      "from": "go",
+      "to": "on-branch",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "on-branch-tell-stacked",
+      "from": "on-branch",
+      "to": "tell-stacked",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "on-branch-ignore",
+      "from": "on-branch",
+      "to": "ignore",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "tell-stacked-end-stacked",
+      "from": "tell-stacked",
+      "to": "end-stacked",
+      "port": "out"
+    },
+    {
+      "id": "conflicts-stacked",
+      "from": "conflicts",
+      "to": "stacked",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "head-stacked",
+      "from": "head",
+      "to": "stacked",
+      "port": "out"
+    },
+    {
+      "id": "stacked-sha",
+      "from": "stacked",
+      "to": "sha",
+      "port": "out"
+    },
+    {
+      "id": "sha-merge",
+      "from": "sha",
+      "to": "merge",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "ticket-restack",
+      "from": "ticket",
+      "to": "restack",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "done-restack",
+      "from": "done",
+      "to": "restack",
+      "port": "out"
+    },
+    {
+      "id": "restack-restacked",
+      "from": "restack",
+      "to": "restacked",
+      "port": "out"
+    },
+    {
+      "id": "restacked-end-left",
+      "from": "restacked",
+      "to": "end-left",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "restacked-merged",
+      "from": "restacked",
+      "to": "merged",
+      "label": "no",
+      "port": "no"
     }
   ]
 }

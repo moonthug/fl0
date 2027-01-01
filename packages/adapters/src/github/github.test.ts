@@ -571,6 +571,23 @@ describe("readPullRequest, mergePullRequest, permission", () => {
     expect((await runOp(github, "readPullRequest", { number: 7, timeoutSec: 9 })).mergeable).toBe("unknown")
   })
 
+  it("points a PR at another base", async () => {
+    const { github, calls } = adapter([
+      ["api repos/acme/widgets/pulls/7", ok(pr(true, { base: { ref: "fl0/fl0-8" } }))],
+      ["api --method PATCH", ok(pr(true))],
+    ])
+
+    expect(await runOp(github, "retargetPullRequest", { number: "7", base: "main" })).toEqual({ number: 7, base: "main", changed: true })
+    expect(calls.at(-1)!.args).toEqual(["api", "--method", "PATCH", `repos/${REPO}/pulls/7`, "-f", "base=main"])
+  })
+
+  it("leaves a PR already on that base alone, as GitHub moves one itself when its base branch is deleted", async () => {
+    const { github, calls } = adapter([["api repos/acme/widgets/pulls/7", ok(pr(true))]])
+
+    expect(await runOp(github, "retargetPullRequest", { number: 7, base: "main" })).toEqual({ number: 7, base: "main", changed: false })
+    expect(calls.some(c => c.args.includes("PATCH"))).toBe(false)
+  })
+
   it("squash-merges by default, pinned to the sha it was given", async () => {
     const { github, calls } = adapter([["api --method PUT", ok({ sha: "m1", merged: true, message: "Pull Request successfully merged" })]])
 
