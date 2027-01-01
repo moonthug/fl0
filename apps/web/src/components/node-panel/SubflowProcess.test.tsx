@@ -202,3 +202,25 @@ it("says when a Subflow's whole log can't be read, and reads it again on retry",
   await act(async () => {})
   expect(asked).toBe(2)
 })
+
+it("gives a waiting child's line a link to its question beside the button that picks it, so a child not picked can be answered", async () => {
+  views.calm = view([step("build", "running")])
+  views.asks = view([step("prep", "finished"), step("ask", "waiting", { type: "human", label: "Ask" })], "waiting")
+  render(<SubflowProcess entries={[child(0, "calm", "running", 2), child(1, "asks", "running", 2)]} />)
+  await act(async () => {})
+  const line = box.querySelectorAll("[aria-label='Child Runs'] li")[1]!
+  const question = [...line.querySelectorAll("a")].find(a => a.textContent === "Ask is waiting on you")!
+  expect(question.getAttribute("href")).toMatch(/asks.*node=ask/)
+  expect(question.closest("button")).toBeNull()
+  expect(pressed()).toEqual(["build"])
+})
+
+it("links the panel to the question of the deepest Run it follows when a Subflow inside the child waits", async () => {
+  views.top = { ...view([step("fix", "running", { type: "subflow", label: "Fix lint" })]), inner: "low" }
+  views.low = view([step("ask", "waiting", { type: "human", label: "Ask" })], "waiting")
+  render(<SubflowProcess entries={[child(0, "top", "running")]} />)
+  await act(async () => {})
+  const question = [...box.querySelectorAll("a")].find(a => a.textContent?.endsWith("is waiting on you"))
+  expect(question?.textContent).toBe("Fix lint › Ask is waiting on you")
+  expect(question?.getAttribute("href")).toMatch(/low.*node=ask/)
+})

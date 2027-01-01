@@ -62,6 +62,12 @@ describe("childSummary", () => {
 })
 
 describe("childSteps", () => {
+  it("ends a step still going when its Run ends without it, with its time held and no question left open", () => {
+    const steps = childSteps([started(1, "lint"), finished(2, "lint"), started(3, "fix"), ev(5, { kind: "node.waiting", nodeId: "fix" }), ev(9, { kind: "run.finished", status: "stopped" })], flow)
+    expect(steps).toEqual([expect.objectContaining({ nodeId: "lint", state: "finished" }), expect.objectContaining({ nodeId: "fix", state: "failed", durationMs: 6000, reason: "stopped" })])
+    expect(liveLine(steps, undefined, "c1")).toBeUndefined()
+  })
+
   it("drops a step's old failure reason when it runs again and passes", () => {
     const steps = childSteps([started(1, "lint"), ev(2, { kind: "node.failed", nodeId: "lint", reason: "exit 1" }), started(3, "lint"), finished(4, "lint")], flow)
     expect(steps[0]).toMatchObject({ state: "finished", visits: 2 })

@@ -104,7 +104,7 @@ function ChildLine({ child, picked, onPick }: { child: ChildRun; picked: boolean
       return view.status === "succeeded" ? <span className="opacity-70">passed</span> : failed ? <span className="truncate text-error">{failed.label}{failed.reason ? ` ${failed.reason}` : ""}</span> : <span className="opacity-70">{view.status}</span>
     }
     if (!line) return <span className="opacity-60">starting</span>
-    if (line.waiting) return <span className="truncate text-warning">{line.path.join(" › ")} is waiting on you</span>
+    if (line.waiting) return <a className="link truncate text-warning" href={line.questionLink}>{line.path.join(" › ")} is waiting on you</a>
 
     return (
       <span className="flex min-w-0 flex-1 items-center gap-2">
@@ -115,16 +115,20 @@ function ChildLine({ child, picked, onPick }: { child: ChildRun; picked: boolean
     )
   }
 
+  // The button picking the line lies under it, so a question's link on the line is its own stop, not inside the button.
   return (
-    <button type="button" aria-pressed={picked} className={`${LINE} ${picked ? "bg-base-200" : "hover:bg-base-200"}`} onClick={onPick}>
-      <Icon className={className} aria-hidden />
-      <span className="w-40 shrink-0 truncate font-medium" title={name}>{name}</span>
-      <span aria-hidden className="flex h-1 w-24 shrink-0 gap-0.5">
-        {view.steps.map(s => <span key={s.nodeId} data-part={s.state} className={`h-full flex-1 rounded-xs ${PART[s.state]}`} />)}
+    <div className={`relative ${LINE} ${picked ? "bg-base-200" : "hover:bg-base-200"}`}>
+      <button type="button" aria-pressed={picked} aria-label={`${name}, ${view.status}`} className="absolute inset-0 cursor-pointer" onClick={onPick} />
+      <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-3 [&_a]:pointer-events-auto">
+        <Icon className={className} aria-hidden />
+        <span className="w-40 shrink-0 truncate font-medium" title={name}>{name}</span>
+        <span aria-hidden className="flex h-1 w-24 shrink-0 gap-0.5">
+          {view.steps.map(s => <span key={s.nodeId} data-part={s.state} className={`h-full flex-1 rounded-xs ${PART[s.state]}`} />)}
+        </span>
+        {inner ? <Live runId={inner} on render={l => doing(liveLine(view.steps, l, child.runId))} /> : doing(liveLine(view.steps, undefined, child.runId))}
+        {took !== undefined && <span className="ml-auto shrink-0 font-mono opacity-60" aria-hidden>{duration(took)}</span>}
       </span>
-      {inner ? <Live runId={inner} on render={l => doing(liveLine(view.steps, l, child.runId))} /> : doing(liveLine(view.steps, undefined, child.runId))}
-      {took !== undefined && <span className="ml-auto shrink-0 font-mono opacity-60" aria-hidden>{duration(took)}</span>}
-    </button>
+    </div>
   )
 }
 
@@ -151,7 +155,6 @@ function ChildProcess({ child }: { child: ChildRun }) {
   const step = view.steps.find(s => s.nodeId === held) ?? current ?? view.steps.findLast(s => s.state !== "next")
   const pick = (s: Step) => setHeld(s.nodeId === current?.nodeId ? undefined : s.nodeId)
   const now = useClock(view.status === "running" || view.status === "waiting")
-  const line = liveLine(view.steps, undefined, child.runId)
   // A running Subflow step being followed opens out to its child's step, and that step's log is shown.
   const inner = step && step === current && step.type === "subflow" && step.state === "running" ? innerChild(view) : undefined
 
@@ -178,6 +181,8 @@ function ChildProcess({ child }: { child: ChildRun }) {
   // chain: the inner Runs the followed step opens out to, the deepest last.
   const body = (chain: Link[]) => {
     const deepest = chain.at(-1)
+    // The line read up from the deepest Run followed, so a question inside a Subflow links to the Run that asks it.
+    const line = liveLine(view.steps, chain.reduceRight<LiveLine | undefined>((inner, link) => liveLine(link.view.steps, inner, link.runId), undefined), child.runId)
     return (
       <>
         <div className="flex flex-wrap items-center gap-2 border-b border-base-300 px-3 py-2">

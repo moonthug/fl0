@@ -198,3 +198,20 @@ it("reads a finished child again while it is shown when the first read fails", a
   await act(async () => { vi.advanceTimersByTime(10000) })
   expect(server.runs).toEqual(["c7", "c7"])
 })
+
+it("reads a child that ended while its socket was down over HTTP, and opens no new socket for it", async () => {
+  const view = mount()
+  view.render(<Probe runId="c8" on />)
+  await settle()
+  act(() => {
+    FakeSocket.all[0]!.send({ kind: "node.started", nodeId: "lint" })
+    vi.advanceTimersToNextFrame()
+    FakeSocket.all[0]!.onclose?.()
+  })
+  view.render(<Probe runId="c8" on ended />)
+  await act(async () => { vi.advanceTimersByTime(1500); await Promise.resolve(); await Promise.resolve() })
+  expect(FakeSocket.all).toHaveLength(1)
+  expect(server.runs).toEqual(["c8"])
+  expect(seen.a).toMatchObject({ status: "failed", steps: [{ label: "Lint", state: "failed" }] })
+  view.unmount()
+})

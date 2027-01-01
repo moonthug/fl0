@@ -17,6 +17,8 @@ type Entry = {
   socket?: WebSocket
   read?: boolean
   flowReading?: boolean
+  // Whether what shows the child knows it has ended, as its parent says; asked before reconnecting.
+  ended: () => boolean
   stop(): void
 }
 
@@ -29,7 +31,7 @@ function entryOf(runId: string): Entry {
   let entry = entries.get(runId)
   if (entry) return entry
   const created: Entry = {
-    users: 0, shown: EMPTY, listeners: new Set(),
+    users: 0, shown: EMPTY, listeners: new Set(), ended: () => false,
     stop() {
       created.socket?.close()
       created.socket = undefined
@@ -88,7 +90,13 @@ function follow(runId: string, entry: Entry) {
     socket.onclose = () => {
       if (entry.socket !== socket) return
       entry.socket = undefined
-      if (!finished && entry.users > 0) setTimeout(() => { if (entry.users > 0 && !entry.socket) open() }, RECONNECT_MS)
+      if (finished || entry.users === 0) return
+      setTimeout(() => {
+        if (entry.users === 0 || entry.socket || entries.get(runId) !== entry) return
+        // A child that ended while its socket was down is read once over HTTP, not reconnected to.
+        if (entry.ended()) readOnce(runId, entry)
+        else open()
+      }, RECONNECT_MS)
     }
   }
   open()
@@ -118,6 +126,7 @@ function subscribe(runId: string, ended: () => boolean, listener: () => void): (
   const entry = entryOf(runId)
   entry.users++
   entry.listeners.add(listener)
+  entry.ended = ended
   // A child heard to finish over its socket already holds every Event, so it is not read again.
   if (ended() && !entry.socket) { if (!heardEnd(entry)) readOnce(runId, entry) }
   else follow(runId, entry)

@@ -69,7 +69,15 @@ export function childSteps(events: readonly RunEventView[], flow?: Flow): Step[]
   let last: string | undefined
   let ended = false
   for (const e of events) {
-    if (e.kind === "run.finished") ended = true
+    if (e.kind === "run.finished") {
+      ended = true
+      // A step the Run ended under, as a stop does, ended with it: its clock stops and its question closes.
+      for (const [sid, step] of steps) {
+        if (step.state !== "running" && step.state !== "waiting") continue
+        const took = step.startedAt ? Date.parse(e.at) - Date.parse(step.startedAt) : undefined
+        steps.set(sid, { ...step, state: "failed", durationMs: took, reason: (e as { status?: string }).status })
+      }
+    }
     if (e.kind === "run.retried") ended = false
     const id = e.nodeId
     if (!id) continue

@@ -109,11 +109,8 @@ export class SubflowExecutor implements Executor<"subflow"> {
       halt.abort(`stopped: its subflow node ${node.id} failed`)
     }
 
-    // With `each`, each child's start and end go in the node's log, so the canvas can count them and link to each.
-    const report = (index: number, runId: string, status: SubflowChildStatus) => {
-      // A Subflow's node output is its declared outputs, so its child Run's id is kept in the log even without each.
-      if (items || isSubflow(flow)) ctx.log?.({ kind: "child", index, total: count, runId, status })
-    }
+    // Each child's start and end go in the node's log, with or without each, so the parent's row, panel and canvas can follow and link to it.
+    const report = (index: number, runId: string, status: SubflowChildStatus) => ctx.log?.({ kind: "child", index, total: count, runId, status })
 
     // Children that finished before an earlier engine let this Run go count first, so new ones start knowing what they spent and how they went.
     const waiting: number[] = []

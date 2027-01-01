@@ -77,6 +77,16 @@ describe("SubflowExecutor", () => {
     })
   })
 
+  it("logs its one child Run on the node while it runs and when it ends, for a Flow with no kind and no each, so the parent can show it", async () => {
+    const { runId } = await run(parent({ flow: "double", input: { n: "{{trigger.count}}" } }), { count: 4 })
+    const [, child] = started()
+    const logged = of(runId, "node.log").filter(e => e.nodeId === "sub").map(e => e.entry)
+    expect(logged).toEqual([
+      expect.objectContaining({ kind: "child", index: 0, total: 1, runId: child!.runId, status: "running" }),
+      expect.objectContaining({ kind: "child", index: 0, total: 1, runId: child!.runId, status: "succeeded" }),
+    ])
+  })
+
   it("gives the child the parent's trigger when it has no input", async () => {
     await run(parent({ flow: "double" }), { n: 3 })
 
