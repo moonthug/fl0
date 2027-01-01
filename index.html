@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>A subflow Node shows what its child Run is doing (design)</title>
+<style>
+:root{--b1:#111113;--b2:#18181b;--b3:#2a2a2f;--bc:#ececf1;--dim:#9a9aa6;--faint:#6b6b76;--pri:#8592ff;--ok:#7be0a6;--warn:#f7e463;--err:#ff6b4e;
+--trigger:#dfe4ff;--agent:#8592ff;--script:#4fc1c6;--gate:#f5a24b;--decision:#f7e463;--store:#56a8f5;--subflow:#aab3d8;--end:#8fd49a;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#060607;color:var(--bc);font:14px/1.4 ui-sans-serif,system-ui,-apple-system,sans-serif}
+.doc{padding:24px 0 60px;display:flex;flex-direction:column;align-items:center;gap:10px}
+.doc>*{width:1440px}.doc>h1{font-size:20px}.doc>p{color:var(--dim);max-width:1440px}.doc>h2{font-size:14px;color:var(--dim);font-weight:600;margin-top:28px}.doc code{font-family:var(--mono);color:var(--bc)}
+.doc h2{width:1440px;line-height:20px;font-size:14px;color:var(--dim);font-weight:600;margin-top:28px}.doc>h1{line-height:28px}.doc>p{line-height:20px}
+.screen{width:1440px;height:900px;flex-shrink:0;background:var(--b1);overflow:hidden;display:flex;flex-direction:column;position:relative}
+svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.mono{font-family:var(--mono)}.dim{color:var(--dim)}.faint{color:var(--faint)}.ok{color:var(--ok)}.err{color:var(--err)}.pri{color:var(--pri)}.warn{color:var(--warn)}.b{font-weight:600}
+.row{display:flex;align-items:center;gap:8px}.sp{flex:1}.trunc{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.nav{height:65px;flex-shrink:0;display:flex;align-items:center;gap:18px;padding:0 20px;border-bottom:1px solid var(--b3)}
+.logo{font-weight:800;font-size:21px}.folder{font:12px var(--mono);padding:4px 9px;border-radius:6px;background:var(--b2)}
+.nav .t{color:var(--dim)}.nav .t.on{color:var(--bc);background:var(--b2);padding:6px 10px;border-radius:6px}
+.body{flex:1;display:flex;min-height:0}
+.side{width:440px;flex-shrink:0;background:var(--b2);border-right:1px solid var(--b3)}
+.find{margin:8px;height:32px;border:1px solid #3a3a42;border-radius:6px;display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--dim);font-size:13px}
+.sec{display:flex;justify-content:space-between;padding:10px 20px 8px 12px;font-size:12px;font-weight:600;letter-spacing:.04em;color:var(--dim)}
+.run{display:grid;grid-template-columns:16px 1fr auto;gap:2px 10px;padding:9px 10px 9px 14px;align-items:center}.run small{grid-column:2/4;font-size:12px;color:var(--dim)}
+.sel{background:var(--b3);box-shadow:inset 2px 0 0 var(--pri)}
+.sub{display:flex;align-items:center;gap:8px;height:28px;padding:0 12px 0 40px;font-size:12px}.blk{width:12px;height:14px;border-radius:2px;background:var(--ok)}.blk.r{background:var(--pri)}.blk.e{background:var(--err)}
+main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative}
+.hdr{height:57px;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid var(--b3);flex-shrink:0;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--pri);flex-shrink:0}.key{font:12px var(--mono);background:var(--b3);padding:3px 9px;border-radius:6px}
+.badge{font-size:11px;padding:1px 7px;border-radius:5px;background:var(--b3);white-space:nowrap}.badge.err{background:color-mix(in oklab,var(--err) 14%,transparent)}
+.meter{height:4px;width:70px;border-radius:2px;background:var(--b3);position:relative}.meter i{position:absolute;inset:0 auto 0 0;background:var(--ok);border-radius:2px}
+.tabs{height:41px;display:flex;gap:24px;padding:0 20px;border-bottom:1px solid var(--b3);align-items:stretch;flex-shrink:0}.tabs span{display:flex;align-items:center;gap:8px;color:var(--dim)}.tabs .on{color:var(--bc);border-bottom:3px solid var(--bc)}kbd{font:10px var(--mono);border:1px solid #4a4a52;border-radius:4px;padding:1px 5px}
+.filters{display:flex;gap:8px;padding:8px 16px;border-bottom:1px solid var(--b3)}.filters div{height:32px;border:1px solid #3a3a42;border-radius:6px;display:flex;align-items:center;gap:14px;padding:0 12px;font-size:13px}
+.rows{padding:0 8px;overflow:hidden}
+.ln{display:grid;grid-template-columns:72px 16px minmax(176px,1fr) 72px 66px 40px 76px minmax(0,1.9fr);gap:0 12px;align-items:center;padding:0 8px;height:33px;border-bottom:1px solid #202024}
+.ln.h{font-size:12px;font-weight:500;color:var(--dim);height:29px;border-color:var(--b3)}.ln .r{text-align:right}.ln .m{font:12px var(--mono)}
+.chip{width:20px;height:20px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:#111113;flex-shrink:0}.chip svg{width:12px;height:12px;stroke-width:2.5}
+.chip.s{width:16px;height:16px;border-radius:4px}.chip.s svg{width:10px;height:10px}
+.live{display:flex;align-items:center;gap:7px;font-size:12.5px;min-width:0}.live .what{font:12px var(--mono);color:var(--dim)}.live .age{font:11px var(--mono);color:var(--faint);margin-left:auto}
+.open{border:1px solid color-mix(in oklab,var(--pri) 45%,transparent);border-radius:4px;margin:0 0 1px}.open.bad{border-color:color-mix(in oklab,var(--err) 45%,transparent)}
+.open>.ln{background:var(--b2);border:0}.wrap{padding:12px;background:var(--b2);border-top:1px solid var(--b3)}
+.panel{border:1px solid var(--b3);border-radius:8px;background:var(--b1);overflow:hidden}
+.ph{display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--b3);height:56px}.ph h3{font-size:16px}.seg{display:flex;background:var(--b2);border-radius:8px;padding:4px;gap:2px;color:var(--dim)}.seg span{padding:5px 9px;border-radius:5px}.seg .on{background:var(--b1);color:var(--bc)}
+.btn{font-size:12px;font-weight:600;background:var(--b2);border-radius:6px;padding:7px 12px;white-space:nowrap}
+.steps{display:flex;align-items:center;padding:10px 12px;border-bottom:1px solid var(--b3);gap:0;background:#141417}
+.step{display:flex;align-items:center;gap:7px;height:30px;padding:0 10px;border-radius:6px;border:1px solid transparent;font-size:13px;white-space:nowrap}.step.on{background:var(--b3);border-color:#44444e}.step.todo{opacity:.45}.step .tm{font:11px var(--mono);color:var(--dim)}.join{width:16px;height:1px;background:#44444e}
+.lg{display:grid;grid-template-columns:64px 20px 1fr auto;gap:4px;padding:6px 12px;border-bottom:1px solid #202024;font-size:14px;align-items:baseline}.lg .at{font:12px var(--mono);color:var(--faint)}.lg .cmd{font-family:var(--mono)}.lg .out{grid-column:3/5;border-left:2px solid var(--b3);padding-left:8px;margin-top:3px;font:12px/1.45 var(--mono);color:#b9b9c4;white-space:pre}.lg .out.bad{border-color:var(--err);color:var(--err)}
+.lg.now{background:color-mix(in oklab,var(--pri) 6%,transparent)}
+.ft{display:flex;gap:16px;padding:7px 12px;font:12px var(--mono);color:var(--dim)}
+.item{display:grid;grid-template-columns:16px 190px 190px 1fr 60px;gap:10px;align-items:center;height:36px;padding:0 12px;border-bottom:1px solid #202024;font-size:13px}.item.on{background:var(--b3)}
+.bar{display:flex;gap:3px}.bar i{height:4px;flex:1;border-radius:2px;background:#3a3a42}.bar .d{background:var(--ok)}.bar .n{background:var(--pri)}.bar .x{background:var(--err)}
+.spin{width:14px;height:14px;border-radius:50%;border:2px solid var(--pri);border-right-color:transparent;display:inline-block}
+.cv{flex:1;position:relative;overflow:hidden}.node{position:absolute;background:#1b1c21;border:2px solid var(--c);border-radius:8px}.node .rail{position:absolute;top:0;bottom:0;width:2px;background:var(--c);opacity:.8}
+.node .in{position:absolute;inset:0 22px;display:flex;align-items:center;gap:14px}.node h3{font-size:19px;line-height:22px}.node .s{font:15px/20px var(--mono);color:var(--dim)}.node .chip{width:38px;height:38px;border-radius:10px}.node .chip svg{width:23px;height:23px}
+.pip{position:absolute;right:-13px;top:-13px;width:27px;height:27px;border-radius:50%;background:var(--ok);color:#111113;display:flex;align-items:center;justify-content:center}.pip.r{background:#2c3060;color:#fff}
+.peek{position:absolute;width:430px;background:var(--b2);border:1px solid #44444e;border-radius:8px;box-shadow:0 14px 40px #000a;font-size:12.5px;overflow:hidden}.peek .hd{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--b3)}.peek .l{display:flex;gap:8px;padding:5px 12px;font:12px var(--mono);color:var(--dim)}
+.note{position:absolute;left:16px;bottom:16px;width:408px;border:1px dashed #55555f;border-radius:8px;padding:10px 12px;font-size:12.5px;color:#c4c4ce;background:#0c0c0e}.note b{color:var(--bc)}
+.kid{background:#151518}.kid .b{font-weight:500}
+</style></head><body><div class="doc">
+<h1>A subflow Node shows what its child Run is doing now</h1>
+<p>FL0-285. Today a running subflow Node looks idle in its parent: the row says nothing, and its Process tab lists the child Run as blank rows. <b>Direction A</b> (screens 01 to 06, recommended) keeps one row per Node: a live line on the row, the child's steps and log inside it when opened, and a small version on the canvas. <b>Direction B</b> (screen 07) lists the child's Nodes as rows of the parent instead. Each screen is 1440×900. Dashed notes explain the design and aren't part of it.</p>
+<div id="out" style="display:contents"></div></div>
+<script>
+const P={check:'<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>',x:'<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/>',minus:'<path d="M6 12h12"/>',search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+trigger:'<path d="M9 2v6m6-6v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/>',agent:'<path d="M12 4v16M5 8l14 8M19 8 5 16"/>',script:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>',gate:'<path d="M12 3 5 6v6c0 4 3 7 7 9 4-2 7-5 7-9V6z"/><path d="m9 12 2 2 4-4"/>',decision:'<path d="M12 21v-8L5 5m7 8 7-8M5 10V5h5m4 0h5v5"/>',store:'<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 2 16 2 16 0V5M4 12c0 2 16 2 16 0"/>',subflow:'<rect x="3" y="3" width="8" height="8" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect x="13" y="13" width="8" height="8" rx="2"/>',end:'<path d="M5 21V4h13l-3 4 3 4H5"/>'}
+const ic=(n,s=16,c='')=>`<svg viewBox="0 0 24 24" width="${s}" height="${s}" class="${c}">${P[n]}</svg>`
+const chip=(t,s='')=>`<span class="chip ${s}" style="background:var(--${t})">${ic(t,12)}</span>`
+const st=s=>({ok:ic('check',16,'ok'),run:'<span class="spin"></span>',err:ic('x',16,'err'),todo:ic('minus',16,'faint')})[s]
+const live=(t,name,what,age)=>`<span class="live">${chip(t,'s')}<span class="b" style="white-space:nowrap">${name}</span><span class="what trunc">${what}</span><span class="age">${age}</span></span>`
+const ln=(time,s,t,name,took='',cost='',exit='',note='',tries='',cls='')=>`<div class="ln ${cls}"><span class="m dim">${time}</span>${st(s)}<span class="row" style="min-width:0">${chip(t)}<span class="trunc b">${name}</span></span><span class="m r">${took}</span><span class="m r">${cost}</span><span class="m r warn">${tries}</span><span class="m ${exit=='out'?'faint':''}">${exit}</span><span class="trunc">${note}</span></div>`
+const head='<div class="ln h"><span>Time</span><span></span><span>Node</span><span class="r">Took</span><span class="r">Cost</span><span class="r">Tries</span><span>Exit</span><span>Note</span></div>'
+const before=ln('10:02:10','ok','trigger','Next ticket in Todo','0.2s','','out')+ln('10:02:11','ok','store','Ticket to In Progress','0.9s','','out')+ln('10:02:12','ok','script','Install','4.1s','','out')+ln('10:02:16','ok','agent','Triage','38s','$0.21','out')+ln('10:02:54','ok','decision','Clear enough?','0.1s','','yes')
+const todo=(...a)=>a.map(([t,n])=>ln('','todo',t,`<span class="dim">${n}</span>`)).join('')
+const rest=todo(['subflow','Open the PR'],['subflow','Review the PR'],['decision','What did the reviews say?'],['store','Ticket to In Review'])
+const side=(sub,o={})=>`<aside class="side"><div class="find">${ic('search',15)}Find a Run</div><div class="sec"><span>${o.ended?'NEEDS YOU':'IN PROGRESS'}</span><span>1</span></div><div class="sel"><div class="run">${st(o.ended?'err':'run')}<span class="trunc">PROJ-16 Add an Export button</span><span class="mono" style="font-size:12px">${o.cost||'$1.84'}</span><small>Ticket to PR · v12 · ${o.t||'9m 20s'}</small><small>Started 10:02 &nbsp; Last event ${o.last||'10:11'}</small></div>${sub}</div><div class="sec"><span>ENDED</span><span>3</span></div>${[['PROJ-15 Export orders as CSV','$2.40','41m 02s','09:10','09:51'],['PROJ-12 Paginate search results','$1.12','22m 40s','08:31','08:54'],['PROJ-9 Fix the date filter','$0.96','18m 11s','08:02','08:20']].map(r=>`<div class="run">${st('ok')}<span class="trunc">${r[0]}</span><span class="mono" style="font-size:12px">${r[1]}</span><small>Ticket to PR · v12 · ${r[2]}</small><small>Started ${r[3]} &nbsp; Last event ${r[4]}</small></div>`).join('')}</aside>`
+const subl=(name,txt,cls='pri',b='r')=>`<div class="sub"><span class="faint">${ic('subflow',13)}</span><span>${name}</span><span class="sp"></span><span class="${cls}">${txt}</span>${[].concat(b).map(x=>`<span class="blk ${x}"></span>`).join('')}</div>`
+const screen=(id,title,sd,body,o={})=>{document.getElementById('out').insertAdjacentHTML('beforeend',`<h2><code>${id}</code> ${title}</h2><section class="screen" data-shot="${id}"><header class="nav"><span class="logo">Fl0</span><span class="folder">widgets</span><span class="t">Flows</span><span class="t">Editor</span><span class="t on">Runs</span></header><div class="body">${sd}<main><div class="hdr"><span class="dot" style="${o.bad?'background:var(--err)':''}"></span><span class="b">Ticket to PR</span><span class="key">PROJ-16</span><span class="trunc">Add an Export button</span><span class="badge ${o.bad?'err':''}">${o.bad?'failed':'running'}</span><span class="sp"></span><span class="mono dim" style="font-size:12px">${o.t||'9m 20s'}</span><span class="mono b">${o.cost||'$1.84'} / $8</span><span class="meter"><i style="width:${o.pc||23}%"></i></span></div><div class="tabs"><span class="${o.flow?'':'on'}">Logs <kbd>L</kbd></span><span class="${o.flow?'on':''}">Flow <kbd>F</kbd></span></div>${o.flow?'':`<div class="filters"><div><span class="dim">Level</span>everything ▾</div><div><span class="dim">Node type</span>all ▾</div><div style="width:256px" class="dim">${ic('search',14)}search…</div></div>`}${body}</main></div>${o.note?`<div class="note">${o.note}</div>`:''}</section>`)}
+const step=(s,t,n,tm='',on='')=>`<span class="step ${on} ${s=='todo'?'todo':''}">${s=='todo'?'':st(s)}${chip(t,'s')}${n}<span class="tm">${tm}</span></span>`
+const join='<span class="join"></span>'
+const panel=(title,proc,steps,log,foot,o={})=>`<div class="wrap"><div class="panel"><div class="ph">${chip('subflow')}<h3>${title}</h3><span class="dim">Subflow</span><span class="seg"><span>⇥ Input</span><span class="on">⋯ Process ${proc}</span><span>⇤ Output</span></span><span class="sp"></span>${o.att||''}<span class="btn">Open its Run ↗</span></div>${steps}${log}<div class="ft">${foot}</div></div></div>`
+const lg=(at,i,c,body,d='',out='',cls='',bad='')=>`<div class="lg ${cls}"><span class="at">${at}</span><span class="${c}">${i}</span><span class="trunc">${body}</span><span class="at">${d}</span>${out?`<span class="out ${bad}">${out}</span>`:''}</div>`
+const tool=(t,a)=>`<span class="cmd"><b class="pri">${t}</b> ${a}</span>`
+
+screen('01-live-line','A · The row of a running subflow Node says which child Node is running and what it is doing',
+ side(subl('Build and test','Build')),
+ `<div class="rows">${head}${before}${ln('10:02:54','run','subflow','Build and test','8m 36s','$1.63','',live('agent','Build','Edit src/export/csv.ts','4s'))}${rest}</div>`,
+ {note:'<b>The live line</b> sits in the Note column: the child’s running Node, its newest log line, and how long ago that line came.<br><br>The Runs list names the same Node where a finished round shows its outcome.'})
+
+screen('02-open-row','A · Opened: the child Run’s steps, and the log of the one that is running',
+ side(subl('Build and test','Build')),
+ `<div class="rows">${head}${before}<div class="open">${ln('10:02:54','run','subflow','Build and test','8m 36s','$1.63','',live('agent','Build','Edit src/export/csv.ts','4s'))}${panel('Build and test','31',
+ `<div class="steps">${step('ok','script','Prepare','6s')}${join}${step('run','agent','Build','8m 30s','on')}${join}${step('todo','gate','Typecheck and test')}</div>`,
+ lg('+7m 51s','✳','pri','The button needs the same filters as the table, so I’ll pass them through to the export.')+
+ lg('+8m 02s','⚒','pri',tool('Read','src/orders/table.tsx'),'0.1s')+
+ lg('+8m 11s','⚒','pri',tool('Bash','pnpm vitest run src/export'),'6.4s','✓ src/export/csv.test.ts (8 tests)\n✗ src/export/button.test.tsx (3 tests | 1 failed)')+
+ lg('+8m 26s','⚒','pri',tool('Edit','src/export/csv.ts'),'<span class="spin" style="width:11px;height:11px"></span>','','now'),
+ '<span>$1.63</span><span class="sp"></span><span>8m 30s so far</span>')}</div>${todo(['subflow','Open the PR'],['subflow','Review the PR'])}</div>`,
+ {note:'<b>Opens on the running step</b> and follows it to the next one. Pick another step to read its log; following stops until you pick the running one again.'})
+
+screen('03-quiet-command','A · A long command that has printed nothing yet still looks alive',
+ side(subl('Build and test','Typecheck and test'),{t:'21m 08s',cost:'$2.02',last:'10:14'}),
+ `<div class="rows">${head}${before}<div class="open">${ln('10:02:54','run','subflow','Build and test','20m 24s','$1.81','',live('gate','Typecheck and test','Tasks: 8 successful, 8 total','8m 50s'))}${panel('Build and test','2',
+ `<div class="steps">${step('ok','script','Prepare','6s')}${join}${step('ok','agent','Build','11m 16s')}${join}${step('run','gate','Typecheck and test','9m 02s','on')}</div>`,
+ lg('+0.2s','›','faint','<span class="cmd" style="font-size:12px">$ turbo run typecheck</span>')+lg('+12s','›','faint','<span class="cmd" style="font-size:12px">Tasks: 8 successful, 8 total</span>')+lg('','<span class="spin" style="width:11px;height:11px"></span>','','<span class="dim">No output for 8m 50s · stops at 30m</span>','','','now'),
+ '<span>exit —</span><span class="sp"></span><span>9m 02s so far</span>')}</div>${rest}</div>`,
+ {t:'21m 08s',cost:'$2.02',pc:25,note:'<b>Silence is counted, not hidden.</b> The clock keeps ticking, and the line says how long there has been no output and when the step times out.'})
+
+const item=(s,n,w,l,t,on='')=>`<div class="item ${on}">${st(s)}<span class="trunc b">${n}</span><span class="bar">${w}</span>${l}<span class="mono dim" style="font-size:12px;text-align:right">${t}</span></div>`
+const br=a=>a.split('').map(c=>`<i class="${c=='-'?'':c}"></i>`).join('')
+screen('04-several-children','A · Several child Runs at once, and a Subflow inside one of them',
+ side(subl('Build each package','2 of 5 · 2 running','pri',['','','r','r']),{t:'14m 02s',cost:'$3.10',last:'10:16'}),
+ `<div class="rows">${head}${before}<div class="open">${ln('10:02:54','run','subflow','Build each package','13m 18s','$2.89','','<span class="live"><span class="b">2 of 5</span><span class="dim">2 running · 1 queued</span><span class="age">2s</span></span>')}${panel('Build each package','5',
+ item('ok','packages/core',br('ddd'),'<span class="dim">passed</span>','4m 10s')+
+ item('ok','packages/cli',br('ddd'),'<span class="dim">passed</span>','5m 31s')+
+ item('run','packages/web',br('dn-'),live('agent','<span class="dim">Fix lint ›</span> Build','Edit src/app.tsx','2s'),'9m 08s','on')+
+ item('run','packages/api',br('ddn'),live('gate','Typecheck and test','✓ src/routes.test.ts (12 tests)','48s'),'7m 47s')+
+ item('todo','packages/docs',br('---'),'<span class="dim">queued: 2 run at a time</span>',''),
+ `<div class="steps" style="border-top:1px solid var(--b3)">${step('ok','script','Prepare','5s')}${join}${step('run','subflow','Fix lint','9m 03s')}<span class="faint" style="padding:0 6px">›</span>${step('run','agent','Build','8m 50s','on')}${join}${step('todo','gate','Typecheck and test')}</div>`+
+ lg('+8m 37s','⚒','pri',tool('Bash','pnpm lint src'),'3.1s','2 problems (2 errors, 0 warnings)')+lg('+8m 48s','⚒','pri',tool('Edit','src/app.tsx'),'<span class="spin" style="width:11px;height:11px"></span>','','now'),
+ '<span>packages/web · $0.88</span><span class="sp"></span><span>9m 08s so far</span>')}</div></div>`,
+ {t:'14m 02s',cost:'$3.10',pc:39,note:'<b>One line per child Run</b>; the picked one shows its steps and log. “Open its Run” opens the picked one.<br><br>A Subflow inside a Subflow reads “Fix lint › Build”, so the line always ends on the Node doing the work.'})
+
+const node=(x,y,c,t,title,s,pip,extra='')=>`<div class="node" style="left:${x}px;top:${y}px;width:294px;height:120px;--c:var(--${c})"><span class="rail" style="left:13px"></span><span class="rail" style="right:13px"></span><div class="in" style="inset:0 30px">${chip(t)}<div style="min-width:0"><h3>${title}</h3><div class="s trunc">${s}</div></div></div>${extra}${pip}</div>`
+const pr='<span class="pip r"><span class="spin" style="border-color:#fff;border-right-color:transparent"></span></span>'
+screen('05-flow-tab','A · The Flow tab: the Node names the running step, and hovering it shows the newest lines',
+ side(subl('Build and test','Build')),
+ `<div class="cv"><svg width="1000" height="740" style="position:absolute;left:0;top:0;stroke-width:3"><path d="M0 260H180" stroke="#c3c7ff"/><path d="M168 251l13 9-13 9z" fill="#c3c7ff" stroke="none"/><path d="M476 260H660" stroke="#5a5a64"/><path d="M648 251l13 9-13 9z" fill="#5a5a64" stroke="none"/><path d="M956 260H1000" stroke="#5a5a64"/></svg>
+ ${node(182,200,'subflow','subflow','Build and test','Build · 8m 36s',pr,`<div class="bar" style="position:absolute;left:28px;right:28px;bottom:10px">${br('dn-')}</div>`)}
+ <div style="opacity:.4">${node(662,200,'subflow','subflow','Open the PR','Subflow','')}</div>
+ <div class="peek" style="left:182px;top:336px"><div class="hd">${chip('agent','s')}<span class="b">Build</span><span class="dim">step 2 of 3</span><span class="sp"></span><span class="pri b">Open its Run ↗</span></div><div style="padding:5px 0"><div class="l"><span class="pri">⚒</span><span class="trunc">Read src/orders/table.tsx</span></div><div class="l"><span class="pri">⚒</span><span class="trunc">Bash pnpm vitest run src/export</span></div><div class="l" style="color:var(--bc)"><span class="pri">⚒</span><span class="trunc">Edit src/export/csv.ts</span><span class="sp"></span><span class="faint">4s</span></div></div></div></div>`,
+ {flow:1,note:'<b>The Node keeps its size.</b> The step and time take the line that says “1/1” today; the bar has one part per step. With several child Runs it says “2 of 5” and the bar has one part per Run.<br><br>Clicking opens the row on the Logs tab, as now.'})
+
+screen('06-ended','A · Once a child Run ends: its outcome on the row, and a failed one opens on the step that failed',
+ side(subl('Build and test','tests failed','err',['e','e']),{ended:1,t:'31m 47s',cost:'$3.37',last:'10:34'}),
+ `<div class="rows">${head}${before}<div class="open bad">${ln('10:02:54','err','subflow','Build and test','31m 02s','$3.16','fail','<span class="live">'+chip('gate','s')+'<span class="b err" style="white-space:nowrap">Typecheck and test</span><span class="err trunc">exit 1</span></span>','×2')}${panel('Build and test','4',
+ `<div class="steps">${step('ok','script','Prepare','2s')}${join}${step('ok','agent','Build','6m 12s')}${join}${step('err','gate','Typecheck and test','4m 05s','on')}</div>`,
+ lg('+0.2s','›','faint','<span class="cmd" style="font-size:12px">$ turbo run typecheck</span>')+lg('+11s','›','faint','<span class="cmd" style="font-size:12px">Tasks: 8 successful, 8 total</span>')+lg('+12s','›','faint','<span class="cmd" style="font-size:12px">$ turbo run test</span>')+lg('+4m 04s','✕','err','<span class="cmd err" style="font-size:12px">FAIL src/export/button.test.tsx &gt; exports only the filtered orders</span>','','AssertionError: expected 240 to be 12','','bad'),
+ '<span>exit 1</span><span>$1.24</span><span class="sp"></span><span>10m 19s</span>',{att:'<span class="mono dim" style="font-size:12px">1 · <b style="color:var(--bc)">2</b></span>'})}</div>${ln('10:33:57','ok','store','Ticket to Blocked','0.6s','','out')}${ln('10:33:58','err','end','Tests still fail','0.0s')}</div>`,
+ {bad:1,t:'31m 47s',cost:'$3.37',pc:42,note:'<b>The steps stay</b> after the child ends, each with its time. A child that succeeded leaves the Note empty, as other Nodes do.<br><br>1 · 2 are the Node’s attempts, each with its own child Run.'})
+
+const kid=(h)=>h.replace('class="ln ','class="ln kid ').replace('<span class="row" style="min-width:0">','<span class="row" style="min-width:0;padding-left:26px">')
+screen('07-alternative-nested-rows','B · Alternative: the child Run’s Nodes as rows of the parent, under the subflow Node',
+ side(subl('Build and test','Build')),
+ `<div class="rows">${head}${before}${ln('10:02:54','run','subflow','▾ Build and test','8m 36s','$1.63')}${kid(ln('10:02:55','ok','script','Prepare','6.0s','','out'))}${kid(ln('10:03:01','run','agent','Build','8m 30s','$1.63','','<span class="live"><span class="what trunc">Edit src/export/csv.ts</span><span class="age">4s</span></span>'))}${kid(ln('','todo','gate','<span class="dim">Typecheck and test</span>'))}${rest}</div>`,
+ {note:'<b>For:</b> one list, and every Node opens the same way.<br><b>Against:</b> the list gets long with several child Runs, three review rounds add a dozen rows, and the filters and search would have to cover other Runs’ Nodes.'})
+</script></body></html>
