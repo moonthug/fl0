@@ -1,3 +1,4 @@
+import type { NeedsYouItem } from "./needsYou.ts"
 import type { ChangedTrigger, Flow, FlowSuggestEvent, FlowSuggestRequest, HumanAnswer, Issue, OutputCatalog, SubflowOutput, SuggestRequest, TriggerInput } from "@fl0/graph"
 import { readNdjson } from "./flowSuggest.ts"
 import type { RetryInfo } from "./retryForm.ts"
@@ -304,6 +305,11 @@ export type AgentSlotHolder = { runId: string; flowId: string; nodeId: string; p
 export type AgentSlotsInUse = { inUse: number; max?: number; byProvider: Record<string, { inUse: number; max?: number }>; holders: AgentSlotHolder[]; queued: AgentSlotHolder[] }
 
 export const api = {
+  needsYou: () => getJson<NeedsYouItem[]>("/api/needs-you"),
+  dismiss: async (runId: string, undo = false) => {
+    const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/dismiss`, { method: undo ? "DELETE" : "POST" })
+    if (!res.ok) throw new Error(`dismiss failed: ${res.status}`)
+  },
   agentSlots: () => getJson<AgentSlotsInUse>("/api/agents/slots"),
   versions: (id: string, cursor?: string) => getJson<Page<VersionSummary>>(`/api/flows/${encodeURIComponent(id)}/versions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
   scorecard: (id: string, { last, merged }: { last: number; merged: boolean }) =>

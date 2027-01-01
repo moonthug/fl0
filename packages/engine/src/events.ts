@@ -41,6 +41,8 @@ export type RunEvent =
   // Only waiting nodes are left, so the run is parked until an answer or a timeout; lists it as waiting whatever ran last.
   | { kind: "run.waiting"; runId: string; nodeIds: string[] }
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
+  // An Edge that would have been taken had it not reached its maxTraversals, when the Run went on another way; a retry from its Node goes round again.
+  | { kind: "edge.spent"; runId: string; edgeId: string }
   // The run was stopped, or a node failed uncaught, and it took its failure edge from "run"; it finishes with this status once that path is done.
   | { kind: "run.failed-over"; runId: string; status: RunStatus; reason: string; cause: string }
   // overspentUsd: how far the run's spend went past the budget in force, set only when it did.

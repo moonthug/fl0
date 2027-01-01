@@ -26,6 +26,12 @@ describe("NavTabs", () => {
     expect(html.match(/badge/g)).toHaveLength(3)
   })
 
+  it("badges Runs in red with how many need you, beside those in progress", () => {
+    const html = renderToStaticMarkup(<NavTabs page="flows" active={3} needsYou={2} onGo={() => {}} />)
+    expect(tabs(html)[2]!.text).toBe("Runs 3  2")
+    expect(html).toMatch(/badge-error[^>]*>2</)
+  })
+
   it("shows no badge when no Run is in progress", () => {
     expect(renderToStaticMarkup(<NavTabs page="flows" active={0} onGo={() => {}} />)).not.toContain("badge")
     expect(renderToStaticMarkup(<NavTabs page="flows" onGo={() => {}} />)).not.toContain("badge")

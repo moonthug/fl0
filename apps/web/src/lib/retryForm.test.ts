@@ -57,6 +57,17 @@ describe("retryForm", () => {
     expect(limited).toMatchObject({ from: "build", fromNote: "where the limit stopped it", countsNote: "Edge counts start again from 0" })
   })
 
+  it("says the loop ran out when the default is the Decision whose Edge was spent", () => {
+    const spent = retryForm({ retry: { retryable: true, from: "review", kept: 4, spentEdge: "review-build" }, events, flow, limits })
+    expect(spent).toMatchObject({ from: "review", fromNote: "the Decision that ran out of rounds", countsNote: "Edge counts start again from 0" })
+  })
+
+  it("raises the budget for the budget preset, and leaves it for the others", () => {
+    const raised = retryForm({ retry: { retryable: true, from: "review", kept: 4 }, events, flow, limits, preset: "budget" })
+    expect(raised.budgetUsd).toBeGreaterThan(limits.budget.usd)
+    expect(retryForm({ retry: { retryable: true, from: "review", kept: 4 }, events, flow, limits, preset: "out-of-tries" }).budgetUsd).toBe(limits.budget.usd)
+  })
+
   it("prefills the budget with what is in force, beside what was spent", () => {
     expect(form).toMatchObject({ budgetUsd: 13, spentUsd: 4.8, budgetRequired: false })
   })

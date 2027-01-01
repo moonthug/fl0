@@ -24,6 +24,8 @@ vi.mock("../lib/api.ts", () => ({
   api: {
     runFlow: (id: string) => runFlow(id),
     catalog: () => new Promise(() => {}),
+    retryInfo: () => Promise.resolve({ retryable: true, from: "build" }),
+    run: () => new Promise(() => {}),
     limits: (id: string) => limits(id),
     answer: (...args: unknown[]) => answer(...args),
     setLimits: (id: string, change: LimitChange) => setLimits(id, change),
@@ -152,6 +154,13 @@ const row = (id: string) => host.querySelector<HTMLElement>(`li[data-node="${id}
 const failedRun = () => send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" }, { kind: "node.failed", nodeId: "build", error: "tests red" }, { kind: "run.finished", status: "failed" })
 
 describe("RunDetail", () => {
+  it("opens a failed Run on What went wrong, above its Logs", async () => {
+    await mount()
+    const panel = host.querySelector('section[aria-label="What went wrong"]')
+    expect(panel?.textContent).toContain("Failed")
+    expect(panel?.textContent).toContain("Build")
+  })
+
   it("opens on the Logs tab, with the Run's Node rows", async () => {
     await mount()
     expect(tabNamed("Logs").getAttribute("aria-selected")).toBe("true")

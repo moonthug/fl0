@@ -1,0 +1,78 @@
+import type { Flow } from "@fl0/graph"
+import { CircleX, ExternalLink, X } from "lucide-react"
+import { useEffect, useState } from "react"
+import { api } from "../lib/api.ts"
+import { actionsFor, causeOf, findingsOf, needsYouFeed, pathOf, prOf, type Action } from "../lib/needsYou.ts"
+import type { RetryInfo } from "../lib/retryForm.ts"
+import type { RunEventView, RunSummary } from "../lib/runLog.ts"
+import { RetryForm } from "./RetryForm.tsx"
+
+const HEADINGS = { "out-of-tries": "Out of tries", budget: "Budget spent", "merge-conflict": "Merge conflict", other: "Failed" } as const
+
+type Props = { run: RunSummary; events: RunEventView[]; flow: Flow; retry?: RetryInfo }
+
+// At the top of a failed Run, above its Logs: what went wrong and where, the path it took, what is still open, then the Retry form and the actions, main first.
+export function WhatWentWrong({ run, events, flow, retry: given }: Props) {
+  const [retry, setRetry] = useState<RetryInfo | undefined>(given)
+  const [dismissed, setDismissed] = useState(false)
+  useEffect(() => {
+    if (given) return
+    let live = true
+    api.retryInfo(run.id).then(r => live && setRetry(r), () => live && setRetry({ retryable: false }))
+
+    return () => { live = false }
+  }, [run.id, given])
+
+  const cause = causeOf(retry ?? { retryable: false }, run.reason)
+  const pr = prOf(events)
+  const { main, also } = actionsFor(cause, Boolean(pr))
+  const path = pathOf(events)
+  const findings = findingsOf(events)
+  const stoppedAt = retry?.from
+  const name = (id: string) => <span className="font-medium">{flow.nodes.find(n => n.id === id)?.label || id}</span>
+  const act = (a: Action) => {
+    if (a.kind === "open-pr" && pr) window.open(pr, "_blank", "noopener")
+    if (a.kind === "dismiss") void needsYouFeed.dismiss(run.id).then(() => setDismissed(true))
+  }
+  const button = (a: Action, primary: boolean) => (
+    <button key={a.label} type="button" className={primary ? "btn btn-sm btn-primary" : "btn btn-sm btn-ghost"} onClick={() => act(a)}>
+      {a.kind === "open-pr" ? <ExternalLink size={14} aria-hidden /> : <X size={14} aria-hidden />}{a.label}
+    </button>
+  )
+  // The form's own send button is the retry action; the others follow it, in the table's order.
+  const retryAction = [main, ...also].find(a => a.kind === "retry")
+  const rest = [main, ...also].filter(a => a.kind !== "retry")
+
+  return (
+    <section aria-label="What went wrong" className="m-2 flex max-h-[50vh] shrink-0 flex-col gap-3 overflow-y-auto rounded-box border border-error/30 bg-error/5 p-3">
+      <h2 className="flex flex-wrap items-center gap-2 text-base font-semibold">
+        <CircleX size={18} className="text-error" aria-hidden />
+        {HEADINGS[cause]}
+        {stoppedAt && <span className="flex items-center gap-1 font-normal">at {name(stoppedAt)}</span>}
+      </h2>
+      {run.reason && <p className="text-sm text-base-content/70">{run.reason}</p>}
+      {path.length > 0 && (
+        <ol aria-label="Path taken" className="flex flex-wrap items-center gap-1 text-sm">
+          {path.map(({ nodeId, rounds }, i) => (
+            <li key={nodeId} className="flex items-center gap-1">
+              {i > 0 && <span className="text-base-content/40">→</span>}
+              {name(nodeId)}
+              {rounds > 1 && <span className="badge badge-xs badge-neutral">×{rounds}</span>}
+            </li>
+          ))}
+        </ol>
+      )}
+      {findings.length > 0 && (
+        <div aria-label="Still open">
+          <h3 className="text-sm font-semibold">Still open</h3>
+          <ul className="list-disc pl-5 text-sm">{findings.map((f, i) => <li key={i}>{f}</li>)}</ul>
+        </div>
+      )}
+      {retry && retryAction?.kind === "retry" && <RetryForm runId={run.id} preset={retryAction.preset} submitLabel={retryAction.label} />}
+      <div className="flex flex-wrap gap-2">
+        {rest.map(a => button(a, a === main))}
+        {dismissed && <span className="self-center text-xs text-base-content/60">Dismissed from Needs you</span>}
+      </div>
+    </section>
+  )
+}

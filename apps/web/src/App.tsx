@@ -1,3 +1,4 @@
+import { useNeedsYou } from "./lib/needsYou.ts"
 import { ReactFlowProvider } from "@xyflow/react"
 import { useRef } from "react"
 import { FolderBadge } from "./components/FolderBadge.tsx"
@@ -20,6 +21,7 @@ export type { Selection } from "./components/Inspector.tsx"
 export function App() {
   const [route, go] = useRoute()
   const { runs } = useRuns()
+  const needsYou = useNeedsYou()
   const folder = useFolder()
   const version = useVersion()
   // What each page last showed, so a tab comes back to where it was left.
@@ -48,7 +50,7 @@ export function App() {
     <>
       <VersionBadge info={version} />
       <FolderBadge folder={folder} />
-      <NavTabs page={route.page} active={activeFamilies(runs)} onGo={onGo} />
+      <NavTabs page={route.page} active={activeFamilies(runs)} needsYou={needsYou.items.length} onGo={onGo} />
     </>
   )
 

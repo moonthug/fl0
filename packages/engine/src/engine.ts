@@ -25,12 +25,12 @@ export class LetGo extends Error {}
 export type RetryRequest = { from?: string; by: string; key?: string; limits?: { budgetUsd?: number; nodes?: Record<string, NodeLimits> }; noCache?: boolean }
 
 // Whether a finished Run can be retried, from which Node by default, and how many Nodes it keeps; `needs` is what it lacks, as more budget.
-// limitEdge is the Edge whose maxTraversals stopped the Run, when one did.
-export type Retryable = { ok: true; from: string; kept: number; limitEdge?: string } | { ok: false; reason: string; from?: string; kept?: number; needs?: "budget"; limitEdge?: string }
+// limitEdge is the Edge whose maxTraversals stopped the Run, when one did; spentEdge the loop Edge that ran out before the Run ended failed, whose Decision it goes on from.
+export type Retryable = { ok: true; from: string; kept: number; limitEdge?: string; spentEdge?: string } | { ok: false; reason: string; from?: string; kept?: number; needs?: "budget"; limitEdge?: string; spentEdge?: string }
 
 // A retry going on, `done` once the Run ends again; or why it was refused, with nothing logged.
 export type Retried =
-  | { kind: "retrying"; runId: string; from: string; kept: number; budget: { before: number; after: number }; spentUsd: number; done: Promise<RunOutcome> }
+  | { kind: "retrying"; runId: string; from: string; kept: number; limitEdge?: string; spentEdge?: string; budget: { before: number; after: number }; spentUsd: number; done: Promise<RunOutcome> }
   | { kind: "refused"; reason: string }
 
 // Thrown by answer() when the node isn't waiting for one, so the server can answer 409.
@@ -146,7 +146,7 @@ export class Engine {
       if (limits && (limits.budgetUsd !== undefined || Object.keys(limits.nodes ?? {}).length)) this.options.log.append({ kind: "run.limits", runId, ...limits, by })
       this.options.log.append({ kind: "run.retried", runId, from: can.from, by, ...(key && { key }), ...(noCache && { noCache: true as const }) })
 
-      return { kind: "retrying", runId, from: can.from, kept: can.kept, budget: { before: before.budgetUsd, after: this.state(flow, runId).budgetUsd }, spentUsd: before.spentUsd }
+      return { kind: "retrying", runId, from: can.from, kept: can.kept, ...(can.limitEdge && { limitEdge: can.limitEdge }), ...(can.spentEdge && { spentEdge: can.spentEdge }), budget: { before: before.budgetUsd, after: this.state(flow, runId).budgetUsd }, spentUsd: before.spentUsd }
     })
     if (begun.kind === "refused") return begun
 
@@ -661,6 +661,7 @@ export class Engine {
     if (port === undefined) return undefined
     const outgoing = edgesOn(flow, node.id, port)
     const { taken, exhausted } = await this.take(flow, runId, outgoing, output)
+    await this.logSpent(flow, runId, node, port)
 
     if (taken > 0 || outgoing.length === 0) return undefined
     if (exhausted.length) return () => this.failOver(flow, runId, "stuck", exhausted.join("; "), "run:max_traversals")
@@ -686,6 +687,22 @@ export class Engine {
     this.options.log.append({ kind: "edge.taken", runId, edgeId: edge.id, traversal: 1 })
 
     return undefined
+  }
+
+  // A switch passes over a case whose Edges are all at their limit; when that case held, the loop ran out, and its Edge is recorded as spent.
+  private async logSpent(flow: Flow, runId: string, node: FlowNode, port: string): Promise<void> {
+    if (node.type !== "decision" || node.mode !== "switch") return
+    const state = this.state(flow, runId)
+    const data = state.data()
+    for (const c of node.cases ?? []) {
+      if (c.id === port) return
+      const edges = edgesOn(flow, node.id, c.id)
+      const spent = edges.length > 0 && edges.every(e => e.maxTraversals !== undefined && state.traversals(e.id) >= e.maxTraversals)
+      if (spent && (await truthy(await jsonata(c.when).evaluate(data)))) {
+        this.options.log.append({ kind: "edge.spent", runId, edgeId: edges[0]!.id })
+        return
+      }
+    }
   }
 
   private async take(flow: Flow, runId: string, edges: FlowEdge[], output: unknown): Promise<{ taken: number; exhausted: string[] }> {
@@ -844,7 +861,8 @@ export function retryableOf(state: RunState, { from, limits }: Omit<RetryRequest
   if (from !== undefined && !state.startedNodes().has(node)) return { ok: false, reason: `${node} never started in this Run, so it can't be retried from` }
   const kept = state.keptCount(node)
   const limitEdge = state.limitEdge()?.id
-  const where = { from: node, kept, ...(limitEdge && { limitEdge }) }
+  const spentEdge = limitEdge ? undefined : state.spentEdge()?.id
+  const where = { from: node, kept, ...(limitEdge && { limitEdge }), ...(spentEdge && { spentEdge }) }
   // Weighed as the engine will weigh it once retried: with the new limits in force, and `from` about to start.
   const seq = (state.events.at(-1)?.seq ?? 0) + 1
   const after = new RunState(state.flow, state.runId, [

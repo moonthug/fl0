@@ -1,3 +1,4 @@
+import { useNeedsYou } from "../lib/needsYou.ts"
 import { GitCompareArrows, SearchX, TriangleAlert } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { AllLogs } from "../components/AllLogs.tsx"
@@ -33,6 +34,7 @@ const ENDED_BADLY = ["failed", "stuck", "stopped"]
 
 export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode, onSelect, onFilter = () => {}, onCompare, nav }: Props) {
   const { runs, loading, error, refresh, more, loadingMore, loadMore, loadFlow, flowPages, include } = useRuns()
+  const needsYou = useNeedsYou()
   const [flows, setFlows] = useState<FlowSummary[]>([])
   // A compare's two Runs are its ticks, A and B, even when it came straight from a link.
   const [ticked, setTicked] = useState<string[]>(compare ?? [])
@@ -154,7 +156,7 @@ export function RunsPage({ runId, compare, filter, tab, onTab = () => {}, onNode
       <main className="flex min-h-0 flex-1">
         {loading
           ? <aside className="grid w-110 max-w-[40vw] shrink-0 place-items-center border-r border-base-300 bg-base-200" aria-label="Runs"><span className="loading loading-spinner" /></aside>
-          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={picking ? tick : undefined} comparing={picking} onCompare={() => (picking ? stopPicking() : setPicking(true))} header={header} filter={filter} onFilter={onListFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} />}
+          : <RunList runs={runs} flowNames={flowNames} selected={run?.id} onSelect={onSelect} onStopped={refresh} ticked={ticked} onTick={picking ? tick : undefined} comparing={picking} onCompare={() => (picking ? stopPicking() : setPicking(true))} header={header} filter={filter} onFilter={onListFilter} more={narrowed ? moreNarrowed : more} loadingMore={loadingMore} onMore={narrowed ? () => loadFlow(narrowed) : loadMore} needsYou={needsYou.items} onDismiss={needsYou.dismiss} />}
         <section className="flex min-w-0 flex-1">
           {compare && <RunCompare key={compare.join("/")} ids={compare} tab={tab} onTab={onTab} onClose={() => onCompare(undefined)} />}
           {!compare && run && <RunDetail key={run.id} run={run} tab={tab} onTab={onTab} flowName={flowNames[run.flowId]} logs={runLogs} onLogs={onRunLogs} onNode={onNode} onClose={() => onSelect(undefined)}

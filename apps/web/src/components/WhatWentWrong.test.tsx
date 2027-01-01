@@ -1,0 +1,51 @@
+// @vitest-environment happy-dom
+import { renderToStaticMarkup } from "react-dom/server"
+import { Flow } from "@fl0/graph"
+import { describe, expect, it, vi } from "vitest"
+
+vi.mock("./RetryForm.tsx", () => ({ RetryForm: ({ preset, submitLabel }: { preset: string; submitLabel: string }) => <form data-preset={preset}><button type="submit">{submitLabel}</button></form> }))
+const { WhatWentWrong } = await import("./WhatWentWrong.tsx")
+
+const at = { x: 0, y: 0 }
+const flow = Flow.parse({
+  id: "f", name: "F", version: 1, policy: { budgetUsd: 5 },
+  nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "build", type: "script", label: "Build", cmd: ["true"], ...at }, { id: "verdict", type: "decision", label: "What did the reviews say?", mode: "expr", expr: "true", ...at }],
+  edges: [{ id: "s-b", from: "start", to: "build" }, { id: "b-v", from: "build", to: "verdict" }],
+})
+const ev = (e: Record<string, unknown>, seq: number) => ({ seq, at: "", runId: "r", ...e }) as never
+const events = [
+  ev({ kind: "node.started", nodeId: "build" }, 1),
+  ev({ kind: "node.finished", nodeId: "build", output: { url: "https://github.com/acme/app/pull/4" } }, 2),
+  ev({ kind: "node.started", nodeId: "verdict" }, 3),
+  ev({ kind: "node.started", nodeId: "build" }, 4),
+  ev({ kind: "node.finished", nodeId: "verdict", output: { findings: ["name the test"] } }, 5),
+]
+const run = { id: "r", flowId: "f", flowVersion: 1, status: "failed", startedAt: "", reason: "Still a draft" }
+const html = (retry: Record<string, unknown>, evs = events, reason = run.reason) =>
+  renderToStaticMarkup(<WhatWentWrong run={{ ...run, reason }} events={evs} flow={flow} retry={{ retryable: true, from: "verdict", ...retry }} />)
+const buttons = (markup: string) => [...markup.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(m => m[1]!.replace(/<[^>]+>/g, "").trim())
+
+describe("WhatWentWrong", () => {
+  it("heads with the cause and the Node it stopped at", () => {
+    const markup = html({ spentEdge: "reviews-fail" })
+    expect(markup).toMatch(/<h2[^>]*>.*Out of tries.*What did the reviews say\?.*<\/h2>/)
+  })
+
+  it("shows the path with each Node's rounds", () => {
+    expect(html({})).toMatch(/Build.*×2/)
+  })
+
+  it("shows what is still open only when there is any", () => {
+    expect(html({})).toContain("name the test")
+    expect(html({}, events.slice(0, 4))).not.toContain("Still open")
+  })
+
+  it("fills the form in for the cause, then the actions with the main one first", () => {
+    const out = html({ spentEdge: "reviews-fail" })
+    expect(out).toContain(`data-preset="out-of-tries"`)
+    expect(buttons(out)).toEqual(["Try again", "Open PR", "Dismiss"])
+    expect(buttons(html({ retryable: false, needs: "budget" }))).toEqual(["Add to the budget", "Dismiss"])
+    expect(buttons(html({}, events, "merge conflict with main"))).toEqual(["Retry", "Open PR", "Dismiss"])
+    expect(buttons(html({}, events, "build: broke"))).toEqual(["Retry", "Dismiss"])
+  })
+})

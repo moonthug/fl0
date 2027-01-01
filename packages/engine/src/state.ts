@@ -218,6 +218,18 @@ export class RunState {
     return this.flow.edges.find(e => reasons.includes(limitReason(e)))
   }
 
+  // The loop Edge that ran out, with the Run going on to end failed without a Node failing or its budget running out: the last since the last retry.
+  spentEdge(): FlowEdge | undefined {
+    const stop = this.stop()
+    if (stop?.kind !== "run.finished" || stop.status !== "failed") return undefined
+    const retried = lastRetry(this.events)
+    const spent = this.ofKind("edge.spent").findLast(e => e.seq > retried && e.seq < stop.seq)
+    if (!spent) return undefined
+    if (this.events.some(e => e.seq > spent.seq && e.seq < stop.seq && (e.kind === "node.failed" || e.kind === "node.timed-out"))) return undefined
+
+    return this.flow.edges.find(e => e.id === spent.edgeId)
+  }
+
   // Where the Run stopped, for a retry to carry on from: where an Edge at its limit led, else the Node whose failure ended it,
   // else the one that was next when its budget ran out, else the last one that started, as for a Run that got stuck.
   stoppedAt(): string | undefined {
@@ -225,6 +237,8 @@ export class RunState {
     if (!stop) return undefined
     const limitEdge = this.limitEdge()
     if (limitEdge) return limitEdge.to
+    const spentEdge = this.spentEdge()
+    if (spentEdge) return spentEdge.from
     const before = new RunState(this.flow, this.runId, this.view.filter(e => e.seq < stop.seq))
     const failures = before.view.filter(e => e.kind === "node.failed" || e.kind === "node.timed-out") as Of<"node.failed" | "node.timed-out">[]
     // Siblings stopped beside a failing Node fail too, after it; the reason names the one that ended the Run.

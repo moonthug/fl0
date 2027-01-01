@@ -77,7 +77,7 @@ export class SqliteEventLog implements EventLog {
   private listeners = new Listeners()
 
   // now stamps each event; tests set it.
-  constructor(private readonly db: Db, private readonly now: () => Date = () => new Date()) {}
+  constructor(readonly db: Db, private readonly now: () => Date = () => new Date()) {}
 
   append(event: RunEvent): Stamped {
     const at = this.now().toISOString()

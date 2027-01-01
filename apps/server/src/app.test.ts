@@ -548,6 +548,18 @@ describe("runs", () => {
     const retry = (runId: string, body: unknown = {}) =>
       app.request(`/api/runs/${runId}/retry`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
 
+    it("lists a failed Run under Needs you until it is dismissed, and back again once undone", async () => {
+      const runId = failed("r-needs-you")
+      const listed = async () => ((await (await app.request("/api/needs-you")).json()) as { runId: string; cause: string }[]).map(i => [i.runId, i.cause])
+      expect(await listed()).toEqual([[runId, "other"]])
+
+      expect((await app.request(`/api/runs/${runId}/dismiss`, { method: "POST" })).status).toBe(204)
+      expect(await listed()).toEqual([])
+      expect((await app.request(`/api/runs/${runId}/dismiss`, { method: "DELETE" })).status).toBe(204)
+      expect(await listed()).toEqual([[runId, "other"]])
+      expect((await app.request("/api/runs/nobody/dismiss", { method: "POST" })).status).toBe(404)
+    })
+
     it("says a failed Run can be retried from the Node that failed, then drives it there to its end", async () => {
       const runId = failed("r-retry-ok")
 

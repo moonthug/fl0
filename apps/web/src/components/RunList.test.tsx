@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { renderToStaticMarkup } from "react-dom/server"
 import { act, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -429,5 +430,15 @@ describe("RunList families", () => {
     expect([...rowOf("c2").querySelectorAll("button")].some(b => b.textContent === "Retry")).toBe(true)
     act(() => rowOf("c1").querySelector<HTMLInputElement>("input[type=checkbox]")!.click())
     expect(onTick).toHaveBeenCalledWith("c1")
+  })
+})
+
+describe("RunList Needs you", () => {
+  it("pins Needs you above In progress, and leaves it out when nothing needs you", () => {
+    const item = { runId: "f1", flowId: "ticket", subject: "FL0-9 Broke", kind: "failed" as const, at: new Date().toISOString(), cause: "other" as const, causeText: "build: it broke" }
+    const html = renderToStaticMarkup(<RunList runs={runs} flowNames={flowNames} onSelect={onSelect} needsYou={[item]} />)
+    expect(html.indexOf("Needs you")).toBeGreaterThan(-1)
+    expect(html.indexOf(`<section aria-label="Needs you"`)).toBeLessThan(html.indexOf(`<section aria-label="In progress"`))
+    expect(renderToStaticMarkup(<RunList runs={runs} flowNames={flowNames} onSelect={onSelect} />)).not.toContain("Needs you")
   })
 })

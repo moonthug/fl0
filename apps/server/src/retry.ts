@@ -63,11 +63,13 @@ export function retryAskOf(body: { from?: unknown; budgetUsd?: unknown; nodes?: 
 }
 
 // run 4eb6a602: retrying from code-review · budget $13 → $20 · 6 Nodes kept, then what the retry doesn't undo.
-export function formatRetry({ runId, from, kept, budget }: Pick<Started, "runId" | "from" | "kept" | "budget">): string {
+export function formatRetry({ runId, from, kept, budget, limitEdge, spentEdge }: Pick<Started, "runId" | "from" | "kept" | "budget" | "limitEdge" | "spentEdge">): string {
   const parts = [`retrying from ${from}`, ...(budget.before !== budget.after ? [`budget $${budget.before} → $${budget.after}`] : []), `${kept} Node${kept === 1 ? "" : "s"} kept`]
 
   return [
     `run ${short(runId)}: ${parts.join(" · ")}`,
+    ...(spentEdge ? [`From ${from}: ${spentEdge} ran out of rounds there, and Edge counts start again from 0.`] : []),
+    ...(limitEdge ? [`From ${from}: where ${limitEdge} reached its limit, and Edge counts start again from 0.`] : []),
     `Not undone: whatever the Flow's failure path already did, such as a comment on a PR or a ticket moved. A store Node from ${from} onward acts again.`,
   ].join("\n")
 }

@@ -348,6 +348,73 @@ describe("retrying a Run that didn't succeed", () => {
     })
   })
 
+  describe("when a Decision's loop Edge ran out and the Run ended at a failed End", () => {
+    // start → build → review → verdict; verdict's `changes` case goes back to build twice at most, otherwise to a failed End.
+    const reviewLoop = () =>
+      flow(
+        [
+          script("build"),
+          script("review"),
+          { id: "verdict", type: "decision", label: "What did the reviews say?", mode: "switch", cases: [{ id: "changes", when: "true" }], ...at },
+          { id: "draft", type: "end", label: "Still a draft", outcome: "failed", ...at },
+        ],
+        [
+          { id: "s-build", from: "start", to: "build" },
+          { id: "build-review", from: "build", to: "review" },
+          { id: "review-verdict", from: "review", to: "verdict" },
+          { id: "reviews-fail", from: "verdict", to: "build", port: "changes", maxTraversals: 2 },
+          { id: "verdict-draft", from: "verdict", to: "draft", port: "otherwise" },
+        ],
+      )
+
+    // Each review says which round it was; build records the review it was given.
+    function reviewEngine(seen: unknown[]) {
+      let reviews = 0
+      const run = async (node: FlowNode, ctx: { data: { nodes: Record<string, { output: unknown }> } }): Promise<NodeResult> => {
+        calls.push(node.id)
+        if (node.id === "build") seen.push(ctx.data.nodes.review?.output)
+
+        return { kind: "finished", output: node.id === "review" ? { findings: `round ${++reviews}` } : {}, costUsd: 0 }
+      }
+
+      return new Engine({ log, executors: { ...basicExecutors, script: { run } }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-retry-run-"))), sleep: async () => {} })
+    }
+
+    it("defaults to the Decision, naming the spent Edge", async () => {
+      const e = reviewEngine([])
+      const runId = e.start(reviewLoop(), {})
+      expect(await e.run(runId)).toMatchObject({ status: "failed" })
+
+      expect(e.retryable(runId)).toMatchObject({ ok: true, from: "verdict", spentEdge: "reviews-fail" })
+      expect(e.retryable(runId)).not.toHaveProperty("limitEdge")
+    })
+
+    it("goes round the loop again from there, and build gets the last round's review", async () => {
+      const seen: unknown[] = []
+      const e = reviewEngine(seen)
+      const runId = e.start(reviewLoop(), {})
+      await e.run(runId)
+      expect(seen).toEqual([undefined, { findings: "round 1" }, { findings: "round 2" }])
+
+      calls = []
+      const retried = await e.retry(runId, { by: "alex" })
+      if (retried.kind !== "retrying") throw new Error(retried.reason)
+      expect(retried.from).toBe("verdict")
+      expect(await retried.done).toMatchObject({ status: "failed" })
+
+      expect(calls).toEqual(["build", "review", "build", "review"])
+      expect(seen.slice(3)).toEqual([{ findings: "round 3" }, { findings: "round 4" }])
+    })
+
+    it("still defaults to a Node whose failure stopped the Run after a loop ran out before", async () => {
+      const e = engine({ b: 1 })
+      const runId = e.start(abc(), {})
+      await e.run(runId)
+
+      expect(e.retryable(runId)).not.toHaveProperty("spentEdge")
+    })
+  })
+
   describe("refuses", () => {
     it("a Run that succeeded", async () => {
       const e = engine({})

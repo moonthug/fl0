@@ -170,6 +170,12 @@ describe("formatRetry", () => {
     expect(text.split("\n")[0]).toBe("run 4eb6a602: retrying from code-review · budget $13 → $20 · 6 Nodes kept")
     expect(text).toContain("A store Node from code-review onward acts again")
   })
+
+  it("says why it goes on from a Decision whose loop Edge ran out", () => {
+    const text = formatRetry({ runId: "4eb6a602-0000", from: "verdict", kept: 6, budget: { before: 13, after: 13 }, spentEdge: "reviews-fail" })
+
+    expect(text.split("\n")[1]).toBe("From verdict: reviews-fail ran out of rounds there, and Edge counts start again from 0.")
+  })
 })
 
 describe("what a retry from each Node keeps", () => {

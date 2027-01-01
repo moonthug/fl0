@@ -164,3 +164,11 @@ export const flowSwitches = sqliteTable("flow_switches", {
   // The failed Runs in a row that switched it off, when fl0 did (ADR 0034).
   runIds: text("run_ids", { mode: "json" }).$type<string[]>(),
 })
+
+// A failed Run someone took out of Needs you; it holds only while the Run still ends as it did then, so a retry that fails again brings it back.
+export const runDismissals = sqliteTable("run_dismissals", {
+  runId: text("run_id").primaryKey(),
+  finishedAt: text("finished_at").notNull(),
+  by: text("by").notNull(),
+  at: text("at").notNull(),
+})
