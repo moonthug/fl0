@@ -184,7 +184,7 @@ export class ChatGptRunner implements AgentRunner {
     if (item.type === "file_change" && !writes) return `it may not write files, and tried to change ${(item.changes ?? []).map(c => c.path).join(", ")}`
     if (item.type === "command_execution" && !tools.has("Bash")) {
       const command = unwrap(item.command ?? "")
-      if (!isReadOnly(command)) return `it may only run commands that read, and tried \`${command}\``
+      if (command === undefined || !isReadOnly(command)) return `it may only run commands that read, and tried \`${command ?? item.command}\``
     }
     if (item.type === "mcp_tool_call") return `it may not use MCP tools, and tried ${item.server ?? "?"}.${item.tool ?? "?"}`
 
@@ -222,7 +222,7 @@ function entries(type: string, item: Item): NodeLogEntry[] {
   if (type === "item.completed" && item.type === "reasoning" && item.text?.trim()) return [{ kind: "text", text: cut(item.text) }]
   if (item.type === "command_execution") {
     const id = item.id ? { id: item.id } : {}
-    const input: NodeLogEntry = { kind: "tool", ...id, tool: "Bash", input: cut(unwrap(item.command ?? "")) }
+    const input: NodeLogEntry = { kind: "tool", ...id, tool: "Bash", input: cut(unwrap(item.command ?? "") ?? item.command ?? "") }
     if (type === "item.started") return [input]
     if (type === "item.completed") return [input, { kind: "tool-result", ...id, tool: "Bash", text: cut(item.aggregated_output ?? ""), error: (item.exit_code ?? 0) !== 0 }]
   }
@@ -232,29 +232,103 @@ function entries(type: string, item: Item): NodeLogEntry[] {
   return []
 }
 
-// Codex runs each command as `bash -lc '<command>'`; the log and the checks want the command itself.
-function unwrap(command: string): string {
-  const match = command.match(/^(?:\/\S*\/)?(?:ba|z)?sh -l?c (['"])([\s\S]*)\1$/)
+// Codex runs each command as `bash -lc '<command>'`; the log and the checks want the command bash is given, or undefined when it can't be read.
+function unwrap(command: string): string | undefined {
+  const shell = command.match(/^(?:\/\S*\/)?(?:ba|z)?sh -l?c /)
 
-  return match ? match[2]! : command
+  return shell ? word(command.slice(shell[0].length)) : command
+}
+
+// Reads text as the single shell word bash would pass on; undefined for more than one word, or anything bash would expand.
+function word(text: string): string | undefined {
+  let out = ""
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!
+    if (c === "'") {
+      const end = text.indexOf("'", i + 1)
+      if (end < 0) return undefined
+      out += text.slice(i + 1, end)
+      i = end
+    } else if (c === '"') {
+      for (i++; text[i] !== '"'; i++) {
+        if (i >= text.length || text[i] === "$" || text[i] === "`") return undefined
+        if (text[i] === "\\" && text[i + 1] === "\n") i++
+        else if (text[i] === "\\" && /[\\"$`]/.test(text[i + 1] ?? "")) out += text[++i]
+        else out += text[i]
+      }
+    } else if (c === "\\") {
+      if (++i >= text.length) return undefined
+      if (text[i] !== "\n") out += text[i]
+    } else if (/[\s;&|<>()`$*?[{~#]/.test(c)) {
+      return undefined
+    } else {
+      out += c
+    }
+  }
+
+  return out
 }
 
 const READERS = new Set(["cat", "ls", "rg", "grep", "head", "tail", "wc", "nl", "pwd", "find", "sed", "tree", "file", "stat", "echo"])
 const GIT_READERS = new Set(["log", "diff", "show", "status", "blame", "grep", "ls-files", "rev-parse"])
 
-// A command a reader may run: each part a known reader with no redirect, substitution or flag that writes.
+// A command a reader may run: each part a known reader with no redirect, substitution or flag that writes; separators inside quotes or escaped don't split it.
 export function isReadOnly(command: string): boolean {
   if (/[>`]|\$\(|<\(/.test(command)) return false
 
-  return command.split(/&&|\|\||[|;\n]/).every(part => {
-    const [name, ...args] = part.trim().split(/\s+/)
+  const split = parts(command)
+  if (!split) return false
+
+  return split.every(part => {
+    const [name, ...words] = part.trim().split(/\s+/)
     if (!name) return true
+    // Bash strips quotes and escapes before sed or find sees a flag, so `"-i"` is `-i`.
+    const args = words.map(w => w.replace(/['"\\]/g, ""))
     if (name === "git") return GIT_READERS.has(args[0] ?? "")
     if (name === "sed") return !args.some(a => a.startsWith("-i") || a === "--in-place")
     if (name === "find") return !args.some(a => /^-(exec|execdir|ok|okdir|delete|fprint\w*|fls)$/.test(a))
 
     return READERS.has(name)
   })
+}
+
+// Splits on `&&`, `||`, `|`, `&`, `;` and new lines outside quotes and escapes, keeping quotes in each part; undefined when a quote or escape is left open, or for a line continuation, `$'…'`, a `#` comment or a `<<` heredoc, which it doesn't follow.
+function parts(command: string): string[] | undefined {
+  const result: string[] = []
+  let current = ""
+  let quote: "'" | '"' | undefined
+
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!
+    if (quote === "'") {
+      current += c
+      if (c === "'") quote = undefined
+    } else if (c === "\\") {
+      if (i + 1 >= command.length || command[i + 1] === "\n") return undefined
+      current += c + command[++i]
+    } else if (quote === '"') {
+      current += c
+      if (c === '"') quote = undefined
+    } else if (c === "<" && command[i + 1] === "<") {
+      return undefined
+    } else if (c === "$" && command[i + 1] === "'") {
+      return undefined
+    } else if (c === "#" && /(^|\s)$/.test(current)) {
+      return undefined
+    } else if (c === "'" || c === '"') {
+      current += c
+      quote = c
+    } else if (c === "|" || c === "&" || c === ";" || c === "\n") {
+      if ((c === "|" || c === "&") && command[i + 1] === c) i++
+      result.push(current)
+      current = ""
+    } else {
+      current += c
+    }
+  }
+  if (quote) return undefined
+
+  return [...result, current]
 }
 
 // Codex doesn't load Claude Code skills, so each one's text goes before the task.
