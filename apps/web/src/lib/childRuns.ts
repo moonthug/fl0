@@ -79,7 +79,7 @@ export function childSteps(events: readonly RunEventView[], flow?: Flow): Step[]
     if (e.kind === "node.started") {
       step ??= { nodeId: id, label: node?.label ?? id, type: node?.type ?? "", state: "running", visits: 0, lines: [], recent: [], ...(node?.timeoutSec && { limitSec: node.timeoutSec }) }
       if (!retrying.delete(id)) step.visits++
-      steps.set(id, { ...step, state: "running", startedAt: e.at, durationMs: undefined, lastLineAt: undefined, lines: [], recent: [] })
+      steps.set(id, { ...step, state: "running", startedAt: e.at, durationMs: undefined, lastLineAt: undefined, reason: undefined, lines: [], recent: [] })
       last = id
       continue
     }

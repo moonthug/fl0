@@ -191,7 +191,7 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
       {failure}
       <div role="tabpanel" aria-label={PARTS.find(p => p.part === part)!.label}>
         {part === "input" && <InputPart attempt={attempt} previous={attempts[index - 1]} onTrace={onTrace} canTrace={canTrace} trigger={trigger} nodeOf={nodeIn(flow)} />}
-        {part === "process" && type === "subflow" && <SubflowProcess key={`${index}:${attempt.attempt}`} entries={log.entries} concurrency={node && "concurrency" in node && typeof node.concurrency === "number" ? node.concurrency : undefined} />}
+        {part === "process" && type === "subflow" && <SubflowProcess key={`${index}:${attempt.attempt}`} entries={log.entries} hasMore={log.hasMore} readAll={log.readAll} concurrency={node && "concurrency" in node && typeof node.concurrency === "number" ? node.concurrency : undefined} />}
         {part === "process" && type !== "subflow" && <ProcessPart key={`${index}:${attempt.attempt}`} nodeId={nodeId} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} error={log.error} onRetry={log.retry} following={following} parts={parts} budgetUsd={budgetUsd} />}
         {part === "output" && <OutputPart attempt={attempt} node={node} flow={flow} parts={parts} />}
         {part === "output" && outputExtra}

@@ -79,6 +79,7 @@ it("opens a running child's socket only while on and mounted, keeps lines as the
   expect(seen.a!.steps).toMatchObject([{ label: "Lint", state: "running", lines: ["token ***"] }])
 
   view.unmount()
+  await settle()
   expect(FakeSocket.all[0]!.closed).toBe(true)
 })
 
@@ -94,8 +95,10 @@ it("shares one socket among everything showing the same child, and closes it whe
   expect(seen.note!.steps).toEqual(seen.panel!.steps)
 
   note.unmount()
+  await settle()
   expect(FakeSocket.all[0]!.closed).toBe(false)
   panel.unmount()
+  await settle()
   expect(FakeSocket.all[0]!.closed).toBe(true)
 })
 
@@ -141,4 +144,37 @@ it("follows only the current attempt's child of a running Subflow step, not one 
   const events = [e(1, "node.started"), e(2, "node.log", child("old")), e(3, "node.started")]
   expect(innerChild({ events, steps, status: "running", replayed: true })).toBeUndefined()
   expect(innerChild({ events: [...events, e(4, "node.log", child("new"))], steps, status: "running", replayed: true })).toBe("new")
+})
+
+it("keeps a followed child's steps when it ends, with no second read of it", async () => {
+  const view = mount()
+  view.render(<Probe runId="c5" on />)
+  await settle()
+  act(() => {
+    FakeSocket.all[0]!.send({ kind: "node.started", nodeId: "lint" })
+    FakeSocket.all[0]!.send({ kind: "node.finished", nodeId: "lint" })
+    FakeSocket.all[0]!.send({ kind: "run.finished", status: "succeeded" })
+    vi.advanceTimersToNextFrame()
+    FakeSocket.all[0]!.onclose?.()
+  })
+  expect(seen.a!.steps).toMatchObject([{ label: "Lint", state: "finished" }])
+
+  view.render(<Probe runId="c5" on ended />)
+  expect(seen.a!.steps).toMatchObject([{ label: "Lint", state: "finished" }])
+  await settle()
+  expect(server.runs).toEqual([])
+  expect(seen.a).toMatchObject({ status: "succeeded", steps: [{ label: "Lint", state: "finished" }] })
+  view.unmount()
+})
+
+it("reads the child's Flow again while it is shown even when no Event comes", async () => {
+  server.flowFails = 1
+  const view = mount()
+  view.render(<Probe runId="c6" on ended />)
+  await settle()
+  expect(seen.a!.steps).toEqual([])
+
+  await act(async () => { vi.advanceTimersByTime(3000); await Promise.resolve(); await Promise.resolve() })
+  expect(seen.a!.steps.map(s => s.nodeId)).toEqual(["lint"])
+  view.unmount()
 })

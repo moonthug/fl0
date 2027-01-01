@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from "react"
+import { useMemo, useRef, useSyncExternalStore } from "react"
 import type { Flow } from "@fl0/graph"
 import { api, socketUrl } from "./api.ts"
 import { childSteps, currentStep, latestChildren, type Step } from "./childRuns.ts"
@@ -21,6 +21,7 @@ type Entry = {
 }
 
 const RECONNECT_MS = 1500
+const FLOW_RETRY_MS = 3000
 const EMPTY: Shown = { events: [], status: "running", replayed: false }
 const entries = new Map<string, Entry>()
 
@@ -45,13 +46,16 @@ const notify = (entry: Entry, shown: Shown) => {
   entry.listeners.forEach(l => l())
 }
 
-// The child's Flow, to tell its trigger and End from the steps; a failed read is tried again on the child's next Event.
+// The child's Flow, to tell its trigger and End from the steps; a failed read is tried again while the child is shown, Events or not.
 function readFlow(runId: string, entry: Entry) {
   if (entry.shown.flow || entry.flowReading) return
   entry.flowReading = true
   Promise.resolve().then(() => api.runFlow(runId)).then(
     r => { entry.flowReading = false; if (entries.get(runId) === entry) notify(entry, { ...entry.shown, flow: r.flow }) },
-    () => { entry.flowReading = false },
+    () => {
+      entry.flowReading = false
+      setTimeout(() => { if (entry.users > 0 && entries.get(runId) === entry) readFlow(runId, entry) }, FLOW_RETRY_MS)
+    },
   )
 }
 
@@ -105,19 +109,26 @@ function readOnce(runId: string, entry: Entry) {
   )
 }
 
-function subscribe(runId: string, ended: boolean, listener: () => void): () => void {
+const heardEnd = (entry: Entry) => entry.shown.events.some(e => e.kind === "run.finished")
+
+function subscribe(runId: string, ended: () => boolean, listener: () => void): () => void {
   const entry = entryOf(runId)
   entry.users++
   entry.listeners.add(listener)
-  if (ended && !entry.socket) readOnce(runId, entry)
+  // A child heard to finish over its socket already holds every Event, so it is not read again.
+  if (ended() && !entry.socket) { if (!heardEnd(entry)) readOnce(runId, entry) }
   else follow(runId, entry)
   readFlow(runId, entry)
 
   return () => {
     entry.listeners.delete(listener)
     if (--entry.users > 0) return
-    entry.stop()
-    entries.delete(runId)
+    // After the commit, so a re-subscribe in the same commit finds the entry as it was.
+    queueMicrotask(() => {
+      if (entry.users > 0 || entries.get(runId) !== entry) return
+      entry.stop()
+      entries.delete(runId)
+    })
   }
 }
 
@@ -127,8 +138,10 @@ const NOTHING = () => () => {}
 // Steps wait for the child's Flow, so its trigger and End never show as steps.
 export function useChildRun(runId: string | undefined, on: boolean, ended = false): ChildRunView {
   const key = on && runId !== undefined ? runId : undefined
+  const endedNow = useRef(ended)
+  endedNow.current = ended
   const shown = useSyncExternalStore(
-    useMemo(() => (key === undefined ? NOTHING : (l: () => void) => subscribe(key, ended, l)), [key, ended]),
+    useMemo(() => (key === undefined ? NOTHING : (l: () => void) => subscribe(key, () => endedNow.current, l)), [key]),
     () => (key === undefined ? EMPTY : entries.get(key)?.shown ?? EMPTY),
   )
   const steps = useMemo(() => (shown.flow ? childSteps(shown.events, shown.flow) : []), [shown.events, shown.flow])

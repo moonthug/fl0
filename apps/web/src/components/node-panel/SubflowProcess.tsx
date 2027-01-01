@@ -23,9 +23,35 @@ const STEP_ICON: Record<StepState, { Icon: typeof Loader; className: string }> =
 
 // A subflow Node's Process: a line per item, the picked child's steps, then the picked step's log drawn as that Node's own Process is.
 // concurrency is how many of its children run at a time, for the queued ones' lines.
-export function SubflowProcess({ entries, concurrency = 1 }: { entries: AttemptLogEntry[]; concurrency?: number }) {
+// A log with more pages is read whole first, as a child's last word on how it went may sit past the first page.
+export function SubflowProcess({ entries, concurrency = 1, hasMore = false, readAll }: {
+  entries: AttemptLogEntry[]
+  concurrency?: number
+  hasMore?: boolean
+  readAll?: () => Promise<unknown>
+}) {
   const children = childRunsOf(entries)
   const [picked, setPicked] = useState<number>()
+  const [readError, setReadError] = useState<string>()
+  const [again, setAgain] = useState(0)
+  const reading = hasMore && readAll !== undefined
+  useEffect(() => {
+    if (!reading) return
+    setReadError(undefined)
+    readAll().catch((err: Error) => setReadError(err.message))
+    // readAll is new each render; a read is wanted only when more pages appear or on retry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reading, again])
+  if (reading) {
+    return readError
+      ? (
+        <p role="alert" className="flex items-center gap-2 px-3 py-1 text-sm text-error">
+          ✕ {readError}
+          <button type="button" className="btn btn-ghost btn-xs" onClick={() => setAgain(n => n + 1)}>retry</button>
+        </p>
+      )
+      : <p className="p-4 text-sm opacity-50">Reading its child Runs…</p>
+  }
   const opening = firstRunning(children) ?? children.find(c => c.status === "failed") ?? children.at(-1)
   const child = children.find(c => c.index === picked) ?? opening
   const total = children[0]?.total ?? 0

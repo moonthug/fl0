@@ -7,7 +7,11 @@ import type { ChildRunView } from "../../lib/useChildRun.ts"
 import { SubflowProcess } from "./SubflowProcess.tsx"
 
 const views = vi.hoisted(() => ({} as Record<string, ChildRunView & { inner?: string }>))
-vi.mock("../../lib/useChildRun.ts", () => ({ useChildRun: (id: string) => views[id], innerChild: (v: { inner?: string }) => v.inner }))
+const followed = vi.hoisted(() => [] as { id: string; ended: boolean }[])
+vi.mock("../../lib/useChildRun.ts", () => ({
+  useChildRun: (id: string, _on: boolean, ended = false) => { followed.push({ id, ended }); return views[id] },
+  innerChild: (v: { inner?: string }) => v.inner,
+}))
 const reads = vi.hoisted(() => ({ calls: [] as string[], fail: false }))
 vi.mock("../../lib/attempts.ts", async orig => ({
   ...(await orig<typeof import("../../lib/attempts.ts")>()),
@@ -162,4 +166,39 @@ it("keeps a socket line logged in the same millisecond as the last line read, an
   await act(async () => {})
   expect(box.textContent).toContain("second in the same ms")
   expect(box.textContent!.split("c7/build says hi")).toHaveLength(2)
+})
+
+it("reads a finished Subflow's whole log before listing its children, so none past the first page shows as running", async () => {
+  const items = Array.from({ length: 30 }, (_, i) => i)
+  for (const i of items) views[`k${i}`] = view([step("lint", "finished")], "succeeded")
+  const full = [...items.map(i => child(i, `k${i}`, "running", 30)), ...items.map(i => child(i, `k${i}`, "succeeded", 30))]
+  const firstPage = full.slice(0, 50)
+  let asked = 0
+  const readAll = async () => { asked++; return full }
+  followed.length = 0
+
+  const { rerender } = render(<SubflowProcess entries={firstPage} hasMore readAll={readAll} />)
+  await act(async () => {})
+  expect(asked).toBe(1)
+  expect(followed).toEqual([])
+  expect(box.textContent).toContain("Reading")
+
+  rerender(<SubflowProcess entries={full} hasMore={false} readAll={readAll} />)
+  const lines = [...box.querySelectorAll("[aria-label='Child Runs'] li")]
+  expect(lines).toHaveLength(30)
+  expect(lines.every(l => l.textContent?.includes("passed"))).toBe(true)
+  expect(followed.every(f => f.ended)).toBe(true)
+  expect(asked).toBe(1)
+})
+
+it("says when a Subflow's whole log can't be read, and reads it again on retry", async () => {
+  let fails = 1
+  let asked = 0
+  const readAll = async () => { asked++; if (fails-- > 0) throw new Error("500"); return [] }
+  render(<SubflowProcess entries={[child(0, "k0", "running", 30)]} hasMore readAll={readAll} />)
+  await act(async () => {})
+  expect(box.textContent).toContain("500")
+  click(button("retry"))
+  await act(async () => {})
+  expect(asked).toBe(2)
 })

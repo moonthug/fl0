@@ -62,6 +62,12 @@ describe("childSummary", () => {
 })
 
 describe("childSteps", () => {
+  it("drops a step's old failure reason when it runs again and passes", () => {
+    const steps = childSteps([started(1, "lint"), ev(2, { kind: "node.failed", nodeId: "lint", reason: "exit 1" }), started(3, "lint"), finished(4, "lint")], flow)
+    expect(steps[0]).toMatchObject({ state: "finished", visits: 2 })
+    expect(steps[0]!.reason).toBeUndefined()
+  })
+
   it("lists one child's Nodes in the order they ran, without trigger or End, then the one next Node", () => {
     const steps = childSteps([started(0, "start"), finished(0, "start"), started(1, "lint"), log(5, "lint", "ok\nall clean"), finished(6, "lint"), started(7, "fix"), log(9, "fix", "Reading files")], flow)
     expect(steps.map(s => [s.nodeId, s.state])).toEqual([["lint", "finished"], ["fix", "running"], ["check", "next"]])
