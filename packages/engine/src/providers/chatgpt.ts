@@ -244,8 +244,7 @@ const GIT_READERS = new Set(["log", "diff", "show", "status", "blame", "grep", "
 
 // A command a reader may run: each part a known reader with no redirect, substitution or flag that writes; separators inside quotes or escaped don't split it.
 export function isReadOnly(command: string): boolean {
-  // `$'…'` lets `\'` stay inside the quotes, which parts() doesn't follow, so it is refused outright.
-  if (/[>`]|\$\(|<\(|\$'/.test(command)) return false
+  if (/[>`]|\$\(|<\(/.test(command)) return false
 
   const split = parts(command)
   if (!split) return false
@@ -261,7 +260,7 @@ export function isReadOnly(command: string): boolean {
   })
 }
 
-// Splits on `&&`, `||`, `|`, `&`, `;` and new lines outside quotes and escapes, keeping quotes in each part; undefined when a quote or escape is left open.
+// Splits on `&&`, `||`, `|`, `&`, `;` and new lines outside quotes and escapes, keeping quotes in each part; undefined when a quote or escape is left open, or for `$'…'` or a `#` comment, which it doesn't follow.
 function parts(command: string): string[] | undefined {
   const result: string[] = []
   let current = ""
@@ -278,6 +277,10 @@ function parts(command: string): string[] | undefined {
     } else if (quote === '"') {
       current += c
       if (c === '"') quote = undefined
+    } else if (c === "$" && command[i + 1] === "'") {
+      return undefined
+    } else if (c === "#" && /(^|\s)$/.test(current)) {
+      return undefined
     } else if (c === "'" || c === '"') {
       current += c
       quote = c

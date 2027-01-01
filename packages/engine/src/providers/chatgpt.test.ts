@@ -359,6 +359,10 @@ describe("isReadOnly", () => {
     `grep -E "a && b" file`,
     `rg a\\;b src`,
     `rg "a\\"|b" src`,
+    `rg -n 'foo$' src`,
+    `grep -E '^ *$' f`,
+    `rg "#|;" src`,
+    `rg a#b src`,
   ])("allows %s", command => {
     expect(isReadOnly(command)).toBe(true)
   })
@@ -376,6 +380,8 @@ describe("isReadOnly", () => {
     `rg 'a\\' ; rm b`,
     `echo $'\\'' ; rm b ; '\\'`,
     `"rm" b`,
+    `cat a # '\nrm b # '`,
+    `cat a #; rm b`,
     `sed -i s/a/b/ f`,
     `find . -delete`,
     `git push`,
