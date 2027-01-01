@@ -18,5 +18,6 @@ Two choices are hard to reverse once Runs depend on them: when a blocker is far 
 
 - A stacked PR carries its base's commits until the base merges. Its diff on GitHub is right throughout, as it is against the base branch; pr-review must diff against the PR's base too, not `origin/main`.
 - A stacked PR can't be merged first: fl0-pr-merge refuses a PR whose base isn't `main`, and a closed or sent-back base puts the stacked PR back to draft.
-- Merging `main` into a branch after its base was squash-merged usually applies cleanly, since the squash holds the same changes. Where it doesn't, the ticket's agent resolves the merge like any other (ADR 0021).
+- Merging `main` straight into a branch after its base was squash-merged conflicts in any file both changed, as git can't tell the squash repeats commits the branch has. So the `pr-restack` Subflow merges the base's last commit, then `main` from just before the squash, then records the squash as merged, then merges the rest of `main`. What still conflicts is a real conflict, and goes back to the ticket.
+- `pr-restack` pushes only to a pull request whose ticket is In Review. Any other ticket may have a Run on its branch, which a push would get in the way of; its next Run merges `main` in itself.
 - Deeper stacks and stacking on several blockers are left for later; the depth is a setting so that can change without another decision on trigger or base.

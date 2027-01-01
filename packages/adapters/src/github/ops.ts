@@ -465,6 +465,25 @@ export function githubOps(client: GithubClient, sleep: (ms: number) => Promise<v
       },
     }),
 
+    // GitHub moves a PR itself once its base branch is deleted, so one already there is left alone.
+    retargetPullRequest: op({
+      effect: "idempotent",
+      input: z.object({
+        repo: Repo,
+        number: PrNumber,
+        base: z.string().min(1).meta(fieldHelp(["The branch the PR is to be merged into from now on, such as `main` once the branch it was stacked on has merged."], ["main"])),
+      }),
+      output: z.object({ number: z.number().int(), base: z.string(), changed: z.boolean() }),
+      run: async input => {
+        const path = `repos/${await client.repo(input.repo)}/pulls/${input.number}`
+        const pr = await client.json<GhPullRequestRest>(["api", path])
+        const changed = pr.base.ref !== input.base
+        if (changed) await client.run(["api", "--method", "PATCH", path, "-f", `base=${input.base}`])
+
+        return { number: input.number, base: input.base, changed }
+      },
+    }),
+
     // sha pins the merge to the commit that was approved or tested; GitHub refuses it if the head has moved since.
     mergePullRequest: op({
       // A second merge of a merged PR fails rather than merging anything again.

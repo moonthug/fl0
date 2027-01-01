@@ -4,11 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { type GhResult, type GithubOptions, createGithub, createItsaplan, withoutMarkers } from "@fl0/adapters"
 import { fakePlan } from "@fl0/adapters/testing"
-import { Engine, type Executor, MemoryEventLog, StoreExecutor, type Workspaces, basicExecutors } from "@fl0/engine"
+import { Engine, type Executor, MemoryEventLog, StoreExecutor, SubflowExecutor, type Workspaces, basicExecutors } from "@fl0/engine"
 import { commandOf, Flow, renderTemplate, validateFlow } from "@fl0/graph"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const flowJson = JSON.parse(readFileSync(new URL("../../../flows/fl0-pr-merge.json", import.meta.url), "utf8"))
+const restackJson = JSON.parse(readFileSync(new URL("../../../flows/pr-restack.json", import.meta.url), "utf8"))
 const ok = (value: unknown): GhResult => ({ exitCode: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" })
 const fail = (stderr: string): GhResult => ({ exitCode: 1, stdout: "", stderr })
 const SHIPPED = 103
@@ -33,6 +34,9 @@ type Setup = {
   merge?: GhResult[]
   review?: "APPROVED" | "CHANGES_REQUESTED"
   delegate?: string | null
+  // The numbers of the open PRs stacked on this one, and of those GitHub won't read.
+  stacked?: number[]
+  unreadable?: number[]
   real?: RealGit
 }
 
@@ -73,6 +77,10 @@ function setup(o: Setup = {}) {
       if (line.startsWith("repo view")) return ok({ nameWithOwner: "moonthug/fl0", defaultBranchRef: { name: "main" } })
       if (line === "api repos/moonthug/fl0/pulls/7") return ok(pr)
       if (line.startsWith("api repos/moonthug/fl0/collaborators/")) return ok({ permission: o.permission ?? "write" })
+      if (line.startsWith("pr list")) return ok((o.stacked ?? []).map(number => ({ number, title: "TST-2 Use it", url: "u", headRefName: `fl0/stacked-${number}`, baseRefName: "fl0/tst-1", state: "OPEN", isDraft: false, author: { login: "app/fl0-app" } })))
+      const stacked = (o.stacked ?? []).find(number => line === `api repos/moonthug/fl0/pulls/${number}`)
+      if (stacked && !o.unreadable?.includes(stacked)) return ok({ ...pr, number: stacked, title: "Use it", head: { ref: `fl0/stacked-${stacked}`, sha: "5ac0000" }, base: { ref: "fl0/tst-1" } })
+      if (line.startsWith("api --method PATCH")) return ok({})
       if (line.startsWith("api --method PUT repos/moonthug/fl0/pulls/7/merge")) return merges.length > 1 ? merges.shift()! : merges[0]!
       if (line.startsWith("api graphql")) return ok({ data: { node: REVIEW } })
       if (line.startsWith("api --paginate --slurp repos/moonthug/fl0/issues/7/comments")) return ok([[]])
@@ -125,7 +133,8 @@ function setup(o: Setup = {}) {
   }
 
   const log = new MemoryEventLog()
-  const engine = new Engine({ log, workspaces, sleep: async () => {}, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters) } })
+  const subflow = new SubflowExecutor({ flows: id => (id === "pr-restack" ? Flow.parse(restackJson) : undefined), engine: () => engine, log })
+  const engine: Engine = new Engine({ log, workspaces, sleep: async () => {}, executors: { ...basicExecutors, agent, script, gate, store: new StoreExecutor(adapters), subflow } })
   const trigger = { number: 7, url: pr.html_url, head: "fl0/tst-1", reviewId: "r1", state: o.review ?? "APPROVED", author: "alex", body: "", commit: o.commit ?? "abc1234" }
   const done = engine.run(engine.start(Flow.parse(flowJson), trigger))
 
@@ -212,13 +221,42 @@ describe("fl0-pr-merge", () => {
     })
   })
 
-  it("doesn't merge a stacked PR into its blocker's branch, and leaves its ticket where it is", async () => {
-    const { plan, mergeCalls, pushes, done } = setup({ base: "fl0/tst-0" })
+  it("doesn't merge a stacked PR into its blocker's branch, says why on it, and leaves its ticket where it is", async () => {
+    const { plan, mergeCalls, pushes, comments, done } = setup({ base: "fl0/tst-0" })
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(mergeCalls()).toEqual([])
     expect(pushes()).toEqual([])
+    expect(comments()).toEqual([expect.stringMatching(/stacked on `fl0\/tst-0`, not on main[\s\S]*Approve it again then/)])
     expect(plan.issues[0]!.columnId).toBe(105)
+  })
+
+  it("says nothing on a stacked PR approved by someone who couldn't merge it", async () => {
+    const { comments, done } = setup({ base: "fl0/tst-0", permission: "read" })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(comments()).toEqual([])
+  })
+
+  it("lists the PRs stacked on it before the merge, as GitHub then deletes the branch and moves them, and brings each onto main", async () => {
+    const { plan, ghCalls, pushes, done } = setup({ stacked: [8, 9] })
+    const at = (start: string) => ghCalls.findIndex(c => c.join(" ").startsWith(start))
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(ghCalls[at("pr list")]!.join(" ")).toContain("--base fl0/tst-1")
+    expect(at("pr list")).toBeLessThan(at("api --method PUT"))
+    expect(at("api --method PUT")).toBeLessThan(at("api --method PATCH"))
+    expect(ghCalls.filter(c => c[2] === "PATCH").map(c => c.slice(3))).toEqual([8, 9].map(n => [`repos/moonthug/fl0/pulls/${n}`, "-f", "base=main"]))
+    expect(pushes().map(c => c.at(-1))).toEqual(["HEAD:refs/heads/fl0/stacked-8", "HEAD:refs/heads/fl0/stacked-9"])
+    expect(plan.issues[0]!.columnId).toBe(SHIPPED)
+  })
+
+  it("still brings the others onto main when one stacked PR fails, then fails the Run saying so", async () => {
+    const { plan, pushes, done } = setup({ stacked: [8, 9], unreadable: [8] })
+
+    expect(await done).toEqual({ status: "failed", reason: "merged, but 1 of the pull requests stacked on it couldn't be brought onto main" })
+    expect(pushes().map(c => c.at(-1))).toEqual(["HEAD:refs/heads/fl0/stacked-9"])
+    expect(plan.issues[0]!.columnId).toBe(SHIPPED)
   })
 
   it("squash-merges a clean PR at the approved commit, then moves its ticket to Done", async () => {
@@ -333,7 +371,7 @@ describe("fl0-pr-merge", () => {
     const { mergeCalls, comments, done } = setup({ merge: [fail("gh: Server Error (HTTP 500)"), refused] })
 
     expect((await done).status).toBe("failed")
-    expect(mergeCalls()).toHaveLength(3)
+    expect(mergeCalls()).toHaveLength(4)
     expect(comments()).toEqual([expect.stringMatching(/^fl0 couldn't act on this review: merge: .*Head branch was modified/)])
   })
 
