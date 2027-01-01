@@ -23,14 +23,16 @@ const note = (children: ReturnType<typeof kid>[], on = false, live = true) => re
 // What is seen, leaving out text only a screen reader reads.
 const seen = (html: string) => text(html.replace(/<span class="sr-only">[^<]*<\/span>/g, ""))
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+// What a screen reader reads: all but what is aria-hidden and the icons.
+const heard = (html: string) => text(html.replace(/<span[^>]*aria-hidden="true"[^>]*>[^<]*<\/span>/g, "").replace(/<svg[\s\S]*?<\/svg>/g, "")).replace(/ ,/g, ",")
 
 it("names the child's running Node, its newest line and how long ago, with no live region on the ticking text", () => {
   views.c = view([step("prep", "finished"), step("Build", "running", { lines: ["Edit src/export/csv.ts"], lastLineAt: "2027-01-01T10:09:56Z" })])
   const html = note([kid("c", "running")])
   expect(seen(html)).toContain("Build Edit src/export/csv.ts 4s")
   // What a screen reader reads: the Node and its line as text, without the ticking clock, and no name on a generic span.
-  const read = text(html.replace(/<span[^>]*aria-hidden="true"[^>]*>[^<]*<\/span>/g, "").replace(/<svg[\s\S]*?<\/svg>/g, ""))
-  expect(read).toContain("Build is running: Edit src/export/csv.ts")
+  const read = heard(html)
+  expect(read).toContain("Build is running: Edit src/export/csv.ts, less than a minute ago")
   expect(read).not.toContain("4s")
   expect(html).not.toMatch(/data-live-line[^>]*aria-label/)
   expect(html).not.toContain("aria-live")
@@ -43,7 +45,17 @@ it("names the Node alone before its first line", () => {
 
 it("says a quiet step has had no output, and when it stops", () => {
   views.c = view([step("Test", "running", { startedAt: "2027-01-01T10:01:10Z", limitSec: 1800 })])
-  expect(text(note([kid("c", "running")]))).toContain("No output for 8m 50s · stops at 30m")
+  const html = note([kid("c", "running")])
+  expect(seen(html)).toContain("No output for 8m 50s · stops at 30m")
+  // Read out too, not only seen, in words that change no more than once a minute.
+  expect(heard(html)).toContain("Test is running, No output for 8m 50s · stops at 30m")
+})
+
+it("reads a line older than half a minute out as the quiet text, where the clock shows it", () => {
+  views.c = view([step("Build", "running", { lines: ["tsc"], lastLineAt: "2027-01-01T10:07:20Z" })])
+  const html = note([kid("c", "running")])
+  expect(seen(html)).toContain("No output for 2m 40s")
+  expect(heard(html)).toContain("Build is running: tsc, No output for 2m 40s")
 })
 
 it("follows a Subflow inside a Subflow to the Node doing the work", () => {
