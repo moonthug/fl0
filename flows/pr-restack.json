@@ -1,0 +1,471 @@
+{
+  "id": "pr-restack",
+  "name": "Bring a stacked PR onto main",
+  "version": 1,
+  "kind": "subflow",
+  "policy": {
+    "budgetUsd": 1
+  },
+  "workspace": {
+    "type": "worktree",
+    "branch": "fl0/restack-{{run.id}}"
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "label": "From the parent Run",
+      "x": 0,
+      "y": 180,
+      "join": "any",
+      "type": "trigger",
+      "source": "manual",
+      "config": {},
+      "inputs": [
+        {
+          "key": "number",
+          "type": "number",
+          "required": true,
+          "description": "The stacked pull request's number."
+        },
+        {
+          "key": "merged",
+          "type": "number",
+          "required": true,
+          "description": "The number of the pull request it was stacked on, now merged."
+        },
+        {
+          "key": "branch",
+          "type": "string",
+          "required": true,
+          "description": "The merged pull request's branch."
+        },
+        {
+          "key": "head",
+          "type": "string",
+          "required": true,
+          "description": "The last commit of that branch, which was merged."
+        },
+        {
+          "key": "squash",
+          "type": "string",
+          "required": true,
+          "description": "The commit on main it was squash-merged as."
+        }
+      ]
+    },
+    {
+      "id": "pr",
+      "label": "Read the stacked PR",
+      "x": 300,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "readPullRequest",
+      "args": {
+        "number": "{{trigger.number}}",
+        "timeoutSec": "0"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "mine",
+      "label": "fl0's open PR, still on that branch or main?",
+      "x": 600,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.pr.output.open and nodes.pr.output.author = \"fl0-app[bot]\" and nodes.pr.output.base in [trigger.branch, \"main\"]"
+    },
+    {
+      "id": "end-not-mine",
+      "label": "Left alone",
+      "x": 900,
+      "y": 420,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "not fl0's open pull request on the merged branch any more"
+    },
+    {
+      "id": "retarget",
+      "label": "Point it at main",
+      "x": 900,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "retargetPullRequest",
+      "args": {
+        "number": "{{trigger.number}}",
+        "base": "main"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "key",
+      "label": "Ticket in the title?",
+      "x": 1200,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$match(nodes.pr.output.title, /^([A-Z][A-Z0-9]*-[0-9]+) /).groups[0]"
+    },
+    {
+      "id": "issue",
+      "label": "Read the ticket",
+      "x": 1500,
+      "y": 60,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "readIssue",
+      "args": {
+        "key": "{{nodes.key.output}}"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "idle",
+      "label": "In Review, so no Run is on it?",
+      "x": 1800,
+      "y": 60,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.issue.output.issue.column = \"In Review\""
+    },
+    {
+      "id": "end-its-run",
+      "label": "Left to its own Run",
+      "x": 2100,
+      "y": -120,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "its ticket isn't In Review, so its own Run brings main in"
+    },
+    {
+      "id": "committer",
+      "label": "fl0's GitHub App identity",
+      "x": 2100,
+      "y": 180,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "identity",
+      "args": {},
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "update",
+      "label": "Bring main into its branch",
+      "x": 2400,
+      "y": 180,
+      "join": "any",
+      "type": "script",
+      "shell": "sh",
+      "script": "set -e\nhead=\"{{nodes.pr.output.head}}\"\nmerged=\"{{trigger.head}}\"\nsquash=\"{{trigger.squash}}\"\nname=\"{{nodes.committer.output.name}}\"\nemail=\"{{nodes.committer.output.email}}\"\ngit fetch -q origin main\ngit fetch -q origin \"+$merged:refs/remotes/origin/{{trigger.branch}}\"\ngit fetch -q origin \"+refs/heads/$head:refs/remotes/origin/$head\"\ngit reset -q --hard \"origin/$head\"\n\ntake() {\n  if said=$(git -c user.name=\"$name\" -c user.email=\"$email\" merge -q --no-ff --no-edit \"$@\" 2>&1); then return; fi\n  files=$(git diff --name-only --diff-filter=U)\n  if [ -z \"$files\" ]; then echo \"$said\"; exit 1; fi\n  echo \"$files\" | sed 's/.*/- `&`/'\n  git merge --abort\n  exit 0\n}\n\n# The squash repeats commits this branch has, so git would see conflicts in every file both changed: take what went into it, then record it as merged.\ntake \"$merged\"\ntake \"$squash^\"\ntake -s ours \"$squash\"\ntake origin/main\necho merged",
+      "timeoutSec": 300,
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "script"
+        ]
+      }
+    },
+    {
+      "id": "clean",
+      "label": "Merged cleanly?",
+      "x": 2700,
+      "y": 180,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$trim(nodes.update.output.stdout) = \"merged\""
+    },
+    {
+      "id": "push",
+      "label": "Push as fl0's GitHub App",
+      "x": 3000,
+      "y": 60,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "push",
+      "args": {
+        "path": "{{run.workspace}}",
+        "branch": "{{nodes.pr.output.head}}"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "end-updated",
+      "label": "On main, up to date",
+      "x": 3300,
+      "y": 60,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded"
+    },
+    {
+      "id": "tell-pr",
+      "label": "Name the conflicts on the PR",
+      "x": 3000,
+      "y": 320,
+      "join": "any",
+      "type": "store",
+      "adapter": "github",
+      "op": "comment",
+      "args": {
+        "number": "{{trigger.number}}",
+        "body": "#{{trigger.merged}}, which this was stacked on, has merged, so this now targets main. Bringing main in conflicts in:\n\n{{nodes.update.output.stdout}}\n\nNothing was pushed."
+      }
+    },
+    {
+      "id": "bots",
+      "label": "fl0-bot's ticket?",
+      "x": 3300,
+      "y": 320,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "nodes.issue.output.issue.delegate = \"fl0-bot\""
+    },
+    {
+      "id": "end-person",
+      "label": "Conflicts need a person",
+      "x": 3600,
+      "y": 500,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "main conflicts with it, and no ticket of fl0-bot's can rework it"
+    },
+    {
+      "id": "note",
+      "label": "Put the conflicts on the ticket",
+      "x": 3600,
+      "y": 320,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{nodes.key.output}}",
+        "body": "**Review of PR #{{trigger.number}}: resolve its conflicts with main**\n{{nodes.pr.output.url}}\n\n#{{trigger.merged}}, which it was stacked on, has merged. Bringing main in conflicts in:\n\n{{nodes.update.output.stdout}}\n\nMerge main in so that both main's change and this ticket's survive, and change nothing else."
+      }
+    },
+    {
+      "id": "to-todo",
+      "label": "Ticket to Todo for rework",
+      "x": 3900,
+      "y": 320,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{nodes.key.output}}",
+        "state": "unstarted",
+        "from": "In Review"
+      },
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "adapter"
+        ]
+      }
+    },
+    {
+      "id": "end-sent-back",
+      "label": "Back in Todo for rework",
+      "x": 4200,
+      "y": 320,
+      "join": "any",
+      "type": "end",
+      "outcome": "succeeded",
+      "reason": "main conflicts with it, so its ticket is back in Todo"
+    }
+  ],
+  "edges": [
+    {
+      "id": "start-pr",
+      "from": "start",
+      "to": "pr",
+      "port": "out"
+    },
+    {
+      "id": "pr-mine",
+      "from": "pr",
+      "to": "mine",
+      "port": "out"
+    },
+    {
+      "id": "mine-retarget",
+      "from": "mine",
+      "to": "retarget",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "mine-end-not-mine",
+      "from": "mine",
+      "to": "end-not-mine",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "retarget-key",
+      "from": "retarget",
+      "to": "key",
+      "port": "out"
+    },
+    {
+      "id": "key-issue",
+      "from": "key",
+      "to": "issue",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "key-committer",
+      "from": "key",
+      "to": "committer",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "issue-idle",
+      "from": "issue",
+      "to": "idle",
+      "port": "out"
+    },
+    {
+      "id": "idle-committer",
+      "from": "idle",
+      "to": "committer",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "idle-end-its-run",
+      "from": "idle",
+      "to": "end-its-run",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "committer-update",
+      "from": "committer",
+      "to": "update",
+      "port": "out"
+    },
+    {
+      "id": "update-clean",
+      "from": "update",
+      "to": "clean",
+      "port": "out"
+    },
+    {
+      "id": "clean-push",
+      "from": "clean",
+      "to": "push",
+      "label": "merged",
+      "port": "yes"
+    },
+    {
+      "id": "clean-tell-pr",
+      "from": "clean",
+      "to": "tell-pr",
+      "label": "conflicts",
+      "port": "no"
+    },
+    {
+      "id": "push-end-updated",
+      "from": "push",
+      "to": "end-updated",
+      "port": "out"
+    },
+    {
+      "id": "tell-pr-bots",
+      "from": "tell-pr",
+      "to": "bots",
+      "port": "out"
+    },
+    {
+      "id": "bots-note",
+      "from": "bots",
+      "to": "note",
+      "label": "yes",
+      "port": "yes"
+    },
+    {
+      "id": "bots-end-person",
+      "from": "bots",
+      "to": "end-person",
+      "label": "no",
+      "port": "no"
+    },
+    {
+      "id": "note-to-todo",
+      "from": "note",
+      "to": "to-todo",
+      "port": "out"
+    },
+    {
+      "id": "to-todo-end-sent-back",
+      "from": "to-todo",
+      "to": "end-sent-back",
+      "port": "out"
+    }
+  ]
+}
