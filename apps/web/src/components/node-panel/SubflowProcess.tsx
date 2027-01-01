@@ -4,6 +4,7 @@ import { fetchAttempts, type Attempt, type AttemptLogEntry } from "../../lib/att
 import { childRunsOf, currentStep, firstRunning, liveLine, quiet, type ChildRun, type Step, type StepState } from "../../lib/childRuns.ts"
 import { useClock } from "../../lib/duration.ts"
 import { formatRoute } from "../../lib/route.ts"
+import type { RunEventView } from "../../lib/runLog.ts"
 import { useAttemptLog } from "../../lib/useAttemptLog.ts"
 import { useChildRun } from "../../lib/useChildRun.ts"
 import { partsOf } from "../NodePanel.tsx"
@@ -88,28 +89,54 @@ function ChildProcess({ child }: { child: ChildRun }) {
         {line?.waiting && line.questionLink && <a className="link text-xs text-warning" href={line.questionLink}>{line.path.join(" › ")} is waiting on you</a>}
         <a className="btn btn-sm ml-auto" href={formatRoute({ page: "runs", runId: child.runId })}>Open its Run ↗</a>
       </div>
-      {step && step.state !== "next" ? <StepLog runId={child.runId} step={step} version={view.events.filter(e => e.nodeId === step.nodeId).length} now={now} /> : <p className="p-4 text-sm opacity-60">Starting…</p>}
+      {step && step.state !== "next" ? <StepLog key={step.nodeId} runId={child.runId} step={step} events={view.events} now={now} /> : <p className="p-4 text-sm opacity-60">Starting…</p>}
     </>
   )
 }
 
-function StepLog({ runId, step, version, now }: { runId: string; step: Step; version: number; now: number }) {
+// The Events that start or end one of a step's attempts; its log lines come over the socket, so they never read the attempts again.
+const BOUNDARY = new Set(["node.started", "node.retrying", "node.finished", "node.failed", "node.timed-out", "node.waiting"])
+
+// The step's lines the socket sent after the last one read, so a running step's log grows without a request per line.
+function liveTail(events: readonly RunEventView[], nodeId: string, read: readonly AttemptLogEntry[]): AttemptLogEntry[] {
+  const mine = events.filter(e => e.nodeId === nodeId)
+  const from = mine.findLastIndex(e => e.kind === "node.started")
+  const after = read.at(-1)?.at ?? ""
+
+  return mine.slice(from + 1).flatMap(e => e.kind === "node.log" && e.at > after ? [{ at: e.at, ...(e as Extract<RunEventView, { kind: "node.log" }>).entry } as AttemptLogEntry] : [])
+}
+
+function StepLog({ runId, step, events, now }: { runId: string; step: Step; events: readonly RunEventView[]; now: number }) {
   const [attempts, setAttempts] = useState<Attempt[]>()
+  const [error, setError] = useState<string>()
+  const [again, setAgain] = useState(0)
+  const version = events.filter(e => e.nodeId === step.nodeId && BOUNDARY.has(e.kind)).length
   useEffect(() => {
     let gone = false
-    fetchAttempts(runId, step.nodeId).then(a => !gone && setAttempts(a), () => {})
+    fetchAttempts(runId, step.nodeId).then(
+      a => { if (!gone) { setAttempts(a); setError(undefined) } },
+      (e: Error) => { if (!gone) setError(e.message) },
+    )
     return () => { gone = true }
-  }, [runId, step.nodeId, version])
+  }, [runId, step.nodeId, version, again])
   const attempt = attempts?.at(-1)
   const following = step.state === "running" || step.state === "waiting"
   const log = useAttemptLog(runId, step.nodeId, attempt, following)
+  const entries = following ? [...log.entries, ...liveTail(events, step.nodeId, log.entries)] : log.entries
   const silent = quiet(step, now)
-  if (!attempt) return <p className="p-4 text-sm opacity-50">Loading…</p>
+  const failure = error && (
+    <p role="alert" className="flex items-center gap-2 px-3 py-1 text-sm text-error">
+      ✕ {error}
+      <button type="button" className="btn btn-ghost btn-xs" onClick={() => setAgain(n => n + 1)}>retry</button>
+    </p>
+  )
+  if (!attempt) return failure || <p className="p-4 text-sm opacity-50">Loading…</p>
 
   return (
     <>
+      {failure}
       {silent && <p className="px-3 py-1 font-mono text-xs text-warning">{silent}</p>}
-      <ProcessPart key={`${step.nodeId}:${attempt.attempt}`} nodeId={step.nodeId} attempt={attempt} entries={log.entries} hasMore={log.hasMore} onLoadMore={log.loadMore} error={log.error} onRetry={log.retry} following={following} parts={partsOf(step.type)} />
+      <ProcessPart key={`${step.nodeId}:${attempt.attempt}`} nodeId={step.nodeId} attempt={attempt} entries={entries} hasMore={log.hasMore} onLoadMore={log.loadMore} error={log.error} onRetry={log.retry} following={following} parts={partsOf(step.type)} />
     </>
   )
 }

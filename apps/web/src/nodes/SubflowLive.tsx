@@ -29,12 +29,14 @@ export function SubflowLive({ progress }: { progress: SubflowProgress }) {
 
   return <Live runId={child.runId} on render={(line, view) => {
     const step = currentStep(view.steps)
-    const text = step ? `${line?.path.join(" › ") ?? step.label}${step.startedAt ? ` · ${formatDuration(Math.max(0, now - Date.parse(step.startedAt)))}` : ""}` : "starting"
+    const name = step ? line?.path.join(" › ") ?? step.label : "starting"
+    const time = step?.startedAt ? ` · ${formatDuration(Math.max(0, now - Date.parse(step.startedAt)))}` : ""
     const lines = step?.lines.slice(-3) ?? []
 
     return (
-      <span className="group/live relative flex min-w-0 items-center gap-1.5" tabIndex={0} aria-label={step ? `${step.label} is running` : "starting"}>
-        <span className="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]" aria-hidden>{text}</span>
+      // Read as text with the ticking time hidden; focus shows the newest lines as hover does.
+      <span className="group/live relative flex min-w-0 items-center gap-1.5" tabIndex={0}>
+        <span className="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]">{name}<span aria-hidden>{time}</span></span>
         <Bar parts={view.steps.map(s => s.state)} label={`${view.steps.filter(s => s.state === "finished").length} of ${view.steps.length} steps`} />
         {lines.length > 0 && (
           <span data-newest-lines className="pointer-events-none absolute top-full left-0 z-20 mt-1 hidden w-72 flex-col rounded-box border border-base-300 bg-base-100 p-2 font-mono text-[10.5px] shadow group-hover/live:flex group-focus/live:flex">

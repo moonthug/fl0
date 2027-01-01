@@ -20,13 +20,19 @@ const kid = (runId: string, status: "running" | "succeeded" | "failed", index = 
 const note = (children: ReturnType<typeof kid>[], on = false, live = true) => renderToStaticMarkup(
   <NodeRow runId="p" picked={false} node={{ nodeId: "b", label: "Build and test", type: "subflow", state: "running", costUsd: 0, attempts: 1 }} note={<SubflowNote children={children} live={live} on={on} fallback="the reason" />} />,
 )
+// What is seen, leaving out text only a screen reader reads.
+const seen = (html: string) => text(html.replace(/<span class="sr-only">[^<]*<\/span>/g, ""))
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
 
 it("names the child's running Node, its newest line and how long ago, with no live region on the ticking text", () => {
   views.c = view([step("prep", "finished"), step("Build", "running", { lines: ["Edit src/export/csv.ts"], lastLineAt: "2027-01-01T10:09:56Z" })])
   const html = note([kid("c", "running")])
-  expect(text(html)).toContain("Build Edit src/export/csv.ts 4s")
-  expect(html).toContain('aria-label="Build is running: Edit src/export/csv.ts"')
+  expect(seen(html)).toContain("Build Edit src/export/csv.ts 4s")
+  // What a screen reader reads: the Node and its line as text, without the ticking clock, and no name on a generic span.
+  const read = text(html.replace(/<span[^>]*aria-hidden="true"[^>]*>[^<]*<\/span>/g, "").replace(/<svg[\s\S]*?<\/svg>/g, ""))
+  expect(read).toContain("Build is running: Edit src/export/csv.ts")
+  expect(read).not.toContain("4s")
+  expect(html).not.toMatch(/data-live-line[^>]*aria-label/)
   expect(html).not.toContain("aria-live")
 })
 
@@ -43,7 +49,7 @@ it("says a quiet step has had no output, and when it stops", () => {
 it("follows a Subflow inside a Subflow to the Node doing the work", () => {
   views.outer = view([step("fix", "running", { label: "Fix lint", type: "subflow" })], "running", "inner")
   views.inner = view([step("build", "running", { label: "Build", lines: ["tsc"], lastLineAt: "2027-01-01T10:09:59Z" })])
-  expect(text(note([kid("outer", "running")]))).toContain("Fix lint › Build tsc")
+  expect(seen(note([kid("outer", "running")]))).toContain("Fix lint › Build tsc")
 })
 
 it("says the child waits on a person, in the warning colour, linking to its question", () => {

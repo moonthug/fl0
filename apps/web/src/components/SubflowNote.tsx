@@ -49,12 +49,12 @@ function ChildNote({ line, view, fallback }: { line?: LiveLine; view: ChildRunVi
   const step = currentStep(view.steps)
   const silent = step && quiet(step, now)
 
-  // The label says what runs without the clock, so a screen reader isn't told of each tick; nothing here is a live region.
+  // Read as text, with only the clock hidden, so a screen reader isn't told of each tick; nothing here is a live region.
   return (
-    <span data-live-line className="flex min-w-0 items-center gap-2" aria-label={`${path} is running${line.line ? `: ${line.line}` : ""}`} title={line.line ?? path}>
+    <span data-live-line className="flex min-w-0 items-center gap-2" title={line.line ?? path}>
       {step && <TypeChip type={step.type} />}
-      <span className="shrink-0 font-medium text-base-content" aria-hidden>{path}</span>
-      {line.line && <span className="truncate font-mono text-xs" aria-hidden>{line.line}</span>}
+      <span className="shrink-0 font-medium text-base-content">{path}<span className="sr-only"> is running{line.line ? ":" : ""}</span></span>
+      {line.line && <span className="truncate font-mono text-xs">{line.line}</span>}
       <span className={`ml-auto shrink-0 font-mono text-xs ${silent ? "text-warning" : "opacity-60"}`} aria-hidden>
         {silent ?? (line.at ? formatDuration(Math.max(0, now - Date.parse(line.at))) : "")}
       </span>

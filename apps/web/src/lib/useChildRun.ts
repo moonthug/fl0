@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import type { Flow } from "@fl0/graph"
 import { api } from "./api.ts"
-import { childRunsOf, childSteps, currentStep, type Step } from "./childRuns.ts"
+import { childSteps, currentStep, latestChildren, type Step } from "./childRuns.ts"
 import type { RunEventView } from "./runLog.ts"
 import { useRun } from "./useRun.ts"
 
@@ -36,7 +36,6 @@ export function useChildRun(runId: string | undefined, on: boolean): ChildRunVie
 export function innerChild(view: ChildRunView): string | undefined {
   const step = currentStep(view.steps)
   if (step?.type !== "subflow" || step.state !== "running") return undefined
-  const entries = view.events.flatMap(e => (e.kind === "node.log" && e.nodeId === step.nodeId ? [(e as Extract<RunEventView, { kind: "node.log" }>).entry] : []))
-
-  return childRunsOf(entries).find(c => c.status === "running")?.runId
+  // Only the current attempt's children: a loop back to the step starts a new child.
+  return latestChildren(view.events, step.nodeId).find(c => c.status === "running")?.runId
 }
