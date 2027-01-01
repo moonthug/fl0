@@ -2,13 +2,31 @@
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
-import { useChildRun, type ChildRunView } from "./useChildRun.ts"
+import { innerChild, useChildRun, type ChildRunView } from "./useChildRun.ts"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const FLOW = { nodes: [{ id: "start", type: "trigger", label: "Start" }, { id: "lint", type: "script", label: "Lint" }], edges: [] }
+const server = vi.hoisted(() => ({ flowFails: 0, flowWait: undefined as Promise<void> | undefined, runs: [] as string[] }))
 vi.mock("./api.ts", () => ({
   socketUrl: (id: string) => `ws://test/ws/runs/${id}`,
-  api: { runFlow: async () => ({ exact: true, flow: { nodes: [{ id: "lint", type: "script", label: "Lint" }], edges: [] } }) },
+  api: {
+    runFlow: async () => {
+      await server.flowWait
+      if (server.flowFails > 0) { server.flowFails--; throw new Error("500") }
+      return { exact: true, flow: FLOW }
+    },
+    // The server masks a Run read this way as it does its socket.
+    run: async (id: string) => {
+      server.runs.push(id)
+      return { id, status: "failed", events: [
+        { runId: id, seq: 1, at: "2027-01-01T10:00:00Z", kind: "node.started", nodeId: "lint" },
+        { runId: id, seq: 2, at: "2027-01-01T10:00:01Z", kind: "node.log", nodeId: "lint", entry: { kind: "output", stream: "stdout", text: "token ***" } },
+        { runId: id, seq: 3, at: "2027-01-01T10:00:02Z", kind: "node.failed", nodeId: "lint", reason: "exit 1" },
+        { runId: id, seq: 4, at: "2027-01-01T10:00:02Z", kind: "run.finished", status: "failed" },
+      ] }
+    },
+  },
 }))
 
 class FakeSocket {
@@ -21,59 +39,101 @@ class FakeSocket {
   send(e: Record<string, unknown>) { this.onmessage?.({ data: JSON.stringify({ runId: "c1", seq: 0, at: "2027-01-01T10:00:00.000Z", ...e }) }) }
 }
 
-let seen: ChildRunView
-function Probe({ runId, on }: { runId: string; on: boolean }) {
-  seen = useChildRun(runId, on)
+const seen: Record<string, ChildRunView> = {}
+function Probe({ runId, on, ended = false, name = "a" }: { runId: string; on: boolean; ended?: boolean; name?: string }) {
+  seen[name] = useChildRun(runId, on, ended)
   return null
 }
+const mount = () => {
+  const root = createRoot(document.createElement("div"))
+  return { render: (ui: React.ReactNode) => act(() => root.render(ui)), unmount: () => act(() => root.unmount()) }
+}
+const settle = () => act(async () => { await Promise.resolve(); await Promise.resolve() })
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] })
   vi.stubGlobal("WebSocket", FakeSocket)
   FakeSocket.all = []
+  server.flowFails = 0
+  server.flowWait = undefined
+  server.runs = []
 })
 afterEach(() => {
   vi.useRealTimers()
   vi.unstubAllGlobals()
 })
 
-it("opens the child's socket only while on and mounted, and closes it on unmount", async () => {
-  const root = createRoot(document.createElement("div"))
-  act(() => root.render(<Probe runId="c1" on={false} />))
+it("opens a running child's socket only while on and mounted, keeps lines as the server masked them, and closes it on unmount", async () => {
+  const view = mount()
+  view.render(<Probe runId="c1" on={false} />)
   expect(FakeSocket.all).toHaveLength(0)
 
-  act(() => root.render(<Probe runId="c1" on />))
-  await act(async () => {})
+  view.render(<Probe runId="c1" on />)
+  await settle()
   expect(FakeSocket.all.map(s => s.url)).toEqual(["ws://test/ws/runs/c1"])
   act(() => {
     FakeSocket.all[0]!.send({ kind: "node.started", nodeId: "lint" })
-    // The server sends lines masked, and they are shown as sent.
     FakeSocket.all[0]!.send({ kind: "node.log", nodeId: "lint", entry: { kind: "output", stream: "stdout", text: "token ***" } })
     vi.advanceTimersToNextFrame()
   })
-  expect(seen.steps).toMatchObject([{ label: "Lint", state: "running", lines: ["token ***"] }])
+  expect(seen.a!.steps).toMatchObject([{ label: "Lint", state: "running", lines: ["token ***"] }])
 
-  act(() => root.unmount())
+  view.unmount()
   expect(FakeSocket.all[0]!.closed).toBe(true)
 })
 
-it("reads a finished child once when opened, and stays closed after its socket ends", async () => {
-  const root = createRoot(document.createElement("div"))
-  act(() => root.render(<Probe runId="c2" on={false} />))
-  expect(FakeSocket.all).toHaveLength(0)
-  act(() => root.render(<Probe runId="c2" on />))
-  await act(async () => {})
-  act(() => {
-    FakeSocket.all[0]!.send({ kind: "run.finished", status: "succeeded" })
-    FakeSocket.all[0]!.onclose?.()
-    vi.advanceTimersByTime(5000)
-  })
+it("shares one socket among everything showing the same child, and closes it when the last one goes", async () => {
+  const note = mount()
+  const panel = mount()
+  note.render(<Probe runId="c2" on name="note" />)
+  panel.render(<Probe runId="c2" on name="panel" />)
+  await settle()
   expect(FakeSocket.all).toHaveLength(1)
-  act(() => root.unmount())
+  act(() => { FakeSocket.all[0]!.send({ kind: "node.started", nodeId: "lint" }); vi.advanceTimersToNextFrame() })
+  expect(seen.note!.steps).toHaveLength(1)
+  expect(seen.note!.steps).toEqual(seen.panel!.steps)
+
+  note.unmount()
+  expect(FakeSocket.all[0]!.closed).toBe(false)
+  panel.unmount()
+  expect(FakeSocket.all[0]!.closed).toBe(true)
 })
 
-it("follows only the current attempt's child of a running Subflow step, not one from an earlier visit", async () => {
-  const { innerChild } = await import("./useChildRun.ts")
+it("reads a finished child once over HTTP when it is opened, and opens no socket", async () => {
+  const view = mount()
+  view.render(<Probe runId="c3" on={false} ended />)
+  await settle()
+  expect(server.runs).toEqual([])
+
+  view.render(<Probe runId="c3" on ended />)
+  await settle()
+  expect(FakeSocket.all).toHaveLength(0)
+  expect(server.runs).toEqual(["c3"])
+  expect(seen.a).toMatchObject({ status: "failed", steps: [{ label: "Lint", state: "failed", lines: ["token ***"] }] })
+  view.unmount()
+})
+
+it("shows no steps until the child's Flow is known, so the trigger is never one, and reads the Flow again after a failure", async () => {
+  server.flowFails = 2
+  const view = mount()
+  view.render(<Probe runId="c4" on />)
+  await settle()
+  act(() => {
+    FakeSocket.all[0]!.send({ kind: "node.started", nodeId: "start" })
+    FakeSocket.all[0]!.send({ kind: "node.started", nodeId: "lint" })
+    vi.advanceTimersToNextFrame()
+  })
+  await settle()
+  expect(seen.a!.steps).toEqual([])
+
+  // The next Event asks for the Flow again.
+  act(() => { FakeSocket.all[0]!.send({ kind: "node.log", nodeId: "lint", entry: { kind: "output", stream: "stdout", text: "x" } }); vi.advanceTimersToNextFrame() })
+  await settle()
+  expect(seen.a!.steps.map(s => s.nodeId)).toEqual(["lint"])
+  view.unmount()
+})
+
+it("follows only the current attempt's child of a running Subflow step, not one from an earlier visit", () => {
   const at = "2027-01-01T10:00:00Z"
   const e = (seq: number, kind: string, extra: Record<string, unknown> = {}) => ({ runId: "c", seq, at, kind, nodeId: "fix", ...extra })
   const child = (runId: string) => ({ entry: { kind: "child", index: 0, total: 1, runId, status: "running" } })

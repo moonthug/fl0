@@ -63,7 +63,7 @@ const RUN_ICON: Record<ChildRun["status"], StepState> = { running: "running", su
 
 // One child Run's line: its item, a part per step, what it is doing now or how it went, and how long it has taken.
 function ChildLine({ child, picked, onPick }: { child: ChildRun; picked: boolean; onPick(): void }) {
-  const view = useChildRun(child.runId, true)
+  const view = useChildRun(child.runId, true, child.status !== "running")
   const running = view.status === "running" || view.status === "waiting"
   const now = useClock(running)
   const inner = innerChild(view)
@@ -118,7 +118,7 @@ function Follow({ runId, chain, render }: { runId: string; chain: Link[]; render
 }
 
 function ChildProcess({ child }: { child: ChildRun }) {
-  const view = useChildRun(child.runId, true)
+  const view = useChildRun(child.runId, true, child.status !== "running")
   const current = currentStep(view.steps)
   // Unpicked, the panel follows the running step to the next; a step picked by hand holds until the running one is picked again.
   const [held, setHeld] = useState<string>()
@@ -187,13 +187,14 @@ function ChildProcess({ child }: { child: ChildRun }) {
 // The Events that start or end one of a step's attempts; its log lines come over the socket, so they never read the attempts again.
 const BOUNDARY = new Set(["node.started", "node.retrying", "node.finished", "node.failed", "node.timed-out", "node.waiting"])
 
-// The step's lines the socket sent after the last one read, so a running step's log grows without a request per line.
+// The step's lines the socket sent past those read, so a running step's log grows without a request per line.
 function liveTail(events: readonly RunEventView[], nodeId: string, read: readonly AttemptLogEntry[]): AttemptLogEntry[] {
   const mine = events.filter(e => e.nodeId === nodeId)
   const from = mine.findLastIndex(e => e.kind === "node.started")
-  const after = read.at(-1)?.at ?? ""
+  const logged = mine.slice(from + 1).filter(e => e.kind === "node.log")
 
-  return mine.slice(from + 1).flatMap(e => e.kind === "node.log" && e.at > after ? [{ at: e.at, ...(e as Extract<RunEventView, { kind: "node.log" }>).entry } as AttemptLogEntry] : [])
+  // The attempt's log holds its node.log Events in order, so those past the count read are new; times can share a millisecond.
+  return logged.slice(read.length).map(e => ({ at: e.at, ...(e as Extract<RunEventView, { kind: "node.log" }>).entry }) as AttemptLogEntry)
 }
 
 function StepLog({ runId, step, events, now }: { runId: string; step: Step; events: readonly RunEventView[]; now: number }) {

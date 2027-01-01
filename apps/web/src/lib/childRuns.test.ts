@@ -94,6 +94,11 @@ describe("liveLine", () => {
     expect(liveLine(steps)).toMatchObject({ path: ["Fix"], line: "Editing a.ts", at: new Date(T0 + 4000).toISOString() })
   })
 
+  it("keeps naming a Node with output over a sibling that started later and has said nothing", () => {
+    const steps = childSteps([started(0, "lint"), log(2, "lint", "checking"), started(5, "fix")], flow)
+    expect(liveLine(steps)).toMatchObject({ path: ["Lint"], line: "checking" })
+  })
+
   it("names the Node alone before its first line", () => {
     expect(liveLine(childSteps([started(0, "lint")], flow))).toEqual({ path: ["Lint"], nodeId: "lint" })
   })

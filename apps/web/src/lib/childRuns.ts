@@ -108,7 +108,10 @@ export const failedStep = (steps: readonly Step[]) => steps.find(s => s.state ==
 // The step a panel opens on: the running one with the newest line, else the one that failed.
 export function currentStep(steps: readonly Step[]): Step | undefined {
   const live = steps.filter(s => s.state === "running" || s.state === "waiting")
-  return live.sort((a, b) => (b.lastLineAt ?? b.startedAt ?? "").localeCompare(a.lastLineAt ?? a.startedAt ?? ""))[0] ?? failedStep(steps)
+  // A step that has logged outranks one that hasn't, whenever that one started; among each, the newest first.
+  const newest = (a: Step, b: Step) => Number(Boolean(b.lastLineAt)) - Number(Boolean(a.lastLineAt)) || (b.lastLineAt ?? b.startedAt ?? "").localeCompare(a.lastLineAt ?? a.startedAt ?? "")
+
+  return [...live].sort(newest)[0] ?? failedStep(steps)
 }
 
 // path runs from the child's Node down to the Node doing the work, such as ["Fix lint", "Build"].

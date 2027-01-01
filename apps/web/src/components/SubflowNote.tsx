@@ -6,8 +6,9 @@ import { TypeChip } from "./TypeChip.tsx"
 
 // A child Run's live line, following a running Subflow step's own child down to the Node doing the work; inner children mount only while needed.
 // render is also given the innermost Run and its id, for what belongs to the Node doing the work.
-export function Live({ runId, on, render }: { runId: string; on: boolean; render(line: LiveLine | undefined, view: ChildRunView, runId: string): ReactNode }) {
-  const view = useChildRun(runId, on)
+// ended: the child has finished, so it is read once rather than followed.
+export function Live({ runId, on, ended = false, render }: { runId: string; on: boolean; ended?: boolean; render(line: LiveLine | undefined, view: ChildRunView, runId: string): ReactNode }) {
+  const view = useChildRun(runId, on, ended)
   const inner = innerChild(view)
   if (inner) return <Live runId={inner} on={on} render={(line, innerView, innerId) => render(liveLine(view.steps, line, runId), innerView, innerId)} />
 
@@ -27,7 +28,7 @@ export function SubflowNote({ children, live, on, fallback }: { children: ChildR
   const follow = (live && (child.status === "running" || child.status === "failed")) || on
   if (!follow) return <>{fallback}</>
 
-  return <Live runId={child.runId} on={follow} render={(line, view) => <ChildNote line={line} view={view} fallback={fallback} />} />
+  return <Live runId={child.runId} on={follow} ended={child.status !== "running"} render={(line, view) => <ChildNote line={line} view={view} fallback={fallback} />} />
 }
 
 function ChildNote({ line, view, fallback }: { line?: LiveLine; view: ChildRunView; fallback?: ReactNode }) {

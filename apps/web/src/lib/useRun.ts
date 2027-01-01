@@ -16,13 +16,11 @@ export const announceRetry = (runId: string) => window.dispatchEvent(new CustomE
 const fresh = (runId: string): RunState => ({ overlay: emptyOverlay(runId), events: [], replayed: false })
 
 // One Run by id: its overlay folded Event by Event from its socket, and the Events themselves for the node log.
-// Off, it opens no socket, so a child Run nobody is looking at isn't followed.
-export function useRun(runId: string, on = true): RunState {
+export function useRun(runId: string): RunState {
   const [state, setState] = useState(() => fresh(runId))
 
   useEffect(() => {
     setState(s => (s.overlay.runId === runId ? s : fresh(runId)))
-    if (!on) return
     let ws: WebSocket | undefined
     let retry: ReturnType<typeof setTimeout> | undefined
     let frame: number | undefined
@@ -100,7 +98,7 @@ export function useRun(runId: string, on = true): RunState {
       if (settle !== undefined) cancelAnimationFrame(settle)
       ws?.close()
     }
-  }, [runId, on])
+  }, [runId])
 
   // The render before the effect swaps Runs must not show the last Run's Events as this one's.
   return state.overlay.runId === runId ? state : fresh(runId)

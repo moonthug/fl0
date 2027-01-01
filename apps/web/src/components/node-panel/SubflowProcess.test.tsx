@@ -89,19 +89,19 @@ const line = (seq: number, text: string) => ev(seq, "node.log", "build", { entry
 it("shows a running step's new lines from the socket without reading its attempts again, and reads them again when an attempt ends", async () => {
   reads.calls = []
   const steps = [step("build", "running")]
-  views.c9 = { ...view(steps), events: [ev(0, "node.started", "build")] }
+  views.c9 = { ...view(steps), events: [ev(0, "node.started", "build"), line(1, "c9/build says hi")] }
   const { rerender } = render(<SubflowProcess entries={[child(0, "c9", "running")]} />)
   await act(async () => {})
   expect(reads.calls).toEqual(["c9/build"])
 
-  views.c9 = { ...view(steps), events: [ev(0, "node.started", "build"), line(2, "compiling"), line(3, "linking")] }
+  views.c9 = { ...view(steps), events: [ev(0, "node.started", "build"), line(1, "c9/build says hi"), line(2, "compiling"), line(3, "linking")] }
   rerender(<SubflowProcess entries={[child(0, "c9", "running")]} />)
   await act(async () => {})
   expect(reads.calls).toEqual(["c9/build"])
   expect(box.textContent).toContain("compiling")
   expect(box.textContent).toContain("linking")
 
-  views.c9 = { ...view([step("build", "finished")]), events: [ev(0, "node.started", "build"), line(2, "compiling"), line(3, "linking"), ev(4, "node.finished", "build")] }
+  views.c9 = { ...view([step("build", "finished")]), events: [ev(0, "node.started", "build"), line(1, "c9/build says hi"), line(2, "compiling"), line(3, "linking"), ev(4, "node.finished", "build")] }
   rerender(<SubflowProcess entries={[child(0, "c9", "running")]} />)
   await act(async () => {})
   expect(reads.calls).toEqual(["c9/build", "c9/build"])
@@ -152,4 +152,14 @@ it("opens a running Subflow step out to the inner child's running step, and show
   expect(strip).toMatch(/Fix lint.*›.*Lint.*›.*Build/)
   expect(pressed()).toEqual(["Build"])
   expect(box.textContent).toContain("deep/build says hi")
+})
+
+it("keeps a socket line logged in the same millisecond as the last line read, and never repeats one", async () => {
+  const same = "2027-01-01T10:00:01Z"
+  const log = (seq: number, text: string) => ({ runId: "c7", seq, at: same, kind: "node.log", nodeId: "build", entry: { kind: "output", stream: "stdout", text } }) as ChildRunView["events"][number]
+  views.c7 = { ...view([step("build", "running")]), events: [ev(0, "node.started", "build"), log(1, "c7/build says hi"), log(2, "second in the same ms")] }
+  render(<SubflowProcess entries={[child(0, "c7", "running")]} />)
+  await act(async () => {})
+  expect(box.textContent).toContain("second in the same ms")
+  expect(box.textContent!.split("c7/build says hi")).toHaveLength(2)
 })
