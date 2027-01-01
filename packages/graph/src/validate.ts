@@ -427,6 +427,17 @@ function checkLoops({ nodes, edges }: Flow): Issue[] {
   })
 }
 
+// The Nodes of each loop in the Flow, in the Flow's order; loops that share a Node are one.
+export function loopsOf({ nodes, edges }: Pick<Flow, "nodes" | "edges">): string[][] {
+  const ids = nodes.map(n => n.id)
+  const known = new Set(ids)
+  const inFlow = edges.filter(e => known.has(e.from.node) && known.has(e.to.node))
+  const component = stronglyConnected(ids, inFlow)
+  const looping = new Set(inFlow.filter(e => component.get(e.from.node) === component.get(e.to.node)).map(e => component.get(e.from.node)!))
+
+  return [...looping].map(c => ids.filter(id => component.get(id) === c))
+}
+
 // Tarjan's algorithm: maps each node to the index of its strongly connected component.
 function stronglyConnected(ids: string[], edges: FlowEdge[]): Map<string, number> {
   const index = new Map<string, number>()

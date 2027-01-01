@@ -43,6 +43,11 @@ function wholeAttempts(events: Stamped[], nodeId: string, read: (runId: string) 
   return attemptsIn(events, nodeId, cachedOf)
 }
 
+// How each of a Node's attempts went, oldest first, without its log or input; give it the events without their node.log lines to read a long Run fast.
+export function outcomesOf(events: Stamped[], nodeId: string): Pick<Attempt, "attempt" | "startedAt" | "endedAt" | "outcome">[] {
+  return attemptsIn(events, nodeId, () => undefined).map(({ attempt, startedAt, endedAt, outcome }) => ({ attempt, startedAt, ...(endedAt && { endedAt }), outcome }))
+}
+
 // Every attempt at a Node, oldest first, across retries and loop visits, with its whole log; a pass run.retried set aside still ran, so it stays.
 function attemptsIn(events: Stamped[], nodeId: string, cachedOf: (e: Extract<Stamped, { kind: "node.finished" | "node.failed" }>) => Outcome["cached"]): Whole[] {
   const out: Whole[] = []
