@@ -348,6 +348,163 @@ describe("retrying a Run that didn't succeed", () => {
     })
   })
 
+  describe("when a Decision's loop Edge ran out and the Run ended at a failed End", () => {
+    // start → build → review → verdict; verdict's `changes` case goes back to build twice at most, otherwise to a failed End.
+    // `otherwise` can lead to a Node of its own before the End, and the case can read what it likes.
+    const reviewLoop = ({ when = "true", note = false }: { when?: string; note?: boolean } = {}) =>
+      flow(
+        [
+          script("build"),
+          script("review"),
+          { id: "verdict", type: "decision", label: "What did the reviews say?", mode: "switch", cases: [{ id: "changes", when }], ...at },
+          { id: "draft", type: "end", label: "Still a draft", outcome: "failed", ...at },
+          ...(note ? [script("note")] : []),
+        ],
+        [
+          { id: "s-build", from: "start", to: "build" },
+          { id: "build-review", from: "build", to: "review" },
+          { id: "review-verdict", from: "review", to: "verdict" },
+          { id: "reviews-fail", from: "verdict", to: "build", port: "changes", maxTraversals: 2 },
+          ...(note ? [{ id: "verdict-note", from: "verdict", to: "note", port: "otherwise" }, { id: "note-draft", from: "note", to: "draft" }] : [{ id: "verdict-draft", from: "verdict", to: "draft", port: "otherwise" }]),
+        ],
+      )
+
+    // Each review says which round it was; build records the review it was given.
+    function reviewEngine(seen: unknown[], fails: string[] = []) {
+      let reviews = 0
+      const run = async (node: FlowNode, ctx: { data: { nodes: Record<string, { output: unknown }> } }): Promise<NodeResult> => {
+        calls.push(node.id)
+        if (node.id === "build") seen.push(ctx.data.nodes.review?.output)
+        if (fails.includes(node.id)) return { kind: "failed", reason: `${node.id} broke`, cause: "script", costUsd: 0 }
+
+        return { kind: "finished", output: node.id === "review" ? { findings: `round ${++reviews}` } : {}, costUsd: 0 }
+      }
+
+      return new Engine({ log, executors: { ...basicExecutors, script: { run } }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-retry-run-"))), sleep: async () => {} })
+    }
+
+    it("defaults to the Decision, naming the spent Edge", async () => {
+      const e = reviewEngine([])
+      const runId = e.start(reviewLoop(), {})
+      expect(await e.run(runId)).toMatchObject({ status: "failed" })
+
+      expect(e.retryable(runId)).toMatchObject({ ok: true, from: "verdict", spentEdge: "reviews-fail" })
+      expect(e.retryable(runId)).not.toHaveProperty("limitEdge")
+    })
+
+    it("goes round the loop again from there, and build gets the last round's review", async () => {
+      const seen: unknown[] = []
+      const e = reviewEngine(seen)
+      const runId = e.start(reviewLoop(), {})
+      await e.run(runId)
+      expect(seen).toEqual([undefined, { findings: "round 1" }, { findings: "round 2" }])
+
+      calls = []
+      const retried = await e.retry(runId, { by: "alex" })
+      if (retried.kind !== "retrying") throw new Error(retried.reason)
+      expect(retried.from).toBe("verdict")
+      expect(await retried.done).toMatchObject({ status: "failed" })
+
+      expect(calls).toEqual(["build", "review", "build", "review"])
+      expect(seen.slice(3)).toEqual([{ findings: "round 3" }, { findings: "round 4" }])
+    })
+
+    it("still defaults to a Node whose failure stopped the Run after a loop ran out before", async () => {
+      const e = reviewEngine([], ["note"])
+      const runId = e.start(reviewLoop({ note: true }), {})
+      expect(await e.run(runId)).toMatchObject({ status: "failed" })
+      expect(log.read(runId).some(ev => ev.kind === "edge.spent")).toBe(true)
+
+      const can = e.retryable(runId)
+      expect(can).toMatchObject({ ok: true, from: "note" })
+      expect(can).not.toHaveProperty("spentEdge")
+    })
+
+    it("asks whether the spent case held of what the Decision was given, not what it chose", async () => {
+      // Holds only while the fallback Edge hasn't been taken: true when the Decision chooses, false once it has taken it.
+      const e = reviewEngine([])
+      const runId = e.start(reviewLoop({ when: "edges.`verdict-draft`.traversals = 0" }), {})
+      await e.run(runId)
+
+      expect(e.retryable(runId)).toMatchObject({ ok: true, from: "verdict", spentEdge: "reviews-fail" })
+    })
+
+    // build → review → verdict, whose `changes` loop runs out; `otherwise` and any extra Nodes and Edges as given.
+    const loopThen = (nodes: unknown[], edges: unknown[]) =>
+      flow(
+        [
+          script("build"),
+          script("review"),
+          { id: "verdict", type: "decision", label: "What did the reviews say?", mode: "switch", cases: [{ id: "changes", when: "true" }], ...at },
+          ...nodes,
+        ],
+        [
+          { id: "s-build", from: "start", to: "build" },
+          { id: "build-review", from: "build", to: "review" },
+          { id: "review-verdict", from: "review", to: "verdict" },
+          { id: "reviews-fail", from: "verdict", to: "build", port: "changes", maxTraversals: 2 },
+          ...edges,
+        ],
+      )
+
+    it("still counts the spent Edge through a Decision with only one way out, as Ticket to PR's What is still open?", async () => {
+      const f = loopThen(
+        [{ id: "open", type: "decision", label: "What is still open?", mode: "expr", expr: "{'reason': 'out of tries'}", ...at }, { id: "draft", type: "end", label: "Still a draft", outcome: "failed", ...at }],
+        [{ id: "verdict-open", from: "verdict", to: "open", port: "otherwise" }, { id: "open-draft", from: "open", to: "draft", port: "yes" }],
+      )
+      const e = reviewEngine([])
+      const runId = e.start(f, {})
+      expect(await e.run(runId)).toMatchObject({ status: "failed" })
+
+      expect(e.retryable(runId)).toMatchObject({ ok: true, from: "verdict", spentEdge: "reviews-fail" })
+    })
+
+    it("stays where the Run stopped when a later Decision with a choice sent it to the failed End", async () => {
+      const f = loopThen(
+        [
+          { id: "ship", type: "decision", label: "Ship it?", mode: "expr", expr: "false", ...at },
+          { id: "shipped", type: "end", label: "Shipped", ...at },
+          { id: "draft", type: "end", label: "Still a draft", outcome: "failed", ...at },
+        ],
+        [
+          { id: "verdict-ship", from: "verdict", to: "ship", port: "otherwise" },
+          { id: "ship-yes", from: "ship", to: "shipped", port: "yes" },
+          { id: "ship-no", from: "ship", to: "draft", port: "no" },
+        ],
+      )
+      const e = reviewEngine([])
+      const runId = e.start(f, {})
+      expect(await e.run(runId)).toMatchObject({ status: "failed" })
+
+      const can = e.retryable(runId)
+      expect(can).not.toHaveProperty("spentEdge")
+      expect(can).not.toMatchObject({ from: "verdict" })
+    })
+
+    it("stays where the Run stopped when the failed End was on another branch than the spent loop's", async () => {
+      const f = loopThen(
+        [script("side"), { id: "good", type: "end", label: "Good", ...at }, { id: "bad", type: "end", label: "Bad", outcome: "failed", ...at }],
+        [{ id: "verdict-good", from: "verdict", to: "good", port: "otherwise" }, { id: "s-side", from: "start", to: "side" }, { id: "side-bad", from: "side", to: "bad" }],
+      )
+      const e = reviewEngine([])
+      const runId = e.start(f, {})
+      expect(await e.run(runId)).toMatchObject({ status: "failed" })
+
+      const can = e.retryable(runId)
+      expect(can).not.toHaveProperty("spentEdge")
+      expect(can).not.toMatchObject({ from: "verdict" })
+    })
+
+    it("routes as before when a case passed over fails to evaluate, and records nothing spent", async () => {
+      const e = reviewEngine([])
+      const runId = e.start(reviewLoop({ when: "edges.`reviews-fail`.traversals < 2 ? true : $error('out of rounds')" }), {})
+      expect(await e.run(runId)).toMatchObject({ status: "failed", reason: expect.not.stringContaining("out of rounds") })
+
+      expect(calls).toEqual(["build", "review", "build", "review", "build", "review"])
+      expect(log.read(runId).some(ev => ev.kind === "edge.spent")).toBe(false)
+    })
+  })
+
   describe("refuses", () => {
     it("a Run that succeeded", async () => {
       const e = engine({})
@@ -439,5 +596,32 @@ describe("RunState after run.retried", () => {
     expect(state.data().nodes.b).toBeUndefined()
     expect(state.spentUsd).toBe(3)
     expect(state.startedNodes()).toEqual(new Set(["start", "a", "b"]))
+  })
+})
+
+describe("RunState.spentEdge with loops on parallel branches", () => {
+  const sw = (id: string) => ({ id, type: "decision", label: id, mode: "switch", cases: [{ id: "again", when: "true" }], ...at })
+  // start → a → da, whose loop ran out and went on to a failed End; start → b → db, whose loop ran out later and went on to a good one.
+  const f = flow(
+    [script("a"), sw("da"), { id: "bad", type: "end", label: "Bad", outcome: "failed", ...at }, script("b"), sw("db"), { id: "good", type: "end", label: "Good", ...at }],
+    [
+      { id: "s-a", from: "start", to: "a" }, { id: "a-da", from: "a", to: "da" }, { id: "da-a", from: "da", to: "a", port: "again", maxTraversals: 1 }, { id: "da-bad", from: "da", to: "bad", port: "otherwise" },
+      { id: "s-b", from: "start", to: "b" }, { id: "b-db", from: "b", to: "db" }, { id: "db-b", from: "db", to: "b", port: "again", maxTraversals: 1 }, { id: "db-good", from: "db", to: "good", port: "otherwise" },
+    ],
+  )
+  const ev = (kind: string, fields: Record<string, unknown> = {}) => ({ kind, runId: "r", ...fields })
+  const stamp = (events: Record<string, unknown>[]) => events.map((e, i) => ({ ...e, seq: i + 1, at: "" })) as never
+
+  it("finds the loop that led to the failed End, though a later one on another branch ran out too", () => {
+    const events = [
+      ev("run.started", { flowId: "test", flowVersion: 1, trigger: {} }),
+      ev("node.finished", { nodeId: "da", output: { choice: "otherwise", spent: "da-a" } }), ev("edge.spent", { edgeId: "da-a" }), ev("edge.taken", { edgeId: "da-bad", traversal: 1 }),
+      ev("node.finished", { nodeId: "db", output: { choice: "otherwise", spent: "db-b" } }), ev("edge.spent", { edgeId: "db-b" }), ev("edge.taken", { edgeId: "db-good", traversal: 1 }),
+      ev("node.started", { nodeId: "bad" }), ev("node.finished", { nodeId: "bad", output: {} }),
+      ev("node.started", { nodeId: "good" }), ev("node.finished", { nodeId: "good", output: {} }),
+      ev("run.finished", { status: "failed", reason: "Bad" }),
+    ]
+
+    expect(new RunState(f, "r", stamp(events)).spentEdge()?.id).toBe("da-a")
   })
 })

@@ -11,6 +11,7 @@ import { RunCanvas } from "./RunCanvas.tsx"
 import { RunHeader } from "./RunHeader.tsx"
 import { RunLogsTab, type RunLogsFilter } from "./RunLogsTab.tsx"
 import { RunTabs } from "./RunTabs.tsx"
+import { WhatWentWrong } from "./WhatWentWrong.tsx"
 
 type Props = {
   run: RunSummary
@@ -83,6 +84,7 @@ export function RunDetail({ run, tab, onTab, onNode: toUrl, flowName, logs, onLo
       </>} end={onClose && (
         <button type="button" className="btn btn-sm gap-1" aria-label="Back to every Run's Logs" onClick={onClose}><X size={14} aria-hidden />All Logs</button>
       )} />
+      {tab !== "flow" && (overlay.status === "failed" || overlay.status === "stopped") && flow && <WhatWentWrong run={{ ...run, status: overlay.status }} events={events} flow={flow.flow} />}
       {tab !== "flow"
         ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} flow={flow?.flow} level={logs?.level} q={logs?.q} nodeType={logs?.nodeType} onFilter={onLogs} onOpen={id => report(id)} replayed={replayed} linked={logs} onShown={(id, attempt, part) => report(id, { ...(attempt && { attempt }), part })} />
         : flow

@@ -548,11 +548,35 @@ describe("runs", () => {
     const retry = (runId: string, body: unknown = {}) =>
       app.request(`/api/runs/${runId}/retry`, { method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" } })
 
+    it("lists a failed Run under Needs you until it is dismissed, and back again once undone", async () => {
+      const runId = failed("r-needs-you")
+      const listed = async () => ((await (await app.request("/api/needs-you")).json()) as { runId: string; cause: string }[]).map(i => [i.runId, i.cause])
+      expect(await listed()).toEqual([[runId, "other"]])
+
+      expect((await app.request(`/api/runs/${runId}/dismiss`, { method: "POST" })).status).toBe(204)
+      expect(await listed()).toEqual([])
+      expect((await app.request(`/api/runs/${runId}/dismiss`, { method: "DELETE" })).status).toBe(204)
+      expect(await listed()).toEqual([[runId, "other"]])
+      expect((await app.request("/api/runs/nobody/dismiss", { method: "POST" })).status).toBe(404)
+    })
+
+    it("won't dismiss an ending the person didn't see: one the Run has left by ending again", async () => {
+      const runId = failed("r-needs-you-stale")
+      const [row] = (await (await app.request("/api/needs-you")).json()) as { runId: string; finishedAt: string }[]
+      expect(row).toMatchObject({ runId, finishedAt: expect.any(String) })
+      const dismiss = (finishedAt: string) => app.request(`/api/runs/${runId}/dismiss`, { method: "POST", body: JSON.stringify({ finishedAt }), headers: { "content-type": "application/json" } })
+
+      const stale = await dismiss("2000-01-01T00:00:00.000Z")
+      expect(stale.status).toBe(409)
+      expect(await stale.json()).toEqual({ error: expect.stringContaining("ended again") })
+      expect((await dismiss(row!.finishedAt)).status).toBe(204)
+    })
+
     it("says a failed Run can be retried from the Node that failed, then drives it there to its end", async () => {
       const runId = failed("r-retry-ok")
 
       const can = await app.request(`/api/runs/${runId}/retry`)
-      expect(await can.json()).toEqual({ runId, retryable: true, from: "say", kept: 1, keptBy: { start: 0, say: 1 } })
+      expect(await can.json()).toEqual({ runId, retryable: true, from: "say", kept: 1, keptBy: { start: 0, say: 1 }, cause: "other", causeText: expect.stringMatching(/: broke$/) })
 
       const res = await retry(runId, { by: "alice" })
       expect(res.status).toBe(202)

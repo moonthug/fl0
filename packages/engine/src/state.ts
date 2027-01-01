@@ -222,6 +222,42 @@ export class RunState {
     return this.flow.edges.find(e => reasons.includes(limitReason(e)))
   }
 
+  // The loop Edge that ran out, with the Run going on from its Decision to a failed End, without a Node failing, its budget running out, or another Decision choosing that End.
+  spentEdge(): FlowEdge | undefined {
+    const stop = this.stop()
+    if (stop?.kind !== "run.finished" || stop.status !== "failed") return undefined
+    const retried = lastRetry(this.events)
+    // Newest first, until one led to the failed End: a later loop on another branch may have run out and ended well.
+    const spent = this.ofKind("edge.spent").filter(e => e.seq > retried && e.seq < stop.seq).reverse()
+    for (const e of spent) {
+      const edge = this.ledToFailure(e, stop.seq)
+      if (edge) return edge
+    }
+
+    return undefined
+  }
+
+  // The spent Edge, when the way its Decision went on reached a failed End with no Node failing and no other Decision choosing it.
+  private ledToFailure(spent: Of<"edge.spent">, stopSeq: number): FlowEdge | undefined {
+    const between = this.events.filter(e => e.seq > spent.seq && e.seq < stopSeq)
+    if (between.some(e => e.kind === "node.failed" || e.kind === "node.timed-out")) return undefined
+    const edge = this.flow.edges.find(e => e.id === spent.edgeId)
+    if (!edge) return undefined
+    // The Nodes the Decision's way on reached, Edge by Edge; a failed End on another branch isn't this loop's doing.
+    const reached = new Set([edge.from])
+    for (const e of between) {
+      const taken = e.kind === "edge.taken" ? this.flow.edges.find(f => f.id === e.edgeId) : undefined
+      if (taken && reached.has(taken.from)) reached.add(taken.to)
+    }
+    const node = (id: string) => this.flow.nodes.find(n => n.id === id)
+    const failedEnd = [...reached].some(id => { const n = node(id); return n?.type === "end" && n.outcome === "failed" })
+    // A later Decision that had another way to go chose the failure itself; one with a single way out, as a summary, only passes it on.
+    const ways = (id: string) => new Set(this.flow.edges.filter(f => f.from === id && f.on !== "failure").map(f => f.port ?? "")).size
+    const chose = between.some(e => e.kind === "node.finished" && e.nodeId !== edge.from && node(e.nodeId)?.type === "decision" && reached.has(e.nodeId) && ways(e.nodeId) > 1)
+
+    return failedEnd && !chose ? edge : undefined
+  }
+
   // Where the Run stopped, for a retry to carry on from: where an Edge at its limit led, else the Node whose failure ended it,
   // else the one that was next when its budget ran out, else the last one that started, as for a Run that got stuck.
   stoppedAt(): string | undefined {
@@ -229,6 +265,8 @@ export class RunState {
     if (!stop) return undefined
     const limitEdge = this.limitEdge()
     if (limitEdge) return limitEdge.to
+    const spentEdge = this.spentEdge()
+    if (spentEdge) return spentEdge.from
     const before = new RunState(this.flow, this.runId, this.view.filter(e => e.seq < stop.seq))
     const failures = before.view.filter(e => e.kind === "node.failed" || e.kind === "node.timed-out") as Of<"node.failed" | "node.timed-out">[]
     // Siblings stopped beside a failing Node fail too, after it; the reason names the one that ended the Run.

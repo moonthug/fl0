@@ -3,7 +3,7 @@ import type { Adapter } from "@fl0/adapters"
 import { z } from "zod"
 import { createNodeWebSocket, type NodeWebSocket } from "@hono/node-ws"
 import { HTTPException } from "hono/http-exception"
-import { BadCursor, WatcherLines, openDb, versionSummary, type Db, type FlowVersions, type RunFilter, type RunSummary, type SqliteEventLog } from "@fl0/db"
+import { BadCursor, RunDismissals, WatcherLines, openDb, versionSummary, type Db, type FlowVersions, type RunFilter, type RunSummary, type SqliteEventLog } from "@fl0/db"
 import { channelRegistry, endOf, type ChannelRegistry, type Engine, type SkillInfo, type Stamped } from "@fl0/engine"
 import { SuggestRequest, isSubflow, manualInputs, type AdapterCatalog, type Flow, type FlowSuggestEvent, type OutputCatalog } from "@fl0/graph"
 import { readAnswer } from "./answers.ts"
@@ -25,6 +25,7 @@ import { startRun } from "./start-run.ts"
 import { stopRun } from "./stop.ts"
 import { limitChangeOf, limitProblemOn, limitRun, readLimits, runsWithSpend } from "./limits.ts"
 import { formatRetry, readRetryable, retryAskOf, retryRun } from "./retry.ts"
+import { needsYou } from "./needs-you.ts"
 import { checkFlowRequest, generateFlow, type FlowSuggestFn } from "./suggest-flow.ts"
 import { SuggestError, kindOf, parseSuggestion, systemPrompt, userPrompt, type SuggestFn } from "./suggest.ts"
 import { HumanWaits, flowLoader } from "./waiting.ts"
@@ -453,6 +454,28 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       return c.json({ error: found.kind === "refused" ? found.reason : "not found" }, 409)
     })
 
+    // Failed Runs nobody dismissed and Runs waiting on a person, for the Runs page's Needs you and the count on its tab.
+    const dismissals = new RunDismissals(runs.db ?? log.db)
+    const needsYouCache = new Map()
+    app.get("/api/needs-you", async c => c.json(maskDeep(await needsYou({ log, dismissals, load, cache: needsYouCache }), masker(secrets))))
+
+    // Takes a Run out of Needs you as it ends now; a retry that ends again brings it back. DELETE undoes it.
+    app.post("/api/runs/:id/dismiss", async c => {
+      const run = log.run(c.req.param("id"))
+      if (!run?.finishedAt) return c.json({ error: "not found" }, 404)
+      // The ending the person saw: once the Run was retried and ended again, dismissing the old row would hide the new one unseen.
+      const body = (await c.req.json().catch(() => undefined)) as { finishedAt?: unknown } | undefined
+      if (typeof body?.finishedAt === "string" && body.finishedAt !== run.finishedAt) return c.json({ error: "the Run ended again since this was listed; look at it again before dismissing" }, 409)
+      dismissals.dismiss(run.id, run.finishedAt, loginName())
+
+      return c.body(null, 204)
+    })
+    app.delete("/api/runs/:id/dismiss", c => {
+      dismissals.undo(c.req.param("id"))
+
+      return c.body(null, 204)
+    })
+
     // Retries a Run that didn't succeed, as `fl0 retry` does; the server drives it on after the response.
     app.post("/api/runs/:id/retry", async c => {
       const body = (await c.req.json().catch(() => undefined)) as { from?: unknown; budgetUsd?: unknown; nodes?: unknown; by?: unknown; noCache?: unknown } | undefined
@@ -478,7 +501,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
       if (found.kind !== "found") return c.json({ retryable: false, reason: found.kind === "refused" ? found.reason : "" })
       const { ok, ...rest } = found.retryable
 
-      return c.json({ runId: found.runId, retryable: ok, ...rest, keptBy: found.keptBy })
+      return c.json({ runId: found.runId, retryable: ok, ...rest, keptBy: found.keptBy, cause: found.cause, causeText: found.causeText, ...(found.pr && { pr: found.pr }) })
     })
 
     // With each Run's spend, budget in force, last event and retries, so the Runs list draws its meters without a request per Run.

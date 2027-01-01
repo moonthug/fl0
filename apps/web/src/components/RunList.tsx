@@ -5,6 +5,8 @@ import { clockTime, flowsOf, groupRuns, isActive, matchesRun, roundName, runDura
 import { RUN_STATUSES, type Period, type RunsFilter, type RunStatusFilter } from "../lib/route.ts"
 import type { RunSummary } from "../lib/runLog.ts"
 import { formatDuration } from "../lib/duration.ts"
+import type { NeedsYouItem } from "../lib/needsYou.ts"
+import { NeedsYouSection } from "./NeedsYou.tsx"
 import { RetryButton } from "./RetryButton.tsx"
 import { SpendMeter } from "./SpendMeter.tsx"
 import { StopRunButton } from "./StopRunButton.tsx"
@@ -33,12 +35,15 @@ export type RunListProps = {
   more?: boolean
   loadingMore?: boolean
   onMore?: () => void
+  // Failed and waiting Runs for the Needs you section pinned at the top; left out, there is none.
+  needsYou?: NeedsYouItem[]
+  onDismiss?: (runId: string) => Promise<void>
 }
 
 const PAGE = 50
 
 // The Runs page's left column: in progress first, then ended.
-export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter, onFilter, ticked = [], onTick, comparing = false, onCompare, header, more = false, loadingMore = false, onMore }: RunListProps) {
+export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter, onFilter, ticked = [], onTick, comparing = false, onCompare, header, more = false, loadingMore = false, onMore, needsYou = [], onDismiss = async () => {} }: RunListProps) {
   const { flow = "", ending, days, find, status } = filter ?? {}
   const narrowed = Boolean(flow || ending || find || status?.length || (days && days !== "all"))
   const [limit, setLimit] = useState(PAGE)
@@ -113,6 +118,7 @@ export function RunList({ runs, flowNames, selected, onSelect, onStopped, filter
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
+          <NeedsYouSection items={needsYou} now={now} onSelect={onSelect} onDismiss={onDismiss} />
           {(active.length > 0 || !narrowed) && (
             <Section title="In progress" count={active.length}>
               {active.length ? <ul>{active.map(row)}</ul> : <p className="px-3 pb-2 text-sm text-base-content/50">No Runs in progress</p>}

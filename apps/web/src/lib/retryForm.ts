@@ -2,9 +2,13 @@ import { RETRY_TYPES, RUN_SOURCE, isFailure, type Flow } from "@fl0/graph"
 import type { RunEventView } from "./runLog.ts"
 
 // What GET /api/runs/:id/retry answers: where a retry would start, and why one can't yet.
-// limitEdge is the Edge whose maxTraversals stopped the Run, when one did.
+// limitEdge is the Edge whose maxTraversals stopped the Run, when one did; spentEdge the loop Edge that ran out before it ended failed.
+// cause and pr are what went wrong and the Run's pull request, as the server reads them for Needs you too.
 // keptBy is the server's count for each Node it could start from, cut as the engine cuts, through loops, parallel branches and earlier retries.
-export type RetryInfo = { retryable: boolean; from?: string; kept?: number; keptBy?: Record<string, number>; needs?: "budget"; limitEdge?: string; reason?: string }
+export type RetryInfo = { retryable: boolean; from?: string; kept?: number; keptBy?: Record<string, number>; needs?: "budget"; limitEdge?: string; spentEdge?: string; reason?: string; cause?: Cause; causeText?: string; pr?: string }
+
+// What went wrong, as Needs you and the What went wrong panel sort it: each fills the Retry form in its own way.
+export type Cause = "out-of-tries" | "budget" | "merge-conflict" | "other"
 
 // The parts of GET /api/runs/:id/limits the form reads.
 export type RetryLimits = {
@@ -43,7 +47,7 @@ const RETRYABLE = new Set(["failed", "stuck", "stopped"])
 export const canRetry = (status: string) => RETRYABLE.has(status)
 
 // The form's defaults and its checks, from the Run's events, its Flow, its limits and the server's answer.
-export function retryForm({ retry, events, flow, limits }: { retry: RetryInfo; events: RunEventView[]; flow: Flow; limits: RetryLimits }): RetryForm {
+export function retryForm({ retry, events, flow, limits, preset }: { retry: RetryInfo; events: RunEventView[]; flow: Flow; limits: RetryLimits; preset?: Cause }): RetryForm {
   const labelOf = (id: string) => flow.nodes.find(n => n.id === id)?.label || id
   const firstStart = new Map<string, number>()
   for (const e of events) if (e.kind === "node.started" && e.nodeId && !firstStart.has(e.nodeId)) firstStart.set(e.nodeId, e.seq)
@@ -54,7 +58,7 @@ export function retryForm({ retry, events, flow, limits }: { retry: RetryInfo; e
   const spentUsd = limits.spentUsd
   const budgetRequired = retry.needs === "budget"
   // A budget stop needs more to spend, so the form starts half as much again above what is in force.
-  const budgetUsd = budgetRequired ? Math.ceil(Math.max(limits.budget.usd, spentUsd) * 1.5) : limits.budget.usd
+  const budgetUsd = budgetRequired || preset === "budget" ? Math.ceil(Math.max(limits.budget.usd, spentUsd) * 1.5) : limits.budget.usd
 
   const kept = (id: string) => retry.keptBy?.[id] ?? (id === retry.from ? retry.kept : undefined) ?? 0
 
@@ -62,8 +66,8 @@ export function retryForm({ retry, events, flow, limits }: { retry: RetryInfo; e
     startedNodes: [from, ...started.filter(id => id !== from)].filter(Boolean).map(id => ({ id, label: labelOf(id) })),
     from,
     ...(retry.from && { defaultFrom: retry.from }),
-    fromNote: retry.limitEdge ? "where the limit stopped it" : "where it stopped",
-    countsNote: retry.limitEdge ? "Edge counts start again from 0" : null,
+    fromNote: retry.limitEdge ? "where the limit stopped it" : retry.spentEdge ? "the Decision that ran out of rounds" : "where it stopped",
+    countsNote: retry.limitEdge || retry.spentEdge ? "Edge counts start again from 0" : null,
     spentUsd,
     currentBudgetUsd: limits.budget.usd,
     budgetUsd,

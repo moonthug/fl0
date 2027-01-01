@@ -1,3 +1,4 @@
+import type { NeedsYouItem } from "./needsYou.ts"
 import type { ChangedTrigger, Flow, FlowSuggestEvent, FlowSuggestRequest, HumanAnswer, Issue, OutputCatalog, SubflowOutput, SuggestRequest, TriggerInput } from "@fl0/graph"
 import { readNdjson } from "./flowSuggest.ts"
 import type { RetryInfo } from "./retryForm.ts"
@@ -304,6 +305,14 @@ export type AgentSlotHolder = { runId: string; flowId: string; nodeId: string; p
 export type AgentSlotsInUse = { inUse: number; max?: number; byProvider: Record<string, { inUse: number; max?: number }>; holders: AgentSlotHolder[]; queued: AgentSlotHolder[] }
 
 export const api = {
+  needsYou: () => getJson<NeedsYouItem[]>("/api/needs-you"),
+  // undo takes a dismissal back; finishedAt is the ending dismissed, which the server refuses once the Run has ended again.
+  dismiss: async (runId: string, { undo = false, finishedAt }: { undo?: boolean; finishedAt?: string } = {}) => {
+    const res = await fetch(`/api/runs/${encodeURIComponent(runId)}/dismiss`, { method: undo ? "DELETE" : "POST", ...(finishedAt && { body: JSON.stringify({ finishedAt }), headers: { "content-type": "application/json" } }) })
+    if (res.ok) return
+    const body = (await res.json().catch(() => ({}))) as { error?: string }
+    throw new Error(body.error ?? `dismiss failed: ${res.status}`)
+  },
   agentSlots: () => getJson<AgentSlotsInUse>("/api/agents/slots"),
   versions: (id: string, cursor?: string) => getJson<Page<VersionSummary>>(`/api/flows/${encodeURIComponent(id)}/versions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ""}`),
   scorecard: (id: string, { last, merged }: { last: number; merged: boolean }) =>

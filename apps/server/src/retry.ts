@@ -1,6 +1,7 @@
 import type { SqliteEventLog } from "@fl0/db"
 import { RunState, retryableOf, type Retryable } from "@fl0/engine"
 import { limitChangeOf, limitProblem, resolveRun, type LimitChange, type Resolved } from "./limits.ts"
+import { whatWentWrong, type Cause } from "./needs-you.ts"
 import type { FlowLoader, HumanWaits } from "./waiting.ts"
 
 // noCache: every `cache: "tree"` Node runs its command from the retry on.
@@ -43,13 +44,16 @@ export async function readRetryable(
   log: SqliteEventLog,
   load: FlowLoader,
   ref: string,
-): Promise<{ kind: "found"; runId: string; retryable: Retryable; keptBy: Record<string, number> } | RetryOutcome> {
+): Promise<{ kind: "found"; runId: string; retryable: Retryable; keptBy: Record<string, number>; cause: Cause; causeText: string; pr?: string } | RetryOutcome> {
   const found = await stateOf(log, load, ref)
   if (!("state" in found)) return found
   const { state } = found
   const keptBy = Object.fromEntries([...state.startedNodes()].map(id => [id, state.keptCount(id)]))
 
-  return { kind: "found", runId: found.run.id, retryable: retryableOf(state), keptBy }
+  // What went wrong as Needs you reads it, so the Run's panel shows the same cause and main action as its row.
+  const { cause, causeText, pr } = whatWentWrong(state, found.run.reason)
+
+  return { kind: "found", runId: found.run.id, retryable: retryableOf(state), keptBy, cause, causeText, ...(pr && { pr }) }
 }
 
 // A retry from a request body, or why it isn't one; the limits themselves are checked by limitProblem.
@@ -63,11 +67,13 @@ export function retryAskOf(body: { from?: unknown; budgetUsd?: unknown; nodes?: 
 }
 
 // run 4eb6a602: retrying from code-review · budget $13 → $20 · 6 Nodes kept, then what the retry doesn't undo.
-export function formatRetry({ runId, from, kept, budget }: Pick<Started, "runId" | "from" | "kept" | "budget">): string {
+export function formatRetry({ runId, from, kept, budget, limitEdge, spentEdge }: Pick<Started, "runId" | "from" | "kept" | "budget" | "limitEdge" | "spentEdge">): string {
   const parts = [`retrying from ${from}`, ...(budget.before !== budget.after ? [`budget $${budget.before} → $${budget.after}`] : []), `${kept} Node${kept === 1 ? "" : "s"} kept`]
 
   return [
     `run ${short(runId)}: ${parts.join(" · ")}`,
+    ...(spentEdge ? [`From ${from}: ${spentEdge} ran out of rounds there, and Edge counts start again from 0.`] : []),
+    ...(limitEdge ? [`From ${from}: where ${limitEdge} reached its limit, and Edge counts start again from 0.`] : []),
     `Not undone: whatever the Flow's failure path already did, such as a comment on a PR or a ticket moved. A store Node from ${from} onward acts again.`,
   ].join("\n")
 }
