@@ -48,10 +48,12 @@ export type RunEvent =
   // The finished Run goes on from Node `from`: it and what ran after it are as if never run (ADR 0015). by is who retried it; key is the store Node visit that asked, when a Flow did.
   // noCache: from here on every `cache: "tree"` Node runs its command, as `fl0 retry --no-cache` asks.
   | { kind: "run.retried"; runId: string; from: string; by: string; key?: string; noCache?: true }
-  // `inherited`: a child Run's, taken from its parent, which alone closes it.
-  | { kind: "workspace.opened"; runId: string; workspace: Workspace; inherited?: true }
+  // `inherited`: a child Run's, taken from its parent, which alone closes it. `stack`: the blocker's branch it is built on, and that branch's head then.
+  | { kind: "workspace.opened"; runId: string; workspace: Workspace; inherited?: true; stack?: Stack }
   | { kind: "workspace.removed"; runId: string; path: string }
   | { kind: "workspace.kept"; runId: string; path: string; reason: string }
+
+export type Stack = { on: string; pr: number; branch: string; sha: string }
 
 export type Stamped<E extends RunEvent = RunEvent> = E & { seq: number; at: string }
 

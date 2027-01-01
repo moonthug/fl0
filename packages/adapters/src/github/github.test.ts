@@ -153,6 +153,23 @@ describe("openPullRequest", () => {
     ])
   })
 
+  it.each([
+    ["the blocker's branch it stacks on", "fl0/FL0-1", "fl0/FL0-1"],
+    ["main when base is left empty, as an unstacked ticket's Run renders it", "", "main"],
+  ])("opens the PR against %s", async (_, base, sent) => {
+    const { github, calls } = adapter([
+      ["pr list", ok([])],
+      ["api repos/acme/widgets/compare", ok({ ahead_by: 1 })],
+      ["pr create", ok("https://github.com/acme/widgets/pull/43\n")],
+    ])
+
+    await runOp(github, "openPullRequest", { head: "fl0/FL0-2", base, title: "t" })
+
+    const args = calls.find(c => c.args[1] === "create")!.args
+    expect(args[args.indexOf("--base") + 1]).toBe(sent)
+    expect(calls.find(c => c.args.join(" ").includes("/compare/"))!.args.join(" ")).toContain(`/compare/${encodeURIComponent(sent)}...`)
+  })
+
   it("returns the PR already open for the branch, so a retried node doesn't fail", async () => {
     const existing = { number: 7, title: "t", url: "https://github.com/acme/widgets/pull/7", headRefName: "b", baseRefName: "main", state: "OPEN", isDraft: false, author: { login: "a" } }
     const { github, calls } = adapter([["pr list", ok([existing])]])

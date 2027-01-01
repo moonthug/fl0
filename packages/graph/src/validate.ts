@@ -614,9 +614,9 @@ function plainPaths(node: unknown): string[][] {
 function checkBranch({ workspace }: Flow): Issue[] {
   if (workspace.type !== "worktree") return []
 
-  return templateRefs(workspace.branch)
+  return (["branch", "base"] as const).flatMap(field => templateRefs(workspace[field] ?? "")
     .filter(ref => !isBranchRef(ref))
-    .map(ref => ({ path: "workspace.branch", message: `a branch can only use {{trigger.…}} and {{run.id}}, not {{${ref}}}` }))
+    .map(ref => ({ path: `workspace.${field}`, message: `a branch can only use {{trigger.…}} and {{run.id}}, not {{${ref}}}` })))
 }
 
 // A Run is named as it starts, so its title reads what a branch can, and a field no trigger declares would always be blank.
