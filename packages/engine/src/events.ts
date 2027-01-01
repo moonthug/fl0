@@ -75,7 +75,8 @@ export interface EventLog {
   append(event: RunEvent): Stamped
   // Looks across Runs for a reusable attempt; a log without it offers only the asking Run's own.
   cacheHit?(query: CacheQuery): CacheHit | undefined
-  read(runId: string): Stamped[]
+  // afterSeq leaves out Events up to and including it, so a follower reads only what is new.
+  read(runId: string, afterSeq?: number): Stamped[]
   // The run.started of every child Run a Run's subflow nodes started, oldest first.
   children(runId: string): Stamped<Extract<RunEvent, { kind: "run.started" }>>[]
   subscribe(runId: string, listener: Listener): () => void
@@ -110,8 +111,8 @@ export class MemoryEventLog implements EventLog {
     return stamped
   }
 
-  read(runId: string): Stamped[] {
-    return this.events.filter(e => e.runId === runId)
+  read(runId: string, afterSeq = 0): Stamped[] {
+    return this.events.filter(e => e.runId === runId && e.seq > afterSeq)
   }
 
   cacheHit(q: CacheQuery): CacheHit | undefined {

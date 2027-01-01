@@ -99,11 +99,12 @@ export class SqliteEventLog implements EventLog {
     return stamped
   }
 
-  read(runId: string): Stamped[] {
+  // Read down the (run_id, seq) index, so a follower asking after a seq reads only the new rows.
+  read(runId: string, afterSeq?: number): Stamped[] {
     return this.db
       .select()
       .from(events)
-      .where(eq(events.runId, runId))
+      .where(and(eq(events.runId, runId), afterSeq === undefined ? undefined : gt(events.seq, afterSeq)))
       .orderBy(asc(events.seq))
       .all()
       .map(row => ({ ...(row.payload as RunEvent), seq: row.seq, at: row.at }))

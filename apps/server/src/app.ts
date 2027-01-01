@@ -585,7 +585,7 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
   return app
 }
 
-// The app plus /ws/runs/:id, which replays a run's events, streams new ones and closes after run.finished.
+// The app plus /ws/runs/:id, which replays a run's events, streams new ones, those other processes such as fl0 watch write too, and closes after run.finished.
 export function createServer(deps: AppDeps): { app: Hono; injectWebSocket: NodeWebSocket["injectWebSocket"] } {
   const app = createApp(deps)
   const { injectWebSocket, upgradeWebSocket } = createNodeWebSocket({ app })
@@ -595,28 +595,55 @@ export function createServer(deps: AppDeps): { app: Hono; injectWebSocket: NodeW
   app.get("/ws/runs/:id", upgradeWebSocket(c => {
     const runId = c.req.param("id")!
     let unsubscribe = () => {}
+    let timer: ReturnType<typeof setInterval> | undefined
+    let closed = false
+    const stop = () => {
+      closed = true
+      unsubscribe()
+      clearInterval(timer)
+    }
 
     return {
       onOpen: (_event, ws) => {
         if (!log) return ws.close(1011, "no engine")
 
-        // Read and subscribe in one tick, so no event falls between them.
         const past = log.read(runId)
         if (!past.length) return ws.close(4404, "no such run")
         // A run.finished from before a retry is replayed but doesn't end the socket (ADR 0015).
-        const end = endOf(past)
         const retried = past.findLast(e => e.kind === "run.retried")?.seq ?? 0
+        // Every Event is sent in seq order, once: seq is one counter over all Runs, committed one write at a time.
+        let last = 0
         const send = (e: Stamped) => {
+          if (closed || e.seq <= last) return
           ws.send(JSON.stringify(maskDeep(e, mask)))
+          last = e.seq
           if (e.kind === "run.finished" && e.seq > retried) {
-            unsubscribe()
+            stop()
             ws.close(1000, "run finished")
           }
         }
-        if (!end) unsubscribe = log.subscribe(runId, send)
+        // Reads the database, not the Event notified, so one another process committed just before ours isn't skipped.
+        const pull = () => {
+          if (closed) return
+          try {
+            log.read(runId, last).forEach(send)
+          } catch (err) {
+            // A failed read would otherwise throw from the timer or listener and end the whole server; it ends only this socket.
+            stop()
+            console.error(`/ws/runs/${runId}: ${(err as Error).message}`)
+            ws.close(1011, "could not read the run")
+          }
+        }
+
         past.forEach(send)
+        if (closed || endOf(past)) return stop()
+        // Our own Events arrive at once; another process's within followMs, as SqliteEventLog notifies only its own process.
+        unsubscribe = log.subscribe(runId, () => pull())
+        timer = setInterval(pull, deps.followMs ?? 1000)
+        // Catches what was written between the first read and the subscribe.
+        pull()
       },
-      onClose: () => unsubscribe(),
+      onClose: () => stop(),
     }
   }))
 
