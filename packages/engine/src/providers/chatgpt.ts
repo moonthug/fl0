@@ -244,7 +244,8 @@ const GIT_READERS = new Set(["log", "diff", "show", "status", "blame", "grep", "
 
 // A command a reader may run: each part a known reader with no redirect, substitution or flag that writes; separators inside quotes or escaped don't split it.
 export function isReadOnly(command: string): boolean {
-  if (/[>`]|\$\(|<\(/.test(command)) return false
+  // `$'…'` lets `\'` stay inside the quotes, which parts() doesn't follow, so it is refused outright.
+  if (/[>`]|\$\(|<\(|\$'/.test(command)) return false
 
   const split = parts(command)
   if (!split) return false

@@ -374,6 +374,7 @@ describe("isReadOnly", () => {
     `rg "a|b src`,
     `rg 'a;b src`,
     `rg 'a\\' ; rm b`,
+    `echo $'\\'' ; rm b ; '\\'`,
     `"rm" b`,
     `sed -i s/a/b/ f`,
     `find . -delete`,
