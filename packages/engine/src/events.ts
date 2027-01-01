@@ -53,6 +53,7 @@ export type RunEvent =
   | { kind: "workspace.removed"; runId: string; path: string }
   | { kind: "workspace.kept"; runId: string; path: string; reason: string }
 
+// A stacked Run's blocker, on its workspace.opened rather than run.started, which is logged before the head SHA is known: the Run header and Runs list read it there.
 export type Stack = { on: string; pr: number; branch: string; sha: string }
 
 export type Stamped<E extends RunEvent = RunEvent> = E & { seq: number; at: string }
