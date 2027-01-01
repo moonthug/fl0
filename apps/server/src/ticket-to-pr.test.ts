@@ -21,6 +21,17 @@ const ok = (value: unknown): GhResult => ({ exitCode: 0, stdout: typeof value ==
 
 type Posted = { name: string; body: string; commit: string; comments: { path: string; line: number; body: string }[] }
 
+// The code review and ChatGPT's run side by side, so either may post first: the history with the code review's put first.
+function codeReviewFirst(history: string[]): string[] {
+  const ordered = [...history]
+  for (let i = 1; i < ordered.length; i++) {
+    const [before, after] = [ordered[i - 1]!, ordered[i]!]
+    if (before.endsWith(": Second opinion (ChatGPT)") && after.endsWith(": Code and tests")) ordered.splice(i - 1, 2, after, before)
+  }
+
+  return ordered
+}
+
 // The ticket's pull request as GitHub would hold it, so a test can read what a person sees and in what order it happened.
 type Earlier = { reviews: Posted[]; comments: PrComment[] }
 type PrComment = { id: number; body: string; in_reply_to_id?: number; pull_request_review_id?: number; path?: string; line?: number }
@@ -324,7 +335,7 @@ describe("fl0-ticket-to-pr", () => {
     const { pull, visits, done } = setup({ triage: clear, build: built, ...reviewers })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(pull.history.slice(0, 5)).toEqual(["open draft", "Approved: Against the ticket", "Approved: Code and tests", "Approved: Second opinion (ChatGPT)", "ready"])
+    expect(codeReviewFirst(pull.history).slice(0, 5)).toEqual(["open draft", "Approved: Against the ticket", "Approved: Code and tests", "Approved: Second opinion (ChatGPT)", "ready"])
     expect(pull.history).toHaveLength(6)
     expect(pull.history).toContain("ask moonthug")
     expect(pull.reviews.map(r => r.commit)).toEqual([pull.sha(), pull.sha(), pull.sha()])
@@ -339,15 +350,16 @@ describe("fl0-ticket-to-pr", () => {
       { file: "apps/server/src/cli.ts", line: 90, body: "This caller breaks" },
       { file: "apps/server/src/cli.ts", line: 3, body: "Not fixed this time" },
     ]
-    const build = (n: number) => ({ ...built(), fixed: n === 1 ? [] : ["c900", "r2-1"] })
+    const codeReview = () => pull.reviews.findIndex(r => r.name === "Code and tests")
+    const build = (n: number) => ({ ...built(), fixed: n === 1 ? [] : ["c900", `r${codeReview() + 1}-1`] })
     const { pull, prompts, ghCalls, visits, done } = setup({ triage: clear, build, ...reviewers, "code-review": (n: number) => (n === 1 ? { approved: false, findings, summary: "Not yet." } : approve()) })
 
     expect(await done).toMatchObject({ status: "succeeded" })
-    expect(pull.history.slice(0, 10)).toEqual([
+    expect(codeReviewFirst(pull.history).slice(0, 10)).toEqual([
       "open draft", "Approved: Against the ticket", "Changes needed: Code and tests", "Approved: Second opinion (ChatGPT)",
       "reply", "Approved: Against the ticket", "Approved: Code and tests", "Approved: Second opinion (ChatGPT)", "ready", expect.anything(),
     ])
-    const rejected = pull.reviews[1]!
+    const rejected = pull.reviews[codeReview()]!
     expect(rejected.comments.map(c => [c.path, c.line])).toEqual([["apps/server/src/cli.ts", 2], ["apps/server/src/cli.ts", 3]])
     expect(rejected.body).toContain("**1.** `apps/server/src/cli.ts` line 90: This caller breaks")
     expect(pull.pushes).toBe(2)
@@ -355,7 +367,7 @@ describe("fl0-ticket-to-pr", () => {
     expect(pull.reviews.at(-1)!.commit).toBe("2".repeat(40))
     expect(pull.replies()).toEqual([[900, `Fixed in ${"2".repeat(40)}.`]])
     expect(pull.conversation).toEqual([expect.stringContaining(`Fixed in ${"2".repeat(40)}:\n\n- finding 1 of`)])
-    for (const id of ["c900", "r2-1", "c901"]) expect(prompts.build![1]).toContain(`"id":"${id}"`)
+    for (const id of ["c900", `r${codeReview() + 1}-1`, "c901"]) expect(prompts.build![1]).toContain(`"id":"${id}"`)
     expect(ghCalls.filter(c => c[1] === "create")).toHaveLength(1)
     expect(visits).toMatchObject({ build: 2, gates: 2 })
   })
@@ -396,7 +408,7 @@ describe("fl0-ticket-to-pr", () => {
 
     expect(await done).toMatchObject({ status: "succeeded" })
     expect(visits).toMatchObject({ build: 1, "gpt-review": 1 })
-    expect(pull.history.slice(0, 5)).toEqual(["open draft", "Approved: Against the ticket", "Approved: Code and tests", "Changes needed: Second opinion (ChatGPT)", "ready"])
+    expect(codeReviewFirst(pull.history).slice(0, 5)).toEqual(["open draft", "Approved: Against the ticket", "Approved: Code and tests", "Changes needed: Second opinion (ChatGPT)", "ready"])
     expect(prompts.build![0]).toContain("Second opinion (ChatGPT), advisory")
   })
 
@@ -437,7 +449,7 @@ describe("fl0-ticket-to-pr", () => {
     }
     for (const id of ["score", "review", "code-review"]) expect(prompts[id]![0]).toContain("git diff --cached $(git merge-base HEAD origin/main)")
     expect(ghCalls.some(c => c[0] === "pr" && c[1] === "create")).toBe(false)
-    expect(pull.history.slice(0, 5)).toEqual(["draft", "Approved: Against the ticket", "Approved: Code and tests", "Approved: Second opinion (ChatGPT)", "ready"])
+    expect(codeReviewFirst(pull.history).slice(0, 5)).toEqual(["draft", "Approved: Against the ticket", "Approved: Code and tests", "Approved: Second opinion (ChatGPT)", "ready"])
     expect(pull.history).toContain("ask moonthug")
     expect(pull.body).toMatch(/^Add --quiet to fl0 run/)
   })
