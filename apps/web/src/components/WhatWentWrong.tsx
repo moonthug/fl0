@@ -11,7 +11,7 @@ const HEADINGS = { "out-of-tries": "Out of tries", budget: "Budget spent", "merg
 
 type Props = { run: RunSummary; events: RunEventView[]; flow: Flow; retry?: RetryInfo }
 
-// At the top of a failed Run, above its Logs: what went wrong and where, the path it took, what is still open, then the Retry form and the actions, main first.
+// At the top of a failed Run, or one stopped on its budget, above its Logs: what went wrong and where, the path it took, what is still open, then the Retry form and the actions, main first.
 export function WhatWentWrong({ run, events, flow, retry: given }: Props) {
   const [retry, setRetry] = useState<RetryInfo | undefined>(given)
   const [dismissed, setDismissed] = useState(false)
@@ -24,6 +24,8 @@ export function WhatWentWrong({ run, events, flow, retry: given }: Props) {
   }, [run.id, given])
 
   const cause = causeOf(retry ?? { retryable: false }, run.reason)
+  // A stopped Run is shown only once the server says its budget ran out, as Needs you lists it; one a person stopped is theirs already.
+  const budgetStop = run.status === "stopped" && retry?.needs === "budget"
   const pr = prOf(events)
   const { main, also } = actionsFor(cause, Boolean(pr))
   const path = pathOf(events)
@@ -42,6 +44,8 @@ export function WhatWentWrong({ run, events, flow, retry: given }: Props) {
   // The form's own send button is the retry action; the others follow it, in the table's order.
   const retryAction = [main, ...also].find(a => a.kind === "retry")
   const rest = [main, ...also].filter(a => a.kind !== "retry")
+
+  if (run.status !== "failed" && !budgetStop) return null
 
   return (
     <section aria-label="What went wrong" className="m-2 flex max-h-[50vh] shrink-0 flex-col gap-3 overflow-y-auto rounded-box border border-error/30 bg-error/5 p-3">

@@ -48,4 +48,13 @@ describe("WhatWentWrong", () => {
     expect(buttons(html({}, events, "merge conflict with main"))).toEqual(["Retry", "Open PR", "Dismiss"])
     expect(buttons(html({}, events, "build: broke"))).toEqual(["Retry", "Dismiss"])
   })
+
+  it("shows for a Run stopped on its budget, sending Add to the budget, and not for one a person stopped", () => {
+    const stopped = { ...run, status: "stopped", reason: "budget spent" }
+    const budget = renderToStaticMarkup(<WhatWentWrong run={stopped} events={events} flow={flow} retry={{ retryable: false, needs: "budget", from: "verdict" }} />)
+    expect(budget).toContain("Budget spent")
+    expect(budget).toContain(`data-preset="budget"`)
+    expect(buttons(budget)[0]).toBe("Add to the budget")
+    expect(renderToStaticMarkup(<WhatWentWrong run={{ ...stopped, reason: "stopped by alex" }} events={events} flow={flow} retry={{ retryable: true, from: "verdict" }} />)).toBe("")
+  })
 })

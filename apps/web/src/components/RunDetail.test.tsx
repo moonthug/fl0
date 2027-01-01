@@ -19,12 +19,13 @@ import { RunLogsTab } from "./RunLogsTab.tsx"
 const runFlow = vi.fn<(id: string) => Promise<RunFlow>>()
 const limits = vi.fn<(id: string) => Promise<LimitsInForce>>()
 const answer = vi.fn()
+const retryInfo = vi.fn<() => Record<string, unknown>>(() => ({ retryable: true, from: "build" }))
 const setLimits = vi.fn<(id: string, change: LimitChange) => Promise<SetLimitsResult>>()
 vi.mock("../lib/api.ts", () => ({
   api: {
     runFlow: (id: string) => runFlow(id),
     catalog: () => new Promise(() => {}),
-    retryInfo: () => Promise.resolve({ retryable: true, from: "build" }),
+    retryInfo: () => Promise.resolve(retryInfo()),
     run: () => new Promise(() => {}),
     limits: (id: string) => limits(id),
     answer: (...args: unknown[]) => answer(...args),
@@ -154,6 +155,22 @@ const row = (id: string) => host.querySelector<HTMLElement>(`li[data-node="${id}
 const failedRun = () => send({ kind: "run.started" }, { kind: "node.started", nodeId: "plan" }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1 }, { kind: "node.started", nodeId: "build" }, { kind: "node.failed", nodeId: "build", error: "tests red" }, { kind: "run.finished", status: "failed" })
 
 describe("RunDetail", () => {
+  it("shows no What went wrong on a Run that succeeded", async () => {
+    await mount(undefined, { status: "succeeded" })
+    send({ kind: "run.started" }, { kind: "run.finished", status: "succeeded" })
+    await act(async () => {})
+    expect(host.querySelector('section[aria-label="What went wrong"]')).toBeNull()
+  })
+
+  it("opens a Run stopped on its budget on What went wrong, sending Add to the budget", async () => {
+    retryInfo.mockReturnValueOnce({ retryable: false, needs: "budget", from: "build" })
+    await mount(undefined, { status: "stopped" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "build" }, { kind: "run.finished", status: "stopped", reason: "budget spent" })
+    await act(async () => {})
+    const panel = host.querySelector('section[aria-label="What went wrong"]')
+    expect(panel?.textContent).toContain("Budget spent")
+  })
+
   it("opens a failed Run on What went wrong, above its Logs", async () => {
     await mount()
     const panel = host.querySelector('section[aria-label="What went wrong"]')
