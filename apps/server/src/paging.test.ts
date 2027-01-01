@@ -194,7 +194,7 @@ describe("GET /api/logs", () => {
 describe("GET /api/flows/:id/versions", () => {
   type Versions = { items: { version: number; runs: number }[]; next?: string }
   const nodes = [{ type: "trigger", id: "start", label: "Go", source: "manual", x: 0, y: 0 }, { type: "end", id: "done", label: "Done", x: 200, y: 0 }]
-  const see = (version: number) => versions.see(Flow.parse({ id: "demo", version, name: `Demo v${version}`, policy: { budgetUsd: 1 }, nodes, edges: [{ id: "start-done", from: "start", to: "done" }] }), { source: "canvas" })
+  const see = (version: number) => versions.see(Flow.parse({ id: "demo", version, name: `Demo v${version}`, policy: { budgetUsd: 1 }, nodes, edges: [{ id: "start-done", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }] }), { source: "canvas" })
   const numbers = (page: Versions) => page.items.map(v => v.version)
 
   it("pages the history newest first, with each version's Runs, to a last page with no next", async () => {

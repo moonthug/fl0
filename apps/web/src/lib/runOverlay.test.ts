@@ -316,8 +316,8 @@ describe("overlayAfterRetries", () => {
   const flow = {
     nodes: [{ id: "t", type: "trigger" }, { id: "a", type: "script" }, { id: "b", type: "agent" }, { id: "c", type: "agent" }, { id: "notify", type: "script" }],
     edges: [
-      { id: "t-a", from: "t", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" },
-      { id: "err", from: "run", to: "notify", port: "failure" },
+      { id: "t-a", from: { node: "t", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } },
+      { id: "err", from: { node: "run", port: "failure" }, to: { node: "notify", port: "in" } },
     ],
   } as unknown as Flow
 

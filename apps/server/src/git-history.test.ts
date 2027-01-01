@@ -14,7 +14,7 @@ const bugFix = (version: number, prompt: string) => ({
     { id: "fix", type: "agent", label: "Fix", prompt, output: {}, x: 200, y: 0 },
     { id: "done", type: "end", label: "Done", x: 400, y: 0 },
   ],
-  edges: [{ id: "s-f", from: "start", to: "fix" }, { id: "f-d", from: "fix", to: "done" }],
+  edges: [{ id: "s-f", from: { node: "start", port: "out" }, to: { node: "fix", port: "in" } }, { id: "f-d", from: { node: "fix", port: "out" }, to: { node: "done", port: "in" } }],
 })
 
 // A repo of its own with a Flow file, committed at fixed times so savedAt can be checked.

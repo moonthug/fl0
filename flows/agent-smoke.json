@@ -96,35 +96,60 @@
   "edges": [
     {
       "id": "s-r",
-      "from": "start",
-      "to": "remember",
-      "port": "out"
+      "from": {
+        "node": "start",
+        "port": "out"
+      },
+      "to": {
+        "node": "remember",
+        "port": "in"
+      }
     },
     {
       "id": "r-seen",
-      "from": "remember",
-      "to": "seen",
-      "port": "out"
+      "from": {
+        "node": "remember",
+        "port": "out"
+      },
+      "to": {
+        "node": "seen",
+        "port": "in"
+      }
     },
     {
       "id": "again",
-      "from": "seen",
-      "to": "remember",
+      "from": {
+        "node": "seen",
+        "port": "no"
+      },
+      "to": {
+        "node": "remember",
+        "port": "in"
+      },
       "maxTraversals": 1,
-      "label": "ask again",
-      "port": "no"
+      "label": "ask again"
     },
     {
       "id": "r-d",
-      "from": "seen",
-      "to": "done",
-      "port": "yes"
+      "from": {
+        "node": "seen",
+        "port": "yes"
+      },
+      "to": {
+        "node": "done",
+        "port": "in"
+      }
     },
     {
       "id": "done-end",
-      "from": "done",
-      "to": "end",
-      "port": "out"
+      "from": {
+        "node": "done",
+        "port": "out"
+      },
+      "to": {
+        "node": "end",
+        "port": "in"
+      }
     }
   ]
 }

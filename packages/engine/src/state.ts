@@ -172,7 +172,7 @@ export class RunState {
   unsettled(): Of<"node.finished" | "node.failed" | "node.timed-out" | "node.answered">[] {
     const last = new Map<string, Stamped>()
     for (const e of this.view) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e)
-    const from = new Map(this.flow.edges.map(e => [e.id, e.from]))
+    const from = new Map(this.flow.edges.map(e => [e.id, e.from.node]))
     const settles = (e: Stamped, nodeId: string) => e.kind === "run.finished" || e.kind === "run.failed-over" || (e.kind === "edge.taken" && from.get(e.edgeId) === nodeId)
 
     // Only a Node's last event can be owed, so an answer its Node finished with, or moved past to a new visit, never is.
@@ -197,7 +197,7 @@ export class RunState {
 
     // A stopped run drops the work it had pending, and runs only its fallback path.
     const lastStart = Math.max(mine.filter(e => e.kind === "node.started").at(-1)?.seq ?? 0, this.failedOver?.seq ?? 0)
-    const incoming = this.flow.edges.filter(e => e.to === node.id)
+    const incoming = this.flow.edges.filter(e => e.to.node === node.id)
     const pending = new Set(
       this.ofKind("edge.taken")
         .filter(e => e.seq > lastStart && incoming.some(edge => edge.id === e.edgeId))
@@ -244,16 +244,16 @@ export class RunState {
     const edge = this.flow.edges.find(e => e.id === spent.edgeId)
     if (!edge) return undefined
     // The Nodes the Decision's way on reached, Edge by Edge; a failed End on another branch isn't this loop's doing.
-    const reached = new Set([edge.from])
+    const reached = new Set([edge.from.node])
     for (const e of between) {
       const taken = e.kind === "edge.taken" ? this.flow.edges.find(f => f.id === e.edgeId) : undefined
-      if (taken && reached.has(taken.from)) reached.add(taken.to)
+      if (taken && reached.has(taken.from.node)) reached.add(taken.to.node)
     }
     const node = (id: string) => this.flow.nodes.find(n => n.id === id)
     const failedEnd = [...reached].some(id => { const n = node(id); return n?.type === "end" && n.outcome === "failed" })
     // A later Decision that had another way to go chose the failure itself; one with a single way out, as a summary, only passes it on.
-    const ways = (id: string) => new Set(this.flow.edges.filter(f => f.from === id && f.on !== "failure").map(f => f.port ?? "")).size
-    const chose = between.some(e => e.kind === "node.finished" && e.nodeId !== edge.from && node(e.nodeId)?.type === "decision" && reached.has(e.nodeId) && ways(e.nodeId) > 1)
+    const ways = (id: string) => new Set(this.flow.edges.filter(f => f.from.node === id && f.on !== "failure").map(f => f.from.port)).size
+    const chose = between.some(e => e.kind === "node.finished" && e.nodeId !== edge.from.node && node(e.nodeId)?.type === "decision" && reached.has(e.nodeId) && ways(e.nodeId) > 1)
 
     return failedEnd && !chose ? edge : undefined
   }
@@ -264,9 +264,9 @@ export class RunState {
     const stop = this.stop()
     if (!stop) return undefined
     const limitEdge = this.limitEdge()
-    if (limitEdge) return limitEdge.to
+    if (limitEdge) return limitEdge.to.node
     const spentEdge = this.spentEdge()
-    if (spentEdge) return spentEdge.from
+    if (spentEdge) return spentEdge.from.node
     const before = new RunState(this.flow, this.runId, this.view.filter(e => e.seq < stop.seq))
     const failures = before.view.filter(e => e.kind === "node.failed" || e.kind === "node.timed-out") as Of<"node.failed" | "node.timed-out">[]
     // Siblings stopped beside a failing Node fail too, after it; the reason names the one that ended the Run.
@@ -300,9 +300,9 @@ function downstreamOf(flow: Flow, from: string): Set<string> {
   while (next.length) {
     const at = next.shift()
     for (const e of flow.edges) {
-      if (e.from !== at || seen.has(e.to)) continue
-      seen.add(e.to)
-      next.push(e.to)
+      if (e.from.node !== at || seen.has(e.to.node)) continue
+      seen.add(e.to.node)
+      next.push(e.to.node)
     }
   }
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import type { Flow } from "@fl0/graph"
+import { Flow } from "@fl0/graph"
 import ticketToPr from "../../../../flows/fl0-ticket-to-pr.json"
 import { LOOP_DROP } from "../edges/loopPath.ts"
 import { runPath, type RunRoute } from "../edges/runPath.ts"
@@ -15,8 +15,8 @@ const flow: Flow = {
     { id: "b", type: "script", label: "B", cmd: ["true"], x: 300, y: 0 },
   ] as Flow["nodes"],
   edges: [
-    { id: "a-b", from: "a", to: "b" },
-    { id: "b-b", from: "b", to: "b", label: "again", maxTraversals: 1 },
+    { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } },
+    { id: "b-b", from: { node: "b", port: "out" }, to: { node: "b", port: "in" }, label: "again", maxTraversals: 1 },
   ],
 }
 
@@ -41,7 +41,7 @@ describe("toFlow", () => {
   })
 
   it("rounds a smoothstep edge's corners at 10px; loop and bend edges round their own", () => {
-    const bent = { ...flow, edges: [...flow.edges, { id: "bent", from: "a", to: "b", points: [{ x: 150, y: 80 }] }] }
+    const bent = { ...flow, edges: [...flow.edges, { id: "bent", from: { node: "a", port: "out" }, to: { node: "b", port: "in" }, points: [{ x: 150, y: 80 }] }] }
     const edges = Object.fromEntries(toFlow(bent).edges.map(e => [e.id, e as { pathOptions?: unknown }]))
 
     expect(edges["a-b"]!.pathOptions).toEqual({ borderRadius: 10 })
@@ -76,9 +76,9 @@ describe("toFlow", () => {
       ...flow,
       nodes: [...flow.nodes, { id: "g", type: "gate", label: "G", cmd: ["true"], x: 0, y: 200 }] as Flow["nodes"],
       edges: [
-        { id: "g-a", from: "g", to: "a", port: "fail", label: "Fail", maxTraversals: 3 },
-        { id: "g-b", from: "g", to: "b", port: "pass", label: "retry" },
-        { id: "a-b", from: "a", to: "b", label: "out" },
+        { id: "g-a", from: { node: "g", port: "fail" }, to: { node: "a", port: "in" }, label: "Fail", maxTraversals: 3 },
+        { id: "g-b", from: { node: "g", port: "pass" }, to: { node: "b", port: "in" }, label: "retry" },
+        { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" }, label: "out" },
       ],
     }
     const labels = Object.fromEntries(toFlow(gated).edges.map(e => [e.id, e.label]))
@@ -124,9 +124,9 @@ describe("toFlow on a decision", () => {
       { id: "ask", type: "script", label: "Ask", cmd: ["true"], ...ask },
     ] as Flow["nodes"],
     edges: [
-      { id: "fix-clear", from: "fix", to: "clear" },
-      { id: "clear-yes", from: "clear", to: "build", port: "yes", label: "yes" },
-      { id: "clear-no", from: "clear", to: "ask", port: "no", label: "no" },
+      { id: "fix-clear", from: { node: "fix", port: "out" }, to: { node: "clear", port: "in" } },
+      { id: "clear-yes", from: { node: "clear", port: "yes" }, to: { node: "build", port: "in" }, label: "yes" },
+      { id: "clear-no", from: { node: "clear", port: "no" }, to: { node: "ask", port: "in" }, label: "no" },
     ],
   })
   const edge = (f: Flow, id: string) => toFlow(f).edges.find(e => e.id === id)!
@@ -183,7 +183,7 @@ describe("toFlow with the run's error edge", () => {
   const failing: Flow = {
     ...flow,
     nodes: [...flow.nodes, trigger],
-    edges: [...flow.edges, { id: "run-b", from: "run", to: "b", port: "error" }],
+    edges: [...flow.edges, { id: "run-b", from: { node: "run", port: "error" }, to: { node: "b", port: "in" } }],
   }
   const markerOf = (f: Flow) => toFlow(f).nodes.find(n => n.id === "run")!
 
@@ -277,7 +277,7 @@ describe("toFlow with the run's error edge", () => {
 
   it("keeps a bent error edge dashed and on its port", () => {
     const points = [{ x: 150, y: 250 }]
-    const bent = { ...failing, edges: failing.edges.map(e => (e.port === "error" ? { ...e, points } : e)) }
+    const bent = { ...failing, edges: failing.edges.map(e => (e.from.port === "error" ? { ...e, points } : e)) }
     const edges = toFlow(bent).edges
 
     expect(edges.find(e => e.id === "run-b")).toMatchObject({ type: "bend", source: "run", targetHandle: "in", className: "edge-failure" })
@@ -294,7 +294,7 @@ describe("toFlow with timeout edges", () => {
   const asking: Flow = {
     ...flow,
     nodes: [...flow.nodes, { id: "ask", type: "human", label: "Ask", channels: [{ type: "ui" }], question: "Ok?", timeoutMin: 5, x: 150, y: 200 }] as Flow["nodes"],
-    edges: [...flow.edges, { id: "ask-b", from: "ask", to: "b" }, { id: "ask-late", from: "ask", to: "b", port: "timeout" }, { id: "ask-back", from: "ask", to: "a", port: "timeout" }],
+    edges: [...flow.edges, { id: "ask-b", from: { node: "ask", port: "answered" }, to: { node: "b", port: "in" } }, { id: "ask-late", from: { node: "ask", port: "timeout" }, to: { node: "b", port: "in" } }, { id: "ask-back", from: { node: "ask", port: "timeout" }, to: { node: "a", port: "in" } }],
   }
   const edge = (id: string) => toFlow(asking).edges.find(e => e.id === id)!
 
@@ -327,14 +327,14 @@ describe("toFlow by port", () => {
       { id: "z", type: "script", label: "Z", cmd: ["true"], x: 1200, y: 300 },
     ] as Flow["nodes"],
     edges: [
-      { id: "pass", from: "g", to: "d", port: "pass" },
-      { id: "fail", from: "g", to: "z", port: "fail" },
-      { id: "yes", from: "d", to: "h", port: "yes" },
-      { id: "no", from: "d", to: "z", port: "no" },
-      { id: "answered", from: "h", to: "a", port: "answered" },
-      { id: "timeout", from: "h", to: "z", port: "timeout" },
-      { id: "out", from: "a", to: "z" },
-      { id: "error", from: "run", to: "z", port: "error" },
+      { id: "pass", from: { node: "g", port: "pass" }, to: { node: "d", port: "in" } },
+      { id: "fail", from: { node: "g", port: "fail" }, to: { node: "z", port: "in" } },
+      { id: "yes", from: { node: "d", port: "yes" }, to: { node: "h", port: "in" } },
+      { id: "no", from: { node: "d", port: "no" }, to: { node: "z", port: "in" } },
+      { id: "answered", from: { node: "h", port: "answered" }, to: { node: "a", port: "in" } },
+      { id: "timeout", from: { node: "h", port: "timeout" }, to: { node: "z", port: "in" } },
+      { id: "out", from: { node: "a", port: "out" }, to: { node: "z", port: "in" } },
+      { id: "error", from: { node: "run", port: "error" }, to: { node: "z", port: "in" } },
     ],
   }
   const edges = toFlow(ported).edges
@@ -356,7 +356,7 @@ describe("toFlow by port", () => {
 
 describe("toFlow with a port its source doesn't have", () => {
   // Validation flags such an edge; the canvas still draws it, so it can be selected and fixed.
-  const moved: Flow = { ...flow, nodes: [...flow.nodes, { id: "g", type: "gate", label: "G", cmd: ["true"], x: 600, y: 0 }] as Flow["nodes"], edges: [{ id: "a-b", from: "a", to: "b", port: "pass" }] }
+  const moved: Flow = { ...flow, nodes: [...flow.nodes, { id: "g", type: "gate", label: "G", cmd: ["true"], x: 600, y: 0 }] as Flow["nodes"], edges: [{ id: "a-b", from: { node: "a", port: "pass" }, to: { node: "b", port: "in" } }] }
 
   it("draws it from the source's default port", () => {
     expect(toFlow(moved).edges[0]).toMatchObject({ sourceHandle: "out", targetHandle: "in" })
@@ -365,7 +365,7 @@ describe("toFlow with a port its source doesn't have", () => {
 
 describe("toFlow's failure edge on fl0-ticket-to-pr", () => {
   // Without the points the Flow's author drew, so the edge takes the route toFlow works out.
-  const real = { ...(ticketToPr as Flow), edges: (ticketToPr as Flow).edges.map(({ points: _, ...e }) => e) } as Flow
+  const real = { ...Flow.parse(ticketToPr), edges: Flow.parse(ticketToPr).edges.map(({ points: _, ...e }) => e) } as Flow
   const { nodes, edges } = toFlow(real)
   const marker = nodes.find(n => n.id === "run")!
   // Each Node's top as the canvas draws it, raised by its shape.
@@ -399,7 +399,7 @@ describe("toFlow's failure edge on fl0-ticket-to-pr", () => {
     const run = segments.find(([a, c]) => a.y === c.y && Math.abs(c.x - a.x) > 200)!
     const y = run[0].y
     const passed = boxes.filter(b => b.x + b.width > Math.min(run[0].x, run[1].x) && b.x < Math.max(run[0].x, run[1].x))
-    const looped = new Set(real.edges.filter(e => e.from === e.to).map(e => e.from))
+    const looped = new Set(real.edges.filter(e => e.from.node === e.to.node).map(e => e.from.node))
 
     for (const b of passed.filter(b => looped.has(b.id))) expect(y).toBeGreaterThan(b.y + b.height + LOOP_DROP)
     expect(y - Math.max(...passed.map(b => b.y + b.height))).toBeLessThanOrEqual(LOOP_DROP + 16)

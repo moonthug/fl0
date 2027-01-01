@@ -155,29 +155,49 @@
   "edges": [
     {
       "id": "start-build",
-      "from": "start",
-      "to": "build",
-      "port": "out"
+      "from": {
+        "node": "start",
+        "port": "out"
+      },
+      "to": {
+        "node": "build",
+        "port": "in"
+      }
     },
     {
       "id": "build-gates",
-      "from": "build",
-      "to": "gates",
-      "port": "out"
+      "from": {
+        "node": "build",
+        "port": "out"
+      },
+      "to": {
+        "node": "gates",
+        "port": "in"
+      }
     },
     {
       "id": "gates-fail",
-      "from": "gates",
-      "to": "build",
-      "port": "fail",
+      "from": {
+        "node": "gates",
+        "port": "fail"
+      },
+      "to": {
+        "node": "build",
+        "port": "in"
+      },
       "maxTraversals": 3,
       "label": "fix the gates"
     },
     {
       "id": "gates-pass",
-      "from": "gates",
-      "to": "end-passed",
-      "port": "pass"
+      "from": {
+        "node": "gates",
+        "port": "pass"
+      },
+      "to": {
+        "node": "end-passed",
+        "port": "in"
+      }
     }
   ],
   "format": 3

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import type { FlowVersions } from "@fl0/db"
-import { edgeKey, Flow, portOf, type FieldChange, type FlowDiff, type FlowEdge, type FlowNode, type TextHunk } from "@fl0/graph"
+import { edgeKey, Flow, type FieldChange, type FlowDiff, type FlowEdge, type FlowNode, type TextHunk } from "@fl0/graph"
 import type { FlowFolder } from "./flows.ts"
 
 // One side of a diff: the Flow, and how the header names it.
@@ -85,9 +85,9 @@ function fieldLines(fields: FieldChange[], indent: string, opts: FormatOptions):
 
 // A decision reads as its question, so its Edges read "approved? no → give-up".
 function edgeName(edge: FlowEdge, flow: Flow): string {
-  const source = flow.nodes.find(n => n.id === edge.from)
+  const source = flow.nodes.find(n => n.id === edge.from.node)
 
-  return `${edge.from}${source?.type === "decision" ? "?" : ""} ${portOf(edge, flow) ?? ""} → ${edge.to}`
+  return `${edge.from.node}${source?.type === "decision" ? "?" : ""} ${edge.from.port} → ${edge.to.node}`
 }
 
 function nodeLine(mark: string, node: FlowNode): string {
@@ -108,7 +108,7 @@ export function formatFlowDiff(id: string, a: Side, b: Side, diff: FlowDiff, opt
     ...diff.nodes.removed.map(n => nodeLine("−", n)),
     ...diff.nodes.changed.flatMap(c => [nodeLine("~", nodeById.get(c.id)!), ...fieldLines(c.fields, FIELD, opts)]),
   ]
-  const changedEdge = (key: string) => b.flow.edges.find(e => edgeKey(e, b.flow) === key.replace(/#\d+$/, ""))!
+  const changedEdge = (key: string) => b.flow.edges.find(e => edgeKey(e) === key.replace(/#\d+$/, ""))!
   const edges = [
     ...diff.edges.added.map(e => `+ ${edgeName(e, b.flow)}`),
     ...diff.edges.removed.map(e => `− ${edgeName(e, a.flow)}`),

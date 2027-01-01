@@ -10,7 +10,7 @@ const ticketToPr = Flow.parse({
     { type: "agent", id: "build", label: "Build", prompt: "go", output: { type: "object" }, ...at },
     { type: "script", id: "check", label: "Check", cmd: ["true"], ...at },
   ],
-  edges: [{ id: "s-b", from: "start", to: "build" }, { id: "b-c", from: "build", to: "check" }],
+  edges: [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "b-c", from: { node: "build", port: "out" }, to: { node: "check", port: "in" } }],
 })
 
 describe("fl0.yaml limits against the Flows folder", () => {

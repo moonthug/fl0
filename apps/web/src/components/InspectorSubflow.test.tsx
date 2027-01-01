@@ -35,7 +35,7 @@ const at = { label: "N", x: 0, y: 0 }
 const parent = Flow.parse({
   id: "parent", name: "Parent", version: 1, policy: { budgetUsd: 1 },
   nodes: [{ id: "start", type: "trigger", source: "manual", ...at }, { id: "review", type: "subflow", label: "Review", flow: "pr-review", input: { dryRun: "true", stale: "x" }, x: 0, y: 0 }],
-  edges: [{ id: "a", from: "start", to: "review" }],
+  edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "review", port: "in" } }],
 })
 
 let draft: FlowDraft

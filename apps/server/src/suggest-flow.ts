@@ -2,7 +2,7 @@ import { tmpdir } from "node:os"
 import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import type { SkillInfo } from "@fl0/engine"
 import {
-  FLOW_FORMAT, FLOW_SUGGEST_LIMITS, FlowFields, FlowSuggestRequest, PORTS, portsOf, RUN_FIELDS, RUN_SOURCE, validateFlow,
+  FLOW_FORMAT, FLOW_SUGGEST_LIMITS, FlowFields, FlowSuggestRequest, IN_PORT, PORTS, portsOf, RUN_FIELDS, RUN_SOURCE, validateFlow,
   type AdapterCatalog, type Flow, type FlowSuggestEvent, type Issue, type JsonSchema, type OutputCatalog, type PortSource,
 } from "@fl0/graph"
 import { z } from "zod"
@@ -150,10 +150,11 @@ const portsText = Object.entries(PORTS)
 // The rules validation enforces, and the ones it can't but a run depends on, in a line each.
 const RULES = [
   "- A Flow has at least one trigger, and nothing leads into a trigger.",
+  `- An edge has two ends, each a node and its port: \`{ "id": "…", "from": { "node": "<id>", "port": "<port>" }, "to": { "node": "<id>", "port": "${IN_PORT}" } }\`. Every node but a trigger has one port in, \`${IN_PORT}\`.`,
   "- Every branch ends in an End node: every node but an End has at least one edge out. An End has no edges out; set `outcome` and, when it fails, a `reason`.",
-  "- An edge leaves on one of its source's ports (below); set `port` on every edge that leaves a gate, decision or human node. No node has an error port.",
+  "- An edge leaves on one of its source's ports (below): set `from.port` on every edge. No node has an error port.",
   "- The port alone routes an edge. Give an edge a `when` only for a further condition, never one that restates its port, such as `output = true` on a decision's yes edge: a judge's output never passes it.",
-  `- The run has one error edge, \`{ "from": "${RUN_SOURCE}", "port": "error" }\`, taken when a node fails after its retries or the run is stopped. Use it at most once, usually to a failed End. Give a flaky node a \`retry\` instead.`,
+  `- The run has one error edge, \`"from": { "node": "${RUN_SOURCE}", "port": "error" }\`, taken when a node fails after its retries or the run is stopped. Use it at most once, usually to a failed End. Give a flaky node a \`retry\` instead.`,
   "- Branch with a decision, not with `when`s on several edges: `expr` for yes or no, `switch` for three or more ways. A switch takes its first case that holds, and every case and `otherwise` needs an edge.",
   "- To try something a few times and then give up, put `maxTraversals` on the edge of the case that loops back: a switch skips a case whose edges are used up, so no case counts tries itself.",
   "- Every loop needs `maxTraversals` on one of its edges, such as a rework loop back to an agent.",
@@ -309,16 +310,20 @@ export const GRID_Y = 220
 type Positioned = { id?: unknown; x?: unknown; y?: unknown }
 type Linked = { from?: unknown; to?: unknown; maxTraversals?: unknown }
 
+// A draft is unchecked, so either end may be anything.
+const nodeAt = (end: unknown): unknown => (isObject(end) ? end.node : undefined)
+
 // Columns by the longest path from a trigger, so it reads left to right before the canvas tidies it; loop edges and the run's error edge don't push a node right.
 export function layOut(nodes: Positioned[], edges: Linked[]): Map<string, { x: number; y: number }> {
   const ids = nodes.map(n => String(n.id))
-  const forward = edges.filter(e => e.from !== RUN_SOURCE && e.maxTraversals === undefined && ids.includes(String(e.from)) && ids.includes(String(e.to)))
+  const links = edges.map(e => ({ from: String(nodeAt(e.from)), to: String(nodeAt(e.to)), limited: e.maxTraversals !== undefined }))
+  const forward = links.filter(e => e.from !== RUN_SOURCE && !e.limited && ids.includes(e.from) && ids.includes(e.to))
   const column = new Map(ids.map(id => [id, 0]))
   // Relaxing once per node is enough on an acyclic graph, and stops on one that isn't.
   for (let i = 0; i < ids.length; i++) {
-    for (const e of forward) column.set(String(e.to), Math.max(column.get(String(e.to))!, column.get(String(e.from))! + 1))
+    for (const e of forward) column.set(e.to, Math.max(column.get(e.to)!, column.get(e.from)! + 1))
   }
-  const fromRunOnly = ids.filter(id => edges.some(e => e.to === id && e.from === RUN_SOURCE) && !forward.some(e => e.to === id))
+  const fromRunOnly = ids.filter(id => links.some(e => e.to === id && e.from === RUN_SOURCE) && !forward.some(e => e.to === id))
   const last = Math.max(0, ...column.values())
   for (const id of fromRunOnly) column.set(id, last)
 
@@ -364,12 +369,12 @@ export function unportedEdges(draft: Record<string, unknown>): Issue[] {
   const sources = new Map(draft.nodes.filter(isObject).map(n => [n.id, n]))
 
   return draft.edges.filter(isObject).flatMap(edge => {
-    const source = sources.get(edge.from)
+    const source = sources.get(nodeAt(edge.from))
     const type = source?.type
     const ports = typeof type === "string" && type in PORTS ? portsOf(source as unknown as PortSource) : []
-    if (edge.port !== undefined || ports.length < 2) return []
+    if ((isObject(edge.from) && edge.from.port !== undefined) || ports.length < 2) return []
 
-    return [{ path: `edges.${edge.id}.port`, message: `edge ${edge.id} leaves a ${type} without a port: set its port to ${ports.map(p => p.id).join(" or ")}` }]
+    return [{ path: `edges.${edge.id}.from.port`, message: `edge ${edge.id} leaves a ${type} without a port: set its from.port to ${ports.map(p => p.id).join(" or ")}` }]
   })
 }
 

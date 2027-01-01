@@ -21,7 +21,7 @@ const flow = Flow.parse({
     { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
     { id: "a", type: "agent", label: "Agent", prompt: "Go", output: { type: "object" }, x: 0, y: 0 },
   ],
-  edges: [{ id: "s-a", from: "start", to: "a" }],
+  edges: [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }],
 })
 
 async function runAgent(query?: QueryFn) {

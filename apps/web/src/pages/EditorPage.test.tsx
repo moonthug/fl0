@@ -74,7 +74,7 @@ describe("EditorPage", () => {
         { id: "end", label: "End", x: 0, y: 0, join: "any", type: "end" },
       // The schema fills in the rest when the page validates it.
       ] as Flow["nodes"],
-      edges: [{ id: "s-p", from: "start", to: "pr" }, { id: "p-s", from: "pr", to: "say" }, { id: "s-e", from: "say", to: "end" }],
+      edges: [{ id: "s-p", from: { node: "start", port: "out" }, to: { node: "pr", port: "in" } }, { id: "p-s", from: { node: "pr", port: "out" }, to: { node: "say", port: "in" } }, { id: "s-e", from: { node: "say", port: "out" }, to: { node: "end", port: "in" } }],
     }
     flow.mockResolvedValueOnce({ ok: true, flow: reads })
     await show("a")
@@ -189,7 +189,7 @@ describe("EditorPage", () => {
   it("counts a required input a subflow Node doesn't give as an issue, as the server would refuse it", async () => {
     const child = { id: "check", name: "Check", ok: true, enabled: true, kind: "subflow", inputs: [{ key: "ticket", type: "string", required: true }], outputs: [] }
     flows.mockImplementation(async () => [...list, child] as typeof list)
-    const parent = { ...flowNamed("a"), nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }, { id: "run", type: "subflow", label: "Run", flow: "check", input: {}, x: 0, y: 0 }], edges: [{ id: "e", from: "start", to: "run" }] } as Flow
+    const parent = { ...flowNamed("a"), nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }, { id: "run", type: "subflow", label: "Run", flow: "check", input: {}, x: 0, y: 0 }], edges: [{ id: "e", from: { node: "start", port: "out" }, to: { node: "run", port: "in" } }] } as Flow
     flow.mockResolvedValueOnce({ ok: true, flow: parent })
     await show("a")
     expect(host.querySelector("[role=alert]")?.textContent).toContain("needs input ticket")

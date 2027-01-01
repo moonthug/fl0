@@ -14,7 +14,7 @@ const at = { x: 0, y: 0 }
 const flow = Flow.parse({
   id: "f", name: "F", version: 1, policy: { budgetUsd: 5 },
   nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "build", type: "script", label: "Build", cmd: ["true"], ...at }, { id: "verdict", type: "decision", label: "What did the reviews say?", mode: "expr", expr: "true", ...at }],
-  edges: [{ id: "s-b", from: "start", to: "build" }, { id: "b-v", from: "build", to: "verdict" }],
+  edges: [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "b-v", from: { node: "build", port: "out" }, to: { node: "verdict", port: "in" } }],
 })
 const ev = (e: Record<string, unknown>, seq: number) => ({ seq, at: "", runId: "r", ...e }) as never
 const events = [

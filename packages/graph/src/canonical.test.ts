@@ -12,7 +12,7 @@ const flow = (version: number, prompt = "Fix it") =>
     version,
     policy: { budgetUsd: 1 },
     nodes: [{ id: "start", type: "trigger", label: "Go", source: "manual", ...at }, { id: "fix", type: "agent", label: "Fix", prompt, output: { type: "object" }, ...at }],
-    edges: [{ id: "s-fix", from: "start", to: "fix" }],
+    edges: [{ id: "s-fix", from: { node: "start", port: "out" }, to: { node: "fix", port: "in" } }],
   })
 
 // The same value with every object's keys in reverse order.

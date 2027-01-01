@@ -133,7 +133,7 @@ describe("a Flow saved with the old one-channel human node", () => {
         { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
         { id: "ask", type: "human", label: "Ask", channel: "telegram", question: "Ok?", timeoutMin: 5, x: 0, y: 0 },
       ],
-      edges: [{ id: "s-a", from: "start", to: "ask" }],
+      edges: [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } }],
     }))
     const ask = result.ok ? result.flow.nodes[1]! : undefined
 

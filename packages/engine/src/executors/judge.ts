@@ -65,7 +65,7 @@ function choicesOf(ctx: RunContext): Choice[] {
   const edges = ctx.edges ?? []
 
   return PORTS.decision
-    .map(port => ({ port: port.id, edges: edges.filter(e => e.port === port.id) }))
+    .map(port => ({ port: port.id, edges: edges.filter(e => e.from.port === port.id) }))
     .filter(c => c.edges.length)
     .map(c => ({ port: c.port, labels: c.edges.flatMap(e => (e.label?.trim() ? [e.label.trim()] : [])) }))
 }

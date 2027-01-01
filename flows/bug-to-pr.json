@@ -355,161 +355,281 @@
   "edges": [
     {
       "id": "bug-board",
-      "from": "bug",
-      "to": "board-start",
-      "port": "out"
+      "from": {
+        "node": "bug",
+        "port": "out"
+      },
+      "to": {
+        "node": "board-start",
+        "port": "in"
+      }
     },
     {
       "id": "bug-triage",
-      "from": "bug",
-      "to": "triage",
-      "port": "out",
+      "from": {
+        "node": "bug",
+        "port": "out"
+      },
+      "to": {
+        "node": "triage",
+        "port": "in"
+      },
       "label": "ticket"
     },
     {
       "id": "triage-clear",
-      "from": "triage",
-      "to": "clear",
-      "port": "out"
+      "from": {
+        "node": "triage",
+        "port": "out"
+      },
+      "to": {
+        "node": "clear",
+        "port": "in"
+      }
     },
     {
       "id": "clear-yes",
-      "from": "clear",
-      "to": "fix",
-      "port": "yes",
+      "from": {
+        "node": "clear",
+        "port": "yes"
+      },
+      "to": {
+        "node": "fix",
+        "port": "in"
+      },
       "label": "yes"
     },
     {
       "id": "clear-no",
-      "from": "clear",
-      "to": "ask",
-      "port": "no",
+      "from": {
+        "node": "clear",
+        "port": "no"
+      },
+      "to": {
+        "node": "ask",
+        "port": "in"
+      },
       "label": "no"
     },
     {
       "id": "ask-fix",
-      "from": "ask",
-      "to": "fix",
-      "port": "answered",
+      "from": {
+        "node": "ask",
+        "port": "answered"
+      },
+      "to": {
+        "node": "fix",
+        "port": "in"
+      },
       "label": "answer"
     },
     {
       "id": "fix-gates",
-      "from": "fix",
-      "to": "gates",
-      "port": "out"
+      "from": {
+        "node": "fix",
+        "port": "out"
+      },
+      "to": {
+        "node": "gates",
+        "port": "in"
+      }
     },
     {
       "id": "gates-fail",
-      "from": "gates",
-      "to": "fix",
-      "port": "fail",
+      "from": {
+        "node": "gates",
+        "port": "fail"
+      },
+      "to": {
+        "node": "fix",
+        "port": "in"
+      },
       "maxTraversals": 3,
       "label": "fail"
     },
     {
       "id": "board-start-end-started",
-      "from": "board-start",
-      "to": "end-started",
-      "port": "out"
+      "from": {
+        "node": "board-start",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-started",
+        "port": "in"
+      }
     },
     {
       "id": "ask-review-end-asked",
-      "from": "ask-review",
-      "to": "end-asked",
-      "port": "out"
+      "from": {
+        "node": "ask-review",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-asked",
+        "port": "in"
+      }
     },
     {
       "id": "board-review-end-linked",
-      "from": "board-review",
-      "to": "end-linked",
-      "port": "out"
+      "from": {
+        "node": "board-review",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-linked",
+        "port": "in"
+      }
     },
     {
       "id": "gates-publish",
-      "from": "gates",
-      "to": "publish",
-      "port": "pass",
+      "from": {
+        "node": "gates",
+        "port": "pass"
+      },
+      "to": {
+        "node": "publish",
+        "port": "in"
+      },
       "label": "pass"
     },
     {
       "id": "publish-review",
-      "from": "publish",
-      "to": "review",
-      "port": "out"
+      "from": {
+        "node": "publish",
+        "port": "out"
+      },
+      "to": {
+        "node": "review",
+        "port": "in"
+      }
     },
     {
       "id": "review-verdict",
-      "from": "review",
-      "to": "verdict",
-      "port": "out"
+      "from": {
+        "node": "review",
+        "port": "out"
+      },
+      "to": {
+        "node": "verdict",
+        "port": "in"
+      }
     },
     {
       "id": "review-fail",
-      "from": "verdict",
-      "to": "fix",
-      "port": "ticket-changes",
+      "from": {
+        "node": "verdict",
+        "port": "ticket-changes"
+      },
+      "to": {
+        "node": "fix",
+        "port": "in"
+      },
       "maxTraversals": 2,
       "label": "Ticket Changes"
     },
     {
       "id": "review-out",
-      "from": "verdict",
-      "to": "open",
-      "port": "otherwise",
+      "from": {
+        "node": "verdict",
+        "port": "otherwise"
+      },
+      "to": {
+        "node": "open",
+        "port": "in"
+      },
       "label": "out of tries"
     },
     {
       "id": "reviews-fail",
-      "from": "verdict",
-      "to": "fix",
-      "port": "code-changes",
+      "from": {
+        "node": "verdict",
+        "port": "code-changes"
+      },
+      "to": {
+        "node": "fix",
+        "port": "in"
+      },
       "maxTraversals": 2,
       "label": "Code Changes"
     },
     {
       "id": "browser-fail",
-      "from": "verdict",
-      "to": "fix",
-      "port": "browser-changes",
+      "from": {
+        "node": "verdict",
+        "port": "browser-changes"
+      },
+      "to": {
+        "node": "fix",
+        "port": "in"
+      },
       "maxTraversals": 2,
       "label": "Browser Changes"
     },
     {
       "id": "review-pass",
-      "from": "verdict",
-      "to": "ready-pr",
-      "port": "approved"
+      "from": {
+        "node": "verdict",
+        "port": "approved"
+      },
+      "to": {
+        "node": "ready-pr",
+        "port": "in"
+      }
     },
     {
       "id": "ready-pr-board-review",
-      "from": "ready-pr",
-      "to": "board-review",
-      "port": "out"
+      "from": {
+        "node": "ready-pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "board-review",
+        "port": "in"
+      }
     },
     {
       "id": "ready-pr-ask-review",
-      "from": "ready-pr",
-      "to": "ask-review",
-      "port": "out"
+      "from": {
+        "node": "ready-pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "ask-review",
+        "port": "in"
+      }
     },
     {
       "id": "open-yes",
-      "from": "open",
-      "to": "tell-pr",
-      "port": "yes"
+      "from": {
+        "node": "open",
+        "port": "yes"
+      },
+      "to": {
+        "node": "tell-pr",
+        "port": "in"
+      }
     },
     {
       "id": "tell-pr-end-open",
-      "from": "tell-pr",
-      "to": "end-open",
-      "port": "out"
+      "from": {
+        "node": "tell-pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-open",
+        "port": "in"
+      }
     },
     {
       "id": "run-open",
-      "from": "run",
-      "to": "open",
-      "port": "error",
+      "from": {
+        "node": "run",
+        "port": "error"
+      },
+      "to": {
+        "node": "open",
+        "port": "in"
+      },
       "when": "$exists(nodes.publish.output.number)",
       "label": "once the PR is open"
     }

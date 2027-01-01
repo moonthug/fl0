@@ -20,7 +20,7 @@ const flow = Flow.parse({
     { id: "build", type: "agent", label: "Build", prompt: "", output: {}, ...at },
     { id: "test", type: "script", label: "Test", cmd: ["make"], ...at },
   ],
-  edges: [{ id: "a", from: "start", to: "build" }, { id: "b", from: "build", to: "test" }],
+  edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "b", from: { node: "build", port: "out" }, to: { node: "test", port: "in" } }],
 })
 
 let unmount = () => {}

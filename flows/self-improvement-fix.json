@@ -294,120 +294,215 @@
   "edges": [
     {
       "id": "start-open",
-      "from": "start",
-      "to": "open",
-      "port": "out"
+      "from": {
+        "node": "start",
+        "port": "out"
+      },
+      "to": {
+        "node": "open",
+        "port": "in"
+      }
     },
     {
       "id": "open-versions",
-      "from": "open",
-      "to": "versions",
-      "port": "out"
+      "from": {
+        "node": "open",
+        "port": "out"
+      },
+      "to": {
+        "node": "versions",
+        "port": "in"
+      }
     },
     {
       "id": "versions-due",
-      "from": "versions",
-      "to": "due",
-      "port": "out"
+      "from": {
+        "node": "versions",
+        "port": "out"
+      },
+      "to": {
+        "node": "due",
+        "port": "in"
+      }
     },
     {
       "id": "due-install",
-      "from": "due",
-      "to": "install",
-      "port": "yes"
+      "from": {
+        "node": "due",
+        "port": "yes"
+      },
+      "to": {
+        "node": "install",
+        "port": "in"
+      }
     },
     {
       "id": "due-wait",
-      "from": "due",
-      "to": "wait",
-      "port": "no"
+      "from": {
+        "node": "due",
+        "port": "no"
+      },
+      "to": {
+        "node": "wait",
+        "port": "in"
+      }
     },
     {
       "id": "wait-waited",
-      "from": "wait",
-      "to": "waited",
-      "port": "out"
+      "from": {
+        "node": "wait",
+        "port": "out"
+      },
+      "to": {
+        "node": "waited",
+        "port": "in"
+      }
     },
     {
       "id": "install-edit",
-      "from": "install",
-      "to": "edit",
-      "port": "out"
+      "from": {
+        "node": "install",
+        "port": "out"
+      },
+      "to": {
+        "node": "edit",
+        "port": "in"
+      }
     },
     {
       "id": "edit-gate",
-      "from": "edit",
-      "to": "gate",
-      "port": "out"
+      "from": {
+        "node": "edit",
+        "port": "out"
+      },
+      "to": {
+        "node": "gate",
+        "port": "in"
+      }
     },
     {
       "id": "gate-retried",
-      "from": "gate",
-      "to": "retried",
-      "port": "fail"
+      "from": {
+        "node": "gate",
+        "port": "fail"
+      },
+      "to": {
+        "node": "retried",
+        "port": "in"
+      }
     },
     {
       "id": "gate-retry",
-      "from": "retried",
-      "to": "edit",
-      "port": "no",
+      "from": {
+        "node": "retried",
+        "port": "no"
+      },
+      "to": {
+        "node": "edit",
+        "port": "in"
+      },
       "maxTraversals": 1,
       "label": "once more"
     },
     {
       "id": "gate-stop",
-      "from": "retried",
-      "to": "failed",
-      "port": "yes",
+      "from": {
+        "node": "retried",
+        "port": "yes"
+      },
+      "to": {
+        "node": "failed",
+        "port": "in"
+      },
       "label": "failed twice"
     },
     {
       "id": "failed-stopped",
-      "from": "failed",
-      "to": "stopped",
-      "port": "out"
+      "from": {
+        "node": "failed",
+        "port": "out"
+      },
+      "to": {
+        "node": "stopped",
+        "port": "in"
+      }
     },
     {
       "id": "gate-committer",
-      "from": "gate",
-      "to": "committer",
-      "port": "pass"
+      "from": {
+        "node": "gate",
+        "port": "pass"
+      },
+      "to": {
+        "node": "committer",
+        "port": "in"
+      }
     },
     {
       "id": "committer-publish",
-      "from": "committer",
-      "to": "publish",
-      "port": "out"
+      "from": {
+        "node": "committer",
+        "port": "out"
+      },
+      "to": {
+        "node": "publish",
+        "port": "in"
+      }
     },
     {
       "id": "publish-push",
-      "from": "publish",
-      "to": "push",
-      "port": "out"
+      "from": {
+        "node": "publish",
+        "port": "out"
+      },
+      "to": {
+        "node": "push",
+        "port": "in"
+      }
     },
     {
       "id": "push-pr",
-      "from": "push",
-      "to": "pr",
-      "port": "out"
+      "from": {
+        "node": "push",
+        "port": "out"
+      },
+      "to": {
+        "node": "pr",
+        "port": "in"
+      }
     },
     {
       "id": "pr-version",
-      "from": "pr",
-      "to": "version",
-      "port": "out"
+      "from": {
+        "node": "pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "version",
+        "port": "in"
+      }
     },
     {
       "id": "version-link",
-      "from": "version",
-      "to": "link",
-      "port": "out"
+      "from": {
+        "node": "version",
+        "port": "out"
+      },
+      "to": {
+        "node": "link",
+        "port": "in"
+      }
     },
     {
       "id": "link-end",
-      "from": "link",
-      "to": "end",
-      "port": "out"
+      "from": {
+        "node": "link",
+        "port": "out"
+      },
+      "to": {
+        "node": "end",
+        "port": "in"
+      }
     }
   ]
 }

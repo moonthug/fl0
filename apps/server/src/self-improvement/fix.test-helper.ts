@@ -21,7 +21,7 @@ export const widgets = (version: number, id = "widgets") => Flow.parse({
     { id: "build", type: "script", label: "Build", cmd: ["true"], x: 0, y: 0 },
     { id: "done", type: "end", label: "Done", x: 0, y: 0 },
   ],
-  edges: [{ id: "s-b", from: "start", to: "build" }, { id: "b-d", from: "build", to: "done" }],
+  edges: [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "b-d", from: { node: "build", port: "out" }, to: { node: "done", port: "in" } }],
 })
 
 // The fix Flow as fl0 validate loads it.

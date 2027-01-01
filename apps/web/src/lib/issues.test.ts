@@ -13,11 +13,11 @@ const flow = (): Flow => ({
     { id: "end", type: "end", label: "End", x: 1200, y: 0 },
   ],
   edges: [
-    { id: "start-write", from: "start", to: "write" },
-    { id: "write-check", from: "write", to: "check" },
-    { id: "check-fail", from: "check", to: "write", when: "output.exitCode != 0", maxTraversals: 3 },
-    { id: "check-pass", from: "check", to: "done", when: "output.exitCode = 0" },
-    { id: "done-end", from: "done", to: "end" },
+    { id: "start-write", from: { node: "start", port: "out" }, to: { node: "write", port: "in" } },
+    { id: "write-check", from: { node: "write", port: "out" }, to: { node: "check", port: "in" } },
+    { id: "check-fail", from: { node: "check", port: "pass" }, to: { node: "write", port: "in" }, when: "output.exitCode != 0", maxTraversals: 3 },
+    { id: "check-pass", from: { node: "check", port: "pass" }, to: { node: "done", port: "in" }, when: "output.exitCode = 0" },
+    { id: "done-end", from: { node: "done", port: "out" }, to: { node: "end", port: "in" } },
   ],
 } as Flow)
 
@@ -64,7 +64,7 @@ describe("issueTargets", () => {
   })
 
   it("marks the edge at a parse error's index, even when another edge's id looks like that index", () => {
-    const f = { ...flow(), edges: [{ id: "1", from: "start", to: "write" }, { id: "second", from: "write", to: "check", maxTraversals: 0 }] } as Flow
+    const f = { ...flow(), edges: [{ id: "1", from: { node: "start", port: "out" }, to: { node: "write", port: "in" } }, { id: "second", from: { node: "write", port: "out" }, to: { node: "check", port: "in" }, maxTraversals: 0 }] } as Flow
     const issues: Issue[] = [{ path: "edges.1.maxTraversals", message: "bad" }]
 
     expect(issueTargets(f, issues)).toEqual({ nodes: new Set(), edges: new Set(["second"]) })
@@ -112,7 +112,7 @@ describe("markedIssues", () => {
   it("marks dead ends alongside a Flow's other errors", () => {
     const f = { ...deadEnded(), edges: deadEnded().edges.filter(e => e.id !== "check-pass") }
     f.nodes = [...f.nodes, { id: "bad", type: "gate", label: "Bad", cmd: ["true"], timeoutSec: 60, join: "any", x: 0, y: 0 }]
-    f.edges = [...f.edges, { id: "to-nowhere", from: "bad", to: "nowhere" }]
+    f.edges = [...f.edges, { id: "to-nowhere", from: { node: "bad", port: "pass" }, to: { node: "nowhere", port: "in" } }]
     const validation = validateFlow(f)
 
     expect(validation.ok).toBe(false)

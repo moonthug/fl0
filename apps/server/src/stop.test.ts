@@ -21,7 +21,7 @@ const slow = Flow.parse({
     { type: "trigger", id: "start", label: "Ready", source: "adapter", adapter: "stub", event: "issue.ready", config: {}, x: 0, y: 0 },
     { type: "script", id: "work", label: "Work", cmd: ["node", "-e", "setTimeout(() => {}, 1500)"], x: 200, y: 0 },
   ],
-  edges: [{ id: "start-work", from: "start", to: "work" }],
+  edges: [{ id: "start-work", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }],
 })
 const load = async () => slow
 
@@ -100,7 +100,7 @@ const gates = Flow.parse({
     { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
     { type: "script", id: "gates", label: "Gates", cmd: ["sh", "-c", "sleep 60 & echo $! >> pids; sleep 60 & echo $! >> pids; echo $$ >> pids; wait"], timeoutSec: 600, x: 200, y: 0 },
   ],
-  edges: [{ id: "s-g", from: "start", to: "gates" }],
+  edges: [{ id: "s-g", from: { node: "start", port: "out" }, to: { node: "gates", port: "in" } }],
 })
 const ticket = Flow.parse({
   id: "ticket",
@@ -111,7 +111,7 @@ const ticket = Flow.parse({
     { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
     { type: "subflow", id: "build", label: "Build", flow: "gates", x: 200, y: 0 },
   ],
-  edges: [{ id: "s-b", from: "start", to: "build" }],
+  edges: [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }],
 })
 
 const alive = (pid: number) => {
@@ -271,7 +271,7 @@ describe("fl0 run's waits", () => {
       { type: "trigger", id: "start", label: "Go", source: "manual", x: 0, y: 0 },
       { type: "human", id: "ask", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, x: 200, y: 0 },
     ],
-    edges: [{ id: "start-ask", from: "start", to: "ask" }],
+    edges: [{ id: "start-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } }],
   })
 
   it("look after its own run only: others' waiting and dead runs are left to fl0 serve and fl0 watch", async () => {

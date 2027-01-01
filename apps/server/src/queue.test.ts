@@ -18,7 +18,7 @@ const flowWith = (id: string, trigger: Record<string, unknown>) => ({
     { id: "start", type: "trigger", label: "Start", x: 0, y: 0, ...trigger },
     { id: "done", type: "end", label: "Done", x: 200, y: 0 },
   ],
-  edges: [{ id: "s-d", from: "start", to: "done" }],
+  edges: [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }],
 })
 
 function setup(adapters: Record<string, Adapter>, secrets: string[] = []) {

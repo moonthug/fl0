@@ -1136,7 +1136,7 @@ describe("a Flow changed while watching", () => {
   const withEnd = (f: Flow) => Flow.parse({
     ...f,
     nodes: [...f.nodes, { id: "done", type: "end", label: "Done", ...at }],
-    edges: f.nodes.filter(n => n.type === "trigger").map(n => ({ id: `${n.id}-done`, from: n.id, to: "done" })),
+    edges: f.nodes.filter(n => n.type === "trigger").map(n => ({ id: `${n.id}-done`, from: { node: n.id, port: "out" }, to: { node: "done", port: "in" } })),
   })
 
   // A Flows folder of the test's own, written as the canvas or a git pull would.

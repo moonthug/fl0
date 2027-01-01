@@ -16,7 +16,7 @@ const parent = Flow.parse({
     { id: "start", type: "trigger", label: "Start", source: "manual", config: {}, ...at },
     { id: "review", type: "subflow", label: "Review", flow: "pr-review", input: { issue: "{{trigger.issue}}", number: "7", sha: "abc", screenshots: "pr/7" }, ...at },
   ],
-  edges: [{ id: "s-r", from: "start", to: "review" }],
+  edges: [{ id: "s-r", from: { node: "start", port: "out" }, to: { node: "review", port: "in" } }],
 })
 const POSTS: Record<string, string> = { "post-review": "review", "post-code": "code-review", "post-gpt": "gpt-review", "post-browser": "browser-review" }
 const finding = (by: string) => ({ id: `${by}-1`, body: `${by} finding` })

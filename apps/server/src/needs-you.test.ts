@@ -13,10 +13,10 @@ const flow = Flow.parse({
     { id: "draft", type: "end", label: "Still a draft", outcome: "failed", ...at },
   ],
   edges: [
-    { id: "s-b", from: "start", to: "build" },
-    { id: "b-v", from: "build", to: "verdict" },
-    { id: "again", from: "verdict", to: "build", port: "changes", maxTraversals: 1 },
-    { id: "v-d", from: "verdict", to: "draft", port: "otherwise" },
+    { id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } },
+    { id: "b-v", from: { node: "build", port: "out" }, to: { node: "verdict", port: "in" } },
+    { id: "again", from: { node: "verdict", port: "changes" }, to: { node: "build", port: "in" }, maxTraversals: 1 },
+    { id: "v-d", from: { node: "verdict", port: "otherwise" }, to: { node: "draft", port: "in" } },
   ],
 })
 

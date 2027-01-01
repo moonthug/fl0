@@ -5,7 +5,7 @@ const at = { x: 0, y: 0 }
 const flowWith = (node: Record<string, unknown>) => ({
   id: "f", name: "f", version: 1, policy: { budgetUsd: 1 },
   nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "n", label: "N", shell: "sh", script: "true", ...at, ...node }],
-  edges: [{ id: "s-n", from: "start", to: "n" }],
+  edges: [{ id: "s-n", from: { node: "start", port: "out" }, to: { node: "n", port: "in" } }],
 })
 
 describe("a Node's cache field", () => {

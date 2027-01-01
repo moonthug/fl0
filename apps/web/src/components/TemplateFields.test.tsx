@@ -39,7 +39,7 @@ const flow = Flow.parse({
     { id: "once", type: "subflow", flow: "child", input: { path: "{{item}}" }, ...at },
     { id: "end", type: "end", reason: MISSING, ...at },
   ],
-  edges: [{ id: "a", from: "trigger", to: "agent" }, { id: "b", from: "agent", to: "subflow" }],
+  edges: [{ id: "a", from: { node: "trigger", port: "out" }, to: { node: "agent", port: "in" } }, { id: "b", from: { node: "agent", port: "out" }, to: { node: "subflow", port: "in" } }],
 })
 
 let draft: FlowDraft

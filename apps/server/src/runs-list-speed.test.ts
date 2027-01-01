@@ -17,7 +17,7 @@ it("lists 1,000 Runs over 200k events in under 50ms", { timeout: 120_000 }, asyn
   const flows = Array.from({ length: 5 }, (_, i) => versions.see(Flow.parse({
     id: `flow-${i}`, name: `Flow ${i}`, version: 1, policy: { budgetUsd: 5 },
     nodes: [{ type: "trigger", id: "start", label: "Go", source: "manual", x: 0, y: 0 }, { type: "end", id: "done", label: "Done", x: 200, y: 0 }],
-    edges: [{ id: "start-done", from: "start", to: "done" }],
+    edges: [{ id: "start-done", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }],
   }), { source: "run" }))
   const output = { text: "x".repeat(300) }
   db.transaction(() => {

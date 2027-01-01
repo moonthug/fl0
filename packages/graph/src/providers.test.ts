@@ -14,7 +14,7 @@ function flow(agent: Record<string, unknown>) {
       { id: "work", type: "agent", label: "Work", prompt: "Do it", output, ...at, ...agent },
       { id: "done", type: "end", label: "Done", outcome: "succeeded", ...at },
     ],
-    edges: [{ id: "e1", from: "start", to: "work" }, { id: "e2", from: "work", to: "done" }],
+    edges: [{ id: "e1", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }, { id: "e2", from: { node: "work", port: "out" }, to: { node: "done", port: "in" } }],
   }
 }
 

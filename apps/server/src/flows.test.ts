@@ -113,9 +113,9 @@ describe("a Flow file in an older format", () => {
       { id: "done", type: "end", label: "Done", x: 0, y: 0 },
     ],
     edges: [
-      { id: "s-ask", from: "start", to: "ask" },
-      { id: "ask-done", from: "ask", to: "done" },
-      { id: "ask-late", from: "ask", to: "done", on: "timeout" },
+      { id: "s-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } },
+      { id: "ask-done", from: { node: "ask", port: "answered" }, to: { node: "done", port: "in" } },
+      { id: "ask-late", from: { node: "ask", port: "timeout" }, to: { node: "done", port: "in" } },
     ],
   }
   const folderWith = async (flow: unknown) => {
@@ -133,7 +133,7 @@ describe("a Flow file in an older format", () => {
 
     expect(entry).toMatchObject({ ok: true, flow: { format: FLOW_FORMAT, version: 4 } })
     expect(entry?.ok && entry.flow.nodes[1]).toMatchObject({ channels: [{ type: "ui" }] })
-    expect(entry?.ok && entry.flow.edges.map(e => e.port)).toEqual(["out", "answered", "timeout"])
+    expect(entry?.ok && entry.flow.edges.map(e => e.from.port)).toEqual(["out", "answered", "timeout"])
     expect(await readFile(file, "utf8")).toBe(text)
   })
 
@@ -143,9 +143,9 @@ describe("a Flow file in an older format", () => {
 
     expect(await folder.save("old", entry?.ok && entry.flow)).toMatchObject({ ok: true, flow: { format: FLOW_FORMAT, version: 5 } })
 
-    const saved = JSON.parse(await readFile(file, "utf8")) as { format: number; edges: { port: string }[] }
+    const saved = JSON.parse(await readFile(file, "utf8")) as { format: number; edges: { from: { port: string } }[] }
     expect(saved.format).toBe(FLOW_FORMAT)
-    expect(saved.edges.map(e => e.port)).toEqual(["out", "answered", "timeout"])
+    expect(saved.edges.map(e => e.from.port)).toEqual(["out", "answered", "timeout"])
   })
 
   it("is refused when it is from a newer format, saying to update fl0", async () => {
@@ -164,12 +164,12 @@ describe("a subflow Node in the folder", () => {
     await writeFile(join(dir, "child.json"), JSON.stringify({
       id: "child", name: "Child", version: 1, policy: { budgetUsd: 1 },
       nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0, inputs: [{ key: "number", type: "number", required: true }] }, end],
-      edges: [{ id: "a", from: "start", to: "end" }],
+      edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "end", port: "in" } }],
     }))
     await writeFile(join(dir, "parent.json"), JSON.stringify({
       id: "parent", name: "Parent", version: 1, policy: { budgetUsd: 1 },
       nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 }, { id: "sub", type: "subflow", label: "Sub", flow: "child", input: {}, x: 0, y: 0 }, end],
-      edges: [{ id: "a", from: "start", to: "sub" }, { id: "b", from: "sub", to: "end" }],
+      edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "sub", port: "in" } }, { id: "b", from: { node: "sub", port: "out" }, to: { node: "end", port: "in" } }],
     }))
 
     const parent = await new FlowFolder(dir).get("parent")

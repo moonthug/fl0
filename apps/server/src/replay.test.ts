@@ -83,7 +83,7 @@ describe("replaying a boolean decision", () => {
       { id: "good", type: "end", label: "Good", ...at },
       { id: "bad", type: "end", label: "Bad", ...at },
     ],
-    edges: [{ id: "s-ok", from: "start", to: "ok" }, { id: "ok-yes", from: "ok", to: "good", port: "yes" }, { id: "ok-no", from: "ok", to: "bad", port: "no" }],
+    edges: [{ id: "s-ok", from: { node: "start", port: "out" }, to: { node: "ok", port: "in" } }, { id: "ok-yes", from: { node: "ok", port: "yes" }, to: { node: "good", port: "in" } }, { id: "ok-no", from: { node: "ok", port: "no" }, to: { node: "bad", port: "in" } }],
   })
 
   it("makes it again, so a changed condition shows", async () => {
@@ -101,7 +101,7 @@ describe("replaying a Run", () => {
   const flow = (nodes: unknown[], edges: unknown[], budgetUsd = 5) => Flow.parse({ id: "test", name: "Test", version: 1, policy: { budgetUsd }, nodes, edges })
   // start → a → b → done
   const line = (edges: unknown[] = []) =>
-    flow([start, script("a"), script("b"), end("done")], [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-done", from: "b", to: "done" }, ...edges])
+    flow([start, script("a"), script("b"), end("done")], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-done", from: { node: "b", port: "out" }, to: { node: "done", port: "in" } }, ...edges])
 
   it("prints the recorded path next to the replayed one, then how often each Edge was taken", async () => {
     const { events } = await record(line())
@@ -116,23 +116,23 @@ describe("replaying a Run", () => {
   it("diverges at the Edge that sends a node round again, and stops once that node has no recorded output left", async () => {
     const { events } = await record(line())
 
-    const report = await replayRun(line([{ id: "b-a", from: "b", to: "a", maxTraversals: 1 }]), events)
+    const report = await replayRun(line([{ id: "b-a", from: { node: "b", port: "out" }, to: { node: "a", port: "in" }, maxTraversals: 1 }]), events)
 
     expect(report.divergence).toBe("edge taken differs after b (run 1): recorded b-done #1, replayed b-a #1, b-done #1")
     expect(report.replayed.at(-1)).toBe("finished stopped")
   })
 
   it("diverges at a node that runs with nothing recorded for it, when no Edge before it differs", async () => {
-    const { events } = await record(flow([start, script("a"), end("done")], [{ id: "s-a", from: "start", to: "a" }, { id: "a-done", from: "a", to: "done" }]))
+    const { events } = await record(flow([start, script("a"), end("done")], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-done", from: { node: "a", port: "out" }, to: { node: "done", port: "in" } }]))
 
-    const report = await replayRun(flow([start, script("a"), script("b"), end("done")], [{ id: "s-a", from: "start", to: "a" }, { id: "a-done", from: "a", to: "b" }]), events)
+    const report = await replayRun(flow([start, script("a"), script("b"), end("done")], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-done", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }]), events)
 
     expect(report.divergence).toBe("node b has no recorded output left (run 1)")
   })
 
   it("diverges where a recorded Edge is no longer taken", async () => {
     const { events } = await record(line())
-    const cut = flow([start, script("a"), script("b"), end("done")], [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b", when: "false" }, { id: "b-done", from: "b", to: "done" }])
+    const cut = flow([start, script("a"), script("b"), end("done")], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" }, when: "false" }, { id: "b-done", from: { node: "b", port: "out" }, to: { node: "done", port: "in" } }])
 
     const report = await replayRun(cut, events)
 
@@ -142,16 +142,16 @@ describe("replaying a Run", () => {
   it("diverges at a recorded node that never runs, when the Edges agree", async () => {
     // Two triggers both start; the Flow as it stands has lost one, with its branch.
     const other = { ...start, id: "other" }
-    const { events } = await record(flow([start, other, end("done"), end("done2")], [{ id: "s-done", from: "start", to: "done" }, { id: "o-done", from: "other", to: "done2" }]))
+    const { events } = await record(flow([start, other, end("done"), end("done2")], [{ id: "s-done", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }, { id: "o-done", from: { node: "other", port: "out" }, to: { node: "done2", port: "in" } }]))
 
-    const report = await replayRun(flow([start, end("done")], [{ id: "s-done", from: "start", to: "done" }]), events)
+    const report = await replayRun(flow([start, end("done")], [{ id: "s-done", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }]), events)
 
     expect(report.divergence).toBe("recorded node other never runs (run 1)")
   })
 
   it("diverges at a different final status", async () => {
     const { events } = await record(line())
-    const failing = flow([start, script("a"), script("b"), { ...end("done"), outcome: "failed", reason: "no good" }], [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-done", from: "b", to: "done" }])
+    const failing = flow([start, script("a"), script("b"), { ...end("done"), outcome: "failed", reason: "no good" }], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-done", from: { node: "b", port: "out" }, to: { node: "done", port: "in" } }])
 
     const report = await replayRun(failing, events)
 
@@ -160,7 +160,7 @@ describe("replaying a Run", () => {
 
   it("replays a recorded failure once, whatever the node's retry policy", async () => {
     const retry = { on: ["script"], maxAttempts: 3, intervalSec: 1, backoffRate: 1, maxDelaySec: 1 }
-    const retried = flow([start, { ...script("a"), retry }, script("b"), end("done"), end("failed")], [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-done", from: "b", to: "done" }, { id: "run-failed", from: "run", to: "failed" }])
+    const retried = flow([start, { ...script("a"), retry }, script("b"), end("done"), end("failed")], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-done", from: { node: "b", port: "out" }, to: { node: "done", port: "in" } }, { id: "run-failed", from: { node: "run", port: "error" }, to: { node: "failed", port: "in" } }])
     const { events, outcome } = await record(retried, { a: [{ kind: "failed", reason: "boom", cause: "script" }] })
     expect(events.filter(e => e.kind === "node.retrying")).toHaveLength(2)
 
@@ -171,7 +171,7 @@ describe("replaying a Run", () => {
   })
 
   it("replays what a Run spent, so a budget stops it at the same node", async () => {
-    const spending = flow([start, { id: "a", type: "agent", label: "A", prompt: "p", budgetUsd: 1, output: { type: "object" }, ...at }, { id: "b", type: "agent", label: "B", prompt: "p", budgetUsd: 1, output: { type: "object" }, ...at }, end("done")], [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-done", from: "b", to: "done" }], 2)
+    const spending = flow([start, { id: "a", type: "agent", label: "A", prompt: "p", budgetUsd: 1, output: { type: "object" }, ...at }, { id: "b", type: "agent", label: "B", prompt: "p", budgetUsd: 1, output: { type: "object" }, ...at }, end("done")], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-done", from: { node: "b", port: "out" }, to: { node: "done", port: "in" } }], 2)
     const { events, outcome } = await record(spending, { a: [out({}, 2)] })
     expect(outcome.status).toBe("stopped")
 
@@ -192,7 +192,7 @@ describe("replaying a Run", () => {
   })
 
   it("replays a recorded failure once, whatever attempts the Run's limits gave the node", async () => {
-    const guarded = flow([start, script("a"), script("b"), end("done"), end("failed")], [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-done", from: "b", to: "done" }, { id: "run-failed", from: "run", to: "failed" }])
+    const guarded = flow([start, script("a"), script("b"), end("done"), end("failed")], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-done", from: { node: "b", port: "out" }, to: { node: "done", port: "in" } }, { id: "run-failed", from: { node: "run", port: "error" }, to: { node: "failed", port: "in" } }])
     const { events, outcome } = await record(guarded, { a: [{ kind: "failed", reason: "boom", cause: "script" }] }, {}, { budgetUsd: 40, nodes: { a: { maxAttempts: 3 } } })
     expect(events.filter(e => e.kind === "node.retrying")).toHaveLength(2)
 
@@ -204,7 +204,7 @@ describe("replaying a Run", () => {
 
   it("takes the timeout Edge of a node recorded as timed out", async () => {
     const ask = { id: "ask", type: "human", label: "Ask", channels: [{ type: "ui" }], question: "?", timeoutMin: 1, ...at }
-    const asking = flow([start, ask, end("done"), end("late")], [{ id: "s-ask", from: "start", to: "ask" }, { id: "ask-done", from: "ask", to: "done", port: "answered" }, { id: "ask-late", from: "ask", to: "late", port: "timeout" }])
+    const asking = flow([start, ask, end("done"), end("late")], [{ id: "s-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } }, { id: "ask-done", from: { node: "ask", port: "answered" }, to: { node: "done", port: "in" } }, { id: "ask-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } }])
     const { events } = await record(asking, { ask: [{ kind: "waiting", until: new Date(0) }] })
     expect(edges(events)).toEqual(["s-ask #1", "ask-late #1"])
 
@@ -228,7 +228,7 @@ describe("replaying a Run", () => {
 
   it("runs the other branches of a Run stopped while it waited for an answer, then stops", async () => {
     const ask = { id: "ask", type: "human", label: "Ask", channels: [{ type: "ui" }], question: "?", timeoutMin: 1, ...at }
-    const asking = flow([start, ask, script("b"), end("done"), end("late")], [{ id: "s-ask", from: "start", to: "ask" }, { id: "s-b", from: "start", to: "b" }, { id: "b-done", from: "b", to: "done" }, { id: "ask-late", from: "ask", to: "late", port: "timeout" }])
+    const asking = flow([start, ask, script("b"), end("done"), end("late")], [{ id: "s-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } }, { id: "s-b", from: { node: "start", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-done", from: { node: "b", port: "out" }, to: { node: "done", port: "in" } }, { id: "ask-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } }])
     const { events } = await record(asking, { ask: [{ kind: "waiting", until: new Date(0) }] })
     // As fl0 stop leaves a waiting Run: no answer and no timeout, only its finish.
     const upTo = events.findIndex(e => e.kind === "node.timed-out")

@@ -346,7 +346,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   // The schema forbids edges into a trigger or the run marker, and more than one edge from the run; repeats and self-edges are never what a drag meant.
   function isValidConnection({ source, target }: { source: string; target: string }) {
     const into = draft.flow.nodes.find(n => n.id === target)
-    const taken = source === RUN_SOURCE ? draft.flow.edges.some(e => e.from === RUN_SOURCE) : draft.flow.edges.some(e => e.from === source && e.to === target)
+    const taken = source === RUN_SOURCE ? draft.flow.edges.some(e => e.from.node === RUN_SOURCE) : draft.flow.edges.some(e => e.from.node === source && e.to.node === target)
 
     return source !== target && target !== RUN_SOURCE && into?.type !== "trigger" && !taken
   }

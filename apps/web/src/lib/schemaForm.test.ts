@@ -169,7 +169,7 @@ const flow: Flow = {
     { id: "start", label: "Start", x: 0, y: 0, join: "any", type: "trigger", source: "manual", config: {} },
     { id: "end", label: "End", x: 100, y: 0, join: "any", type: "script", cmd: ["true"], timeoutSec: 600 },
   ],
-  edges: [{ id: "e1", from: "start", to: "end", when: "output.(" }],
+  edges: [{ id: "e1", from: { node: "start", port: "out" }, to: { node: "end", port: "in" }, when: "output.(" }],
 }
 
 group("checkId", () => {

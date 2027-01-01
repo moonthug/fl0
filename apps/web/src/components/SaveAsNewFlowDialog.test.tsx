@@ -17,7 +17,7 @@ const v12 = Flow.parse({
     { id: "ticket", type: "trigger", label: "Bug filed", source: "adapter", adapter: "itsaplan", event: "issue.queue", x: 0, y: 0 },
     { id: "done", type: "end", label: "Done", x: 200, y: 0 },
   ],
-  edges: [{ id: "t-d", from: "ticket", to: "done" }],
+  edges: [{ id: "t-d", from: { node: "ticket", port: "out" }, to: { node: "done", port: "in" } }],
 })
 
 let host: HTMLDivElement

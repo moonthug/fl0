@@ -20,7 +20,7 @@ function flow(nodes: unknown[], edges: unknown[], policy: Record<string, unknown
 
 // start → a → b → c
 const abc = (extraEdges: unknown[] = [], ab: Record<string, unknown> = {}, extraNodes: unknown[] = []) =>
-  flow([script("a"), script("b"), script("c"), ...extraNodes], [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b", ...ab }, { id: "b-c", from: "b", to: "c" }, ...extraEdges])
+  flow([script("a"), script("b"), script("c"), ...extraNodes], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" }, ...ab }, { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } }, ...extraEdges])
 
 describe("retrying a Run that didn't succeed", () => {
   let log: MemoryEventLog
@@ -86,7 +86,7 @@ describe("retrying a Run that didn't succeed", () => {
   })
 
   it("takes the failure edge again when the retried Run fails again", async () => {
-    const f = abc([{ id: "run-tell", from: "run", to: "tell", port: "error" }], {}, [script("tell")])
+    const f = abc([{ id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }], {}, [script("tell")])
     const e = engine({ b: 2 })
     const runId = e.start(f, {})
     expect((await e.run(runId)).status).toBe("failed")
@@ -101,7 +101,7 @@ describe("retrying a Run that didn't succeed", () => {
   })
 
   it("refuses a Run stopped on its budget until it is given more, then carries on from the Node that was next", async () => {
-    const f = flow([script("a"), script("b"), script("c")], [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }], { budgetUsd: 2 })
+    const f = flow([script("a"), script("b"), script("c")], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } }], { budgetUsd: 2 })
     const e = engine({}, 1)
     const runId = e.start(f, {})
     expect((await e.run(runId)).status).toBe("stopped")
@@ -126,8 +126,8 @@ describe("retrying a Run that didn't succeed", () => {
     const bad = { id: "bad", type: "end", label: "Bad", outcome: "failed", reason: "gave up", ...at }
     const f = () =>
       flow([script("a"), script("b"), script("c"), script("tell"), bad], [
-        { id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" },
-        { id: "run-tell", from: "run", to: "tell", port: "error" }, { id: "tell-bad", from: "tell", to: "bad" },
+        { id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } },
+        { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }, { id: "tell-bad", from: { node: "tell", port: "out" }, to: { node: "bad", port: "in" } },
       ], { budgetUsd: 2 })
 
     it("sets the failure path aside, so the Run succeeds once the Node that was next does", async () => {
@@ -160,7 +160,7 @@ describe("retrying a Run that didn't succeed", () => {
 
   it("refuses a Run whose next agent was refused for too little budget, though not all of it is spent, until it is given more", async () => {
     const build = { id: "build", type: "agent", label: "Build", prompt: "go", output: {}, ...at }
-    const f = flow([script("a"), build], [{ id: "s-a", from: "start", to: "a" }, { id: "a-build", from: "a", to: "build" }], { budgetUsd: 5 })
+    const f = flow([script("a"), build], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-build", from: { node: "a", port: "out" }, to: { node: "build", port: "in" } }], { budgetUsd: 5 })
     const e = engine({}, 4.5)
     const runId = e.start(f, {})
     expect(await e.run(runId)).toMatchObject({ status: "stopped", reason: expect.stringContaining("build not started: $0.50 left") })
@@ -188,7 +188,7 @@ describe("retrying a Run that didn't succeed", () => {
 
   it("stops a retried Run that is waiting on a person, though its log has a run.finished from before the retry", async () => {
     const ask = { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, ...at }
-    const f = abc([{ id: "c-ask", from: "c", to: "ask" }], {}, [ask])
+    const f = abc([{ id: "c-ask", from: { node: "c", port: "out" }, to: { node: "ask", port: "in" } }], {}, [ask])
     const e = engine({ b: 1 })
     const runId = e.start(f, {})
     await e.run(runId)
@@ -206,10 +206,10 @@ describe("retrying a Run that didn't succeed", () => {
     // start → build → review, which sends it back to build once, then on to ship; review fails on its second pass.
     const loop = () =>
       flow([script("build"), script("review"), script("ship")], [
-        { id: "s-build", from: "start", to: "build" },
-        { id: "build-review", from: "build", to: "review" },
-        { id: "review-build", from: "review", to: "build", when: "edges.`review-build`.traversals < 1" },
-        { id: "review-ship", from: "review", to: "ship", when: "edges.`review-build`.traversals >= 1" },
+        { id: "s-build", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } },
+        { id: "build-review", from: { node: "build", port: "out" }, to: { node: "review", port: "in" } },
+        { id: "review-build", from: { node: "review", port: "out" }, to: { node: "build", port: "in" }, when: "edges.`review-build`.traversals < 1" },
+        { id: "review-ship", from: { node: "review", port: "out" }, to: { node: "ship", port: "in" }, when: "edges.`review-build`.traversals >= 1" },
       ])
     function loopEngine() {
       let reviews = 0
@@ -261,10 +261,10 @@ describe("retrying a Run that didn't succeed", () => {
     // start → build → check, whose fail port sends it back to build, twice at most, and whose pass port ships.
     const loop = (extraEdges: unknown[] = [], extraNodes: unknown[] = []) =>
       flow([script("build"), { ...script("check"), type: "gate" }, script("ship"), ...extraNodes], [
-        { id: "s-build", from: "start", to: "build" },
-        { id: "build-check", from: "build", to: "check" },
-        { id: "check-build", from: "check", to: "build", port: "fail", maxTraversals: 2 },
-        { id: "check-ship", from: "check", to: "ship", port: "pass" },
+        { id: "s-build", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } },
+        { id: "build-check", from: { node: "build", port: "out" }, to: { node: "check", port: "in" } },
+        { id: "check-build", from: { node: "check", port: "fail" }, to: { node: "build", port: "in" }, maxTraversals: 2 },
+        { id: "check-ship", from: { node: "check", port: "pass" }, to: { node: "ship", port: "in" } },
         ...extraEdges,
       ])
     const round = ["build", "check"]
@@ -302,7 +302,7 @@ describe("retrying a Run that didn't succeed", () => {
     })
 
     it("does so after the Run took its failure edge, and succeeds once the loop does", async () => {
-      const f = loop([{ id: "run-tell", from: "run", to: "tell", port: "error" }], [script("tell")])
+      const f = loop([{ id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }], [script("tell")])
       const e = loopEngine(6)
       const runId = e.start(f, {})
       expect((await e.run(runId)).status).toBe("stuck")
@@ -326,9 +326,9 @@ describe("retrying a Run that didn't succeed", () => {
     it("names the Edge when a human Node ran out of timeouts", async () => {
       const ask = { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, ...at }
       const f = flow([ask, script("nudge")], [
-        { id: "s-ask", from: "start", to: "ask" },
-        { id: "ask-nudge", from: "ask", to: "nudge", port: "timeout", maxTraversals: 1 },
-        { id: "nudge-ask", from: "nudge", to: "ask" },
+        { id: "s-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } },
+        { id: "ask-nudge", from: { node: "ask", port: "timeout" }, to: { node: "nudge", port: "in" }, maxTraversals: 1 },
+        { id: "nudge-ask", from: { node: "nudge", port: "out" }, to: { node: "ask", port: "in" } },
       ])
       const e = engine({})
       const runId = e.start(f, {})
@@ -361,11 +361,11 @@ describe("retrying a Run that didn't succeed", () => {
           ...(note ? [script("note")] : []),
         ],
         [
-          { id: "s-build", from: "start", to: "build" },
-          { id: "build-review", from: "build", to: "review" },
-          { id: "review-verdict", from: "review", to: "verdict" },
-          { id: "reviews-fail", from: "verdict", to: "build", port: "changes", maxTraversals: 2 },
-          ...(note ? [{ id: "verdict-note", from: "verdict", to: "note", port: "otherwise" }, { id: "note-draft", from: "note", to: "draft" }] : [{ id: "verdict-draft", from: "verdict", to: "draft", port: "otherwise" }]),
+          { id: "s-build", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } },
+          { id: "build-review", from: { node: "build", port: "out" }, to: { node: "review", port: "in" } },
+          { id: "review-verdict", from: { node: "review", port: "out" }, to: { node: "verdict", port: "in" } },
+          { id: "reviews-fail", from: { node: "verdict", port: "changes" }, to: { node: "build", port: "in" }, maxTraversals: 2 },
+          ...(note ? [{ id: "verdict-note", from: { node: "verdict", port: "otherwise" }, to: { node: "note", port: "in" } }, { id: "note-draft", from: { node: "note", port: "out" }, to: { node: "draft", port: "in" } }] : [{ id: "verdict-draft", from: { node: "verdict", port: "otherwise" }, to: { node: "draft", port: "in" } }]),
         ],
       )
 
@@ -439,10 +439,10 @@ describe("retrying a Run that didn't succeed", () => {
           ...nodes,
         ],
         [
-          { id: "s-build", from: "start", to: "build" },
-          { id: "build-review", from: "build", to: "review" },
-          { id: "review-verdict", from: "review", to: "verdict" },
-          { id: "reviews-fail", from: "verdict", to: "build", port: "changes", maxTraversals: 2 },
+          { id: "s-build", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } },
+          { id: "build-review", from: { node: "build", port: "out" }, to: { node: "review", port: "in" } },
+          { id: "review-verdict", from: { node: "review", port: "out" }, to: { node: "verdict", port: "in" } },
+          { id: "reviews-fail", from: { node: "verdict", port: "changes" }, to: { node: "build", port: "in" }, maxTraversals: 2 },
           ...edges,
         ],
       )
@@ -450,7 +450,7 @@ describe("retrying a Run that didn't succeed", () => {
     it("still counts the spent Edge through a Decision with only one way out, as Ticket to PR's What is still open?", async () => {
       const f = loopThen(
         [{ id: "open", type: "decision", label: "What is still open?", mode: "expr", expr: "{'reason': 'out of tries'}", ...at }, { id: "draft", type: "end", label: "Still a draft", outcome: "failed", ...at }],
-        [{ id: "verdict-open", from: "verdict", to: "open", port: "otherwise" }, { id: "open-draft", from: "open", to: "draft", port: "yes" }],
+        [{ id: "verdict-open", from: { node: "verdict", port: "otherwise" }, to: { node: "open", port: "in" } }, { id: "open-draft", from: { node: "open", port: "yes" }, to: { node: "draft", port: "in" } }],
       )
       const e = reviewEngine([])
       const runId = e.start(f, {})
@@ -467,9 +467,9 @@ describe("retrying a Run that didn't succeed", () => {
           { id: "draft", type: "end", label: "Still a draft", outcome: "failed", ...at },
         ],
         [
-          { id: "verdict-ship", from: "verdict", to: "ship", port: "otherwise" },
-          { id: "ship-yes", from: "ship", to: "shipped", port: "yes" },
-          { id: "ship-no", from: "ship", to: "draft", port: "no" },
+          { id: "verdict-ship", from: { node: "verdict", port: "otherwise" }, to: { node: "ship", port: "in" } },
+          { id: "ship-yes", from: { node: "ship", port: "yes" }, to: { node: "shipped", port: "in" } },
+          { id: "ship-no", from: { node: "ship", port: "no" }, to: { node: "draft", port: "in" } },
         ],
       )
       const e = reviewEngine([])
@@ -484,7 +484,7 @@ describe("retrying a Run that didn't succeed", () => {
     it("stays where the Run stopped when the failed End was on another branch than the spent loop's", async () => {
       const f = loopThen(
         [script("side"), { id: "good", type: "end", label: "Good", ...at }, { id: "bad", type: "end", label: "Bad", outcome: "failed", ...at }],
-        [{ id: "verdict-good", from: "verdict", to: "good", port: "otherwise" }, { id: "s-side", from: "start", to: "side" }, { id: "side-bad", from: "side", to: "bad" }],
+        [{ id: "verdict-good", from: { node: "verdict", port: "otherwise" }, to: { node: "good", port: "in" } }, { id: "s-side", from: { node: "start", port: "out" }, to: { node: "side", port: "in" } }, { id: "side-bad", from: { node: "side", port: "out" }, to: { node: "bad", port: "in" } }],
       )
       const e = reviewEngine([])
       const runId = e.start(f, {})
@@ -525,7 +525,7 @@ describe("retrying a Run that didn't succeed", () => {
     it("a Run waiting on a person", async () => {
       const ask = { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, ...at }
       const e = engine({})
-      const runId = e.start(abc([{ id: "c-ask", from: "c", to: "ask" }], {}, [ask]), {})
+      const runId = e.start(abc([{ id: "c-ask", from: { node: "c", port: "out" }, to: { node: "ask", port: "in" } }], {}, [ask]), {})
       expect((await e.run(runId)).status).toBe("waiting")
 
       expect(await e.retry(runId, { by: "alex" })).toEqual({ kind: "refused", reason: `run ${runId.slice(0, 8)} is still waiting; there is nothing to retry yet` })
@@ -605,8 +605,8 @@ describe("RunState.spentEdge with loops on parallel branches", () => {
   const f = flow(
     [script("a"), sw("da"), { id: "bad", type: "end", label: "Bad", outcome: "failed", ...at }, script("b"), sw("db"), { id: "good", type: "end", label: "Good", ...at }],
     [
-      { id: "s-a", from: "start", to: "a" }, { id: "a-da", from: "a", to: "da" }, { id: "da-a", from: "da", to: "a", port: "again", maxTraversals: 1 }, { id: "da-bad", from: "da", to: "bad", port: "otherwise" },
-      { id: "s-b", from: "start", to: "b" }, { id: "b-db", from: "b", to: "db" }, { id: "db-b", from: "db", to: "b", port: "again", maxTraversals: 1 }, { id: "db-good", from: "db", to: "good", port: "otherwise" },
+      { id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-da", from: { node: "a", port: "out" }, to: { node: "da", port: "in" } }, { id: "da-a", from: { node: "da", port: "again" }, to: { node: "a", port: "in" }, maxTraversals: 1 }, { id: "da-bad", from: { node: "da", port: "otherwise" }, to: { node: "bad", port: "in" } },
+      { id: "s-b", from: { node: "start", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-db", from: { node: "b", port: "out" }, to: { node: "db", port: "in" } }, { id: "db-b", from: { node: "db", port: "again" }, to: { node: "b", port: "in" }, maxTraversals: 1 }, { id: "db-good", from: { node: "db", port: "otherwise" }, to: { node: "good", port: "in" } },
     ],
   )
   const ev = (kind: string, fields: Record<string, unknown> = {}) => ({ kind, runId: "r", ...fields })

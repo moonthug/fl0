@@ -56,23 +56,38 @@
   "edges": [
     {
       "id": "start-checks",
-      "from": "start",
-      "to": "checks",
-      "port": "out"
+      "from": {
+        "node": "start",
+        "port": "out"
+      },
+      "to": {
+        "node": "checks",
+        "port": "in"
+      }
     },
     {
       "id": "checks-ok",
-      "from": "checks",
-      "to": "ok",
-      "label": "pass",
-      "port": "pass"
+      "from": {
+        "node": "checks",
+        "port": "pass"
+      },
+      "to": {
+        "node": "ok",
+        "port": "in"
+      },
+      "label": "pass"
     },
     {
       "id": "checks-not-ok",
-      "from": "checks",
-      "to": "not-ok",
-      "label": "fail",
-      "port": "fail"
+      "from": {
+        "node": "checks",
+        "port": "fail"
+      },
+      "to": {
+        "node": "not-ok",
+        "port": "in"
+      },
+      "label": "fail"
     }
   ]
 }

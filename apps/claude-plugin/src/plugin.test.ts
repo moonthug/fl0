@@ -82,7 +82,7 @@ describe("the plugin's files", () => {
   })
 
   it("has the skill say where failures go: the run's error Port", () => {
-    expect(skill().body).toContain(`"from": "${RUN_SOURCE}", "port": "${RUN_PORTS[0]!.id}"`)
+    expect(skill().body).toContain(`"from": { "node": "${RUN_SOURCE}", "port": "${RUN_PORTS[0]!.id}" }`)
   })
 
   it("has a worked example in the skill that is a valid Flow, asking a person on the canvas", () => {

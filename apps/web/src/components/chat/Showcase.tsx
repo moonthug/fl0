@@ -21,12 +21,12 @@ const flow = Flow.parse({
     { id: "gave-up", type: "end", label: "Gave up", outcome: "failed", ...at },
   ],
   edges: [
-    { id: "e1", from: "start", to: "fix" },
-    { id: "e2", from: "fix", to: "test" },
-    { id: "e3", from: "test", to: "lint" },
-    { id: "e4", from: "lint", to: "big" },
-    { id: "e5", from: "big", to: "approve" },
-    { id: "e6", from: "approve", to: "done" },
+    { id: "e1", from: { node: "start", port: "out" }, to: { node: "fix", port: "in" } },
+    { id: "e2", from: { node: "fix", port: "out" }, to: { node: "test", port: "in" } },
+    { id: "e3", from: { node: "test", port: "out" }, to: { node: "lint", port: "in" } },
+    { id: "e4", from: { node: "lint", port: "pass" }, to: { node: "big", port: "in" } },
+    { id: "e5", from: { node: "big", port: "yes" }, to: { node: "approve", port: "in" } },
+    { id: "e6", from: { node: "approve", port: "answered" }, to: { node: "done", port: "in" } },
   ],
 })
 

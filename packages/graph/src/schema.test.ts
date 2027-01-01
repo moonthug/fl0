@@ -35,7 +35,8 @@ describe("descriptions", () => {
   })
 
   it("describes every field of an edge a person edits", () => {
-    expect(undescribed(Edge.shape, ["port", "on", "guessed", "points"])).toEqual([])
+    expect(undescribed(Edge.shape, ["from", "to", "on", "guessed", "points"])).toEqual([])
+    expect([...undescribed(Edge.shape.from.shape), ...undescribed(Edge.shape.to.shape)]).toEqual([])
   })
 
   it("describes every field of a policy and a retry", () => {

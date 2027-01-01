@@ -23,10 +23,10 @@ async function run(cases: Case[], trigger: object, limits: Record<string, number
       ...ends.map(id => ({ id: `end-${id}`, type: "end", label: id, ...at })),
     ],
     edges: [
-      { id: "s-w", from: "start", to: "work" },
-      { id: "w-v", from: "work", to: "verdict" },
-      ...ends.map(id => ({ id: `to-${id}`, from: "verdict", to: `end-${id}`, port: id })),
-      ...Object.entries(limits).map(([id, maxTraversals]) => ({ id: `back-${id}`, from: "verdict", to: "work", port: id, maxTraversals })),
+      { id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } },
+      { id: "w-v", from: { node: "work", port: "out" }, to: { node: "verdict", port: "in" } },
+      ...ends.map(id => ({ id: `to-${id}`, from: { node: "verdict", port: id }, to: { node: `end-${id}`, port: "in" } })),
+      ...Object.entries(limits).map(([id, maxTraversals]) => ({ id: `back-${id}`, from: { node: "verdict", port: id }, to: { node: "work", port: "in" }, maxTraversals })),
     ],
   })
   const log = new MemoryEventLog()
