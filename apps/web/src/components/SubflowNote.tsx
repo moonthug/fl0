@@ -5,12 +5,13 @@ import { innerChild, useChildRun, type ChildRunView } from "../lib/useChildRun.t
 import { TypeChip } from "./TypeChip.tsx"
 
 // A child Run's live line, following a running Subflow step's own child down to the Node doing the work; inner children mount only while needed.
-export function Live({ runId, on, render }: { runId: string; on: boolean; render(line: LiveLine | undefined, view: ChildRunView): ReactNode }) {
+// render is also given the innermost Run and its id, for what belongs to the Node doing the work.
+export function Live({ runId, on, render }: { runId: string; on: boolean; render(line: LiveLine | undefined, view: ChildRunView, runId: string): ReactNode }) {
   const view = useChildRun(runId, on)
   const inner = innerChild(view)
-  if (inner) return <Live runId={inner} on={on} render={(line, innerView) => render(liveLine(view.steps, line, runId), innerView)} />
+  if (inner) return <Live runId={inner} on={on} render={(line, innerView, innerId) => render(liveLine(view.steps, line, runId), innerView, innerId)} />
 
-  return <>{render(liveLine(view.steps, undefined, runId), view)}</>
+  return <>{render(liveLine(view.steps, undefined, runId), view, runId)}</>
 }
 
 // The Note of a subflow Node's row: what its child Run is doing now, or the step that failed it; nothing once it succeeded.
@@ -45,7 +46,7 @@ function ChildNote({ line, view, fallback }: { line?: LiveLine; view: ChildRunVi
   }
   if (!line) return <>{fallback}</>
   const path = line.path.join(" › ")
-  if (line.waiting) return <a className="link truncate text-warning" href={line.questionLink} onClick={e => e.stopPropagation()}>{path} is waiting on you</a>
+  if (line.waiting) return <a className="link truncate text-warning" href={line.questionLink}>{path} is waiting on you</a>
   const step = currentStep(view.steps)
   const silent = step && quiet(step, now)
 

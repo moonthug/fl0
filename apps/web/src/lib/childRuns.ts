@@ -49,6 +49,8 @@ export type Step = {
   limitSec?: number
   // Why it failed.
   reason?: string
+  // Its three newest log entries, each its kind and last line.
+  recent: { kind: string; text: string; at: string }[]
 }
 
 // Each line a log entry prints; a child entry is a Run of its own, not a line.
@@ -75,9 +77,9 @@ export function childSteps(events: readonly RunEventView[], flow?: Flow): Step[]
     if (node && HIDDEN.has(node.type)) continue
     let step = steps.get(id)
     if (e.kind === "node.started") {
-      step ??= { nodeId: id, label: node?.label ?? id, type: node?.type ?? "", state: "running", visits: 0, lines: [], ...(node?.timeoutSec && { limitSec: node.timeoutSec }) }
+      step ??= { nodeId: id, label: node?.label ?? id, type: node?.type ?? "", state: "running", visits: 0, lines: [], recent: [], ...(node?.timeoutSec && { limitSec: node.timeoutSec }) }
       if (!retrying.delete(id)) step.visits++
-      steps.set(id, { ...step, state: "running", startedAt: e.at, durationMs: undefined, lastLineAt: undefined, lines: [] })
+      steps.set(id, { ...step, state: "running", startedAt: e.at, durationMs: undefined, lastLineAt: undefined, lines: [], recent: [] })
       last = id
       continue
     }
@@ -85,7 +87,8 @@ export function childSteps(events: readonly RunEventView[], flow?: Flow): Step[]
     const took = step.startedAt ? Date.parse(e.at) - Date.parse(step.startedAt) : undefined
     if (e.kind === "node.log") {
       const lines = linesOf((e as Extract<RunEventView, { kind: "node.log" }>).entry)
-      if (lines.length) steps.set(id, { ...step, lines: [...step.lines, ...lines].slice(-50), lastLineAt: e.at })
+      const entry = (e as Extract<RunEventView, { kind: "node.log" }>).entry
+      if (lines.length) steps.set(id, { ...step, lines: [...step.lines, ...lines].slice(-50), lastLineAt: e.at, recent: [...step.recent, { kind: entry.kind === "output" && entry.stream === "stderr" ? "stderr" : entry.kind, text: lines.at(-1)!, at: e.at }].slice(-3) })
     } else if (e.kind === "node.finished") steps.set(id, { ...step, state: "finished", durationMs: took })
     else if (e.kind === "node.failed" || e.kind === "node.timed-out") steps.set(id, { ...step, state: "failed", durationMs: took, reason: (e as { reason?: string }).reason })
     else if (e.kind === "node.waiting") steps.set(id, { ...step, state: "waiting" })
@@ -95,7 +98,7 @@ export function childSteps(events: readonly RunEventView[], flow?: Flow): Step[]
   if (ended || !last || !flow) return out
   const targets = [...new Set(flow.edges.filter(edge => edge.from === last).map(edge => edge.to))]
   const next = targets.length === 1 ? nodeOf(targets[0]!) : undefined
-  if (next && !HIDDEN.has(next.type) && !steps.has(next.id)) out.push({ nodeId: next.id, label: next.label ?? next.id, type: next.type, state: "next", visits: 0, lines: [] })
+  if (next && !HIDDEN.has(next.type) && !steps.has(next.id)) out.push({ nodeId: next.id, label: next.label ?? next.id, type: next.type, state: "next", visits: 0, lines: [], recent: [] })
 
   return out
 }
@@ -122,8 +125,6 @@ export function liveLine(steps: readonly Step[], inner?: LiveLine, childRunId?: 
 
   return { path: [step.label], nodeId: step.nodeId, ...(line && { line, at: step.lastLineAt }) }
 }
-
-export const ago = (at: string | number, now: number) => `${formatDuration(Math.max(0, now - new Date(at).getTime()))} ago`
 
 const QUIET_MS = 30_000
 const limitText = (sec: number) => (sec % 60 === 0 && sec < 3600 ? `${sec / 60}m` : formatDuration(sec * 1000))

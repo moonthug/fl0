@@ -2,7 +2,8 @@ import { markdownBlocks, type Span } from "../lib/markdown.ts"
 import type { NodeLog, NodeLogEntry, Tokens } from "../lib/runLog.ts"
 import { formatRoute } from "../lib/route.ts"
 
-const CHILD_BADGE = { running: "badge badge-info badge-xs", succeeded: "badge badge-success badge-xs", failed: "badge badge-error badge-xs", stopped: "badge badge-ghost badge-xs" }
+// Shared with the Process tab, which draws child Runs the same way.
+export const CHILD_BADGE = { running: "badge badge-info badge-xs", succeeded: "badge badge-success badge-xs", failed: "badge badge-error badge-xs", stopped: "badge badge-ghost badge-xs" }
 
 // A subflow logs each child Run as it starts and as it ends: only its latest line is shown.
 export function shownEntries(entries: NodeLogEntry[]): NodeLogEntry[] {

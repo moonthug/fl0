@@ -2,9 +2,8 @@ import { Search } from "lucide-react"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { elapsed, filterCounts, filterRows, firstErrorIndex, FILTERS, foldRows, footerStats, processRows, sinceStart, type Attempt, type AttemptLogEntry, type Filter, type Row, type Shown, type ToolRow } from "../../lib/attempts.ts"
 import { formatRoute, nodeLink } from "../../lib/route.ts"
-
-const CHILD_BADGE = { running: "badge badge-info badge-xs", succeeded: "badge badge-success badge-xs", failed: "badge badge-error badge-xs", stopped: "badge badge-ghost badge-xs" }
 import type { TypeParts } from "../NodePanel.tsx"
+import { CHILD_BADGE } from "../NodeLogView.tsx"
 
 // entries is the attempt's log as read so far, its later pages included; following says the Node is still going.
 type Props = { nodeId: string; attempt: Attempt; entries: AttemptLogEntry[]; hasMore: boolean; onLoadMore(): Promise<void>; error?: string; onRetry(): Promise<void>; following: boolean; parts: TypeParts; budgetUsd?: number }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { Flow } from "@fl0/graph"
 import type { RunEventView } from "./runLog.ts"
-import { ago, childRunsOf, childSteps, childSummary, failedStep, firstRunning, liveLine, quiet } from "./childRuns.ts"
+import { childRunsOf, childSteps, childSummary, failedStep, firstRunning, liveLine, quiet } from "./childRuns.ts"
 
 let seq = 0
 const T0 = Date.parse("2027-01-01T10:00:00Z")
@@ -66,6 +66,9 @@ describe("childSteps", () => {
     const steps = childSteps([started(0, "start"), finished(0, "start"), started(1, "lint"), log(5, "lint", "ok\nall clean"), finished(6, "lint"), started(7, "fix"), log(9, "fix", "Reading files")], flow)
     expect(steps.map(s => [s.nodeId, s.state])).toEqual([["lint", "finished"], ["fix", "running"], ["check", "next"]])
     expect(steps[0]).toMatchObject({ label: "Lint", durationMs: 5000, lines: ["ok", "all clean"] })
+    // Each step keeps its three newest entries, with their kind, for the canvas peek.
+    const tools = childSteps([started(0, "fix"), ...["a", "b", "c", "d"].map((f, i) => ev(i + 1, { kind: "node.log", nodeId: "fix", entry: { kind: "tool", tool: "Read", input: f } }))], flow)
+    expect(tools[0]!.recent).toEqual([2, 3, 4].map((t, i) => ({ kind: "tool", text: `Read ${"bcd"[i]}`, at: new Date(T0 + t * 1000).toISOString() })))
   })
 
   it("makes a looped Node one step with its latest state and its visits", () => {
@@ -89,7 +92,6 @@ describe("liveLine", () => {
   it("names the running Node with the newest line, and when it came", () => {
     const steps = childSteps([started(0, "lint"), started(0, "fix"), log(2, "lint", "old"), log(4, "fix", "Editing a.ts")], flow)
     expect(liveLine(steps)).toMatchObject({ path: ["Fix"], line: "Editing a.ts", at: new Date(T0 + 4000).toISOString() })
-    expect(ago(T0 + 4000, T0 + 6000)).toBe("2s ago")
   })
 
   it("names the Node alone before its first line", () => {

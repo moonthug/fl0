@@ -32,7 +32,7 @@ const button = (name: RegExp | string) => buttons().find(b => (typeof name === "
 const click = (b: HTMLElement) => act(() => b.click())
 const link = () => [...box.querySelectorAll("a")].find(a => a.textContent === "Open its Run ↗")!.getAttribute("href")
 
-const step = (nodeId: string, state: Step["state"], extra: Partial<Step> = {}): Step => ({ nodeId, label: nodeId, type: "script", state, visits: 1, lines: [], startedAt: "2027-01-01T10:00:00Z", ...extra })
+const step = (nodeId: string, state: Step["state"], extra: Partial<Step> = {}): Step => ({ nodeId, label: nodeId, type: "script", state, visits: 1, lines: [], recent: [], startedAt: "2027-01-01T10:00:00Z", ...extra })
 const view = (steps: Step[], status = "running"): ChildRunView => ({ events: [], status, steps, replayed: true })
 const child = (index: number, runId: string, status: string, total = 1) => ({ at: "2027-01-01T10:00:00Z", kind: "child" as const, index, total, runId, status: status as "running" })
 const pressed = () => [...box.querySelectorAll("[aria-label=Steps] button")].filter(b => b.getAttribute("aria-pressed") === "true").map(b => b.getAttribute("aria-label")?.split(",")[0])

@@ -77,7 +77,7 @@ it("follows only the current attempt's child of a running Subflow step, not one 
   const at = "2027-01-01T10:00:00Z"
   const e = (seq: number, kind: string, extra: Record<string, unknown> = {}) => ({ runId: "c", seq, at, kind, nodeId: "fix", ...extra })
   const child = (runId: string) => ({ entry: { kind: "child", index: 0, total: 1, runId, status: "running" } })
-  const steps = [{ nodeId: "fix", label: "Fix", type: "subflow", state: "running" as const, visits: 2, lines: [], startedAt: at }]
+  const steps = [{ nodeId: "fix", label: "Fix", type: "subflow", state: "running" as const, visits: 2, lines: [], recent: [], startedAt: at }]
   const events = [e(1, "node.started"), e(2, "node.log", child("old")), e(3, "node.started")]
   expect(innerChild({ events, steps, status: "running", replayed: true })).toBeUndefined()
   expect(innerChild({ events: [...events, e(4, "node.log", child("new"))], steps, status: "running", replayed: true })).toBe("new")

@@ -36,7 +36,7 @@ const clock = (at: number | string) => new Date(at).toLocaleTimeString([], { hou
 export const duration = (ms?: number) => (ms === undefined ? "" : ms < 10000 ? `${(ms / 1000).toFixed(1)}s` : formatDuration(ms))
 
 export function Time({ at }: { at: number | string }) {
-  return <time className="w-[4.5rem] shrink-0 font-mono text-xs text-base-content/60" dateTime={new Date(at).toISOString()}>{clock(at)}</time>
+  return <time className="pointer-events-none w-[4.5rem] shrink-0 font-mono text-xs text-base-content/60" dateTime={new Date(at).toISOString()}>{clock(at)}</time>
 }
 
 // Every row and the headings above them share these columns, so they line up across Runs too: time, state, Node, took, cost, tries, exit, note.
@@ -97,10 +97,12 @@ export function NodeRow({ runId, node, picked, expandable = false, open: shown, 
 
   return (
     <li ref={ref} data-node={node.nodeId} data-highlight={picked ? "true" : undefined} className={highlight}>
-      <button type="button" className={`${COLUMNS} w-full rounded py-1.5 text-left text-sm ${opens ? "cursor-pointer hover:bg-base-200" : ""}`} onClick={() => opens && (onToggle ? onToggle() : setOwn(o => !o))} aria-expanded={opens ? open : undefined} disabled={!opens}>
+      {/* The button stretches behind the cells, so a link in the Note is its sibling, which Tab reaches and a screen reader reads on its own. */}
+      <span className={`${COLUMNS} relative rounded py-1.5 text-left text-sm ${opens ? "hover:bg-base-200" : ""}`}>
+        <button type="button" className={`absolute inset-0 rounded ${opens ? "cursor-pointer" : ""}`} onClick={() => opens && (onToggle ? onToggle() : setOwn(o => !o))} aria-expanded={opens ? open : undefined} aria-label={`${node.label}, ${node.state}`} disabled={!opens} />
         {node.startedAt ? <Time at={node.startedAt} /> : <span />}
-        <Icon className={className} role="img" aria-label={node.state} />
-        <span className="flex min-w-0 items-center gap-2">
+        <Icon className={`pointer-events-none ${className}`} role="img" aria-label={node.state} />
+        <span className="pointer-events-none flex min-w-0 items-center gap-2">
           <TypeChip type={node.type} />
           <span className="truncate font-medium" title={node.label}>{node.label}</span>
         </span>
@@ -109,8 +111,9 @@ export function NodeRow({ runId, node, picked, expandable = false, open: shown, 
         <Cell name="tries" className="text-right text-warning">{node.attempts > 1 ? `×${node.attempts}` : ""}</Cell>
         {/* "out" is the only way out most Nodes have, so it stays quiet and a branch stands out. */}
         <Cell name="exit" className={`truncate pl-2 ${node.port === "out" ? "text-base-content/40" : ""}`}>{node.port}</Cell>
-        <span className={`min-w-0 ${failed ? "text-error" : "text-base-content/60"}`}>{note ?? (node.reason && <NodeText text={node.reason} nodeOf={nodeOf} />)}</span>
-      </button>
+        {/* Clicks fall through to the button, but a link in the Note takes its own. */}
+        <span className={`pointer-events-none relative min-w-0 [&_a]:pointer-events-auto ${failed ? "text-error" : "text-base-content/60"}`}>{note ?? (node.reason && <NodeText text={node.reason} nodeOf={nodeOf} />)}</span>
+      </span>
       {expandable && open && <div className="mb-2 flex flex-col gap-3 rounded-box border border-base-300 bg-base-200 p-3">{children}</div>}
       {!expandable && failed && open && (node.output || full) && (
         <div className="mb-2 ml-7 rounded bg-base-200 p-2">
@@ -130,7 +133,7 @@ export function NodeRow({ runId, node, picked, expandable = false, open: shown, 
 
 // One figure in a row; one with nothing to say is left blank, not dashed.
 function Cell({ name, className = "", children }: { name: string; className?: string; children?: ReactNode }) {
-  return <span data-cell={name} title={children ? name : undefined} className={`font-mono text-xs ${className}`}>{children}</span>
+  return <span data-cell={name} title={children ? name : undefined} className={`pointer-events-none font-mono text-xs ${className}`}>{children}</span>
 }
 
 // The Node types the Logs filter by.

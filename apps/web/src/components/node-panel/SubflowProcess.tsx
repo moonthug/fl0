@@ -20,7 +20,6 @@ const STEP_ICON: Record<StepState, { Icon: typeof Loader; className: string }> =
   failed: { Icon: CircleX, className: "size-4 text-error" },
   next: { Icon: Minus, className: "size-4 text-base-content/40" },
 }
-const CHILD_BADGE: Record<ChildRun["status"], string> = { running: "badge badge-info badge-xs", succeeded: "badge badge-success badge-xs", failed: "badge badge-error badge-xs", stopped: "badge badge-ghost badge-xs" }
 
 // A subflow Node's Process: a line per item, the picked child's steps, then the picked step's log drawn as that Node's own Process is.
 // concurrency is how many of its children run at a time, for the queued ones' lines.

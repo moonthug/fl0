@@ -14,7 +14,7 @@ vi.mock("../lib/useChildRun.ts", () => ({
 
 const NOW = Date.parse("2027-01-01T10:10:00Z")
 vi.useFakeTimers({ now: NOW, toFake: ["Date"] })
-const step = (nodeId: string, state: Step["state"], extra: Partial<Step> = {}): Step => ({ nodeId, label: nodeId, type: "script", state, visits: 1, lines: [], startedAt: "2027-01-01T10:09:00Z", ...extra })
+const step = (nodeId: string, state: Step["state"], extra: Partial<Step> = {}): Step => ({ nodeId, label: nodeId, type: "script", state, visits: 1, lines: [], recent: [], startedAt: "2027-01-01T10:09:00Z", ...extra })
 const view = (steps: Step[], status = "running", inner?: string) => ({ events: [], status, steps, replayed: true, ...(inner && { inner }) })
 const kid = (runId: string, status: "running" | "succeeded" | "failed", index = 0, total = 1) => ({ index, total, runId, status })
 const note = (children: ReturnType<typeof kid>[], on = false, live = true) => renderToStaticMarkup(
@@ -57,6 +57,10 @@ it("says the child waits on a person, in the warning colour, linking to its ques
   const html = note([kid("w", "running")])
   expect(html).toMatch(/<a class="link truncate text-warning" href="[^"]*w[^"]*node=Ask/)
   expect(text(html)).toContain("Ask is waiting on you")
+  // The link sits beside the row's button, not in it, so Tab reaches it and it isn't read as part of the button.
+  const button = /<button[^>]*>([\s\S]*?)<\/button>/.exec(html)![1]!
+  expect(button).not.toContain("<a ")
+  expect(html).not.toMatch(/<a [^>]*tabindex="-1"/)
 })
 
 it("names the step that failed in the error colour, and says nothing after a success", () => {
