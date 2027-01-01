@@ -1,7 +1,7 @@
 {
   "id": "fl0-research",
   "name": "FL0 daily research",
-  "version": 3,
+  "version": 4,
   "policy": {
     "budgetUsd": 4,
     "guard": [],
@@ -34,7 +34,8 @@
       "adapter": "itsaplan",
       "op": "listIssues",
       "args": {
-        "project": "FL0"
+        "project": "FL0",
+        "archived": "true"
       }
     },
     {
@@ -44,7 +45,7 @@
       "y": 0,
       "join": "any",
       "type": "agent",
-      "prompt": "You research for fl0, the repo in your working directory: an engine and canvas for Flows, graphs of agent, script, gate, decision, store and human nodes that run work such as taking a ticket to a pull request. Read AGENTS.md, GLOSSARY.md and docs/adr/ first, then enough of packages/graph, packages/engine, packages/adapters and apps/web to know what fl0 does today. Change nothing.\n\nResearch graph orchestration and the fields around it: durable execution and replay, agent orchestration frameworks, workflow and DAG engines, visual graph editors, human-in-the-loop steps, scheduling and triggers, observability, evaluation and cost control of agent runs. Use WebSearch and WebFetch, and prefer primary sources: project docs, papers, engineering blogs. Today is {{trigger.firedAt}}. Pick a focus that the board's earlier research tickets (label `research`) haven't covered, so each day adds something new.\n\nThe board, every ticket with its state and labels:\n{{nodes.backlog.output.issues}}\n\nPropose at most five features or changes that would make fl0 better, each grounded in what you found and fitting fl0's design. Leave out anything the board already has in any state, under any wording; fewer good ideas beat five thin ones, and none is a fine answer. For each, write a title that says what changes, and a description in plain markdown with: what to build; why it matters for fl0, citing what you found; the sources as links; and a final line `**Done when:** ...` that a reviewer can check. Pick the labels for the areas it touches. When an idea builds on another, give `blockedBy`: `#0` for the first idea in your list (an earlier one only), or the key of a ticket already on the board, so the queue builds them in order. Leave it out for ideas that stand alone. Put what you looked at and what you concluded in the summary.",
+      "prompt": "You research for fl0, the repo in your working directory: an engine and canvas for Flows, graphs of agent, script, gate, decision, store and human nodes that run work such as taking a ticket to a pull request. Read AGENTS.md, GLOSSARY.md and docs/adr/ first, then enough of packages/graph, packages/engine, packages/adapters and apps/web to know what fl0 does today. Change nothing.\n\nResearch graph orchestration and the fields around it: durable execution and replay, agent orchestration frameworks, workflow and DAG engines, visual graph editors, human-in-the-loop steps, scheduling and triggers, observability, evaluation and cost control of agent runs. Use WebSearch and WebFetch, and prefer primary sources: project docs, papers, engineering blogs. Today is {{trigger.firedAt}}. Pick a focus that the board's earlier research tickets (label `research`) haven't covered, so each day adds something new.\n\nThe board, every ticket with its state and labels, archived ones too (label `not-progressed` means a person turned the idea down, so don't bring it back):\n{{nodes.backlog.output.issues}}\n\nPropose at most five features or changes that would make fl0 better, each grounded in what you found and fitting fl0's design. Leave out anything the board already has in any state, under any wording; fewer good ideas beat five thin ones, and none is a fine answer. For each, write a title that says what changes, and a description in plain markdown with: what to build; why it matters for fl0, citing what you found; the sources as links; and a final line `**Done when:** ...` that a reviewer can check. Pick the labels for the areas it touches. When an idea builds on another, give `blockedBy`: `#0` for the first idea in your list (an earlier one only), or the key of a ticket already on the board, so the queue builds them in order. Leave it out for ideas that stand alone. Put what you looked at and what you concluded in the summary.",
       "skills": [],
       "tools": [
         "Read",
@@ -110,7 +111,7 @@
     },
     {
       "id": "file",
-      "label": "File ideas in Backlog",
+      "label": "File each in Todo, in its own initiative",
       "x": 900,
       "y": 0,
       "join": "any",
@@ -121,7 +122,9 @@
         "project": "FL0",
         "issues": "{{nodes.research.output.ideas}}",
         "labels": "research",
-        "state": "backlog"
+        "state": "unstarted",
+        "type": "Research",
+        "ownInitiative": "true"
       }
     },
     {
@@ -137,27 +140,47 @@
   "edges": [
     {
       "id": "noon-backlog",
-      "from": "noon",
-      "to": "backlog",
-      "port": "out"
+      "from": {
+        "node": "noon",
+        "port": "out"
+      },
+      "to": {
+        "node": "backlog",
+        "port": "in"
+      }
     },
     {
       "id": "backlog-research",
-      "from": "backlog",
-      "to": "research",
-      "port": "out"
+      "from": {
+        "node": "backlog",
+        "port": "out"
+      },
+      "to": {
+        "node": "research",
+        "port": "in"
+      }
     },
     {
       "id": "research-file",
-      "from": "research",
-      "to": "file",
-      "port": "out"
+      "from": {
+        "node": "research",
+        "port": "out"
+      },
+      "to": {
+        "node": "file",
+        "port": "in"
+      }
     },
     {
       "id": "file-end",
-      "from": "file",
-      "to": "end",
-      "port": "out"
+      "from": {
+        "node": "file",
+        "port": "out"
+      },
+      "to": {
+        "node": "end",
+        "port": "in"
+      }
     }
   ]
 }

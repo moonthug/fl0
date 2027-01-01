@@ -2,19 +2,20 @@
 import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { currentStep } from "./childRuns.ts"
 import { innerChild, useChildRun, type ChildRunView } from "./useChildRun.ts"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const FLOW = { nodes: [{ id: "start", type: "trigger", label: "Start" }, { id: "lint", type: "script", label: "Lint" }], edges: [] }
-const server = vi.hoisted(() => ({ flowFails: 0, flowWait: undefined as Promise<void> | undefined, runs: [] as string[], runFails: 0 }))
+const server = vi.hoisted(() => ({ flowFails: 0, flowWait: undefined as Promise<void> | undefined, runs: [] as string[], runFails: 0, flows: {} as Record<string, unknown> }))
 vi.mock("./api.ts", () => ({
   socketUrl: (id: string) => `ws://test/ws/runs/${id}`,
   api: {
-    runFlow: async () => {
+    runFlow: async (id: string) => {
       await server.flowWait
       if (server.flowFails > 0) { server.flowFails--; throw new Error("500") }
-      return { exact: true, flow: FLOW }
+      return { exact: true, flow: server.flows[id] ?? FLOW }
     },
     // The server masks a Run read this way as it does its socket.
     run: async (id: string) => {
@@ -59,6 +60,7 @@ beforeEach(() => {
   server.flowWait = undefined
   server.runs = []
   server.runFails = 0
+  server.flows = {}
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -138,14 +140,59 @@ it("shows no steps until the child's Flow is known, so the trigger is never one,
   view.unmount()
 })
 
-it("follows only the current attempt's child of a running Subflow step, not one from an earlier visit", () => {
-  const at = "2027-01-01T10:00:00Z"
-  const e = (seq: number, kind: string, extra: Record<string, unknown> = {}) => ({ runId: "c", seq, at, kind, nodeId: "fix", ...extra })
-  const child = (runId: string) => ({ entry: { kind: "child", index: 0, total: 1, runId, status: "running" } })
-  const steps = [{ nodeId: "fix", label: "Fix", type: "subflow", state: "running" as const, visits: 2, lines: [], recent: [], startedAt: at }]
-  const events = [e(1, "node.started"), e(2, "node.log", child("old")), e(3, "node.started")]
-  expect(innerChild({ events, steps, status: "running", replayed: true })).toBeUndefined()
-  expect(innerChild({ events: [...events, e(4, "node.log", child("new"))], steps, status: "running", replayed: true })).toBe("new")
+// A child Run whose Subflow step runs beside a script, each item of the Subflow a Run of its own.
+const NESTED = { nodes: [{ id: "start", type: "trigger", label: "Start" }, { id: "fix", type: "subflow", label: "Fix" }, { id: "lint", type: "script", label: "Lint" }], edges: [] }
+const socketOf = (runId: string) => FakeSocket.all.findLast(s => s.url.endsWith(`/${runId}`))!
+const time = (s: number) => `2027-01-01T10:00:${String(s).padStart(2, "0")}.000Z`
+const says = (s: number, text: string) => ({ kind: "node.log", nodeId: "lint", at: time(s), entry: { kind: "output", stream: "stdout", text } })
+const item = (index: number, runId: string, status = "running") => ({ kind: "node.log", nodeId: "fix", at: time(0), entry: { kind: "child", index, total: 2, runId, status } })
+const hear = async (runId: string, ...events: Record<string, unknown>[]) => {
+  act(() => { events.forEach(e => socketOf(runId).send(e)); vi.advanceTimersToNextFrame() })
+  await settle()
+}
+
+it("follows the newest line among a Subflow's items and the steps beside it, as it moves from one to another", async () => {
+  server.flows = { outer: NESTED }
+  const view = mount()
+  view.render(<Probe runId="outer" on />)
+  await settle()
+  await hear("outer", { kind: "node.started", nodeId: "lint" }, { kind: "node.started", nodeId: "fix" }, item(0, "one"), item(1, "two"), says(1, "beside"))
+  expect(currentStep(seen.a!.steps)?.label).toBe("Lint")
+
+  await hear("one", { kind: "node.started", nodeId: "lint" }, says(2, "first item"))
+  expect(innerChild(seen.a!)).toBe("one")
+  await hear("two", { kind: "node.started", nodeId: "lint" }, says(3, "second item"))
+  expect(innerChild(seen.a!)).toBe("two")
+  await hear("one", says(4, "first again"))
+  expect(innerChild(seen.a!)).toBe("one")
+  await hear("outer", says(5, "beside again"))
+  expect(innerChild(seen.a!)).toBeUndefined()
+  expect(currentStep(seen.a!.steps)?.label).toBe("Lint")
+
+  // A question inside an item comes before any line.
+  await hear("two", { kind: "node.waiting", nodeId: "lint" })
+  expect(innerChild(seen.a!)).toBe("two")
+
+  const [one, two] = [socketOf("one"), socketOf("two")]
+  await hear("outer", item(0, "one", "succeeded"))
+  expect([one.closed, two.closed]).toEqual([true, false])
+  view.unmount()
+  await settle()
+  await settle()
+  expect(FakeSocket.all.every(s => s.closed)).toBe(true)
+})
+
+it("follows only the current attempt's child of a running Subflow step, not one from an earlier visit", async () => {
+  server.flows = { outer: NESTED }
+  const view = mount()
+  view.render(<Probe runId="outer" on />)
+  await settle()
+  await hear("outer", { kind: "node.started", nodeId: "fix" }, item(0, "old"), { kind: "node.started", nodeId: "fix" })
+  expect(innerChild(seen.a!)).toBeUndefined()
+  await hear("outer", item(0, "new"))
+  expect(innerChild(seen.a!)).toBe("new")
+  view.unmount()
+  await settle()
 })
 
 it("keeps a followed child's steps when it ends, with no second read of it", async () => {

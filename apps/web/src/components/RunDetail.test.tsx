@@ -459,8 +459,8 @@ describe("RunDetail", () => {
     expect(build.dataset.highlight).toBe("true")
     expect(scrolled).toHaveBeenCalled()
     // The Node log drawer's content, in the row: what the Node's attempt did.
-    expect(build.querySelector(":scope > div")?.textContent).toContain("tests red")
-    expect(row("plan")!.querySelector(":scope > div")).toBeNull()
+    expect(build.querySelector(":scope > div:not([data-row])")?.textContent).toContain("tests red")
+    expect(row("plan")!.querySelector(":scope > div:not([data-row])")).toBeNull()
     expect(row("plan")!.querySelector("button[aria-expanded]")?.getAttribute("aria-expanded")).toBe("false")
   })
 
@@ -618,7 +618,7 @@ describe("RunDetail", () => {
 describe("a Node's row on the Logs tab", () => {
   const own = { budgetUsd: 2, maxAttempts: 5, flow: { budgetUsd: 2, maxAttempts: 5 } }
   const inForce: LimitsInForce = { runId: "r1", spentUsd: 0.5, budget: { usd: 13, flowUsd: 13 }, nodes: { build: own, plan: own } }
-  const detail = (id: string) => row(id)!.querySelector<HTMLElement>(":scope > div")!
+  const detail = (id: string) => row(id)!.querySelector<HTMLElement>(":scope > div:not([data-row])")!
   const toggle = (id: string) => act(() => row(id)!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
   const attempts = (id: string) => detail(id).querySelector<HTMLInputElement>('input[aria-label="Attempts"]')!
   const type = (input: HTMLInputElement, value: string) => act(() => {
@@ -642,13 +642,25 @@ describe("a Node's row on the Logs tab", () => {
     { kind: "node.log", nodeId: "build", entry: { kind: "output", stream: "stdout", text: "second try" } },
   )
 
-  it("shows the newest attempt first, and another when it is picked", async () => {
+  it("opens the newest attempt, and another from its own row, which the URL then names", async () => {
     attemptsOf.mockImplementation(async (_, nodeId) => (nodeId === "build" ? [ran(1, "retrying", "first try"), ran(2, "running", "second try")] : []))
-    await replay()
-    expect(detail("build").textContent).toContain("second try")
-    expect(detail("build").textContent).not.toContain("first try")
-    act(() => detail("build").querySelector<HTMLButtonElement>('[aria-label="Attempt"] button')!.click())
-    expect(detail("build").textContent).toContain("first try")
+    const tried = { ...line("build", "running"), attempts: 2, attemptLines: [
+      { attempt: 1, startedAt: "2026-12-17T10:00:00.000Z", durationMs: 1000, costUsd: 0, state: "failed" as const, reason: "tests red" },
+      { attempt: 2, startedAt: "2026-12-17T10:00:05.000Z", costUsd: 0, state: "running" as const, waitedMs: 4000 },
+    ] }
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), tried]))
+    await mount(undefined, { status: "running" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "build" }, { kind: "node.retrying", nodeId: "build", reason: "tests red" }, { kind: "node.started", nodeId: "build" })
+    await act(async () => {})
+    const attempt = (n: number) => row("build")!.querySelector<HTMLElement>(`li[data-attempt="${n}"]`)!
+    expect(attempt(2).querySelector("[data-node-panel]")!.textContent).toContain("second try")
+
+    await act(async () => attempt(1).querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    expect(attempt(1).querySelector("[data-node-panel]")!.textContent).toContain("first try")
+    expect(attempt(2).querySelector("[data-node-panel]")).toBeNull()
+    expect(onNode).toHaveBeenLastCalledWith("build", { attempt: 1 })
+    // The row names the Node and the attempt, so the panel does neither.
+    expect(attempt(1).querySelector('[data-node-panel] [aria-label="Attempt"]')).toBeNull()
   })
 
   it("says so when the Run never reached the Node", async () => {
@@ -702,7 +714,7 @@ describe("a Node's row on the Logs tab", () => {
     await replay()
     type(attempts("build"), "9")
     toggle("plan")
-    expect(row("build")!.querySelector(":scope > div")).toBeNull()
+    expect(row("build")!.querySelector(":scope > div:not([data-row])")).toBeNull()
     expect(attempts("plan").value).toBe("5")
   })
 })

@@ -56,7 +56,7 @@ function ChangeTable({ diff, before, after, beforeLabel, afterLabel }: Props) {
   const [open, setOpen] = useState<string>()
   const named = (id: string) => <NodeName {...(nodeIn(after)(id) ?? nodeIn(before)(id) ?? { label: id })} />
   const node = (n: FlowNode) => <span className="flex items-center gap-1"><NodeName label={n.label} type={n.type} node={n} /><span className="opacity-60">{typeName(n.type)}</span></span>
-  const edge = (e: FlowEdge) => <span>{named(e.from)}{e.port ? ` ${e.port}` : ""} → {named(e.to)}</span>
+  const edge = (e: FlowEdge) => <span>{named(e.from.node)} {e.from.port} → {named(e.to.node)}</span>
   const edgeByKey = keyedEdges(after)
 
   const rows: Row[] = [

@@ -20,7 +20,7 @@ const chain = Flow.parse({
     { type: "trigger", id: "start", label: "Start", source: "manual", ...at },
     ...[1, 2, 3, 4].map(i => ({ type: "script", id: `n${i}`, label: `N${i}`, cmd: ["true"], ...(i === 1 && { retry: { maxAttempts: 3, on: ["script"] } }), ...at })),
   ],
-  edges: [1, 2, 3, 4].map(i => ({ id: `e${i}`, from: i === 1 ? "start" : `n${i - 1}`, to: `n${i}` })),
+  edges: [1, 2, 3, 4].map(i => ({ id: `e${i}`, from: { node: i === 1 ? "start" : `n${i - 1}`, port: "out" }, to: { node: `n${i}`, port: "in" } })),
 })
 const load = async () => chain
 

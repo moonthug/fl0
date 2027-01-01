@@ -51,7 +51,7 @@ async function choose(cases: readonly SwitchCase[], ctx: RunContext): Promise<{ 
   let spent: string | undefined
 
   for (const { id, when } of cases) {
-    const edges = (ctx.edges ?? []).filter(e => e.port === id)
+    const edges = (ctx.edges ?? []).filter(e => e.from.port === id)
     const atLimit = edges.length > 0 && edges.every(e => e.maxTraversals !== undefined && taken(e.id) >= e.maxTraversals)
     if (atLimit) {
       // Only whether it would have held is asked; a case passed over can't change the route, even by failing to evaluate.

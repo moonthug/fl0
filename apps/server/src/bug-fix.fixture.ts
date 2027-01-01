@@ -21,10 +21,10 @@ export function bugFix(version: 17 | 18): Flow {
       ...(later ? [{ id: "give-up", type: "end", label: "Give up", outcome: "failed", reason: "review loop exhausted", x: 400, y: 200 }] : []),
     ],
     edges: [
-      { id: "s-r", from: "start", to: "review" },
-      { id: "r-a", from: "review", to: "approved" },
-      { id: "yes", from: "approved", port: "yes", to: "done" },
-      { id: "no", from: "approved", port: "no", to: later ? "give-up" : "review" },
+      { id: "s-r", from: { node: "start", port: "out" }, to: { node: "review", port: "in" } },
+      { id: "r-a", from: { node: "review", port: "out" }, to: { node: "approved", port: "in" } },
+      { id: "yes", from: { node: "approved", port: "yes" }, to: { node: "done", port: "in" } },
+      { id: "no", from: { node: "approved", port: "no" }, to: { node: later ? "give-up" : "review", port: "in" } },
     ],
   })
 }

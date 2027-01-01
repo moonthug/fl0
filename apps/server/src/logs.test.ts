@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { SqliteEventLog, WatcherLines, openDb } from "@fl0/db"
 import type { RunEvent } from "@fl0/engine"
+import type { Flow } from "@fl0/graph"
 import { LogFollower, buildLogs, nodeLines, nodeOutput, parseLogFilter, type LogEntry, type LogSources } from "./logs.ts"
 import { Fl0Config } from "./config/config.ts"
 import { maskDeep, maskSecrets } from "./mask.ts"
@@ -43,7 +44,7 @@ function sources(): LogSources & { log: SqliteEventLog } {
   add({ kind: "run.started", runId: "r-cron", flowId: "pick-next", flowVersion: 1, trigger: { cron: "*/15 * * * *" } })
   add({ kind: "run.finished", runId: "r-cron", status: "succeeded" })
 
-  return { log, lines, nodesOf: run => (run.flowId === "ticket-to-pr" ? NODES : []), mask: text => maskSecrets(text) }
+  return { log, lines, flowOf: run => (run.flowId === "ticket-to-pr" ? ({ nodes: NODES, edges: [] } as unknown as Flow) : undefined), mask: text => maskSecrets(text) }
 }
 
 const runOf = (e: LogEntry | undefined) => {

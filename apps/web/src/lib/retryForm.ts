@@ -98,7 +98,7 @@ function refusalOf(retry: RetryInfo, started: number): string | undefined {
 
 // What the Run's error Edge (not a Node's own failure route) ran before the next retry, since a retry doesn't undo it.
 function failurePath(flow: Flow, events: RunEventView[]): string[] {
-  const errorEdges = new Map(flow.edges.filter(e => e.from === RUN_SOURCE && isFailure(e)).map(e => [e.id, e.to]))
+  const errorEdges = new Map(flow.edges.filter(e => e.from.node === RUN_SOURCE && isFailure(e)).map(e => [e.id, e.to.node]))
   const reachedFrom = (start: string) => {
     const reached = new Set<string>()
     const queue = [start]
@@ -106,7 +106,7 @@ function failurePath(flow: Flow, events: RunEventView[]): string[] {
       const id = queue.shift() as string
       if (reached.has(id)) continue
       reached.add(id)
-      queue.push(...flow.edges.filter(e => e.from === id).map(e => e.to))
+      queue.push(...flow.edges.filter(e => e.from.node === id).map(e => e.to.node))
     }
 
     return reached

@@ -172,67 +172,117 @@
   "edges": [
     {
       "id": "failed-read",
-      "from": "failed",
-      "to": "read",
-      "port": "out"
+      "from": {
+        "node": "failed",
+        "port": "out"
+      },
+      "to": {
+        "node": "read",
+        "port": "in"
+      }
     },
     {
       "id": "read-where",
-      "from": "read",
-      "to": "where",
-      "port": "out"
+      "from": {
+        "node": "read",
+        "port": "out"
+      },
+      "to": {
+        "node": "where",
+        "port": "in"
+      }
     },
     {
       "id": "where-yes",
-      "from": "where",
-      "to": "diagnose",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "where",
+        "port": "yes"
+      },
+      "to": {
+        "node": "diagnose",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "where-no",
-      "from": "where",
-      "to": "nowhere",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "where",
+        "port": "no"
+      },
+      "to": {
+        "node": "nowhere",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "clean-ticket",
-      "from": "clean",
-      "to": "ticket",
-      "port": "out"
+      "from": {
+        "node": "clean",
+        "port": "out"
+      },
+      "to": {
+        "node": "ticket",
+        "port": "in"
+      }
     },
     {
       "id": "diagnose-clean",
-      "from": "diagnose",
-      "to": "clean",
-      "port": "out"
+      "from": {
+        "node": "diagnose",
+        "port": "out"
+      },
+      "to": {
+        "node": "clean",
+        "port": "in"
+      }
     },
     {
       "id": "ticket-yes",
-      "from": "ticket",
-      "to": "tell-ticket",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "ticket",
+        "port": "yes"
+      },
+      "to": {
+        "node": "tell-ticket",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "ticket-no",
-      "from": "ticket",
-      "to": "tell-pr",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "ticket",
+        "port": "no"
+      },
+      "to": {
+        "node": "tell-pr",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "tell-ticket-said",
-      "from": "tell-ticket",
-      "to": "said",
-      "port": "out"
+      "from": {
+        "node": "tell-ticket",
+        "port": "out"
+      },
+      "to": {
+        "node": "said",
+        "port": "in"
+      }
     },
     {
       "id": "tell-pr-said",
-      "from": "tell-pr",
-      "to": "said",
-      "port": "out"
+      "from": {
+        "node": "tell-pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "said",
+        "port": "in"
+      }
     }
   ]
 }

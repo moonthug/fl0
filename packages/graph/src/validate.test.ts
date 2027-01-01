@@ -1,13 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
-import { Flow, Id } from "./schema.ts"
+import { Flow, Id, portsOf, type FlowNode } from "./schema.ts"
 import { renderOptions } from "./templates.ts"
 import { ended } from "./testing.ts"
-import { issueTarget, subflowProblems, validateFlow as validateAsIs } from "./validate.ts"
+import { issueTarget, loopsOf, subflowProblems, validateFlow as validateAsIs } from "./validate.ts"
 
-// A frozen format-1 Flow, so these tests keep going through the migrations however flows/bug-to-pr.json changes.
-const bugToPr = JSON.parse(readFileSync(new URL("./fixtures/bug-to-pr-format-1.json", import.meta.url), "utf8"))
+// A frozen Flow, so these tests hold however flows/bug-to-pr.json changes.
+const bugToPr = JSON.parse(readFileSync(new URL("./fixtures/bug-to-pr.json", import.meta.url), "utf8"))
 const clone = () => structuredClone(bugToPr)
 
 // Most of these tests are about something else, so their Flows get an End wherever a branch stops.
@@ -20,7 +20,7 @@ describe("retry", () => {
       { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
       { id: "build", type: "agent", label: "Build", prompt: "go", output: {}, retry, x: 0, y: 0 },
     ],
-    edges: [{ id: "s-b", from: "start", to: "build" }],
+    edges: [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }],
   })
 
   it.each([
@@ -49,7 +49,7 @@ describe("decisions", () => {
       { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
       { id: "pick", type: "decision", label: "Pick", x: 0, y: 0, ...decision },
     ],
-    edges: [{ id: "s-p", from: "start", to: "pick" }],
+    edges: [{ id: "s-p", from: { node: "start", port: "out" }, to: { node: "pick", port: "in" } }],
   })
 
   it.each([
@@ -78,7 +78,7 @@ describe("validateFlow", () => {
 
   it.each(["retry.back", "Retry", "1", "-retry", "retry back"])("rejects the edge id %j, naming the id rule", id => {
     const f = clone()
-    f.edges.push({ id, from: "fix", to: "gates" })
+    f.edges.push({ id, from: { node: "fix", port: "out" }, to: { node: "gates", port: "in" } })
     const at = f.edges.length - 1
 
     expect(validateFlow(f)).toMatchObject({
@@ -89,7 +89,7 @@ describe("validateFlow", () => {
 
   it("accepts an edge with bend points, and rejects a point whose x is not a number", () => {
     const f = clone()
-    f.edges.push({ id: "bent", from: "fix", to: "gates", points: [{ x: 10, y: 20 }] })
+    f.edges.push({ id: "bent", from: { node: "fix", port: "out" }, to: { node: "gates", port: "in" }, points: [{ x: 10, y: 20 }] })
     expect(validateFlow(f)).toMatchObject({ ok: true })
 
     f.edges.at(-1).points = [{ x: "10", y: 20 }]
@@ -98,7 +98,7 @@ describe("validateFlow", () => {
 
   it("accepts an edge id that follows the node id rule", () => {
     const f = clone()
-    f.edges.push({ id: "retry-2", from: "fix", to: "gates" })
+    f.edges.push({ id: "retry-2", from: { node: "fix", port: "out" }, to: { node: "gates", port: "in" } })
 
     expect(validateFlow(f).ok).toBe(true)
   })
@@ -110,7 +110,7 @@ describe("validateFlow", () => {
   ])("rejects a cron trigger with %s", (_, cron, message) => {
     const f = clone()
     f.nodes.push({ id: "daily", type: "trigger", label: "Daily", source: "cron", ...(cron ? { cron } : {}), x: 0, y: 0 })
-    f.edges.push({ id: "daily-fix", from: "daily", to: "fix" })
+    f.edges.push({ id: "daily-fix", from: { node: "daily", port: "out" }, to: { node: "fix", port: "in" } })
 
     expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "nodes.daily.cron", message: expect.stringMatching(message) }] })
   })
@@ -118,7 +118,7 @@ describe("validateFlow", () => {
   it("accepts a cron trigger with a valid schedule", () => {
     const f = clone()
     f.nodes.push({ id: "daily", type: "trigger", label: "Daily", source: "cron", cron: "0 12 * * *", x: 0, y: 0 })
-    f.edges.push({ id: "daily-fix", from: "daily", to: "fix" })
+    f.edges.push({ id: "daily-fix", from: { node: "daily", port: "out" }, to: { node: "fix", port: "in" } })
 
     expect(validateFlow(f).ok).toBe(true)
   })
@@ -126,7 +126,7 @@ describe("validateFlow", () => {
   it("accepts a cron trigger with a catch-up window, but not one of zero minutes", () => {
     const f = clone()
     f.nodes.push({ id: "daily", type: "trigger", label: "Daily", source: "cron", cron: "0 12 * * *", catchupMin: 120, x: 0, y: 0 })
-    f.edges.push({ id: "daily-fix", from: "daily", to: "fix" })
+    f.edges.push({ id: "daily-fix", from: { node: "daily", port: "out" }, to: { node: "fix", port: "in" } })
     expect(validateFlow(f)).toMatchObject({ ok: true, flow: { nodes: expect.arrayContaining([expect.objectContaining({ id: "daily", catchupMin: 120 })]) } })
 
     f.nodes.at(-1)!.catchupMin = 0
@@ -136,7 +136,7 @@ describe("validateFlow", () => {
   it("accepts a trigger's overlap, but only a known one", () => {
     const f = clone()
     f.nodes.push({ id: "daily", type: "trigger", label: "Daily", source: "cron", cron: "0 12 * * *", overlap: "queueLatest", x: 0, y: 0 })
-    f.edges.push({ id: "daily-fix", from: "daily", to: "fix" })
+    f.edges.push({ id: "daily-fix", from: { node: "daily", port: "out" }, to: { node: "fix", port: "in" } })
     expect(validateFlow(f)).toMatchObject({ ok: true, flow: { nodes: expect.arrayContaining([expect.objectContaining({ id: "daily", overlap: "queueLatest" })]) } })
 
     f.nodes.at(-1)!.overlap = "bogus"
@@ -145,9 +145,9 @@ describe("validateFlow", () => {
 
   it("rejects an edge to an unknown node", () => {
     const f = clone()
-    f.edges.push({ id: "bad", from: "fix", to: "nowhere" })
+    f.edges.push({ id: "bad", from: { node: "fix", port: "out" }, to: { node: "nowhere", port: "in" } })
 
-    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "edges.bad.to" }] })
+    expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "edges.bad.to.node" }] })
   })
 
   it("rejects a loop with no traversal limit", () => {
@@ -174,37 +174,37 @@ describe("validateFlow", () => {
 
     it("accepts the run's error edge", () => {
       const f = clone()
-      f.edges.push({ id: "run-failed", from: "run", to: "gates", port: "error" })
+      f.edges.push({ id: "run-failed", from: { node: "run", port: "error" }, to: { node: "gates", port: "in" } })
 
       expect(issuesOf(f)).toEqual([])
     })
 
     it("rejects an error edge from a trigger", () => {
       const f = clone()
-      f.edges.push({ id: "start-failed", from: triggerId(f), to: "fix", port: "error" })
+      f.edges.push({ id: "start-failed", from: { node: triggerId(f), port: "error" }, to: { node: "fix", port: "in" } })
 
-      expect(issuesOf(f)).toEqual([{ path: "edges.start-failed.port", message: 'no port "error": trigger has ports out' }])
+      expect(issuesOf(f)).toEqual([{ path: "edges.start-failed.from.port", message: 'no port "error": trigger has ports out' }])
     })
 
     it("rejects a second error edge from the run", () => {
       const f = clone()
-      f.edges.push({ id: "run-a", from: "run", to: "fix", on: "failure" }, { id: "run-b", from: "run", to: "gates", on: "failure" })
+      f.edges.push({ id: "run-a", from: { node: "run", port: "error" }, to: { node: "fix", port: "in" } }, { id: "run-b", from: { node: "run", port: "error" }, to: { node: "gates", port: "in" } })
 
-      expect(issuesOf(f)).toEqual([{ path: "edges.run-b.from", message: 'a flow can have only one error edge from "run"' }])
+      expect(issuesOf(f)).toEqual([{ path: "edges.run-b.from.node", message: 'a flow can have only one error edge from "run"' }])
     })
 
     describe("timeout edges", () => {
       const withHuman = () => {
         const f = clone()
         f.nodes.push({ id: "nudge", type: "human", label: "Ask", channels: [{ type: "ui" }], question: "Ship it?", timeoutMin: 30, x: 0, y: 0 })
-        f.edges.push({ id: "fix-ask", from: "fix", to: "nudge" })
+        f.edges.push({ id: "fix-ask", from: { node: "fix", port: "out" }, to: { node: "nudge", port: "in" } })
 
         return f
       }
 
       it("accepts a timeout edge from a human node", () => {
         const f = withHuman()
-        f.edges.push({ id: "nudge-late", from: "nudge", to: "gates", on: "timeout" })
+        f.edges.push({ id: "nudge-late", from: { node: "nudge", port: "timeout" }, to: { node: "gates", port: "in" } })
 
         expect(issuesOf(f)).toEqual([])
       })
@@ -216,9 +216,9 @@ describe("validateFlow", () => {
       ])("rejects a timeout edge from %s", (_name, from, message) => {
         const f = withHuman()
         const source = from === "trigger" ? triggerId(f) : from
-        f.edges.push({ id: "late", from: source, to: "gates", on: "timeout" })
+        f.edges.push({ id: "late", from: { node: source, port: "timeout" }, to: { node: "gates", port: "in" } })
 
-        expect(issuesOf(f)).toContainEqual({ path: "edges.late.port", message })
+        expect(issuesOf(f)).toContainEqual({ path: "edges.late.from.port", message })
       })
     })
 
@@ -233,7 +233,7 @@ describe("validateFlow", () => {
     it("lets the run's error edge read a failed node's reason", () => {
       const f = clone()
       f.nodes.push({ id: "tell", type: "script", label: "Tell", cmd: ["echo", "{{nodes.fix.output.reason}}", "{{run.failure.kind}}"], x: 0, y: 0 })
-      f.edges.push({ id: "run-tell", from: "run", to: "tell", port: "error" })
+      f.edges.push({ id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } })
 
       expect(issuesOf(f)).toEqual([])
     })
@@ -241,7 +241,7 @@ describe("validateFlow", () => {
 
   it("rejects an unbounded self-loop on its edge", () => {
     const f = clone()
-    f.edges.push({ id: "fix-self", from: "fix", to: "fix" })
+    f.edges.push({ id: "fix-self", from: { node: "fix", port: "out" }, to: { node: "fix", port: "in" } })
 
     expect(validateFlow(f)).toMatchObject({ ok: false, issues: [{ path: "edges.fix-self", message: expect.stringContaining("through fix:") }] })
   })
@@ -249,7 +249,7 @@ describe("validateFlow", () => {
   it("reports two separate unbounded loops separately", () => {
     const f = clone()
     delete f.edges.find((e: { id: string }) => e.id === "gates-fail").maxTraversals
-    f.edges.push({ id: "board-back", from: "board-review", to: "pr" })
+    f.edges.push({ id: "board-back", from: { node: "board-review", port: "out" }, to: { node: "pr", port: "in" } })
     const result = validateFlow(f)
     const issues = result.ok ? [] : result.issues
 
@@ -347,7 +347,7 @@ describe("validateFlow with adapters", () => {
       { id: "move", type: "store", label: "Move", adapter: "itsaplan", op: "moveIssue", args: { key: "{{trigger.issue.key}}", state: "started" }, x: 0, y: 0 },
       { id: "pr", type: "store", label: "PR", adapter: "github", op: "openPullRequest", args: { head: "{{run.branch}}", title: "x" }, x: 0, y: 0 },
     ],
-    edges: [{ id: "a", from: "bug", to: "move" }, { id: "b", from: "move", to: "pr" }],
+    edges: [{ id: "a", from: { node: "bug", port: "out" }, to: { node: "move", port: "in" } }, { id: "b", from: { node: "move", port: "out" }, to: { node: "pr", port: "in" } }],
   })
   const issues = (f: unknown) => {
     const result = validateFlow(f, { adapters })
@@ -410,7 +410,7 @@ describe("retried store nodes", () => {
       { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
       { id: "send", type: "store", label: "Send", adapter: "chat", op: opName, ...(retry !== undefined && { retry }), x: 0, y: 0 },
     ],
-    edges: [{ id: "a", from: "start", to: "send" }],
+    edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "send", port: "in" } }],
   })
   const warnings = (f: unknown) => {
     const result = validateFlow(f, { adapters })
@@ -443,7 +443,7 @@ describe("human channels", () => {
       { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
       { id: "ask", type: "human", label: "Ask", question: "Ship?", timeoutMin: 30, x: 0, y: 0, ...ask },
     ],
-    edges: [{ id: "s-a", from: "start", to: "ask" }],
+    edges: [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } }],
   })
   const channelsOf = (result: ReturnType<typeof validateFlow>) => (result.ok ? result.flow.nodes.find(n => n.type === "human") as Record<string, unknown> : undefined)
   const adapters = {
@@ -501,7 +501,7 @@ describe("human answer options", () => {
       { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
       { id: "ask", type: "human", label: "Ask", question: "Ship?", channels: [{ type: "ui" }], timeoutMin: 30, x: 0, y: 0, options },
     ],
-    edges: [{ id: "s-a", from: "start", to: "ask" }],
+    edges: [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } }],
   })
   const issues = (f: unknown) => {
     const result = validateFlow(f)
@@ -612,7 +612,7 @@ describe("an End", () => {
       { id: "done", type: "end", label: "Done", x: 0, y: 0, ...end },
       { id: "after", type: "script", label: "After", cmd: ["true"], x: 0, y: 0 },
     ],
-    edges: [{ id: "s-d", from: "start", to: "done" }, ...edges],
+    edges: [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }, ...edges],
   })
 
   it("defaults its outcome to succeeded, with no reason", () => {
@@ -622,9 +622,9 @@ describe("an End", () => {
   })
 
   it("refuses an edge out of it", () => {
-    const result = validateFlow(withEnd({}, [{ id: "d-a", from: "done", to: "after" }]))
+    const result = validateFlow(withEnd({}, [{ id: "d-a", from: { node: "done", port: "out" }, to: { node: "after", port: "in" } }]))
 
-    expect(result.ok ? [] : result.issues).toContainEqual({ path: "edges.d-a.from", message: "an End has no way out" })
+    expect(result.ok ? [] : result.issues).toContainEqual({ path: "edges.d-a.from.node", message: "an End has no way out" })
   })
 
   it("checks the template references in its reason", () => {
@@ -646,7 +646,7 @@ describe("a dead end", () => {
       { id: "work", type: "script", label: "Work", cmd: ["true"], x: 0, y: 0 },
       { id: "done", type: "end", label: "Done", x: 0, y: 0 },
     ],
-    edges: [{ id: "s-w", from: "start", to: "work" }, ...edges],
+    edges: [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }, ...edges],
   })
 
   it("is refused on a node other than an End with no edges out", () => {
@@ -654,7 +654,7 @@ describe("a dead end", () => {
   })
 
   it("is not refused on an End", () => {
-    expect(validateAsIs(flow([{ id: "w-d", from: "work", to: "done" }]))).toMatchObject({ ok: true, warnings: [] })
+    expect(validateAsIs(flow([{ id: "w-d", from: { node: "work", port: "out" }, to: { node: "done", port: "in" } }]))).toMatchObject({ ok: true, warnings: [] })
   })
 })
 
@@ -665,7 +665,7 @@ describe("subflow input references", () => {
       { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
       { id: "sub", type: "subflow", label: "Sub", flow: "run-checks", x: 0, y: 0, ...sub },
     ],
-    edges: [{ id: "a", from: "start", to: "sub" }],
+    edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "sub", port: "in" } }],
   })
   const issues = (f: unknown) => {
     const result = validateFlow(f)
@@ -730,10 +730,12 @@ describe("reference field paths and reachability", () => {
   const node = (id: string, fields: Record<string, unknown>) => ({ id, label: id, x: 0, y: 0, ...fields })
   const agent = (id: string, prompt: string, output: unknown = {}) => node(id, { type: "agent", prompt, output })
   const start = node("start", { type: "trigger", source: "manual" })
+  // Each edge leaves on its source's default port.
+  const portFrom = (id: string, nodes: unknown[]) => (id === "run" ? "error" : portsOf(([start, ...nodes] as FlowNode[]).find(n => n.id === id)!)[0]!.id)
   const flowOf = (nodes: unknown[], edges: [string, string, Record<string, unknown>?][]) => ({
     id: "f", name: "F", version: 1, policy: { budgetUsd: 1 },
     nodes: [start, ...nodes],
-    edges: edges.map(([from, to, rest]) => ({ id: `${from}-${to}`, from, to, ...rest })),
+    edges: edges.map(([from, to, rest]) => ({ id: `${from}-${to}`, from: { node: from, port: portFrom(from, nodes) }, to: { node: to, port: "in" }, ...rest })),
   })
   const issues = (f: unknown, context?: Parameters<typeof validateFlow>[1]) => {
     const result = validateFlow(f, context)
@@ -877,7 +879,7 @@ describe("a subflow Node's input against its child's declared inputs", () => {
       { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
       { id: "sub", type: "subflow", label: "Sub", flow: "child", x: 0, y: 0, ...(input && { input }) },
     ],
-    edges: [{ id: "a", from: "start", to: "sub" }],
+    edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "sub", port: "in" } }],
   })
   const childFlow = (inputs?: unknown[]) => {
     const result = validateFlow(child(inputs))
@@ -999,7 +1001,7 @@ describe("a Subflow", () => {
     const parent = (input: Record<string, string> | undefined, flow = "review") => ({
       id: "parent", name: "Parent", version: 1, policy: { budgetUsd: 1 },
       nodes: [trigger({ inputs: undefined }), { id: "sub", type: "subflow", label: "Sub", flow, x: 0, y: 0, ...(input && { input }) }],
-      edges: [{ id: "a", from: "start", to: "sub" }],
+      edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "sub", port: "in" } }],
     })
 
     it("must give every required input and only declared keys", () => {
@@ -1028,5 +1030,18 @@ describe("a Subflow", () => {
       expect(issues(parent({ sha: "1" }), { review: parsed({ ...subflow(), kind: "flow", workspace: undefined, outputs: undefined }) }))
         .toContainEqual({ path: "nodes.sub.flow", message: "sub: review is a Flow, not a Subflow" })
     })
+  })
+})
+
+describe("loopsOf", () => {
+  const edge = (from: string, to: string) => ({ id: `${from}-${to}`, from: { node: from, port: "out" }, to: { node: to, port: "in" } })
+  const loops = (ids: string[], edges: [string, string][]) => loopsOf({ nodes: ids.map(id => ({ id })), edges: edges.map(([a, b]) => edge(a, b)) } as unknown as Flow)
+
+  it("gives each loop's Nodes, a Node that loops to itself included, and none outside one", () => {
+    expect(loops(["start", "build", "review", "poll", "end"], [["start", "build"], ["build", "review"], ["review", "build"], ["review", "poll"], ["poll", "poll"], ["poll", "end"]])).toEqual([["build", "review"], ["poll"]])
+  })
+
+  it("gives one loop where two share a Node, passing over the run's error edge", () => {
+    expect(loops(["a", "b", "c"], [["a", "b"], ["b", "a"], ["b", "c"], ["c", "b"], ["run", "a"]])).toEqual([["a", "b", "c"]])
   })
 })

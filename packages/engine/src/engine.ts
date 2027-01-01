@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { commandOf, editedFields, isFailure, maskSecrets, migrateFlow, portOf, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
+import { commandOf, editedFields, isFailure, maskSecrets, migrateFlow, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
 import { isCacheHit, type CacheQuery, type EventLog, type NodeLimits, type RunParent, type RunStatus, type Stack } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult, RunContext } from "./executor.ts"
 import { truthy } from "./executors/basic.ts"
@@ -678,7 +678,7 @@ export class Engine {
   // A stopped run, or one with a node failure nothing caught, takes its failure edge from "run", once, if the edge's condition holds; otherwise it finishes as it would have.
   private async failOver(flow: Flow, runId: string, status: RunStatus, reason: string, kind: string): Promise<RunOutcome | undefined> {
     const state = this.state(flow, runId)
-    const edge = flow.edges.find(e => e.from === RUN_SOURCE && isFailure(e))
+    const edge = flow.edges.find(e => e.from.node === RUN_SOURCE && isFailure(e))
     if (!edge || state.failedOver) return this.finish(runId, status, reason)
 
     const data = { ...state.data(), output: { reason, kind } }
@@ -827,11 +827,11 @@ export async function portOfResult(node: PortSource, output: unknown): Promise<s
 
 // A node's edges on a port; an old node failure edge, which only a version that no longer validates still has, is on none.
 const edgesOn = (flow: Flow, nodeId: string, port: string): FlowEdge[] =>
-  flow.edges.filter(e => e.from === nodeId && e.on !== "failure" && portOf(e, flow) === port)
+  flow.edges.filter(e => e.from.node === nodeId && e.on !== "failure" && e.from.port === port)
 
-// A node's edges on any port, each with its port filled in, for an executor that chooses between them.
+// A node's edges on any port, for an executor that chooses between them.
 const edgesOut = (flow: Flow, nodeId: string): FlowEdge[] =>
-  flow.edges.filter(e => e.from === nodeId && e.on !== "failure").map(e => ({ ...e, port: portOf(e, flow) }))
+  flow.edges.filter(e => e.from.node === nodeId && e.on !== "failure")
 
 // A version stored in an older format can reach the engine unparsed, so it is migrated here as parsing would; a newer one can't be run.
 const current = (flow: Flow): Flow => {

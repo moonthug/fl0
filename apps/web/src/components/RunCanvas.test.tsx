@@ -46,8 +46,8 @@ const flow: Flow = {
     { id: "ship", type: "script", label: "Ship it", cmd: ["true"], x: 600, y: 0 },
   ] as Flow["nodes"],
   edges: [
-    { id: "plan-build", from: "plan", to: "build", points: [{ x: 250, y: 80 }] },
-    { id: "build-ship", from: "build", to: "ship" },
+    { id: "plan-build", from: { node: "plan", port: "out" }, to: { node: "build", port: "in" }, points: [{ x: 250, y: 80 }] },
+    { id: "build-ship", from: { node: "build", port: "out" }, to: { node: "ship", port: "in" } },
   ] as Flow["edges"],
 }
 

@@ -21,7 +21,7 @@ function stubQuery(result: Record<string, unknown>, before: unknown[] = []): { q
 }
 
 const picked = (choice: string, reasoning = "because") => ({ subtype: "success", structured_output: { choice, reasoning } })
-const edge = (port: string, extra: Partial<FlowEdge> = {}): FlowEdge => ({ id: `j-${port}`, from: "judge", to: `${port}-end`, port, ...extra })
+const edge = (port: string, extra: Partial<FlowEdge> = {}): FlowEdge => ({ id: `j-${port}`, from: { node: "judge", port: port }, to: { node: `${port}-end`, port: "in" }, ...extra })
 const judge = (extra: Record<string, unknown> = {}) =>
   ({ id: "judge", type: "decision" as const, label: "Judge", mode: "judge" as const, rubric: "Is {{trigger.title}} small?", join: "any" as const, x: 0, y: 0, ...extra })
 

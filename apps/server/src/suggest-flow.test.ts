@@ -26,11 +26,11 @@ const draft = () => ({
     { type: "end", id: "done", label: "Done" },
   ],
   edges: [
-    { id: "opened-tests", from: "opened", to: "tests" },
-    { id: "tests-pass", from: "tests", to: "pass-note", port: "pass" },
-    { id: "tests-fail", from: "tests", to: "fail-note", port: "fail" },
-    { id: "pass-done", from: "pass-note", to: "done" },
-    { id: "fail-done", from: "fail-note", to: "done" },
+    { id: "opened-tests", from: { node: "opened", port: "out" }, to: { node: "tests", port: "in" } },
+    { id: "tests-pass", from: { node: "tests", port: "pass" }, to: { node: "pass-note", port: "in" } },
+    { id: "tests-fail", from: { node: "tests", port: "fail" }, to: { node: "fail-note", port: "in" } },
+    { id: "pass-done", from: { node: "pass-note", port: "out" }, to: { node: "done", port: "in" } },
+    { id: "fail-done", from: { node: "fail-note", port: "out" }, to: { node: "done", port: "in" } },
   ],
 })
 
@@ -133,14 +133,13 @@ describe("POST /api/suggest/flow", () => {
 
   it("sends a draft back when an edge leaves a gate without a port, rather than guessing it", async () => {
     const broken = draft()
-    const unported = broken.edges.find(e => e.from === "tests" && (e as { port?: string }).port === "fail")!
-    broken.edges = broken.edges.map(e => (e === unported ? { ...e, port: undefined, when: "output.exitCode != 0" } : e)) as typeof broken.edges
+    broken.edges = broken.edges.map(e => (e.from.port === "fail" ? { ...e, from: { node: "tests" }, when: "output.exitCode != 0" } : e)) as typeof broken.edges
     const claude = scripted(flowAnswer({ ...broken, format: 1 }), flowAnswer(draft()))
     const { app } = setup(claude)
     const list = await events(await post(app, request))
 
     expect(claude).toHaveBeenCalledTimes(2)
-    expect(claude.mock.calls[1]![0].prompt).toContain(`edge ${unported.id} leaves a gate without a port: set its port to pass or fail`)
+    expect(claude.mock.calls[1]![0].prompt).toContain("edge tests-fail leaves a gate without a port: set its from.port to pass or fail")
     expect(only(list, "flow")[0]).toMatchObject({ issues: [], flow: { format: FLOW_FORMAT } })
   })
 
@@ -190,7 +189,7 @@ describe("POST /api/suggest/flow", () => {
     if (!current.ok) throw new Error("fixture is invalid")
     const changed = draft()
     changed.nodes.push({ type: "end", id: "failed", label: "Failed" } as never)
-    changed.edges[4] = { id: "fail-done", from: "fail-note", to: "failed" }
+    changed.edges[4] = { id: "fail-done", from: { node: "fail-note", port: "out" }, to: { node: "failed", port: "in" } }
     const claude = scripted(flowAnswer(changed))
     const { app } = setup(claude)
     const list = await events(await post(app, { ...request, turns: [turn("end the failing branch in its own End")], flow: current.flow }))
@@ -284,11 +283,14 @@ describe("reading Claude's answer", () => {
   })
 })
 
+// An edge as a draft links two nodes; the layout reads nothing else of it.
+const link = (from: string, to: string) => ({ from: { node: from }, to: { node: to } })
+
 describe("laying a draft out", () => {
   it("puts a loop's target before its source, and an End reached only by the run's error edge last", () => {
     const at = layOut(
       [{ id: "start" }, { id: "build" }, { id: "check" }, { id: "done" }, { id: "oops" }],
-      [{ from: "start", to: "build" }, { from: "build", to: "check" }, { from: "check", to: "build", maxTraversals: 3 }, { from: "check", to: "done" }, { from: "run", to: "oops" }],
+      [link("start", "build"), link("build", "check"), { ...link("check", "build"), maxTraversals: 3 }, link("check", "done"), link("run", "oops")],
     )
 
     expect([...at.entries()].map(([id, p]) => `${id}:${p.x / GRID_X}`)).toEqual(["start:0", "build:1", "check:2", "done:3", "oops:3"])
@@ -297,7 +299,7 @@ describe("laying a draft out", () => {
 
 describe("shaping a draft", () => {
   const at = { x: 0, y: 0 }
-  // A decision edge drafted the format 1 way: no port, and a `when` that says which way it goes.
+  // A decision's edges each with a `when` that restates its port, which the first migration would drop.
   const drafted = (format?: number) => ({
     ...(format !== undefined && { format }),
     id: "sort",
@@ -309,7 +311,11 @@ describe("shaping a draft", () => {
       { id: "good", type: "end", label: "Good" },
       { id: "bad", type: "end", label: "Bad" },
     ],
-    edges: [{ id: "s-ok", from: "start", to: "ok" }, { id: "ok-good", from: "ok", to: "good", when: "output = true" }, { id: "ok-bad", from: "ok", to: "bad", when: "output = false" }],
+    edges: [
+      { id: "s-ok", from: { node: "start", port: "out" }, to: { node: "ok", port: "in" } },
+      { id: "ok-good", from: { node: "ok", port: "yes" }, to: { node: "good", port: "in" }, when: "output = true" },
+      { id: "ok-bad", from: { node: "ok", port: "no" }, to: { node: "bad", port: "in" }, when: "output = false" },
+    ],
   })
 
   it.each([undefined, 1, 2, 99])("sets the current format over a format of %s the model gave, so the draft is not migrated", format => {
@@ -319,7 +325,7 @@ describe("shaping a draft", () => {
     expect(shaped.format).toBe(FLOW_FORMAT)
     // No migration ran: the edges are as the model drafted them.
     const result = validateFlow(shaped)
-    expect(result.ok && result.flow.edges.map(e => e.port)).toEqual([undefined, undefined, undefined])
+    expect(result.ok && result.flow.edges.map(e => e.when)).toEqual([undefined, "output = true", "output = false"])
   })
 
   it("sets it on a draft with no nodes too", () => {
@@ -334,15 +340,15 @@ describe("a draft's edges without a port", () => {
   const issues = (edges: unknown[]) => unportedEdges({ nodes, edges })
 
   it("are issues when they leave a gate, decision or human node, naming the ports to choose from", () => {
-    expect(issues([{ id: "ok-done", from: "ok", to: "done", when: "output = false" }, { id: "check-done", from: "check", to: "done" }, { id: "ask-done", from: "ask", to: "done" }])).toEqual([
-      { path: "edges.ok-done.port", message: "edge ok-done leaves a decision without a port: set its port to yes or no" },
-      { path: "edges.check-done.port", message: "edge check-done leaves a gate without a port: set its port to pass or fail" },
-      { path: "edges.ask-done.port", message: "edge ask-done leaves a human without a port: set its port to answered or timeout" },
+    expect(issues([{ id: "ok-done", ...link("ok", "done"), when: "output = false" }, { id: "check-done", ...link("check", "done") }, { id: "ask-done", ...link("ask", "done") }])).toEqual([
+      { path: "edges.ok-done.from.port", message: "edge ok-done leaves a decision without a port: set its from.port to yes or no" },
+      { path: "edges.check-done.from.port", message: "edge check-done leaves a gate without a port: set its from.port to pass or fail" },
+      { path: "edges.ask-done.from.port", message: "edge ask-done leaves a human without a port: set its from.port to answered or timeout" },
     ])
   })
 
   it("are fine from a node with one port, from the run, and once they name a port", () => {
-    expect(issues([{ id: "a", from: "start", to: "ok" }, { id: "b", from: "work", to: "done" }, { id: "c", from: "run", to: "done" }, { id: "d", from: "ok", to: "done", port: "no" }, { id: "e", from: "nowhere", to: "done" }])).toEqual([])
+    expect(issues([{ id: "a", ...link("start", "ok") }, { id: "b", ...link("work", "done") }, { id: "c", ...link("run", "done") }, { id: "d", from: { node: "ok", port: "no" }, to: { node: "done" } }, { id: "e", ...link("nowhere", "done") }])).toEqual([])
     expect(unportedEdges({ name: "Empty" })).toEqual([])
   })
 })

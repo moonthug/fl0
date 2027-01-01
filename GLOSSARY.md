@@ -25,7 +25,7 @@ The **Node** that closes a branch of a **Flow** with an outcome: succeeded, or f
 _Avoid_: Terminator, stop, finish
 
 **Edge**:
-A path from one **Node** to the next, leaving on one of its source's **Ports**, with an optional condition and an optional limit on how often it is taken.
+A path from one **Node** to the next, with an optional condition and an optional limit on how often it is taken. Each end names a Node and one of its **Ports**: `from` the one it leaves on, `to` the one it arrives on.
 The **error Edge** leaves the reserved `run` source on its `error` Port. It is taken, once, when the run is stopped or a Node fails after its retries.
 A **timeout Edge** leaves a human Node on its `timeout` Port and is taken when nobody answers within its `timeoutMin`.
 _Avoid_: Link, connection, transition
@@ -39,7 +39,7 @@ A decision with named cases, each with a condition. It takes the first case that
 _Avoid_: Router, multi-way decision, case statement
 
 **Port**:
-One of the ways out of a **Node**, set by its type; the first is the default. A gate has `pass` and `fail`, a decision `yes` and `no`, a **Switch** its cases, a human Node `answered` and `timeout`, an **End** none, and every other type `out`. A decision in `judge` mode takes the `yes` or `no` a small model chose against its rubric. No Node has an error Port: the run has the only one, `error`.
+One of the ways into or out of a **Node**, set by its type. Every Node has one in Port, `in`, except a trigger, which has none. The first out Port is the default. A gate has `pass` and `fail`, a decision `yes` and `no`, a **Switch** its cases, a human Node `answered` and `timeout`, an **End** no out Port, and every other type `out`. A decision in `judge` mode takes the `yes` or `no` a small model chose against its rubric. No Node has an error Port: the run has the only one, `error`.
 _Avoid_: Handle, outlet
 
 **Format**:

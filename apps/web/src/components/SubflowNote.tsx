@@ -41,7 +41,7 @@ function ChildNote({ line, view, fallback }: { line?: LiveLine; view: ChildRunVi
     return (
       <span className="flex min-w-0 items-center gap-2 text-error" title={`${failed.label} failed${failed.reason ? `: ${failed.reason}` : ""}`}>
         <TypeChip type={failed.type} />
-        <span className="truncate font-medium">{failed.label}</span>
+        <span className="shrink-0 font-medium">{failed.label}</span>
         {failed.reason && <span className="truncate font-mono text-xs">{failed.reason}</span>}
       </span>
     )

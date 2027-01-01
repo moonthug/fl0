@@ -111,6 +111,23 @@ it("shows a running step's new lines from the socket without reading its attempt
   expect(reads.calls).toEqual(["c9/build", "c9/build"])
 })
 
+it("keeps the lines that came live when a step ends and its last read fails, until a read holds them", async () => {
+  const live = [ev(0, "node.started", "build"), line(1, "c6/build says hi"), line(2, "error: no such file")]
+  views.c6 = { ...view([step("build", "running")]), events: live }
+  const { rerender } = render(<SubflowProcess entries={[child(0, "c6", "running")]} />)
+  await act(async () => {})
+  expect(box.textContent).toContain("no such file")
+
+  reads.fail = true
+  views.c6 = { ...view([step("build", "failed", { reason: "exit 1" })], "failed"), events: [...live, ev(3, "node.failed", "build", { reason: "exit 1" })] }
+  rerender(<SubflowProcess entries={[child(0, "c6", "failed")]} />)
+  await act(async () => {})
+  reads.fail = false
+  expect(box.querySelector("[role=alert]")?.textContent).toContain("500")
+  expect(box.textContent).toContain("no such file")
+  expect(box.textContent!.split("c6/build says hi")).toHaveLength(2)
+})
+
 it("says when a step's attempts can't be read, and reads them again on retry", async () => {
   reads.calls = []
   reads.fail = true

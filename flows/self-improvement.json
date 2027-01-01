@@ -351,117 +351,212 @@
   "edges": [
     {
       "id": "monday-stats",
-      "from": "monday",
-      "to": "stats",
-      "port": "out"
+      "from": {
+        "node": "monday",
+        "port": "out"
+      },
+      "to": {
+        "node": "stats",
+        "port": "in"
+      }
     },
     {
       "id": "start-stats",
-      "from": "start",
-      "to": "stats",
-      "port": "out"
+      "from": {
+        "node": "start",
+        "port": "out"
+      },
+      "to": {
+        "node": "stats",
+        "port": "in"
+      }
     },
     {
       "id": "stats-experiments",
-      "from": "stats",
-      "to": "experiments",
-      "port": "out"
+      "from": {
+        "node": "stats",
+        "port": "out"
+      },
+      "to": {
+        "node": "experiments",
+        "port": "in"
+      }
     },
     {
       "id": "experiments-backlog",
-      "from": "experiments",
-      "to": "backlog",
-      "port": "out"
+      "from": {
+        "node": "experiments",
+        "port": "out"
+      },
+      "to": {
+        "node": "backlog",
+        "port": "in"
+      }
     },
     {
       "id": "backlog-declined",
-      "from": "backlog",
-      "to": "declined",
-      "port": "out"
+      "from": {
+        "node": "backlog",
+        "port": "out"
+      },
+      "to": {
+        "node": "declined",
+        "port": "in"
+      }
     },
     {
       "id": "declined-diagnose",
-      "from": "declined",
-      "to": "diagnose",
-      "port": "out"
+      "from": {
+        "node": "declined",
+        "port": "out"
+      },
+      "to": {
+        "node": "diagnose",
+        "port": "in"
+      }
     },
     {
       "id": "diagnose-report",
-      "from": "diagnose",
-      "to": "report",
-      "port": "out"
+      "from": {
+        "node": "diagnose",
+        "port": "out"
+      },
+      "to": {
+        "node": "report",
+        "port": "in"
+      }
     },
     {
       "id": "report-keep",
-      "from": "report",
-      "to": "keep",
-      "port": "out"
+      "from": {
+        "node": "report",
+        "port": "out"
+      },
+      "to": {
+        "node": "keep",
+        "port": "in"
+      }
     },
     {
       "id": "keep-any",
-      "from": "keep",
-      "to": "any",
-      "port": "yes"
+      "from": {
+        "node": "keep",
+        "port": "yes"
+      },
+      "to": {
+        "node": "any",
+        "port": "in"
+      }
     },
     {
       "id": "any-ask",
-      "from": "any",
-      "to": "ask",
-      "port": "yes"
+      "from": {
+        "node": "any",
+        "port": "yes"
+      },
+      "to": {
+        "node": "ask",
+        "port": "in"
+      }
     },
     {
       "id": "any-nothing",
-      "from": "any",
-      "to": "nothing",
-      "port": "no"
+      "from": {
+        "node": "any",
+        "port": "no"
+      },
+      "to": {
+        "node": "nothing",
+        "port": "in"
+      }
     },
     {
       "id": "ask-approved",
-      "from": "ask",
-      "to": "approved",
-      "port": "answered"
+      "from": {
+        "node": "ask",
+        "port": "answered"
+      },
+      "to": {
+        "node": "approved",
+        "port": "in"
+      }
     },
     {
       "id": "ask-unanswered",
-      "from": "ask",
-      "to": "unanswered",
-      "port": "timeout"
+      "from": {
+        "node": "ask",
+        "port": "timeout"
+      },
+      "to": {
+        "node": "unanswered",
+        "port": "in"
+      }
     },
     {
       "id": "approved-tickets",
-      "from": "approved",
-      "to": "tickets",
-      "port": "yes"
+      "from": {
+        "node": "approved",
+        "port": "yes"
+      },
+      "to": {
+        "node": "tickets",
+        "port": "in"
+      }
     },
     {
       "id": "approved-nocode",
-      "from": "approved",
-      "to": "nocode",
-      "port": "no"
+      "from": {
+        "node": "approved",
+        "port": "no"
+      },
+      "to": {
+        "node": "nocode",
+        "port": "in"
+      }
     },
     {
       "id": "tickets-fixes",
-      "from": "tickets",
-      "to": "fixes",
-      "port": "out"
+      "from": {
+        "node": "tickets",
+        "port": "out"
+      },
+      "to": {
+        "node": "fixes",
+        "port": "in"
+      }
     },
     {
       "id": "fixes-fix",
-      "from": "fixes",
-      "to": "fix",
-      "port": "yes"
+      "from": {
+        "node": "fixes",
+        "port": "yes"
+      },
+      "to": {
+        "node": "fix",
+        "port": "in"
+      }
     },
     {
       "id": "fixes-end",
-      "from": "fixes",
-      "to": "end",
-      "port": "no"
+      "from": {
+        "node": "fixes",
+        "port": "no"
+      },
+      "to": {
+        "node": "end",
+        "port": "in"
+      }
     },
     {
       "id": "fix-opened",
-      "from": "fix",
-      "to": "opened",
-      "port": "out"
+      "from": {
+        "node": "fix",
+        "port": "out"
+      },
+      "to": {
+        "node": "opened",
+        "port": "in"
+      }
     }
   ]
 }

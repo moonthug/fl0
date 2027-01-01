@@ -187,9 +187,11 @@ export function newRetry(kinds: string[]): Record<string, unknown> {
   return { maxAttempts: 3, intervalSec: 5, backoffRate: 2, maxDelaySec: 300, on: kinds }
 }
 
-// `on` survives only for validation to refuse; the port is the handle it was drawn from, shown read-only.
+// `on` survives only for validation to refuse. Each end is edited as its node; its port is the handle it was drawn from, shown read-only.
 export function edgeFields(): Field[] {
-  return fieldsOf(Edge.shape).filter(f => f.key !== "on" && f.key !== "guessed" && f.key !== "port")
+  const { id, from, to, on: _on, guessed: _guessed, ...rest } = Edge.shape
+
+  return fieldsOf({ id, from: from.shape.node, to: to.shape.node, ...rest })
 }
 
 // Where a Flow-level field lives: on the Flow itself, in its policy, or in its workspace.
@@ -346,12 +348,15 @@ export function issuesFor(issues: Issue[], kind: "nodes" | "edges", item: FlowNo
   for (const issue of issues) {
     const [head, at, ...rest] = issue.path.split(".")
     if (head !== kind || (at !== item.id && at !== String(index))) continue
-    const field = rest[0] ?? ""
+    const field = kind === "edges" ? edgeField(rest) : rest[0] ?? ""
     byField.set(field, [...byField.get(field) ?? [], issue.message])
   }
 
   return byField
 }
+
+// An end's node is the field the form shows for it, as `from`; its port stays apart, as `from.port`.
+const edgeField = ([key = "", part]: string[]) => ((key === "from" || key === "to") && part === "port" ? `${key}.port` : key)
 
 const LABELS: Record<string, string> = {
   id: "Id",

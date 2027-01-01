@@ -20,7 +20,7 @@ const flow = {
     { id: "review", type: "agent", label: "Code review", retry: { maxAttempts: 3 } },
     { id: "comment", type: "store", label: "Comment on PR" },
   ],
-  edges: [{ id: "e1", from: "start", to: "build" }, { id: "e2", from: "build", to: "review" }, { id: "e3", from: "run", to: "comment", port: "error" }],
+  edges: [{ id: "e1", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "e2", from: { node: "build", port: "out" }, to: { node: "review", port: "in" } }, { id: "e3", from: { node: "run", port: "error" }, to: { node: "comment", port: "in" } }],
 }
 let seq = 0
 const ev = (kind: string, more: Record<string, unknown> = {}) => ({ runId: "r1", seq: ++seq, at: "2026-12-17T09:00:00Z", kind, ...more })

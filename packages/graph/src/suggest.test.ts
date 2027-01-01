@@ -21,10 +21,10 @@ const flow = Flow.parse({
     { id: "side", type: "script", label: "Side", cmd: ["true"], ...at },
   ],
   edges: [
-    { id: "a", from: "start", to: "plan" },
-    { id: "b", from: "plan", to: "test" },
-    { id: "c", from: "test", to: "ship" },
-    { id: "d", from: "start", to: "side" },
+    { id: "a", from: { node: "start", port: "out" }, to: { node: "plan", port: "in" } },
+    { id: "b", from: { node: "plan", port: "out" }, to: { node: "test", port: "in" } },
+    { id: "c", from: { node: "test", port: "pass" }, to: { node: "ship", port: "in" } },
+    { id: "d", from: { node: "start", port: "out" }, to: { node: "side", port: "in" } },
   ],
 })
 

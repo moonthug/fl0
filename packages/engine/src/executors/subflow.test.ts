@@ -17,15 +17,15 @@ function flow(id: string, nodes: unknown[], edges: unknown[], policy: Record<str
 }
 
 // Doubles the number it is triggered with.
-const double = flow("double", [{ id: "twice", type: "decision", label: "Twice", mode: "expr", expr: "trigger.n * 2", ...at }], [{ id: "s-t", from: "start", to: "twice" }])
-const refuse = flow("refuse", [{ id: "no", type: "end", label: "No", outcome: "failed", reason: "not {{trigger.n}}", ...at }], [{ id: "s-n", from: "start", to: "no" }])
-const ask = flow("ask", [{ id: "who", type: "human", label: "Who", channels: [{ type: "ui" }], question: "?", timeoutMin: 1, ...at }], [{ id: "s-w", from: "start", to: "who" }])
+const double = flow("double", [{ id: "twice", type: "decision", label: "Twice", mode: "expr", expr: "trigger.n * 2", ...at }], [{ id: "s-t", from: { node: "start", port: "out" }, to: { node: "twice", port: "in" } }])
+const refuse = flow("refuse", [{ id: "no", type: "end", label: "No", outcome: "failed", reason: "not {{trigger.n}}", ...at }], [{ id: "s-n", from: { node: "start", port: "out" }, to: { node: "no", port: "in" } }])
+const ask = flow("ask", [{ id: "who", type: "human", label: "Who", channels: [{ type: "ui" }], question: "?", timeoutMin: 1, ...at }], [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "who", port: "in" } }])
 
 function parent(sub: Record<string, unknown>, id = "parent", more: { nodes?: unknown[]; edges?: unknown[]; policy?: Record<string, unknown> } = {}) {
   return flow(
     id,
     [{ id: "sub", type: "subflow", label: "Sub", ...at, ...sub }, { id: "done", type: "end", label: "Done", ...at }, ...(more.nodes ?? [])],
-    [{ id: "s-sub", from: "start", to: "sub" }, { id: "sub-done", from: "sub", to: "done" }, ...(more.edges ?? [])],
+    [{ id: "s-sub", from: { node: "start", port: "out" }, to: { node: "sub", port: "in" } }, { id: "sub-done", from: { node: "sub", port: "out" }, to: { node: "done", port: "in" } }, ...(more.edges ?? [])],
     more.policy,
   )
 }
@@ -120,7 +120,7 @@ describe("SubflowExecutor", () => {
   })
 
   it("adds up what its child Runs cost", async () => {
-    const spend = flow("spend", [{ id: "pay", type: "script", label: "Pay", cmd: ["true"], ...at }], [{ id: "s-p", from: "start", to: "pay" }])
+    const spend = flow("spend", [{ id: "pay", type: "script", label: "Pay", cmd: ["true"], ...at }], [{ id: "s-p", from: { node: "start", port: "out" }, to: { node: "pay", port: "in" } }])
     flows.spend = spend
     const subflow = new SubflowExecutor({ flows: id => flows[id], engine: () => engine, log })
     engine = new Engine({ log, executors: { ...basicExecutors, subflow, script: { run: async () => ({ kind: "finished", output: null, costUsd: 0.25 }) } }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-subflow-"))) })
@@ -146,7 +146,7 @@ describe("SubflowExecutor", () => {
   })
 
   it("fails when its child Run fails, stops at that item, and the parent takes its error Edge", async () => {
-    const caught = { nodes: [{ id: "tell", type: "end", label: "Tell", ...at }], edges: [{ id: "run-tell", from: "run", to: "tell", port: "error" }] }
+    const caught = { nodes: [{ id: "tell", type: "end", label: "Tell", ...at }], edges: [{ id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }] }
     const { runId, outcome } = await run(parent({ flow: "refuse", each: "trigger.numbers", input: { n: "{{item}}" } }, "parent", caught), { numbers: [1, 2] })
 
     const children = started().slice(1)
@@ -187,9 +187,9 @@ describe("SubflowExecutor", () => {
       { id: "no", type: "end", label: "No", outcome: "failed", reason: "bad {{trigger.n}}", ...at },
       { id: "twice", type: "decision", label: "Twice", mode: "expr", expr: "trigger.n * 2", ...at },
     ], [
-      { id: "s-c", from: "start", to: "check" },
-      { id: "c-n", from: "check", to: "no", port: "yes" },
-      { id: "c-t", from: "check", to: "twice", port: "no" },
+      { id: "s-c", from: { node: "start", port: "out" }, to: { node: "check", port: "in" } },
+      { id: "c-n", from: { node: "check", port: "yes" }, to: { node: "no", port: "in" } },
+      { id: "c-t", from: { node: "check", port: "no" }, to: { node: "twice", port: "in" } },
     ])
     let going: number
     let most: number
@@ -273,7 +273,7 @@ describe("SubflowExecutor", () => {
     })
 
     it("stops a child an earlier engine left going when the list is already over its failures", async () => {
-      const slow = flow("slow", [{ id: "work", type: "script", label: "Work", cmd: ["true"], ...at }], [{ id: "s-w", from: "start", to: "work" }])
+      const slow = flow("slow", [{ id: "work", type: "script", label: "Work", cmd: ["true"], ...at }], [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }])
       const letGo = new AbortController()
       // Item 1 fails once item 0 is going; item 0 works until it is let go.
       const script = {
@@ -359,7 +359,7 @@ describe("SubflowExecutor", () => {
   })
 
   describe("agents in child Runs going side by side", () => {
-    const think = flow("think", [{ id: "ask", type: "agent", label: "Ask", prompt: "hi", output: {}, ...at }], [{ id: "s-a", from: "start", to: "ask" }])
+    const think = flow("think", [{ id: "ask", type: "agent", label: "Ask", prompt: "hi", output: {}, ...at }], [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } }])
     let going: number
     let most: number
 
@@ -397,7 +397,7 @@ describe("SubflowExecutor", () => {
 
   describe("money held by a child still going", () => {
     // One paid step, costing what its trigger says; a slow one takes a few ticks.
-    const pay = flow("pay", [{ id: "pay", type: "script", label: "Pay", cmd: ["true"], ...at }], [{ id: "s-p", from: "start", to: "pay" }])
+    const pay = flow("pay", [{ id: "pay", type: "script", label: "Pay", cmd: ["true"], ...at }], [{ id: "s-p", from: { node: "start", port: "out" }, to: { node: "pay", port: "in" } }])
 
     beforeEach(() => {
       flows.pay = pay
@@ -424,7 +424,7 @@ describe("SubflowExecutor", () => {
 
   describe("within the parent's budget", () => {
     // Two paid steps in a row, each costing $0.25.
-    const spend = flow("spend", [{ id: "pay", type: "script", label: "Pay", cmd: ["true"], ...at }, { id: "more", type: "script", label: "More", cmd: ["true"], ...at }], [{ id: "s-p", from: "start", to: "pay" }, { id: "p-m", from: "pay", to: "more" }])
+    const spend = flow("spend", [{ id: "pay", type: "script", label: "Pay", cmd: ["true"], ...at }, { id: "more", type: "script", label: "More", cmd: ["true"], ...at }], [{ id: "s-p", from: { node: "start", port: "out" }, to: { node: "pay", port: "in" } }, { id: "p-m", from: { node: "pay", port: "out" }, to: { node: "more", port: "in" } }])
 
     beforeEach(() => {
       flows.spend = spend
@@ -465,7 +465,7 @@ describe("SubflowExecutor", () => {
     let asked: unknown[]
     let hang: boolean
     let reached: Promise<void>
-    const work = flow("work", [{ id: "do", type: "script", label: "Do", cmd: ["true"], ...at }], [{ id: "s-d", from: "start", to: "do" }])
+    const work = flow("work", [{ id: "do", type: "script", label: "Do", cmd: ["true"], ...at }], [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "do", port: "in" } }])
 
     // A new engine on the same log, as after a restart; the script hangs on item 2 until it is let go.
     const restart = () => {
@@ -549,7 +549,7 @@ describe("SubflowExecutor", () => {
 
     it("starts new child Runs each time the node runs again", async () => {
       hang = false
-      const again = { edges: [{ id: "back", from: "sub", to: "sub", maxTraversals: 1 }] }
+      const again = { edges: [{ id: "back", from: { node: "sub", port: "out" }, to: { node: "sub", port: "in" }, maxTraversals: 1 }] }
       const { runId } = await run(parent({ flow: "work", input: { n: "{{edges.back.traversals}}" } }, "parent", again), {})
 
       expect(started().slice(1).map(c => c.parent)).toEqual([{ runId, nodeId: "sub", index: 0, visit: 0 }, { runId, nodeId: "sub", index: 0, visit: 1 }])
@@ -565,7 +565,7 @@ describe("SubflowExecutor", () => {
     let sessionless: unknown
     let reached: Promise<void>
     const builder = (session: "resume" | "fresh") =>
-      flow(`builder-${session}`, [{ id: "build", type: "agent", label: "Build", prompt: "go", output: { type: "object" }, session, ...at }], [{ id: "s-b", from: "start", to: "build" }])
+      flow(`builder-${session}`, [{ id: "build", type: "agent", label: "Build", prompt: "go", output: { type: "object" }, session, ...at }], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }])
 
     // A new engine on the same log, as after a restart; build hangs on the trigger hangOn until it is let go.
     const restart = () => {
@@ -601,7 +601,7 @@ describe("SubflowExecutor", () => {
     })
 
     const loop = (child: string, sub: Record<string, unknown> = {}) =>
-      parent({ flow: child, input: { visit: "{{edges.back.traversals}}" }, ...sub }, "parent", { edges: [{ id: "back", from: "sub", to: "sub", maxTraversals: 1 }] })
+      parent({ flow: child, input: { visit: "{{edges.back.traversals}}" }, ...sub }, "parent", { edges: [{ id: "back", from: { node: "sub", port: "out" }, to: { node: "sub", port: "in" }, maxTraversals: 1 }] })
 
     it("carries on, on the subflow Node's next visit, the session its Node left in the previous child Run", async () => {
       const { outcome } = await run(loop("builder-resume"), {})
@@ -622,7 +622,7 @@ describe("SubflowExecutor", () => {
       const two = flow(
         "two",
         [{ id: "sub-one", type: "subflow", label: "Sub 1", flow: "builder-resume", ...at }, { id: "sub-two", type: "subflow", label: "Sub 2", flow: "builder-resume", ...at }, { id: "done", type: "end", label: "Done", ...at }],
-        [{ id: "s-one", from: "start", to: "sub-one" }, { id: "one-two", from: "sub-one", to: "sub-two" }, { id: "two-d", from: "sub-two", to: "done" }],
+        [{ id: "s-one", from: { node: "start", port: "out" }, to: { node: "sub-one", port: "in" } }, { id: "one-two", from: { node: "sub-one", port: "out" }, to: { node: "sub-two", port: "in" } }, { id: "two-d", from: { node: "sub-two", port: "out" }, to: { node: "done", port: "in" } }],
       )
       await run(two, {})
       await run(parent({ flow: "builder-resume" }), {})
@@ -636,7 +636,7 @@ describe("SubflowExecutor", () => {
       const crossed = flow(
         "crossed",
         [{ id: "sub-one", type: "subflow", label: "Sub 1", flow: "builder-resume", input: { node: "one" }, ...at }, { id: "sub-two", type: "subflow", label: "Sub 2", flow: "builder-resume", input: { node: "two" }, ...at }, { id: "done", type: "end", label: "Done", ...at }],
-        [{ id: "s-two", from: "start", to: "sub-two" }, { id: "two-one", from: "sub-two", to: "sub-one" }, { id: "back", from: "sub-one", to: "sub-two", maxTraversals: 1 }, { id: "one-d", from: "sub-one", to: "done" }],
+        [{ id: "s-two", from: { node: "start", port: "out" }, to: { node: "sub-two", port: "in" } }, { id: "two-one", from: { node: "sub-two", port: "out" }, to: { node: "sub-one", port: "in" } }, { id: "back", from: { node: "sub-one", port: "out" }, to: { node: "sub-two", port: "in" }, maxTraversals: 1 }, { id: "one-d", from: { node: "sub-one", port: "out" }, to: { node: "done", port: "in" } }],
       )
       await run(crossed, {})
 
@@ -650,7 +650,7 @@ describe("SubflowExecutor", () => {
 
     it("carries none when the previous child Run's Node left none, though an earlier one did", async () => {
       sessionless = { visit: 1 }
-      await run(parent({ flow: "builder-resume", input: { visit: "{{edges.back.traversals}}" } }, "parent", { edges: [{ id: "back", from: "sub", to: "sub", maxTraversals: 2 }] }), {})
+      await run(parent({ flow: "builder-resume", input: { visit: "{{edges.back.traversals}}" } }, "parent", { edges: [{ id: "back", from: { node: "sub", port: "out" }, to: { node: "sub", port: "in" }, maxTraversals: 2 }] }), {})
 
       expect(resumed).toEqual([
         { trigger: { visit: 0 }, resume: undefined },
@@ -697,7 +697,7 @@ describe("SubflowExecutor with a Subflow child", () => {
     id: "halve", name: "halve", version: 1, kind: "subflow", policy: { budgetUsd: 5 },
     nodes: [{ ...start, inputs: [{ key: "n", type: "number", required: true }, { key: "tag", type: "string" }] },
       { id: "half", type: "decision", label: "Half", mode: "expr", expr: "trigger.n / 2", ...at }],
-    edges: [{ id: "s-h", from: "start", to: "half" }],
+    edges: [{ id: "s-h", from: { node: "start", port: "out" }, to: { node: "half", port: "in" } }],
     outputs,
   })
   let log: MemoryEventLog

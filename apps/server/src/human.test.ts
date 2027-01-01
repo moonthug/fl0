@@ -25,11 +25,11 @@ const ask = {
     { type: "end", id: "timed-out", label: "Timed out", x: 600, y: 100 },
   ],
   edges: [
-    { id: "start-ask", from: "start", to: "ask" },
-    { id: "ask-next", from: "ask", to: "next" },
-    { id: "ask-late", from: "ask", to: "late", on: "timeout" },
-    { id: "next-answered", from: "next", to: "answered" },
-    { id: "late-timed-out", from: "late", to: "timed-out" },
+    { id: "start-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } },
+    { id: "ask-next", from: { node: "ask", port: "answered" }, to: { node: "next", port: "in" } },
+    { id: "ask-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } },
+    { id: "next-answered", from: { node: "next", port: "out" }, to: { node: "answered", port: "in" } },
+    { id: "late-timed-out", from: { node: "late", port: "out" }, to: { node: "timed-out", port: "in" } },
   ],
 }
 
@@ -46,7 +46,7 @@ const askSide = {
   ...ask,
   id: "ask-side",
   nodes: [...ask.nodes, { type: "script", id: "side", label: "Side", cmd: ["node", "-e", "0"], x: 200, y: 200 }, { type: "end", id: "side-done", label: "Side done", x: 400, y: 200 }],
-  edges: [...ask.edges, { id: "start-side", from: "start", to: "side" }, { id: "side-side-done", from: "side", to: "side-done" }],
+  edges: [...ask.edges, { id: "start-side", from: { node: "start", port: "out" }, to: { node: "side", port: "in" } }, { id: "side-side-done", from: { node: "side", port: "out" }, to: { node: "side-done", port: "in" } }],
 }
 
 describe("human nodes on the server", () => {
@@ -266,7 +266,7 @@ describe("human nodes on the server", () => {
   it("asks again after a restart on a stored version saved with the old one-channel shape", async () => {
     // Version 1 is recorded as it was saved before channels; the file has moved on, so the loader uses the stored one.
     const versions = new FlowVersions(openDb(join(dir, "versions.db")))
-    const old = { ...ask, edges: [...ask.edges.filter(e => e.id !== "ask-late"), { id: "ask-again", from: "ask", to: "ask", on: "timeout", maxTraversals: 1 }] }
+    const old = { ...ask, edges: [...ask.edges.filter(e => e.id !== "ask-late"), { id: "ask-again", from: { node: "ask", port: "timeout" }, to: { node: "ask", port: "in" }, maxTraversals: 1 }] }
     versions.see(old as unknown as Flow, { source: "canvas" })
     writeFileSync(join(dir, "ask-flow.json"), JSON.stringify({ ...ask, version: 2 }))
     const { log, human } = boot(() => Date.now() + 31 * 60_000, {}, versions)
@@ -308,7 +308,7 @@ describe("human nodes on the server", () => {
   it("resumes a waiting run whose stored Flow version is in format 1, down the answered port to its End", async () => {
     // `ask` is format 1 as written: no format, a human node's one `channel`, and edges that say `on` rather than a port.
     const { app, log, human, db, versions, runId } = waitingOnStored(ask)
-    expect(versions.get(ask.id, 1)?.flow).toMatchObject({ format: FLOW_FORMAT, edges: expect.arrayContaining([{ id: "ask-late", from: "ask", to: "late", port: "timeout" }]) })
+    expect(versions.get(ask.id, 1)?.flow).toMatchObject({ format: FLOW_FORMAT, edges: expect.arrayContaining([{ id: "ask-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } }]) })
 
     await human.resume()
     expect((await post(app, `/api/runs/${runId}/answer`, { nodeId: "ask", answer: "yes" })).status).toBe(202)

@@ -19,10 +19,10 @@ function bugFix(): Flow {
       { id: "done", type: "end", label: "Done", x: 600, y: 0 },
     ],
     edges: [
-      { id: "s-r", from: "start", to: "review" },
-      { id: "r-a", from: "review", to: "approved" },
-      { id: "yes", from: "approved", port: "yes", to: "done" },
-      { id: "no", from: "approved", port: "no", to: "review", maxTraversals: 3 },
+      { id: "s-r", from: { node: "start", port: "out" }, to: { node: "review", port: "in" } },
+      { id: "r-a", from: { node: "review", port: "out" }, to: { node: "approved", port: "in" } },
+      { id: "yes", from: { node: "approved", port: "yes" }, to: { node: "done", port: "in" } },
+      { id: "no", from: { node: "approved", port: "no" }, to: { node: "review", port: "in" }, maxTraversals: 3 },
     ],
   })
 }
@@ -77,12 +77,12 @@ describe("diffFlows", () => {
     const a = bugFix()
     const b = edit(a, f => {
       f.edges = f.edges.filter(e => e.id !== "no")
-      f.edges.push({ id: "no", from: "approved", port: "no", to: "done" })
+      f.edges.push({ id: "no", from: { node: "approved", port: "no" }, to: { node: "done", port: "in" } })
     })
     const diff = diffFlows(a, b)
 
-    expect(diff.edges.added.map(e => edgeKey(e, b))).toEqual(["approved:no→done"])
-    expect(diff.edges.removed.map(e => edgeKey(e, a))).toEqual(["approved:no→review"])
+    expect(diff.edges.added.map(e => edgeKey(e))).toEqual(["approved:no→done"])
+    expect(diff.edges.removed.map(e => edgeKey(e))).toEqual(["approved:no→review"])
     expect(diff.edges.changed).toEqual([])
   })
 
@@ -91,14 +91,6 @@ describe("diffFlows", () => {
     const keys = [...keyedEdges(a)].filter(([, e]) => e.id === a.edges[1]!.id || e.id === "again").map(([k, e]) => [k, e.id])
 
     expect(keys).toEqual([["review:out→approved", a.edges[1]!.id], ["review:out→approved#2", "again"]])
-  })
-
-  it("keys an Edge with no Port on its source's default Port, so naming that Port changes nothing", () => {
-    const a = bugFix()
-    const b = edit(a, f => { f.edges[1]!.port = "out" })
-
-    expect(edgeKey(a.edges[1]!, a)).toBe("review:out→approved")
-    expect(diffFlows(a, b).same).toBe(true)
   })
 
   it("reports a changed Edge's fields", () => {

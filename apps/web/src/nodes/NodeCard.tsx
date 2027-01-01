@@ -52,8 +52,8 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
   const skills = node.type === "agent" ? node.skills : []
   // An End the Run never reached has no outcome yet, so it shows its type word, not a design-time result.
   const shown = run && runState(node, run)
-  // On a Run, a subflow with each counts its child Runs where its subtitle was.
-  const sub = shown?.progress ? progressText(shown.progress) : node.type === "end" && untouched ? undefined : subtitle(node, subflow)
+  // On a Run, a subflow with several child Runs counts them where its subtitle was.
+  const sub = shown?.progress && shown.progress.total > 1 ? progressText(shown.progress) : node.type === "end" && untouched ? undefined : subtitle(node, subflow)
   // A running subflow shows what its child Run is doing in place of the count.
   const live = node.type === "subflow" && shown?.status.kind === "running" && shown.progress?.children.some(c => c.status === "running") ? shown.progress : undefined
   const failed = shown ? shown.status.kind === "failed" : !untouched && node.type === "end" && node.outcome === "failed"

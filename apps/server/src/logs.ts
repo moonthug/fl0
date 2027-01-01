@@ -1,7 +1,9 @@
 import { decodeCursor, encodeCursor, isWhole, type Page, type PageAsk, type RunAt, type RunFilter, type RunSummary, type WatcherLevel, type WatcherLine, type WatcherLines } from "@fl0/db"
 import type { Stamped } from "@fl0/engine"
+import type { Flow } from "@fl0/graph"
 import { maskDeep, maskSecrets } from "./mask.ts"
 import { pageAsk } from "./paging.ts"
+import { withAttempts, type AttemptLine } from "./rounds.ts"
 
 export type LogLevel = "all" | "warn" | "fail"
 
@@ -19,8 +21,8 @@ export type LogSources = {
     lastSeq(): number
   }
   lines: WatcherLines
-  // The Flow's Nodes as the Run ran them, for each line's label and type.
-  nodesOf(run: RunSummary): NodeInfo[]
+  // The Flow as the Run ran it, for each line's label and type and the loops it went round.
+  flowOf(run: RunSummary): Flow | undefined
   // Hides every secret in text the page shows, as fl0 config would.
   mask(text: string): string
 }
@@ -40,6 +42,10 @@ export type NodeLine = {
   // A failed Node's output, masked and cut to OUTPUT_MAX; the rest comes from /api/runs/:id/nodes/:nodeId/output.
   output?: string
   truncated?: boolean
+  // Each start of the Node, oldest first, with its own times; only the Logs give them.
+  attemptLines?: AttemptLine[]
+  // Which of the loops the Run went round more than once the Node is in, from 0.
+  loop?: number
 }
 
 export type RunGroup = Pick<RunSummary, "id" | "flowId" | "status" | "subject" | "startedAt" | "finishedAt" | "reason"> & { durationMs?: number; costUsd: number; quiet: boolean }
@@ -136,7 +142,8 @@ function runLevel(run: RunSummary, nodes: NodeLine[], events: Stamped[]): Watche
 
 function runEntry(sources: LogSources, run: RunSummary, filter: LogFilter): LogEntry | undefined {
   const events = sources.log.read(run.id)
-  const all = nodeLines(events, sources.nodesOf(run), sources.mask)
+  const flow = sources.flowOf(run)
+  const all = withAttempts(nodeLines(events, flow?.nodes ?? [], sources.mask), events, flow, sources.mask)
   const levels = LEVELS[filter.level]
   if (levels && !levels.includes(runLevel(run, all, events))) return undefined
 
@@ -145,7 +152,7 @@ function runEntry(sources: LogSources, run: RunSummary, filter: LogFilter): LogE
 
   if (filter.q) {
     // Masked, so whether a Run is found never tells a hidden value.
-    const haystack = [run.id, run.flowId, run.subject && sources.mask(run.subject), run.reason && sources.mask(run.reason), ...nodes.flatMap(n => [n.label, n.reason, n.output])].join("\n").toLowerCase()
+    const haystack = [run.id, run.flowId, run.subject && sources.mask(run.subject), run.reason && sources.mask(run.reason), ...nodes.flatMap(n => [n.label, n.reason, n.output, ...(n.attemptLines ?? []).map(a => a.reason)])].join("\n").toLowerCase()
     if (!haystack.includes(filter.q)) return undefined
   }
 
@@ -176,7 +183,7 @@ function candidates(sources: LogSources, filter: LogFilter, runs: RunSummary[]):
     runs = runs.filter(r => loud.includes(r.status) || flagged.has(r.id))
   }
   // A Node missing from its Flow shows as type unknown, so only that filter reads every Run.
-  if (filter.nodeType && filter.nodeType !== "unknown") runs = runs.filter(r => sources.nodesOf(r).some(n => n.type === filter.nodeType))
+  if (filter.nodeType && filter.nodeType !== "unknown") runs = runs.filter(r => sources.flowOf(r)?.nodes.some(n => n.type === filter.nodeType))
 
   return runs
 }

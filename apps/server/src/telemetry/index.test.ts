@@ -139,7 +139,7 @@ describe("tracedEngine", () => {
         { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
         { id: "work", type: "script", label: "Work", cmd: ["true"], x: 0, y: 0 },
       ],
-      edges: [{ id: "s-w", from: "start", to: "work" }],
+      edges: [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }],
     })
     const engine = tracedEngine(
       { log, executors: { ...basicExecutors, script: probe }, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-otel-"))) },
@@ -273,7 +273,7 @@ describe("tracedEngine with the agent executor", () => {
         { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
         { id: "think", type: "agent", label: "Think", prompt: "Go", output: { type: "object" }, x: 0, y: 0 },
       ],
-      edges: [{ id: "s-t", from: "start", to: "think" }],
+      edges: [{ id: "s-t", from: { node: "start", port: "out" }, to: { node: "think", port: "in" } }],
     })
 
     await withTracing(async (provider, exporter) => {
@@ -321,7 +321,7 @@ describe("tracedEngine with the agent executor", () => {
         { id: "b", type: "script", label: "B", cmd: ["true"], x: 0, y: 0 },
         { id: "c", type: "script", label: "C", cmd: ["true"], x: 0, y: 0 },
       ],
-      edges: [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }],
+      edges: [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } }],
     })
 
     await withTracing(async (provider, exporter) => {
@@ -359,7 +359,7 @@ describe("tracedEngine with the agent executor", () => {
         { id: "b", type: "script", label: "B", cmd: ["true"], x: 0, y: 0 },
         { id: "c", type: "script", label: "C", cmd: ["true"], x: 0, y: 0 },
       ],
-      edges: [{ id: "s-b", from: "start", to: "b" }, { id: "b-c", from: "b", to: "c" }],
+      edges: [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } }],
     })
 
     await withTracing(async (provider, exporter) => {

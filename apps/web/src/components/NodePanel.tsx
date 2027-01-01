@@ -48,6 +48,8 @@ type Props = {
   part?: Part
   // A part picked here, and the attempt when one was picked or linked to; without one the panel follows the latest.
   onShown?(attempt: number | undefined, part: Part): void
+  // Under a row that already names the Node and the attempt, the panel leaves both out.
+  bare?: boolean
   // Offers a link to the attempt and part shown, where the page has an address for it.
   linkable?: boolean
   // Shown under the Output part, such as Compare's diff against the other Run.
@@ -61,7 +63,7 @@ type Props = {
 }
 
 // A Node's attempts in a Run, one at a time, as Input, Process and Output (design node-attempt, layout i · Tabs).
-export function NodePanel({ runId, nodeId, label, type, flow, live = false, version = 0, attempt: wanted, part: given, onShown, linkable = false, outputExtra, onTrace, canTrace, trigger }: Props) {
+export function NodePanel({ runId, nodeId, label, type, flow, live = false, version = 0, attempt: wanted, part: given, onShown, bare = false, linkable = false, outputExtra, onTrace, canTrace, trigger }: Props) {
   const [attempts, setAttempts] = useState<Attempt[]>()
   const [error, setError] = useState<string>()
   // The attempt picked here, by number; until then the one asked for, else the latest.
@@ -157,10 +159,8 @@ export function NodePanel({ runId, nodeId, label, type, flow, live = false, vers
   return (
     <section data-node-panel tabIndex={0} onKeyDown={onKey} aria-label={`${label}, attempt ${attempt.attempt}`} className="rounded-box border border-base-300 bg-base-100 outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
       <header className="flex flex-wrap items-center gap-3 border-b border-base-300 px-3 py-2">
-        <TypeChip type={type} />
-        <span className="font-semibold">{label}</span>
-        <span className="text-sm opacity-60">{typeName(type)}</span>
-        {attempts.length > 1 && (
+        {!bare && <><TypeChip type={type} /><span className="font-semibold">{label}</span><span className="text-sm opacity-60">{typeName(type)}</span></>}
+        {!bare && attempts.length > 1 && (
           <div role="group" aria-label="Attempt" className="join">
             {attempts.map((a, i) => (
               <button

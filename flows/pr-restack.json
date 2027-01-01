@@ -339,133 +339,233 @@
   "edges": [
     {
       "id": "start-pr",
-      "from": "start",
-      "to": "pr",
-      "port": "out"
+      "from": {
+        "node": "start",
+        "port": "out"
+      },
+      "to": {
+        "node": "pr",
+        "port": "in"
+      }
     },
     {
       "id": "pr-mine",
-      "from": "pr",
-      "to": "mine",
-      "port": "out"
+      "from": {
+        "node": "pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "mine",
+        "port": "in"
+      }
     },
     {
       "id": "mine-retarget",
-      "from": "mine",
-      "to": "retarget",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "mine",
+        "port": "yes"
+      },
+      "to": {
+        "node": "retarget",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "mine-end-not-mine",
-      "from": "mine",
-      "to": "end-not-mine",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "mine",
+        "port": "no"
+      },
+      "to": {
+        "node": "end-not-mine",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "retarget-key",
-      "from": "retarget",
-      "to": "key",
-      "port": "out"
+      "from": {
+        "node": "retarget",
+        "port": "out"
+      },
+      "to": {
+        "node": "key",
+        "port": "in"
+      }
     },
     {
       "id": "key-issue",
-      "from": "key",
-      "to": "issue",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "key",
+        "port": "yes"
+      },
+      "to": {
+        "node": "issue",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "key-committer",
-      "from": "key",
-      "to": "committer",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "key",
+        "port": "no"
+      },
+      "to": {
+        "node": "committer",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "issue-idle",
-      "from": "issue",
-      "to": "idle",
-      "port": "out"
+      "from": {
+        "node": "issue",
+        "port": "out"
+      },
+      "to": {
+        "node": "idle",
+        "port": "in"
+      }
     },
     {
       "id": "idle-committer",
-      "from": "idle",
-      "to": "committer",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "idle",
+        "port": "yes"
+      },
+      "to": {
+        "node": "committer",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "idle-end-its-run",
-      "from": "idle",
-      "to": "end-its-run",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "idle",
+        "port": "no"
+      },
+      "to": {
+        "node": "end-its-run",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "committer-update",
-      "from": "committer",
-      "to": "update",
-      "port": "out"
+      "from": {
+        "node": "committer",
+        "port": "out"
+      },
+      "to": {
+        "node": "update",
+        "port": "in"
+      }
     },
     {
       "id": "update-clean",
-      "from": "update",
-      "to": "clean",
-      "port": "out"
+      "from": {
+        "node": "update",
+        "port": "out"
+      },
+      "to": {
+        "node": "clean",
+        "port": "in"
+      }
     },
     {
       "id": "clean-push",
-      "from": "clean",
-      "to": "push",
-      "label": "merged",
-      "port": "yes"
+      "from": {
+        "node": "clean",
+        "port": "yes"
+      },
+      "to": {
+        "node": "push",
+        "port": "in"
+      },
+      "label": "merged"
     },
     {
       "id": "clean-tell-pr",
-      "from": "clean",
-      "to": "tell-pr",
-      "label": "conflicts",
-      "port": "no"
+      "from": {
+        "node": "clean",
+        "port": "no"
+      },
+      "to": {
+        "node": "tell-pr",
+        "port": "in"
+      },
+      "label": "conflicts"
     },
     {
       "id": "push-end-updated",
-      "from": "push",
-      "to": "end-updated",
-      "port": "out"
+      "from": {
+        "node": "push",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-updated",
+        "port": "in"
+      }
     },
     {
       "id": "tell-pr-bots",
-      "from": "tell-pr",
-      "to": "bots",
-      "port": "out"
+      "from": {
+        "node": "tell-pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "bots",
+        "port": "in"
+      }
     },
     {
       "id": "bots-note",
-      "from": "bots",
-      "to": "note",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "bots",
+        "port": "yes"
+      },
+      "to": {
+        "node": "note",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "bots-end-person",
-      "from": "bots",
-      "to": "end-person",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "bots",
+        "port": "no"
+      },
+      "to": {
+        "node": "end-person",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "note-to-todo",
-      "from": "note",
-      "to": "to-todo",
-      "port": "out"
+      "from": {
+        "node": "note",
+        "port": "out"
+      },
+      "to": {
+        "node": "to-todo",
+        "port": "in"
+      }
     },
     {
       "id": "to-todo-end-sent-back",
-      "from": "to-todo",
-      "to": "end-sent-back",
-      "port": "out"
+      "from": {
+        "node": "to-todo",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-sent-back",
+        "port": "in"
+      }
     }
   ]
 }

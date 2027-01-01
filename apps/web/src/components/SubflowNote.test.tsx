@@ -20,7 +20,7 @@ const step = (nodeId: string, state: Step["state"], extra: Partial<Step> = {}): 
 const view = (steps: Step[], status = "running", inner?: string) => ({ events: [], status, steps, replayed: true, ...(inner && { inner }) })
 const kid = (runId: string, status: "running" | "succeeded" | "failed", index = 0, total = 1) => ({ index, total, runId, status })
 const note = (children: ReturnType<typeof kid>[], on = false, live = true) => renderToStaticMarkup(
-  <NodeRow runId="p" picked={false} node={{ nodeId: "b", label: "Build and test", type: "subflow", state: "running", costUsd: 0, attempts: 1 }} note={<SubflowNote children={children} live={live} on={on} fallback="the reason" />} />,
+  <NodeRow runId="p" picked={false} node={{ nodeId: "b", label: "Build and test", type: "subflow", state: "running", costUsd: 0, attempts: 1 }} says={<SubflowNote children={children} live={live} on={on} fallback="the reason" />} />,
 )
 // What is seen, leaving out text only a screen reader reads.
 const seen = (html: string) => text(html.replace(/<span class="sr-only">[^<]*<\/span>/g, ""))

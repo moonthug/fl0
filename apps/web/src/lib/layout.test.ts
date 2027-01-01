@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { Flow, PORTS, portOf, RUN_SOURCE, type FlowNode } from "@fl0/graph"
+import { Flow, PORTS, RUN_SOURCE, type FlowNode } from "@fl0/graph"
 import bugToPr from "../../../../flows/bug-to-pr.json"
 import prMerge from "../../../../flows/fl0-pr-merge.json"
 import ticketToPr from "../../../../flows/fl0-ticket-to-pr.json"
@@ -36,7 +36,7 @@ describe("backEdges", () => {
   })
 
   it("leaves self-loops to LoopEdge", () => {
-    const looped = { ...flow, edges: [...flow.edges, { id: "fix-fix", from: "fix", to: "fix" }] }
+    const looped = { ...flow, edges: [...flow.edges, { id: "fix-fix", from: { node: "fix", port: "out" }, to: { node: "fix", port: "in" } }] }
     expect(backEdges(looped).has("fix-fix")).toBe(false)
   })
 })
@@ -58,9 +58,9 @@ describe("layoutFlow on bug-to-pr", () => {
     const back = backEdges(flow)
     for (const e of flow.edges) {
       // The run's error edge leaves from the canvas's run handle, not a Node.
-      if (e.from === RUN_SOURCE) continue
-      if (back.has(e.id)) expect(x(e.to)).toBeLessThan(x(e.from))
-      else expect(x(e.to)).toBeGreaterThan(x(e.from))
+      if (e.from.node === RUN_SOURCE) continue
+      if (back.has(e.id)) expect(x(e.to.node)).toBeLessThan(x(e.from.node))
+      else expect(x(e.to.node)).toBeGreaterThan(x(e.from.node))
     }
   })
 
@@ -74,8 +74,8 @@ describe("layoutFlow on bug-to-pr", () => {
     const at = new Map(all.map(b => [b.id, b]))
     const back = backEdges(flow)
     for (const e of flow.edges) {
-      if (back.has(e.id) || e.from === RUN_SOURCE) continue
-      const [a, b] = [at.get(e.from)!, at.get(e.to)!]
+      if (back.has(e.id) || e.from.node === RUN_SOURCE) continue
+      const [a, b] = [at.get(e.from.node)!, at.get(e.to.node)!]
       const [x1, y1, x2, y2] = [a.x + a.width, a.y + a.height / 2, b.x, b.y + b.height / 2]
       const mid = (x1 + x2) / 2
       // Out of the right handle, across to halfway, up or down, then across into the left handle.
@@ -94,7 +94,7 @@ describe("layoutFlow on bug-to-pr", () => {
   })
 
   it("leaves room under a node for its self-loop", async () => {
-    const looped = Flow.parse({ ...bugToPr, edges: [...bugToPr.edges, { id: "ask-ask", from: "ask", to: "ask", label: "again" }] })
+    const looped = Flow.parse({ ...bugToPr, edges: [...bugToPr.edges, { id: "ask-ask", from: { node: "ask", port: "out" }, to: { node: "ask", port: "in" }, label: "again" }] })
     const positions = await layoutFlow(looped)
     const ask = { ...positions.get("ask")!, ...estimatedSize(looped.nodes.find(n => n.id === "ask")!) }
     const loopBottom = ask.y + ask.height + LOOP_DROP
@@ -165,7 +165,7 @@ describe("layoutFlow on a decision", () => {
 
   it("lays out a Flow with a run failure edge, leaving that edge to the canvas's run handle", async () => {
     for (const f of [Flow.parse(prMerge), ticket]) {
-      expect(f.edges.some(e => e.from === "run")).toBe(true)
+      expect(f.edges.some(e => e.from.node === "run")).toBe(true)
       expect(elkGraph(f).edges!.flatMap(e => e.sources)).not.toContain("run")
       expect((await layoutFlow(f)).size).toBe(f.nodes.length)
     }
@@ -194,17 +194,17 @@ describe("Tidy on every shipped Flow", () => {
 
     for (const drawn of toFlow(tidied).edges) {
       const edge = tidied.edges.find(e => e.id === drawn.id)!
-      if (edge.from === RUN_SOURCE) continue
-      const from = node.get(edge.from)!
-      const port = portOf(edge, tidied)!
+      if (edge.from.node === RUN_SOURCE) continue
+      const from = node.get(edge.from.node)!
+      const port = edge.from.port
       // Only a back edge on the default port leaves from underneath; every other port keeps its own handle.
-      const back = edge.from !== edge.to && node.get(edge.to)!.x < from.x
+      const back = edge.from.node !== edge.to.node && node.get(edge.to.node)!.x < from.x
       const allowed = back && port === PORTS[from.type][0]!.id ? ["loop-out"] : port === "no" ? ["no", NO_TOP] : [port]
       expect(allowed, edge.id).toContain(drawn.sourceHandle)
-      if (edge.from !== edge.to) {
+      if (edge.from.node !== edge.to.node) {
         // ELK has a port for each edge on a handle, numbered from the second.
         const handles = [...elk.get(edge.id)!.sources, ...elk.get(edge.id)!.targets].map(p => p.replace(/#\d+$/, ""))
-        expect(allowed.concat(port).map(h => `${edge.from}:${h}`).some(h => handles.includes(h)), edge.id).toBe(true)
+        expect(allowed.concat(port).map(h => `${edge.from.node}:${h}`).some(h => handles.includes(h)), edge.id).toBe(true)
       }
     }
   })
@@ -221,11 +221,11 @@ describe("elkGraph's ports", () => {
       { id: "b", type: "script", label: "B", cmd: ["true"], x: 0, y: 0 },
     ],
     edges: [
-      { id: "t-g", from: "t", to: "g" },
-      { id: "pass", from: "g", to: "h", port: "pass" },
-      { id: "fail", from: "g", to: "b", port: "fail" },
-      { id: "answered", from: "h", to: "a", port: "answered" },
-      { id: "timeout", from: "h", to: "b", port: "timeout" },
+      { id: "t-g", from: { node: "t", port: "out" }, to: { node: "g", port: "in" } },
+      { id: "pass", from: { node: "g", port: "pass" }, to: { node: "h", port: "in" } },
+      { id: "fail", from: { node: "g", port: "fail" }, to: { node: "b", port: "in" } },
+      { id: "answered", from: { node: "h", port: "answered" }, to: { node: "a", port: "in" } },
+      { id: "timeout", from: { node: "h", port: "timeout" }, to: { node: "b", port: "in" } },
     ],
   })
   const graph = elkGraph(f)
@@ -246,11 +246,11 @@ describe("elkGraph's ports", () => {
 
 describe("elkGraph with a port its source doesn't have", () => {
   const f = Flow.parse(prMerge)
-  const first = f.edges.find(e => e.from !== RUN_SOURCE && f.nodes.find(n => n.id === e.from)?.type === "store")!
-  const broken = { ...f, edges: f.edges.map(e => (e.id === first.id ? { ...e, port: "pass" } : e)) }
+  const first = f.edges.find(e => e.from.node !== RUN_SOURCE && f.nodes.find(n => n.id === e.from.node)?.type === "store")!
+  const broken = { ...f, edges: f.edges.map(e => (e.id === first.id ? { ...e, from: { ...e.from, port: "pass" } } : e)) }
 
   it("starts the edge at the source's default port", () => {
-    expect(elkGraph(broken).edges!.find(e => e.id === first.id)!.sources).toEqual([`${first.from}:out`])
+    expect(elkGraph(broken).edges!.find(e => e.id === first.id)!.sources).toEqual([`${first.from.node}:out`])
   })
 
   it("still lays the Flow out", async () => {

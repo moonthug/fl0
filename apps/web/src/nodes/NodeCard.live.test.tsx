@@ -9,7 +9,7 @@ import { NodeCard } from "./NodeCard.tsx"
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const CHILD_FLOW = { nodes: [{ id: "start", type: "trigger", label: "Start" }, { id: "build", type: "script", label: "Build" }, { id: "test", type: "script", label: "Test" }], edges: [{ id: "e", from: "build", to: "test" }] }
+const CHILD_FLOW = { nodes: [{ id: "start", type: "trigger", label: "Start" }, { id: "build", type: "script", label: "Build" }, { id: "test", type: "script", label: "Test" }], edges: [{ id: "e", from: { node: "build", port: "out" }, to: { node: "test", port: "in" } }] }
 vi.mock("../lib/api.ts", async orig => ({
   ...(await orig<typeof import("../lib/api.ts")>()),
   socketUrl: (id: string) => `ws://test/ws/runs/${id}`,

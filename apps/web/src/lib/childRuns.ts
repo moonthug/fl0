@@ -32,7 +32,8 @@ export function childSummary(children: readonly ChildRun[]): string | undefined 
 
 export const firstRunning = (children: readonly ChildRun[]) => children.find(c => c.status === "running")
 
-export type StepState = "running" | "waiting" | "finished" | "failed" | "next"
+// stopped: its Run ended while it was still going, which is no failure of its own.
+export type StepState = "running" | "waiting" | "finished" | "failed" | "stopped" | "next"
 
 export type Step = {
   nodeId: string
@@ -49,6 +50,9 @@ export type Step = {
   limitSec?: number
   // Why it failed.
   reason?: string
+  // A running Subflow's own child Run to follow, and whether a person is asked somewhere inside it.
+  inner?: string
+  asks?: boolean
   // Its three newest log entries, each its kind and last line.
   recent: { kind: string; text: string; at: string }[]
 }
@@ -71,11 +75,11 @@ export function childSteps(events: readonly RunEventView[], flow?: Flow): Step[]
   for (const e of events) {
     if (e.kind === "run.finished") {
       ended = true
-      // A step the Run ended under, as a stop does, ended with it: its clock stops and its question closes.
+      // A step the Run ended under, by a stop or another branch's End, ended with it: its clock stops and its question closes.
       for (const [sid, step] of steps) {
         if (step.state !== "running" && step.state !== "waiting") continue
         const took = step.startedAt ? Date.parse(e.at) - Date.parse(step.startedAt) : undefined
-        steps.set(sid, { ...step, state: "failed", durationMs: took, reason: (e as { status?: string }).status })
+        steps.set(sid, { ...step, state: "stopped", durationMs: took })
       }
     }
     if (e.kind === "run.retried") ended = false
@@ -98,13 +102,15 @@ export function childSteps(events: readonly RunEventView[], flow?: Flow): Step[]
       const entry = (e as Extract<RunEventView, { kind: "node.log" }>).entry
       if (lines.length) steps.set(id, { ...step, lines: [...step.lines, ...lines].slice(-50), lastLineAt: e.at, recent: [...step.recent, { kind: entry.kind === "output" && entry.stream === "stderr" ? "stderr" : entry.kind, text: lines.at(-1)!, at: e.at }].slice(-3) })
     } else if (e.kind === "node.finished") steps.set(id, { ...step, state: "finished", durationMs: took })
-    else if (e.kind === "node.failed" || e.kind === "node.timed-out") steps.set(id, { ...step, state: "failed", durationMs: took, reason: (e as { reason?: string }).reason })
+    // The Run goes on by the timeout Edge; without one, node.failed follows.
+    else if (e.kind === "node.timed-out") steps.set(id, { ...step, state: "finished", durationMs: took })
+    else if (e.kind === "node.failed") steps.set(id, { ...step, state: "failed", durationMs: took, reason: (e as { reason?: string }).reason })
     else if (e.kind === "node.waiting") steps.set(id, { ...step, state: "waiting" })
     else if (e.kind === "node.retrying") retrying.add(id)
   }
   const out = [...steps.values()]
   if (ended || !last || !flow) return out
-  const targets = [...new Set(flow.edges.filter(edge => edge.from === last).map(edge => edge.to))]
+  const targets = [...new Set(flow.edges.filter(edge => edge.from.node === last).map(edge => edge.to.node))]
   const next = targets.length === 1 ? nodeOf(targets[0]!) : undefined
   if (next && !HIDDEN.has(next.type) && !steps.has(next.id)) out.push({ nodeId: next.id, label: next.label ?? next.id, type: next.type, state: "next", visits: 0, lines: [], recent: [] })
 
@@ -113,13 +119,27 @@ export function childSteps(events: readonly RunEventView[], flow?: Flow): Step[]
 
 export const failedStep = (steps: readonly Step[]) => steps.find(s => s.state === "failed")
 
-// The step a panel opens on: the running one with the newest line, else the one that failed.
+const asking = (s?: Step) => Number(s?.state === "waiting" || s?.asks === true)
+
+// Orders what is going on: a question to a person first, then what has logged, newest line first, then the newest started.
+const byNews = (a?: Step, b?: Step) =>
+  asking(b) - asking(a)
+  || Number(Boolean(b?.lastLineAt)) - Number(Boolean(a?.lastLineAt))
+  || (b?.lastLineAt ?? b?.startedAt ?? "").localeCompare(a?.lastLineAt ?? a?.startedAt ?? "")
+
+// The step a panel opens on: the one going on with the most to say, else the one that failed.
 export function currentStep(steps: readonly Step[]): Step | undefined {
   const live = steps.filter(s => s.state === "running" || s.state === "waiting")
-  // A step that has logged outranks one that hasn't, whenever that one started; among each, the newest first.
-  const newest = (a: Step, b: Step) => Number(Boolean(b.lastLineAt)) - Number(Boolean(a.lastLineAt)) || (b.lastLineAt ?? b.startedAt ?? "").localeCompare(a.lastLineAt ?? a.startedAt ?? "")
 
-  return [...live].sort(newest)[0] ?? failedStep(steps)
+  return [...live].sort(byNews)[0] ?? failedStep(steps)
+}
+
+// A running Subflow step with the child Run to follow, and that child's newest line as its own, so it ranks beside its siblings by what goes on inside it.
+export function withInner(step: Step, children: readonly { runId: string; steps: readonly Step[] }[]): Step {
+  const [first] = children.map(c => ({ runId: c.runId, at: currentStep(c.steps) })).sort((a, b) => byNews(a.at, b.at))
+  if (!first) return step
+
+  return { ...step, inner: first.runId, ...(first.at?.lastLineAt && { lastLineAt: first.at.lastLineAt }), ...(asking(first.at) && { asks: true }) }
 }
 
 // path runs from the child's Node down to the Node doing the work, such as ["Fix lint", "Build"].
@@ -127,9 +147,8 @@ export type LiveLine = { path: string[]; nodeId: string; line?: string; at?: str
 
 // What the child is doing now; inner is the live line of a running Subflow step's own child.
 export function liveLine(steps: readonly Step[], inner?: LiveLine, childRunId?: string): LiveLine | undefined {
-  const waiting = steps.find(s => s.state === "waiting")
-  if (waiting) return { path: [waiting.label], nodeId: waiting.nodeId, waiting: true, ...(childRunId && { questionLink: formatRoute({ page: "runs", runId: childRunId, filter: { node: waiting.nodeId } }) }) }
   const step = currentStep(steps)
+  if (step?.state === "waiting") return { path: [step.label], nodeId: step.nodeId, waiting: true, ...(childRunId && { questionLink: formatRoute({ page: "runs", runId: childRunId, filter: { node: step.nodeId } }) }) }
   if (!step || step.state !== "running") return undefined
   if (step.type === "subflow" && inner) return { ...inner, path: [step.label, ...inner.path] }
   const line = step.lines.at(-1)
@@ -150,12 +169,14 @@ export function quiet(step: Step, now: number): string | undefined {
   return `No output for ${formatDuration(ms)}${step.limitSec ? ` · stops at ${limitText(step.limitSec)}` : ""}`
 }
 
-// The child Runs of a subflow Node's latest attempt, from its parent Run's Events: each attempt has its own.
-export function latestChildren(events: readonly RunEventView[], nodeId: string): ChildRun[] {
+// The child Runs of one of a subflow Node's attempts, counted from 1, or of its latest, from its parent Run's Events.
+export function childrenOf(events: readonly RunEventView[], nodeId: string, attempt?: number): ChildRun[] {
   const mine = events.filter(e => e.nodeId === nodeId)
-  const from = mine.findLastIndex(e => e.kind === "node.started")
+  const starts = mine.flatMap((e, i) => (e.kind === "node.started" ? [i] : []))
+  const nth = attempt === undefined ? starts.length - 1 : attempt - 1
+  if (starts[nth] === undefined) return []
 
-  return childRunsOf(mine.slice(from + 1).flatMap(e => (e.kind === "node.log" ? [(e as Extract<RunEventView, { kind: "node.log" }>).entry] : [])))
+  return childRunsOf(mine.slice(starts[nth], starts[nth + 1]).flatMap(e => (e.kind === "node.log" ? [(e as Extract<RunEventView, { kind: "node.log" }>).entry] : [])))
 }
 
 // What an item of `each` is called on its line: itself when it is text, else the first of its name, title, key, path or id.

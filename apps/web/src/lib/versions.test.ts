@@ -157,7 +157,7 @@ describe("compareView", () => {
   })
 
   it("draws a removed repeat of an Edge that is still there once, as the summary counts it", () => {
-    const before = bugFix({ edges: [...bugFix().edges, { id: "triage-lint-again", from: "triage", to: "lint" }] })
+    const before = bugFix({ edges: [...bugFix().edges, { id: "triage-lint-again", from: { node: "triage", port: "out" }, to: { node: "lint", port: "in" } }] })
     const diff = diffFlows(before, bugFix())
     const view = compareView(diff, bugFix())
 
@@ -171,9 +171,9 @@ describe("sideStates", () => {
   // newEdge names an Edge `${from}-${to}`, so moving it to another port keeps its id.
   const before = bugFix({
     nodes: [...bugFix().nodes, { id: "approved", type: "decision", label: "Approved?", mode: "expr", expr: "true", x: 900, y: 0 } as Flow["nodes"][number]],
-    edges: [...bugFix().edges, { id: "approved-triage", from: "approved", port: "yes", to: "triage" }],
+    edges: [...bugFix().edges, { id: "approved-triage", from: { node: "approved", port: "yes" }, to: { node: "triage", port: "in" } }],
   })
-  const after = { ...before, edges: before.edges.map(e => (e.id === "approved-triage" ? { ...e, port: "no" } : e)) }
+  const after = { ...before, edges: before.edges.map(e => (e.id === "approved-triage" ? { ...e, from: { ...e.from, port: "no" } } : e)) }
 
   it("marks an Edge moved to another port removed on the older canvas and added on the newer, by each one's own id", () => {
     const { left, right } = sideStates(diffFlows(before, after), false, before, after)

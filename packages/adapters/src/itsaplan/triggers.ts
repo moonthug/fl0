@@ -23,6 +23,7 @@ const ReadyConfig = Base.extend({
   state: StateType.default("unstarted").meta(fieldHelp(["The kind of column a ticket must be in to count as ready. Defaults to `unstarted`."])),
   delegate: z.string().min(1).optional().meta(fieldHelp(["Only tickets delegated to this member, by username, such as the bot user fl0 acts as: `build-bot`. Left out, any ticket."], ["build-bot"])),
   type: z.string().min(1).optional().meta(fieldHelp(["Only tickets of this type, by name, such as `Bug`. Left out, every type."], ["Bug"])),
+  exceptType: z.string().min(1).optional().meta(fieldHelp(["Leaves out tickets of this type, by name, such as `Research` for work another Flow takes. Left out, none."], ["Research"])),
 })
 // The queue triggers can take a ticket that stacks on its blocker's open PR, so they say which column means in review.
 const StackConfig = ReadyConfig.extend({
@@ -131,7 +132,7 @@ const queued = (issue: Issue, stacks: Map<number, StacksOn>): Queued => {
 
 export const tickers = {
   "issue.ready": (plan: Plan, c: z.infer<typeof ReadyConfig>, memory?: TriggerMemory): Tick<{ issue: Issue }> =>
-    arrivals(async () => (await plan.ready(c.project, c.state, c.delegate, c.type)).map(issue => ({ issue })), p => p.issue.id, memory),
+    arrivals(async () => (await plan.ready(c.project, c.state, c.delegate, c.type, c.exceptType)).map(issue => ({ issue })), p => p.issue.id, memory),
 
   "issue.labelled": (plan: Plan, c: z.infer<typeof LabelledConfig>, memory?: TriggerMemory): Tick<{ issue: Issue; label: string }> =>
     arrivals(async () => {
@@ -216,7 +217,7 @@ export const tickers = {
 
   // Offers the head of the queue on every poll; the Run it starts is expected to move it on.
   "queue.poll": (plan: Plan, c: z.infer<typeof StackConfig>): Tick<Queued> => async () => {
-    const { ready, stacks } = await plan.readyWithStacks(c.project, c.state, c.delegate, c.type, c.reviewColumn)
+    const { ready, stacks } = await plan.readyWithStacks(c.project, c.state, c.delegate, c.type, c.reviewColumn, c.exceptType)
     return ready[0] ? [queued(ready[0], stacks)] : []
   },
 } satisfies Record<string, (plan: Plan, config: never, memory?: TriggerMemory) => Tick<unknown>>
@@ -300,7 +301,7 @@ const TicketRead = Issue.describe("The ticket, read whole with its newest commen
 const IssuePayload = z.object({ issue: TicketRead })
 
 async function readyTellingSkips(plan: Plan, cfg: z.infer<typeof StackConfig>, skipped: (ticket: string, reason: SkipReason) => void): Promise<Stacked> {
-  const { ready, skipped: left, stacks, unread } = await plan.readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type, cfg.reviewColumn)
+  const { ready, skipped: left, stacks, unread } = await plan.readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type, cfg.reviewColumn, cfg.exceptType)
   for (const { issue, reason } of left) skipped(issue.key, reason)
 
   return { ready, stacks, unread }
@@ -344,7 +345,7 @@ function queue(plan: () => Promise<Plan>, options: PollOptions): TriggerDef<type
         let failed = false
         try {
           const planned = await plan()
-          const { ready, stacks, unread } = memory?.skipped ? await readyTellingSkips(planned, cfg, memory.skipped.bind(memory)) : await planned.readyWithStacks(cfg.project, cfg.state, cfg.delegate, cfg.type, cfg.reviewColumn)
+          const { ready, stacks, unread } = memory?.skipped ? await readyTellingSkips(planned, cfg, memory.skipped.bind(memory)) : await planned.readyWithStacks(cfg.project, cfg.state, cfg.delegate, cfg.type, cfg.reviewColumn, cfg.exceptType)
           // A ticket out of the ready list has left the queue, so its return is new work; a blocked or parked one counts as left too, but not one held only by a failed read.
           const present = new Set(ready.map(i => i.key))
           for (const key of worked.keys()) {
@@ -438,7 +439,7 @@ function readQueue(plan: () => Promise<Plan>, config: z.ZodType<z.infer<typeof S
     const cfg = config.parse(raw)
     const template = options.ticketUrl?.()
     const url = (key: string) => template?.replaceAll("{key}", encodeURIComponent(key))
-    const { ready, skipped, stacks } = await (await plan()).readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type, cfg.reviewColumn)
+    const { ready, skipped, stacks } = await (await plan()).readyWithSkips(cfg.project, cfg.state, cfg.delegate, cfg.type, cfg.reviewColumn, cfg.exceptType)
     const ticket = (issue: Issue): QueuedTicket => ({ key: issue.key, title: issue.title, ...withUrl(issue.key, url) })
     const stacked = (issue: Issue): QueuedTicket => {
       const on = stacks.get(issue.id)

@@ -14,7 +14,7 @@ const BADGE: Record<Outcome["kind"], string> = {
 // How the attempt ended, where the Run went next, and what it gave back.
 export function OutputPart({ attempt, node, flow, parts }: { attempt: Attempt; node?: FlowNode; flow?: Flow; parts: TypeParts }) {
   const { outcome } = attempt
-  const next = outcome.port !== undefined ? flow?.edges.filter(e => e.from === node?.id && (e.port ?? "out") === outcome.port) : undefined
+  const next = outcome.port !== undefined ? flow?.edges.filter(e => e.from.node === node?.id && e.from.port === outcome.port) : undefined
   const schema = parts.schema && node ? outputSchemaOf(node) : undefined
   const exitCode = parts.exitCode && outcome.output && typeof outcome.output === "object" ? (outcome.output as { exitCode?: number }).exitCode : undefined
   const failure = outcome.kind === "failed" || outcome.kind === "retrying"
@@ -25,7 +25,7 @@ export function OutputPart({ attempt, node, flow, parts }: { attempt: Attempt; n
         <span className={BADGE[outcome.kind]}>{outcome.kind}</span>
         {outcome.port !== undefined && <span>port <code className="font-mono">{outcome.port}</code></span>}
         {next?.map(e => {
-          return <span key={e.id} className="flex items-center gap-1">→ <NodeName {...(nodeIn(flow)(e.to) ?? { label: e.to })} /></span>
+          return <span key={e.id} className="flex items-center gap-1">→ <NodeName {...(nodeIn(flow)(e.to.node) ?? { label: e.to.node })} /></span>
         })}
         {exitCode !== undefined && <span className="font-mono">exit {exitCode}</span>}
         {outcome.costUsd !== undefined && <span className="ml-auto font-mono opacity-60">${outcome.costUsd.toFixed(2)}</span>}

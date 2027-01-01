@@ -16,7 +16,7 @@ const flow: Flow = {
     { id: "start", type: "trigger", label: "Start", source: "manual", config: {}, join: "any", x: 0, y: 0 },
     { id: "done", type: "end", label: "Done", outcome: "succeeded", join: "any", x: 300, y: 0 },
   ],
-  edges: [{ id: "s-d", from: "start", to: "done" }],
+  edges: [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }],
 }
 
 let unmount = () => {}

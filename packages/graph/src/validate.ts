@@ -1,7 +1,7 @@
 import { Cron } from "croner"
 import jsonata from "jsonata"
 import { z } from "zod"
-import { Flow, isFailure, isSwitch, OTHERWISE, portOf, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode } from "./schema.ts"
+import { Flow, inPortsOf, isFailure, isSwitch, OTHERWISE, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode } from "./schema.ts"
 import { FAILURE_OUTPUT, isBranchRef, isItemRef, isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
 import { templateRefs, templatesOf } from "./templates.ts"
 import { providerOf } from "./providers.ts"
@@ -180,17 +180,17 @@ function unsafeRetries({ nodes }: Flow, catalog?: AdapterCatalog): Issue[] {
 // A port the migration from format 1 guessed from a `when` that can't say which it means; the Flow still loads.
 function guessedPorts(flow: Flow): Issue[] {
   return flow.edges.filter(e => e.guessed).map(e => {
-    const source = flow.nodes.find(n => n.id === e.from)
+    const source = flow.nodes.find(n => n.id === e.from.node)
     const ports = source ? portsOf(source).map(p => p.id) : []
 
-    return { path: `edges.${e.id}.port`, message: `edge ${e.id}: port guessed as ${portOf(e, flow)}; set its port to ${ports.join(" or ")}` }
+    return { path: `edges.${e.id}.from.port`, message: `edge ${e.id}: port guessed as ${e.from.port}; set its port to ${ports.join(" or ")}` }
   })
 }
 
 // A node other than an End with no edge out would stop its branch without saying how it went.
 export function deadEnds({ nodes, edges }: Pick<Flow, "nodes" | "edges">): Issue[] {
   return nodes
-    .filter(n => n.type !== "end" && !edges.some(e => e.from === n.id))
+    .filter(n => n.type !== "end" && !edges.some(e => e.from.node === n.id))
     .map(n => ({ path: `nodes.${n.id}`, message: `${n.id} has nowhere to go; add an End` }))
 }
 
@@ -315,16 +315,21 @@ function checkEdges({ nodes, edges }: Flow): Issue[] {
   if (ids.has(RUN_SOURCE)) issues.push({ path: `nodes.${RUN_SOURCE}`, message: `"${RUN_SOURCE}" is reserved for the run's error edge` })
 
   for (const edge of edges) {
-    const source = byId.get(edge.from)
-    if (edge.from === RUN_SOURCE && !ids.has(RUN_SOURCE)) {
-      if (!isFailure(edge)) issues.push({ path: `edges.${edge.id}.port`, message: `"${RUN_SOURCE}" takes only error` })
-      else if (++runEdges > 1) issues.push({ path: `edges.${edge.id}.from`, message: `a flow can have only one error edge from "${RUN_SOURCE}"` })
-    } else if (!source) issues.push({ path: `edges.${edge.id}.from`, message: `unknown node "${edge.from}"` })
-    else if (source.type === "end") issues.push({ path: `edges.${edge.id}.from`, message: "an End has no way out" })
-    else if (edge.port !== undefined && !portsOf(source).some(p => p.id === edge.port)) {
-      issues.push({ path: `edges.${edge.id}.port`, message: `no port "${edge.port}": ${isSwitch(source) ? source.id : source.type} has ports ${portsOf(source).map(p => p.id).join(", ")}` })
+    const source = byId.get(edge.from.node)
+    const target = byId.get(edge.to.node)
+    if (edge.from.node === RUN_SOURCE && !ids.has(RUN_SOURCE)) {
+      if (!isFailure(edge)) issues.push({ path: `edges.${edge.id}.from.port`, message: `"${RUN_SOURCE}" takes only error` })
+      else if (++runEdges > 1) issues.push({ path: `edges.${edge.id}.from.node`, message: `a flow can have only one error edge from "${RUN_SOURCE}"` })
+    } else if (!source) issues.push({ path: `edges.${edge.id}.from.node`, message: `unknown node "${edge.from.node}"` })
+    else if (source.type === "end") issues.push({ path: `edges.${edge.id}.from.node`, message: "an End has no way out" })
+    else if (!portsOf(source).some(p => p.id === edge.from.port)) {
+      issues.push({ path: `edges.${edge.id}.from.port`, message: `no port "${edge.from.port}": ${isSwitch(source) ? source.id : source.type} has ports ${portsOf(source).map(p => p.id).join(", ")}` })
     }
-    if (!ids.has(edge.to)) issues.push({ path: `edges.${edge.id}.to`, message: `unknown node "${edge.to}"` })
+    if (!target) issues.push({ path: `edges.${edge.id}.to.node`, message: `unknown node "${edge.to.node}"` })
+    // A trigger takes no edges at all, which checkTriggers says.
+    else if (target.type !== "trigger" && !inPortsOf(target).includes(edge.to.port)) {
+      issues.push({ path: `edges.${edge.id}.to.port`, message: `no way in "${edge.to.port}": ${target.type} has ${inPortsOf(target).join(", ")}` })
+    }
     if (edge.when) issues.push(...jsonataError(edge.when).map(message => ({ path: `edges.${edge.id}.when`, message })))
   }
 
@@ -348,7 +353,7 @@ function checkTriggers({ nodes, edges }: Flow): Issue[] {
   const issues: Issue[] = triggers.length ? [] : [{ path: "nodes", message: "a flow needs at least one trigger" }]
 
   for (const trigger of triggers) {
-    if (edges.some(e => e.to === trigger.id)) {
+    if (edges.some(e => e.to.node === trigger.id)) {
       issues.push({ path: `nodes.${trigger.id}`, message: "a trigger cannot have incoming edges" })
     }
     if (trigger.source === "cron") issues.push(...checkSchedule(trigger.id, trigger.cron))
@@ -384,7 +389,7 @@ function checkSwitch(node: Extract<FlowNode, { type: "decision" }>, edges: FlowE
   const reserved = ids.includes(OTHERWISE) ? [`"${OTHERWISE}" is every switch's last way out; give the case another name`] : []
   const empty = node.cases!.filter(c => !c.when.trim()).map(c => `case "${c.id}" needs a condition`)
   const broken = node.cases!.flatMap(c => jsonataError(c.when).map(message => `case "${c.id}": ${message}`))
-  const loose = [...new Set([...ids, OTHERWISE])].filter(id => !edges.some(e => e.from === node.id && e.port === id)).map(id => `"${id}" has no edge out`)
+  const loose = [...new Set([...ids, OTHERWISE])].filter(id => !edges.some(e => e.from.node === node.id && e.from.port === id)).map(id => `"${id}" has no edge out`)
 
   return [...twice, ...reserved, ...empty, ...broken, ...loose].map(message => ({ path, message }))
 }
@@ -404,22 +409,33 @@ function checkSchedule(id: string, cron: string | undefined): Issue[] {
 // Each loop's open edges are named, since a limit on any one of them fixes it.
 function checkLoops({ nodes, edges }: Flow): Issue[] {
   const ids = new Set(nodes.map(n => n.id))
-  const open = edges.filter(e => e.maxTraversals === undefined && ids.has(e.from) && ids.has(e.to))
+  const open = edges.filter(e => e.maxTraversals === undefined && ids.has(e.from.node) && ids.has(e.to.node))
   const component = stronglyConnected(nodes.map(n => n.id), open)
 
   const loops = new Map<number, FlowEdge[]>()
   for (const e of open) {
-    const c = component.get(e.from)!
-    if (c !== component.get(e.to)) continue
+    const c = component.get(e.from.node)!
+    if (c !== component.get(e.to.node)) continue
     loops.set(c, [...(loops.get(c) ?? []), e])
   }
 
   return [...loops.values()].flatMap(loop => {
-    const through = nodes.map(n => n.id).filter(id => loop.some(e => e.from === id || e.to === id))
+    const through = nodes.map(n => n.id).filter(id => loop.some(e => e.from.node === id || e.to.node === id))
     const message = `unbounded loop through ${through.join(", ")}: give one edge maxTraversals`
 
     return loop.map(e => ({ path: `edges.${e.id}`, message }))
   })
+}
+
+// The Nodes of each loop in the Flow, in the Flow's order; loops that share a Node are one.
+export function loopsOf({ nodes, edges }: Pick<Flow, "nodes" | "edges">): string[][] {
+  const ids = nodes.map(n => n.id)
+  const known = new Set(ids)
+  const inFlow = edges.filter(e => known.has(e.from.node) && known.has(e.to.node))
+  const component = stronglyConnected(ids, inFlow)
+  const looping = new Set(inFlow.filter(e => component.get(e.from.node) === component.get(e.to.node)).map(e => component.get(e.from.node)!))
+
+  return [...looping].map(c => ids.filter(id => component.get(id) === c))
 }
 
 // Tarjan's algorithm: maps each node to the index of its strongly connected component.
@@ -435,12 +451,12 @@ function stronglyConnected(ids: string[], edges: FlowEdge[]): Map<string, number
     index.set(id, counter)
     low.set(id, counter++)
     stack.push(id)
-    for (const e of edges.filter(e => e.from === id)) {
-      if (!index.has(e.to)) {
-        visit(e.to)
-        low.set(id, Math.min(low.get(id)!, low.get(e.to)!))
-      } else if (!component.has(e.to)) {
-        low.set(id, Math.min(low.get(id)!, index.get(e.to)!))
+    for (const e of edges.filter(e => e.from.node === id)) {
+      if (!index.has(e.to.node)) {
+        visit(e.to.node)
+        low.set(id, Math.min(low.get(id)!, low.get(e.to.node)!))
+      } else if (!component.has(e.to.node)) {
+        low.set(id, Math.min(low.get(id)!, index.get(e.to.node)!))
       }
     }
     if (low.get(id) !== index.get(id)) return
@@ -489,11 +505,11 @@ function checkTemplates(flow: Flow, outputs?: OutputCatalog): Issue[] {
   }
 
   for (const edge of flow.edges) {
-    const source = flow.nodes.find(n => n.id === edge.from)
+    const source = flow.nodes.find(n => n.id === edge.from.node)
     if (!edge.when || !source) continue
     // An edge is weighed once its source has finished, with that source's result as `output`; a failure edge's output is { reason, kind }.
     const own = isFailure(edge) ? FAILURE_OUTPUT : outputSchemaOf(source, outputs)
-    issues.push(...checkJsonata(edge.when, `edges.${edge.id}.when`, reads, edge.from, { self: true, output: own ?? OPEN }))
+    issues.push(...checkJsonata(edge.when, `edges.${edge.id}.when`, reads, edge.from.node, { self: true, output: own ?? OPEN }))
   }
 
   return issues
@@ -509,7 +525,7 @@ function referenceReader(flow: Flow, outputs?: OutputCatalog): Reader {
   const nodes = new Map(flow.nodes.map(n => [n.id, n]))
   const upstream = new Map<string, Set<string>>()
   const all = new Set(nodes.keys())
-  const afterRun = new Set(flow.edges.filter(e => e.from === RUN_SOURCE && !nodes.has(RUN_SOURCE)).map(e => e.to))
+  const afterRun = new Set(flow.edges.filter(e => e.from.node === RUN_SOURCE && !nodes.has(RUN_SOURCE)).map(e => e.to.node))
   // The run's error edge can be taken after any node has finished, so what follows it may read every node.
   const reach = (id: string) => {
     const before = upstreamOf(flow, id).map(n => n.id)
@@ -633,5 +649,5 @@ function checkRunTitle(flow: Flow, outputs?: OutputCatalog): Issue[] {
 }
 
 export function outgoing(flow: Flow, nodeId: string): FlowEdge[] {
-  return flow.edges.filter(e => e.from === nodeId)
+  return flow.edges.filter(e => e.from.node === nodeId)
 }

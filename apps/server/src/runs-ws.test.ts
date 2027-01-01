@@ -63,7 +63,7 @@ describe("/ws/runs/:id", () => {
         { type: "script", id: "wait", label: "Wait", cmd: ["node", "-e", waitForGo, join(dir, "go")], x: 200, y: 0 },
         { type: "end", id: "done", label: "Done", x: 400, y: 0 },
       ],
-      edges: [{ id: "start-wait", from: "start", to: "wait" }, { id: "wait-done", from: "wait", to: "done" }],
+      edges: [{ id: "start-wait", from: { node: "start", port: "out" }, to: { node: "wait", port: "in" } }, { id: "wait-done", from: { node: "wait", port: "out" }, to: { node: "done", port: "in" } }],
     }
     writeFileSync(join(dir, "demo.json"), JSON.stringify(demo))
     log = new SqliteEventLog(openDb(join(dir, "db/fl0.db")))

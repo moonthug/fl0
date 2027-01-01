@@ -1,18 +1,23 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore } from "react"
 import type { Flow } from "@fl0/graph"
 import { api, socketUrl } from "./api.ts"
-import { childSteps, currentStep, latestChildren, type Step } from "./childRuns.ts"
+import { childrenOf, childSteps, currentStep, withInner, type Step } from "./childRuns.ts"
 import type { RunEventView } from "./runLog.ts"
 import { applyEvent, emptyOverlay, type RunOverlay } from "./runOverlay.ts"
 
 export type ChildRunView = { events: RunEventView[]; status: string; steps: Step[]; flow?: Flow; replayed: boolean }
 
-type Shown = { events: RunEventView[]; status: string; flow?: Flow; replayed: boolean }
+type Shown = ChildRunView
+type Heard = Omit<Shown, "steps">
 
 // One child Run, shared by everything on screen that shows it, so a Note, a panel and a card following the same child open one socket.
 type Entry = {
   users: number
   shown: Shown
+  // Its steps as its own Events tell them, before what goes on inside its Subflows.
+  steps: Step[]
+  // The child Runs going on inside it, each followed too, and how to stop following it.
+  inside: Map<string, () => void>
   listeners: Set<() => void>
   socket?: WebSocket
   read?: boolean
@@ -25,15 +30,17 @@ type Entry = {
 
 const RECONNECT_MS = 1500
 const RETRY_MS = 3000
-const EMPTY: Shown = { events: [], status: "running", replayed: false }
+const EMPTY: Shown = { events: [], status: "running", steps: [], replayed: false }
 const entries = new Map<string, Entry>()
 
 function entryOf(runId: string): Entry {
   let entry = entries.get(runId)
   if (entry) return entry
   const created: Entry = {
-    users: 0, shown: EMPTY, listeners: new Set(), ended: () => false,
+    users: 0, shown: EMPTY, steps: [], inside: new Map(), listeners: new Set(), ended: () => false,
     stop() {
+      created.inside.forEach(leave => leave())
+      created.inside.clear()
       created.socket?.close()
       created.socket = undefined
     },
@@ -44,8 +51,31 @@ function entryOf(runId: string): Entry {
   return entry
 }
 
-const notify = (entry: Entry, shown: Shown) => {
-  entry.shown = shown
+// Steps wait for the child's Flow, so its trigger and End never show as steps.
+function notify(entry: Entry, heard: Heard) {
+  entry.steps = heard.flow ? childSteps(heard.events, heard.flow) : []
+  entry.shown = { ...heard, steps: entry.steps }
+  followInside(entry)
+  publish(entry)
+}
+
+const goingOnIn = (entry: Entry, step: Step) =>
+  step.type === "subflow" && step.state === "running" ? childrenOf(entry.shown.events, step.nodeId).filter(c => c.status === "running").map(c => c.runId) : []
+
+// Follows each child Run going on inside this one, as which of them has the newest line is known only by hearing them all.
+function followInside(entry: Entry) {
+  const going = new Set(entry.steps.flatMap(s => goingOnIn(entry, s)))
+  for (const [runId, leave] of entry.inside) {
+    if (going.has(runId)) continue
+    entry.inside.delete(runId)
+    leave()
+  }
+  for (const runId of going) if (!entry.inside.has(runId)) entry.inside.set(runId, subscribe(runId, () => false, () => publish(entry)))
+}
+
+function publish(entry: Entry) {
+  const steps = entry.steps.map(s => withInner(s, goingOnIn(entry, s).map(runId => ({ runId, steps: entries.get(runId)?.shown.steps ?? [] }))))
+  entry.shown = { ...entry.shown, steps }
   entry.listeners.forEach(l => l())
 }
 
@@ -164,7 +194,6 @@ function settle(runId: string) {
 const NOTHING = () => () => {}
 
 // One child Run while on: a running one over a socket shared with everything else showing it, a finished one (ended) read once.
-// Steps wait for the child's Flow, so its trigger and End never show as steps.
 export function useChildRun(runId: string | undefined, on: boolean, ended = false): ChildRunView {
   const key = on && runId !== undefined ? runId : undefined
   const endedNow = useRef(ended)
@@ -174,15 +203,9 @@ export function useChildRun(runId: string | undefined, on: boolean, ended = fals
     () => (key === undefined ? EMPTY : entries.get(key)?.shown ?? EMPTY),
   )
   useEffect(() => { if (key !== undefined && ended) settle(key) }, [key, ended])
-  const steps = useMemo(() => (shown.flow ? childSteps(shown.events, shown.flow) : []), [shown.events, shown.flow])
 
-  return { ...shown, steps }
+  return shown
 }
 
 // The child Run of a running Subflow step, for following a Subflow inside a Subflow.
-export function innerChild(view: ChildRunView): string | undefined {
-  const step = currentStep(view.steps)
-  if (step?.type !== "subflow" || step.state !== "running") return undefined
-  // Only the current attempt's children: a loop back to the step starts a new child.
-  return latestChildren(view.events, step.nodeId).find(c => c.status === "running")?.runId
-}
+export const innerChild = (view: ChildRunView): string | undefined => currentStep(view.steps)?.inner

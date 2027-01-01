@@ -1,6 +1,8 @@
 # Each node type has a fixed set of ports, and an Edge names the one it leaves from
 
 > Changed by [ADR 0032](0032-a-switch-decision-names-its-own-ports.md): a decision in `switch` mode has a port for each of its cases.
+>
+> Changed by [ADR 0035](0035-an-edge-names-the-port-at-each-end.md): the port is `from.port`, always given, and an Edge names the port it arrives on too.
 
 An Edge's meaning used to be spread over `on` (`success`, `failure`, `timeout`), free JSONata in `when` (`output = false`, `output.exitCode != 0`) and the canvas guessing which side of a decision an Edge belonged to. The engine, the canvas and validation each had to read it in their own way. This puts one port catalogue in `@fl0/graph` for all of them, and changes [ADR 0002](0002-failure-edges.md) and [ADR 0003](0003-human-nodes-wait-durably.md): nodes no longer have failure Edges.
 

@@ -1,5 +1,5 @@
-import { CircleCheck, CircleUser, CircleX, Loader, Minus } from "lucide-react"
-import { useEffect, useState, type ReactNode } from "react"
+import { CircleCheck, CircleDot, CircleUser, CircleX, Loader, Minus } from "lucide-react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { fetchAttempts, type Attempt, type AttemptLogEntry } from "../../lib/attempts.ts"
 import { childRunsOf, currentStep, failedStep, firstRunning, itemName, liveLine, quiet, type ChildRun, type LiveLine, type Step, type StepState } from "../../lib/childRuns.ts"
 import { formatDuration, useClock } from "../../lib/duration.ts"
@@ -18,6 +18,7 @@ const STEP_ICON: Record<StepState, { Icon: typeof Loader; className: string }> =
   waiting: { Icon: CircleUser, className: "size-4 text-warning" },
   finished: { Icon: CircleCheck, className: "size-4 text-success" },
   failed: { Icon: CircleX, className: "size-4 text-error" },
+  stopped: { Icon: CircleDot, className: "size-4 text-base-content/60" },
   next: { Icon: Minus, className: "size-4 text-base-content/40" },
 }
 
@@ -85,7 +86,7 @@ export function SubflowProcess({ entries, concurrency = 1, hasMore = false, read
 }
 
 const LINE = "flex w-full items-center gap-3 px-3 py-1.5 text-left text-xs"
-const RUN_ICON: Record<ChildRun["status"], StepState> = { running: "running", succeeded: "finished", failed: "failed", stopped: "next" }
+const RUN_ICON: Record<ChildRun["status"], StepState> = { running: "running", succeeded: "finished", failed: "failed", stopped: "stopped" }
 
 // One child Run's line: its item, a part per step, what it is doing now or how it went, and how long it has taken.
 function ChildLine({ child, picked, onPick }: { child: ChildRun; picked: boolean; onPick(): void }) {
@@ -132,7 +133,7 @@ function ChildLine({ child, picked, onPick }: { child: ChildRun; picked: boolean
   )
 }
 
-const PART: Record<StepState, string> = { running: "bg-info", waiting: "bg-warning", finished: "bg-success", failed: "bg-error", next: "bg-base-content/15" }
+const PART: Record<StepState, string> = { running: "bg-info", waiting: "bg-warning", finished: "bg-success", failed: "bg-error", stopped: "bg-base-content/30", next: "bg-base-content/15" }
 
 // One Run down a chain of running Subflow steps, and the step it is on.
 type Link = { runId: string; view: ChildRunView; step?: Step }
@@ -244,7 +245,10 @@ function StepLog({ runId, step, events, now }: { runId: string; step: Step; even
   const attempt = attempts?.at(-1)
   const following = step.state === "running" || step.state === "waiting"
   const log = useAttemptLog(runId, step.nodeId, attempt, following)
-  const entries = following ? [...log.entries, ...liveTail(events, step.nodeId, log.entries)] : log.entries
+  // Lines that came live stay once the step ends, until a read holds them, in case that read fails.
+  const followed = useRef(following)
+  followed.current ||= following
+  const entries = followed.current ? [...log.entries, ...liveTail(events, step.nodeId, log.entries)] : log.entries
   const silent = quiet(step, now)
   const failure = error && (
     <p role="alert" className="flex items-center gap-2 px-3 py-1 text-sm text-error">

@@ -1,7 +1,7 @@
 {
   "id": "fl0-pick-next",
   "name": "FL0 suggest the next ticket",
-  "version": 3,
+  "version": 4,
   "policy": {
     "budgetUsd": 1.5,
     "guard": [],
@@ -42,7 +42,7 @@
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "$count(nodes.board.output.issues[state = \"unstarted\"]) = 0 and $count(nodes.board.output.issues[\"proposed\" in labels]) = 0"
+      "expr": "$count(nodes.board.output.issues[state = \"unstarted\" and $not(type = \"Research\")]) = 0 and $count(nodes.board.output.issues[\"proposed\" in labels]) = 0"
     },
     {
       "id": "candidates",
@@ -56,7 +56,8 @@
       "args": {
         "project": "FL0",
         "state": "backlog",
-        "delegate": "fl0-bot"
+        "delegate": "fl0-bot",
+        "exceptType": "Research"
       }
     },
     {
@@ -325,146 +326,256 @@
   "edges": [
     {
       "id": "every-15-board",
-      "from": "every-15",
-      "to": "board",
-      "port": "out"
+      "from": {
+        "node": "every-15",
+        "port": "out"
+      },
+      "to": {
+        "node": "board",
+        "port": "in"
+      }
     },
     {
       "id": "board-room",
-      "from": "board",
-      "to": "room",
-      "port": "out"
+      "from": {
+        "node": "board",
+        "port": "out"
+      },
+      "to": {
+        "node": "room",
+        "port": "in"
+      }
     },
     {
       "id": "room-candidates",
-      "from": "room",
-      "to": "candidates",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "room",
+        "port": "yes"
+      },
+      "to": {
+        "node": "candidates",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "room-end-busy",
-      "from": "room",
-      "to": "end-busy",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "room",
+        "port": "no"
+      },
+      "to": {
+        "node": "end-busy",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "candidates-any",
-      "from": "candidates",
-      "to": "any",
-      "port": "out"
+      "from": {
+        "node": "candidates",
+        "port": "out"
+      },
+      "to": {
+        "node": "any",
+        "port": "in"
+      }
     },
     {
       "id": "any-pick",
-      "from": "any",
-      "to": "pick",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "any",
+        "port": "yes"
+      },
+      "to": {
+        "node": "pick",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "any-end-empty",
-      "from": "any",
-      "to": "end-empty",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "any",
+        "port": "no"
+      },
+      "to": {
+        "node": "end-empty",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "pick-picked",
-      "from": "pick",
-      "to": "picked",
-      "port": "out"
+      "from": {
+        "node": "pick",
+        "port": "out"
+      },
+      "to": {
+        "node": "picked",
+        "port": "in"
+      }
     },
     {
       "id": "picked-propose",
-      "from": "picked",
-      "to": "propose",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "picked",
+        "port": "yes"
+      },
+      "to": {
+        "node": "propose",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "picked-end-none",
-      "from": "picked",
-      "to": "end-none",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "picked",
+        "port": "no"
+      },
+      "to": {
+        "node": "end-none",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "propose-ask",
-      "from": "propose",
-      "to": "ask",
-      "port": "out"
+      "from": {
+        "node": "propose",
+        "port": "out"
+      },
+      "to": {
+        "node": "ask",
+        "port": "in"
+      }
     },
     {
       "id": "ask-yes",
-      "from": "ask",
-      "to": "yes",
-      "port": "answered"
+      "from": {
+        "node": "ask",
+        "port": "answered"
+      },
+      "to": {
+        "node": "yes",
+        "port": "in"
+      }
     },
     {
       "id": "ask-expired",
-      "from": "ask",
-      "to": "expired",
-      "label": "no answer",
-      "port": "timeout"
+      "from": {
+        "node": "ask",
+        "port": "timeout"
+      },
+      "to": {
+        "node": "expired",
+        "port": "in"
+      },
+      "label": "no answer"
     },
     {
       "id": "yes-retitled",
-      "from": "yes",
-      "to": "retitled",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "yes",
+        "port": "yes"
+      },
+      "to": {
+        "node": "retitled",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "retitled-set-title",
-      "from": "retitled",
-      "to": "set-title",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "retitled",
+        "port": "yes"
+      },
+      "to": {
+        "node": "set-title",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "retitled-to-todo",
-      "from": "retitled",
-      "to": "to-todo",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "retitled",
+        "port": "no"
+      },
+      "to": {
+        "node": "to-todo",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "set-title-to-todo",
-      "from": "set-title",
-      "to": "to-todo",
-      "port": "out"
+      "from": {
+        "node": "set-title",
+        "port": "out"
+      },
+      "to": {
+        "node": "to-todo",
+        "port": "in"
+      }
     },
     {
       "id": "yes-park",
-      "from": "yes",
-      "to": "park",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "yes",
+        "port": "no"
+      },
+      "to": {
+        "node": "park",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "to-todo-unpropose",
-      "from": "to-todo",
-      "to": "unpropose",
-      "port": "out"
+      "from": {
+        "node": "to-todo",
+        "port": "out"
+      },
+      "to": {
+        "node": "unpropose",
+        "port": "in"
+      }
     },
     {
       "id": "unpropose-end-moved",
-      "from": "unpropose",
-      "to": "end-moved",
-      "port": "out"
+      "from": {
+        "node": "unpropose",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-moved",
+        "port": "in"
+      }
     },
     {
       "id": "park-end-parked",
-      "from": "park",
-      "to": "end-parked",
-      "port": "out"
+      "from": {
+        "node": "park",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-parked",
+        "port": "in"
+      }
     },
     {
       "id": "expired-end-no-answer",
-      "from": "expired",
-      "to": "end-no-answer",
-      "port": "out"
+      "from": {
+        "node": "expired",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-no-answer",
+        "port": "in"
+      }
     }
   ]
 }

@@ -26,11 +26,11 @@ export function estimatedSize(node: FlowNode): Size {
 // Kept clear above and below a Node: for its self-loop, or a decision's name, which can be on either side.
 const roomOf = (node: FlowNode, looped: Set<string>) => Math.max(looped.has(node.id) ? LOOP_ROOM : 0, nameRoom(node))
 
-const loopedNodes = (flow: Flow) => new Set(flow.edges.filter(e => e.from === e.to).map(e => e.from))
+const loopedNodes = (flow: Flow) => new Set(flow.edges.filter(e => e.from.node === e.to.node).map(e => e.from.node))
 
 // Edges that run back to a node already on the path from a trigger (retry loops), found depth-first in the Flow's own order.
 export function backEdges(flow: Flow): Set<string> {
-  const out = new Map(flow.nodes.map(n => [n.id, flow.edges.filter(e => e.from === n.id && e.to !== n.id)]))
+  const out = new Map(flow.nodes.map(n => [n.id, flow.edges.filter(e => e.from.node === n.id && e.to.node !== n.id)]))
   const done = new Set<string>()
   const onPath = new Set<string>()
   const back = new Set<string>()
@@ -40,8 +40,8 @@ export function backEdges(flow: Flow): Set<string> {
     done.add(id)
     onPath.add(id)
     for (const e of out.get(id) ?? []) {
-      if (onPath.has(e.to)) back.add(e.id)
-      else visit(e.to)
+      if (onPath.has(e.to.node)) back.add(e.id)
+      else visit(e.to.node)
     }
     onPath.delete(id)
   }
@@ -91,9 +91,9 @@ function elkPort(node: FlowNode, handle: string, id: string, box: Size) {
 
 // Until the Nodes are placed: a back edge on the first port leaves underneath, every other by its own port.
 function firstHandles(flow: Flow, back: Set<string>): Handles {
-  return new Map(flow.edges.filter(e => e.from !== RUN_SOURCE).map(e => {
+  return new Map(flow.edges.filter(e => e.from.node !== RUN_SOURCE).map(e => {
     const port = drawnPort(e, flow)!
-    const from = flow.nodes.find(n => n.id === e.from)!
+    const from = flow.nodes.find(n => n.id === e.from.node)!
 
     return [e.id, { from: back.has(e.id) ? backHandle(from, port) : port, to: "in" }]
   }))
@@ -106,7 +106,7 @@ export function elkGraph(flow: Flow, sizeOf: (node: FlowNode) => Size = estimate
   const back = backEdges(flow)
   const looped = loopedNodes(flow)
   const handles = asked ?? firstHandles(flow, back)
-  const edges = flow.edges.filter(e => e.from !== e.to && e.from !== RUN_SOURCE)
+  const edges = flow.edges.filter(e => e.from.node !== e.to.node && e.from.node !== RUN_SOURCE)
   // A port for each edge, though they share a handle: ELK bundles edges that share a port, and bundles their neighbours in with them.
   const ports = new Map<string, { node: string; handle: string }>()
   const portFor = (node: string, handle: string) => {
@@ -118,7 +118,7 @@ export function elkGraph(flow: Flow, sizeOf: (node: FlowNode) => Size = estimate
   }
   const joined = edges.map(e => {
     const { from, to } = handles.get(e.id)!
-    const [source, target] = [portFor(e.from, from), portFor(e.to, to)]
+    const [source, target] = [portFor(e.from.node, from), portFor(e.to.node, to)]
 
     return back.has(e.id) ? { id: e.id, sources: [target], targets: [source] } : { id: e.id, sources: [source], targets: [target] }
   })

@@ -26,7 +26,7 @@ const flowWith = (trigger: Record<string, unknown>) => Flow.parse({
     { id: "build", type: "agent", prompt: "Build {{trigger.issue.key}} at {{ trigger.sha }}", output: {}, ...at },
     { id: "sub", type: "subflow", flow: "child", input: { number: "1" }, ...at },
   ],
-  edges: [{ id: "a", from: "start", to: "build" }],
+  edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }],
 })
 
 let draft: FlowDraft

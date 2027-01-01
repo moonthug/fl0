@@ -179,7 +179,7 @@ describe("FlowVersions", () => {
       version: 1,
       policy: { budgetUsd: 1 },
       nodes: [{ id: "start", type: "trigger", label: "Go", source: "manual", ...at }, { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ok?", timeoutMin: 5, ...at }, { id: "done", type: "end", label: "Done", ...at }],
-      edges: [{ id: "s-ask", from: "start", to: "ask" }, { id: "ask-done", from: "ask", to: "done" }, { id: "ask-late", from: "ask", to: "done", on: "timeout" }],
+      edges: [{ id: "s-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } }, { id: "ask-done", from: { node: "ask", port: "answered" }, to: { node: "done", port: "in" } }, { id: "ask-late", from: { node: "ask", port: "timeout" }, to: { node: "done", port: "in" } }],
     }
 
     it("reads in the current format from the history and from a run's own graph, with the rows left as stored", () => {
@@ -190,7 +190,7 @@ describe("FlowVersions", () => {
 
       for (const read of [versions.get("demo", 1)?.flow, versions.list("demo")[0]?.flow, versions.forRun("run-1")]) {
         expect(read).toMatchObject({ format: FLOW_FORMAT })
-        expect(read?.edges.map(e => e.port)).toEqual(["out", "answered", "timeout"])
+        expect(read?.edges.map(e => e.from.port)).toEqual(["out", "answered", "timeout"])
       }
       expect(db.select().from(flows).get()?.graph).toEqual(old)
       expect(db.select().from(runFlows).get()?.graph).toEqual(old)

@@ -19,7 +19,7 @@ const flowOf = (id: string, version: number, trigger: Record<string, unknown>): 
       { type: "script", id: "build", label: "Build", cmd: ["true"], x: 100, y: 0 },
       { type: "end", id: "done", label: "Done", x: 200, y: 0 },
     ],
-    edges: [{ id: "start-build", from: "start", to: "build" }, { id: "build-done", from: "build", to: "done" }],
+    edges: [{ id: "start-build", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "build-done", from: { node: "build", port: "out" }, to: { node: "done", port: "in" } }],
   }),
 })
 

@@ -16,7 +16,7 @@ const daily = {
     { id: "noon", type: "trigger", label: "Noon", source: "cron", cron: "0 12 * * *", x: 0, y: 0 },
     { id: "done", type: "end", label: "Done", x: 0, y: 100 },
   ],
-  edges: [{ id: "noon-done", from: "noon", to: "done" }],
+  edges: [{ id: "noon-done", from: { node: "noon", port: "out" }, to: { node: "done", port: "in" } }],
 }
 
 // What a fl0 started with this environment sees: its own folder and a home of its own, and no paths from the caller.

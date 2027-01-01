@@ -106,9 +106,13 @@
       "y": 360,
       "join": "any",
       "type": "human",
-      "channel": "ui",
       "question": "{{nodes.triage.output.question}}",
-      "timeoutMin": 30
+      "timeoutMin": 30,
+      "channels": [
+        {
+          "type": "ui"
+        }
+      ]
     },
     {
       "id": "fix",
@@ -289,112 +293,198 @@
   "edges": [
     {
       "id": "bug-board",
-      "from": "bug",
-      "to": "board-start",
-      "port": "out"
+      "from": {
+        "node": "bug",
+        "port": "out"
+      },
+      "to": {
+        "node": "board-start",
+        "port": "in"
+      }
     },
     {
       "id": "bug-triage",
-      "from": "bug",
-      "to": "triage",
-      "label": "ticket",
-      "port": "out"
+      "from": {
+        "node": "bug",
+        "port": "out"
+      },
+      "to": {
+        "node": "triage",
+        "port": "in"
+      },
+      "label": "ticket"
     },
     {
       "id": "triage-clear",
-      "from": "triage",
-      "to": "clear",
-      "port": "out"
+      "from": {
+        "node": "triage",
+        "port": "out"
+      },
+      "to": {
+        "node": "clear",
+        "port": "in"
+      }
     },
     {
       "id": "clear-yes",
-      "from": "clear",
-      "to": "fix",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "clear",
+        "port": "yes"
+      },
+      "to": {
+        "node": "fix",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "clear-no",
-      "from": "clear",
-      "to": "ask",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "clear",
+        "port": "no"
+      },
+      "to": {
+        "node": "ask",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "ask-fix",
-      "from": "ask",
-      "to": "fix",
-      "label": "answer",
-      "port": "answered"
+      "from": {
+        "node": "ask",
+        "port": "answered"
+      },
+      "to": {
+        "node": "fix",
+        "port": "in"
+      },
+      "label": "answer"
     },
     {
       "id": "fix-gates",
-      "from": "fix",
-      "to": "gates",
-      "port": "out"
+      "from": {
+        "node": "fix",
+        "port": "out"
+      },
+      "to": {
+        "node": "gates",
+        "port": "in"
+      }
     },
     {
       "id": "gates-fail",
-      "from": "gates",
-      "to": "fix",
+      "from": {
+        "node": "gates",
+        "port": "fail"
+      },
+      "to": {
+        "node": "fix",
+        "port": "in"
+      },
       "maxTraversals": 3,
-      "label": "fail",
-      "port": "fail"
+      "label": "fail"
     },
     {
       "id": "gates-pass",
-      "from": "gates",
-      "to": "committer",
-      "label": "pass",
-      "port": "pass"
+      "from": {
+        "node": "gates",
+        "port": "pass"
+      },
+      "to": {
+        "node": "committer",
+        "port": "in"
+      },
+      "label": "pass"
     },
     {
       "id": "committer-publish",
-      "from": "committer",
-      "to": "publish",
-      "port": "out"
+      "from": {
+        "node": "committer",
+        "port": "out"
+      },
+      "to": {
+        "node": "publish",
+        "port": "in"
+      }
     },
     {
       "id": "publish-push",
-      "from": "publish",
-      "to": "push",
-      "port": "out"
+      "from": {
+        "node": "publish",
+        "port": "out"
+      },
+      "to": {
+        "node": "push",
+        "port": "in"
+      }
     },
     {
       "id": "push-pr",
-      "from": "push",
-      "to": "pr",
-      "port": "out"
+      "from": {
+        "node": "push",
+        "port": "out"
+      },
+      "to": {
+        "node": "pr",
+        "port": "in"
+      }
     },
     {
       "id": "pr-board",
-      "from": "pr",
-      "to": "board-review",
-      "port": "out"
+      "from": {
+        "node": "pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "board-review",
+        "port": "in"
+      }
     },
     {
       "id": "pr-ask-review",
-      "from": "pr",
-      "to": "ask-review",
-      "port": "out"
+      "from": {
+        "node": "pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "ask-review",
+        "port": "in"
+      }
     },
     {
       "id": "board-start-end-started",
-      "from": "board-start",
-      "to": "end-started",
-      "port": "out"
+      "from": {
+        "node": "board-start",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-started",
+        "port": "in"
+      }
     },
     {
       "id": "ask-review-end-asked",
-      "from": "ask-review",
-      "to": "end-asked",
-      "port": "out"
+      "from": {
+        "node": "ask-review",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-asked",
+        "port": "in"
+      }
     },
     {
       "id": "board-review-end-linked",
-      "from": "board-review",
-      "to": "end-linked",
-      "port": "out"
+      "from": {
+        "node": "board-review",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-linked",
+        "port": "in"
+      }
     }
-  ]
+  ],
+  "format": 3
 }

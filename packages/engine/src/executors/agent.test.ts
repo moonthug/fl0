@@ -25,7 +25,7 @@ function agentFlow(agents: Record<string, unknown>[], policy: Record<string, unk
     { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
     ...agents.map((a, i) => ({ id: `a${i + 1}`, type: "agent", label: "Agent", prompt: "go", output: schema, ...at, ...a })),
   ]
-  const edges = nodes.slice(1).map((n, i) => ({ id: `e${i}`, from: nodes[i]!.id, to: n.id }))
+  const edges = nodes.slice(1).map((n, i) => ({ id: `e${i}`, from: { node: nodes[i]!.id, port: "out" }, to: { node: n.id, port: "in" } }))
 
   return Flow.parse({ id: "test", name: "Test", version: 1, policy, nodes, edges })
 }
@@ -276,7 +276,7 @@ describe("AgentExecutor, whichever provider runs it", () => {
       const { engine } = gitWorktree()
       const commits = ["sh", "-c", "git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm work"]
       const nodes = [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "commit", type: "script", label: "Commit", cmd: commits, ...at }]
-      const flow = Flow.parse({ id: "test", name: "Test", version: 1, policy: { budgetUsd: 5, protect: ["flows/**"] }, nodes, edges: [{ id: "e0", from: "start", to: "commit" }] })
+      const flow = Flow.parse({ id: "test", name: "Test", version: 1, policy: { budgetUsd: 5, protect: ["flows/**"] }, nodes, edges: [{ id: "e0", from: { node: "start", port: "out" }, to: { node: "commit", port: "in" } }] })
       const e = engine({})
       const runId = e.start(flow, {})
 
@@ -287,7 +287,7 @@ describe("AgentExecutor, whichever provider runs it", () => {
     const scriptFlow = (cmd: string) => Flow.parse({
       id: "test", name: "Test", version: 1, policy: { budgetUsd: 5, protect: ["flows/**"] },
       nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: ["sh", "-c", `git -c user.name=t -c user.email=t@example.invalid ${cmd}`], ...at }],
-      edges: [{ id: "e0", from: "start", to: "work" }],
+      edges: [{ id: "e0", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }],
     })
 
     it("passes a Node that merges a main which changed a protected file after the Run opened", async () => {
@@ -474,7 +474,7 @@ describe("AgentExecutor, whichever provider runs it", () => {
     const runner = new FakeRunner([{ result: fakeFinished({ summary: "1" }, 0.1, "s1") }, { result: fakeFinished({ summary: "2" }, 0.1, "s2") }])
     const flow = Flow.parse({
       ...agentFlow([{ session: "resume" }]),
-      edges: [{ id: "e0", from: "start", to: "a1" }, { id: "again", from: "a1", to: "a1", when: "output.summary = '1'", maxTraversals: 1 }],
+      edges: [{ id: "e0", from: { node: "start", port: "out" }, to: { node: "a1", port: "in" } }, { id: "again", from: { node: "a1", port: "out" }, to: { node: "a1", port: "in" }, when: "output.summary = '1'", maxTraversals: 1 }],
     })
     const e = engine({ claude: runner })
     await e.run(e.start(flow, {}))

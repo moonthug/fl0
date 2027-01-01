@@ -44,15 +44,11 @@ describe("drawnPort", () => {
   } as Parameters<typeof drawnPort>[1]
 
   it("is the edge's port when its source has it", () => {
-    expect(drawnPort({ from: "g", port: "fail" }, flow)).toBe("fail")
+    expect(drawnPort({ from: { node: "g", port: "fail" } }, flow)).toBe("fail")
   })
 
   it("falls back to the source's default port when the source has no such port", () => {
-    expect(drawnPort({ from: "a", port: "pass" }, flow)).toBe("out")
-  })
-
-  it("fills in the default for an edge with no port", () => {
-    expect(drawnPort({ from: "g" }, flow)).toBe("pass")
+    expect(drawnPort({ from: { node: "a", port: "pass" } }, flow)).toBe("out")
   })
 })
 

@@ -77,9 +77,9 @@ export function upstreamOf(flow: Flow, nodeId: string): FlowNode[] {
   while (queue.length) {
     const to = queue.shift()!
     for (const edge of flow.edges) {
-      if (edge.to !== to || seen.has(edge.from)) continue
-      seen.add(edge.from)
-      queue.push(edge.from)
+      if (edge.to.node !== to || seen.has(edge.from.node)) continue
+      seen.add(edge.from.node)
+      queue.push(edge.from.node)
     }
   }
 

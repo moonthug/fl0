@@ -18,7 +18,7 @@ const subflow = (flowId: string) => ({ id: "sub", type: "subflow", label: "Sub",
 
 function flow(id: string, workspace: unknown, nodes: ({ id: string } & Record<string, unknown>)[]) {
   const all = [start, ...nodes]
-  const edges = all.slice(1).map((n, i) => ({ id: `e${i}`, from: all[i]!.id, to: n.id }))
+  const edges = all.slice(1).map((n, i) => ({ id: `e${i}`, from: { node: all[i]!.id, port: "out" }, to: { node: n.id, port: "in" } }))
 
   return Flow.parse({ id, name: id, version: 1, policy: { budgetUsd: 5 }, workspace, nodes: all, edges })
 }

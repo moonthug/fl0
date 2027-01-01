@@ -1,4 +1,4 @@
-import { portOf, type Flow, type FlowEdge, type FlowNode } from "./schema.ts"
+import { type Flow, type FlowEdge, type FlowNode } from "./schema.ts"
 
 // A character range of a line, end exclusive, for the canvas to highlight.
 export type TextRange = { start: number; end: number }
@@ -23,9 +23,9 @@ export type FlowDiff = {
 const CONTEXT = 3
 const LONG = 80
 
-// What matches an Edge across two versions: its source, its Port with the source's default filled in, and its target.
-export function edgeKey(edge: Pick<FlowEdge, "from" | "port" | "to">, flow: Pick<Flow, "nodes">): string {
-  return `${edge.from}:${portOf(edge, flow) ?? ""}→${edge.to}`
+// What matches an Edge across two versions: its source, the Port it leaves on, and its target.
+export function edgeKey({ from, to }: Pick<FlowEdge, "from" | "to">): string {
+  return `${from.node}:${from.port}→${to.node}`
 }
 
 export function diffFlows(a: Flow, b: Flow): FlowDiff {
@@ -62,7 +62,7 @@ function diffNodes(a: FlowNode[], b: FlowNode[], moved: string[]): FlowDiff["nod
 export function keyedEdges(flow: Flow): Map<string, FlowEdge> {
   const map = new Map<string, FlowEdge>()
   for (const edge of flow.edges) {
-    const key = edgeKey(edge, flow)
+    const key = edgeKey(edge)
     let unique = key
     for (let n = 2; map.has(unique); n++) unique = `${key}#${n}`
     map.set(unique, edge)
@@ -76,7 +76,7 @@ function diffEdges(a: Flow, b: Flow, moved: string[]): FlowDiff["edges"] {
   const after = keyedEdges(b)
   const result: FlowDiff["edges"] = { added: [], removed: [...before].filter(([k]) => !after.has(k)).map(([, e]) => e), changed: [] }
   // The Port is part of the key, and `guessed` only says how it was set, so neither is a change.
-  const fieldsOf = ({ points: _p, guessed: _g, port: _port, ...rest }: FlowEdge) => rest
+  const fieldsOf = ({ points: _p, guessed: _g, ...rest }: FlowEdge) => rest
 
   for (const [key, edge] of after) {
     const old = before.get(key)

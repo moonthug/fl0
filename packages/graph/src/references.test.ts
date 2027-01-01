@@ -21,11 +21,11 @@ const flow = Flow.parse({
     { id: "pick", type: "decision", label: "Pick", mode: "expr", expr: "true", ...at },
   ],
   edges: [
-    { id: "a", from: "start", to: "plan" },
-    { id: "b", from: "plan", to: "fix" },
-    { id: "c", from: "fix", to: "test" },
-    { id: "d", from: "test", to: "fix", maxTraversals: 3 },
-    { id: "e", from: "plan", to: "side" },
+    { id: "a", from: { node: "start", port: "out" }, to: { node: "plan", port: "in" } },
+    { id: "b", from: { node: "plan", port: "out" }, to: { node: "fix", port: "in" } },
+    { id: "c", from: { node: "fix", port: "out" }, to: { node: "test", port: "in" } },
+    { id: "d", from: { node: "test", port: "pass" }, to: { node: "fix", port: "in" }, maxTraversals: 3 },
+    { id: "e", from: { node: "plan", port: "out" }, to: { node: "side", port: "in" } },
   ],
 })
 

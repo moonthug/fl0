@@ -60,7 +60,7 @@ describe("retry policy", () => {
   it("retries an agent that errored during execution, resuming its session", async () => {
     const runner = stubRunner(["error_during_execution", "success"])
     const e = agentEngine(runner)
-    const runId = e.start(flow([build({ maxAttempts: 3, intervalSec: 1 })], [{ id: "s-b", from: "start", to: "build" }]), {})
+    const runId = e.start(flow([build({ maxAttempts: 3, intervalSec: 1 })], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }]), {})
 
     expect((await e.run(runId)).status).toBe("succeeded")
     expect(runner.requests).toHaveLength(2)
@@ -74,7 +74,7 @@ describe("retry policy", () => {
   it("counts a retried attempt's cost in the run's spend", async () => {
     const runner = stubRunner(["error_during_execution", "success"])
     const e = agentEngine(runner)
-    const f = flow([build({ maxAttempts: 2 })], [{ id: "s-b", from: "start", to: "build" }])
+    const f = flow([build({ maxAttempts: 2 })], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }])
     const runId = e.start(f, {})
     await e.run(runId)
 
@@ -84,7 +84,7 @@ describe("retry policy", () => {
   it("fails at once on a failure kind not in `on`", async () => {
     const runner = stubRunner(["error_max_turns", "success"])
     const e = agentEngine(runner)
-    const runId = e.start(flow([build({ maxAttempts: 3 })], [{ id: "s-b", from: "start", to: "build" }]), {})
+    const runId = e.start(flow([build({ maxAttempts: 3 })], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }]), {})
 
     expect((await e.run(runId)).status).toBe("failed")
     expect(runner.requests).toHaveLength(1)
@@ -95,7 +95,7 @@ describe("retry policy", () => {
   it("does not retry a node without a retry policy", async () => {
     const runner = stubRunner(["error_during_execution", "success"])
     const e = agentEngine(runner)
-    const runId = e.start(flow([build()], [{ id: "s-b", from: "start", to: "build" }]), {})
+    const runId = e.start(flow([build()], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }]), {})
 
     expect((await e.run(runId)).status).toBe("failed")
     expect(runner.requests).toHaveLength(1)
@@ -110,7 +110,7 @@ describe("retry policy", () => {
         { id: "boom", type: "script", label: "Boom", cmd: ["false"], retry: { maxAttempts: 2, on: ["script"] }, ...at },
         { id: "fallback", type: "decision", label: "Fallback", mode: "expr", expr: "true", ...at },
       ],
-      [{ id: "s-b", from: "start", to: "boom" }, { id: "b-fallback", from: "run", to: "fallback", port: "error" }],
+      [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "boom", port: "in" } }, { id: "b-fallback", from: { node: "run", port: "error" }, to: { node: "fallback", port: "in" } }],
     )
     const runId = e.start(f, {})
 
@@ -127,7 +127,7 @@ describe("retry policy", () => {
     const e = engine({ gate })
     const f = flow(
       [{ id: "check", type: "gate", label: "Check", cmd: ["true"], retry: { maxAttempts: 2, intervalSec: 0, on: ["script"] }, ...at }],
-      [{ id: "s-c", from: "start", to: "check" }],
+      [{ id: "s-c", from: { node: "start", port: "out" }, to: { node: "check", port: "in" } }],
     )
     const runId = e.start(f, {})
 
@@ -139,7 +139,7 @@ describe("retry policy", () => {
   it("does not retry once the run budget is spent", async () => {
     const runner = stubRunner(["error_during_execution", "success"], 3)
     const e = agentEngine(runner)
-    const runId = e.start(flow([build({ maxAttempts: 3 })], [{ id: "s-b", from: "start", to: "build" }], 2), {})
+    const runId = e.start(flow([build({ maxAttempts: 3 })], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }], 2), {})
 
     expect((await e.run(runId)).status).toBe("failed")
     expect(runner.requests).toHaveLength(1)
@@ -152,7 +152,7 @@ describe("retry policy", () => {
     const e = engine({ store })
     const f = flow(
       [{ id: "save", type: "store", label: "Save", adapter: "jira", op: "comment", retry: { maxAttempts: 4, intervalSec: 2, backoffRate: 3, maxDelaySec: 10 }, ...at }],
-      [{ id: "s-s", from: "start", to: "save" }],
+      [{ id: "s-s", from: { node: "start", port: "out" }, to: { node: "save", port: "in" } }],
     )
     const runId = e.start(f, {})
 
@@ -169,7 +169,7 @@ describe("retry policy", () => {
     const e = new Engine({ log, executors: { ...basicExecutors, store }, workspaces: new SharedFolder(workspace), sleep: async () => { controller.abort() } })
     const f = flow(
       [{ id: "save", type: "store", label: "Save", adapter: "jira", op: "comment", retry: { maxAttempts: 3 }, ...at }],
-      [{ id: "s-s", from: "start", to: "save" }],
+      [{ id: "s-s", from: { node: "start", port: "out" }, to: { node: "save", port: "in" } }],
     )
     const runId = e.start(f, {})
 

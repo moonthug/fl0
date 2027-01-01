@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { Flow } from "@fl0/graph"
 import type { RunEventView } from "./runLog.ts"
-import { childRunsOf, childSteps, childSummary, failedStep, firstRunning, liveLine, quiet } from "./childRuns.ts"
+import { childrenOf, childRunsOf, childSteps, childSummary, currentStep, failedStep, firstRunning, liveLine, quiet } from "./childRuns.ts"
 
 let seq = 0
 const T0 = Date.parse("2027-01-01T10:00:00Z")
@@ -20,12 +20,12 @@ const flow = {
     { id: "done", type: "end", label: "Done" },
   ],
   edges: [
-    { id: "a", from: "start", to: "lint" },
-    { id: "b", from: "lint", to: "fix" },
-    { id: "c", from: "fix", to: "check" },
-    { id: "d", from: "check", to: "push", port: "pass" },
-    { id: "e", from: "check", to: "fix", port: "fail" },
-    { id: "f", from: "push", to: "done" },
+    { id: "a", from: { node: "start", port: "out" }, to: { node: "lint", port: "in" } },
+    { id: "b", from: { node: "lint", port: "out" }, to: { node: "fix", port: "in" } },
+    { id: "c", from: { node: "fix", port: "out" }, to: { node: "check", port: "in" } },
+    { id: "d", from: { node: "check", port: "pass" }, to: { node: "push", port: "in" } },
+    { id: "e", from: { node: "check", port: "fail" }, to: { node: "fix", port: "in" } },
+    { id: "f", from: { node: "push", port: "out" }, to: { node: "done", port: "in" } },
   ],
 } as unknown as Flow
 
@@ -41,6 +41,18 @@ describe("childRunsOf", () => {
       { index: 0, total: 3, runId: "r0", status: "running" },
       { index: 1, total: 3, runId: "r1", status: "failed" },
     ])
+  })
+})
+
+describe("childrenOf", () => {
+  const child = (s: number, runId: string) => ev(s, { kind: "node.log", nodeId: "fix", entry: { kind: "child", index: 0, total: 1, runId, status: "running" } })
+  const events = [started(0, "fix"), child(1, "first"), started(2, "fix"), child(3, "second"), started(4, "fix")]
+
+  it("gives each attempt of a subflow its own child Runs, the latest when none is named", () => {
+    expect(childrenOf(events, "fix", 1).map(c => c.runId)).toEqual(["first"])
+    expect(childrenOf(events, "fix", 2).map(c => c.runId)).toEqual(["second"])
+    expect(childrenOf(events, "fix")).toEqual([])
+    expect(childrenOf(events, "lint", 1)).toEqual([])
   })
 })
 
@@ -64,8 +76,25 @@ describe("childSummary", () => {
 describe("childSteps", () => {
   it("ends a step still going when its Run ends without it, with its time held and no question left open", () => {
     const steps = childSteps([started(1, "lint"), finished(2, "lint"), started(3, "fix"), ev(5, { kind: "node.waiting", nodeId: "fix" }), ev(9, { kind: "run.finished", status: "stopped" })], flow)
-    expect(steps).toEqual([expect.objectContaining({ nodeId: "lint", state: "finished" }), expect.objectContaining({ nodeId: "fix", state: "failed", durationMs: 6000, reason: "stopped" })])
+    expect(steps).toEqual([expect.objectContaining({ nodeId: "lint", state: "finished" }), expect.objectContaining({ nodeId: "fix", state: "stopped", durationMs: 6000 })])
+    expect(failedStep(steps)).toBeUndefined()
     expect(liveLine(steps, undefined, "c1")).toBeUndefined()
+  })
+
+  it("leaves a question closed by another branch's End as stopped, so a Run that succeeded shows no failure", () => {
+    const steps = childSteps([started(1, "lint"), started(1, "fix"), ev(2, { kind: "node.waiting", nodeId: "fix" }), finished(4, "lint"), ev(5, { kind: "run.finished", status: "succeeded" })], flow)
+    expect(steps.map(s => [s.nodeId, s.state])).toEqual([["lint", "finished"], ["fix", "stopped"]])
+    expect(currentStep(steps)).toBeUndefined()
+  })
+
+  it("counts a question that ran out of time as done when its timeout Edge is taken, and as failed when none is", () => {
+    const timedOut = [started(0, "fix"), ev(1, { kind: "node.waiting", nodeId: "fix" }), ev(5, { kind: "node.timed-out", nodeId: "fix", reason: "no answer within 5 min", port: "timeout" })]
+    const went = childSteps([...timedOut, started(5, "check"), finished(6, "check"), ev(6, { kind: "run.finished", status: "succeeded" })], flow)
+    expect(went.map(s => [s.nodeId, s.state])).toEqual([["fix", "finished"], ["check", "finished"]])
+    expect(went[0]).toMatchObject({ durationMs: 5000 })
+
+    const failed = childSteps([...timedOut, ev(5, { kind: "node.failed", nodeId: "fix", reason: "no answer within 5 min" }), ev(5, { kind: "run.finished", status: "failed" })], flow)
+    expect(failedStep(failed)).toMatchObject({ label: "Fix", reason: "no answer within 5 min", durationMs: 5000 })
   })
 
   it("drops a step's old failure reason when it runs again and passes", () => {
