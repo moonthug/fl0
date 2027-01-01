@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
-import { Flow, isFailure, isNoEdge, PORTS, portOf, portsOf, RUN_PORTS, type FlowEdge } from "./schema.ts"
+import { Flow, inPortsOf, isFailure, NODE_TYPES, PORTS, portsOf, RUN_PORTS, type FlowEdge } from "./schema.ts"
 import { migrateFlow } from "./migrations.ts"
 import { validateFlow } from "./validate.ts"
 
@@ -309,8 +309,11 @@ const expected: Record<string, Record<string, Row>> = {
   },
 }
 
-const rows = (edges: FlowEdge[]) =>
-  Object.fromEntries(edges.map(e => [e.id, { port: e.port, ...(e.when !== undefined && { when: e.when }) }]))
+// A file's edge, in format 3 or 4.
+type SavedEdge = { id: string; from: string | { port: string }; port?: string; when?: string }
+const portIn = (e: SavedEdge | FlowEdge) => (typeof e.from === "string" ? (e as SavedEdge).port : e.from.port)
+const rows = (edges: (SavedEdge | FlowEdge)[]) =>
+  Object.fromEntries(edges.map(e => [e.id, { port: portIn(e), ...(e.when !== undefined && { when: e.when }) }]))
 
 describe("the Flows in flows/", () => {
   it("has a table for every Flow", () => {
@@ -318,13 +321,12 @@ describe("the Flows in flows/", () => {
   })
 
   it.each(files)("%s names each edge's port itself, with no redundant when, and parsing keeps both", file => {
-    const raw = read(file) as { edges: FlowEdge[] }
+    const raw = read(file) as { edges: SavedEdge[] }
     const flow = Flow.parse(raw)
 
-    expect(raw.edges.map(e => [e.id, e.port])).toEqual(Object.entries(expected[file]!).map(([id, row]) => [id, row.port]))
+    expect(raw.edges.map(e => [e.id, portIn(e)])).toEqual(Object.entries(expected[file]!).map(([id, row]) => [id, row.port]))
     expect(rows(flow.edges)).toEqual(expected[file])
     expect(rows(raw.edges)).toEqual(expected[file])
-    expect(flow.edges.filter(e => e.port === undefined)).toEqual([])
     expect(flow.edges.filter(e => "on" in e)).toEqual([])
   })
 
@@ -353,24 +355,9 @@ describe("PORTS", () => {
   })
 })
 
-describe("portOf", () => {
-  const flow = Flow.parse({
-    id: "f", name: "F", version: 1, policy: { budgetUsd: 1 },
-    nodes: [
-      { id: "start", type: "trigger", label: "S", source: "manual", x: 0, y: 0 },
-      { id: "ok", type: "decision", label: "D", mode: "expr", expr: "true", x: 0, y: 0 },
-      { id: "done", type: "end", label: "E", x: 0, y: 0 },
-    ],
-    edges: [],
-  })
-
-  it("gives an edge's own port, else its source's default", () => {
-    expect(portOf({ from: "ok", port: "no" }, flow)).toBe("no")
-    expect(portOf({ from: "ok" }, flow)).toBe("yes")
-    expect(portOf({ from: "start" }, flow)).toBe("out")
-    expect(portOf({ from: "run" }, flow)).toBe("error")
-    expect(portOf({ from: "nowhere" }, flow)).toBeUndefined()
-    expect(portOf({ from: "done" }, flow)).toBeUndefined()
+describe("inPortsOf", () => {
+  it("gives every node one way in, and a trigger none", () => {
+    for (const type of NODE_TYPES) expect(inPortsOf({ type })).toEqual(type === "trigger" ? [] : ["in"])
   })
 })
 
@@ -385,16 +372,16 @@ describe("a guessed port", () => {
         { id: "end", type: "end", label: "End", x: 0, y: 0 },
       ],
       edges: [
-        { id: "start-ok", from: "start", to: "ok" },
-        { id: "ok-yes", from: "ok", to: "say", when: '$type(output) = "string"' },
-        { id: "say-end", from: "say", to: "end" },
+        { id: "start-ok", from: { node: "start", port: "out" }, to: { node: "ok", port: "in" } },
+        { id: "ok-yes", from: { node: "ok", port: "yes" }, to: { node: "say", port: "in" }, when: '$type(output) = "string"', guessed: true },
+        { id: "say-end", from: { node: "say", port: "out" }, to: { node: "end", port: "in" } },
       ],
     }
 
     expect(validateFlow(flow)).toMatchObject({
       ok: true,
       warnings: [
-        { path: "edges.ok-yes.port", message: "edge ok-yes: port guessed as yes; set its port to yes or no" },
+        { path: "edges.ok-yes.from.port", message: "edge ok-yes: port guessed as yes; set its port to yes or no" },
       ],
     })
   })
@@ -489,21 +476,9 @@ describe("the migration from format 1, on edges", () => {
   })
 })
 
-describe("isNoEdge", () => {
-  it("reads a decision's port before its when", () => {
-    expect(isNoEdge({ port: "no", when: "output = true" })).toBe(true)
-    expect(isNoEdge({ port: "yes", when: "output = false" })).toBe(false)
-    expect(isNoEdge({ when: "output = false" })).toBe(true)
-  })
-
-  it("matches only the no patterns the canvas matched before ports", () => {
-    expect(isNoEdge({ when: "output != true" })).toBe(false)
-  })
-})
-
 describe("validating ports", () => {
-  // A frozen format-1 Flow, so these tests keep going through the migrations however flows/bug-to-pr.json changes.
-  const base = () => structuredClone(JSON.parse(readFileSync(new URL("./fixtures/bug-to-pr-format-1.json", import.meta.url), "utf8")))
+  // A frozen Flow, so these tests hold however flows/bug-to-pr.json changes.
+  const base = () => structuredClone(JSON.parse(readFileSync(new URL("./fixtures/bug-to-pr.json", import.meta.url), "utf8")))
   const issuesOf = (f: unknown) => {
     const result = validateFlow(f)
 
@@ -512,53 +487,60 @@ describe("validating ports", () => {
 
   it("refuses a port its source's type lacks, naming the ones it has", () => {
     const f = base()
-    f.edges.push({ id: "fix-yes", from: "fix", to: "gates", port: "yes" })
-    f.edges.push({ id: "gates-no", from: "gates", to: "pr", port: "no" })
+    f.edges.push({ id: "fix-yes", from: { node: "fix", port: "yes" }, to: { node: "gates", port: "in" } })
+    f.edges.push({ id: "gates-no", from: { node: "gates", port: "no" }, to: { node: "pr", port: "in" } })
 
     expect(issuesOf(f)).toEqual([
-      { path: "edges.fix-yes.port", message: 'no port "yes": agent has ports out' },
-      { path: "edges.gates-no.port", message: 'no port "no": gate has ports pass, fail' },
+      { path: "edges.fix-yes.from.port", message: 'no port "yes": agent has ports out' },
+      { path: "edges.gates-no.from.port", message: 'no port "no": gate has ports pass, fail' },
     ])
+  })
+
+  it("refuses a way in its target lacks, and an edge that names no port", () => {
+    const f = Flow.parse(base())
+    const into = (to: object) => issuesOf({ ...f, edges: [...f.edges, { id: "odd", from: { node: "gates", port: "fail" }, to, maxTraversals: 1 }] })
+
+    expect(into({ node: "fix", port: "side" })).toEqual([{ path: "edges.odd.to.port", message: 'no way in "side": agent has in' }])
+    expect(into({ node: "fix" })).toEqual([{ path: `edges.${f.edges.length}.to.port`, message: expect.any(String) }])
   })
 
   it("refuses a failure edge from a node", () => {
     const f = base()
-    f.edges.push({ id: "fix-failed", from: "fix", to: "gates", on: "failure", maxTraversals: 1 })
+    f.edges.push({ id: "fix-failed", from: { node: "fix", port: "out" }, to: { node: "gates", port: "in" }, on: "failure", maxTraversals: 1 })
 
     expect(issuesOf(f)).toEqual([
       { path: "edges.fix-failed.on", message: "a node has no error port; give it a retry policy, or handle failures on the run's error port" },
     ])
   })
 
-  it("refuses a run edge on another port, and reads one with none as on error", () => {
+  it("refuses a run edge on a port other than error", () => {
     const f = base()
-    f.edges.push({ id: "run-out", from: "run", to: "fix", port: "out" })
-    expect(issuesOf(f)).toEqual([{ path: "edges.run-out.port", message: '"run" takes only error' }])
+    f.edges.push({ id: "run-out", from: { node: "run", port: "out" }, to: { node: "fix", port: "in" } })
+    expect(issuesOf(f)).toEqual([{ path: "edges.run-out.from.port", message: '"run" takes only error' }])
 
     const g = base()
-    g.edges.push({ id: "run-any", from: "run", to: "fix" })
+    g.edges.push({ id: "run-any", from: { node: "run", port: "error" }, to: { node: "fix", port: "in" } })
     expect(issuesOf(g)).toEqual([])
-    expect(isFailure(g.edges.at(-1))).toBe(true)
+    expect(isFailure(Flow.parse(g).edges.at(-1)!)).toBe(true)
   })
 
   it("accepts the run's error edge and a human's timeout edge", () => {
     const f = base()
-    f.edges.push({ id: "run-err", from: "run", to: "fix", port: "error" }, { id: "ask-late", from: "ask", to: "fix", port: "timeout", maxTraversals: 1 })
+    f.edges.push({ id: "run-err", from: { node: "run", port: "error" }, to: { node: "fix", port: "in" } }, { id: "ask-late", from: { node: "ask", port: "timeout" }, to: { node: "fix", port: "in" }, maxTraversals: 1 })
 
     expect(issuesOf(f)).toEqual([])
   })
 
-  it("saves a parsed Flow with a port on every edge and no on", () => {
+  it("saves a parsed Flow with a port at both ends of every edge", () => {
     const f = base()
-    f.edges.push({ id: "run-err", from: "run", to: "fix", on: "failure" })
+    f.edges.push({ id: "run-err", from: { node: "run", port: "error" }, to: { node: "fix", port: "in" } })
     const result = validateFlow(f)
     const saved = JSON.parse(JSON.stringify(result.ok && result.flow)) as { edges: Record<string, unknown>[] }
 
     expect(saved.edges).toHaveLength(f.edges.length)
     for (const edge of saved.edges) {
-      expect(edge).toHaveProperty("port")
-      expect(edge).not.toHaveProperty("on")
+      expect(edge).toMatchObject({ from: { port: expect.any(String) }, to: { port: "in" } })
     }
-    expect(saved.edges.at(-1)).toMatchObject({ id: "run-err", port: "error" })
+    expect(saved.edges.at(-1)).toMatchObject({ id: "run-err", from: { node: "run", port: "error" } })
   })
 })

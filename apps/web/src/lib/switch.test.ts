@@ -20,14 +20,14 @@ const flow = () => Flow.parse({
     { id: "gave-up", type: "end", label: "Gave up", x: 640, y: 320 },
   ],
   edges: [
-    { id: "w-v", from: "work", to: "verdict", port: "out" },
-    { id: "v-good", from: "verdict", to: "done", port: "good" },
-    { id: "v-retry", from: "verdict", to: "work", port: "retry", maxTraversals: 2 },
-    { id: "v-else", from: "verdict", to: "gave-up", port: "otherwise", label: "out of tries" },
+    { id: "w-v", from: { node: "work", port: "out" }, to: { node: "verdict", port: "in" } },
+    { id: "v-good", from: { node: "verdict", port: "good" }, to: { node: "done", port: "in" } },
+    { id: "v-retry", from: { node: "verdict", port: "retry" }, to: { node: "work", port: "in" }, maxTraversals: 2 },
+    { id: "v-else", from: { node: "verdict", port: "otherwise" }, to: { node: "gave-up", port: "in" }, label: "out of tries" },
   ],
 })
 const verdict = (f: Flow) => f.nodes.find(n => n.id === "verdict")!
-const ports = (f: Flow) => Object.fromEntries(f.edges.filter(e => e.from === "verdict").map(e => [e.id, e.port]))
+const ports = (f: Flow) => Object.fromEntries(f.edges.filter(e => e.from.node === "verdict").map(e => [e.id, e.from.port]))
 
 describe("a switch on the canvas", () => {
   it.each([1, 2, 3, 5])("keeps its way in and every way out on the grid with %i cases, however long its name", n => {
@@ -57,7 +57,7 @@ describe("a switch on the canvas", () => {
 
   it("runs the failure edge beneath its ways back", () => {
     const start = flow()
-    const { edges } = toFlow({ ...start, edges: [...start.edges, { id: "run-end", from: "run", to: "gave-up", port: "error" }] } as Flow)
+    const { edges } = toFlow({ ...start, edges: [...start.edges, { id: "run-end", from: { node: "run", port: "error" }, to: { node: "gave-up", port: "in" } }] } as Flow)
     const data = (id: string) => edges.find(e => e.id === id)!.data as { points?: { y: number }[]; route?: { below: number } }
 
     expect(data("run-end").route!.below).toBeGreaterThan(Math.max(...data("v-retry").points!.map(p => p.y)))
@@ -73,7 +73,7 @@ describe("a switch on the canvas", () => {
 
 describe("editing a switch", () => {
   it("leaves a new edge on the row it was drawn from, with no label to repeat it", () => {
-    expect(newEdge(flow(), "verdict", "done", "retry")).toMatchObject({ port: "retry" })
+    expect(newEdge(flow(), "verdict", "done", "retry")).toMatchObject({ from: { port: "retry" } })
     expect(newEdge(flow(), "verdict", "done", "retry")).not.toHaveProperty("label")
   })
 
@@ -94,13 +94,13 @@ describe("editing a switch", () => {
   it("turns a boolean into a switch that decides the same way, and back", () => {
     const start = flow()
     const boolean = { ...start, nodes: start.nodes.map(n => (n.id === "verdict" ? { ...draftNode("decision", "verdict"), expr: "trigger.ok" } as typeof n : n)), edges: [
-      { id: "v-yes", from: "verdict", to: "done", port: "yes", label: "yes" },
-      { id: "v-no", from: "verdict", to: "gave-up", port: "no", label: "nope" },
+      { id: "v-yes", from: { node: "verdict", port: "yes" }, to: { node: "done", port: "in" }, label: "yes" },
+      { id: "v-no", from: { node: "verdict", port: "no" }, to: { node: "gave-up", port: "in" }, label: "nope" },
     ] }
     const made = updateNode(boolean, "verdict", { mode: "switch" })
 
     expect(verdict(made)).toMatchObject({ mode: "switch", cases: [{ id: "yes", when: "trigger.ok" }] })
-    expect(made.edges).toMatchObject([{ port: "yes" }, { port: "otherwise", label: "nope" }])
+    expect(made.edges).toMatchObject([{ from: { port: "yes" } }, { from: { port: "otherwise" }, label: "nope" }])
     expect(ports(updateNode(made, "verdict", { mode: "expr" }))).toEqual({ "v-yes": "yes", "v-no": "no" })
   })
 })

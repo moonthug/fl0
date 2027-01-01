@@ -16,11 +16,11 @@ const start = { id: "start", type: "trigger", label: "Start", source: "manual", 
 const flow = (id: string, nodes: unknown[], edges: unknown[]) => Flow.parse({ id, name: id, version: 1, policy: { budgetUsd: 5 }, nodes: [start, ...nodes], edges })
 
 // Runs as long as the gates of FL0-264's child did, through children that would hold the pipes open.
-const gates = flow("gates", [{ id: "gates", type: "script", label: "Gates", cmd: TREE, timeoutSec: 600, ...at }], [{ id: "s-g", from: "start", to: "gates" }])
+const gates = flow("gates", [{ id: "gates", type: "script", label: "Gates", cmd: TREE, timeoutSec: 600, ...at }], [{ id: "s-g", from: { node: "start", port: "out" }, to: { node: "gates", port: "in" } }])
 const parent = flow(
   "parent",
   [{ id: "sub", type: "subflow", label: "Sub", flow: "gates", ...at }, { id: "done", type: "end", label: "Done", ...at }],
-  [{ id: "s-sub", from: "start", to: "sub" }, { id: "sub-done", from: "sub", to: "done" }],
+  [{ id: "s-sub", from: { node: "start", port: "out" }, to: { node: "sub", port: "in" } }, { id: "sub-done", from: { node: "sub", port: "out" }, to: { node: "done", port: "in" } }],
 )
 
 describe("stopping a Run in a script Node", () => {

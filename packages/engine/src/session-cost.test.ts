@@ -31,11 +31,11 @@ function flow(id: string, nodes: unknown[], edges: unknown[], budgetUsd = 100) {
 
 const build = (more: Record<string, unknown> = {}) => ({ id: "build", type: "agent", label: "Build", prompt: "go", output: { type: "object" }, budgetUsd: 50, session: "resume", ...at, ...more })
 
-const toBuild = { id: "s-b", from: "start", to: "build" }
+const toBuild = { id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }
 
 // build, sent back to itself `again` times.
 const looped = (again: number, more: Record<string, unknown> = {}, budgetUsd?: number) =>
-  flow("looped", [build(more)], again ? [toBuild, { id: "again", from: "build", to: "build", when: `edges.again.traversals < ${again}`, maxTraversals: again }] : [toBuild], budgetUsd)
+  flow("looped", [build(more)], again ? [toBuild, { id: "again", from: { node: "build", port: "out" }, to: { node: "build", port: "in" }, when: `edges.again.traversals < ${again}`, maxTraversals: again }] : [toBuild], budgetUsd)
 
 describe("what a resumed session costs", () => {
   let log: MemoryEventLog
@@ -180,7 +180,7 @@ describe("what a resumed session costs", () => {
   describe("in child Runs of one subflow Node", () => {
     const work = (more: Record<string, unknown> = {}) => flow("work", [build(more)], [toBuild])
     const parent = (again: number) =>
-      flow("parent", [{ id: "sub", type: "subflow", label: "Sub", flow: "work", ...at }], [{ id: "s-sub", from: "start", to: "sub" }, { id: "again", from: "sub", to: "sub", when: `edges.again.traversals < ${again}`, maxTraversals: again }])
+      flow("parent", [{ id: "sub", type: "subflow", label: "Sub", flow: "work", ...at }], [{ id: "s-sub", from: { node: "start", port: "out" }, to: { node: "sub", port: "in" } }, { id: "again", from: { node: "sub", port: "out" }, to: { node: "sub", port: "in" }, when: `edges.again.traversals < ${again}`, maxTraversals: again }])
     const children = (runId: string) => log.children(runId).map(c => c.runId)
 
     it("is charged once, the parent Run's spend included", async () => {

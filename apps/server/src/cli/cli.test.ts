@@ -161,7 +161,7 @@ describe("fl0 limit", () => {
   const flow = Flow.parse({
     id: "t", name: "T", version: 1, policy: { budgetUsd: 13 },
     nodes: [{ type: "trigger", id: "start", label: "Go", source: "manual", ...at }, { type: "script", id: "build", label: "Build", cmd: ["true"], retry: { maxAttempts: 3, on: ["script"] }, ...at }],
-    edges: [{ id: "s-b", from: "start", to: "build" }],
+    edges: [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }],
   })
   // A Run nobody drives, on a Flow version fl0.db recorded, that has spent $11.20.
   const going = () => {
@@ -198,7 +198,7 @@ describe("fl0 retry", () => {
   const flow = Flow.parse({
     id: "t", name: "T", version: 1, policy: { budgetUsd: 13 },
     nodes: [{ type: "trigger", id: "start", label: "Go", source: "manual", ...at }, { type: "script", id: "build", label: "Build", cmd: ["true"], ...at }],
-    edges: [{ id: "s-b", from: "start", to: "build" }],
+    edges: [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }],
   })
   const runId = "4eb6a602-0000-4000-8000-000000000000"
   // A finished Run on a Flow version fl0.db recorded, whose build failed after spending `spent`, in a shared workspace.
@@ -263,7 +263,7 @@ describe("fl0 run with a Subflow", () => {
     writeFileSync(join(dir, ".fl0/flows/sub.json"), JSON.stringify({ id: "sub", name: "Sub", version: 1, kind: "subflow", policy: { budgetUsd: 1 }, workspace: { type: "inherit" }, nodes: [
       { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
       { type: "end", id: "done", label: "Done", x: 200, y: 0 },
-    ], edges: [{ id: "start-done", from: "start", to: "done" }] }))
+    ], edges: [{ id: "start-done", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }] }))
 
     const { code, out } = fl0In(dir, "run", "sub")
     expect(code).toBe(1)
@@ -276,7 +276,7 @@ describe("fl0 flows on and off", () => {
   const flow = { id: "t", name: "T", version: 1, policy: { budgetUsd: 1 }, nodes: [
     { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
     { type: "end", id: "done", label: "Done", x: 200, y: 0 },
-  ], edges: [{ id: "start-done", from: "start", to: "done" }] }
+  ], edges: [{ id: "start-done", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }] }
 
   it("takes --no-cache, recorded on the Run", () => {
     const { dir, log } = newFolder()
@@ -307,12 +307,12 @@ describe("fl0 flows on and off", () => {
 describe("fl0 validate across Flows", () => {
   const node = (fields: Record<string, unknown>) => ({ x: 0, y: 0, ...fields })
   const start = node({ type: "trigger", id: "start", label: "Start", source: "manual" })
-  const child = { id: "child", name: "Child", version: 1, policy: { budgetUsd: 1 }, workspace: { type: "inherit" }, nodes: [start, node({ type: "end", id: "done", label: "Done" })], edges: [{ id: "s-d", from: "start", to: "done" }] }
+  const child = { id: "child", name: "Child", version: 1, policy: { budgetUsd: 1 }, workspace: { type: "inherit" }, nodes: [start, node({ type: "end", id: "done", label: "Done" })], edges: [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }] }
   const parent = (concurrency: number) => ({ id: "parent", name: "Parent", version: 1, policy: { budgetUsd: 1 }, nodes: [
     start,
     node({ type: "subflow", id: "each", label: "Each", flow: "child", each: "trigger.items", concurrency }),
     node({ type: "end", id: "done", label: "Done" }),
-  ], edges: [{ id: "s-e", from: "start", to: "each" }, { id: "e-d", from: "each", to: "done" }] })
+  ], edges: [{ id: "s-e", from: { node: "start", port: "out" }, to: { node: "each", port: "in" } }, { id: "e-d", from: { node: "each", port: "out" }, to: { node: "done", port: "in" } }] })
   const folderWith = (concurrency: number) => {
     const { dir } = newFolder()
     writeFileSync(join(dir, ".fl0/flows/child.json"), JSON.stringify(child))
@@ -335,7 +335,7 @@ describe("fl0 run", () => {
   const flow = { id: "t", name: "T", version: 1, policy: { budgetUsd: 1 }, nodes: [
     { type: "trigger", id: "start", label: "Start", source: "manual", x: 0, y: 0 },
     { type: "end", id: "done", label: "Done", x: 200, y: 0 },
-  ], edges: [{ id: "start-done", from: "start", to: "done" }] }
+  ], edges: [{ id: "start-done", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }] }
   const folderWithFlow = () => {
     const folder = newFolder()
     writeFileSync(join(folder.dir, ".fl0/flows/t.json"), JSON.stringify(flow))
@@ -368,10 +368,10 @@ describe("fl0 run", () => {
       { type: "script", id: "check", label: "Check", cmd: ["true"], x: 200, y: 0 },
       { type: "end", id: "done", label: "Done", x: 400, y: 0 },
     ], edges: [
-      { id: "start-check", from: "start", to: "check" },
-      { id: "start-build", from: "start", to: "build", when: "trigger.build = 'yes'" },
-      { id: "check-done", from: "check", to: "done" },
-      { id: "build-done", from: "build", to: "done" },
+      { id: "start-check", from: { node: "start", port: "out" }, to: { node: "check", port: "in" } },
+      { id: "start-build", from: { node: "start", port: "out" }, to: { node: "build", port: "in" }, when: "trigger.build = 'yes'" },
+      { id: "check-done", from: { node: "check", port: "out" }, to: { node: "done", port: "in" } },
+      { id: "build-done", from: { node: "build", port: "out" }, to: { node: "done", port: "in" } },
     ] }
     const folderWithLimited = () => {
       const folder = newFolder()
@@ -506,9 +506,9 @@ describe("fl0 replay", () => {
     { type: "end", id: "pass", label: "Pass", x: 400, y: 0 },
     { type: "end", id: "fail", label: "Fail", x: 400, y: 200 },
   ], edges: [
-    { id: "start-check", from: "start", to: "check" },
-    { id: "check-pass", from: "check", to: "pass", when: passWhen },
-    { id: "check-fail", from: "check", to: "fail", when: `$not(${passWhen})` },
+    { id: "start-check", from: { node: "start", port: "out" }, to: { node: "check", port: "in" } },
+    { id: "check-pass", from: { node: "check", port: "out" }, to: { node: "pass", port: "in" }, when: passWhen },
+    { id: "check-fail", from: { node: "check", port: "out" }, to: { node: "fail", port: "in" }, when: `$not(${passWhen})` },
   ] })
   // Two finished Runs of the Flow as fl0 records them, one that printed ok and one that printed no, and one still running.
   const recorded = () => {
@@ -855,7 +855,7 @@ describe("fl0 validate", () => {
     writeFileSync(join(dir, ".fl0", "flows", "bug-fix.json"), JSON.stringify({
       id: "bug-fix", name: "Bug fix", version: 1, policy: { budgetUsd: 1 },
       nodes: [{ type: "trigger", id: "start", label: "Go", source: "manual", x: 0, y: 0 }, { type: "end", id: "done", label: "Done", x: 0, y: 0 }],
-      edges: [{ id: "s-d", from: "start", to: "done" }],
+      edges: [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }],
     }))
 
     const { code, out } = fl0In(dir, "validate")

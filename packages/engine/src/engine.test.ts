@@ -34,10 +34,10 @@ function retryFlow(passOn: number, maxTraversals: number) {
       { id: "done", type: "script", label: "Done", cmd: node("console.log('done')"), ...at },
     ],
     [
-      { id: "s-w", from: "start", to: "work" },
-      { id: "w-g", from: "work", to: "gate" },
-      { id: "g-fail", from: "gate", to: "work", when: "output.exitCode != 0", maxTraversals },
-      { id: "g-pass", from: "gate", to: "done", when: "output.exitCode = 0" },
+      { id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } },
+      { id: "w-g", from: { node: "work", port: "out" }, to: { node: "gate", port: "in" } },
+      { id: "g-fail", from: { node: "gate", port: "fail" }, to: { node: "work", port: "in" }, maxTraversals },
+      { id: "g-pass", from: { node: "gate", port: "pass" }, to: { node: "done", port: "in" } },
     ],
   )
 }
@@ -95,9 +95,9 @@ describe("Engine", () => {
         { id: "park", type: "end", label: "Park", ...at },
       ],
       [
-        { id: "s-j", from: "start", to: "judge" },
-        { id: "j-yes", from: "judge", to: "build", port: "yes" },
-        { id: "j-no", from: "judge", to: "park", port: "no" },
+        { id: "s-j", from: { node: "start", port: "out" }, to: { node: "judge", port: "in" } },
+        { id: "j-yes", from: { node: "judge", port: "yes" }, to: { node: "build", port: "in" } },
+        { id: "j-no", from: { node: "judge", port: "no" }, to: { node: "park", port: "in" } },
       ],
     )
 
@@ -108,7 +108,7 @@ describe("Engine", () => {
     ])("takes the %s edge of a judge decision that has only a port and a label", async (choice, end) => {
       judged(choice, "one file and a test")
       const drawn = judgeFlow()
-      const labelled = { ...drawn, edges: drawn.edges.map(e => (e.port ? { ...e, label: e.port } : e)) }
+      const labelled = { ...drawn, edges: drawn.edges.map(e => (e.from.node === "judge" ? { ...e, label: e.from.port } : e)) }
       const runId = engine.start(labelled, { title: "PROJ-41" })
 
       expect(await engine.run(runId)).toEqual({ status: "succeeded", reason: undefined })
@@ -118,7 +118,7 @@ describe("Engine", () => {
     it("takes neither edge of a judge decision when each restates its port in a when", async () => {
       judged("yes", "one file and a test")
       const drawn = judgeFlow()
-      const restated = { ...drawn, edges: drawn.edges.map(e => (e.port ? { ...e, when: e.port === "yes" ? "output = true" : "output = false" } : e)) }
+      const restated = { ...drawn, edges: drawn.edges.map(e => (e.from.node === "judge" ? { ...e, when: e.from.port === "yes" ? "output = true" : "output = false" } : e)) }
       const runId = engine.start(restated, { title: "PROJ-41" })
 
       expect((await engine.run(runId)).status).toBe("stuck")
@@ -162,7 +162,7 @@ describe("Engine", () => {
       }
     }
     const scoped = new Engine({ log, executors: { ...basicExecutors, script: probe }, workspaces: new SharedFolder(workspace), nodeScope })
-    const runId = scoped.start(flow([{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: node("0"), ...at }], [{ id: "s-w", from: "start", to: "work" }]), {})
+    const runId = scoped.start(flow([{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: node("0"), ...at }], [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }]), {})
 
     expect((await scoped.run(runId)).status).toBe("succeeded")
     expect(seen).toEqual([`ran in ${runId}/work`])
@@ -179,8 +179,8 @@ describe("Engine", () => {
       const f = flow(
         [start, script("a"), script("b"), end("end-a"), end("end-b")],
         [
-          { id: "s-a", from: "start", to: "a" }, { id: "s-b", from: "start", to: "b" },
-          { id: "a-e", from: "a", to: "end-a" }, { id: "b-e", from: "b", to: "end-b" },
+          { id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "s-b", from: { node: "start", port: "out" }, to: { node: "b", port: "in" } },
+          { id: "a-e", from: { node: "a", port: "out" }, to: { node: "end-a", port: "in" } }, { id: "b-e", from: { node: "b", port: "out" }, to: { node: "end-b", port: "in" } },
         ],
       )
       const runId = engine.start(f, {})
@@ -196,8 +196,8 @@ describe("Engine", () => {
         // one waits so the failed End is always reached first; both branches spawn real processes, and on a slow machine either could win.
         [start, script("bad", "disk full"), end("stop", { outcome: "failed", reason: "{{nodes.bad.output.stdout}} broke" }), { ...script("one"), cmd: node("setTimeout(() => {}, 500)") }, script("two"), end("done")],
         [
-          { id: "s-bad", from: "start", to: "bad" }, { id: "bad-stop", from: "bad", to: "stop" },
-          { id: "s-one", from: "start", to: "one" }, { id: "one-two", from: "one", to: "two" }, { id: "two-done", from: "two", to: "done" },
+          { id: "s-bad", from: { node: "start", port: "out" }, to: { node: "bad", port: "in" } }, { id: "bad-stop", from: { node: "bad", port: "out" }, to: { node: "stop", port: "in" } },
+          { id: "s-one", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } }, { id: "one-two", from: { node: "one", port: "out" }, to: { node: "two", port: "in" } }, { id: "two-done", from: { node: "two", port: "out" }, to: { node: "done", port: "in" } },
         ],
       )
       const runId = engine.start(f, {})
@@ -214,14 +214,14 @@ describe("Engine", () => {
     it("takes its reason from the first failed End reached when several fail", async () => {
       const f = flow(
         [start, end("first", { outcome: "failed", reason: "first" }), script("x"), end("second", { outcome: "failed", reason: "second" })],
-        [{ id: "s-f", from: "start", to: "first" }, { id: "s-x", from: "start", to: "x" }, { id: "x-s", from: "x", to: "second" }],
+        [{ id: "s-f", from: { node: "start", port: "out" }, to: { node: "first", port: "in" } }, { id: "s-x", from: { node: "start", port: "out" }, to: { node: "x", port: "in" } }, { id: "x-s", from: { node: "x", port: "out" }, to: { node: "second", port: "in" } }],
       )
 
       expect(await engine.run(engine.start(f, {}))).toEqual({ status: "failed", reason: "first" })
     })
 
     it("closes its branch with no reason", async () => {
-      const f = flow([start, end("done")], [{ id: "s-d", from: "start", to: "done" }])
+      const f = flow([start, end("done")], [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }])
       const runId = engine.start(f, {})
 
       expect(await engine.run(runId)).toEqual({ status: "succeeded", reason: undefined })
@@ -233,7 +233,7 @@ describe("Engine", () => {
     it("leaves a run failed over by its error port with the status it failed over with", async () => {
       const f = flow(
         [start, { id: "boom", type: "script", label: "Boom", cmd: node("process.exit(3)"), ...at }, script("tell"), end("told")],
-        [{ id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", port: "error" }, { id: "t-e", from: "tell", to: "told" }],
+        [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "boom", port: "in" } }, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }, { id: "t-e", from: { node: "tell", port: "out" }, to: { node: "told", port: "in" } }],
       )
       const runId = engine.start(f, {})
       const outcome = await engine.run(runId)
@@ -253,9 +253,9 @@ describe("Engine", () => {
         { id: "no", type: "script", label: "No", cmd: node("0"), ...at },
       ],
       [
-        { id: "s-b", from: "start", to: "big" },
-        { id: "b-yes", from: "big", to: "yes", when: "output = true" },
-        { id: "b-no", from: "big", to: "no", when: "output = false" },
+        { id: "s-b", from: { node: "start", port: "out" }, to: { node: "big", port: "in" } },
+        { id: "b-yes", from: { node: "big", port: "yes" }, to: { node: "yes", port: "in" } },
+        { id: "b-no", from: { node: "big", port: "no" }, to: { node: "no", port: "in" } },
       ],
     )
     const runId = engine.start(f, { size: 3 })
@@ -285,8 +285,8 @@ describe("Engine", () => {
       ...loop,
       nodes: [...loop.nodes, { id: "out", type: "script", label: "Out", cmd: node("0"), ...at }],
       edges: [
-        ...loop.edges.map(e => (e.id === "g-fail" ? { ...e, port: "fail", when: "edges.`g-fail`.traversals < 2" } : e)),
-        { id: "g-out", from: "gate", to: "out", port: "fail", when: "edges.`g-fail`.traversals >= 2" },
+        ...loop.edges.map(e => (e.id === "g-fail" ? { ...e, from: { ...e.from, port: "fail" }, when: "edges.`g-fail`.traversals < 2" } : e)),
+        { id: "g-out", from: { node: "gate", port: "fail" }, to: { node: "out", port: "in" }, when: "edges.`g-fail`.traversals >= 2" },
       ],
     })
     const runId = engine.start(f, {})
@@ -301,7 +301,7 @@ describe("Engine", () => {
         { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
         { id: "write", type: "script", label: "Write", cmd: node("require('fs').writeFileSync('out', process.argv[1])").concat("{{trigger.issue.key}}"), ...at },
       ],
-      [{ id: "s-w", from: "start", to: "write" }],
+      [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "write", port: "in" } }],
     )
     const runId = engine.start(f, { issue: { key: "FL0-7" } })
     await engine.run(runId)
@@ -315,7 +315,7 @@ describe("Engine", () => {
         { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
         { id: "boom", type: "script", label: "Boom", cmd: node("console.error('nope');process.exit(2)"), ...at },
       ],
-      [{ id: "s-b", from: "start", to: "boom" }],
+      [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "boom", port: "in" } }],
     )
     const outcome = await engine.run(engine.start(f, {}))
 
@@ -334,10 +334,10 @@ describe("Engine", () => {
         { id: "join", type: "script", label: "Join", cmd: mark("join"), join: "all", ...at },
       ],
       [
-        { id: "s-a", from: "start", to: "a" },
-        { id: "s-b", from: "start", to: "b" },
-        { id: "a-j", from: "a", to: "join" },
-        { id: "b-j", from: "b", to: "join" },
+        { id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } },
+        { id: "s-b", from: { node: "start", port: "out" }, to: { node: "b", port: "in" } },
+        { id: "a-j", from: { node: "a", port: "out" }, to: { node: "join", port: "in" } },
+        { id: "b-j", from: { node: "b", port: "out" }, to: { node: "join", port: "in" } },
       ],
     )
     await engine.run(engine.start(f, {}))
@@ -349,7 +349,7 @@ describe("Engine", () => {
   })
 
   it("records why a stopped run was stopped, from the abort reason", async () => {
-    const runId = engine.start(flow([{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: node("0"), ...at }], [{ id: "s-w", from: "start", to: "work" }]), {})
+    const runId = engine.start(flow([{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: node("0"), ...at }], [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }]), {})
     const controller = new AbortController()
     controller.abort("stopped by alice")
 
@@ -367,8 +367,8 @@ describe("Engine", () => {
         { id: "two", type: "script", label: "Two", cmd: node("0"), ...at },
       ],
       [
-        { id: "s-1", from: "start", to: "one" },
-        { id: "one-two", from: "one", to: "two" },
+        { id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } },
+        { id: "one-two", from: { node: "one", port: "out" }, to: { node: "two", port: "in" } },
       ],
       2,
     )
@@ -386,7 +386,7 @@ describe("Engine", () => {
     it("puts an agent's filled-in prompt and its refs on node.started", async () => {
       engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace) })
       const build = { id: "build", type: "agent", label: "Build", prompt: "Build {{trigger.ticket}}", output: {}, ...at }
-      const runId = engine.start(flow([start, build], [{ id: "s-b", from: "start", to: "build" }]), { ticket: "PROJ-12" })
+      const runId = engine.start(flow([start, build], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }]), { ticket: "PROJ-12" })
       await engine.run(runId)
 
       expect(started(runId, "build")[0]!.input?.fields.prompt).toEqual({ template: "Build {{trigger.ticket}}", value: "Build PROJ-12", refs: [{ ref: "trigger.ticket", value: "PROJ-12" }] })
@@ -398,7 +398,7 @@ describe("Engine", () => {
       engine = new Engine({ log, executors: { ...basicExecutors, agent, gate }, workspaces: new SharedFolder(workspace) })
       const f = flow(
         [start, { id: "build", type: "agent", label: "Build", prompt: "Fix: {{nodes.check.output.stderr}}", output: {}, ...at }, { id: "check", type: "gate", label: "Check", cmd: ["lint"], ...at }],
-        [{ id: "s-b", from: "start", to: "build" }, { id: "b-c", from: "build", to: "check" }, { id: "c-b", from: "check", to: "build", when: "output.exitCode != 0", maxTraversals: 1 }],
+        [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "b-c", from: { node: "build", port: "out" }, to: { node: "check", port: "in" } }, { id: "c-b", from: { node: "check", port: "fail" }, to: { node: "build", port: "in" }, maxTraversals: 1 }],
       )
       const runId = engine.start(f, {})
       await engine.run(runId)
@@ -422,7 +422,7 @@ describe("Engine", () => {
       engine = new Engine({ log, executors: { ...basicExecutors, script, agent: shaky }, workspaces: new SharedFolder(workspace), sleep: async () => {} })
       const build = { id: "build", type: "agent", label: "Build", prompt: "Build: {{nodes.side.output.note}}", output: {}, retry: { maxAttempts: 2, intervalSec: 0, on: ["agent"] }, ...at }
       const side = { id: "side", type: "script", label: "Side", cmd: ["x"], ...at }
-      const runId = engine.start(flow([start, build, side], [{ id: "s-b", from: "start", to: "build" }, { id: "s-s", from: "start", to: "side" }]), {})
+      const runId = engine.start(flow([start, build, side], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "s-s", from: { node: "start", port: "out" }, to: { node: "side", port: "in" } }]), {})
       await engine.run(runId)
 
       expect(started(runId, "build").map(e => e.input?.fields.prompt?.value)).toEqual(["Build: ", "Build: use pnpm"])
@@ -431,7 +431,7 @@ describe("Engine", () => {
     it("records the limits in force for the Run, not only the Flow's", async () => {
       engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace) })
       const build = { id: "build", type: "agent", label: "Build", prompt: "go", output: {}, budgetUsd: 1, ...at }
-      const runId = engine.start(flow([start, build], [{ id: "s-b", from: "start", to: "build" }]), {})
+      const runId = engine.start(flow([start, build], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }]), {})
       log.append({ kind: "run.limits", runId, nodes: { build: { budgetUsd: 3, maxAttempts: 4 } }, by: "test" })
       await engine.run(runId)
 
@@ -443,7 +443,7 @@ describe("Engine", () => {
       try {
         engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace), mask: text => maskSecrets(text, ["hunter22"]) })
         const build = { id: "build", type: "agent", label: "Build", prompt: "Use {{trigger.token}} and {{trigger.pass}}", output: {}, ...at }
-        const runId = engine.start(flow([start, build], [{ id: "s-b", from: "start", to: "build" }]), { token: "ghp_abcdefghijklmnopqrstuvwxyz0123", pass: "hunter22" })
+        const runId = engine.start(flow([start, build], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }]), { token: "ghp_abcdefghijklmnopqrstuvwxyz0123", pass: "hunter22" })
         await engine.run(runId)
         const input = started(runId, "build")[0]!.input!
 
@@ -473,7 +473,7 @@ describe("Engine", () => {
 
     it("doesn't start an agent with less than minNodeUsd left, and stops the run saying why", async () => {
       const offered = stubs(4.5)
-      const f = flow([start, spend("one"), agentNode("build", { budgetUsd: 2 })], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 5, { minNodeUsd: 1 })
+      const f = flow([start, spend("one"), agentNode("build", { budgetUsd: 2 })], [{ id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } }, { id: "one-build", from: { node: "one", port: "out" }, to: { node: "build", port: "in" } }], 5, { minNodeUsd: 1 })
       const runId = engine.start(f, {})
 
       expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "build not started: $0.50 left of the $5 run budget, below $1" })
@@ -487,7 +487,7 @@ describe("Engine", () => {
       const agent = { run: async (_n: unknown, ctx: { remainingUsd: number }) => (offered.push(ctx.remainingUsd), { kind: "failed" as const, reason: "flaky", cause: "agent", costUsd: 1 }) }
       engine = new Engine({ log, executors: { ...basicExecutors, script, agent }, workspaces: new SharedFolder(workspace), sleep: async () => {} })
       const build = agentNode("build", { retry: { maxAttempts: 3, intervalSec: 0, on: ["agent"] } })
-      const runId = engine.start(flow([start, spend("one"), build], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 13), {})
+      const runId = engine.start(flow([start, spend("one"), build], [{ id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } }, { id: "one-build", from: { node: "one", port: "out" }, to: { node: "build", port: "in" } }], 13), {})
 
       expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "build not started: $1.00 left of the $13 run budget, all of it in the $1.30 reserve" })
       expect(offered).toHaveLength(1)
@@ -510,7 +510,7 @@ describe("Engine", () => {
       const fallback = agentNode("fallback", { retry: { maxAttempts: 2, intervalSec: 0, on: ["agent"] } })
       const f = flow(
         [start, spend("one"), agentNode("build"), fallback],
-        [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }, { id: "run-fb", from: "run", to: "fallback", port: "error" }],
+        [{ id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } }, { id: "one-build", from: { node: "one", port: "out" }, to: { node: "build", port: "in" } }, { id: "run-fb", from: { node: "run", port: "error" }, to: { node: "fallback", port: "in" } }],
         5,
       )
       const runId = engine.start(f, {})
@@ -524,7 +524,7 @@ describe("Engine", () => {
       stubs(4.5)
       const f = flow(
         [start, spend("one"), agentNode("build"), spend("tell")],
-        [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "run:budget"' }],
+        [{ id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } }, { id: "one-build", from: { node: "one", port: "out" }, to: { node: "build", port: "in" } }, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" }, when: 'output.kind = "run:budget"' }],
         5,
       )
       const runId = engine.start(f, {})
@@ -536,7 +536,7 @@ describe("Engine", () => {
     it("doesn't start a judge decision with less than minNodeUsd left", async () => {
       const offered = stubs(4.5)
       const judge = { id: "judge", type: "decision", label: "Judge", mode: "judge", rubric: "good?", ...at }
-      const f = flow([start, spend("one"), judge], [{ id: "s-1", from: "start", to: "one" }, { id: "one-judge", from: "one", to: "judge" }], 5)
+      const f = flow([start, spend("one"), judge], [{ id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } }, { id: "one-judge", from: { node: "one", port: "out" }, to: { node: "judge", port: "in" } }], 5)
       const runId = engine.start(f, {})
 
       expect(await engine.run(runId)).toEqual({ status: "stopped", reason: "judge not started: $0.50 left of the $5 run budget, below $1" })
@@ -545,7 +545,7 @@ describe("Engine", () => {
 
     it("doesn't start an agent the reserve would leave nothing, though minNodeUsd is left", async () => {
       const offered = stubs(11.8)
-      const f = flow([start, spend("one"), agentNode("build")], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 13)
+      const f = flow([start, spend("one"), agentNode("build")], [{ id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } }, { id: "one-build", from: { node: "one", port: "out" }, to: { node: "build", port: "in" } }], 13)
 
       expect(await engine.run(engine.start(f, {}))).toEqual({ status: "stopped", reason: "build not started: $1.20 left of the $13 run budget, all of it in the $1.30 reserve" })
       expect(offered).toEqual([])
@@ -553,7 +553,7 @@ describe("Engine", () => {
 
     it("starts a small run's agent when its budget covers minNodeUsd, though the reserve takes the offer below it", async () => {
       const offered = stubs(0)
-      const f = flow([start, agentNode("build")], [{ id: "s-build", from: "start", to: "build" }], 1)
+      const f = flow([start, agentNode("build")], [{ id: "s-build", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }], 1)
 
       expect((await engine.run(engine.start(f, {}))).status).toBe("succeeded")
       expect(offered).toEqual([0.9])
@@ -563,7 +563,7 @@ describe("Engine", () => {
       const offered = stubs(3, 0, true)
       const f = flow(
         [start, spend("one"), agentNode("fallback")],
-        [{ id: "s-1", from: "start", to: "one" }, { id: "run-fb", from: "run", to: "fallback", port: "error" }],
+        [{ id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } }, { id: "run-fb", from: { node: "run", port: "error" }, to: { node: "fallback", port: "in" } }],
         10,
       )
       await engine.run(engine.start(f, {}))
@@ -573,7 +573,7 @@ describe("Engine", () => {
 
     it("starts an agent whose own budget fits in what is left, even below minNodeUsd", async () => {
       const offered = stubs(4.5)
-      const f = flow([start, spend("one"), agentNode("build", { budgetUsd: 0.4 })], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 5, { reserveUsd: 0 })
+      const f = flow([start, spend("one"), agentNode("build", { budgetUsd: 0.4 })], [{ id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } }, { id: "one-build", from: { node: "one", port: "out" }, to: { node: "build", port: "in" } }], 5, { reserveUsd: 0 })
 
       expect((await engine.run(engine.start(f, {}))).status).toBe("succeeded")
       expect(offered).toEqual([0.5])
@@ -581,7 +581,7 @@ describe("Engine", () => {
 
     it("offers a node what is left less a reserve of 10% of the budget", async () => {
       const offered = stubs(3)
-      const f = flow([start, spend("one"), agentNode("build")], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 10)
+      const f = flow([start, spend("one"), agentNode("build")], [{ id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } }, { id: "one-build", from: { node: "one", port: "out" }, to: { node: "build", port: "in" } }], 10)
       await engine.run(engine.start(f, {}))
 
       expect(offered).toEqual([6])
@@ -589,7 +589,7 @@ describe("Engine", () => {
 
     it("offers a node what is left less policy.reserveUsd", async () => {
       const offered = stubs(3)
-      const f = flow([start, spend("one"), agentNode("build")], [{ id: "s-1", from: "start", to: "one" }, { id: "one-build", from: "one", to: "build" }], 10, { reserveUsd: 0.5 })
+      const f = flow([start, spend("one"), agentNode("build")], [{ id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } }, { id: "one-build", from: { node: "one", port: "out" }, to: { node: "build", port: "in" } }], 10, { reserveUsd: 0.5 })
       await engine.run(engine.start(f, {}))
 
       expect(offered).toEqual([6.5])
@@ -597,7 +597,7 @@ describe("Engine", () => {
 
     it("reports how far a run went over its budget", async () => {
       stubs(0, 3.5)
-      const runId = engine.start(flow([start, agentNode("build")], [{ id: "s-build", from: "start", to: "build" }], 2), {})
+      const runId = engine.start(flow([start, agentNode("build")], [{ id: "s-build", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }], 2), {})
       await engine.run(runId)
 
       expect(log.read(runId).at(-1)).toMatchObject({ kind: "run.finished", status: "succeeded", overspentUsd: 1.5 })
@@ -605,7 +605,7 @@ describe("Engine", () => {
 
     it("reports no overrun on a run inside its budget", async () => {
       stubs(0, 1)
-      const runId = engine.start(flow([start, agentNode("build")], [{ id: "s-build", from: "start", to: "build" }], 2), {})
+      const runId = engine.start(flow([start, agentNode("build")], [{ id: "s-build", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }], 2), {})
       await engine.run(runId)
 
       expect(log.read(runId).at(-1)).not.toHaveProperty("overspentUsd")
@@ -623,9 +623,9 @@ describe("Engine", () => {
       const f = flow(
         [trigger, boom, record("tell", "{{nodes.boom.output.kind}}|{{nodes.boom.output.reason}}"), record("next", "x")],
         [
-          { id: "s-b", from: "start", to: "boom" },
-          { id: "b-next", from: "boom", to: "next" },
-          { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "script"' },
+          { id: "s-b", from: { node: "start", port: "out" }, to: { node: "boom", port: "in" } },
+          { id: "b-next", from: { node: "boom", port: "out" }, to: { node: "next", port: "in" } },
+          { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" }, when: 'output.kind = "script"' },
         ],
       )
       const runId = engine.start(f, {})
@@ -640,7 +640,7 @@ describe("Engine", () => {
       const ok = { id: "ok", type: "script", label: "Ok", cmd: node("0"), ...at }
       const f = flow(
         [trigger, ok, record("next", "x"), record("tell", "x")],
-        [{ id: "s-o", from: "start", to: "ok" }, { id: "o-next", from: "ok", to: "next" }, { id: "run-tell", from: "run", to: "tell", port: "error" }],
+        [{ id: "s-o", from: { node: "start", port: "out" }, to: { node: "ok", port: "in" } }, { id: "o-next", from: { node: "ok", port: "out" }, to: { node: "next", port: "in" } }, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }],
       )
       const runId = engine.start(f, {})
 
@@ -652,7 +652,7 @@ describe("Engine", () => {
       engine = new Engine({ log, executors: { trigger: basicExecutors.trigger!, script: basicExecutors.script! }, workspaces: new SharedFolder(workspace) })
       const f = flow(
         [trigger, { id: "save", type: "store", label: "Save", adapter: "jira", op: "comment", ...at }, record("tell", "{{nodes.save.output.kind}}")],
-        [{ id: "s-s", from: "start", to: "save" }, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "adapter"' }],
+        [{ id: "s-s", from: { node: "start", port: "out" }, to: { node: "save", port: "in" } }, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" }, when: 'output.kind = "adapter"' }],
       )
 
       expect((await engine.run(engine.start(f, {}))).status).toBe("failed")
@@ -662,7 +662,7 @@ describe("Engine", () => {
     it("takes the run failure edge when a node fails with nothing to catch it", async () => {
       const f = flow(
         [trigger, boom, record("tell", "{{run.failure.kind}}|{{run.failure.reason}}")],
-        [{ id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "script"' }],
+        [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "boom", port: "in" } }, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" }, when: 'output.kind = "script"' }],
       )
       const runId = engine.start(f, {})
       const outcome = await engine.run(runId)
@@ -679,7 +679,7 @@ describe("Engine", () => {
       const build = (id: string) => ({ id, type: "agent", label: id, prompt: "go", output: {}, ...at })
       const f = flow(
         [trigger, build("build"), build("fallback")],
-        [{ id: "s-b", from: "start", to: "build" }, { id: "run-fb", from: "run", to: "fallback", port: "error" }],
+        [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "run-fb", from: { node: "run", port: "error" }, to: { node: "fallback", port: "in" } }],
       )
       const runId = engine.start(f, {})
 
@@ -691,7 +691,7 @@ describe("Engine", () => {
     it("fails the run when no run failure edge's condition holds", async () => {
       const f = flow(
         [trigger, boom, record("tell", "x")],
-        [{ id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "run:budget"' }],
+        [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "boom", port: "in" } }, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" }, when: 'output.kind = "run:budget"' }],
       )
       const runId = engine.start(f, {})
 
@@ -700,7 +700,7 @@ describe("Engine", () => {
     })
 
     it("still fails the run when the node has no failure edge", async () => {
-      const f = flow([trigger, boom, record("next", "x")], [{ id: "s-b", from: "start", to: "boom" }, { id: "b-next", from: "boom", to: "next" }])
+      const f = flow([trigger, boom, record("next", "x")], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "boom", port: "in" } }, { id: "b-next", from: { node: "boom", port: "out" }, to: { node: "next", port: "in" } }])
       const outcome = await engine.run(engine.start(f, {}))
 
       expect(outcome.status).toBe("failed")
@@ -712,7 +712,7 @@ describe("Engine", () => {
       engine = new Engine({ log, executors: { ...basicExecutors, agent }, workspaces: new SharedFolder(workspace) })
       const f = flow(
         [trigger, { id: "build", type: "agent", label: "Build", prompt: "go", output: {}, ...at }, record("tell", "{{nodes.build.output.kind}}")],
-        [{ id: "s-b", from: "start", to: "build" }, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "agent:error_max_turns"' }],
+        [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" }, when: 'output.kind = "agent:error_max_turns"' }],
       )
       const runId = engine.start(f, {})
 
@@ -725,7 +725,7 @@ describe("Engine", () => {
       engine = new Engine({ log, executors: { ...basicExecutors, store }, workspaces: new SharedFolder(workspace) })
       const f = flow(
         [trigger, { id: "save", type: "store", label: "Save", adapter: "jira", op: "comment", ...at }, record("tell", "{{nodes.save.output.kind}}")],
-        [{ id: "s-s", from: "start", to: "save" }, { id: "run-tell", from: "run", to: "tell", port: "error" }],
+        [{ id: "s-s", from: { node: "start", port: "out" }, to: { node: "save", port: "in" } }, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }],
       )
 
       expect((await engine.run(engine.start(f, {}))).status).toBe("failed")
@@ -739,9 +739,9 @@ describe("Engine", () => {
         [trigger, { id: "one", type: "script", label: "One", cmd: node("0"), ...at }, { id: "two", type: "script", label: "Two", cmd: node("0"), ...at },
           { id: "tell", type: "gate", label: "Tell", cmd: node("require('fs').writeFileSync('tell', process.argv[1])").concat("{{run.failure.kind}}"), ...at }],
         [
-          { id: "s-1", from: "start", to: "one" },
-          { id: "one-two", from: "one", to: "two" },
-          { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "run:budget"' },
+          { id: "s-1", from: { node: "start", port: "out" }, to: { node: "one", port: "in" } },
+          { id: "one-two", from: { node: "one", port: "out" }, to: { node: "two", port: "in" } },
+          { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" }, when: 'output.kind = "run:budget"' },
         ],
         2,
       )
@@ -754,7 +754,7 @@ describe("Engine", () => {
 
     it("takes the run failure edge when a loop is used up", async () => {
       const loop = retryFlow(99, 2)
-      const f = Flow.parse({ ...loop, nodes: [...loop.nodes, record("tell", "{{run.failure.kind}}|{{run.failure.reason}}")], edges: [...loop.edges, { id: "run-tell", from: "run", to: "tell", port: "error" }] })
+      const f = Flow.parse({ ...loop, nodes: [...loop.nodes, record("tell", "{{run.failure.kind}}|{{run.failure.reason}}")], edges: [...loop.edges, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }] })
       const runId = engine.start(f, {})
 
       expect(await engine.run(runId)).toEqual({ status: "stuck", reason: "g-fail reached its limit of 2" })
@@ -767,7 +767,7 @@ describe("Engine", () => {
       const f = Flow.parse({
         ...loop,
         nodes: [...loop.nodes, { id: "again", type: "gate", label: "Again", cmd: node("process.exit(1)"), ...at }],
-        edges: [...loop.edges, { id: "run-again", from: "run", to: "again", port: "error" }, { id: "again-self", from: "again", to: "again", port: "fail", maxTraversals: 1 }],
+        edges: [...loop.edges, { id: "run-again", from: { node: "run", port: "error" }, to: { node: "again", port: "in" } }, { id: "again-self", from: { node: "again", port: "fail" }, to: { node: "again", port: "in" }, maxTraversals: 1 }],
       })
       const runId = engine.start(f, {})
 
@@ -780,10 +780,10 @@ describe("Engine", () => {
     const ask = { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ship {{trigger.name}}?", timeoutMin: 30, ...at }
     const record = (id: string, text: string) => ({ id, type: "script", label: id, cmd: node(`require('fs').writeFileSync('${id}', process.argv[1])`).concat(text), ...at })
     const read = (file: string) => readFileSync(join(workspace, file), "utf8")
-    const toAsk = { id: "s-a", from: "start", to: "ask" }
+    const toAsk = { id: "s-a", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } }
 
     it("waits with its question, and an answer resumes the run with output { answer }", async () => {
-      const f = flow([trigger, ask, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: "ask", to: "next" }])
+      const f = flow([trigger, ask, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: { node: "ask", port: "answered" }, to: { node: "next", port: "in" } }])
       const runId = engine.start(f, { name: "v2" })
       const before = Date.now()
 
@@ -802,7 +802,7 @@ describe("Engine", () => {
 
     it("waits with its choices rendered, and the chosen one is the answer a later node reads", async () => {
       const choose = { ...ask, options: { kind: "choice", choices: ["ship {{trigger.name}}", "hold"] } }
-      const f = flow([trigger, choose, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: "ask", to: "next" }])
+      const f = flow([trigger, choose, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: { node: "ask", port: "answered" }, to: { node: "next", port: "in" } }])
       const runId = engine.start(f, { name: "v2" })
       await engine.run(runId)
 
@@ -824,7 +824,7 @@ describe("Engine", () => {
 
     it("outputs a form's answer as the object given", async () => {
       const form = { ...ask, options: { kind: "form", fields: [{ name: "env", label: "Env", choices: ["dev", "prod"] }, { name: "note", label: "Note" }] } }
-      const f = flow([trigger, form, record("next", "{{nodes.ask.output.answer.env}}")], [toAsk, { id: "a-n", from: "ask", to: "next" }])
+      const f = flow([trigger, form, record("next", "{{nodes.ask.output.answer.env}}")], [toAsk, { id: "a-n", from: { node: "ask", port: "answered" }, to: { node: "next", port: "in" } }])
       const runId = engine.start(f, { name: "v2" })
       await engine.run(runId)
 
@@ -836,7 +836,7 @@ describe("Engine", () => {
     it("prefills a form field from a template, and records which fields the answer edited", async () => {
       const draft = { id: "draft", type: "script", label: "Draft", cmd: node("console.log('Fix login')"), ...at }
       const form = { ...ask, options: { kind: "form", fields: [{ name: "title", label: "Title", value: "{{nodes.draft.output.stdout}}" }] } }
-      const f = flow([trigger, draft, form, record("next", "{{nodes.ask.output.edited}}")], [{ id: "s-d", from: "start", to: "draft" }, { id: "d-a", from: "draft", to: "ask" }, { id: "a-n", from: "ask", to: "next" }])
+      const f = flow([trigger, draft, form, record("next", "{{nodes.ask.output.edited}}")], [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "draft", port: "in" } }, { id: "d-a", from: { node: "draft", port: "out" }, to: { node: "ask", port: "in" } }, { id: "a-n", from: { node: "ask", port: "answered" }, to: { node: "next", port: "in" } }])
       const finished = (runId: string) => log.read(runId).find(e => e.kind === "node.finished" && e.nodeId === "ask")
 
       const kept = engine.start(f, {})
@@ -867,7 +867,7 @@ describe("Engine", () => {
     it("takes its timeout edge when nobody answers", async () => {
       const f = flow(
         [trigger, ask, record("next", "x"), record("late", "{{nodes.ask.output.kind}}|{{nodes.ask.output.reason}}")],
-        [toAsk, { id: "a-n", from: "ask", to: "next" }, { id: "a-late", from: "ask", to: "late", port: "timeout" }],
+        [toAsk, { id: "a-n", from: { node: "ask", port: "answered" }, to: { node: "next", port: "in" } }, { id: "a-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } }],
       )
       const runId = engine.start(f, {})
       await engine.run(runId)
@@ -879,7 +879,7 @@ describe("Engine", () => {
     })
 
     it("ignores a timeout once the node has been answered", async () => {
-      const f = flow([trigger, ask, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", port: "timeout" }])
+      const f = flow([trigger, ask, record("late", "x")], [toAsk, { id: "a-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } }])
       const runId = engine.start(f, {})
       await engine.run(runId)
       await engine.answer(runId, "ask", "yes")
@@ -889,7 +889,7 @@ describe("Engine", () => {
     })
 
     it("fails with cause timeout when it has no timeout edge", async () => {
-      const f = flow([trigger, ask, record("tell", "{{nodes.ask.output.kind}}")], [toAsk, { id: "run-tell", from: "run", to: "tell", port: "error" }])
+      const f = flow([trigger, ask, record("tell", "{{nodes.ask.output.kind}}")], [toAsk, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }])
       const runId = engine.start(f, {})
       await engine.run(runId)
 
@@ -899,7 +899,7 @@ describe("Engine", () => {
     })
 
     it("sends an uncaught timeout to the run failure edge", async () => {
-      const f = flow([trigger, ask, record("tell", "{{run.failure.kind}}")], [toAsk, { id: "run-tell", from: "run", to: "tell", port: "error", when: 'output.kind = "timeout"' }])
+      const f = flow([trigger, ask, record("tell", "{{run.failure.kind}}")], [toAsk, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" }, when: 'output.kind = "timeout"' }])
       const runId = engine.start(f, {})
       await engine.run(runId)
 
@@ -918,7 +918,7 @@ describe("Engine", () => {
     it("is stuck, naming the edge, when its timeout edges have reached their limit", async () => {
       const f = flow(
         [trigger, ask, record("tell", "{{run.failure.kind}}")],
-        [toAsk, { id: "a-again", from: "ask", to: "ask", port: "timeout", maxTraversals: 1 }, { id: "run-tell", from: "run", to: "tell", port: "error" }],
+        [toAsk, { id: "a-again", from: { node: "ask", port: "timeout" }, to: { node: "ask", port: "in" }, maxTraversals: 1 }, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }],
       )
       const runId = engine.start(f, {})
       await engine.run(runId)
@@ -934,7 +934,7 @@ describe("Engine", () => {
       const boom = { id: "boom", type: "script", label: "Boom", cmd: node("console.error('nope');process.exit(2)"), ...at }
       const f = flow(
         [trigger, ask, boom, record("tell", "x")],
-        [toAsk, { id: "s-b", from: "start", to: "boom" }, { id: "run-tell", from: "run", to: "tell", port: "error" }],
+        [toAsk, { id: "s-b", from: { node: "start", port: "out" }, to: { node: "boom", port: "in" } }, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }],
       )
       const runId = engine.start(f, {})
       const outcome = await engine.run(runId)
@@ -948,7 +948,7 @@ describe("Engine", () => {
     })
 
     it("resumes from a fresh engine on the same log, as after a restart", async () => {
-      const f = flow([trigger, ask, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", port: "timeout" }])
+      const f = flow([trigger, ask, record("late", "x")], [toAsk, { id: "a-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } }])
       const runId = engine.start(f, {})
       await engine.run(runId)
 
@@ -970,10 +970,10 @@ describe("Engine", () => {
         format: undefined,
         edges: [
           toAsk,
-          { id: "a-next", from: "ask", to: "next" },
-          { id: "a-late", from: "ask", to: "late", on: "timeout" },
-          { id: "s-o", from: "start", to: "ok" },
-          { id: "o-tell", from: "ok", to: "tell", on: "failure" },
+          { id: "a-next", from: { node: "ask", port: "answered" }, to: { node: "next", port: "in" } },
+          { id: "a-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } },
+          { id: "s-o", from: { node: "start", port: "out" }, to: { node: "ok", port: "in" } },
+          { id: "o-tell", from: { node: "ok", port: "out" }, to: { node: "tell", port: "in" }, on: "failure" },
         ],
       }
       expect(Flow.safeParse(stored).success).toBe(false)
@@ -1009,7 +1009,7 @@ describe("Engine", () => {
         engine = new Engine({ log, executors: { ...basicExecutors, human: new HumanExecutor(channels) }, workspaces: new SharedFolder(workspace), channels })
       })
 
-      const waitOn = async (f = flow([trigger, multi, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: "ask", to: "next" }])) => {
+      const waitOn = async (f = flow([trigger, multi, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: { node: "ask", port: "answered" }, to: { node: "next", port: "in" } }])) => {
         const runId = engine.start(f, { name: "v2" })
         expect((await engine.run(runId)).status).toBe("waiting")
 
@@ -1076,7 +1076,7 @@ describe("Engine", () => {
 
       it("takes its timeout edges without waiting for a channel that never closes", async () => {
         a.hangCloses()
-        const f = flow([trigger, multi, record("late", "x")], [toAsk, { id: "a-late", from: "ask", to: "late", port: "timeout" }])
+        const f = flow([trigger, multi, record("late", "x")], [toAsk, { id: "a-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } }])
         const runId = await waitOn(f)
 
         expect((await engine.timeout(runId, "ask"))?.status).toBe("succeeded")
@@ -1118,7 +1118,7 @@ describe("Engine", () => {
       let rc: ReturnType<typeof fakeRocketChat>
       let b: FakeChannel
       const onRocketChat = { ...ask, channel: undefined, channels: [{ type: "rocketchat", room: "#fl0" }, { type: "b" }] }
-      const answerFlow = flow([trigger, onRocketChat, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: "ask", to: "next" }])
+      const answerFlow = flow([trigger, onRocketChat, record("next", "{{nodes.ask.output.answer}}")], [toAsk, { id: "a-n", from: { node: "ask", port: "answered" }, to: { node: "next", port: "in" } }])
 
       beforeEach(() => {
         rc = fakeRocketChat()
@@ -1237,7 +1237,7 @@ describe("Engine", () => {
     it.each([["true", "yes"], ['"abc"', "yes"], ["false", "no"], ["trigger.missing", "no"], ['""', "no"], ["0", "no"]])("takes a decision whose output is %s out of %s", async (expr, port) => {
       const f = flow(
         [trigger, decide(expr), ok("yes"), ok("no")],
-        [{ id: "s-d", from: "start", to: "d" }, { id: "d-yes", from: "d", to: "yes", port: "yes" }, { id: "d-no", from: "d", to: "no", port: "no" }],
+        [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "d", port: "in" } }, { id: "d-yes", from: { node: "d", port: "yes" }, to: { node: "yes", port: "in" } }, { id: "d-no", from: { node: "d", port: "no" }, to: { node: "no", port: "in" } }],
       )
       const runId = engine.start(f, {})
 
@@ -1249,7 +1249,7 @@ describe("Engine", () => {
     it.each([[0, "pass"], [1, "fail"], [3, "fail"]])("takes a gate that exits %i out of %s", async (code, port) => {
       const f = flow(
         [trigger, gate(code), ok("pass"), ok("fail")],
-        [{ id: "s-g", from: "start", to: "g" }, { id: "g-pass", from: "g", to: "pass", port: "pass" }, { id: "g-fail", from: "g", to: "fail", port: "fail" }],
+        [{ id: "s-g", from: { node: "start", port: "out" }, to: { node: "g", port: "in" } }, { id: "g-pass", from: { node: "g", port: "pass" }, to: { node: "pass", port: "in" } }, { id: "g-fail", from: { node: "g", port: "fail" }, to: { node: "fail", port: "in" } }],
       )
       const runId = engine.start(f, {})
 
@@ -1262,7 +1262,7 @@ describe("Engine", () => {
       const ask = { id: "ask", type: "human", label: "Ask", channels: [{ type: "ui" }], question: "?", timeoutMin: 1, ...at }
       const f = flow(
         [trigger, ask, ok("next"), ok("late")],
-        [{ id: "s-a", from: "start", to: "ask" }, { id: "a-next", from: "ask", to: "next", port: "answered" }, { id: "a-late", from: "ask", to: "late", port: "timeout" }],
+        [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } }, { id: "a-next", from: { node: "ask", port: "answered" }, to: { node: "next", port: "in" } }, { id: "a-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } }],
       )
       const answered = engine.start(f, {})
       await engine.run(answered)
@@ -1278,7 +1278,7 @@ describe("Engine", () => {
     })
 
     it("puts out on node.finished for a node with one port", async () => {
-      const f = flow([trigger, ok("work")], [{ id: "s-w", from: "start", to: "work" }])
+      const f = flow([trigger, ok("work")], [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }])
       const runId = engine.start(f, {})
       await engine.run(runId)
 
@@ -1289,7 +1289,7 @@ describe("Engine", () => {
     it("never takes an edge on the port not chosen, even when its when holds", async () => {
       const f = flow(
         [trigger, decide("true"), ok("yes"), ok("no")],
-        [{ id: "s-d", from: "start", to: "d" }, { id: "d-yes", from: "d", to: "yes", port: "yes" }, { id: "d-no", from: "d", to: "no", port: "no", when: "true" }],
+        [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "d", port: "in" } }, { id: "d-yes", from: { node: "d", port: "yes" }, to: { node: "yes", port: "in" } }, { id: "d-no", from: { node: "d", port: "no" }, to: { node: "no", port: "in" }, when: "true" }],
       )
       const runId = engine.start(f, {})
 
@@ -1301,7 +1301,7 @@ describe("Engine", () => {
     it("still applies when on the chosen port, and is stuck when none of its edges match", async () => {
       const f = flow(
         [trigger, decide("true"), ok("yes"), ok("no")],
-        [{ id: "s-d", from: "start", to: "d" }, { id: "d-yes", from: "d", to: "yes", port: "yes", when: "false" }, { id: "d-no", from: "d", to: "no", port: "no" }],
+        [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "d", port: "in" } }, { id: "d-yes", from: { node: "d", port: "yes" }, to: { node: "yes", port: "in" }, when: "false" }, { id: "d-no", from: { node: "d", port: "no" }, to: { node: "no", port: "in" } }],
       )
       const runId = engine.start(f, {})
 
@@ -1310,7 +1310,7 @@ describe("Engine", () => {
     })
 
     it("ends the branch, not the run, when the chosen port has no edges", async () => {
-      const f = flow([trigger, decide("false"), ok("yes")], [{ id: "s-d", from: "start", to: "d" }, { id: "d-yes", from: "d", to: "yes", port: "yes" }])
+      const f = flow([trigger, decide("false"), ok("yes")], [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "d", port: "in" } }, { id: "d-yes", from: { node: "d", port: "yes" }, to: { node: "yes", port: "in" } }])
       const runId = engine.start(f, {})
 
       expect(await engine.run(runId)).toEqual({ status: "succeeded", reason: undefined })
@@ -1322,7 +1322,7 @@ describe("Engine", () => {
       const quick = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(workspace), sleep: async () => {} })
       const f = flow(
         [trigger, shaky, ok("next"), ok("tell")],
-        [{ id: "s-x", from: "start", to: "shaky" }, { id: "x-next", from: "shaky", to: "next" }, { id: "run-tell", from: "run", to: "tell", port: "error" }],
+        [{ id: "s-x", from: { node: "start", port: "out" }, to: { node: "shaky", port: "in" } }, { id: "x-next", from: { node: "shaky", port: "out" }, to: { node: "next", port: "in" } }, { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }],
       )
       const runId = quick.start(f, {})
 
@@ -1334,7 +1334,7 @@ describe("Engine", () => {
     })
 
     it("fails the run when a failing node has no run edge to take", async () => {
-      const f = flow([trigger, gate(0), { id: "boom", type: "script", label: "Boom", cmd: node("process.exit(1)"), ...at }, ok("next")], [{ id: "s-b", from: "start", to: "boom" }, { id: "b-next", from: "boom", to: "next" }])
+      const f = flow([trigger, gate(0), { id: "boom", type: "script", label: "Boom", cmd: node("process.exit(1)"), ...at }, ok("next")], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "boom", port: "in" } }, { id: "b-next", from: { node: "boom", port: "out" }, to: { node: "next", port: "in" } }])
       const runId = engine.start(f, {})
 
       expect((await engine.run(runId)).status).toBe("failed")
@@ -1360,8 +1360,8 @@ describe("Engine", () => {
           { id: "say", type: "script", label: "Say", cmd: node("console.log('hi')"), ...at },
         ],
         [
-          { id: "s-t", from: "start", to: "think" },
-          { id: "t-s", from: "think", to: "say" },
+          { id: "s-t", from: { node: "start", port: "out" }, to: { node: "think", port: "in" } },
+          { id: "t-s", from: { node: "think", port: "out" }, to: { node: "say", port: "in" } },
         ],
       )
 
@@ -1439,7 +1439,7 @@ describe("a run resumed by another engine", () => {
   })
 
   it("runs the interrupted node again and no other, when its engine died mid-node", async () => {
-    const f = flow(steps, [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }])
+    const f = flow(steps, [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } }])
     const first = engineOn()
     const runId = first.start(f, {})
     // The dead engine's promise never settles; what it left in the log is all the next one has.
@@ -1459,7 +1459,7 @@ describe("a run resumed by another engine", () => {
   })
 
   it("does not count an edge taken before the interruption twice", async () => {
-    const f = flow(steps, [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b", maxTraversals: 1 }, { id: "b-c", from: "b", to: "c" }])
+    const f = flow(steps, [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" }, maxTraversals: 1 }, { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } }])
     const first = engineOn()
     const runId = first.start(f, {})
     const reached = new Promise<void>(resolve => (midB = resolve))
@@ -1476,7 +1476,7 @@ describe("a run resumed by another engine", () => {
   it("runs a node again that was waiting out a retry's backoff", async () => {
     const f = flow(
       [steps[0], { ...steps[1], retry: { on: ["script"], maxAttempts: 3, intervalSec: 60, backoffRate: 1, maxDelaySec: 60 } }],
-      [{ id: "s-a", from: "start", to: "a" }],
+      [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }],
     )
     let fail = true
     const failing: Executor<"script"> = { run: async n => (calls.push(n.id), fail ? { kind: "failed", reason: "flaky" } : { kind: "finished", output: { exitCode: 0 } }) }
@@ -1497,7 +1497,7 @@ describe("a run resumed by another engine", () => {
   })
 
   it("lets go of a run without finishing it, so the next engine goes on from the node it was in", async () => {
-    const f = flow(steps, [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }])
+    const f = flow(steps, [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } }])
     const first = engineOn()
     const runId = first.start(f, {})
     const controller = new AbortController()
@@ -1518,7 +1518,7 @@ describe("a run resumed by another engine", () => {
 
   describe("when its engine died between a node's result and what follows it", () => {
     const ask = { id: "ask", type: "human", label: "Ask", channel: "ui", question: "Ship it?", timeoutMin: 30, ...at }
-    const asking = () => flow([steps[0], ask, steps[2], steps[3]], [{ id: "s-ask", from: "start", to: "ask" }, { id: "ask-c", from: "ask", to: "c" }, { id: "ask-b", from: "ask", to: "b", port: "timeout" }])
+    const asking = () => flow([steps[0], ask, steps[2], steps[3]], [{ id: "s-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } }, { id: "ask-c", from: { node: "ask", port: "answered" }, to: { node: "c", port: "in" } }, { id: "ask-b", from: { node: "ask", port: "timeout" }, to: { node: "b", port: "in" } }])
 
     // The run's log as a kill just after its first event of that kind would leave it, and nothing called yet.
     const cutAfter = (runId: string, kind: string, nodeId: string) => {
@@ -1541,7 +1541,7 @@ describe("a run resumed by another engine", () => {
     })
 
     it("takes a finished node's edges, rather than calling the run done", async () => {
-      const f = flow(steps, [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }])
+      const f = flow(steps, [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } }])
       const first = engineOn()
       const runId = first.start(f, {})
       await first.run(runId)
@@ -1554,7 +1554,7 @@ describe("a run resumed by another engine", () => {
     })
 
     it("leaves a finished node alone once its edges were taken", async () => {
-      const f = flow(steps, [{ id: "s-a", from: "start", to: "a" }, { id: "a-b", from: "a", to: "b" }, { id: "b-c", from: "b", to: "c" }])
+      const f = flow(steps, [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } }])
       const first = engineOn()
       const runId = first.start(f, {})
       // Killed mid-b, a's edge long taken.
@@ -1568,7 +1568,7 @@ describe("a run resumed by another engine", () => {
     })
 
     it("fails the run for a node that had failed, rather than calling it succeeded", async () => {
-      const f = flow(steps.slice(0, 2), [{ id: "s-a", from: "start", to: "a" }])
+      const f = flow(steps.slice(0, 2), [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }])
       const failing: Executor<"script"> = { run: async () => ({ kind: "failed", reason: "nope" }) }
       const first = new Engine({ log, executors: { ...basicExecutors, script: failing }, workspaces })
       const runId = first.start(f, {})

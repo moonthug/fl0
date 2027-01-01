@@ -26,7 +26,7 @@ function flow(script: string, workspace: unknown = { type: "worktree", branch: "
       { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
       { id: "work", type: "script", label: "Work", cmd: sh(script), ...at },
     ],
-    edges: [{ id: "s-w", from: "start", to: "work" }],
+    edges: [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }],
   })
 }
 

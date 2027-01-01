@@ -137,27 +137,47 @@
   "edges": [
     {
       "id": "noon-backlog",
-      "from": "noon",
-      "to": "backlog",
-      "port": "out"
+      "from": {
+        "node": "noon",
+        "port": "out"
+      },
+      "to": {
+        "node": "backlog",
+        "port": "in"
+      }
     },
     {
       "id": "backlog-research",
-      "from": "backlog",
-      "to": "research",
-      "port": "out"
+      "from": {
+        "node": "backlog",
+        "port": "out"
+      },
+      "to": {
+        "node": "research",
+        "port": "in"
+      }
     },
     {
       "id": "research-file",
-      "from": "research",
-      "to": "file",
-      "port": "out"
+      "from": {
+        "node": "research",
+        "port": "out"
+      },
+      "to": {
+        "node": "file",
+        "port": "in"
+      }
     },
     {
       "id": "file-end",
-      "from": "file",
-      "to": "end",
-      "port": "out"
+      "from": {
+        "node": "file",
+        "port": "out"
+      },
+      "to": {
+        "node": "end",
+        "port": "in"
+      }
     }
   ]
 }

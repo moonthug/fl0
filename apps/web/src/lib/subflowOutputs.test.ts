@@ -15,7 +15,7 @@ const parent = (input: Record<string, string>) => Flow.parse({
     { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
     { id: "run", type: "subflow", label: "Run", flow: "check", input, x: 0, y: 0 },
   ],
-  edges: [{ id: "a", from: "start", to: "run" }],
+  edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "run", port: "in" } }],
 })
 
 describe("childFlows", () => {

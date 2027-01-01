@@ -22,9 +22,9 @@ const steps = Flow.parse({
     { type: "script", id: "c", label: "C", cmd: ["node", "-e", "0"], ...at },
   ],
   edges: [
-    { id: "s-a", from: "start", to: "a" },
-    { id: "a-b", from: "a", to: "b" },
-    { id: "b-c", from: "b", to: "c" },
+    { id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } },
+    { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } },
+    { id: "b-c", from: { node: "b", port: "out" }, to: { node: "c", port: "in" } },
   ],
 })
 
@@ -156,7 +156,7 @@ describe("fl0 serve resuming runs after a restart", () => {
 
   it("starts a subflow's child Run on the file's graph, named by its hash, and goes on with that graph though another was seen first under its version", async () => {
     const ended = (label: string) =>
-      Flow.parse({ ...steps, nodes: [...steps.nodes, { type: "end", id: "end", label, ...at }], edges: [...steps.edges, { id: "c-end", from: "c", to: "end" }] })
+      Flow.parse({ ...steps, nodes: [...steps.nodes, { type: "end", id: "end", label, ...at }], edges: [...steps.edges, { id: "c-end", from: { node: "c", port: "out" }, to: { node: "end", port: "in" } }] })
     const first = ended("End")
     const edited = ended("Done")
     versions.see(first, { source: "file" })

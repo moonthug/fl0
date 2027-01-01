@@ -10,7 +10,7 @@ const flow: Flow = {
     { id: "d", type: "decision", label: "D", mode: "expr", expr: "true", x: 0, y: 0 },
     { id: "s", type: "script", label: "S", cmd: ["true"], x: 300, y: 0 },
   ] as Flow["nodes"],
-  edges: [{ id: "d-s", from: "d", to: "s", port: "no" }],
+  edges: [{ id: "d-s", from: { node: "d", port: "no" }, to: { node: "s", port: "in" } }],
 }
 
 const noop = () => {}
@@ -30,7 +30,7 @@ describe("Inspector on an edge", () => {
 })
 
 describe("Inspector on an edge whose port the upgrade guessed", () => {
-  const guessed: Flow = { ...flow, edges: [{ id: "d-s", from: "d", to: "s", port: "yes", guessed: true }] }
+  const guessed: Flow = { ...flow, edges: [{ id: "d-s", from: { node: "d", port: "yes" }, to: { node: "s", port: "in" }, guessed: true }] }
   const html = renderToStaticMarkup(
     <Inspector flow={guessed} issues={[]} selection={{ kind: "edge", id: "d-s" }} flowIds={[]} updateFlow={noop} updateNode={noop} updateEdge={noop} onSelect={noop} onClose={noop} />,
   )
@@ -44,7 +44,7 @@ describe("Inspector on an edge whose port the upgrade guessed", () => {
 })
 
 describe("Inspector on a node's old failure edge", () => {
-  const raw = { ...flow, edges: [{ id: "d-s", from: "s", to: "d", on: "failure" }] } as unknown as Flow
+  const raw = { ...flow, edges: [{ id: "d-s", from: { node: "s", port: "out" }, to: { node: "d", port: "in" }, on: "failure" }] } as unknown as Flow
   const result = validateFlow(raw)
   const issues = result.ok ? [] : result.issues
   const html = renderToStaticMarkup(

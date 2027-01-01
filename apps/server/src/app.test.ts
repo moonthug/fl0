@@ -25,7 +25,7 @@ const handWritten = {
     { type: "script", id: "say", label: "Say", cmd: ["node", "-e", "0"], x: 200, y: 0 },
     { type: "end", id: "done", label: "Done", x: 400, y: 0 },
   ],
-  edges: [{ to: "say", from: "start", id: "start-say" }, { to: "done", from: "say", id: "say-done" }],
+  edges: [{ to: { node: "say", port: "in" }, from: { node: "start", port: "out" }, id: "start-say" }, { to: { node: "done", port: "in" }, from: { node: "say", port: "out" }, id: "say-done" }],
 }
 
 const catalog = { github: { ops: { "pr.open": { input: z.object({ title: z.string() }) } }, triggers: {} } }
@@ -88,7 +88,7 @@ describe("PUT /api/flows/:id", () => {
     expect(text).toBe(formatFlow({ ...flow, name: "Renamed", version: 2 }))
     expect(text.endsWith("}\n")).toBe(true)
     expect(Object.keys(JSON.parse(text))).toEqual(["id", "name", "version", "format", "policy", "workspace", "nodes", "edges"])
-    expect(Object.keys(JSON.parse(text).edges[0])).toEqual(["id", "from", "to", "port"])
+    expect(Object.keys(JSON.parse(text).edges[0])).toEqual(["id", "from", "to"])
     const [saved, parent] = versions.list("demo")
     expect([saved, parent].map(v => [v?.version, v?.flow.name, v?.source])).toEqual([[2, "Renamed", "canvas"], [1, handWritten.name, "file"]])
     expect(saved?.parentHash).toBe(parent?.hash)
@@ -285,7 +285,7 @@ describe("runs", () => {
       id: "review", name: "Review", version: 1, kind: "subflow", policy: { budgetUsd: 1 },
       nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0, inputs: [{ key: "sha", type: "string", required: true }] },
         { id: "done", type: "end", label: "Done", x: 0, y: 0 }],
-      edges: [{ id: "s-d", from: "start", to: "done" }],
+      edges: [{ id: "s-d", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }],
       outputs: [{ key: "sha", type: "string", value: "{{trigger.sha}}" }],
       ...more,
     })
@@ -294,7 +294,7 @@ describe("runs", () => {
       nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
         { id: "sub", type: "subflow", label: "Sub", flow: "review", input: { sha: "x" }, x: 0, y: 0 },
         { id: "done", type: "end", label: "Done", x: 0, y: 0 }],
-      edges: [{ id: "s-s", from: "start", to: "sub" }, { id: "s-d", from: "sub", to: "done" }],
+      edges: [{ id: "s-s", from: { node: "start", port: "out" }, to: { node: "sub", port: "in" } }, { id: "s-d", from: { node: "sub", port: "out" }, to: { node: "done", port: "in" } }],
     }
 
     it("is listed with its kind, inputs, outputs and the Flows that use it", async () => {
@@ -314,7 +314,7 @@ describe("runs", () => {
     it("is listed with the agents that resume their session, and a Flow with none without the field", async () => {
       const agent = (id: string, session: string) => ({ id, type: "agent", label: `Agent ${id}`, prompt: "Go", session, output: {}, x: 0, y: 0 })
       const nodes = [subflow().nodes[0], agent("a", "resume"), agent("b", "fresh"), agent("c", "resume"), subflow().nodes[1]]
-      const edges = [["start", "a"], ["a", "b"], ["b", "c"], ["c", "done"]].map(([from, to]) => ({ id: `${from}-${to}`, from, to }))
+      const edges = [["start", "a"], ["a", "b"], ["b", "c"], ["c", "done"]].map(([from, to]) => ({ id: `${from}-${to}`, from: { node: from, port: "out" }, to: { node: to, port: "in" } }))
       writeFileSync(join(dir, "review.json"), JSON.stringify(subflow({ nodes, edges })))
       const listed = (await (await app.request("/api/flows")).json()) as Record<string, unknown>[]
 
@@ -767,7 +767,7 @@ describe("runs", () => {
         { type: "gate", id: "check", label: "Check", cmd: ["node", "-e", "console.error('nope')"], x: 400, y: 0 },
         { type: "end", id: "done", label: "Done", x: 600, y: 0 },
       ],
-      edges: [{ id: "s-t", from: "start", to: "think" }, { id: "t-c", from: "think", to: "check" }, { id: "c-d", from: "check", to: "done", port: "fail" }],
+      edges: [{ id: "s-t", from: { node: "start", port: "out" }, to: { node: "think", port: "in" } }, { id: "t-c", from: { node: "think", port: "out" }, to: { node: "check", port: "in" } }, { id: "c-d", from: { node: "check", port: "fail" }, to: { node: "done", port: "in" } }],
     }))
 
     const { runId } = (await (await start("talk")).json()) as { runId: string }

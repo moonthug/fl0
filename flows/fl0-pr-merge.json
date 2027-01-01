@@ -662,348 +662,613 @@
   "edges": [
     {
       "id": "approved-pr",
-      "from": "approved",
-      "to": "pr",
-      "port": "out"
+      "from": {
+        "node": "approved",
+        "port": "out"
+      },
+      "to": {
+        "node": "pr",
+        "port": "in"
+      }
     },
     {
       "id": "pr-approver",
-      "from": "pr",
-      "to": "approver",
-      "port": "out"
+      "from": {
+        "node": "pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "approver",
+        "port": "in"
+      }
     },
     {
       "id": "approver-kind",
-      "from": "approver",
-      "to": "kind",
-      "port": "out"
+      "from": {
+        "node": "approver",
+        "port": "out"
+      },
+      "to": {
+        "node": "kind",
+        "port": "in"
+      }
     },
     {
       "id": "kind-yes",
-      "from": "kind",
-      "to": "go",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "kind",
+        "port": "yes"
+      },
+      "to": {
+        "node": "go",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "kind-no",
-      "from": "kind",
-      "to": "rework",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "kind",
+        "port": "no"
+      },
+      "to": {
+        "node": "rework",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "rework-yes",
-      "from": "rework",
-      "to": "rework-key",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "rework",
+        "port": "yes"
+      },
+      "to": {
+        "node": "rework-key",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "rework-no",
-      "from": "rework",
-      "to": "ignore-changes",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "rework",
+        "port": "no"
+      },
+      "to": {
+        "node": "ignore-changes",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "rework-key-yes",
-      "from": "rework-key",
-      "to": "issue",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "rework-key",
+        "port": "yes"
+      },
+      "to": {
+        "node": "issue",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "rework-key-no",
-      "from": "rework-key",
-      "to": "ignore-changes",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "rework-key",
+        "port": "no"
+      },
+      "to": {
+        "node": "ignore-changes",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "issue-bots",
-      "from": "issue",
-      "to": "bots",
-      "port": "out"
+      "from": {
+        "node": "issue",
+        "port": "out"
+      },
+      "to": {
+        "node": "bots",
+        "port": "in"
+      }
     },
     {
       "id": "bots-yes",
-      "from": "bots",
-      "to": "review",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "bots",
+        "port": "yes"
+      },
+      "to": {
+        "node": "review",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "bots-no",
-      "from": "bots",
-      "to": "not-bots",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "bots",
+        "port": "no"
+      },
+      "to": {
+        "node": "not-bots",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "review-to-note",
-      "from": "review",
-      "to": "review-note",
-      "port": "out"
+      "from": {
+        "node": "review",
+        "port": "out"
+      },
+      "to": {
+        "node": "review-note",
+        "port": "in"
+      }
     },
     {
       "id": "note-todo",
-      "from": "review-note",
-      "to": "to-todo",
-      "port": "out"
+      "from": {
+        "node": "review-note",
+        "port": "out"
+      },
+      "to": {
+        "node": "to-todo",
+        "port": "in"
+      }
     },
     {
       "id": "todo-end",
-      "from": "to-todo",
-      "to": "end-rework",
-      "port": "out"
+      "from": {
+        "node": "to-todo",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-rework",
+        "port": "in"
+      }
     },
     {
       "id": "go-yes",
-      "from": "go",
-      "to": "conflicts",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "go",
+        "port": "yes"
+      },
+      "to": {
+        "node": "conflicts",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "conflicts-yes",
-      "from": "conflicts",
-      "to": "committer",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "conflicts",
+        "port": "yes"
+      },
+      "to": {
+        "node": "committer",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "committer-branch",
-      "from": "committer",
-      "to": "branch",
-      "port": "out"
+      "from": {
+        "node": "committer",
+        "port": "out"
+      },
+      "to": {
+        "node": "branch",
+        "port": "in"
+      }
     },
     {
       "id": "branch-update",
-      "from": "branch",
-      "to": "update",
-      "port": "out"
+      "from": {
+        "node": "branch",
+        "port": "out"
+      },
+      "to": {
+        "node": "update",
+        "port": "in"
+      }
     },
     {
       "id": "update-merged",
-      "from": "update",
-      "to": "clean",
-      "port": "out"
+      "from": {
+        "node": "update",
+        "port": "out"
+      },
+      "to": {
+        "node": "clean",
+        "port": "in"
+      }
     },
     {
       "id": "update-clean",
-      "from": "clean",
-      "to": "confirm",
-      "label": "merged",
-      "port": "yes"
+      "from": {
+        "node": "clean",
+        "port": "yes"
+      },
+      "to": {
+        "node": "confirm",
+        "port": "in"
+      },
+      "label": "merged"
     },
     {
       "id": "update-stuck",
-      "from": "clean",
-      "to": "resolve",
-      "label": "conflicts",
-      "port": "no"
+      "from": {
+        "node": "clean",
+        "port": "no"
+      },
+      "to": {
+        "node": "resolve",
+        "port": "in"
+      },
+      "label": "conflicts"
     },
     {
       "id": "resolve-resolved",
-      "from": "resolve",
-      "to": "resolved",
-      "port": "out"
+      "from": {
+        "node": "resolve",
+        "port": "out"
+      },
+      "to": {
+        "node": "resolved",
+        "port": "in"
+      }
     },
     {
       "id": "resolve-yes",
-      "from": "resolved",
-      "to": "confirm",
-      "label": "resolved",
-      "port": "yes"
+      "from": {
+        "node": "resolved",
+        "port": "yes"
+      },
+      "to": {
+        "node": "confirm",
+        "port": "in"
+      },
+      "label": "resolved"
     },
     {
       "id": "confirm-checks",
-      "from": "confirm",
-      "to": "checks",
-      "port": "out"
+      "from": {
+        "node": "confirm",
+        "port": "out"
+      },
+      "to": {
+        "node": "checks",
+        "port": "in"
+      }
     },
     {
       "id": "resolve-no",
-      "from": "resolved",
-      "to": "tell-unresolved",
-      "label": "unresolved",
-      "port": "no"
+      "from": {
+        "node": "resolved",
+        "port": "no"
+      },
+      "to": {
+        "node": "tell-unresolved",
+        "port": "in"
+      },
+      "label": "unresolved"
     },
     {
       "id": "checks-pass",
-      "from": "checks",
-      "to": "behind",
-      "label": "pass",
-      "port": "pass"
+      "from": {
+        "node": "checks",
+        "port": "pass"
+      },
+      "to": {
+        "node": "behind",
+        "port": "in"
+      },
+      "label": "pass"
     },
     {
       "id": "checks-fail",
-      "from": "checks",
-      "to": "tell-failed",
-      "label": "fail",
-      "port": "fail"
+      "from": {
+        "node": "checks",
+        "port": "fail"
+      },
+      "to": {
+        "node": "tell-failed",
+        "port": "in"
+      },
+      "label": "fail"
     },
     {
       "id": "behind-moved",
-      "from": "behind",
-      "to": "main-moved",
-      "port": "out"
+      "from": {
+        "node": "behind",
+        "port": "out"
+      },
+      "to": {
+        "node": "main-moved",
+        "port": "in"
+      }
     },
     {
       "id": "moved-again",
-      "from": "main-moved",
-      "to": "update",
-      "port": "moved",
+      "from": {
+        "node": "main-moved",
+        "port": "moved"
+      },
+      "to": {
+        "node": "update",
+        "port": "in"
+      },
       "maxTraversals": 3
     },
     {
       "id": "moved-out",
-      "from": "main-moved",
-      "to": "tell-moving",
-      "port": "otherwise",
+      "from": {
+        "node": "main-moved",
+        "port": "otherwise"
+      },
+      "to": {
+        "node": "tell-moving",
+        "port": "in"
+      },
       "label": "kept moving"
     },
     {
       "id": "moved-no",
-      "from": "main-moved",
-      "to": "push",
-      "port": "still"
+      "from": {
+        "node": "main-moved",
+        "port": "still"
+      },
+      "to": {
+        "node": "push",
+        "port": "in"
+      }
     },
     {
       "id": "push-head",
-      "from": "push",
-      "to": "head",
-      "port": "out"
+      "from": {
+        "node": "push",
+        "port": "out"
+      },
+      "to": {
+        "node": "head",
+        "port": "in"
+      }
     },
     {
       "id": "merge-ticket",
-      "from": "merge",
-      "to": "ticket",
-      "port": "out"
+      "from": {
+        "node": "merge",
+        "port": "out"
+      },
+      "to": {
+        "node": "ticket",
+        "port": "in"
+      }
     },
     {
       "id": "ticket-yes",
-      "from": "ticket",
-      "to": "done",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "ticket",
+        "port": "yes"
+      },
+      "to": {
+        "node": "done",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "run-tell",
-      "from": "run",
-      "to": "tell",
-      "port": "error"
+      "from": {
+        "node": "run",
+        "port": "error"
+      },
+      "to": {
+        "node": "tell",
+        "port": "in"
+      }
     },
     {
       "id": "tell-unresolved-end-unresolved",
-      "from": "tell-unresolved",
-      "to": "end-unresolved",
-      "port": "out"
+      "from": {
+        "node": "tell-unresolved",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-unresolved",
+        "port": "in"
+      }
     },
     {
       "id": "tell-failed-end-checks-failed",
-      "from": "tell-failed",
-      "to": "end-checks-failed",
-      "port": "out"
+      "from": {
+        "node": "tell-failed",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-checks-failed",
+        "port": "in"
+      }
     },
     {
       "id": "tell-moving-end-moving",
-      "from": "tell-moving",
-      "to": "end-moving",
-      "port": "out"
+      "from": {
+        "node": "tell-moving",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-moving",
+        "port": "in"
+      }
     },
     {
       "id": "tell-end-not-merged",
-      "from": "tell",
-      "to": "end-not-merged",
-      "port": "out"
+      "from": {
+        "node": "tell",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-not-merged",
+        "port": "in"
+      }
     },
     {
       "id": "go-on-branch",
-      "from": "go",
-      "to": "on-branch",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "go",
+        "port": "no"
+      },
+      "to": {
+        "node": "on-branch",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "on-branch-tell-stacked",
-      "from": "on-branch",
-      "to": "tell-stacked",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "on-branch",
+        "port": "yes"
+      },
+      "to": {
+        "node": "tell-stacked",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "on-branch-ignore",
-      "from": "on-branch",
-      "to": "ignore",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "on-branch",
+        "port": "no"
+      },
+      "to": {
+        "node": "ignore",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "tell-stacked-end-stacked",
-      "from": "tell-stacked",
-      "to": "end-stacked",
-      "port": "out"
+      "from": {
+        "node": "tell-stacked",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-stacked",
+        "port": "in"
+      }
     },
     {
       "id": "conflicts-stacked",
-      "from": "conflicts",
-      "to": "stacked",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "conflicts",
+        "port": "no"
+      },
+      "to": {
+        "node": "stacked",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "head-stacked",
-      "from": "head",
-      "to": "stacked",
-      "port": "out"
+      "from": {
+        "node": "head",
+        "port": "out"
+      },
+      "to": {
+        "node": "stacked",
+        "port": "in"
+      }
     },
     {
       "id": "stacked-sha",
-      "from": "stacked",
-      "to": "sha",
-      "port": "out"
+      "from": {
+        "node": "stacked",
+        "port": "out"
+      },
+      "to": {
+        "node": "sha",
+        "port": "in"
+      }
     },
     {
       "id": "sha-merge",
-      "from": "sha",
-      "to": "merge",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "sha",
+        "port": "yes"
+      },
+      "to": {
+        "node": "merge",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "ticket-restack",
-      "from": "ticket",
-      "to": "restack",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "ticket",
+        "port": "no"
+      },
+      "to": {
+        "node": "restack",
+        "port": "in"
+      },
+      "label": "no"
     },
     {
       "id": "done-restack",
-      "from": "done",
-      "to": "restack",
-      "port": "out"
+      "from": {
+        "node": "done",
+        "port": "out"
+      },
+      "to": {
+        "node": "restack",
+        "port": "in"
+      }
     },
     {
       "id": "restack-restacked",
-      "from": "restack",
-      "to": "restacked",
-      "port": "out"
+      "from": {
+        "node": "restack",
+        "port": "out"
+      },
+      "to": {
+        "node": "restacked",
+        "port": "in"
+      }
     },
     {
       "id": "restacked-end-left",
-      "from": "restacked",
-      "to": "end-left",
-      "label": "yes",
-      "port": "yes"
+      "from": {
+        "node": "restacked",
+        "port": "yes"
+      },
+      "to": {
+        "node": "end-left",
+        "port": "in"
+      },
+      "label": "yes"
     },
     {
       "id": "restacked-merged",
-      "from": "restacked",
-      "to": "merged",
-      "label": "no",
-      "port": "no"
+      "from": {
+        "node": "restacked",
+        "port": "no"
+      },
+      "to": {
+        "node": "merged",
+        "port": "in"
+      },
+      "label": "no"
     }
   ]
 }

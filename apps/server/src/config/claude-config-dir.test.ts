@@ -26,7 +26,7 @@ const at = { x: 0, y: 0 }
 const flow = (node: Record<string, unknown>) => Flow.parse({
   id: "t", name: "T", version: 1, policy: { budgetUsd: 1 },
   nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "n", label: "N", ...at, ...node }, { id: "done", type: "end", label: "Done", ...at }],
-  edges: [{ id: "s-n", from: "start", to: "n" }, { id: "n-done", from: "n", to: "done", ...(node.type === "decision" && { port: "yes" }) }],
+  edges: [{ id: "s-n", from: { node: "start", port: "out" }, to: { node: "n", port: "in" } }, { id: "n-done", from: { node: "n", port: node.type === "decision" ? "yes" : "out" }, to: { node: "done", port: "in" } }],
 })
 
 describe("claude.configDir, loaded as fl0 starts", () => {

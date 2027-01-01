@@ -21,9 +21,9 @@ const bugFix = (version: number, budget: number) => ({
     { id: "done", type: "end", label: "Done", x: 200, y: 0 },
   ],
   edges: [
-    { id: "t-d", from: "ticket", to: "done" },
-    { id: "n-d", from: "nightly", to: "done" },
-    { id: "h-d", from: "by-hand", to: "done" },
+    { id: "t-d", from: { node: "ticket", port: "out" }, to: { node: "done", port: "in" } },
+    { id: "n-d", from: { node: "nightly", port: "out" }, to: { node: "done", port: "in" } },
+    { id: "h-d", from: { node: "by-hand", port: "out" }, to: { node: "done", port: "in" } },
   ],
 })
 
@@ -142,7 +142,7 @@ describe("saving an old version as a new Flow", () => {
   })
 
   it("refuses an id the history already has, though it has no file", async () => {
-    versions.see({ ...bugFix(1, 5), id: "bug-fix-old" } as Flow, { source: "git" })
+    versions.see({ ...bugFix(1, 5), id: "bug-fix-old" } as unknown as Flow, { source: "git" })
     const res = await copy("bug-fix-old")
 
     expect(res.status).toBe(409)

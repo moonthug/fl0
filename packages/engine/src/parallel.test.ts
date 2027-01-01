@@ -16,7 +16,7 @@ const start = { id: "start", type: "trigger", label: "Start", source: "manual", 
 const agent = (id: string, extra: Record<string, unknown> = {}) => ({ id, type: "agent", label: id, prompt: "go", output: {}, ...at, ...extra })
 const script = (id: string, extra: Record<string, unknown> = {}) => ({ id, type: "script", label: id, cmd: ["true"], ...at, ...extra })
 const end = (id: string) => ({ id, type: "end", label: id, ...at })
-const edge = (from: string, to: string, extra: Record<string, unknown> = {}) => ({ id: `${from}-${to}`, from, to, ...extra })
+const edge = (from: string, to: string, extra: Record<string, unknown> = {}) => ({ id: `${from}-${to}`, from: { node: from, port: "out" }, to: { node: to, port: "in" }, ...extra })
 
 const flow = (nodes: unknown[], edges: unknown[], policy: Record<string, unknown> = {}) =>
   Flow.parse({ id: "test", name: "Test", version: 1, policy: { budgetUsd: 50, ...policy }, nodes, edges })
@@ -153,7 +153,7 @@ describe("Engine running ready Nodes in parallel", () => {
     const engine = engineWith(h)
     const f = flow(
       [start, agent("r1"), agent("r2"), script("after"), script("tell")],
-      [edge("start", "r1"), edge("start", "r2"), edge("r2", "after"), { id: "run-tell", from: "run", to: "tell", on: "failure" }],
+      [edge("start", "r1"), edge("start", "r2"), edge("r2", "after"), { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }],
     )
     const runId = engine.start(f, {})
     const outcome = engine.run(runId)
@@ -177,7 +177,7 @@ describe("Engine running ready Nodes in parallel", () => {
     const engine = engineWith(h)
     const f = flow(
       [start, agent("r1"), agent("r2"), script("tell")],
-      [edge("start", "r1"), edge("start", "r2"), { id: "run-tell", from: "run", to: "tell", on: "failure" }],
+      [edge("start", "r1"), edge("start", "r2"), { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }],
     )
     const runId = engine.start(f, {})
     const outcome = engine.run(runId)
@@ -276,7 +276,7 @@ describe("Engine running ready Nodes in parallel", () => {
     const engine = engineWith(h)
     const f = flow(
       [start, script("a"), script("b"), script("next"), script("tell")],
-      [edge("start", "a"), edge("start", "b"), edge("a", "next"), { id: "run-tell", from: "run", to: "tell", on: "failure" }],
+      [edge("start", "a"), edge("start", "b"), edge("a", "next"), { id: "run-tell", from: { node: "run", port: "error" }, to: { node: "tell", port: "in" } }],
     )
     const runId = engine.start(f, {})
     const outcome = engine.run(runId)

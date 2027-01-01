@@ -22,9 +22,9 @@ const loop = ({ gate = "echo ran >> \"$1\"; echo checked; exit 1", mid = "true",
       { id: "mid", type: "script", label: "Mid", shell: "sh", script: mid, ...at },
     ],
     edges: [
-      { id: "s-g", from: "start", to: "gate" },
-      { id: "g-m", from: "gate", to: "mid", port: "fail" },
-      { id: "m-g", from: "mid", to: "gate", maxTraversals: 1 },
+      { id: "s-g", from: { node: "start", port: "out" }, to: { node: "gate", port: "in" } },
+      { id: "g-m", from: { node: "gate", port: "fail" }, to: { node: "mid", port: "in" } },
+      { id: "m-g", from: { node: "mid", port: "out" }, to: { node: "gate", port: "in" }, maxTraversals: 1 },
     ],
   })
 
@@ -117,7 +117,7 @@ describe("a gate with cache: \"tree\"", () => {
         { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
         { id: "check", type: "script", label: "Check", shell: "sh", script: `echo ran >> ${ranLog}; sleep 30`, cache: "tree", ...at },
       ],
-      edges: [{ id: "s-c", from: "start", to: "check" }],
+      edges: [{ id: "s-c", from: { node: "start", port: "out" }, to: { node: "check", port: "in" } }],
     })
     const runId = engine.start(flow, {})
     const controller = new AbortController()
@@ -138,7 +138,7 @@ describe("a gate with cache: \"tree\"", () => {
         { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
         { id: "check", type: "script", label: "Check", shell: "sh", script: `echo ran >> ${ranLog}; exit 3`, cache: "tree", ...at },
       ],
-      edges: [{ id: "s-c", from: "start", to: "check" }],
+      edges: [{ id: "s-c", from: { node: "start", port: "out" }, to: { node: "check", port: "in" } }],
     })
     const first = (await go(flow)).find(e => e.kind === "node.failed")
     const second = (await go(flow)).find(e => e.kind === "node.failed")
@@ -169,7 +169,7 @@ describe("a gate with cache: \"tree\"", () => {
         { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
         { id: "gate", type: "gate", label: "Gate", shell: "sh", script: `echo ran >> ${ranLog}`, cache: "tree", ...at },
       ],
-      edges: [{ id: "s-g", from: "start", to: "gate" }],
+      edges: [{ id: "s-g", from: { node: "start", port: "out" }, to: { node: "gate", port: "in" } }],
     })
     const parent = Flow.parse({
       id: "parent", name: "parent", version: 1, policy: { budgetUsd: 5 },
@@ -177,7 +177,7 @@ describe("a gate with cache: \"tree\"", () => {
         { id: "start", type: "trigger", label: "Start", source: "manual", ...at },
         { id: "sub", type: "subflow", label: "Sub", flow: "child", ...at },
       ],
-      edges: [{ id: "s-sub", from: "start", to: "sub" }],
+      edges: [{ id: "s-sub", from: { node: "start", port: "out" }, to: { node: "sub", port: "in" } }],
     })
 
     await go(parent)
@@ -195,7 +195,7 @@ describe("a gate with cache: \"tree\"", () => {
         { id: "first", type: "gate", label: "First", shell: "sh", script: `echo first >> ${ranLog}`, cache: "tree", ...at },
         { id: "check", type: "script", label: "Check", shell: "sh", script: `echo ran >> ${ranLog}; exit 3`, cache: "tree", ...at },
       ],
-      edges: [{ id: "s-f", from: "start", to: "first" }, { id: "f-c", from: "first", to: "check", port: "pass" }],
+      edges: [{ id: "s-f", from: { node: "start", port: "out" }, to: { node: "first", port: "in" } }, { id: "f-c", from: { node: "first", port: "pass" }, to: { node: "check", port: "in" } }],
     })
     const runId = (await go(flow))[0]!.runId
     const retried = await engine.retry(runId, { from: "check", by: "me" })

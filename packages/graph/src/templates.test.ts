@@ -40,7 +40,7 @@ describe("a judge's rubric", () => {
         { id: "pick", type: "decision", mode: "judge", rubric: "Is {{nodes.typo.output}} good?", ...at },
         { id: "end", type: "end", ...at },
       ],
-      edges: [{ id: "a", from: "start", to: "pick" }, { id: "b", from: "pick", to: "end", port: "yes" }, { id: "c", from: "pick", to: "end", port: "no" }],
+      edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "pick", port: "in" } }, { id: "b", from: { node: "pick", port: "yes" }, to: { node: "end", port: "in" } }, { id: "c", from: { node: "pick", port: "no" }, to: { node: "end", port: "in" } }],
     })
     const checked = validateFlow(flow)
 

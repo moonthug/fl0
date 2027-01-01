@@ -21,8 +21,8 @@ const ask = {
     { type: "end", id: "done", label: "Done", x: 400, y: 0 },
   ],
   edges: [
-    { id: "start-ask", from: "start", to: "ask" },
-    { id: "ask-done", from: "ask", to: "done" },
+    { id: "start-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } },
+    { id: "ask-done", from: { node: "ask", port: "answered" }, to: { node: "done", port: "in" } },
   ],
 }
 
@@ -88,7 +88,7 @@ describe("the Claude Code plugin against the fl0 API", () => {
 
     expect((await call("save_flow", { flow: { ...ask, name: "Ask again" } })).json()).toEqual({ id: "ask-flow", ok: true, version: 2 })
 
-    const invalid = await call("save_flow", { flow: { ...ask, version: 2, edges: [...ask.edges, { id: "ask-nowhere", from: "ask", to: "nowhere" }] } })
+    const invalid = await call("save_flow", { flow: { ...ask, version: 2, edges: [...ask.edges, { id: "ask-nowhere", from: { node: "ask", port: "answered" }, to: { node: "nowhere", port: "in" } }] } })
     expect(invalid.isError).toBe(true)
     expect(invalid.text).toMatch(/^not a valid flow\n- edges/)
   })

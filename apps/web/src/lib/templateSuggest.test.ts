@@ -22,12 +22,12 @@ const flow = Flow.parse({
     { id: "pick", type: "decision", label: "Pick", mode: "expr", expr: "true", ...at },
   ],
   edges: [
-    { id: "a", from: "start", to: "plan" },
-    { id: "b", from: "plan", to: "fix" },
-    { id: "c", from: "fix", to: "test" },
-    { id: "d", from: "test", to: "fix", maxTraversals: 2 },
-    { id: "e", from: "fix", to: "post" },
-    { id: "f", from: "pick", to: "post" },
+    { id: "a", from: { node: "start", port: "out" }, to: { node: "plan", port: "in" } },
+    { id: "b", from: { node: "plan", port: "out" }, to: { node: "fix", port: "in" } },
+    { id: "c", from: { node: "fix", port: "out" }, to: { node: "test", port: "in" } },
+    { id: "d", from: { node: "test", port: "out" }, to: { node: "fix", port: "in" }, maxTraversals: 2 },
+    { id: "e", from: { node: "fix", port: "out" }, to: { node: "post", port: "in" } },
+    { id: "f", from: { node: "pick", port: "yes" }, to: { node: "post", port: "in" } },
   ],
 })
 
@@ -85,7 +85,7 @@ describe("suggest by segments", () => {
       { id: "build", type: "agent", label: "Build", prompt: "", output: { type: "object", properties: { "build.info": { type: "object", properties: { sha: { type: "string" } } } } }, ...at },
       { id: "ship", type: "agent", label: "Ship", prompt: "", output: {}, ...at },
     ],
-    edges: [{ id: "a", from: "build", to: "ship" }],
+    edges: [{ id: "a", from: { node: "build", port: "out" }, to: { node: "ship", port: "in" } }],
   })
 
   it("keeps a quoted name with a dot as one field", () => {
@@ -237,7 +237,7 @@ describe("a subflow Node's outputs", () => {
       { id: "plan", type: "agent", label: "Plan", prompt: "", output: {}, ...at },
       { id: "done", type: "end", label: "Done", ...at },
     ],
-    edges: [{ id: "a", from: "start", to: "review" }, { id: "b", from: "review", to: "plan" }, { id: "c", from: "plan", to: "done" }],
+    edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "review", port: "in" } }, { id: "b", from: { node: "review", port: "out" }, to: { node: "plan", port: "in" } }, { id: "c", from: { node: "plan", port: "out" }, to: { node: "done", port: "in" } }],
   })
   const subflowOutputs = { "pr-review": [{ key: "approved", type: "boolean" as const, value: "{{trigger.x}}", description: "Merged" }, { key: "notes", type: "string" as const, value: "" }] }
   const context = { flow: parent, nodeId: "done", subflowOutputs }

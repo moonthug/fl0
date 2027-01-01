@@ -235,120 +235,215 @@
   "edges": [
     {
       "id": "settled-scorecard",
-      "from": "settled",
-      "to": "scorecard",
-      "port": "out"
+      "from": {
+        "node": "settled",
+        "port": "out"
+      },
+      "to": {
+        "node": "scorecard",
+        "port": "in"
+      }
     },
     {
       "id": "start-scorecard",
-      "from": "start",
-      "to": "scorecard",
-      "port": "out"
+      "from": {
+        "node": "start",
+        "port": "out"
+      },
+      "to": {
+        "node": "scorecard",
+        "port": "in"
+      }
     },
     {
       "id": "scorecard-versions",
-      "from": "scorecard",
-      "to": "versions",
-      "port": "out"
+      "from": {
+        "node": "scorecard",
+        "port": "out"
+      },
+      "to": {
+        "node": "versions",
+        "port": "in"
+      }
     },
     {
       "id": "versions-experiments",
-      "from": "versions",
-      "to": "experiments",
-      "port": "out"
+      "from": {
+        "node": "versions",
+        "port": "out"
+      },
+      "to": {
+        "node": "experiments",
+        "port": "in"
+      }
     },
     {
       "id": "experiments-pick",
-      "from": "experiments",
-      "to": "pick",
-      "port": "out"
+      "from": {
+        "node": "experiments",
+        "port": "out"
+      },
+      "to": {
+        "node": "pick",
+        "port": "in"
+      }
     },
     {
       "id": "pick-enough",
-      "from": "pick",
-      "to": "enough",
-      "port": "yes"
+      "from": {
+        "node": "pick",
+        "port": "yes"
+      },
+      "to": {
+        "node": "enough",
+        "port": "in"
+      }
     },
     {
       "id": "pick-none",
-      "from": "pick",
-      "to": "none",
-      "port": "no"
+      "from": {
+        "node": "pick",
+        "port": "no"
+      },
+      "to": {
+        "node": "none",
+        "port": "in"
+      }
     },
     {
       "id": "enough-comparable",
-      "from": "enough",
-      "to": "comparable",
-      "port": "yes"
+      "from": {
+        "node": "enough",
+        "port": "yes"
+      },
+      "to": {
+        "node": "comparable",
+        "port": "in"
+      }
     },
     {
       "id": "comparable-compare",
-      "from": "comparable",
-      "to": "compare",
-      "port": "yes"
+      "from": {
+        "node": "comparable",
+        "port": "yes"
+      },
+      "to": {
+        "node": "compare",
+        "port": "in"
+      }
     },
     {
       "id": "comparable-uncompared",
-      "from": "comparable",
-      "to": "uncompared",
-      "port": "no"
+      "from": {
+        "node": "comparable",
+        "port": "no"
+      },
+      "to": {
+        "node": "uncompared",
+        "port": "in"
+      }
     },
     {
       "id": "enough-soon",
-      "from": "enough",
-      "to": "soon",
-      "port": "no"
+      "from": {
+        "node": "enough",
+        "port": "no"
+      },
+      "to": {
+        "node": "soon",
+        "port": "in"
+      }
     },
     {
       "id": "compare-verdict",
-      "from": "compare",
-      "to": "verdict",
-      "port": "out"
+      "from": {
+        "node": "compare",
+        "port": "out"
+      },
+      "to": {
+        "node": "verdict",
+        "port": "in"
+      }
     },
     {
       "id": "verdict-revert",
-      "from": "verdict",
-      "to": "revert",
-      "port": "yes"
+      "from": {
+        "node": "verdict",
+        "port": "yes"
+      },
+      "to": {
+        "node": "revert",
+        "port": "in"
+      }
     },
     {
       "id": "verdict-kept",
-      "from": "verdict",
-      "to": "kept",
-      "port": "no"
+      "from": {
+        "node": "verdict",
+        "port": "no"
+      },
+      "to": {
+        "node": "kept",
+        "port": "in"
+      }
     },
     {
       "id": "revert-reverted",
-      "from": "revert",
-      "to": "reverted",
-      "port": "out"
+      "from": {
+        "node": "revert",
+        "port": "out"
+      },
+      "to": {
+        "node": "reverted",
+        "port": "in"
+      }
     },
     {
       "id": "soon-experiments",
-      "from": "soon",
-      "to": "experiments",
-      "port": "out",
+      "from": {
+        "node": "soon",
+        "port": "out"
+      },
+      "to": {
+        "node": "experiments",
+        "port": "in"
+      },
       "maxTraversals": 20
     },
     {
       "id": "uncompared-experiments",
-      "from": "uncompared",
-      "to": "experiments",
-      "port": "out",
+      "from": {
+        "node": "uncompared",
+        "port": "out"
+      },
+      "to": {
+        "node": "experiments",
+        "port": "in"
+      },
       "maxTraversals": 20
     },
     {
       "id": "kept-experiments",
-      "from": "kept",
-      "to": "experiments",
-      "port": "out",
+      "from": {
+        "node": "kept",
+        "port": "out"
+      },
+      "to": {
+        "node": "experiments",
+        "port": "in"
+      },
       "maxTraversals": 20
     },
     {
       "id": "reverted-experiments",
-      "from": "reverted",
-      "to": "experiments",
-      "port": "out",
+      "from": {
+        "node": "reverted",
+        "port": "out"
+      },
+      "to": {
+        "node": "experiments",
+        "port": "in"
+      },
       "maxTraversals": 20
     }
   ]

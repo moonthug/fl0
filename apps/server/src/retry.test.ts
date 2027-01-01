@@ -20,7 +20,7 @@ function flowIn(dir: string, dirty: boolean) {
   return Flow.parse({
     id: "work", name: "Work", version: 1, policy: { budgetUsd: 5 }, workspace: { type: "worktree", branch: "fl0/{{trigger.key}}" },
     nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: ["sh", "-c", script], ...at }],
-    edges: [{ id: "s-w", from: "start", to: "work" }],
+    edges: [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }],
   })
 }
 
@@ -102,7 +102,7 @@ describe("reading how a Run stopped at an Edge's limit can be retried", () => {
     const flow = Flow.parse({
       id: "work", name: "Work", version: 1, policy: { budgetUsd: 5 },
       nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: ["true"], ...at }, { id: "check", type: "script", label: "Check", cmd: ["true"], ...at }],
-      edges: [{ id: "s-w", from: "start", to: "work" }, { id: "w-c", from: "work", to: "check" }, { id: "again", from: "check", to: "work", maxTraversals: 1 }],
+      edges: [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }, { id: "w-c", from: { node: "work", port: "out" }, to: { node: "check", port: "in" } }, { id: "again", from: { node: "check", port: "out" }, to: { node: "work", port: "in" }, maxTraversals: 1 }],
     })
     const engine = new Engine({ log, executors: basicExecutors, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-retry-limit-"))) })
     const runId = engine.start(flow, {})
@@ -120,7 +120,7 @@ describe("two retries of one Run at once", () => {
     const flow = Flow.parse({
       id: "work", name: "Work", version: 1, policy: { budgetUsd: 5 },
       nodes: [{ id: "start", type: "trigger", label: "Start", source: "manual", ...at }, { id: "work", type: "script", label: "Work", cmd: ["true"], ...at }],
-      edges: [{ id: "s-w", from: "start", to: "work" }],
+      edges: [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }],
     })
     let runs = 0
     let release!: () => void
@@ -183,7 +183,7 @@ describe("what a retry from each Node keeps", () => {
   const flow = {
     id: "keep", name: "Keep", version: 1, policy: { budgetUsd: 5 },
     nodes: [node("start", "trigger"), node("a"), node("b"), node("c")],
-    edges: [{ id: "s-a", from: "start", to: "a" }, { id: "s-c", from: "start", to: "c" }, { id: "a-b", from: "a", to: "b" }, { id: "b-a", from: "b", to: "a" }],
+    edges: [{ id: "s-a", from: { node: "start", port: "out" }, to: { node: "a", port: "in" } }, { id: "s-c", from: { node: "start", port: "out" }, to: { node: "c", port: "in" } }, { id: "a-b", from: { node: "a", port: "out" }, to: { node: "b", port: "in" } }, { id: "b-a", from: { node: "b", port: "out" }, to: { node: "a", port: "in" } }],
   } as unknown as Flow
   const load = async () => flow
 

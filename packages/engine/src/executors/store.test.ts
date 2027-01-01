@@ -56,7 +56,7 @@ const chain = (nodes: Record<string, unknown>[]) => ({
     ...nodes.map(n => ({ type: "store", label: "Store", ...at, ...n })),
     { id: "end", type: "end", label: "End", ...at },
   ],
-  edges: [...nodes, { id: "end" }].map((n, i) => ({ id: `e${i}`, from: i ? nodes[i - 1]!.id : "start", to: n.id })),
+  edges: [...nodes, { id: "end" }].map((n, i) => ({ id: `e${i}`, from: { node: i ? nodes[i - 1]!.id : "start", port: "out" }, to: { node: n.id, port: "in" } })),
 })
 
 describe("StoreExecutor", () => {
@@ -194,9 +194,9 @@ describe("StoreExecutor", () => {
         { id: "end", type: "end", label: "End", ...at },
       ],
       edges: [
-        { id: "in", from: "start", to: "s" },
-        { id: "again", from: "s", to: "s", when: "edges.again.traversals < 1", maxTraversals: 1 },
-        { id: "out", from: "s", to: "end", when: "edges.again.traversals >= 1" },
+        { id: "in", from: { node: "start", port: "out" }, to: { node: "s", port: "in" } },
+        { id: "again", from: { node: "s", port: "out" }, to: { node: "s", port: "in" }, when: "edges.again.traversals < 1", maxTraversals: 1 },
+        { id: "out", from: { node: "s", port: "out" }, to: { node: "end", port: "in" }, when: "edges.again.traversals >= 1" },
       ],
     }
     const { runId, done } = run(flow, { keyed: keyed(calls) })

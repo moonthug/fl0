@@ -54,10 +54,10 @@ describe("a human Node and the end of its Run", () => {
   // As in the incident: ask leads on to the End, and the Run reached that End another way while ask still waited.
   it("finishes a Run that reaches, on another branch, an End its waiting human Node leads to, and closes its asks", async () => {
     const f = flow([ask, script("work"), end("done")], [
-      { id: "s-ask", from: "start", to: "ask" },
-      { id: "s-work", from: "start", to: "work" },
-      { id: "work-done", from: "work", to: "done" },
-      { id: "ask-done", from: "ask", to: "done", port: "answered" },
+      { id: "s-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } },
+      { id: "s-work", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } },
+      { id: "work-done", from: { node: "work", port: "out" }, to: { node: "done", port: "in" } },
+      { id: "ask-done", from: { node: "ask", port: "answered" }, to: { node: "done", port: "in" } },
     ])
     const e = engine()
     const runId = e.start(f, {})
@@ -87,11 +87,11 @@ describe("a human Node and the end of its Run", () => {
     // start → side → started, beside start → before → ask → done.
     const sided = (side: string, before: string) =>
       flow([script(side), end("started"), script(before), ask, end("done")], [
-        { id: "s-side", from: "start", to: side },
-        { id: "side-started", from: side, to: "started" },
-        { id: "s-before", from: "start", to: before },
-        { id: "before-ask", from: before, to: "ask" },
-        { id: "ask-done", from: "ask", to: "done", port: "answered" },
+        { id: "s-side", from: { node: "start", port: "out" }, to: { node: side, port: "in" } },
+        { id: "side-started", from: { node: side, port: "out" }, to: { node: "started", port: "in" } },
+        { id: "s-before", from: { node: "start", port: "out" }, to: { node: before, port: "in" } },
+        { id: "before-ask", from: { node: before, port: "out" }, to: { node: "ask", port: "in" } },
+        { id: "ask-done", from: { node: "ask", port: "answered" }, to: { node: "done", port: "in" } },
       ])
 
     it("keeps the Run waiting when it was reached before the wait began", async () => {
@@ -127,10 +127,10 @@ describe("a human Node and the end of its Run", () => {
   it("makes a human Node visited again wait for a new answer, not one given to its earlier wait", async () => {
     // start → ask → work → ask once more, then work → done.
     const f = flow([ask, script("work"), end("done")], [
-      { id: "s-ask", from: "start", to: "ask" },
-      { id: "ask-work", from: "ask", to: "work", port: "answered" },
-      { id: "work-ask", from: "work", to: "ask", when: "edges.`work-ask`.traversals < 1" },
-      { id: "work-done", from: "work", to: "done", when: "edges.`work-ask`.traversals >= 1" },
+      { id: "s-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } },
+      { id: "ask-work", from: { node: "ask", port: "answered" }, to: { node: "work", port: "in" } },
+      { id: "work-ask", from: { node: "work", port: "out" }, to: { node: "ask", port: "in" }, when: "edges.`work-ask`.traversals < 1" },
+      { id: "work-done", from: { node: "work", port: "out" }, to: { node: "done", port: "in" }, when: "edges.`work-ask`.traversals >= 1" },
     ])
     const e = engine()
     const runId = e.start(f, {})
@@ -160,7 +160,7 @@ describe("a human Node and the end of its Run", () => {
 
   // Answers and timeouts are bound to a wait that existed when they were given, so one sent while the Run is still on its way to the wait takes nothing.
   it("refuses an answer or a timeout given before the human Node waited, though it waits by the time their turn comes", async () => {
-    const f = flow([script("slow-work"), ask], [{ id: "s-work", from: "start", to: "slow-work" }, { id: "work-ask", from: "slow-work", to: "ask" }])
+    const f = flow([script("slow-work"), ask], [{ id: "s-work", from: { node: "start", port: "out" }, to: { node: "slow-work", port: "in" } }, { id: "work-ask", from: { node: "slow-work", port: "out" }, to: { node: "ask", port: "in" } }])
     const e = engine()
     const runId = e.start(f, {})
     const ran = e.run(runId)
@@ -183,10 +183,10 @@ describe("a human Node and the end of its Run", () => {
   it("waits once at a human Node after a Run that waited there twice and was stopped is retried from a Node before it, and doesn't start it again once answered", async () => {
     // start → onpr → ask → work → done
     const f = flow([script("onpr"), ask, script("work"), end("done")], [
-      { id: "s-onpr", from: "start", to: "onpr" },
-      { id: "onpr-ask", from: "onpr", to: "ask" },
-      { id: "ask-work", from: "ask", to: "work", port: "answered" },
-      { id: "work-done", from: "work", to: "done" },
+      { id: "s-onpr", from: { node: "start", port: "out" }, to: { node: "onpr", port: "in" } },
+      { id: "onpr-ask", from: { node: "onpr", port: "out" }, to: { node: "ask", port: "in" } },
+      { id: "ask-work", from: { node: "ask", port: "answered" }, to: { node: "work", port: "in" } },
+      { id: "work-done", from: { node: "work", port: "out" }, to: { node: "done", port: "in" } },
     ])
     const e = engine()
     const runId = e.start(f, {})
@@ -228,9 +228,9 @@ describe("a human Node and the end of its Run", () => {
 
 describe("RunState.unsettled", () => {
   const f = flow([ask, script("work")], [
-    { id: "s-ask", from: "start", to: "ask" },
-    { id: "ask-work", from: "ask", to: "work", port: "answered" },
-    { id: "work-ask", from: "work", to: "ask" },
+    { id: "s-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } },
+    { id: "ask-work", from: { node: "ask", port: "answered" }, to: { node: "work", port: "in" } },
+    { id: "work-ask", from: { node: "work", port: "out" }, to: { node: "ask", port: "in" } },
   ])
   const at = (events: Record<string, unknown>[]) => events.map((e, i) => ({ runId: "r", ...e, seq: i + 1, at: "2026-12-30T00:00:00.000Z" })) as never
   const started = { kind: "run.started", flowId: "test", flowVersion: 1, trigger: {} }

@@ -39,7 +39,7 @@ const flow = {
     { id: "review", type: "agent", label: "Code review", prompt: "Review", retry: { maxAttempts: 3, intervalSec: 5, backoffRate: 2, maxDelaySec: 60, on: ["agent:error_during_execution"] }, output: { type: "object", required: ["approved"], properties: { approved: { type: "boolean" } } } },
     { id: "pr", type: "store", label: "Open PR", adapter: "github", op: "openPullRequest", args: {} },
   ],
-  edges: [{ id: "e1", from: "review", to: "pr", port: "out" }],
+  edges: [{ id: "e1", from: { node: "review", port: "out" }, to: { node: "pr", port: "in" } }],
 } as unknown as Flow
 
 let host: HTMLDivElement

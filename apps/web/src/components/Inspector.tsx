@@ -1,6 +1,6 @@
 import { Spline } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { Edge, FAILURE_OUTPUT, isFailure, manualInputs, portOf, RUN_SOURCE, providerOf, ScriptNode, type Flow, type FlowEdge, type FlowNode, type Issue, type SubflowOutput } from "@fl0/graph"
+import { Edge, FAILURE_OUTPUT, isFailure, manualInputs, RUN_SOURCE, providerOf, ScriptNode, type Flow, type FlowEdge, type FlowNode, type Issue, type SubflowOutput } from "@fl0/graph"
 import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
@@ -367,17 +367,18 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect, subflows }: FormP
   if (tab === "run") return <LastRun />
 
   // As the engine weighs a `when`: `output` is what the source finished with, or { reason, kind } on an error edge.
-  const source = flow.nodes.find(n => n.id === edge.from)
+  const source = flow.nodes.find(n => n.id === edge.from.node)
   const subflowOutputs = outputsById(subflows)
   const output = { schema: isFailure(edge) ? FAILURE_OUTPUT : source && outputSchemaIn({ catalog, subflowOutputs }, source) }
-  const templates = { flow, nodeId: edge.from, catalog, nodes: edgeReads(flow, edge.from), output, subflowOutputs }
+  const templates = { flow, nodeId: edge.from.node, catalog, nodes: edgeReads(flow, edge.from.node), output, subflowOutputs }
   const nodeIds = flow.nodes.map(n => n.id)
   // An edge's ends are node ids, so offer the nodes that exist rather than free text.
   const fields = edgeFields().map(f =>
     f.key === "from" || f.key === "to" ? { ...f, kind: "enum" as const, options: f.key === "from" ? [RUN_SOURCE, ...nodeIds] : nodeIds } : f,
   )
   const commit = (key: string) => (value: unknown) => {
-    update(edge.id, { [key]: value } as Partial<FlowEdge>)
+    const end = key === "from" || key === "to"
+    update(edge.id, { [key]: end ? { ...edge[key], node: value } : value } as Partial<FlowEdge>)
     if (key === "id") onSelect({ kind: "edge", id: value as string })
   }
 
@@ -386,17 +387,18 @@ function EdgeForm({ tab, flow, edge, issues, update, onSelect, subflows }: FormP
       <ItemIssues messages={issues.get("")} />
       {/* The port is the handle the edge was drawn from, so it changes, and a guessed one settles, by redrawing the edge. */}
       <p className="flex items-center gap-1 text-sm">
-        <span>leaves from: <code>{portOf(edge, flow) ?? "?"}</code>{edge.guessed && " (guessed)"}</span>
-        <InfoTip label="Leaves from" text={edge.from === RUN_SOURCE ? RUN_EDGE : descriptionOf(Edge.shape.port)} />
+        <span>leaves from: <code>{edge.from.port}</code>{edge.guessed && " (guessed)"}</span>
+        <InfoTip label="Leaves from" text={edge.from.node === RUN_SOURCE ? RUN_EDGE : descriptionOf(Edge.shape.from.shape.port)} />
       </p>
-      <ItemIssues messages={issues.get("port")} />
+      <ItemIssues messages={issues.get("from.port")} />
+      <ItemIssues messages={issues.get("to.port")} />
       {/* `on` is no longer a field, but validation still refuses a node's old failure edge there. */}
       <ItemIssues messages={issues.get("on")} />
       {fields.map(field => (
         <FieldEditor
           key={field.key}
           field={field}
-          value={(edge as Record<string, unknown>)[field.key]}
+          value={field.key === "from" || field.key === "to" ? edge[field.key].node : (edge as Record<string, unknown>)[field.key]}
           onCommit={commit(field.key)}
           check={field.key === "id" ? v => checkId("edge", v as string, edge.id, flow) : undefined}
           issues={issues.get(field.key)}

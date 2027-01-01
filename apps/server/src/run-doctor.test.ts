@@ -22,7 +22,7 @@ const widgets = Flow.parse({
     { id: "done", type: "end", label: "Done", ...at },
     { id: "red", type: "end", label: "Red", outcome: "failed", reason: "the checks failed", ...at },
   ],
-  edges: [{ id: "s-c", from: "start", to: "checks" }, { id: "c-d", from: "checks", port: "pass", to: "done" }, { id: "c-r", from: "checks", port: "fail", to: "red" }],
+  edges: [{ id: "s-c", from: { node: "start", port: "out" }, to: { node: "checks", port: "in" } }, { id: "c-d", from: { node: "checks", port: "pass" }, to: { node: "done", port: "in" } }, { id: "c-r", from: { node: "checks", port: "fail" }, to: { node: "red", port: "in" } }],
 })
 
 type Started = Partial<Extract<RunEvent, { kind: "run.started" }>>

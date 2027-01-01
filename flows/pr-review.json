@@ -635,175 +635,310 @@
   "edges": [
     {
       "id": "start-read-pr",
-      "from": "start",
-      "to": "read-pr",
-      "port": "out"
+      "from": {
+        "node": "start",
+        "port": "out"
+      },
+      "to": {
+        "node": "read-pr",
+        "port": "in"
+      }
     },
     {
       "id": "read-pr-fetch",
-      "from": "read-pr",
-      "to": "fetch-base",
-      "port": "out"
+      "from": {
+        "node": "read-pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "fetch-base",
+        "port": "in"
+      }
     },
     {
       "id": "fetch-score",
-      "from": "fetch-base",
-      "to": "score",
-      "port": "out"
+      "from": {
+        "node": "fetch-base",
+        "port": "out"
+      },
+      "to": {
+        "node": "score",
+        "port": "in"
+      }
     },
     {
       "id": "review-post",
-      "from": "review",
-      "to": "post-review",
-      "port": "out"
+      "from": {
+        "node": "review",
+        "port": "out"
+      },
+      "to": {
+        "node": "post-review",
+        "port": "in"
+      }
     },
     {
       "id": "post-review-ok",
-      "from": "post-review",
-      "to": "ticket-ok",
-      "port": "out"
+      "from": {
+        "node": "post-review",
+        "port": "out"
+      },
+      "to": {
+        "node": "ticket-ok",
+        "port": "in"
+      }
     },
     {
       "id": "review-pass",
-      "from": "ticket-ok",
-      "to": "code-review",
-      "port": "yes",
+      "from": {
+        "node": "ticket-ok",
+        "port": "yes"
+      },
+      "to": {
+        "node": "code-review",
+        "port": "in"
+      },
       "label": "approved"
     },
     {
       "id": "review-pass-gpt",
-      "from": "ticket-ok",
-      "to": "gpt-review",
-      "port": "yes",
+      "from": {
+        "node": "ticket-ok",
+        "port": "yes"
+      },
+      "to": {
+        "node": "gpt-review",
+        "port": "in"
+      },
       "label": "approved"
     },
     {
       "id": "gpt-post",
-      "from": "gpt-review",
-      "to": "post-gpt",
-      "port": "out"
+      "from": {
+        "node": "gpt-review",
+        "port": "out"
+      },
+      "to": {
+        "node": "post-gpt",
+        "port": "in"
+      }
     },
     {
       "id": "code-post",
-      "from": "code-review",
-      "to": "post-code",
-      "port": "out"
+      "from": {
+        "node": "code-review",
+        "port": "out"
+      },
+      "to": {
+        "node": "post-code",
+        "port": "in"
+      }
     },
     {
       "id": "code-reviews",
-      "from": "post-code",
-      "to": "reviews",
-      "port": "out"
+      "from": {
+        "node": "post-code",
+        "port": "out"
+      },
+      "to": {
+        "node": "reviews",
+        "port": "in"
+      }
     },
     {
       "id": "gpt-reviews",
-      "from": "post-gpt",
-      "to": "reviews",
-      "port": "out"
+      "from": {
+        "node": "post-gpt",
+        "port": "out"
+      },
+      "to": {
+        "node": "reviews",
+        "port": "in"
+      }
     },
     {
       "id": "reviews-pass",
-      "from": "reviews",
-      "to": "scope",
-      "port": "yes",
+      "from": {
+        "node": "reviews",
+        "port": "yes"
+      },
+      "to": {
+        "node": "scope",
+        "port": "in"
+      },
       "label": "approved"
     },
     {
       "id": "browser-shots",
-      "from": "browser-review",
-      "to": "shots",
-      "port": "out"
+      "from": {
+        "node": "browser-review",
+        "port": "out"
+      },
+      "to": {
+        "node": "shots",
+        "port": "in"
+      }
     },
     {
       "id": "shots-post",
-      "from": "shots",
-      "to": "post-browser",
-      "port": "out"
+      "from": {
+        "node": "shots",
+        "port": "out"
+      },
+      "to": {
+        "node": "post-browser",
+        "port": "in"
+      }
     },
     {
       "id": "score-model",
-      "from": "score",
-      "to": "model",
-      "port": "out"
+      "from": {
+        "node": "score",
+        "port": "out"
+      },
+      "to": {
+        "node": "model",
+        "port": "in"
+      }
     },
     {
       "id": "model-review",
-      "from": "model",
-      "to": "review",
-      "port": "out"
+      "from": {
+        "node": "model",
+        "port": "out"
+      },
+      "to": {
+        "node": "review",
+        "port": "in"
+      }
     },
     {
       "id": "scope-web",
-      "from": "scope",
-      "to": "web",
-      "port": "out"
+      "from": {
+        "node": "scope",
+        "port": "out"
+      },
+      "to": {
+        "node": "web",
+        "port": "in"
+      }
     },
     {
       "id": "web-yes",
-      "from": "web",
-      "to": "browser-review",
-      "port": "yes",
+      "from": {
+        "node": "web",
+        "port": "yes"
+      },
+      "to": {
+        "node": "browser-review",
+        "port": "in"
+      },
       "label": "yes"
     },
     {
       "id": "review-changes",
-      "from": "ticket-ok",
-      "to": "result",
-      "port": "no",
+      "from": {
+        "node": "ticket-ok",
+        "port": "no"
+      },
+      "to": {
+        "node": "result",
+        "port": "in"
+      },
       "label": "changes"
     },
     {
       "id": "reviews-changes",
-      "from": "reviews",
-      "to": "result",
-      "port": "no",
+      "from": {
+        "node": "reviews",
+        "port": "no"
+      },
+      "to": {
+        "node": "result",
+        "port": "in"
+      },
       "label": "changes"
     },
     {
       "id": "web-no",
-      "from": "web",
-      "to": "result",
-      "port": "no",
+      "from": {
+        "node": "web",
+        "port": "no"
+      },
+      "to": {
+        "node": "result",
+        "port": "in"
+      },
       "label": "no"
     },
     {
       "id": "post-browser-ok",
-      "from": "post-browser",
-      "to": "browser-ok",
-      "port": "out"
+      "from": {
+        "node": "post-browser",
+        "port": "out"
+      },
+      "to": {
+        "node": "browser-ok",
+        "port": "in"
+      }
     },
     {
       "id": "browser-pass",
-      "from": "browser-ok",
-      "to": "result",
-      "port": "yes",
+      "from": {
+        "node": "browser-ok",
+        "port": "yes"
+      },
+      "to": {
+        "node": "result",
+        "port": "in"
+      },
       "label": "approved"
     },
     {
       "id": "browser-changes",
-      "from": "browser-ok",
-      "to": "result",
-      "port": "no",
+      "from": {
+        "node": "browser-ok",
+        "port": "no"
+      },
+      "to": {
+        "node": "result",
+        "port": "in"
+      },
       "label": "changes"
     },
     {
       "id": "result-passed",
-      "from": "result",
-      "to": "passed",
-      "port": "yes"
+      "from": {
+        "node": "result",
+        "port": "yes"
+      },
+      "to": {
+        "node": "passed",
+        "port": "in"
+      }
     },
     {
       "id": "passed-yes",
-      "from": "passed",
-      "to": "end-approved",
-      "port": "yes",
+      "from": {
+        "node": "passed",
+        "port": "yes"
+      },
+      "to": {
+        "node": "end-approved",
+        "port": "in"
+      },
       "label": "approved"
     },
     {
       "id": "passed-no",
-      "from": "passed",
-      "to": "end-changes",
-      "port": "no",
+      "from": {
+        "node": "passed",
+        "port": "no"
+      },
+      "to": {
+        "node": "end-changes",
+        "port": "in"
+      },
       "label": "changes"
     }
   ],

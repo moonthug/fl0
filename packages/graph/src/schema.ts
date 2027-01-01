@@ -413,20 +413,23 @@ export const Node = z.discriminatedUnion("type", [
 
 // `when` is JSONata, evaluated against the run context plus `output`: the source node's output, or { reason, kind } on the run's error edge.
 // `edges.<id>.traversals` counts how often each edge was taken, so a loop can branch off before its maxTraversals fails the run.
-// `port` is the one the edge leaves from; the first migration fills it in for a Flow saved before ports.
+// Both ends name their port (ADR 0035).
 export const Edge = z.object({
   id: Id.meta(fieldHelp([
     "The edge's id, unique in the Flow: lowercase letters, digits and dashes, starting with a letter.",
     "A `when` reads how often it was taken as ``edges.`retry-build`.traversals``; backticks, since JSONata reads a dash as minus.",
   ], ["retry-build"])),
-  from: z.string().meta(fieldHelp([
-    "The id of the node the edge leaves, or `run` for the run's error edge.",
-  ])),
-  to: z.string().meta(fieldHelp(["The id of the node the edge leads to."])),
-  port: z.string().optional().meta(fieldHelp([
-    "Which of its source's ways out the edge leaves on, set by the handle it was drawn from: a gate's `pass` or `fail`, a decision's `yes` or `no`, or the case a switch takes, a human node's `answered` or `timeout`, or `out`.",
-    "To move it, draw the edge again from the other handle.",
-  ])),
+  from: z.object({
+    node: z.string().meta(fieldHelp(["The id of the node the edge leaves, or `run` for the run's error edge."])),
+    port: z.string().meta(fieldHelp([
+      "Which of its source's ways out the edge leaves on, set by the handle it was drawn from: a gate's `pass` or `fail`, a decision's `yes` or `no`, or the case a switch takes, a human node's `answered` or `timeout`, or `out`. The run's is `error`.",
+      "To move it, draw the edge again from the other handle.",
+    ])),
+  }),
+  to: z.object({
+    node: z.string().meta(fieldHelp(["The id of the node the edge leads to."])),
+    port: z.string().meta(fieldHelp(["Which of its target's ways in the edge arrives on: `in`, the only one there is. A trigger has none."])),
+  }),
   // Kept only on a node's old failure edge, so validation can refuse it by name: no node has an error port.
   on: z.literal("failure").optional(),
   // Saved, so a guessed port stays warned of until someone sets it by hand.
@@ -611,6 +614,14 @@ export const PORTS: Record<NodeType, readonly Port[]> = {
 // The run's one way out, so its kind is out; the id says it is for errors.
 export const RUN_PORTS: readonly Port[] = [{ id: "error", kind: "out", label: "error" }]
 
+// The one way into a node.
+export const IN_PORT = "in"
+
+// A node's in ports: a trigger starts a run, so nothing leads into it.
+export function inPortsOf({ type }: Pick<PortSource, "type">): readonly string[] {
+  return type === "trigger" ? [] : [IN_PORT]
+}
+
 // What a node's ports depend on: its type and, for a decision, whether it is a switch.
 export type PortSource = { type: NodeType; mode?: DecisionMode; cases?: readonly { id: string }[] }
 
@@ -625,29 +636,6 @@ export function portsOf(node: PortSource): readonly Port[] {
   return [...(node.cases ?? []).map(c => c.id), OTHERWISE].map(id => ({ id, kind: "branch", label: id }))
 }
 
-// An edge's port, with its source's default filled in; undefined when the source is unknown or has no ports.
-export function portOf(edge: Pick<FlowEdge, "from" | "port">, flow: Pick<Flow, "nodes">): string | undefined {
-  if (edge.port !== undefined) return edge.port
-  if (edge.from === RUN_SOURCE) return RUN_PORTS[0]!.id
-  const node = flow.nodes.find(n => n.id === edge.from)
-
-  return node && portsOf(node)[0]?.id
-}
-
-// The ways a decision's `when` tests for false; spacing may vary only where JSONata allows it.
-export const NO_WHEN = /^\s*(?:output\s*=\s*false|not\s+output|\$not\s*\(\s*output\s*\))\s*$/
-
-// A decision's no edge: on its no port or, with none, a `when` that tests for false or, with neither, labelled "no".
-export function isNoEdge(edge: Pick<FlowEdge, "when" | "label" | "port">): boolean {
-  if (edge.port !== undefined) return edge.port === "no"
-  if (edge.when !== undefined) return NO_WHEN.test(edge.when)
-
-  return edge.label?.trim().toLowerCase() === "no"
-}
-
-// An edge as stored in a version that no longer parses keeps its old `on` and has no port, so the checks read that too.
-type EdgeKind = Pick<FlowEdge, "from" | "port"> & { on?: string }
-
-// The run's error edge, or an old failure edge; a run edge with no port is on error, its only one.
-export const isFailure = (edge: EdgeKind): boolean =>
-  edge.port === undefined ? edge.from === RUN_SOURCE || edge.on === "failure" : edge.port === "error"
+// The run's error edge, or a node's old failure edge, which only a version that no longer validates still has.
+export const isFailure = (edge: Pick<FlowEdge, "from" | "on">): boolean =>
+  edge.on === "failure" || (edge.from.node === RUN_SOURCE && edge.from.port === "error")

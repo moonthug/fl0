@@ -26,7 +26,7 @@ const flow = Flow.parse({
     { id: "check", type: "gate", shell: "bash", script: "make test", ...at },
     { id: "plain", type: "script", cmd: ["pnpm", "test"], ...at },
   ],
-  edges: [{ id: "a", from: "start", to: "push" }],
+  edges: [{ id: "a", from: { node: "start", port: "out" }, to: { node: "push", port: "in" } }],
 })
 
 let draft: FlowDraft

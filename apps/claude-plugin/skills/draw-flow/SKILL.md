@@ -49,10 +49,10 @@ Every Node has `type`, `id` (the same rule as the Flow's id, and never `run`), `
 
 ## Edges
 
-An Edge is `{ "id", "from", "port", "to" }`: `from` and `to` are Node ids, and `port` is the Port of the `from` Node it leaves on.
+An Edge is `{ "id", "from": { "node", "port" }, "to": { "node", "port" } }`: each `node` is a Node id, `from.port` is the Port it leaves on (the table above), and `to.port` is always `in`, the one way into every Node but a trigger.
 
 - Every Node but an End needs an Edge out, and every branch closes on an End. Give each Port of a gate, decision and human Node an Edge, so no outcome is left without a way on.
-- No Node has an error Port. When a Node fails after its retries, or the Run's budget is spent, the Run takes its one error Edge: `{ "id": "on-error", "from": "run", "port": "error", "to": "failed" }`, where `run` is a reserved source and not a Node. Add it, to an End with outcome `failed`.
+- No Node has an error Port. When a Node fails after its retries, or the Run's budget is spent, the Run takes its one error Edge: `{ "id": "on-error", "from": { "node": "run", "port": "error" }, "to": { "node": "failed", "port": "in" } }`, where `run` is a reserved source and not a Node. Add it, to an End with outcome `failed`.
 - An Edge that goes back to an earlier Node makes a loop, and needs `"maxTraversals": 3` (or another limit) so the loop ends.
 - `when` is optional: a JSONata condition on top of the Port, reading the `from` Node's result as `output`.
 
@@ -97,13 +97,13 @@ Text fields (an agent's `prompt`, a human's `question`, a script's `cmd` parts, 
     { "type": "end", "id": "failed", "label": "Failed", "outcome": "failed", "reason": "{{run.failure.reason}}", "x": 1040, "y": 320 }
   ],
   "edges": [
-    { "id": "new-bug-triage", "from": "new-bug", "port": "out", "to": "triage" },
-    { "id": "triage-is-clear", "from": "triage", "port": "out", "to": "is-clear" },
-    { "id": "is-clear-yes", "from": "is-clear", "port": "yes", "to": "triaged" },
-    { "id": "is-clear-no", "from": "is-clear", "port": "no", "to": "ask" },
-    { "id": "ask-answered", "from": "ask", "port": "answered", "to": "triaged" },
-    { "id": "ask-timeout", "from": "ask", "port": "timeout", "to": "unanswered" },
-    { "id": "on-error", "from": "run", "port": "error", "to": "failed" }
+    { "id": "new-bug-triage", "from": { "node": "new-bug", "port": "out" }, "to": { "node": "triage", "port": "in" } },
+    { "id": "triage-is-clear", "from": { "node": "triage", "port": "out" }, "to": { "node": "is-clear", "port": "in" } },
+    { "id": "is-clear-yes", "from": { "node": "is-clear", "port": "yes" }, "to": { "node": "triaged", "port": "in" } },
+    { "id": "is-clear-no", "from": { "node": "is-clear", "port": "no" }, "to": { "node": "ask", "port": "in" } },
+    { "id": "ask-answered", "from": { "node": "ask", "port": "answered" }, "to": { "node": "triaged", "port": "in" } },
+    { "id": "ask-timeout", "from": { "node": "ask", "port": "timeout" }, "to": { "node": "unanswered", "port": "in" } },
+    { "id": "on-error", "from": { "node": "run", "port": "error" }, "to": { "node": "failed", "port": "in" } }
   ]
 }
 ```

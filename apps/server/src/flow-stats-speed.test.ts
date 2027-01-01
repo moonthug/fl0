@@ -18,7 +18,7 @@ it("gives the stats of 1,000 Runs in under 50ms", { timeout: 120_000 }, async ()
     writeFileSync(join(dir, `${id}.json`), formatFlow(Flow.parse({
       id, name: `Flow ${i}`, version: 1, policy: { budgetUsd: 5 },
       nodes: [{ type: "trigger", id: "start", label: "Go", source: i ? "manual" : "cron", ...(i ? {} : { cron: "0 9 * * *" }), x: 0, y: 0 }, { type: "end", id: "done", label: "Done", x: 200, y: 0 }],
-      edges: [{ id: "start-done", from: "start", to: "done" }],
+      edges: [{ id: "start-done", from: { node: "start", port: "out" }, to: { node: "done", port: "in" } }],
     })))
   }
   const statuses = ["succeeded", "failed", "stuck", "stopped"] as const

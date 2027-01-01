@@ -12,8 +12,8 @@ export const bugFix = (over: Partial<Flow> = {}): Flow => Flow.parse({
     { id: "review", type: "agent", label: "Review", prompt: "Review the fix.\nCheck the tests.\nApprove it.", output: {}, x: 600, y: 0 },
   ] as Flow["nodes"],
   edges: [
-    { id: "triage-lint", from: "triage", to: "lint" },
-    { id: "lint-review", from: "lint", to: "review" },
+    { id: "triage-lint", from: { node: "triage", port: "out" }, to: { node: "lint", port: "in" } },
+    { id: "lint-review", from: { node: "lint", port: "out" }, to: { node: "review", port: "in" } },
   ],
   ...over,
 })
@@ -29,6 +29,6 @@ export const bugFixNext = (): Flow => {
       { ...before.nodes[2]!, prompt: "Review the fix.\nCheck every test.\nApprove it.\nOr give up." } as Flow["nodes"][number],
       { id: "give-up", type: "end", label: "Give up", outcome: "failed", x: 600, y: 200 } as Flow["nodes"][number],
     ],
-    edges: [{ id: "triage-review", from: "triage", to: "review" }, { id: "review-give-up", from: "review", to: "give-up" }],
+    edges: [{ id: "triage-review", from: { node: "triage", port: "out" }, to: { node: "review", port: "in" } }, { id: "review-give-up", from: { node: "review", port: "out" }, to: { node: "give-up", port: "in" } }],
   })
 }

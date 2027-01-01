@@ -21,7 +21,7 @@ function flow(nodes: unknown[], edges: unknown[], policy: Record<string, unknown
 // start → n1 → n2 → … → n<count>, each a script.
 function chain(count: number) {
   const nodes = Array.from({ length: count }, (_, i) => ({ id: `n${i + 1}`, type: "script", label: `N${i + 1}`, cmd: ["true"], ...at }))
-  const edges = nodes.map((n, i) => ({ id: `e${i}`, from: i === 0 ? "start" : `n${i}`, to: n.id }))
+  const edges = nodes.map((n, i) => ({ id: `e${i}`, from: { node: i === 0 ? "start" : `n${i}`, port: "out" }, to: { node: n.id, port: "in" } }))
 
   return { nodes, edges }
 }
@@ -75,7 +75,7 @@ describe("a Run's limits", () => {
   })
 
   const failing = { script: { run: async (): Promise<NodeResult> => ({ kind: "failed", reason: "flaky", cause: "script" }) } }
-  const flaky = flow([{ id: "build", type: "script", label: "Build", cmd: ["false"], retry: { maxAttempts: 2, on: ["script"] }, ...at }], [{ id: "s-b", from: "start", to: "build" }])
+  const flaky = flow([{ id: "build", type: "script", label: "Build", cmd: ["false"], retry: { maxAttempts: 2, on: ["script"] }, ...at }], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }])
 
   it("tries a Node as often as an override of its maxAttempts says", async () => {
     const e = engine(failing)
@@ -99,7 +99,7 @@ describe("a Run's limits", () => {
   it("retries a Node with no retry policy on its own failures when an override gives it attempts", async () => {
     // The executor names no cause, so the failure gets the Node type's own: script.
     const e = engine({ script: { run: async (): Promise<NodeResult> => ({ kind: "failed", reason: "flaky" }) } })
-    const runId = e.start(flow([{ id: "check", type: "script", label: "Check", cmd: ["false"], ...at }], [{ id: "s-c", from: "start", to: "check" }]), {})
+    const runId = e.start(flow([{ id: "check", type: "script", label: "Check", cmd: ["false"], ...at }], [{ id: "s-c", from: { node: "start", port: "out" }, to: { node: "check", port: "in" } }]), {})
     log.append(limits(runId, { nodes: { check: { maxAttempts: 3 } } }))
 
     await e.run(runId)
@@ -109,7 +109,7 @@ describe("a Run's limits", () => {
 
   describe("handed to the agent executor", () => {
     const build = { id: "build", type: "agent", label: "Build", prompt: "go", output: schema, budgetUsd: 1, ...at }
-    const agentFlow = flow([build], [{ id: "s-b", from: "start", to: "build" }], { budgetUsd: 5 })
+    const agentFlow = flow([build], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }], { budgetUsd: 5 })
 
     function recording() {
       const handed: { node: FlowNode; ctx: RunContext }[] = []
@@ -151,7 +151,7 @@ describe("RunState limits", () => {
   const f = flow([
     { id: "build", type: "agent", label: "Build", prompt: "go", output: schema, budgetUsd: 1, retry: { maxAttempts: 2 }, ...at },
     { id: "check", type: "script", label: "Check", cmd: ["true"], ...at },
-  ], [{ id: "s-b", from: "start", to: "build" }, { id: "b-c", from: "build", to: "check" }], { budgetUsd: 2 })
+  ], [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "b-c", from: { node: "build", port: "out" }, to: { node: "check", port: "in" } }], { budgetUsd: 2 })
   const stamp = (events: RunEvent[]) => events.map((e, i) => ({ ...e, seq: i + 1, at: "" }))
 
   it("are the Flow's without a run.limits event", () => {

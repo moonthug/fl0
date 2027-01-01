@@ -29,9 +29,9 @@ const ask = Flow.parse({
     { type: "script", id: "late", label: "Late", cmd: ["node", "-e", "0"], x: 400, y: 100 },
   ],
   edges: [
-    { id: "start-ask", from: "start", to: "ask" },
-    { id: "ask-next", from: "ask", to: "next" },
-    { id: "ask-late", from: "ask", to: "late", on: "timeout" },
+    { id: "start-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } },
+    { id: "ask-next", from: { node: "ask", port: "answered" }, to: { node: "next", port: "in" } },
+    { id: "ask-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } },
   ],
 })
 
@@ -242,7 +242,7 @@ describe("fl0 watch with runs waiting on a person", () => {
         { type: "trigger", id: "start", label: "Ready", source: "adapter", adapter: "stub", event: "issue.ready", config: {}, overlap: "cancelRunning", x: 0, y: 0 },
         { type: "script", id: "work", label: "Work", cmd: ["node", "-e", "setTimeout(() => {}, 3000)"], x: 200, y: 0 },
       ],
-      edges: [{ id: "start-work", from: "start", to: "work" }],
+      edges: [{ id: "start-work", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }],
     })
     const w = await watch("watch:w", { flow: busy })
     w.fire("FL0-1")
@@ -344,9 +344,9 @@ describe("fl0 watch with runs waiting on a person", () => {
     const filed = {
       ...ask,
       nodes: [...ask.nodes, { type: "end", id: "done", label: "Done", x: 600, y: 0 }],
-      edges: [...ask.edges, { id: "next-done", from: "next", to: "done" }, { id: "late-done", from: "late", to: "done" }],
+      edges: [...ask.edges, { id: "next-done", from: { node: "next", port: "out" }, to: { node: "done", port: "in" } }, { id: "late-done", from: { node: "late", port: "out" }, to: { node: "done", port: "in" } }],
     }
-    const answeredGoesLate = { edges: filed.edges.map(e => (e.id === "ask-next" ? { ...e, to: "late" } : e)) }
+    const answeredGoesLate = { edges: filed.edges.map(e => (e.id === "ask-next" ? { ...e, to: { node: "late", port: "in" } } : e)) }
     const shipped = () => join(dir, "shipped")
     const folder = () => new FlowFolder(shipped(), () => [], { stub: stubAdapter() })
     const ship = async (flow: unknown) => {

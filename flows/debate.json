@@ -172,63 +172,108 @@
   "edges": [
     {
       "id": "open",
-      "from": "start",
-      "to": "proposer",
-      "port": "out"
+      "from": {
+        "node": "start",
+        "port": "out"
+      },
+      "to": {
+        "node": "proposer",
+        "port": "in"
+      }
     },
     {
       "id": "propose",
-      "from": "proposer",
-      "to": "critic",
-      "port": "out"
+      "from": {
+        "node": "proposer",
+        "port": "out"
+      },
+      "to": {
+        "node": "critic",
+        "port": "in"
+      }
     },
     {
       "id": "challenge",
-      "from": "critic",
-      "to": "judge",
-      "port": "out"
+      "from": {
+        "node": "critic",
+        "port": "out"
+      },
+      "to": {
+        "node": "judge",
+        "port": "in"
+      }
     },
     {
       "id": "agreed",
-      "from": "judge",
-      "to": "end-agreed",
-      "port": "yes",
+      "from": {
+        "node": "judge",
+        "port": "yes"
+      },
+      "to": {
+        "node": "end-agreed",
+        "port": "in"
+      },
       "label": "settled"
     },
     {
       "id": "reply",
-      "from": "judge",
-      "to": "proposer",
-      "port": "no",
+      "from": {
+        "node": "judge",
+        "port": "no"
+      },
+      "to": {
+        "node": "proposer",
+        "port": "in"
+      },
       "when": "edges.reply.traversals < 3",
       "maxTraversals": 3,
       "label": "still disputed"
     },
     {
       "id": "deadlock",
-      "from": "judge",
-      "to": "settle",
-      "port": "no",
+      "from": {
+        "node": "judge",
+        "port": "no"
+      },
+      "to": {
+        "node": "settle",
+        "port": "in"
+      },
       "when": "edges.reply.traversals >= 3",
       "label": "out of rounds"
     },
     {
       "id": "settled",
-      "from": "settle",
-      "to": "end-settled",
-      "port": "answered"
+      "from": {
+        "node": "settle",
+        "port": "answered"
+      },
+      "to": {
+        "node": "end-settled",
+        "port": "in"
+      }
     },
     {
       "id": "unsettled",
-      "from": "settle",
-      "to": "end-open",
-      "port": "timeout"
+      "from": {
+        "node": "settle",
+        "port": "timeout"
+      },
+      "to": {
+        "node": "end-open",
+        "port": "in"
+      }
     },
     {
       "id": "stopped",
-      "from": "run",
-      "to": "end-error",
-      "port": "error"
+      "from": {
+        "node": "run",
+        "port": "error"
+      },
+      "to": {
+        "node": "end-error",
+        "port": "in"
+      }
     }
   ]
 }

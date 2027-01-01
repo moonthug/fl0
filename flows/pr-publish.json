@@ -178,39 +178,69 @@
   "edges": [
     {
       "id": "start-committer",
-      "from": "start",
-      "to": "committer",
-      "port": "out"
+      "from": {
+        "node": "start",
+        "port": "out"
+      },
+      "to": {
+        "node": "committer",
+        "port": "in"
+      }
     },
     {
       "id": "committer-publish",
-      "from": "committer",
-      "to": "publish",
-      "port": "out"
+      "from": {
+        "node": "committer",
+        "port": "out"
+      },
+      "to": {
+        "node": "publish",
+        "port": "in"
+      }
     },
     {
       "id": "publish-push",
-      "from": "publish",
-      "to": "push",
-      "port": "out"
+      "from": {
+        "node": "publish",
+        "port": "out"
+      },
+      "to": {
+        "node": "push",
+        "port": "in"
+      }
     },
     {
       "id": "push-pr",
-      "from": "push",
-      "to": "pr",
-      "port": "out"
+      "from": {
+        "node": "push",
+        "port": "out"
+      },
+      "to": {
+        "node": "pr",
+        "port": "in"
+      }
     },
     {
       "id": "pr-reply-fixed",
-      "from": "pr",
-      "to": "reply-fixed",
-      "port": "out"
+      "from": {
+        "node": "pr",
+        "port": "out"
+      },
+      "to": {
+        "node": "reply-fixed",
+        "port": "in"
+      }
     },
     {
       "id": "reply-fixed-end-published",
-      "from": "reply-fixed",
-      "to": "end-published",
-      "port": "out"
+      "from": {
+        "node": "reply-fixed",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-published",
+        "port": "in"
+      }
     }
   ],
   "format": 3

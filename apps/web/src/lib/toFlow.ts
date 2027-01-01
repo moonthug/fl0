@@ -1,6 +1,6 @@
 import type { DiffState } from "./versions.ts"
 import { MarkerType, type Edge, type Node } from "@xyflow/react"
-import { isSwitch, portsOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type PortKind, type SubflowOutput } from "@fl0/graph"
+import { IN_PORT, isSwitch, portsOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type PortKind, type SubflowOutput } from "@fl0/graph"
 import { BEND_RADIUS } from "../edges/bendPath.ts"
 import { backRoutes } from "../edges/backRoute.ts"
 import type { Point } from "../edges/bendPath.ts"
@@ -70,14 +70,14 @@ export function toFlow(
   // Worked out from positions on every draw, so the no port follows its target as nodes move.
   const handles = (edge: FlowEdge): Pick<Edge, "sourceHandle" | "targetHandle"> => {
     // Every edge enters on the left, one that runs back and the run's failure edge included.
-    const targetHandle = "in"
-    if (edge.from === RUN_SOURCE) return { targetHandle }
-    const from = byId.get(edge.from)
+    const targetHandle = IN_PORT
+    if (edge.from.node === RUN_SOURCE) return { targetHandle }
+    const from = byId.get(edge.from.node)
     const port = drawnPort(edge, flow)
-    const back = runsBack(edge.from, edge.to)
+    const back = runsBack(edge.from.node, edge.to.node)
     if (!from || port === undefined) return { targetHandle }
-    if (from.type === "decision" && !isSwitch(from) && port === "no" && edge.from !== edge.to) {
-      const to = byId.get(edge.to)
+    if (from.type === "decision" && !isSwitch(from) && port === "no" && edge.from.node !== edge.to.node) {
+      const to = byId.get(edge.to.node)
       // A no target in the decision's own column sits above or below it, even when snapping has nudged it left.
       const noLoop = back && to !== undefined && to.x + sizeOf(to).width / 2 < from.x
       if (noLoop || !to) return { sourceHandle: "no", targetHandle }
@@ -90,7 +90,7 @@ export function toFlow(
   const limited = new Map<string, string[]>()
   for (const edge of flow.edges) {
     const handle = edge.maxTraversals ? handles(edge).sourceHandle : undefined
-    if (handle) limited.set(edge.from, [...(limited.get(edge.from) ?? []), handle])
+    if (handle) limited.set(edge.from.node, [...(limited.get(edge.from.node) ?? []), handle])
   }
 
   const steps: StepNode[] = flow.nodes.map(node => ({
@@ -104,9 +104,9 @@ export function toFlow(
 
   // Under the Nodes it passes, as a line straight from the marker would cut through the ones beside the trigger.
   const routeOf = (edge: FlowEdge): RunRoute | undefined => {
-    const to = byId.get(edge.to)
-    if (edge.from !== RUN_SOURCE || !marker || !to) return undefined
-    const looped = new Set(flow.edges.filter(e => e.from === e.to).map(e => e.from))
+    const to = byId.get(edge.to.node)
+    if (edge.from.node !== RUN_SOURCE || !marker || !to) return undefined
+    const looped = new Set(flow.edges.filter(e => e.from.node === e.to.node).map(e => e.from.node))
     const boxes = new Map(flow.nodes.map(n => [n.id, { x: n.x, y: topOf(n), ...sizeOf(n), loop: looped.has(n.id) }]))
 
     return runRoute(marker.position, boxes.get(to.id)!, [...boxes.values()], Math.max(...[...rounds.values()].flat().map(p => p.y)))
@@ -118,18 +118,18 @@ export function toFlow(
   for (const node of flow.nodes.filter(isSwitch)) {
     const order = portsOf(node).map(p => p.id)
     const back = flow.edges
-      .filter(e => e.from === node.id && !e.points?.length && byId.has(e.to) && runsBack(e.from, e.to))
+      .filter(e => e.from.node === node.id && !e.points?.length && byId.has(e.to.node) && runsBack(e.from.node, e.to.node))
       .sort((a, b) => order.indexOf(drawnPort(a, flow)!) - order.indexOf(drawnPort(b, flow)!))
     if (!back.length) continue
-    const routes = backRoutes(boxOf(node), back.map(e => ({ y: handleAt(node, drawnPort(e, flow)!).y, to: boxOf(byId.get(e.to)!) })), flow.nodes.map(boxOf))
+    const routes = backRoutes(boxOf(node), back.map(e => ({ y: handleAt(node, drawnPort(e, flow)!).y, to: boxOf(byId.get(e.to.node)!) })), flow.nodes.map(boxOf))
     back.forEach((e, i) => rounds.set(e.id, routes[i]!))
   }
   const pointsOf = (edge: FlowEdge) => (edge.points?.length ? edge.points : rounds.get(edge.id))
 
   // The run's one port is out by kind, but its edge is the failure path; every other edge is styled by its port's kind.
   const kindOf = (edge: FlowEdge): PortKind | "failure" | undefined => {
-    if (edge.from === RUN_SOURCE) return "failure"
-    const from = byId.get(edge.from)
+    if (edge.from.node === RUN_SOURCE) return "failure"
+    const from = byId.get(edge.from.node)
     const port = drawnPort(edge, flow)
 
     return from && portsOf(from).find(p => p.id === port)?.kind
@@ -137,7 +137,7 @@ export function toFlow(
 
   // The port's name sits by its handle, so an edge label saying it again is left off.
   const repeatsPort = (edge: FlowEdge): boolean => {
-    const from = byId.get(edge.from)
+    const from = byId.get(edge.from.node)
     const port = drawnPort(edge, flow)
     const name = from && portsOf(from).find(p => p.id === port)?.label
     const label = edge.label?.toLowerCase()
@@ -155,12 +155,12 @@ export function toFlow(
   const edges: Edge[] = flow.edges.map((edge): Edge => {
     const route = edge.points?.length ? undefined : routeOf(edge)
     // Bend points win over all; a self-loop routes under its node (see LoopEdge), so its label clears the node's title.
-    const type = pointsOf(edge) ? "bend" : route ? "run" : edge.from === edge.to ? "loop" : "smoothstep"
+    const type = pointsOf(edge) ? "bend" : route ? "run" : edge.from.node === edge.to.node ? "loop" : "smoothstep"
 
     return {
       id: edge.id,
-      source: edge.from,
-      target: edge.to,
+      source: edge.from.node,
+      target: edge.to.node,
       // Backward edges (retry loops) leave underneath, so they don't sit on top of the forward edge.
       ...handles(edge),
       type,

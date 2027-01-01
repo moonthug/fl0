@@ -19,7 +19,7 @@ const example = (says: string, version = 0, ms = 0) => ({
     { type: "script", id: "work", label: "Work", cmd: ["node", "-e", `setTimeout(() => console.log(${JSON.stringify(says)}), ${ms})`], x: 200, y: 0 },
     { type: "end", id: "done", label: "Done", x: 400, y: 0 },
   ],
-  edges: [{ id: "start-work", from: "start", to: "work" }, { id: "work-done", from: "work", to: "done" }],
+  edges: [{ id: "start-work", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }, { id: "work-done", from: { node: "work", port: "out" }, to: { node: "done", port: "in" } }],
 })
 
 describe("fl0 watch on an engine, with the Flow saved while it watches", () => {

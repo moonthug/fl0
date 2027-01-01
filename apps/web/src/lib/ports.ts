@@ -1,4 +1,4 @@
-import { isSwitch, portOf, portsOf, type Flow, type FlowEdge, type PortKind, type PortSource } from "@fl0/graph"
+import { isSwitch, portsOf, type Flow, type FlowEdge, type PortKind, type PortSource } from "@fl0/graph"
 
 // React Flow needs handle ids unique on a node, so the decision's second no handle, at its top, has its own id.
 export const NO_TOP = "no-top"
@@ -28,9 +28,8 @@ export function handleClass(kind: PortKind): string {
 }
 
 // The port the canvas draws an edge on: its own when its source has it, else the source's default, so a mismatched edge stays drawn and selectable while validation flags it.
-export function drawnPort(edge: Pick<FlowEdge, "from" | "port">, flow: Pick<Flow, "nodes">): string | undefined {
-  const port = portOf(edge, flow)
-  const from = flow.nodes.find(n => n.id === edge.from)
+export function drawnPort({ from: { node, port } }: Pick<FlowEdge, "from">, flow: Pick<Flow, "nodes">): string | undefined {
+  const from = flow.nodes.find(n => n.id === node)
   if (!from) return port
   const ports = portsOf(from)
 

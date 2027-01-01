@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { outputSchemaOf } from "./references.ts"
-import { Flow, portOf, portsOf } from "./schema.ts"
+import { Flow, portsOf } from "./schema.ts"
 import { validateFlow } from "./validate.ts"
 
 const at = { x: 0, y: 0 }
@@ -14,7 +14,7 @@ function flow(cases: unknown[] = CASES, ports = ["good", "retry", "otherwise"]) 
       { id: "verdict", type: "decision", label: "Verdict", mode: "switch", cases, ...at },
       { id: "end", type: "end", label: "End", ...at },
     ],
-    edges: [{ id: "s-v", from: "start", to: "verdict", port: "out" }, ...ports.map(port => ({ id: `v-${port}`, from: "verdict", to: "end", port }))],
+    edges: [{ id: "s-v", from: { node: "start", port: "out" }, to: { node: "verdict", port: "in" } }, ...ports.map(port => ({ id: `v-${port}`, from: { node: "verdict", port: port }, to: { node: "end", port: "in" } }))],
   }
 }
 
@@ -31,10 +31,6 @@ describe("a switch", () => {
 
   it("leaves a boolean and a judge on yes and no, whatever cases they still hold", () => {
     for (const mode of ["expr", "judge"] as const) expect(portsOf({ type: "decision", mode, cases: CASES }).map(p => p.id)).toEqual(["yes", "no"])
-  })
-
-  it("defaults an edge with no port to its first case", () => {
-    expect(portOf({ from: "verdict" }, Flow.parse(flow()))).toBe("good")
   })
 
   it("validates with an edge on every way out", () => {

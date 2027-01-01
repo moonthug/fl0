@@ -14,7 +14,7 @@ const open: Flow = { ...emptyFlow(), id: "a", name: "A", version: 3, nodes: [dra
 const proposed: Flow = {
   ...emptyFlow(), id: "pr-tests", name: "PR tests",
   nodes: [draftNode("trigger", "pr"), draftNode("script", "test"), draftNode("end", "done")],
-  edges: [{ id: "pr-test", from: "pr", to: "test", port: "out" }, { id: "test-done", from: "test", to: "done", port: "out" }],
+  edges: [{ id: "pr-test", from: { node: "pr", port: "out" }, to: { node: "test", port: "in" } }, { id: "test-done", from: { node: "test", port: "out" }, to: { node: "done", port: "in" } }],
 }
 
 // One stream per request, fed by the test: push events, then end it.

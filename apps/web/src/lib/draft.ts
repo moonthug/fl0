@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { FLOW_FORMAT, isSwitch, Node, portsOf, RUN_SOURCE, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
+import { FLOW_FORMAT, IN_PORT, isSwitch, Node, portsOf, RUN_SOURCE, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
 import { portOfHandle } from "./ports.ts"
 import { typeName } from "../nodes/typeName.ts"
 
@@ -62,17 +62,17 @@ const BRANCH_LABELLED: NodeType[] = ["decision", "gate"]
 export function newEdge(flow: Flow, from: string, to: string, handle?: string | null): Edge {
   const id = uniqueId(`${from}-${to}`, flow.edges.map(e => e.id))
   // The run has only an error port, so an edge drawn from its marker leaves on it.
-  if (from === RUN_SOURCE) return { id, from, to, port: "error" }
+  const edge = (port: string): Edge => ({ id, from: { node: from, port }, to: { node: to, port: IN_PORT } })
+  if (from === RUN_SOURCE) return edge("error")
   const source = flow.nodes.find(n => n.id === from)
-  if (!source) return { id, from, to }
-  const port = portOfHandle(handle)
-  const ports = portsOf(source)
+  const ports = source ? portsOf(source) : []
 
-  // An End has no port, so its edge has none either and validation refuses it.
-  if (ports.length === 0) return { id, from, to }
+  // An End has no way out, so validation refuses its edge whatever the port.
+  if (!source || ports.length === 0) return edge("out")
+  const port = portOfHandle(handle)
   const chosen = ports.some(p => p.id === port) ? port! : ports[0]!.id
 
-  return { id, from, to, port: chosen, ...(BRANCH_LABELLED.includes(source.type) && !isSwitch(source) && { label: chosen }) }
+  return { ...edge(chosen), ...(BRANCH_LABELLED.includes(source.type) && !isSwitch(source) && { label: chosen }) }
 }
 
 export function addNode(flow: Flow, node: FlowNode): Flow {
@@ -86,14 +86,14 @@ export function removeNodes(flow: Flow, ids: string[]): Flow {
   return {
     ...flow,
     nodes: flow.nodes.filter(n => !gone.has(n.id)),
-    edges: flow.edges.filter(e => !gone.has(e.from) && !gone.has(e.to)),
+    edges: flow.edges.filter(e => !gone.has(e.from.node) && !gone.has(e.to.node)),
   }
 }
 
 // An edge with a known id replaces it; one that repeats an existing from → to is ignored.
 export function connect(flow: Flow, edge: Edge): Flow {
   const others = flow.edges.filter(e => e.id !== edge.id)
-  if (others.some(e => e.from === edge.from && e.to === edge.to)) return flow
+  if (others.some(e => e.from.node === edge.from.node && e.to.node === edge.to.node)) return flow
 
   return { ...flow, edges: [...others, edge] }
 }
@@ -120,14 +120,15 @@ function reported(edges: Edge[], before: FlowNode, after: FlowNode): Edge[] {
   }
 
   return edges.flatMap(e => {
-    if (e.from !== before.id || e.port === undefined || !was.includes(e.port)) return [e]
-    const port = renamed.get(e.port) ?? e.port
+    const old = e.from.port
+    if (e.from.node !== before.id || !was.includes(old)) return [e]
+    const port = renamed.get(old) ?? old
     if (!now.includes(port)) return []
-    if (port === e.port) return [e]
+    if (port === old) return [e]
     // A label that only said the port's name would now say the old one.
     const { label, ...rest } = e
 
-    return [{ ...rest, port, ...(label !== undefined && label !== e.port && { label }) }]
+    return [{ ...rest, from: { ...e.from, port }, ...(label !== undefined && label !== old && { label }) }]
   })
 }
 
@@ -147,11 +148,12 @@ export function updateNode(flow: Flow, id: string, patch: Partial<FlowNode>): Fl
   const next = withMode(node, { ...node, ...patch } as FlowNode)
   const to = next.id
   const edges = reported(flow.edges, node, next)
+  const renamed = <E extends { node: string }>(end: E): E => (end.node === id ? { ...end, node: to } : end)
 
   return {
     ...flow,
     nodes: flow.nodes.map(n => (n.id === id ? next : n)),
-    edges: to === id ? edges : edges.map(e => ({ ...e, from: e.from === id ? to : e.from, to: e.to === id ? to : e.to })),
+    edges: to === id ? edges : edges.map(e => ({ ...e, from: renamed(e.from), to: renamed(e.to) })),
   }
 }
 
@@ -159,9 +161,9 @@ export function updateEdge(flow: Flow, id: string, patch: Partial<Edge>): Flow {
   const edge = flow.edges.find(e => e.id === id)
   if (!edge) return flow
   // A new source has its own ports, so the edge leaves on its default, with that port's when, as one drawn from it with no handle would.
-  if (patch.from !== undefined && patch.from !== edge.from) {
-    const fresh = newEdge(flow, patch.from, edge.to)
-    patch = { ...patch, port: fresh.port, when: fresh.when, label: fresh.label, guessed: undefined }
+  if (patch.from !== undefined && patch.from.node !== edge.from.node) {
+    const fresh = newEdge(flow, patch.from.node, edge.to.node)
+    patch = { ...patch, from: fresh.from, when: fresh.when, label: fresh.label, guessed: undefined }
   }
 
   // An undefined value removes the key, so a port or guess cleared saves as it was before.

@@ -33,7 +33,7 @@ function setAside(flow: Flow, view: CutEvent[], from: string): (e: CutEvent) => 
       .filter(id => flow.nodes.find(n => n.id === id)?.type !== "trigger")
       .map(id => [id, passStart(view, id) ?? Infinity]),
   )
-  const source = new Map(flow.edges.map(e => [e.id, e.from]))
+  const source = new Map(flow.edges.map(e => [e.id, e.from.node]))
   const ofNode = (nodeId: string, seq: number) => seq >= cut || seq >= (unfinished.get(nodeId) ?? Infinity)
 
   return e => {

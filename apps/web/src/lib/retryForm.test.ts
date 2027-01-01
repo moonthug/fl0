@@ -14,10 +14,10 @@ const flow = {
     { id: "blocked", type: "store", label: "Move ticket" },
   ],
   edges: [
-    { id: "e1", from: "start", to: "build" },
-    { id: "e2", from: "build", to: "review" },
-    { id: "e3", from: "run", to: "comment", port: "error" },
-    { id: "e4", from: "comment", to: "blocked" },
+    { id: "e1", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } },
+    { id: "e2", from: { node: "build", port: "out" }, to: { node: "review", port: "in" } },
+    { id: "e3", from: { node: "run", port: "error" }, to: { node: "comment", port: "in" } },
+    { id: "e4", from: { node: "comment", port: "out" }, to: { node: "blocked", port: "in" } },
   ],
 } as unknown as Flow
 
@@ -94,7 +94,7 @@ describe("retryForm", () => {
     const rejoining = {
       ...flow,
       nodes: [...flow.nodes, { id: "fix", type: "agent", label: "Fix" }, { id: "ship", type: "agent", label: "Ship" }],
-      edges: [...flow.edges.filter(e => e.id !== "e3"), { id: "e3", from: "run", to: "fix", port: "error" }, { id: "e5", from: "fix", to: "build" }, { id: "e6", from: "review", to: "ship" }],
+      edges: [...flow.edges.filter(e => e.id !== "e3"), { id: "e3", from: { node: "run", port: "error" }, to: { node: "fix", port: "in" } }, { id: "e5", from: { node: "fix", port: "out" }, to: { node: "build", port: "in" } }, { id: "e6", from: { node: "review", port: "out" }, to: { node: "ship", port: "in" } }],
     } as unknown as Flow
     const twice = [
       ...ran("start", "build"),
@@ -112,7 +112,7 @@ describe("retryForm", () => {
     const looping = {
       ...flow,
       nodes: [...flow.nodes, { id: "fix", type: "agent", label: "Fix" }],
-      edges: [...flow.edges.filter(e => e.id !== "e3"), { id: "e3", from: "run", to: "fix", port: "error" }, { id: "e5", from: "fix", to: "build" }],
+      edges: [...flow.edges.filter(e => e.id !== "e3"), { id: "e3", from: { node: "run", port: "error" }, to: { node: "fix", port: "in" } }, { id: "e5", from: { node: "fix", port: "out" }, to: { node: "build", port: "in" } }],
     } as unknown as Flow
     const loopEvents = [
       ...ran("start", "build"),
@@ -132,7 +132,7 @@ describe("retryForm", () => {
   it("names nothing when only a Node's own failure route ran and the Run's error Edge was never taken", () => {
     const routed = {
       ...flow,
-      edges: [...flow.edges, { id: "e6", from: "review", to: "comment", on: "failure" }, { id: "e7", from: "comment", to: "review" }],
+      edges: [...flow.edges, { id: "e6", from: { node: "review", port: "out" }, to: { node: "comment", port: "in" }, on: "failure" }, { id: "e7", from: { node: "comment", port: "out" }, to: { node: "review", port: "in" } }],
     } as unknown as Flow
     const events = [
       ...ran("start", "build"),

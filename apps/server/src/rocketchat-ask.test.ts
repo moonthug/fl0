@@ -31,11 +31,11 @@ const flowJson = {
     { id: "timed-out", type: "end", label: "Timed out", ...at },
   ],
   edges: [
-    { id: "start-ask", from: "start", to: "ask" },
-    { id: "ask-heard", from: "ask", to: "heard", port: "answered" },
-    { id: "ask-late", from: "ask", to: "late", port: "timeout" },
-    { id: "heard-answered", from: "heard", to: "answered" },
-    { id: "late-timed-out", from: "late", to: "timed-out" },
+    { id: "start-ask", from: { node: "start", port: "out" }, to: { node: "ask", port: "in" } },
+    { id: "ask-heard", from: { node: "ask", port: "answered" }, to: { node: "heard", port: "in" } },
+    { id: "ask-late", from: { node: "ask", port: "timeout" }, to: { node: "late", port: "in" } },
+    { id: "heard-answered", from: { node: "heard", port: "out" }, to: { node: "answered", port: "in" } },
+    { id: "late-timed-out", from: { node: "late", port: "out" }, to: { node: "timed-out", port: "in" } },
   ],
 }
 

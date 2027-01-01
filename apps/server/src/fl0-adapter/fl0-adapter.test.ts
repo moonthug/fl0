@@ -25,7 +25,7 @@ const flowOf = (id: string, version: number, cmd = "true") => Flow.parse({
     { id: "build", type: "script", label: "Build", cmd: ["sh", "-c", cmd], ...at },
     { id: "done", type: "end", label: "Done", ...at },
   ],
-  edges: [{ id: "s-b", from: "start", to: "build" }, { id: "b-d", from: "build", to: "done" }],
+  edges: [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "b-d", from: { node: "build", port: "out" }, to: { node: "done", port: "in" } }],
 })
 
 function setUp() {
@@ -159,7 +159,7 @@ describe("the fl0 adapter's ops", () => {
 
   it("readRun gives the output of a gate that didn't pass, and of no other Node that finished", async () => {
     const gated = flowOf("gated", 1)
-    s.versions.see(Flow.parse({ ...gated, nodes: gated.nodes.map(n => (n.id === "build" ? { ...n, type: "gate" } : n)), edges: [{ id: "s-b", from: "start", to: "build" }, { id: "b-d", from: "build", port: "pass", to: "done" }, { id: "b-f", from: "build", port: "fail", to: "done" }] }), { source: "file" })
+    s.versions.see(Flow.parse({ ...gated, nodes: gated.nodes.map(n => (n.id === "build" ? { ...n, type: "gate" } : n)), edges: [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }, { id: "b-d", from: { node: "build", port: "pass" }, to: { node: "done", port: "in" } }, { id: "b-f", from: { node: "build", port: "fail" }, to: { node: "done", port: "in" } }] }), { source: "file" })
     for (const [runId, port] of [["red", "fail"], ["green", "pass"]] as const) {
       s.start(runId, "gated")
       s.log.append({ kind: "node.started", runId, nodeId: "build" })

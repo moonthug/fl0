@@ -21,7 +21,7 @@ const flow = Flow.parse({
     { id: "work", type: "script", label: "Work", cmd: ["sh", "-c", "echo done > work.txt && git add work.txt && git commit -qm work"], ...at },
     { id: "push", type: "store", label: "Push", adapter: "github", op: "push", args: { path: "{{run.workspace}}", branch: "{{run.branch}}" }, ...at },
   ],
-  edges: [{ id: "s-w", from: "start", to: "work" }, { id: "w-p", from: "work", to: "push" }],
+  edges: [{ id: "s-w", from: { node: "start", port: "out" }, to: { node: "work", port: "in" } }, { id: "w-p", from: { node: "work", port: "out" }, to: { node: "push", port: "in" } }],
 })
 
 describe("a run that pushes as fl0's GitHub App", { timeout: 60_000 }, () => {
