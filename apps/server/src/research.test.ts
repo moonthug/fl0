@@ -41,7 +41,7 @@ describe("fl0-research", () => {
     expect(validateFlow(flowJson, { adapters })).toMatchObject({ ok: true })
   })
 
-  it("shows the agent the board, then files its ideas in Backlog with the research label", async () => {
+  it("shows the agent the board, then files each idea in Todo as a research ticket, in an initiative of its own", async () => {
     const { plan, prompts, done } = setup([idea("Replay a run from its event log", ["engine"]), idea("Minimap of a run's progress", ["canvas"])])
 
     expect(await done).toMatchObject({ status: "succeeded" })
@@ -50,8 +50,17 @@ describe("fl0-research", () => {
 
     const filed = plan.issues.slice(1)
     expect(filed.map(i => i.title)).toEqual(["Replay a run from its event log", "Minimap of a run's progress"])
-    expect(filed.every(i => i.columnId === 100)).toBe(true)
+    expect(filed.every(i => i.columnId === 101 && i.typeId === 302)).toBe(true)
+    expect(plan.initiatives).toMatchObject(filed.map(i => ({ id: i.initiativeId, title: i.title, status: "proposed" })))
     expect(filed.map(i => i.labelIds.sort())).toEqual([[200, 203], [203, 204]])
+  })
+
+  it("shows the agent what was turned down before, so it isn't proposed again", async () => {
+    const { plan, prompts, done } = setup([])
+    plan.add({ title: "Voice control", columnId: 101, labelIds: [203, 207], archived: true })
+    await done
+
+    expect(prompts[0]).toMatch(/Voice control.*not-progressed/)
   })
 
   it("files nothing on a day with no new ideas", async () => {

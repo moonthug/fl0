@@ -1,7 +1,7 @@
 {
   "id": "fl0-pick-next",
   "name": "FL0 suggest the next ticket",
-  "version": 3,
+  "version": 4,
   "policy": {
     "budgetUsd": 1.5,
     "guard": [],
@@ -42,7 +42,7 @@
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "$count(nodes.board.output.issues[state = \"unstarted\"]) = 0 and $count(nodes.board.output.issues[\"proposed\" in labels]) = 0"
+      "expr": "$count(nodes.board.output.issues[state = \"unstarted\" and $not(type = \"Research\")]) = 0 and $count(nodes.board.output.issues[\"proposed\" in labels]) = 0"
     },
     {
       "id": "candidates",
@@ -56,7 +56,8 @@
       "args": {
         "project": "FL0",
         "state": "backlog",
-        "delegate": "fl0-bot"
+        "delegate": "fl0-bot",
+        "exceptType": "Research"
       }
     },
     {

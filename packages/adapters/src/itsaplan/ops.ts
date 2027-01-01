@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto"
+import { readFile, readdir } from "node:fs/promises"
+import { extname, join } from "node:path"
 import { fieldHelp } from "@fl0/graph"
 import { z } from "zod"
 import type { OpDef } from "../adapter.ts"
 import { hasMarker, marker, withMarker } from "../idempotency.ts"
 import { comments, type RawActivity } from "./triggers.ts"
-import { Issue, Priority, StateType, type Plan, type RawIssue } from "./plan.ts"
+import { InitiativeStatus, Issue, Priority, StateType, type Plan, type RawInitiative, type RawIssue } from "./plan.ts"
 
 const op = <I extends z.ZodType, O extends z.ZodType>(def: OpDef<I, O>) => def
 
@@ -22,6 +25,7 @@ const NewIssue = z.object({
   labels: csv.default([]).meta(fieldHelp(["Label names to give it, separated by commas, such as `bug,ui`. Defaults to none."], ["bug,ui"])),
   priority: Priority.optional().meta(fieldHelp(["The ticket's priority: `urgent`, `high`, `medium` or `low`."])),
   parent: z.string().optional().meta(fieldHelp(["The key of the ticket it belongs under, such as `PROJ-40`."], ["PROJ-40"])),
+  initiative: z.coerce.number().int().optional().meta(fieldHelp(["The id of the initiative it goes in, such as another ticket's `{{trigger.issue.initiative}}`. Left out, none."], ["{{trigger.issue.initiative}}"])),
   delegate: z.string().min(1).optional().meta(fieldHelp(["The member it is delegated to, by username, such as `build-bot`. Left out, none."], ["build-bot"])),
   blockedBy: csv.optional().meta(fieldHelp(["Keys of the tickets that block this one, separated by commas, such as `PROJ-15`. In createIssues, `#0` names the first ticket of the same list."], ["PROJ-15"])),
 })
@@ -45,6 +49,21 @@ async function made(p: Plan, listed: RawIssue[], title: string, key: string) {
     if (hasMarker(raw.description, key)) return project.toIssue(raw)
   }
 }
+
+// Makes an initiative unless an earlier attempt with this key did, found by title, then by the marker in its description.
+async function createInitiative(p: Plan, projectKey: string, input: { title: string; description?: string; status: InitiativeStatus; labelIds?: number[] }, key: string): Promise<RawInitiative> {
+  const done = (await p.initiatives(projectKey, input.title)).find(i => i.title === input.title && hasMarker(i.description, key))
+  if (done) return done
+
+  return (await p.client.call("create_initiative", {
+    projectKey, ...input, description: input.description ? withMarker(input.description, key) : marker(key),
+  })) as RawInitiative
+}
+
+// The image types a board shows inline.
+const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp" }
+
+interface RawAttachment { id: string; filename: string; url: string }
 
 // A `#n` names a ticket of the same createIssues list, which only an earlier one of that list can be.
 const LIST_PLACE = /^#(\d+)$/
@@ -85,7 +104,7 @@ async function link(p: Plan, issueId: number, blockers: { key: string; id: numbe
 }
 
 // Makes the issue, blocked by its blockers, unless an earlier attempt with this key did; `listed` is the project's issues, read once per op.
-async function create(p: Plan, projectKey: string, state: z.infer<typeof StateType>, input: NewIssue, key: string, listed: RawIssue[], delegateUserId?: string) {
+async function create(p: Plan, projectKey: string, state: z.infer<typeof StateType>, input: NewIssue, key: string, listed: RawIssue[], delegateUserId?: string, ownInitiative = false) {
   const blockers = await blockerIds(p, input.blockedBy)
   const done = await made(p, listed, input.title, key)
   if (done) {
@@ -94,15 +113,23 @@ async function create(p: Plan, projectKey: string, state: z.infer<typeof StateTy
   }
   const project = await p.project(projectKey)
   const parentId = input.parent ? (await p.issue(input.parent)).raw.id : undefined
+  const columnId = project.column(state).id
+  const labelIds = input.labels.map(name => project.labelId(name))
+  const typeId = input.type ? project.typeId(input.type) : undefined
+  // Made only once the ticket's own fields are known to be good, so a bad one leaves no empty initiative.
+  const initiativeId = ownInitiative
+    ? (await createInitiative(p, projectKey, { title: input.title, description: input.description, status: "proposed", labelIds }, key)).id
+    : input.initiative
   const created = (await p.client.call("create_issue", {
     projectKey,
     title: input.title,
-    columnId: project.column(state).id,
-    labelIds: input.labels.map(name => project.labelId(name)),
+    columnId,
+    labelIds,
     description: input.description ? withMarker(input.description, key) : marker(key),
-    ...(input.type ? { typeId: project.typeId(input.type) } : {}),
+    ...(typeId === undefined ? {} : { typeId }),
     ...(input.priority ? { priority: input.priority } : {}),
     ...(parentId === undefined ? {} : { parentId }),
+    ...(initiativeId === undefined ? {} : { initiativeId }),
     ...(delegateUserId === undefined ? {} : { delegateUserId }),
   })) as RawIssue
   await link(p, created.id, blockers, true)
@@ -139,12 +166,13 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
         project: Project,
         state: StateType.default("backlog").meta(fieldHelp(["The kind of column to read the queue of. Defaults to `backlog`."])),
         delegate: z.string().min(1).optional().meta(fieldHelp(["Only tickets delegated to this member, by username, such as `build-bot`. Left out, any ticket."], ["build-bot"])),
+        exceptType: z.string().min(1).optional().meta(fieldHelp(["Leaves out tickets of this type, by name, such as `Research`. Left out, none."], ["Research"])),
         limit: z.coerce.number().int().positive().default(15).meta(fieldHelp(["The most tickets to read, from the head of the queue. Defaults to `15`."])),
       }),
       output: z.object({ issues: z.array(Issue) }),
-      run: async ({ project, state, delegate, limit }) => {
+      run: async ({ project, state, delegate, exceptType, limit }) => {
         const p = await plan()
-        const head = (await p.ready(project, state, delegate)).slice(0, limit)
+        const head = (await p.ready(project, state, delegate, undefined, exceptType)).slice(0, limit)
         const issues = []
         for (const issue of head) {
           const whole = await p.issue(issue.key)
@@ -194,6 +222,105 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
         const moved = (await p.client.call("update_issue", { issueId: raw.id, ...change })) as RawIssue
 
         return { issue: project.toIssue(moved), moved: "columnId" in change }
+      },
+    }),
+
+    moveIssues: op({
+      effect: "idempotent",
+      input: z.object({
+        keys: csv.meta(fieldHelp(["The keys of the tickets to move, separated by commas, such as `PROJ-41,PROJ-42`."], ["PROJ-41,PROJ-42"])),
+        state: StateType.meta(fieldHelp(["The kind of column to move them to, such as `unstarted`."])),
+        from: z.string().min(1).optional().meta(fieldHelp(["Moves only the ones in the column of this name, such as `Backlog`, so a late answer can't pull back a ticket already moved on."], ["Backlog"])),
+      }),
+      output: z.object({ issues: z.array(Issue), moved: z.array(z.string()) }),
+      run: async ({ keys, state, from }) => {
+        const p = await plan()
+        // Every key is read before any ticket moves, so a wrong one moves none.
+        const read = []
+        for (const key of keys) read.push(await p.issue(key))
+
+        const issues: Issue[] = []
+        const moved: string[] = []
+        for (const { project, raw } of read) {
+          const stays = project.columnsOf(state).includes(raw.columnId) || (from !== undefined && project.columnNamed(from).id !== raw.columnId)
+          if (stays) {
+            issues.push(project.toIssue(raw))
+            continue
+          }
+          issues.push(project.toIssue((await p.client.call("update_issue", { issueId: raw.id, columnId: project.column(state).id })) as RawIssue))
+          moved.push(raw.identifier)
+        }
+
+        return { issues, moved }
+      },
+    }),
+
+    archiveIssue: op({
+      effect: "idempotent",
+      input: IssueRef,
+      output: z.object({ key: z.string(), archived: z.boolean() }),
+      // archived is false when it already was.
+      run: async ({ key }) => {
+        const p = await plan()
+        const { raw } = await p.issue(key)
+        if (raw.archived || raw.archivedAt) return { key: raw.identifier, archived: false }
+        await p.client.call("archive_issue", { issueId: raw.id })
+
+        return { key: raw.identifier, archived: true }
+      },
+    }),
+
+    setInitiativeStatus: op({
+      effect: "keyed",
+      input: IssueRef.extend({
+        status: InitiativeStatus.meta(fieldHelp(["The status to give the initiative the ticket is in, such as `active` or `canceled`."])),
+        create: z.union([z.boolean(), z.stringbool()]).default(false).meta(fieldHelp(["`true` puts a ticket that is in no initiative in a new one with its title and description. Defaults to `false`, which leaves such a ticket alone."])),
+      }),
+      output: z.object({ initiative: z.object({ id: z.number(), title: z.string(), status: InitiativeStatus }).nullable() }),
+      run: async ({ key, status, create: make }, run) => {
+        const p = await plan()
+        const { project, raw } = await p.issue(key)
+        const shown = ({ id, title }: { id: number; title: string }) => ({ initiative: { id, title, status } })
+
+        if (raw.initiative) {
+          if (raw.initiative.status !== status) await p.client.call("update_initiative", { initiativeId: raw.initiative.id, status })
+          return shown(raw.initiative)
+        }
+        if (!make) return { initiative: null }
+
+        const made = await createInitiative(p, project.key, { title: raw.title, description: project.toIssue(raw).description, status }, run.key)
+        await p.client.call("update_issue", { issueId: raw.id, initiativeId: made.id })
+
+        return shown(made)
+      },
+    }),
+
+    // Puts a folder's images on a ticket, where the board shows them to whoever can see the ticket.
+    attachImages: op({
+      effect: "idempotent",
+      input: IssueRef.extend({
+        dir: z.string().min(1).meta(fieldHelp(["The folder on this machine the images (png, jpg, gif, webp) are read from.", "`{{run.workspace}}/designs`"], ["{{run.workspace}}/designs"])),
+      }),
+      output: z.object({ images: z.array(z.object({ name: z.string(), url: z.string() })) }),
+      run: async ({ key, dir }) => {
+        const p = await plan()
+        const { raw } = await p.issue(key)
+        const files = (await readdir(dir)).filter(f => IMAGE_TYPES[extname(f).toLowerCase()]).sort()
+        const attached = (await p.client.call("list_attachments", { issueId: raw.id })) as RawAttachment[]
+
+        const images: { name: string; url: string }[] = []
+        for (const file of files) {
+          const content = await readFile(join(dir, file))
+          const ext = extname(file)
+          const name = file.slice(0, -ext.length)
+          // The content is in the name, so a retry finds what it attached and a redrawn image isn't taken for the old one.
+          const filename = `${name}-${createHash("sha256").update(content).digest("hex").slice(0, 8)}${ext}`
+          const there = attached.find(a => a.filename === filename)
+            ?? ((await p.client.call("add_attachment", { issueId: raw.id, filename, contentType: IMAGE_TYPES[ext.toLowerCase()], contentBase64: content.toString("base64") })) as RawAttachment)
+          images.push({ name, url: there.url })
+        }
+
+        return { images }
       },
     }),
 
@@ -281,19 +408,21 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
         project: Project,
         state: StateType.optional().meta(fieldHelp(["Only tickets in columns of this kind, such as `backlog`. Left out, every ticket not archived."])),
         label: z.string().min(1).optional().meta(fieldHelp(["Only tickets with this label, such as `self-improvement`. Left out, any label."], ["self-improvement"])),
+        archived: z.union([z.boolean(), z.stringbool()]).default(false).meta(fieldHelp(["`true` lists archived tickets too, such as to see what was turned down before. Defaults to `false`."])),
         anonymous: z.union([z.boolean(), z.stringbool()]).default(false).meta(fieldHelp(["`true` leaves out who each ticket is handed to, and who wrote each comment, so a report made from the list names no one. Defaults to `false`."])),
         whole: z.union([z.boolean(), z.stringbool()]).default(false).meta(fieldHelp(["`true` reads each ticket whole, with its description and newest comments: two calls a ticket, so narrow the list with `label` or `state`. Defaults to `false`."])),
       }),
       output: z.object({ issues: z.array(Issue) }),
       // Titles, states and labels unless read whole: list_issues leaves out descriptions, and a list is for seeing what exists.
-      run: async ({ project, state, label, anonymous, whole }) => {
+      run: async ({ project, state, label, archived, anonymous, whole }) => {
         const p = await plan()
         const proj = await p.project(project)
+        const withArchived = archived ? { includeArchived: "true" } : {}
         const raw = state
-          ? (await Promise.all(proj.columnsOf(state).map(columnId => p.list(project, { columnId })))).flat()
-          : await p.list(project, {})
+          ? (await Promise.all(proj.columnsOf(state).map(columnId => p.list(project, { columnId, ...withArchived })))).flat()
+          : await p.list(project, withArchived)
 
-        const listed = raw.filter(i => !i.archived).map(i => proj.toIssue(i)).filter(i => label === undefined || i.labels.includes(label))
+        const listed = raw.filter(i => archived || !i.archived).map(i => proj.toIssue(i)).filter(i => label === undefined || i.labels.includes(label))
         const issues: Issue[] = []
         for (const issue of listed) {
           if (!whole) {
@@ -329,13 +458,16 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
       effect: "keyed",
       input: z.object({
         project: Project,
-        issues: NewIssues.meta(fieldHelp(["The tickets to make, as a JSON list of `{ title, description, type, labels, priority, parent, delegate, blockedBy }`, such as an agent's output. Made in the order given; `blockedBy: [\"#0\"]` makes a ticket wait for the first of the list.", "`{{nodes.plan.output.tickets}}`", "`[{ \"title\": \"Flaky login test\", \"labels\": \"bug\" }]`"], ["{{nodes.plan.output.tickets}}"])),
+        issues: NewIssues.meta(fieldHelp(["The tickets to make, as a JSON list of `{ title, description, type, labels, priority, parent, initiative, delegate, blockedBy }`, such as an agent's output. Made in the order given; `blockedBy: [\"#0\"]` makes a ticket wait for the first of the list.", "`{{nodes.plan.output.tickets}}`", "`[{ \"title\": \"Flaky login test\", \"labels\": \"bug\" }]`"], ["{{nodes.plan.output.tickets}}"])),
         labels: csv.default([]).meta(fieldHelp(["Label names added to every ticket in the list, on top of its own, separated by commas, such as `idea`. Defaults to none."], ["idea"])),
+        type: z.string().min(1).optional().meta(fieldHelp(["The type of every ticket that doesn't name its own, such as `Bug`."], ["Bug"])),
+        initiative: z.coerce.number().int().optional().meta(fieldHelp(["The id of the initiative every ticket goes in, such as `{{trigger.issue.initiative}}`. Left out, none."], ["{{trigger.issue.initiative}}"])),
+        ownInitiative: z.union([z.boolean(), z.stringbool()]).default(false).meta(fieldHelp(["`true` makes a proposed initiative for each ticket, with its title, description and labels, and puts the ticket in it. Defaults to `false`."])),
         state: StateType.default("backlog").meta(fieldHelp(["The kind of column they start in. Defaults to `backlog`."])),
         delegate: z.string().min(1).optional().meta(fieldHelp(["The member every ticket is delegated to, by username, such as `build-bot`. Left out, none."], ["build-bot"])),
       }),
       output: z.object({ issues: z.array(Issue) }),
-      run: async ({ project, issues, labels, state, delegate }, { key }) => {
+      run: async ({ project, issues, labels, type, initiative, ownInitiative, state, delegate }, { key }) => {
         const p = await plan()
         // Resolved before any ticket is made, so an unknown member makes none.
         const proj = await p.project(project)
@@ -348,7 +480,7 @@ export function itsaplanOps(plan: () => Promise<Plan>) {
         // One at a time, so the board numbers them in the order given; each has a key of its own, so a retry makes only those still missing.
         for (const [index, issue] of issues.entries()) {
           const blockedBy = placed(issue.blockedBy, index, created.map(i => i.key))
-          created.push(await create(p, project, state, { ...issue, blockedBy, labels: [...new Set([...labels, ...issue.labels])] }, `${key}:${index}`, listed, delegates[index]))
+          created.push(await create(p, project, state, { initiative, type, ...issue, blockedBy, labels: [...new Set([...labels, ...issue.labels])] }, `${key}:${index}`, listed, delegates[index], ownInitiative))
         }
 
         return { issues: created }
