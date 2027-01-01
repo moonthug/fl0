@@ -21,7 +21,7 @@ type Entry = {
 }
 
 const RECONNECT_MS = 1500
-const FLOW_RETRY_MS = 3000
+const RETRY_MS = 3000
 const EMPTY: Shown = { events: [], status: "running", replayed: false }
 const entries = new Map<string, Entry>()
 
@@ -54,7 +54,7 @@ function readFlow(runId: string, entry: Entry) {
     r => { entry.flowReading = false; if (entries.get(runId) === entry) notify(entry, { ...entry.shown, flow: r.flow }) },
     () => {
       entry.flowReading = false
-      setTimeout(() => { if (entry.users > 0 && entries.get(runId) === entry) readFlow(runId, entry) }, FLOW_RETRY_MS)
+      setTimeout(() => { if (entry.users > 0 && entries.get(runId) === entry) readFlow(runId, entry) }, RETRY_MS)
     },
   )
 }
@@ -99,13 +99,16 @@ function follow(runId: string, entry: Entry) {
   }
 }
 
-// A finished child read once over HTTP, masked by the server as its socket is; no socket is opened for it.
+// A finished child read once over HTTP, masked by the server as its socket is, and read again while shown if that fails; no socket is opened for it.
 function readOnce(runId: string, entry: Entry) {
   if (entry.read) return
   entry.read = true
   api.run(runId).then(
     run => { if (entries.get(runId) === entry) notify(entry, { ...entry.shown, events: run.events, status: run.status, replayed: true }) },
-    () => { entry.read = false },
+    () => {
+      entry.read = false
+      setTimeout(() => { if (entry.users > 0 && entries.get(runId) === entry) readOnce(runId, entry) }, RETRY_MS)
+    },
   )
 }
 

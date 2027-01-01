@@ -7,7 +7,7 @@ import { innerChild, useChildRun, type ChildRunView } from "./useChildRun.ts"
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const FLOW = { nodes: [{ id: "start", type: "trigger", label: "Start" }, { id: "lint", type: "script", label: "Lint" }], edges: [] }
-const server = vi.hoisted(() => ({ flowFails: 0, flowWait: undefined as Promise<void> | undefined, runs: [] as string[] }))
+const server = vi.hoisted(() => ({ flowFails: 0, flowWait: undefined as Promise<void> | undefined, runs: [] as string[], runFails: 0 }))
 vi.mock("./api.ts", () => ({
   socketUrl: (id: string) => `ws://test/ws/runs/${id}`,
   api: {
@@ -19,6 +19,7 @@ vi.mock("./api.ts", () => ({
     // The server masks a Run read this way as it does its socket.
     run: async (id: string) => {
       server.runs.push(id)
+      if (server.runFails > 0) { server.runFails--; throw new Error("500") }
       return { id, status: "failed", events: [
         { runId: id, seq: 1, at: "2027-01-01T10:00:00Z", kind: "node.started", nodeId: "lint" },
         { runId: id, seq: 2, at: "2027-01-01T10:00:01Z", kind: "node.log", nodeId: "lint", entry: { kind: "output", stream: "stdout", text: "token ***" } },
@@ -57,6 +58,7 @@ beforeEach(() => {
   server.flowFails = 0
   server.flowWait = undefined
   server.runs = []
+  server.runFails = 0
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -177,4 +179,22 @@ it("reads the child's Flow again while it is shown even when no Event comes", as
   await act(async () => { vi.advanceTimersByTime(3000); await Promise.resolve(); await Promise.resolve() })
   expect(seen.a!.steps.map(s => s.nodeId)).toEqual(["lint"])
   view.unmount()
+})
+
+it("reads a finished child again while it is shown when the first read fails", async () => {
+  server.runFails = 1
+  const view = mount()
+  view.render(<Probe runId="c7" on ended />)
+  await settle()
+  expect(server.runs).toEqual(["c7"])
+  expect(seen.a!.steps).toEqual([])
+
+  await act(async () => { vi.advanceTimersByTime(3000); await Promise.resolve(); await Promise.resolve() })
+  expect(server.runs).toEqual(["c7", "c7"])
+  expect(seen.a).toMatchObject({ status: "failed", steps: [{ label: "Lint", state: "failed" }] })
+
+  view.unmount()
+  await settle()
+  await act(async () => { vi.advanceTimersByTime(10000) })
+  expect(server.runs).toEqual(["c7", "c7"])
 })

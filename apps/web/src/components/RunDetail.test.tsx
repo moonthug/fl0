@@ -759,3 +759,46 @@ describe("RunLogsTab", () => {
     expect(row("build")!.querySelector<HTMLAnchorElement>('a[title="{{trigger.issue.key}}"]')!.href).toBe("https://tracker.test/PROJ-9")
   })
 })
+
+describe("a running subflow Node on the Logs tab", () => {
+  const at = "2026-12-17T10:00:00.000Z"
+  const parentFlow = { ...flow, nodes: [...flow.nodes, { id: "fix", type: "subflow", label: "Fix lint", flow: "child", x: 900, y: 0 }] } as Flow
+  const childFlow = { ...emptyFlow(), id: "child", name: "Child", nodes: [{ id: "start", type: "trigger", label: "Start", x: 0, y: 0 }, { id: "build", type: "script", label: "Build", cmd: ["true"], x: 300, y: 0 }], edges: [] } as unknown as Flow
+  const childEntry = { kind: "child", index: 0, total: 1, runId: "c1", status: "running" }
+  const childSocket = () => FakeSocket.all.find(s => s.url.endsWith("/ws/runs/c1"))
+  const fixRow = () => row("fix")!
+
+  async function start() {
+    runFlow.mockImplementation(async id => ({ flow: id === "c1" ? childFlow : parentFlow, exact: true }) as RunFlow)
+    attemptsOf.mockImplementation(async (_, nodeId) => (nodeId === "fix" ? [{ attempt: 1, startedAt: at, log: { entries: [{ ...childEntry, at }] }, outcome: { kind: "running" } } as Attempt] : []))
+    logs.mockResolvedValue(page("running", [line("plan", "finished"), { ...line("fix", "running"), type: "subflow", label: "Fix lint" }]))
+    await mount(undefined, { status: "running" })
+    send({ kind: "run.started" }, { kind: "node.started", nodeId: "fix" }, { kind: "node.log", nodeId: "fix", entry: childEntry })
+    await act(async () => {})
+    act(() => {
+      childSocket()!.send({ runId: "c1", kind: "node.started", nodeId: "build" })
+      childSocket()!.send({ runId: "c1", kind: "node.log", nodeId: "build", entry: { kind: "output", stream: "stdout", text: "compiling" } })
+      vi.advanceTimersToNextFrame()
+    })
+    await act(async () => {})
+  }
+
+  it("names the child's running Node and its newest line in the row's Note", async () => {
+    await start()
+    const live = fixRow().querySelector("[data-live-line]")
+    expect(live?.textContent).toContain("Build")
+    expect(live?.textContent).toContain("compiling")
+  })
+
+  it("opens the subflow's Process on the child's steps, not a Node's own Process", async () => {
+    await start()
+    // A live Run opens its running Node's row by itself.
+    expect(fixRow().querySelector("button[aria-expanded]")!.getAttribute("aria-expanded")).toBe("true")
+    const process = [...fixRow().querySelectorAll<HTMLElement>('[role="tab"], button')].find(b => b.textContent?.startsWith("Process"))
+    if (process) act(() => process.click())
+    await act(async () => {})
+    const steps = fixRow().querySelector('[role="group"][aria-label="Steps"]')
+    expect(steps?.textContent).toContain("Build")
+    expect(steps?.querySelector('[aria-pressed="true"]')?.getAttribute("aria-label")).toMatch(/^Build, running/)
+  })
+})
