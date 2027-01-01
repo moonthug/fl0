@@ -31,6 +31,19 @@ describe("flows/", () => {
     for (const id of ids) expect(lines).toContain(id)
     expect(lines.filter(l => l.includes("✗"))).toEqual([])
   })
+
+  // FL0-250: a stacked ticket builds on its blocker's branch and opens its PR against it; unskip with the flows/ edits, which only a person can make.
+  it.skip("Ticket to PR builds a stacked ticket on its blocker's branch, and pr-publish opens its PR against it", async () => {
+    const read = async (id: string) => JSON.parse(await readFile(join(flowsDir, `${id}.json`), "utf8")) as Flow
+    const [ticketToPr, prPublish] = await Promise.all([read("fl0-ticket-to-pr"), read("pr-publish")])
+    const node = (flow: Flow, pick: (n: Flow["nodes"][number]) => boolean) => flow.nodes.find(pick) as Record<string, unknown> | undefined
+
+    expect(ticketToPr.workspace).toMatchObject({ type: "worktree", base: "{{trigger.stacksOn.branch}}" })
+    expect(node(ticketToPr, n => n.type === "subflow" && "flow" in n && n.flow === "pr-publish")?.input).toMatchObject({ base: "{{trigger.stacksOn.branch}}" })
+    const start = node(prPublish, n => n.type === "trigger") as { inputs?: { key: string; required?: boolean }[] } | undefined
+    expect(start?.inputs?.find(i => i.key === "base")).toMatchObject({ required: false })
+    expect(node(prPublish, n => "op" in n && n.op === "openPullRequest")?.args).toMatchObject({ base: "{{trigger.base}}" })
+  })
 })
 
 describe("describeTrigger", () => {
