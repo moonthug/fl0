@@ -6,8 +6,8 @@ import type { Step } from "../../lib/childRuns.ts"
 import type { ChildRunView } from "../../lib/useChildRun.ts"
 import { SubflowProcess } from "./SubflowProcess.tsx"
 
-const views = vi.hoisted(() => ({} as Record<string, ChildRunView>))
-vi.mock("../../lib/useChildRun.ts", () => ({ useChildRun: (id: string) => views[id] }))
+const views = vi.hoisted(() => ({} as Record<string, ChildRunView & { inner?: string }>))
+vi.mock("../../lib/useChildRun.ts", () => ({ useChildRun: (id: string) => views[id], innerChild: (v: { inner?: string }) => v.inner }))
 const reads = vi.hoisted(() => ({ calls: [] as string[], fail: false }))
 vi.mock("../../lib/attempts.ts", async orig => ({
   ...(await orig<typeof import("../../lib/attempts.ts")>()),
@@ -70,7 +70,7 @@ it("with several children opens on the first running one, and Open its Run goes 
   views.c = view([step("fix", "running")])
   render(<SubflowProcess entries={[child(0, "a", "succeeded", 5), child(1, "b", "running", 5), child(2, "c", "running", 5)]} />)
   expect(link()).toContain("/b")
-  click(button(/item 3 of 5/))
+  click(button(/item 3/))
   expect(link()).toContain("/c")
   await act(async () => {})
 })
@@ -119,4 +119,37 @@ it("says when a step's attempts can't be read, and reads them again on retry", a
   await act(async () => {})
   expect(reads.calls).toHaveLength(2)
   expect(box.textContent).toContain("c8/build says hi")
+})
+
+const started = (trigger: unknown, at = "2027-01-01T10:00:00Z") => ({ runId: "x", seq: 0, at, kind: "run.started", trigger }) as ChildRunView["events"][number]
+// Each line's words, one leaf element at a time, as they read across.
+const lines = () => [...box.querySelectorAll("[aria-label='Child Runs'] li")].map(li => [...li.querySelectorAll("span")].filter(s => !s.querySelector("span")).map(s => s.textContent?.trim()).filter(Boolean).join(" "))
+
+it("gives each item a line, queued ones too: its name, a part per step, what it is doing or how it went, and its time", async () => {
+  vi.useFakeTimers({ now: Date.parse("2027-01-01T10:10:00Z"), toFake: ["Date"] })
+  views.core = { ...view([step("lint", "finished"), step("test", "finished")], "succeeded"), events: [started("packages/core"), { runId: "x", seq: 9, at: "2027-01-01T10:04:10Z", kind: "run.finished", status: "succeeded" }] }
+  views.web = { ...view([step("prep", "finished"), step("build", "running", { lines: ["Edit src/app.tsx"], lastLineAt: "2027-01-01T10:09:58Z" }), step("test", "next")]), events: [started({ name: "packages/web" }, "2027-01-01T10:01:00Z")] }
+  render(<SubflowProcess concurrency={2} entries={[child(0, "core", "succeeded", 3), child(1, "web", "running", 3)]} />)
+  await act(async () => {})
+  expect(lines()).toEqual([
+    "packages/core passed 4m 10s",
+    "packages/web build Edit src/app.tsx 2s 9m 0s",
+    "item 3 queued: 2 run at a time",
+  ])
+  const bar = box.querySelectorAll("[aria-label='Child Runs'] li")[1]!.querySelectorAll("[data-part]")
+  expect([...bar].map(p => p.getAttribute("data-part"))).toEqual(["finished", "running", "next"])
+  expect(box.querySelector("[aria-label='Child Runs'] li:nth-child(3) button")?.hasAttribute("disabled")).toBe(true)
+  vi.useRealTimers()
+})
+
+it("opens a running Subflow step out to the inner child's running step, and shows that step's log, at any depth", async () => {
+  views.outer = { ...view([step("prep", "finished"), step("fix", "running", { type: "subflow", label: "Fix lint" })]), inner: "mid" }
+  views.mid = { ...view([step("lintflow", "running", { type: "subflow", label: "Lint" })]), inner: "deep" }
+  views.deep = view([step("build", "running", { label: "Build" })])
+  render(<SubflowProcess entries={[child(0, "outer", "running")]} />)
+  await act(async () => {})
+  const strip = box.querySelector("[aria-label=Steps]")!.textContent!.replace(/\s+/g, " ")
+  expect(strip).toMatch(/Fix lint.*›.*Lint.*›.*Build/)
+  expect(pressed()).toEqual(["Build"])
+  expect(box.textContent).toContain("deep/build says hi")
 })

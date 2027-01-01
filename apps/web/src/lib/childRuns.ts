@@ -145,3 +145,15 @@ export function latestChildren(events: readonly RunEventView[], nodeId: string):
 
   return childRunsOf(mine.slice(from + 1).flatMap(e => (e.kind === "node.log" ? [(e as Extract<RunEventView, { kind: "node.log" }>).entry] : [])))
 }
+
+// What an item of `each` is called on its line: itself when it is text, else the first of its name, title, key, path or id.
+export function itemName(trigger: unknown, index: number): string {
+  if (typeof trigger === "string" || typeof trigger === "number") return String(trigger)
+  if (trigger && typeof trigger === "object") {
+    const o = trigger as Record<string, unknown>
+    const named = ["name", "title", "key", "path", "id"].map(k => o[k]).find(v => typeof v === "string" || typeof v === "number")
+    if (named !== undefined) return String(named)
+  }
+
+  return `item ${index + 1}`
+}

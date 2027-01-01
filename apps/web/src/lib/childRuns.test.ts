@@ -121,3 +121,12 @@ describe("quiet", () => {
     expect(quiet(fix!, T0 + 60_000)).toBe("No output for 1m 0s")
   })
 })
+
+describe("itemName", () => {
+  it("names an item by itself, or its name, title, key, path or id, else its number", async () => {
+    const { itemName } = await import("./childRuns.ts")
+    expect(itemName("packages/web", 0)).toBe("packages/web")
+    expect(itemName({ path: "packages/api", n: 1 }, 1)).toBe("packages/api")
+    expect(itemName({ n: 1 }, 2)).toBe("item 3")
+  })
+})
