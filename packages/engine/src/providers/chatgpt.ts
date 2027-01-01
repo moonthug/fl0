@@ -242,11 +242,14 @@ function unwrap(command: string): string {
 const READERS = new Set(["cat", "ls", "rg", "grep", "head", "tail", "wc", "nl", "pwd", "find", "sed", "tree", "file", "stat", "echo"])
 const GIT_READERS = new Set(["log", "diff", "show", "status", "blame", "grep", "ls-files", "rev-parse"])
 
-// A command a reader may run: each part a known reader with no redirect, substitution or flag that writes.
+// A command a reader may run: each part a known reader with no redirect, substitution or flag that writes; separators inside quotes or escaped don't split it.
 export function isReadOnly(command: string): boolean {
   if (/[>`]|\$\(|<\(/.test(command)) return false
 
-  return command.split(/&&|\|\||[|;\n]/).every(part => {
+  const split = parts(command)
+  if (!split) return false
+
+  return split.every(part => {
     const [name, ...args] = part.trim().split(/\s+/)
     if (!name) return true
     if (name === "git") return GIT_READERS.has(args[0] ?? "")
@@ -255,6 +258,39 @@ export function isReadOnly(command: string): boolean {
 
     return READERS.has(name)
   })
+}
+
+// Splits on `&&`, `||`, `|`, `&`, `;` and new lines outside quotes and escapes, keeping quotes in each part; undefined when a quote or escape is left open.
+function parts(command: string): string[] | undefined {
+  const result: string[] = []
+  let current = ""
+  let quote: "'" | '"' | undefined
+
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!
+    if (quote === "'") {
+      current += c
+      if (c === "'") quote = undefined
+    } else if (c === "\\") {
+      if (i + 1 >= command.length) return undefined
+      current += c + command[++i]
+    } else if (quote === '"') {
+      current += c
+      if (c === '"') quote = undefined
+    } else if (c === "'" || c === '"') {
+      current += c
+      quote = c
+    } else if (c === "|" || c === "&" || c === ";" || c === "\n") {
+      if ((c === "|" || c === "&") && command[i + 1] === c) i++
+      result.push(current)
+      current = ""
+    } else {
+      current += c
+    }
+  }
+  if (quote) return undefined
+
+  return [...result, current]
 }
 
 // Codex doesn't load Claude Code skills, so each one's text goes before the task.

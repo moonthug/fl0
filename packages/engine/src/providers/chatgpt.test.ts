@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import type { NodeLogEntry } from "../executor.ts"
 import { commitAs, commitEnv } from "../git-env.ts"
-import { ChatGptRunner, costOf, type CodexProcess, type SpawnCodex } from "./chatgpt.ts"
+import { ChatGptRunner, costOf, isReadOnly, type CodexProcess, type SpawnCodex } from "./chatgpt.ts"
 import { drain, type RunnerRequest } from "./runner.ts"
 
 const schema = { type: "object", properties: { summary: { type: "string" } }, required: ["summary"] }
@@ -350,4 +350,35 @@ describe.skipIf(!process.env.FL0_CODEX_LIVE)("ChatGptRunner against the real Cod
     const finding = result.kind === "finished" ? (result.output as { findings: Record<string, unknown>[] }).findings[0]! : {}
     expect(Object.values(finding)).not.toContain(null)
   }, 300_000)
+})
+
+describe("isReadOnly", () => {
+  it.each([
+    `ls docs/adr flows packages; cat docs/adr/0025*; rg -n "message|steer|store|join" GLOSSARY.md docs/adr | head -35`,
+    `rg 'a;b' src`,
+    `grep -E "a && b" file`,
+    `rg a\\;b src`,
+    `rg "a\\"|b" src`,
+  ])("allows %s", command => {
+    expect(isReadOnly(command)).toBe(true)
+  })
+
+  it.each([
+    `rg "a|b" src | python3 -`,
+    `cat a; rm b`,
+    `cat a & rm b`,
+    `cat a\\`,
+    `cat a > b`,
+    "cat `x`",
+    `rg "$(rm b)" src`,
+    `rg "a|b src`,
+    `rg 'a;b src`,
+    `rg 'a\\' ; rm b`,
+    `"rm" b`,
+    `sed -i s/a/b/ f`,
+    `find . -delete`,
+    `git push`,
+  ])("refuses %s", command => {
+    expect(isReadOnly(command)).toBe(false)
+  })
 })
