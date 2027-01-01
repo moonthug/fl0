@@ -660,8 +660,9 @@ export class Engine {
   private async follow(flow: Flow, runId: string, node: FlowNode, output: unknown, port: string | undefined): Promise<Ending | undefined> {
     if (port === undefined) return undefined
     const outgoing = edgesOn(flow, node.id, port)
-    const { taken, exhausted } = await this.take(flow, runId, outgoing, output)
+    // Before the Edges it takes, so what follows the spent Edge is the way the Decision went on.
     this.logSpent(runId, node, output)
+    const { taken, exhausted } = await this.take(flow, runId, outgoing, output)
 
     if (taken > 0 || outgoing.length === 0) return undefined
     if (exhausted.length) return () => this.failOver(flow, runId, "stuck", exhausted.join("; "), "run:max_traversals")

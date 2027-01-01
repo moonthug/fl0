@@ -22,6 +22,8 @@ export type NeedsYouItem = {
   options?: unknown
   asks?: unknown[]
   pr?: string
+  // The ending listed, which a dismissal names so it can't hide a later one.
+  finishedAt?: string
 }
 
 // cache keeps each ended Run's item by the ending it was read at, so a poll reads only Runs that ended since.
@@ -66,7 +68,7 @@ async function failedItem(log: SqliteEventLog, load: FlowLoader, run: RunSummary
   // A stop that didn't leave the budget short isn't one to act on, whatever its reason said.
   if (run.status === "stopped" && what.cause !== "budget") return undefined
 
-  return { ...base(run, state), kind: "failed", ...what }
+  return { ...base(run, state), kind: "failed", ...what, ...(run.finishedAt && { finishedAt: run.finishedAt }) }
 }
 
 // The one reading of what went wrong, for a Needs you row and for GET /api/runs/:id/retry, which the What went wrong panel reads.
@@ -93,9 +95,20 @@ async function waitingItem(log: SqliteEventLog, load: FlowLoader, run: RunSummar
   return { ...base(run, state), kind: "waiting", nodeId: wait.nodeId, until: wait.until, asks: wait.asks, ...(wait.question && { question: wait.question }), ...(wait.options && { options: wait.options }) }
 }
 
-// The pull request the Run opened or was started for, from its trigger or what its Nodes output, as the last one named.
+// The pull request the Run was started for or opened: a trigger's or Node output's own url field, or its pr's, the last one named.
+// A link quoted inside other text, such as a review's findings, isn't the Run's.
 function prOf(state: RunState): string | undefined {
-  const found = state.events.flatMap(e => (e.kind === "run.started" || e.kind === "node.finished" ? [JSON.stringify(e.kind === "run.started" ? e.trigger : e.output)?.match(PR_URL)?.[0]] : []))
+  const own = (value: unknown): string | undefined => {
+    if (!value || typeof value !== "object") return undefined
+    const o = value as Record<string, unknown>
+    for (const key of ["url", "html_url", "prUrl", "pr", "pullRequest"]) {
+      const v = o[key]
+      if (typeof v === "string" && PR_URL.test(v) && v.match(PR_URL)![0] === v) return v
+      if (v && typeof v === "object" && key !== "url" && key !== "html_url") return own(v)
+    }
+    return undefined
+  }
+  const found = state.events.flatMap(e => (e.kind === "run.started" ? [own(e.trigger), own((e.trigger as { pr?: unknown } | null)?.pr)] : e.kind === "node.finished" ? [own(e.output)] : []))
 
   return found.filter(Boolean).at(-1)
 }

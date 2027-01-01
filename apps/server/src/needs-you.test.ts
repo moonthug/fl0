@@ -81,6 +81,8 @@ describe("needsYou", () => {
     log.append({ kind: "node.finished", runId: "t", nodeId: "build", output: { url: "https://github.com/acme/app/pull/12" } } as never)
     log.append({ kind: "node.started", runId: "t", nodeId: "verdict" } as never)
     log.append({ kind: "edge.spent", runId: "t", edgeId: "again" })
+    log.append({ kind: "edge.taken", runId: "t", edgeId: "v-d", traversal: 1 })
+    log.append({ kind: "node.started", runId: "t", nodeId: "draft" } as never)
     log.append({ kind: "run.finished", runId: "t", status: "failed", reason: "Still a draft" })
 
     expect((await list())[0]).toMatchObject({ cause: "out-of-tries", stoppedAt: "verdict", pr: "https://github.com/acme/app/pull/12" })
@@ -119,5 +121,23 @@ describe("needsYou", () => {
     db.$client.prepare("UPDATE runs SET finished_at = '2099-01-01T00:00:00.000Z' WHERE id = 'a'").run()
     await needsYou({ log, dismissals, load: counting, cache })
     expect(loaded).toEqual(["a", "a"])
+  })
+
+  it("takes the Run's PR from the fields that name it, not from a link quoted in a later output", async () => {
+    start("q")
+    log.append({ kind: "node.started", runId: "q", nodeId: "build" } as never)
+    log.append({ kind: "node.finished", runId: "q", nodeId: "build", output: { url: "https://github.com/acme/app/pull/12" } } as never)
+    log.append({ kind: "node.finished", runId: "q", nodeId: "build", output: { findings: ["as in https://github.com/other/lib/pull/99"] } } as never)
+    log.append({ kind: "node.failed", runId: "q", nodeId: "build", reason: "it broke", cause: "script" } as never)
+    log.append({ kind: "run.finished", runId: "q", status: "failed", reason: "build: it broke" })
+    start("none")
+    log.append({ kind: "node.started", runId: "none", nodeId: "build" } as never)
+    log.append({ kind: "node.finished", runId: "none", nodeId: "build", output: { findings: ["see https://github.com/other/lib/pull/99"] } } as never)
+    log.append({ kind: "node.failed", runId: "none", nodeId: "build", reason: "it broke", cause: "script" } as never)
+    log.append({ kind: "run.finished", runId: "none", status: "failed", reason: "build: it broke" })
+
+    const items = await list()
+    expect(items.find(i => i.runId === "q")?.pr).toBe("https://github.com/acme/app/pull/12")
+    expect(items.find(i => i.runId === "none")).not.toHaveProperty("pr")
   })
 })

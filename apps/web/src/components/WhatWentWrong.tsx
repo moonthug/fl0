@@ -9,12 +9,14 @@ import { RetryForm } from "./RetryForm.tsx"
 
 const HEADINGS = { "out-of-tries": "Out of tries", budget: "Budget spent", "merge-conflict": "Merge conflict", other: "Failed" } as const
 
-type Props = { run: RunSummary; events: RunEventView[]; flow: Flow; retry?: RetryInfo }
+// onDismiss is the Needs you feed's unless given.
+type Props = { run: RunSummary; events: RunEventView[]; flow: Flow; retry?: RetryInfo; onDismiss?: (runId: string, finishedAt?: string) => Promise<void> }
 
 // At the top of a failed Run, or one stopped on its budget, above its Logs: what went wrong and where, the path it took, what is still open, then the Retry form and the actions, main first.
-export function WhatWentWrong({ run, events, flow, retry: given }: Props) {
+export function WhatWentWrong({ run, events, flow, retry: given, onDismiss = needsYouFeed.dismiss }: Props) {
   const [retry, setRetry] = useState<RetryInfo | undefined>(given)
   const [dismissed, setDismissed] = useState(false)
+  const [error, setError] = useState<string>()
   useEffect(() => {
     if (given) return
     let live = true
@@ -35,7 +37,10 @@ export function WhatWentWrong({ run, events, flow, retry: given }: Props) {
   const name = (id: string) => <span className="font-medium">{flow.nodes.find(n => n.id === id)?.label || id}</span>
   const act = (a: Action) => {
     if (a.kind === "open-pr" && pr) window.open(pr, "_blank", "noopener")
-    if (a.kind === "dismiss") void needsYouFeed.dismiss(run.id).then(() => setDismissed(true))
+    if (a.kind === "dismiss") {
+      setError(undefined)
+      onDismiss(run.id, run.finishedAt).then(() => setDismissed(true), (err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+    }
   }
   const button = (a: Action, primary: boolean) => (
     <button key={a.label} type="button" className={primary ? "btn btn-sm btn-primary" : "btn btn-sm btn-ghost"} onClick={() => act(a)}>
@@ -77,6 +82,7 @@ export function WhatWentWrong({ run, events, flow, retry: given }: Props) {
       <div className="flex flex-wrap gap-2">
         {rest.map(a => button(a, a === main))}
         {dismissed && <span className="self-center text-xs text-base-content/60">Dismissed from Needs you</span>}
+        {error && <span role="alert" className="self-center text-xs text-error">{error}</span>}
       </div>
     </section>
   )

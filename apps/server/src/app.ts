@@ -460,9 +460,12 @@ export function createApp({ flows, versions, skills, catalog = {}, channels = ch
     app.get("/api/needs-you", async c => c.json(maskDeep(await needsYou({ log, dismissals, load, cache: needsYouCache }), masker(secrets))))
 
     // Takes a Run out of Needs you as it ends now; a retry that ends again brings it back. DELETE undoes it.
-    app.post("/api/runs/:id/dismiss", c => {
+    app.post("/api/runs/:id/dismiss", async c => {
       const run = log.run(c.req.param("id"))
       if (!run?.finishedAt) return c.json({ error: "not found" }, 404)
+      // The ending the person saw: once the Run was retried and ended again, dismissing the old row would hide the new one unseen.
+      const body = (await c.req.json().catch(() => undefined)) as { finishedAt?: unknown } | undefined
+      if (typeof body?.finishedAt === "string" && body.finishedAt !== run.finishedAt) return c.json({ error: "the Run ended again since this was listed; look at it again before dismissing" }, 409)
       dismissals.dismiss(run.id, run.finishedAt, loginName())
 
       return c.body(null, 204)

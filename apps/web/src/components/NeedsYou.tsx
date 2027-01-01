@@ -13,7 +13,7 @@ type Props = {
   items: NeedsYouItem[]
   now: number
   onSelect(runId: string): void
-  onDismiss(runId: string): Promise<void>
+  onDismiss(runId: string, finishedAt?: string): Promise<void>
 }
 
 // Pinned above In progress: failed Runs nobody dismissed and Runs waiting on a person; not there when empty.
@@ -32,15 +32,19 @@ export function NeedsYouSection({ items, now, onSelect, onDismiss }: Props) {
   )
 }
 
-function Row({ item, now, onSelect, onDismiss }: { item: NeedsYouItem; now: number; onSelect(runId: string): void; onDismiss(runId: string): Promise<void> }) {
+function Row({ item, now, onSelect, onDismiss }: { item: NeedsYouItem; now: number; onSelect(runId: string): void; onDismiss(runId: string, finishedAt?: string): Promise<void> }) {
   const [retrying, setRetrying] = useState<Extract<Action, { kind: "retry" }>>()
+  const [error, setError] = useState<string>()
   const title = item.subject ?? `Run ${item.runId.slice(0, 8)}`
   const Icon = item.kind === "waiting" ? CircleUser : CircleX
   const { main, also } = item.kind === "failed" ? actionsFor(item.cause ?? "other", Boolean(item.pr)) : { main: undefined, also: [] }
   const act = (a: Action) => {
     if (a.kind === "retry") return setRetrying(a)
     if (a.kind === "open-pr" && item.pr) return void window.open(item.pr, "_blank", "noopener")
-    if (a.kind === "dismiss") void onDismiss(item.runId)
+    if (a.kind === "dismiss") {
+      setError(undefined)
+      onDismiss(item.runId, item.finishedAt).catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+    }
   }
   const button = (a: Action, primary: boolean) => {
     const cls = primary ? "btn btn-xs btn-primary" : a.kind === "dismiss" ? "btn btn-xs btn-ghost" : "btn btn-xs btn-soft"
@@ -64,6 +68,7 @@ function Row({ item, now, onSelect, onDismiss }: { item: NeedsYouItem; now: numb
           {also.map(a => button(a, false))}
         </div>
       )}
+      {error && <p role="alert" className="pl-6 pt-1 text-xs text-error">{error}</p>}
       {retrying && <RetryDialog run={summary} preset={retrying.preset} title={retrying.label} submitLabel={retrying.label} onClose={() => setRetrying(undefined)} />}
     </li>
   )

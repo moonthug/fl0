@@ -44,10 +44,21 @@ describe("NeedsYouSection", () => {
     const onDismiss = vi.fn(async () => {})
     const el = document.createElement("div")
     const root = createRoot(el)
-    await act(async () => root.render(<NeedsYouSection items={[failed("1", "other")]} now={now} onSelect={() => {}} onDismiss={onDismiss} />))
+    await act(async () => root.render(<NeedsYouSection items={[failed("1", "other", { finishedAt: "2027-01-01T11:58:00.000Z" })]} now={now} onSelect={() => {}} onDismiss={onDismiss} />))
     const dismiss = [...el.querySelectorAll("button")].find(b => b.textContent === "Dismiss")!
     await act(async () => dismiss.click())
-    expect(onDismiss).toHaveBeenCalledWith("1")
+    expect(onDismiss).toHaveBeenCalledWith("1", "2027-01-01T11:58:00.000Z")
+    root.unmount()
+  })
+
+  it("keeps the row and says why when the dismiss fails", async () => {
+    const el = document.createElement("div")
+    const root = createRoot(el)
+    await act(async () => root.render(<NeedsYouSection items={[failed("1", "other")]} now={now} onSelect={() => {}} onDismiss={async () => { throw new Error("dismiss failed: 500") }} />))
+    const dismiss = [...el.querySelectorAll("button")].find(b => b.textContent === "Dismiss")!
+    await act(async () => dismiss.click())
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain("dismiss failed: 500")
+    expect(el.textContent).toContain("FL0-1 A ticket")
     root.unmount()
   })
 })

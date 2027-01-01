@@ -1,9 +1,13 @@
 // @vitest-environment happy-dom
+import { act } from "react"
+import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { Flow } from "@fl0/graph"
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("./RetryForm.tsx", () => ({ RetryForm: ({ preset, submitLabel }: { preset: string; submitLabel: string }) => <form data-preset={preset}><button type="submit">{submitLabel}</button></form> }))
+// So act() flushes React's work in this test environment.
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 const { WhatWentWrong } = await import("./WhatWentWrong.tsx")
 
 const at = { x: 0, y: 0 }
@@ -60,5 +64,22 @@ describe("WhatWentWrong", () => {
     expect(budget).toContain(`data-preset="budget"`)
     expect(buttons(budget)[0]).toBe("Add to the budget")
     expect(renderToStaticMarkup(<WhatWentWrong run={{ ...stopped, reason: "stopped by alex" }} events={events} flow={flow} retry={{ retryable: true, from: "verdict", cause: "other" }} />)).toBe("")
+  })
+
+  it("says Dismissed only once the server took it, and why when it didn't", async () => {
+    const el = document.createElement("div")
+    const root = createRoot(el)
+    const click = async (onDismiss: () => Promise<void>) => {
+      await act(async () => root.render(<WhatWentWrong key={String(onDismiss)} run={run} events={events} flow={flow} retry={{ retryable: true, from: "verdict", cause: "other" }} onDismiss={onDismiss} />))
+      await act(async () => [...el.querySelectorAll("button")].find(b => b.textContent === "Dismiss")!.click())
+    }
+    await click(async () => { throw new Error("dismiss failed: 500") })
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain("dismiss failed: 500")
+    expect(el.textContent).not.toContain("Dismissed from Needs you")
+
+    await click(async () => {})
+    expect(el.textContent).toContain("Dismissed from Needs you")
+    expect(el.querySelector('[role="alert"]')).toBeNull()
+    root.unmount()
   })
 })

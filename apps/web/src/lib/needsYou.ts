@@ -20,6 +20,8 @@ export type NeedsYouItem = {
   options?: HumanOptions
   asks?: Ask[]
   pr?: string
+  // The ending the row shows, sent with a dismissal so a Run that ended again since isn't hidden unseen.
+  finishedAt?: string
 }
 
 export type Action = { kind: "retry"; label: string; preset: Cause } | { kind: "open-pr"; label: string } | { kind: "dismiss"; label: string }
@@ -46,7 +48,7 @@ class NeedsYouFeed {
   private items: NeedsYouItem[] = []
   private listeners = new Set<() => void>()
   private timer: ReturnType<typeof setInterval> | undefined
-  // Dismissed here before the server answers, so the row goes at once.
+  // Dismissed, until the next read of the list no longer has them.
   private hidden = new Set<string>()
 
   subscribe = (listener: () => void) => {
@@ -74,14 +76,19 @@ class NeedsYouFeed {
     }
   }
 
-  dismiss = async (runId: string) => {
+  // The row stays until the server has taken the dismissal, so a failure can be shown beside its Dismiss button; finishedAt is the ending the person saw.
+  dismiss = async (runId: string, finishedAt?: string) => {
+    await api.dismiss(runId, { ...(finishedAt && { finishedAt }) })
     this.hidden.add(runId)
-    this.set(this.items)
-    await api.dismiss(runId).finally(() => this.hidden.delete(runId))
+    this.set(this.all)
     await this.read()
+    this.hidden.delete(runId)
   }
 
+  private all: NeedsYouItem[] = []
+
   private set(items: NeedsYouItem[]) {
+    this.all = items
     this.items = items.filter(i => !this.hidden.has(i.runId))
     this.listeners.forEach(l => l())
   }
@@ -89,7 +96,7 @@ class NeedsYouFeed {
 
 export const needsYouFeed = new NeedsYouFeed()
 
-export function useNeedsYou(): { items: NeedsYouItem[]; dismiss(runId: string): Promise<void>; refresh(): Promise<void> } {
+export function useNeedsYou(): { items: NeedsYouItem[]; dismiss(runId: string, finishedAt?: string): Promise<void>; refresh(): Promise<void> } {
   const items = useSyncExternalStore(needsYouFeed.subscribe, needsYouFeed.snapshot)
 
   return { items, dismiss: needsYouFeed.dismiss, refresh: needsYouFeed.read }
