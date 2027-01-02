@@ -1,0 +1,137 @@
+import { ChevronDown, ChevronRight, CircleCheck, CircleX, Gauge, RotateCw, Square } from "lucide-react"
+import { useCallback, useMemo, useRef, useState } from "react"
+import { api } from "../lib/api.ts"
+import { formatDuration, useClock } from "../lib/duration.ts"
+import type { RunEventView, RunSummary } from "../lib/runLog.ts"
+import { buildTimeline, SEGMENT_NAME, type Bar, type SegmentKind, type TimelineRow } from "../lib/timeline.ts"
+import { ROW, RUN_ROW, timelineOptions, type Lane } from "../lib/timelineChart.ts"
+import { Chart } from "./Chart.tsx"
+import { TypeChip } from "./TypeChip.tsx"
+
+type FlowNode = { id: string; label?: string; type: string }
+
+type Props = {
+  run: RunSummary
+  events: RunEventView[]
+  flowNodes?: FlowNode[]
+  // A click on one of this Run's bars opens that attempt, as a click on the Flow tab does.
+  onOpen(nodeId: string, attempt: number): void
+}
+
+// A child Run as read when its subflow row is first opened.
+type Child = { events: RunEventView[]; nodes?: FlowNode[] } | { error: string }
+
+// Full class strings, as Tailwind only sees those; the textures match the chart's pattern fills.
+const SWATCH: Record<SegmentKind, string> = {
+  queued: "border border-[#8a8a96] bg-[radial-gradient(#8a8a96_1px,transparent_1.2px)] bg-[length:4px_4px]",
+  running: "bg-[var(--state-run)]",
+  waiting: "bg-[var(--state-wait)]",
+  backoff: "border border-[#8a8a96] bg-[repeating-linear-gradient(45deg,#8a8a96_0_1px,transparent_1px_4px)]",
+}
+
+// What a row's bars were, said in words for those who can't see the chart.
+const barWords = (bar: Bar) =>
+  `attempt ${bar.attempt}: ${bar.segments.map(s => `${SEGMENT_NAME[s.kind]} ${formatDuration(s.to - s.from)}`).join(", ")}${bar.failed ? ", failed" : ""}${bar.stopped ? ", stopped" : ""}`
+
+// Each Node attempt as a bar on the Run's time axis, split into queued, running, waiting on a person and backoff.
+export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
+  const live = !events.some(e => e.kind === "run.finished") || events.findLast(e => e.kind === "run.finished" || e.kind === "run.retried")?.kind === "run.retried"
+  const now = useClock(live)
+  const tl = useMemo(() => buildTimeline(events, now), [events, now])
+  // The chart keeps its options while the page re-renders, so a new handler each render mustn't redraw it.
+  const latest = useRef(onOpen)
+  latest.current = onOpen
+  const openAttempt = useCallback((nodeId: string, attempt: number) => latest.current(nodeId, attempt), [])
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const [children, setChildren] = useState<Record<string, Child>>({})
+
+  const toggle = (row: TimelineRow) => {
+    const next = !open[row.key]
+    setOpen(o => ({ ...o, [row.key]: next }))
+    if (!next) return
+    for (const id of row.children) {
+      if (children[id]) continue
+      api.run(id).then(
+        found => setChildren(c => ({ ...c, [id]: { events: found.events } })),
+        (err: Error) => setChildren(c => ({ ...c, [id]: { error: err.message } })),
+      )
+      api.runFlow(id).then(found => setChildren(c => ({ ...c, [id]: { ...c[id], nodes: found.flow.nodes } as Child })), () => {})
+    }
+  }
+
+  const named = (nodes: FlowNode[] | undefined, id: string) => nodes?.find(n => n.id === id)
+
+  // The rows shown: the Run, its visits, and under each open subflow row its child Runs' visits.
+  type Shown = { lane: Lane; row?: TimelineRow; depth: number; type?: string; error?: string }
+  const shown: Shown[] = [{ lane: { key: "run", name: "Run", bars: [], run: true }, depth: 0 }]
+  for (const row of tl.rows) {
+    const node = named(flowNodes, row.nodeId)
+    shown.push({ lane: { key: row.key, name: node?.label ?? row.nodeId, bars: row.bars, clickable: true }, row, depth: 0, type: node?.type })
+    if (!open[row.key]) continue
+    for (const id of row.children) {
+      const child = children[id]
+      if (!child || !("events" in child) || child.events === undefined) {
+        shown.push({ lane: { key: `${id}/`, name: child && "error" in child ? "Could not load" : "Loading…", bars: [] }, depth: 1, error: child && "error" in child ? child.error : undefined })
+        continue
+      }
+      for (const r of buildTimeline(child.events, now).rows) {
+        const n = named(child.nodes, r.nodeId)
+        shown.push({ lane: { key: `${id}/${r.key}`, name: n?.label ?? r.nodeId, bars: r.bars }, row: r, depth: 1, type: n?.type })
+      }
+    }
+  }
+
+  const lanes = shown.map(s => s.lane)
+  const key = lanes.map(l => l.key).join("|")
+  // The lanes are made afresh each render but change only with their keys, the Timeline or a child Run read.
+  const options = useMemo(() => timelineOptions(lanes, tl, openAttempt), [key, tl, children, openAttempt])
+  const status = live ? "running" : run.status
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-auto">
+      <div className="flex flex-wrap items-center gap-3 border-b border-base-300 px-4 py-2 text-xs text-base-content/70" aria-label="Legend">
+        {(Object.keys(SEGMENT_NAME) as SegmentKind[]).map(kind => (
+          <span key={kind} className="flex items-center gap-1.5"><span className={`inline-block h-2.5 w-[22px] rounded-[3px] ${SWATCH[kind]}`} aria-hidden />{SEGMENT_NAME[kind]}</span>
+        ))}
+        <span className="h-4 border-l border-base-300" aria-hidden />
+        <span className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-[22px] rounded-[3px] bg-[var(--state-run)] shadow-[inset_-3px_0_0_var(--state-fail)]" aria-hidden />failed</span>
+        <span className="flex items-center gap-1.5"><span className="inline-block size-2.5 bg-[#8a8a96]" aria-hidden />stopped</span>
+        <span className="ml-auto flex items-center gap-3">
+          <span className="flex items-center gap-1"><Gauge size={12} aria-hidden />limit</span>
+          <span className="flex items-center gap-1"><RotateCw size={12} aria-hidden />retried</span>
+          <span className="flex items-center gap-1"><Square size={12} aria-hidden />stop</span>
+        </span>
+      </div>
+      <div className="flex min-w-0">
+        <ul className="w-[250px] shrink-0 border-r border-base-300 pt-8 text-sm">
+          {shown.map(({ lane, row, depth, type, error }) => (
+            <li key={lane.key} data-lane={lane.key} title={error} className={`flex items-center gap-2 pr-2 ${lane.run ? "font-semibold" : ""} ${depth ? "ml-3 border-l border-base-300 pl-[34px]" : "pl-3"}`} style={{ height: lane.run ? RUN_ROW : ROW }}>
+              {lane.run
+                ? <>
+                    {status === "running" ? <span className="loading loading-spinner loading-xs" aria-label="running" /> : status === "succeeded" ? <CircleCheck size={16} className="text-success" aria-label="succeeded" /> : <CircleX size={16} className="text-error" aria-label={status} />}
+                    <span>Run</span>
+                    <span className="ml-auto font-mono text-xs">{formatDuration(tl.to - tl.from)}</span>
+                  </>
+                : <>
+                    {row && row.children.length > 0 && depth === 0
+                      ? <button type="button" className="btn btn-ghost btn-xs -ml-2 px-0.5" aria-expanded={!!open[row.key]} aria-label={`Show ${lane.name}'s child Runs`} onClick={() => toggle(row)}>
+                          {open[row.key] ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+                        </button>
+                      : null}
+                    {type && <TypeChip type={type} />}
+                    <span className="truncate">{lane.name}</span>
+                    {row && (row.bars.length > 1
+                      ? <span className="ml-auto shrink-0 text-xs text-warning">↳ {row.bars.length} tries</span>
+                      : <span className="ml-auto shrink-0 text-xs text-base-content/50">#{row.visit}</span>)}
+                    {row && <span className="sr-only">{row.bars.map(barWords).join("; ")}</span>}
+                  </>}
+            </li>
+          ))}
+        </ul>
+        <div className="min-w-0 flex-1">
+          <Chart options={options} height={(options.chart?.height as number) ?? 0} label="Where this Run's time went, each Node attempt as a bar" interactive />
+        </div>
+      </div>
+    </div>
+  )
+}

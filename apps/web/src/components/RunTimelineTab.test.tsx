@@ -1,0 +1,98 @@
+// @vitest-environment happy-dom
+import type { ApexOptions } from "apexcharts"
+import { act } from "react"
+import { createRoot } from "react-dom/client"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { RunEventView, RunSummary } from "../lib/runLog.ts"
+import { RunTimelineTab } from "./RunTimelineTab.tsx"
+
+;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+
+const drawn = vi.fn<(options: ApexOptions) => void>()
+vi.mock("./Chart.tsx", () => ({ Chart: ({ options }: { options: ApexOptions }) => { drawn(options); return <div data-testid="chart" /> } }))
+
+const childRun = vi.fn<(id: string) => Promise<unknown>>()
+vi.mock("../lib/api.ts", () => ({ api: { run: (id: string) => childRun(id), runFlow: () => new Promise(() => {}) } }))
+
+const T0 = Date.parse("2027-01-01T10:00:00.000Z")
+let seq = 0
+const at = (m: number, e: Record<string, unknown>, runId = "r1") => ({ runId, seq: ++seq, at: new Date(T0 + m * 60_000).toISOString(), ...e }) as RunEventView
+
+const run = { id: "r1", flowId: "ticket-to-pr", flowVersion: 1, status: "succeeded", startedAt: new Date(T0).toISOString() } as RunSummary
+const events = [
+  at(0, { kind: "run.started" }),
+  at(0, { kind: "node.started", nodeId: "ask" }),
+  at(1, { kind: "node.waiting", nodeId: "ask", until: "x" }),
+  at(10, { kind: "node.answered", nodeId: "ask" }),
+  at(10, { kind: "node.finished", nodeId: "ask", costUsd: 0 }),
+  at(10, { kind: "node.queued", nodeId: "build", provider: "claude", holders: [] }),
+  at(13, { kind: "node.started", nodeId: "build" }),
+  at(20, { kind: "node.finished", nodeId: "build", costUsd: 1.25 }),
+  at(20, { kind: "node.started", nodeId: "each" }),
+  at(20, { kind: "node.log", nodeId: "each", entry: { kind: "child", index: 0, total: 1, runId: "c1", status: "running" } }),
+  at(25, { kind: "node.finished", nodeId: "each", costUsd: 0 }),
+  at(25, { kind: "run.finished", status: "succeeded" }),
+]
+const flowNodes = [{ id: "ask", label: "Ask Alex", type: "human" }, { id: "build", label: "Build", type: "agent" }, { id: "each", label: "Each ticket", type: "subflow" }]
+
+let host: HTMLDivElement
+let unmount = () => {}
+const onOpen = vi.fn()
+beforeEach(async () => {
+  drawn.mockReset()
+  onOpen.mockReset()
+  childRun.mockReset().mockResolvedValue({ id: "c1", events: [at(20, { kind: "node.started", nodeId: "plan" }, "c1"), at(24, { kind: "node.finished", nodeId: "plan", costUsd: 0 }, "c1")] })
+  host = document.createElement("div")
+  document.body.append(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<RunTimelineTab run={run} events={events} flowNodes={flowNodes} onOpen={onOpen} />))
+  unmount = () => { act(() => root.unmount()); host.remove() }
+})
+afterEach(() => unmount())
+
+const rows = () => [...host.querySelectorAll<HTMLElement>("[data-lane]")]
+const options = () => drawn.mock.lastCall![0]
+type Tipper = (at: { seriesIndex: number; dataPointIndex: number }) => string
+const seriesOf = (name: string) => options().series!.findIndex(s => (s as { name: string }).name === name)
+
+describe("RunTimelineTab", () => {
+  it("lists the Run, then each Node visit in start order, with its segments named", () => {
+    expect(rows().map(r => r.dataset.lane)).toEqual(["run", "ask#1", "build#1", "each#1"])
+    expect(rows()[0]!.textContent).toContain("25m")
+    expect(rows()[1]!.textContent).toContain("Ask Alex")
+    expect(rows()[1]!.textContent).toContain("a person 9m")
+    expect(rows()[2]!.textContent).toMatch(/queued 3m.*running 7m/)
+    expect(host.textContent).toMatch(/queued.*running.*a person.*backoff/)
+  })
+
+  it("draws a human Node's wait in the waiting colour and a queued agent's bar starting queued", () => {
+    const o = options()
+    const waiting = (o.series![seriesOf("waiting")] as { data: { x: string; y: number[] }[] }).data
+    const queued = (o.series![seriesOf("queued")] as { data: { x: string; y: number[] }[] }).data
+    expect(waiting).toEqual([{ x: "ask#1", y: [T0 + 60_000, T0 + 600_000] }])
+    expect(queued).toEqual([{ x: "build#1", y: [T0 + 600_000, T0 + 780_000] }])
+    expect((o.colors as string[])[seriesOf("waiting")]).toBe("var(--state-wait)")
+  })
+
+  it("tips a bar with its duration and cost", () => {
+    const shown = (options().tooltip!.custom as Tipper)({ seriesIndex: seriesOf("running"), dataPointIndex: 1 })
+    expect(shown).toContain("Build")
+    expect(shown).toContain("10m 0s")
+    expect(shown).toContain("$1.25")
+  })
+
+  it("opens the attempt of a clicked bar", () => {
+    const select = options().chart!.events!.dataPointSelection as (e: unknown, c: unknown, at: { seriesIndex: number; dataPointIndex: number }) => void
+    select(null, null, { seriesIndex: seriesOf("queued"), dataPointIndex: 0 })
+    expect(onOpen).toHaveBeenCalledWith("build", 1)
+  })
+
+  it("folds a subflow row open to its child Run's rows", async () => {
+    const toggle = rows()[3]!.querySelector<HTMLButtonElement>("button[aria-expanded]")!
+    expect(toggle.getAttribute("aria-expanded")).toBe("false")
+    await act(async () => toggle.click())
+    expect(childRun).toHaveBeenCalledWith("c1")
+    expect(toggle.getAttribute("aria-expanded")).toBe("true")
+    expect(rows().map(r => r.dataset.lane)).toEqual(["run", "ask#1", "build#1", "each#1", "c1/plan#1"])
+  })
+})

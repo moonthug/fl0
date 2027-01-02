@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import type { ApexOptions } from "apexcharts"
 import { act, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -41,6 +42,9 @@ const attemptsOf = vi.fn<(runId: string, nodeId: string) => Promise<Attempt[]>>(
 vi.mock("../lib/attempts.ts", async importOriginal => ({ ...(await importOriginal<typeof import("../lib/attempts.ts")>()), fetchAttempts: (runId: string, nodeId: string) => attemptsOf(runId, nodeId) }))
 const ran = (n: number, kind: Attempt["outcome"]["kind"], text: string): Attempt => ({ attempt: n, startedAt: "2026-12-17T10:00:00.000Z", log: { entries: [{ kind: "output", stream: "stdout", text, at: "2026-12-17T10:00:01.000Z" }] }, outcome: { kind } })
 beforeEach(() => { attemptsOf.mockImplementation(async (_, nodeId) => (nodeId === "build" ? [ran(1, "failed", "tests red")] : nodeId === "plan" ? [ran(1, "finished", "planned")] : [])) })
+
+const timelineDrawn = vi.fn<(options: ApexOptions) => void>()
+vi.mock("./Chart.tsx", () => ({ Chart: ({ options }: { options: ApexOptions }) => { timelineDrawn(options); return null } }))
 
 const canvasProps = vi.fn()
 vi.mock("./RunCanvas.tsx", () => ({
@@ -281,6 +285,24 @@ describe("RunDetail", () => {
     expect(tabNamed("Flow").getAttribute("aria-selected")).toBe("true")
     expect(host.querySelector("[data-testid=canvas]")).not.toBeNull()
     expect(row("plan")).toBeNull()
+  })
+
+  it("asks for the Timeline tab, and on it draws each Node attempt, opening a clicked bar's attempt", async () => {
+    await mount()
+    act(() => tabNamed("Timeline").click())
+    expect(onTab).toHaveBeenCalledWith("timeline")
+    const t = (s: number) => `2026-12-17T10:00:${String(s).padStart(2, "0")}.000Z`
+    send({ kind: "run.started", at: t(0) }, { kind: "node.started", nodeId: "plan", at: t(0) }, { kind: "node.finished", nodeId: "plan", costUsd: 0.1, at: t(5) }, { kind: "node.started", nodeId: "build", at: t(5) }, { kind: "node.failed", nodeId: "build", reason: "tests red", at: t(9) }, { kind: "run.finished", status: "failed", at: t(9) })
+    await act(async () => {})
+    expect(tabNamed("Timeline").getAttribute("aria-selected")).toBe("true")
+    expect(row("plan")).toBeNull()
+    const lanes = [...host.querySelectorAll<HTMLElement>("[data-lane]")].map(l => l.dataset.lane)
+    expect(lanes).toEqual(["run", "plan#1", "build#1"])
+    const options = timelineDrawn.mock.lastCall![0]
+    const running = options.series!.findIndex(s => (s as { name: string }).name === "running")
+    act(() => (options.chart!.events!.dataPointSelection as (e: unknown, c: unknown, at: object) => void)(null, null, { seriesIndex: running, dataPointIndex: 1 }))
+    expect(onNode).toHaveBeenCalledWith("build", { attempt: 1 })
+    expect(tabNamed("Logs").getAttribute("aria-selected")).toBe("true")
   })
 
   it("asks for the other tab when one is clicked", async () => {
