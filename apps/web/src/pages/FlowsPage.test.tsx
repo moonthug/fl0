@@ -281,6 +281,19 @@ describe("the picked Flow's panel", () => {
     expect([...panel().querySelectorAll("[data-figures] dd")].at(-1)!.className).not.toContain("text-error")
   })
 
+  it("shows how often each reviewer agent agreed with the person's first PR review, its false approves and cost", async () => {
+    const counts = { runs: 6, paired: 6, agreed: 4, bothPass: 3, falseApproves: ["run-fa1", "run-fa2"], falseRejects: 0, bothFail: 1, truePassRate: 1, trueFailRate: 1 / 3, costPerRunUsd: 0.75 }
+    flowStats.mockResolvedValue([selfCheck, research, { ...ticket, reviewers: [{ nodeId: "code-review", ...counts, byVersion: [{ flowVersion: 9, ...counts }] }] }])
+    await mount()
+    const row = panel().querySelector("[data-reviewer='code-review']")!
+
+    expect(row.textContent).toContain("67% agreed")
+    expect(row.textContent).toContain("✓ 3 of 3")
+    expect(row.textContent).toContain("2 false ✓")
+    expect(row.textContent).toContain("$0.75/Run")
+    expect([...row.querySelectorAll("[data-false-approves] a")].map(a => a.getAttribute("href"))).toEqual(["#/runs/run-fa1", "#/runs/run-fa2"])
+  })
+
   it("shows how Runs end, and links each reason to its Runs", async () => {
     await mount()
 

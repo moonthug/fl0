@@ -1,6 +1,7 @@
 import { FlowVersions, SqliteEventLog, openDb } from "@fl0/db"
 import { github } from "../../adapters.ts"
 import { dbOptions, dbPath } from "../../paths.ts"
+import { formatReviewers, reviewersOf } from "../../reviewer-agreement.ts"
 import { formatScorecard, prStateFrom, scorecardOf } from "../../scorecard.ts"
 import { exits, type CliCommand } from "../command.ts"
 
@@ -14,12 +15,16 @@ async function scorecard(flowId: string, options: { last?: string }): Promise<nu
   const db = openDb(dbPath, dbOptions)
   const log = new SqliteEventLog(db)
   // The fold the canvas calls too, so fl0 scorecard and the Versions tab show the same rows.
-  const rows = await scorecardOf({ log, versions: new FlowVersions(db), flowId, ...(last !== undefined && { last }) }, prStateFrom(github.ops.readPullRequest))
+  const versions = new FlowVersions(db)
+  const rows = await scorecardOf({ log, versions, flowId, ...(last !== undefined && { last }) }, prStateFrom(github.ops.readPullRequest))
   if (!rows.length) {
     console.log(`no finished runs of ${flowId}`)
     return 0
   }
   for (const line of formatScorecard(rows)) console.log(line)
+  // The same fold the Flows page and the fl0 adapter's flowStats read.
+  const reviewers = formatReviewers(reviewersOf(log, flowId, { graphOf: (id, version) => versions.get(id, version)?.flow, ...(last !== undefined && { last }) }))
+  if (reviewers.length) console.log(["", ...reviewers].join("\n"))
 
   return 0
 }

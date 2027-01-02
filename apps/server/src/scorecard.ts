@@ -57,6 +57,18 @@ export function finishedRunsOf(runs: RunSummary[], flowId: string, last?: number
   return runs.filter(run => run.flowId === flowId && isFinished(run)).slice(0, last)
 }
 
+// No Flow says which node opens its PR, so every output is searched and the last URL wins.
+export function prUrlOf(events: Stamped[]): string | undefined {
+  let prUrl: string | undefined
+  for (const event of events) {
+    if (event.kind !== "node.finished") continue
+    const text = typeof event.output === "string" ? event.output : JSON.stringify(event.output) ?? ""
+    prUrl = text.match(PR_URL)?.at(-1) ?? prUrl
+  }
+
+  return prUrl
+}
+
 export function parsePrUrl(url: string): { repo: string; number: number } | undefined {
   const [match] = url.matchAll(PR_URL)
 
@@ -109,18 +121,13 @@ export function scoreRun(summary: RunSummary, events: Stamped[]): ScoredRun {
   let costUsd = 0
   let failedAt: string | undefined
   let lastNode: string | undefined
-  let prUrl: string | undefined
+  const prUrl = prUrlOf(events)
 
   for (const event of events) {
     // A retried attempt was paid for too, as was the one that failed.
     if (event.kind === "node.finished" || event.kind === "node.failed" || event.kind === "node.retrying") costUsd += event.costUsd ?? 0
     if (event.kind === "node.failed") failedAt = event.nodeId
     if (event.kind === "node.started" || event.kind === "node.finished" || event.kind === "node.timed-out" || event.kind === "node.waiting") lastNode = event.nodeId
-    if (event.kind === "node.finished") {
-      // No Flow says which node opens its PR, so every output is searched and the last URL wins.
-      const text = typeof event.output === "string" ? event.output : JSON.stringify(event.output) ?? ""
-      prUrl = text.match(PR_URL)?.at(-1) ?? prUrl
-    }
   }
   const endedAt = summary.status === "succeeded" ? undefined : failedAt ?? lastNode
 
