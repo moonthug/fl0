@@ -32,7 +32,12 @@ const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", 
 const PREFIX_VALUES = new Set(["-n", "-u", "-g"])
 const TIMEOUT_VALUES = new Set(["-s", "-k"])
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"])
-const PACKAGE_RUNNERS = new Set(["pnpm", "npx", "yarn", "bunx"])
+const PACKAGE_RUNNERS = new Set(["pnpm", "npx", "yarn", "bunx", "pnpx", "bun", "npm"])
+// What a package runner puts before the command it runs: `pnpm exec`, `pnpm dlx`, `npm exec`, `bun x`.
+const RUNNER_SUBCOMMANDS = new Set(["exec", "dlx", "x"])
+// Commands that stop processes by name, pattern or port rather than by a pid the agent holds.
+const BY_NAME = new Set(["pkill", "killall", "kill-port", "fkill", "fkill-cli"])
+const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"])
 const XARGS_WITH_VALUE = new Set(["-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a"])
 
 // Refuses a command that would signal a process this agent didn't start; runs whatever the Flow's guard policy says, as an agent shares the machine with the fl0 running it.
@@ -56,7 +61,7 @@ export function checkSignals(command: string, workspace: string, host: Partial<H
   }
 
   for (const { words, raw } of segments(command)) {
-    const at = commandStart(words)
+    const at = runnerCommand(words, commandStart(words))
     const head = words[at] === undefined ? "" : basename(words[at]!)
     const args = words.slice(at + 1)
 
@@ -74,18 +79,26 @@ export function checkSignals(command: string, workspace: string, host: Partial<H
     } else if (head === "cd") {
       const to = args.find(a => !a.startsWith("-"))
       dir = to === undefined ? homedir() : to.includes("$") ? undefined : dir && resolve(dir, to)
-    } else if (head === "pkill" || head === "killall") {
+    } else if (BY_NAME.has(head)) {
       return BY_PATTERN
+    } else if (head === "find") {
+      // find runs the command after -exec or -execdir on each file it finds.
+      for (let i = args.findIndex(a => FIND_EXEC.has(a)); i >= 0; i = args.findIndex((a, j) => j > i && FIND_EXEC.has(a))) {
+        const end = args.findIndex((a, j) => j > i && (a === ";" || a === "+"))
+        const verdict = checkSignals(args.slice(i + 1, end < 0 ? undefined : end).join(" "), workspace, host, { ...options, from: dir ?? home })
+        if (!verdict.allowed) return verdict
+      }
     } else if (head === "xargs") {
       let i = 0
       while (args[i]?.startsWith("-")) i += XARGS_WITH_VALUE.has(args[i]!) ? 2 : 1
-      if (["kill", "pkill", "killall"].includes(basename(args[i] ?? ""))) return BY_PATTERN
+      const word = basename(args[i] ?? "")
+      if (word === "kill" || BY_NAME.has(word)) return BY_PATTERN
     } else if (head === "kill") {
       if (raw.includes("$(") || raw.includes("`")) return BY_PATTERN
       const verdict = checkKill(args, options.live ?? true, machine, workspace, inside)
       if (!verdict.allowed) return verdict
     } else {
-      const fl0 = head === "fl0" ? at : PACKAGE_RUNNERS.has(head) ? words.indexOf("fl0", at + 1) : -1
+      const fl0 = head === "fl0" ? at : -1
       const sub = fl0 >= 0 ? words[fl0 + 1] : undefined
       if (sub === "down" || sub === "stop") {
         if (!inside(dir)) return FL0_OUTSIDE
@@ -204,6 +217,15 @@ function real(path: string): string {
   }
 }
 
+// Past a package runner to the command it runs, so `pnpm exec pkill` and `npx kill-port` are read as pkill and kill-port.
+function runnerCommand(words: string[], at: number): number {
+  if (!PACKAGE_RUNNERS.has(basename(words[at] ?? ""))) return at
+  let i = at + 1
+  while (words[i]?.startsWith("-") || RUNNER_SUBCOMMANDS.has(words[i] ?? "")) i++
+
+  return words[i] === undefined ? at : i
+}
+
 // Skips what runs before the command itself: assignments, wrappers such as sudo and their flags, and a subshell's opening.
 function commandStart(words: string[]): number {
   let i = 0
@@ -224,19 +246,21 @@ function commandStart(words: string[]): number {
 // The commands inside each outermost $( ) and backtick pair, outside single quotes.
 function substitutions(command: string): string[] {
   const out: string[] = []
+  // Inside double quotes a ' is a plain character, while $( ) and backticks still run.
+  let double = false
   for (let i = 0; i < command.length; i++) {
     const c = command[i]!
-    if (c === "'") {
+    if (c === '"') {
+      double = !double
+    } else if (c === "'" && !double) {
       const end = command.indexOf("'", i + 1)
-      if (end < 0) break
-      i = end
+      if (end >= 0) i = end
     } else if (c === "\\") {
       i++
     } else if (c === "`") {
       const end = command.indexOf("`", i + 1)
       out.push(command.slice(i + 1, end < 0 ? command.length : end))
-      if (end < 0) break
-      i = end
+      i = end < 0 ? command.length : end
     } else if (c === "$" && command[i + 1] === "(") {
       let depth = 1
       let j = i + 2
