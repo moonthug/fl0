@@ -54,7 +54,7 @@ async function inGitDir(cwd: string, name: string): Promise<boolean> {
 export const PROCESS_RULE = [
   "About processes: you share this machine with the fl0 running you, and can kill it.",
   "- Stop only processes you started, by the process id you got when you started them (`cmd & echo $!`, then `kill <pid>`).",
-  "- Never stop processes by name or pattern: no `pkill`, no `killall`, no `kill` fed by `pgrep` or `ps`.",
+  "- Never stop processes by name, pattern or port: no `pkill`, no `killall`, no `fuser -k`, no `kill` fed by `pgrep`, `ps` or `lsof`.",
   "- Never run `fl0 down` or `fl0 stop` outside your own working directory.",
 ].join("\n")
 

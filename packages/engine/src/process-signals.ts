@@ -21,6 +21,7 @@ const allowed: Verdict = { allowed: true }
 const RULE = "Stop only processes you started, by the pid you got when you started them (`cmd & echo $!`)."
 const refuse = (why: string): Verdict => ({ allowed: false, reason: `${why} ${RULE}` })
 const BY_PATTERN = refuse("fl0 refuses commands that stop processes by name or pattern: they can kill the fl0 running this Run.")
+const BY_PORT = refuse("fl0 refuses commands that stop processes by port or file, such as `fuser -k`: the fl0 running this Run holds a port too.")
 const BY_GROUP = refuse("fl0 refuses `kill` of -1, 0 or a process group: it signals processes this Run didn't start.")
 // A nested shell after a `cd` fl0 can't follow: only a command that signals nothing may run there.
 const FL0_UNKNOWN_DIR = (script: string): Verdict => (/\b(fl0|kill|pkill|killall)\b/.test(script) ? refuse("fl0 can't tell which folder this shell runs in, so it refuses a command there that stops processes.") : allowed)
@@ -65,13 +66,20 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
 
   // Variables holding the pid of a process this command started (`PID=$!`), which kill may name as it names $! itself.
   const started = new Set<string>()
-  for (const { words, raw, after } of segments(command)) {
+  // How deep in subshells each trusted variable was set: it is forgotten once that subshell closes.
+  const depthOf = new Map<string, number>()
+  let open = 0
+  for (const { words, raw, after, depth, end } of segments(command)) {
+    for (const [name, at] of depthOf) if (at > open) (started.delete(name), depthOf.delete(name))
+    open = end
     // An assignment after && or ||, or in a pipeline, may not run in this shell, so it isn't trusted to hold $!.
     const sure = after !== "&&" && after !== "||" && after !== "|"
+    // `pid='$!'` holds the text $!, not a pid, so only an unquoted or double-quoted $! counts.
+    const holdsPid = (name: string) => new RegExp(`(^|[\\s(])${name}=("?)\\$(!|\\{!\\})\\2(?=[\\s;)]|$)`).test(raw)
     for (const word of words) {
       const assigned = word.match(/^([A-Za-z_]\w*)=(.*)$/s)
       if (!assigned) break
-      if (sure && (assigned[2] === "$!" || assigned[2] === "${!}")) started.add(assigned[1]!)
+      if (sure && (assigned[2] === "$!" || assigned[2] === "${!}") && holdsPid(assigned[1]!)) (started.add(assigned[1]!), depthOf.set(assigned[1]!, depth))
       else started.delete(assigned[1]!)
     }
     const at = runnerCommand(words, commandStart(words))
@@ -82,7 +90,7 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
       for (const word of args) {
         const name = word.match(/^([A-Za-z_]\w*)(=|$)/s)?.[1]
         if (name === undefined || !started.has(name) && !/=\$(!|\{!\})$/.test(word)) continue
-        if (sure && /^[A-Za-z_]\w*=\$(!|\{!\})$/.test(word)) started.add(name)
+        if (sure && /^[A-Za-z_]\w*=\$(!|\{!\})$/.test(word) && holdsPid(name)) (started.add(name), depthOf.set(name, depth))
         else started.delete(name)
       }
     }
@@ -117,6 +125,8 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
       dir = undefined
     } else if (BY_NAME.has(head)) {
       return BY_PATTERN
+    } else if (head === "fuser" && args.some(a => a === "--kill" || /^-[A-Za-z]*k/.test(a))) {
+      return BY_PORT
     } else if (head === "find") {
       // find runs the command after -exec or -execdir on each file it finds.
       for (let i = args.findIndex(a => FIND_EXEC.has(a)); i >= 0; i = args.findIndex((a, j) => j > i && FIND_EXEC.has(a))) {
@@ -425,8 +435,9 @@ function substitutions(command: string): string[] {
 }
 
 // Splits a command at ; & | and newlines outside quotes and $( ), into words with their quotes taken off.
-function segments(command: string): { words: string[]; raw: string; after: string }[] {
-  const out: { words: string[]; raw: string; after: string }[] = []
+// depth: how many subshells its command runs in; end: how many are still open after it.
+function segments(command: string): { words: string[]; raw: string; after: string; depth: number; end: number }[] {
+  const out: { words: string[]; raw: string; after: string; depth: number; end: number }[] = []
   let words: string[] = []
   let word: string | undefined
   let raw = ""
@@ -439,7 +450,7 @@ function segments(command: string): { words: string[]; raw: string; after: strin
     if (word !== undefined) {
       if (redirect) redirect = false
       else if (!quoted && REDIRECTION.test(word)) redirect = /^\d*(&?>>?|<<?<?|>&|<&|>\|)$/.test(word)
-      else words.push(word)
+      else (words.push(word), (first ??= subshells))
     }
     word = undefined
     quoted = false
@@ -447,13 +458,15 @@ function segments(command: string): { words: string[]; raw: string; after: strin
   // The operator before the segment, so an assignment after && or || is known to be conditional.
   let after = ""
   let subshells = 0
+  let first: number | undefined
   const endSegment = (next: string) => {
     endWord()
-    if (words.length) out.push({ words, raw, after })
+    if (words.length) out.push({ words, raw, after, depth: first ?? subshells, end: subshells })
     // A line ending in && or | carries on to the next line.
     if (words.length || !["&&", "||", "|"].includes(after)) after = next
     words = []
     raw = ""
+    first = undefined
   }
 
   for (let i = 0; i < command.length; i++) {
@@ -500,9 +513,9 @@ function segments(command: string): { words: string[]; raw: string; after: strin
       words.push(c)
     } else if (c === ")" && depth === 0 && !backtick) {
       // A subshell's closing ) ends the word before it, so `(fl0 down)` is read as fl0 down; an unopened one ends a case pattern, which isn't a command.
-      if (subshells > 0) subshells--
-      else if (!words.length) word = undefined
+      if (subshells === 0 && !words.length) word = undefined
       endWord()
+      if (subshells > 0) subshells--
     } else {
       if (c === "`") backtick = !backtick
       if (c === "(" && command[i - 1] === "$") depth++

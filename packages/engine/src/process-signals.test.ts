@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process"
+import { PROCESS_RULE } from "./workspaces/note.ts"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -92,6 +93,12 @@ describe("checkSignals", () => {
     ["PID=4242; false && PID=$!; kill \"$PID\""],
     ["PID=4242; true || PID=$!; kill $PID"],
     ["PID=4242; false &&\n  PID=$!\nkill $PID"],
+    ["fuser -k 3000/tcp"],
+    ["fuser -k -TERM 3000/tcp"],
+    ["fuser -vk 3000/tcp"],
+    ["sudo fuser -n tcp -k 3000"],
+    ["pid=12345; (sleep 10 & pid=$!); kill \"$pid\""],
+    ["pid='$!'; kill \"$pid\""],
     ["bash <<'EOF'\npkill -f server.ts\nEOF"],
     ["sh -s <<EOF\nkillall node\nEOF"],
     ["cd ~ && fl0 down"],
@@ -161,6 +168,9 @@ describe("checkSignals", () => {
     ["case $x in a) echo pkill;; esac"],
     ["sleep 30 &\nPID=$!\nkill $PID"],
     ["kill \\\n  4242"],
+    ["fuser -v 3000/tcp"],
+    ["sleep 30 & pid=\"$!\"; kill $pid"],
+    ["(sleep 30 & pid=$!; kill $pid)"],
     ["sleep 30 & PID=$! # don't forget it\nkill $PID"],
     [`sleep 30 & PID="$!"; sleep 1; kill "$PID"`],
     ["sleep 30 & SERVER=$!\ncurl -s localhost:3001 || true\nkill -TERM ${SERVER}"],
@@ -306,5 +316,11 @@ describe("signalsHook", () => {
   it("lets other commands and tools through", async () => {
     expect(await run("Bash", "kill 4242")).toEqual({})
     expect(await run("Grep", "pkill")).toEqual({})
+  })
+})
+
+describe("PROCESS_RULE", () => {
+  it("tells the agent never to stop processes by port, as fuser -k does", () => {
+    expect(PROCESS_RULE).toMatch(/by name, pattern or port/)
   })
 })
