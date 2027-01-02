@@ -266,3 +266,67 @@ describe("flowStats trends", () => {
     expect(beta.budget).toEqual({ runsWithBudget: 3, hit: 2, maxUsedPct: 100, medianUsedPct: 50 })
   })
 })
+
+describe("readFlowStats reviewers", () => {
+  // FL0-228: a Run's events are folded once per log, so a page load doesn't read the whole event log again.
+  it("reads no finished Run's events a second time, nor reviews from before the Runs it pairs", async () => {
+    let clock = NOW - 3 * DAY
+    const log = new SqliteEventLog(openDb(":memory:"), () => new Date((clock += MIN)))
+    const judged: FlowEntry = {
+      id: "judged", file: "judged.json", ok: true,
+      flow: Flow.parse({
+        id: "judged", name: "Judged", version: 1, policy: { budgetUsd: 5 },
+        nodes: [
+          { type: "trigger", id: "start", label: "Go", source: "manual", x: 0, y: 0 },
+          { type: "agent", id: "judge", label: "Judge", prompt: "Review it", output: {}, x: 100, y: 0 },
+          { type: "end", id: "done", label: "Done", x: 200, y: 0 },
+        ],
+        edges: [{ id: "start-judge", from: { node: "start", port: "out" }, to: { node: "judge", port: "in" } }, { id: "judge-done", from: { node: "judge", port: "out" }, to: { node: "done", port: "in" } }],
+      }),
+    }
+    const review = (runId: string, pr: number, state: string) => {
+      log.append({ kind: "run.started", runId, flowId: "merger", flowVersion: 1, trigger: { number: pr, url: `https://github.com/acme/app/pull/${pr}`, head: "b", reviewId: runId, state, author: "sam", body: "", commit: "c" } })
+      log.append({ kind: "run.finished", runId, status: "succeeded" })
+    }
+    review("old-review", 1, "APPROVED")
+    log.append({ kind: "run.started", runId: "j1", flowId: "judged", flowVersion: 1, trigger: {} })
+    log.append({ kind: "node.finished", runId: "j1", nodeId: "judge", output: { approved: true, pr: "https://github.com/acme/app/pull/1" }, costUsd: 0.4 })
+    log.append({ kind: "run.finished", runId: "j1", status: "succeeded" })
+    review("new-review", 1, "CHANGES_REQUESTED")
+    const read: string[] = []
+    const counted = Object.assign(Object.create(log) as SqliteEventLog, { read: (runId: string) => (read.push(runId), log.read(runId)) })
+    const flows = { list: async () => [judged] }
+
+    const first = await readFlowStats({ flows, log: counted }, "all", new Date(NOW))
+    expect(first[0]!.reviewers).toMatchObject([{ nodeId: "judge", paired: 1, falseApproves: ["j1"] }])
+    expect(read).not.toContain("old-review")
+    read.length = 0
+    const again = await readFlowStats({ flows, log: counted }, "all", new Date(NOW))
+    expect(again).toEqual(first)
+    expect(read).toEqual([])
+  })
+})
+
+describe("readFlowStats reviewers of an older version", () => {
+  it("keeps a reviewer an earlier version had, though the Flow's graph no longer has one", async () => {
+    let clock = NOW - 3 * DAY
+    const log = new SqliteEventLog(openDb(":memory:"), () => new Date((clock += MIN)))
+    const graph = (version: number, reviewer: boolean) => Flow.parse({
+      id: "judged", name: "Judged", version, policy: { budgetUsd: 5 },
+      nodes: [
+        { type: "trigger", id: "start", label: "Go", source: "manual", x: 0, y: 0 },
+        reviewer ? { type: "agent", id: "judge", label: "Judge", prompt: "Review it", output: {}, x: 100, y: 0 } : { type: "script", id: "judge", label: "Judge", cmd: ["true"], x: 100, y: 0 },
+        { type: "end", id: "done", label: "Done", x: 200, y: 0 },
+      ],
+      edges: [{ id: "start-judge", from: { node: "start", port: "out" }, to: { node: "judge", port: "in" } }, { id: "judge-done", from: { node: "judge", port: "out" }, to: { node: "done", port: "in" } }],
+    })
+    log.append({ kind: "run.started", runId: "j1", flowId: "judged", flowVersion: 1, trigger: {} })
+    log.append({ kind: "node.finished", runId: "j1", nodeId: "judge", output: { approved: true }, costUsd: 0.4 })
+    log.append({ kind: "run.finished", runId: "j1", status: "succeeded" })
+    const flows = { list: async () => [{ id: "judged", file: "judged.json", ok: true, flow: graph(2, false) } as FlowEntry] }
+    const versions = { get: (id: string, version: number) => (version === 1 ? { flow: graph(1, true) } : undefined) }
+
+    const [judged] = await readFlowStats({ flows, log, versions: versions as never }, "all", new Date(NOW))
+    expect(judged!.reviewers).toMatchObject([{ nodeId: "judge", runs: 1, paired: 0 }])
+  })
+})
