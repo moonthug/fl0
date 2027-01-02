@@ -118,6 +118,29 @@ describe("rebuildRuns", () => {
     matchesEvents(db, log)
   })
 
+  it("keeps when a Run waiting for a time goes on, until it does", () => {
+    const db = openDb(":memory:")
+    const log = new SqliteEventLog(db)
+    const until = "2030-01-01T00:00:00.000Z"
+    log.append(start("a"))
+    log.append({ kind: "run.waiting", runId: "a", nodeIds: ["n"], until })
+    log.append({ kind: "node.log", runId: "a", nodeId: "n", entry: { kind: "text", text: "late line" } })
+    expect(log.run("a")).toMatchObject({ status: "waiting", pausedUntil: until })
+    matchesEvents(db, log)
+    rebuildRuns(db)
+    expect(log.run("a")?.pausedUntil).toBe(until)
+
+    log.append({ kind: "run.resumed", runId: "a" })
+    expect(log.run("a")).toMatchObject({ status: "running" })
+    expect(log.run("a")).not.toHaveProperty("pausedUntil")
+    matchesEvents(db, log)
+
+    log.append({ kind: "run.waiting", runId: "a", nodeIds: ["n"], until })
+    log.append({ kind: "run.finished", runId: "a", status: "stopped" })
+    expect(log.run("a")).not.toHaveProperty("pausedUntil")
+    matchesEvents(db, log)
+  })
+
   it("is how a database with no mark of what the table has taken in is opened", () => {
     const path = join(mkdtempSync(join(tmpdir(), "fl0-runs-")), "fl0.db")
     const db = openDb(path)

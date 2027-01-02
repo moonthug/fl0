@@ -7,6 +7,7 @@ import type { FlowEntry, FlowSource } from "./flows.ts"
 import { Cron } from "croner"
 import { maskSecrets } from "./mask.ts"
 import { startRun, type FolderLimitsAt } from "./start-run.ts"
+import { resetText, type LimitInForce } from "./usage-limits.ts"
 import type { HumanWaits } from "./waiting.ts"
 
 // Starts one Run and settles when it ends; the signal asks it to stop.
@@ -33,8 +34,9 @@ export async function startWatching(watcher: Watcher, waits: HumanWaits): Promis
   return count
 }
 
-// Stops new runs and the ones going; runs waiting on a person stay waiting in fl0.db, their leases free for the next process.
+// Stops new runs and the ones going; runs waiting on a person, or for a usage limit's reset, stay waiting in fl0.db, their leases free for the next process.
 export async function stopWatching(watcher: Watcher, waits: HumanWaits): Promise<void> {
+  waits.letGoPaused("fl0 watch stopped")
   await watcher.stop()
   await waits.close()
 }
@@ -78,7 +80,9 @@ export interface WatchOptions {
   mask?: (text: string) => string
   // Whether a Flow's triggers may start Runs, read at each one so a switch takes effect without a restart (ADR 0023).
   enabled?: (flowId: string) => boolean
-  // How often, in ms, a switched-off Flow's switch is read again, so its held queue starts once it is on; 5 s when left out.
+  // The usage limit that would stop a Run of the Flow now, if any: its triggers start none until the reset (ADR 0036).
+  limited?: (flow: Flow) => LimitInForce | undefined
+  // How often, in ms, a switched-off Flow's switch, or a usage limit, is read again, so its held queue starts once it is on; 5 s when left out.
   switchPollMs?: number
   // Called as each Run its triggers started ends, before the Flow's next queued Run starts, so it can switch the Flow off (ADR 0034).
   afterRunEnd?: (flow: Flow, runId: string) => void
@@ -128,6 +132,8 @@ interface QueuedRun {
   after?: string
   // Kept by queueLatest or cancelRunning, so it waits for its ticket rather than being turned away when another run takes it.
   kept?: boolean
+  // The cron trigger whose tick it is, held for a usage limit: only its latest is.
+  tick?: string
   settle: (end: unknown) => void
 }
 
@@ -191,6 +197,8 @@ export class Watcher {
   private stopping = false
   // Flows already said to be switched off, so a skip is said once per time it is switched off.
   private readonly off = new Set<string>()
+  // Flows whose triggers wait for a usage limit's reset.
+  private readonly limited = new Set<string>()
   private offTimer?: ReturnType<typeof setInterval>
   // The last error reading each Flow's switch, so a failing read is said once.
   private readonly switchErrors = new Map<string, string>()
@@ -548,6 +556,14 @@ export class Watcher {
     if (!this.switchedOn(flowId)) return trigger.source === "cron" || trigger.offersAgain ? undefined : Promise.resolve(NOT_STARTED)
     const flow = this.current(flowId)
     if (!flow) return
+    const usage = this.limitOn(flow)
+    if (usage) {
+      this.markLimited(flowId, usage)
+      if (trigger.source === "cron") return this.holdTick(flowId, trigger.id, payload)
+
+      // Handed back, so its trigger offers it again after the reset.
+      return trigger.offersAgain ? undefined : Promise.resolve(NOT_STARTED)
+    }
     const busy = subject ? this.active.get(subject) : undefined
     const older = subject ? this.queued.get(flowId)?.find(q => q.subject === subject) : undefined
     const overlap = trigger.overlap ?? "skip"
@@ -638,18 +654,55 @@ export class Watcher {
   private markOff(flowId: string) {
     if (this.off.has(flowId)) return
     this.off.add(flowId)
-    this.offTimer ??= setInterval(() => this.checkOff(), this.options.switchPollMs ?? 5000)
-    this.offTimer.unref?.()
+    this.recheck()
     this.note("info", "switched-off", `${flowId} is switched off, so its triggers start no Runs`, { flowId, reason: `off:${(this.options.now ?? (() => new Date()))().toISOString()}` })
   }
 
-  // A queue held while its Flow was off starts once the switch reads on, with no event needed; the timer ends when no Flow is off.
+  private recheck() {
+    this.offTimer ??= setInterval(() => this.checkOff(), this.options.switchPollMs ?? 5000)
+    this.offTimer.unref?.()
+  }
+
+  // A limit that can't be read holds nothing back: a Run that meets it waits by itself.
+  private limitOn(flow: Flow): LimitInForce | undefined {
+    try {
+      return this.options.limited?.(flow)
+    } catch {
+      return undefined
+    }
+  }
+
+  // Says once that a Flow's triggers wait for a usage limit, and watches for its reset.
+  private markLimited(flowId: string, { provider, until }: LimitInForce) {
+    if (this.limited.has(flowId)) return
+    this.limited.add(flowId)
+    this.recheck()
+    this.note("warn", "usage-limit", `${flowId}: the ${provider} usage limit is reached, so its triggers start no Runs until ${resetText(until)}`, { flowId, reason: `limit:${provider}:${new Date(until).toISOString()}` })
+  }
+
+  // A tick isn't offered again, so the latest one waits in the Flow's queue; the ones before it are let go, so the reset starts one Run, not a burst.
+  private holdTick(flowId: string, tick: string, payload: unknown): Promise<unknown> {
+    const line = this.queued.get(flowId) ?? []
+    this.queued.set(flowId, line)
+    const older = line.findIndex(q => q.tick === tick)
+    if (older >= 0) line.splice(older, 1)[0]!.settle(undefined)
+
+    return new Promise(settle => line.push({ flowId, payload, tick, settle }))
+  }
+
+  // A queue held while its Flow was off, or a usage limit was reached, starts once that is over, with no event needed; the timer ends when no Flow is held.
   private checkOff() {
     for (const flowId of [...this.off]) {
       if (this.stopping || !this.held.has(flowId)) this.off.delete(flowId)
       else this.switchedOn(flowId)
     }
-    if (this.off.size && !this.stopping) return
+    for (const flowId of [...this.limited]) {
+      const flow = this.held.get(flowId)?.flow
+      if (flow && !this.stopping && this.limitOn(flow)) continue
+      this.limited.delete(flowId)
+      if (flow && !this.stopping) this.next(flowId)
+    }
+    if ((this.off.size || this.limited.size) && !this.stopping) return
     clearInterval(this.offTimer)
     this.offTimer = undefined
   }
@@ -714,7 +767,8 @@ export class Watcher {
         i++
         continue
       }
-      const limit = this.current(flowId)?.policy.maxRuns
+      const flow = this.current(flowId)
+      const limit = flow?.policy.maxRuns
       if (limit !== undefined && (this.going.get(flowId) ?? 0) >= limit) return
       // A kept event whose ticket another run took first waits for that run too.
       if (q.kept && q.subject && this.active.has(q.subject)) {
@@ -724,6 +778,8 @@ export class Watcher {
       }
       // Read before each start, so a Flow switched off mid-drain keeps the rest queued until it is on again.
       if (!this.isOn(flowId)) return this.markOff(flowId)
+      const usage = flow && this.limitOn(flow)
+      if (usage) return this.markLimited(flowId, usage)
       line.splice(i, 1)
       if (q.subject && this.active.has(q.subject)) q.settle(NOT_STARTED)
       else void this.begin(flowId, q.payload, q.subject).then(q.settle)

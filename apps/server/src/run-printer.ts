@@ -1,4 +1,5 @@
 import type { Stamped } from "@fl0/engine"
+import { resetText } from "./usage-limits.ts"
 
 const started = new Map<string, number>()
 // The attempt a retried node is on next, so its timer runs from the first attempt rather than restarting.
@@ -23,8 +24,9 @@ export function printEvent(e: Stamped) {
       return console.log(`  ▶ ${e.nodeId}${attempt ? ` (attempt ${attempt})` : ""}`)
     }
     case "node.retrying": {
-      attempts.set(e.nodeId, e.attempt + 1)
+      attempts.set(e.nodeId, e.until ? e.attempt : e.attempt + 1)
       const cost = e.costUsd ? ` $${e.costUsd.toFixed(2)}` : ""
+      if (e.until) return console.log(`  ⏸ ${e.nodeId} [${e.cause}] ${e.reason}${cost}; goes on at ${resetText(e.until)}`)
       return console.log(`  ↻ ${e.nodeId} [${e.cause}] attempt ${e.attempt} failed: ${e.reason}${cost}; retrying in ${e.delaySec}s`)
     }
     case "node.finished": {
@@ -43,7 +45,10 @@ export function printEvent(e: Stamped) {
     case "node.waiting":
       return console.log(`  … ${e.nodeId} waiting until ${e.until}${e.question ? `: ${e.question}` : ""}`)
     case "run.waiting":
-      return console.log(`  … waiting on ${e.nodeIds.join(", ")}`)
+      return console.log(`  … waiting on ${e.nodeIds.join(", ")}${e.until ? ` until ${resetText(e.until)}` : ""}`)
+    // The Node that goes on says so itself.
+    case "run.resumed":
+      return
     case "node.answered":
       // A form's answer is an object, so it prints as JSON.
       return console.log(`  ✎ ${e.nodeId} answered${e.channel ? ` on ${e.channel} by ${e.by}` : ""}: ${typeof e.answer === "string" ? e.answer : JSON.stringify(e.answer)}`)

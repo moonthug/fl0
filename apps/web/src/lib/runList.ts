@@ -85,7 +85,8 @@ const ASKS_AGAIN = /^(changes (asked|requested|needed)|rejected|declined|not app
 export function toneOf(run: RunSummary): Tone {
   switch (run.status) {
     case "running": return "going"
-    case "waiting": return "waiting"
+    // Yellow asks a person for something; a usage limit's reset needs nobody.
+    case "waiting": return run.pausedUntil ? "idle" : "waiting"
     case "succeeded": return ASKS_AGAIN.test(run.outcome ?? "") ? "again" : "good"
     case "failed": return "bad"
     default: return "idle"

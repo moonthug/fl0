@@ -5,8 +5,9 @@ import { TAKEN_ARROW, type CanvasNode } from "./toFlow.ts"
 
 // A wait nobody answered ends in node.timed-out and nothing else, so the overlay needs a status of its own for it.
 // A Node still open when the Run ended gets no Event of its own either, so run.finished marks it stopped.
+// One whose provider's usage ran out is paused until the reset, when it goes on by itself.
 // A Node ready to run but waiting for one of the folder's agent slots is queued, which neither runs it nor waits on a person.
-export type RunNodeStatus = NodeStatus | { kind: "timed-out"; reason: string } | { kind: "stopped" } | { kind: "queued"; holders: SlotHolderView[] }
+export type RunNodeStatus = NodeStatus | { kind: "timed-out"; reason: string } | { kind: "stopped" } | { kind: "queued"; holders: SlotHolderView[] } | { kind: "paused"; until: string; reason: string }
 
 // A Node's place in the live Run: its latest status, and how many times a loop has sent the Run through it; retries are not passes.
 export type NodeRunState = { status: RunNodeStatus; passes: number; progress?: SubflowProgress }
@@ -37,6 +38,8 @@ export type RunOverlay = {
   costUsd: number
   // "running", "waiting" or the status run.finished gave.
   status: string
+  // Set while what it waits for is a time, not a person.
+  pausedUntil?: string
   startedAt?: string
   finishedAt?: string
   // Nodes whose next node.started is a retry of the same pass.
@@ -52,7 +55,7 @@ type Of<K extends string> = Extract<RunEventView, { kind: K }>
 // Folds one Event into a new overlay, so React sees every change.
 export function applyEvent(o: RunOverlay, e: RunEventView): RunOverlay {
   // Only run.waiting makes the Run wait; a Node that starts, is answered or times out sets it going again.
-  const resume = (next: RunOverlay): RunOverlay => ({ ...next, status: o.status === "waiting" ? "running" : next.status })
+  const resume = (next: RunOverlay): RunOverlay => ({ ...next, status: o.status === "waiting" ? "running" : next.status, pausedUntil: undefined })
   const setNode = (nodeId: string, status: RunNodeStatus, started = false): RunOverlay => {
     const retry = started && o.retrying.includes(nodeId)
     const passes = (o.nodes[nodeId]?.passes ?? 0) + (started && !retry ? 1 : 0)
@@ -70,9 +73,11 @@ export function applyEvent(o: RunOverlay, e: RunEventView): RunOverlay {
     case "run.started":
       return { ...o, startedAt: e.at }
     case "run.waiting":
-      return { ...o, status: "waiting" }
+      return { ...o, status: "waiting", pausedUntil: (e as Of<"run.waiting">).until }
+    case "run.resumed":
+      return resume(o)
     case "run.finished":
-      return { ...settle(o), status: (e as Of<"run.finished">).status, finishedAt: e.at }
+      return { ...settle(o), status: (e as Of<"run.finished">).status, pausedUntil: undefined, finishedAt: e.at }
     // The same Run reopened (ADR 0015): it is going again, and the Nodes it runs again show their new steps as they start.
     case "run.retried":
       return { ...o, status: "running", finishedAt: undefined }
@@ -109,11 +114,11 @@ export function applyEvent(o: RunOverlay, e: RunEventView): RunOverlay {
       return resume(setNode(e.nodeId!, { kind: "timed-out", reason: (e as Of<"node.timed-out">).reason }))
     // The attempt failed and closes its step; the Node itself stays running until the retry starts.
     case "node.retrying": {
-      const { nodeId, reason, costUsd } = e as Of<"node.retrying">
+      const { nodeId, reason, costUsd, until } = e as Of<"node.retrying">
       const steps = updateLastStep(o.steps, nodeId, { kind: "failed", reason })
       const passes = o.nodes[nodeId]?.passes ?? 1
 
-      return { ...o, steps, nodes: { ...o.nodes, [nodeId]: { status: { kind: "running" }, passes } }, retrying: [...o.retrying, nodeId], costUsd: cost(costUsd) }
+      return { ...o, steps, nodes: { ...o.nodes, [nodeId]: { status: until ? { kind: "paused", until, reason } : { kind: "running" }, passes } }, retrying: [...o.retrying, nodeId], costUsd: cost(costUsd) }
     }
     default:
       return o
@@ -169,7 +174,7 @@ export function withRun<V extends { nodes: CanvasNode[]; edges: Edge[] }>(view: 
   }
 }
 
-const isOpen = (s: RunNodeStatus) => s.kind === "waiting" || s.kind === "running" || s.kind === "queued"
+const isOpen = (s: RunNodeStatus) => s.kind === "waiting" || s.kind === "running" || s.kind === "queued" || s.kind === "paused"
 
 // Nothing closes a Node the Run ended on, so it and its open step would say waiting or running for ever.
 function settle(o: RunOverlay): RunOverlay {

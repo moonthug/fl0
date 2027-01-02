@@ -83,6 +83,8 @@ export class HumanWaits {
   // How many engine calls are driving each run here: such a run keeps its lease and controller until they end.
   private readonly driving = new Map<string, number>()
   private closed = false
+  // Set once the process is going, so a tick doesn't take up again a Run it has just let go.
+  private leaving = false
   // Runs whose Flow version couldn't be found, so each is reported once rather than on every poll.
   private readonly missing = new Set<string>()
 
@@ -277,18 +279,34 @@ export class HumanWaits {
     }
   }
 
+  // Lets go the Runs that only wait for a time, as for a usage limit's reset, so the next process takes the wait up where it is (ADR 0036).
+  // A child Run goes with its parent, whose signal it follows.
+  letGoPaused(reason: string): void {
+    this.leaving = true
+    for (const [runId, controller] of this.controllers) if (this.deps.engine.paused(runId) && !this.deps.log.run(runId)?.parent) controller.abort(new LetGo(reason))
+  }
+
   // Re-arms every run left waiting that no other live process holds; a deadline already past times out at once.
   // A running run is armed only if this engine drives it: another process may still be working on it, and both would run its nodes.
   // A running run no engine here knows, whose lease has lapsed, lost its process: with resumeLost it is run on from its event log,
   // on the Flow version it started on, and the node it was in runs again; otherwise, or if that version is gone, it is recorded stopped.
+  // A run left waiting for a time is run on the same way, by whichever process gets its lease, and waits out what is left.
   async resume(runs = this.deps.log.runs()): Promise<void> {
     for (const run of runs) {
       if (this.deps.adopt === false && !this.driving.has(run.id) && !this.held.has(run.id)) continue
-      if (run.status === "running" && !this.deps.engine.knows(run.id)) {
+      const paused = run.pausedUntil !== undefined && !this.driving.has(run.id)
+      if (paused && (this.leaving || !this.deps.resumeLost)) continue
+      if (paused || (run.status === "running" && !this.deps.engine.knows(run.id))) {
         // A child Run is its parent's to go on with: run on here too, its work would be done twice. Once the parent has finished, nothing will, so it is recorded stopped.
         const parent = run.parent && runs.find(r => r.id === run.parent!.runId)
         if (parent?.status === "running" || parent?.status === "waiting") continue
-        if (this.deps.leases && !this.held.has(run.id) && this.lost(run, this.deps.leases) && this.hold(run.id)) {
+        // A paused run was let go or its lease lapsed, so taking the lease is enough; it is read again, as it may have gone on since the list was.
+        const free = paused ? this.hold(run.id) : this.deps.leases && !this.held.has(run.id) && this.lost(run, this.deps.leases) && this.hold(run.id)
+        if (free) {
+          if (paused && !this.deps.log.run(run.id)?.pausedUntil) {
+            this.settle(run.id)
+            continue
+          }
           if (this.deps.resumeLost && !run.parent && (await this.adopt(run))) {
             void this.track(run.id, this.deps.engine.run(run.id, this.signal(run.id)))
             continue

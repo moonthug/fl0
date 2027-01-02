@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import jsonata from "jsonata"
-import { commandOf, editedFields, isFailure, maskSecrets, migrateFlow, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
+import { commandOf, DEFAULT_PROVIDER, editedFields, isFailure, maskSecrets, migrateFlow, PORTS, renderTemplate, RUN_SOURCE, templateOf, type Flow, type FlowEdge, type FlowNode, type HumanAnswer, type NodeType, type PortSource, type RetryPolicy } from "@fl0/graph"
 import { isCacheHit, type CacheQuery, type EventLog, type NodeLimits, type RunParent, type RunStatus, type Stack } from "./events.ts"
 import type { Ask, Executors, NodeLogEntry, NodeResult, RunContext } from "./executor.ts"
 import { truthy } from "./executors/basic.ts"
@@ -8,6 +8,7 @@ import { commandArgv, fl0Env } from "./executors/command.ts"
 import { uiChannel, type ChannelRegistry } from "./executors/human.ts"
 import { nodeInput } from "./node-input.ts"
 import { sessionTotalOf } from "./session-cost.ts"
+import { USAGE_LIMIT } from "./providers/usage-limit.ts"
 import { AgentSlots } from "./slots.ts"
 import { RunState, endOf, failureKindOf, limitReason, noCacheIn, workspaceOf } from "./state.ts"
 import type { Workspace, Workspaces } from "./workspaces.ts"
@@ -42,6 +43,8 @@ export interface EngineOptions {
   workspaces: Workspaces
   // Waits between retries; tests pass one that returns at once.
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>
+  // The clock a wait for a usage limit's reset is measured by, so tests can set it.
+  now?: () => number
   // Runs each executor call inside a scope, such as the node's tracing span; the engine itself knows nothing of tracing.
   nodeScope?: (runId: string, nodeId: string) => NodeScope
   // Where human nodes ask, for listening for answers and closing questions; the same registry the human executor asks on.
@@ -60,6 +63,16 @@ export type NodeScope = <T>(fn: () => T) => T
 // What a Node's result does to the whole run, finishing it or taking its error edge. The loop applies it once the Nodes running beside it have stopped.
 // One that is `sparing` lets those Nodes finish first, as a run out of budget does.
 type Ending = (() => Promise<RunOutcome | undefined>) & { sparing?: true }
+
+// How long a usage limit is waited for when its provider didn't say when it resets.
+const UNKNOWN_RESET_MS = 60 * 60_000
+// The least such a wait lasts, so a limit said to have reset already isn't asked about in a tight loop.
+const LEAST_WAIT_MS = 60_000
+// A timer stands still while the machine sleeps, so a long wait looks at the clock this often.
+const CLOCK_CHECK_MS = 60_000
+
+// A Run this engine is looping over: what it has going, which of that waits for a time, and whether its log says it waits.
+type Live = { running: ReadonlyMap<string, unknown>; paused: Map<string, number>; waiting: boolean; signal: AbortSignal; parent?: RunParent }
 
 // Resolves after ms, or as soon as the signal aborts, so a stopped run doesn't sit out its backoff.
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -90,6 +103,7 @@ export class Engine {
   private readonly queues = new Map<string, Promise<unknown>>()
   // One pool of agent slots per top Run, sized by its maxAgents, so the agents in its child Runs count against it too.
   private readonly families = new Map<string, AgentSlots>()
+  private readonly live = new Map<string, Live>()
 
   constructor(private readonly options: EngineOptions) {}
 
@@ -328,9 +342,70 @@ export class Engine {
     return flow
   }
 
-  // Starts every ready Node and waits for whichever settles first, so branches run side by side (ADR 0013).
+  // Whether all a Run has going here is waiting for a time, as for a usage limit's reset, so it can be let go without losing work.
+  paused(runId: string): boolean {
+    return this.live.get(runId)?.waiting ?? false
+  }
+
   private async loop(flow: Flow, runId: string, signal: AbortSignal): Promise<RunOutcome> {
     const running = new Map<string, Promise<{ nodeId: string; ending?: Ending }>>()
+    const { parent } = this.state(flow, runId)
+    this.live.set(runId, { running, paused: new Map(), waiting: false, signal, parent })
+    try {
+      return await this.rounds(flow, runId, signal, running)
+    } finally {
+      this.live.delete(runId)
+      if (parent) this.review(parent.runId)
+    }
+  }
+
+  // Says in the log when a Run starts or stops only waiting for a time, and then looks at its parent, whose subflow Node waits with it (ADR 0036).
+  private review(runId: string) {
+    const at = this.live.get(runId)
+    // Stopped or let go: what ends the Run, or the engine that takes it on, says how it is now.
+    if (!at || at.signal.aborted) return
+    const waits = [...at.running.keys()].map(nodeId => this.pausedUntil(runId, at, nodeId))
+    const until = waits.length && waits.every(w => w !== undefined) ? Math.min(...(waits as number[])) : undefined
+    if ((until !== undefined) === at.waiting) return
+
+    at.waiting = until !== undefined
+    const asked = at.waiting ? this.waiting(runId).map(w => w.nodeId) : []
+    this.options.log.append(until !== undefined ? { kind: "run.waiting", runId, nodeIds: [...asked, ...at.running.keys()], until: new Date(until).toISOString() } : { kind: "run.resumed", runId })
+    if (at.parent) this.review(at.parent.runId)
+  }
+
+  // When a running Node's wait ends: its own, or the first of its child Runs' when every one going is waiting; undefined while it works.
+  private pausedUntil(runId: string, at: Live, nodeId: string): number | undefined {
+    const own = at.paused.get(nodeId)
+    if (own !== undefined) return own
+    const children = [...this.live].filter(([, c]) => c.parent?.runId === runId && c.parent.nodeId === nodeId)
+    if (!children.length || !children.every(([, c]) => c.waiting)) return undefined
+
+    return Math.min(...children.flatMap(([id, c]) => [...c.running.keys()].map(n => this.pausedUntil(id, c, n)!)))
+  }
+
+  // Waits out a usage limit's reset before the Node holds a slot, from the log's own time, so a restart waits only what is left. False when the Run ended or was let go meanwhile.
+  private async waitOut(runId: string, paused: NonNullable<ReturnType<RunState["pausedOn"]>>, signal: AbortSignal): Promise<boolean> {
+    const { log, now = Date.now } = this.options
+    const { nodeId } = paused
+    const until = Date.parse(paused.until)
+    const at = this.live.get(runId)
+    at?.paused.set(nodeId, until)
+    for (let left = until - now(); left > 0 && !signal.aborted; left = until - now()) await (this.options.sleep ?? sleep)(Math.min(left, CLOCK_CHECK_MS), signal)
+    at?.paused.delete(nodeId)
+    if (signal.aborted) {
+      // Let go, its last event stays the wait, which the next engine takes up; ended, the attempt is its one failure, already paid for.
+      if (!(signal.reason instanceof LetGo)) log.append({ kind: "node.failed", runId, nodeId, reason: paused.reason, cause: paused.cause })
+
+      return false
+    }
+    this.review(runId)
+
+    return true
+  }
+
+  // Starts every ready Node and waits for whichever settles first, so branches run side by side (ADR 0013).
+  private async rounds(flow: Flow, runId: string, signal: AbortSignal, running: Map<string, Promise<{ nodeId: string; ending?: Ending }>>): Promise<RunOutcome> {
     let siblings = new AbortController()
     // Waits for the running Nodes' last events, stopping them first if given why, so nothing is logged after what ends the run.
     const drain = async (why?: string) => {
@@ -362,7 +437,8 @@ export class Engine {
       const ready = state.ready().filter(n => !running.has(n.id))
       // The fallback path runs past the budget, so what stopped the run can't also stop its fallback.
       let short = !over && ready.length > 0 && state.spentUsd >= state.budgetUsd ? `run budget of $${state.budgetUsd} spent` : undefined
-      let agents = [...running.keys()].filter(id => flow.nodes.find(n => n.id === id)?.type === "agent").length
+      // One waiting for a usage limit's reset isn't working, so it takes no other agent's place; slotted() keeps the cap once it goes on.
+      let agents = [...running.keys()].filter(id => flow.nodes.find(n => n.id === id)?.type === "agent" && !this.live.get(runId)?.paused.has(id)).length
       const all = AbortSignal.any([signal, siblings.signal])
 
       // Nodes started together are each offered the same remainder; the reserve is there for the overshoot.
@@ -370,7 +446,7 @@ export class Engine {
         short = over ? undefined : Engine.tooLittleFor(node, state)
         if (short) break
         // A stored version from before maxAgents reaches the engine unparsed, so the default is given here too.
-        if (node.type === "agent" && agents++ >= (flow.policy.maxAgents ?? 2)) continue
+        if (node.type === "agent" && !state.pausedOn(node.id) && agents++ >= (flow.policy.maxAgents ?? 2)) continue
 
         const ended = (ending?: Ending) => ({ nodeId: node.id, ending })
         running.set(node.id, this.slotted(flow, state, node, all).then(ended, (err: unknown) => ended(() => Promise.reject(err))))
@@ -400,6 +476,7 @@ export class Engine {
         return failed ? this.finish(runId, "failed", failed.reason ?? `${failed.nodeId} ended failed`) : this.finish(runId, "succeeded")
       }
 
+      this.review(runId)
       const { nodeId, ending } = await Promise.race(running.values())
       running.delete(nodeId)
       if (!ending) continue
@@ -416,7 +493,9 @@ export class Engine {
   // Steps an agent Node once it holds a slot of its Run's family and of the folder, so the wait comes before node.started and no limit of the Node's counts it.
   private async slotted(flow: Flow, state: RunState, node: FlowNode, signal: AbortSignal): Promise<Ending | undefined> {
     const { slots, log } = this.options
-    if (node.type !== "agent") return this.step(flow, state, node, signal)
+    const paused = state.pausedOn(node.id)
+    if (paused && !(await this.waitOut(state.runId, paused, signal))) return undefined
+    if (node.type !== "agent") return this.step(flow, paused ? this.state(flow, state.runId) : state, node, signal, paused)
     const holder = { runId: state.runId, flowId: flow.id, nodeId: node.id, provider: node.provider ?? "claude" }
     const root = this.rootOf(state.runId)
     const family = this.family(root)
@@ -447,7 +526,7 @@ export class Engine {
       return undefined
     }
     try {
-      return await this.step(flow, now, node, signal)
+      return await this.step(flow, now, node, signal, paused)
     } finally {
       release()
     }
@@ -490,7 +569,8 @@ export class Engine {
   }
 
   // Runs one Node to its result and takes its edges. What the result means for the whole run comes back as an Ending, for the loop to apply.
-  private async step(flow: Flow, state: RunState, node: FlowNode, signal: AbortSignal): Promise<Ending | undefined> {
+  // After a wait for a usage limit, paused says which attempt and session it goes on with.
+  private async step(flow: Flow, state: RunState, node: FlowNode, signal: AbortSignal, paused?: { attempt: number; sessionId?: string }): Promise<Ending | undefined> {
     const { log } = this.options
     const runId = state.runId
     // An End needs no executor: it records how its branch went and takes no edge, so the branch closes.
@@ -505,7 +585,7 @@ export class Engine {
     let result: NodeResult
     let cause = ""
     // Retries come before the run's error edge, so a transient fault never reaches the fallback while attempts are left.
-    for (let attempt = 1, resume: string | undefined; ; attempt++) {
+    for (let attempt = paused?.attempt ?? 1, resume = node.type === "agent" ? paused?.sessionId : undefined; ; attempt++) {
       // From the second attempt on, the Run as it stands now, so the input records what earlier attempts added.
       const given = attempt === 1 ? state : this.state(flow, runId)
       log.append({ kind: "node.started", runId, nodeId: node.id, ...this.inputOf(node, given) })
@@ -515,6 +595,14 @@ export class Engine {
       if (signal.reason instanceof LetGo) return undefined
 
       cause = result.cause ?? failureKindOf(node.type)
+      // A usage limit is no fault of the attempt, so whatever the retry policy, the Node waits for the reset and has it again; slotted() waits, with no slot held.
+      if (cause === USAGE_LIMIT && !signal.aborted) {
+        const now = (this.options.now ?? Date.now)()
+        const until = Math.max(result.resetsAt?.getTime() ?? now + UNKNOWN_RESET_MS, now + LEAST_WAIT_MS)
+        log.append({ kind: "node.retrying", runId, nodeId: node.id, attempt, cause, delaySec: Math.round((until - now) / 1000), reason: result.reason, ...spendOf(result), until: new Date(until).toISOString(), provider: (node.type === "agent" && node.provider) || DEFAULT_PROVIDER, ...(result.oneModel && { oneModel: true as const }) })
+
+        return undefined
+      }
       // The limits in force, read again since the attempt started.
       const inForce = this.state(flow, runId).nodeInForce(node)
       const retry = "retry" in inForce ? inForce.retry : undefined

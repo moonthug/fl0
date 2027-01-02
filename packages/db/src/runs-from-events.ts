@@ -32,7 +32,7 @@ export function runsFromEvents(db: Db, { flowId, runId, runIds, before }: RunFil
   const costs = new Map(db.select({ runId: events.runId, usd: sql<number>`sum(coalesce(json_extract(${events.payload}, '$.costUsd'), 0))` }).from(events)
     .where(and(inArray(events.kind, ["node.finished", "node.failed", "node.retrying"]), mine)).groupBy(events.runId).all().map(row => [row.runId, Number(row.usd)]))
   const lastSeqs = db.select({ seq: max(events.seq) }).from(events).where(and(mine, notInArray(events.kind, ASIDE))).groupBy(events.runId)
-  const last = new Map(db.select({ runId: events.runId, kind: events.kind }).from(events).where(inArray(events.seq, lastSeqs)).all().map(row => [row.runId, row.kind]))
+  const last = new Map(db.select({ runId: events.runId, kind: events.kind, until: sql<string | null>`json_extract(${events.payload}, '$.until')` }).from(events).where(inArray(events.seq, lastSeqs)).all().map(row => [row.runId, row]))
 
   return started.map(row => {
     const { runId, flowId, flowVersion, flowHash, trigger, title, parent } = row.payload as Started
@@ -46,9 +46,10 @@ export function runsFromEvents(db: Db, { flowId, runId, runIds, before }: RunFil
       return { ...summary, status, finishedAt: end.at, ...(reason && { reason }), ...(overspentUsd !== undefined && { overspentUsd }) }
     }
 
-    const parked = last.get(runId) === "run.waiting" || last.get(runId) === "node.waiting"
+    const at = last.get(runId)
+    const parked = at?.kind === "run.waiting" || at?.kind === "node.waiting"
 
-    return { ...summary, status: parked ? "waiting" : "running" }
+    return { ...summary, status: parked ? "waiting" : "running", ...(at?.kind === "run.waiting" && at.until && { pausedUntil: at.until }) }
   })
 }
 

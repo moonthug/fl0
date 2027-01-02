@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { Policy } from "@fl0/graph"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import type { NodeLogEntry } from "../executor.ts"
 import { ClaudeRunner, type QueryFn } from "./claude.ts"
 import { drain, type RunnerRequest } from "./runner.ts"
@@ -164,6 +164,29 @@ describe("ClaudeRunner", () => {
 
     expect(result.kind).toBe("finished")
     expect(calls[0]!.options).toMatchObject({ skills: ["shared", "fl0:lib-only"], plugins: [{ type: "local", path: "/lib" }] })
+  })
+
+  const LIMIT = "You've hit your 5-hour limit · resets 2:30pm (Europe/London)"
+  const refused = { type: "result", subtype: "success", result: LIMIT, total_cost_usd: 0, session_id: "s1" }
+
+  it("fails as agent:usage_limit with the reset its message names when the usage limit is hit", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-30T10:00:00Z"), toFake: ["Date"] })
+    try {
+      const result = await drain(new ClaudeRunner({ query: stub([refused]).query }).start(request()))
+
+      expect(result).toEqual({ kind: "failed", cause: "agent:usage_limit", reason: `agent stopped: ${LIMIT}`, resetsAt: new Date("2026-12-30T14:30:00Z"), costUsd: 0, sessionId: "s1" })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("takes the exact reset from Claude Code's rate limit event, and ignores one that let the call through", async () => {
+    const event = (status: string) => ({ type: "rate_limit_event", rate_limit_info: { status, resetsAt: 1_798_641_000, rateLimitType: "five_hour" } })
+    const limited = await drain(new ClaudeRunner({ query: stub([event("rejected"), refused]).query }).start(request()))
+    const warned = await drain(new ClaudeRunner({ query: stub([event("allowed_warning"), { ...refused, subtype: "error_during_execution", result: undefined }]).query }).start(request()))
+
+    expect(limited).toMatchObject({ cause: "agent:usage_limit", resetsAt: new Date(1_798_641_000_000) })
+    expect(warned).toMatchObject({ cause: "agent:error_during_execution" })
   })
 
   it("says what Claude said when it gives text but no structured output, keeping the session for a retry", async () => {

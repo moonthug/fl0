@@ -20,11 +20,11 @@ let host: HTMLDivElement
 let unmount = () => {}
 afterEach(() => unmount())
 
-function mount(status: string, extra: { limits?: LimitsInForce; listed?: string; subject?: string } = {}) {
+function mount(status: string, extra: { limits?: LimitsInForce; listed?: string; subject?: string; pausedUntil?: string } = {}) {
   host = document.createElement("div")
   document.body.append(host)
   const root = createRoot(host)
-  act(() => root.render(<RunHeader run={{ ...run, status: extra.listed ?? status, ...(extra.subject && { subject: extra.subject }) }} flowName="ticket-to-pr" overlay={overlay(status)} now={Date.parse("2026-12-17T10:11:51.000Z")} onLimitsChanged={() => {}} {...extra} />))
+  act(() => root.render(<RunHeader run={{ ...run, status: extra.listed ?? status, ...(extra.subject && { subject: extra.subject }) }} flowName="ticket-to-pr" overlay={{ ...overlay(status), pausedUntil: extra.pausedUntil }} now={Date.parse("2026-12-17T10:11:51.000Z")} onLimitsChanged={() => {}} {...extra} />))
   unmount = () => { act(() => root.unmount()); host.remove() }
 }
 
@@ -44,6 +44,14 @@ describe("RunHeader", () => {
     mount("failed", { subject })
     expect(host.querySelector(".badge.font-mono")).toBeNull()
     expect(host.textContent).toContain(subject)
+  })
+
+  it("says when a Run that met a usage limit goes on, in place of a waiting badge that asks for someone", () => {
+    const until = new Date(2026, 11, 17, 14, 30).toISOString()
+    mount("waiting", { pausedUntil: until })
+    expect(host.querySelector("[data-paused]")?.textContent).toContain("14:30")
+    expect(host.querySelector(".badge-warning")).toBeNull()
+    expect(button(/Stop/)).toBeDefined()
   })
 
   it.each(["running", "waiting"])("has Stop and no Retry while the Run is %s", status => {

@@ -11,6 +11,7 @@ import { maskSecrets } from "../../mask.ts"
 import { dbOptions, dbPath, flowsDir, release, repoRoot, workRepo } from "../../paths.ts"
 import { currentPinning, needsRelease } from "../../pinning.ts"
 import { printEvent } from "../../run-printer.ts"
+import { limitOn } from "../../usage-limits.ts"
 import { stopSignal } from "../../signals.ts"
 import { flowLoader, processWaits } from "../../waiting.ts"
 import { Watcher, engineRuns, startWatching, stopWatching } from "../../watch.ts"
@@ -58,6 +59,12 @@ async function watch(files: string[]): Promise<number> {
     stop: (runId, reason) => waits.stop(runId, reason), record: line => watcherLines.append(line),
     mask: text => maskSecrets(text, secrets),
     enabled: flowId => switches.enabled(flowId),
+    // Read from the log, so a limit met by any process on this folder holds the triggers here.
+    limited: flow => limitOn(flow, log.usageLimits(), id => {
+      const entry = folder.read(id)
+
+      return entry?.ok ? entry.flow : undefined
+    }),
     // A Flow failing every Run is switched off after its limit of failures in a row, with the Runs named (ADR 0034).
     afterRunEnd: flow => void checkFailures({
       flowId: flow.id, policy: flow.policy.pauseAfterFailures, fallback: config.flowsPauseAfterFailures, switches,

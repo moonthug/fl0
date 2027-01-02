@@ -42,6 +42,11 @@ describe("flowRuns", () => {
 })
 
 describe("passAttempts", () => {
+  it("doesn't count a try that met a usage limit", () => {
+    const start = () => ev({ kind: "node.started", nodeId: "a" })
+    expect(passAttempts([start(), ev({ kind: "node.retrying", nodeId: "a", reason: "limit", until: "2026-01-01T02:00:00Z" }), start()], "a")).toBe(1)
+  })
+
   const started = (nodeId = "a") => ev({ kind: "node.started", nodeId })
   const retrying = (nodeId = "a") => ev({ kind: "node.retrying", nodeId, reason: "exited 1" })
   const finished = (nodeId = "a") => ev({ kind: "node.finished", nodeId, costUsd: 0 })

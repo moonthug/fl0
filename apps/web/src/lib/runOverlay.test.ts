@@ -131,6 +131,24 @@ describe("applyEvent", () => {
     expect(o.nodes.a?.passes).toBe(2)
   })
 
+  it("pauses a Node that met a usage limit until its reset, on the same pass, and the Run with it", () => {
+    const until = "2026-12-17T14:30:00.000Z"
+    const paused = overlayOf("r1", [
+      ev({ kind: "node.started", nodeId: "a" }),
+      ev({ kind: "node.retrying", nodeId: "a", reason: "limit hit", until }),
+      ev({ kind: "run.waiting", nodeIds: ["a"], until }),
+    ])
+    expect(paused).toMatchObject({ status: "waiting", pausedUntil: until, nodes: { a: { status: { kind: "paused", until }, passes: 1 } } })
+
+    const on = [ev({ kind: "run.resumed" }), ev({ kind: "node.started", nodeId: "a" })].reduce(applyEvent, paused)
+    expect(on).toMatchObject({ status: "running", nodes: { a: { status: { kind: "running" }, passes: 1 } } })
+    expect(on.pausedUntil).toBeUndefined()
+
+    const stopped = applyEvent(paused, ev({ kind: "run.finished", status: "stopped" }))
+    expect(stopped.nodes.a?.status.kind).toBe("stopped")
+    expect(stopped.pausedUntil).toBeUndefined()
+  })
+
   it("keeps the Run running while one branch waits and another works, until run.waiting", () => {
     const o = overlayOf("r1", [
       ev({ kind: "node.started", nodeId: "ask" }),
