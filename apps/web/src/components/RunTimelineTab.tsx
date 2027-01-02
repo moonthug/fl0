@@ -4,7 +4,7 @@ import { api } from "../lib/api.ts"
 import { formatDuration, useClock } from "../lib/duration.ts"
 import type { RunEventView, RunSummary } from "../lib/runLog.ts"
 import { buildTimeline, SEGMENT_NAME, type Bar, type SegmentKind, type TimelineRow } from "../lib/timeline.ts"
-import { ROW, RUN_ROW, timelineOptions, type Lane } from "../lib/timelineChart.ts"
+import { ROW, timeAxis, timelineOptions, type Lane } from "../lib/timelineChart.ts"
 import { Chart } from "./Chart.tsx"
 import { TypeChip } from "./TypeChip.tsx"
 
@@ -28,6 +28,8 @@ const SWATCH: Record<SegmentKind, string> = {
   waiting: "bg-[var(--state-wait)]",
   backoff: "border border-[#8a8a96] bg-[repeating-linear-gradient(45deg,#8a8a96_0_1px,transparent_1px_4px)]",
 }
+
+const MARKER_ICON = { limit: Gauge, retry: RotateCw, stop: Square } as const
 
 // What a row's bars were, said in words for those who can't see the chart.
 const barWords = (bar: Bar) =>
@@ -61,13 +63,19 @@ export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
   // The parent status each child was read at, and which Flows were asked for; a failed read is forgotten so reopening reads again.
   const readAt = useRef<Record<string, string>>({})
   const flowAsked = useRef(new Set<string>())
+  const reads = useRef<Record<string, number>>({})
   useEffect(() => {
     const merge = (id: string, part: Partial<Child>) => setChildren(c => ({ ...c, [id]: { ...c[id], ...part } }))
     for (const id of wanted) {
       const status = heard[id] ?? ""
       if (readAt.current[id] === status) continue
       readAt.current[id] = status
-      api.run(id).then(found => merge(id, { events: found.events, error: undefined }), (err: Error) => {
+      // Only the latest read of a child lands, so an earlier one answering late can't undo it.
+      const read = (reads.current[id] ?? 0) + 1
+      reads.current[id] = read
+      const latest = () => reads.current[id] === read
+      api.run(id).then(found => latest() && merge(id, { events: found.events, error: undefined }), (err: Error) => {
+        if (!latest()) return
         delete readAt.current[id]
         merge(id, { error: err.message })
       })
@@ -105,6 +113,7 @@ export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
   // The lanes are made afresh each render but change only with their keys, the Timeline or a child Run read.
   const options = useMemo(() => timelineOptions(lanes, tl, openAttempt), [key, tl, children, openAttempt])
   const status = live ? "running" : run.status
+  const axis = useMemo(() => timeAxis(tl), [tl])
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto">
@@ -124,7 +133,7 @@ export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
       <div className="flex min-w-0">
         <ul className="w-[250px] shrink-0 border-r border-base-300 pt-8 text-sm">
           {shown.map(({ lane, row, depth, type, error }) => (
-            <li key={lane.key} data-lane={lane.key} title={error} className={`flex items-center gap-2 pr-2 ${lane.run ? "font-semibold" : ""} ${depth ? "ml-3 border-l border-base-300 pl-[34px]" : "pl-3"}`} style={{ height: lane.run ? RUN_ROW : ROW }}>
+            <li key={lane.key} data-lane={lane.key} title={error} className={`flex items-center gap-2 pr-2 ${lane.run ? "font-semibold" : ""} ${depth ? "ml-3 border-l border-base-300 pl-[34px]" : "pl-3"}`} style={{ height: ROW }}>
               {lane.run
                 ? <>
                     {status === "running" ? <span className="loading loading-spinner loading-xs" aria-label="running" /> : status === "succeeded" ? <CircleCheck size={16} className="text-success" aria-label="succeeded" /> : <CircleX size={16} className="text-error" aria-label={status} />}
@@ -148,6 +157,21 @@ export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
           ))}
         </ul>
         <div className="min-w-0 flex-1">
+          <div data-axis className="relative h-8 text-xs text-base-content/60">
+            {axis.ticks.map(t => (
+              <span key={t.pct} className={`absolute top-2 font-mono ${t.pct === 0 ? "pl-1" : "-translate-x-1/2"}`} style={{ left: `${t.pct}%` }}>{t.label}</span>
+            ))}
+            {axis.markers.map((m, i) => {
+              const Icon = MARKER_ICON[m.kind]
+
+              return (
+                <span key={i} role="img" aria-label={`${m.kind}: ${m.label}`} title={`${m.label} · ${formatDuration(m.at - tl.from)}`} className="absolute top-1.5 flex size-5 -translate-x-1/2 items-center justify-center rounded-full border border-base-content/20 bg-base-300 text-base-content" style={{ left: `${m.pct}%` }}>
+                  <Icon size={11} aria-hidden />
+                </span>
+              )
+            })}
+            {axis.now !== undefined && <span className="absolute top-0 bottom-0 w-[1.5px] bg-base-content" style={{ left: `${axis.now}%` }} aria-label="now" />}
+          </div>
           <Chart options={options} height={(options.chart?.height as number) ?? 0} label="Where this Run's time went, each Node attempt as a bar" interactive />
         </div>
       </div>

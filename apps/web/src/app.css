@@ -56,10 +56,8 @@
   --color-syntax-comment: color-mix(in oklab, var(--color-base-content) 65%, var(--color-base-100));
 }
 
-/* Each colour on the canvas has one job; a type's hue (--color-node-*) is only ever that Node's own line and tint. */
-.react-flow {
-  /* Selection: a selected Node's ring, a selected Edge and its bend handles; also an out handle. */
-  --select-ring: #ececf1;
+/* A Node's state colours, declared for the whole page: the canvas and the Runs page's Timeline use them for the same states. */
+:root {
   /* Running: neutral, never the agent's indigo. */
   --state-run: #ececf1;
   --state-ok: #7be0a6;
@@ -67,6 +65,12 @@
   --state-fail: #ff6b4e;
   /* Waiting on a person, and the timeout Edge and handle. */
   --state-wait: #f7e463;
+}
+
+/* Each colour on the canvas has one job; a type's hue (--color-node-*) is only ever that Node's own line and tint. */
+.react-flow {
+  /* Selection: a selected Node's ring, a selected Edge and its bend handles; also an out handle. */
+  --select-ring: #ececf1;
   --edge: #5a5a64;
   /* An Edge a Run took. */
   --edge-taken: #c3c7ff;

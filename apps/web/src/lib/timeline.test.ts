@@ -101,16 +101,29 @@ describe("buildTimeline", () => {
     expect(tl.rows[0]!.bars[0]!.started).toBe(true)
   })
 
-  it("lands a stop during a retry's backoff on the attempt that failed, with no bar for an attempt never made", () => {
+  it("keeps a stop partway through a retry's backoff as backoff, unstarted, with the failure on the attempt before", () => {
     const tl = buildTimeline([
       at(0, { kind: "node.started", nodeId: "build" }),
-      at(2, { kind: "node.retrying", nodeId: "build", attempt: 1, delaySec: 60, reason: "flaky", costUsd: 0.2 }),
-      at(3, { kind: "node.failed", nodeId: "build", reason: "flaky" }),
-      at(3, { kind: "run.finished", status: "stopped" }),
+      at(2, { kind: "node.retrying", nodeId: "build", attempt: 1, delaySec: 600, reason: "flaky", costUsd: 0.2 }),
+      at(5, { kind: "node.failed", nodeId: "build", reason: "flaky" }),
+      at(5, { kind: "run.finished", status: "stopped" }),
     ], min(30))
 
-    expect(tl.rows[0]!.bars).toHaveLength(1)
-    expect(tl.rows[0]!.bars[0]).toMatchObject({ attempt: 1, failed: true, started: true, costUsd: 0.2 })
+    const [failed, backoff] = tl.rows[0]!.bars
+    expect(failed).toMatchObject({ attempt: 1, failed: true, started: true, costUsd: 0.2 })
+    expect(backoff).toMatchObject({ started: false, to: min(5) })
+    expect(backoff!.failed).toBeUndefined()
+    expect(kinds(backoff!)).toEqual([["backoff", 2, 5]])
+  })
+
+  it("marks a backoff the Run's stop cut short as stopped, where it was stopped", () => {
+    const tl = buildTimeline([
+      at(0, { kind: "node.started", nodeId: "build" }),
+      at(2, { kind: "node.retrying", nodeId: "build", attempt: 1, delaySec: 600, reason: "flaky" }),
+      at(4, { kind: "run.finished", status: "stopped" }),
+    ], min(30))
+
+    expect(tl.rows[0]!.bars[1]).toMatchObject({ started: false, stopped: true, to: min(4) })
   })
 
   it("runs a bar still going up to now", () => {

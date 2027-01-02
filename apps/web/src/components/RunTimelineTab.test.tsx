@@ -67,6 +67,7 @@ describe("RunTimelineTab", () => {
     expect(rows()[1]!.textContent).toContain("a person 9m")
     expect(rows()[2]!.textContent).toMatch(/queued 3m.*running 7m/)
     expect(host.textContent).toMatch(/queued.*running.*a person.*backoff/)
+    expect(host.querySelector("[data-axis]")!.textContent).toMatch(/^0s.*25m/)
   })
 
   it("draws a human Node's wait in the waiting colour and a queued agent's bar starting queued", () => {
@@ -128,5 +129,17 @@ describe("RunTimelineTab", () => {
     await toggle()
     await toggle()
     expect(rows()[4]!.dataset.lane).toBe("c1/plan#1")
+  })
+
+  it("keeps the latest read of a child Run when an earlier one answers last", async () => {
+    const answers: ((v: unknown) => void)[] = []
+    childRun.mockReset().mockImplementation(() => new Promise(r => { answers.push(r) }))
+    await act(async () => rows()[3]!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    const ended = [...events.slice(0, -2), at(24, { kind: "node.log", nodeId: "each", entry: { kind: "child", index: 0, total: 1, runId: "c1", status: "succeeded" } }), ...events.slice(-2)]
+    await draw(ended)
+    expect(answers).toHaveLength(2)
+    await act(async () => answers[1]!({ id: "c1", events: [at(20, { kind: "node.started", nodeId: "plan" }, "c1"), at(22, { kind: "node.finished", nodeId: "plan", costUsd: 0 }, "c1"), at(22, { kind: "node.started", nodeId: "ship" }, "c1"), at(24, { kind: "node.finished", nodeId: "ship", costUsd: 0 }, "c1")] }))
+    await act(async () => answers[0]!({ id: "c1", events: [at(20, { kind: "node.started", nodeId: "plan" }, "c1")] }))
+    expect(rows().map(r => r.dataset.lane)).toEqual(["run", "ask#1", "build#1", "each#1", "c1/plan#1", "c1/ship#1"])
   })
 })

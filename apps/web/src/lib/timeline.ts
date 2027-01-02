@@ -49,16 +49,8 @@ export function buildTimeline(events: RunEventView[], now: number): Timeline {
     o.bar = undefined
     o.seg = undefined
   }
-  // Ended while backing off, no attempt came after the failed one: it drops the bar for it and lands on the failed one.
-  const dropBackoff = (o: Open, flags: Partial<Pick<Bar, "stopped">> = {}): boolean => {
-    if (!o.bar || o.bar.started || o.seg?.kind !== "backoff") return false
-    o.row.bars.pop()
-    Object.assign(o.row.bars.at(-1) ?? {}, flags)
-    o.bar = undefined
-    o.seg = undefined
-
-    return true
-  }
+  // Still backing off: no attempt came after the failed one, so the backoff bar ends unstarted and the failure stays on the attempt before.
+  const backingOff = (o: Open) => !!o.bar && !o.bar.started && o.seg?.kind === "backoff"
   const visit = (nodeId: string, t: number): Open => {
     const found = open.get(nodeId)
     if (found) return found
@@ -104,14 +96,15 @@ export function buildTimeline(events: RunEventView[], now: number): Timeline {
         newBar(o, id, t)
         switchTo(o, "backoff", t)
       } else if (e.kind === "node.finished" || e.kind === "node.failed" || e.kind === "node.timed-out") {
-        if (!dropBackoff(o)) endBar(o, t, { ...(e.kind === "node.failed" && { failed: true as const }), ...spent })
+        if (backingOff(o)) endBar(o, t)
+        else endBar(o, t, { ...(e.kind === "node.failed" && { failed: true as const }), ...spent })
         open.delete(id)
       }
     } else if (e.kind === "run.limits") markers.push({ kind: "limit", at: t, label: limitLabel(e as Parameters<typeof limitLabel>[0]) })
     else if (e.kind === "run.finished") {
       const status = (e as { status?: string }).status
       const flags = status === "stopped" ? { stopped: true as const } : {}
-      for (const o of open.values()) if (!dropBackoff(o, flags)) endBar(o, t, flags)
+      for (const o of open.values()) endBar(o, t, flags)
       open.clear()
       ended = t
       if (status === "stopped") {
