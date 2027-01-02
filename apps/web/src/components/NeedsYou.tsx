@@ -1,12 +1,8 @@
-import type { HumanAnswer } from "@fl0/graph"
 import { CircleUser, CircleX, ExternalLink, RotateCcw, X } from "lucide-react"
 import { useState } from "react"
-import { api } from "../lib/api.ts"
 import { actionsFor, type Action, type NeedsYouItem } from "../lib/needsYou.ts"
-import type { Question } from "../lib/questions.ts"
 import { timeAgo } from "../lib/runList.ts"
 import type { RunSummary } from "../lib/runLog.ts"
-import { AnswerControls } from "./AnswerControls.tsx"
 import { RetryDialog } from "./RetryButton.tsx"
 
 type Props = {
@@ -62,43 +58,18 @@ function Row({ item, now, onSelect, onDismiss }: { item: NeedsYouItem; now: numb
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{title}</span>
         <span className="shrink-0 text-xs text-base-content/60">{timeAgo(item.at, now)}</span>
       </div>
-      <p className="truncate pl-6 text-xs text-base-content/70">{item.kind === "waiting" ? item.question || "waiting on an answer" : item.causeText}</p>
-      {item.kind === "waiting" ? <Answer key={`${item.nodeId} ${item.until} ${item.question}`} item={item} /> : (
-        <div className="flex flex-wrap gap-1 pl-6 pt-1">
-          {main && button(main, true)}
-          {also.map(a => button(a, false))}
-        </div>
+      {/* A question is answered in its Run, which a click opens, so the list stays short. */}
+      {item.kind === "failed" && (
+        <>
+          <p className="truncate pl-6 text-xs text-base-content/70">{item.causeText}</p>
+          <div className="flex flex-wrap gap-1 pl-6 pt-1">
+            {main && button(main, true)}
+            {also.map(a => button(a, false))}
+          </div>
+        </>
       )}
       {error && <p role="alert" className="pl-6 pt-1 text-xs text-error">{error}</p>}
       {retrying && <RetryDialog run={summary} preset={retrying.preset} title={retrying.label} submitLabel={retrying.label} onClose={() => setRetrying(undefined)} />}
     </li>
-  )
-}
-
-// A waiting Run answered where it is listed, with the controls the question dock uses, or a line of text for a free answer.
-function Answer({ item }: { item: NeedsYouItem }) {
-  const [values, setValues] = useState<Record<string, string>>({})
-  const [text, setText] = useState("")
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string>()
-  if (!item.nodeId) return null
-  const q: Question = { runId: item.runId, nodeId: item.nodeId, question: item.question ?? "", until: item.until ?? "", asks: item.asks ?? [], ...(item.options && { options: item.options }) }
-  const send = async (answer: HumanAnswer) => {
-    setSending(true)
-    const result = await api.answer(item.runId, item.nodeId!, answer)
-    setSending(false)
-    if (!result.ok) setError(result.error)
-  }
-
-  return (
-    <div className="flex flex-col gap-1 pl-6 pt-1">
-      {q.options ? <AnswerControls q={q} small values={values} onValue={(name, value) => setValues(v => ({ ...v, [name]: value }))} onSend={a => void send(a)} sending={sending} /> : (
-        <form className="flex gap-1" onSubmit={e => (e.preventDefault(), void send(text))}>
-          <input className="input input-xs grow" aria-label="Answer" value={text} onChange={e => setText(e.target.value)} />
-          <button type="submit" className="btn btn-xs btn-primary" disabled={!text.trim() || sending}>Answer</button>
-        </form>
-      )}
-      {error && <p role="alert" className="text-xs text-error">{error}</p>}
-    </div>
   )
 }
