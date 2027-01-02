@@ -11,6 +11,7 @@ import { RunCanvas } from "./RunCanvas.tsx"
 import { RunHeader } from "./RunHeader.tsx"
 import { RunLogsTab, type RunLogsFilter } from "./RunLogsTab.tsx"
 import { RunTabs } from "./RunTabs.tsx"
+import { RunTimelineTab } from "./RunTimelineTab.tsx"
 import { WhatWentWrong } from "./WhatWentWrong.tsx"
 
 type Props = {
@@ -51,11 +52,12 @@ export function RunDetail({ run, tab, onTab, onNode: toUrl, flowName, logs, onLo
   // Back on Logs from Flow, or sent to another Node, the URL's Node is the one open.
   const [shown, setShown] = useState({ tab, node })
   if (shown.tab !== tab || shown.node !== node) {
-    const back = shown.tab === "flow" && tab !== "flow"
+    // Back on Logs from another tab.
+    const back = shown.tab !== undefined && tab === undefined
     const moved = shown.node !== node && !(reported && reported.id === node)
     setShown({ tab, node })
     if (reported) setReported(undefined)
-    if (tab !== "flow" && (moved || (toUrl && back))) setPick(p => (node ? { id: node, n: (p?.n ?? 0) + 1 } : undefined))
+    if (tab === undefined && (moved || (toUrl && back))) setPick(p => (node ? { id: node, n: (p?.n ?? 0) + 1 } : undefined))
   }
 
   useEffect(() => {
@@ -78,14 +80,16 @@ export function RunDetail({ run, tab, onTab, onNode: toUrl, flowName, logs, onLo
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <RunHeader run={run} flowName={flowName || flow?.flow.name || run.flowId} overlay={overlay} limits={limits} onLimitsChanged={refresh} parentRun={parentRun} parentFlowName={parentFlowName} onParent={onParent} />
-      <RunTabs tab={tab} onTab={onTab} logsBadges={<>
+      <RunTabs tab={tab} onTab={onTab} timeline logsBadges={<>
         {failed > 0 && <span className="badge badge-xs badge-error">{failed} failed</span>}
         {asks && <span className="badge badge-xs badge-warning">asks</span>}
       </>} end={onClose && (
         <button type="button" className="btn btn-sm gap-1" aria-label="Back to every Run's Logs" onClick={onClose}><X size={14} aria-hidden />All Logs</button>
       )} />
-      {tab !== "flow" && (overlay.status === "failed" || overlay.status === "stopped") && flow && <WhatWentWrong run={{ ...run, status: overlay.status }} events={events} flow={flow.flow} />}
-      {tab !== "flow"
+      {tab === undefined && (overlay.status === "failed" || overlay.status === "stopped") && flow && <WhatWentWrong run={{ ...run, status: overlay.status }} events={events} flow={flow.flow} />}
+      {tab === "timeline"
+        ? <RunTimelineTab run={run} events={events} flowNodes={flow?.flow.nodes} onOpen={(id, attempt) => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); report(id, { attempt }) }} />
+        : tab !== "flow"
         ? <RunLogsTab run={run} overlay={overlay} events={events} limits={limits} onLimitsChanged={refresh} focus={pick} flowNodes={flow?.flow.nodes} flow={flow?.flow} level={logs?.level} q={logs?.q} nodeType={logs?.nodeType} onFilter={onLogs} onOpen={(id, attempt) => report(id, attempt === undefined ? undefined : { attempt })} replayed={replayed} linked={logs} onShown={(id, attempt, part) => report(id, { ...(attempt && { attempt }), part })} />
         : flow
           ? <RunCanvas run={run} overlay={overlay} loaded={flow} onPickNode={id => { setPick(p => ({ id, n: (p?.n ?? 0) + 1 })); report(id) }} />

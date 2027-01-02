@@ -3,6 +3,7 @@ import { act, useState } from "react"
 import { createRoot } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Attempt } from "../lib/attempts.ts"
+import type { RunTab } from "../lib/route.ts"
 import type { RunDetail, RunEventView } from "../lib/runLog.ts"
 import { RunCompare } from "./RunCompare.tsx"
 
@@ -53,7 +54,7 @@ const onTab = vi.fn()
 
 // Holds the tab as the app's URL would, so a switch shows.
 function Harness({ ids, start }: { ids: [string, string]; start?: "flow" }) {
-  const [tab, setTab] = useState<"flow" | undefined>(start)
+  const [tab, setTab] = useState<RunTab | undefined>(start)
 
   return <RunCompare ids={ids} tab={tab} onTab={t => { onTab(t); setTab(t) }} onClose={onClose} />
 }
