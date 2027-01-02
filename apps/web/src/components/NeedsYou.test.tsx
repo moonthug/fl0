@@ -33,11 +33,19 @@ describe("NeedsYouSection", () => {
     ])
   })
 
-  it("answers a waiting Run's choice in place", () => {
-    const markup = html([{ runId: "w", flowId: "f", kind: "waiting", at: "2027-01-01T11:00:00Z", nodeId: "ask", question: "Ship it?", until: "2030-01-01T00:00:00Z", asks: [], options: { kind: "choice", choices: ["yes", "no"] } }])
-    expect(markup).toContain("Ship it?")
-    expect(buttons(markup)).toEqual(expect.arrayContaining(["yes", "no"]))
-    expect(buttons(markup)).not.toContain("Dismiss")
+  it("shows a waiting Run without its question or answers, and opens the Run on a click", async () => {
+    const onSelect = vi.fn()
+    const el = document.createElement("div")
+    const root = createRoot(el)
+    const waiting: NeedsYouItem = { runId: "w", flowId: "f", subject: "PROJ-1 A ticket", kind: "waiting", at: "2027-01-01T11:00:00Z", nodeId: "ask", question: "Ship it?", until: "2030-01-01T00:00:00Z", asks: [], options: { kind: "choice", choices: ["yes", "no"] } }
+    await act(async () => root.render(<NeedsYouSection items={[waiting]} now={now} onSelect={onSelect} onDismiss={async () => {}} />))
+    expect(el.textContent).toContain("PROJ-1 A ticket")
+    expect(el.textContent).not.toContain("Ship it?")
+    expect(el.querySelectorAll("button, input")).toHaveLength(0)
+
+    await act(async () => el.querySelector<HTMLElement>("li > div")!.click())
+    expect(onSelect).toHaveBeenCalledWith("w")
+    root.unmount()
   })
 
   it("takes a dismissed row out", async () => {
@@ -66,23 +74,5 @@ describe("NeedsYouSection", () => {
     const markup = html([failed("1", "other", { subject: undefined, flowName: "Agent smoke test" })])
     expect(markup).toContain("Agent smoke test")
     expect(markup).not.toContain("Run 1")
-  })
-
-  it("starts a fresh answer when the same Run asks a new question", async () => {
-    const el = document.createElement("div")
-    const root = createRoot(el)
-    const ask = (nodeId: string, question: string): NeedsYouItem => ({ runId: "w", flowId: "f", kind: "waiting", at: "2027-01-01T11:00:00Z", nodeId, question, until: "2030-01-01T00:00:00Z", asks: [] })
-    const show = (item: NeedsYouItem) => act(async () => root.render(<NeedsYouSection items={[item]} now={now} onSelect={() => {}} onDismiss={async () => {}} />))
-    await show(ask("first", "Which branch?"))
-    const box = el.querySelector<HTMLInputElement>('input[aria-label="Answer"]')!
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, "main")
-      box.dispatchEvent(new Event("input", { bubbles: true }))
-    })
-    expect(el.querySelector<HTMLInputElement>('input[aria-label="Answer"]')!.value).toBe("main")
-
-    await show(ask("second", "Ship it?"))
-    expect(el.querySelector<HTMLInputElement>('input[aria-label="Answer"]')!.value).toBe("")
-    root.unmount()
   })
 })
