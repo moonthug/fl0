@@ -4,7 +4,7 @@ import {
 } from "@xyflow/react"
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react"
 import { Eye, Plus, RotateCcw } from "lucide-react"
-import { Flow as FlowSchema, RUN_SOURCE, validateFlow, type Flow, type FlowNode, type NodeType } from "@fl0/graph"
+import { Flow as FlowSchema, RUN_SOURCE, validateFlow, type Flow, type FlowNode, type FlowNote, type NodeType } from "@fl0/graph"
 import { CanvasTools } from "../components/CanvasTools.tsx"
 import { DraftStatus } from "../components/DraftStatus.tsx"
 import { FlowSelect } from "../components/FlowSelect.tsx"
@@ -323,24 +323,26 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   function onNodesChange(changes: NodeChangeset<CanvasNode>) {
     const select: [string, boolean][] = []
     const sized: [string, Dimensions][] = []
-    // A resize from the left or top moves the note too, so each note's box is put together before it reaches the draft.
-    const boxes = new Map<string, { x: number; y: number; width: number; height: number }>()
-    let resized = false
-    const boxOf = (id: string) => {
-      const note = draft.flow.notes?.find(n => n.id === id)
-      if (note && !boxes.has(id)) boxes.set(id, { x: note.x, y: note.y, width: note.width, height: note.height })
-      return boxes.get(id)
+    // A resize from the left or top moves the note too, so each note's changes are put together before they reach the draft.
+    type NoteMove = { position?: { x: number; y: number }; size?: { width: number; height: number }; resizing: boolean; dragging: boolean }
+    const moves = new Map<string, NoteMove>()
+    const moveOf = (id: string) => {
+      if (!moves.has(id)) moves.set(id, { resizing: false, dragging: false })
+      return moves.get(id)!
     }
+    let resized = false
 
     for (const c of changes.toArray()) {
       const noteId = noteIdOf(c.id)
       if (noteId !== undefined && c.type === "position" && c.position) {
-        const box = boxOf(noteId)
-        if (box) Object.assign(box, dropPosition(c.position, snapNow))
+        const move = moveOf(noteId)
+        move.position = c.position
+        move.dragging ||= Boolean(c.dragging)
       }
       else if (noteId !== undefined && c.type === "dimensions" && c.dimensions && "resizing" in c && c.resizing !== undefined) {
-        const box = boxOf(noteId)
-        if (box) Object.assign(box, { width: Math.round(c.dimensions.width), height: Math.round(c.dimensions.height) })
+        const move = moveOf(noteId)
+        move.size = c.dimensions
+        move.resizing = true
         if (!c.resizing) resized = true
       }
       else if (c.type === "position" && c.position) {
@@ -353,8 +355,11 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
       else if (c.type === "dimensions" && c.dimensions) sized.push([c.id, c.dimensions])
     }
 
-    // One step per gesture, shared with the Nodes and notes it moves, ended by onNodeDragStop or the resize's end.
-    for (const [id, box] of boxes) draft.updateNote(id, box, "drag")
+    for (const [id, move] of moves) {
+      const note = draft.flow.notes?.find(n => n.id === id)
+      if (!note) continue
+      draft.updateNote(id, noteBox(note, move, snapNow), move.dragging || move.resizing ? "drag" : undefined)
+    }
     if (resized) draft.endGroup()
     if (select.length) setPicked(p => ({ ...p, nodes: toggled(p.nodes, select) }))
     if (sized.length) setMeasured(m => new Map([...m, ...sized]))
@@ -607,7 +612,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
               </ReactFlow>
               </NoteEditingContext.Provider>
               </EdgeEditingContext.Provider>
-              {draft.flow.nodes.length === 0 && (
+              {draft.flow.nodes.length === 0 && !draft.flow.notes?.length && (
                 <p className="pointer-events-none absolute inset-0 grid place-items-center text-base-content/50">
                   Drag a trigger from the palette to start.
                 </p>
@@ -673,6 +678,18 @@ function useAltHeld() {
   }, [])
 
   return held
+}
+
+// A drag snaps like a Node's; a resize keeps the edge opposite the one moved where it was, so its origin isn't snapped.
+// A drag or resize joins the gesture's one step, shared with the Nodes it moves and ended by onNodeDragStop or the resize's end; an arrow-key nudge is a step of its own.
+function noteBox(note: FlowNote, move: { position?: { x: number; y: number }; size?: { width: number; height: number }; resizing: boolean }, snapOn: boolean) {
+  const at = move.position ?? note
+  if (!move.resizing) return { ...dropPosition(at, snapOn), width: note.width, height: note.height }
+  const size = move.size ?? note
+  const x = Math.round(at.x)
+  const y = Math.round(at.y)
+
+  return { x, y, width: Math.round(at.x + size.width) - x, height: Math.round(at.y + size.height) - y }
 }
 
 function toggled(ids: Set<string>, changes: [string, boolean][]): Set<string> {

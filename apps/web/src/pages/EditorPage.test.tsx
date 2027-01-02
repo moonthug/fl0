@@ -319,7 +319,7 @@ describe("EditorPage", () => {
       await change({ type: "position", id: "note:note", position: { x: x - 100, y: 0 } }, { type: "dimensions", id: "note:note", dimensions: { width: 420, height: 200 }, resizing: true })
       await change({ type: "dimensions", id: "note:note", dimensions: { width: 660, height: 270 }, resizing: true })
       await change({ type: "dimensions", id: "note:note", dimensions: { width: 660, height: 270 }, resizing: false })
-      expect(noteOf()).toMatchObject({ width: 660, height: 270, x: x - 96 })
+      expect(noteOf()).toMatchObject({ width: 660, height: 270, x: x - 100 })
       await key("z")
       expect(noteOf()).toMatchObject({ width: 320, height: 200, x })
     })
@@ -332,6 +332,39 @@ describe("EditorPage", () => {
       expect(noteOf()).toMatchObject({ x: 208, y: 96 })
       await key("z")
       expect(noteOf()!.x).not.toBe(208)
+    })
+
+    it("keeps the opposite edge fixed when the left edge moves off the grid, through undo and redo", async () => {
+      await addNote()
+      const { x, y, width } = noteOf()!
+      await change({ type: "position", id: "note:note", position: { x: x + 5, y }, dragging: false }, { type: "dimensions", id: "note:note", dimensions: { width: width - 5, height: 200 }, resizing: true })
+      await change({ type: "dimensions", id: "note:note", dimensions: { width: width - 5, height: 200 }, resizing: false })
+      expect(noteOf()).toMatchObject({ x: x + 5, width: width - 5 })
+      await key("z")
+      expect(noteOf()).toMatchObject({ x, width })
+      await key("z", true)
+      expect(noteOf()!.x + noteOf()!.width).toBe(x + width)
+    })
+
+    it("makes each arrow-key nudge its own step, apart from a later drag", async () => {
+      await addNote()
+      const { x, y } = noteOf()!
+      await change({ type: "position", id: "note:note", position: { x: x + 16, y }, dragging: false })
+      await change({ type: "position", id: "note:note", position: { x: x + 32, y }, dragging: false })
+      await change({ type: "position", id: "note:note", position: { x: x + 96, y }, dragging: true })
+      await act(async () => canvas.props.onNodeDragStop!())
+      expect(noteOf()!.x).toBe(x + 96)
+      await key("z")
+      expect(noteOf()!.x).toBe(x + 32)
+      await key("z")
+      expect(noteOf()!.x).toBe(x + 16)
+    })
+
+    it("drops the empty-canvas prompt once a Flow has a note", async () => {
+      await show("a")
+      expect(host.textContent).toContain("Drag a trigger from the palette to start.")
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-add-note]")!.click())
+      expect(host.textContent).not.toContain("Drag a trigger from the palette to start.")
     })
 
     it("moves two selected notes in one drag as one undo step", async () => {
