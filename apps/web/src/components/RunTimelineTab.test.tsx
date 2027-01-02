@@ -142,4 +142,30 @@ describe("RunTimelineTab", () => {
     await act(async () => answers[0]!({ id: "c1", events: [at(20, { kind: "node.started", nodeId: "plan" }, "c1")] }))
     expect(rows().map(r => r.dataset.lane)).toEqual(["run", "ask#1", "build#1", "each#1", "c1/plan#1", "c1/ship#1"])
   })
+
+  it("reads an open child Run again every few seconds while it is going, and stops once it has ended", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    try {
+      const going = { id: "c1", events: [at(20, { kind: "node.started", nodeId: "plan" }, "c1")] }
+      const done = { id: "c1", events: [...going.events, at(21, { kind: "node.finished", nodeId: "plan", costUsd: 0 }, "c1"), at(21, { kind: "node.started", nodeId: "ship" }, "c1"), at(22, { kind: "node.finished", nodeId: "ship", costUsd: 0 }, "c1"), at(22, { kind: "run.finished", status: "succeeded" }, "c1")] }
+      childRun.mockReset().mockResolvedValueOnce(going).mockResolvedValue(done)
+      await act(async () => rows()[3]!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+      expect(childRun).toHaveBeenCalledTimes(1)
+      await act(async () => { vi.advanceTimersByTime(5000) })
+      expect(childRun).toHaveBeenCalledTimes(2)
+      expect(rows().map(r => r.dataset.lane)).toContain("c1/ship#1")
+      await act(async () => { vi.advanceTimersByTime(20_000) })
+      expect(childRun).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("reads a child Run afresh when its row is folded away and opened again", async () => {
+    const toggle = () => act(async () => rows()[3]!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    await toggle()
+    await toggle()
+    await toggle()
+    expect(childRun).toHaveBeenCalledTimes(2)
+  })
 })

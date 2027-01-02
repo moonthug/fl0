@@ -126,6 +126,37 @@ describe("buildTimeline", () => {
     expect(tl.rows[0]!.bars[1]).toMatchObject({ started: false, stopped: true, to: min(4) })
   })
 
+  it("marks a human Node that timed out with no timeout Edge as failed, on the bar that ends waiting", () => {
+    const tl = buildTimeline([
+      at(0, { kind: "node.started", nodeId: "ask" }),
+      at(1, { kind: "node.waiting", nodeId: "ask", until: "x" }),
+      at(60, { kind: "node.timed-out", nodeId: "ask", reason: "no answer" }),
+      at(60, { kind: "node.failed", nodeId: "ask", reason: "no answer", costUsd: 0.05 }),
+    ], min(90))
+
+    expect(tl.rows).toHaveLength(1)
+    const [bar] = tl.rows[0]!.bars
+    expect(tl.rows[0]!.bars).toHaveLength(1)
+    expect(kinds(bar!)).toEqual([["running", 0, 1], ["waiting", 1, 60]])
+    expect(bar).toMatchObject({ failed: true, costUsd: 0.05, to: min(60) })
+  })
+
+  it("leaves a human Node that timed out onto its timeout Edge unfailed, and a later visit its own row", () => {
+    const tl = buildTimeline([
+      at(0, { kind: "node.started", nodeId: "ask" }),
+      at(1, { kind: "node.waiting", nodeId: "ask", until: "x" }),
+      at(60, { kind: "node.timed-out", nodeId: "ask", reason: "no answer", port: "timeout" }),
+      at(61, { kind: "node.started", nodeId: "nudge" }),
+      at(62, { kind: "node.finished", nodeId: "nudge", costUsd: 0 }),
+      at(63, { kind: "node.started", nodeId: "ask" }),
+      at(64, { kind: "node.failed", nodeId: "ask", reason: "no" }),
+    ], min(90))
+
+    expect(tl.rows.map(r => r.key)).toEqual(["ask#1", "nudge#1", "ask#2"])
+    expect(tl.rows[0]!.bars[0]!.failed).toBeUndefined()
+    expect(tl.rows[2]!.bars[0]!.failed).toBe(true)
+  })
+
   it("runs a bar still going up to now", () => {
     const tl = buildTimeline([at(0, { kind: "run.started" }), at(0, { kind: "node.started", nodeId: "build" })], min(7))
 

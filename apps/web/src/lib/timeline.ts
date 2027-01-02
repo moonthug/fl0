@@ -30,6 +30,7 @@ export function buildTimeline(events: RunEventView[], now: number): Timeline {
   const markers: Marker[] = []
   const stopped: Timeline["stopped"] = []
   const open = new Map<string, Open>()
+  const timedOut = new Map<string, Bar>()
   const visits = new Map<string, number>()
   const attempts = new Map<string, number>()
   let from: number | undefined
@@ -70,7 +71,11 @@ export function buildTimeline(events: RunEventView[], now: number): Timeline {
     const id = e.nodeId
     const cost = (e as { costUsd?: number }).costUsd
     const spent = cost === undefined ? {} : { costUsd: cost }
-    if (e.kind === "node.queued" && id) {
+    // Timed out with no timeout Edge: the node.failed straight after decides the outcome of the bar node.timed-out closed.
+    const closed = id ? timedOut.get(id) : undefined
+    if (id) timedOut.delete(id)
+    if (closed && e.kind === "node.failed" && !open.has(id!)) Object.assign(closed, { failed: true }, spent)
+    else if (e.kind === "node.queued" && id) {
       const o = visit(id, t)
       if (!o.bar) newBar(o, id, t)
       switchTo(o, "queued", t)
@@ -96,6 +101,7 @@ export function buildTimeline(events: RunEventView[], now: number): Timeline {
         newBar(o, id, t)
         switchTo(o, "backoff", t)
       } else if (e.kind === "node.finished" || e.kind === "node.failed" || e.kind === "node.timed-out") {
+        if (e.kind === "node.timed-out" && o.bar) timedOut.set(id, o.bar)
         if (backingOff(o)) endBar(o, t)
         else endBar(o, t, { ...(e.kind === "node.failed" && { failed: true as const }), ...spent })
         open.delete(id)

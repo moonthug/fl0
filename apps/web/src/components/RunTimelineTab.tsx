@@ -29,6 +29,8 @@ const SWATCH: Record<SegmentKind, string> = {
   backoff: "border border-[#8a8a96] bg-[repeating-linear-gradient(45deg,#8a8a96_0_1px,transparent_1px_4px)]",
 }
 
+const CHILD_POLL_MS = 5000
+
 const MARKER_ICON = { limit: Gauge, retry: RotateCw, stop: Square } as const
 
 // What a row's bars were, said in words for those who can't see the chart.
@@ -64,27 +66,44 @@ export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
   const readAt = useRef<Record<string, string>>({})
   const flowAsked = useRef(new Set<string>())
   const reads = useRef<Record<string, number>>({})
+  const read = (id: string) => {
+    const merge = (part: Partial<Child>) => setChildren(c => ({ ...c, [id]: { ...c[id], ...part } }))
+    // Only the latest read of a child lands, so an earlier one answering late can't undo it.
+    const n = (reads.current[id] ?? 0) + 1
+    reads.current[id] = n
+    const latest = () => reads.current[id] === n
+    api.run(id).then(found => latest() && merge({ events: found.events, error: undefined }), (err: Error) => {
+      if (!latest()) return
+      delete readAt.current[id]
+      merge({ error: err.message })
+    })
+    if (flowAsked.current.has(id)) return
+    flowAsked.current.add(id)
+    api.runFlow(id).then(found => merge({ nodes: found.flow.nodes }), () => flowAsked.current.delete(id))
+  }
   useEffect(() => {
-    const merge = (id: string, part: Partial<Child>) => setChildren(c => ({ ...c, [id]: { ...c[id], ...part } }))
+    // A child folded away is forgotten, so opening it again reads it afresh.
+    for (const id of Object.keys(readAt.current)) if (!wanted.includes(id)) delete readAt.current[id]
     for (const id of wanted) {
       const status = heard[id] ?? ""
       if (readAt.current[id] === status) continue
       readAt.current[id] = status
-      // Only the latest read of a child lands, so an earlier one answering late can't undo it.
-      const read = (reads.current[id] ?? 0) + 1
-      reads.current[id] = read
-      const latest = () => reads.current[id] === read
-      api.run(id).then(found => latest() && merge(id, { events: found.events, error: undefined }), (err: Error) => {
-        if (!latest()) return
-        delete readAt.current[id]
-        merge(id, { error: err.message })
-      })
-      if (flowAsked.current.has(id)) continue
-      flowAsked.current.add(id)
-      api.runFlow(id).then(found => merge(id, { nodes: found.flow.nodes }), () => flowAsked.current.delete(id))
+      read(id)
     }
     // wantedKey names every child wanted and what was heard of it, so reads follow it alone.
   }, [wantedKey])
+
+  // A child still going logs nothing to its parent between its Nodes, so while its row is open it is read again every few seconds.
+  const going = wanted.filter(id => { const ev = children[id]?.events; return !!ev && ev.findLast(e => e.kind === "run.finished" || e.kind === "run.retried")?.kind !== "run.finished" })
+  const latestRead = useRef(read)
+  latestRead.current = read
+  const goingKey = going.join(",")
+  useEffect(() => {
+    if (!goingKey) return
+    const timer = setInterval(() => { for (const id of goingKey.split(",")) latestRead.current(id) }, CHILD_POLL_MS)
+
+    return () => clearInterval(timer)
+  }, [goingKey])
 
   const named = (nodes: FlowNode[] | undefined, id: string) => nodes?.find(n => n.id === id)
 
