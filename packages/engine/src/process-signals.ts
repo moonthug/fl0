@@ -28,6 +28,8 @@ const FL0_OUTSIDE = refuse("fl0 refuses `fl0 down` and `fl0 stop` unless they ac
 
 const PREFIXES = new Set(["sudo", "env", "command", "exec", "nohup", "time", "builtin", "setsid", "nice", "stdbuf"])
 // Shell words that come before a command inside if, for, while and until.
+// A word that starts with a redirection operator, but not a process substitution such as <(cmd).
+const REDIRECTION = /^\d*(&?>>?|<<?<?|>&|<&|>\|)(?!\()/
 const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "(", "{", "!"])
 // Options of a prefix that take the next word as their value.
 const PREFIX_VALUES = new Set(["-n", "-u", "-g"])
@@ -146,9 +148,12 @@ function checkKill(args: string[], live: boolean, machine: Host, workspace: stri
   const targets: string[] = []
   // kill takes one signal before its targets, so a second dash word such as the -1 in `kill -9 -1` is a target.
   let signal = false
+  // `--` ends the options whether or not a signal came first, so `kill -TERM -- 4242` names 4242 and `kill -9 -- -123` a group.
+  let ended = false
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
-    if (!signal && arg === "--") signal = true
+    if (ended) targets.push(arg)
+    else if (arg === "--" && targets.length === 0) ended = true
     else if (!signal && (arg === "-l" || arg === "-L")) return allowed
     else if (!signal && (arg === "-s" || arg === "-n")) (i++, (signal = true))
     else if (!signal && arg.startsWith("-") && targets.length === 0) signal = true
@@ -265,7 +270,8 @@ function withoutHeredocBodies(command: string): string {
     // A `<<EOF` inside a comment starts no heredoc.
     const code = line.replace(/(^|\s)#.*$/, "$1")
     for (const m of code.matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/g)) {
-      const shell = /(^|[\s;&|(])(\S*\/)?(sh|bash|zsh|dash|ksh)(\s[^<]*)?$/.test(code.slice(0, m.index))
+      // Fed to a shell directly (`bash <<EOF`) or through a pipe (`cat <<EOF | bash`).
+      const shell = /(^|[\s;&|(])(\S*\/)?(sh|bash|zsh|dash|ksh)(\s[^<]*)?$/.test(code.slice(0, m.index)) || /\|\s*((\S*\/)?(sudo|env)\s+)*(\S*\/)?(sh|bash|zsh|dash|ksh)(\s|$)/.test(code.slice(m.index))
       pending.push({ word: m[3]!, tabs: m[1] === "-", quoted: m[2] !== "", shell })
     }
   }
@@ -332,8 +338,9 @@ function runnerCommand(words: string[], at: number): number {
 function commandStart(words: string[]): number {
   let i = 0
   while (i < words.length) {
-    const word = words[i]!
-    if (KEYWORDS.has(word) || /^[A-Za-z_]\w*=/.test(word)) i++
+    // `/usr/bin/env` is env, so a wrapper is known by its name, not its path.
+    const word = basename(words[i]!)
+    if (KEYWORDS.has(word) || /^[A-Za-z_]\w*=/.test(words[i]!)) i++
     // A redirection before the command: `2>/dev/null pkill` runs pkill.
     else if (/^\d*(&?>>?|<<?<?|>&|<&)/.test(word)) i += /^\d*(&?>>?|<<?<?|>&|<&)$/.test(word) ? 2 : 1
     // `command -v pkill` only looks a name up; it runs nothing.
@@ -367,7 +374,8 @@ function substitutions(command: string): string[] {
       const end = command.indexOf("`", i + 1)
       out.push(command.slice(i + 1, end < 0 ? command.length : end))
       i = end < 0 ? command.length : end
-    } else if (c === "$" && command[i + 1] === "(") {
+    } else if ((c === "$" || (!double && (c === "<" || c === ">"))) && command[i + 1] === "(") {
+      // $( ) and the process substitutions <( ) and >( ) each run a command.
       let depth = 1
       let j = i + 2
       for (; j < command.length && depth > 0; j++) {
@@ -390,9 +398,17 @@ function segments(command: string): { words: string[]; raw: string }[] {
   let raw = ""
   let depth = 0
   let backtick = false
+  let quoted = false
+  let redirect = false
+  // A redirection (`2>/dev/null`, `>&2`, `> out`) says where output goes, not what to signal, so it and a bare operator's target are dropped.
   const endWord = () => {
-    if (word !== undefined) words.push(word)
+    if (word !== undefined) {
+      if (redirect) redirect = false
+      else if (!quoted && REDIRECTION.test(word)) redirect = /^\d*(&?>>?|<<?<?|>&|<&|>\|)$/.test(word)
+      else words.push(word)
+    }
     word = undefined
+    quoted = false
   }
   const endSegment = () => {
     endWord()
@@ -403,14 +419,19 @@ function segments(command: string): { words: string[]; raw: string }[] {
 
   for (let i = 0; i < command.length; i++) {
     const c = command[i]!
-    if (depth === 0 && !backtick && /[;&|\n]/.test(c)) {
+    // The & of `2>&1` and `&>file` belongs to the redirection, not a background job.
+    const inRedirect = c === "&" && (/[<>]$/.test(word ?? "") || (word === undefined && command[i + 1] === ">"))
+    if (depth === 0 && !backtick && /[;&|\n]/.test(c) && !inRedirect) {
       endSegment()
       continue
     }
     raw += c
-    if (c === "'" && depth === 0 && !backtick) {
+    if (inRedirect) {
+      word = (word ?? "") + c
+    } else if (c === "'" && depth === 0 && !backtick) {
       const end = command.indexOf("'", i + 1)
       const stop = end < 0 ? command.length : end
+      quoted ||= word === undefined
       word = (word ?? "") + command.slice(i + 1, stop)
       raw += command.slice(i + 1, stop + 1)
       i = stop
@@ -418,6 +439,7 @@ function segments(command: string): { words: string[]; raw: string }[] {
       let j = i + 1
       let text = ""
       for (; j < command.length && command[j] !== '"'; j++) text += command[j] === "\\" ? command[++j] ?? "" : command[j]
+      quoted ||= word === undefined
       word = (word ?? "") + text
       raw += command.slice(i + 1, j + 1)
       i = j

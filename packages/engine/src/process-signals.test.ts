@@ -67,6 +67,15 @@ describe("checkSignals", () => {
     ["# don't leave the server running\npkill -f server.ts"],
     ["echo hi # it's done\nkillall node"],
     ["# feed it <<EOF\npkill -f server.ts\nEOF"],
+    ["kill -9 -- -123"],
+    ["kill -TERM -- -123"],
+    ["kill 2>/dev/null -- -123"],
+    ["for name in node; do /usr/bin/env killall node; done"],
+    ["/usr/bin/sudo pkill node"],
+    ["cat <<'EOF' | bash\npkill -f server.ts\nEOF"],
+    ["cat <<EOF | /bin/sh -s\nkillall node\nEOF"],
+    ["pkill node 2>&1"],
+    ["diff <(pkill node) b"],
     ["bash <<'EOF'\npkill -f server.ts\nEOF"],
     ["sh -s <<EOF\nkillall node\nEOF"],
     ["cd ~ && fl0 down"],
@@ -105,6 +114,14 @@ describe("checkSignals", () => {
     ["kill 4242"],
     ["kill -TERM 4242 4243"],
     ["kill -s KILL 4242"],
+    ["kill 4242 2>/dev/null"],
+    ["kill 4242 2>&1"],
+    ["kill 4242 >/dev/null 2>&1 || true"],
+    ["kill 4242 > /dev/null"],
+    ["kill -TERM -- 4242"],
+    ["kill -s TERM -- 4242"],
+    ["kill -9 -- 4242"],
+    ["kill -- 4242"],
     ["sleep 30 & kill $!"],
     ["grep -r pkill docs"],
     [`rg "killall node" README.md`],
@@ -121,6 +138,9 @@ describe("checkSignals", () => {
     ["command -v pkill"],
     ["sleep 30 & PID=$!; kill $PID"],
     ["sleep 30 & export PID=$!; echo $PID; kill $PID"],
+    ["pnpm dev & PID=$!; sleep 2; kill $PID 2>/dev/null"],
+    ["sleep 30 & kill $! >/dev/null 2>&1 || true"],
+    ["sleep 30 & kill $! &>/dev/null"],
     ["sleep 30 & PID=$! # don't forget it\nkill $PID"],
     [`sleep 30 & PID="$!"; sleep 1; kill "$PID"`],
     ["sleep 30 & SERVER=$!\ncurl -s localhost:3001 || true\nkill -TERM ${SERVER}"],
@@ -143,6 +163,7 @@ describe("checkSignals", () => {
 
     expect(checkSignals("kill 4242", workspace, gone, { live: false })).toEqual({ allowed: true })
     expect(checkSignals("kill -TERM 4242 4243", workspace, gone, { live: false })).toEqual({ allowed: true })
+    expect(checkSignals("kill 4242 2>/dev/null", workspace, gone, { live: false })).toEqual({ allowed: true })
     expect(checkSignals("pkill -f server.ts", workspace, gone, { live: false })).toMatchObject({ allowed: false })
     expect(checkSignals("kill -9 -1", workspace, gone, { live: false })).toMatchObject({ allowed: false })
     expect(checkSignals("cd .. && fl0 down", workspace, gone, { live: false })).toMatchObject({ allowed: false })

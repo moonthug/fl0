@@ -149,6 +149,17 @@ describe("ChatGptRunner", () => {
     expect(result).toMatchObject({ kind: "finished", output: { summary: "stopped it" } })
   })
 
+  it.each([["kill 4242 2>/dev/null"], ["kill -TERM -- 4242 >/dev/null 2>&1 || true"]])("doesn't stop the Run for %s, a kill of a pid with its output sent away", async line => {
+    const command = wrapped(line)
+    const codex = fakeCodex([
+      { type: "item.started", item: { id: "i1", type: "command_execution", command, status: "in_progress" } },
+      ...finished({ summary: "stopped it" }),
+    ])
+    const { result } = await run(new ChatGptRunner({ contained, spawn: codex.spawn, env: apiKeyEnv }), request({ tools: ["Read", "Bash"] }))
+
+    expect(result).toMatchObject({ kind: "finished", output: { summary: "stopped it" } })
+  })
+
   it("lets an agent stop the process it started, though the process is gone by the time Codex reports the kill", async () => {
     const codex = fakeCodex([
       { type: "item.started", item: { id: "i1", type: "command_execution", command: wrapped("kill 4242"), status: "in_progress" } },
