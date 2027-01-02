@@ -45,6 +45,7 @@ describe("replaying a fl0-ticket-to-pr Run", () => {
   // publish and review are subflow Nodes: each records the outputs its Subflow declares.
   const script: Script = {
     triage: [out({ clear: true })],
+    changed: [out({ exitCode: 0 })],
     publish: [out({ number: 7, sha: "abc" })],
     review: [out({ approved: false, asks: "ticket" }), out({ approved: true, asks: "none" })],
   }

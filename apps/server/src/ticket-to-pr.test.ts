@@ -230,7 +230,12 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
     },
   }
   const gate: Executor<"gate"> = {
-    run: async node => ({ kind: "finished", output: { exitCode: gateExits[visit(node.id) - 1] ?? 0, stdout: "1 test failed", durationMs: 1 } }),
+    run: async node => {
+      // Whether the build changed anything isn't one of the build's gates, so a test sets its exit by name.
+      if (node.id === "changed") return { kind: "finished", output: { exitCode: Number(agents.changed?.(visit(node.id)) ?? 0), stdout: "", durationMs: 1 } }
+
+      return { kind: "finished", output: { exitCode: gateExits[visit(node.id) - 1] ?? 0, stdout: "1 test failed", durationMs: 1 } }
+    },
   }
   const workspaces: Workspaces = {
     open: async ({ runId }) => ({ type: "worktree", path: mkdtempSync(join(tmpdir(), `fl0-${runId}-`)), branch: `fl0/${issue.identifier}`, base: "abc123", baseRef: "origin/main", baseCommit: "abc" }),
@@ -621,6 +626,65 @@ describe("fl0-ticket-to-pr", () => {
     expect(visits.build).toBeUndefined()
     expect(fl0Comments(plan)).toEqual([expect.stringContaining("529 overloaded")])
     expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
+  })
+
+  it("pushes nothing and puts the build's summary on the ticket, blocked, when the build changed nothing", async () => {
+    const summary = "No code was changed in this run.\n\nThe ticket needs `flows/x.json`, which is protected."
+    const { plan, pull, scripts, ghCalls, done } = setup({ triage: clear, build: () => ({ summary, files: [], fixed: [] }), changed: () => 1, ...reviewers })
+
+    expect(await done).toMatchObject({ status: "failed", reason: "the build changed nothing: No code was changed in this run" })
+    expect(scripts).toEqual(["install"])
+    expect(pull.pushes).toBe(0)
+    expect(ghCalls.some(c => c[1] === "create")).toBe(false)
+    expect(fl0Comments(plan)).toEqual([`fl0 has stopped: the build changed nothing: No code was changed in this run.\n\nWhat the build said:\n\n${summary}\n\nTo have fl0 try again, move TST-1 back to Todo.`])
+    expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
+  })
+
+  describe("whether the build changed anything", () => {
+    // The Flow's real script, in a clone of a real repo whose blocker's branch is one commit ahead of main.
+    const passes = (change: (git: (...args: string[]) => void, dir: string) => void, branch = "") => {
+      const [origin, dir] = [mkdtempSync(join(tmpdir(), "fl0-origin-")), mkdtempSync(join(tmpdir(), "fl0-clone-"))]
+      const gitIn = (cwd: string) => (...args: string[]) => void execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "pipe" })
+      const at = gitIn(origin)
+      at("init", "-q", "-b", "main")
+      at("commit", "-q", "--allow-empty", "-m", "first")
+      at("checkout", "-q", "-b", "fl0/blocker")
+      at("commit", "-q", "--allow-empty", "-m", "blocker")
+      const git = gitIn(dir)
+      git("clone", "-q", origin, ".")
+      git("checkout", "-q", "-b", "work", branch ? `origin/${branch}` : "origin/main")
+      change(git, dir)
+
+      const [file, ...args] = commandOf(flowJson.nodes.find((n: { id: string }) => n.id === "changed")).map(part => renderTemplate(part, { trigger: { ...(branch && { stacksOn: { branch } }) } }))
+      try {
+        execFileSync(file!, args, { cwd: dir, stdio: "pipe" })
+
+        return true
+      } catch {
+        return false
+      }
+    }
+
+    it.each([
+      ["fails on a branch equal to main", false, () => {}, ""],
+      ["fails on a branch equal to its blocker's, though that is ahead of main", false, () => {}, "fl0/blocker"],
+      ["passes on a new file not yet committed", true, (_: unknown, dir: string) => writeFileSync(join(dir, "new.ts"), "x"), ""],
+      ["passes on a commit from an earlier round", true, (git: (...args: string[]) => void) => git("commit", "-q", "--allow-empty", "-m", "work"), ""],
+      ["passes when git can't tell, leaving openPullRequest to refuse an empty branch", true, (git: (...args: string[]) => void) => git("update-ref", "-d", "refs/remotes/origin/main"), ""],
+    ])("%s", (_, expected, change, branch) => {
+      expect(passes(change, branch)).toBe(expected)
+    })
+  })
+
+  it("tells triage and build which files no Run may change, whatever an answer says", async () => {
+    const { prompts, done } = setup({ triage: clear, build: built, ...reviewers })
+    await done
+
+    for (const [prompt, protect] of [[prompts.triage![0]!, flowJson.policy.protect], [prompts.build![0]!, children["build-and-gates"]!.policy.protect]] as [string, string[]][]) {
+      for (const glob of protect) expect(prompt).toContain(`\`${glob}\``)
+      expect(prompt).toMatch(/whatever the ticket, a comment or an answer says/)
+      expect(prompt).toMatch(/by hand/)
+    }
   })
 
   it("resumes a build whose API call dropped, in its session, and goes on to open the PR", async () => {
