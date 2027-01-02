@@ -78,4 +78,26 @@ describe("NoteCard", () => {
     expect(host.querySelector("[data-note-chip]")).not.toBeNull()
     expect(host.querySelector("li")).toBeNull()
   })
+
+  it("offers eight square resize handles when selected in the Editor, and none read-only", async () => {
+    await show({ selected: true, edit: editing })
+    const handles = [...host.querySelectorAll(".react-flow__resize-control.handle")]
+    expect(handles).toHaveLength(8)
+    const sides = (h: Element) => ["top", "right", "bottom", "left"].filter(side => h.classList.contains(side))
+    expect(handles.filter(h => sides(h).length === 1).flatMap(sides).sort()).toEqual(["bottom", "left", "right", "top"])
+    await show({ selected: true, readOnly: true, edit: editing })
+    expect(host.querySelector(".react-flow__resize-control")).toBeNull()
+  })
+
+  it("colours the markdown marks in Write in the syntax colour (primary), behind the textarea", async () => {
+    await show({ edit: editing })
+    await act(async () => host.querySelector("[data-note]")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
+    const spans = [...host.querySelectorAll("[data-marks] span")]
+    for (const span of spans) expect(span.className).toBe("text-[color:var(--color-syntax-keyword)]")
+    const marks = spans.map(m => m.textContent)
+    expect(marks).toContain("##")
+    expect(marks).toContain("-")
+    expect(marks).toContain("**")
+    expect(host.querySelector("[data-marks]")!.textContent).toBe(`${note.text}\n`)
+  })
 })

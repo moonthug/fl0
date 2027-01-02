@@ -1,9 +1,9 @@
-import { NodeResizer, useViewportStore, type NodeProps } from "@xyflow/react"
+import { NodeResizeControl, ResizeControlVariant, useViewportStore, type ControlPosition, type NodeProps } from "@xyflow/react"
 import { createContext, useContext, useRef, useState, type KeyboardEvent } from "react"
 import { Bold, Code, Link, List, StickyNote } from "lucide-react"
 import type { NOTE_COLORS } from "@fl0/graph"
 import { Spans } from "../components/NodeLogView.tsx"
-import { markdownBlocks } from "../lib/markdown.ts"
+import { markdownBlocks, markdownMarks } from "../lib/markdown.ts"
 import type { NoteNode } from "../lib/toFlow.ts"
 
 // How the Editor takes a note's text; with none, as on a read-only canvas, a note can't be edited.
@@ -54,6 +54,14 @@ export function NoteMarkdown({ text }: { text: string }) {
   })
 }
 
+// Eight square handles, as the design shows: NodeResizer's edges are lines, which give no sign they can be dragged.
+const RESIZE_AT: ControlPosition[] = ["top-left", "top", "top-right", "right", "bottom-right", "bottom", "bottom-left", "left"]
+
+// A copy of the text behind the transparent textarea, its marks in the syntax colour, which is primary; built from React elements, never HTML.
+function MarkedText({ text }: { text: string }) {
+  return markdownMarks(text).map((part, i) => (part.mark ? <span key={i} className="text-[color:var(--color-syntax-keyword)]">{part.text}</span> : part.text))
+}
+
 // Each wraps the textarea's selection, or inserts its marks where the caret is.
 const MARKS: { label: string; Icon: typeof Bold; wrap(s: string): string }[] = [
   { label: "Bold", Icon: Bold, wrap: s => `**${s || "bold"}**` },
@@ -71,6 +79,7 @@ export function NoteCard({ id, data, selected, zoom: given }: NodeProps<NoteNode
   const zoom = given ?? storeZoom
   const [open, setOpen] = useState<"write" | "preview">()
   const area = useRef<HTMLTextAreaElement>(null)
+  const marks = useRef<HTMLPreElement>(null)
   const color = note.color ?? "yellow"
   const far = zoom < NOTE_SILHOUETTE_ZOOM && !open
 
@@ -94,7 +103,9 @@ export function NoteCard({ id, data, selected, zoom: given }: NodeProps<NoteNode
 
   return (
     <>
-      {canEdit && <NodeResizer nodeId={id} isVisible={selected} minWidth={160} minHeight={96} color="var(--select-ring)" handleClassName="!size-2 !rounded-none" lineClassName="!border-transparent" />}
+      {canEdit && selected && RESIZE_AT.map(at => (
+        <NodeResizeControl key={at} nodeId={id} position={at} variant={ResizeControlVariant.Handle} minWidth={160} minHeight={96} color="var(--select-ring)" className="!size-2 !rounded-none" />
+      ))}
       <div
         data-note
         title={far ? noteTitle(note.text) : undefined}
@@ -123,7 +134,22 @@ export function NoteCard({ id, data, selected, zoom: given }: NodeProps<NoteNode
               ))}
             </div>
             {open === "write"
-              ? <textarea ref={area} autoFocus value={note.text} onChange={e => editing?.setText(note.id, e.target.value)} onKeyDown={onKey} className="nodrag nowheel flex-1 resize-none bg-transparent p-3 font-mono text-xs outline-none" aria-label="Note text" />
+              ? (
+                <div className="relative flex-1">
+                  <pre ref={marks} data-marks aria-hidden className="pointer-events-none absolute inset-0 m-0 overflow-hidden p-3 font-mono text-xs break-words whitespace-pre-wrap"><MarkedText text={note.text} />{"\n"}</pre>
+                  <textarea
+                    ref={area}
+                    autoFocus
+                    value={note.text}
+                    onChange={e => editing?.setText(note.id, e.target.value)}
+                    onKeyDown={onKey}
+                    onScroll={e => { if (marks.current) marks.current.scrollTop = e.currentTarget.scrollTop }}
+                    spellCheck={false}
+                    className="nodrag nowheel absolute inset-0 resize-none bg-transparent p-3 font-mono text-xs break-words whitespace-pre-wrap text-transparent caret-base-content outline-none"
+                    aria-label="Note text"
+                  />
+                </div>
+              )
               : <div tabIndex={-1} onKeyDown={onKey} className="nowheel flex-1 overflow-auto p-3 pr-8"><NoteMarkdown text={note.text} /></div>}
           </div>
         )}

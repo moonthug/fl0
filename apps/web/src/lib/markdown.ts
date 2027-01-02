@@ -72,3 +72,21 @@ export function markdownBlocks(text: string): Block[] {
 
   return blocks
 }
+
+// The marks of raw markdown, for the Write tab to colour: heading hashes, list markers, emphasis, code ticks and link brackets.
+const MARK = /^#{1,6}(?=\s)|^[ \t]*(?:[-*+]|\d+[.)])(?=\s)|\*\*|__|`+|\[|\]\([^)\s]*\)/gm
+
+export function markdownMarks(text: string): { text: string; mark: boolean }[] {
+  const parts: { text: string; mark: boolean }[] = []
+  let last = 0
+  for (const m of text.matchAll(MARK)) {
+    if (m.index > last) parts.push({ text: text.slice(last, m.index), mark: false })
+    const lead = m[0].length - m[0].trimStart().length
+    if (lead) parts.push({ text: m[0].slice(0, lead), mark: false })
+    parts.push({ text: m[0].slice(lead), mark: true })
+    last = m.index + m[0].length
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), mark: false })
+
+  return parts
+}
