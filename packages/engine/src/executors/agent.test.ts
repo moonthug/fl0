@@ -385,7 +385,7 @@ describe("AgentExecutor, whichever provider runs it", () => {
       kill: () => {},
       exited: Promise.resolve({ code: 0, stderr: "" }),
     })
-    const e = engine({ chatgpt: new ChatGptRunner({ spawn, env: { OPENAI_API_KEY: "sk-test-not-real" } }) })
+    const e = engine({ chatgpt: new ChatGptRunner({ contained: async () => true, spawn, env: { OPENAI_API_KEY: "sk-test-not-real" } }) })
     const runId = e.start(agentFlow([{ provider: "chatgpt" }]), {})
     await e.run(runId)
 

@@ -14,6 +14,7 @@ import { printEvent } from "../../run-printer.ts"
 import { stopSignal } from "../../signals.ts"
 import { flowLoader, processWaits } from "../../waiting.ts"
 import { Watcher, engineRuns, startWatching, stopWatching } from "../../watch.ts"
+import { recordWatcher } from "../../watch-pid.ts"
 import { exits, type CliCommand } from "../command.ts"
 import { cwd, folder, library } from "../context.ts"
 
@@ -86,11 +87,13 @@ async function watch(files: string[]): Promise<number> {
   if (count === 0) console.log(`watching ${named.length ? named.join(", ") : flowsDir} for Flows; none has a trigger yet`)
 
   console.log(release ? `fl0 ${release} (pinned) watching for ${workRepo}` : `fl0 from ${repoRoot} watching for ${workRepo}`)
+  const forgetWatcher = recordWatcher(workRepo)
   note("start", `fl0 watch started: ${count} trigger${count === 1 ? "" : "s"} in ${watcher.watched().length} Flow${watcher.watched().length === 1 ? "" : "s"}`)
   await stopSignal()
   const running = watcher.running()
   console.log(running.length ? `stopping; waiting for ${running.map(r => `${r.runId} (${r.subject})`).join(", ")}` : "stopping")
   await stopWatching(watcher, waits)
+  forgetWatcher()
   stopHearing()
   note("stop", "fl0 watch stopped")
   await telemetry?.shutdown()

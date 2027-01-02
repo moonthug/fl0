@@ -1,16 +1,16 @@
 import { spawn } from "node:child_process"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk"
 import { describe, expect, it } from "vitest"
-import { checkSignals, processCwd, signalsHook } from "./process-signals.ts"
+import { checkSignals, fl0Pids, processCwd, signalsHook } from "./process-signals.ts"
 
 const root = "/home/me/fl0"
 const workspace = `${root}/.fl0/worktrees/run-1`
 const cwds: Record<number, string> = { 4242: `${workspace}/apps/server`, 4243: workspace, 100: root }
 const lookup = (pid: number) => cwds[pid]
-const check = (command: string) => checkSignals(command, workspace, lookup)
+const check = (command: string) => checkSignals(command, workspace, { cwdOf: lookup, parentOf: () => undefined, fl0Pids: () => [] })
 
 describe("checkSignals", () => {
   it.each([
@@ -61,7 +61,34 @@ describe("checkSignals", () => {
   })
 
   it("refuses the pid of the fl0 running the agent, wherever it runs", () => {
-    expect(checkSignals(`kill ${process.pid}`, workspace, () => workspace)).toMatchObject({ allowed: false })
+    expect(checkSignals(`kill ${process.pid}`, workspace, { cwdOf: () => workspace, fl0Pids: () => [] })).toMatchObject({ allowed: false })
+  })
+
+  describe("in a person's own checkout, where fl0 up and fl0 watch run from the workspace itself", () => {
+    const checkout = root
+    // 500 and 501 are fl0 up's processes, 502 fl0 watch; 510 is fl0 up's server under 500; 600 is this Run's scratch server, under fl0 itself.
+    const parents: Record<number, number> = { 510: 500, 600: process.pid, [process.pid]: 500 }
+    const host = { cwdOf: () => checkout, parentOf: (pid: number) => parents[pid], fl0Pids: () => [500, 501, 502] }
+    const shared = (command: string) => checkSignals(command, checkout, host)
+
+    it.each([["kill 500"], ["kill 502"], ["kill -9 510"]])("refuses %s, a process of the person's own fl0", command => {
+      expect(shared(command)).toMatchObject({ allowed: false, reason: expect.stringMatching(/started by fl0 up or fl0 watch/) })
+    })
+
+    it("still lets an agent stop a process it started, below the fl0 running it", () => {
+      expect(shared("kill 600")).toEqual({ allowed: true })
+    })
+  })
+
+  it("reads the processes of fl0 up and fl0 watch from the .fl0 folder of the workspace or any folder above it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-pids-"))
+    mkdirSync(join(dir, ".fl0/worktrees/run-1"), { recursive: true })
+    writeFileSync(join(dir, ".fl0/server.json"), JSON.stringify({ url: "u", pids: [11, 12] }))
+    writeFileSync(join(dir, ".fl0/watch.pid"), "13\n")
+
+    expect(fl0Pids(join(dir, ".fl0/worktrees/run-1")).sort()).toEqual([11, 12, 13])
+    expect(fl0Pids(dir).sort()).toEqual([11, 12, 13])
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it("lets an agent stop a real process it started in its workspace, and no other", async () => {
@@ -82,7 +109,7 @@ describe("checkSignals", () => {
 
 describe("signalsHook", () => {
   const run = (tool_name: string, command: string) =>
-    signalsHook(workspace, lookup).hooks[0]!(
+    signalsHook(workspace, { cwdOf: lookup, parentOf: () => undefined, fl0Pids: () => [] }).hooks[0]!(
       { hook_event_name: "PreToolUse", tool_name, tool_input: { command } } as unknown as HookInput,
       undefined,
       { signal: new AbortController().signal },

@@ -1,13 +1,20 @@
 import { execFileSync } from "node:child_process"
-import { readlinkSync, realpathSync } from "node:fs"
+import { existsSync, readFileSync, readlinkSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, isAbsolute, relative, resolve } from "node:path"
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 import type { HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk"
 
 export type Verdict = { allowed: true } | { allowed: false; reason: string }
 
-// Where a process is running, or undefined when it can't be told.
-export type CwdOf = (pid: number) => string | undefined
+// What the check asks the machine: where a process runs, its parent, and the processes of the person's own fl0 up and fl0 watch.
+export type Host = {
+  cwdOf: (pid: number) => string | undefined
+  parentOf: (pid: number) => number | undefined
+  fl0Pids: (workspace: string) => number[]
+}
+
+// Where fl0 watch records its process, beside fl0 up's server.json in a folder's .fl0.
+export const WATCH_PID_FILE = "watch.pid"
 
 const allowed: Verdict = { allowed: true }
 const RULE = "Stop only processes you started, by the pid you got when you started them (`cmd & echo $!`)."
@@ -21,7 +28,8 @@ const PACKAGE_RUNNERS = new Set(["pnpm", "npx", "yarn", "bunx"])
 const XARGS_WITH_VALUE = new Set(["-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a"])
 
 // Refuses a command that would signal a process this agent didn't start; runs whatever the Flow's guard policy says, as an agent shares the machine with the fl0 running it.
-export function checkSignals(command: string, workspace: string, cwdOf: CwdOf = processCwd): Verdict {
+export function checkSignals(command: string, workspace: string, host: Partial<Host> = {}): Verdict {
+  const machine: Host = { cwdOf: processCwd, parentOf: processParent, fl0Pids, ...host }
   const home = real(workspace)
   const inside = (path: string | undefined) => {
     if (path === undefined) return false
@@ -48,7 +56,7 @@ export function checkSignals(command: string, workspace: string, cwdOf: CwdOf = 
       if (["kill", "pkill", "killall"].includes(basename(args[i] ?? ""))) return BY_PATTERN
     } else if (head === "kill") {
       if (raw.includes("$(") || raw.includes("`")) return BY_PATTERN
-      const verdict = checkKill(args, looksUpPids, cwdOf, inside)
+      const verdict = checkKill(args, looksUpPids, machine, workspace, inside)
       if (!verdict.allowed) return verdict
     } else {
       const fl0 = head === "fl0" ? at : PACKAGE_RUNNERS.has(head) ? words.indexOf("fl0", at + 1) : -1
@@ -66,7 +74,7 @@ export function checkSignals(command: string, workspace: string, cwdOf: CwdOf = 
   return allowed
 }
 
-function checkKill(args: string[], looksUpPids: boolean, cwdOf: CwdOf, inside: (path: string | undefined) => boolean): Verdict {
+function checkKill(args: string[], looksUpPids: boolean, machine: Host, workspace: string, inside: (path: string | undefined) => boolean): Verdict {
   const targets: string[] = []
   // kill takes one signal before its targets, so a second dash word such as the -1 in `kill -9 -1` is a target.
   let signal = false
@@ -89,12 +97,51 @@ function checkKill(args: string[], looksUpPids: boolean, cwdOf: CwdOf, inside: (
     if (!/^\d+$/.test(target)) return BY_PATTERN
     const pid = Number(target)
     if (pid === process.pid || pid === process.ppid) return refuse(`fl0 refuses to signal pid ${pid}: it is the fl0 running this Run.`)
-    const cwd = cwdOf(pid)
+    if (startedByFl0(pid, machine, workspace)) return refuse(`fl0 refuses to signal pid ${pid}: it was started by fl0 up or fl0 watch, which this Run didn't start.`)
+    const cwd = machine.cwdOf(pid)
     if (cwd === undefined) return refuse(`fl0 can't tell where pid ${pid} runs, so it can't tell this Run started it.`)
     if (!inside(cwd)) return refuse(`fl0 refuses to signal pid ${pid}: it runs in ${cwd}, outside this Run's workspace, so this Run didn't start it.`)
   }
 
   return allowed
+}
+
+// In a person's own checkout their fl0 runs from the workspace itself, so a pid is also refused when it, or a process above it, is one fl0 up or fl0 watch recorded. The walk stops at the fl0 running this agent: what is below it, the agent started.
+function startedByFl0(pid: number, machine: Host, workspace: string): boolean {
+  const listed = new Set(machine.fl0Pids(workspace))
+  if (!listed.size) return false
+  for (let at: number | undefined = pid, depth = 0; at !== undefined && at > 1 && depth < 64; at = machine.parentOf(at), depth++) {
+    if (at === process.pid) return false
+    if (listed.has(at)) return true
+  }
+
+  return false
+}
+
+// The processes of fl0 up (.fl0/server.json) and fl0 watch (.fl0/watch.pid) in the workspace's folder or any folder above it, as a Run's worktree sits inside the checkout's .fl0.
+export function fl0Pids(workspace: string): number[] {
+  const pids: number[] = []
+  for (let dir = resolve(workspace); ; dir = dirname(dir)) {
+    const server = join(dir, ".fl0", "server.json")
+    const watch = join(dir, ".fl0", WATCH_PID_FILE)
+    try {
+      if (existsSync(server)) pids.push(...((JSON.parse(readFileSync(server, "utf8")) as { pids?: unknown }).pids as number[] ?? []).filter(Number.isInteger))
+    } catch {}
+    try {
+      if (existsSync(watch)) pids.push(...readFileSync(watch, "utf8").split(/\s+/).filter(Boolean).map(Number).filter(Number.isInteger))
+    } catch {}
+    if (dirname(dir) === dir) return pids
+  }
+}
+
+function processParent(pid: number): number | undefined {
+  try {
+    const out = execFileSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] }).trim()
+
+    return /^\d+$/.test(out) ? Number(out) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 // The folder a process runs in, read from the OS; undefined when it has gone or can't be read.
@@ -110,13 +157,13 @@ export function processCwd(pid: number): string | undefined {
 }
 
 // A PreToolUse hook that refuses such a Bash command before it runs; the refusal reaches the agent, and the Run's events, as an errored tool result.
-export function signalsHook(workspace: string, cwdOf: CwdOf = processCwd): HookCallbackMatcher {
+export function signalsHook(workspace: string, host: Partial<Host> = {}): HookCallbackMatcher {
   return {
     matcher: "Bash",
     hooks: [
       async input => {
         if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") return {}
-        const verdict = checkSignals(String((input.tool_input as { command?: unknown } | undefined)?.command ?? ""), workspace, cwdOf)
+        const verdict = checkSignals(String((input.tool_input as { command?: unknown } | undefined)?.command ?? ""), workspace, host)
 
         return verdict.allowed ? {} : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason } }
       },

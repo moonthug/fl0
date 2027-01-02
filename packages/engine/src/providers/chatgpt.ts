@@ -1,4 +1,4 @@
-import { spawn as nodeSpawn } from "node:child_process"
+import { execFile, spawn as nodeSpawn } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
@@ -14,8 +14,12 @@ import { notConfigured, type AgentRunner, type RunnerRequest, type RunnerResult,
 export type CodexProcess = { lines: AsyncIterable<string>; kill(): void; exited: Promise<{ code: number | null; stderr: string }> }
 export type SpawnCodex = (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => CodexProcess
 
+export type SandboxMode = "read-only" | "workspace-write"
+// Whether a command in Codex's sandbox is kept from signalling processes outside it, such as the fl0 running the Run.
+export type ContainsSignals = (mode: SandboxMode, env: NodeJS.ProcessEnv) => Promise<boolean>
+
 // env is read when a node starts, so fl0.yaml's settings applied after construction still count; extraEnv goes on top.
-export type ChatGptRunnerOptions = { spawn?: SpawnCodex; env?: NodeJS.ProcessEnv; extraEnv?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>) }
+export type ChatGptRunnerOptions = { spawn?: SpawnCodex; contained?: ContainsSignals; env?: NodeJS.ProcessEnv; extraEnv?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>) }
 
 export type Usage = { input_tokens?: number; cached_input_tokens?: number; output_tokens?: number; reasoning_output_tokens?: number }
 
@@ -73,9 +77,18 @@ const isMissing = (err: unknown) => (err as NodeJS.ErrnoException)?.code === "EN
 // An agent node on ChatGPT, through OpenAI's Codex CLI, which edits files and runs commands in the worktree as Claude Code does.
 export class ChatGptRunner implements AgentRunner {
   private readonly spawn: SpawnCodex
+  private readonly contained = new Map<SandboxMode, Promise<boolean>>()
 
   constructor(private readonly options: ChatGptRunnerOptions = {}) {
     this.spawn = options.spawn ?? spawnCodex
+  }
+
+  // Asked once per mode: the answer is the machine's, not the Node's.
+  private containsSignals(mode: SandboxMode, env: NodeJS.ProcessEnv): Promise<boolean> {
+    let answer = this.contained.get(mode)
+    if (!answer) this.contained.set(mode, (answer = (this.options.contained ?? containsSignals)(mode, env)))
+
+    return answer
   }
 
   private async env(): Promise<NodeJS.ProcessEnv> {
@@ -93,6 +106,11 @@ export class ChatGptRunner implements AgentRunner {
     const tools = new Set(req.tools)
     const writes = tools.has("Edit") || tools.has("Write")
     const env: NodeJS.ProcessEnv = { ...own, CODEX_HOME: home, ...(apiKey ? { CODEX_API_KEY: apiKey } : {}) }
+
+    // Codex runs commands itself and reports them only as they start, so only its sandbox can refuse a signal before it is sent.
+    if (!(await this.containsSignals(writes ? "workspace-write" : "read-only", env))) {
+      return { kind: "failed", reason: "agent stopped: Codex's sandbox on this machine lets a command signal processes outside it, such as the fl0 running this Run, so fl0 won't start a ChatGPT Node here. Run the Node on Claude instead.", cause: "agent:tool_denied" }
+    }
 
     let proc: CodexProcess
     try {
@@ -184,7 +202,7 @@ export class ChatGptRunner implements AgentRunner {
   private denied(item: Item, tools: Set<string>, writes: boolean, cwd: string): string | undefined {
     if (item.type === "file_change" && !writes) return `it may not write files, and tried to change ${(item.changes ?? []).map(c => c.path).join(", ")}`
     if (item.type === "command_execution") {
-      // Codex reports a command as it starts, so this stops the Run rather than the command: best effort.
+      // The sandbox has already refused a signal outside it; this stops the Run that tried, and names why.
       const verdict = checkSignals(unwrap(item.command ?? "") ?? unquoted(item.command ?? ""), cwd)
       if (!verdict.allowed) return verdict.reason
     }
@@ -350,6 +368,19 @@ function withSkills(req: RunnerRequest): string {
   if (!texts.length) return req.prompt
 
   return `Follow these skills where they apply.\n\n${texts.join("\n\n")}\n\n${req.prompt}`
+}
+
+// Runs `kill -0` of fl0's own pid inside Codex's sandbox: contained only when the kill is refused. Anything else, including a sandbox that won't start, counts as not contained.
+export function containsSignals(mode: SandboxMode, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const args = ["sandbox", "-c", `sandbox_mode="${mode}"`, "--", "/bin/sh", "-c", `kill -0 ${process.pid} 2>/dev/null; echo rc=$?`]
+
+  return new Promise(resolve => {
+    execFile(env.FL0_CODEX_BIN || "codex", args, { env, timeout: 20_000 }, (err, stdout) => {
+      // No Codex at all: let the spawn report it isn't installed.
+      if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") return resolve(true)
+      resolve(!err && /^rc=[1-9]/m.test(String(stdout)))
+    })
+  })
 }
 
 function spawnCodex(args: string[], { cwd, env }: { cwd: string; env: NodeJS.ProcessEnv }): CodexProcess {
