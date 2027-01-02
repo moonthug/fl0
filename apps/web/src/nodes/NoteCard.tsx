@@ -1,5 +1,5 @@
 import { NodeResizeControl, ResizeControlVariant, useViewportStore, type ControlPosition, type NodeProps } from "@xyflow/react"
-import { createContext, useContext, useRef, useState, type KeyboardEvent } from "react"
+import { createContext, useContext, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from "react"
 import { Bold, Code, Link, List, StickyNote } from "lucide-react"
 import type { NOTE_COLORS } from "@fl0/graph"
 import { Spans } from "../components/NodeLogView.tsx"
@@ -80,6 +80,13 @@ export function NoteCard({ id, data, selected, zoom: given }: NodeProps<NoteNode
   const [open, setOpen] = useState<"write" | "preview">()
   const area = useRef<HTMLTextAreaElement>(null)
   const marks = useRef<HTMLPreElement>(null)
+  const pane = useRef<HTMLDivElement>(null)
+
+  // The tab buttons don't take focus, so the pane shown takes it: Escape and clicking away still reach the card.
+  useLayoutEffect(() => {
+    if (open === "preview") pane.current?.focus()
+    else if (open === "write") area.current?.focus()
+  }, [open])
   const color = note.color ?? "yellow"
   const far = zoom < NOTE_SILHOUETTE_ZOOM && !open
 
@@ -92,6 +99,13 @@ export function NoteCard({ id, data, selected, zoom: given }: NodeProps<NoteNode
     if (e.key !== "Escape") return
     e.stopPropagation()
     close()
+  }
+
+  // Checked after focus settles, as switching tabs removes the focused textarea before the new pane takes focus.
+  function onBlur(e: FocusEvent<HTMLDivElement>) {
+    if (!open) return
+    const card = e.currentTarget
+    setTimeout(() => { if (!card.contains(document.activeElement)) close() })
   }
 
   function mark(wrap: (s: string) => string) {
@@ -110,7 +124,7 @@ export function NoteCard({ id, data, selected, zoom: given }: NodeProps<NoteNode
         data-note
         title={far ? noteTitle(note.text) : undefined}
         onDoubleClick={() => canEdit && setOpen("write")}
-        onBlur={e => open && !e.currentTarget.contains(e.relatedTarget as Node | null) && close()}
+        onBlur={onBlur}
         className={`group relative h-full w-full overflow-hidden rounded-[8px] border bg-[#1c1c21] text-sm text-base-content ${selected ? "border-[color:var(--select-ring)] ring-2 ring-[color:var(--select-ring)]" : "border-[#2f2f36] hover:border-[#4a4a54]"}`}
       >
         {/* The dog-ear: the only place the note's colour shows. */}
@@ -124,7 +138,7 @@ export function NoteCard({ id, data, selected, zoom: given }: NodeProps<NoteNode
         {open && (
           // Escape from anywhere in the editor ends it, the tabs and mark buttons included.
           <div onKeyDown={onKey} className="nodrag nowheel flex h-full flex-col">
-            <div className="flex items-center gap-1 border-b border-[#2f2f36] px-2 py-1">
+            <div className="flex flex-wrap items-center gap-1 border-b border-[#2f2f36] px-2 py-1">
               <div role="tablist" className="tabs tabs-xs tabs-box">
                 {(["write", "preview"] as const).map(t => (
                   <button key={t} type="button" role="tab" aria-selected={open === t} className={open === t ? "tab tab-active" : "tab"} onMouseDown={e => e.preventDefault()} onClick={() => setOpen(t)}>{t === "write" ? "Write" : "Preview"}</button>
@@ -150,7 +164,7 @@ export function NoteCard({ id, data, selected, zoom: given }: NodeProps<NoteNode
                   />
                 </div>
               )
-              : <div tabIndex={-1} className="nowheel flex-1 overflow-auto p-3 pr-8"><NoteMarkdown text={note.text} /></div>}
+              : <div ref={pane} tabIndex={-1} className="nowheel outline-none flex-1 overflow-auto p-3 pr-8"><NoteMarkdown text={note.text} /></div>}
           </div>
         )}
         {!open && !far && <div className="h-full overflow-hidden p-3 pr-8"><NoteMarkdown text={note.text} /></div>}

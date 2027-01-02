@@ -101,18 +101,41 @@ describe("NoteCard", () => {
     expect(host.querySelector("[data-marks]")!.textContent).toBe(`${note.text}\n`)
   })
 
-  it("ends the edit on Escape from the Preview tab, and switching tabs keeps it open", async () => {
-    await show({ edit: editing })
+  const openPreview = async () => {
     await act(async () => host.querySelector("[data-note]")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
     const preview = [...host.querySelectorAll<HTMLButtonElement>("[role=tab]")].find(t => t.textContent === "Preview")!
     const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
     preview.dispatchEvent(down)
     expect(down.defaultPrevented).toBe(true)
     await act(async () => preview.click())
+    await act(async () => new Promise(r => setTimeout(r, 0)))
+  }
+
+  it("moves focus into Preview when it opens, so Escape from there ends the edit", async () => {
+    await show({ edit: editing })
+    await openPreview()
     expect(host.querySelector("textarea")).toBeNull()
     expect(host.querySelector("[role=tab][aria-selected=true]")!.textContent).toBe("Preview")
-    preview.focus()
-    await act(async () => preview.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
+    expect(host.querySelector("[data-note]")!.contains(document.activeElement)).toBe(true)
+    await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
     expect(host.querySelector("[role=tab]")).toBeNull()
+  })
+
+  it("ends the edit in Preview when focus goes outside the card", async () => {
+    const outside = document.createElement("button")
+    document.body.append(outside)
+    await show({ edit: editing })
+    await openPreview()
+    expect(host.querySelector("[role=tab]")).not.toBeNull()
+    await act(async () => outside.focus())
+    await act(async () => new Promise(r => setTimeout(r, 0)))
+    expect(host.querySelector("[role=tab]")).toBeNull()
+    outside.remove()
+  })
+
+  it("lets the toolbar wrap, so every mark button stays reachable on a narrow note", async () => {
+    await show({ edit: editing })
+    await act(async () => host.querySelector("[data-note]")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
+    expect(host.querySelector("[role=tablist]")!.parentElement!.className).toContain("flex-wrap")
   })
 })
