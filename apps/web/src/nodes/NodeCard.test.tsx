@@ -651,3 +651,20 @@ describe("a Subflow on the canvas", () => {
     expect(outputsCard(emptyFlow())).toBeUndefined()
   })
 })
+
+describe("a store Node's undo mark", () => {
+  const card = (node: FlowNode) => renderToStaticMarkup(<ReactFlowProvider><NodeCard {...({ id: node.id, data: { node, invalid: false }, selected: false } as unknown as NodeProps<StepNode>)} /></ReactFlowProvider>)
+  const store = { ...draftNode("store"), adapter: "github", op: "openPullRequest" } as FlowNode
+
+  it("shows ↶ once the Node has an undo, naming its op", () => {
+    expect(card(store)).not.toContain("Undo: ")
+    expect(card({ ...store, undo: { op: "closePullRequest", args: {} } } as FlowNode)).toContain('title="Undo: closePullRequest"')
+  })
+
+  it("is the one corner mark a zoomed-out silhouette keeps", () => {
+    const css = readFileSync(new URL("../app.css", import.meta.url), "utf8")
+
+    expect(css).toMatch(/\[data-zoom="far"\] \.undo-near[^{]*\{\s*display: none/)
+    expect(css).toMatch(/\[data-zoom="far"\] \.undo-far\s*\{\s*display: flex/)
+  })
+})

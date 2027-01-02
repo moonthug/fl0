@@ -12,6 +12,12 @@ describe("Policy", () => {
     for (const maxAgents of [0, 1.5]) expect(Policy.safeParse({ budgetUsd: 10, maxAgents }).success).toBe(false)
   })
 
+  it("leaves undoOnFailure out, for undos to run, and keeps a false one", () => {
+    expect(Policy.parse({ budgetUsd: 10 }).undoOnFailure).toBeUndefined()
+    expect(Policy.parse({ budgetUsd: 10, undoOnFailure: false }).undoOnFailure).toBe(false)
+    expect(Policy.safeParse({ budgetUsd: 10, undoOnFailure: "no" }).success).toBe(false)
+  })
+
   it("keeps a reserve and minimum it is given", () => {
     expect(Policy.parse({ budgetUsd: 10, minNodeUsd: 0.5, reserveUsd: 2 })).toMatchObject({ minNodeUsd: 0.5, reserveUsd: 2 })
   })
@@ -92,6 +98,20 @@ describe("examples", () => {
     const unbalanced = all.map(f => (f as { description?: string }).description ?? "").filter(d => d.replace(/``.*?``/g, "").split("`").length % 2 === 0)
 
     expect(unbalanced).toEqual([])
+  })
+})
+
+describe("a store Node's undo", () => {
+  const store = { id: "pr", type: "store", label: "PR", adapter: "github", op: "openPullRequest", x: 0, y: 0 }
+
+  it("is optional, and takes an op with args that default to none", () => {
+    expect(Node.parse(store)).not.toHaveProperty("undo")
+    expect(Node.parse({ ...store, undo: { op: "closePullRequest" } })).toMatchObject({ undo: { op: "closePullRequest", args: {} } })
+    expect(Node.parse({ ...store, undo: { op: "closePullRequest", args: { number: "{{nodes.pr.output.number}}" } } })).toMatchObject({ undo: { args: { number: "{{nodes.pr.output.number}}" } } })
+  })
+
+  it("needs an op", () => {
+    expect(Node.safeParse({ ...store, undo: { args: {} } }).success).toBe(false)
   })
 })
 

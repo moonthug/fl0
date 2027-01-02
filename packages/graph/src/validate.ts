@@ -3,7 +3,7 @@ import jsonata from "jsonata"
 import { z } from "zod"
 import { Flow, inPortsOf, isFailure, isSwitch, OTHERWISE, portsOf, RUN_SOURCE, type FlowEdge, type FlowNode } from "./schema.ts"
 import { FAILURE_OUTPUT, isBranchRef, isItemRef, isKnownRef, outputSchemaOf, triggerSchemaOf, upstreamOf, type JsonSchema, type OutputCatalog } from "./references.ts"
-import { templateRefs, templatesOf } from "./templates.ts"
+import { templateRefs, templatesOf, undoTemplatesOf } from "./templates.ts"
 import { providerOf } from "./providers.ts"
 import { isSubflow, manualInputs, parseTriggerInput } from "./trigger-inputs.ts"
 
@@ -225,10 +225,16 @@ function checkAdapters({ nodes }: Flow, catalog?: AdapterCatalog): Issue[] {
     if (node.type === "store") {
       const adapter = catalog[node.adapter]
       if (!adapter) return [{ path: `${at}.adapter`, message: `unknown adapter "${node.adapter}"; known: ${known}` }]
-      const op = adapter.ops[node.op]
+      // Own keys only, so an op named "constructor" isn't read off Object.prototype.
+      const op = Object.hasOwn(adapter.ops, node.op) ? adapter.ops[node.op] : undefined
       if (!op) return [{ path: `${at}.op`, message: `${node.adapter} has no op "${node.op}"; it has: ${Object.keys(adapter.ops).join(", ")}` }]
 
-      return checkFields(op.input, node.args, `${at}.args`, "arg")
+      const issues = checkFields(op.input, node.args, `${at}.args`, "arg")
+      if (!node.undo) return issues
+      const undo = Object.hasOwn(adapter.ops, node.undo.op) ? adapter.ops[node.undo.op] : undefined
+      if (!undo) return [...issues, { path: `${at}.undo.op`, message: `${node.adapter} has no op "${node.undo.op}"; it has: ${Object.keys(adapter.ops).join(", ")}` }]
+
+      return [...issues, ...checkFields(undo.input, node.undo.args, `${at}.undo.args`, "arg")]
     }
 
     if (node.type === "trigger" && node.source === "adapter") {
@@ -492,12 +498,14 @@ function checkTemplates(flow: Flow, outputs?: OutputCatalog): Issue[] {
 
   for (const node of flow.nodes) {
     const perItem = node.type === "subflow" && node.each !== undefined
-    for (const [field, text] of Object.entries(templatesOf(node))) {
+    // An undo runs after its node, so it may read the node's own output.
+    const texts = [...Object.entries(templatesOf(node)).map(([f, t]) => [f, t, false] as const), ...Object.entries(undoTemplatesOf(node)).map(([f, t]) => [f, t, true] as const)]
+    for (const [field, text, self] of texts) {
       for (const ref of templateRefs(text)) {
         const path = `nodes.${node.id}.${field}`
         if (!isKnownRef(ref, ids) && !(perItem && isItemRef(ref))) issues.push({ path, message: `unknown reference {{${ref}}}` })
         else {
-          const message = reads(ref.split("."), `{{${ref}}}`, node.id, { arrays: "index" })
+          const message = reads(ref.split("."), `{{${ref}}}`, node.id, { arrays: "index", self })
           if (message) issues.push({ path, message })
         }
       }

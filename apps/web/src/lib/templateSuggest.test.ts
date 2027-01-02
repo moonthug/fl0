@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { Flow, outputSchemaOf, type FlowNode, type OutputCatalog } from "@fl0/graph"
-import { closesBraces, edgeReads, emptyTemplate, fieldsAt, openExpression, openTemplate, outputSchemaIn, outputValueContext, quoteName, pinnedSkills, skillQuery, suggest } from "./templateSuggest.ts"
+import { closesBraces, edgeReads, emptyTemplate, fieldsAt, openExpression, openTemplate, outputSchemaIn, outputValueContext, quoteName, pinnedSkills, skillQuery, suggest, undoContext } from "./templateSuggest.ts"
+import { emptyFlow } from "./draft.ts"
 
 const at = { x: 0, y: 0 }
 
@@ -169,8 +170,8 @@ describe("suggest", () => {
     expect(labels("plan", "trigger.issue.")).toEqual(["key"])
   })
 
-  it("offers the run's id, branch and failure", () => {
-    expect(labels("plan", "run.")).toEqual(["id", "branch", "failure"])
+  it("offers the run's id, branch, failure and undone", () => {
+    expect(labels("plan", "run.")).toEqual(["id", "branch", "failure", "undone"])
     expect(labels("plan", "run.failure.")).toEqual(["reason", "kind"])
   })
 
@@ -297,5 +298,29 @@ describe("a Subflow output's value", () => {
     const context = outputValueContext(flow, catalog, {})
     expect(suggest(context, "nodes.").options.map(o => o.label)).toEqual(flow.nodes.map(n => n.id))
     expect(suggest(context, "nodes.plan.output.").options.map(o => o.label)).toEqual(["summary", "steps"])
+  })
+})
+
+describe("an undo's suggestions", () => {
+  const flow = {
+    ...emptyFlow(),
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", x: 0, y: 0, join: "any", source: "manual" },
+      { id: "pr", type: "store", label: "PR", x: 0, y: 0, join: "any", adapter: "github", op: "open", args: {} },
+      { id: "later", type: "script", label: "Later", x: 0, y: 0, join: "any", cmd: ["true"], timeoutSec: 60 },
+    ],
+    edges: [
+      { id: "a", from: { node: "start", port: "out" }, to: { node: "pr", port: "in" } },
+      { id: "b", from: { node: "pr", port: "out" }, to: { node: "later", port: "in" } },
+    ],
+  } as Flow
+
+  it("offer the Node's own output beside those upstream, and not those after it", () => {
+    expect(suggest(undoContext({ flow, nodeId: "pr" }), "nodes.").options.map(o => o.label)).toEqual(["start", "pr"])
+    expect(suggest({ flow, nodeId: "pr" }, "nodes.").options.map(o => o.label)).toEqual(["start"])
+  })
+
+  it("offer run.undone", () => {
+    expect(suggest({ flow, nodeId: "pr" }, "run.").options.map(o => o.label)).toContain("undone")
   })
 })

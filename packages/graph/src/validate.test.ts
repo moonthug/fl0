@@ -1046,6 +1046,75 @@ describe("loopsOf", () => {
   })
 })
 
+describe("a store Node's undo", () => {
+  const adapters = {
+    github: {
+      ops: {
+        openPullRequest: { input: z.object({ title: z.string() }) },
+        closePullRequest: { input: z.object({ number: z.coerce.number() }) },
+      },
+      triggers: {},
+    },
+  }
+  const outputs = { github: { ops: { openPullRequest: { type: "object", properties: { number: { type: "number" } } }, closePullRequest: {} }, triggers: {} } }
+  const flow = (pr: Record<string, unknown>, tell = "{{run.id}}") => ({
+    id: "t", name: "T", version: 1, policy: { budgetUsd: 1, undoOnFailure: false },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+      { id: "pr", type: "store", label: "PR", adapter: "github", op: "openPullRequest", args: { title: "x" }, x: 0, y: 0, ...pr },
+      { id: "tell", type: "agent", label: "Tell", prompt: tell, output: {}, x: 0, y: 0 },
+    ],
+    edges: [
+      { id: "a", from: { node: "start", port: "out" }, to: { node: "pr", port: "in" } },
+      { id: "b", from: { node: "pr", port: "out" }, to: { node: "tell", port: "in" } },
+    ],
+  })
+  const issues = (f: unknown) => {
+    const result = validateFlow(f, { adapters, outputs })
+
+    return result.ok ? [] : result.issues
+  }
+
+  it("accepts an undo op the adapter has, whose args read the Node's own output", () => {
+    expect(issues(flow({ undo: { op: "closePullRequest", args: { number: "{{nodes.pr.output.number}}" } } }))).toEqual([])
+  })
+
+  it("reports an undo op the adapter lacks", () => {
+    expect(issues(flow({ undo: { op: "closePR", args: {} } }))).toEqual([
+      { path: "nodes.pr.undo.op", message: 'github has no op "closePR"; it has: openPullRequest, closePullRequest' },
+    ])
+  })
+
+  it("reports an op or undo op named like an inherited property, rather than crashing", () => {
+    expect(issues(flow({ undo: { op: "constructor", args: {} } }))).toEqual([
+      { path: "nodes.pr.undo.op", message: 'github has no op "constructor"; it has: openPullRequest, closePullRequest' },
+    ])
+    expect(issues(flow({ op: "toString" }))).toEqual([
+      { path: "nodes.pr.op", message: 'github has no op "toString"; it has: openPullRequest, closePullRequest' },
+    ])
+  })
+
+  it("checks literal undo args against the undo op's input", () => {
+    expect(issues(flow({ undo: { op: "closePullRequest", args: { numbr: "1" } } })).map(i => i.path)).toEqual(["nodes.pr.undo.args.numbr", "nodes.pr.undo.args.number"])
+  })
+
+  it("still refuses the Node reading itself in its own args", () => {
+    expect(issues(flow({ args: { title: "{{nodes.pr.output.number}}" } }))).toEqual([
+      { path: "nodes.pr.args.title", message: "{{nodes.pr.output.number}} reads pr, which is not upstream of pr, so it always renders empty" },
+    ])
+  })
+
+  it("checks an undo arg's path against the Node's own output", () => {
+    expect(issues(flow({ undo: { op: "closePullRequest", args: { number: "{{nodes.pr.output.num}}" } } }))).toEqual([
+      { path: "nodes.pr.undo.args.number", message: "nodes.pr.output has no \"num\"; it has: number" },
+    ])
+  })
+
+  it("knows {{run.undone}}", () => {
+    expect(issues(flow({}, "{{run.undone}} {{run.failure.reason}}"))).toEqual([])
+  })
+})
+
 describe("notes", () => {
   const note = (id: string, more: Record<string, unknown> = {}) => ({ id, x: 0, y: 0, width: 240, height: 160, text: "Why this is here.", ...more })
   const withNotes = (notes: unknown[]) => ({

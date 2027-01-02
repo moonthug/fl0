@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { Flow, Node } from "./schema.ts"
-import { templatesOf } from "./templates.ts"
+import { templatesOf, undoTemplatesOf } from "./templates.ts"
 import { validateFlow } from "./validate.ts"
 
 const at = { label: "N", x: 0, y: 0 }
@@ -45,5 +45,14 @@ describe("a judge's rubric", () => {
     const checked = validateFlow(flow)
 
     expect(checked.ok ? [] : checked.issues).toContainEqual({ path: "nodes.pick.rubric", message: "unknown reference {{nodes.typo.output}}" })
+  })
+})
+
+describe("a store Node's undo args", () => {
+  it("are not the node's templates, as they render when the undo runs", () => {
+    const node = Node.parse({ id: "pr", type: "store", label: "PR", adapter: "github", op: "o", args: { a: "{{run.id}}" }, undo: { op: "close", args: { number: "{{nodes.pr.output.number}}" } }, x: 0, y: 0 })
+
+    expect(templatesOf(node)).toEqual({ "args.a": "{{run.id}}" })
+    expect(undoTemplatesOf(node)).toEqual({ "undo.args.number": "{{nodes.pr.output.number}}" })
   })
 })

@@ -280,6 +280,17 @@ export const DecisionNode = Base.extend({
   ], [[{ id: "approved", when: "nodes.review.output.approved" }]])),
 })
 
+// Undo args render when the undo runs, after the node, so they may read its own output.
+export const StoreUndo = z.object({
+  op: z.string().meta(fieldHelp([
+    "Which of the node's adapter's operations takes back what the node did, such as `closePullRequest`.",
+  ], ["closePullRequest"])),
+  args: z.record(z.string(), z.string()).default({}).meta(fieldHelp([
+    "The undo op's inputs, each given as text that takes `{{…}}` templates, and may read the node's own output.",
+    "`number` = `{{nodes.pr.output.number}}`",
+  ], [{ number: "{{nodes.pr.output.number}}" }])),
+})
+
 export const StoreNode = Base.extend({
   type: z.literal("store"),
   adapter: z.string().meta(fieldHelp([
@@ -294,6 +305,10 @@ export const StoreNode = Base.extend({
     "The operation's inputs, each given as text that takes `{{…}}` templates; the adapter checks and converts them when the node runs.",
     "`key` = `{{trigger.issue.key}}`, `column` = `In Progress`",
   ], [{ key: "{{trigger.issue.key}}" }])),
+  undo: StoreUndo.optional().meta(fieldHelp([
+    "The op that takes back what this node did, run on the same `adapter` if the Run fails or is stopped after it.",
+    "Left out, the node has nothing to undo.",
+  ], [{ op: "closePullRequest", args: { number: "{{nodes.pr.output.number}}" } }])),
   retry,
 })
 
@@ -473,6 +488,11 @@ export const Policy = z.object({
     "The most agent nodes a run has going at once, counting those in its child Runs, since each starts a Claude Code process. Defaults to `2`.",
     "Further ones wait for a slot, in the Flow's order. Other nodes that are ready all run side by side.",
   ], [2])),
+  // Left out is true; the engine reads it as `undoOnFailure !== false`.
+  undoOnFailure: z.boolean().optional().meta(fieldHelp([
+    "When a run fails or is stopped, the undos of the store visits it made run newest first, before the error edge.",
+    "Left out, it is `true`.",
+  ], [false])),
   // Counted by the watcher, over the Runs its triggers start; a Run waiting on a person doesn't count.
   maxRuns: z.number().int().positive().optional().meta(fieldHelp([
     "The most runs of this Flow its triggers may have going at once. Further ones wait their turn, oldest first.",

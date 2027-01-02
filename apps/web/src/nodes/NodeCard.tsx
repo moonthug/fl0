@@ -13,6 +13,7 @@ import { BRANCH_AT, DIAMOND_LOOP } from "./handles.ts"
 import { NodeShape } from "./NodeShape.tsx"
 import { CORNER, PIP_RADIUS, ROW, TIMEOUT_AT, face, fit, nodeSize, pipAt, rowTop, shapeOf, sideInset, type Size, type ShapeKind } from "./shapes.ts"
 import { ResumeBadge } from "./ResumeBadge.tsx"
+import { UndoBadge } from "./UndoBadge.tsx"
 import { subtitle } from "./subtitle.ts"
 import { SubflowLive } from "./SubflowLive.tsx"
 import { typeName } from "./typeName.ts"
@@ -110,6 +111,7 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
       ))}
       {/* Over the corner and out of the text, so a Node is the same size before and during a Run. */}
       <ResumeBadge node={node} />
+      <UndoBadge node={node} />
       {shown && <RunPip run={shown} kind={kind} box={box} />}
       {diff && <DiffMark state={diff} radius={CORNER[node.type] ?? 8} />}
 

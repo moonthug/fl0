@@ -40,6 +40,11 @@ export function templatesOf(node: FlowNode): Record<string, string> {
   return Object.fromEntries(TEMPLATE_FIELDS[node.type].flatMap(field => textsAt((node as Record<string, unknown>)[field], field, LITERAL_KEYS[field] ?? [])))
 }
 
+// A store node's undo args by path, such as "undo.args.number"; kept apart from templatesOf as they render when the undo runs, not when the node does.
+export function undoTemplatesOf(node: FlowNode): Record<string, string> {
+  return node.type === "store" && node.undo ? Object.fromEntries(textsAt(node.undo.args, "undo.args", [])) : {}
+}
+
 function textsAt(value: unknown, path: string, literal: readonly string[]): [string, string][] {
   if (typeof value === "string") return [[path, value]]
   if (!value || typeof value !== "object") return []
