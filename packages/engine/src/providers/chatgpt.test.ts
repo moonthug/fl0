@@ -104,16 +104,35 @@ describe("ChatGptRunner", () => {
     expect(modes).toEqual(["workspace-write"])
   })
 
-  it("asks Codex's sandbox once per mode, however many Nodes start", async () => {
+  it("asks Codex's sandbox once per mode, however many Nodes that may run commands start, and never for a reader", async () => {
     const codex = fakeCodex(finished({ summary: "ok" }))
     const modes: string[] = []
     const runner = new ChatGptRunner({ contained: async mode => (modes.push(mode), true), spawn: codex.spawn, env: apiKeyEnv })
     await run(runner)
-    await run(runner)
+    await run(runner, request({ tools: ["Read", "Bash"] }))
+    await run(runner, request({ tools: ["Read", "Bash"] }))
     await run(runner, request({ tools: ["Edit", "Bash"] }))
 
     expect(modes).toEqual(["read-only", "workspace-write"])
-    expect(codex.calls).toHaveLength(3)
+    expect(codex.calls).toHaveLength(4)
+  })
+
+  it("starts a reader wherever Codex's sandbox leaks signals, as it may run only commands that read", async () => {
+    const codex = fakeCodex(finished({ summary: "ok" }))
+    const { result } = await run(new ChatGptRunner({ contained: async () => false, spawn: codex.spawn, env: apiKeyEnv }))
+
+    expect(result.kind).toBe("finished")
+  })
+
+  it("lets an agent stop the process it started, though the process is gone by the time Codex reports the kill", async () => {
+    const codex = fakeCodex([
+      { type: "item.started", item: { id: "i1", type: "command_execution", command: wrapped("kill 4242"), status: "in_progress" } },
+      { type: "item.completed", item: { id: "i1", type: "command_execution", command: wrapped("kill 4242"), aggregated_output: "", exit_code: 0 } },
+      ...finished({ summary: "stopped it" }),
+    ])
+    const { result } = await run(new ChatGptRunner({ contained, spawn: codex.spawn, env: apiKeyEnv }), request({ tools: ["Read", "Bash"] }))
+
+    expect(result).toMatchObject({ kind: "finished", output: { summary: "stopped it" } })
   })
 
   it("reads extra env when a Node starts, so an identity set after the runner was made still reaches codex", async () => {

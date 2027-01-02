@@ -21,6 +21,8 @@ const RULE = "Stop only processes you started, by the pid you got when you start
 const refuse = (why: string): Verdict => ({ allowed: false, reason: `${why} ${RULE}` })
 const BY_PATTERN = refuse("fl0 refuses commands that stop processes by name or pattern: they can kill the fl0 running this Run.")
 const BY_GROUP = refuse("fl0 refuses `kill` of -1, 0 or a process group: it signals processes this Run didn't start.")
+// A nested shell after a `cd` fl0 can't follow: only a command that signals nothing may run there.
+const FL0_UNKNOWN_DIR = (script: string): Verdict => (/\b(fl0|kill|pkill|killall)\b/.test(script) ? refuse("fl0 can't tell which folder this shell runs in, so it refuses a command there that stops processes.") : allowed)
 const FL0_OUTSIDE = refuse("fl0 refuses `fl0 down` and `fl0 stop` outside this Run's workspace: they can stop the fl0 running this Run.")
 
 const PREFIXES = new Set(["sudo", "env", "command", "exec", "nohup", "time", "builtin", "setsid", "nice", "stdbuf"])
@@ -34,7 +36,10 @@ const PACKAGE_RUNNERS = new Set(["pnpm", "npx", "yarn", "bunx"])
 const XARGS_WITH_VALUE = new Set(["-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a"])
 
 // Refuses a command that would signal a process this agent didn't start; runs whatever the Flow's guard policy says, as an agent shares the machine with the fl0 running it.
-export function checkSignals(command: string, workspace: string, host: Partial<Host> = {}): Verdict {
+// from: the folder the command starts in, the workspace unless a shell it runs has changed it. live: false checks only what the text shows, for a command already run.
+export type CheckOptions = { from?: string; live?: boolean }
+
+export function checkSignals(command: string, workspace: string, host: Partial<Host> = {}, options: CheckOptions = {}): Verdict {
   const machine: Host = { cwdOf: processCwd, parentOf: processParent, fl0Pids, ...host }
   const home = real(workspace)
   const inside = (path: string | undefined) => {
@@ -43,8 +48,12 @@ export function checkSignals(command: string, workspace: string, host: Partial<H
 
     return !rel.startsWith("..") && !isAbsolute(rel)
   }
-  const looksUpPids = /(^|[^\w-])(pgrep|pidof|lsof|ps)\b/.test(command)
-  let dir: string | undefined = home
+  let dir: string | undefined = options.from === undefined ? home : real(options.from)
+  // What $( ) and backticks run is a command of its own, run before the one around it.
+  for (const inner of substitutions(command)) {
+    const verdict = checkSignals(inner, workspace, host, { ...options, from: dir })
+    if (!verdict.allowed) return verdict
+  }
 
   for (const { words, raw } of segments(command)) {
     const at = commandStart(words)
@@ -56,11 +65,11 @@ export function checkSignals(command: string, workspace: string, host: Partial<H
       const flag = args.findIndex(a => /^-[a-z]*c[a-z]*$/.test(a))
       const script = flag >= 0 ? args[flag + 1] : undefined
       if (script !== undefined) {
-        const verdict = checkSignals(script, dir ?? workspace, host)
+        const verdict = dir === undefined ? FL0_UNKNOWN_DIR(script) : checkSignals(script, workspace, host, { ...options, from: dir })
         if (!verdict.allowed) return verdict
       }
     } else if (head === "eval") {
-      const verdict = checkSignals(args.join(" "), dir ?? workspace, host)
+      const verdict = dir === undefined ? FL0_UNKNOWN_DIR(args.join(" ")) : checkSignals(args.join(" "), workspace, host, { ...options, from: dir })
       if (!verdict.allowed) return verdict
     } else if (head === "cd") {
       const to = args.find(a => !a.startsWith("-"))
@@ -73,7 +82,7 @@ export function checkSignals(command: string, workspace: string, host: Partial<H
       if (["kill", "pkill", "killall"].includes(basename(args[i] ?? ""))) return BY_PATTERN
     } else if (head === "kill") {
       if (raw.includes("$(") || raw.includes("`")) return BY_PATTERN
-      const verdict = checkKill(args, looksUpPids, machine, workspace, inside)
+      const verdict = checkKill(args, options.live ?? true, machine, workspace, inside)
       if (!verdict.allowed) return verdict
     } else {
       const fl0 = head === "fl0" ? at : PACKAGE_RUNNERS.has(head) ? words.indexOf("fl0", at + 1) : -1
@@ -91,7 +100,7 @@ export function checkSignals(command: string, workspace: string, host: Partial<H
   return allowed
 }
 
-function checkKill(args: string[], looksUpPids: boolean, machine: Host, workspace: string, inside: (path: string | undefined) => boolean): Verdict {
+function checkKill(args: string[], live: boolean, machine: Host, workspace: string, inside: (path: string | undefined) => boolean): Verdict {
   const targets: string[] = []
   // kill takes one signal before its targets, so a second dash word such as the -1 in `kill -9 -1` is a target.
   let signal = false
@@ -106,12 +115,10 @@ function checkKill(args: string[], looksUpPids: boolean, machine: Host, workspac
 
   for (const target of targets) {
     if (target === "$!" || target === "${!}" || target.startsWith("%")) continue
-    if (target.startsWith("$")) {
-      if (looksUpPids) return BY_PATTERN
-      continue
-    }
+    if (target.startsWith("$")) return refuse(`fl0 can't tell which process ${target} names, so it can't tell this Run started it; kill the pid itself.`)
     if (target.startsWith("-") || target === "0") return BY_GROUP
     if (!/^\d+$/.test(target)) return BY_PATTERN
+    if (!live) continue
     const pid = Number(target)
     if (pid === process.pid || pid === process.ppid) return refuse(`fl0 refuses to signal pid ${pid}: it is the fl0 running this Run.`)
     if (startedByFl0(pid, machine, workspace)) return refuse(`fl0 refuses to signal pid ${pid}: it was started by fl0 up or fl0 watch, which this Run didn't start.`)
@@ -212,6 +219,37 @@ function commandStart(words: string[]): number {
   }
 
   return i
+}
+
+// The commands inside each outermost $( ) and backtick pair, outside single quotes.
+function substitutions(command: string): string[] {
+  const out: string[] = []
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!
+    if (c === "'") {
+      const end = command.indexOf("'", i + 1)
+      if (end < 0) break
+      i = end
+    } else if (c === "\\") {
+      i++
+    } else if (c === "`") {
+      const end = command.indexOf("`", i + 1)
+      out.push(command.slice(i + 1, end < 0 ? command.length : end))
+      if (end < 0) break
+      i = end
+    } else if (c === "$" && command[i + 1] === "(") {
+      let depth = 1
+      let j = i + 2
+      for (; j < command.length && depth > 0; j++) {
+        if (command[j] === "(") depth++
+        else if (command[j] === ")") depth--
+      }
+      out.push(command.slice(i + 2, depth === 0 ? j - 1 : j))
+      i = j - 1
+    }
+  }
+
+  return out
 }
 
 // Splits a command at ; & | and newlines outside quotes and $( ), into words with their quotes taken off.

@@ -43,6 +43,13 @@ describe("checkSignals", () => {
     ["timeout -s KILL 5s killall node"],
     ["nice -n 10 pkill node"],
     ["sudo -s pkill node"],
+    [`pid=$PPID; kill "$pid"`],
+    ["kill $SOME_PID"],
+    [`echo "$(pkill -f server.ts)"`],
+    ["echo `killall node`"],
+    ["x=$(echo $(killall node))"],
+    ["cd /home/me/fl0 && bash -c 'fl0 down'"],
+    ["cd /home/me/fl0 && eval 'fl0 stop run-1'"],
     ["sudo -u me killall node"],
   ])("refuses %s, naming the rule", command => {
     const verdict = check(command)
@@ -67,6 +74,16 @@ describe("checkSignals", () => {
     ["timeout 60 pnpm test"],
   ])("allows %s", command => {
     expect(check(command)).toEqual({ allowed: true })
+  })
+
+  it("checks only what the command's text shows when asked after the fact, as a process already stopped has no folder to read", () => {
+    const gone = { cwdOf: () => undefined, parentOf: () => undefined, fl0Pids: () => [] }
+
+    expect(checkSignals("kill 4242", workspace, gone, { live: false })).toEqual({ allowed: true })
+    expect(checkSignals("kill -TERM 4242 4243", workspace, gone, { live: false })).toEqual({ allowed: true })
+    expect(checkSignals("pkill -f server.ts", workspace, gone, { live: false })).toMatchObject({ allowed: false })
+    expect(checkSignals("kill -9 -1", workspace, gone, { live: false })).toMatchObject({ allowed: false })
+    expect(checkSignals("cd .. && fl0 down", workspace, gone, { live: false })).toMatchObject({ allowed: false })
   })
 
   it("refuses a pid whose folder is outside the workspace, such as the checkout's own fl0 up", () => {

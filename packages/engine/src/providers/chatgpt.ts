@@ -108,7 +108,8 @@ export class ChatGptRunner implements AgentRunner {
     const env: NodeJS.ProcessEnv = { ...own, CODEX_HOME: home, ...(apiKey ? { CODEX_API_KEY: apiKey } : {}) }
 
     // Codex runs commands itself and reports them only as they start, so only its sandbox can refuse a signal before it is sent.
-    if (!(await this.containsSignals(writes ? "workspace-write" : "read-only", env))) {
+    // A reader may run only commands that read, which the check on each event already limits, so only a Node with Bash needs a sandbox that contains signals (ADR 0036).
+    if (tools.has("Bash") && !(await this.containsSignals(writes ? "workspace-write" : "read-only", env))) {
       return { kind: "failed", reason: "agent stopped: Codex's sandbox on this machine lets a command signal processes outside it, such as the fl0 running this Run, so fl0 won't start a ChatGPT Node here. Run the Node on Claude instead.", cause: "agent:tool_denied" }
     }
 
@@ -202,8 +203,8 @@ export class ChatGptRunner implements AgentRunner {
   private denied(item: Item, tools: Set<string>, writes: boolean, cwd: string): string | undefined {
     if (item.type === "file_change" && !writes) return `it may not write files, and tried to change ${(item.changes ?? []).map(c => c.path).join(", ")}`
     if (item.type === "command_execution") {
-      // The sandbox has already refused a signal outside it; this stops the Run that tried, and names why.
-      const verdict = checkSignals(unwrap(item.command ?? "") ?? unquoted(item.command ?? ""), cwd)
+      // The sandbox has already refused a signal outside it; this stops the Run that tried, and names why. It reads only the text: a process the agent stopped is gone by now.
+      const verdict = checkSignals(unwrap(item.command ?? "") ?? unquoted(item.command ?? ""), cwd, {}, { live: false })
       if (!verdict.allowed) return verdict.reason
     }
     if (item.type === "command_execution" && !tools.has("Bash")) {
