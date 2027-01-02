@@ -26,6 +26,22 @@ export type DayStats = { day: string; runs: number; finished?: number; avgCostUs
 export type WeekStats = { runs: number; successRate: number | null; costPerRunUsd: number | null; medianSec: number | null }
 
 // One Flow's figures over a period, as GET /api/flows/stats gives them; mirrors the server's, which the web does not import.
+// How a reviewer agent's verdicts lined up with the person's first PR review; falseApproves are the Runs it approved and the person sent back.
+export type ReviewerCounts = {
+  runs: number
+  paired: number
+  agreed: number
+  bothPass: number
+  falseApproves: string[]
+  falseRejects: number
+  bothFail: number
+  truePassRate: number | null
+  trueFailRate: number | null
+  costPerRunUsd: number
+}
+
+export type ReviewerAgreement = ReviewerCounts & { nodeId: string; byVersion: (ReviewerCounts & { flowVersion: number })[] }
+
 export type FlowStats = {
   id: string
   name: string
@@ -56,6 +72,8 @@ export type FlowStats = {
   nodes: { id: string; type: string; costUsd: number; timeSec: number; failures: number }[]
   endings: { reason: string; runs: number }[]
   reworkRuns: number
+  // Each reviewer agent against the person's first review of the Run's PR; left out when no agent gave a verdict.
+  reviewers?: ReviewerAgreement[]
 }
 
 export type SwitchResult = { ok: true; enabled: boolean } | { ok: false; error: string }

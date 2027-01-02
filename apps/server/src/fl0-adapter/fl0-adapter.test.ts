@@ -251,6 +251,28 @@ describe("the fl0 adapter's ops", () => {
       expect(widgets).toMatchObject({ id: "widgets", runs: 2, tokens: { input: 6 }, endings: [{ reason: "stopped by a person", runs: 1 }] })
     })
 
+    it("flowStats gives each reviewer agent's agreement with the person's first PR review, as the route does", async () => {
+      const judged = flowOf("judged", 1)
+      judged.nodes[1] = { id: "judge", type: "agent", label: "Judge", prompt: "Review it", output: {}, x: 0, y: 0 } as never
+      judged.edges = judged.edges.map(e => ({ ...e, from: { ...e.from, node: e.from.node === "build" ? "judge" : e.from.node }, to: { ...e.to, node: e.to.node === "build" ? "judge" : e.to.node } }))
+      writeFileSync(join(dir, "judged.json"), formatFlow(judged))
+      const url = "https://github.com/acme/app/pull/7"
+      s.at(NOW - 2 * DAY)
+      s.start("j1", "judged")
+      s.log.append({ kind: "node.finished", runId: "j1", nodeId: "judge", output: { approved: true, pr: url }, costUsd: 0.4 })
+      s.finish("j1")
+      s.at(NOW - DAY)
+      s.start("m1", "merger", { trigger: { number: 7, url, head: "b", reviewId: "r1", state: "CHANGES_REQUESTED", author: "sam", body: "", commit: "c" } })
+      s.finish("m1")
+      const app = createApp({ flows, versions: s.versions, skills: () => [], switches, runs: { engine: new Engine({ log: s.log, executors: basicExecutors, workspaces: new SharedFolder(dir) }), log: s.log } })
+
+      const given = (await call<{ flows: { id: string; reviewers?: unknown }[] }>(fl0, "flowStats", { flow: "judged" })).flows[0]!
+      expect(given.reviewers).toMatchObject([{ nodeId: "judge", paired: 1, falseApproves: ["j1"], trueFailRate: 0, costPerRunUsd: 0.4 }])
+      const route = (await (await app.request("/api/flows/stats?days=30")).json()) as { id: string }[]
+      expect(route.find(f => f.id === "judged")).toEqual(given)
+      expect(JSON.stringify(given)).not.toMatch(/\bsam\b/)
+    })
+
     it("flowStats refuses a period it doesn't take, and a Flow that is missing or not valid", async () => {
       expect(fl0.ops.flowStats!.input.safeParse({ days: "14" }).success).toBe(false)
       await expect(call(fl0, "flowStats", { flow: "nope" })).rejects.toThrow("no Flow nope")

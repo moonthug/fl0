@@ -5,6 +5,19 @@ const Count = z.number().int()
 const Rate = z.number().nullable()
 const Week = z.object({ runs: Count, successRate: Rate, costPerRunUsd: z.number().nullable(), medianSec: z.number().nullable() })
 
+const Reviewer = z.object({
+  runs: Count.describe("Runs the Node gave a verdict in."),
+  paired: Count.describe("Of those, Runs whose PR a person has reviewed since the Run started."),
+  agreed: Count,
+  bothPass: Count.describe("The agent approved and the person approved."),
+  falseApproves: z.array(z.string()).describe("The Runs where the agent approved and the person asked for changes."),
+  falseRejects: Count.describe("The agent sent it back and the person approved."),
+  bothFail: Count.describe("Both sent it back."),
+  truePassRate: Rate.describe("bothPass of the PRs the person approved; null with none."),
+  trueFailRate: Rate.describe("bothFail of the PRs the person sent back; null with none."),
+  costPerRunUsd: z.number().describe("What the Node cost per Run it gave a verdict in."),
+})
+
 // What GET /api/flows/stats gives for one Flow, described for the canvas; a field left out here would be dropped from the op's output.
 export const Stats = z.object({
   id: z.string().describe("The Flow's id."),
@@ -51,4 +64,8 @@ export const Stats = z.object({
   nodes: z.array(z.object({ id: z.string(), type: z.string(), costUsd: z.number(), timeSec: z.number(), failures: Count })).describe("Its Nodes, costliest first."),
   endings: z.array(z.object({ reason: z.string(), runs: Count })).describe("Why Runs ended, such as `budget spent` or `stopped by a person`, commonest first."),
   reworkRuns: Count.describe("Runs that went round a loop again."),
+  reviewers: z.array(Reviewer.extend({
+    nodeId: z.string().describe("The agent Node; a subflow's reads <subflow node>/<node> only when two share an id."),
+    byVersion: z.array(Reviewer.extend({ flowVersion: Count })).describe("The same counts per Flow version, newest first."),
+  })).optional().describe("Each agent Node whose output has a boolean approved, against the person's first review of the Run's PR, so a reviewer that only adds cost shows. Left out when no agent gave a verdict."),
 }) satisfies z.ZodType<FlowStats>

@@ -3,6 +3,7 @@ import type { Flow } from "@fl0/graph"
 import { Cron } from "croner"
 import { pausedByFailures, type FlowSwitch, type FlowSwitchRead } from "./flow-switch.ts"
 import { describeTrigger, type FlowEntry, type FlowFolder } from "./flows.ts"
+import { reviewersOf, type ReviewerAgreement } from "./reviewer-agreement.ts"
 
 const DAY = 24 * 60 * 60 * 1000
 const STATUSES = ["succeeded", "failed", "stuck", "stopped", "running", "waiting"] as const
@@ -40,6 +41,8 @@ export type FlowStats = {
   nodes: { id: string; type: string; costUsd: number; timeSec: number; failures: number }[]
   endings: { reason: string; runs: number }[]
   reworkRuns: number
+  // Each reviewer agent's verdicts against the person's first review of the PR; left out when no agent gave one.
+  reviewers?: ReviewerAgreement[]
 }
 
 export type DayStats = {
@@ -285,7 +288,7 @@ export function flowStats(
 }
 
 // switches reads each Flow's switch (ADR 0023); without it every Flow is on.
-export type StatsSources = { flows: Pick<FlowFolder, "list">; log?: Pick<SqliteEventLog, "stats">; versions?: Pick<FlowVersions, "get">; switches?: Pick<FlowSwitch, "enabled" | "state"> }
+export type StatsSources = { flows: Pick<FlowFolder, "list">; log?: Pick<SqliteEventLog, "stats"> & Partial<Pick<SqliteEventLog, "runs" | "read">>; versions?: Pick<FlowVersions, "get">; switches?: Pick<FlowSwitch, "enabled" | "state"> }
 
 const withPause = (pausedBy: FlowStats["pausedBy"]) => (pausedBy ? { pausedBy } : {})
 
@@ -300,10 +303,22 @@ export async function readFlowStats({ flows, log, versions, switches }: StatsSou
   const since = days === "all" ? undefined : sinceOf(Math.max(days, 14), now)
   const { runs, nodes, lastRuns, versionStarts } = log ? log.stats({ since }) : { runs: [], nodes: [], lastRuns: [], versionStarts: [] }
 
-  return flowStats(await flows.list(), runs, nodes, {
+  const entries = await flows.list()
+  const graphOf = (id: string, version: number) => versions?.get(id, version)?.flow
+  const stats = flowStats(entries, runs, nodes, {
     days, now, lastRuns, versionStarts,
     enabled: id => switches?.enabled(id) ?? true,
     pausedBy: id => (switches ? pauseOf(switches.state(id)) : undefined),
-    graphOf: (id, version) => versions?.get(id, version)?.flow,
+    graphOf,
+  })
+  if (!log?.runs || !log.read) return stats
+  const reviewLog = { runs: () => log.runs!(), read: (runId: string) => log.read!(runId) }
+  // Only a Flow with an agent or a subflow can have a reviewer, so the others' Runs go unread.
+  const mayReview = new Set(entries.flatMap(e => (e.ok && e.flow.nodes.some(n => n.type === "agent" || n.type === "subflow") ? [e.flow.id] : [])))
+  const period = sinceOf(days, now)
+
+  return stats.map(s => {
+    const reviewers = mayReview.has(s.id) ? reviewersOf(reviewLog, s.id, { graphOf, ...(period && { since: period }) }) : []
+    return reviewers.length ? { ...s, reviewers } : s
   })
 }
