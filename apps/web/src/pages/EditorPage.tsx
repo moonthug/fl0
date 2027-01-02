@@ -353,8 +353,8 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
       else if (c.type === "dimensions" && c.dimensions) sized.push([c.id, c.dimensions])
     }
 
-    // A drag or resize is one step, ended by onNodeDragStop or the resize's end.
-    for (const [id, box] of boxes) draft.updateNote(id, box, "box")
+    // One step per gesture, shared with the Nodes and notes it moves, ended by onNodeDragStop or the resize's end.
+    for (const [id, box] of boxes) draft.updateNote(id, box, "drag")
     if (resized) draft.endGroup()
     if (select.length) setPicked(p => ({ ...p, nodes: toggled(p.nodes, select) }))
     if (sized.length) setMeasured(m => new Map([...m, ...sized]))

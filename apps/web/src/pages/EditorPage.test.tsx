@@ -334,6 +334,19 @@ describe("EditorPage", () => {
       expect(noteOf()!.x).not.toBe(208)
     })
 
+    it("moves two selected notes in one drag as one undo step", async () => {
+      await addNote()
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-add-note]")!.click())
+      const start = notes().map(n => (n.data as { note: { id: string; x: number; y: number } }).note)
+      for (const step of [16, 32, 48]) {
+        await change(...start.map(n => ({ type: "position", id: `note:${n.id}`, position: { x: n.x + step, y: n.y }, dragging: true })))
+      }
+      await act(async () => canvas.props.onNodeDragStop!())
+      expect(notes().map(n => (n.data as { note: { x: number } }).note.x)).toEqual(start.map(n => n.x + 48))
+      await key("z")
+      expect(notes().map(n => (n.data as { note: { x: number; y: number } }).note)).toEqual(start)
+    })
+
     it("edits the text in place as one undo step, which redo puts back", async () => {
       await addNote()
       const before = noteOf()!.text

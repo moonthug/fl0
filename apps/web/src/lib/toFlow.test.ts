@@ -413,7 +413,7 @@ describe("notes on the canvas", () => {
 
   it("draws each note as a note node, before the Nodes and below the Edges, at its place and size", () => {
     const { nodes } = toFlow(noted)
-    expect(nodes[0]).toMatchObject({ id: "note:a", type: "note", position: { x: 10, y: 20 }, width: 480, height: 240, zIndex: -1, connectable: false, data: { note: noted.notes![0] } })
+    expect(nodes[0]).toMatchObject({ id: "note:a", type: "note", position: { x: 10, y: 20 }, width: 480, height: 240, zIndex: -1001, connectable: false, data: { note: noted.notes![0] } })
     expect(nodes.findIndex(n => n.id === "a")).toBeGreaterThan(0)
     expect(noteIdOf("note:a")).toBe("a")
     expect(noteIdOf("a")).toBeUndefined()

@@ -345,8 +345,8 @@ export type FlowDraft = {
   // Nodes and edges removed together, such as by the Delete key, are one undo step.
   remove(nodeIds: string[], edgeIds: string[], noteIds?: string[]): void
   addNote(note: FlowNote): void
-  // A text edit groups by note until endGroup, as an Inspector field does; `box` groups a drag or resize until endGroup.
-  updateNote(id: string, patch: Partial<Omit<FlowNote, "id">>, group?: "text" | "box"): void
+  // A text edit groups by note until endGroup, as an Inspector field does; `drag` joins the gesture's one step with every Node and note it moves.
+  updateNote(id: string, patch: Partial<Omit<FlowNote, "id">>, group?: "text" | "drag"): void
   connect(edge: Edge): void
   updateNode(id: string, patch: Partial<FlowNode>): void
   updateEdge(id: string, patch: Partial<Edge>): void
@@ -381,7 +381,7 @@ export function useFlowDraft(initial: Flow): FlowDraft {
       addNode: (node: FlowNode) => change(f => addNode(f, node)),
       remove: (nodeIds: string[], edgeIds: string[], noteIds: string[] = []) => change(f => removeNotes(removeEdges(removeNodes(f, nodeIds), edgeIds), noteIds)),
       addNote: (note: FlowNote) => change(f => addNote(f, note)),
-      updateNote: (id: string, patch: Partial<Omit<FlowNote, "id">>, group?: "text" | "box") => change(f => updateNote(f, id, patch), group && `note:${id}:${group}`),
+      updateNote: (id: string, patch: Partial<Omit<FlowNote, "id">>, group?: "text" | "drag") => change(f => updateNote(f, id, patch), group === "drag" ? "drag" : group && `note:${id}:${group}`),
       connect: (edge: Edge) => change(f => connect(f, edge)),
       updateNode: (id: string, patch: Partial<FlowNode>) => change(f => updateNode(f, id, patch), field("node", patch)),
       updateEdge: (id: string, patch: Partial<Edge>) => change(f => updateEdge(f, id, patch), field("edge", patch)),

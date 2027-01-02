@@ -41,8 +41,8 @@ export const NOTE_PREFIX = "note:"
 export const noteNodeId = (id: string) => `${NOTE_PREFIX}${id}`
 export const noteIdOf = (canvasId: string): string | undefined => (canvasId.startsWith(NOTE_PREFIX) ? canvasId.slice(NOTE_PREFIX.length) : undefined)
 
-// Below every Edge, which React Flow draws at zIndex 0, and so below every Node too.
-const NOTE_Z = -1
+// React Flow adds 1000 to a selected node's zIndex, so this keeps a selected note below Edges (0) and Nodes too.
+const NOTE_Z = -1001
 
 export function noteNode(note: FlowNote, readOnly = false): NoteNode {
   const { x, y, width, height } = note
