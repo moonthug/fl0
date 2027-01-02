@@ -149,8 +149,18 @@ describe("ChatGptRunner", () => {
     expect(result).toMatchObject({ kind: "finished", output: { summary: "stopped it" } })
   })
 
-  it.each([["kill 4242 2>/dev/null"], ["kill -TERM -- 4242 >/dev/null 2>&1 || true"]])("doesn't stop the Run for %s, a kill of a pid with its output sent away", async line => {
+  it.each([["kill 4242 2>/dev/null"], ["kill -TERM -- 4242 >/dev/null 2>&1 || true"], ["sleep 30 & PID=$!; kill \"$PID\""]])("doesn't stop the Run for %s, a kill of a pid with its output sent away", async line => {
     const command = wrapped(line)
+    const codex = fakeCodex([
+      { type: "item.started", item: { id: "i1", type: "command_execution", command, status: "in_progress" } },
+      ...finished({ summary: "stopped it" }),
+    ])
+    const { result } = await run(new ChatGptRunner({ contained, spawn: codex.spawn, env: apiKeyEnv }), request({ tools: ["Read", "Bash"] }))
+
+    expect(result).toMatchObject({ kind: "finished", output: { summary: "stopped it" } })
+  })
+
+  it.each([[String.raw`bash -lc "kill \"$PID\""`], [String.raw`/bin/zsh -lc "sleep 30 & PID=\$!; kill \"\$PID\" 2>/dev/null"`]])("reads %s as bash would, unescaping its double-quoted script", async command => {
     const codex = fakeCodex([
       { type: "item.started", item: { id: "i1", type: "command_execution", command, status: "in_progress" } },
       ...finished({ summary: "stopped it" }),

@@ -28,28 +28,29 @@ const FL0_UNKNOWN_DIR = (script: string): Verdict => (/\b(fl0|kill|pkill|killall
 const FL0_OUTSIDE = refuse("fl0 refuses `fl0 down` and `fl0 stop` unless they act on a fl0 inside this Run's workspace, with its own fl0.yaml or .fl0/.env: they can stop the fl0 running this Run.")
 
 const PREFIXES = new Set(["sudo", "env", "command", "exec", "nohup", "time", "builtin", "setsid", "nice", "stdbuf"])
-// Shell words that come before a command inside if, for, while and until.
 // A word that starts with a redirection operator, but not a process substitution such as <(cmd).
 const REDIRECTION = /^\d*(&?>>?|<<?<?|>&|<&|>\|)(?!\()/
+// Shell words that come before a command inside if, for, while and until.
 const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "(", "{", "!"])
 // Options of a prefix that take the next word as their value.
 const PREFIX_VALUES = new Set(["-n", "-u", "-g"])
 const TIMEOUT_VALUES = new Set(["-s", "-k"])
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"])
 const PACKAGE_RUNNERS = new Set(["pnpm", "npx", "yarn", "bunx", "pnpx", "bun", "npm"])
-// What a package runner puts before the command it runs: `pnpm exec`, `pnpm dlx`, `npm exec`, `bun x`.
 // A runner's flags that take the next word as their value, as in `pnpm --filter @fl0/server exec …`.
 const RUNNER_VALUES = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "-w", "--workspace", "-p", "--package", "--cwd"])
+// What a package runner puts before the command it runs: `pnpm exec`, `pnpm dlx`, `npm exec`, `bun x`.
 const RUNNER_SUBCOMMANDS = new Set(["exec", "dlx", "x"])
 // Commands that stop processes by name, pattern or port rather than by a pid the agent holds.
 const BY_NAME = new Set(["pkill", "killall", "kill-port", "fkill", "fkill-cli"])
 const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"])
 const XARGS_WITH_VALUE = new Set(["-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a"])
 
-// Refuses a command that would signal a process this agent didn't start; runs whatever the Flow's guard policy says, as an agent shares the machine with the fl0 running it.
 // from: the folder the command starts in, the workspace unless a shell it runs has changed it. live: false checks only what the text shows, for a command already run.
-export type CheckOptions = { from?: string; live?: boolean }
+// trusted: variables already known to hold a pid this shell started, for a command it runs later, such as a trap's.
+export type CheckOptions = { from?: string; live?: boolean; trusted?: ReadonlySet<string> }
 
+// Refuses a command that would signal a process this agent didn't start; runs whatever the Flow's guard policy says, as an agent shares the machine with the fl0 running it.
 export function checkSignals(text: string, workspace: string, host: Partial<Host> = {}, options: CheckOptions = {}): Verdict {
   // The shell drops a backslash-newline before it reads words, so `pk\\<newline>ill` is pkill.
   const command = withoutHeredocBodies(text.replace(/\\\n/g, ""))
@@ -62,10 +63,8 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
     return !rel.startsWith("..") && !isAbsolute(rel)
   }
   let dir: string | undefined = options.from === undefined ? home : real(options.from)
-  // What $( ) and backticks run is a command of its own, run before the one around it.
-
   // Variables holding the pid of a process this command started (`PID=$!`), which kill may name as it names $! itself.
-  const started = new Set<string>()
+  const started = new Set<string>(options.trusted)
   // How deep in subshells each trusted variable was set: it is forgotten once that subshell closes.
   const depthOf = new Map<string, number>()
   let open = 0
@@ -112,7 +111,7 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
       // trap's first argument is a command the shell runs later, often to clean up what the agent started.
       const rest = args[0] === "--" ? args.slice(1) : args
       if (rest[0] !== undefined && !rest[0].startsWith("-")) {
-        const verdict = dir === undefined ? FL0_UNKNOWN_DIR(rest[0]) : checkSignals(rest[0], workspace, host, { ...options, from: dir })
+        const verdict = dir === undefined ? FL0_UNKNOWN_DIR(rest[0]) : checkSignals(rest[0], workspace, host, { ...options, from: dir, trusted: started })
         if (!verdict.allowed) return verdict
       }
     } else if (head === "eval") {
@@ -156,10 +155,10 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
       const verdict = checkKill(args, options.live ?? true, machine, workspace, inside, started)
       if (!verdict.allowed) return verdict
     } else {
-      const fl0 = head === "fl0" ? at : -1
-      const sub = fl0 >= 0 ? words[fl0 + 1] : undefined
+      // fl0 takes --dir or -C on either side of its subcommand, so the subcommand is its first word that isn't an option or an option's value.
+      const rest = head === "fl0" ? words.slice(at + 1) : []
+      const sub = rest.find((w, j) => !w.startsWith("-") && rest[j - 1] !== "--dir" && rest[j - 1] !== "-C")
       if (sub === "down" || sub === "stop") {
-        const rest = words.slice(fl0 + 2)
         const flag = rest.findIndex(w => w === "--dir" || w === "-C" || w.startsWith("--dir="))
         const target = flag < 0 ? undefined : rest[flag]!.startsWith("--dir=") ? rest[flag]!.slice(6) : rest[flag + 1]
         const at = flag < 0 ? dir : target === undefined || dir === undefined ? undefined : folderOf(dir, target)

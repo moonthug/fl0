@@ -115,7 +115,7 @@ export class ChatGptRunner implements AgentRunner {
     const env: NodeJS.ProcessEnv = { ...own, CODEX_HOME: home, ...(apiKey ? { CODEX_API_KEY: apiKey } : {}) }
 
     // Codex runs commands itself and reports them only as they start, so only its sandbox can refuse a signal before it is sent.
-    // A reader may run only commands that read, which the check on each event already limits, so only a Node with Bash needs a sandbox that contains signals (ADR 0036).
+    // A reader may run only commands that read, which the check on each event already limits, so only a Node with Bash needs a sandbox that contains signals (ADR 0037).
     const probe = tools.has("Bash") ? await this.containsSignals(writes ? "workspace-write" : "read-only", env) : true
     if (typeof probe === "object") {
       return { kind: "failed", reason: `agent stopped: fl0 couldn't check that Codex's sandbox keeps a command's signals inside it (${probe.failed}), so it won't start a ChatGPT Node with Bash. Check \`codex sandbox\` works, then retry.`, cause: "agent:tool_denied" }
@@ -279,7 +279,9 @@ function unwrap(command: string): string | undefined {
 function unquoted(command: string): string {
   const inner = command.replace(/^(?:\/\S*\/)?(?:ba|z)?sh -l?c /, "")
 
-  return /^(["']).*\1$/s.test(inner) ? inner.slice(1, -1) : inner
+  if (/^'.*'$/s.test(inner)) return inner.slice(1, -1)
+  // Inside double quotes bash takes the backslash off \", \$, \` and \\, so the script it runs has none.
+  return /^".*"$/s.test(inner) ? inner.slice(1, -1).replace(/\\(["$`\\])/g, "$1") : inner
 }
 
 // Reads text as the single shell word bash would pass on; undefined for more than one word, or anything bash would expand.
