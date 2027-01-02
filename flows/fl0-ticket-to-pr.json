@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 31,
+  "version": 32,
   "format": 3,
   "policy": {
     "budgetUsd": 50,
@@ -423,6 +423,55 @@
       "reason": "{{nodes.open.output.reason}}"
     },
     {
+      "id": "pr-open",
+      "label": "Is the PR open?",
+      "x": 304,
+      "y": 1216,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "$exists(nodes.publish.output.number)"
+    },
+    {
+      "id": "tell-early",
+      "label": "Say on the ticket why it stopped",
+      "x": 608,
+      "y": 1360,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "body": "fl0 has stopped: {{run.failure.reason}}.\n\nTo have fl0 try again, move {{trigger.issue.key}} back to Todo."
+      }
+    },
+    {
+      "id": "board-early",
+      "label": "Ticket to Blocked, assigned to Alex",
+      "x": 912,
+      "y": 1360,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "column": "Blocked",
+        "assignee": "alex"
+      }
+    },
+    {
+      "id": "end-early",
+      "label": "Stopped before the PR",
+      "x": 1216,
+      "y": 1360,
+      "join": "any",
+      "type": "end",
+      "outcome": "failed",
+      "reason": "{{run.failure.reason}}"
+    },
+    {
       "id": "asked",
       "label": "Count the questions",
       "x": 1488,
@@ -776,17 +825,15 @@
       }
     },
     {
-      "id": "run-open",
+      "id": "run-failed",
       "from": {
         "node": "run",
         "port": "error"
       },
       "to": {
-        "node": "open",
+        "node": "pr-open",
         "port": "in"
       },
-      "when": "$exists(nodes.publish.output.number)",
-      "label": "once the PR is open",
       "points": [
         {
           "x": 99.421875,
@@ -794,6 +841,24 @@
         },
         {
           "x": 99.421875,
+          "y": 1264
+        }
+      ]
+    },
+    {
+      "id": "pr-open-yes",
+      "from": {
+        "node": "pr-open",
+        "port": "yes"
+      },
+      "to": {
+        "node": "open",
+        "port": "in"
+      },
+      "label": "yes",
+      "points": [
+        {
+          "x": 560,
           "y": 1136
         },
         {
@@ -809,6 +874,40 @@
           "y": 704
         }
       ]
+    },
+    {
+      "id": "pr-open-no",
+      "from": {
+        "node": "pr-open",
+        "port": "no"
+      },
+      "to": {
+        "node": "tell-early",
+        "port": "in"
+      },
+      "label": "no"
+    },
+    {
+      "id": "early-board",
+      "from": {
+        "node": "tell-early",
+        "port": "out"
+      },
+      "to": {
+        "node": "board-early",
+        "port": "in"
+      }
+    },
+    {
+      "id": "early-end",
+      "from": {
+        "node": "board-early",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-early",
+        "port": "in"
+      }
     },
     {
       "id": "open-tell",

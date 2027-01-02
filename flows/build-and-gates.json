@@ -2,7 +2,7 @@
   "id": "build-and-gates",
   "name": "Build and pass the gates",
   "description": "Builds a ticket test-first in its parent's worktree, and builds again with the gates' output until typecheck, tests and validate pass, at most three times more. A test file that fails is first rerun once on its own, so a timing failure under load costs no build.",
-  "version": 3,
+  "version": 4,
   "kind": "subflow",
   "outputs": [
     {
@@ -129,7 +129,16 @@
       },
       "maxTurns": 120,
       "budgetUsd": 5,
-      "session": "resume"
+      "session": "resume",
+      "retry": {
+        "maxAttempts": 3,
+        "intervalSec": 10,
+        "backoffRate": 2,
+        "maxDelaySec": 60,
+        "on": [
+          "agent:error_during_execution"
+        ]
+      }
     },
     {
       "id": "gates",
