@@ -19,6 +19,11 @@ const DOWNLOADS = "https://github.com/moonthug/fl0/releases/download/review-scre
 const shots = { uploadFails: false, none: false, made: [] as unknown[] }
 const ok = (value: unknown): GhResult => ({ exitCode: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" })
 
+// What a stand-in agent returns to fail its attempt, as the real one does when its API call drops.
+class Dropped extends Error {
+  override cause = "agent:error_during_execution"
+}
+
 type Posted = { name: string; body: string; commit: string; comments: { path: string; line: number; body: string }[] }
 
 // The code review and ChatGPT's run side by side, so either may post first: the history with the code review's put first.
@@ -189,7 +194,7 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
     run: async (node, ctx): Promise<NodeResult> => {
       ;(prompts[node.id] ??= []).push(renderTemplate(node.prompt, ctx.data))
       ;(models[node.id] ??= []).push(renderTemplate(node.model ?? "", ctx.data))
-      ;(sessions[node.id] ??= []).push(ctx.session)
+      ;(sessions[node.id] ??= []).push(ctx.resumeSession ?? ctx.session)
       ;(runs[node.id] ??= []).push(ctx.runId)
       // The browser review saves a screenshot per round, as the real one does in .fl0/review/.
       if (node.id === "browser-review" && !shots.none) {
@@ -197,7 +202,10 @@ function setup(agents: Record<string, (visit: number) => unknown>, gateExits: nu
         writeFileSync(join(ctx.workspace, `.fl0/review/r${(visits[node.id] ?? 0) + 1}-palette.png`), "png")
       }
 
-      return { kind: "finished", output: agents[node.id]!(visit(node.id)), sessionId: ctx.runId }
+      const output = agents[node.id]!(visit(node.id))
+      if (output instanceof Dropped) return { kind: "failed", reason: output.message, cause: output.cause, sessionId: ctx.runId }
+
+      return { kind: "finished", output, sessionId: ctx.runId }
     },
   }
   const script: Executor<"script"> = {
@@ -595,6 +603,35 @@ describe("fl0-ticket-to-pr", () => {
     expect(await done).toMatchObject({ status: "failed", reason: expect.stringContaining("gates-fail reached its limit of 3") })
     // Only the look for its open PR's findings; nothing is written.
     expect(ghCalls.map(c => c.slice(0, 2).join(" "))).toEqual(["repo view", "pr list"])
+  })
+
+  it("says on the ticket why it stopped and blocks it, pushing nothing, when the build fails before there is a PR", async () => {
+    const { plan, pull, done } = setup({ triage: clear, build: built, ...reviewers }, [1, 1, 1, 1])
+
+    expect(await done).toMatchObject({ status: "failed", reason: expect.stringContaining("gates-fail reached its limit of 3") })
+    expect(pull.pushes).toBe(0)
+    expect(fl0Comments(plan)).toEqual([expect.stringMatching(/^fl0 has stopped: [\s\S]*gates-fail reached its limit of 3[\s\S]*move TST-1 back to Todo/)])
+    expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
+  })
+
+  it("says so on the ticket when triage fails too", async () => {
+    const { plan, visits, done } = setup({ triage: () => new Dropped("API Error: 529 overloaded") })
+
+    expect(await done).toMatchObject({ status: "failed", reason: expect.stringContaining("529 overloaded") })
+    expect(visits.build).toBeUndefined()
+    expect(fl0Comments(plan)).toEqual([expect.stringContaining("529 overloaded")])
+    expect(plan.issues[0]).toMatchObject({ columnId: 106, assigneeUserId: "u-person" })
+  })
+
+  it("resumes a build whose API call dropped, in its session, and goes on to open the PR", async () => {
+    const dropsOnce = (visit: number) => (visit === 1 ? new Dropped("API Error: connection closed") : built())
+    const { plan, pull, sessions, runs, done } = setup({ triage: clear, build: dropsOnce, ...reviewers })
+
+    expect(await done).toMatchObject({ status: "succeeded" })
+    expect(runs.build![1]).toBe(runs.build![0])
+    expect(sessions.build).toEqual([undefined, runs.build![0]])
+    expect(pull.history[0]).toBe("open draft")
+    expect(plan.issues[0]!.columnId).toBe(105)
   })
 
   const unclear = (question = "Quiet for errors too?") => () => ({ clear: false, plan: "", question })
