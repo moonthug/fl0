@@ -1,4 +1,4 @@
-import type { HumanOptions } from "@fl0/graph"
+import { choicesOf, type HumanOptions } from "@fl0/graph"
 
 // The run events the canvas reads; the server's log has more, which it ignores.
 export type RunEventLite = { kind: string; runId: string; seq?: number; nodeId?: string; until?: string; question?: string; options?: HumanOptions; asks?: Ask[]; output?: unknown; entry?: { kind: string; text?: string } }
@@ -33,7 +33,7 @@ export const alsoAskedOn = (q: Question): string[] => q.asks.map(a => a.channel)
 
 // A form's answer from what's been typed: exactly its fields, an untouched one on its prefilled value, else its first choice.
 export const formAnswer = (fields: FormField[], values: Record<string, string>): Record<string, string> =>
-  Object.fromEntries(fields.map(f => [f.name, values[f.name] ?? f.value ?? f.choices?.[0] ?? ""]))
+  Object.fromEntries(fields.map(f => [f.name, values[f.name] ?? f.value ?? choicesOf(f)?.[0] ?? ""]))
 
 // Time left to answer, as the dock's badge reads it; under 15 minutes it is urgent.
 export function timeLeft(q: Question, now: number): { label: string; urgent: boolean } {

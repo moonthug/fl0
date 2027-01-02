@@ -43,6 +43,18 @@ describe("sendMessage", () => {
     expect(msgId).toBe(s.rc.messages.at(-1)!._id)
   })
 
+  it("shows pictures under the text, from a list given as JSON, and refuses one that isn't a list of urls", async () => {
+    const s = setup()
+    const url = "https://files.fake/a.png"
+    await s.run("sendMessage", { room: "#fl0", text: "Pick one", images: JSON.stringify([{ name: "A", url }]) })
+    expect(s.rc.messages.at(-1)).toMatchObject({ msg: "Pick one", attachments: [{ title: "A", title_link: url, image_url: url }] })
+
+    await s.run("sendMessage", { room: "#fl0", text: "None", images: "[]" }, "none")
+    expect(s.rc.messages.at(-1)).not.toHaveProperty("attachments")
+    await expect(s.run("sendMessage", { room: "#fl0", text: "x", images: "A.png" }, "bad")).rejects.toThrow()
+    await expect(s.run("sendMessage", { room: "#fl0", text: "x", images: '[{"name":"A","url":"A.png"}]' }, "worse")).rejects.toThrow()
+  })
+
   it("takes a room id as it is, without looking it up", async () => {
     const s = setup()
     await s.run("sendMessage", { room: s.rc.rooms.other, text: "x" })

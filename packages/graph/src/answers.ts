@@ -15,6 +15,9 @@ export function readReply(options: HumanOptions | undefined, text: string): Repl
 
 type FormField = Extract<HumanOptions, { kind: "form" }>["fields"][number]
 
+// A form field's choices as it was asked; a template still to render gives none.
+export const choicesOf = (field: Pick<FormField, "choices">): string[] | undefined => (typeof field.choices === "string" ? undefined : field.choices)
+
 // A reply of `ok` keeps every prefilled value; a field the reply leaves out keeps its own, exactly as it was offered.
 function readForm(fields: FormField[], text: string): Reply {
   const keep = same(text, "ok")
@@ -30,8 +33,8 @@ function readForm(fields: FormField[], text: string): Reply {
   const values: Record<string, string> = {}
   for (const field of fields) {
     const value = given[field.name] ?? field.value!
-    const picked = field.choices ? choiceOf(field.choices, value) : value
-    if (picked === undefined) return { ok: false, problem: `${field.name} must be one of: ${field.choices!.join(", ")}` }
+    const picked = choicesOf(field) ? choiceOf(choicesOf(field)!, value) : value
+    if (picked === undefined) return { ok: false, problem: `${field.name} must be one of: ${choicesOf(field)!.join(", ")}` }
     values[field.name] = picked
   }
 
@@ -77,7 +80,7 @@ function formValues(fields: FormField[], text: string): { given: Record<string, 
     const m = /^([^:]+):(.*)$/.exec(line)
     const named = m && fieldOf(m[1]!)
     // A choice sent on its own, such as `no`, answers the one field that offers it.
-    const offering = fields.filter(f => f.choices?.some(c => same(c, line)))
+    const offering = fields.filter(f => choicesOf(f)?.some(c => same(c, line)))
     if (named) set(named, m[2]!.trim())
     else if (offering.length === 1) set(offering[0]!, line)
     else unread.push(line)

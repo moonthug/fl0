@@ -2,7 +2,7 @@
   "id": "fl0-research-to-tickets",
   "name": "FL0 research to tickets",
   "description": "Asks a person about each research ticket in Todo, and breaks the ones they progress into tickets in the same initiative, with designs to pick from when the UI changes.",
-  "version": 1,
+  "version": 2,
   "format": 3,
   "policy": {
     "budgetUsd": 20,
@@ -345,7 +345,7 @@
     },
     {
       "id": "design",
-      "label": "Draw three designs",
+      "label": "Draw the designs",
       "x": 3200,
       "y": -240,
       "join": "any",
@@ -360,7 +360,7 @@
         "Grep",
         "Bash"
       ],
-      "prompt": "You design a change to fl0's canvas, for a person to choose from. Read AGENTS.md and GLOSSARY.md, then the components and `apps/web/src/app.css` of the screen it sits on, so each design looks at home there.\n\nWhat to design: {{nodes.plan.output.design.brief}}\n\nThe research behind it, {{trigger.issue.key}}: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nIf a person turned down the last three, what they said: {{nodes.pick-design.output.answer.notes}}\nThen draw three new ones that answer it.\n\nDraw exactly three designs, A, B and C, that differ in how they work and not only in colour. An icon or badge often says more than a sentence, so keep words few. Use believable but made-up content: no real names, tickets or repos.\n\nDraw each as a page of plain HTML and CSS using the app's own colours, sizes and fonts, or by changing the app in this checkout; nothing here is committed. Take the pictures with `pnpm fl0 browse <steps.mjs> <out-dir>`: it starts this checkout's app and runs the steps file's default export `async ({ page, url, shot }) => {}`, where page is a Playwright Page (`await page.goto(\"file:///...\")` opens an HTML file) and `await shot(\"A\")` saves `A.png`.\n\nSave the three screenshots, and no other image, as `A.png`, `B.png` and `C.png` in `.fl0/designs/{{nodes.round.output}}/` in this checkout; keep the HTML and steps files in `.fl0/designs/` outside that folder. Look at each with Read and fix what is cut off, overlapping or hard to read before you answer.\n\nFor each design give its `name` (A, B or C), a `title` of a few words, and a `description` of how it looks and behaves, full enough to build from without the picture. Give the one you would choose as `recommended`, and say why in `why`, in one sentence.",
+      "prompt": "You design a change to fl0's canvas, for a person to choose from. Read AGENTS.md and GLOSSARY.md, then the components and `apps/web/src/app.css` of the screen it sits on, so each design looks at home there.\n\nWhat to design: {{nodes.plan.output.design.brief}}\n\nThe research behind it, {{trigger.issue.key}}: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nIf a person turned down the last ones, what they said: {{nodes.pick-design.output.answer.notes}}\nThen draw new ones that answer it.\n\nDraw at least three designs, and more when there are more ways worth choosing between, named A, B, C and on through the alphabet. They differ in how they work and not only in colour. An icon or badge often says more than a sentence, so keep words few. Use believable but made-up content: no real names, tickets or repos.\n\nDraw each as a page of plain HTML and CSS using the app's own colours, sizes and fonts, or by changing the app in this checkout; nothing here is committed. Take the pictures with `pnpm fl0 browse <steps.mjs> <out-dir>`: it starts this checkout's app and runs the steps file's default export `async ({ page, url, shot }) => {}`, where page is a Playwright Page (`await page.goto(\"file:///...\")` opens an HTML file) and `await shot(\"A\")` saves `A.png`.\n\nSave one screenshot of each design, and no other image, as `A.png`, `B.png` and so on in `.fl0/designs/{{nodes.round.output}}/` in this checkout; keep the HTML and steps files in `.fl0/designs/` outside that folder. Look at each with Read and fix what is cut off, overlapping or hard to read before you answer.\n\nFor each design give its `name` (its letter, as its screenshot is named), a `title` of a few words, and a `description` of how it looks and behaves, full enough to build from without the picture. Give the one you would choose as `recommended`, and say why in `why`, in one sentence.",
       "output": {
         "type": "object",
         "required": [
@@ -372,7 +372,6 @@
           "designs": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 3,
             "items": {
               "type": "object",
               "required": [
@@ -383,11 +382,7 @@
               "properties": {
                 "name": {
                   "type": "string",
-                  "enum": [
-                    "A",
-                    "B",
-                    "C"
-                  ]
+                  "pattern": "^[A-Z]$"
                 },
                 "title": {
                   "type": "string"
@@ -400,11 +395,7 @@
           },
           "recommended": {
             "type": "string",
-            "enum": [
-              "A",
-              "B",
-              "C"
-            ]
+            "pattern": "^[A-Z]$"
           },
           "why": {
             "type": "string"
@@ -437,7 +428,7 @@
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "$join(nodes.design.output.designs.($name := name; \"**\" & name & \": \" & title & \"**\\n\\n\" & description & \"\\n\\n![\" & name & \"](\" & $$.nodes.attach.output.images[name = $name][0].url & \")\"), \"\\n\\n\")"
+      "expr": "{\"text\": $join(nodes.design.output.designs.($name := name; \"**\" & name & \": \" & title & \"**\\n\\n\" & description & \"\\n\\n![\" & name & \"](\" & $$.nodes.attach.output.images[name = $name][0].url & \")\"), \"\\n\\n\"), \"choices\": $append(nodes.design.output.designs.name, \"none\"), \"images\": [nodes.design.output.designs.($name := name; {\"name\": name & \": \" & title, \"url\": $$.nodes.attach.output.images[name = $name][0].url})]}"
     },
     {
       "id": "show",
@@ -450,13 +441,31 @@
       "op": "comment",
       "args": {
         "key": "{{trigger.issue.key}}",
-        "body": "{{nodes.captions.output}}"
+        "body": "{{nodes.captions.output.text}}"
+      }
+    },
+    {
+      "id": "show-chat",
+      "label": "Show them in the room",
+      "x": 4480,
+      "y": -240,
+      "join": "any",
+      "type": "store",
+      "adapter": "rocketchat",
+      "op": "sendMessage",
+      "args": {
+        "room": "#fl0",
+        "text": "Designs for {{trigger.issue.key}} ({{trigger.issue.title}})",
+        "images": "{{nodes.captions.output.images}}"
+      },
+      "retry": {
+        "maxAttempts": 3
       }
     },
     {
       "id": "pick-design",
       "label": "Which design?",
-      "x": 4480,
+      "x": 4800,
       "y": -240,
       "join": "any",
       "type": "human",
@@ -470,19 +479,14 @@
           "key": "{{trigger.issue.key}}"
         }
       ],
-      "question": "Three designs for {{trigger.issue.key}} ({{trigger.issue.title}}) are on the ticket, with pictures. fl0 would choose {{nodes.design.output.recommended}}: {{nodes.design.output.why}}\n\nWhich one? `none` has three more drawn from your notes.",
+      "question": "The designs for {{trigger.issue.key}} ({{trigger.issue.title}}) are above and on the ticket, which says how each works. fl0 would choose {{nodes.design.output.recommended}}: {{nodes.design.output.why}}\n\nWhich one? `none` has new ones drawn from your notes.",
       "options": {
         "kind": "form",
         "fields": [
           {
             "name": "design",
             "label": "Design",
-            "choices": [
-              "A",
-              "B",
-              "C",
-              "none"
-            ]
+            "choices": "{{nodes.captions.output.choices}}"
           },
           {
             "name": "notes",
@@ -496,7 +500,7 @@
     {
       "id": "picked",
       "label": "Picked one?",
-      "x": 4800,
+      "x": 5120,
       "y": -240,
       "join": "any",
       "type": "decision",
@@ -511,7 +515,7 @@
     {
       "id": "tickets",
       "label": "Add the design to the UI tickets",
-      "x": 5120,
+      "x": 5440,
       "y": 0,
       "join": "any",
       "type": "decision",
@@ -521,7 +525,7 @@
     {
       "id": "create",
       "label": "Make the tickets in its initiative",
-      "x": 5440,
+      "x": 5760,
       "y": 0,
       "join": "any",
       "type": "store",
@@ -538,7 +542,7 @@
     {
       "id": "breakdown",
       "label": "List what was made",
-      "x": 5760,
+      "x": 6080,
       "y": 0,
       "join": "any",
       "type": "decision",
@@ -548,7 +552,7 @@
     {
       "id": "ask-todo",
       "label": "Which go to Todo?",
-      "x": 6080,
+      "x": 6400,
       "y": 0,
       "join": "any",
       "type": "human",
@@ -572,7 +576,7 @@
     {
       "id": "chosen",
       "label": "Any chosen?",
-      "x": 6400,
+      "x": 6720,
       "y": 0,
       "join": "any",
       "type": "decision",
@@ -582,7 +586,7 @@
     {
       "id": "to-todo",
       "label": "Chosen ones to Todo",
-      "x": 6720,
+      "x": 7040,
       "y": -120,
       "join": "any",
       "type": "store",
@@ -597,7 +601,7 @@
     {
       "id": "done",
       "label": "Research to Done",
-      "x": 7040,
+      "x": 7360,
       "y": 0,
       "join": "any",
       "type": "store",
@@ -611,7 +615,7 @@
     {
       "id": "end-tickets",
       "label": "Tickets made",
-      "x": 7360,
+      "x": 7680,
       "y": 0,
       "join": "any",
       "type": "end",
@@ -858,9 +862,20 @@
       }
     },
     {
-      "id": "show-pick-design",
+      "id": "show-show-chat",
       "from": {
         "node": "show",
+        "port": "out"
+      },
+      "to": {
+        "node": "show-chat",
+        "port": "in"
+      }
+    },
+    {
+      "id": "show-chat-pick-design",
+      "from": {
+        "node": "show-chat",
         "port": "out"
       },
       "to": {

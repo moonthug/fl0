@@ -24,6 +24,7 @@ export interface FakeMessage {
   mentions?: { _id: string; username: string }[]
   reactions?: Record<string, { usernames: string[] }>
   blocks?: Record<string, unknown>[]
+  attachments?: { title: string; title_link: string; image_url: string }[]
 }
 
 export const FAKE_TOKEN = "rc_fake_secret_token"
@@ -171,11 +172,11 @@ export function fakeRocketChat() {
     }
 
     if (path === "/api/v1/chat.sendMessage" && method === "POST") {
-      const { _id, rid, msg, tmid } = (body as { message: { _id?: string; rid: string; msg: string; tmid?: string } }).message
+      const { _id, rid, msg, tmid, attachments } = (body as { message: Pick<FakeMessage, "rid" | "msg" | "tmid" | "attachments"> & { _id?: string } }).message
       if (!Object.values(rooms).includes(rid)) return bad("Room not found", "error-invalid-room")
       // A sender may choose the id; one already taken is refused, so a test sees a double send fail.
       if (_id && messages.some(m => m._id === _id)) return bad("Message already exists", "error-duplicate-id")
-      const id = append(rid, bot._id, msg, { ...(tmid && { tmid }), ...(_id && { _id }) })
+      const id = append(rid, bot._id, msg, { ...(tmid && { tmid }), ...(_id && { _id }), ...(attachments && { attachments }) })
       return json(200, { message: messages.find(m => m._id === id), success: true })
     }
 
