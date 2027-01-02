@@ -28,7 +28,8 @@ export function UndoFields({ node, catalog, args, templates, issues = [], onChan
   const argsField: Field = { ...args, key: "undoArgs", description: descriptionOf(StoreUndo.shape.args) }
 
   return (
-    <details data-testid="undo" className="border-t border-base-300 pt-2">
+    // Opened when validation flags the undo, so its message isn't hidden behind the fold.
+    <details data-testid="undo" className="border-t border-base-300 pt-2" open={issues.length > 0 || undefined}>
       <summary className="flex cursor-pointer items-center gap-1 text-sm font-semibold">
         ↶ Undo <span className="font-mono font-normal opacity-60">{undo?.op ?? "none"}</span>
         <span className="ml-auto text-xs font-normal opacity-50">optional</span>

@@ -3,7 +3,7 @@ import { act } from "react"
 import { createRoot } from "react-dom/client"
 import { EditorView } from "@codemirror/view"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import type { Flow, FlowNode, OutputCatalog } from "@fl0/graph"
+import type { Flow, FlowNode, Issue, OutputCatalog } from "@fl0/graph"
 import { emptyFlow } from "../lib/draft.ts"
 import { Inspector } from "./Inspector.tsx"
 
@@ -37,7 +37,7 @@ const flowWith = (node: FlowNode): Flow => ({
 const updateNode = vi.fn()
 const updateFlow = vi.fn()
 let host: HTMLElement
-let render: (flow: Flow, selected?: string) => Promise<void>
+let render: (flow: Flow, selected?: string, issues?: Issue[]) => Promise<void>
 let unmount = () => {}
 beforeEach(() => {
   updateNode.mockReset()
@@ -46,8 +46,8 @@ beforeEach(() => {
   document.body.append(host)
   const root = createRoot(host)
   const noop = () => {}
-  render = (flow, selected) => act(async () => root.render(
-    <Inspector flow={flow} issues={[]} selection={selected ? { kind: "node", id: selected } : undefined} flowIds={[]} updateFlow={updateFlow} updateNode={updateNode} updateEdge={noop} onSelect={noop} onClose={noop} />,
+  render = (flow, selected, issues = []) => act(async () => root.render(
+    <Inspector flow={flow} issues={issues} selection={selected ? { kind: "node", id: selected } : undefined} flowIds={[]} updateFlow={updateFlow} updateNode={updateNode} updateEdge={noop} onSelect={noop} onClose={noop} />,
   ))
   unmount = () => {
     act(() => root.unmount())
@@ -112,6 +112,14 @@ describe("a store Node's undo", () => {
     expect(key.value).toBe("number")
     await act(async () => EditorView.findFromDOM(section().querySelector<HTMLElement>(".cm-content[aria-label='Value 1']")!)!.dispatch({ changes: { from: 0, to: 1, insert: "2" } }))
     expect(updateNode).toHaveBeenLastCalledWith("pr", { undo: { op: "reopen", args: { number: "2" } } })
+  })
+
+  it("opens to show an issue with the undo, which folded would hide", async () => {
+    const message = 'github has no op "reopen"; it has: openPullRequest, closePullRequest, comment'
+    await render(flowWith({ ...pr, undo: { op: "reopen", args: {} } } as FlowNode), "pr", [{ path: "nodes.pr.undo.op", message }])
+
+    expect(section().open).toBe(true)
+    expect(section().querySelector("[role=alert]")!.textContent).toBe(message)
   })
 
   it("clears the undo", async () => {
