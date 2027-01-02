@@ -1,6 +1,6 @@
 import { Spline } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
-import { Edge, FAILURE_OUTPUT, isFailure, manualInputs, RUN_SOURCE, providerOf, ScriptNode, type Flow, type FlowEdge, type FlowNode, type Issue, type SubflowOutput } from "@fl0/graph"
+import { Edge, FAILURE_OUTPUT, isFailure, manualInputs, RUN_SOURCE, providerOf, ScriptNode, type Flow, type FlowEdge, type FlowNode, type FlowNote, type Issue, type SubflowOutput } from "@fl0/graph"
 import { adapterPatch, choicesFor, inputSchemaOf } from "../lib/adapterForm.ts"
 import { api } from "../lib/api.ts"
 import { useCatalog } from "../lib/catalog.ts"
@@ -35,8 +35,9 @@ import { SubflowNodeFields } from "./SubflowNodeFields.tsx"
 import { SubflowOutputs } from "./SubflowOutputs.tsx"
 import { TriggerQueue } from "./TriggerQueue.tsx"
 import { NodeIcon } from "../nodes/icons.tsx"
+import { NoteInspector } from "./NoteInspector.tsx"
 
-export type Selection = { kind: "node" | "edge"; id: string }
+export type Selection = { kind: "node" | "edge" | "note"; id: string }
 
 type Props = {
   flow: Flow
@@ -53,13 +54,14 @@ type Props = {
   updateFlow(patch: FlowPatch): void
   updateNode(id: string, patch: Partial<FlowNode>): void
   updateEdge(id: string, patch: Partial<FlowEdge>): void
+  updateNote?(id: string, patch: Partial<FlowNote>): void
   onSelect(selection: Selection): void
   onClose(): void
 }
 
 type Tab = "config" | "output" | "run"
 
-export function Inspector({ flow, issues, selection, flowIds, flows = [], restoredFrom, updateFlow, updateNode, updateEdge, onSelect, onClose }: Props) {
+export function Inspector({ flow, issues, selection, flowIds, flows = [], restoredFrom, updateFlow, updateNode, updateEdge, updateNote = () => {}, onSelect, onClose }: Props) {
   const [tab, setTab] = useState<Tab>("config")
   // Kept per open Inspector, so outputs set aside in one draft never reach another.
   const setAside = useRef(new Map<string, SubflowOutput[]>())
@@ -72,6 +74,11 @@ export function Inspector({ flow, issues, selection, flowIds, flows = [], restor
   const plainFlows = flows.filter(f => f.ok && f.kind !== "subflow" && f.id !== flow.id)
 
   if (!selection) return <FlowInspector tab={tab === "run" ? "run" : "config"} setTab={setTab} setAside={setAside.current} flow={flow} flowIds={flowIds} issues={flowIssues(issues)} update={updateFlow} subflows={subflows} onSelect={onSelect} restoredFrom={restoredFrom} onClose={onClose} />
+
+  if (selection.kind === "note") {
+    const note = flow.notes?.find(n => n.id === selection.id)
+    return note ? <NoteInspector flow={flow} note={note} update={updateNote} onClose={onClose} /> : null
+  }
 
   const list = selection.kind === "node" ? flow.nodes : flow.edges
   const index = list.findIndex(item => item.id === selection.id)

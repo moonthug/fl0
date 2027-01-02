@@ -1,6 +1,6 @@
 import type { DiffState } from "./versions.ts"
 import { MarkerType, type Edge, type Node } from "@xyflow/react"
-import { IN_PORT, isSwitch, portsOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type PortKind, type SubflowOutput } from "@fl0/graph"
+import { IN_PORT, isSwitch, portsOf, RUN_SOURCE, type Flow, type FlowEdge, type FlowNode, type FlowNote, type PortKind, type SubflowOutput } from "@fl0/graph"
 import { BEND_RADIUS } from "../edges/bendPath.ts"
 import { backRoutes } from "../edges/backRoute.ts"
 import type { Point } from "../edges/bendPath.ts"
@@ -33,7 +33,26 @@ export function outputsCard(flow: Flow, sizeOf: (n: FlowNode) => Size = estimate
 }
 // The marker the run's failure edge leaves from: not a node of the Flow, so it can't be moved, selected or deleted.
 export type RunNode = Node<Record<string, never>, "run">
-export type CanvasNode = StepNode | RunNode | OutputsNode
+// A note of the Flow, drawn behind its Nodes; its id is prefixed so it can't clash with a Node's.
+export type NoteNode = Node<{ note: FlowNote; readOnly?: boolean }, "note">
+export type CanvasNode = StepNode | RunNode | OutputsNode | NoteNode
+
+export const NOTE_PREFIX = "note:"
+export const noteNodeId = (id: string) => `${NOTE_PREFIX}${id}`
+export const noteIdOf = (canvasId: string): string | undefined => (canvasId.startsWith(NOTE_PREFIX) ? canvasId.slice(NOTE_PREFIX.length) : undefined)
+
+// React Flow adds 1000 to a selected node's zIndex, so this keeps a selected note below Edges (0) and Nodes too.
+const NOTE_Z = -1001
+
+export function noteNode(note: FlowNote, readOnly = false): NoteNode {
+  const { x, y, width, height } = note
+
+  return {
+    id: noteNodeId(note.id), type: "note", position: { x, y }, width, height, style: { width, height }, zIndex: NOTE_Z, connectable: false,
+    data: { note, ...(readOnly && { readOnly }) },
+    ...(readOnly && { selectable: false, draggable: false, deletable: false, focusable: false }),
+  }
+}
 // `still` keeps its dots in place, for one a Run didn't take.
 // What an edge component reads: its bend points, its limit with the kind that colours the limit's chip, and a run edge's route.
 export type EdgeData = { points?: { x: number; y: number }[]; limit?: number; kind?: PortKind | "failure"; route?: RunRoute; still?: boolean }
@@ -60,6 +79,7 @@ export function toFlow(
   flow: Flow,
   invalid?: IssueTargets,
   sizeOf: (node: FlowNode) => Size = estimatedSize,
+  { readOnly = false }: { readOnly?: boolean } = {},
 ): { nodes: CanvasNode[]; edges: Edge[] } {
   const byId = new Map(flow.nodes.map(n => [n.id, n]))
   // The run marker is no node of the Flow, so its edge never runs back.
@@ -100,7 +120,9 @@ export function toFlow(
     data: { node, invalid: invalid?.nodes.has(node.id) ?? false, ...(flow.kind === "subflow" && { subflow: true }), ...(limited.has(node.id) && { limited: limited.get(node.id) }) },
   }))
   const marker = flow.nodes.length ? runMarker(flow, sizeOf) : undefined
-  const nodes: CanvasNode[] = marker ? [...steps, marker] : steps
+  // First, so React Flow draws them before the Nodes they sit behind.
+  const notes = (flow.notes ?? []).map(n => noteNode(n, readOnly))
+  const nodes: CanvasNode[] = [...notes, ...steps, ...(marker ? [marker] : [])]
 
   // Under the Nodes it passes, as a line straight from the marker would cut through the ones beside the trigger.
   const routeOf = (edge: FlowEdge): RunRoute | undefined => {

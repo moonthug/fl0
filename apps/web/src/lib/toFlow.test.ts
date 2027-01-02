@@ -6,7 +6,8 @@ import { runPath, type RunRoute } from "../edges/runPath.ts"
 import { emptyFlow } from "./draft.ts"
 import { estimatedSize } from "./layout.ts"
 import { rise } from "../nodes/shapes.ts"
-import { ARROW, SELECTED_ARROW, TAKEN_ARROW, toFlow } from "./toFlow.ts"
+import { ARROW, noteIdOf, SELECTED_ARROW, TAKEN_ARROW, toFlow } from "./toFlow.ts"
+import { typeColor } from "./minimap.ts"
 
 const flow: Flow = {
   ...emptyFlow(),
@@ -404,5 +405,26 @@ describe("toFlow's failure edge on fl0-ticket-to-pr", () => {
 
     for (const b of passed.filter(b => looped.has(b.id))) expect(y).toBeGreaterThan(b.y + b.height + LOOP_DROP)
     expect(y - Math.max(...passed.map(b => b.y + b.height))).toBeLessThanOrEqual(LOOP_DROP + 16)
+  })
+})
+
+describe("notes on the canvas", () => {
+  const noted: Flow = { ...flow, notes: [{ id: "a", x: 10, y: 20, width: 480, height: 240, text: "# Why", color: "blue" }] }
+
+  it("draws each note as a note node, before the Nodes and below the Edges, at its place and size", () => {
+    const { nodes } = toFlow(noted)
+    expect(nodes[0]).toMatchObject({ id: "note:a", type: "note", position: { x: 10, y: 20 }, width: 480, height: 240, zIndex: -1001, connectable: false, data: { note: noted.notes![0] } })
+    expect(nodes.findIndex(n => n.id === "a")).toBeGreaterThan(0)
+    expect(noteIdOf("note:a")).toBe("a")
+    expect(noteIdOf("a")).toBeUndefined()
+  })
+
+  it("can't be selected or dragged on a read-only canvas", () => {
+    expect(toFlow(noted, undefined, undefined, { readOnly: true }).nodes[0]).toMatchObject({ selectable: false, draggable: false, data: { readOnly: true } })
+  })
+
+  it("is left out of the minimap", () => {
+    const note = toFlow(noted).nodes[0]!
+    expect(typeColor(note)).toBe("transparent")
   })
 })

@@ -17,7 +17,7 @@ const onAdd = vi.fn()
 function mount() {
   host = document.createElement("div")
   root = createRoot(host)
-  act(() => root.render(<Palette onAdd={onAdd} />))
+  act(() => root.render(<Palette onAdd={onAdd} onAddNote={() => {}} />))
 }
 
 beforeEach(() => {
@@ -27,7 +27,7 @@ beforeEach(() => {
 afterEach(() => act(() => root.unmount()))
 
 const toggle = () => act(() => host.querySelector<HTMLElement>("button[aria-expanded]")!.click())
-const nodes = () => [...host.querySelectorAll<HTMLElement>("button[draggable=true]")]
+const nodes = () => [...host.querySelectorAll<HTMLElement>("button[draggable=true][aria-label$=' node']")]
 
 it("shrinks to icons that still drag and add, and stays shrunk on the next visit", () => {
   expect(host.textContent).toContain("Claude works a prompt")

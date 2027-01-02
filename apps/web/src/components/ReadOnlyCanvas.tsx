@@ -9,10 +9,11 @@ import { BendEdge, SmoothBendableEdge } from "../edges/BendEdge.tsx"
 import { LoopEdge } from "../edges/LoopEdge.tsx"
 import { RunEdge } from "../edges/RunEdge.tsx"
 import { NodeCard } from "../nodes/NodeCard.tsx"
+import { NoteCard } from "../nodes/NoteCard.tsx"
 import { RunMarker } from "../nodes/RunMarker.tsx"
 
 // The editor's own, so a Flow is drawn as it is edited; with no EdgeEditingContext here, the edges offer no bend handles.
-const nodeTypes = { step: NodeCard, run: RunMarker }
+const nodeTypes = { step: NodeCard, run: RunMarker, note: NoteCard }
 const edgeTypes = { loop: LoopEdge, bend: BendEdge, run: RunEdge, smoothstep: SmoothBendableEdge }
 
 // A stacked compare pane is short, so the compact fit leaves room for every Node; xyflow reads a bare number as pixels.
@@ -55,7 +56,7 @@ export function ReadOnlyCanvas({ flow, decorate, picked, onPick, nodeColor, view
   }, [compact, flow, measured])
 
   const view = useMemo(() => {
-    const { nodes, edges } = toFlow(flow, undefined, n => measured.get(n.id) ?? estimatedSize(n))
+    const { nodes, edges } = toFlow(flow, undefined, n => measured.get(n.id) ?? estimatedSize(n), { readOnly: true })
     const drawn = { nodes: nodes.map((n): CanvasNode => ({ ...n, selected: n.id === picked, measured: measured.get(n.id) })), edges }
 
     return decorate ? decorate(drawn) : drawn

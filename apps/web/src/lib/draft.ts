@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { FLOW_FORMAT, IN_PORT, isSwitch, Node, portsOf, RUN_SOURCE, type Flow, type FlowEdge as Edge, type FlowNode, type NodeType } from "@fl0/graph"
+import { FLOW_FORMAT, IN_PORT, isSwitch, Node, portsOf, RUN_SOURCE, type Flow, type FlowEdge as Edge, type FlowNode, type FlowNote, type NodeType } from "@fl0/graph"
 import { portOfHandle } from "./ports.ts"
 import { typeName } from "../nodes/typeName.ts"
 
@@ -73,6 +73,39 @@ export function newEdge(flow: Flow, from: string, to: string, handle?: string | 
   const chosen = ports.some(p => p.id === port) ? port! : ports[0]!.id
 
   return { ...edge(chosen), ...(BRANCH_LABELLED.includes(source.type) && !isSwitch(source) && { label: chosen }) }
+}
+
+export const NOTE_SIZE = { width: 320, height: 200 }
+export const NOTE_PLACEHOLDER = "## Note\n\nWrite markdown here."
+
+// A yellow note at (x, y), with an id no note in `flow` has; a note may share a Node's id, as the canvas prefixes it.
+export function newNote(flow: Flow, x: number, y: number): FlowNote {
+  return { id: uniqueId("note", (flow.notes ?? []).map(n => n.id)), x: Math.round(x), y: Math.round(y), ...NOTE_SIZE, text: NOTE_PLACEHOLDER, color: "yellow" }
+}
+
+export function addNote(flow: Flow, note: FlowNote): Flow {
+  return { ...flow, notes: [...(flow.notes ?? []).filter(n => n.id !== note.id), note] }
+}
+
+export function updateNote(flow: Flow, id: string, patch: Partial<Omit<FlowNote, "id">>): Flow {
+  const note = flow.notes?.find(n => n.id === id)
+  if (!note || Object.entries(patch).every(([k, v]) => note[k as keyof FlowNote] === v)) return flow
+
+  return { ...flow, notes: flow.notes!.map(n => (n.id === id ? { ...n, ...patch } : n)) }
+}
+
+export const moveNote = (flow: Flow, id: string, x: number, y: number): Flow => updateNote(flow, id, { x, y })
+
+export const resizeNote = (flow: Flow, id: string, box: { x: number; y: number; width: number; height: number }): Flow => updateNote(flow, id, box)
+
+// The last note removed takes `notes` with it, so a saved file without notes stays as it was.
+export function removeNotes(flow: Flow, ids: string[]): Flow {
+  const gone = new Set(ids)
+  if (!flow.notes?.some(n => gone.has(n.id))) return flow
+  const { notes, ...rest } = flow
+  const kept = notes.filter(n => !gone.has(n.id))
+
+  return kept.length ? { ...rest, notes: kept } : rest
 }
 
 export function addNode(flow: Flow, node: FlowNode): Flow {
@@ -310,7 +343,10 @@ export type FlowDraft = {
   canRedo: boolean
   addNode(node: FlowNode): void
   // Nodes and edges removed together, such as by the Delete key, are one undo step.
-  remove(nodeIds: string[], edgeIds: string[]): void
+  remove(nodeIds: string[], edgeIds: string[], noteIds?: string[]): void
+  addNote(note: FlowNote): void
+  // A text edit groups by note until endGroup, as an Inspector field does; `drag` joins the gesture's one step with every Node and note it moves.
+  updateNote(id: string, patch: Partial<Omit<FlowNote, "id">>, group?: "text" | "drag"): void
   connect(edge: Edge): void
   updateNode(id: string, patch: Partial<FlowNode>): void
   updateEdge(id: string, patch: Partial<Edge>): void
@@ -343,7 +379,9 @@ export function useFlowDraft(initial: Flow): FlowDraft {
 
     return {
       addNode: (node: FlowNode) => change(f => addNode(f, node)),
-      remove: (nodeIds: string[], edgeIds: string[]) => change(f => removeEdges(removeNodes(f, nodeIds), edgeIds)),
+      remove: (nodeIds: string[], edgeIds: string[], noteIds: string[] = []) => change(f => removeNotes(removeEdges(removeNodes(f, nodeIds), edgeIds), noteIds)),
+      addNote: (note: FlowNote) => change(f => addNote(f, note)),
+      updateNote: (id: string, patch: Partial<Omit<FlowNote, "id">>, group?: "text" | "drag") => change(f => updateNote(f, id, patch), group === "drag" ? "drag" : group && `note:${id}:${group}`),
       connect: (edge: Edge) => change(f => connect(f, edge)),
       updateNode: (id: string, patch: Partial<FlowNode>) => change(f => updateNode(f, id, patch), field("node", patch)),
       updateEdge: (id: string, patch: Partial<Edge>) => change(f => updateEdge(f, id, patch), field("edge", patch)),

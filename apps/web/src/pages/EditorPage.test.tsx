@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { ReactFlowProvider } from "@xyflow/react"
-import { act } from "react"
+import { act, type ReactNode } from "react"
 import { createRoot, type Root } from "react-dom/client"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { Flow } from "@fl0/graph"
@@ -28,15 +28,27 @@ vi.mock("../components/SaveButton.tsx", () => ({
 }))
 vi.mock("../components/VersionsView.tsx", () => ({ VersionsView: () => <div data-versions /> }))
 vi.mock("../components/Inspector.tsx", () => ({
-  // A click stands for its close button.
-  Inspector: (props: { selection?: { id: string }; onClose(): void }) => <div data-inspector={props.selection?.id ?? "flow"} onClick={props.onClose} />,
+  // A click stands for its close button; the chip stands for a note's red colour chip.
+  Inspector: (props: { selection?: { kind: string; id: string }; onClose(): void; updateNote?(id: string, patch: object): void }) => (
+    <div data-inspector={props.selection?.id ?? "flow"} data-kind={props.selection?.kind} onClick={props.onClose}>
+      {props.selection?.kind === "note" && <button type="button" data-red onClick={e => { e.stopPropagation(); props.updateNote?.(props.selection!.id, { color: "red" }) }} />}
+    </div>
+  ),
 }))
-vi.mock("../components/Palette.tsx", () => ({ Palette: () => null, NODE_DRAG_TYPE: "x" }))
-type CanvasProps = { nodes?: { id: string; measured?: unknown }[]; onNodesChange?(changes: { toArray(): unknown[] }): void; onPaneClick?(): void; onNodeClick?(e: unknown, node: { id: string }): void }
+vi.mock("../components/Palette.tsx", () => ({ Palette: (props: { onAddNote(): void }) => <button type="button" data-add-note onClick={props.onAddNote} />, NODE_DRAG_TYPE: "x", NOTE_DRAG_TYPE: "y" }))
+type CanvasProps = {
+  nodes?: { id: string; type?: string; measured?: unknown; data?: unknown; selected?: boolean }[]
+  nodeTypes?: Record<string, (props: object) => ReactNode>
+  onNodesChange?(changes: { toArray(): unknown[] }): void
+  onDelete?(deleted: { nodes: { id: string }[]; edges: { id: string }[] }): void
+  onNodeDragStop?(): void
+  onPaneClick?(): void
+  onNodeClick?(e: unknown, node: { id: string }): void
+}
 // The props the canvas was last drawn with, so a test can check the nodes it is given.
 const canvas = vi.hoisted(() => ({ props: {} as CanvasProps }))
 // The canvas needs a real layout engine; what it is given is checked through the page around it.
-vi.mock("@xyflow/react", async original => ({ ...(await original<typeof import("@xyflow/react")>()), ReactFlow: (props: CanvasProps) => (canvas.props = props) && <div data-canvas><i data-pane onClick={props.onPaneClick} /><i data-node onClick={() => props.onNodeClick?.(undefined, { id: "n" })} /><i data-outputs-card onClick={() => props.onNodeClick?.(undefined, { id: "__outputs" })} /></div>, Background: () => null, Controls: () => null, MiniMap: () => null }))
+vi.mock("@xyflow/react", async original => ({ ...(await original<typeof import("@xyflow/react")>()), ReactFlow: (props: CanvasProps) => (canvas.props = props) && <div data-canvas><i data-pane onClick={props.onPaneClick} /><i data-node onClick={() => props.onNodeClick?.(undefined, { id: "n" })} /><i data-outputs-card onClick={() => props.onNodeClick?.(undefined, { id: "__outputs" })} />{props.nodes?.filter(n => n.type === "note").map(n => { const Note = props.nodeTypes!.note!; return <Note key={n.id} {...n} /> })}</div>, Background: () => null, Controls: () => null, MiniMap: () => null }))
 
 describe("EditorPage", () => {
   let host: HTMLElement
@@ -278,5 +290,136 @@ describe("EditorPage", () => {
     await press("v")
     expect(viewTab("Canvas").getAttribute("aria-selected")).toBe("true")
     expect(host.querySelector("[aria-label=Draft]")!.textContent).toContain("Unsaved")
+  })
+
+  describe("notes", () => {
+    const notes = () => canvas.props.nodes!.filter(n => n.type === "note")
+    const noteOf = () => (notes()[0]?.data as { note: { id: string; width: number; height: number; x: number; y: number; text: string; color?: string } } | undefined)?.note
+    const change = (...changes: object[]) => act(async () => canvas.props.onNodesChange!({ toArray: () => changes }))
+    const key = (k: string, shift = false) => act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: k, metaKey: true, shiftKey: shift, bubbles: true })) })
+    const addNote = async () => {
+      await show("a")
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-add-note]")!.click())
+    }
+
+    it("adds a yellow note from the Palette, which undo takes away again", async () => {
+      await addNote()
+      expect(noteOf()).toMatchObject({ id: "note", width: 320, height: 200, color: "yellow" })
+      expect(canvas.props.nodes![0]!.id).toBe("note:note")
+      expect(host.querySelector("[data-inspector]")!.getAttribute("data-kind")).toBe("note")
+      await key("z")
+      expect(notes()).toEqual([])
+      await key("z", true)
+      expect(noteOf()).toBeDefined()
+    })
+
+    it("resizes from an edge as one step, moving it when the left edge moves", async () => {
+      await addNote()
+      const { x } = noteOf()!
+      await change({ type: "position", id: "note:note", position: { x: x - 100, y: 0 } }, { type: "dimensions", id: "note:note", dimensions: { width: 420, height: 200 }, resizing: true })
+      await change({ type: "dimensions", id: "note:note", dimensions: { width: 660, height: 270 }, resizing: true })
+      await change({ type: "dimensions", id: "note:note", dimensions: { width: 660, height: 270 }, resizing: false })
+      expect(noteOf()).toMatchObject({ width: 660, height: 270, x: x - 100 })
+      await key("z")
+      expect(noteOf()).toMatchObject({ width: 320, height: 200, x })
+    })
+
+    it("moves a note by drag, snapped, as one step that leaves the Nodes alone", async () => {
+      await addNote()
+      await change({ type: "position", id: "note:note", position: { x: 101, y: 50 }, dragging: true })
+      await change({ type: "position", id: "note:note", position: { x: 203, y: 97 }, dragging: true })
+      await act(async () => canvas.props.onNodeDragStop!())
+      expect(noteOf()).toMatchObject({ x: 208, y: 96 })
+      await key("z")
+      expect(noteOf()!.x).not.toBe(208)
+    })
+
+    it("keeps the opposite edge fixed when the left edge moves off the grid, through undo and redo", async () => {
+      await addNote()
+      const { x, y, width } = noteOf()!
+      await change({ type: "position", id: "note:note", position: { x: x + 5, y }, dragging: false }, { type: "dimensions", id: "note:note", dimensions: { width: width - 5, height: 200 }, resizing: true })
+      await change({ type: "dimensions", id: "note:note", dimensions: { width: width - 5, height: 200 }, resizing: false })
+      expect(noteOf()).toMatchObject({ x: x + 5, width: width - 5 })
+      await key("z")
+      expect(noteOf()).toMatchObject({ x, width })
+      await key("z", true)
+      expect(noteOf()!.x + noteOf()!.width).toBe(x + width)
+    })
+
+    it("makes each arrow-key nudge its own step, apart from a later drag", async () => {
+      await addNote()
+      const { x, y } = noteOf()!
+      await change({ type: "position", id: "note:note", position: { x: x + 16, y }, dragging: false })
+      await change({ type: "position", id: "note:note", position: { x: x + 32, y }, dragging: false })
+      await change({ type: "position", id: "note:note", position: { x: x + 96, y }, dragging: true })
+      await act(async () => canvas.props.onNodeDragStop!())
+      expect(noteOf()!.x).toBe(x + 96)
+      await key("z")
+      expect(noteOf()!.x).toBe(x + 32)
+      await key("z")
+      expect(noteOf()!.x).toBe(x + 16)
+    })
+
+    it("drops the empty-canvas prompt once a Flow has a note", async () => {
+      await show("a")
+      expect(host.textContent).toContain("Drag a trigger from the palette to start.")
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-add-note]")!.click())
+      expect(host.textContent).not.toContain("Drag a trigger from the palette to start.")
+    })
+
+    it("moves two selected notes in one drag as one undo step", async () => {
+      await addNote()
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-add-note]")!.click())
+      const start = notes().map(n => (n.data as { note: { id: string; x: number; y: number } }).note)
+      for (const step of [16, 32, 48]) {
+        await change(...start.map(n => ({ type: "position", id: `note:${n.id}`, position: { x: n.x + step, y: n.y }, dragging: true })))
+      }
+      await act(async () => canvas.props.onNodeDragStop!())
+      expect(notes().map(n => (n.data as { note: { x: number } }).note.x)).toEqual(start.map(n => n.x + 48))
+      await key("z")
+      expect(notes().map(n => (n.data as { note: { x: number; y: number } }).note)).toEqual(start)
+    })
+
+    it("edits the text in place as one undo step, which redo puts back", async () => {
+      await addNote()
+      const before = noteOf()!.text
+      await act(async () => host.querySelector("[data-note]")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
+      const area = host.querySelector("textarea")!
+      for (const text of ["# T", "# Ti", "# Title\n\n- a"]) {
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, text)
+          area.dispatchEvent(new Event("input", { bubbles: true }))
+        })
+      }
+      await act(async () => area.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
+      expect(noteOf()!.text).toBe("# Title\n\n- a")
+      await key("z")
+      expect(noteOf()!.text).toBe(before)
+      await key("z", true)
+      expect(noteOf()!.text).toBe("# Title\n\n- a")
+    })
+
+    it("removes a selected note with Delete, as one step", async () => {
+      await addNote()
+      await act(async () => canvas.props.onDelete!({ nodes: [{ id: "note:note" }], edges: [] }))
+      expect(notes()).toEqual([])
+      await key("z")
+      expect(notes()).toHaveLength(1)
+    })
+
+    it("colours a note from the Inspector's chips, which undo restores", async () => {
+      await addNote()
+      await act(async () => host.querySelector<HTMLButtonElement>("[data-red]")!.click())
+      expect(noteOf()!.color).toBe("red")
+      await key("z")
+      expect(noteOf()!.color).toBe("yellow")
+    })
+
+    it("opens the Inspector on a note when it is clicked", async () => {
+      await addNote()
+      await act(async () => canvas.props.onPaneClick!())
+      await act(async () => canvas.props.onNodeClick!(undefined, { id: "note:note" }))
+      expect(host.querySelector("[data-inspector]")!.getAttribute("data-inspector")).toBe("note")
+    })
   })
 })

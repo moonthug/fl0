@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { markdownBlocks, markdownSpans } from "./markdown.ts"
+import { markdownBlocks, markdownMarks, markdownSpans } from "./markdown.ts"
 
 describe("markdownSpans", () => {
   it("reads bold, italic and code, and leaves the rest as text", () => {
@@ -44,5 +44,30 @@ describe("markdownBlocks", () => {
 
   it("keeps an unclosed code fence's text, so a cut message still reads", () => {
     expect(markdownBlocks("```\nhalf")).toEqual([{ kind: "code", text: "half" }])
+  })
+})
+
+describe("links", () => {
+  it("reads a link's text and an http, https or mailto address", () => {
+    expect(markdownSpans("See [the ADR](https://x.dev/adr) or [mail](mailto:a@b.c).")).toEqual([
+      { kind: "text", text: "See " },
+      { kind: "link", text: "the ADR", href: "https://x.dev/adr" },
+      { kind: "text", text: " or " },
+      { kind: "link", text: "mail", href: "mailto:a@b.c" },
+      { kind: "text", text: "." },
+    ])
+  })
+
+  it("keeps a link to any other scheme as plain text, and HTML as text", () => {
+    expect(markdownSpans("[x](javascript:alert(1)) <b>hi</b>")).toEqual([{ kind: "text", text: "[x](javascript:alert(1)) <b>hi</b>" }])
+  })
+})
+
+describe("markdownMarks", () => {
+  it("splits raw markdown into its marks and its text, losing nothing", () => {
+    const text = "# Plan\n- **one** and `x`\n1. [doc](https://x.dev)"
+    const parts = markdownMarks(text)
+    expect(parts.map(p => p.text).join("")).toBe(text)
+    expect(parts.filter(p => p.mark).map(p => p.text)).toEqual(["#", "-", "**", "**", "`", "`", "1.", "[", "](https://x.dev)"])
   })
 })

@@ -6,7 +6,7 @@ import { bar, contains, lid, SHAPES } from "../nodes/shapes.ts"
 import { typeName } from "../nodes/typeName.ts"
 import { CHIP, chipBox, chipOf, MINI_CORNER, Palette, SHAPE, STROKE, strokeOf } from "./Palette.tsx"
 
-const markup = renderToStaticMarkup(createElement(Palette, { onAdd: () => {} }))
+const markup = renderToStaticMarkup(createElement(Palette, { onAdd: () => {}, onAddNote: () => {} }))
 
 // One row's button, from its opening tag to its close.
 function row(type: string): string {
@@ -55,8 +55,8 @@ describe("Palette chip geometry", () => {
 })
 
 describe("Palette rows", () => {
-  it("names each type with a capital letter", () => {
-    expect([...markup.matchAll(/font-semibold">([^<]+)</g)].map(m => m[1])).toEqual(["Trigger", "Agent", "Script", "Gate", "Decision", "Store", "Human", "Subflow", "End"])
+  it("names each type, and the note, with a capital letter", () => {
+    expect([...markup.matchAll(/font-semibold">([^<]+)</g)].map(m => m[1])).toEqual(["Trigger", "Agent", "Script", "Gate", "Decision", "Store", "Human", "Subflow", "End", "Note"])
   })
 
   it.each(NODE_TYPES)("%s draws its icon in a chip of its hue inside the shape, not beside the name", type => {
@@ -114,5 +114,12 @@ describe("Palette's End entry", () => {
   it("adds an End, which closes a branch", () => {
     expect(NODE_TYPES).toContain("end")
     expect(row("end")).toContain("Closes a branch")
+  })
+})
+
+describe("the Palette's note", () => {
+  it("offers a Note row under Notes, with a folded card glyph", () => {
+    expect(markup).toContain('aria-label="Add note"')
+    expect(markup).toContain(">Notes<")
   })
 })
