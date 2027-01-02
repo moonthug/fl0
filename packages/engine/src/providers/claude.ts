@@ -55,7 +55,7 @@ export class ClaudeRunner implements AgentRunner {
 
   private hooks(req: RunnerRequest): Options["hooks"] {
     const guard = new Guard(req.policy, req.cwd, { shared: req.shared })
-    const pre = [signalsHook(req.cwd), guard.hook(), new ReadScope(req.cwd).hook()]
+    const pre = [signalsHook(req.cwd, {}, { shared: req.shared }), guard.hook(), new ReadScope(req.cwd).hook()]
 
     return req.shared ? { PreToolUse: pre } : { PreToolUse: pre, PostToolUse: [guard.afterBash()] }
   }

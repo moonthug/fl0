@@ -16,8 +16,7 @@ export type CodexProcess = { lines: AsyncIterable<string>; kill(): void; exited:
 export type SpawnCodex = (args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => CodexProcess
 
 export type SandboxMode = "read-only" | "workspace-write"
-// Whether a command in Codex's sandbox is kept from signalling processes outside it, such as the fl0 running the Run.
-// true: the sandbox keeps signals in; false: it lets them out; failed: the probe couldn't tell.
+// Whether Codex's sandbox keeps a command from signalling processes outside it, such as the fl0 running the Run; failed: the probe couldn't tell.
 export type SignalProbe = boolean | { failed: string }
 export type ContainsSignals = (mode: SandboxMode, env: NodeJS.ProcessEnv) => Promise<SignalProbe>
 
@@ -114,8 +113,7 @@ export class ChatGptRunner implements AgentRunner {
     const writes = tools.has("Edit") || tools.has("Write")
     const env: NodeJS.ProcessEnv = { ...own, CODEX_HOME: home, ...(apiKey ? { CODEX_API_KEY: apiKey } : {}) }
 
-    // Codex runs commands itself and reports them only as they start, so only its sandbox can refuse a signal before it is sent.
-    // A reader may run only commands that read, which the check on each event already limits, so only a Node with Bash needs a sandbox that contains signals (ADR 0037).
+    // Codex reports a command only once it starts, so for a Node with Bash only its sandbox can refuse a signal in time (ADR 0037).
     const probe = tools.has("Bash") ? await this.containsSignals(writes ? "workspace-write" : "read-only", env) : true
     if (typeof probe === "object") {
       return { kind: "failed", reason: `agent stopped: fl0 couldn't check that Codex's sandbox keeps a command's signals inside it (${probe.failed}), so it won't start a ChatGPT Node with Bash. Check \`codex sandbox\` works, then retry.`, cause: "agent:tool_denied" }
@@ -151,7 +149,7 @@ export class ChatGptRunner implements AgentRunner {
         const item = event.item
         if (!item) continue
         // Enforced on the event as well as by the sandbox, so a reader stops at its first attempt rather than finishing a run it shouldn't have.
-        const denied = this.denied(item, tools, writes, req.cwd)
+        const denied = this.denied(item, tools, writes, req)
         if (denied) {
           proc.kill()
 
@@ -211,11 +209,11 @@ export class ChatGptRunner implements AgentRunner {
     ]
   }
 
-  private denied(item: Item, tools: Set<string>, writes: boolean, cwd: string): string | undefined {
+  private denied(item: Item, tools: Set<string>, writes: boolean, req: Pick<RunnerRequest, "cwd" | "shared">): string | undefined {
     if (item.type === "file_change" && !writes) return `it may not write files, and tried to change ${(item.changes ?? []).map(c => c.path).join(", ")}`
     if (item.type === "command_execution") {
       // The sandbox has already refused a signal outside it; this stops the Run that tried, and names why. It reads only the text: a process the agent stopped is gone by now.
-      const verdict = checkSignals(unwrap(item.command ?? "") ?? unquoted(item.command ?? ""), cwd, {}, { live: false })
+      const verdict = checkSignals(unwrap(item.command ?? "") ?? unquoted(item.command ?? ""), req.cwd, {}, { live: false, shared: req.shared })
       if (!verdict.allowed) return verdict.reason
     }
     if (item.type === "command_execution" && !tools.has("Bash")) {

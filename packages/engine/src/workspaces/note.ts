@@ -58,9 +58,9 @@ export const PROCESS_RULE = [
   "- Never run `fl0 down` or `fl0 stop` outside your own working directory.",
 ].join("\n")
 
-// A Node's prompt with the engine's standing rules after it. The worktree note goes only in a folder the Run owns, as a person's own folder is theirs to rebase.
-// runsCommands: whether the agent can run a command whatever its tools say, as a Codex agent always can.
+// A Node's prompt with the engine's standing rules after it; runsCommands is for an agent that can run a command whatever its tools say, as Codex can.
 export async function withWorkspaceNote(req: { prompt: string; cwd: string; shared?: boolean; tools?: string[]; runsCommands?: boolean }): Promise<string> {
+  // A person's own folder is theirs to rebase, so the worktree note goes only in one the Run owns.
   const note = req.shared ? "" : await workspaceNote(req.cwd)
   const rules = [note, req.runsCommands || req.tools?.includes("Bash") ? PROCESS_RULE : ""].filter(Boolean)
 

@@ -46,11 +46,21 @@ const BY_NAME = new Set(["pkill", "killall", "kill-port", "fkill", "fkill-cli"])
 const FIND_EXEC = new Set(["-exec", "-execdir", "-ok", "-okdir"])
 const XARGS_WITH_VALUE = new Set(["-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a"])
 
-// from: the folder the command starts in, the workspace unless a shell it runs has changed it. live: false checks only what the text shows, for a command already run.
-// trusted: variables already known to hold a pid this shell started, for a command it runs later, such as a trap's.
-export type CheckOptions = { from?: string; live?: boolean; trusted?: ReadonlySet<string> }
+// Finding processes by name, port or listing: a pid read from one is a kill by pattern, however it reaches kill.
+const LOOKUP = /\b(pgrep|pidof|PPID)\b|\blsof\b[^|;&\n]*\s-\w*t|\bps\s+-?\w*[aAex]/
 
-// Refuses a command that would signal a process this agent didn't start; runs whatever the Flow's guard policy says, as an agent shares the machine with the fl0 running it.
+export type CheckOptions = {
+  // The folder the command starts in: the workspace, unless a shell it runs has changed it.
+  from?: string
+  // false checks only what the text shows, for a command already run.
+  live?: boolean
+  // A person's own folder, where the fl0 recorded in it is theirs; in a worktree the Run owns, it is the agent's.
+  shared?: boolean
+  // Set when an earlier part of the command looked processes up, so a variable it runs kill on may hold what it found.
+  lookedUp?: boolean
+}
+
+// Refuses a command that would stop fl0 by accident (ADR 0037); it reads the command's text, so it is no barrier to an agent set on getting round it.
 export function checkSignals(text: string, workspace: string, host: Partial<Host> = {}, options: CheckOptions = {}): Verdict {
   // The shell drops a backslash-newline before it reads words, so `pk\\<newline>ill` is pkill.
   const command = withoutHeredocBodies(text.replace(/\\\n/g, ""))
@@ -63,39 +73,16 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
     return !rel.startsWith("..") && !isAbsolute(rel)
   }
   let dir: string | undefined = options.from === undefined ? home : real(options.from)
-  // Variables holding the pid of a process this command started (`PID=$!`), which kill may name as it names $! itself.
-  const started = new Set<string>(options.trusted)
-  // How deep in subshells each trusted variable was set: it is forgotten once that subshell closes.
-  const depthOf = new Map<string, number>()
-  let open = 0
-  for (const { words, raw, after, depth, end } of segments(command)) {
-    for (const [name, at] of depthOf) if (at > open) (started.delete(name), depthOf.delete(name))
-    open = end
-    // An assignment after && or ||, or in a pipeline, may not run in this shell, so it isn't trusted to hold $!.
-    const sure = after !== "&&" && after !== "||" && after !== "|"
-    // `pid='$!'` holds the text $!, not a pid, so only an unquoted or double-quoted $! counts.
-    const holdsPid = (name: string) => new RegExp(`(^|[\\s(])${name}=("?)\\$(!|\\{!\\})\\2(?=[\\s;)]|$)`).test(raw)
-    for (const word of words) {
-      const assigned = word.match(/^([A-Za-z_]\w*)=(.*)$/s)
-      if (!assigned) break
-      if (sure && (assigned[2] === "$!" || assigned[2] === "${!}") && holdsPid(assigned[1]!)) (started.add(assigned[1]!), depthOf.set(assigned[1]!, depth))
-      else started.delete(assigned[1]!)
-    }
+  let lookedUp = options.lookedUp ?? false
+  for (const { words, raw } of segments(command)) {
+    lookedUp ||= LOOKUP.test(raw)
+    const nested = { ...options, lookedUp }
     const at = runnerCommand(words, commandStart(words))
     const head = words[at] === undefined ? "" : basename(words[at]!)
     const args = words.slice(at + 1)
-    // Any other command naming the variable, such as `read PID`, `export PID=…` or `for PID in`, may change it, so it is no longer trusted unless set to $! again.
-    if (head !== "kill") {
-      for (const word of args) {
-        const name = word.match(/^([A-Za-z_]\w*)(=|$)/s)?.[1]
-        if (name === undefined || !started.has(name) && !/=\$(!|\{!\})$/.test(word)) continue
-        if (sure && /^[A-Za-z_]\w*=\$(!|\{!\})$/.test(word) && holdsPid(name)) (started.add(name), depthOf.set(name, depth))
-        else started.delete(name)
-      }
-    }
     // What $( ) and backticks run is a command of its own, run in the folder the shell is in by then.
     for (const inner of substitutions(raw)) {
-      const verdict = dir === undefined ? FL0_UNKNOWN_DIR(inner) : checkSignals(inner, workspace, host, { ...options, from: dir })
+      const verdict = dir === undefined ? FL0_UNKNOWN_DIR(inner) : checkSignals(inner, workspace, host, { ...nested, from: dir })
       if (!verdict.allowed) return verdict
     }
 
@@ -104,18 +91,18 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
       const flag = args.findIndex(a => /^-[a-z]*c[a-z]*$/.test(a))
       const script = flag >= 0 ? args[flag + 1] : undefined
       if (script !== undefined) {
-        const verdict = dir === undefined ? FL0_UNKNOWN_DIR(script) : checkSignals(script, workspace, host, { ...options, from: dir })
+        const verdict = dir === undefined ? FL0_UNKNOWN_DIR(script) : checkSignals(script, workspace, host, { ...nested, from: dir })
         if (!verdict.allowed) return verdict
       }
     } else if (head === "trap") {
       // trap's first argument is a command the shell runs later, often to clean up what the agent started.
       const rest = args[0] === "--" ? args.slice(1) : args
       if (rest[0] !== undefined && !rest[0].startsWith("-")) {
-        const verdict = dir === undefined ? FL0_UNKNOWN_DIR(rest[0]) : checkSignals(rest[0], workspace, host, { ...options, from: dir, trusted: started })
+        const verdict = dir === undefined ? FL0_UNKNOWN_DIR(rest[0]) : checkSignals(rest[0], workspace, host, { ...nested, from: dir })
         if (!verdict.allowed) return verdict
       }
     } else if (head === "eval") {
-      const verdict = dir === undefined ? FL0_UNKNOWN_DIR(args.join(" ")) : checkSignals(args.join(" "), workspace, host, { ...options, from: dir })
+      const verdict = dir === undefined ? FL0_UNKNOWN_DIR(args.join(" ")) : checkSignals(args.join(" "), workspace, host, { ...nested, from: dir })
       if (!verdict.allowed) return verdict
     } else if (head === "cd" || head === "pushd") {
       const to = args.find(a => !a.startsWith("-"))
@@ -130,7 +117,7 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
       // find runs the command after -exec or -execdir on each file it finds.
       for (let i = args.findIndex(a => FIND_EXEC.has(a)); i >= 0; i = args.findIndex((a, j) => j > i && FIND_EXEC.has(a))) {
         const end = args.findIndex((a, j) => j > i && (a === ";" || a === "+"))
-        const verdict = checkSignals(args.slice(i + 1, end < 0 ? undefined : end).join(" "), workspace, host, { ...options, from: dir ?? home })
+        const verdict = checkSignals(args.slice(i + 1, end < 0 ? undefined : end).join(" "), workspace, host, { ...nested, from: dir ?? home })
         if (!verdict.allowed) return verdict
       }
     } else if (head === "xargs") {
@@ -146,13 +133,12 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
         const script = flag >= 0 ? rest[flag + 1] : undefined
         if (script !== undefined) {
           if (segments(script).some(s => basename(s.words[runnerCommand(s.words, commandStart(s.words))] ?? "") === "kill")) return BY_PATTERN
-          const verdict = checkSignals(script, workspace, host, { ...options, from: dir ?? home })
+          const verdict = checkSignals(script, workspace, host, { ...nested, from: dir ?? home })
           if (!verdict.allowed) return verdict
         }
       }
     } else if (head === "kill") {
-      if (raw.includes("$(") || raw.includes("`")) return BY_PATTERN
-      const verdict = checkKill(args, options.live ?? true, machine, workspace, inside, started)
+      const verdict = checkKill(args, options, lookedUp, machine, workspace, inside)
       if (!verdict.allowed) return verdict
     } else {
       // fl0 takes --dir or -C on either side of its subcommand, so the subcommand is its first word that isn't an option or an option's value.
@@ -165,8 +151,8 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
         // fl0 acts on the nearest folder up with its config, which from a worktree without its own can be the person's checkout.
         const folder = at === undefined ? undefined : machine.configFolder(at)
         if (folder === undefined || !inside(folder)) return FL0_OUTSIDE
-        // In a person's own checkout the folder is inside the workspace, and its fl0 is the one running this Run.
-        const running = pidsIn(folder).filter(isAlive).filter(pid => !belowThisFl0(pid, machine))
+        // In a person's own checkout the folder is inside the workspace, and its fl0 can be the one running this Run.
+        const running = (options.shared ? pidsIn(folder) : []).filter(isAlive).filter(pid => !belowThisFl0(pid, machine))
         if (running.length) return refuse(`fl0 refuses \`fl0 ${sub}\` here: it would stop the fl0 up or fl0 watch running from ${folder} (pid ${running.join(", ")}), which this Run didn't start.`)
       }
     }
@@ -175,7 +161,9 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
   return allowed
 }
 
-function checkKill(args: string[], live: boolean, machine: Host, workspace: string, inside: (path: string | undefined) => boolean, started: Set<string>): Verdict {
+function checkKill(args: string[], { live = true, shared = false }: CheckOptions, lookedUp: boolean, machine: Host, workspace: string, inside: (path: string | undefined) => boolean): Verdict {
+  // A Run's worktree sits below the person's checkout, so only what is recorded above it is theirs.
+  const recorded = machine.fl0Pids(shared ? workspace : dirname(resolve(workspace)))
   const targets: string[] = []
   // kill takes one signal before its targets, so a second dash word such as the -1 in `kill -9 -1` is a target.
   let signal = false
@@ -193,17 +181,17 @@ function checkKill(args: string[], live: boolean, machine: Host, workspace: stri
 
   for (const target of targets) {
     if (target === "$!" || target === "${!}" || target.startsWith("%")) continue
-    const variable = target.match(/^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))$/)
-    if (variable && started.has((variable[1] ?? variable[2])!)) continue
-    // After the fact the sandbox has already refused a signal outside, and the variable can't be read back.
-    if (target.startsWith("$") && !live) continue
-    if (target.startsWith("$")) return refuse(`fl0 can't tell which process ${target} names, so it can't tell this Run started it; kill the pid itself.`)
+    // The pid in any other variable or substitution can't be seen, so it is refused only when it may have been looked up.
+    if (/^[$`]/.test(target)) {
+      if (lookedUp) return BY_PATTERN
+      continue
+    }
     if (target.startsWith("-") || target === "0") return BY_GROUP
     if (!/^\d+$/.test(target)) return BY_PATTERN
     if (!live) continue
     const pid = Number(target)
     if (pid === process.pid || pid === process.ppid) return refuse(`fl0 refuses to signal pid ${pid}: it is the fl0 running this Run.`)
-    if (startedByFl0(pid, machine, workspace)) return refuse(`fl0 refuses to signal pid ${pid}: it was started by fl0 up or fl0 watch, which this Run didn't start.`)
+    if (startedByFl0(pid, machine, recorded)) return refuse(`fl0 refuses to signal pid ${pid}: it was started by fl0 up or fl0 watch, which this Run didn't start.`)
     const cwd = machine.cwdOf(pid)
     if (cwd === undefined) return refuse(`fl0 can't tell where pid ${pid} runs, so it can't tell this Run started it.`)
     if (!inside(cwd)) return refuse(`fl0 refuses to signal pid ${pid}: it runs in ${cwd}, outside this Run's workspace, so this Run didn't start it.`)
@@ -213,8 +201,8 @@ function checkKill(args: string[], live: boolean, machine: Host, workspace: stri
 }
 
 // In a person's own checkout their fl0 runs from the workspace itself, so a pid is also refused when it, or a process above it, is one fl0 up or fl0 watch recorded. The walk stops at the fl0 running this agent: what is below it, the agent started.
-function startedByFl0(pid: number, machine: Host, workspace: string): boolean {
-  const listed = new Set(machine.fl0Pids(workspace))
+function startedByFl0(pid: number, machine: Host, recorded: number[]): boolean {
+  const listed = new Set(recorded)
   if (!listed.size) return false
   for (let at: number | undefined = pid, depth = 0; at !== undefined && at > 1 && depth < 64; at = machine.parentOf(at), depth++) {
     if (at === process.pid) return false
@@ -287,13 +275,11 @@ function belowThisFl0(pid: number, machine: Host): boolean {
 // A heredoc's body is text, not commands, so it is dropped; an unquoted one still runs its $( ), which are kept.
 function withoutHeredocBodies(command: string): string {
   const out: string[] = []
-  const pending: { word: string; tabs: boolean; quoted: boolean; shell: boolean }[] = []
+  const pending: { word: string; tabs: boolean; quoted: boolean }[] = []
   for (const line of command.split("\n")) {
     const doc = pending[0]
     if (doc) {
       if ((doc.tabs ? line.replace(/^\t+/, "") : line) === doc.word) pending.shift()
-      // A heredoc fed to a shell is its script, so its lines are commands.
-      else if (doc.shell) out.push(line)
       else if (!doc.quoted) out.push(...substitutions(line).map(inner => `: $(${inner})`))
       continue
     }
@@ -301,9 +287,7 @@ function withoutHeredocBodies(command: string): string {
     // A `<<EOF` inside a comment starts no heredoc.
     const code = line.replace(/(^|\s)#.*$/, "$1")
     for (const m of code.matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/g)) {
-      // Fed to a shell directly (`bash <<EOF`) or through a pipe (`cat <<EOF | bash`).
-      const shell = /(^|[\s;&|(])(\S*\/)?(sh|bash|zsh|dash|ksh)(\s[^<]*)?$/.test(code.slice(0, m.index)) || /\|\s*((\S*\/)?(sudo|env)\s+)*(\S*\/)?(sh|bash|zsh|dash|ksh)(\s|$)/.test(code.slice(m.index))
-      pending.push({ word: m[3]!, tabs: m[1] === "-", quoted: m[2] !== "", shell })
+      pending.push({ word: m[3]!, tabs: m[1] === "-", quoted: m[2] !== "" })
     }
   }
 
@@ -333,13 +317,13 @@ export function processCwd(pid: number): string | undefined {
 }
 
 // A PreToolUse hook that refuses such a Bash command before it runs; the refusal reaches the agent, and the Run's events, as an errored tool result.
-export function signalsHook(workspace: string, host: Partial<Host> = {}): HookCallbackMatcher {
+export function signalsHook(workspace: string, host: Partial<Host> = {}, options: Pick<CheckOptions, "shared"> = {}): HookCallbackMatcher {
   return {
     matcher: "Bash",
     hooks: [
       async input => {
         if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") return {}
-        const verdict = checkSignals(String((input.tool_input as { command?: unknown } | undefined)?.command ?? ""), workspace, host)
+        const verdict = checkSignals(String((input.tool_input as { command?: unknown } | undefined)?.command ?? ""), workspace, host, options)
 
         return verdict.allowed ? {} : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason } }
       },
@@ -434,9 +418,8 @@ function substitutions(command: string): string[] {
 }
 
 // Splits a command at ; & | and newlines outside quotes and $( ), into words with their quotes taken off.
-// depth: how many subshells its command runs in; end: how many are still open after it.
-function segments(command: string): { words: string[]; raw: string; after: string; depth: number; end: number }[] {
-  const out: { words: string[]; raw: string; after: string; depth: number; end: number }[] = []
+function segments(command: string): { words: string[]; raw: string }[] {
+  const out: { words: string[]; raw: string }[] = []
   let words: string[] = []
   let word: string | undefined
   let raw = ""
@@ -449,23 +432,17 @@ function segments(command: string): { words: string[]; raw: string; after: strin
     if (word !== undefined) {
       if (redirect) redirect = false
       else if (!quoted && REDIRECTION.test(word)) redirect = /^\d*(&?>>?|<<?<?|>&|<&|>\|)$/.test(word)
-      else (words.push(word), (first ??= subshells))
+      else words.push(word)
     }
     word = undefined
     quoted = false
   }
-  // The operator before the segment, so an assignment after && or || is known to be conditional.
-  let after = ""
   let subshells = 0
-  let first: number | undefined
-  const endSegment = (next: string) => {
+  const endSegment = () => {
     endWord()
-    if (words.length) out.push({ words, raw, after, depth: first ?? subshells, end: subshells })
-    // A line ending in && or | carries on to the next line.
-    if (words.length || !["&&", "||", "|"].includes(after)) after = next
+    if (words.length) out.push({ words, raw })
     words = []
     raw = ""
-    first = undefined
   }
 
   for (let i = 0; i < command.length; i++) {
@@ -473,9 +450,8 @@ function segments(command: string): { words: string[]; raw: string; after: strin
     // The & of `2>&1` and `&>file` belongs to the redirection, not a background job.
     const inRedirect = c === "&" && (/[<>]$/.test(word ?? "") || (word === undefined && command[i + 1] === ">"))
     if (depth === 0 && !backtick && /[;&|\n]/.test(c) && !inRedirect) {
-      const double = (c === "&" || c === "|") && command[i + 1] === c
-      endSegment(double ? c + c : c)
-      if (double) i++
+      endSegment()
+      if ((c === "&" || c === "|") && command[i + 1] === c) i++
       continue
     }
     raw += c
@@ -522,7 +498,7 @@ function segments(command: string): { words: string[]; raw: string; after: strin
       word = (word ?? "") + c
     }
   }
-  endSegment("")
+  endSegment()
 
   return out
 }

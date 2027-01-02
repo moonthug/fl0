@@ -61,8 +61,12 @@ describe("checkSignals", () => {
     ["find . -execdir killall node {} +"],
     [`pid=$PPID; kill "$pid"`],
     ["PID=$(pgrep node); kill $PID"],
+    ["PID=$(lsof -ti:3000); kill -9 $PID"],
+    ["kill $(lsof -t -i:3000)"],
+    ["kill $(ps aux | grep vite | awk '{print $2}')"],
+    ["pgrep node | while read p; do kill $p; done"],
+    ["PID=$(pgrep node); trap 'kill $PID' EXIT"],
     ["PID=$!; PID=$PPID; kill $PID"],
-    ["sleep 30 & PID=$!; read PID; kill $PID"],
     ["sleep 30 & PID=$!; export PID=$PPID; kill \"$PID\""],
     ["sleep 30 & PID=$!; for PID in $(pgrep node); do kill $PID; done"],
     ["# don't leave the server running\npkill -f server.ts"],
@@ -73,8 +77,6 @@ describe("checkSignals", () => {
     ["kill 2>/dev/null -- -123"],
     ["for name in node; do /usr/bin/env killall node; done"],
     ["/usr/bin/sudo pkill node"],
-    ["cat <<'EOF' | bash\npkill -f server.ts\nEOF"],
-    ["cat <<EOF | /bin/sh -s\nkillall node\nEOF"],
     ["pkill node 2>&1"],
     ["diff <(pkill node) b"],
     ["case $x in a) pkill node;; esac"],
@@ -90,22 +92,14 @@ describe("checkSignals", () => {
     ["coproc pkill node"],
     ["pkill\\\n -f server.ts"],
     ["pk\\\nill -f server.ts"],
-    ["PID=4242; false && PID=$!; kill \"$PID\""],
-    ["PID=4242; true || PID=$!; kill $PID"],
-    ["PID=4242; false &&\n  PID=$!\nkill $PID"],
     ["fuser -k 3000/tcp"],
     ["node s.js & PID=$!; trap 'pkill x' EXIT"],
     ["fl0 --dir /tmp down"],
     ["fl0 -C /tmp stop"],
     ["fl0 --dir=/tmp down"],
-    ["pid=1234; sleep 30 & if false; then pid=$!; fi; kill \"$pid\""],
     ["fuser -k -TERM 3000/tcp"],
     ["fuser -vk 3000/tcp"],
     ["sudo fuser -n tcp -k 3000"],
-    ["pid=12345; (sleep 10 & pid=$!); kill \"$pid\""],
-    ["pid='$!'; kill \"$pid\""],
-    ["bash <<'EOF'\npkill -f server.ts\nEOF"],
-    ["sh -s <<EOF\nkillall node\nEOF"],
     ["cd ~ && fl0 down"],
     ["cd ~/MyWorkspace/fl0 && fl0 stop run-1"],
     ["cd $HOME/fl0 && fl0 down"],
@@ -124,7 +118,6 @@ describe("checkSignals", () => {
     ["cat <<'EOF'\nnotes\nEOF\npkill -f server.ts"],
     ["> /tmp/out killall node"],
     [`cd .. && echo "$(fl0 down)"`],
-    ["kill $SOME_PID"],
     [`echo "$(pkill -f server.ts)"`],
     ["echo `killall node`"],
     ["x=$(echo $(killall node))"],
@@ -151,6 +144,9 @@ describe("checkSignals", () => {
     ["kill -9 -- 4242"],
     ["kill -- 4242"],
     ["sleep 30 & kill $!"],
+    ["kill $(cat server.pid)"],
+    ["kill $SERVER_PID; sleep 1; pgrep -f server.ts || echo stopped"],
+    ["ps -p 4242 && kill 4242"],
     ["grep -r pkill docs"],
     [`rg "killall node" README.md`],
     ["kill -l"],
@@ -213,16 +209,34 @@ describe("checkSignals", () => {
     const host = { cwdOf: () => undefined, parentOf: () => undefined, fl0Pids: () => [] }
 
     writeFileSync(join(dir, ".fl0/server.json"), JSON.stringify({ pids: [process.ppid] }))
-    expect(checkSignals("fl0 down", dir, host)).toMatchObject({ allowed: false, reason: expect.stringMatching(/fl0 up or fl0 watch/) })
-    expect(checkSignals("pnpm fl0 stop run-1", dir, host)).toMatchObject({ allowed: false })
+    expect(checkSignals("fl0 down", dir, host, { shared: true })).toMatchObject({ allowed: false, reason: expect.stringMatching(/fl0 up or fl0 watch/) })
+    expect(checkSignals("pnpm fl0 stop run-1", dir, host, { shared: true })).toMatchObject({ allowed: false })
     rmSync(join(dir, ".fl0/server.json"))
     writeFileSync(join(dir, ".fl0/watch.pid"), `${process.ppid}\n`)
-    expect(checkSignals("fl0 down", dir, host)).toMatchObject({ allowed: false })
+    expect(checkSignals("fl0 down", dir, host, { shared: true })).toMatchObject({ allowed: false })
     // A fl0 up the agent started itself, below the fl0 running it, it may stop; a record naming gone processes stops nothing.
     writeFileSync(join(dir, ".fl0/watch.pid"), "4242\n")
-    expect(checkSignals("fl0 down", dir, { ...host, parentOf: pid => (pid === 4242 ? process.pid : undefined) })).toEqual({ allowed: true })
+    expect(checkSignals("fl0 down", dir, { ...host, parentOf: pid => (pid === 4242 ? process.pid : undefined) }, { shared: true })).toEqual({ allowed: true })
     writeFileSync(join(dir, ".fl0/watch.pid"), "999999\n")
-    expect(checkSignals("fl0 down", dir, host)).toEqual({ allowed: true })
+    expect(checkSignals("fl0 down", dir, host, { shared: true })).toEqual({ allowed: true })
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("lets an agent stop the fl0 up it started in the Run's own worktree, and not the one above it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-own-"))
+    const tree = join(dir, ".fl0/worktrees/run-1")
+    mkdirSync(join(tree, ".fl0"), { recursive: true })
+    writeFileSync(join(tree, "fl0.yaml"), "flows: flows\n")
+    // fl0 up starts its processes detached, so their parent is 1, not the agent.
+    writeFileSync(join(tree, ".fl0/server.json"), JSON.stringify({ pids: [process.ppid, 700] }))
+    writeFileSync(join(dir, ".fl0/server.json"), JSON.stringify({ pids: [800] }))
+    const host = { cwdOf: () => tree, parentOf: () => 1 }
+
+    expect(checkSignals("kill 700", tree, host)).toEqual({ allowed: true })
+    expect(checkSignals("fl0 down", tree, host)).toEqual({ allowed: true })
+    expect(checkSignals("kill 800", tree, host)).toMatchObject({ allowed: false, reason: expect.stringMatching(/started by fl0 up or fl0 watch/) })
+    expect(checkSignals("kill 700", tree, host, { shared: true })).toMatchObject({ allowed: false })
+    expect(checkSignals("fl0 down", tree, host, { shared: true })).toMatchObject({ allowed: false })
     rmSync(dir, { recursive: true, force: true })
   })
 
@@ -268,7 +282,7 @@ describe("checkSignals", () => {
     // 500 and 501 are fl0 up's processes, 502 fl0 watch; 510 is fl0 up's server under 500; 600 is this Run's scratch server, under fl0 itself.
     const parents: Record<number, number> = { 510: 500, 600: process.pid, [process.pid]: 500 }
     const host = { cwdOf: () => checkout, parentOf: (pid: number) => parents[pid], fl0Pids: () => [500, 501, 502] }
-    const shared = (command: string) => checkSignals(command, checkout, host)
+    const shared = (command: string) => checkSignals(command, checkout, host, { shared: true })
 
     it.each([["kill 500"], ["kill 502"], ["kill -9 510"]])("refuses %s, a process of the person's own fl0", command => {
       expect(shared(command)).toMatchObject({ allowed: false, reason: expect.stringMatching(/started by fl0 up or fl0 watch/) })
