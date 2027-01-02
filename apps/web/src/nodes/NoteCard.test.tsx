@@ -100,4 +100,19 @@ describe("NoteCard", () => {
     expect(marks).toContain("**")
     expect(host.querySelector("[data-marks]")!.textContent).toBe(`${note.text}\n`)
   })
+
+  it("ends the edit on Escape from the Preview tab, and switching tabs keeps it open", async () => {
+    await show({ edit: editing })
+    await act(async () => host.querySelector("[data-note]")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })))
+    const preview = [...host.querySelectorAll<HTMLButtonElement>("[role=tab]")].find(t => t.textContent === "Preview")!
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true })
+    preview.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(true)
+    await act(async () => preview.click())
+    expect(host.querySelector("textarea")).toBeNull()
+    expect(host.querySelector("[role=tab][aria-selected=true]")!.textContent).toBe("Preview")
+    preview.focus()
+    await act(async () => preview.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })))
+    expect(host.querySelector("[role=tab]")).toBeNull()
+  })
 })

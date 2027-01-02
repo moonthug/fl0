@@ -122,11 +122,12 @@ export function NoteCard({ id, data, selected, zoom: given }: NodeProps<NoteNode
         )}
         {far && <span className="absolute top-20 left-3 hidden text-2xl font-semibold group-hover:block">{noteTitle(note.text)}</span>}
         {open && (
-          <div className="nodrag nowheel flex h-full flex-col">
+          // Escape from anywhere in the editor ends it, the tabs and mark buttons included.
+          <div onKeyDown={onKey} className="nodrag nowheel flex h-full flex-col">
             <div className="flex items-center gap-1 border-b border-[#2f2f36] px-2 py-1">
               <div role="tablist" className="tabs tabs-xs tabs-box">
                 {(["write", "preview"] as const).map(t => (
-                  <button key={t} type="button" role="tab" aria-selected={open === t} className={open === t ? "tab tab-active" : "tab"} onClick={() => setOpen(t)}>{t === "write" ? "Write" : "Preview"}</button>
+                  <button key={t} type="button" role="tab" aria-selected={open === t} className={open === t ? "tab tab-active" : "tab"} onMouseDown={e => e.preventDefault()} onClick={() => setOpen(t)}>{t === "write" ? "Write" : "Preview"}</button>
                 ))}
               </div>
               {open === "write" && MARKS.map(({ label, Icon, wrap }) => (
@@ -142,7 +143,6 @@ export function NoteCard({ id, data, selected, zoom: given }: NodeProps<NoteNode
                     autoFocus
                     value={note.text}
                     onChange={e => editing?.setText(note.id, e.target.value)}
-                    onKeyDown={onKey}
                     onScroll={e => { if (marks.current) marks.current.scrollTop = e.currentTarget.scrollTop }}
                     spellCheck={false}
                     className="nodrag nowheel absolute inset-0 resize-none bg-transparent p-3 font-mono text-xs break-words whitespace-pre-wrap text-transparent caret-base-content outline-none"
@@ -150,7 +150,7 @@ export function NoteCard({ id, data, selected, zoom: given }: NodeProps<NoteNode
                   />
                 </div>
               )
-              : <div tabIndex={-1} onKeyDown={onKey} className="nowheel flex-1 overflow-auto p-3 pr-8"><NoteMarkdown text={note.text} /></div>}
+              : <div tabIndex={-1} className="nowheel flex-1 overflow-auto p-3 pr-8"><NoteMarkdown text={note.text} /></div>}
           </div>
         )}
         {!open && !far && <div className="h-full overflow-hidden p-3 pr-8"><NoteMarkdown text={note.text} /></div>}
