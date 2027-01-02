@@ -49,7 +49,8 @@ const axisEnd = (tl: Timeline) => tl.to + Math.max(tl.to - tl.from, 1000) / 80
 export function timeAxis(tl: Timeline): { max: number; ticks: { label: string; pct: number }[]; markers: (Timeline["markers"][number] & { pct: number })[]; now?: number } {
   const max = axisEnd(tl)
   const pct = (t: number) => ((t - tl.from) / (max - tl.from)) * 100
-  const ticks = Array.from({ length: 6 }, (_, i) => tl.from + ((tl.to - tl.from) * i) / 5).map(t => ({ label: formatDuration(t - tl.from), pct: pct(t) }))
+  // A Run that has lasted no time yet, such as before its Events arrive, has nothing to mark out.
+  const ticks = tl.to <= tl.from ? [] : Array.from({ length: 6 }, (_, i) => tl.from + ((tl.to - tl.from) * i) / 5).map(t => ({ label: formatDuration(t - tl.from), pct: pct(t) }))
 
   return { max, ticks, markers: tl.markers.map(m => ({ ...m, pct: pct(m.at) })), ...(tl.live && { now: pct(tl.to) }) }
 }

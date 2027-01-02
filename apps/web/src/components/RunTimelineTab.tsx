@@ -69,13 +69,17 @@ export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
   const readAt = useRef<Record<string, string>>({})
   const flowAsked = useRef(new Set<string>())
   const reads = useRef<Record<string, number>>({})
-  const read = (id: string) => {
+  // Reads still out, so a poll waits for the last one rather than superseding it; a status change from the parent still does.
+  const inFlight = useRef(new Set<string>())
+  const read = (id: string, poll = false) => {
+    if (poll && inFlight.current.has(id)) return
     const merge = (part: Partial<Child>) => setChildren(c => ({ ...c, [id]: { ...c[id], ...part } }))
     // Only the latest read of a child lands, so an earlier one answering late can't undo it.
     const n = (reads.current[id] ?? 0) + 1
     reads.current[id] = n
     const latest = () => reads.current[id] === n
-    api.run(id).then(found => latest() && merge({ events: found.events, error: undefined }), (err: Error) => {
+    inFlight.current.add(id)
+    api.run(id).finally(() => { if (latest()) inFlight.current.delete(id) }).then(found => latest() && merge({ events: found.events, error: undefined }), (err: Error) => {
       if (!latest()) return
       delete readAt.current[id]
       merge({ error: err.message })
@@ -103,7 +107,7 @@ export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
   const goingKey = going.join(",")
   useEffect(() => {
     if (!goingKey) return
-    const timer = setInterval(() => { for (const id of goingKey.split(",")) latestRead.current(id) }, CHILD_POLL_MS)
+    const timer = setInterval(() => { for (const id of goingKey.split(",")) latestRead.current(id, true) }, CHILD_POLL_MS)
 
     return () => clearInterval(timer)
   }, [goingKey])
@@ -180,8 +184,9 @@ export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
         </ul>
         <div className="min-w-0 flex-1">
           <div data-axis className="relative h-8 text-xs text-base-content/60">
-            {axis.ticks.map(t => (
-              <span key={t.pct} className={`absolute top-2 font-mono ${t.pct === 0 ? "pl-1" : "-translate-x-1/2"}`} style={{ left: `${t.pct}%` }}>{t.label}</span>
+            {axis.ticks.map((t, i) => (
+              // The first and last ticks align inward, so their labels stay inside the axis.
+              <span key={i} data-tick className={`absolute top-2 whitespace-nowrap font-mono ${i === 0 ? "pl-1" : i === axis.ticks.length - 1 ? "-translate-x-full pr-1" : "-translate-x-1/2"}`} style={{ left: `${t.pct}%` }}>{t.label}</span>
             ))}
             {axis.markers.map((m, i) => {
               const Icon = MARKER_ICON[m.kind]

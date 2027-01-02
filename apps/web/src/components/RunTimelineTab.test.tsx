@@ -190,4 +190,37 @@ describe("RunTimelineTab", () => {
     ])
     expect(rows().find(r => r.dataset.lane === "build#1")!.textContent).toContain("↳ 2 tries")
   })
+
+  it("logs no React errors before the Run's Events arrive, and draws no ticks for a Run that has lasted no time", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    try {
+      await draw([])
+      expect(errors).not.toHaveBeenCalled()
+      expect(host.querySelector("[data-axis]")!.querySelectorAll("[data-tick]")).toHaveLength(0)
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
+  it("keeps the last tick inside the axis, on one line", () => {
+    const ticks = [...host.querySelectorAll<HTMLElement>("[data-axis] [data-tick]")]
+    expect(ticks.length).toBeGreaterThan(2)
+    expect(ticks.every(t => t.className.includes("whitespace-nowrap"))).toBe(true)
+    expect(ticks.at(-1)!.className).toContain("-translate-x-full")
+    expect(ticks[0]!.className).not.toContain("translate")
+  })
+
+  it("doesn't poll a going child again while its last read is still out", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })
+    try {
+      childRun.mockReset().mockResolvedValueOnce({ id: "c1", events: [at(20, { kind: "node.started", nodeId: "plan" }, "c1")] }).mockReturnValue(new Promise(() => {}))
+      await act(async () => rows()[3]!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+      await act(async () => { vi.advanceTimersByTime(5000) })
+      expect(childRun).toHaveBeenCalledTimes(2)
+      await act(async () => { vi.advanceTimersByTime(20_000) })
+      expect(childRun).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
