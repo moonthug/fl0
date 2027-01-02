@@ -193,10 +193,19 @@ describe("the fl0 adapter's ops", () => {
     expect(plain).not.toHaveProperty("changes")
 
     const compared = await call<{ changes: { text: string } }>(s.fl0, "flowVersions", { flow: "widgets", from: "1" })
-    expect(compared.changes).toMatchObject({ from: 1, to: 2, same: false, text: expect.stringContaining("~ build") })
+    expect(compared.changes).toMatchObject({ from: 1, to: 2, same: false, notesSame: true, text: expect.stringContaining("~ build") })
     expect(JSON.stringify([plain, compared])).not.toMatch(/\bsam\b/i)
     await expect(call(s.fl0, "flowVersions", { flow: "widgets", from: "9" })).rejects.toThrow("widgets has no version 9")
     expect(s.fl0.ops.flowVersions!.input.safeParse({ flow: "widgets", to: "2" }).success).toBe(false)
+  })
+
+  it("flowVersions tells a notes-only change from no change: the same graph, with the notes listed", async () => {
+    const noted = { ...flowOf("widgets", 3, "echo sam@example.com"), notes: [{ id: "why", x: 0, y: 0, width: 200, height: 100, text: "Builds the widgets." }] }
+    s.versions.see(noted, { source: "canvas" })
+    const { changes } = await call<{ changes: { same: boolean; notesSame: boolean; text: string } }>(s.fl0, "flowVersions", { flow: "widgets", from: "2", to: "3" })
+
+    expect(changes).toMatchObject({ same: true, notesSame: false })
+    expect(changes.text).toContain("+ note why: Builds the widgets.")
   })
 
   describe("with Flow files", () => {

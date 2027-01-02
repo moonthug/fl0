@@ -119,7 +119,7 @@ export function createTools(client: Client, project: Project): Tool[] {
       name: "save_flow",
       description:
         "Save a Flow's graph to the fl0 server under the Flow's own id. Send the whole Flow with the version it was loaded at, or version 0 for a new Flow; the server validates it and returns the new version, or the issues to fix.",
-      inputSchema: { flow: z.record(z.string(), z.unknown()).describe("The whole Flow: id, name, version, policy, nodes and edges") },
+      inputSchema: { flow: z.record(z.string(), z.unknown()).describe("The whole Flow: id, name, version, policy, nodes, edges and optional notes") },
       handler: safely(async ({ flow }: { flow: Record<string, unknown> }) => {
         if (typeof flow.id !== "string" || !flow.id) throw new Error("the flow needs an id to be saved under")
         const saved = await client.saveFlow(flow.id, flow)

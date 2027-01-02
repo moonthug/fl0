@@ -303,12 +303,14 @@ function checkGuard({ policy }: Flow): Issue[] {
   })
 }
 
-function checkIds({ nodes, edges }: Flow): Issue[] {
+function checkIds({ nodes, edges, notes = [] }: Flow): Issue[] {
   const dupes = (ids: string[]) => ids.filter((id, i) => ids.indexOf(id) !== i)
 
   return [
     ...dupes(nodes.map(n => n.id)).map(id => ({ path: `nodes.${id}`, message: "duplicate node id" })),
     ...dupes(edges.map(e => e.id)).map(id => ({ path: `edges.${id}`, message: "duplicate edge id" })),
+    // A note may share a Node's id: they are separate lists.
+    ...dupes(notes.map(n => n.id)).map(id => ({ path: `notes.${id}`, message: "duplicate note id" })),
   ]
 }
 

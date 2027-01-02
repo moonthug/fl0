@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readdirSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, expect, it } from "vitest"
@@ -47,6 +48,15 @@ describe("canonicalFlow", () => {
     const f = flow(14)
 
     expect(canonicalFlow({ ...f, edges: f.edges.map(e => ({ ...e, label: "go" })) })).not.toBe(canonicalFlow(f))
+  })
+
+  it("leaves out notes, so a notes-only save is the same graph and an existing Flow's hash is unchanged (ADR 0036)", () => {
+    const f = flow(14)
+    const noted = { ...f, notes: [{ id: "why", x: 0, y: 0, width: 200, height: 120, text: "Fixes the **bug**." }] }
+
+    expect(canonicalFlow(noted)).toBe(canonicalFlow(f))
+    // Captured before notes existed: a change to canonicalFlow would change every stored hash.
+    expect(createHash("sha256").update(canonicalFlow(f)).digest("hex")).toBe("65c34cce59d0c96b5d9ebdec772784aa4ebd4fb94fe4270115c3b3a535a17f0f")
   })
 
   it("keeps array order, which is part of the graph", () => {

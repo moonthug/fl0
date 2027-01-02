@@ -1,9 +1,9 @@
 import type { Flow } from "./schema.ts"
 
-// A graph as one string, the same however it was saved: keys sorted, undefined dropped, and no `version` or layout, so a layout-only save reads as the same graph (ADR 0018).
+// A graph as one string, the same however it was saved: keys sorted, undefined dropped, and no `version`, layout or notes, so a save that changes only those reads as the same graph (ADR 0018, ADR 0036).
 // Changing what this returns changes every stored hash, so it needs the care of a format migration (ADR 0014).
 export function canonicalFlow(flow: Flow): string {
-  const { version: _, nodes, edges, ...rest } = flow
+  const { version: _, notes: _notes, nodes, edges, ...rest } = flow
   // Layout is where things sit on the canvas, which the engine ignores.
   const graph = {
     ...rest,

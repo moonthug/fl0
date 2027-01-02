@@ -85,6 +85,18 @@ describe("the plugin's files", () => {
     expect(skill().body).toContain(`"from": { "node": "${RUN_SOURCE}", "port": "${RUN_PORTS[0]!.id}" }`)
   })
 
+  it("has the skill say when to add notes, with a note in its worked example beside a limit chosen on purpose", () => {
+    const { body, example } = skill()
+    const result = validateFlow(example, { skills: [], adapters: {} })
+    const notes = result.ok ? result.flow.notes ?? [] : []
+
+    expect(body).toContain("## Notes")
+    expect(body).toMatch(/four or more Nodes/)
+    expect(body).toMatch(/limit, model choice or loop bound/)
+    expect(notes.length).toBeGreaterThan(0)
+    expect(notes.some(n => n.text.includes("1440") || /a day/i.test(n.text))).toBe(true)
+  })
+
   it("has a worked example in the skill that is a valid Flow, asking a person on the canvas", () => {
     const { example } = skill()
     const result = validateFlow(example, { skills: [], adapters: {} })

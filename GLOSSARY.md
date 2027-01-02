@@ -34,6 +34,10 @@ The **error Edge** leaves the reserved `run` source on its `error` Port. It is t
 A **timeout Edge** leaves a human Node on its `timeout` Port and is taken when nobody answers within its `timeoutMin`.
 _Avoid_: Link, connection, transition
 
+**Note**:
+A markdown text box placed on a **Flow**'s canvas, with a position, a size and an optional colour, saying what a group of **Nodes** is for or why a limit was chosen. It is kept in the Flow's file and reviewed with it, but it is not part of the graph: the engine ignores it and the content hash leaves it out.
+_Avoid_: Comment, annotation, sticky
+
 **Pick**:
 A human Node's way to be answered with any number of its choices, ticked as checkboxes on the canvas or replied to by number in a chat thread; the answer is a list, maybe empty. Its choices may be one `{{…}}` template that names a list, so they can change from Run to Run.
 _Avoid_: Multi-select, multiple choice
