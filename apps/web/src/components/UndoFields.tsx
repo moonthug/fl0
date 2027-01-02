@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react"
 import { X } from "lucide-react"
 import { StoreUndo, type FlowNode, type OutputCatalog } from "@fl0/graph"
 import { inputSchemaOf } from "../lib/adapterForm.ts"
@@ -27,9 +28,14 @@ export function UndoFields({ node, catalog, args, templates, issues = [], onChan
   const schema = undo && inputSchemaOf(catalog, node.adapter, undo.op, "ops")
   const argsField: Field = { ...args, key: "undoArgs", description: descriptionOf(StoreUndo.shape.args) }
 
+  // Opened when validation flags the undo, so its message isn't hidden; never folded because the issue went away, as a half-typed template comes and goes.
+  const [open, setOpen] = useState(issues.length > 0)
+  useEffect(() => {
+    if (issues.length) setOpen(true)
+  }, [issues.length])
+
   return (
-    // Opened when validation flags the undo, so its message isn't hidden behind the fold.
-    <details data-testid="undo" className="border-t border-base-300 pt-2" open={issues.length > 0 || undefined}>
+    <details data-testid="undo" className="border-t border-base-300 pt-2" open={open} onToggle={e => setOpen(e.currentTarget.open)}>
       <summary className="flex cursor-pointer items-center gap-1 text-sm font-semibold">
         ↶ Undo <span className="font-mono font-normal opacity-60">{undo?.op ?? "none"}</span>
         <span className="ml-auto text-xs font-normal opacity-50">optional</span>

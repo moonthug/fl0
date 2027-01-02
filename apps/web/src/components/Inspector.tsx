@@ -339,7 +339,7 @@ function NodeForm({ tab, flow, flowIds, node, issues, update, onSelect, subflows
         if (f.kind === "channels" && node.type === "human") return <ChannelPicker key={f.key} flow={flow} nodeId={node.id} channels={node.channels} onChange={commit("channels")} issues={issues.get("channels")} description={f.description} />
         if ((node.type === "trigger" && f.key === "config") || (node.type === "store" && f.key === "args")) return adapterInput(f)
         if (node.type === "store" && f.key === "undo") {
-          return <UndoFields key={f.key} node={node} catalog={catalog} args={fields.find(a => a.key === "args")!} templates={templates} issues={issues.get("undo")} onChange={undo => update(node.id, { undo } as Partial<FlowNode>)} />
+          return <UndoFields key={`undo-${node.id}`} node={node} catalog={catalog} args={fields.find(a => a.key === "args")!} templates={templates} issues={issues.get("undo")} onChange={undo => update(node.id, { undo } as Partial<FlowNode>)} />
         }
         if ((node.type === "script" || node.type === "gate") && COMMAND_KEYS.has(f.key)) return f.key === "shell" ? commandInput(node) : null
         if (f.kind === "inputs" && node.type === "trigger") return <TriggerInputs key={f.key} flow={flow} inputs={node.inputs} issues={issuesWithin(issues, "inputs")} onChange={commit("inputs")} />

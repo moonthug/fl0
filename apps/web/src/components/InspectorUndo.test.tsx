@@ -122,6 +122,26 @@ describe("a store Node's undo", () => {
     expect(section().querySelector("[role=alert]")!.textContent).toBe(message)
   })
 
+  it("stays open once the issue that opened it is fixed, and once opened by hand", async () => {
+    const node = { ...pr, undo: { op: "closePullRequest", args: { number: "{{" } } } as FlowNode
+    await render(flowWith(node), "pr", [{ path: "nodes.pr.undo.args.number", message: "unknown reference" }])
+    expect(section().open).toBe(true)
+
+    await render(flowWith(node), "pr", [])
+    expect(section().open).toBe(true)
+
+    await render(flowWith(pr), "start")
+    await render(flowWith(pr), "pr")
+    expect(section().open).toBe(false)
+    await act(async () => {
+      section().open = true
+      section().dispatchEvent(new Event("toggle"))
+    })
+    await render(flowWith(pr), "pr", [{ path: "nodes.pr.undo.op", message: "bad" }])
+    await render(flowWith(pr), "pr", [])
+    expect(section().open).toBe(true)
+  })
+
   it("clears the undo", async () => {
     await render(flowWith({ ...pr, undo: { op: "closePullRequest", args: {} } } as FlowNode), "pr")
     await choose(opSelect(), "")
