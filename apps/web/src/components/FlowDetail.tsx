@@ -11,6 +11,7 @@ import { ClosePanelButton } from "./ClosePanelButton.tsx"
 import { FlowIcon } from "./Logo.tsx"
 import { FlowTrendChart } from "./FlowTrendChart.tsx"
 import { NodeName, NodeText } from "./NodeName.tsx"
+import { ReviewerBars } from "./ReviewerBars.tsx"
 import { StartRunButton } from "./StartRunButton.tsx"
 import { WeekOnWeek } from "./WeekOnWeek.tsx"
 
@@ -118,6 +119,7 @@ function Figures({ flow, days }: { flow: FlowStats; days: Period }) {
       <Endings flow={flow} />
       <Versions flow={flow} />
       <Money flow={flow} />
+      {flow.reviewers?.length ? <Reviewers reviewers={flow.reviewers} /> : null}
       <Reasons flow={flow} days={days} />
 
       {flow.reworkRuns > 0 && <p className="text-[13px] text-base-content/60">{flow.reworkRuns} of {flow.runs} Runs went round a loop at least once.</p>}
@@ -284,6 +286,15 @@ function Money({ flow }: { flow: FlowStats }) {
     <>
       <Heading3>Where the money goes</Heading3>
       <BarList data-money rows={rows} label="Cost by Node" />
+    </>
+  )
+}
+
+function Reviewers({ reviewers }: { reviewers: NonNullable<FlowStats["reviewers"]> }) {
+  return (
+    <>
+      <Heading3>Reviewers</Heading3>
+      <ReviewerBars reviewers={reviewers} />
     </>
   )
 }
