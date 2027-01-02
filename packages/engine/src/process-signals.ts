@@ -50,7 +50,8 @@ const XARGS_WITH_VALUE = new Set(["-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a"
 export type CheckOptions = { from?: string; live?: boolean }
 
 export function checkSignals(text: string, workspace: string, host: Partial<Host> = {}, options: CheckOptions = {}): Verdict {
-  const command = withoutHeredocBodies(text)
+  // The shell drops a backslash-newline before it reads words, so `pk\\<newline>ill` is pkill.
+  const command = withoutHeredocBodies(text.replace(/\\\n/g, ""))
   const machine: Host = { cwdOf: processCwd, parentOf: processParent, fl0Pids, configFolder, ...host }
   const home = real(workspace)
   const inside = (path: string | undefined) => {
@@ -64,11 +65,13 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
 
   // Variables holding the pid of a process this command started (`PID=$!`), which kill may name as it names $! itself.
   const started = new Set<string>()
-  for (const { words, raw } of segments(command)) {
+  for (const { words, raw, after } of segments(command)) {
+    // An assignment after && or ||, or in a pipeline, may not run in this shell, so it isn't trusted to hold $!.
+    const sure = after !== "&&" && after !== "||" && after !== "|"
     for (const word of words) {
       const assigned = word.match(/^([A-Za-z_]\w*)=(.*)$/s)
       if (!assigned) break
-      if (assigned[2] === "$!" || assigned[2] === "${!}") started.add(assigned[1]!)
+      if (sure && (assigned[2] === "$!" || assigned[2] === "${!}")) started.add(assigned[1]!)
       else started.delete(assigned[1]!)
     }
     const at = runnerCommand(words, commandStart(words))
@@ -79,7 +82,7 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
       for (const word of args) {
         const name = word.match(/^([A-Za-z_]\w*)(=|$)/s)?.[1]
         if (name === undefined || !started.has(name) && !/=\$(!|\{!\})$/.test(word)) continue
-        if (/^[A-Za-z_]\w*=\$(!|\{!\})$/.test(word)) started.add(name)
+        if (sure && /^[A-Za-z_]\w*=\$(!|\{!\})$/.test(word)) started.add(name)
         else started.delete(name)
       }
     }
@@ -95,6 +98,13 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
       const script = flag >= 0 ? args[flag + 1] : undefined
       if (script !== undefined) {
         const verdict = dir === undefined ? FL0_UNKNOWN_DIR(script) : checkSignals(script, workspace, host, { ...options, from: dir })
+        if (!verdict.allowed) return verdict
+      }
+    } else if (head === "trap") {
+      // trap's first argument is a command the shell runs later, often to clean up what the agent started.
+      const rest = args[0] === "--" ? args.slice(1) : args
+      if (rest[0] !== undefined && !rest[0].startsWith("-")) {
+        const verdict = dir === undefined ? FL0_UNKNOWN_DIR(rest[0]) : checkSignals(rest[0], workspace, host, { ...options, from: dir })
         if (!verdict.allowed) return verdict
       }
     } else if (head === "eval") {
@@ -117,8 +127,20 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
     } else if (head === "xargs") {
       let i = 0
       while (args[i]?.startsWith("-")) i += XARGS_WITH_VALUE.has(args[i]!) ? 2 : 1
-      const word = basename(args[i] ?? "")
+      // xargs hands what it reads to its command, so any kill it runs, directly or in a shell's script, is fed pids fl0 can't see.
+      const rest = args.slice(i)
+      const cmd = runnerCommand(rest, commandStart(rest))
+      const word = basename(rest[cmd] ?? "")
       if (word === "kill" || BY_NAME.has(word)) return BY_PATTERN
+      if (SHELLS.has(word)) {
+        const flag = rest.findIndex((a, j) => j > cmd && /^-[a-z]*c[a-z]*$/.test(a))
+        const script = flag >= 0 ? rest[flag + 1] : undefined
+        if (script !== undefined) {
+          if (segments(script).some(s => basename(s.words[runnerCommand(s.words, commandStart(s.words))] ?? "") === "kill")) return BY_PATTERN
+          const verdict = checkSignals(script, workspace, host, { ...options, from: dir ?? home })
+          if (!verdict.allowed) return verdict
+        }
+      }
     } else if (head === "kill") {
       if (raw.includes("$(") || raw.includes("`")) return BY_PATTERN
       const verdict = checkKill(args, options.live ?? true, machine, workspace, inside, started)
@@ -341,6 +363,18 @@ function commandStart(words: string[]): number {
     // `/usr/bin/env` is env, so a wrapper is known by its name, not its path.
     const word = basename(words[i]!)
     if (KEYWORDS.has(word) || /^[A-Za-z_]\w*=/.test(words[i]!)) i++
+    // `case $x in a)` runs what follows its pattern.
+    else if (word === "case") {
+      const at = words.indexOf("in", i)
+      if (at < 0) return words.length
+      i = at + 1
+      if (words[i] === "(") i++
+      i++
+    }
+    // A function's body runs when it is called: `function f {`, `f() {` and `f () {` are read as their body.
+    else if (word === "function") i += 2
+    else if (/\($/.test(words[i]!) || words[i + 1] === "(") i++
+    else if (word === "coproc") i++
     // A redirection before the command: `2>/dev/null pkill` runs pkill.
     else if (/^\d*(&?>>?|<<?<?|>&|<&)/.test(word)) i += /^\d*(&?>>?|<<?<?|>&|<&)$/.test(word) ? 2 : 1
     // `command -v pkill` only looks a name up; it runs nothing.
@@ -391,8 +425,8 @@ function substitutions(command: string): string[] {
 }
 
 // Splits a command at ; & | and newlines outside quotes and $( ), into words with their quotes taken off.
-function segments(command: string): { words: string[]; raw: string }[] {
-  const out: { words: string[]; raw: string }[] = []
+function segments(command: string): { words: string[]; raw: string; after: string }[] {
+  const out: { words: string[]; raw: string; after: string }[] = []
   let words: string[] = []
   let word: string | undefined
   let raw = ""
@@ -410,9 +444,14 @@ function segments(command: string): { words: string[]; raw: string }[] {
     word = undefined
     quoted = false
   }
-  const endSegment = () => {
+  // The operator before the segment, so an assignment after && or || is known to be conditional.
+  let after = ""
+  let subshells = 0
+  const endSegment = (next: string) => {
     endWord()
-    if (words.length) out.push({ words, raw })
+    if (words.length) out.push({ words, raw, after })
+    // A line ending in && or | carries on to the next line.
+    if (words.length || !["&&", "||", "|"].includes(after)) after = next
     words = []
     raw = ""
   }
@@ -422,7 +461,9 @@ function segments(command: string): { words: string[]; raw: string }[] {
     // The & of `2>&1` and `&>file` belongs to the redirection, not a background job.
     const inRedirect = c === "&" && (/[<>]$/.test(word ?? "") || (word === undefined && command[i + 1] === ">"))
     if (depth === 0 && !backtick && /[;&|\n]/.test(c) && !inRedirect) {
-      endSegment()
+      const double = (c === "&" || c === "|") && command[i + 1] === c
+      endSegment(double ? c + c : c)
+      if (double) i++
       continue
     }
     raw += c
@@ -455,9 +496,12 @@ function segments(command: string): { words: string[]; raw: string }[] {
       raw = raw.slice(0, -1)
       i = (end < 0 ? command.length : end) - 1
     } else if ((c === "(" || c === "{") && depth === 0 && !backtick && word === undefined) {
+      if (c === "(") subshells++
       words.push(c)
     } else if (c === ")" && depth === 0 && !backtick) {
-      // A subshell's closing ) ends the word before it, so `(fl0 down)` is read as fl0 down.
+      // A subshell's closing ) ends the word before it, so `(fl0 down)` is read as fl0 down; an unopened one ends a case pattern, which isn't a command.
+      if (subshells > 0) subshells--
+      else if (!words.length) word = undefined
       endWord()
     } else {
       if (c === "`") backtick = !backtick
@@ -466,7 +510,7 @@ function segments(command: string): { words: string[]; raw: string }[] {
       word = (word ?? "") + c
     }
   }
-  endSegment()
+  endSegment("")
 
   return out
 }
