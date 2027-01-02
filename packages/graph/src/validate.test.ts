@@ -1085,6 +1085,15 @@ describe("a store Node's undo", () => {
     ])
   })
 
+  it("reports an op or undo op named like an inherited property, rather than crashing", () => {
+    expect(issues(flow({ undo: { op: "constructor", args: {} } }))).toEqual([
+      { path: "nodes.pr.undo.op", message: 'github has no op "constructor"; it has: openPullRequest, closePullRequest' },
+    ])
+    expect(issues(flow({ op: "toString" }))).toEqual([
+      { path: "nodes.pr.op", message: 'github has no op "toString"; it has: openPullRequest, closePullRequest' },
+    ])
+  })
+
   it("checks literal undo args against the undo op's input", () => {
     expect(issues(flow({ undo: { op: "closePullRequest", args: { numbr: "1" } } })).map(i => i.path)).toEqual(["nodes.pr.undo.args.numbr", "nodes.pr.undo.args.number"])
   })

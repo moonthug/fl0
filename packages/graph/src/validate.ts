@@ -225,12 +225,13 @@ function checkAdapters({ nodes }: Flow, catalog?: AdapterCatalog): Issue[] {
     if (node.type === "store") {
       const adapter = catalog[node.adapter]
       if (!adapter) return [{ path: `${at}.adapter`, message: `unknown adapter "${node.adapter}"; known: ${known}` }]
-      const op = adapter.ops[node.op]
+      // Own keys only, so an op named "constructor" isn't read off Object.prototype.
+      const op = Object.hasOwn(adapter.ops, node.op) ? adapter.ops[node.op] : undefined
       if (!op) return [{ path: `${at}.op`, message: `${node.adapter} has no op "${node.op}"; it has: ${Object.keys(adapter.ops).join(", ")}` }]
 
       const issues = checkFields(op.input, node.args, `${at}.args`, "arg")
       if (!node.undo) return issues
-      const undo = adapter.ops[node.undo.op]
+      const undo = Object.hasOwn(adapter.ops, node.undo.op) ? adapter.ops[node.undo.op] : undefined
       if (!undo) return [...issues, { path: `${at}.undo.op`, message: `${node.adapter} has no op "${node.undo.op}"; it has: ${Object.keys(adapter.ops).join(", ")}` }]
 
       return [...issues, ...checkFields(undo.input, node.undo.args, `${at}.undo.args`, "arg")]

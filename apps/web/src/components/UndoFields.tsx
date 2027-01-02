@@ -5,6 +5,7 @@ import { descriptionOf, type Field } from "../lib/schemaForm.ts"
 import { undoContext, type TemplateContext } from "../lib/templateSuggest.ts"
 import { AdapterFields } from "./AdapterFields.tsx"
 import { ChoiceInput } from "./ChoiceInput.tsx"
+import { FieldEditor } from "./FieldEditor.tsx"
 import { FieldLegend } from "./FieldLegend.tsx"
 
 type Undo = NonNullable<Extract<FlowNode, { type: "store" }>["undo"]>
@@ -24,6 +25,7 @@ export function UndoFields({ node, catalog, args, templates, issues = [], onChan
   const { undo } = node
   const ops = Object.keys(catalog?.[node.adapter]?.ops ?? {})
   const schema = undo && inputSchemaOf(catalog, node.adapter, undo.op, "ops")
+  const argsField: Field = { ...args, key: "undoArgs", description: descriptionOf(StoreUndo.shape.args) }
 
   return (
     <details data-testid="undo" className="border-t border-base-300 pt-2">
@@ -40,12 +42,15 @@ export function UndoFields({ node, catalog, args, templates, issues = [], onChan
         />
         <ChoiceInput id="field-undo-op" label="Undo op" value={undo?.op ?? ""} options={ops} none="(none)" onChange={op => onChange(op ? { op, args: {} } : undefined)} />
       </fieldset>
-      {undo && schema && (
-        <fieldset className="fieldset">
-          <FieldLegend label="Arguments" description={descriptionOf(StoreUndo.shape.args)} />
-          <AdapterFields field={{ ...args, key: "undoArgs" }} value={undo.args} schema={schema} templates={undoContext(templates)} onCommit={value => onChange({ ...undo, args: value })} />
-        </fieldset>
-      )}
+      {/* With no schema for the op (unknown, or the catalog not loaded yet), its args stay editable as plain rows, as the Node's own args do. */}
+      {undo && (schema
+        ? (
+          <fieldset className="fieldset">
+            <FieldLegend label="Arguments" description={descriptionOf(StoreUndo.shape.args)} />
+            <AdapterFields field={argsField} value={undo.args} schema={schema} templates={undoContext(templates)} onCommit={value => onChange({ ...undo, args: value })} />
+          </fieldset>
+        )
+        : <FieldEditor field={argsField} value={undo.args} templates={undoContext(templates)} onCommit={value => onChange({ ...undo, args: (value as Record<string, string> | undefined) ?? {} })} />)}
       {issues.map(m => <p key={m} className="label whitespace-normal text-error" role="alert">{m}</p>)}
       <p className="mt-1 text-xs opacity-60">Runs if the Run fails or is stopped after this Node.</p>
     </details>

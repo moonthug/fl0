@@ -105,6 +105,15 @@ describe("a store Node's undo", () => {
     expect(marks.map(m => m.classList.contains("cm-template-unknown"))).toEqual([false, false])
   })
 
+  it("keeps the args of an undo op the catalog lacks in view and editable", async () => {
+    await render(flowWith({ ...pr, undo: { op: "reopen", args: { number: "1" } } } as FlowNode), "pr")
+    const key = section().querySelector<HTMLInputElement>("input[aria-label='Key 1']")!
+
+    expect(key.value).toBe("number")
+    await act(async () => EditorView.findFromDOM(section().querySelector<HTMLElement>(".cm-content[aria-label='Value 1']")!)!.dispatch({ changes: { from: 0, to: 1, insert: "2" } }))
+    expect(updateNode).toHaveBeenLastCalledWith("pr", { undo: { op: "reopen", args: { number: "2" } } })
+  })
+
   it("clears the undo", async () => {
     await render(flowWith({ ...pr, undo: { op: "closePullRequest", args: {} } } as FlowNode), "pr")
     await choose(opSelect(), "")
