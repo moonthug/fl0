@@ -168,4 +168,26 @@ describe("RunTimelineTab", () => {
     await toggle()
     expect(childRun).toHaveBeenCalledTimes(2)
   })
+
+  it("counts only attempts that started in a row's tries, not a backoff a stop cut short", async () => {
+    await draw([
+      at(0, { kind: "run.started" }),
+      at(0, { kind: "node.started", nodeId: "build" }),
+      at(2, { kind: "node.retrying", nodeId: "build", attempt: 1, delaySec: 600, reason: "flaky", costUsd: 0.2 }),
+      at(4, { kind: "run.finished", status: "stopped" }),
+    ])
+    const build = rows().find(r => r.dataset.lane === "build#1")!
+    expect(build.textContent).not.toContain("tries")
+    expect(build.textContent).toContain("#1")
+  })
+
+  it("says how many attempts a retried row took", async () => {
+    await draw([
+      at(0, { kind: "node.started", nodeId: "build" }),
+      at(2, { kind: "node.retrying", nodeId: "build", attempt: 1, delaySec: 60, reason: "flaky" }),
+      at(3, { kind: "node.started", nodeId: "build" }),
+      at(5, { kind: "node.finished", nodeId: "build", costUsd: 0 }),
+    ])
+    expect(rows().find(r => r.dataset.lane === "build#1")!.textContent).toContain("↳ 2 tries")
+  })
 })

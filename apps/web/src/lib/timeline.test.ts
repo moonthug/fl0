@@ -157,6 +157,21 @@ describe("buildTimeline", () => {
     expect(tl.rows[2]!.bars[0]!.failed).toBe(true)
   })
 
+  it("gives the queue time of a Node started again after being let go to the new attempt", () => {
+    const tl = buildTimeline([
+      at(0, { kind: "node.started", nodeId: "build" }),
+      at(3, { kind: "node.queued", nodeId: "build", provider: "claude", holders: [] }),
+      at(5, { kind: "node.started", nodeId: "build" }),
+      at(8, { kind: "node.finished", nodeId: "build", costUsd: 0.4 }),
+    ], min(30))
+
+    const [first, second] = tl.rows[0]!.bars
+    expect(first).toMatchObject({ attempt: 1, stopped: true, to: min(3) })
+    expect(kinds(first!)).toEqual([["running", 0, 3]])
+    expect(second).toMatchObject({ attempt: 2, costUsd: 0.4 })
+    expect(kinds(second!)).toEqual([["queued", 3, 5], ["running", 5, 8]])
+  })
+
   it("runs a bar still going up to now", () => {
     const tl = buildTimeline([at(0, { kind: "run.started" }), at(0, { kind: "node.started", nodeId: "build" })], min(7))
 

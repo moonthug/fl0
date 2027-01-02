@@ -29,6 +29,9 @@ const SWATCH: Record<SegmentKind, string> = {
   backoff: "border border-[#8a8a96] bg-[repeating-linear-gradient(45deg,#8a8a96_0_1px,transparent_1px_4px)]",
 }
 
+// Only attempts that started count as tries, as the attempts API has no attempt for a bar that never started.
+const tries = (row: TimelineRow) => row.bars.filter(b => b.started).length
+
 const CHILD_POLL_MS = 5000
 
 const MARKER_ICON = { limit: Gauge, retry: RotateCw, stop: Square } as const
@@ -167,8 +170,8 @@ export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
                       : null}
                     {type && <TypeChip type={type} />}
                     <span className="truncate">{lane.name}</span>
-                    {row && (row.bars.length > 1
-                      ? <span className="ml-auto shrink-0 text-xs text-warning">↳ {row.bars.length} tries</span>
+                    {row && (tries(row) > 1
+                      ? <span className="ml-auto shrink-0 text-xs text-warning">↳ {tries(row)} tries</span>
                       : <span className="ml-auto shrink-0 text-xs text-base-content/50">#{row.visit}</span>)}
                     {row && <span className="sr-only">{row.bars.map(barWords).join("; ")}</span>}
                   </>}

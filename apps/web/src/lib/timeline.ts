@@ -77,6 +77,8 @@ export function buildTimeline(events: RunEventView[], now: number): Timeline {
     if (closed && e.kind === "node.failed" && !open.has(id!)) Object.assign(closed, { failed: true }, spent)
     else if (e.kind === "node.queued" && id) {
       const o = visit(id, t)
+      // Queued again after starting: the engine let it go, so that attempt ended there and the queue time is the next one's.
+      if (o.bar?.started) endBar(o, t, { stopped: true })
       if (!o.bar) newBar(o, id, t)
       switchTo(o, "queued", t)
     } else if (e.kind === "node.started" && id) {
