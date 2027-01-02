@@ -72,6 +72,15 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
     const at = runnerCommand(words, commandStart(words))
     const head = words[at] === undefined ? "" : basename(words[at]!)
     const args = words.slice(at + 1)
+    // Any other command naming the variable, such as `read PID`, `export PID=…` or `for PID in`, may change it, so it is no longer trusted unless set to $! again.
+    if (head !== "kill") {
+      for (const word of args) {
+        const name = word.match(/^([A-Za-z_]\w*)(=|$)/s)?.[1]
+        if (name === undefined || !started.has(name) && !/=\$(!|\{!\})$/.test(word)) continue
+        if (/^[A-Za-z_]\w*=\$(!|\{!\})$/.test(word)) started.add(name)
+        else started.delete(name)
+      }
+    }
     // What $( ) and backticks run is a command of its own, run in the folder the shell is in by then.
     for (const inner of substitutions(raw)) {
       const verdict = dir === undefined ? FL0_UNKNOWN_DIR(inner) : checkSignals(inner, workspace, host, { ...options, from: dir })
@@ -253,8 +262,10 @@ function withoutHeredocBodies(command: string): string {
       continue
     }
     out.push(line)
-    for (const m of line.matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/g)) {
-      const shell = /(^|[\s;&|(])(\S*\/)?(sh|bash|zsh|dash|ksh)(\s[^<]*)?$/.test(line.slice(0, m.index))
+    // A `<<EOF` inside a comment starts no heredoc.
+    const code = line.replace(/(^|\s)#.*$/, "$1")
+    for (const m of code.matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/g)) {
+      const shell = /(^|[\s;&|(])(\S*\/)?(sh|bash|zsh|dash|ksh)(\s[^<]*)?$/.test(code.slice(0, m.index))
       pending.push({ word: m[3]!, tabs: m[1] === "-", quoted: m[2] !== "", shell })
     }
   }
@@ -416,6 +427,11 @@ function segments(command: string): { words: string[]; raw: string }[] {
       i++
     } else if (/\s/.test(c) && depth === 0 && !backtick) {
       endWord()
+    } else if (c === "#" && depth === 0 && !backtick && word === undefined) {
+      // A comment runs to the end of its line, and its quotes are text, so `# don't` doesn't hide the next line.
+      const end = command.indexOf("\n", i)
+      raw = raw.slice(0, -1)
+      i = (end < 0 ? command.length : end) - 1
     } else if ((c === "(" || c === "{") && depth === 0 && !backtick && word === undefined) {
       words.push(c)
     } else if (c === ")" && depth === 0 && !backtick) {

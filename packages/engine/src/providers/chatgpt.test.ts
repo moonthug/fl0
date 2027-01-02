@@ -117,6 +117,19 @@ describe("ChatGptRunner", () => {
     expect(codex.calls).toHaveLength(4)
   })
 
+  it("fails a Node with Bash when the probe can't tell, saying the probe failed, and asks again next time", async () => {
+    const codex = fakeCodex(finished({ summary: "ok" }))
+    const answers: (boolean | { failed: string })[] = [{ failed: "timed out after 20s" }, true]
+    const runner = new ChatGptRunner({ contained: async () => answers.shift()!, spawn: codex.spawn, env: apiKeyEnv })
+    const first = await run(runner, request({ tools: ["Read", "Bash"] }))
+    const second = await run(runner, request({ tools: ["Read", "Bash"] }))
+
+    expect(first.result).toMatchObject({ kind: "failed", cause: "agent:tool_denied", reason: expect.stringMatching(/couldn't check.*timed out after 20s/) })
+    expect(first.result).not.toMatchObject({ reason: expect.stringMatching(/signal processes outside it/) })
+    expect(second.result.kind).toBe("finished")
+    expect(codex.calls).toHaveLength(1)
+  })
+
   it("starts a reader wherever Codex's sandbox leaks signals, as it may run only commands that read", async () => {
     const codex = fakeCodex(finished({ summary: "ok" }))
     const { result } = await run(new ChatGptRunner({ contained: async () => false, spawn: codex.spawn, env: apiKeyEnv }))
@@ -446,8 +459,20 @@ describe("containsSignals", () => {
     expect(await containsSignals(mode, process.env)).toBe(true)
   }, 30_000)
 
-  it("finds a sandbox that can't be asked doesn't contain them", async () => {
-    expect(await containsSignals("read-only", { ...process.env, FL0_CODEX_BIN: "false" })).toBe(false)
+  it("can't tell when the probe fails, and says so with Codex's stderr", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-codex-probe-"))
+    const bin = join(dir, "codex")
+    writeFileSync(bin, "#!/bin/sh\necho 'unexpected argument -c' >&2\nexit 2\n", { mode: 0o755 })
+
+    expect(await containsSignals("read-only", { ...process.env, FL0_CODEX_BIN: bin })).toEqual({ failed: expect.stringContaining("unexpected argument -c") })
+  })
+
+  it.each([["rc=0", false], ["rc=1", true]] as const)("reads %s from the probe", async (line, contained) => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-codex-probe-"))
+    const bin = join(dir, "codex")
+    writeFileSync(bin, `#!/bin/sh\necho ${line}\n`, { mode: 0o755 })
+
+    expect(await containsSignals("read-only", { ...process.env, FL0_CODEX_BIN: bin })).toBe(contained)
   })
 })
 

@@ -16,7 +16,9 @@ export type SpawnCodex = (args: string[], options: { cwd: string; env: NodeJS.Pr
 
 export type SandboxMode = "read-only" | "workspace-write"
 // Whether a command in Codex's sandbox is kept from signalling processes outside it, such as the fl0 running the Run.
-export type ContainsSignals = (mode: SandboxMode, env: NodeJS.ProcessEnv) => Promise<boolean>
+// true: the sandbox keeps signals in; false: it lets them out; failed: the probe couldn't tell.
+export type SignalProbe = boolean | { failed: string }
+export type ContainsSignals = (mode: SandboxMode, env: NodeJS.ProcessEnv) => Promise<SignalProbe>
 
 // env is read when a node starts, so fl0.yaml's settings applied after construction still count; extraEnv goes on top.
 export type ChatGptRunnerOptions = { spawn?: SpawnCodex; contained?: ContainsSignals; env?: NodeJS.ProcessEnv; extraEnv?: Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>) }
@@ -77,16 +79,20 @@ const isMissing = (err: unknown) => (err as NodeJS.ErrnoException)?.code === "EN
 // An agent node on ChatGPT, through OpenAI's Codex CLI, which edits files and runs commands in the worktree as Claude Code does.
 export class ChatGptRunner implements AgentRunner {
   private readonly spawn: SpawnCodex
-  private readonly contained = new Map<SandboxMode, Promise<boolean>>()
+  private readonly contained = new Map<SandboxMode, Promise<SignalProbe>>()
 
   constructor(private readonly options: ChatGptRunnerOptions = {}) {
     this.spawn = options.spawn ?? spawnCodex
   }
 
-  // Asked once per mode: the answer is the machine's, not the Node's.
-  private containsSignals(mode: SandboxMode, env: NodeJS.ProcessEnv): Promise<boolean> {
+  // Asked once per mode, as the answer is the machine's, not the Node's; a probe that couldn't tell is asked again next time.
+  private containsSignals(mode: SandboxMode, env: NodeJS.ProcessEnv): Promise<SignalProbe> {
     let answer = this.contained.get(mode)
-    if (!answer) this.contained.set(mode, (answer = (this.options.contained ?? containsSignals)(mode, env)))
+    if (!answer) {
+      answer = (this.options.contained ?? containsSignals)(mode, env)
+      this.contained.set(mode, answer)
+      void answer.then(a => { if (typeof a === "object") this.contained.delete(mode) }, () => this.contained.delete(mode))
+    }
 
     return answer
   }
@@ -109,7 +115,11 @@ export class ChatGptRunner implements AgentRunner {
 
     // Codex runs commands itself and reports them only as they start, so only its sandbox can refuse a signal before it is sent.
     // A reader may run only commands that read, which the check on each event already limits, so only a Node with Bash needs a sandbox that contains signals (ADR 0036).
-    if (tools.has("Bash") && !(await this.containsSignals(writes ? "workspace-write" : "read-only", env))) {
+    const probe = tools.has("Bash") ? await this.containsSignals(writes ? "workspace-write" : "read-only", env) : true
+    if (typeof probe === "object") {
+      return { kind: "failed", reason: `agent stopped: fl0 couldn't check that Codex's sandbox keeps a command's signals inside it (${probe.failed}), so it won't start a ChatGPT Node with Bash. Check \`codex sandbox\` works, then retry.`, cause: "agent:tool_denied" }
+    }
+    if (!probe) {
       return { kind: "failed", reason: "agent stopped: Codex's sandbox on this machine lets a command signal processes outside it, such as the fl0 running this Run, so fl0 won't start a ChatGPT Node here. Run the Node on Claude instead.", cause: "agent:tool_denied" }
     }
 
@@ -371,15 +381,19 @@ function withSkills(req: RunnerRequest): string {
   return `Follow these skills where they apply.\n\n${texts.join("\n\n")}\n\n${req.prompt}`
 }
 
-// Runs `kill -0` of fl0's own pid inside Codex's sandbox: contained only when the kill is refused. Anything else, including a sandbox that won't start, counts as not contained.
-export function containsSignals(mode: SandboxMode, env: NodeJS.ProcessEnv): Promise<boolean> {
+// Runs `kill -0` of fl0's own pid inside Codex's sandbox: contained when the kill is refused, leaking when it isn't, and `failed` when the probe gave no answer.
+export function containsSignals(mode: SandboxMode, env: NodeJS.ProcessEnv): Promise<SignalProbe> {
   const args = ["sandbox", "-c", `sandbox_mode="${mode}"`, "--", "/bin/sh", "-c", `kill -0 ${process.pid} 2>/dev/null; echo rc=$?`]
 
   return new Promise(resolve => {
-    execFile(env.FL0_CODEX_BIN || "codex", args, { env, timeout: 20_000 }, (err, stdout) => {
+    execFile(env.FL0_CODEX_BIN || "codex", args, { env, timeout: 20_000 }, (err, stdout, stderr) => {
       // No Codex at all: let the spawn report it isn't installed.
       if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") return resolve(true)
-      resolve(!err && /^rc=[1-9]/m.test(String(stdout)))
+      const rc = /^rc=(\d+)/m.exec(String(stdout))?.[1]
+      if (!err && rc !== undefined) return resolve(rc !== "0")
+      const why = err?.killed ? "timed out after 20s" : err ? err.message.split("\n")[0]! : "no answer from the sandbox"
+
+      resolve({ failed: [why, String(stderr).trim().slice(-500)].filter(Boolean).join(": ") })
     })
   })
 }
