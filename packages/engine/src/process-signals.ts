@@ -23,7 +23,13 @@ const BY_PATTERN = refuse("fl0 refuses commands that stop processes by name or p
 const BY_GROUP = refuse("fl0 refuses `kill` of -1, 0 or a process group: it signals processes this Run didn't start.")
 const FL0_OUTSIDE = refuse("fl0 refuses `fl0 down` and `fl0 stop` outside this Run's workspace: they can stop the fl0 running this Run.")
 
-const PREFIXES = new Set(["sudo", "env", "command", "exec", "nohup", "time", "builtin"])
+const PREFIXES = new Set(["sudo", "env", "command", "exec", "nohup", "time", "builtin", "setsid", "nice", "stdbuf"])
+// Shell words that come before a command inside if, for, while and until.
+const KEYWORDS = new Set(["if", "then", "else", "elif", "do", "while", "until", "(", "{", "!"])
+// Options of a prefix that take the next word as their value.
+const PREFIX_VALUES = new Set(["-n", "-u", "-g"])
+const TIMEOUT_VALUES = new Set(["-s", "-k"])
+const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"])
 const PACKAGE_RUNNERS = new Set(["pnpm", "npx", "yarn", "bunx"])
 const XARGS_WITH_VALUE = new Set(["-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a"])
 
@@ -45,7 +51,18 @@ export function checkSignals(command: string, workspace: string, host: Partial<H
     const head = words[at] === undefined ? "" : basename(words[at]!)
     const args = words.slice(at + 1)
 
-    if (head === "cd") {
+    if (SHELLS.has(head)) {
+      // `bash -c '<script>'` runs a script fl0 can read, so it is checked as a command of its own.
+      const flag = args.findIndex(a => /^-[a-z]*c[a-z]*$/.test(a))
+      const script = flag >= 0 ? args[flag + 1] : undefined
+      if (script !== undefined) {
+        const verdict = checkSignals(script, dir ?? workspace, host)
+        if (!verdict.allowed) return verdict
+      }
+    } else if (head === "eval") {
+      const verdict = checkSignals(args.join(" "), dir ?? workspace, host)
+      if (!verdict.allowed) return verdict
+    } else if (head === "cd") {
       const to = args.find(a => !a.startsWith("-"))
       dir = to === undefined ? homedir() : to.includes("$") ? undefined : dir && resolve(dir, to)
     } else if (head === "pkill" || head === "killall") {
@@ -185,9 +202,13 @@ function commandStart(words: string[]): number {
   let i = 0
   while (i < words.length) {
     const word = words[i]!
-    if (word === "(" || word === "{" || word === "!" || /^[A-Za-z_]\w*=/.test(word)) i++
-    else if (PREFIXES.has(word)) for (i++; words[i]?.startsWith("-"); i++);
-    else break
+    if (KEYWORDS.has(word) || /^[A-Za-z_]\w*=/.test(word)) i++
+    else if (PREFIXES.has(word)) for (i++; words[i]?.startsWith("-"); i++) i += PREFIX_VALUES.has(words[i]!) ? 1 : 0
+    // timeout takes a duration before the command it runs.
+    else if (word === "timeout") {
+      for (i++; words[i]?.startsWith("-"); i++) i += TIMEOUT_VALUES.has(words[i]!) ? 1 : 0
+      i++
+    } else break
   }
 
   return i

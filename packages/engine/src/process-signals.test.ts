@@ -30,6 +30,20 @@ describe("checkSignals", () => {
     ["cd .. && fl0 down"],
     ["cd ../.. && pnpm fl0 stop run-1"],
     ["fl0 down --dir /home/me/fl0"],
+    ["if pgrep -f server.ts; then pkill -f server.ts; fi"],
+    ["if true; then :; else killall node; fi"],
+    ["for i in 1 2; do killall node; done"],
+    ["while true; do pkill node; done"],
+    ["for p in $(pgrep node); do kill $p; done"],
+    ["bash -c 'pkill -f server.ts'"],
+    [`sh -c "killall node"`],
+    ["/bin/zsh -lc 'cd .. && fl0 down'"],
+    ["eval 'killall node'"],
+    ["timeout 5 pkill -f server.ts"],
+    ["timeout -s KILL 5s killall node"],
+    ["nice -n 10 pkill node"],
+    ["sudo -s pkill node"],
+    ["sudo -u me killall node"],
   ])("refuses %s, naming the rule", command => {
     const verdict = check(command)
 
@@ -48,6 +62,9 @@ describe("checkSignals", () => {
     ["fl0 down"],
     ["cd apps/server && fl0 stop run-1"],
     ["pnpm typecheck && pnpm test"],
+    ["if test -f x; then kill 4242; fi"],
+    ["bash -c 'kill 4242'"],
+    ["timeout 60 pnpm test"],
   ])("allows %s", command => {
     expect(check(command)).toEqual({ allowed: true })
   })
