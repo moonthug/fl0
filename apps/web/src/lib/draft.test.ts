@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { Node, NODE_TYPES, validateFlow as validateAsIs, type Flow } from "@fl0/graph"
 import { ended } from "@fl0/graph/testing"
 import {
-  addNode, connect, edit, emptyFlow, endGroup, HISTORY_LIMIT, isDirty, markSaved, moveNode, newEdge, newNode, placeNodes, redo,
+  addNote, addNode, connect, moveNote, newNote, removeNotes, resizeNote, updateNote, edit, emptyFlow, endGroup, HISTORY_LIMIT, isDirty, markSaved, moveNode, newEdge, newNode, placeNodes, redo,
   discardRestore, openAsDraft, removeEdges, removeNodes, setEdgePoints, startDraft, undo, uniqueId, updateEdge, updateFlow, updateNode,
 } from "./draft.ts"
 
@@ -452,5 +452,56 @@ describe("openAsDraft", () => {
 
     expect(undone.restoredFrom).toEqual({ version: 12, hash: null })
     expect(redo(undone).restoredFrom).toBeUndefined()
+  })
+})
+
+describe("notes", () => {
+  const withNote = () => addNote(twoNodes(), newNote(twoNodes(), 40.4, 80.6))
+
+  it("adds a yellow 320×200 note with placeholder text and an id no note has", () => {
+    const flow = withNote()
+    expect(flow.notes).toEqual([expect.objectContaining({ id: "note", x: 40, y: 81, width: 320, height: 200, color: "yellow" })])
+    expect(flow.notes![0]!.text).toMatch(/^## /)
+    expect(newNote(flow, 0, 0).id).toBe("note-2")
+    expect(validateFlow(flow).ok).toBe(true)
+  })
+
+  it("moves, resizes, recolours and rewrites a note, leaving the Nodes where they are", () => {
+    let flow = withNote()
+    flow = moveNote(flow, "note", 160, 32)
+    flow = resizeNote(flow, "note", { x: 144, y: 32, width: 660, height: 270 })
+    flow = updateNote(flow, "note", { color: "blue", text: "# Why" })
+    expect(flow.notes![0]).toMatchObject({ x: 144, y: 32, width: 660, height: 270, color: "blue", text: "# Why" })
+    expect(flow.nodes).toEqual(twoNodes().nodes)
+  })
+
+  it("leaves the Flow as it is when nothing changes", () => {
+    const flow = withNote()
+    expect(moveNote(flow, "note", 40, 81)).toBe(flow)
+    expect(moveNote(flow, "gone", 0, 0)).toBe(flow)
+    expect(removeNotes(flow, ["gone"])).toBe(flow)
+  })
+
+  it("drops `notes` when the last one is removed, so the saved file stays clean", () => {
+    const flow = removeNotes(withNote(), ["note"])
+    expect("notes" in flow).toBe(false)
+  })
+
+  it("undoes and redoes each note edit as one step, and a text edit session as one", () => {
+    let s = startDraft(twoNodes())
+    s = edit(s, f => addNote(f, newNote(f, 0, 0)))
+    s = edit(s, f => resizeNote(f, "note", { x: 0, y: 0, width: 400, height: 300 }))
+    s = edit(s, f => updateNote(f, "note", { text: "a" }), "note:note:text")
+    s = edit(s, f => updateNote(f, "note", { text: "ab" }), "note:note:text")
+    s = endGroup(s)
+    expect(s.flow.notes![0]).toMatchObject({ text: "ab", width: 400 })
+    s = undo(s)
+    expect(s.flow.notes![0]).toMatchObject({ text: "## Note\n\nWrite markdown here.", width: 400 })
+    s = undo(s)
+    expect(s.flow.notes![0]!.width).toBe(320)
+    s = undo(s)
+    expect(s.flow.notes).toBeUndefined()
+    s = redo(redo(redo(s)))
+    expect(s.flow.notes![0]).toMatchObject({ text: "ab", width: 400 })
   })
 })

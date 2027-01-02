@@ -96,6 +96,8 @@ export function Spans({ spans }: { spans: Span[] }) {
     if (span.kind === "strong") return <strong key={i}>{span.text}</strong>
     if (span.kind === "em") return <em key={i}>{span.text}</em>
     if (span.kind === "code") return <code key={i} className="bg-base-200 rounded px-1 font-mono text-xs">{span.text}</code>
+    // markdownSpans keeps only http, https and mailto links.
+    if (span.kind === "link") return <a key={i} href={span.href} target="_blank" rel="noopener noreferrer" className="link link-primary">{span.text}</a>
     return <span key={i}>{span.text}</span>
   })
 }

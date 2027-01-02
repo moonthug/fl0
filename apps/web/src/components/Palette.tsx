@@ -1,5 +1,5 @@
 import { NODE_TYPES, type NodeType } from "@fl0/graph"
-import { PanelLeftClose, PanelLeftOpen } from "lucide-react"
+import { PanelLeftClose, PanelLeftOpen, StickyNote } from "lucide-react"
 import { useState } from "react"
 import { useCatalog } from "../lib/catalog.ts"
 import { draftNode } from "../lib/draft.ts"
@@ -10,6 +10,8 @@ import { SHAPES, type ShapeKind } from "../nodes/shapes.ts"
 import { typeName } from "../nodes/typeName.ts"
 
 export const NODE_DRAG_TYPE = "application/x-fl0-node"
+// Its own type, so a note dropped on the canvas is never read as a Node type.
+export const NOTE_DRAG_TYPE = "application/x-fl0-note"
 
 // One size for every type keeps the rows level; at 62×42 a 20px chip clears even the terminator's outline.
 export const SHAPE = { width: 62, height: 42 }
@@ -42,7 +44,7 @@ const blurb: Record<NodeType, string> = {
 }
 
 // Drag a type onto the canvas, or click it to drop it in the middle of the view. Shrunk, it is the icons alone, which work the same.
-export function Palette({ onAdd }: { onAdd: (type: NodeType) => void }) {
+export function Palette({ onAdd, onAddNote }: { onAdd: (type: NodeType) => void; onAddNote: () => void }) {
   const catalog = useCatalog()
   const [open, setOpen] = useState(loadPaletteOpen)
   const Icon = open ? PanelLeftClose : PanelLeftOpen
@@ -88,6 +90,35 @@ export function Palette({ onAdd }: { onAdd: (type: NodeType) => void }) {
           </button>
         </li>
       ))}
+      {open && <li className="menu-title mt-2 px-3">Notes</li>}
+      <li>
+        <button
+          type="button"
+          draggable
+          onDragStart={e => {
+            e.dataTransfer.setData(NOTE_DRAG_TYPE, "note")
+            e.dataTransfer.effectAllowed = "move"
+          }}
+          onClick={onAddNote}
+          className={`cursor-grab active:cursor-grabbing ${open ? "" : "justify-center px-1"}`}
+          title={open ? undefined : "Note: markdown on the canvas"}
+          aria-label="Add note"
+        >
+          {/* A small folded card with a yellow corner, as a note is drawn. */}
+          <span className="relative grid shrink-0 place-items-center" style={SHAPE}>
+            <span className="relative grid h-9 w-13 place-items-center overflow-hidden rounded-[4px] border border-[#2f2f36] bg-[#1c1c21]">
+              <span aria-hidden className="absolute top-0 right-0 size-2.5 bg-[#f7e463] [clip-path:polygon(0_0,100%_100%,0_100%)]" />
+              <StickyNote size={14} aria-hidden className="text-[#f7e463]" />
+            </span>
+          </span>
+          {open && (
+            <span className="flex flex-col items-start">
+              <span className="font-semibold">Note</span>
+              <span className="text-xs opacity-60">Markdown on the canvas</span>
+            </span>
+          )}
+        </button>
+      </li>
     </ul>
   )
 }

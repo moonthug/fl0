@@ -192,4 +192,19 @@ describe("RunCanvas", () => {
     expect(COMPACT_FIT.padding).toMatch(/^\d+%$/)
     expect(parseFloat(COMPACT_FIT.padding)).toBeGreaterThanOrEqual(8)
   })
+
+  it("draws the Flow's notes read-only, behind the Nodes, and a click on one picks nothing", async () => {
+    runFlow.mockResolvedValue({ flow: { ...flow, notes: [{ id: "why", x: -40, y: -40, width: 700, height: 240, text: "## Why\n\n- builds twice" }] }, exact: true })
+    const picked = vi.fn()
+    await mount({ onPickNode: picked })
+    replay()
+
+    const note = node("note:why")
+    expect(note.querySelector("h3")!.textContent).toBe("Why")
+    expect(note.className).not.toContain("selectable")
+    expect(note.className).not.toContain("draggable")
+    click(note.querySelector("[data-note]")!)
+    expect(picked).not.toHaveBeenCalled()
+    expect(note.querySelector(".react-flow__resize-control")).toBeNull()
+  })
 })

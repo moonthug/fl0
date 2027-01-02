@@ -1,5 +1,8 @@
 // Just enough markdown to read an agent's messages; React renders the parts, so no HTML is ever injected.
-export type Span = { kind: "text" | "strong" | "em" | "code"; text: string }
+export type Span = { kind: "text" | "strong" | "em" | "code"; text: string } | { kind: "link"; text: string; href: string }
+
+// Only these schemes are kept, so a note can't carry a javascript: link.
+const SAFE_HREF = /^(https?:|mailto:)/i
 
 export type Block =
   | { kind: "para"; spans: Span[] }
@@ -7,22 +10,29 @@ export type Block =
   | { kind: "list"; ordered: boolean; items: Span[][] }
   | { kind: "code"; text: string }
 
-const INLINE = /`([^`]+)`|\*\*(.+?)\*\*|(?<!\w)__(.+?)__(?!\w)|\*(\S(?:.*?\S)?)\*|(?<!\w)_(\S(?:.*?\S)?)_(?!\w)/g
+const INLINE = /`([^`]+)`|\[([^\]\n]+)\]\(([^()\s]+)\)|\*\*(.+?)\*\*|(?<!\w)__(.+?)__(?!\w)|\*(\S(?:.*?\S)?)\*|(?<!\w)_(\S(?:.*?\S)?)_(?!\w)/g
 
 export function markdownSpans(text: string): Span[] {
   const spans: Span[] = []
   let last = 0
   for (const m of text.matchAll(INLINE)) {
     if (m.index > last) spans.push({ kind: "text", text: text.slice(last, m.index) })
-    const [, code, strong, strong2, em, em2] = m
+    const [, code, linkText, href, strong, strong2, em, em2] = m
     if (code !== undefined) spans.push({ kind: "code", text: code })
+    else if (linkText !== undefined) spans.push(SAFE_HREF.test(href!) ? { kind: "link", text: linkText, href: href! } : { kind: "text", text: m[0] })
     else if ((strong ?? strong2) !== undefined) spans.push({ kind: "strong", text: (strong ?? strong2)! })
     else spans.push({ kind: "em", text: (em ?? em2)! })
     last = m.index + m[0].length
   }
   if (last < text.length) spans.push({ kind: "text", text: text.slice(last) })
 
-  return spans
+  // A refused link reads as text, so it joins the text around it.
+  return spans.reduce<Span[]>((all, s) => {
+    const prev = all.at(-1)
+    if (prev?.kind === "text" && s.kind === "text") all[all.length - 1] = { kind: "text", text: prev.text + s.text }
+    else all.push(s)
+    return all
+  }, [])
 }
 
 const BULLET = /^\s*[-*+]\s+/

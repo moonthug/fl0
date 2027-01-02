@@ -10,7 +10,7 @@ import { DraftStatus } from "../components/DraftStatus.tsx"
 import { FlowSelect } from "../components/FlowSelect.tsx"
 import { FlowSuggestPanel, type SuggestTarget } from "../components/FlowSuggestPanel.tsx"
 import { Inspector, type Selection } from "../components/Inspector.tsx"
-import { NODE_DRAG_TYPE, Palette } from "../components/Palette.tsx"
+import { NODE_DRAG_TYPE, NOTE_DRAG_TYPE, Palette } from "../components/Palette.tsx"
 import { OffscreenNames } from "../components/OffscreenNames.tsx"
 import { PageHeader } from "../components/PageHeader.tsx"
 import { VersionsView } from "../components/VersionsView.tsx"
@@ -24,14 +24,14 @@ import type { VersionActions } from "../components/VersionsPanel.tsx"
 import type { VersionRef } from "../lib/versions.ts"
 import { ResumingProvider } from "../lib/resuming.tsx"
 import { api, type FlowEntry, type FlowSummary } from "../lib/api.ts"
-import { draftNode, emptyFlow, newEdge, newNode, takeLayout, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
+import { draftNode, emptyFlow, newEdge, newNode, newNote, NOTE_SIZE, takeLayout, uniqueId, useFlowDraft, type FlowDraft, type FlowPatch } from "../lib/draft.ts"
 import { issueTargets, markedIssues, resolveTarget } from "../lib/issues.ts"
 import { childFlows } from "../lib/subflowOutputs.ts"
 import { altHeld as altHeldAfter, dropPosition, GRID, loadSnap, saveSnap, snapping } from "../lib/grid.ts"
 import { loadLastFlow, saveLastFlow } from "../lib/lastFlow.ts"
 import { estimatedSize } from "../lib/layout.ts"
 import { tidyFlow } from "../lib/tidy.ts"
-import { OUTPUTS_ID, outputsCard, SELECTED_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
+import { noteIdOf, noteNodeId, OUTPUTS_ID, outputsCard, SELECTED_ARROW, toFlow, type CanvasNode } from "../lib/toFlow.ts"
 import { useCatalog } from "../lib/catalog.ts"
 import { useFlowSuggest } from "../lib/useFlowSuggest.ts"
 import { typeColor } from "../lib/minimap.ts"
@@ -41,10 +41,11 @@ import { LoopEdge } from "../edges/LoopEdge.tsx"
 import { RunEdge } from "../edges/RunEdge.tsx"
 import { middleOf, nodeSize, rise } from "../nodes/shapes.ts"
 import { NodeCard } from "../nodes/NodeCard.tsx"
+import { NoteCard, NoteEditingContext, type NoteEditing } from "../nodes/NoteCard.tsx"
 import { OutputsCard } from "../nodes/OutputsCard.tsx"
 import { RunMarker } from "../nodes/RunMarker.tsx"
 
-const nodeTypes = { step: NodeCard, run: RunMarker, outputs: OutputsCard }
+const nodeTypes = { step: NodeCard, run: RunMarker, outputs: OutputsCard, note: NoteCard }
 // smoothstep replaces React Flow's own, drawn the same, so a selected edge offers a bar on each stretch to move it.
 const edgeTypes = { loop: LoopEdge, bend: BendEdge, run: RunEdge, smoothstep: SmoothBendableEdge }
 
@@ -293,6 +294,12 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
     [snapOn, draft.setEdgePoints, draft.endGroup],
   )
 
+  // A note's text session is one undo step, as an Inspector field's is.
+  const noteEditing = useMemo<NoteEditing>(
+    () => ({ setText: (id, text) => draft.updateNote(id, { text }, "text"), endEdit: draft.endGroup }),
+    [draft.updateNote, draft.endGroup],
+  )
+
   const view = useMemo(() => {
     const sizeOf = (n: FlowNode) => measured.get(n.id) ?? estimatedSize(n)
     const { nodes, edges } = toFlow(draft.flow, issueTargets(draft.flow, marked), sizeOf)
@@ -316,9 +323,27 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
   function onNodesChange(changes: NodeChangeset<CanvasNode>) {
     const select: [string, boolean][] = []
     const sized: [string, Dimensions][] = []
+    // A resize from the left or top moves the note too, so each note's box is put together before it reaches the draft.
+    const boxes = new Map<string, { x: number; y: number; width: number; height: number }>()
+    let resized = false
+    const boxOf = (id: string) => {
+      const note = draft.flow.notes?.find(n => n.id === id)
+      if (note && !boxes.has(id)) boxes.set(id, { x: note.x, y: note.y, width: note.width, height: note.height })
+      return boxes.get(id)
+    }
 
     for (const c of changes.toArray()) {
-      if (c.type === "position" && c.position) {
+      const noteId = noteIdOf(c.id)
+      if (noteId !== undefined && c.type === "position" && c.position) {
+        const box = boxOf(noteId)
+        if (box) Object.assign(box, dropPosition(c.position, snapNow))
+      }
+      else if (noteId !== undefined && c.type === "dimensions" && c.dimensions && "resizing" in c && c.resizing !== undefined) {
+        const box = boxOf(noteId)
+        if (box) Object.assign(box, { width: Math.round(c.dimensions.width), height: Math.round(c.dimensions.height) })
+        if (!c.resizing) resized = true
+      }
+      else if (c.type === "position" && c.position) {
         const node = draft.flow.nodes.find(n => n.id === c.id)
         // The canvas moves the Node as drawn; its saved y is lower by what a long name adds above it.
         const { x, y } = dropPosition({ x: c.position.x, y: c.position.y + (node ? rise(node) : 0) }, snapNow)
@@ -328,6 +353,9 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
       else if (c.type === "dimensions" && c.dimensions) sized.push([c.id, c.dimensions])
     }
 
+    // A drag or resize is one step, ended by onNodeDragStop or the resize's end.
+    for (const [id, box] of boxes) draft.updateNote(id, box, "box")
+    if (resized) draft.endGroup()
     if (select.length) setPicked(p => ({ ...p, nodes: toggled(p.nodes, select) }))
     if (sized.length) setMeasured(m => new Map([...m, ...sized]))
   }
@@ -351,7 +379,10 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
     return source !== target && target !== RUN_SOURCE && into?.type !== "trigger" && !taken
   }
 
-  const onDelete: OnDelete = ({ nodes, edges }) => draft.remove(nodes.map(n => n.id), edges.map(e => e.id))
+  const onDelete: OnDelete = ({ nodes, edges }) => {
+    const notes = nodes.flatMap(n => noteIdOf(n.id) ?? [])
+    draft.remove(nodes.map(n => n.id).filter(id => noteIdOf(id) === undefined), edges.map(e => e.id), notes)
+  }
 
   // Measured sizes where the canvas has drawn the node, so the layout leaves room for long labels and skills.
   async function tidy() {
@@ -388,7 +419,27 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
     setSelection({ kind: "node", id: node.id })
   }
 
+  // Centred on the point, and selected, so the Inspector offers its colours.
+  function addNoteAt(screen: { x: number; y: number }) {
+    const at = screenToFlowPosition(screen)
+    const { x, y } = dropPosition({ x: at.x - NOTE_SIZE.width / 2, y: at.y - NOTE_SIZE.height / 2 }, snapNow)
+    const note = newNote(draft.flow, x, y)
+    draft.addNote(note)
+    setSelection({ kind: "note", id: note.id })
+    setPicked({ nodes: new Set([noteNodeId(note.id)]), edges: new Set() })
+  }
+
+  function addNoteInView() {
+    const box = canvas.current?.getBoundingClientRect()
+    if (!box) return
+    addNoteAt({ x: box.left + box.width / 2, y: box.top + box.height / 2 })
+  }
+
   function onDrop(e: DragEvent) {
+    if (e.dataTransfer.getData(NOTE_DRAG_TYPE)) {
+      e.preventDefault()
+      return addNoteAt({ x: e.clientX, y: e.clientY })
+    }
     const type = e.dataTransfer.getData(NODE_DRAG_TYPE) as NodeType
     if (!type) return
     e.preventDefault()
@@ -519,6 +570,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
           {base && !previewView && (
             <div ref={canvas} className="relative flex-1" onDragOver={e => { e.preventDefault(); e.dataTransfer.dropEffect = "move" }} onDrop={onDrop}>
               <EdgeEditingContext.Provider value={editing}>
+              <NoteEditingContext.Provider value={noteEditing}>
               <ReactFlow
                 key={base.id + base.version}
                 nodes={view.nodes}
@@ -543,7 +595,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
                 fitView={base.nodes.length > 0}
                 // React Flow stops at 0.5, too close for a long Flow such as fl0-ticket-to-pr to fit beside the inspector.
                 minZoom={0.2}
-                onNodeClick={(_, n) => setSelection(n.id === OUTPUTS_ID ? "flow" : { kind: "node", id: n.id })}
+                onNodeClick={(_, n) => setSelection(n.id === OUTPUTS_ID ? "flow" : noteIdOf(n.id) !== undefined ? { kind: "note", id: noteIdOf(n.id)! } : { kind: "node", id: n.id })}
                 onEdgeClick={(_, e) => setSelection({ kind: "edge", id: e.id })}
                 onPaneClick={() => setSelection("flow")}
               >
@@ -553,6 +605,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
                 <Controls />
                 <MiniMap pannable zoomable nodeColor={typeColor} nodeStrokeWidth={0} nodeBorderRadius={4} />
               </ReactFlow>
+              </NoteEditingContext.Provider>
               </EdgeEditingContext.Provider>
               {draft.flow.nodes.length === 0 && (
                 <p className="pointer-events-none absolute inset-0 grid place-items-center text-base-content/50">
@@ -573,7 +626,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
               onClose={closeSuggest}
             />
           )}
-          {base && !suggesting && selection && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection === "flow" ? undefined : selection} flowIds={list.map(f => f.id)} flows={list} restoredFrom={draft.restoredFrom} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} onSelect={setSelection} onClose={closeInspector} /></div>}
+          {base && !suggesting && selection && <div className="contents" onBlur={draft.endGroup}><Inspector flow={draft.flow} issues={marked} selection={selection === "flow" ? undefined : selection} flowIds={list.map(f => f.id)} flows={list} restoredFrom={draft.restoredFrom} updateFlow={draft.updateFlow} updateNode={draft.updateNode} updateEdge={draft.updateEdge} updateNote={draft.updateNote} onSelect={setSelection} onClose={closeInspector} /></div>}
           {showJson && (
             <aside className="w-[28rem] shrink-0 overflow-auto border-l border-base-300 bg-base-200 p-4" aria-label="Draft JSON">
               {!validation.ok && (
@@ -587,7 +640,7 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
         </div>
         <div className="drawer-side z-10 lg:h-full">
           <label htmlFor="palette" className="drawer-overlay" aria-label="Hide node palette" />
-          <Palette onAdd={addInView} />
+          <Palette onAdd={addInView} onAddNote={addNoteInView} />
         </div>
       </main>
     </div>
@@ -598,8 +651,8 @@ export function EditorPage({ flowId, onFlow, nav }: { flowId?: string; onFlow(fl
 // The whole Flow in one undo step. The draft has no op for this, so updateFlow carries nodes and edges with the Flow's own fields,
 // and endGroup keeps a later edit from joining the step.
 function replaceDraft(draft: FlowDraft, flow: Flow) {
-  const { id, name, policy, workspace, nodes, edges } = flow
-  draft.updateFlow({ id, name, policy, workspace, nodes, edges } as FlowPatch)
+  const { id, name, policy, workspace, nodes, edges, notes } = flow
+  draft.updateFlow({ id, name, policy, workspace, nodes, edges, notes } as FlowPatch)
   draft.endGroup()
 }
 
