@@ -39,7 +39,7 @@ export function Time({ at }: { at: number | string }) {
 
 // Every row and the headings above them share these columns, so they line up across Runs too: fold, time, state, Node, took, cost, counts, exit, note.
 // In a narrow pane (the nearest @container) a row keeps the fold, state, Node, took and cost, and the time where it fits; an opened attempt says the rest.
-export const COLUMNS = "grid grid-cols-[0.875rem_1rem_minmax(0,1fr)_4.25rem_3rem] items-center gap-x-2 px-1.5 @md:grid-cols-[0.875rem_1rem_minmax(0,1fr)_3.75rem_4.25rem_3rem] @3xl:grid-cols-[1rem_4rem_1rem_minmax(12rem,1.3fr)_5rem_3.5rem_4rem_4.5rem_minmax(0,1fr)] @3xl:gap-x-3 @3xl:px-2"
+export const COLUMNS = "grid grid-cols-[0.875rem_1rem_minmax(0,1fr)_4.25rem_3rem] items-center gap-x-2 px-1.5 @md:grid-cols-[0.875rem_1rem_minmax(0,1fr)_3.75rem_4.25rem_3rem] @3xl:grid-cols-[1rem_4rem_1rem_minmax(12rem,1fr)_5rem_3.5rem_4rem_4.5rem_minmax(0,1.3fr)] @3xl:gap-x-3 @3xl:px-2"
 // Where each figure sits: the narrow pane puts the Node before the time.
 export const PLACE = {
   time: "order-4 hidden @md:block @3xl:order-none",
@@ -86,23 +86,26 @@ type RowProps = Figures & {
   className?: string
 }
 
-// One line of the Logs in the shared columns.
+// One line of the Logs in the shared columns. A click anywhere on it folds or opens it, except on a link.
 export function Row({ open, onClick, at, state, tookMs: took, costUsd, total = false, name, counts, port, note, quiet = false, className = "" }: RowProps) {
   const { Icon, className: icon } = STATE_ICON[state]
 
   return (
-    <button type="button" className={`${COLUMNS} min-h-8 w-full rounded py-1 text-left text-sm ${onClick ? "cursor-pointer hover:bg-base-200" : ""} ${className}`} onClick={onClick} aria-expanded={open} disabled={!onClick}>
-      <Chevron open={open} />
-      <span className={PLACE.time}>{at && <Time at={at} />}</span>
-      <span className={PLACE.state}><Icon className={quiet ? "size-4 shrink-0 text-base-content/40" : icon} role="img" aria-label={state} /></span>
-      <span className={`flex min-w-0 items-center gap-2 ${PLACE.node}`}>{name}{counts && <span className="flex gap-1.5 @3xl:hidden">{counts}</span>}</span>
-      <Cell name="took" className={PLACE.took}>{took !== undefined && <>{total && <Sigma />}{duration(took)}</>}</Cell>
-      <Cell name="cost" className={PLACE.cost}>{costUsd ? formatCost(costUsd) : ""}</Cell>
-      <span data-cell="tries" className={`items-center gap-1.5 ${PLACE.wide}`}>{counts}</span>
-      {/* "out" is the only way out most Nodes have, so it stays quiet and a branch stands out. */}
-      <Cell name="exit" className={`truncate ${PLACE.wide} ${port === "out" ? "text-base-content/40" : ""}`}>{port}</Cell>
+    <div data-row className={`${COLUMNS} min-h-8 rounded py-1 text-sm ${onClick ? "cursor-pointer hover:bg-base-200" : ""} ${className}`} onClick={e => { if (!(e.target as Element).closest("a")) onClick?.() }}>
+      <button type="button" className={`col-span-full grid grid-cols-subgrid items-center text-left @3xl:col-span-8 ${onClick ? "cursor-pointer" : ""}`} aria-expanded={open} disabled={!onClick}>
+        <Chevron open={open} />
+        <span className={PLACE.time}>{at && <Time at={at} />}</span>
+        <span className={PLACE.state}><Icon className={quiet ? "size-4 shrink-0 text-base-content/40" : icon} role="img" aria-label={state} /></span>
+        <span className={`flex min-w-0 items-center gap-2 ${PLACE.node}`}>{name}{counts && <span className="flex gap-1.5 @3xl:hidden">{counts}</span>}</span>
+        <Cell name="took" className={PLACE.took}>{took !== undefined && <>{total && <Sigma />}{duration(took)}</>}</Cell>
+        <Cell name="cost" className={PLACE.cost}>{costUsd ? formatCost(costUsd) : ""}</Cell>
+        <span data-cell="tries" className={`items-center gap-1.5 ${PLACE.wide}`}>{counts}</span>
+        {/* "out" is the only way out most Nodes have, so it stays quiet and a branch stands out. */}
+        <Cell name="exit" className={`truncate ${PLACE.wide} ${port === "out" ? "text-base-content/40" : ""}`}>{port}</Cell>
+      </button>
+      {/* Beside the button, not in it, so Tab reaches a link in the Note. */}
       <span data-cell="note" className={`min-w-0 items-center gap-2 ${PLACE.wide} ${state === "failed" ? "text-error" : "text-base-content/60"}`}>{note}</span>
-    </button>
+    </div>
   )
 }
 
@@ -138,11 +141,13 @@ export function CountTags({ passes, retries, by }: Counts) {
 }
 
 // What an attempt's row says last: how long it waited to be retried, why it ended, and whether it sent the Run round again.
-export function Note({ attempt, back = false, nodeOf }: { attempt: Pick<RowAttempt, "waitedMs" | "reason">; back?: boolean; nodeOf?: NodeOf }) {
+// says takes the reason's place, such as what a subflow's child Run is doing.
+export function Note({ attempt, says, back = false, nodeOf }: { attempt: Pick<RowAttempt, "waitedMs" | "reason">; says?: ReactNode; back?: boolean; nodeOf?: NodeOf }) {
   return (
     <>
       {attempt.waitedMs !== undefined && <span className="flex shrink-0 items-center gap-1 text-xs text-base-content/40" title={`waited ${duration(attempt.waitedMs)} to retry`}><Hourglass className="size-3" aria-hidden />{duration(attempt.waitedMs)}</span>}
-      {attempt.reason && <span className="line-clamp-2 min-w-0 break-words" title={attempt.reason}><NodeText text={attempt.reason} nodeOf={nodeOf} /></span>}
+      {says}
+      {says === undefined && attempt.reason && <span className="line-clamp-2 min-w-0 break-words" title={attempt.reason}><NodeText text={attempt.reason} nodeOf={nodeOf} /></span>}
       {back && <Repeat className="size-3 shrink-0 text-base-content/40" role="img" aria-label="went round again" />}
     </>
   )
@@ -159,6 +164,8 @@ type NodeRowProps = {
   attempt?: RowAttempt
   // What the row is called, when a row above already names the Node.
   name?: ReactNode
+  // What the Note says in place of the reason.
+  says?: ReactNode
   // Started the Run round again.
   back?: boolean
   now?: number
@@ -175,7 +182,7 @@ type NodeRowProps = {
 }
 
 // One attempt of a Node.
-export function NodeRow({ runId, node, attempt = attemptsOfLine(node).at(-1)!, name, back, now = Date.now(), picked, expandable = false, open: shown, onToggle, nodeOf, className = "", children }: NodeRowProps) {
+export function NodeRow({ runId, node, attempt = attemptsOfLine(node).at(-1)!, name, says, back, now = Date.now(), picked, expandable = false, open: shown, onToggle, nodeOf, className = "", children }: NodeRowProps) {
   const [own, setOwn] = useState(picked)
   const open = shown ?? own
   const [full, setFull] = useState<string>()
@@ -201,7 +208,7 @@ export function NodeRow({ runId, node, attempt = attemptsOfLine(node).at(-1)!, n
         {...(opens && { open, onClick: () => (onToggle ? onToggle() : setOwn(o => !o)) })}
         at={attempt.startedAt} state={attempt.state} tookMs={tookMs(attempt, now)} costUsd={attempt.costUsd} port={attempt.port}
         name={name ?? <><NodeTitle node={node} />{attempt.by && <ByChip by={attempt.by} />}</>}
-        note={<Note attempt={attempt} back={back} nodeOf={nodeOf} />}
+        note={<Note attempt={attempt} says={says} back={back} nodeOf={nodeOf} />}
         className={`${isGoing(attempt) ? "bg-info/5" : ""} ${className}`}
       />
       {expandable && open && <div className="mb-2 flex flex-col gap-3 rounded-box border border-base-300 bg-base-200 p-3">{children}</div>}

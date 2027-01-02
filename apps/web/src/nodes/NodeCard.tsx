@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import { useEffect, type CSSProperties } from "react"
 import { Handle, Position, useNodeConnections, useUpdateNodeInternals, type NodeProps } from "@xyflow/react"
 import { OTHERWISE, PORTS, portsOf, type FlowNode, type NodeType, type Port } from "@fl0/graph"
@@ -12,6 +13,7 @@ import { NodeShape } from "./NodeShape.tsx"
 import { CORNER, PIP_RADIUS, ROW, TIMEOUT_AT, face, fit, nodeSize, pipAt, rowTop, shapeOf, sideInset, type Size, type ShapeKind } from "./shapes.ts"
 import { ResumeBadge } from "./ResumeBadge.tsx"
 import { subtitle } from "./subtitle.ts"
+import { SubflowLive } from "./SubflowLive.tsx"
 import { typeName } from "./typeName.ts"
 
 const percent = (share: number) => `${share * 100}%`
@@ -50,8 +52,10 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
   const skills = node.type === "agent" ? node.skills : []
   // An End the Run never reached has no outcome yet, so it shows its type word, not a design-time result.
   const shown = run && runState(node, run)
-  // On a Run, a subflow with each counts its child Runs where its subtitle was.
-  const sub = shown?.progress ? progressText(shown.progress) : node.type === "end" && untouched ? undefined : subtitle(node, subflow)
+  // On a Run, a subflow with several child Runs counts them where its subtitle was.
+  const sub = shown?.progress && shown.progress.total > 1 ? progressText(shown.progress) : node.type === "end" && untouched ? undefined : subtitle(node, subflow)
+  // A running subflow shows what its child Run is doing in place of the count.
+  const live = node.type === "subflow" && shown?.status.kind === "running" && shown.progress?.children.some(c => c.status === "running") ? shown.progress : undefined
   const failed = shown ? shown.status.kind === "failed" : !untouched && node.type === "end" && node.outcome === "failed"
   const catalog = useCatalog()
   const kind = shapeOf(node)
@@ -69,21 +73,16 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
   // A decision's name moves under its diamond while its no leaves from the top, where the name would be.
   const name = centred && noAtTop ? { ...text, top: box.height - text.top - text.height } : text
 
-  return (
-    <div className="relative" style={{ width: box.width, height: box.height }}>
-      <NodeShape type={node.type} kind={kind} width={box.width} height={box.height} stroke={node.type === "end" ? END_STROKE : STROKE} radius={CORNER[node.type]} selected={selected} invalid={invalid} failed={failed} running={shown?.status.kind === "running"} className="absolute inset-0" />
-
-      {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} className="handle-in" />}
-
-      <NodeChip node={node} catalog={catalog} size={chip.size} icon={chip.icon} radius={chip.radius} className="node-chip absolute" style={{ left: chip.left, top: chip.top }} data-shape={kind} data-testid="node-chip" />
-      <div data-testid="node-text" className={`node-text absolute flex flex-col ${!centred ? "justify-center" : noAtTop ? "justify-start" : "justify-end"}`} style={name}>
-        {centred ? (
+  // The Node's name and second line; a running subflow hands its live line in, drawn where the count was.
+  const textOf = (liveLine: ReactNode | undefined) => (
+    <div data-testid="node-text" className={`node-text absolute flex flex-col ${!centred ? "justify-center" : noAtTop ? "justify-start" : "justify-end"}`} style={name}>
+      {centred ? (
           // A diamond's name sits outside it, centred, and its type is left to its shape.
           <h3 title={node.label} className={`${clamp} text-center text-[13px] leading-[15px] font-semibold break-words text-base-content`}>{node.label}</h3>
         ) : (
           <>
             <h3 title={node.label} className={`${clamp} text-[13px] leading-[15px] font-semibold break-words text-base-content`}>{node.label}</h3>
-            {sub ? <span className="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]">{sub}</span> : (
+            {liveLine != null ? liveLine : sub ? <span className="truncate font-mono text-[10.5px] leading-[14px] text-[#9a9aa6]">{sub}</span> : (
               <div className="flex items-center gap-1 overflow-hidden whitespace-nowrap">
                 <span className={TYPE_WORD[node.type]}>{typeName(kind === "switch" ? "switch" : node.type)}</span>
                 {skills.map(s => <span key={s} className="inline-flex h-[14px] items-center rounded-[4px] bg-[#2a2a32] px-1 text-[10px] text-[#cfd2ff]">{s}</span>)}
@@ -92,6 +91,17 @@ export function NodeCard({ id, data: { node, invalid, run, limited = [], untouch
           </>
         )}
       </div>
+  )
+
+  return (
+    // group/live: hovering a running subflow shows its newest lines.
+    <div className={live ? "group/live relative" : "relative"} style={{ width: box.width, height: box.height }}>
+      <NodeShape type={node.type} kind={kind} width={box.width} height={box.height} stroke={node.type === "end" ? END_STROKE : STROKE} radius={CORNER[node.type]} selected={selected} invalid={invalid} failed={failed} running={shown?.status.kind === "running"} className="absolute inset-0" />
+
+      {node.type !== "trigger" && <Handle id="in" type="target" position={Position.Left} style={{ left: inset }} className="handle-in" />}
+
+      <NodeChip node={node} catalog={catalog} size={chip.size} icon={chip.icon} radius={chip.radius} className="node-chip absolute" style={{ left: chip.left, top: chip.top }} data-shape={kind} data-testid="node-chip" />
+      {live ? <SubflowLive progress={live}>{line => textOf(line)}</SubflowLive> : textOf(undefined)}
       {kind === "switch" && ports.map((port, i) => (
         <div key={port.id} data-testid="switch-row" title={port.id} className={`node-text absolute inset-x-0 flex items-center justify-end border-t border-node-decision/25 pr-3 pl-4 text-xs ${port.id === OTHERWISE ? "text-base-content/50 italic" : "text-base-content"}`} style={{ top: rowTop(node, i), height: ROW }}>
           <span className="truncate">{port.label}</span>

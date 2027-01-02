@@ -160,3 +160,16 @@ describe("refSource", () => {
     expect(refSource("trigger.issue.key", "PROJ-1", [{ ref: "trigger.url", value: "https://field.test" }], { issue: { key: "PROJ-1" } })).toEqual({ kind: "trigger", href: "https://field.test" })
   })
 })
+
+describe("processRows with child Runs", () => {
+  it("draws each child Run as one row, its latest status, never a blank one", () => {
+    const at = "2027-01-01T10:00:00Z"
+    const rows = processRows([
+      { at, kind: "child", index: 0, total: 2, runId: "c0", status: "running" },
+      { at, kind: "child", index: 1, total: 2, runId: "c1", status: "running" },
+      { at, kind: "child", index: 0, total: 2, runId: "c0", status: "failed" },
+    ])
+    expect(rows.map(r => r.kind === "child" && [r.entry.runId, r.entry.status])).toEqual([["c0", "failed"], ["c1", "running"]])
+    expect(asTranscript(rows, at)).toContain("item 1 of 2 failed")
+  })
+})

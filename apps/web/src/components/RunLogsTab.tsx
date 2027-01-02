@@ -13,9 +13,11 @@ import { sendAnswer } from "./HumanQuestions.tsx"
 import { NodeLimits } from "./NodeLimits.tsx"
 import { nodeIn, NodeText, type NodeOf } from "./NodeName.tsx"
 import { NodePanel } from "./NodePanel.tsx"
-import { attemptsOfLine, type RowLine } from "../lib/rounds.ts"
+import { childrenOf } from "../lib/childRuns.ts"
+import { attemptsOfLine, isGoing, type RowAttempt, type RowLine } from "../lib/rounds.ts"
 import { NODE_TYPES, Picker, RowHeadings } from "./LogRows.tsx"
 import { RunRows, type RowRef } from "./RunRows.tsx"
+import { SubflowNote } from "./SubflowNote.tsx"
 import { typeName } from "../nodes/typeName.ts"
 
 // What a Run's Logs tab filters by, kept in the URL.
@@ -163,6 +165,16 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
   const trigger = runTrigger(events)
   const questions = pendingQuestions({ [run.id]: events as RunEventLite[] })
 
+  // A subflow's row says what its child Run is doing; a finished child is read only once its row is open.
+  const subflowNote = (node: RowLine, attempt: RowAttempt) => {
+    if (node.type !== "subflow") return undefined
+    const children = childrenOf(events, node.nodeId, node.attemptLines && attempt.attempt)
+    if (!children.length) return undefined
+    const isOpen = open?.nodeId === node.nodeId && attempt.attempt === (open.attempt ?? attemptsOfLine(node).at(-1)!.attempt)
+
+    return <SubflowNote children={children} live={live && isGoing(attempt)} on={isOpen} fallback={attempt.reason && <span className="line-clamp-2 min-w-0 break-words" title={attempt.reason}><NodeText text={attempt.reason} nodeOf={nodeOf} /></span>} />
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b border-base-300 px-4 py-2">
@@ -178,7 +190,7 @@ export function RunLogsTab({ run, overlay, events, limits, onLimitsChanged, focu
         {reason && <p className="px-2 pt-2 text-sm text-error"><NodeText text={reason} nodeOf={nodeOf} /></p>}
         {!error && !rows.length && <p className="p-8 text-center text-base-content/50">Nothing logged for this Run{level || q ? " for these filters" : " yet"}.</p>}
         {rows.length > 0 && <RowHeadings />}
-        <RunRows runId={run.id} nodes={rows} nodeOf={nodeOf} picked={!chosen || chosen.picked ? open : undefined} reveal={focused} open={open} onToggle={toggle}>
+        <RunRows runId={run.id} nodes={rows} nodeOf={nodeOf} picked={!chosen || chosen.picked ? open : undefined} reveal={focused} open={open} onToggle={toggle} saysOf={subflowNote}>
           {(node, attempt, last) => {
             const question = last && questions.find(x => x.nodeId === node.nodeId)
 

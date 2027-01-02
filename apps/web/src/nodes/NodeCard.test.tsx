@@ -618,6 +618,10 @@ describe("NodeCard on a Run of a subflow with each", () => {
     expect(card({ done: 3, total: 10, failed: 0, children: [] })).toContain(">3/10<")
     expect(card()).not.toMatch(/\d+\/\d+/)
   })
+
+  it("keeps its subtitle with one child Run, which needs no count", () => {
+    expect(card({ done: 1, total: 1, failed: 0, children: [{ index: 0, runId: "c", status: "succeeded" }] })).not.toMatch(/\d+\/\d+/)
+  })
 })
 
 describe("a Subflow on the canvas", () => {

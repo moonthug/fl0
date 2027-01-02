@@ -21,6 +21,8 @@ type Props = {
   // The row that is open, when the caller decides; without it a failed row opens by itself to its output.
   open?: RowRef
   onToggle?(at: RowRef, open: boolean): void
+  // What an attempt's Note says in place of its reason; undefined leaves the reason.
+  saysOf?(node: RowLine, attempt: RowAttempt): ReactNode
   // What an open row shows; last says it is the Node's latest attempt.
   children?(node: RowLine, attempt: RowAttempt, last: boolean): ReactNode
 }
@@ -34,7 +36,7 @@ const isAt = (ref: RowRef | undefined, { node }: NodeAttempts, a: RowAttempt) =>
 
 // One Run's rows in the order they ran (design log-attempts, B · By round): a retried Node folds its tries away, and a loop is a box of passes.
 // The last pass is open and earlier ones folded, until folded or opened by hand.
-export function RunRows({ runId, nodes, nodeOf, picked, reveal, open, onToggle, children }: Props) {
+export function RunRows({ runId, nodes, nodeOf, picked, reveal, open, onToggle, saysOf, children }: Props) {
   const sections = sectionsOf(nodes)
   const now = useClock(nodes.some(n => attemptsOfLine(n).some(isGoing)))
   // What was folded or opened by hand, by key; the rest follows the Run.
@@ -54,7 +56,7 @@ export function RunRows({ runId, nodes, nodeOf, picked, reveal, open, onToggle, 
   const attemptRow = (n: NodeAttempts, a: RowAttempt, { name, inset = "", back }: { name?: ReactNode; inset?: string; back?: boolean }) => (
     <NodeRow
       key={`${n.node.nodeId}:${a.attempt}`} runId={runId} node={n.node} attempt={a} name={name !== undefined ? <span className={`flex items-center gap-2 ${inset}`}>{name}</span> : inset ? <span className={`flex min-w-0 items-center gap-2 ${inset}`}><NodeTitle node={n.node} />{a.by && <TryTag n={1} by={a.by} />}</span> : undefined}
-      back={back} now={now} nodeOf={nodeOf} picked={isAt(picked, n, a)} className={spot && n.node.loop !== undefined && spot !== n.node.nodeId ? "opacity-30" : ""}
+      says={saysOf?.(n.node, a)} back={back} now={now} nodeOf={nodeOf} picked={isAt(picked, n, a)} className={spot && n.node.loop !== undefined && spot !== n.node.nodeId ? "opacity-30" : ""}
       {...(children && { expandable: true, open: isAt(open, n, a), onToggle: () => onToggle?.({ nodeId: n.node.nodeId, attempt: a.attempt }, !isAt(open, n, a)) })}
     >
       {children && isAt(open, n, a) && children(n.node, a, isAt({ nodeId: n.node.nodeId }, n, a))}
@@ -77,7 +79,7 @@ export function RunRows({ runId, nodes, nodeOf, picked, reveal, open, onToggle, 
         <Row
           open={shown} onClick={() => toggle(key, shown)} at={n.attempts[0]!.startedAt} state={last.state} total {...totalOf(n.attempts, now)} port={last.port}
           name={<span className={`flex min-w-0 items-center gap-2 ${inset}`}><NodeTitle node={n.node} /></span>} counts={<CountTags {...counts} />}
-          note={<Note attempt={{ reason: last.reason }} back={back === last} nodeOf={nodeOf} />}
+          note={<Note attempt={{ reason: last.reason }} says={shown ? undefined : saysOf?.(n.node, last)} back={back === last} nodeOf={nodeOf} />}
           className={spot && n.node.loop !== undefined && spot !== n.node.nodeId ? "opacity-30" : isGoing(last) && !shown ? "bg-info/5" : ""}
         />
         {shown && (

@@ -7,6 +7,7 @@ export type AttemptLogEntry = { at: string } & (
   | { kind: "tool"; id?: string; tool: string; input: string }
   | { kind: "tool-result"; id?: string; tool?: string; text: string; error?: boolean; durationMs?: number }
   | { kind: "output"; stream: "stdout" | "stderr"; text: string }
+  | { kind: "child"; index: number; total: number; runId: string; status: "running" | "succeeded" | "failed" | "stopped" }
 )
 
 export type InputField = { template: string; value: string; refs: { ref: string; value: string }[] }
@@ -54,6 +55,7 @@ export type Row =
   | { kind: "tool"; call: Entry<"tool">; result?: Entry<"tool-result"> }
   | { kind: "result"; entry: Entry<"tool-result"> }
   | { kind: "output"; entry: Entry<"output"> }
+  | { kind: "child"; entry: Entry<"child"> }
 
 export function processRows(entries: AttemptLogEntry[]): Row[] {
   const rows: Row[] = []
@@ -61,6 +63,12 @@ export function processRows(entries: AttemptLogEntry[]): Row[] {
   for (const entry of entries) {
     if (entry.kind === "text") rows.push({ kind: "text", entry })
     else if (entry.kind === "output") rows.push({ kind: "output", entry })
+    // A subflow logs each child Run as it starts and as it ends: one row per child, at its latest.
+    else if (entry.kind === "child") {
+      const i = rows.findIndex(r => r.kind === "child" && r.entry.index === entry.index)
+      if (i < 0) rows.push({ kind: "child", entry })
+      else rows[i] = { kind: "child", entry }
+    }
     else if (entry.kind === "tool") {
       // A call logged again beside its result is the same call.
       if (entry.id !== undefined && pending.some(p => p.call.id === entry.id)) continue
@@ -90,7 +98,8 @@ const PICKS: Record<Filter, (row: Row) => boolean> = {
   stderr: row => row.kind === "output" && row.entry.stream === "stderr",
 }
 
-const textOf = (row: Row) => (row.kind === "tool" ? `${row.call.tool} ${row.call.input}\n${row.result?.text ?? ""}` : row.entry.text)
+const childText = ({ index, total, status }: Entry<"child">) => `item ${index + 1} of ${total} ${status}`
+const textOf = (row: Row) => (row.kind === "tool" ? `${row.call.tool} ${row.call.input}\n${row.result?.text ?? ""}` : row.kind === "child" ? childText(row.entry) : row.entry.text)
 
 export function filterRows(rows: Row[], filter: Filter, query: string): Row[] {
   const q = query.trim().toLowerCase()
@@ -154,6 +163,7 @@ export function asTranscript(rows: Row[], startedAt: string): string {
     const t = sinceStart(atOf(row), startedAt)
     switch (row.kind) {
       case "text": return `${t}  said: ${row.entry.text}`
+      case "child": return `${t}  ${childText(row.entry)}: ${row.entry.runId}`
       case "output": return `${t}  ${row.entry.stream}: ${row.entry.text}`
       case "result": return `${t}  ${row.entry.tool ?? "tool"} result${row.entry.error ? " (error)" : ""}\n${indent(row.entry.text)}`
       case "tool": {

@@ -24,9 +24,11 @@ const review = (...later: AttemptLine[]) => node("review", "subflow", [attempt(1
 const twice = [install, build(), review()]
 const thrice = [install, build(attempt(4, 310, undefined, { pass: 3 })), review(attempt(3, 400, 5, { pass: 3 }))]
 
+const toggled = vi.fn()
 let host: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 beforeEach(() => {
+  toggled.mockClear()
   vi.useFakeTimers({ now: Date.UTC(2026, 11, 19, 8, 5, 0) })
   host = document.createElement("div")
   document.body.append(host)
@@ -42,9 +44,10 @@ const show = (nodes: NodeLine[], more: Partial<Parameters<typeof RunRows>[0]> = 
 const find = (selector: string) => host.querySelector<HTMLElement>(selector)
 const pass = (n: number) => find(`[data-pass="${n}"]`)!
 const button = (el: HTMLElement) => el.querySelector<HTMLButtonElement>("button")!
+const line = (el: HTMLElement) => el.querySelector<HTMLElement>("[data-row]")!
 const isOpen = (el: HTMLElement) => button(el).getAttribute("aria-expanded") === "true"
 const click = (el: HTMLElement) => act(() => el.click())
-const cell = (el: HTMLElement, name: string) => button(el).querySelector(`[data-cell="${name}"]`)!.textContent
+const cell = (el: HTMLElement, name: string) => line(el).querySelector(`[data-cell="${name}"]`)!.textContent
 
 describe("RunRows", () => {
   it("folds a retried Node into one row with its total, and out to each try with its own times", () => {
@@ -58,6 +61,31 @@ describe("RunRows", () => {
     const tries = [...row.querySelectorAll<HTMLElement>("[data-attempt]")]
     expect(tries.map(t => [t.querySelector("time")!.dateTime, cell(t, "took"), cell(t, "note")])).toEqual([[at(0), "30s", "registry timed out"], [at(40), "50s", "10s"]])
     expect(tries[1]!.textContent).toContain("try 2")
+  })
+
+  it("opens from a click anywhere on a row but a link in its Note, and leaves its titles to be hovered", () => {
+    show([node("review", "subflow", [attempt(1, 0, undefined)])], { children: () => "the panel", onToggle: toggled, saysOf: () => <a href="#child">Ask is waiting on you</a> })
+    const row = find('li[data-node="review"]')!
+    const link = row.querySelector("a")!
+    expect(link.closest("button")).toBeNull()
+    click(link)
+    expect(toggled).not.toHaveBeenCalled()
+
+    const name = row.querySelector<HTMLElement>('[title="review"]')!
+    expect(name.closest(".pointer-events-none")).toBeNull()
+    click(name)
+    click(row.querySelector<HTMLElement>('[data-cell="note"]')!)
+    click(button(row))
+    expect(toggled.mock.calls).toEqual(Array(3).fill([{ nodeId: "review", attempt: 1 }, true]))
+  })
+
+  it("asks what to say for each attempt, and for the latest one on the folded row", () => {
+    show([node("review", "subflow", [attempt(1, 0, 30, { state: "failed", reason: "exit 1" }), attempt(2, 40, undefined)])], { saysOf: (_, a) => (a.attempt === 2 ? "Build is running" : undefined) })
+    const row = find('li[data-node="review"]')!
+    expect(cell(row, "note")).toBe("Build is running")
+    click(button(row))
+    expect(cell(row, "note")).toBe("")
+    expect([...row.querySelectorAll<HTMLElement>("[data-attempt]")].map(t => cell(t, "note"))).toEqual(["exit 1", "Build is running"])
   })
 
   it("boxes a loop's passes, the last open and earlier ones folded", () => {
@@ -104,7 +132,7 @@ describe("RunRows", () => {
     expect(total.textContent).toContain("$3.50")
     click(total)
     expect([isOpen(pass(1)), isOpen(pass(2))]).toEqual([true, true])
-    const dim = (n: number, id: string) => button(pass(n).querySelector<HTMLElement>(`[data-node="${id}"]`)!).className.includes("opacity-30")
+    const dim = (n: number, id: string) => line(pass(n).querySelector<HTMLElement>(`[data-node="${id}"]`)!).className.includes("opacity-30")
     expect([dim(1, "build"), dim(1, "review"), dim(2, "review")]).toEqual([false, true, true])
   })
 
