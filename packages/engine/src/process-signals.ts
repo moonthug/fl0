@@ -11,6 +11,7 @@ export type Host = {
   cwdOf: (pid: number) => string | undefined
   parentOf: (pid: number) => number | undefined
   fl0Pids: (workspace: string) => number[]
+  configFolder: (dir: string) => string | undefined
 }
 
 // Where fl0 watch records its process, beside fl0 up's server.json in a folder's .fl0.
@@ -23,7 +24,7 @@ const BY_PATTERN = refuse("fl0 refuses commands that stop processes by name or p
 const BY_GROUP = refuse("fl0 refuses `kill` of -1, 0 or a process group: it signals processes this Run didn't start.")
 // A nested shell after a `cd` fl0 can't follow: only a command that signals nothing may run there.
 const FL0_UNKNOWN_DIR = (script: string): Verdict => (/\b(fl0|kill|pkill|killall)\b/.test(script) ? refuse("fl0 can't tell which folder this shell runs in, so it refuses a command there that stops processes.") : allowed)
-const FL0_OUTSIDE = refuse("fl0 refuses `fl0 down` and `fl0 stop` outside this Run's workspace: they can stop the fl0 running this Run.")
+const FL0_OUTSIDE = refuse("fl0 refuses `fl0 down` and `fl0 stop` unless they act on a fl0 inside this Run's workspace, with its own fl0.yaml or .fl0/.env: they can stop the fl0 running this Run.")
 
 const PREFIXES = new Set(["sudo", "env", "command", "exec", "nohup", "time", "builtin", "setsid", "nice", "stdbuf"])
 // Shell words that come before a command inside if, for, while and until.
@@ -45,7 +46,7 @@ const XARGS_WITH_VALUE = new Set(["-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a"
 export type CheckOptions = { from?: string; live?: boolean }
 
 export function checkSignals(command: string, workspace: string, host: Partial<Host> = {}, options: CheckOptions = {}): Verdict {
-  const machine: Host = { cwdOf: processCwd, parentOf: processParent, fl0Pids, ...host }
+  const machine: Host = { cwdOf: processCwd, parentOf: processParent, fl0Pids, configFolder, ...host }
   const home = real(workspace)
   const inside = (path: string | undefined) => {
     if (path === undefined) return false
@@ -55,15 +56,16 @@ export function checkSignals(command: string, workspace: string, host: Partial<H
   }
   let dir: string | undefined = options.from === undefined ? home : real(options.from)
   // What $( ) and backticks run is a command of its own, run before the one around it.
-  for (const inner of substitutions(command)) {
-    const verdict = checkSignals(inner, workspace, host, { ...options, from: dir })
-    if (!verdict.allowed) return verdict
-  }
 
   for (const { words, raw } of segments(command)) {
     const at = runnerCommand(words, commandStart(words))
     const head = words[at] === undefined ? "" : basename(words[at]!)
     const args = words.slice(at + 1)
+    // What $( ) and backticks run is a command of its own, run in the folder the shell is in by then.
+    for (const inner of substitutions(raw)) {
+      const verdict = dir === undefined ? FL0_UNKNOWN_DIR(inner) : checkSignals(inner, workspace, host, { ...options, from: dir })
+      if (!verdict.allowed) return verdict
+    }
 
     if (SHELLS.has(head)) {
       // `bash -c '<script>'` runs a script fl0 can read, so it is checked as a command of its own.
@@ -76,9 +78,11 @@ export function checkSignals(command: string, workspace: string, host: Partial<H
     } else if (head === "eval") {
       const verdict = dir === undefined ? FL0_UNKNOWN_DIR(args.join(" ")) : checkSignals(args.join(" "), workspace, host, { ...options, from: dir })
       if (!verdict.allowed) return verdict
-    } else if (head === "cd") {
+    } else if (head === "cd" || head === "pushd") {
       const to = args.find(a => !a.startsWith("-"))
-      dir = to === undefined ? homedir() : to.includes("$") ? undefined : dir && resolve(dir, to)
+      dir = to === undefined ? (head === "cd" ? homedir() : undefined) : dir && folderOf(dir, to)
+    } else if (head === "popd") {
+      dir = undefined
     } else if (BY_NAME.has(head)) {
       return BY_PATTERN
     } else if (head === "find") {
@@ -101,11 +105,13 @@ export function checkSignals(command: string, workspace: string, host: Partial<H
       const fl0 = head === "fl0" ? at : -1
       const sub = fl0 >= 0 ? words[fl0 + 1] : undefined
       if (sub === "down" || sub === "stop") {
-        if (!inside(dir)) return FL0_OUTSIDE
         const rest = words.slice(fl0 + 2)
         const flag = rest.findIndex(w => w === "--dir" || w === "-C" || w.startsWith("--dir="))
         const target = flag < 0 ? undefined : rest[flag]!.startsWith("--dir=") ? rest[flag]!.slice(6) : rest[flag + 1]
-        if (flag >= 0 && (target === undefined || target.includes("$") || !inside(resolve(dir!, target)))) return FL0_OUTSIDE
+        const at = flag < 0 ? dir : target === undefined || dir === undefined ? undefined : folderOf(dir, target)
+        // fl0 acts on the nearest folder up with its config, which from a worktree without its own can be the person's checkout.
+        const folder = at === undefined ? undefined : machine.configFolder(at)
+        if (folder === undefined || !inside(folder)) return FL0_OUTSIDE
       }
     }
   }
@@ -153,6 +159,22 @@ function startedByFl0(pid: number, machine: Host, workspace: string): boolean {
   }
 
   return false
+}
+
+// The folder fl0 acts on from dir: the nearest one up with a fl0.yaml or a .fl0/.env, as fl0's config finds it.
+export function configFolder(dir: string): string | undefined {
+  for (let at = resolve(dir); ; at = dirname(at)) {
+    if (existsSync(join(at, "fl0.yaml")) || existsSync(join(at, ".fl0", ".env"))) return at
+    if (dirname(at) === at) return undefined
+  }
+}
+
+// Where `cd <to>` leaves the shell: ~ is home, and a word the shell would expand otherwise is a folder fl0 can't tell.
+function folderOf(dir: string, to: string): string | undefined {
+  if (to === "~" || to.startsWith("~/")) return join(homedir(), to.slice(1))
+  if (/[$`*?[{~]/.test(to)) return undefined
+
+  return resolve(dir, to)
 }
 
 // The processes of fl0 up (.fl0/server.json) and fl0 watch (.fl0/watch.pid) in the workspace's folder or any folder above it, as a Run's worktree sits inside the checkout's .fl0.
@@ -232,6 +254,8 @@ function commandStart(words: string[]): number {
   while (i < words.length) {
     const word = words[i]!
     if (KEYWORDS.has(word) || /^[A-Za-z_]\w*=/.test(word)) i++
+    // A redirection before the command: `2>/dev/null pkill` runs pkill.
+    else if (/^\d*(&?>>?|<<?<?|>&|<&)/.test(word)) i += /^\d*(&?>>?|<<?<?|>&|<&)$/.test(word) ? 2 : 1
     else if (PREFIXES.has(word)) for (i++; words[i]?.startsWith("-"); i++) i += PREFIX_VALUES.has(words[i]!) ? 1 : 0
     // timeout takes a duration before the command it runs.
     else if (word === "timeout") {
@@ -323,6 +347,9 @@ function segments(command: string): { words: string[]; raw: string }[] {
       endWord()
     } else if ((c === "(" || c === "{") && depth === 0 && !backtick && word === undefined) {
       words.push(c)
+    } else if (c === ")" && depth === 0 && !backtick) {
+      // A subshell's closing ) ends the word before it, so `(fl0 down)` is read as fl0 down.
+      endWord()
     } else {
       if (c === "`") backtick = !backtick
       if (c === "(" && command[i - 1] === "$") depth++

@@ -10,7 +10,9 @@ const root = "/home/me/fl0"
 const workspace = `${root}/.fl0/worktrees/run-1`
 const cwds: Record<number, string> = { 4242: `${workspace}/apps/server`, 4243: workspace, 100: root }
 const lookup = (pid: number) => cwds[pid]
-const check = (command: string) => checkSignals(command, workspace, { cwdOf: lookup, parentOf: () => undefined, fl0Pids: () => [] })
+// The worktree holds its own fl0.yaml, so a fl0 down inside it acts on the Run's own fl0.
+const configOf = (dir: string) => (dir === workspace || dir.startsWith(`${workspace}/`) ? workspace : root)
+const check = (command: string) => checkSignals(command, workspace, { cwdOf: lookup, parentOf: () => undefined, fl0Pids: () => [], configFolder: configOf })
 
 describe("checkSignals", () => {
   it.each([
@@ -57,6 +59,18 @@ describe("checkSignals", () => {
     ["find . -name '*.pid' -exec pkill node \\;"],
     ["find . -execdir killall node {} +"],
     [`pid=$PPID; kill "$pid"`],
+    ["cd ~ && fl0 down"],
+    ["cd ~/MyWorkspace/fl0 && fl0 stop run-1"],
+    ["cd $HOME/fl0 && fl0 down"],
+    ["cd ../* && fl0 down"],
+    ["(cd /tmp; fl0 down)"],
+    ["{ cd /tmp; fl0 down; }"],
+    ["(cd .. && fl0 down)"],
+    ["pushd /tmp && fl0 down"],
+    ["pushd .. > /dev/null; fl0 stop run-1"],
+    ["2>/dev/null pkill -f server.ts"],
+    ["> /tmp/out killall node"],
+    [`cd .. && echo "$(fl0 down)"`],
     ["kill $SOME_PID"],
     [`echo "$(pkill -f server.ts)"`],
     ["echo `killall node`"],
@@ -85,6 +99,9 @@ describe("checkSignals", () => {
     ["if test -f x; then kill 4242; fi"],
     ["bash -c 'kill 4242'"],
     ["timeout 60 pnpm test"],
+    ["(cd apps/server && fl0 down)"],
+    ["pushd apps/server && fl0 stop run-1 && popd"],
+    ["2>/dev/null ls"],
     [`echo "don't stop" && pnpm exec tsc`],
     ["npx vitest run"],
     ["find . -name '*.ts' -exec grep -l pkill {} +"],
@@ -100,6 +117,25 @@ describe("checkSignals", () => {
     expect(checkSignals("pkill -f server.ts", workspace, gone, { live: false })).toMatchObject({ allowed: false })
     expect(checkSignals("kill -9 -1", workspace, gone, { live: false })).toMatchObject({ allowed: false })
     expect(checkSignals("cd .. && fl0 down", workspace, gone, { live: false })).toMatchObject({ allowed: false })
+  })
+
+  it("refuses kill 123) with the reason for the pid, not as a pattern", () => {
+    expect(check("(kill 100)")).toMatchObject({ allowed: false, reason: expect.stringContaining("pid 100") })
+  })
+
+  it("refuses fl0 down in a worktree without its own fl0.yaml, where it would stop the checkout's fl0", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-down-"))
+    const tree = join(dir, ".fl0/worktrees/run-1")
+    mkdirSync(join(tree, "apps"), { recursive: true })
+    writeFileSync(join(dir, ".fl0/.env"), "X=1\n")
+    const host = { cwdOf: () => undefined, parentOf: () => undefined, fl0Pids: () => [] }
+
+    expect(checkSignals("fl0 down", tree, host)).toMatchObject({ allowed: false, reason: expect.stringMatching(/fl0 down/) })
+    expect(checkSignals("cd apps && fl0 stop run-1", tree, host)).toMatchObject({ allowed: false })
+    writeFileSync(join(tree, "fl0.yaml"), "flows: flows\n")
+    expect(checkSignals("fl0 down", tree, host)).toEqual({ allowed: true })
+    expect(checkSignals("cd apps && fl0 stop run-1", tree, host)).toEqual({ allowed: true })
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it("refuses a pid whose folder is outside the workspace, such as the checkout's own fl0 up", () => {
