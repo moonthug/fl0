@@ -1,6 +1,6 @@
-import { FileDiff, Move, ShieldCheck } from "lucide-react"
+import { FileDiff, Move, ShieldCheck, StickyNote } from "lucide-react"
 import { Fragment, useState } from "react"
-import { keyedEdges, type FieldChange, type Flow, type FlowDiff, type FlowEdge, type FlowNode } from "@fl0/graph"
+import { keyedEdges, type FieldChange, type Flow, type FlowDiff, type FlowEdge, type FlowNode, type FlowNote } from "@fl0/graph"
 import { movedNodes, summary } from "../lib/versions.ts"
 import { GLYPH, STATE_BADGE } from "../lib/diffStyle.ts"
 import { shown } from "./CompareCanvas.tsx"
@@ -17,10 +17,13 @@ const Card = ({ title, children }: { title: string; children: React.ReactNode })
   </div>
 )
 
-// What changed between two versions, as counts and then a row per Node or Edge and field; all of it from diffFlows.
+// What changed between two versions, as counts and then a row per Node, Edge, note and field; all of it from diffFlows.
 export function VersionDiffSummary({ diff, before, after, beforeLabel, afterLabel }: Props) {
   const s = summary(diff)
   const moved = movedNodes(diff).length
+  const plural = (n: number, word: string) => (n ? `${n} ${word}${n === 1 ? "" : "s"}` : "")
+  const movedLine = [plural(moved, "Node"), plural(s.notes.moved, "note")].filter(Boolean).join(" and ")
+  const notesChanged = s.notes.added + s.notes.removed + s.notes.changed > 0
 
   return (
     <div className="flex flex-col gap-3">
@@ -43,9 +46,14 @@ export function VersionDiffSummary({ diff, before, after, beforeLabel, afterLabe
             </span>
           )) : <span className="text-sm font-normal opacity-50">unchanged</span>}
         </Card>
+        <Card title="Notes">
+          {notesChanged
+            ? <><span className="text-success">+{s.notes.added}</span><span className="text-error">−{s.notes.removed}</span><span className="text-warning">~{s.notes.changed}</span></>
+            : <span className="text-sm font-normal opacity-50">unchanged</span>}
+        </Card>
       </div>
       <ChangeTable diff={diff} before={before} after={after} beforeLabel={beforeLabel} afterLabel={afterLabel} />
-      {moved > 0 && <p className="flex items-center gap-2 text-xs opacity-70"><Move size={12} aria-hidden />{moved} Node{moved === 1 ? "" : "s"} moved (layout)</p>}
+      {movedLine && <p className="flex items-center gap-2 text-xs opacity-70"><Move size={12} aria-hidden />{movedLine} moved (layout)</p>}
     </div>
   )
 }
@@ -58,6 +66,9 @@ function ChangeTable({ diff, before, after, beforeLabel, afterLabel }: Props) {
   const node = (n: FlowNode) => <span className="flex items-center gap-1"><NodeName label={n.label} type={n.type} node={n} /><span className="opacity-60">{typeName(n.type)}</span></span>
   const edge = (e: FlowEdge) => <span>{named(e.from.node)} {e.from.port} → {named(e.to.node)}</span>
   const edgeByKey = keyedEdges(after)
+  const note = (id: string) => <span className="flex items-center gap-1"><StickyNote size={14} aria-hidden /><b>note {id}</b></span>
+  // A note's first line says what it is, as the CLI's Notes section does.
+  const firstLine = (n: FlowNote) => n.text.split("\n").find(l => l.trim())?.trim() ?? ""
 
   const rows: Row[] = [
     ...diff.nodes.added.map((n): Row => ({ id: `n+${n.id}`, state: "added", subject: node(n), field: "—", after: n.type })),
@@ -69,13 +80,16 @@ function ChangeTable({ diff, before, after, beforeLabel, afterLabel }: Props) {
     ...diff.edges.added.map((e): Row => ({ id: `e+${e.id}`, state: "added", subject: edge(e), field: "—" })),
     ...diff.edges.removed.map((e): Row => ({ id: `e-${e.id}`, state: "removed", subject: edge(e), field: "—" })),
     ...diff.edges.changed.flatMap(c => c.fields.map((f): Row => ({ id: `e~${c.key}:${f.path}`, state: "changed", subject: edgeByKey.get(c.key) ? edge(edgeByKey.get(c.key)!) : c.key, field: f.path, change: f }))),
+    ...diff.notes.added.map((n): Row => ({ id: `t+${n.id}`, state: "added", subject: note(n.id), field: "text", after: firstLine(n) })),
+    ...diff.notes.removed.map((n): Row => ({ id: `t-${n.id}`, state: "removed", subject: note(n.id), field: "text", before: firstLine(n) })),
+    ...diff.notes.changed.flatMap(c => c.fields.map((f): Row => ({ id: `t~${c.id}:${f.path}`, state: "changed", subject: note(c.id), field: f.path, change: f }))),
     ...diff.policy.map((f): Row => ({ id: `p~${f.path}`, state: "changed", subject: <span className="flex items-center gap-1"><ShieldCheck size={14} aria-hidden /><b>policy</b></span>, field: f.path, change: f })),
   ]
 
   return (
     <div className="overflow-x-auto rounded-box border border-base-300 bg-base-200">
       <table aria-label="Change table" className="table table-sm">
-        <thead><tr><th className="w-8" /><th>Node / Edge</th><th>Field</th><th>{beforeLabel}</th><th>{afterLabel}</th></tr></thead>
+        <thead><tr><th className="w-8" /><th>Node / Edge / note</th><th>Field</th><th>{beforeLabel}</th><th>{afterLabel}</th></tr></thead>
         <tbody>
           {rows.map(r => (
             <Fragment key={r.id}>

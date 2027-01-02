@@ -136,6 +136,14 @@ describe("summary", () => {
     expect(s.policy).toEqual([{ path: "budgetUsd", before: budget, after: budget + 1 }])
   })
 
+  it("counts notes added, removed and changed, and the notes moved apart from the Nodes", () => {
+    const note = (id: string, text = "Why.") => ({ id, x: 0, y: 0, width: 300, height: 200, text })
+    const s = summary(diffFlows(bugFix({ notes: [note("keep"), note("gone"), note("moves")] }), bugFix({ notes: [note("keep", "Why not."), { ...note("moves"), x: 40 }, note("new")] })))
+
+    expect(s.notes).toEqual({ added: 1, removed: 1, changed: 1, moved: 1 })
+    expect(summary(diffFlows(bugFix(), bugFix())).notes).toEqual({ added: 0, removed: 0, changed: 0, moved: 0 })
+  })
+
   it("lists a long policy text, such as a guard, with the lines it gained and lost", () => {
     const guard = (word: string) => bugFix({ policy: { ...bugFix().policy, guard: [`^(?!.*(${word}|alpha|bravo|charlie|delta|echo|foxtrot|golf|hotel|india|juliet|kilo|lima)).*$`] } })
     const s = summary(diffFlows(guard("deploy"), guard("release")))

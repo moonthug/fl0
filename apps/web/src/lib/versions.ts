@@ -123,6 +123,8 @@ export type DiffSummary = {
   nodes: { added: number; removed: number; changed: number }
   edges: { added: number; removed: number }
   prompts: { changed: number; added: number; removed: number }
+  // Notes aren't part of the graph (ADR 0036), but a change to them is still a change to show.
+  notes: { added: number; removed: number; changed: number; moved: number }
   // A long text, such as a guard, comes as hunks, so it gives the lines it gained and lost.
   policy: ({ path: string; before: unknown; after: unknown } | { path: string; added: number; removed: number })[]
 }
@@ -135,6 +137,7 @@ export function summary(diff: FlowDiff): DiffSummary {
     nodes: { added: diff.nodes.added.length, removed: diff.nodes.removed.length, changed: diff.nodes.changed.length },
     edges: { added: diff.edges.added.length, removed: diff.edges.removed.length },
     prompts: { changed: prompts.length, added: lines.filter(l => l.op === "add").length, removed: lines.filter(l => l.op === "del").length },
+    notes: { added: diff.notes.added.length, removed: diff.notes.removed.length, changed: diff.notes.changed.length, moved: diff.layout.moved.filter(m => m.startsWith("note:")).length },
     policy: diff.policy.map(f => {
       if (f.kind === "value") return { path: f.path, before: f.before, after: f.after }
       const changed = f.hunks.flatMap(h => h.lines)

@@ -34,18 +34,46 @@ describe("VersionDiffSummary", () => {
     expect(table.querySelector('[data-op="add"] mark')?.textContent).toContain("release")
   })
 
-  it("counts only Nodes in the moved line, not a note moved or resized", async () => {
+  it("counts moved Nodes and moved notes apart in the moved line", async () => {
     const note = { id: "why", x: 0, y: 0, width: 300, height: 200, text: "Why." }
     const moved = bugFix().nodes.map(n => (n.id === "lint" ? { ...n, x: n.x + 40 } : n))
     await mount(bugFix({ notes: [note] }), bugFix({ nodes: moved, notes: [{ ...note, x: 80 }] }))
 
-    expect(host.textContent).toContain("1 Node moved (layout)")
+    expect(host.textContent).toContain("1 Node and 1 note moved (layout)")
   })
 
-  it("shows no moved line when only a note moved", async () => {
+  it("says a note moved when only a note moved or was resized, and counts no Node", async () => {
     const note = { id: "why", x: 0, y: 0, width: 300, height: 200, text: "Why." }
     await mount(bugFix({ notes: [note] }), bugFix({ notes: [{ ...note, width: 360 }] }))
 
-    expect(host.textContent).not.toContain("moved")
+    expect(host.textContent).toContain("1 note moved (layout)")
+    expect(host.textContent).not.toContain("Node moved")
+  })
+
+  it("counts the notes added, removed and changed in a Notes card, and lists each in the change table with a changed note's text diff", async () => {
+    const note = (id: string, text: string) => ({ id, x: 0, y: 0, width: 300, height: 200, text })
+    await mount(
+      bugFix({ notes: [note("budget", "Budget kept **low** on purpose."), note("gone", "Old idea.")] }),
+      bugFix({ notes: [note("budget", "Budget kept **high** now."), note("fresh", "New idea.")] }),
+    )
+    const card = [...host.querySelectorAll('[aria-label="Summary"] > div')].find(c => c.firstElementChild?.textContent === "Notes")!
+    const table = host.querySelector('table[aria-label="Change table"]')!
+    const rows = [...table.querySelectorAll("tbody tr")]
+    const rowOf = (id: string) => rows.find(r => r.textContent?.includes(`note ${id}`))!
+
+    expect(card.textContent).toBe("Notes+1−1~1")
+    expect(rowOf("fresh").querySelector('[aria-label="added"]')).not.toBeNull()
+    expect(rowOf("fresh").textContent).toContain("New idea.")
+    expect(rowOf("gone").querySelector('[aria-label="removed"]')).not.toBeNull()
+    expect(rowOf("budget").textContent).toContain("text")
+    act(() => { rowOf("budget").querySelector("button")!.dispatchEvent(new MouseEvent("click", { bubbles: true })) })
+    expect(table.querySelector('[data-op="add"] mark')?.textContent).toContain("high")
+  })
+
+  it("shows the Notes card as unchanged when no note changed", async () => {
+    await mount(bugFix(), bugFix())
+    const card = [...host.querySelectorAll('[aria-label="Summary"] > div')].find(c => c.firstElementChild?.textContent === "Notes")!
+
+    expect(card.textContent).toBe("Notesunchanged")
   })
 })
