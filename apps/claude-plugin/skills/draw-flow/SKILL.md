@@ -19,7 +19,7 @@ Draw only what was described. Where the description leaves a choice open, take t
 ## The Flow
 
 ```
-{ "id", "name", "version": 0, "policy": { "budgetUsd": 5 }, "nodes": [...], "edges": [...] }
+{ "id", "name", "version": 0, "policy": { "budgetUsd": 5 }, "nodes": [...], "edges": [...], "notes": [...] }
 ```
 
 - `policy.budgetUsd` is the most a Run may spend. An agent Node may spend $2 unless its own `budgetUsd` says otherwise, so allow for every agent Node the Run can reach.
@@ -55,6 +55,14 @@ An Edge is `{ "id", "from": { "node", "port" }, "to": { "node", "port" } }`: eac
 - No Node has an error Port. When a Node fails after its retries, or the Run's budget is spent, the Run takes its one error Edge: `{ "id": "on-error", "from": { "node": "run", "port": "error" }, "to": { "node": "failed", "port": "in" } }`, where `run` is a reserved source and not a Node. Add it, to an End with outcome `failed`.
 - An Edge that goes back to an earlier Node makes a loop, and needs `"maxTraversals": 3` (or another limit) so the loop ends.
 - `when` is optional: a JSONata condition on top of the Port, reading the `from` Node's result as `output`.
+
+## Notes
+
+`notes` is optional: sticky notes on the canvas that tell a reader why the Flow is drawn as it is. A note is `{ "id", "x", "y", "width", "height", "text" }`, with `text` in markdown and an optional `color`: `yellow`, `blue`, `green`, `red`, `purple` or `grey`. A note with no `color` is drawn yellow. Its `id` must be unique among the notes, and may match a Node's.
+
+- Frame each group of four or more Nodes that do one job together with a note that says what the group is for. Size it to cover its Nodes: start 40 left of and 80 above the first, and end 40 past the last, allowing 220 for a Node's width and 80 for its height.
+- Put a note beside any limit, model choice or loop bound you chose on purpose, such as a `maxTraversals`, a `budgetUsd` or a human Node's `timeoutMin`, saying why.
+- Notes don't change what the Flow does: the engine ignores them, and they are not part of the graph's hash.
 
 ## Reading earlier results
 
@@ -104,6 +112,10 @@ Text fields (an agent's `prompt`, a human's `question`, a script's `cmd` parts, 
     { "id": "ask-answered", "from": { "node": "ask", "port": "answered" }, "to": { "node": "triaged", "port": "in" } },
     { "id": "ask-timeout", "from": { "node": "ask", "port": "timeout" }, "to": { "node": "unanswered", "port": "in" } },
     { "id": "on-error", "from": { "node": "run", "port": "error" }, "to": { "node": "failed", "port": "in" } }
+  ],
+  "notes": [
+    { "id": "triage-group", "x": -40, "y": -80, "width": 1040, "height": 400, "text": "**Triage**: decide how severe a bug is and where it lives, and ask only when the report can't say." },
+    { "id": "ask-timeout", "x": 780, "y": 340, "width": 220, "height": 100, "color": "blue", "text": "Waits a day (1440 min) for an answer, so a question asked overnight is still seen." }
   ]
 }
 ```

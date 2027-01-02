@@ -94,6 +94,20 @@ describe("PUT /api/flows/:id", () => {
     expect(saved?.parentHash).toBe(parent?.hash)
   })
 
+  it("keeps a Flow's notes through a save, after its edges, under the same graph hash as without them (ADR 0036)", async () => {
+    const flow = await load()
+    const notes = [{ id: "why", x: 0, y: 0, width: 320, height: 160, text: "Opens a PR.\n\nBudget kept **low** on purpose.", color: "green" }]
+    expect((await put({ ...flow, notes })).status).toBe(200)
+
+    const text = readFileSync(join(dir, "demo.json"), "utf8")
+    expect(JSON.parse(text).notes).toEqual(notes)
+    expect(Object.keys(JSON.parse(text)).slice(-3)).toEqual(["nodes", "edges", "notes"])
+    expect((await load()).notes).toEqual(notes)
+    const [saved, parent] = versions.list("demo")
+    expect(saved?.flow.notes).toEqual(notes)
+    expect(saved?.hash).toBe(parent?.hash)
+  })
+
   it("refuses a stale save with 409 and leaves the file alone", async () => {
     const flow = await load()
     expect((await put(flow)).status).toBe(200)
