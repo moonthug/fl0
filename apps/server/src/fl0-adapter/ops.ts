@@ -226,7 +226,8 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
         changes: z.object({
           from: z.number().int(),
           to: z.number().int(),
-          same: z.boolean().describe("True when only the layout differs, if anything."),
+          same: z.boolean().describe("True when the graph is the same: only the layout or the notes differ, if anything."),
+          notesSame: z.boolean().describe("True when no note was added, removed or changed; a note moved or resized is layout."),
           text: z.string().describe("What changed, Node by Node, with prompts as line diffs."),
         }).optional(),
       }),
@@ -246,7 +247,7 @@ export function fl0Ops({ sources, prState, secrets, retrier, now }: OpDeps) {
         const diff = diffFlows(a.flow, b.flow)
         const redact = redactor(namesIn([a.flow, b.flow]), secrets())
 
-        return { versions: listed, changes: { from: a.flow.version, to: b.flow.version, same: diff.same, text: redact(formatFlowDiff(flow, a, b, diff, { prompts: true }).join("\n")) } }
+        return { versions: listed, changes: { from: a.flow.version, to: b.flow.version, same: diff.same, notesSame: diff.notesSame, text: redact(formatFlowDiff(flow, a, b, diff, { prompts: true }).join("\n")) } }
       },
     }),
 

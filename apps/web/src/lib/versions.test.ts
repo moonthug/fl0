@@ -113,6 +113,16 @@ describe("diffStates", () => {
     expect(diffStates(moved, false).nodes).toEqual({})
     expect(diffStates(moved, true).nodes).toEqual({ lint: "changed" })
   })
+
+  it("marks no Node for a note moved or resized, on either side", () => {
+    const note = { id: "why", x: 0, y: 0, width: 300, height: 200, text: "Why." }
+    const [before, after] = [bugFix({ notes: [note] }), bugFix({ notes: [{ ...note, x: 80, height: 260 }] })]
+    const diff = diffFlows(before, after)
+
+    expect(diff.layout.moved).toEqual(["note:why"])
+    expect(diffStates(diff, true, after).nodes).toEqual({})
+    expect(sideStates(diff, true, before, after)).toEqual({ left: { nodes: {}, edges: {} }, right: { nodes: {}, edges: {} } })
+  })
 })
 
 describe("summary", () => {

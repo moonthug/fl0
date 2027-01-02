@@ -1,7 +1,7 @@
 import { FileDiff, Move, ShieldCheck } from "lucide-react"
 import { Fragment, useState } from "react"
 import { keyedEdges, type FieldChange, type Flow, type FlowDiff, type FlowEdge, type FlowNode } from "@fl0/graph"
-import { summary } from "../lib/versions.ts"
+import { movedNodes, summary } from "../lib/versions.ts"
 import { GLYPH, STATE_BADGE } from "../lib/diffStyle.ts"
 import { shown } from "./CompareCanvas.tsx"
 import { nodeIn, NodeName } from "./NodeName.tsx"
@@ -20,7 +20,7 @@ const Card = ({ title, children }: { title: string; children: React.ReactNode })
 // What changed between two versions, as counts and then a row per Node or Edge and field; all of it from diffFlows.
 export function VersionDiffSummary({ diff, before, after, beforeLabel, afterLabel }: Props) {
   const s = summary(diff)
-  const moved = diff.layout.moved.filter(id => !id.startsWith("edge:")).length
+  const moved = movedNodes(diff).length
 
   return (
     <div className="flex flex-col gap-3">
@@ -45,7 +45,7 @@ export function VersionDiffSummary({ diff, before, after, beforeLabel, afterLabe
         </Card>
       </div>
       <ChangeTable diff={diff} before={before} after={after} beforeLabel={beforeLabel} afterLabel={afterLabel} />
-      {moved > 0 && <p className="flex items-center gap-2 text-xs opacity-70"><Move size={12} aria-hidden />{moved} Nodes moved (layout)</p>}
+      {moved > 0 && <p className="flex items-center gap-2 text-xs opacity-70"><Move size={12} aria-hidden />{moved} Node{moved === 1 ? "" : "s"} moved (layout)</p>}
     </div>
   )
 }

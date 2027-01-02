@@ -8,7 +8,7 @@ A Flow needs somewhere to say why it is drawn as it is: what a group of Nodes is
 - **Notes live in the Flow's file** ([ADR 0017](0017-a-flows-file-is-what-runs-the-database-is-its-history.md)), so a note is reviewed in the same PR as the change it explains, and a save from the canvas keeps them.
 - **Notes are not part of the graph.** `canonicalFlow` drops them, as it drops layout, so a save that changes only notes is the same graph and keeps its content hash ([ADR 0018](0018-a-run-names-the-graph-it-ran-by-its-content-hash.md)). The engine never reads them.
 - **`notes` is an optional field, so it needs no migration and `format` is unchanged** ([ADR 0014](0014-a-flow-records-its-format-and-migrates-on-load.md)). Every existing Flow's hash is unchanged.
-- **The diff reports notes apart from the graph.** `diffFlows` gives `notes` added, removed and changed, with a changed note's text as hunks; a note moved or resized is layout, as `note:<id>`. `same` still means the same graph, and `notesSame` says whether the notes changed, so `fl0 flows diff` lists a notes-only change rather than saying there are none.
+- **The diff reports notes apart from the graph.** `diffFlows` gives `notes` added, removed and changed, with a changed note's text as hunks; a note moved or resized is layout, as `note:<id>`. `same` still means the same graph, and `notesSame` says whether the notes changed, so `fl0 flows diff` lists a notes-only change rather than saying there are none, and the fl0 adapter's `flowVersions` op returns both. The compare view counts a moved note apart from the Nodes.
 
 ## Considered Options
 

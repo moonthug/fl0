@@ -68,6 +68,12 @@ export function ordered(pair: { before: VersionRef; after: VersionRef }): { befo
 // Prototype-free, so an id such as `constructor` reads as no state.
 const dict = <T>(entries: Iterable<[string, T]> = []): Record<string, T> => Object.assign(Object.create(null) as Record<string, T>, Object.fromEntries(entries))
 
+// The Nodes a diff moved: layout.moved also holds `edge:<key>` and `note:<id>`, which aren't Nodes.
+export const movedNodes = (diff: FlowDiff): string[] => diff.layout.moved.filter(m => !m.startsWith("edge:") && !m.startsWith("note:"))
+
+// The Edge keys a diff bent.
+const movedEdges = (diff: FlowDiff): string[] => diff.layout.moved.filter(m => m.startsWith("edge:")).map(m => m.slice(5))
+
 // Node and Edge ids by state; a move alone counts only when layout changes are shown.
 export function diffStates(diff: FlowDiff, showLayout: boolean, after?: Flow): DiffStates {
   const nodes = dict<DiffState>()
@@ -75,10 +81,8 @@ export function diffStates(diff: FlowDiff, showLayout: boolean, after?: Flow): D
   const ids = new Map(after ? [...keyedEdges(after)].map(([k, e]) => [k, e.id]) : [])
 
   if (showLayout) {
-    for (const moved of diff.layout.moved) {
-      if (!moved.startsWith("edge:")) nodes[moved] = "changed"
-      else if (ids.has(moved.slice(5))) edges[ids.get(moved.slice(5))!] = "changed"
-    }
+    for (const id of movedNodes(diff)) nodes[id] = "changed"
+    for (const key of movedEdges(diff)) if (ids.has(key)) edges[ids.get(key)!] = "changed"
   }
   for (const { id } of diff.nodes.changed) nodes[id] = "changed"
   for (const { key } of diff.edges.changed) if (ids.has(key)) edges[ids.get(key)!] = "changed"
@@ -101,10 +105,8 @@ export function sideStates(diff: FlowDiff, showLayout: boolean, before: Flow, af
   const ids = new Map([...keyedEdges(before)].map(([k, e]) => [k, e.id]))
   const left: DiffStates = { nodes: dict(), edges: dict() }
   if (showLayout) {
-    for (const moved of diff.layout.moved) {
-      if (!moved.startsWith("edge:")) left.nodes[moved] = "changed"
-      else if (ids.has(moved.slice(5))) left.edges[ids.get(moved.slice(5))!] = "changed"
-    }
+    for (const id of movedNodes(diff)) left.nodes[id] = "changed"
+    for (const key of movedEdges(diff)) if (ids.has(key)) left.edges[ids.get(key)!] = "changed"
   }
   for (const { id } of diff.nodes.changed) left.nodes[id] = "changed"
   for (const { key } of diff.edges.changed) if (ids.has(key)) left.edges[ids.get(key)!] = "changed"

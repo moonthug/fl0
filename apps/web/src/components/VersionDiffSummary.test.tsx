@@ -33,4 +33,19 @@ describe("VersionDiffSummary", () => {
     act(() => { row.querySelector("button")!.dispatchEvent(new MouseEvent("click", { bubbles: true })) })
     expect(table.querySelector('[data-op="add"] mark')?.textContent).toContain("release")
   })
+
+  it("counts only Nodes in the moved line, not a note moved or resized", async () => {
+    const note = { id: "why", x: 0, y: 0, width: 300, height: 200, text: "Why." }
+    const moved = bugFix().nodes.map(n => (n.id === "lint" ? { ...n, x: n.x + 40 } : n))
+    await mount(bugFix({ notes: [note] }), bugFix({ nodes: moved, notes: [{ ...note, x: 80 }] }))
+
+    expect(host.textContent).toContain("1 Node moved (layout)")
+  })
+
+  it("shows no moved line when only a note moved", async () => {
+    const note = { id: "why", x: 0, y: 0, width: 300, height: 200, text: "Why." }
+    await mount(bugFix({ notes: [note] }), bugFix({ notes: [{ ...note, width: 360 }] }))
+
+    expect(host.textContent).not.toContain("moved")
+  })
 })
