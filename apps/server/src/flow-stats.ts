@@ -3,7 +3,7 @@ import type { Flow } from "@fl0/graph"
 import { Cron } from "croner"
 import { pausedByFailures, type FlowSwitch, type FlowSwitchRead } from "./flow-switch.ts"
 import { describeTrigger, type FlowEntry, type FlowFolder } from "./flows.ts"
-import { reviewersOf, type ReviewerAgreement } from "./reviewer-agreement.ts"
+import { reviewersOf, type ReviewLog, type ReviewerAgreement } from "./reviewer-agreement.ts"
 
 const DAY = 24 * 60 * 60 * 1000
 const STATUSES = ["succeeded", "failed", "stuck", "stopped", "running", "waiting"] as const
@@ -297,6 +297,9 @@ function pauseOf(state: FlowSwitchRead): FlowStats["pausedBy"] {
   return pausedByFailures(state) ? { by: state.by ?? "fl0", runIds: state.runIds ?? [] } : undefined
 }
 
+// The log itself, not a wrapper, so reviewersOf's fold of each finished Run lasts from one request to the next.
+const hasRuns = (log: NonNullable<StatsSources["log"]>): log is NonNullable<StatsSources["log"]> & ReviewLog => typeof log.runs === "function" && typeof log.read === "function"
+
 // What GET /api/flows/stats answers, unmasked, so the route and the fl0 adapter's flowStats op give the same figures.
 export async function readFlowStats({ flows, log, versions, switches }: StatsSources, days: StatsDays, now = new Date()): Promise<FlowStats[]> {
   // At least 14 days, for week on week.
@@ -311,14 +314,13 @@ export async function readFlowStats({ flows, log, versions, switches }: StatsSou
     pausedBy: id => (switches ? pauseOf(switches.state(id)) : undefined),
     graphOf,
   })
-  if (!log?.runs || !log.read) return stats
-  const reviewLog = { runs: () => log.runs!(), read: (runId: string) => log.read!(runId) }
+  if (!log || !hasRuns(log)) return stats
   // Only a Flow with an agent or a subflow can have a reviewer, so the others' Runs go unread.
   const mayReview = new Set(entries.flatMap(e => (e.ok && e.flow.nodes.some(n => n.type === "agent" || n.type === "subflow") ? [e.flow.id] : [])))
   const period = sinceOf(days, now)
 
   return stats.map(s => {
-    const reviewers = mayReview.has(s.id) ? reviewersOf(reviewLog, s.id, { graphOf, ...(period && { since: period }) }) : []
+    const reviewers = mayReview.has(s.id) ? reviewersOf(log, s.id, { graphOf, ...(period && { since: period }) }) : []
     return reviewers.length ? { ...s, reviewers } : s
   })
 }

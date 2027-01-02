@@ -122,6 +122,28 @@ describe("reviewersOf", () => {
   })
 })
 
+describe("reviewersOf, with one reviewer id in two subflows", () => {
+  it("keeps each subflow's reviewer apart, whichever branches a Run takes", () => {
+    let t = Date.parse("2027-01-01T00:00:00Z")
+    const log = new SqliteEventLog(openDb(":memory:"), () => new Date((t += 60_000)))
+    const run = (runId: string, branches: string[]) => {
+      log.append({ kind: "run.started", runId, flowId: "f", flowVersion: 1, trigger: {} })
+      for (const branch of branches) {
+        const child = `${runId}-${branch}`
+        log.append({ kind: "run.started", runId: child, flowId: "sub", flowVersion: 1, trigger: {}, parent: { runId, nodeId: branch } })
+        log.append({ kind: "node.finished", runId: child, nodeId: "review", output: { approved: true }, costUsd: 0.1 })
+        log.append({ kind: "run.finished", runId: child, status: "succeeded" })
+      }
+      log.append({ kind: "run.finished", runId, status: "succeeded" })
+    }
+    run("a", ["left"])
+    run("b", ["right"])
+    run("c", ["left", "right"])
+
+    expect(reviewersOf(log, "f").map(r => [r.nodeId, r.runs]).toSorted()).toEqual([["left/review", 2], ["right/review", 2]])
+  })
+})
+
 describe("formatReviewers", () => {
   it("prints each reviewer's agreement, false approves with their Runs, and cost", () => {
     const { log, ticketRun, personReview, graphOf } = recorder()

@@ -54,11 +54,11 @@ function reviewOf(trigger: unknown): (Review & { url: string }) | undefined {
 
 const hasReviewTrigger = (graph: Graph) => graph.nodes.some(n => n.type === "trigger" && (n as { event?: unknown }).event === "pr.review")
 
-// Every person's review fl0 has seen, by PR URL, oldest first.
-function personReviews(log: ReviewLog, runs: RunSummary[], graphOf?: GraphOf): Map<string, Review[]> {
+// Every person's review fl0 has seen since from, by PR URL, oldest first; an older one can't be the first after any Run paired.
+function personReviews(log: ReviewLog, runs: RunSummary[], from: string, graphOf?: GraphOf): Map<string, Review[]> {
   const byUrl = new Map<string, Review[]>()
   for (const run of runs) {
-    if (run.parent) continue
+    if (run.parent || run.startedAt < from) continue
     // A Flow whose graph has no pr.review trigger is skipped unread.
     const graph = graphOf?.(run.flowId, run.flowVersion)
     if (graph && !hasReviewTrigger(graph)) continue
@@ -96,14 +96,11 @@ function foldRun(log: ReviewLog, run: RunSummary, childrenOf: Map<string, RunSum
   }
   visit(run, "")
   const prUrl = prUrlOf(events) ?? [...childrenOf.get(run.id) ?? []].map(c => prUrlOf(log.read(c.id))).findLast(Boolean)
-  // A child's Node reads by its own id, unless two reviewers in the Run share it.
-  const bare = (key: string) => key.split("/").at(-1)!
-  const clash = (key: string) => [...verdicts.keys()].filter(k => bare(k) === bare(key)).length > 1
-
   return {
     runId: run.id, flowVersion: run.flowVersion, startedAt: run.startedAt,
     ...(prUrl && { prUrl }),
-    verdicts: [...verdicts].map(([key, approved]) => ({ nodeId: clash(key) ? key : bare(key), approved, costUsd: cost.get(key) ?? 0 })),
+        // Keyed by the Node's full path, so which branches a Run took doesn't change who a reviewer is.
+    verdicts: [...verdicts].map(([key, approved]) => ({ nodeId: key, approved, costUsd: cost.get(key) ?? 0 })),
   }
 }
 
@@ -135,7 +132,7 @@ export function reviewersOf(log: ReviewLog, flowId: string, { graphOf, since, la
   }
   const reviewed = flowRuns.map(run => memo(log, `run:${run.id}`, () => foldRun(log, run, childrenOf, graphOf)))
   if (!reviewed.some(r => r.verdicts.length)) return []
-  const reviews = personReviews(log, all, graphOf)
+  const reviews = personReviews(log, all, flowRuns[0]!.startedAt, graphOf)
 
   const tallies = new Map<string, { total: Tally; byVersion: Map<number, Tally> }>()
   const blank = (): Tally => ({ runs: 0, costUsd: 0, bothPass: 0, falseApproves: [], falseRejects: 0, bothFail: 0 })
@@ -158,8 +155,12 @@ export function reviewersOf(log: ReviewLog, flowId: string, { graphOf, since, la
     }
   }
 
-  return [...tallies].map(([nodeId, { total, byVersion }]) => ({
-    nodeId,
+  // A Node reads by its own id, unless two reviewers anywhere in the report share it.
+  const bare = (key: string) => key.split("/").at(-1)!
+  const shared = (key: string) => [...tallies.keys()].filter(k => bare(k) === bare(key)).length > 1
+
+  return [...tallies].map(([key, { total, byVersion }]) => ({
+    nodeId: shared(key) ? key : bare(key),
     ...countsOf(total),
     byVersion: [...byVersion].toSorted(([a], [b]) => b - a).map(([flowVersion, t]) => ({ flowVersion, ...countsOf(t) })),
   }))
