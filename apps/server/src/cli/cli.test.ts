@@ -710,6 +710,22 @@ describe("fl0 flows diff", () => {
     expect(byPath.out).toMatch(/^bug-fix copy\.json v17 \(\w{6}\) → v17 \(\w{6}\)\nno changes\n$/)
   }, SPAWNS)
 
+  it("lists the notes, with a changed note's text diff, between two versions that differ only in notes", () => {
+    const { dir } = folderWithVersions()
+    const note = { id: "loop", x: 0, y: 0, width: 400, height: 200, text: "Loops at most 3 times." }
+    writeFileSync(join(dir, "a.json"), JSON.stringify({ ...bugFix(17), notes: [note, { ...note, id: "old", text: "Gone soon." }] }))
+    writeFileSync(join(dir, "b.json"), JSON.stringify({ ...bugFix(17), notes: [{ ...note, text: "Loops at most 5 times." }, { ...note, id: "new", text: "Why." }] }))
+    const { code, out } = fl0In(dir, "flows", "diff", "bug-fix", "a.json", "b.json")
+
+    expect(code).toBe(0)
+    expect(out).not.toContain("no changes")
+    expect(out).toContain("Notes   + note new: Why.\n")
+    expect(out).toContain("        − note old: Gone soon.\n")
+    expect(out).toContain("        ~ note loop\n")
+    expect(out).toContain("-Loops at most 3 times.\n")
+    expect(out).toContain("+Loops at most 5 times.\n")
+  }, SPAWNS)
+
   it("exits 1 for a version that isn't in the history", () => {
     const { code, out } = fl0In(folderWithVersions().dir, "flows", "diff", "bug-fix", "16", "18")
 

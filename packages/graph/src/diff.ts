@@ -1,4 +1,4 @@
-import { type Flow, type FlowEdge, type FlowNode } from "./schema.ts"
+import { type Flow, type FlowEdge, type FlowNode, type FlowNote } from "./schema.ts"
 
 // A character range of a line, end exclusive, for the canvas to highlight.
 export type TextRange = { start: number; end: number }
@@ -15,9 +15,12 @@ export type FlowDiff = {
   edges: { added: FlowEdge[]; removed: FlowEdge[]; changed: { key: string; fields: FieldChange[] }[] }
   policy: FieldChange[]
   workspace: FieldChange[]
-  // Node ids, and `edge:<key>` for an Edge whose bend points changed.
+  notes: { added: FlowNote[]; removed: FlowNote[]; changed: { id: string; fields: FieldChange[] }[] }
+  // Node ids, `edge:<key>` for an Edge whose bend points changed, and `note:<id>` for a note moved or resized.
   layout: { moved: string[] }
+  // The same graph: notes aren't part of it (ADR 0036), so notesSame says whether they changed.
   same: boolean
+  notesSame: boolean
 }
 
 const CONTEXT = 3
@@ -34,10 +37,32 @@ export function diffFlows(a: Flow, b: Flow): FlowDiff {
   const edges = diffEdges(a, b, moved)
   const policy = diffValue(a.policy, b.policy, "")
   const workspace = diffValue(a.workspace, b.workspace, "")
+  const notes = diffNotes(a.notes ?? [], b.notes ?? [], moved)
   const same = !nodes.added.length && !nodes.removed.length && !nodes.changed.length
     && !edges.added.length && !edges.removed.length && !edges.changed.length && !policy.length && !workspace.length
 
-  return { nodes, edges, policy, workspace, layout: { moved }, same }
+  const notesSame = !notes.added.length && !notes.removed.length && !notes.changed.length
+
+  return { nodes, edges, policy, workspace, notes, layout: { moved }, same, notesSame }
+}
+
+function diffNotes(a: FlowNote[], b: FlowNote[], moved: string[]): FlowDiff["notes"] {
+  const before = new Map(a.map(n => [n.id, n]))
+  const after = new Set(b.map(n => n.id))
+  const result: FlowDiff["notes"] = { added: [], removed: a.filter(n => !after.has(n.id)), changed: [] }
+
+  for (const note of b) {
+    const old = before.get(note.id)
+    if (!old) { result.added.push(note); continue }
+    if (old.x !== note.x || old.y !== note.y || old.width !== note.width || old.height !== note.height) moved.push(`note:${note.id}`)
+    const fields = [
+      ...(old.text === note.text ? [] : [{ path: "text", kind: "text" as const, hunks: diffText(old.text, note.text) }]),
+      ...diffValue(old.color, note.color, "color"),
+    ]
+    if (fields.length) result.changed.push({ id: note.id, fields })
+  }
+
+  return result
 }
 
 function diffNodes(a: FlowNode[], b: FlowNode[], moved: string[]): FlowDiff["nodes"] {

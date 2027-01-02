@@ -210,4 +210,39 @@ describe("diffFlows", () => {
     expect(source).not.toMatch(/from\s+["']node:/)
     expect(source).not.toMatch(/import\(\s*["']node:/)
   })
+
+  describe("notes", () => {
+    const note = { id: "n1", x: 0, y: 0, width: 300, height: 200, text: "Reviews the change.\nLoops at most 3 times." }
+    const withNotes = (notes: Flow["notes"]) => ({ ...bugFix(), notes })
+
+    it("lists a note added or removed, matched by id", () => {
+      expect(diffFlows(bugFix(), withNotes([note])).notes).toEqual({ added: [note], removed: [], changed: [] })
+      expect(diffFlows(withNotes([note]), bugFix()).notes).toEqual({ added: [], removed: [note], changed: [] })
+    })
+
+    it("gives a changed note's text as hunks and its colour as a value", () => {
+      const diff = diffFlows(withNotes([note]), withNotes([{ ...note, text: "Reviews the change.\nLoops at most 5 times.", color: "blue" }]))
+
+      expect(diff.notes.changed).toEqual([{ id: "n1", fields: [
+        { path: "text", kind: "text", hunks: diffText(note.text, "Reviews the change.\nLoops at most 5 times.") },
+        { path: "color", kind: "value", before: undefined, after: "blue" },
+      ] }])
+    })
+
+    it("puts a note moved or resized in layout, not in changed", () => {
+      const diff = diffFlows(withNotes([note]), withNotes([{ ...note, x: 40, height: 260 }]))
+
+      expect(diff.notes.changed).toEqual([])
+      expect(diff.layout.moved).toEqual(["note:n1"])
+      expect(diff.notesSame).toBe(true)
+    })
+
+    it("leaves `same` true for a change to notes alone, and says so in notesSame", () => {
+      const diff = diffFlows(bugFix(), withNotes([note]))
+
+      expect(diff.same).toBe(true)
+      expect(diff.notesSame).toBe(false)
+      expect(diffFlows(bugFix(), bugFix()).notesSame).toBe(true)
+    })
+  })
 })

@@ -83,6 +83,8 @@ function fieldLines(fields: FieldChange[], indent: string, opts: FormatOptions):
     : [`${indent}${pad(f.path, 14)}${counts(f.hunks)}`, ...(opts.prompts ? unified(f.hunks, `${indent}  `) : [])])
 }
 
+const firstLine = (text: string) => text.split("\n").find(l => l.trim())?.trim() ?? ""
+
 // A decision reads as its question, so its Edges read "approved? no → give-up".
 function edgeName(edge: FlowEdge, flow: Flow): string {
   const source = flow.nodes.find(n => n.id === edge.from.node)
@@ -114,20 +116,29 @@ export function formatFlowDiff(id: string, a: Side, b: Side, diff: FlowDiff, opt
     ...diff.edges.removed.map(e => `− ${edgeName(e, a.flow)}`),
     ...diff.edges.changed.flatMap(c => [`~ ${edgeName(changedEdge(c.key), b.flow)}`, ...fieldLines(c.fields, FIELD, opts)]),
   ]
+  // A note is read for its words, so its text hunks show without --prompts.
+  const notes = [
+    ...diff.notes.added.map(n => `+ note ${n.id}: ${firstLine(n.text)}`),
+    ...diff.notes.removed.map(n => `− note ${n.id}: ${firstLine(n.text)}`),
+    ...diff.notes.changed.flatMap(c => [`~ note ${c.id}`, ...fieldLines(c.fields, FIELD, { ...opts, prompts: true })]),
+  ]
   const moved = diff.layout.moved
-  const movedNodes = moved.filter(m => !m.startsWith("edge:")).length
-  const movedEdges = moved.length - movedNodes
+  const movedEdges = moved.filter(m => m.startsWith("edge:")).length
+  const movedNotes = moved.filter(m => m.startsWith("note:")).length
+  const movedNodes = moved.length - movedEdges - movedNotes
+  const plural = (n: number, word: string) => n && `${n} ${word}${n === 1 ? "" : "s"}`
   const layout = !moved.length ? []
     : opts.layout ? [`moved ${moved.join(", ")}`]
-      : [`${[movedNodes && `${movedNodes} Node${movedNodes === 1 ? "" : "s"}`, movedEdges && `${movedEdges} Edge${movedEdges === 1 ? "" : "s"}`].filter(Boolean).join(" and ")} moved (--layout to list)`]
+      : [`${[plural(movedNodes, "Node"), plural(movedEdges, "Edge"), plural(movedNotes, "note")].filter(Boolean).join(" and ")} moved (--layout to list)`]
 
   return [
     `${id} ${a.label} → ${b.label}`,
-    ...(diff.same ? ["no changes"] : []),
+    ...(diff.same && diff.notesSame ? ["no changes"] : []),
     ...section("Nodes", nodes),
     ...section("Edges", edges),
     ...section("Policy", fieldLines(diff.policy, "", opts)),
     ...section("Workspace", fieldLines(diff.workspace, "", opts)),
+    ...section("Notes", notes),
     ...section("Layout", layout),
   ]
 }

@@ -1045,3 +1045,42 @@ describe("loopsOf", () => {
     expect(loops(["a", "b", "c"], [["a", "b"], ["b", "a"], ["b", "c"], ["c", "b"], ["run", "a"]])).toEqual([["a", "b", "c"]])
   })
 })
+
+describe("notes", () => {
+  const note = (id: string, more: Record<string, unknown> = {}) => ({ id, x: 0, y: 0, width: 240, height: 160, text: "Why this is here.", ...more })
+  const withNotes = (notes: unknown[]) => ({
+    id: "n", name: "N", version: 1, policy: { budgetUsd: 1 },
+    nodes: [
+      { id: "start", type: "trigger", label: "Start", source: "manual", x: 0, y: 0 },
+      { id: "build", type: "agent", label: "Build", prompt: "go", output: {}, x: 0, y: 0 },
+    ],
+    edges: [{ id: "s-b", from: { node: "start", port: "out" }, to: { node: "build", port: "in" } }],
+    notes,
+  })
+  const paths = (input: unknown) => {
+    const result = validateFlow(input)
+
+    return result.ok ? [] : result.issues.map(i => i.path)
+  }
+
+  it("accepts a Flow with notes and keeps them", () => {
+    const result = validateFlow(withNotes([note("why", { color: "blue" }), note("limits")]))
+
+    expect(result.ok && result.flow.notes).toEqual([note("why", { color: "blue" }), note("limits")])
+  })
+
+  it("gives an issue on two notes with the same id", () => {
+    expect(paths(withNotes([note("why"), note("why")]))).toEqual(["notes.why"])
+  })
+
+  it("lets a note share its id with a Node, as they are separate lists", () => {
+    expect(paths(withNotes([note("build")]))).toEqual([])
+  })
+
+  it.each([
+    ["a width of 0", { width: 0 }, "notes.0.width"],
+    ["a colour it doesn't know", { color: "orange" }, "notes.0.color"],
+  ])("rejects a note with %s", (_, more, path) => {
+    expect(paths(withNotes([note("why", more)]))).toEqual([path])
+  })
+})

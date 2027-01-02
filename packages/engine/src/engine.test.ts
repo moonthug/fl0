@@ -74,6 +74,25 @@ describe("Engine", () => {
     expect(log.read(blank)[0]).not.toHaveProperty("title")
   })
 
+  it("takes the same path to the same outcome whether or not the Flow has notes, which the engine ignores (ADR 0036)", async () => {
+    // Each Run in a workspace of its own, so the gate's count starts again.
+    const runOf = async (f: Flow) => {
+      const own = new MemoryEventLog()
+      const e = new Engine({ log: own, executors: basicExecutors, workspaces: new SharedFolder(mkdtempSync(join(tmpdir(), "fl0-engine-"))) })
+      const runId = e.start(f, {})
+      const outcome = await e.run(runId)
+
+      return { outcome, events: own.read(runId).flatMap(ev => (ev.kind.startsWith("node.") && "nodeId" in ev ? [`${ev.kind} ${ev.nodeId}`] : [])) }
+    }
+    const plain = retryFlow(2, 3)
+    const noted = { ...plain, notes: [{ id: "loop", x: 0, y: 0, width: 400, height: 200, text: "Retries the gate **3** times.", color: "blue" as const }] }
+    const [without, with_] = [await runOf(plain), await runOf(noted)]
+
+    expect(without.outcome.status).toBe("succeeded")
+    expect(without.events).toContain("node.started gate")
+    expect(with_).toEqual(without)
+  })
+
   describe("judge decisions", () => {
     const judged = (choice: string, reasoning: string) => {
       const prompts: string[] = []

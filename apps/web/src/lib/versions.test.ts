@@ -113,6 +113,16 @@ describe("diffStates", () => {
     expect(diffStates(moved, false).nodes).toEqual({})
     expect(diffStates(moved, true).nodes).toEqual({ lint: "changed" })
   })
+
+  it("marks no Node for a note moved or resized, on either side", () => {
+    const note = { id: "why", x: 0, y: 0, width: 300, height: 200, text: "Why." }
+    const [before, after] = [bugFix({ notes: [note] }), bugFix({ notes: [{ ...note, x: 80, height: 260 }] })]
+    const diff = diffFlows(before, after)
+
+    expect(diff.layout.moved).toEqual(["note:why"])
+    expect(diffStates(diff, true, after).nodes).toEqual({})
+    expect(sideStates(diff, true, before, after)).toEqual({ left: { nodes: {}, edges: {} }, right: { nodes: {}, edges: {} } })
+  })
 })
 
 describe("summary", () => {
@@ -124,6 +134,14 @@ describe("summary", () => {
     expect(s.prompts).toEqual({ changed: 1, added: 2, removed: 1 })
     const budget = bugFix().policy.budgetUsd
     expect(s.policy).toEqual([{ path: "budgetUsd", before: budget, after: budget + 1 }])
+  })
+
+  it("counts notes added, removed and changed, and the notes moved apart from the Nodes", () => {
+    const note = (id: string, text = "Why.") => ({ id, x: 0, y: 0, width: 300, height: 200, text })
+    const s = summary(diffFlows(bugFix({ notes: [note("keep"), note("gone"), note("moves")] }), bugFix({ notes: [note("keep", "Why not."), { ...note("moves"), x: 40 }, note("new")] })))
+
+    expect(s.notes).toEqual({ added: 1, removed: 1, changed: 1, moved: 1 })
+    expect(summary(diffFlows(bugFix(), bugFix())).notes).toEqual({ added: 0, removed: 0, changed: 0, moved: 0 })
   })
 
   it("lists a long policy text, such as a guard, with the lines it gained and lost", () => {

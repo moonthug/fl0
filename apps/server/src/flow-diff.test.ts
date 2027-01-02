@@ -53,6 +53,35 @@ describe("formatFlowDiff", () => {
     ])
   })
 
+  describe("notes", () => {
+    const note = { id: "loop", x: 0, y: 0, width: 400, height: 200, text: "Reviews at most 3 times.\nA fourth rarely finds more." }
+    const noted = (notes: Flow["notes"]) => ({ ...a, notes })
+
+    it("lists a note added, removed or changed with its text hunks, rather than saying the versions are the same", () => {
+      const before = noted([note, { ...note, id: "old", text: "Gone soon." }])
+      const after = noted([{ ...note, text: "Reviews at most 5 times.\nA fourth rarely finds more.", color: "blue" }, { ...note, id: "new", text: "Why the budget is $25.\nMore detail." }])
+
+      expect(formatFlowDiff("bug-fix", side(before), side(after), diffFlows(before, after), {}).slice(1)).toEqual([
+        "Notes   + note new: Why the budget is $25.",
+        "        − note old: Gone soon.",
+        "        ~ note loop",
+        "            color         none → \"blue\"",
+        "            text          +1 −1 lines",
+        "              @@ -1,2 +1,2 @@",
+        "              -Reviews at most 3 times.",
+        "              +Reviews at most 5 times.",
+        "               A fourth rarely finds more.",
+      ])
+    })
+
+    it("counts a note moved or resized under Layout, apart from Nodes", () => {
+      const moved = noted([{ ...note, x: 50, width: 500 }])
+      const lines = formatFlowDiff("bug-fix", side(noted([note])), side(moved), diffFlows(noted([note]), moved), {})
+
+      expect(lines.slice(1)).toEqual(["no changes", "Layout  1 note moved (--layout to list)"])
+    })
+  })
+
   it("names a changed Edge and its fields", () => {
     const more = { ...a, edges: a.edges.map(e => (e.id === "no" ? { ...e, maxTraversals: 3 } : e)) }
 

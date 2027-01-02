@@ -530,6 +530,19 @@ export type SubflowOutput = z.infer<typeof SubflowOutput>
 
 export const NO_ERROR_PORT = "a node has no error port; give it a retry policy, or handle failures on the run's error port"
 
+export const NOTE_COLORS = ["yellow", "blue", "green", "red", "purple", "grey"] as const
+
+// A sticky note on the canvas: kept in the Flow's file and reviewed with it, but not part of its graph (ADR 0036).
+export const Note = z.object({
+  id: Id.meta(fieldHelp(["The note's id, unique among the Flow's notes; it may match a Node's id."], ["why-review-loop"])),
+  x: z.number().meta(fieldHelp(["Where the note's top-left corner sits on the canvas, across, in pixels. The engine ignores it."], [200])),
+  y: z.number().meta(fieldHelp(["Where the note's top-left corner sits on the canvas, down, in pixels. The engine ignores it."], [80])),
+  width: z.number().positive().meta(fieldHelp(["How wide the note is, in pixels; size it to cover the Nodes it frames."], [480])),
+  height: z.number().positive().meta(fieldHelp(["How tall the note is, in pixels."], [240])),
+  text: z.string().meta(fieldHelp(["What the note says, in markdown: what a group of Nodes is for, or why a limit was chosen."], ["Reviews loop at most **3** times: a fourth rarely finds more."])),
+  color: z.enum(NOTE_COLORS).optional().meta(fieldHelp(["The note's colour; drawn yellow when unset."], ["blue"])),
+})
+
 // A Flow's fields before it is migrated and refined, for forms that read the shape.
 export const FlowFields = z.object({
   id: Id.meta(fieldHelp([
@@ -559,6 +572,10 @@ export const FlowFields = z.object({
   workspace: Workspace.default({ type: "shared" }),
   nodes: z.array(Node).min(1),
   edges: z.array(Edge),
+  notes: z.array(Note).optional().meta(fieldHelp([
+    "Sticky notes on the canvas, in markdown: what a group of Nodes is for, or why a limit was chosen.",
+    "Kept in the Flow's file and reviewed with it; the engine ignores them, and they are not part of the graph's hash.",
+  ])),
 })
 
 // Migrated before it is validated, so every reader of a Flow gets the current format; a newer format is an issue on `format`.
@@ -579,6 +596,7 @@ export const Flow = z.preprocess(migrated, FlowFields.superRefine(({ edges }, ct
 export type Flow = z.infer<typeof Flow>
 export type FlowNode = z.infer<typeof Node>
 export type FlowEdge = z.infer<typeof Edge>
+export type FlowNote = z.infer<typeof Note>
 export type RetryPolicy = z.infer<typeof Retry>
 export type HumanChannel = z.infer<typeof HumanChannel>
 export type FlowWorkspace = z.infer<typeof Workspace>
