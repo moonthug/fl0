@@ -185,10 +185,20 @@ export class RunState {
     return this.flow.nodes.filter(node => this.isReady(node))
   }
 
+  // The wait for a usage limit's reset a Node is in, or owes before it runs again; one from before the run's failure edge was dropped with its work.
+  pausedOn(nodeId: string): (Of<"node.retrying"> & { until: string }) | undefined {
+    const last = this.view.findLast(e => "nodeId" in e && e.nodeId === nodeId && e.kind !== "node.log" && e.kind !== "channel.failed" && e.kind !== "node.queued")
+    if (last?.kind !== "node.retrying" || last.until === undefined || last.seq <= (this.failedOver?.seq ?? 0)) return undefined
+
+    return { ...last, until: last.until }
+  }
+
   private isReady(node: FlowNode): boolean {
     const mine = this.view.filter(e => "nodeId" in e && e.nodeId === node.id && e.kind !== "node.log" && e.kind !== "channel.failed")
     const last = mine.at(-1)
     if (last?.kind === "node.waiting") return false
+    // Its wait was over and it was queued for a slot when its engine went: node.queued alone wouldn't read as ready.
+    if (this.pausedOn(node.id)) return true
     // One engine drives a run and passes over the nodes it is running itself, so to any other a node still at its start or backoff was cut off: it runs again.
     // Not one from before the run's failure edge, though, which drops pending work.
     if (last?.kind === "node.started" || last?.kind === "node.retrying") return last.seq > (this.failedOver?.seq ?? 0)

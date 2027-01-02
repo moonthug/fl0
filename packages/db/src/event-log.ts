@@ -15,6 +15,8 @@ export type RunSummary = {
   status: RunStatus | "running" | "waiting"
   startedAt: string
   finishedAt?: string
+  // Set while the Run waits for a time, as for a usage limit's reset, rather than for a person: it goes on by itself then.
+  pausedUntil?: string
   // Why the run ended as it did, such as who stopped it.
   reason?: string
   // Set when the run spent past its budget, so the list shows the overrun.
@@ -67,6 +69,7 @@ const summaryOf = (row: RunRow): RunSummary => ({
   ...(row.parent ? { parent: row.parent as RunParent } : {}),
   status: row.status as RunSummary["status"],
   ...(row.finishedAt && { finishedAt: row.finishedAt }),
+  ...(row.pausedUntil && { pausedUntil: row.pausedUntil }),
   ...(row.reason && { reason: row.reason }),
   ...(row.overspentUsd !== null && { overspentUsd: row.overspentUsd }),
 })
@@ -222,6 +225,15 @@ export class SqliteEventLog implements EventLog {
     if (touched.runIds.length > max) return { items: [], since, reset: true }
 
     return { items: touched.runIds.length ? this.runs({ ...filter, runIds: touched.runIds }) : [], since }
+  }
+
+  // The providers whose usage has run out, as the last agents to start found, each with when it resets (epoch ms); a limit on one model alone isn't the provider's.
+  usageLimits(): Map<string, number> {
+    const field = (name: string) => sql<string>`json_extract(${events.payload}, ${`$.${name}`})`
+    const rows = this.db.select({ provider: field("provider"), until: sql<string>`max(${field("until")})` }).from(events)
+      .where(and(eq(events.kind, "node.retrying"), gt(field("until"), this.now().toISOString()), sql`${field("oneModel")} is null`)).groupBy(field("provider")).all()
+
+    return new Map(rows.map(r => [r.provider, Date.parse(r.until)]))
   }
 
   // How many Runs each version and graph of a Flow has had, counted on the runs table's Flow index.

@@ -1,7 +1,7 @@
 import type { RunEventView } from "./runLog.ts"
 
-// Where an attempt's time went: waiting for an agent slot, working, waiting on a person, or waiting to retry.
-export type SegmentKind = "queued" | "running" | "waiting" | "backoff"
+// Where an attempt's time went: waiting for an agent slot, working, waiting on a person, waiting to retry, or waiting for a usage limit's reset.
+export type SegmentKind = "queued" | "running" | "waiting" | "backoff" | "limit"
 export type Segment = { kind: SegmentKind; from: number; to: number }
 
 // One attempt of a Node; attempt counts that Node's starts in the Run, as the attempts API numbers them.
@@ -51,7 +51,7 @@ export function buildTimeline(events: RunEventView[], now: number): Timeline {
     o.seg = undefined
   }
   // Still backing off: no attempt came after the failed one, so the backoff bar ends unstarted and the failure stays on the attempt before.
-  const backingOff = (o: Open) => !!o.bar && !o.bar.started && o.seg?.kind === "backoff"
+  const backingOff = (o: Open) => !!o.bar && !o.bar.started && (o.seg?.kind === "backoff" || o.seg?.kind === "limit")
   const visit = (nodeId: string, t: number): Open => {
     const found = open.get(nodeId)
     if (found) return found
@@ -101,7 +101,7 @@ export function buildTimeline(events: RunEventView[], now: number): Timeline {
       else if (e.kind === "node.retrying") {
         endBar(o, t, { failed: true, ...spent })
         newBar(o, id, t)
-        switchTo(o, "backoff", t)
+        switchTo(o, (e as { until?: string }).until ? "limit" : "backoff", t)
       } else if (e.kind === "node.finished" || e.kind === "node.failed" || e.kind === "node.timed-out") {
         if (e.kind === "node.timed-out" && o.bar) timedOut.set(id, o.bar)
         if (backingOff(o)) endBar(o, t)
@@ -135,4 +135,4 @@ export function buildTimeline(events: RunEventView[], now: number): Timeline {
 }
 
 // What each kind of segment is called in the legend and tips.
-export const SEGMENT_NAME: Record<SegmentKind, string> = { queued: "queued", running: "running", waiting: "a person", backoff: "backoff" }
+export const SEGMENT_NAME: Record<SegmentKind, string> = { queued: "queued", running: "running", waiting: "a person", backoff: "backoff", limit: "usage limit" }

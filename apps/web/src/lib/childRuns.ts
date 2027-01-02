@@ -1,3 +1,4 @@
+import { clockTime } from "./runList.ts"
 import type { Flow } from "@fl0/graph"
 import { formatDuration } from "./duration.ts"
 import { formatRoute } from "./route.ts"
@@ -50,6 +51,8 @@ export type Step = {
   limitSec?: number
   // Why it failed.
   reason?: string
+  // When a step waiting for a usage limit's reset goes on.
+  pausedUntil?: string
   // A running Subflow's own child Run to follow, and whether a person is asked somewhere inside it.
   inner?: string
   asks?: boolean
@@ -91,7 +94,7 @@ export function childSteps(events: readonly RunEventView[], flow?: Flow): Step[]
     if (e.kind === "node.started") {
       step ??= { nodeId: id, label: node?.label ?? id, type: node?.type ?? "", state: "running", visits: 0, lines: [], recent: [], ...(node?.timeoutSec && { limitSec: node.timeoutSec }) }
       if (!retrying.delete(id)) step.visits++
-      steps.set(id, { ...step, state: "running", startedAt: e.at, durationMs: undefined, lastLineAt: undefined, reason: undefined, lines: [], recent: [] })
+      steps.set(id, { ...step, state: "running", startedAt: e.at, durationMs: undefined, lastLineAt: undefined, reason: undefined, pausedUntil: undefined, lines: [], recent: [] })
       last = id
       continue
     }
@@ -106,7 +109,13 @@ export function childSteps(events: readonly RunEventView[], flow?: Flow): Step[]
     else if (e.kind === "node.timed-out") steps.set(id, { ...step, state: "finished", durationMs: took })
     else if (e.kind === "node.failed") steps.set(id, { ...step, state: "failed", durationMs: took, reason: (e as { reason?: string }).reason })
     else if (e.kind === "node.waiting") steps.set(id, { ...step, state: "waiting" })
-    else if (e.kind === "node.retrying") retrying.add(id)
+    else if (e.kind === "node.retrying") {
+      retrying.add(id)
+      const { until } = e as { until?: string }
+      // Said as its newest line, so a step waiting for a usage limit doesn't look busy or stuck.
+      const text = until && `Usage limit reached, goes on at ${clockTime(until, Date.parse(e.at))}`
+      if (text) steps.set(id, { ...step, lines: [...step.lines, text], lastLineAt: e.at, pausedUntil: until, recent: [...step.recent, { kind: "text", text, at: e.at }].slice(-3) })
+    }
   }
   const out = [...steps.values()]
   if (ended || !last || !flow) return out
@@ -162,7 +171,7 @@ const limitText = (sec: number) => (sec % 60 === 0 && sec < 3600 ? `${sec / 60}m
 // A running step with no new output for 30 s says so, and when its time limit stops it.
 export function quiet(step: Step, now: number): string | undefined {
   const since = step.lastLineAt ?? step.startedAt
-  if (step.state !== "running" || !since) return undefined
+  if (step.state !== "running" || step.pausedUntil || !since) return undefined
   const ms = now - Date.parse(since)
   if (ms < QUIET_MS) return undefined
 

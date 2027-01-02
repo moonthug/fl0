@@ -4,7 +4,7 @@ import type { Db } from "./client.ts"
 import { watcherLines } from "./schema.ts"
 
 export type WatcherLevel = "info" | "warn" | "error"
-export type WatcherKind = "start" | "stop" | "watching" | "poll-failed" | "start-failed" | "run-failed" | "queue-skip" | "waiting" | "started" | "switched-off"
+export type WatcherKind = "start" | "stop" | "watching" | "poll-failed" | "start-failed" | "run-failed" | "queue-skip" | "waiting" | "started" | "switched-off" | "usage-limit"
 
 export type WatcherLine = {
   id?: number

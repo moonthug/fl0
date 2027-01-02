@@ -1,8 +1,8 @@
-import { CornerLeftUp, Workflow } from "lucide-react"
+import { Clock3, CornerLeftUp, Workflow } from "lucide-react"
 import type { LimitsInForce } from "../lib/api.ts"
 import { formatDuration, useClock } from "../lib/duration.ts"
 import type { RunSummary } from "../lib/runLog.ts"
-import { roundOf, shortId } from "../lib/runList.ts"
+import { clockTime, roundOf, shortId } from "../lib/runList.ts"
 import { isLive, runDurationMs, type RunOverlay } from "../lib/runOverlay.ts"
 import { usd } from "../lib/useLimits.ts"
 import { STATUS_BADGE } from "./LogRows.tsx"
@@ -52,11 +52,13 @@ export function RunHeader({ run, flowName, overlay, limits, onLimitsChanged, now
     <header className="flex min-h-12 flex-col justify-center gap-1 border-b border-base-300 px-4 py-2 text-sm">
       {run.parent && <Breadcrumb run={run} flowName={flowName} parentRun={parentRun} parentFlowName={parentFlowName} onParent={onParent} />}
       <div className="flex items-center gap-3">
-      <span className={DOT[overlay.status] ?? "status"} aria-hidden />
+      <span className={overlay.pausedUntil ? "status" : DOT[overlay.status] ?? "status"} aria-hidden />
       <b className="shrink-0">{flowName}</b>
       {ticket && <span className="badge badge-sm badge-neutral font-mono">{ticket}</span>}
       {title && <span className="min-w-0 truncate" title={`${run.subject} · Run ${run.id}`}>{title}</span>}
-      <span className={STATUS_BADGE[overlay.status] ?? "badge badge-xs"}>{overlay.status}</span>
+      {overlay.pausedUntil
+        ? <span className="badge badge-xs badge-ghost shrink-0 gap-1" title="Usage limit reached: it goes on by itself at the reset" data-paused><Clock3 className="size-3" aria-hidden />until {clockTime(overlay.pausedUntil, now ?? clock)}</span>
+        : <span className={STATUS_BADGE[overlay.status] ?? "badge badge-xs"}>{overlay.status}</span>}
       <span className="flex-1" />
       <span className="font-mono text-xs text-base-content/60">{formatDuration(runDurationMs(overlay, now ?? clock))}</span>
       {limits && live

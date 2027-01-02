@@ -253,6 +253,14 @@ describe("RunList", () => {
     expect(section("In progress")).toBeNull()
   })
 
+  it("marks a Run waiting for a usage limit with a clock and its time, not as someone's turn", () => {
+    render([run("limited", "waiting", "2026-12-17T09:30:00Z", { pausedUntil: new Date(2026, 11, 17, 14, 30).toISOString() })])
+    const mark = host.querySelector('[aria-label="waiting"]')!
+
+    expect(mark.getAttribute("class")).not.toContain("text-warning")
+    expect(host.textContent).toMatch(/usage limit, until .*14:30/)
+  })
+
   it("shows the Runs of any status picked, waiting ones as in progress, and all again with none picked", () => {
     render(runs)
     const toggle = (name: string) => click(host.querySelector(`[aria-label="Status"] [aria-label="${name}"]`)!)

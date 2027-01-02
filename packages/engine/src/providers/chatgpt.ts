@@ -9,6 +9,7 @@ import { strictSchema, withoutNulls } from "./strict-schema.ts"
 import { withWorkspaceNote } from "../workspaces/note.ts"
 import { checkSignals } from "../process-signals.ts"
 import { notConfigured, type AgentRunner, type RunnerRequest, type RunnerResult, type Tokens } from "./runner.ts"
+import { resetIn, usageLimit } from "./usage-limit.ts"
 
 // One running `codex exec --json`: its stdout as lines of JSON, and how it ended.
 export type CodexProcess = { lines: AsyncIterable<string>; kill(): void; exited: Promise<{ code: number | null; stderr: string }> }
@@ -176,9 +177,9 @@ export class ChatGptRunner implements AgentRunner {
     if (req.signal.aborted) return { kind: "failed", reason: "agent stopped: cancelled", cause: "agent:error_during_execution", ...base }
     error ??= code ? stderr.trim().slice(0, 300) || `codex exited with code ${code}` : undefined
     if (error) {
-      const cause = /usage limit|rate limit|quota|\b429\b/i.test(error) ? "agent:usage_limit" : "agent:error_during_execution"
+      if (/usage limit|rate limit|quota|\b429\b/i.test(error)) return { ...usageLimit(error, resetIn(error)), ...base }
 
-      return { kind: "failed", reason: `agent stopped: ${error}`, cause, ...base }
+      return { kind: "failed", reason: `agent stopped: ${error}`, cause: "agent:error_during_execution", ...base }
     }
     // Codex has no spending cap of its own, so the budget is checked once the turn has said what it cost.
     if (costUsd > req.budgetUsd) return { kind: "failed", reason: `agent stopped: it cost $${costUsd.toFixed(2)}, over its $${req.budgetUsd.toFixed(2)}`, cause: "agent:error_max_budget_usd", ...base }

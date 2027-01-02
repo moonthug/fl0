@@ -8,11 +8,11 @@ import { events, runNodes, runs, runsSeen } from "./schema.ts"
 export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0]
 
 const COSTED = new Set(["node.finished", "node.failed", "node.retrying"])
-// run.waiting means only waiting nodes are left, so the wait on a person starts there, and ends only when work goes on; node.log, channel.failed, run.limits and workspace.* don't end it.
+// run.waiting means only waiting nodes are left, so the wait on a person, or for a time, starts there, and ends only when work goes on; node.log, channel.failed, run.limits and workspace.* don't end it.
 const WAITS = new Set(["run.waiting"])
 // A node's attempt ends on these; a timed-out human node may take its timeout edges with no node.failed after.
 const ENDS_ATTEMPT = new Set([...COSTED, "node.timed-out"])
-const RESUMES = new Set(["node.answered", "node.timed-out", "node.started", "node.finished", "node.failed", "node.retrying", "edge.taken", "run.failed-over", "run.finished", "run.retried"])
+const RESUMES = new Set(["node.answered", "node.timed-out", "node.started", "node.finished", "node.failed", "node.retrying", "edge.taken", "run.failed-over", "run.finished", "run.retried", "run.resumed"])
 const ASIDES = new Set<string>(ASIDE)
 
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number }
@@ -63,7 +63,7 @@ function keepRun(tx: Tx, event: RunEvent, seq: number, at: string) {
   }
   keepStats(tx, event, Date.parse(at))
   if (event.kind === "run.finished") {
-    tx.update(runs).set({ status: event.status, finishedAt: at, reason: event.reason ?? null, overspentUsd: event.overspentUsd ?? null }).where(mine).run()
+    tx.update(runs).set({ status: event.status, finishedAt: at, pausedUntil: null, reason: event.reason ?? null, overspentUsd: event.overspentUsd ?? null }).where(mine).run()
     return
   }
   // A retried Run is going again until it finishes again (ADR 0015).
@@ -76,7 +76,8 @@ function keepRun(tx: Tx, event: RunEvent, seq: number, at: string) {
   if (costUsd !== undefined) tx.update(runs).set({ costUsd: sql`coalesce(${runs.costUsd}, 0) + ${costUsd}`, spentUsd: sql`${runs.spentUsd} + ${costUsd}` }).where(mine).run()
   if (ASIDES.has(event.kind)) return
   const status = event.kind === "run.waiting" || event.kind === "node.waiting" ? "waiting" : "running"
-  tx.update(runs).set({ status }).where(and(mine, isNull(runs.finishedAt), sql`${runs.status} <> ${status}`)).run()
+  const pausedUntil = event.kind === "run.waiting" ? event.until ?? null : null
+  tx.update(runs).set({ status, pausedUntil }).where(and(mine, isNull(runs.finishedAt), sql`(${runs.status} <> ${status} or ${runs.pausedUntil} is not ${pausedUntil})`)).run()
 }
 
 const markSeen = (tx: Tx, seq: number) => tx.insert(runsSeen).values({ id: 1, seq }).onConflictDoUpdate({ target: runsSeen.id, set: { seq } }).run()
@@ -97,7 +98,7 @@ export function catchUpRuns(tx: Tx, upTo: number, newest?: { event: RunEvent; at
 
 // The fill migration 0012 runs, less subject: each Run's row from its events alone.
 const FILL_RUNS = `
-INSERT OR IGNORE INTO runs (id, started_seq, flow_id, flow_version, flow_hash, parent, status, started_at, finished_at, reason, overspent_usd, cost_usd, spent_usd, budget_usd)
+INSERT OR IGNORE INTO runs (id, started_seq, flow_id, flow_version, flow_hash, parent, status, started_at, finished_at, paused_until, reason, overspent_usd, cost_usd, spent_usd, budget_usd)
 SELECT
 	s.run_id,
 	s.seq,
@@ -108,6 +109,7 @@ SELECT
 	coalesce(json_extract(f.payload, '$.status'), CASE WHEN (SELECT l.kind FROM events l WHERE l.run_id = s.run_id AND l.kind NOT IN (${ASIDE.map(k => `'${k}'`).join(", ")}) ORDER BY l.seq DESC LIMIT 1) IN ('run.waiting', 'node.waiting') THEN 'waiting' ELSE 'running' END),
 	s.at,
 	f.at,
+	CASE WHEN f.seq IS NULL THEN (SELECT CASE WHEN l.kind = 'run.waiting' THEN json_extract(l.payload, '$.until') END FROM events l WHERE l.run_id = s.run_id AND l.kind NOT IN (${ASIDE.map(k => `'${k}'`).join(", ")}) ORDER BY l.seq DESC LIMIT 1) END,
 	json_extract(f.payload, '$.reason'),
 	json_extract(f.payload, '$.overspentUsd'),
 	(SELECT sum(coalesce(json_extract(c.payload, '$.costUsd'), 0)) FROM events c WHERE c.run_id = s.run_id AND c.kind IN ('node.finished', 'node.failed', 'node.retrying')),

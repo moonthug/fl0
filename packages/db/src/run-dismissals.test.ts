@@ -1,4 +1,5 @@
 import Database from "better-sqlite3"
+import { sql } from "drizzle-orm"
 import { drizzle } from "drizzle-orm/better-sqlite3"
 import { migrate } from "drizzle-orm/better-sqlite3/migrator"
 import { cpSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
@@ -43,17 +44,16 @@ describe("the run_dismissals migration", () => {
     writeFileSync(join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries: journal.entries.filter(e => e.idx <= 17) }))
     const db = drizzle(new Database(":memory:"), { schema })
     migrate(db, { migrationsFolder: folder })
-    const log = new SqliteEventLog(db)
-    log.append({ kind: "run.started", runId: "old", flowId: "f", flowVersion: 1, trigger: {} })
-    log.append({ kind: "run.finished", runId: "old", status: "failed" })
-    log.append({ kind: "run.started", runId: "child", flowId: "f", flowVersion: 1, trigger: {}, parent: { runId: "old", nodeId: "sub", index: 0, visit: 0 } })
-    log.append({ kind: "run.finished", runId: "child", status: "failed" })
-    log.append({ kind: "run.started", runId: "fine", flowId: "f", flowVersion: 1, trigger: {} })
-    log.append({ kind: "run.finished", runId: "fine", status: "succeeded" })
+    // Plain rows, as an fl0 of that time left them: today's log writes columns added since.
+    const listed = (seq: number, id: string, status: string, parent?: object) =>
+      db.run(sql`INSERT INTO runs (id, started_seq, flow_id, flow_version, parent, status, started_at, finished_at) VALUES (${id}, ${seq}, 'f', 1, ${parent ? JSON.stringify(parent) : null}, ${status}, '2026-01-01T00:00:00.000Z', '2026-01-01T00:01:00.000Z')`)
+    listed(1, "old", "failed")
+    listed(2, "child", "failed", { runId: "old", nodeId: "sub", index: 0, visit: 0 })
+    listed(3, "fine", "succeeded")
 
     migrate(db, { migrationsFolder: join(meta, "..") })
 
-    const runs = log.runs().map(r => ({ id: r.id, finishedAt: r.finishedAt }))
+    const runs = ["old", "child", "fine"].map(id => ({ id, finishedAt: "2026-01-01T00:01:00.000Z" }))
     expect(new RunDismissals(db).dismissed(runs)).toEqual(new Set(["old"]))
   })
 })

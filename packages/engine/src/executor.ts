@@ -19,7 +19,8 @@ export type NodeResult =
   | { kind: "waiting"; until: Date; question?: string; options?: HumanOptions; asks?: Ask[]; askFailures?: { channel: string; reason: string }[] }
   // cause names the kind of failure for a Flow to route on, such as "agent:error_max_turns"; reason is for people.
   // sessionId is the agent session a failed attempt left, so a retry can resume it rather than start over.
-  | ({ kind: "failed"; reason: string; cause?: string; costUsd?: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; tokens?: Tokens } & Reuse)
+  // resetsAt is when the usage limit behind an agent:usage_limit lifts, which the engine waits for; oneModel, that the provider's other models still work.
+  | ({ kind: "failed"; reason: string; cause?: string; costUsd?: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; tokens?: Tokens; resetsAt?: Date; oneModel?: true } & Reuse)
 
 // One line of what a node did, for people to read back: agent text and tool use, or a command's output.
 export type NodeLogEntry =

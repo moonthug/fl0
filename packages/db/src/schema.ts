@@ -34,6 +34,8 @@ export const runs = sqliteTable("runs", {
   status: text("status").notNull(),
   startedAt: text("started_at").notNull(),
   finishedAt: text("finished_at"),
+  // When a Run that waits for a time, not a person, goes on by itself (ADR 0036); null for any other.
+  pausedUntil: text("paused_until"),
   reason: text("reason"),
   overspentUsd: real("overspent_usd"),
   // Null until the Run's first node.finished, node.failed or node.retrying, as the list then shows no cost.

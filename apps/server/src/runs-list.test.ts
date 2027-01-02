@@ -38,6 +38,14 @@ describe("describeRuns", () => {
     expect(lines[0]).toMatch(/^cccccccc-3333 {2}ticket-to-pr v2 {2}succeeded {2}\$4\.75 {2}\S/)
   })
 
+  it("says when a Run waiting for a usage limit goes on", () => {
+    const log = new SqliteEventLog(openDb(":memory:"))
+    log.append({ kind: "run.started", runId: "dddddddd-4444", flowId: "ticket-to-pr", flowVersion: 1, trigger: {} })
+    log.append({ kind: "run.waiting", runId: "dddddddd-4444", nodeIds: ["build"], until: new Date(2030, 0, 1, 14, 30).toISOString() })
+
+    expect(describeRuns(log.runs())[0]).toMatch(/ waiting until .*\b0?2:30|14:30/)
+  })
+
   it("says so when there are no runs", () => {
     expect(describeRuns([])).toEqual(["no runs yet"])
   })

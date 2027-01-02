@@ -6,8 +6,10 @@ import { Transcript } from "../executors/transcript.ts"
 import { ReadScope } from "../read-scope.ts"
 import { withWorkspaceNote } from "../workspaces/note.ts"
 import type { AgentRunner, RunnerRequest, RunnerResult, Tokens } from "./runner.ts"
+import { isClaudeLimit, resetIn, usageLimit } from "./usage-limit.ts"
 
 type ResultMessage = Extract<SDKMessage, { type: "result" }>
+type RateLimit = Extract<SDKMessage, { type: "rate_limit_event" }>["rate_limit_info"]
 
 export type QueryFn = (params: { prompt: string; options?: Options }) => AsyncIterable<SDKMessage>
 
@@ -29,7 +31,9 @@ export class ClaudeRunner implements AgentRunner {
     try {
       const messages = this.query({ prompt: await withWorkspaceNote(req), options: this.sdkOptions(req, abortController) })
       const transcript = new Transcript()
+      let limit: RateLimit | undefined
       for await (const message of messages) {
+        if (message.type === "rate_limit_event") limit = message.rate_limit_info
         yield* transcript.entries(message)
         if (message.type === "system" && message.subtype === "init") {
           const unloaded = req.skills.filter(s => !message.skills.includes(s.sdkName)).map(s => s.name)
@@ -40,7 +44,7 @@ export class ClaudeRunner implements AgentRunner {
           }
         }
 
-        if (message.type === "result") return result(message, req.resumedUsd)
+        if (message.type === "result") return result(message, req.resumedUsd, limit)
       }
 
       return { kind: "failed", reason: "the agent ended without a result", cause: "agent" }
@@ -82,10 +86,12 @@ export class ClaudeRunner implements AgentRunner {
   }
 }
 
-function result(message: ResultMessage, resumedUsd?: number): RunnerResult {
+function result(message: ResultMessage, resumedUsd?: number, limit?: RateLimit): RunnerResult {
   const tokens = tokensOf(message.usage)
   const base = { ...costOf(message.total_cost_usd, resumedUsd), sessionId: message.session_id, ...(tokens && { tokens }) }
 
+  const limited = limitOf(message, limit)
+  if (limited) return { ...limited, ...base }
   if (message.subtype !== "success") return { kind: "failed", reason: `agent stopped: ${message.subtype}`, cause: `agent:${message.subtype}`, ...base }
   if (message.structured_output === undefined) {
     // Claude Code reports a refusal such as a missing login as a "success" whose text is the only clue.
@@ -95,6 +101,22 @@ function result(message: ResultMessage, resumedUsd?: number): RunnerResult {
   }
 
   return { kind: "finished", output: message.structured_output, ...base }
+}
+
+// The usage limit that ended the query, if one did: Claude Code reports it as a "success" whose text says so, and its rate limit event carries the exact reset.
+export function limitOf(message: ResultMessage, limit?: RateLimit): Extract<RunnerResult, { kind: "failed" }> | undefined {
+  if (message.subtype === "success" && message.structured_output !== undefined) return undefined
+  const said = message.subtype === "success" && typeof message.result === "string" ? message.result.trim().slice(0, 300) : ""
+  const rejected = limit?.status === "rejected" ? limit : undefined
+  const ended = message.subtype === "success" || message.subtype === "error_during_execution"
+  if (!isClaudeLimit(said) && !(rejected && ended)) return undefined
+  const at = rejected?.resetsAt
+
+  // Such as the weekly Opus limit, which leaves the other models going.
+  const oneModel = /^seven_day_(opus|sonnet)$/.test(rejected?.rateLimitType ?? "") || /your (weekly )?(opus|sonnet|haiku|fable)\b.* limit/i.test(said)
+
+  // The event counts in seconds.
+  return { ...usageLimit(said || "the Claude usage limit was reached", at ? new Date(at * 1000) : resetIn(said)), ...(oneModel && { oneModel: true as const }) }
 }
 
 // Two sums of the same calls can differ in their last digits, which mustn't read as a total that started again.

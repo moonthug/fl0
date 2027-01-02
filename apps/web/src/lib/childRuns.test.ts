@@ -29,6 +29,17 @@ const flow = {
   ],
 } as unknown as Flow
 
+describe("a step that met a usage limit", () => {
+  it("says when it goes on as its newest line, and isn't called quiet", () => {
+    const until = new Date(T0 + 7_200_000).toISOString()
+    const [step] = childSteps([ev(0, { kind: "node.started", nodeId: "fix" }), ev(1, { kind: "node.retrying", nodeId: "fix", reason: "limit", until })], flow)
+
+    expect(step).toMatchObject({ state: "running", pausedUntil: until })
+    expect(step!.lines.at(-1)).toMatch(/^Usage limit reached, goes on at \d\d:\d\d/)
+    expect(quiet(step!, T0 + 600_000)).toBeUndefined()
+  })
+})
+
 describe("childRunsOf", () => {
   it("keeps each child's latest entry, in item order", () => {
     const entries = [

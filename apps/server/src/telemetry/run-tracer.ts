@@ -76,6 +76,8 @@ export class RunTracer {
         traced.run?.addEvent(EVENT.edgeTaken, { [ATTR.edgeId]: event.edgeId, [ATTR.edgeTraversal]: event.traversal })
         return
       case "run.waiting":
+        // Waiting for a time it stays in this process, so its spans go on, a parent's subflow Node's with them.
+        if (event.until) return
         traced.run?.setAttribute(ATTR.runWaiting, true)
         return this.endRun(traced, "the run parked waiting")
       case "run.finished":

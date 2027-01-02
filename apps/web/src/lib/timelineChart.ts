@@ -13,8 +13,8 @@ export const ROW = 28
 const MUTED = "color-mix(in oklab, var(--color-base-content) 60%, transparent)"
 const GREY = "#8a8a96"
 
-// Segment colours keep the canvas's state vocabulary; queued and backoff are grey, told apart by their texture.
-export const SEGMENT_COLOR: Record<SegmentKind, string> = { queued: GREY, running: "var(--state-run)", waiting: "var(--state-wait)", backoff: GREY }
+// Segment colours keep the canvas's state vocabulary; queued, backoff and a usage limit are grey, told apart by their texture.
+export const SEGMENT_COLOR: Record<SegmentKind, string> = { queued: GREY, running: "var(--state-run)", waiting: "var(--state-wait)", backoff: GREY, limit: GREY }
 
 type Series = "lane" | "run" | "paused" | SegmentKind | "failed" | "stopped"
 const SERIES: { id: Series; color: string; fill: "solid" | "pattern"; style?: string }[] = [
@@ -25,6 +25,7 @@ const SERIES: { id: Series; color: string; fill: "solid" | "pattern"; style?: st
   { id: "running", color: SEGMENT_COLOR.running, fill: "solid" },
   { id: "waiting", color: SEGMENT_COLOR.waiting, fill: "solid" },
   { id: "backoff", color: SEGMENT_COLOR.backoff, fill: "pattern", style: "slantedLines" },
+  { id: "limit", color: SEGMENT_COLOR.limit, fill: "pattern", style: "horizontalLines" },
   { id: "failed", color: "var(--state-fail)", fill: "solid" },
   { id: "stopped", color: GREY, fill: "solid" },
 ]
