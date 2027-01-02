@@ -5,7 +5,8 @@ export type SegmentKind = "queued" | "running" | "waiting" | "backoff"
 export type Segment = { kind: SegmentKind; from: number; to: number }
 
 // One attempt of a Node; attempt counts that Node's starts in the Run, as the attempts API numbers them.
-export type Bar = { nodeId: string; attempt: number; from: number; to: number; segments: Segment[]; costUsd?: number; failed?: true; stopped?: true; open?: true }
+// A bar that never started (queued, then stopped) has no attempt in the attempts API, so it can't be opened.
+export type Bar = { nodeId: string; attempt: number; started: boolean; from: number; to: number; segments: Segment[]; costUsd?: number; failed?: true; stopped?: true; open?: true }
 
 // One visit of a Node: its attempts, and the child Runs it started when it is a subflow.
 export type TimelineRow = { key: string; nodeId: string; visit: number; from: number; bars: Bar[]; children: string[] }
@@ -14,7 +15,7 @@ export type Marker = { kind: "limit" | "stop" | "retry"; at: number; label: stri
 
 export type Timeline = { from: number; to: number; live: boolean; rows: TimelineRow[]; markers: Marker[]; stopped: { from: number; to: number }[] }
 
-type Open = { row: TimelineRow; bar?: Bar & { started?: boolean }; seg?: { kind: SegmentKind; from: number } }
+type Open = { row: TimelineRow; bar?: Bar; seg?: { kind: SegmentKind; from: number } }
 
 const limitLabel = (e: { budgetUsd?: number; nodes?: Record<string, Record<string, unknown>> }) => {
   const parts = Object.entries(e.nodes ?? {}).flatMap(([node, set]) => Object.entries(set).map(([k, v]) => `${node}: ${k} ${String(v)}`))
@@ -40,14 +41,23 @@ export function buildTimeline(events: RunEventView[], now: number): Timeline {
     if (o.seg && o.bar && t > o.seg.from) o.bar.segments.push({ kind: o.seg.kind, from: o.seg.from, to: t })
     o.seg = { kind, from: t }
   }
-  const newBar = (o: Open, nodeId: string, t: number) => { o.bar = { nodeId, attempt: (attempts.get(nodeId) ?? 0) + 1, from: t, to: t, segments: [] }; o.row.bars.push(o.bar) }
+  const newBar = (o: Open, nodeId: string, t: number) => { o.bar = { nodeId, attempt: 0, started: false, from: t, to: t, segments: [] }; o.row.bars.push(o.bar) }
   const endBar = (o: Open, t: number, flags: Partial<Pick<Bar, "failed" | "stopped" | "open" | "costUsd">> = {}) => {
     if (!o.bar) return
     if (o.seg && t > o.seg.from) o.bar.segments.push({ kind: o.seg.kind, from: o.seg.from, to: t })
     Object.assign(o.bar, { to: t }, flags)
-    delete o.bar.started
     o.bar = undefined
     o.seg = undefined
+  }
+  // Ended while backing off, no attempt came after the failed one: it drops the bar for it and lands on the failed one.
+  const dropBackoff = (o: Open, flags: Partial<Pick<Bar, "stopped">> = {}): boolean => {
+    if (!o.bar || o.bar.started || o.seg?.kind !== "backoff") return false
+    o.row.bars.pop()
+    Object.assign(o.row.bars.at(-1) ?? {}, flags)
+    o.bar = undefined
+    o.seg = undefined
+
+    return true
   }
   const visit = (nodeId: string, t: number): Open => {
     const found = open.get(nodeId)
@@ -94,13 +104,14 @@ export function buildTimeline(events: RunEventView[], now: number): Timeline {
         newBar(o, id, t)
         switchTo(o, "backoff", t)
       } else if (e.kind === "node.finished" || e.kind === "node.failed" || e.kind === "node.timed-out") {
-        endBar(o, t, { ...(e.kind === "node.failed" && { failed: true as const }), ...spent })
+        if (!dropBackoff(o)) endBar(o, t, { ...(e.kind === "node.failed" && { failed: true as const }), ...spent })
         open.delete(id)
       }
     } else if (e.kind === "run.limits") markers.push({ kind: "limit", at: t, label: limitLabel(e as Parameters<typeof limitLabel>[0]) })
     else if (e.kind === "run.finished") {
       const status = (e as { status?: string }).status
-      for (const o of open.values()) endBar(o, t, status === "stopped" ? { stopped: true } : {})
+      const flags = status === "stopped" ? { stopped: true as const } : {}
+      for (const o of open.values()) if (!dropBackoff(o, flags)) endBar(o, t, flags)
       open.clear()
       ended = t
       if (status === "stopped") {

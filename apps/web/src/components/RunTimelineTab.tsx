@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, CircleCheck, CircleX, Gauge, RotateCw, Square } from "lucide-react"
-import { useCallback, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { api } from "../lib/api.ts"
 import { formatDuration, useClock } from "../lib/duration.ts"
 import type { RunEventView, RunSummary } from "../lib/runLog.ts"
@@ -18,8 +18,8 @@ type Props = {
   onOpen(nodeId: string, attempt: number): void
 }
 
-// A child Run as read when its subflow row is first opened.
-type Child = { events: RunEventView[]; nodes?: FlowNode[] } | { error: string }
+// A child Run as read when its subflow row is opened, and again when its parent hears it ended.
+type Child = { events?: RunEventView[]; nodes?: FlowNode[]; error?: string }
 
 // Full class strings, as Tailwind only sees those; the textures match the chart's pattern fills.
 const SWATCH: Record<SegmentKind, string> = {
@@ -31,7 +31,7 @@ const SWATCH: Record<SegmentKind, string> = {
 
 // What a row's bars were, said in words for those who can't see the chart.
 const barWords = (bar: Bar) =>
-  `attempt ${bar.attempt}: ${bar.segments.map(s => `${SEGMENT_NAME[s.kind]} ${formatDuration(s.to - s.from)}`).join(", ")}${bar.failed ? ", failed" : ""}${bar.stopped ? ", stopped" : ""}`
+  `${bar.started ? `attempt ${bar.attempt}` : "never started"}: ${bar.segments.map(s => `${SEGMENT_NAME[s.kind]} ${formatDuration(s.to - s.from)}`).join(", ")}${bar.failed ? ", failed" : ""}${bar.stopped ? ", stopped" : ""}`
 
 // Each Node attempt as a bar on the Run's time axis, split into queued, running, waiting on a person and backoff.
 export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
@@ -44,20 +44,39 @@ export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
   const openAttempt = useCallback((nodeId: string, attempt: number) => latest.current(nodeId, attempt), [])
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [children, setChildren] = useState<Record<string, Child>>({})
+  const toggle = (row: TimelineRow) => setOpen(o => ({ ...o, [row.key]: !o[row.key] }))
 
-  const toggle = (row: TimelineRow) => {
-    const next = !open[row.key]
-    setOpen(o => ({ ...o, [row.key]: next }))
-    if (!next) return
-    for (const id of row.children) {
-      if (children[id]) continue
-      api.run(id).then(
-        found => setChildren(c => ({ ...c, [id]: { events: found.events } })),
-        (err: Error) => setChildren(c => ({ ...c, [id]: { error: err.message } })),
-      )
-      api.runFlow(id).then(found => setChildren(c => ({ ...c, [id]: { ...c[id], nodes: found.flow.nodes } as Child })), () => {})
+  // What the parent last heard of each child Run; a change (it ended) means its Events are read again.
+  const heard = useMemo(() => {
+    const status: Record<string, string> = {}
+    for (const e of events) {
+      const entry = e.kind === "node.log" ? (e as { entry?: { kind: string; runId?: string; status?: string } }).entry : undefined
+      if (entry?.kind === "child" && entry.runId) status[entry.runId] = entry.status ?? ""
     }
-  }
+
+    return status
+  }, [events])
+  const wanted = tl.rows.filter(r => open[r.key]).flatMap(r => r.children)
+  const wantedKey = wanted.map(id => `${id}:${heard[id] ?? ""}`).join(",")
+  // The parent status each child was read at, and which Flows were asked for; a failed read is forgotten so reopening reads again.
+  const readAt = useRef<Record<string, string>>({})
+  const flowAsked = useRef(new Set<string>())
+  useEffect(() => {
+    const merge = (id: string, part: Partial<Child>) => setChildren(c => ({ ...c, [id]: { ...c[id], ...part } }))
+    for (const id of wanted) {
+      const status = heard[id] ?? ""
+      if (readAt.current[id] === status) continue
+      readAt.current[id] = status
+      api.run(id).then(found => merge(id, { events: found.events, error: undefined }), (err: Error) => {
+        delete readAt.current[id]
+        merge(id, { error: err.message })
+      })
+      if (flowAsked.current.has(id)) continue
+      flowAsked.current.add(id)
+      api.runFlow(id).then(found => merge(id, { nodes: found.flow.nodes }), () => flowAsked.current.delete(id))
+    }
+    // wantedKey names every child wanted and what was heard of it, so reads follow it alone.
+  }, [wantedKey])
 
   const named = (nodes: FlowNode[] | undefined, id: string) => nodes?.find(n => n.id === id)
 
@@ -70,8 +89,8 @@ export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
     if (!open[row.key]) continue
     for (const id of row.children) {
       const child = children[id]
-      if (!child || !("events" in child) || child.events === undefined) {
-        shown.push({ lane: { key: `${id}/`, name: child && "error" in child ? "Could not load" : "Loading…", bars: [] }, depth: 1, error: child && "error" in child ? child.error : undefined })
+      if (!child?.events) {
+        shown.push({ lane: { key: `${id}/`, name: child?.error ? "Could not load" : "Loading…", bars: [] }, depth: 1, error: child?.error })
         continue
       }
       for (const r of buildTimeline(child.events, now).rows) {

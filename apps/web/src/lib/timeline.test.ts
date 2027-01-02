@@ -87,6 +87,32 @@ describe("buildTimeline", () => {
     expect(tl.rows.map(r => r.bars.length)).toEqual([1, 1])
   })
 
+  it("keeps a bar queued and never started, unstarted, without taking an attempt's number", () => {
+    const tl = buildTimeline([
+      at(0, { kind: "node.started", nodeId: "build" }),
+      at(1, { kind: "node.finished", nodeId: "build", costUsd: 0 }),
+      at(1, { kind: "node.queued", nodeId: "build", provider: "claude", holders: [] }),
+      at(4, { kind: "run.finished", status: "stopped" }),
+    ], min(30))
+
+    const bar = tl.rows[1]!.bars[0]!
+    expect(bar).toMatchObject({ started: false, stopped: true })
+    expect(kinds(bar)).toEqual([["queued", 1, 4]])
+    expect(tl.rows[0]!.bars[0]!.started).toBe(true)
+  })
+
+  it("lands a stop during a retry's backoff on the attempt that failed, with no bar for an attempt never made", () => {
+    const tl = buildTimeline([
+      at(0, { kind: "node.started", nodeId: "build" }),
+      at(2, { kind: "node.retrying", nodeId: "build", attempt: 1, delaySec: 60, reason: "flaky", costUsd: 0.2 }),
+      at(3, { kind: "node.failed", nodeId: "build", reason: "flaky" }),
+      at(3, { kind: "run.finished", status: "stopped" }),
+    ], min(30))
+
+    expect(tl.rows[0]!.bars).toHaveLength(1)
+    expect(tl.rows[0]!.bars[0]).toMatchObject({ attempt: 1, failed: true, started: true, costUsd: 0.2 })
+  })
+
   it("runs a bar still going up to now", () => {
     const tl = buildTimeline([at(0, { kind: "run.started" }), at(0, { kind: "node.started", nodeId: "build" })], min(7))
 

@@ -41,7 +41,7 @@ export function barTip(lane: Lane, bar: Bar): { title: string; figures: { name: 
   for (const s of bar.segments) figures.push({ name: SEGMENT_NAME[s.kind], value: formatDuration(s.to - s.from) })
   figures.push({ name: "cost", value: bar.costUsd === undefined ? "—" : formatCost(bar.costUsd) })
 
-  return { title: `${lane.name} · attempt ${bar.attempt}${bar.failed ? " · failed" : bar.stopped ? " · stopped" : bar.open ? " · going" : ""}`, figures }
+  return { title: `${lane.name} · ${bar.started ? `attempt ${bar.attempt}` : "never started"}${bar.failed ? " · failed" : bar.stopped ? " · stopped" : bar.open ? " · going" : ""}`, figures }
 }
 
 // Each Node attempt as a bar on the Run's time axis, split into coloured segments, with markers for one-off events.
@@ -72,6 +72,8 @@ export function timelineOptions(lanes: Lane[], tl: Timeline, onOpen?: (nodeId: s
     }
     for (const bar of lane.bars) {
       for (const segment of bar.segments) put(segment.kind, lane, [segment.from, segment.to], { bar, segment })
+      // An attempt over within the same instant, such as an End's, still gets a sliver to point at.
+      if (!bar.segments.length) put("running", lane, [bar.from, bar.from + sliver], { bar })
       if (bar.failed) put("failed", lane, [Math.max(bar.from, bar.to - sliver), bar.to], { bar })
       if (bar.stopped) put("stopped", lane, [bar.to + sliver / 2, bar.to + sliver * 1.5], { bar })
     }
@@ -88,7 +90,7 @@ export function timelineOptions(lanes: Lane[], tl: Timeline, onOpen?: (nodeId: s
       events: {
         dataPointSelection: (_: unknown, __: unknown, at?: { seriesIndex: number; dataPointIndex: number }) => {
           const p = at && pointAt(at.seriesIndex, at.dataPointIndex)
-          if (p?.bar && p.lane.clickable) onOpen?.(p.bar.nodeId, p.bar.attempt)
+          if (p?.bar?.started && p.lane.clickable) onOpen?.(p.bar.nodeId, p.bar.attempt)
         },
       },
     },
@@ -120,7 +122,7 @@ export function timelineOptions(lanes: Lane[], tl: Timeline, onOpen?: (nodeId: s
         if (!p?.bar) return p?.lane.run ? tip({ title: "Run", figures: [[{ name: "duration", value: formatDuration(tl.to - tl.from) }]] }) : ""
         const { title, figures } = barTip(p.lane, p.bar)
 
-        return tip({ title, color: p.segment ? SEGMENT_COLOR[p.segment.kind] : undefined, figures: [figures], hint: p.lane.clickable ? "Click to open this attempt" : undefined })
+        return tip({ title, color: p.segment ? SEGMENT_COLOR[p.segment.kind] : undefined, figures: [figures], hint: p.lane.clickable && p.bar.started ? "Click to open this attempt" : undefined })
       },
     },
   }

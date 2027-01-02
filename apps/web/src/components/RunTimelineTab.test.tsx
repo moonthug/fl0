@@ -12,7 +12,8 @@ const drawn = vi.fn<(options: ApexOptions) => void>()
 vi.mock("./Chart.tsx", () => ({ Chart: ({ options }: { options: ApexOptions }) => { drawn(options); return <div data-testid="chart" /> } }))
 
 const childRun = vi.fn<(id: string) => Promise<unknown>>()
-vi.mock("../lib/api.ts", () => ({ api: { run: (id: string) => childRun(id), runFlow: () => new Promise(() => {}) } }))
+const childFlow = vi.fn<(id: string) => Promise<unknown>>()
+vi.mock("../lib/api.ts", () => ({ api: { run: (id: string) => childRun(id), runFlow: (id: string) => childFlow(id) } }))
 
 const T0 = Date.parse("2027-01-01T10:00:00.000Z")
 let seq = 0
@@ -36,16 +37,19 @@ const events = [
 const flowNodes = [{ id: "ask", label: "Ask Alex", type: "human" }, { id: "build", label: "Build", type: "agent" }, { id: "each", label: "Each ticket", type: "subflow" }]
 
 let host: HTMLDivElement
+let root: ReturnType<typeof createRoot>
 let unmount = () => {}
+const draw = (shown: RunEventView[]) => act(async () => root.render(<RunTimelineTab run={run} events={shown} flowNodes={flowNodes} onOpen={onOpen} />))
 const onOpen = vi.fn()
 beforeEach(async () => {
   drawn.mockReset()
   onOpen.mockReset()
   childRun.mockReset().mockResolvedValue({ id: "c1", events: [at(20, { kind: "node.started", nodeId: "plan" }, "c1"), at(24, { kind: "node.finished", nodeId: "plan", costUsd: 0 }, "c1")] })
+  childFlow.mockReset().mockReturnValue(new Promise(() => {}))
   host = document.createElement("div")
   document.body.append(host)
-  const root = createRoot(host)
-  await act(async () => root.render(<RunTimelineTab run={run} events={events} flowNodes={flowNodes} onOpen={onOpen} />))
+  root = createRoot(host)
+  await draw(events)
   unmount = () => { act(() => root.unmount()); host.remove() }
 })
 afterEach(() => unmount())
@@ -94,5 +98,35 @@ describe("RunTimelineTab", () => {
     expect(childRun).toHaveBeenCalledWith("c1")
     expect(toggle.getAttribute("aria-expanded")).toBe("true")
     expect(rows().map(r => r.dataset.lane)).toEqual(["run", "ask#1", "build#1", "each#1", "c1/plan#1"])
+  })
+
+  it("keeps a child Run's Node names when its Flow is read before its Events", async () => {
+    let answerRun: (v: unknown) => void = () => {}
+    childRun.mockReset().mockReturnValue(new Promise(r => { answerRun = r }))
+    childFlow.mockResolvedValue({ flow: { nodes: [{ id: "plan", label: "Plan it", type: "agent" }] } })
+    await act(async () => rows()[3]!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    await act(async () => answerRun({ id: "c1", events: [at(20, { kind: "node.started", nodeId: "plan" }, "c1")] }))
+    expect(rows()[4]!.textContent).toContain("Plan it")
+  })
+
+  it("reads a child Run again when its parent hears it ended, so its bars stop growing", async () => {
+    childRun.mockReset().mockResolvedValueOnce({ id: "c1", events: [at(20, { kind: "node.started", nodeId: "plan" }, "c1")] })
+      .mockResolvedValueOnce({ id: "c1", events: [at(20, { kind: "node.started", nodeId: "plan" }, "c1"), at(22, { kind: "node.finished", nodeId: "plan", costUsd: 0 }, "c1"), at(22, { kind: "node.started", nodeId: "ship" }, "c1"), at(24, { kind: "node.finished", nodeId: "ship", costUsd: 0 }, "c1"), at(24, { kind: "run.finished", status: "succeeded" }, "c1")] })
+    const ended = [...events.slice(0, -2), at(24, { kind: "node.log", nodeId: "each", entry: { kind: "child", index: 0, total: 1, runId: "c1", status: "succeeded" } }), ...events.slice(-2)]
+    await act(async () => rows()[3]!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    expect(rows().map(r => r.dataset.lane)).toEqual(["run", "ask#1", "build#1", "each#1", "c1/plan#1"])
+    await draw(ended)
+    expect(childRun).toHaveBeenCalledTimes(2)
+    expect(rows().map(r => r.dataset.lane)).toEqual(["run", "ask#1", "build#1", "each#1", "c1/plan#1", "c1/ship#1"])
+  })
+
+  it("reads a child Run again when its row is reopened after the read failed", async () => {
+    childRun.mockReset().mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ id: "c1", events: [at(20, { kind: "node.started", nodeId: "plan" }, "c1")] })
+    const toggle = () => act(async () => rows()[3]!.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click())
+    await toggle()
+    expect(rows()[4]!.textContent).toContain("Could not load")
+    await toggle()
+    await toggle()
+    expect(rows()[4]!.dataset.lane).toBe("c1/plan#1")
   })
 })
