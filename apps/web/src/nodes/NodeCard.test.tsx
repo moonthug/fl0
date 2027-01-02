@@ -228,8 +228,11 @@ describe("the canvas's colours", () => {
   const rule = (selector: string) => canvas.slice(canvas.indexOf(`${selector} {`), canvas.indexOf("}", canvas.indexOf(`${selector} {`)))
 
   it("names each colour's one job as a token on the canvas", () => {
-    const tokens = { "select-ring": "#ececf1", "state-run": "#ececf1", "state-ok": "#7be0a6", "state-fail": "#ff6b4e", "state-wait": "#f7e463", edge: "#5a5a64", "edge-taken": "#c3c7ff", "node-fill": "#1a1a1f", "node-line": "#7a7a85" }
+    const tokens = { "select-ring": "#ececf1", edge: "#5a5a64", "edge-taken": "#c3c7ff", "node-fill": "#1a1a1f", "node-line": "#7a7a85" }
     for (const [name, value] of Object.entries(tokens)) expect(rule(".react-flow")).toContain(`--${name}: ${value};`)
+    // The state colours are the whole page's, as the Runs page's Timeline draws the same states off the canvas.
+    const states = { "state-run": "#ececf1", "state-ok": "#7be0a6", "state-fail": "#ff6b4e", "state-wait": "#f7e463" }
+    for (const [name, value] of Object.entries(states)) expect(css).toMatch(new RegExp(`:root \\{[^}]*--${name}: ${value};`))
   })
 
   it("keeps the theme's primary, the agent's indigo, off the canvas", () => {

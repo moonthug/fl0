@@ -365,7 +365,8 @@ describe("toFlow with a port its source doesn't have", () => {
 
 describe("toFlow's failure edge on fl0-ticket-to-pr", () => {
   // Without the points the Flow's author drew, so the edge takes the route toFlow works out.
-  const real = { ...Flow.parse(ticketToPr), edges: Flow.parse(ticketToPr).edges.map(({ points: _, ...e }) => e) } as Flow
+  // It goes to a Node near its start, so it's pointed at a far one here, to pass under the Nodes between.
+  const real = { ...Flow.parse(ticketToPr), edges: Flow.parse(ticketToPr).edges.map(({ points: _, ...e }) => (e.from.node === "run" ? { ...e, to: { node: "open", port: "in" } } : e)) } as Flow
   const { nodes, edges } = toFlow(real)
   const marker = nodes.find(n => n.id === "run")!
   // Each Node's top as the canvas draws it, raised by its shape.

@@ -20,8 +20,8 @@ export type ListFilter = { find?: string; status?: RunStatusFilter[]; days?: Per
 // What the Runs page narrows to: a Flow, shared by the list and the Logs, the list's own filters and the Logs' own.
 export type RunsFilter = { flow?: string } & ListFilter & Omit<LogsFilter, "flow" | "run">
 
-// The picked Run's or compare's tab; Logs is the default, so only Flow is ever written.
-export type RunTab = "flow"
+// The picked Run's or compare's tab; Logs is the default, so it is never written. A compare has no Timeline.
+export type RunTab = "flow" | "timeline"
 
 export const PERIODS = ["7", "30", "all"] as const
 export type Period = (typeof PERIODS)[number]
@@ -103,9 +103,11 @@ export function parseRoute(hash: string): Route {
 
     return { page: "runs", ...(run && { runId: run }), ...parseRunsFilter(query) }
   }
-  const flowTab = new URLSearchParams(query).get("tab") === "flow"
+  const tabName = new URLSearchParams(query).get("tab")
+  const flowTab = tabName === "flow"
+  const runTab = tabName === "flow" || tabName === "timeline" ? tabName : undefined
   if (page === "runs" && id === "compare" && rest[0] && rest[1]) return { page, compare: [decoded(rest[0]), decoded(rest[1])], ...(flowTab && { tab: "flow" as const }) }
-  if (page === "runs") return { page, ...(named && { runId: named }), ...parseRunsFilter(query), ...(named && flowTab && { tab: "flow" as const }) }
+  if (page === "runs") return { page, ...(named && { runId: named }), ...parseRunsFilter(query), ...(named && runTab && { tab: runTab }) }
   // #/flows/<id> is the Editor's address from before the Flows page, still in old links.
   if (page === "flows" && named) return { page: "editor", flowId: named }
   if (page === "editor") return { page }
