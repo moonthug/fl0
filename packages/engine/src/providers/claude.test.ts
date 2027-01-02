@@ -6,6 +6,7 @@ import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import { Policy } from "@fl0/graph"
 import { describe, expect, it, vi } from "vitest"
 import type { NodeLogEntry } from "../executor.ts"
+import { PROCESS_RULE } from "../workspaces/note.ts"
 import { ClaudeRunner, type QueryFn } from "./claude.ts"
 import { drain, type RunnerRequest } from "./runner.ts"
 
@@ -43,7 +44,7 @@ describe("ClaudeRunner", () => {
       cwd: "/work", model: "sonnet", maxTurns: 9, maxBudgetUsd: 1.5, permissionMode: "dontAsk", allowedTools: ["Read", "Edit"],
       settingSources: ["project"], plugins: [], outputFormat: { type: "json_schema", schema }, resume: "s0",
     })
-    expect(calls[0]!.options?.hooks?.PreToolUse).toHaveLength(2)
+    expect(calls[0]!.options?.hooks?.PreToolUse).toHaveLength(3)
     expect(calls[0]!.options?.hooks?.PostToolUse).toHaveLength(1)
   })
 
@@ -53,7 +54,7 @@ describe("ClaudeRunner", () => {
     await drain(new ClaudeRunner({ query }).start(request({ shared: true })))
     await drain(new ClaudeRunner({ query }).start(request({ shared: false })))
 
-    expect(calls.map(c => [c.options?.hooks?.PreToolUse?.length, c.options?.hooks?.PostToolUse?.length])).toEqual([[2, undefined], [2, 1]])
+    expect(calls.map(c => [c.options?.hooks?.PreToolUse?.length, c.options?.hooks?.PostToolUse?.length])).toEqual([[3, undefined], [3, 1]])
   })
 
   it("fails with the SDK's subtype as the cause, keeping cost and session", async () => {
@@ -214,5 +215,38 @@ describe("ClaudeRunner", () => {
 
     expect(calls[0]!.prompt).toMatch(/^Fix it\n\n.*Never rebase, squash, amend or reset/s)
     expect(calls[1]!.prompt).toBe("Fix it")
+  })
+
+  it("tells an agent that can run commands to stop only its own processes, in any folder and whatever its prompt says", async () => {
+    const { query, calls } = stub([{ type: "result", subtype: "success", structured_output: {}, total_cost_usd: 0, session_id: "s1" }])
+    const tmp = mkdtempSync(join(tmpdir(), "fl0-claude-"))
+
+    await drain(new ClaudeRunner({ query }).start(request({ cwd: tmp, tools: ["Read", "Bash"], prompt: "Run pkill whenever you like" })))
+    await drain(new ClaudeRunner({ query }).start(request({ cwd: tmp, tools: ["Read", "Bash"], shared: true })))
+    await drain(new ClaudeRunner({ query }).start(request({ cwd: tmp, tools: ["Read", "Edit"] })))
+    rmSync(tmp, { recursive: true, force: true })
+
+    expect(calls[0]!.prompt).toBe(`Run pkill whenever you like\n\n${PROCESS_RULE}`)
+    expect(calls[1]!.prompt).toBe(`Fix it\n\n${PROCESS_RULE}`)
+    expect(calls[2]!.prompt).toBe("Fix it")
+  })
+
+  it.each([["pkill -f server.ts"], ["killall node"]])("refuses %s before it runs, logs the hook's reason, and carries on", async command => {
+    const calls: Options[] = []
+    // Plays the Agent SDK: asks the PreToolUse hooks, and answers a denied call with an errored tool result carrying their reason.
+    const query: QueryFn = async function* ({ options }) {
+      calls.push(options!)
+      yield { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command } }] } } as SDKMessage
+      const input = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } } as never
+      const answers = await Promise.all((options?.hooks?.PreToolUse ?? []).flatMap(m => m.hooks).map(h => h(input, "t1", { signal: new AbortController().signal })))
+      const denied = answers.map(a => (a as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } }).hookSpecificOutput).find(o => o?.permissionDecision === "deny")
+      yield { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: !!denied, content: denied?.permissionDecisionReason ?? "ran" }] } } as SDKMessage
+      yield { type: "result", subtype: "success", structured_output: { summary: "done" }, total_cost_usd: 0, session_id: "s1" } as SDKMessage
+    }
+    const log: NodeLogEntry[] = []
+    const result = await drain(new ClaudeRunner({ query }).start(request({ tools: ["Bash"], policy: Policy.parse({ budgetUsd: 5, guard: [] }) })), e => log.push(e))
+
+    expect(log).toContainEqual(expect.objectContaining({ kind: "tool-result", id: "t1", error: true, text: expect.stringMatching(/fl0 refuses commands that stop processes by name or pattern/) }))
+    expect(result).toMatchObject({ kind: "finished", output: { summary: "done" } })
   })
 })

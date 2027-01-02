@@ -30,6 +30,21 @@ function agentFlow(agents: Record<string, unknown>[], policy: Record<string, unk
   return Flow.parse({ id: "test", name: "Test", version: 1, policy, nodes, edges })
 }
 
+// Plays the Agent SDK's part for Bash calls: asks the PreToolUse hooks it was given, and answers a denied call with an errored tool result carrying the hook's reason.
+function sdkAskingHooks(commands: string[]): QueryFn {
+  return async function* ({ options }) {
+    for (const [i, command] of commands.entries()) {
+      const id = `t${i}`
+      yield { type: "assistant", message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } } as SDKMessage
+      const input = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } } as never
+      const answers = await Promise.all((options?.hooks?.PreToolUse ?? []).flatMap(m => m.hooks).map(h => h(input, id, { signal: new AbortController().signal })))
+      const denied = answers.map(a => (a as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } }).hookSpecificOutput).find(o => o?.permissionDecision === "deny")
+      yield { type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, is_error: !!denied, content: denied?.permissionDecisionReason ?? "ran" }] } } as SDKMessage
+    }
+    yield { type: "result", subtype: "success", structured_output: { summary: "ok" }, total_cost_usd: 0, session_id: "s" } as SDKMessage
+  }
+}
+
 function writeSkill(dir: string, name: string, body = "Do it.") {
   mkdirSync(join(dir, name), { recursive: true })
   writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\n---\n${body}\n`)
@@ -357,6 +372,16 @@ describe("AgentExecutor, whichever provider runs it", () => {
     expect(events(runId, "node.failed")[0]).toMatchObject({ cause: "agent:protected", costUsd: 0.3, tokens })
   })
 
+  it.each([["pkill -f server.ts"], ["killall node"]])("records in the Run's events that fl0 refused %s before it ran, and carries on", async command => {
+    const e = engine({ claude: new ClaudeRunner({ query: sdkAskingHooks([command]) }) })
+    const runId = e.start(agentFlow([{ tools: ["Bash"] }], { budgetUsd: 5, guard: [] }), {})
+    await e.run(runId)
+
+    const logged = events(runId, "node.log").map(ev => (ev as { entry: { kind: string; error?: boolean; text?: string } }).entry)
+    expect(logged).toContainEqual(expect.objectContaining({ kind: "tool-result", error: true, text: expect.stringMatching(/fl0 refuses commands that stop processes by name or pattern/) }))
+    expect(events(runId, "node.finished").find(ev => (ev as { nodeId?: string }).nodeId === "a1")).toBeDefined()
+  })
+
   it("records on node.finished the tokens a Claude Node's SDK result reports for all its turns", async () => {
     // Each turn's assistant message has its own usage; the result's usage is their total, and is what counts.
     const messages = [
@@ -385,7 +410,7 @@ describe("AgentExecutor, whichever provider runs it", () => {
       kill: () => {},
       exited: Promise.resolve({ code: 0, stderr: "" }),
     })
-    const e = engine({ chatgpt: new ChatGptRunner({ spawn, env: { OPENAI_API_KEY: "sk-test-not-real" } }) })
+    const e = engine({ chatgpt: new ChatGptRunner({ contained: async () => true, spawn, env: { OPENAI_API_KEY: "sk-test-not-real" } }) })
     const runId = e.start(agentFlow([{ provider: "chatgpt" }]), {})
     await e.run(runId)
 
