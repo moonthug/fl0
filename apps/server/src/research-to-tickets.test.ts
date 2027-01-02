@@ -106,38 +106,48 @@ describe("fl0-research-to-tickets", () => {
     expect(made()).toEqual([])
   })
 
-  it("progress makes the tickets in the same initiative, each a Feature and none a subtask, and moves only the chosen ones to Todo", async () => {
+  it("progress makes the tickets in the same initiative, each a Feature and none a subtask, and leaves them in the Backlog without asking again", async () => {
     const { board, research, prompts, answer, asked, end, made } = await setup(plan([ticket("Log, and read it"), ticket("Replay", { blockedBy: ["#0", KEY] }), ticket("Flow", { delegate: undefined })]))
-    expect(await answer("ask", { next: "progress" })).toMatchObject({ status: "waiting" })
+    expect(await answer("ask", { next: "progress" })).toMatchObject({ status: "succeeded" })
 
-    expect(research.columnId).toBe(IN_PROGRESS)
+    expect(end()).toBe("end-tickets")
     expect(prompts.design).toEqual([])
     expect(made().map(i => [i.title, i.columnId, i.initiativeId, i.parent])).toEqual(["Log, and read it", "Replay", "Flow"].map(t => [t, BACKLOG, 700, undefined]))
     expect(made().map(i => i.typeId)).toEqual([FEATURE, FEATURE, FEATURE])
+    expect(research.columnId).toBe(DONE)
     expect(board.initiatives).toMatchObject([{ status: "active" }])
+
+    expect(asked()).toHaveLength(2)
     expect(asked().at(-1)).toContain("**TST-3** Replay, briefly _(after TST-2, TST-1)_")
     expect(asked().at(-1)).toContain("**TST-4** Flow, briefly _(by hand)_")
-
-    expect(await answer("ask-todo", ["TST-2 Log, and read it", "TST-3 Replay"])).toMatchObject({ status: "succeeded" })
-    expect(made().map(i => i.columnId)).toEqual([TODO, TODO, BACKLOG])
-    expect(research.columnId).toBe(DONE)
-    expect(end()).toBe("end-tickets")
   })
 
-  it("choosing none of a single ticket leaves it in the Backlog, in an initiative made for research that had none", async () => {
+  it("links each ticket to what blocks it, so the queue takes them in build order once they are in Todo", async () => {
+    const { board, answer, made } = await setup(plan([ticket("Log"), ticket("Replay", { blockedBy: ["#0"] }), ticket("Canvas", { blockedBy: ["#1"] })]))
+    await answer("ask", { next: "progress" })
+    made().forEach(i => (i.columnId = TODO))
+
+    const { nextIssue } = createItsaplan({ client: async () => board.client }).ops
+    const next = async () => ((await nextIssue!.run({ project: "TST", state: "unstarted" }, { key: "t", signal: new AbortController().signal })) as { issue?: { key: string } }).issue?.key
+    for (const built of made()) {
+      expect(await next()).toBe(built.identifier)
+      built.columnId = DONE
+    }
+  })
+
+  it("makes an initiative for research that had none", async () => {
     const { board, research, answer, made } = await setup(plan([ticket("Log")]), { initiative: false })
     await answer("ask", { next: "progress" })
+
     expect(board.initiatives).toMatchObject([{ title: "Replay a Run", status: "active" }])
     expect([research, ...made()].map(i => i.initiativeId)).toEqual([700, 700])
-
-    expect(await answer("ask-todo", [])).toMatchObject({ status: "succeeded" })
-    expect(made().map(i => i.columnId)).toEqual([BACKLOG])
   })
 
   it("shows designs on the ticket when the UI changes, and puts the one picked on the UI tickets only", async () => {
-    const { board, answer, made } = await setup(plan([ticket("Engine"), ticket("Panel", { ui: true })], true))
+    const { board, research, answer, made } = await setup(plan([ticket("Engine"), ticket("Panel", { ui: true })], true))
     await answer("ask", { next: "progress" })
 
+    expect(research.columnId).toBe(IN_PROGRESS)
     expect(made()).toEqual([])
     expect(board.attachments.map(a => a.filename[0])).toEqual(["A", "B", "C"])
     expect(board.comments.some(c => c.body.includes(`**A: Panel A**\n\nHow A looks.\n\n![A](${board.attachments[0]!.url})`))).toBe(true)
@@ -160,7 +170,7 @@ describe("fl0-research-to-tickets", () => {
     expect(pictures()).toEqual([drawn.map((name, i) => ({ title: `${name}: Panel ${name}`, title_link: board.attachments[i]!.url, image_url: board.attachments[i]!.url }))])
     expect(asked().at(-2)).toBe("Designs for TST-1 (Replay a Run)")
     expect(asked().at(-1)).toContain("one of: A, B, C, D, E, none")
-    await expect(answer("pick-design", { design: "E", notes: "-" })).resolves.toMatchObject({ status: "waiting" })
+    await expect(answer("pick-design", { design: "E", notes: "-" })).resolves.toMatchObject({ status: "succeeded" })
     expect(made()[0]!.description).toContain("**Design** (E on TST-1, picked by a person): Panel E")
 
     const { designs } = flowJson.nodes.find((n: { id: string }) => n.id === "design").output.properties

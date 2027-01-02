@@ -224,7 +224,7 @@
         "Glob",
         "Grep"
       ],
-      "prompt": "You break a piece of research on fl0 into tickets to build. fl0 is the repo in your working directory: an engine and canvas for Flows. Read AGENTS.md, GLOSSARY.md and the ADRs that bear on it, then enough of the code to know what each ticket would touch. Change nothing.\n\nThe research, {{trigger.issue.key}}: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on it, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nThe board, to avoid repeating a ticket and to find what this waits for:\n{{nodes.board.output.issues}}\n\nWrite the fewest tickets that deliver it, ten at most. Each is a thin slice that works on its own once merged, small enough for one pull request, and is built by an agent that sees only that ticket: say what to build, where it applies and what it leaves out, and end the description with a line `**Done when:** ...` a reviewer can check. Every feature must reach the canvas, so include the UI, in the same slice where you can. Put them in the order to build them.\n\nFor each ticket give:\n- `title`: what changes.\n- `what`: the same in one short sentence, for the person deciding.\n- `description`: in Markdown, as above.\n- `labels`: the areas it touches.\n- `ui`: true when it changes what a person sees on the canvas.\n- `blockedBy`: only what it can't be built without: `#0` for the first ticket of your list (an earlier one only), or the key of a ticket on the board. Empty when nothing.\n- `delegate`: `fl0-bot`, unless it has to change `flows/` or `library/`, which a person does by hand: then leave it out and say so in the description.\n\n`design` says whether a person should choose how it looks first. `needed` is true when a ticket adds or changes something visible that could reasonably look more than one way, and false for engine work or a UI change with one obvious form. `brief` then says what has to be designed, for whom, and which screen it sits on; otherwise it is empty.\n\n`summary` tells the person, in two or three plain sentences, how you split it and why.",
+      "prompt": "You break a piece of research on fl0 into tickets to build. fl0 is the repo in your working directory: an engine and canvas for Flows. Read AGENTS.md, GLOSSARY.md and the ADRs that bear on it, then enough of the code to know what each ticket would touch. Change nothing.\n\nThe research, {{trigger.issue.key}}: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on it, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nThe board, to avoid repeating a ticket and to find what this waits for:\n{{nodes.board.output.issues}}\n\nWrite the fewest tickets that deliver it, ten at most. Each is a thin slice that works on its own once merged, small enough for one pull request, and is built by an agent that sees only that ticket: say what to build, where it applies and what it leaves out, and end the description with a line `**Done when:** ...` a reviewer can check. Every feature must reach the canvas, so include the UI, in the same slice where you can. Put them in the order to build them.\n\nFor each ticket give:\n- `title`: what changes.\n- `what`: the same in one short sentence, for the message that lists them.\n- `description`: in Markdown, as above.\n- `labels`: the areas it touches.\n- `ui`: true when it changes what a person sees on the canvas.\n- `blockedBy`: what has to be built before it: `#0` for the first ticket of your list (an earlier one only), or the key of a ticket on the board. Empty when nothing. Each becomes a blocked-by link on the board, and the links alone set the build order: a ticket moved to Todo starts only when nothing open blocks it. So name every ticket whose change it builds on, and leave tickets that don't need each other unlinked.\n- `delegate`: `fl0-bot`, unless it has to change `flows/` or `library/`, which a person does by hand: then leave it out and say so in the description.\n\n`design` says whether a person should choose how it looks first. `needed` is true when a ticket adds or changes something visible that could reasonably look more than one way, and false for engine work or a UI change with one obvious form. `brief` then says what has to be designed, for whom, and which screen it sits on; otherwise it is empty.\n\n`summary` tells the person, in two or three plain sentences, how you split it and why.",
       "output": {
         "type": "object",
         "required": [
@@ -547,61 +547,12 @@
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "($made := nodes.create.output.issues; $planned := nodes.tickets.output; {\"titles\": [$made.(key & \" \" & title)], \"text\": $join($map($made, function($ticket, $n) { ($waits := $planned[$n].blockedBy.($ref := $; $contains($ref, \"#\") ? ($place := $number($substringAfter($ref, \"#\")); $made[$place].key) : $ref); \"- **\" & $ticket.key & \"** \" & $planned[$n].what & ($exists($waits) ? \" _(after \" & $join($waits, \", \") & \")_\" : \"\") & ($planned[$n].delegate ? \"\" : \" _(by hand)_\")) }), \"\\n\")})"
-    },
-    {
-      "id": "ask-todo",
-      "label": "Which go to Todo?",
-      "x": 6400,
-      "y": 0,
-      "join": "any",
-      "type": "human",
-      "channels": [
-        {
-          "type": "rocketchat",
-          "room": "#fl0"
-        },
-        {
-          "type": "itsaplan",
-          "key": "{{trigger.issue.key}}"
-        }
-      ],
-      "question": "{{trigger.issue.key}} ({{trigger.issue.title}}) is now these tickets, in the initiative **{{nodes.initiative.output.initiative.title}}**:\n\n{{nodes.breakdown.output.text}}\n\n{{nodes.plan.output.summary}}\n\nWhich should move to Todo? The rest stay in the Backlog. One that waits for another is held until that one is ready.",
-      "options": {
-        "kind": "pick",
-        "choices": "{{nodes.breakdown.output.titles}}"
-      },
-      "timeoutMin": 4320
-    },
-    {
-      "id": "chosen",
-      "label": "Any chosen?",
-      "x": 6720,
-      "y": 0,
-      "join": "any",
-      "type": "decision",
-      "mode": "expr",
-      "expr": "($answer := nodes.`ask-todo`.output.answer; $join([nodes.create.output.issues[(key & \" \" & title) in $answer].key], \",\"))"
-    },
-    {
-      "id": "to-todo",
-      "label": "Chosen ones to Todo",
-      "x": 7040,
-      "y": -120,
-      "join": "any",
-      "type": "store",
-      "adapter": "itsaplan",
-      "op": "moveIssues",
-      "args": {
-        "keys": "{{nodes.chosen.output}}",
-        "state": "unstarted",
-        "from": "Backlog"
-      }
+      "expr": "($made := nodes.create.output.issues; $planned := nodes.tickets.output; {\"text\": $join($map($made, function($ticket, $n) { ($waits := $planned[$n].blockedBy.($ref := $; $contains($ref, \"#\") ? ($place := $number($substringAfter($ref, \"#\")); $made[$place].key) : $ref); \"- **\" & $ticket.key & \"** \" & $planned[$n].what & ($exists($waits) ? \" _(after \" & $join($waits, \", \") & \")_\" : \"\") & ($planned[$n].delegate ? \"\" : \" _(by hand)_\")) }), \"\\n\")})"
     },
     {
       "id": "done",
       "label": "Research to Done",
-      "x": 7360,
+      "x": 6400,
       "y": 0,
       "join": "any",
       "type": "store",
@@ -613,9 +564,26 @@
       }
     },
     {
+      "id": "tell",
+      "label": "Say what was made",
+      "x": 6720,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "rocketchat",
+      "op": "sendMessage",
+      "args": {
+        "room": "#fl0",
+        "text": "{{trigger.issue.key}} ({{trigger.issue.title}}) is now these tickets in the Backlog, in the initiative **{{nodes.initiative.output.initiative.title}}**:\n\n{{nodes.breakdown.output.text}}\n\n{{nodes.plan.output.summary}}"
+      },
+      "retry": {
+        "maxAttempts": 3
+      }
+    },
+    {
       "id": "end-tickets",
       "label": "Tickets made",
-      "x": 7680,
+      "x": 7040,
       "y": 0,
       "join": "any",
       "type": "end",
@@ -954,78 +922,31 @@
       }
     },
     {
-      "id": "breakdown-ask-todo",
+      "id": "breakdown-done",
       "from": {
         "node": "breakdown",
         "port": "yes"
       },
       "to": {
-        "node": "ask-todo",
+        "node": "done",
         "port": "in"
       }
     },
     {
-      "id": "ask-todo-chosen",
+      "id": "done-tell",
       "from": {
-        "node": "ask-todo",
-        "port": "answered"
-      },
-      "to": {
-        "node": "chosen",
-        "port": "in"
-      }
-    },
-    {
-      "id": "ask-todo-done",
-      "from": {
-        "node": "ask-todo",
-        "port": "timeout"
-      },
-      "to": {
         "node": "done",
-        "port": "in"
-      },
-      "label": "no answer"
-    },
-    {
-      "id": "chosen-to-todo",
-      "from": {
-        "node": "chosen",
-        "port": "yes"
-      },
-      "to": {
-        "node": "to-todo",
-        "port": "in"
-      },
-      "label": "yes"
-    },
-    {
-      "id": "chosen-done",
-      "from": {
-        "node": "chosen",
-        "port": "no"
-      },
-      "to": {
-        "node": "done",
-        "port": "in"
-      },
-      "label": "none"
-    },
-    {
-      "id": "to-todo-done",
-      "from": {
-        "node": "to-todo",
         "port": "out"
       },
       "to": {
-        "node": "done",
+        "node": "tell",
         "port": "in"
       }
     },
     {
-      "id": "done-end-tickets",
+      "id": "tell-end-tickets",
       "from": {
-        "node": "done",
+        "node": "tell",
         "port": "out"
       },
       "to": {
