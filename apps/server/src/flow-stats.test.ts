@@ -306,3 +306,27 @@ describe("readFlowStats reviewers", () => {
     expect(read).toEqual([])
   })
 })
+
+describe("readFlowStats reviewers of an older version", () => {
+  it("keeps a reviewer an earlier version had, though the Flow's graph no longer has one", async () => {
+    let clock = NOW - 3 * DAY
+    const log = new SqliteEventLog(openDb(":memory:"), () => new Date((clock += MIN)))
+    const graph = (version: number, reviewer: boolean) => Flow.parse({
+      id: "judged", name: "Judged", version, policy: { budgetUsd: 5 },
+      nodes: [
+        { type: "trigger", id: "start", label: "Go", source: "manual", x: 0, y: 0 },
+        reviewer ? { type: "agent", id: "judge", label: "Judge", prompt: "Review it", output: {}, x: 100, y: 0 } : { type: "script", id: "judge", label: "Judge", cmd: ["true"], x: 100, y: 0 },
+        { type: "end", id: "done", label: "Done", x: 200, y: 0 },
+      ],
+      edges: [{ id: "start-judge", from: { node: "start", port: "out" }, to: { node: "judge", port: "in" } }, { id: "judge-done", from: { node: "judge", port: "out" }, to: { node: "done", port: "in" } }],
+    })
+    log.append({ kind: "run.started", runId: "j1", flowId: "judged", flowVersion: 1, trigger: {} })
+    log.append({ kind: "node.finished", runId: "j1", nodeId: "judge", output: { approved: true }, costUsd: 0.4 })
+    log.append({ kind: "run.finished", runId: "j1", status: "succeeded" })
+    const flows = { list: async () => [{ id: "judged", file: "judged.json", ok: true, flow: graph(2, false) } as FlowEntry] }
+    const versions = { get: (id: string, version: number) => (version === 1 ? { flow: graph(1, true) } : undefined) }
+
+    const [judged] = await readFlowStats({ flows, log, versions: versions as never }, "all", new Date(NOW))
+    expect(judged!.reviewers).toMatchObject([{ nodeId: "judge", runs: 1, paired: 0 }])
+  })
+})

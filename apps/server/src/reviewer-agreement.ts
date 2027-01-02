@@ -21,7 +21,8 @@ export type ReviewerCounts = {
 
 export type ReviewerAgreement = ReviewerCounts & { nodeId: string; byVersion: (ReviewerCounts & { flowVersion: number })[] }
 
-type Review = { approved: boolean; at: string }
+// runId is the Run the review started, so that Run isn't scored against it.
+type Review = { approved: boolean; at: string; runId: string }
 type Graph = { nodes: readonly { id: string; type: string }[] }
 export type GraphOf = (flowId: string, version: number) => Graph | undefined
 export type ReviewLog = { runs(): RunSummary[]; read(runId: string): Stamped[] }
@@ -49,7 +50,7 @@ function reviewOf(trigger: unknown): (Review & { url: string }) | undefined {
   // A bot's review, fl0's own included, isn't a person's.
   if (!(state in STATES) || author.endsWith("[bot]")) return undefined
 
-  return { url, approved: STATES[state]!, at: "" }
+  return { url, approved: STATES[state]!, at: "", runId: "" }
 }
 
 const hasReviewTrigger = (graph: Graph) => graph.nodes.some(n => n.type === "trigger" && (n as { event?: unknown }).event === "pr.review")
@@ -65,7 +66,7 @@ function personReviews(log: ReviewLog, runs: RunSummary[], from: string, graphOf
     const review = memo(log, `review:${run.id}`, () => {
       const start = log.read(run.id).find(e => e.kind === "run.started")
       const found = start?.kind === "run.started" ? reviewOf(start.trigger) : undefined
-      return found ? { ...found, at: start!.at } : null
+      return found ? { ...found, at: start!.at, runId: run.id } : null
     }) as (Review & { url?: string }) | null
     if (!review?.url) continue
     byUrl.set(review.url, [...(byUrl.get(review.url) ?? []), review])
@@ -137,7 +138,7 @@ export function reviewersOf(log: ReviewLog, flowId: string, { graphOf, since, la
   const tallies = new Map<string, { total: Tally; byVersion: Map<number, Tally> }>()
   const blank = (): Tally => ({ runs: 0, costUsd: 0, bothPass: 0, falseApproves: [], falseRejects: 0, bothFail: 0 })
   for (const run of reviewed) {
-    const person = run.prUrl ? reviews.get(run.prUrl)?.find(r => r.at >= run.startedAt) : undefined
+    const person = run.prUrl ? reviews.get(run.prUrl)?.find(r => r.runId !== run.runId && r.at >= run.startedAt) : undefined
     for (const verdict of run.verdicts) {
       const node = tallies.get(verdict.nodeId) ?? { total: blank(), byVersion: new Map() }
       tallies.set(verdict.nodeId, node)

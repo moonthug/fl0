@@ -14,9 +14,10 @@ function recorder() {
   const url = (pr: number) => `https://github.com/acme/app/pull/${pr}`
 
   // A ticket-to-PR Run whose child pr-review Run has the reviewers give their verdicts, and which opens the PR.
-  const ticketRun = (pr: number, verdicts: Verdicts, { version = 1, rerun }: { version?: number; rerun?: Verdicts } = {}) => {
+  const reviewTrigger = (pr: number, state: string, author = "alice") => ({ number: pr, url: url(pr), head: "b", reviewId: `r${n}`, state, author, body: "", commit: "c" })
+  const ticketRun = (pr: number, verdicts: Verdicts, { version = 1, rerun, trigger = {} }: { version?: number; rerun?: Verdicts; trigger?: object } = {}) => {
     const runId = `t${++n}`
-    log.append({ kind: "run.started", runId, flowId: "ticket-to-pr", flowVersion: version, trigger: {} })
+    log.append({ kind: "run.started", runId, flowId: "ticket-to-pr", flowVersion: version, trigger })
     log.append({ kind: "node.finished", runId, nodeId: "publish", output: { url: url(pr) }, costUsd: 0.5 })
     const child = `${runId}-review`
     log.append({ kind: "run.started", runId: child, flowId: "pr-review", flowVersion: 1, trigger: {}, parent: { runId, nodeId: "review" } })
@@ -32,7 +33,7 @@ function recorder() {
   }
   const personReview = (pr: number, state: string, author = "alice") => {
     const runId = `m${++n}`
-    log.append({ kind: "run.started", runId, flowId: "pr-merge", flowVersion: 1, trigger: { number: pr, url: url(pr), head: "b", reviewId: `r${n}`, state, author, body: "", commit: "c" } })
+    log.append({ kind: "run.started", runId, flowId: "pr-merge", flowVersion: 1, trigger: reviewTrigger(pr, state, author) })
     log.append({ kind: "run.finished", runId, status: "succeeded" })
   }
   const types: Record<string, Record<string, string>> = {
@@ -41,10 +42,12 @@ function recorder() {
   }
   const graphOf = (flowId: string) => {
     const nodes = types[flowId]
-    return nodes ? { nodes: Object.entries(nodes).map(([id, type]) => ({ id, type })) } : undefined
+    // ticket-to-pr listens for reviews too, as a Flow that answers review comments would.
+    const trigger = flowId === "ticket-to-pr" ? [{ id: "start", type: "trigger", event: "pr.review" }] : []
+    return nodes ? { nodes: [...trigger, ...Object.entries(nodes).map(([id, type]) => ({ id, type }))] } : undefined
   }
 
-  return { log, ticketRun, personReview, graphOf }
+  return { log, ticketRun, personReview, graphOf, reviewTrigger }
 }
 
 const row = (rows: ReviewerAgreement[], nodeId: string) => rows.find(r => r.nodeId === nodeId)!
@@ -87,6 +90,16 @@ describe("reviewersOf", () => {
     personReview(1, "APPROVED")
 
     expect(counts(row(reviewersOf(log, "ticket-to-pr", { graphOf }), "review"))).toEqual({ paired: 1, bothPass: 1, falseApproves: 0, falseRejects: 0, bothFail: 0 })
+  })
+
+  it("doesn't score a Run against the review that started it", () => {
+    const { log, ticketRun, personReview, graphOf, reviewTrigger } = recorder()
+    ticketRun(1, { review: false })
+    personReview(1, "CHANGES_REQUESTED")
+    ticketRun(1, { review: true }, { trigger: reviewTrigger(1, "CHANGES_REQUESTED") })
+    personReview(1, "APPROVED")
+
+    expect(counts(row(reviewersOf(log, "ticket-to-pr", { graphOf }), "review"))).toEqual({ paired: 2, bothPass: 1, falseApproves: 0, falseRejects: 0, bothFail: 1 })
   })
 
   it("takes a Node's last verdict in the Run and pays for every one", () => {

@@ -315,9 +315,15 @@ export async function readFlowStats({ flows, log, versions, switches }: StatsSou
     graphOf,
   })
   if (!log || !hasRuns(log)) return stats
-  // Only a Flow with an agent or a subflow can have a reviewer, so the others' Runs go unread.
-  const mayReview = new Set(entries.flatMap(e => (e.ok && e.flow.nodes.some(n => n.type === "agent" || n.type === "subflow") ? [e.flow.id] : [])))
+  // Only a Flow with an agent or a subflow, now or in a version that ran in the period, can have a reviewer, so the others' Runs go unread.
   const period = sinceOf(days, now)
+  const canReview = (flow?: Flow) => !!flow?.nodes.some(n => n.type === "agent" || n.type === "subflow")
+  const ranVersions = groupBy(runs.filter(r => !period || r.startedAt >= period), r => r.flowId)
+  const mayReview = new Set(entries.flatMap(e => {
+    if (!e.ok) return []
+    const older = [...new Set((ranVersions.get(e.flow.id) ?? []).map(r => r.flowVersion))].filter(v => v !== e.flow.version)
+    return canReview(e.flow) || older.some(v => canReview(graphOf(e.flow.id, v))) ? [e.flow.id] : []
+  }))
 
   return stats.map(s => {
     const reviewers = mayReview.has(s.id) ? reviewersOf(log, s.id, { graphOf, ...(period && { since: period }) }) : []

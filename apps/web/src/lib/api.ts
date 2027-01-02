@@ -25,7 +25,6 @@ export type FlowSummary = {
 export type DayStats = { day: string; runs: number; finished?: number; avgCostUsd: number | null; successRate: number | null; tokensIn: number | null; tokensOut: number | null; cacheRate: number | null }
 export type WeekStats = { runs: number; successRate: number | null; costPerRunUsd: number | null; medianSec: number | null }
 
-// One Flow's figures over a period, as GET /api/flows/stats gives them; mirrors the server's, which the web does not import.
 // How a reviewer agent's verdicts lined up with the person's first PR review; falseApproves are the Runs it approved and the person sent back.
 export type ReviewerCounts = {
   runs: number
@@ -42,6 +41,7 @@ export type ReviewerCounts = {
 
 export type ReviewerAgreement = ReviewerCounts & { nodeId: string; byVersion: (ReviewerCounts & { flowVersion: number })[] }
 
+// One Flow's figures over a period, as GET /api/flows/stats gives them; mirrors the server's, which the web does not import.
 export type FlowStats = {
   id: string
   name: string
