@@ -20,6 +20,10 @@ _Avoid_: Child flow, sub-workflow, nested pipeline
 An agent **Node** that is ready to run but waiting for one of the folder's agent slots (`agents` in `fl0.yaml`). It isn't running yet, and nobody needs to answer it.
 _Avoid_: Pending, blocked
 
+**Paused**:
+A **Node**, and a **Run** with nothing else going, that waits for a time rather than a person, such as its **Provider**'s usage limit to reset, and then goes on by itself ([ADR 0036](docs/adr/0036-a-wait-for-a-time-is-kept-in-the-runs-log.md)). The Run is listed as `waiting`, with the time.
+_Avoid_: Sleeping, suspended, rate-limited
+
 **End**:
 The **Node** that closes a branch of a **Flow** with an outcome: succeeded, or failed with a reason. A **Run** finishes failed if any End it reached failed.
 _Avoid_: Terminator, stop, finish

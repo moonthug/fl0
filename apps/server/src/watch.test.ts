@@ -582,6 +582,77 @@ describe("fl0 watch", () => {
   })
 })
 
+describe("a usage limit in force", () => {
+  const cron = Flow.parse({ ...flow("nightly"), nodes: [{ id: "start", type: "trigger", label: "Nightly", source: "cron", cron: "0 12 * * *", ...at }] })
+  const limit = { provider: "claude" as const, until: Date.parse("2030-01-01T14:30:00Z") }
+
+  it("hands a trigger's event back until the reset, says so once, and leaves Flows that don't use it alone", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    const lines: string[] = []
+    let limited = true
+    const watcher = new Watcher({ flows: [flow("a"), flow("b", "issue.labelled"), flow("q", "issue.queue")], adapters: { stub: stub.adapter }, start, limited: f => (limited && f.id !== "b" ? limit : undefined), print: l => lines.push(l) })
+    await watcher.start()
+    const of = (event: string) => stub.watchers.find(w => w.event === event)!.fire
+
+    expect(await of("issue.ready")(ready("TST-1"))).toBe(NOT_STARTED)
+    expect(await of("issue.ready")(ready("TST-1"))).toBe(NOT_STARTED)
+    expect(of("issue.queue")(ready("TST-2"))).toBeUndefined()
+    void of("issue.labelled")(ready("TST-3"))
+    expect(runs.map(r => r.flowId)).toEqual(["b"])
+    expect(lines.filter(l => l.startsWith("a: the claude usage limit is reached, so its triggers start no Runs until"))).toHaveLength(1)
+
+    limited = false
+    void of("issue.ready")(ready("TST-1"))
+    expect(runs.map(r => r.flowId)).toEqual(["b", "a"])
+    await watcher.stop()
+  })
+
+  it("keeps only a schedule's latest tick, and starts it once the limit has reset", async () => {
+    vi.useFakeTimers()
+    try {
+      const { runs, start } = stubRuns()
+      let tick = () => {}
+      let limited = true
+      const watcher = new Watcher({ flows: [cron], adapters: {}, start, schedule: (_c, t) => ((tick = t), { stop: () => {}, next: () => null }), limited: () => (limited ? limit : undefined), switchPollMs: 1000, print: () => {} })
+      await watcher.start()
+
+      tick()
+      tick()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(runs).toHaveLength(0)
+
+      limited = false
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(runs).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(runs).toHaveLength(1)
+      const stopping = watcher.stop()
+      await vi.advanceTimersByTimeAsync(1000)
+      await stopping
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("holds Runs already queued for room too", async () => {
+    const stub = stubAdapter()
+    const { runs, start } = stubRuns()
+    let limited = false
+    const one = Flow.parse({ ...flow("a"), policy: { budgetUsd: 1, maxRuns: 1 } })
+    const watcher = new Watcher({ flows: [one], adapters: { stub: stub.adapter }, start, limited: () => (limited ? limit : undefined), print: () => {} })
+    await watcher.start()
+    stub.fire("issue.ready", ready("TST-1"))
+    stub.fire("issue.ready", ready("TST-2"))
+
+    limited = true
+    runs[0]!.finish()
+    await settle()
+    expect(runs).toHaveLength(1)
+    await watcher.stop()
+  })
+})
+
 describe("a Flow's maxRuns", () => {
   const limited = (max: number) => Flow.parse({ ...flow("a"), policy: { budgetUsd: 1, maxRuns: max } })
 

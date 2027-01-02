@@ -31,6 +31,19 @@ describe("printEvent", () => {
     ])
   })
 
+  it("says when a node that met a usage limit goes on, and that it is the same attempt", () => {
+    const until = new Date(2026, 0, 1, 14, 30).toISOString()
+    vi.useFakeTimers({ now: new Date(2026, 0, 1, 12), toFake: ["Date"] })
+    printEvent(at({ kind: "node.retrying", runId: "r", nodeId: "plan", attempt: 2, cause: "agent:usage_limit", delaySec: 9000, reason: "limit hit", until, provider: "claude" }, 0))
+    printEvent(at({ kind: "run.waiting", runId: "r", nodeIds: ["plan"], until }, 0))
+    printEvent(at({ kind: "run.resumed", runId: "r" }, 1))
+    printEvent(at({ kind: "node.started", runId: "r", nodeId: "plan" }, 1))
+    vi.useRealTimers()
+
+    const time = new Date(until).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })
+    expect(lines).toEqual([`  ⏸ plan [agent:usage_limit] limit hit; goes on at ${time}`, `  … waiting on plan until ${time}`, "  ▶ plan (attempt 2)"])
+  })
+
   it("says why a node is retried, and times the node from its first attempt", () => {
     const runId = "r"
     printEvent(at({ kind: "node.started", runId, nodeId: "build" }, 0))

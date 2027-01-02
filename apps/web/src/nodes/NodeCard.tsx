@@ -1,4 +1,5 @@
 import type { ReactNode } from "react"
+import { clockTime } from "../lib/runList.ts"
 import { useEffect, type CSSProperties } from "react"
 import { Handle, Position, useNodeConnections, useUpdateNodeInternals, type NodeProps } from "@xyflow/react"
 import { OTHERWISE, PORTS, portsOf, type FlowNode, type NodeType, type Port } from "@fl0/graph"
@@ -187,6 +188,13 @@ const PIPS: Record<NodeRunState["status"]["kind"], () => React.JSX.Element> = {
       {[5.5, 9, 12.5].map(cx => <circle key={cx} cx={cx} cy={R} r={1.3} fill={LIGHT} />)}
     </>
   ),
+  // A clock in the grey of what needs nobody: it goes on by itself at the reset.
+  paused: () => (
+    <>
+      <circle cx={R} cy={R} r={R - 0.5} fill="#24242a" stroke="#8a8a96" strokeWidth={1} />
+      <Clock ink={LIGHT} />
+    </>
+  ),
   stopped: () => (
     <>
       <circle cx={R} cy={R} r={R} fill="#3a3a42" />
@@ -198,6 +206,7 @@ const PIPS: Record<NodeRunState["status"]["kind"], () => React.JSX.Element> = {
 function titleOf(status: NodeRunState["status"]): string {
   if (status.kind === "failed" || status.kind === "timed-out") return status.reason
   if (status.kind === "waiting") return `until ${status.until}`
+  if (status.kind === "paused") return `Goes on at ${clockTime(status.until, Date.now())}: ${status.reason}`
   if (status.kind === "queued") return `Waiting for an agent slot, held by Runs: ${[...new Map(status.holders.map(h => [h.runId, `${h.runId} (${h.flowId})`])).values()].join(", ") || "none"}`
 
   return status.kind

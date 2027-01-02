@@ -8,6 +8,8 @@ export type RunSummary = {
   status: string
   startedAt: string
   finishedAt?: string
+  // Set while it waits for a time, as for a usage limit's reset, not for a person: when it goes on by itself.
+  pausedUntil?: string
   // Why the Run ended as it did, such as who stopped it.
   reason?: string
   // That reason grouped as the Flow stats group it, for the Runs behind one bar of the Flows page.
@@ -51,7 +53,8 @@ export type RunEventView = Stamp &
     | { kind: "node.failed"; nodeId: string; reason: string; costUsd?: number; tokens?: Tokens }
     | { kind: "node.waiting"; nodeId: string; until: string }
     | { kind: "node.queued"; nodeId: string; provider: string; holders: SlotHolderView[] }
-    | { kind: "node.retrying"; nodeId: string; reason: string; costUsd?: number; tokens?: Tokens }
+    | { kind: "node.retrying"; nodeId: string; reason: string; costUsd?: number; tokens?: Tokens; until?: string }
+    | { kind: "run.waiting"; nodeIds: string[]; until?: string; nodeId?: undefined }
     | { kind: "node.timed-out"; nodeId: string; reason: string }
     | { kind: "edge.taken"; edgeId: string; traversal: number; nodeId?: undefined }
     | { kind: "run.finished"; status: string; nodeId?: undefined }
@@ -140,6 +143,8 @@ export function passAttempts(events: RunEventView[], nodeId: string): number {
   for (const e of events) {
     if (e.nodeId !== nodeId) continue
     if (e.kind === "node.started") current++
+    // A try that met a usage limit uses up no attempt.
+    else if (e.kind === "node.retrying" && (e as { until?: string }).until) current--
     else if (e.kind === "node.finished") {
       last = current
       current = 0

@@ -33,7 +33,8 @@ export type Tokens = { input: number; output: number; cacheRead: number; cacheWr
 // A failed cause is agent:<why>: error_during_execution, error_max_turns, error_max_budget_usd, usage_limit, not_configured, tool_denied, protected.
 export type RunnerResult =
   | { kind: "finished"; output: unknown; costUsd: number; sessionId?: string; sessionUsd?: number; tokens?: Tokens }
-  | { kind: "failed"; reason: string; cause: string; costUsd?: number; sessionId?: string; sessionUsd?: number; tokens?: Tokens }
+  // resetsAt is when a usage limit lifts, on agent:usage_limit when the provider said; oneModel, that its other models still work.
+  | { kind: "failed"; reason: string; cause: string; costUsd?: number; sessionId?: string; sessionUsd?: number; tokens?: Tokens; resetsAt?: Date; oneModel?: true }
 
 // One LLM behind an agent node: start yields log entries as the agent works, then returns how it ended.
 export interface AgentRunner {

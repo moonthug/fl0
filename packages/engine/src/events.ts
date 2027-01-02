@@ -37,9 +37,13 @@ export type RunEvent =
   | { kind: "node.finished"; runId: string; nodeId: string; output: unknown; costUsd: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; port?: string; tokens?: Tokens; cacheKey?: string; cached?: CachedFrom }
   | { kind: "node.failed"; runId: string; nodeId: string; reason: string; cause?: string; costUsd?: number; sessionId?: string; sessionUsd?: number; skills?: NodeSkill[]; tokens?: Tokens; cacheKey?: string; cached?: CachedFrom }
   // An attempt failed with a cause its retry policy covers; the node runs again after delaySec. Only the last failure writes node.failed.
-  | { kind: "node.retrying"; runId: string; nodeId: string; attempt: number; cause: string; delaySec: number; reason: string; costUsd?: number; sessionId?: string; sessionUsd?: number; tokens?: Tokens }
+  // until and provider: it ran out of that provider's usage, so it waits for the reset instead, and attempt `attempt` is tried again, none used up (ADR 0036). oneModel: the provider's other models still work.
+  | { kind: "node.retrying"; runId: string; nodeId: string; attempt: number; cause: string; delaySec: number; reason: string; costUsd?: number; sessionId?: string; sessionUsd?: number; tokens?: Tokens; until?: string; provider?: ProviderId; oneModel?: true }
   // Only waiting nodes are left, so the run is parked until an answer or a timeout; lists it as waiting whatever ran last.
-  | { kind: "run.waiting"; runId: string; nodeIds: string[] }
+  // until: something it waits for is a time, not a person, so the engine goes on by itself then (ADR 0036).
+  | { kind: "run.waiting"; runId: string; nodeIds: string[]; until?: string }
+  // A run.waiting with an until is over: its work, or its child Run's, goes on.
+  | { kind: "run.resumed"; runId: string }
   | { kind: "edge.taken"; runId: string; edgeId: string; traversal: number }
   // An Edge that would have been taken had it not reached its maxTraversals, when the Run went on another way; a retry from its Node goes round again.
   | { kind: "edge.spent"; runId: string; edgeId: string }

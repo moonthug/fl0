@@ -1,8 +1,8 @@
 import { query as sdkQuery, type Options } from "@anthropic-ai/claude-agent-sdk"
 import { PORTS, renderTemplate, templateOf } from "@fl0/graph"
 import type { Executor, NodeResult, RunContext } from "../executor.ts"
-import type { QueryFn } from "../providers/claude.ts"
 import { decisionExecutor } from "./basic.ts"
+import { limitOf, type QueryFn } from "../providers/claude.ts"
 import { Transcript } from "./transcript.ts"
 
 type DecisionNode = Parameters<Executor<"decision">["run"]>[0]
@@ -36,11 +36,15 @@ export class JudgeExecutor implements Executor<"decision"> {
     const messages = this.query({ prompt: promptOf(rubric, ctx, choices), options: sdkOptions(ctx, choices, abortController) })
 
     const transcript = new Transcript()
+    let limit: Parameters<typeof limitOf>[1]
     for await (const message of messages) {
+      if (message.type === "rate_limit_event") limit = message.rate_limit_info
       if (ctx.log) for (const entry of transcript.entries(message)) ctx.log(entry)
       if (message.type !== "result") continue
 
       const costUsd = message.total_cost_usd
+      const limited = limitOf(message, limit)
+      if (limited) return { ...limited, costUsd }
       if (message.subtype !== "success") return { kind: "failed", reason: `judge stopped: ${message.subtype}`, cause: `agent:${message.subtype}`, costUsd }
 
       const { choice, reasoning } = (message.structured_output ?? {}) as { choice?: unknown; reasoning?: unknown }

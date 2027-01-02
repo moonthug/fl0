@@ -19,7 +19,7 @@ export function slotsInUse({ log, versions }: { log: SqliteEventLog; versions: F
   for (const run of log.runs({ status: ["running"] })) {
     const flow = versions.forRun(run.id) ?? versions.get(run.flowId, run.flowVersion, run.flowHash)?.flow
     const last = new Map<string, string>()
-    for (const e of log.read(run.id)) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e.kind)
+    for (const e of log.read(run.id)) if ("nodeId" in e && e.kind !== "node.log" && e.kind !== "channel.failed") last.set(e.nodeId, e.kind === "node.retrying" && e.until ? "waiting for its reset" : e.kind)
     for (const [nodeId, kind] of last) {
       const node = flow?.nodes.find(n => n.id === nodeId)
       if (node?.type !== "agent") continue

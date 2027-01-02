@@ -27,6 +27,9 @@ describe("the folder's agent slots, as the Flows page shows them", () => {
     log.append({ kind: "node.started", runId, nodeId: "s" })
     log.append({ kind: "node.started", runId, nodeId: "a" })
     log.append({ kind: "node.started", runId, nodeId: "b" })
+    // Waiting for a usage limit's reset, d holds no slot.
+    log.append({ kind: "node.started", runId, nodeId: "d" })
+    log.append({ kind: "node.retrying", runId, nodeId: "d", attempt: 1, cause: "agent:usage_limit", delaySec: 60, reason: "limit", until: "2030-01-01T00:00:00.000Z", provider: "claude" })
     log.append({ kind: "node.queued", runId, nodeId: "c", provider: "claude", holders: [] })
 
     expect(slotsInUse({ log, versions }, { max: 2, claude: 2 })).toEqual({

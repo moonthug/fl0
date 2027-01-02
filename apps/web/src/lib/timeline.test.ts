@@ -190,4 +190,17 @@ describe("buildTimeline", () => {
 
     expect(tl.rows[0]!.children).toEqual(["c1"])
   })
+
+  it("names a wait for a usage limit apart from a backoff", () => {
+    const line = buildTimeline([
+      at(0, { kind: "run.started" }),
+      at(1, { kind: "node.started", nodeId: "build" }),
+      at(2, { kind: "node.retrying", nodeId: "build", attempt: 1, delaySec: 7200, reason: "limit", until: new Date(min(122)).toISOString() }),
+      at(122, { kind: "node.started", nodeId: "build" }),
+      at(125, { kind: "node.finished", nodeId: "build", costUsd: 1 }),
+      at(125, { kind: "run.finished", status: "succeeded" }),
+    ], min(125))
+
+    expect(line.rows[0]!.bars.map(b => b.segments.map(g => g.kind))).toEqual([["running"], ["limit", "running"]])
+  })
 })

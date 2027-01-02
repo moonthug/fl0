@@ -72,7 +72,7 @@ export function RunDetail({ run, tab, onTab, onNode: toUrl, flowName, logs, onLo
   const retried = events.some(e => e.kind === "run.retried")
   const folded = useMemo(() => (flow && retried ? overlayAfterRetries(streamed, events, flow.flow) : streamed), [flow, retried, events, streamed])
   // Until the stream replays, the list's status is the one to show.
-  const overlay = events.length ? folded : { ...folded, status: run.status }
+  const overlay = events.length ? folded : { ...folded, status: run.status, pausedUntil: run.pausedUntil }
   const states = Object.values(overlay.nodes).map(n => n.status.kind)
   const failed = states.filter(kind => kind === "failed").length
   const asks = states.includes("waiting")

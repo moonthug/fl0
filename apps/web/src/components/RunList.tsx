@@ -1,4 +1,4 @@
-import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, CornerLeftUp, GitCompareArrows, Inbox, LoaderCircle, RefreshCw, RotateCcw, Search, SearchX, Workflow, X, type LucideIcon } from "lucide-react"
+import { CircleAlert, CircleCheck, CircleStop, CircleUser, CircleX, Clock3, CornerLeftUp, GitCompareArrows, Inbox, LoaderCircle, RefreshCw, RotateCcw, Search, SearchX, Workflow, X, type LucideIcon } from "lucide-react"
 import { RunningNode } from "./SubflowNote.tsx"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { cronText } from "../lib/flowStats.ts"
@@ -325,6 +325,7 @@ function RunRow({ orphan, ...props }: RowProps & { orphan?: true }) {
     duration === undefined ? undefined : formatDuration(duration),
     // Who stopped it; other reasons are long, and the Run's own view shows them.
     run.status === "stopped" ? run.reason : undefined,
+    run.pausedUntil ? `usage limit, until ${clockTime(run.pausedUntil, now)}` : undefined,
   ].filter(Boolean)
   const going = isActive(run)
 
@@ -337,7 +338,7 @@ function RunRow({ orphan, ...props }: RowProps & { orphan?: true }) {
         </button>
       )}
     >
-      <StatusMark status={run.status} />
+      <StatusMark status={run.status} paused={!!run.pausedUntil} />
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-3">
           <span className="flex min-w-0 flex-1 items-center gap-1">
@@ -418,7 +419,7 @@ function RoundRow({ name, depth, ...props }: RowProps & { name: string; depth: n
 
   return (
     <RowFrame {...props} depth={depth}>
-      <StatusMark status={run.status} again={toneOf(run) === "again"} small />
+      <StatusMark status={run.status} paused={!!run.pausedUntil} again={toneOf(run) === "again"} small />
       <span className="flex min-w-0 flex-1 items-center gap-2 text-xs" title={new Date(run.startedAt).toLocaleString()}>
         <TickLabel run={run} tick={tick} />
         <span className="shrink-0">{name}</span>
@@ -455,9 +456,12 @@ function RunSpend({ run }: { run: RunSummary }) {
 const MARK = "mt-0.5 size-4 shrink-0"
 const SMALL_MARK = "mt-0.5 size-3.5 shrink-0"
 
-function StatusMark({ status, small = false, again = false }: { status: string; small?: boolean; again?: boolean }) {
+function StatusMark({ status, small = false, again = false, paused = false }: { status: string; small?: boolean; again?: boolean; paused?: boolean }) {
   const label = { role: "img", "aria-label": status } as const
   const MARK_SIZE = small ? SMALL_MARK : MARK
+
+  // Nobody's turn: it goes on by itself at the reset.
+  if (paused) return <Clock3 className={`${MARK_SIZE} text-base-content/50`} {...label} />
 
   switch (status) {
     case "running": return <span className={small ? "loading loading-spinner mt-0.5 size-3.5 shrink-0 text-info" : "loading loading-spinner mt-0.5 size-4 shrink-0 text-info"} {...label} />

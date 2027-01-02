@@ -27,6 +27,7 @@ const SWATCH: Record<SegmentKind, string> = {
   running: "bg-[var(--state-run)]",
   waiting: "bg-[var(--state-wait)]",
   backoff: "border border-[#8a8a96] bg-[repeating-linear-gradient(45deg,#8a8a96_0_1px,transparent_1px_4px)]",
+  limit: "border border-[#8a8a96] bg-[repeating-linear-gradient(0deg,#8a8a96_0_1px,transparent_1px_4px)]",
 }
 
 // Only attempts that started count as tries, as the attempts API has no attempt for a bar that never started.
@@ -40,7 +41,7 @@ const MARKER_ICON = { limit: Gauge, retry: RotateCw, stop: Square } as const
 const barWords = (bar: Bar) =>
   `${bar.started ? `attempt ${bar.attempt}` : "never started"}: ${bar.segments.map(s => `${SEGMENT_NAME[s.kind]} ${formatDuration(s.to - s.from)}`).join(", ")}${bar.failed ? ", failed" : ""}${bar.stopped ? ", stopped" : ""}`
 
-// Each Node attempt as a bar on the Run's time axis, split into queued, running, waiting on a person and backoff.
+// Each Node attempt as a bar on the Run's time axis, split into queued, running, waiting on a person, backoff and a usage limit.
 export function RunTimelineTab({ run, events, flowNodes, onOpen }: Props) {
   const live = !events.some(e => e.kind === "run.finished") || events.findLast(e => e.kind === "run.finished" || e.kind === "run.retried")?.kind === "run.retried"
   const now = useClock(live)
