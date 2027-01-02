@@ -62,7 +62,7 @@ async function run(runner: ChatGptRunner, req = request()) {
 }
 
 describe("ChatGptRunner", () => {
-  it("adds the worktree's rules to the prompt in a folder the Run owns, and nothing in a person's own", async () => {
+  it("adds the worktree's rules to the prompt in a folder the Run owns, and only the process rule in a person's own", async () => {
     const codex = fakeCodex(finished({ summary: "ok" }))
     const req = request()
     execFileSync("git", ["init", "-q", req.cwd])
@@ -71,10 +71,10 @@ describe("ChatGptRunner", () => {
     await run(new ChatGptRunner({ contained, spawn: codex.spawn, env: apiKeyEnv }), { ...req, shared: true })
 
     expect(codex.calls[0]!.args.at(-1)).toMatch(/^Review the diff\n\n.*Never rebase, squash, amend or reset/s)
-    expect(codex.calls[1]!.args.at(-1)).toBe("Review the diff")
+    expect(codex.calls[1]!.args.at(-1)).toBe(`Review the diff\n\n${PROCESS_RULE}`)
   })
 
-  it("tells an agent that can run commands to stop only its own processes, even in a person's own folder", async () => {
+  it("tells every agent to stop only its own processes, a reader too, as Codex runs commands for it, even in a person's own folder", async () => {
     const codex = fakeCodex(finished({ summary: "ok" }))
     const req = request({ tools: ["Read", "Bash"] })
 
@@ -82,7 +82,7 @@ describe("ChatGptRunner", () => {
     await run(new ChatGptRunner({ contained, spawn: codex.spawn, env: apiKeyEnv }), request())
 
     expect(codex.calls[0]!.args.at(-1)).toBe(`Review the diff\n\n${PROCESS_RULE}`)
-    expect(codex.calls[1]!.args.at(-1)).not.toContain(PROCESS_RULE)
+    expect(codex.calls[1]!.args.at(-1)).toContain(PROCESS_RULE)
   })
 
   it.each([[wrapped("killall node")], [wrapped("pkill -f server.ts")], [`bash -lc "kill $(pgrep -f vite)"`]])("stops the Run when an agent that may run commands runs %s", async command => {

@@ -59,9 +59,10 @@ export const PROCESS_RULE = [
 ].join("\n")
 
 // A Node's prompt with the engine's standing rules after it. The worktree note goes only in a folder the Run owns, as a person's own folder is theirs to rebase.
-export async function withWorkspaceNote(req: { prompt: string; cwd: string; shared?: boolean; tools?: string[] }): Promise<string> {
+// runsCommands: whether the agent can run a command whatever its tools say, as a Codex agent always can.
+export async function withWorkspaceNote(req: { prompt: string; cwd: string; shared?: boolean; tools?: string[]; runsCommands?: boolean }): Promise<string> {
   const note = req.shared ? "" : await workspaceNote(req.cwd)
-  const rules = [note, req.tools?.includes("Bash") ? PROCESS_RULE : ""].filter(Boolean)
+  const rules = [note, req.runsCommands || req.tools?.includes("Bash") ? PROCESS_RULE : ""].filter(Boolean)
 
   return [req.prompt, ...rules].join("\n\n")
 }

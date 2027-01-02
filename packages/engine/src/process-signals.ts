@@ -308,6 +308,8 @@ function commandStart(words: string[]): number {
     if (KEYWORDS.has(word) || /^[A-Za-z_]\w*=/.test(word)) i++
     // A redirection before the command: `2>/dev/null pkill` runs pkill.
     else if (/^\d*(&?>>?|<<?<?|>&|<&)/.test(word)) i += /^\d*(&?>>?|<<?<?|>&|<&)$/.test(word) ? 2 : 1
+    // `command -v pkill` only looks a name up; it runs nothing.
+    else if (word === "command" && (words[i + 1] === "-v" || words[i + 1] === "-V")) return words.length
     else if (PREFIXES.has(word)) for (i++; words[i]?.startsWith("-"); i++) i += PREFIX_VALUES.has(words[i]!) ? 1 : 0
     // timeout takes a duration before the command it runs.
     else if (word === "timeout") {

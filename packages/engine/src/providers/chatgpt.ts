@@ -115,7 +115,7 @@ export class ChatGptRunner implements AgentRunner {
 
     let proc: CodexProcess
     try {
-      proc = this.spawn(this.args({ ...req, prompt: await withWorkspaceNote(req) }, writes), { cwd: req.cwd, env })
+      proc = this.spawn(this.args({ ...req, prompt: await withWorkspaceNote({ ...req, runsCommands: true }) }, writes), { cwd: req.cwd, env })
     } catch (err) {
       if (isMissing(err)) return notInstalled
       throw err

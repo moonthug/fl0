@@ -208,20 +208,22 @@ describe("ClaudeRunner", () => {
     expect(calls[2]!.prompt).toBe("Fix it")
   })
 
-  it("refuses a command that kills by pattern before it runs, logs the refusal, and carries on", async () => {
-    const { query, calls } = stub([
-      { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "pkill -f server.ts" } }] } },
-      { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: true, content: "refused by fl0" }] } },
-      { type: "result", subtype: "success", structured_output: { summary: "done" }, total_cost_usd: 0, session_id: "s1" },
-    ])
+  it.each([["pkill -f server.ts"], ["killall node"]])("refuses %s before it runs, logs the hook's reason, and carries on", async command => {
+    const calls: Options[] = []
+    // Plays the Agent SDK: asks the PreToolUse hooks, and answers a denied call with an errored tool result carrying their reason.
+    const query: QueryFn = async function* ({ options }) {
+      calls.push(options!)
+      yield { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command } }] } } as SDKMessage
+      const input = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command } } as never
+      const answers = await Promise.all((options?.hooks?.PreToolUse ?? []).flatMap(m => m.hooks).map(h => h(input, "t1", { signal: new AbortController().signal })))
+      const denied = answers.map(a => (a as { hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string } }).hookSpecificOutput).find(o => o?.permissionDecision === "deny")
+      yield { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "t1", is_error: !!denied, content: denied?.permissionDecisionReason ?? "ran" }] } } as SDKMessage
+      yield { type: "result", subtype: "success", structured_output: { summary: "done" }, total_cost_usd: 0, session_id: "s1" } as SDKMessage
+    }
     const log: NodeLogEntry[] = []
     const result = await drain(new ClaudeRunner({ query }).start(request({ tools: ["Bash"], policy: Policy.parse({ budgetUsd: 5, guard: [] }) })), e => log.push(e))
 
-    const hooks = calls[0]!.options!.hooks!.PreToolUse!.flatMap(m => m.hooks)
-    const input = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "pkill -f server.ts" } } as never
-    const answers = await Promise.all(hooks.map(h => h(input, "t1", { signal: new AbortController().signal })))
-    expect(answers).toContainEqual({ hookSpecificOutput: expect.objectContaining({ permissionDecision: "deny", permissionDecisionReason: expect.stringMatching(/by name or pattern/) }) })
-    expect(log).toContainEqual(expect.objectContaining({ kind: "tool-result", id: "t1", error: true }))
+    expect(log).toContainEqual(expect.objectContaining({ kind: "tool-result", id: "t1", error: true, text: expect.stringMatching(/fl0 refuses commands that stop processes by name or pattern/) }))
     expect(result).toMatchObject({ kind: "finished", output: { summary: "done" } })
   })
 })
