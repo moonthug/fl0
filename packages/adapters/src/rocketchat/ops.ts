@@ -13,19 +13,33 @@ const idOf = (key: string) => `fl0${createHash("sha256").update(key).digest("hex
 // A shortcode, as Rocket.Chat names its emoji; the colons are optional.
 const Emoji = z.string().regex(/^:?[\w+-]+:?$/, "an emoji shortcode, such as white_check_mark").transform(e => `:${e.replace(/^:|:$/g, "")}:`)
 
+// A list of pictures, given as JSON since an op's inputs are text.
+const Images = z.preprocess(value => {
+  if (typeof value !== "string") return value
+  try {
+    return JSON.parse(value)
+  } catch {
+    return value
+  }
+}, z.array(z.object({ name: z.string(), url: z.url() })))
+
 // Rocket.Chat renders Markdown itself, so text is sent as it is.
 export function rocketChatOps(client: () => Promise<RocketChatClient>) {
   return {
     sendMessage: op({
       effect: "keyed",
-      input: z.object({ room: RoomRef, text: z.string().min(1).meta(fieldHelp(["The message, in Markdown, filled in from `{{…}}` templates.", "`Build of {{trigger.issue.key}} is ready: {{nodes.pr.output.url}}`"], ["Build of {{trigger.issue.key}} is ready: {{nodes.pr.output.url}}"])) }),
+      input: z.object({
+        room: RoomRef,
+        text: z.string().min(1).meta(fieldHelp(["The message, in Markdown, filled in from `{{…}}` templates.", "`Build of {{trigger.issue.key}} is ready: {{nodes.pr.output.url}}`"], ["Build of {{trigger.issue.key}} is ready: {{nodes.pr.output.url}}"])),
+        images: Images.optional().meta(fieldHelp(["Pictures shown under the text: a list of `{ name, url }`, such as itsaplan's attachImages gives.", "Each url must open without signing in, as Rocket.Chat shows the picture from it."], ["{{nodes.attach.output.images}}"])),
+      }),
       output: Sent,
-      async run({ room, text }, { key, signal }) {
+      async run({ room, text, images }, { key, signal }) {
         const c = await client()
         const rid = await c.room(room)
         const id = idOf(key)
         const sent = await c.findMessage(id, signal)
-        return { msgId: (sent ?? (await c.send(rid, text, undefined, { id, signal })))._id }
+        return { msgId: (sent ?? (await c.send(rid, text, undefined, { id, images, signal })))._id }
       },
     }),
 

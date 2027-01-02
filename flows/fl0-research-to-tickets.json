@@ -2,7 +2,7 @@
   "id": "fl0-research-to-tickets",
   "name": "FL0 research to tickets",
   "description": "Asks a person about each research ticket in Todo, and breaks the ones they progress into tickets in the same initiative, with designs to pick from when the UI changes.",
-  "version": 1,
+  "version": 2,
   "format": 3,
   "policy": {
     "budgetUsd": 20,
@@ -224,7 +224,7 @@
         "Glob",
         "Grep"
       ],
-      "prompt": "You break a piece of research on fl0 into tickets to build. fl0 is the repo in your working directory: an engine and canvas for Flows. Read AGENTS.md, GLOSSARY.md and the ADRs that bear on it, then enough of the code to know what each ticket would touch. Change nothing.\n\nThe research, {{trigger.issue.key}}: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on it, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nThe board, to avoid repeating a ticket and to find what this waits for:\n{{nodes.board.output.issues}}\n\nWrite the fewest tickets that deliver it, ten at most. Each is a thin slice that works on its own once merged, small enough for one pull request, and is built by an agent that sees only that ticket: say what to build, where it applies and what it leaves out, and end the description with a line `**Done when:** ...` a reviewer can check. Every feature must reach the canvas, so include the UI, in the same slice where you can. Put them in the order to build them.\n\nFor each ticket give:\n- `title`: what changes.\n- `what`: the same in one short sentence, for the person deciding.\n- `description`: in Markdown, as above.\n- `labels`: the areas it touches.\n- `ui`: true when it changes what a person sees on the canvas.\n- `blockedBy`: only what it can't be built without: `#0` for the first ticket of your list (an earlier one only), or the key of a ticket on the board. Empty when nothing.\n- `delegate`: `fl0-bot`, unless it has to change `flows/` or `library/`, which a person does by hand: then leave it out and say so in the description.\n\n`design` says whether a person should choose how it looks first. `needed` is true when a ticket adds or changes something visible that could reasonably look more than one way, and false for engine work or a UI change with one obvious form. `brief` then says what has to be designed, for whom, and which screen it sits on; otherwise it is empty.\n\n`summary` tells the person, in two or three plain sentences, how you split it and why.",
+      "prompt": "You break a piece of research on fl0 into tickets to build. fl0 is the repo in your working directory: an engine and canvas for Flows. Read AGENTS.md, GLOSSARY.md and the ADRs that bear on it, then enough of the code to know what each ticket would touch. Change nothing.\n\nThe research, {{trigger.issue.key}}: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on it, oldest first; an answer there overrides the description: {{trigger.issue.comments}}\n\nThe board, to avoid repeating a ticket and to find what this waits for:\n{{nodes.board.output.issues}}\n\nWrite the fewest tickets that deliver it, ten at most. Each is a thin slice that works on its own once merged, small enough for one pull request, and is built by an agent that sees only that ticket: say what to build, where it applies and what it leaves out, and end the description with a line `**Done when:** ...` a reviewer can check. Every feature must reach the canvas, so include the UI, in the same slice where you can. Put them in the order to build them.\n\nFor each ticket give:\n- `title`: what changes.\n- `what`: the same in one short sentence, for the message that lists them.\n- `description`: in Markdown, as above.\n- `labels`: the areas it touches.\n- `ui`: true when it changes what a person sees on the canvas.\n- `blockedBy`: what has to be built before it: `#0` for the first ticket of your list (an earlier one only), or the key of a ticket on the board. Empty when nothing. Each becomes a blocked-by link on the board, and the links alone set the build order: a ticket moved to Todo starts only when nothing open blocks it. So name every ticket whose change it builds on, and leave tickets that don't need each other unlinked.\n- `delegate`: `fl0-bot`, unless it has to change `flows/` or `library/`, which a person does by hand: then leave it out and say so in the description.\n\n`design` says whether a person should choose how it looks first. `needed` is true when a ticket adds or changes something visible that could reasonably look more than one way, and false for engine work or a UI change with one obvious form. `brief` then says what has to be designed, for whom, and which screen it sits on; otherwise it is empty.\n\n`summary` tells the person, in two or three plain sentences, how you split it and why.",
       "output": {
         "type": "object",
         "required": [
@@ -345,7 +345,7 @@
     },
     {
       "id": "design",
-      "label": "Draw three designs",
+      "label": "Draw the designs",
       "x": 3200,
       "y": -240,
       "join": "any",
@@ -360,7 +360,7 @@
         "Grep",
         "Bash"
       ],
-      "prompt": "You design a change to fl0's canvas, for a person to choose from. Read AGENTS.md and GLOSSARY.md, then the components and `apps/web/src/app.css` of the screen it sits on, so each design looks at home there.\n\nWhat to design: {{nodes.plan.output.design.brief}}\n\nThe research behind it, {{trigger.issue.key}}: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nIf a person turned down the last three, what they said: {{nodes.pick-design.output.answer.notes}}\nThen draw three new ones that answer it.\n\nDraw exactly three designs, A, B and C, that differ in how they work and not only in colour. An icon or badge often says more than a sentence, so keep words few. Use believable but made-up content: no real names, tickets or repos.\n\nDraw each as a page of plain HTML and CSS using the app's own colours, sizes and fonts, or by changing the app in this checkout; nothing here is committed. Take the pictures with `pnpm fl0 browse <steps.mjs> <out-dir>`: it starts this checkout's app and runs the steps file's default export `async ({ page, url, shot }) => {}`, where page is a Playwright Page (`await page.goto(\"file:///...\")` opens an HTML file) and `await shot(\"A\")` saves `A.png`.\n\nSave the three screenshots, and no other image, as `A.png`, `B.png` and `C.png` in `.fl0/designs/{{nodes.round.output}}/` in this checkout; keep the HTML and steps files in `.fl0/designs/` outside that folder. Look at each with Read and fix what is cut off, overlapping or hard to read before you answer.\n\nFor each design give its `name` (A, B or C), a `title` of a few words, and a `description` of how it looks and behaves, full enough to build from without the picture. Give the one you would choose as `recommended`, and say why in `why`, in one sentence.",
+      "prompt": "You design a change to fl0's canvas, for a person to choose from. Read AGENTS.md and GLOSSARY.md, then the components and `apps/web/src/app.css` of the screen it sits on, so each design looks at home there.\n\nWhat to design: {{nodes.plan.output.design.brief}}\n\nThe research behind it, {{trigger.issue.key}}: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nIf a person turned down the last ones, what they said: {{nodes.pick-design.output.answer.notes}}\nThen draw new ones that answer it.\n\nDraw at least three designs, and more when there are more ways worth choosing between, named A, B, C and on through the alphabet. They differ in how they work and not only in colour. An icon or badge often says more than a sentence, so keep words few. Use believable but made-up content: no real names, tickets or repos.\n\nDraw each as a page of plain HTML and CSS using the app's own colours, sizes and fonts, or by changing the app in this checkout; nothing here is committed. Take the pictures with `pnpm fl0 browse <steps.mjs> <out-dir>`: it starts this checkout's app and runs the steps file's default export `async ({ page, url, shot }) => {}`, where page is a Playwright Page (`await page.goto(\"file:///...\")` opens an HTML file) and `await shot(\"A\")` saves `A.png`.\n\nSave one screenshot of each design, and no other image, as `A.png`, `B.png` and so on in `.fl0/designs/{{nodes.round.output}}/` in this checkout; keep the HTML and steps files in `.fl0/designs/` outside that folder. Look at each with Read and fix what is cut off, overlapping or hard to read before you answer.\n\nFor each design give its `name` (its letter, as its screenshot is named), a `title` of a few words, and a `description` of how it looks and behaves, full enough to build from without the picture. Give the one you would choose as `recommended`, and say why in `why`, in one sentence.",
       "output": {
         "type": "object",
         "required": [
@@ -372,7 +372,6 @@
           "designs": {
             "type": "array",
             "minItems": 3,
-            "maxItems": 3,
             "items": {
               "type": "object",
               "required": [
@@ -383,11 +382,7 @@
               "properties": {
                 "name": {
                   "type": "string",
-                  "enum": [
-                    "A",
-                    "B",
-                    "C"
-                  ]
+                  "pattern": "^[A-Z]$"
                 },
                 "title": {
                   "type": "string"
@@ -400,11 +395,7 @@
           },
           "recommended": {
             "type": "string",
-            "enum": [
-              "A",
-              "B",
-              "C"
-            ]
+            "pattern": "^[A-Z]$"
           },
           "why": {
             "type": "string"
@@ -437,7 +428,7 @@
       "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "$join(nodes.design.output.designs.($name := name; \"**\" & name & \": \" & title & \"**\\n\\n\" & description & \"\\n\\n![\" & name & \"](\" & $$.nodes.attach.output.images[name = $name][0].url & \")\"), \"\\n\\n\")"
+      "expr": "{\"text\": $join(nodes.design.output.designs.($name := name; \"**\" & name & \": \" & title & \"**\\n\\n\" & description & \"\\n\\n![\" & name & \"](\" & $$.nodes.attach.output.images[name = $name][0].url & \")\"), \"\\n\\n\"), \"choices\": $append(nodes.design.output.designs.name, \"none\"), \"images\": [nodes.design.output.designs.($name := name; {\"name\": name & \": \" & title, \"url\": $$.nodes.attach.output.images[name = $name][0].url})]}"
     },
     {
       "id": "show",
@@ -450,13 +441,31 @@
       "op": "comment",
       "args": {
         "key": "{{trigger.issue.key}}",
-        "body": "{{nodes.captions.output}}"
+        "body": "{{nodes.captions.output.text}}"
+      }
+    },
+    {
+      "id": "show-chat",
+      "label": "Show them in the room",
+      "x": 4480,
+      "y": -240,
+      "join": "any",
+      "type": "store",
+      "adapter": "rocketchat",
+      "op": "sendMessage",
+      "args": {
+        "room": "#fl0",
+        "text": "Designs for {{trigger.issue.key}} ({{trigger.issue.title}})",
+        "images": "{{nodes.captions.output.images}}"
+      },
+      "retry": {
+        "maxAttempts": 3
       }
     },
     {
       "id": "pick-design",
       "label": "Which design?",
-      "x": 4480,
+      "x": 4800,
       "y": -240,
       "join": "any",
       "type": "human",
@@ -470,19 +479,14 @@
           "key": "{{trigger.issue.key}}"
         }
       ],
-      "question": "Three designs for {{trigger.issue.key}} ({{trigger.issue.title}}) are on the ticket, with pictures. fl0 would choose {{nodes.design.output.recommended}}: {{nodes.design.output.why}}\n\nWhich one? `none` has three more drawn from your notes.",
+      "question": "The designs for {{trigger.issue.key}} ({{trigger.issue.title}}) are above and on the ticket, which says how each works. fl0 would choose {{nodes.design.output.recommended}}: {{nodes.design.output.why}}\n\nWhich one? `none` has new ones drawn from your notes.",
       "options": {
         "kind": "form",
         "fields": [
           {
             "name": "design",
             "label": "Design",
-            "choices": [
-              "A",
-              "B",
-              "C",
-              "none"
-            ]
+            "choices": "{{nodes.captions.output.choices}}"
           },
           {
             "name": "notes",
@@ -496,7 +500,7 @@
     {
       "id": "picked",
       "label": "Picked one?",
-      "x": 4800,
+      "x": 5120,
       "y": -240,
       "join": "any",
       "type": "decision",
@@ -511,7 +515,7 @@
     {
       "id": "tickets",
       "label": "Add the design to the UI tickets",
-      "x": 5120,
+      "x": 5440,
       "y": 0,
       "join": "any",
       "type": "decision",
@@ -521,7 +525,7 @@
     {
       "id": "create",
       "label": "Make the tickets in its initiative",
-      "x": 5440,
+      "x": 5760,
       "y": 0,
       "join": "any",
       "type": "store",
@@ -538,66 +542,17 @@
     {
       "id": "breakdown",
       "label": "List what was made",
-      "x": 5760,
-      "y": 0,
-      "join": "any",
-      "type": "decision",
-      "mode": "expr",
-      "expr": "($made := nodes.create.output.issues; $planned := nodes.tickets.output; {\"titles\": [$made.(key & \" \" & title)], \"text\": $join($map($made, function($ticket, $n) { ($waits := $planned[$n].blockedBy.($ref := $; $contains($ref, \"#\") ? ($place := $number($substringAfter($ref, \"#\")); $made[$place].key) : $ref); \"- **\" & $ticket.key & \"** \" & $planned[$n].what & ($exists($waits) ? \" _(after \" & $join($waits, \", \") & \")_\" : \"\") & ($planned[$n].delegate ? \"\" : \" _(by hand)_\")) }), \"\\n\")})"
-    },
-    {
-      "id": "ask-todo",
-      "label": "Which go to Todo?",
       "x": 6080,
       "y": 0,
       "join": "any",
-      "type": "human",
-      "channels": [
-        {
-          "type": "rocketchat",
-          "room": "#fl0"
-        },
-        {
-          "type": "itsaplan",
-          "key": "{{trigger.issue.key}}"
-        }
-      ],
-      "question": "{{trigger.issue.key}} ({{trigger.issue.title}}) is now these tickets, in the initiative **{{nodes.initiative.output.initiative.title}}**:\n\n{{nodes.breakdown.output.text}}\n\n{{nodes.plan.output.summary}}\n\nWhich should move to Todo? The rest stay in the Backlog. One that waits for another is held until that one is ready.",
-      "options": {
-        "kind": "pick",
-        "choices": "{{nodes.breakdown.output.titles}}"
-      },
-      "timeoutMin": 4320
-    },
-    {
-      "id": "chosen",
-      "label": "Any chosen?",
-      "x": 6400,
-      "y": 0,
-      "join": "any",
       "type": "decision",
       "mode": "expr",
-      "expr": "($answer := nodes.`ask-todo`.output.answer; $join([nodes.create.output.issues[(key & \" \" & title) in $answer].key], \",\"))"
-    },
-    {
-      "id": "to-todo",
-      "label": "Chosen ones to Todo",
-      "x": 6720,
-      "y": -120,
-      "join": "any",
-      "type": "store",
-      "adapter": "itsaplan",
-      "op": "moveIssues",
-      "args": {
-        "keys": "{{nodes.chosen.output}}",
-        "state": "unstarted",
-        "from": "Backlog"
-      }
+      "expr": "($made := nodes.create.output.issues; $planned := nodes.tickets.output; {\"text\": $join($map($made, function($ticket, $n) { ($waits := $planned[$n].blockedBy.($ref := $; $contains($ref, \"#\") ? ($place := $number($substringAfter($ref, \"#\")); $made[$place].key) : $ref); \"- **\" & $ticket.key & \"** \" & $planned[$n].what & ($exists($waits) ? \" _(after \" & $join($waits, \", \") & \")_\" : \"\") & ($planned[$n].delegate ? \"\" : \" _(by hand)_\")) }), \"\\n\")})"
     },
     {
       "id": "done",
       "label": "Research to Done",
-      "x": 7040,
+      "x": 6400,
       "y": 0,
       "join": "any",
       "type": "store",
@@ -609,9 +564,26 @@
       }
     },
     {
+      "id": "tell",
+      "label": "Say what was made",
+      "x": 6720,
+      "y": 0,
+      "join": "any",
+      "type": "store",
+      "adapter": "rocketchat",
+      "op": "sendMessage",
+      "args": {
+        "room": "#fl0",
+        "text": "{{trigger.issue.key}} ({{trigger.issue.title}}) is now these tickets in the Backlog, in the initiative **{{nodes.initiative.output.initiative.title}}**:\n\n{{nodes.breakdown.output.text}}\n\n{{nodes.plan.output.summary}}"
+      },
+      "retry": {
+        "maxAttempts": 3
+      }
+    },
+    {
       "id": "end-tickets",
       "label": "Tickets made",
-      "x": 7360,
+      "x": 7040,
       "y": 0,
       "join": "any",
       "type": "end",
@@ -858,9 +830,20 @@
       }
     },
     {
-      "id": "show-pick-design",
+      "id": "show-show-chat",
       "from": {
         "node": "show",
+        "port": "out"
+      },
+      "to": {
+        "node": "show-chat",
+        "port": "in"
+      }
+    },
+    {
+      "id": "show-chat-pick-design",
+      "from": {
+        "node": "show-chat",
         "port": "out"
       },
       "to": {
@@ -939,78 +922,31 @@
       }
     },
     {
-      "id": "breakdown-ask-todo",
+      "id": "breakdown-done",
       "from": {
         "node": "breakdown",
         "port": "yes"
       },
       "to": {
-        "node": "ask-todo",
+        "node": "done",
         "port": "in"
       }
     },
     {
-      "id": "ask-todo-chosen",
+      "id": "done-tell",
       "from": {
-        "node": "ask-todo",
-        "port": "answered"
-      },
-      "to": {
-        "node": "chosen",
-        "port": "in"
-      }
-    },
-    {
-      "id": "ask-todo-done",
-      "from": {
-        "node": "ask-todo",
-        "port": "timeout"
-      },
-      "to": {
         "node": "done",
-        "port": "in"
-      },
-      "label": "no answer"
-    },
-    {
-      "id": "chosen-to-todo",
-      "from": {
-        "node": "chosen",
-        "port": "yes"
-      },
-      "to": {
-        "node": "to-todo",
-        "port": "in"
-      },
-      "label": "yes"
-    },
-    {
-      "id": "chosen-done",
-      "from": {
-        "node": "chosen",
-        "port": "no"
-      },
-      "to": {
-        "node": "done",
-        "port": "in"
-      },
-      "label": "none"
-    },
-    {
-      "id": "to-todo-done",
-      "from": {
-        "node": "to-todo",
         "port": "out"
       },
       "to": {
-        "node": "done",
+        "node": "tell",
         "port": "in"
       }
     },
     {
-      "id": "done-end-tickets",
+      "id": "tell-end-tickets",
       "from": {
-        "node": "done",
+        "node": "tell",
         "port": "out"
       },
       "to": {

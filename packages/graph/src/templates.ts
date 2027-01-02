@@ -69,19 +69,18 @@ export function renderTemplate(text: string, context: Record<string, unknown>): 
 // Field names aren't rendered as they key the answer; empty or repeated choices are dropped so no blank or doubled button shows.
 export function renderOptions(options: HumanOptions | undefined, context: Record<string, unknown>): HumanOptions | undefined {
   if (!options) return undefined
-  const render = (choices?: string[]) => choices && [...new Set(choices.map(c => renderTemplate(c, context)))].filter(Boolean)
+  const render = (choices: string[] | string) =>
+    typeof choices === "string" ? listOf(choices, context) : [...new Set(choices.map(c => renderTemplate(c, context)))].filter(Boolean)
 
-  if (options.kind === "pick") return { kind: "pick", choices: typeof options.choices === "string" ? listOf(options.choices, context) : render(options.choices)! }
-
-  return options.kind === "choice"
-    ? { kind: "choice", choices: render(options.choices)! }
+  return options.kind !== "form"
+    ? { kind: options.kind, choices: render(options.choices) }
     : { kind: "form", fields: options.fields.map(f => renderField(f, context, render)) }
 }
 
 // A choice field's value that renders to none of its choices is dropped, so a bad default never shows.
-function renderField(field: FormField, context: Record<string, unknown>, render: (choices?: string[]) => string[] | undefined): FormField {
+function renderField(field: FormField, context: Record<string, unknown>, render: (choices: string[] | string) => string[]): FormField {
   const { value, ...rest } = field
-  const choices = render(field.choices)
+  const choices = field.choices && render(field.choices)
   const rendered = value === undefined ? undefined : renderTemplate(value, context)
   const kept = rendered !== undefined && (!choices || choices.includes(rendered))
 

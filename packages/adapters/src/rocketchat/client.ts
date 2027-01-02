@@ -172,8 +172,9 @@ export class RocketChatClient {
   }
 
   // `id` gives the message an id of the sender's choosing, so a retry can look for it first.
-  async send(rid: string, msg: string, tmid?: string, opts: { id?: string; signal?: AbortSignal } = {}): Promise<Message> {
-    const message = { ...(opts.id && { _id: opts.id }), rid, msg, ...(tmid && { tmid }) }
+  async send(rid: string, msg: string, tmid?: string, opts: { id?: string; images?: { name: string; url: string }[]; signal?: AbortSignal } = {}): Promise<Message> {
+    const attachments = opts.images?.map(({ name, url }) => ({ title: name, title_link: url, image_url: url }))
+    const message = { ...(opts.id && { _id: opts.id }), rid, msg, ...(tmid && { tmid }), ...(attachments?.length && { attachments }) }
     return (await this.request<{ message: Message }>("POST", "chat.sendMessage", { body: { message }, signal: opts.signal })).message
   }
 

@@ -1,4 +1,4 @@
-import type { HumanAnswer, HumanOptions } from "@fl0/graph"
+import { choicesOf, type HumanAnswer, type HumanOptions } from "@fl0/graph"
 
 // An answer from a request body: a string, a list of strings, or an object whose values are all strings.
 export function readAnswer(value: unknown): HumanAnswer | undefined {
@@ -20,7 +20,7 @@ export function answerProblem(options: HumanOptions | undefined, answer: HumanAn
   }
   const names = options.fields.map(f => f.name)
   if (typeof answer === "string" || Array.isArray(answer) || Object.keys(answer).length !== names.length || !names.every(n => n in answer)) return `the answer must be an object with ${names.join(", ")}`
-  const off = options.fields.find(f => f.choices && !f.choices.includes(answer[f.name]!))
+  const off = options.fields.find(f => choicesOf(f) && !choicesOf(f)!.includes(answer[f.name]!))
 
-  return off && `${off.name} must be one of: ${off.choices!.join(", ")}`
+  return off && `${off.name} must be one of: ${choicesOf(off)!.join(", ")}`
 }

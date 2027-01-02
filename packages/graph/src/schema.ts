@@ -306,7 +306,7 @@ const Choices = z.array(z.string().min(1)).min(1).superRefine((choices, ctx) => 
   })
 })
 
-// A pick's choices may be one whole {{…}} template, rendered to a list when the node runs, so they can change from Run to Run.
+// A pick's choices, or a form field's, may be one whole {{…}} template, rendered to a list when the node runs, so they can change from Run to Run.
 const WholeTemplate = z.string().regex(/^\{\{[^}]+\}\}$/, "must be one whole {{…}} template that names a list")
 
 // How a human node may be answered: one of some choices, any number of them, or a form whose fields are each text or one of some choices; left out, free text.
@@ -316,11 +316,11 @@ export const HumanOptions = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("form"),
     // A field's value is a {{…}} template rendered when the node asks, so the person edits a draft rather than typing it.
-    fields: z.array(z.object({ name: z.string().min(1), label: z.string(), choices: Choices.optional(), value: z.string().optional() })).min(1).superRefine((fields, ctx) => {
+    fields: z.array(z.object({ name: z.string().min(1), label: z.string(), choices: z.union([Choices, WholeTemplate]).optional(), value: z.string().optional() })).min(1).superRefine((fields, ctx) => {
       fields.forEach((f, i) => {
         // Templated choices may render to the value, so only an all-literal field is checked here; rendering drops a value that misses.
         if (fields.findIndex(o => o.name === f.name) < i) ctx.addIssue({ code: "custom", path: [i, "name"], message: `field "${f.name}" is listed twice` })
-        if (f.choices && f.value !== undefined && ![f.value, ...f.choices].some(t => t.includes("{{")) && !f.choices.includes(f.value)) ctx.addIssue({ code: "custom", path: [i, "value"], message: `value "${f.value}" is not one of the choices` })
+        if (Array.isArray(f.choices) && f.value !== undefined && ![f.value, ...f.choices].some(t => t.includes("{{")) && !f.choices.includes(f.value)) ctx.addIssue({ code: "custom", path: [i, "value"], message: `value "${f.value}" is not one of the choices` })
       })
     }),
   }),
@@ -351,6 +351,7 @@ export const HumanNode = Base.extend({
     "`{ \"kind\": \"pick\", \"choices\": \"{{nodes.keep.output.titles}}\" }`: any number of them, ticked as checkboxes; the answer is a list, maybe empty.",
     "`{ \"kind\": \"form\", \"fields\": [{ \"name\": \"reason\", \"label\": \"Why?\" }] }`",
     "`{ \"kind\": \"form\", \"fields\": [{ \"name\": \"title\", \"label\": \"Title\", \"value\": \"{{nodes.draft.output.title}}\" }] }`: the field opens holding the value; the output's `edited` lists the fields the person changed.",
+    "A field's `choices` are a list, or one template that names a list, such as `\"{{nodes.draw.output.names}}\"`: the person takes one of them.",
   ], [{ kind: "choice", choices: ["yes", "no"] }])),
   timeoutMin: z.number().positive().meta(fieldHelp([
     "Minutes to wait for an answer, after which the node leaves on its timeout port, or fails with cause `timeout` if no edge leaves there.",
