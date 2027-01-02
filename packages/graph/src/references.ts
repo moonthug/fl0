@@ -37,6 +37,19 @@ export const RUN_FIELDS: JsonSchema = {
         kind: { type: "string", description: "run:budget or run:max_traversals" },
       },
     },
+    undone: {
+      type: "array",
+      description: "the undos run once the run failed or was stopped, newest first",
+      items: {
+        type: "object",
+        properties: {
+          nodeId: { type: "string", description: "the store node whose visit was undone" },
+          op: { type: "string", description: "the undo op" },
+          ok: { type: "boolean", description: "whether the undo worked" },
+          reason: { type: "string", description: "why it didn't, when it failed" },
+        },
+      },
+    },
   },
 }
 

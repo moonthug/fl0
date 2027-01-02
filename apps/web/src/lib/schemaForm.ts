@@ -32,6 +32,8 @@ export type Field = {
   description?: string
   // A toggle for an optional "off"-or-one-value enum: on stores this value, off leaves the field out.
   onValue?: string
+  // A toggle whose left-out value means on, such as undoOnFailure: on leaves the field out, off stores false.
+  defaultOn?: boolean
 }
 
 // What a widget holds while it is being edited: text for inputs, rows for lists and maps.
@@ -220,6 +222,7 @@ export function flowFields(workspace: Flow["workspace"]): FlowField[] {
     ...of("flow", FlowFields.shape, ["id", "name"]),
     ...of("flow", FlowFields.shape, ["runTitle"]).map(asTemplate),
     ...of("policy", Policy.shape, ["budgetUsd", "maxAgents", "maxRuns", "guard", "protect"]),
+    ...of("policy", Policy.shape, ["undoOnFailure"]).map(f => ({ ...f, defaultOn: true })),
     { ...workspaceType, group: "workspace" },
     ...(workspace.type === "worktree" ? of("workspace", worktree.shape, [...WORKSPACE_TEMPLATE_FIELDS]).map(asTemplate) : []),
   ]
@@ -261,7 +264,7 @@ function flowFieldAt(path: string): string | undefined {
 export function toRaw(field: Field, value: unknown): Raw {
   switch (field.kind) {
     case "number": return value === undefined ? "" : String(value)
-    case "toggle": return field.onValue ? value === field.onValue : value === true
+    case "toggle": return field.onValue ? value === field.onValue : field.defaultOn && value === undefined ? true : value === true
     case "list": return [...(value as string[] | undefined ?? [])]
     case "map": return Object.entries(value as Record<string, string> | undefined ?? {})
     case "tools": return [...(value as string[] | undefined ?? [])]
@@ -297,7 +300,7 @@ function parseRaw(field: Field, raw: Raw): Read {
       const n = Number(text)
       return { ok: true, value: Number.isNaN(n) ? text : n }
     }
-    case "toggle": return { ok: true, value: field.onValue ? (raw ? field.onValue : undefined) : raw }
+    case "toggle": return { ok: true, value: field.onValue ? (raw ? field.onValue : undefined) : field.defaultOn ? (raw ? undefined : false) : raw }
     case "map": {
       const rows = raw as [string, string][]
       const keys = rows.map(([k]) => k.trim())

@@ -136,6 +136,11 @@ export function inputContext(context: TemplateContext, each: string | undefined)
   return { ...context, item: { schema: plain ? itemsOf(schemaAt(context, names)) : undefined } }
 }
 
+// What a store Node's undo args read: an undo runs after its Node, so the Node's own output too.
+export function undoContext(context: TemplateContext): TemplateContext {
+  return { ...context, nodes: edgeReads(context.flow, context.nodeId) }
+}
+
 // Typing the second "{" of "{{" closes the template, unless a "}" already follows.
 export function closesBraces(before: string, after: string): boolean {
   return before.endsWith("{") && !before.endsWith("{{") && !after.startsWith("}")

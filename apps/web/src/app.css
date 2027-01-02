@@ -282,9 +282,14 @@
 .react-flow[data-zoom="far"] .handle-label,
 .react-flow[data-zoom="far"] .limit-chip,
 .react-flow[data-zoom="far"] .resume-badge,
+.react-flow[data-zoom="far"] .undo-near,
 .react-flow[data-zoom="far"] .react-flow__edge-textwrapper,
 .react-flow[data-zoom="far"] .run-passes {
   display: none;
+}
+/* A store Node's undo stays in view as a disc on the same corner. */
+.react-flow[data-zoom="far"] .undo-far {
+  display: flex;
 }
 /* The chip's place and size are inline, from shapes.ts's face, so these override them. */
 .react-flow[data-zoom="far"] .node-chip {

@@ -35,10 +35,10 @@ export type NodeLogEntry =
 // "stopped" is a child ended because its subflow node failed, or let go with its parent: not one of the list's failures.
 export type SubflowChildStatus = "running" | "succeeded" | "failed" | "stopped"
 
-// What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}, {{run.branch}}, {{run.workspace}}, {{run.failure.kind}}, {{edges.<id>.traversals}}.
+// What prompt and command templates can read: {{trigger.x}}, {{nodes.<id>.output.y}}, {{run.id}}, {{run.branch}}, {{run.workspace}}, {{run.failure.kind}}, {{run.undone}}, {{edges.<id>.traversals}}.
 // A failed node's output is { reason, kind }.
 export type TemplateData = {
-  run: { id: string; branch?: string; workspace?: string; failure?: { reason: string; kind: string } }
+  run: { id: string; branch?: string; workspace?: string; failure?: { reason: string; kind: string }; undone?: { nodeId: string; op: string; ok: boolean; reason?: string }[] }
   trigger: unknown
   nodes: Record<string, { output: unknown }>
   edges?: Record<string, { traversals: number }>
