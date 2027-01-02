@@ -1,6 +1,7 @@
 import { query as sdkQuery, type Options, type SDKMessage } from "@anthropic-ai/claude-agent-sdk"
 import type { NodeLogEntry } from "../executor.ts"
 import { Guard } from "../guard.ts"
+import { signalsHook } from "../process-signals.ts"
 import { Transcript } from "../executors/transcript.ts"
 import { ReadScope } from "../read-scope.ts"
 import { withWorkspaceNote } from "../workspaces/note.ts"
@@ -50,7 +51,7 @@ export class ClaudeRunner implements AgentRunner {
 
   private hooks(req: RunnerRequest): Options["hooks"] {
     const guard = new Guard(req.policy, req.cwd, { shared: req.shared })
-    const pre = [guard.hook(), new ReadScope(req.cwd).hook()]
+    const pre = [signalsHook(req.cwd), guard.hook(), new ReadScope(req.cwd).hook()]
 
     return req.shared ? { PreToolUse: pre } : { PreToolUse: pre, PostToolUse: [guard.afterBash()] }
   }

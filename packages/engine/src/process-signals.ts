@@ -1,0 +1,206 @@
+import { execFileSync } from "node:child_process"
+import { readlinkSync, realpathSync } from "node:fs"
+import { homedir } from "node:os"
+import { basename, isAbsolute, relative, resolve } from "node:path"
+import type { HookCallbackMatcher } from "@anthropic-ai/claude-agent-sdk"
+
+export type Verdict = { allowed: true } | { allowed: false; reason: string }
+
+// Where a process is running, or undefined when it can't be told.
+export type CwdOf = (pid: number) => string | undefined
+
+const allowed: Verdict = { allowed: true }
+const RULE = "Stop only processes you started, by the pid you got when you started them (`cmd & echo $!`)."
+const refuse = (why: string): Verdict => ({ allowed: false, reason: `${why} ${RULE}` })
+const BY_PATTERN = refuse("fl0 refuses commands that stop processes by name or pattern: they can kill the fl0 running this Run.")
+const BY_GROUP = refuse("fl0 refuses `kill` of -1, 0 or a process group: it signals processes this Run didn't start.")
+const FL0_OUTSIDE = refuse("fl0 refuses `fl0 down` and `fl0 stop` outside this Run's workspace: they can stop the fl0 running this Run.")
+
+const PREFIXES = new Set(["sudo", "env", "command", "exec", "nohup", "time", "builtin"])
+const PACKAGE_RUNNERS = new Set(["pnpm", "npx", "yarn", "bunx"])
+const XARGS_WITH_VALUE = new Set(["-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a"])
+
+// Refuses a command that would signal a process this agent didn't start; runs whatever the Flow's guard policy says, as an agent shares the machine with the fl0 running it.
+export function checkSignals(command: string, workspace: string, cwdOf: CwdOf = processCwd): Verdict {
+  const home = real(workspace)
+  const inside = (path: string | undefined) => {
+    if (path === undefined) return false
+    const rel = relative(home, real(path))
+
+    return !rel.startsWith("..") && !isAbsolute(rel)
+  }
+  const looksUpPids = /(^|[^\w-])(pgrep|pidof|lsof|ps)\b/.test(command)
+  let dir: string | undefined = home
+
+  for (const { words, raw } of segments(command)) {
+    const at = commandStart(words)
+    const head = words[at] === undefined ? "" : basename(words[at]!)
+    const args = words.slice(at + 1)
+
+    if (head === "cd") {
+      const to = args.find(a => !a.startsWith("-"))
+      dir = to === undefined ? homedir() : to.includes("$") ? undefined : dir && resolve(dir, to)
+    } else if (head === "pkill" || head === "killall") {
+      return BY_PATTERN
+    } else if (head === "xargs") {
+      let i = 0
+      while (args[i]?.startsWith("-")) i += XARGS_WITH_VALUE.has(args[i]!) ? 2 : 1
+      if (["kill", "pkill", "killall"].includes(basename(args[i] ?? ""))) return BY_PATTERN
+    } else if (head === "kill") {
+      if (raw.includes("$(") || raw.includes("`")) return BY_PATTERN
+      const verdict = checkKill(args, looksUpPids, cwdOf, inside)
+      if (!verdict.allowed) return verdict
+    } else {
+      const fl0 = head === "fl0" ? at : PACKAGE_RUNNERS.has(head) ? words.indexOf("fl0", at + 1) : -1
+      const sub = fl0 >= 0 ? words[fl0 + 1] : undefined
+      if (sub === "down" || sub === "stop") {
+        if (!inside(dir)) return FL0_OUTSIDE
+        const rest = words.slice(fl0 + 2)
+        const flag = rest.findIndex(w => w === "--dir" || w === "-C" || w.startsWith("--dir="))
+        const target = flag < 0 ? undefined : rest[flag]!.startsWith("--dir=") ? rest[flag]!.slice(6) : rest[flag + 1]
+        if (flag >= 0 && (target === undefined || target.includes("$") || !inside(resolve(dir!, target)))) return FL0_OUTSIDE
+      }
+    }
+  }
+
+  return allowed
+}
+
+function checkKill(args: string[], looksUpPids: boolean, cwdOf: CwdOf, inside: (path: string | undefined) => boolean): Verdict {
+  const targets: string[] = []
+  // kill takes one signal before its targets, so a second dash word such as the -1 in `kill -9 -1` is a target.
+  let signal = false
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!
+    if (!signal && arg === "--") signal = true
+    else if (!signal && (arg === "-l" || arg === "-L")) return allowed
+    else if (!signal && (arg === "-s" || arg === "-n")) (i++, (signal = true))
+    else if (!signal && arg.startsWith("-") && targets.length === 0) signal = true
+    else targets.push(arg)
+  }
+
+  for (const target of targets) {
+    if (target === "$!" || target === "${!}" || target.startsWith("%")) continue
+    if (target.startsWith("$")) {
+      if (looksUpPids) return BY_PATTERN
+      continue
+    }
+    if (target.startsWith("-") || target === "0") return BY_GROUP
+    if (!/^\d+$/.test(target)) return BY_PATTERN
+    const pid = Number(target)
+    if (pid === process.pid || pid === process.ppid) return refuse(`fl0 refuses to signal pid ${pid}: it is the fl0 running this Run.`)
+    const cwd = cwdOf(pid)
+    if (cwd === undefined) return refuse(`fl0 can't tell where pid ${pid} runs, so it can't tell this Run started it.`)
+    if (!inside(cwd)) return refuse(`fl0 refuses to signal pid ${pid}: it runs in ${cwd}, outside this Run's workspace, so this Run didn't start it.`)
+  }
+
+  return allowed
+}
+
+// The folder a process runs in, read from the OS; undefined when it has gone or can't be read.
+export function processCwd(pid: number): string | undefined {
+  try {
+    if (process.platform === "linux") return readlinkSync(`/proc/${pid}/cwd`)
+    const out = execFileSync("lsof", ["-a", "-p", String(pid), "-d", "cwd", "-Fn"], { encoding: "utf8", timeout: 2000, stdio: ["ignore", "pipe", "ignore"] })
+
+    return out.split("\n").find(line => line.startsWith("n"))?.slice(1) || undefined
+  } catch {
+    return undefined
+  }
+}
+
+// A PreToolUse hook that refuses such a Bash command before it runs; the refusal reaches the agent, and the Run's events, as an errored tool result.
+export function signalsHook(workspace: string, cwdOf: CwdOf = processCwd): HookCallbackMatcher {
+  return {
+    matcher: "Bash",
+    hooks: [
+      async input => {
+        if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") return {}
+        const verdict = checkSignals(String((input.tool_input as { command?: unknown } | undefined)?.command ?? ""), workspace, cwdOf)
+
+        return verdict.allowed ? {} : { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: verdict.reason } }
+      },
+    ],
+  }
+}
+
+// macOS's /tmp is /private/tmp: compare real paths, or the path itself when it doesn't exist.
+function real(path: string): string {
+  try {
+    return realpathSync(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+// Skips what runs before the command itself: assignments, wrappers such as sudo and their flags, and a subshell's opening.
+function commandStart(words: string[]): number {
+  let i = 0
+  while (i < words.length) {
+    const word = words[i]!
+    if (word === "(" || word === "{" || word === "!" || /^[A-Za-z_]\w*=/.test(word)) i++
+    else if (PREFIXES.has(word)) for (i++; words[i]?.startsWith("-"); i++);
+    else break
+  }
+
+  return i
+}
+
+// Splits a command at ; & | and newlines outside quotes and $( ), into words with their quotes taken off.
+function segments(command: string): { words: string[]; raw: string }[] {
+  const out: { words: string[]; raw: string }[] = []
+  let words: string[] = []
+  let word: string | undefined
+  let raw = ""
+  let depth = 0
+  let backtick = false
+  const endWord = () => {
+    if (word !== undefined) words.push(word)
+    word = undefined
+  }
+  const endSegment = () => {
+    endWord()
+    if (words.length) out.push({ words, raw })
+    words = []
+    raw = ""
+  }
+
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i]!
+    if (depth === 0 && !backtick && /[;&|\n]/.test(c)) {
+      endSegment()
+      continue
+    }
+    raw += c
+    if (c === "'" && depth === 0 && !backtick) {
+      const end = command.indexOf("'", i + 1)
+      const stop = end < 0 ? command.length : end
+      word = (word ?? "") + command.slice(i + 1, stop)
+      raw += command.slice(i + 1, stop + 1)
+      i = stop
+    } else if (c === '"' && depth === 0 && !backtick) {
+      let j = i + 1
+      let text = ""
+      for (; j < command.length && command[j] !== '"'; j++) text += command[j] === "\\" ? command[++j] ?? "" : command[j]
+      word = (word ?? "") + text
+      raw += command.slice(i + 1, j + 1)
+      i = j
+    } else if (c === "\\") {
+      word = (word ?? "") + (command[i + 1] ?? "")
+      raw += command[i + 1] ?? ""
+      i++
+    } else if (/\s/.test(c) && depth === 0 && !backtick) {
+      endWord()
+    } else if ((c === "(" || c === "{") && depth === 0 && !backtick && word === undefined) {
+      words.push(c)
+    } else {
+      if (c === "`") backtick = !backtick
+      if (c === "(" && command[i - 1] === "$") depth++
+      else if (c === ")" && depth > 0) depth--
+      word = (word ?? "") + c
+    }
+  }
+  endSegment()
+
+  return out
+}

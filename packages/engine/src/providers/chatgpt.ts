@@ -7,6 +7,7 @@ import type { NodeLogEntry } from "../executor.ts"
 import { cut } from "../executors/transcript.ts"
 import { strictSchema, withoutNulls } from "./strict-schema.ts"
 import { withWorkspaceNote } from "../workspaces/note.ts"
+import { checkSignals } from "../process-signals.ts"
 import { notConfigured, type AgentRunner, type RunnerRequest, type RunnerResult, type Tokens } from "./runner.ts"
 
 // One running `codex exec --json`: its stdout as lines of JSON, and how it ended.
@@ -120,7 +121,7 @@ export class ChatGptRunner implements AgentRunner {
         const item = event.item
         if (!item) continue
         // Enforced on the event as well as by the sandbox, so a reader stops at its first attempt rather than finishing a run it shouldn't have.
-        const denied = this.denied(item, tools, writes)
+        const denied = this.denied(item, tools, writes, req.cwd)
         if (denied) {
           proc.kill()
 
@@ -180,8 +181,13 @@ export class ChatGptRunner implements AgentRunner {
     ]
   }
 
-  private denied(item: Item, tools: Set<string>, writes: boolean): string | undefined {
+  private denied(item: Item, tools: Set<string>, writes: boolean, cwd: string): string | undefined {
     if (item.type === "file_change" && !writes) return `it may not write files, and tried to change ${(item.changes ?? []).map(c => c.path).join(", ")}`
+    if (item.type === "command_execution") {
+      // Codex reports a command as it starts, so this stops the Run rather than the command: best effort.
+      const verdict = checkSignals(unwrap(item.command ?? "") ?? unquoted(item.command ?? ""), cwd)
+      if (!verdict.allowed) return verdict.reason
+    }
     if (item.type === "command_execution" && !tools.has("Bash")) {
       const command = unwrap(item.command ?? "")
       if (command === undefined || !isReadOnly(command)) return `it may only run commands that read, and tried \`${command ?? item.command}\``
@@ -237,6 +243,13 @@ function unwrap(command: string): string | undefined {
   const shell = command.match(/^(?:\/\S*\/)?(?:ba|z)?sh -l?c /)
 
   return shell ? word(command.slice(shell[0].length)) : command
+}
+
+// A wrapped command bash would expand, with its wrapper and outer quotes taken off, for the signal check to read.
+function unquoted(command: string): string {
+  const inner = command.replace(/^(?:\/\S*\/)?(?:ba|z)?sh -l?c /, "")
+
+  return /^(["']).*\1$/s.test(inner) ? inner.slice(1, -1) : inner
 }
 
 // Reads text as the single shell word bash would pass on; undefined for more than one word, or anything bash would expand.

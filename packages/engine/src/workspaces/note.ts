@@ -50,9 +50,18 @@ async function inGitDir(cwd: string, name: string): Promise<boolean> {
   return !!path && existsSync(isAbsolute(path) ? path : join(cwd, path))
 }
 
-// A Node's prompt with the note after it, in a folder the Run owns; a person's own folder is theirs to rebase.
-export async function withWorkspaceNote(req: { prompt: string; cwd: string; shared?: boolean }): Promise<string> {
-  const note = req.shared ? "" : await workspaceNote(req.cwd)
+// Told to every agent that can run commands, in any folder: it shares the machine, and its user, with the fl0 running it.
+export const PROCESS_RULE = [
+  "About processes: you share this machine with the fl0 running you, and can kill it.",
+  "- Stop only processes you started, by the process id you got when you started them (`cmd & echo $!`, then `kill <pid>`).",
+  "- Never stop processes by name or pattern: no `pkill`, no `killall`, no `kill` fed by `pgrep` or `ps`.",
+  "- Never run `fl0 down` or `fl0 stop` outside your own working directory.",
+].join("\n")
 
-  return note ? `${req.prompt}\n\n${note}` : req.prompt
+// A Node's prompt with the engine's standing rules after it. The worktree note goes only in a folder the Run owns, as a person's own folder is theirs to rebase.
+export async function withWorkspaceNote(req: { prompt: string; cwd: string; shared?: boolean; tools?: string[] }): Promise<string> {
+  const note = req.shared ? "" : await workspaceNote(req.cwd)
+  const rules = [note, req.tools?.includes("Bash") ? PROCESS_RULE : ""].filter(Boolean)
+
+  return [req.prompt, ...rules].join("\n\n")
 }

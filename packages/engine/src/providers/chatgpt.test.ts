@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import type { NodeLogEntry } from "../executor.ts"
 import { commitAs, commitEnv } from "../git-env.ts"
+import { PROCESS_RULE } from "../workspaces/note.ts"
 import { ChatGptRunner, costOf, isReadOnly, type CodexProcess, type SpawnCodex } from "./chatgpt.ts"
 import { drain, type RunnerRequest } from "./runner.ts"
 
@@ -68,6 +69,25 @@ describe("ChatGptRunner", () => {
 
     expect(codex.calls[0]!.args.at(-1)).toMatch(/^Review the diff\n\n.*Never rebase, squash, amend or reset/s)
     expect(codex.calls[1]!.args.at(-1)).toBe("Review the diff")
+  })
+
+  it("tells an agent that can run commands to stop only its own processes, even in a person's own folder", async () => {
+    const codex = fakeCodex(finished({ summary: "ok" }))
+    const req = request({ tools: ["Read", "Bash"] })
+
+    await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), { ...req, shared: true })
+    await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), request())
+
+    expect(codex.calls[0]!.args.at(-1)).toBe(`Review the diff\n\n${PROCESS_RULE}`)
+    expect(codex.calls[1]!.args.at(-1)).not.toContain(PROCESS_RULE)
+  })
+
+  it.each([[wrapped("killall node")], [wrapped("pkill -f server.ts")], [`bash -lc "kill $(pgrep -f vite)"`]])("stops the Run when an agent that may run commands runs %s", async command => {
+    const codex = fakeCodex([{ type: "item.started", item: { id: "i1", type: "command_execution", command } }, ...finished({ summary: "x" })])
+    const { result } = await run(new ChatGptRunner({ spawn: codex.spawn, env: apiKeyEnv }), request({ tools: ["Read", "Bash"] }))
+
+    expect(result).toMatchObject({ kind: "failed", cause: "agent:tool_denied", reason: expect.stringMatching(/by name or pattern/) })
+    expect(codex.wasKilled()).toBe(true)
   })
 
   it("reads extra env when a Node starts, so an identity set after the runner was made still reaches codex", async () => {
