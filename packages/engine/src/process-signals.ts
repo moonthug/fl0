@@ -35,6 +35,8 @@ const TIMEOUT_VALUES = new Set(["-s", "-k"])
 const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"])
 const PACKAGE_RUNNERS = new Set(["pnpm", "npx", "yarn", "bunx", "pnpx", "bun", "npm"])
 // What a package runner puts before the command it runs: `pnpm exec`, `pnpm dlx`, `npm exec`, `bun x`.
+// A runner's flags that take the next word as their value, as in `pnpm --filter @fl0/server exec …`.
+const RUNNER_VALUES = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "-w", "--workspace", "-p", "--package", "--cwd"])
 const RUNNER_SUBCOMMANDS = new Set(["exec", "dlx", "x"])
 // Commands that stop processes by name, pattern or port rather than by a pid the agent holds.
 const BY_NAME = new Set(["pkill", "killall", "kill-port", "fkill", "fkill-cli"])
@@ -45,7 +47,8 @@ const XARGS_WITH_VALUE = new Set(["-n", "-I", "-P", "-L", "-s", "-d", "-E", "-a"
 // from: the folder the command starts in, the workspace unless a shell it runs has changed it. live: false checks only what the text shows, for a command already run.
 export type CheckOptions = { from?: string; live?: boolean }
 
-export function checkSignals(command: string, workspace: string, host: Partial<Host> = {}, options: CheckOptions = {}): Verdict {
+export function checkSignals(text: string, workspace: string, host: Partial<Host> = {}, options: CheckOptions = {}): Verdict {
+  const command = withoutHeredocBodies(text)
   const machine: Host = { cwdOf: processCwd, parentOf: processParent, fl0Pids, configFolder, ...host }
   const home = real(workspace)
   const inside = (path: string | undefined) => {
@@ -112,6 +115,9 @@ export function checkSignals(command: string, workspace: string, host: Partial<H
         // fl0 acts on the nearest folder up with its config, which from a worktree without its own can be the person's checkout.
         const folder = at === undefined ? undefined : machine.configFolder(at)
         if (folder === undefined || !inside(folder)) return FL0_OUTSIDE
+        // In a person's own checkout the folder is inside the workspace, and its fl0 is the one running this Run.
+        const running = pidsIn(folder).filter(isAlive).filter(pid => !belowThisFl0(pid, machine))
+        if (running.length) return refuse(`fl0 refuses \`fl0 ${sub}\` here: it would stop the fl0 up or fl0 watch running from ${folder} (pid ${running.join(", ")}), which this Run didn't start.`)
       }
     }
   }
@@ -181,16 +187,62 @@ function folderOf(dir: string, to: string): string | undefined {
 export function fl0Pids(workspace: string): number[] {
   const pids: number[] = []
   for (let dir = resolve(workspace); ; dir = dirname(dir)) {
-    const server = join(dir, ".fl0", "server.json")
-    const watch = join(dir, ".fl0", WATCH_PID_FILE)
-    try {
-      if (existsSync(server)) pids.push(...((JSON.parse(readFileSync(server, "utf8")) as { pids?: unknown }).pids as number[] ?? []).filter(Number.isInteger))
-    } catch {}
-    try {
-      if (existsSync(watch)) pids.push(...readFileSync(watch, "utf8").split(/\s+/).filter(Boolean).map(Number).filter(Number.isInteger))
-    } catch {}
+    pids.push(...pidsIn(dir))
     if (dirname(dir) === dir) return pids
   }
+}
+
+// The processes one folder's fl0 up and fl0 watch recorded in its .fl0.
+function pidsIn(dir: string): number[] {
+  const pids: number[] = []
+  const server = join(dir, ".fl0", "server.json")
+  const watch = join(dir, ".fl0", WATCH_PID_FILE)
+  try {
+    if (existsSync(server)) pids.push(...((JSON.parse(readFileSync(server, "utf8")) as { pids?: unknown }).pids as number[] ?? []).filter(Number.isInteger))
+  } catch {}
+  try {
+    if (existsSync(watch)) pids.push(...readFileSync(watch, "utf8").split(/\s+/).filter(Boolean).map(Number).filter(Number.isInteger))
+  } catch {}
+
+  return pids
+}
+
+// EPERM means the process is there, only not ours to signal.
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "EPERM"
+  }
+}
+
+// A process below the fl0 running this agent was started by this Run's agents.
+function belowThisFl0(pid: number, machine: Host): boolean {
+  for (let at: number | undefined = pid, depth = 0; at !== undefined && at > 1 && depth < 64; at = machine.parentOf(at), depth++) {
+    if (at === process.pid) return true
+  }
+
+  return false
+}
+
+// A heredoc's body is text, not commands, so it is dropped; an unquoted one still runs its $( ), which are kept.
+function withoutHeredocBodies(command: string): string {
+  const out: string[] = []
+  const pending: { word: string; tabs: boolean; quoted: boolean }[] = []
+  for (const line of command.split("\n")) {
+    const doc = pending[0]
+    if (doc) {
+      if ((doc.tabs ? line.replace(/^\t+/, "") : line) === doc.word) pending.shift()
+      else if (!doc.quoted) out.push(...substitutions(line).map(inner => `: $(${inner})`))
+      continue
+    }
+    out.push(line)
+    for (const m of line.matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/g)) pending.push({ word: m[3]!, tabs: m[1] === "-", quoted: m[2] !== "" })
+  }
+
+  return out.join("\n")
 }
 
 function processParent(pid: number): number | undefined {
@@ -243,7 +295,7 @@ function real(path: string): string {
 function runnerCommand(words: string[], at: number): number {
   if (!PACKAGE_RUNNERS.has(basename(words[at] ?? ""))) return at
   let i = at + 1
-  while (words[i]?.startsWith("-") || RUNNER_SUBCOMMANDS.has(words[i] ?? "")) i++
+  while (words[i]?.startsWith("-") || RUNNER_SUBCOMMANDS.has(words[i] ?? "")) i += RUNNER_VALUES.has(words[i]!) ? 2 : 1
 
   return words[i] === undefined ? at : i
 }

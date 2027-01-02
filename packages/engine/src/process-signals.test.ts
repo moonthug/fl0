@@ -69,6 +69,12 @@ describe("checkSignals", () => {
     ["pushd /tmp && fl0 down"],
     ["pushd .. > /dev/null; fl0 stop run-1"],
     ["2>/dev/null pkill -f server.ts"],
+    [">/dev/null pkill -f server.ts"],
+    ["pnpm --filter @fl0/server exec pkill -f server.ts"],
+    ["pnpm -C apps/server exec killall node"],
+    ["npm --prefix apps/server exec kill-port 3001"],
+    ["cat <<EOF\n$(pkill -f server.ts)\nEOF"],
+    ["cat <<'EOF'\nnotes\nEOF\npkill -f server.ts"],
     ["> /tmp/out killall node"],
     [`cd .. && echo "$(fl0 down)"`],
     ["kill $SOME_PID"],
@@ -102,6 +108,11 @@ describe("checkSignals", () => {
     ["(cd apps/server && fl0 down)"],
     ["pushd apps/server && fl0 stop run-1 && popd"],
     ["2>/dev/null ls"],
+    ["pnpm --filter @fl0/server exec tsc"],
+    ["cat > notes.md <<'EOF'\npkill is refused\nkillall too\nEOF"],
+    ["cat > notes.md <<-EOF\n\tkill by pattern is refused\n\tEOF"],
+    [`git commit -m "$(cat <<'EOF'\nkill by pattern is refused\nfl0 down outside is refused\nEOF\n)"`],
+    ["cat <<< 'pkill is a word'"],
     [`echo "don't stop" && pnpm exec tsc`],
     ["npx vitest run"],
     ["find . -name '*.ts' -exec grep -l pkill {} +"],
@@ -117,6 +128,26 @@ describe("checkSignals", () => {
     expect(checkSignals("pkill -f server.ts", workspace, gone, { live: false })).toMatchObject({ allowed: false })
     expect(checkSignals("kill -9 -1", workspace, gone, { live: false })).toMatchObject({ allowed: false })
     expect(checkSignals("cd .. && fl0 down", workspace, gone, { live: false })).toMatchObject({ allowed: false })
+  })
+
+  it("refuses fl0 down where it would stop a running fl0 this Run didn't start, as in a person's own checkout", () => {
+    const dir = mkdtempSync(join(tmpdir(), "fl0-shared-"))
+    mkdirSync(join(dir, ".fl0"), { recursive: true })
+    writeFileSync(join(dir, "fl0.yaml"), "flows: flows\n")
+    const host = { cwdOf: () => undefined, parentOf: () => undefined, fl0Pids: () => [] }
+
+    writeFileSync(join(dir, ".fl0/server.json"), JSON.stringify({ pids: [process.ppid] }))
+    expect(checkSignals("fl0 down", dir, host)).toMatchObject({ allowed: false, reason: expect.stringMatching(/fl0 up or fl0 watch/) })
+    expect(checkSignals("pnpm fl0 stop run-1", dir, host)).toMatchObject({ allowed: false })
+    rmSync(join(dir, ".fl0/server.json"))
+    writeFileSync(join(dir, ".fl0/watch.pid"), `${process.ppid}\n`)
+    expect(checkSignals("fl0 down", dir, host)).toMatchObject({ allowed: false })
+    // A fl0 up the agent started itself, below the fl0 running it, it may stop; a record naming gone processes stops nothing.
+    writeFileSync(join(dir, ".fl0/watch.pid"), "4242\n")
+    expect(checkSignals("fl0 down", dir, { ...host, parentOf: pid => (pid === 4242 ? process.pid : undefined) })).toEqual({ allowed: true })
+    writeFileSync(join(dir, ".fl0/watch.pid"), "999999\n")
+    expect(checkSignals("fl0 down", dir, host)).toEqual({ allowed: true })
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it("refuses kill 123) with the reason for the pid, not as a pattern", () => {
