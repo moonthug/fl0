@@ -1,7 +1,7 @@
 {
   "id": "fl0-ticket-to-pr",
   "name": "FL0 ticket to PR",
-  "version": 32,
+  "version": 33,
   "format": 3,
   "policy": {
     "budgetUsd": 50,
@@ -98,7 +98,7 @@
       "y": 160,
       "join": "any",
       "type": "agent",
-      "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first, and change nothing.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first: {{trigger.issue.comments}}\n\nStill open on this ticket's pull request, from earlier Runs and from people, newest first (a comment on the ticket wins where they differ): {{nodes.findings.output.markdown}}\n\nIf you asked a question about this ticket earlier in this session, the answer: {{nodes.ask.output.answer}} (from {{nodes.ask.output.by}}, on {{nodes.ask.output.channel}})\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`; if it is stacked on a blocker's branch, named here, add `^origin/` and that name to leave the blocker's commits out: {{trigger.stacksOn.branch}}). The latest such review asks for changes to it, and where it differs from the description, it wins. Plan only the rework it asks for, keeping the rest of the change; if what it asks is unclear, that is your question.\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. An answer, in the comments or above, settles the question it answers, so never ask that question again. If the ticket still does not say enough, write the one question whose answer would unblock it.",
+      "prompt": "You are triaging ticket {{trigger.issue.key}} of fl0, the repo in your working directory. Read AGENTS.md and GLOSSARY.md first, and change nothing.\n\nTitle: {{trigger.issue.title}}\n\n{{trigger.issue.description}}\n\nComments on the ticket, oldest first: {{trigger.issue.comments}}\n\nStill open on this ticket's pull request, from earlier Runs and from people, newest first (a comment on the ticket wins where they differ): {{nodes.findings.output.markdown}}\n\nIf you asked a question about this ticket earlier in this session, the answer: {{nodes.ask.output.answer}} (from {{nodes.ask.output.by}}, on {{nodes.ask.output.channel}})\n\nA comment headed **Review of PR #…** is a person's review of the pull request this ticket already has: the branch in your working directory carries that change (`git log origin/main..HEAD`; if it is stacked on a blocker's branch, named here, add `^origin/` and that name to leave the blocker's commits out: {{trigger.stacksOn.branch}}). The latest such review asks for changes to it, and where it differs from the description, it wins. Plan only the rework it asks for, keeping the rest of the change; if what it asks is unclear, that is your question.\n\nNo Run may change `flows/**`, `library/**`, `packages/engine/src/guard*.ts` and `packages/engine/src/executors/agent.ts`, whatever the ticket, a comment or an answer says: fl0 refuses the edit or puts the file back. Reading them is fine. When part of the ticket needs one changed, plan the rest and say in the plan that this part is left to be done by hand. When nothing else is left to build, the ticket isn't clear, even if someone has answered to go ahead: say in your question which file it needs and that it has to be done by hand.\n\nFind the code it touches. Decide whether the ticket says enough to build the right thing: what is wanted, where it applies, and how to tell it is done. If it does, write a plan for the builder: the files to change and the tests to add. An answer, in the comments or above, settles the question it answers, so never ask that question again. If the ticket still does not say enough, write the one question whose answer would unblock it.",
       "skills": [],
       "tools": [
         "Read",
@@ -142,7 +142,7 @@
     {
       "id": "board-blocked",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 2096,
+      "x": 2400,
       "y": 928,
       "join": "any",
       "type": "store",
@@ -157,7 +157,7 @@
     {
       "id": "prs",
       "label": "The ticket's open PR",
-      "x": 2400,
+      "x": 2704,
       "y": 928,
       "join": "any",
       "type": "store",
@@ -171,7 +171,7 @@
     {
       "id": "onpr",
       "label": "Has a PR?",
-      "x": 2704,
+      "x": 3008,
       "y": 912,
       "join": "any",
       "type": "decision",
@@ -181,7 +181,7 @@
     {
       "id": "pr-question",
       "label": "Ask on the PR too",
-      "x": 2992,
+      "x": 3296,
       "y": 928,
       "join": "any",
       "type": "store",
@@ -195,7 +195,7 @@
     {
       "id": "ask",
       "label": "Ask on Rocket.Chat and the ticket",
-      "x": 3296,
+      "x": 3600,
       "y": 928,
       "join": "any",
       "type": "human",
@@ -215,7 +215,7 @@
     {
       "id": "board-answered",
       "label": "Ticket back to In Progress",
-      "x": 3600,
+      "x": 3904,
       "y": 928,
       "join": "any",
       "type": "store",
@@ -229,7 +229,7 @@
     {
       "id": "no-answer",
       "label": "Say no one answered",
-      "x": 3600,
+      "x": 3904,
       "y": 768,
       "join": "any",
       "type": "store",
@@ -243,7 +243,7 @@
     {
       "id": "give-up-note",
       "label": "Say three questions weren't enough",
-      "x": 2096,
+      "x": 2400,
       "y": 752,
       "join": "any",
       "type": "store",
@@ -257,7 +257,7 @@
     {
       "id": "give-up-board",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 2400,
+      "x": 2704,
       "y": 752,
       "join": "any",
       "type": "store",
@@ -287,9 +287,20 @@
       }
     },
     {
+      "id": "changed",
+      "label": "Did the build change anything?",
+      "x": 1776,
+      "y": 160,
+      "join": "any",
+      "type": "gate",
+      "shell": "sh",
+      "script": "# Work not yet committed, or commits the base lacks. When git fails, go on: openPullRequest refuses an empty branch.\n[ -n \"$(git status --porcelain)\" ] && exit 0\nbase=\"{{trigger.stacksOn.branch}}\"\nahead=$(git rev-list -n 1 HEAD --not \"origin/${base:-main}\") || exit 0\n[ -n \"$ahead\" ]",
+      "timeoutSec": 60
+    },
+    {
       "id": "ready-pr",
       "label": "Mark the PR ready",
-      "x": 2704,
+      "x": 3008,
       "y": 224,
       "join": "any",
       "type": "store",
@@ -311,7 +322,7 @@
     {
       "id": "ask-review",
       "label": "Ask moonthug to review",
-      "x": 2992,
+      "x": 3296,
       "y": 384,
       "join": "any",
       "type": "store",
@@ -334,7 +345,7 @@
     {
       "id": "board-pr",
       "label": "Link PR on ticket",
-      "x": 2992,
+      "x": 3296,
       "y": 224,
       "join": "any",
       "type": "store",
@@ -348,7 +359,7 @@
     {
       "id": "board-review",
       "label": "Ticket to In Review",
-      "x": 3296,
+      "x": 3600,
       "y": 224,
       "join": "any",
       "type": "store",
@@ -362,7 +373,7 @@
     {
       "id": "open",
       "label": "What is still open?",
-      "x": 2704,
+      "x": 3008,
       "y": 512,
       "join": "any",
       "type": "decision",
@@ -372,7 +383,7 @@
     {
       "id": "tell-pr",
       "label": "Say on the PR it stays a draft",
-      "x": 2992,
+      "x": 3296,
       "y": 528,
       "join": "any",
       "type": "store",
@@ -386,7 +397,7 @@
     {
       "id": "tell-ticket",
       "label": "Say on the ticket too",
-      "x": 3296,
+      "x": 3600,
       "y": 528,
       "join": "any",
       "type": "store",
@@ -400,7 +411,7 @@
     {
       "id": "board-open",
       "label": "Ticket to Blocked, assigned to Alex",
-      "x": 3600,
+      "x": 3904,
       "y": 528,
       "join": "any",
       "type": "store",
@@ -415,7 +426,7 @@
     {
       "id": "end-open",
       "label": "Still a draft",
-      "x": 3904,
+      "x": 4208,
       "y": 528,
       "join": "any",
       "type": "end",
@@ -472,6 +483,55 @@
       "reason": "{{run.failure.reason}}"
     },
     {
+      "id": "nothing",
+      "label": "What did the build say?",
+      "x": 2080,
+      "y": 1216,
+      "join": "any",
+      "type": "decision",
+      "mode": "expr",
+      "expr": "($summary := $replace(nodes.build.output.built.summary, /^\\s+|\\s+$/, \"\"); {\"reason\": \"the build changed nothing: \" & $replace($split($summary, \"\\n\")[0], /^#+ *|\\.$/, \"\"), \"summary\": $summary})"
+    },
+    {
+      "id": "tell-nothing",
+      "label": "Put the build's summary on the ticket",
+      "x": 2400,
+      "y": 1232,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "comment",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "body": "fl0 has stopped: {{nodes.nothing.output.reason}}.\n\nWhat the build said:\n\n{{nodes.nothing.output.summary}}\n\nTo have fl0 try again, move {{trigger.issue.key}} back to Todo."
+      }
+    },
+    {
+      "id": "board-nothing",
+      "label": "Ticket to Blocked, assigned to Alex",
+      "x": 2704,
+      "y": 1232,
+      "join": "any",
+      "type": "store",
+      "adapter": "itsaplan",
+      "op": "moveIssue",
+      "args": {
+        "key": "{{trigger.issue.key}}",
+        "column": "Blocked",
+        "assignee": "alex"
+      }
+    },
+    {
+      "id": "end-nothing",
+      "label": "Nothing changed",
+      "x": 3008,
+      "y": 1232,
+      "join": "any",
+      "type": "end",
+      "outcome": "failed",
+      "reason": "{{nodes.nothing.output.reason}}"
+    },
+    {
       "id": "asked",
       "label": "Count the questions",
       "x": 1488,
@@ -485,7 +545,7 @@
     {
       "id": "too-many",
       "label": "A 4th question?",
-      "x": 1792,
+      "x": 2096,
       "y": 736,
       "join": "any",
       "type": "decision",
@@ -495,7 +555,7 @@
     {
       "id": "end-gave-up",
       "label": "Gave up",
-      "x": 2704,
+      "x": 3008,
       "y": 752,
       "join": "any",
       "type": "end",
@@ -505,7 +565,7 @@
     {
       "id": "end-no-answer",
       "label": "No answer yet",
-      "x": 3904,
+      "x": 4208,
       "y": 768,
       "join": "any",
       "type": "end",
@@ -524,7 +584,7 @@
     {
       "id": "end-asked",
       "label": "Review asked for",
-      "x": 3296,
+      "x": 3600,
       "y": 384,
       "join": "any",
       "type": "end",
@@ -533,7 +593,7 @@
     {
       "id": "end-in-review",
       "label": "In Review",
-      "x": 3600,
+      "x": 3904,
       "y": 224,
       "join": "any",
       "type": "end",
@@ -542,7 +602,7 @@
     {
       "id": "publish",
       "label": "Commit, push and open the PR",
-      "x": 1792,
+      "x": 2096,
       "y": 160,
       "join": "any",
       "type": "subflow",
@@ -557,7 +617,7 @@
     {
       "id": "review",
       "label": "Review the PR",
-      "x": 2096,
+      "x": 2400,
       "y": 160,
       "join": "any",
       "type": "subflow",
@@ -572,7 +632,7 @@
     {
       "id": "verdict",
       "label": "What did the reviews say?",
-      "x": 2400,
+      "x": 2704,
       "y": 416,
       "join": "any",
       "type": "decision",
@@ -724,15 +784,15 @@
       "label": "no",
       "points": [
         {
-          "x": 2792,
+          "x": 3096,
           "y": 1088
         },
         {
-          "x": 3216,
+          "x": 3520,
           "y": 1088
         },
         {
-          "x": 3216,
+          "x": 3520,
           "y": 960
         }
       ]
@@ -771,7 +831,7 @@
       },
       "points": [
         {
-          "x": 3694,
+          "x": 3998,
           "y": 1040
         },
         {
@@ -862,15 +922,15 @@
           "y": 1136
         },
         {
-          "x": 2656,
+          "x": 2960,
           "y": 1136
         },
         {
-          "x": 2656,
+          "x": 2960,
           "y": 704
         },
         {
-          "x": 2812,
+          "x": 3116,
           "y": 704
         }
       ]
@@ -906,6 +966,39 @@
       },
       "to": {
         "node": "end-early",
+        "port": "in"
+      }
+    },
+    {
+      "id": "nothing-tell",
+      "from": {
+        "node": "nothing",
+        "port": "yes"
+      },
+      "to": {
+        "node": "tell-nothing",
+        "port": "in"
+      }
+    },
+    {
+      "id": "nothing-board",
+      "from": {
+        "node": "tell-nothing",
+        "port": "out"
+      },
+      "to": {
+        "node": "board-nothing",
+        "port": "in"
+      }
+    },
+    {
+      "id": "nothing-end",
+      "from": {
+        "node": "board-nothing",
+        "port": "out"
+      },
+      "to": {
+        "node": "end-nothing",
         "port": "in"
       }
     },
@@ -1056,16 +1149,39 @@
       }
     },
     {
-      "id": "build-publish",
+      "id": "build-changed",
       "from": {
         "node": "build",
         "port": "out"
       },
       "to": {
+        "node": "changed",
+        "port": "in"
+      }
+    },
+    {
+      "id": "changed-publish",
+      "from": {
+        "node": "changed",
+        "port": "pass"
+      },
+      "to": {
         "node": "publish",
         "port": "in"
       },
-      "label": "pass"
+      "label": "yes"
+    },
+    {
+      "id": "changed-nothing",
+      "from": {
+        "node": "changed",
+        "port": "fail"
+      },
+      "to": {
+        "node": "nothing",
+        "port": "in"
+      },
+      "label": "nothing"
     },
     {
       "id": "publish-review",
@@ -1103,11 +1219,11 @@
       "label": "Ticket Changes",
       "points": [
         {
-          "x": 2688,
+          "x": 2992,
           "y": 464
         },
         {
-          "x": 2688,
+          "x": 2992,
           "y": 672
         },
         {
@@ -1142,11 +1258,11 @@
       "label": "Code Changes",
       "points": [
         {
-          "x": 2672,
+          "x": 2976,
           "y": 496
         },
         {
-          "x": 2672,
+          "x": 2976,
           "y": 640
         },
         {
