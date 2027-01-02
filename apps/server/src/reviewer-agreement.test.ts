@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { SqliteEventLog, openDb } from "@fl0/db"
 import { describe, expect, it } from "vitest"
 import { formatReviewers, reviewersOf, type ReviewerAgreement } from "./reviewer-agreement.ts"
@@ -20,7 +21,7 @@ function recorder() {
     const child = `${runId}-review`
     log.append({ kind: "run.started", runId: child, flowId: "pr-review", flowVersion: 1, trigger: {}, parent: { runId, nodeId: "review" } })
     for (const round of [verdicts, rerun ?? {}]) {
-      for (const [nodeId, approved] of Object.entries(round)) log.append({ kind: "node.finished", runId: child, nodeId, output: { approved, findings: [] }, costUsd: 0.25 })
+      for (const [nodeId, approved] of Object.entries(round)) log.append({ kind: "node.finished", runId: child, nodeId, output: { approved, findings: [] }, costUsd: 0.25 * version })
     }
     log.append({ kind: "node.finished", runId: child, nodeId: "summary", output: { text: "no verdict here" }, costUsd: 0.1 })
     log.append({ kind: "run.finished", runId: child, status: "succeeded" })
@@ -133,6 +134,46 @@ describe("formatReviewers", () => {
     expect(lines.find(l => l.startsWith("review "))).toMatch(/review\s+1\s+0 of 1\s+-\s+0 of 1\s+1 \(t1\)\s+\$0\.25/)
     expect(lines.find(l => l.startsWith("code-review"))).toMatch(/code-review\s+1\s+1 of 1\s+-\s+1 of 1\s+0\s+\$0\.25/)
     expect(fa).toBe("t1")
+  })
+
+  it("prints a line per Flow version under each reviewer's total, newest first", () => {
+    const { log, ticketRun, personReview, graphOf } = recorder()
+    ticketRun(1, { review: true }, { version: 1 })
+    personReview(1, "CHANGES_REQUESTED")
+    ticketRun(2, { review: false }, { version: 2 })
+    personReview(2, "CHANGES_REQUESTED")
+    ticketRun(3, { review: true }, { version: 2 })
+    personReview(3, "APPROVED")
+
+    const lines = formatReviewers(reviewersOf(log, "ticket-to-pr", { graphOf }))
+    const at = lines.findIndex(l => l.startsWith("review "))
+    expect(lines[at]).toMatch(/^review\s+3\s+2 of 3\s+1 of 1\s+1 of 2\s+1 \(t1\)\s+\$0\.42$/)
+    expect(lines[at + 1]).toMatch(/^  v2\s+2\s+2 of 2\s+1 of 1\s+1 of 1\s+0\s+\$0\.50$/)
+    expect(lines[at + 2]).toMatch(/^  v1\s+1\s+0 of 1\s+-\s+0 of 1\s+1 \(t1\)\s+\$0\.25$/)
+  })
+
+  // The Flows page test reads the same fixture, so the panel and fl0 scorecard give the same numbers for a version.
+  it("gives the Flows page the same recorded numbers it prints", () => {
+    const { log, ticketRun, personReview, graphOf } = recorder()
+    const verdicts = [
+      [1, { review: true, "code-review": true, "gpt-review": true, "browser-review": false }, "CHANGES_REQUESTED"],
+      [1, { review: true, "code-review": false, "gpt-review": true, "browser-review": true }, "APPROVED"],
+      [2, { review: true, "code-review": true, "gpt-review": false, "browser-review": true }, "APPROVED"],
+      [2, { review: false, "code-review": false, "gpt-review": true, "browser-review": true }, "CHANGES_REQUESTED"],
+      [2, { review: true, "code-review": false, "gpt-review": true, "browser-review": true }, "CHANGES_REQUESTED"],
+      [2, { review: true, "code-review": true, "gpt-review": true, "browser-review": false }, "APPROVED"],
+      [2, { review: true, "code-review": true, "gpt-review": false, "browser-review": true }, "APPROVED"],
+      [2, { review: false, "code-review": false, "gpt-review": true }, "CHANGES_REQUESTED"],
+    ] as const
+    for (const [i, [version, given, state]] of verdicts.entries()) {
+      ticketRun(i + 1, given, { version })
+      personReview(i + 1, state)
+    }
+    const reviewers = reviewersOf(log, "ticket-to-pr", { graphOf })
+    const recorded = { reviewers, lines: formatReviewers(reviewers) }
+    const fixture = new URL("../../web/src/components/ReviewerBars.fixture.json", import.meta.url)
+
+    expect(recorded).toEqual(JSON.parse(readFileSync(fixture, "utf8")))
   })
 
   it("prints nothing when no agent gave a verdict", () => {

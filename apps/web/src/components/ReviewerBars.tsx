@@ -62,7 +62,7 @@ function Reviewer({ r }: { r: ReviewerAgreement }) {
   const [now, before] = versionsOf(r)
 
   return (
-    <li data-reviewer={r.nodeId} className="grid grid-cols-[minmax(0,12em)_minmax(0,1fr)_auto] items-start gap-x-2.5 py-1">
+    <li data-reviewer={r.nodeId} data-version={now?.flowVersion} className="grid grid-cols-[minmax(0,12em)_minmax(0,1fr)_auto] items-start gap-x-2.5 py-1">
       <span className={now ? "truncate" : "truncate opacity-50"} title={r.nodeId}><NodeName label={r.nodeId} type="agent" /></span>
       {now
         ? (

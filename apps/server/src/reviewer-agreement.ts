@@ -175,21 +175,22 @@ export function rateText(count: number, of: number): string {
 // The false approves a line has room for; the rest are counted.
 const SHOWN_RUNS = 5
 
-// The block `fl0 scorecard` prints under its table: one line per reviewer agent.
+// The block `fl0 scorecard` prints under its table: each reviewer agent's total, then a line per Flow version, the slices the Flows page shows.
 export function formatReviewers(rows: ReviewerAgreement[]): string[] {
   if (!rows.length) return []
   const falseText = (ids: string[]) => (ids.length ? `${ids.length} (${ids.slice(0, SHOWN_RUNS).join(", ")}${ids.length > SHOWN_RUNS ? ", …" : ""})` : "0")
+  const line = (label: string, c: ReviewerCounts) => [
+    label,
+    String(c.paired),
+    rateText(c.agreed, c.paired),
+    rateText(c.bothPass, c.bothPass + c.falseRejects),
+    rateText(c.bothFail, c.bothFail + c.falseApproves.length),
+    falseText(c.falseApproves),
+    `$${c.costPerRunUsd.toFixed(2)}`,
+  ]
   const table = [
     ["node", "paired", "agreed", "✓ pass", "✗ fail", "false ✓", "$/run"],
-    ...rows.map(r => [
-      r.nodeId,
-      String(r.paired),
-      rateText(r.agreed, r.paired),
-      rateText(r.bothPass, r.bothPass + r.falseRejects),
-      rateText(r.bothFail, r.bothFail + r.falseApproves.length),
-      falseText(r.falseApproves),
-      `$${r.costPerRunUsd.toFixed(2)}`,
-    ]),
+    ...rows.flatMap(r => [line(r.nodeId, r), ...r.byVersion.map(v => line(`  v${v.flowVersion}`, v))]),
   ]
   const widths = table[0]!.map((_, column) => Math.max(...table.map(cells => cells[column]!.length)))
 

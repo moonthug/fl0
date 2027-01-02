@@ -1,0 +1,212 @@
+{
+  "reviewers": [
+    {
+      "nodeId": "review",
+      "runs": 8,
+      "paired": 8,
+      "agreed": 6,
+      "bothPass": 4,
+      "falseApproves": [
+        "t1",
+        "t9"
+      ],
+      "falseRejects": 0,
+      "bothFail": 2,
+      "truePassRate": 1,
+      "trueFailRate": 0.5,
+      "costPerRunUsd": 0.4375,
+      "byVersion": [
+        {
+          "flowVersion": 2,
+          "runs": 6,
+          "paired": 6,
+          "agreed": 5,
+          "bothPass": 3,
+          "falseApproves": [
+            "t9"
+          ],
+          "falseRejects": 0,
+          "bothFail": 2,
+          "truePassRate": 1,
+          "trueFailRate": 0.6666666666666666,
+          "costPerRunUsd": 0.5
+        },
+        {
+          "flowVersion": 1,
+          "runs": 2,
+          "paired": 2,
+          "agreed": 1,
+          "bothPass": 1,
+          "falseApproves": [
+            "t1"
+          ],
+          "falseRejects": 0,
+          "bothFail": 0,
+          "truePassRate": 1,
+          "trueFailRate": 0,
+          "costPerRunUsd": 0.25
+        }
+      ]
+    },
+    {
+      "nodeId": "code-review",
+      "runs": 8,
+      "paired": 8,
+      "agreed": 6,
+      "bothPass": 3,
+      "falseApproves": [
+        "t1"
+      ],
+      "falseRejects": 1,
+      "bothFail": 3,
+      "truePassRate": 0.75,
+      "trueFailRate": 0.75,
+      "costPerRunUsd": 0.4375,
+      "byVersion": [
+        {
+          "flowVersion": 2,
+          "runs": 6,
+          "paired": 6,
+          "agreed": 6,
+          "bothPass": 3,
+          "falseApproves": [],
+          "falseRejects": 0,
+          "bothFail": 3,
+          "truePassRate": 1,
+          "trueFailRate": 1,
+          "costPerRunUsd": 0.5
+        },
+        {
+          "flowVersion": 1,
+          "runs": 2,
+          "paired": 2,
+          "agreed": 0,
+          "bothPass": 0,
+          "falseApproves": [
+            "t1"
+          ],
+          "falseRejects": 1,
+          "bothFail": 0,
+          "truePassRate": 0,
+          "trueFailRate": 0,
+          "costPerRunUsd": 0.25
+        }
+      ]
+    },
+    {
+      "nodeId": "gpt-review",
+      "runs": 8,
+      "paired": 8,
+      "agreed": 2,
+      "bothPass": 2,
+      "falseApproves": [
+        "t1",
+        "t7",
+        "t9",
+        "t15"
+      ],
+      "falseRejects": 2,
+      "bothFail": 0,
+      "truePassRate": 0.5,
+      "trueFailRate": 0,
+      "costPerRunUsd": 0.4375,
+      "byVersion": [
+        {
+          "flowVersion": 2,
+          "runs": 6,
+          "paired": 6,
+          "agreed": 1,
+          "bothPass": 1,
+          "falseApproves": [
+            "t7",
+            "t9",
+            "t15"
+          ],
+          "falseRejects": 2,
+          "bothFail": 0,
+          "truePassRate": 0.3333333333333333,
+          "trueFailRate": 0,
+          "costPerRunUsd": 0.5
+        },
+        {
+          "flowVersion": 1,
+          "runs": 2,
+          "paired": 2,
+          "agreed": 1,
+          "bothPass": 1,
+          "falseApproves": [
+            "t1"
+          ],
+          "falseRejects": 0,
+          "bothFail": 0,
+          "truePassRate": 1,
+          "trueFailRate": 0,
+          "costPerRunUsd": 0.25
+        }
+      ]
+    },
+    {
+      "nodeId": "browser-review",
+      "runs": 7,
+      "paired": 7,
+      "agreed": 4,
+      "bothPass": 3,
+      "falseApproves": [
+        "t7",
+        "t9"
+      ],
+      "falseRejects": 1,
+      "bothFail": 1,
+      "truePassRate": 0.75,
+      "trueFailRate": 0.3333333333333333,
+      "costPerRunUsd": 0.42857142857142855,
+      "byVersion": [
+        {
+          "flowVersion": 2,
+          "runs": 5,
+          "paired": 5,
+          "agreed": 2,
+          "bothPass": 2,
+          "falseApproves": [
+            "t7",
+            "t9"
+          ],
+          "falseRejects": 1,
+          "bothFail": 0,
+          "truePassRate": 0.6666666666666666,
+          "trueFailRate": 0,
+          "costPerRunUsd": 0.5
+        },
+        {
+          "flowVersion": 1,
+          "runs": 2,
+          "paired": 2,
+          "agreed": 2,
+          "bothPass": 1,
+          "falseApproves": [],
+          "falseRejects": 0,
+          "bothFail": 1,
+          "truePassRate": 1,
+          "trueFailRate": 1,
+          "costPerRunUsd": 0.25
+        }
+      ]
+    }
+  ],
+  "lines": [
+    "Reviewers, against the person's first PR review",
+    "node            paired  agreed  ✓ pass  ✗ fail  false ✓              $/run",
+    "review          8       75%     4 of 4  2 of 4  2 (t1, t9)           $0.44",
+    "  v2            6       83%     3 of 3  2 of 3  1 (t9)               $0.50",
+    "  v1            2       1 of 2  1 of 1  0 of 1  1 (t1)               $0.25",
+    "code-review     8       75%     3 of 4  3 of 4  1 (t1)               $0.44",
+    "  v2            6       100%    3 of 3  3 of 3  0                    $0.50",
+    "  v1            2       0 of 2  0 of 1  0 of 1  1 (t1)               $0.25",
+    "gpt-review      8       25%     2 of 4  0 of 4  4 (t1, t7, t9, t15)  $0.44",
+    "  v2            6       17%     1 of 3  0 of 3  3 (t7, t9, t15)      $0.50",
+    "  v1            2       1 of 2  1 of 1  0 of 1  1 (t1)               $0.25",
+    "browser-review  7       57%     3 of 4  1 of 3  2 (t7, t9)           $0.43",
+    "  v2            5       40%     2 of 3  0 of 2  2 (t7, t9)           $0.50",
+    "  v1            2       2 of 2  1 of 1  1 of 1  0                    $0.25"
+  ]
+}

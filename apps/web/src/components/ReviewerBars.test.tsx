@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import type { ReviewerAgreement, ReviewerCounts } from "../lib/api.ts"
 import { ReviewerBars } from "./ReviewerBars.tsx"
+import recorded from "./ReviewerBars.fixture.json"
 
 vi.mock("../lib/catalog.ts", () => ({ useCatalog: () => undefined }))
 
@@ -40,6 +41,27 @@ const reviewer = (nodeId: string, versions: [number, ReviewerCounts][]): Reviewe
 const row = (host: HTMLElement, nodeId: string) => host.querySelector<HTMLElement>(`[data-reviewer="${nodeId}"]`)!
 
 describe("ReviewerBars", () => {
+  // The fixture is what the server's reviewer-agreement test records and fl0 scorecard prints from the same Runs.
+  it("gives each reviewer the numbers fl0 scorecard prints for the version it shows", () => {
+    const host = mount(recorded.reviewers as ReviewerAgreement[])
+
+    for (const r of recorded.reviewers) {
+      const shown = row(host, r.nodeId)
+      const version = shown.dataset.version
+      const total = recorded.lines.findIndex(l => l.startsWith(`${r.nodeId} `))
+      const line = recorded.lines.slice(total + 1).find(l => l.startsWith(`  v${version} `))!
+      const [, , agreed, pass, fail, falses, cost] = line.trim().split(/\s{2,}/)
+      const ids = /\((.*)\)/.exec(falses!)?.[1]?.split(", ") ?? []
+
+      expect(shown.textContent).toContain(`v${version} · ${agreed} agreed`)
+      expect(shown.textContent).toContain(`✓ ${pass}`)
+      expect(shown.textContent).toContain(`✗ ${fail}`)
+      expect(shown.textContent).toContain(`${ids.length} false ✓`)
+      expect([...shown.querySelectorAll("[data-false-approves] a")].map(a => a.textContent)).toEqual(ids)
+      expect(shown.textContent).toContain(`${cost}/Run`)
+    }
+  })
+
   it("stacks a reviewer's paired Runs, false approves at the right end, with the version before beneath", () => {
     const host = mount([reviewer("code-review", [[2, counts(5, ["r1", "r2"], 1, 2, 0.5)], [1, counts(3, ["r0", "r00"], 1, 1)]])])
     const segments = [...row(host, "code-review").querySelectorAll<HTMLElement>("[data-bar='now'] [data-segment]")]
