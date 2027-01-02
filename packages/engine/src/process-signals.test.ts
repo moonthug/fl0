@@ -59,6 +59,10 @@ describe("checkSignals", () => {
     ["find . -name '*.pid' -exec pkill node \\;"],
     ["find . -execdir killall node {} +"],
     [`pid=$PPID; kill "$pid"`],
+    ["PID=$(pgrep node); kill $PID"],
+    ["PID=$!; PID=$PPID; kill $PID"],
+    ["bash <<'EOF'\npkill -f server.ts\nEOF"],
+    ["sh -s <<EOF\nkillall node\nEOF"],
     ["cd ~ && fl0 down"],
     ["cd ~/MyWorkspace/fl0 && fl0 stop run-1"],
     ["cd $HOME/fl0 && fl0 down"],
@@ -109,6 +113,9 @@ describe("checkSignals", () => {
     ["pushd apps/server && fl0 stop run-1 && popd"],
     ["2>/dev/null ls"],
     ["command -v pkill"],
+    ["sleep 30 & PID=$!; kill $PID"],
+    [`sleep 30 & PID="$!"; sleep 1; kill "$PID"`],
+    ["sleep 30 & SERVER=$!\ncurl -s localhost:3001 || true\nkill -TERM ${SERVER}"],
     ["command -V killall && echo found"],
     ["if command -v fl0; then echo yes; fi"],
     ["pnpm --filter @fl0/server exec tsc"],
@@ -170,6 +177,12 @@ describe("checkSignals", () => {
     expect(checkSignals("fl0 down", tree, host)).toEqual({ allowed: true })
     expect(checkSignals("cd apps && fl0 stop run-1", tree, host)).toEqual({ allowed: true })
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("doesn't refuse a variable it can't resolve when asked after the fact, as the sandbox has already refused a signal outside", () => {
+    const gone = { cwdOf: () => undefined, parentOf: () => undefined, fl0Pids: () => [] }
+
+    expect(checkSignals("kill $PID", workspace, gone, { live: false })).toEqual({ allowed: true })
   })
 
   it("refuses a pid whose folder is outside the workspace, such as the checkout's own fl0 up", () => {

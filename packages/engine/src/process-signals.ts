@@ -60,7 +60,15 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
   let dir: string | undefined = options.from === undefined ? home : real(options.from)
   // What $( ) and backticks run is a command of its own, run before the one around it.
 
+  // Variables holding the pid of a process this command started (`PID=$!`), which kill may name as it names $! itself.
+  const started = new Set<string>()
   for (const { words, raw } of segments(command)) {
+    for (const word of words) {
+      const assigned = word.match(/^([A-Za-z_]\w*)=(.*)$/s)
+      if (!assigned) break
+      if (assigned[2] === "$!" || assigned[2] === "${!}") started.add(assigned[1]!)
+      else started.delete(assigned[1]!)
+    }
     const at = runnerCommand(words, commandStart(words))
     const head = words[at] === undefined ? "" : basename(words[at]!)
     const args = words.slice(at + 1)
@@ -102,7 +110,7 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
       if (word === "kill" || BY_NAME.has(word)) return BY_PATTERN
     } else if (head === "kill") {
       if (raw.includes("$(") || raw.includes("`")) return BY_PATTERN
-      const verdict = checkKill(args, options.live ?? true, machine, workspace, inside)
+      const verdict = checkKill(args, options.live ?? true, machine, workspace, inside, started)
       if (!verdict.allowed) return verdict
     } else {
       const fl0 = head === "fl0" ? at : -1
@@ -125,7 +133,7 @@ export function checkSignals(text: string, workspace: string, host: Partial<Host
   return allowed
 }
 
-function checkKill(args: string[], live: boolean, machine: Host, workspace: string, inside: (path: string | undefined) => boolean): Verdict {
+function checkKill(args: string[], live: boolean, machine: Host, workspace: string, inside: (path: string | undefined) => boolean, started: Set<string>): Verdict {
   const targets: string[] = []
   // kill takes one signal before its targets, so a second dash word such as the -1 in `kill -9 -1` is a target.
   let signal = false
@@ -140,6 +148,10 @@ function checkKill(args: string[], live: boolean, machine: Host, workspace: stri
 
   for (const target of targets) {
     if (target === "$!" || target === "${!}" || target.startsWith("%")) continue
+    const variable = target.match(/^\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))$/)
+    if (variable && started.has((variable[1] ?? variable[2])!)) continue
+    // After the fact the sandbox has already refused a signal outside, and the variable can't be read back.
+    if (target.startsWith("$") && !live) continue
     if (target.startsWith("$")) return refuse(`fl0 can't tell which process ${target} names, so it can't tell this Run started it; kill the pid itself.`)
     if (target.startsWith("-") || target === "0") return BY_GROUP
     if (!/^\d+$/.test(target)) return BY_PATTERN
@@ -230,16 +242,21 @@ function belowThisFl0(pid: number, machine: Host): boolean {
 // A heredoc's body is text, not commands, so it is dropped; an unquoted one still runs its $( ), which are kept.
 function withoutHeredocBodies(command: string): string {
   const out: string[] = []
-  const pending: { word: string; tabs: boolean; quoted: boolean }[] = []
+  const pending: { word: string; tabs: boolean; quoted: boolean; shell: boolean }[] = []
   for (const line of command.split("\n")) {
     const doc = pending[0]
     if (doc) {
       if ((doc.tabs ? line.replace(/^\t+/, "") : line) === doc.word) pending.shift()
+      // A heredoc fed to a shell is its script, so its lines are commands.
+      else if (doc.shell) out.push(line)
       else if (!doc.quoted) out.push(...substitutions(line).map(inner => `: $(${inner})`))
       continue
     }
     out.push(line)
-    for (const m of line.matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/g)) pending.push({ word: m[3]!, tabs: m[1] === "-", quoted: m[2] !== "" })
+    for (const m of line.matchAll(/(?<!<)<<(?!<)(-?)\s*(['"]?)([A-Za-z_][\w.-]*)\2/g)) {
+      const shell = /(^|[\s;&|(])(\S*\/)?(sh|bash|zsh|dash|ksh)(\s[^<]*)?$/.test(line.slice(0, m.index))
+      pending.push({ word: m[3]!, tabs: m[1] === "-", quoted: m[2] !== "", shell })
+    }
   }
 
   return out.join("\n")

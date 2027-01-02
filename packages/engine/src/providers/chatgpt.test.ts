@@ -124,6 +124,18 @@ describe("ChatGptRunner", () => {
     expect(result.kind).toBe("finished")
   })
 
+  it("lets an agent stop the server it started through a variable holding its pid", async () => {
+    const command = wrapped("pnpm dev & PID=$!; sleep 5; curl -s localhost:3001; kill $PID")
+    const codex = fakeCodex([
+      { type: "item.started", item: { id: "i1", type: "command_execution", command, status: "in_progress" } },
+      { type: "item.completed", item: { id: "i1", type: "command_execution", command, aggregated_output: "", exit_code: 0 } },
+      ...finished({ summary: "stopped it" }),
+    ])
+    const { result } = await run(new ChatGptRunner({ contained, spawn: codex.spawn, env: apiKeyEnv }), request({ tools: ["Read", "Bash"] }))
+
+    expect(result).toMatchObject({ kind: "finished", output: { summary: "stopped it" } })
+  })
+
   it("lets an agent stop the process it started, though the process is gone by the time Codex reports the kill", async () => {
     const codex = fakeCodex([
       { type: "item.started", item: { id: "i1", type: "command_execution", command: wrapped("kill 4242"), status: "in_progress" } },
